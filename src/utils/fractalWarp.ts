@@ -30,6 +30,8 @@ export interface FractalWarpFieldContext {
   currentTimeSec: number;
 }
 
+export type RenderQuality = 'preview' | 'export';
+
 // Fast deterministic 8-direction unit gradient table for smooth isotropic 2D Perlin noise
 const GRAD_X = new Float32Array([1, -1, 1, -1, 1, -1, 0, 0]);
 const GRAD_Y = new Float32Array([1, 1, -1, -1, 0, 0, 1, -1]);
@@ -571,6 +573,20 @@ function ensureCanvas(existing: HTMLCanvasElement | null, w: number, h: number):
   return canvas;
 }
 
+export function getCpuFallbackDimensions(
+  width: number,
+  height: number,
+  quality: RenderQuality = 'preview'
+): { width: number; height: number } {
+  const totalPixels = Math.max(1, width * height);
+  const maxPreviewPixels = 640_000;
+  const scaleRatio = quality === 'export' ? 1 : Math.min(1, Math.sqrt(maxPreviewPixels / totalPixels));
+  return {
+    width: Math.max(64, Math.floor(width * scaleRatio)),
+    height: Math.max(64, Math.floor(height * scaleRatio)),
+  };
+}
+
 function renderWarpedFrameCPUFallback(
   targetCtx: CanvasRenderingContext2D,
   width: number,
@@ -578,14 +594,12 @@ function renderWarpedFrameCPUFallback(
   sourceCanvas: HTMLCanvasElement,
   fieldCtx: FractalWarpFieldContext,
   params: FractalWarpParams,
-  fastSample = false
+  fastSample = false,
+  quality: RenderQuality = 'preview'
 ): void {
-  // Cap CPU pixel count aggressively so fallback NEVER freezes the browser tab
-  const maxCpuPixels = fastSample ? 56_000 : 120_000;
-  const totalPixels = Math.max(1, width * height);
-  const scaleRatio = totalPixels > maxCpuPixels ? Math.sqrt(maxCpuPixels / totalPixels) : 1;
-  const w = Math.max(64, Math.round(width * scaleRatio));
-  const h = Math.max(64, Math.round(height * scaleRatio));
+  const fallbackSize = getCpuFallbackDimensions(width, height, quality);
+  const w = fallbackSize.width;
+  const h = fallbackSize.height;
 
   fallbackWorkCanvas = ensureCanvas(fallbackWorkCanvas, w, h);
   fallbackOutCanvas = ensureCanvas(fallbackOutCanvas, w, h);
@@ -695,6 +709,7 @@ function renderWarpedFrameCPUFallback(
 export interface RenderWarpedFrameOptions {
   fastSample?: boolean;
   blackFlashAlpha?: number;
+  quality?: RenderQuality;
 }
 
 function applyFallbackFlash(targetCtx: CanvasRenderingContext2D, width: number, height: number, blackFlashAlpha: number) {
@@ -722,6 +737,7 @@ export function renderWarpedFullFrame(
 ): void {
   const fastSample = Boolean(options?.fastSample);
   const blackFlashAlpha = clamp(options?.blackFlashAlpha ?? 0, 0, 0.98);
+  const quality = options?.quality ?? 'preview';
   const u = computeWarpUniforms(params, fieldCtx);
   if (!u.active) {
     targetCtx.drawImage(sourceCanvas, 0, 0, width, height);
@@ -731,7 +747,7 @@ export function renderWarpedFullFrame(
 
   const state = getGlWarpState();
   if (!state) {
-    renderWarpedFrameCPUFallback(targetCtx, width, height, sourceCanvas, fieldCtx, params, fastSample);
+    renderWarpedFrameCPUFallback(targetCtx, width, height, sourceCanvas, fieldCtx, params, fastSample, quality);
     applyFallbackFlash(targetCtx, width, height, blackFlashAlpha);
     return;
   }
@@ -744,7 +760,7 @@ export function renderWarpedFullFrame(
     if (gl.isContextLost()) {
       state.contextLost = true;
       cachedGlState = null;
-      renderWarpedFrameCPUFallback(targetCtx, width, height, sourceCanvas, fieldCtx, params, fastSample);
+      renderWarpedFrameCPUFallback(targetCtx, width, height, sourceCanvas, fieldCtx, params, fastSample, quality);
       applyFallbackFlash(targetCtx, width, height, blackFlashAlpha);
       return;
     }
@@ -797,7 +813,7 @@ export function renderWarpedFullFrame(
     state.contextLost = true;
     cachedGlState = null;
     try {
-      renderWarpedFrameCPUFallback(targetCtx, width, height, sourceCanvas, fieldCtx, params, fastSample);
+      renderWarpedFrameCPUFallback(targetCtx, width, height, sourceCanvas, fieldCtx, params, fastSample, quality);
     } catch {
       targetCtx.drawImage(sourceCanvas, 0, 0, width, height);
     }

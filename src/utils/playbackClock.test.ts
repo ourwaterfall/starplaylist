@@ -26,11 +26,18 @@ test('computeAdaptivePreviewBudget relaxes scale and sets frame interval under l
   const heavy = computeAdaptivePreviewBudget(44, 1.0, true);
   assert.ok(heavy.scale < 1);
   assert.equal(heavy.minFrameIntervalMs, 40);
-  assert.equal(heavy.fastSample, true);
+  assert.equal(heavy.fastSample, false);
 
   const recovered = computeAdaptivePreviewBudget(5, 0.7, true);
   assert.ok(recovered.scale > 0.7);
   assert.equal(recovered.minFrameIntervalMs, 0);
+
+  let overloaded = computeAdaptivePreviewBudget(60, 1, true);
+  for (let i = 0; i < 10; i++) {
+    overloaded = computeAdaptivePreviewBudget(60, overloaded.scale, true);
+  }
+  assert.equal(overloaded.scale, 0.82);
+  assert.equal(overloaded.fastSample, true);
 });
 
 test('sampleWaveformEnergy interpolates peak amplitude smoothly across track duration', () => {
