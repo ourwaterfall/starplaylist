@@ -103,6 +103,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     let disposed = false;
     let rafId = 0;
     let lastRenderedMediaTime = -1;
+    // A GPU memory spike on a budget phone can drop the canvas context; when the browser restores
+    // it the bitmap is blank, so force a redraw (otherwise a paused preview stays black).
+    const onRestored = () => {
+      dirtyRef.current = true;
+    };
+    canvas.addEventListener('contextrestored', onRestored);
+    canvas.addEventListener('contextlost', onRestored);
+    let failures = 0;
 
     const draw = (now: number) => {
       try {
@@ -173,8 +181,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
           });
           lastFrameCostMsRef.current = performance.now() - t0;
         }
+        failures = 0;
       } catch (err) {
-        console.error('Preview frame render error:', err);
+        // Never leave a black frame behind: log once in a while and retry on the next frame.
+        if (failures++ % 120 === 0) console.error('Preview frame render error:', err);
+        dirtyRef.current = true;
       } finally {
         if (!disposed) {
           rafId = requestAnimationFrame(draw);
@@ -186,6 +197,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
+      canvas.removeEventListener('contextrestored', onRestored);
+      canvas.removeEventListener('contextlost', onRestored);
     };
   }, [currentTimeRef, backdropVideoRef, backdropPhotosRef]);
 

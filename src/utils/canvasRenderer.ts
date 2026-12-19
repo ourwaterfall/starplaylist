@@ -228,6 +228,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       backdropImage: opts.backdropImage ?? null,
       backdropPhotos: opts.backdropPhotos ?? null,
       durationSec,
+      // Open-from-black / close-to-black only in the exported video: a paused editor preview
+      // must never sit on a black frame.
+      clipFades: opts.renderQuality === 'export',
     });
     ctx.restore();
     return;

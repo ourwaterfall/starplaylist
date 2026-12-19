@@ -78,6 +78,7 @@ export type WatermarkPosition =
 
 export type LyricFontFamily =
   | 'Coolvetica'
+  | 'Arial'
   | 'Arial Narrow'
   | 'Plus Jakarta Sans'
   | 'Fraunces'
@@ -155,6 +156,10 @@ export interface LyricStyleConfig {
   watermarkTyping?: boolean;
   /** Family name of a font the user uploaded (registered via FontFace); overrides fontFamily when set. */
   customFontFamily?: string;
+  /** Horizontal glyph width in % (100 = the font as designed; lower squeezes the text). */
+  textWidthPct?: number; // 60 - 100
+  /** Aspect ratio this style uses (restored when switching to it); unset = keep the project's. */
+  aspectRatio?: AspectRatio;
   /** Local photo asset ids (IndexedDB) used as the moving background, in order. */
   backgroundPhotoIds?: string[];
   boxedNarrowMotionBlurEnabled?: boolean;

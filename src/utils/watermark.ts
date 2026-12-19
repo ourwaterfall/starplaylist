@@ -46,24 +46,55 @@ interface TypingPlan {
   cycle: number;
 }
 
+/**
+ * Typing rhythm. 'default' is the snappy loop every style used so far. 'ilham' is measured on the
+ * ilham v1 reference ("@ilhmzhm", 30 fps): the cursor waits ~0.8 s, the handle types at ~0.15 s
+ * per character (1.2 s for 8), holds ~2.6 s, then erases at ~0.19 s per character (1.5 s).
+ */
+export type TypingProfile = 'default' | 'ilham';
+
+interface ProfileTiming {
+  typeMin: number;
+  typeMax: number;
+  erasePerChar: number;
+  idle: number;
+  hold: number;
+  /** Cursor blinks while idle (the ilham reference keeps it solid). */
+  idleBlink: boolean;
+}
+
+const PROFILES: Record<TypingProfile, ProfileTiming> = {
+  default: {
+    typeMin: WM_TYPE_MIN_SEC,
+    typeMax: WM_TYPE_MAX_SEC,
+    erasePerChar: WM_ERASE_PER_CHAR_SEC,
+    idle: WM_IDLE_SEC,
+    hold: WM_HOLD_SEC,
+    idleBlink: true,
+  },
+  ilham: { typeMin: 0.12, typeMax: 0.18, erasePerChar: 0.19, idle: 0.8, hold: 2.6, idleBlink: false },
+};
+
 const PLAN_CACHE = new Map<string, TypingPlan>();
 
-function typingPlan(text: string): TypingPlan {
-  const hit = PLAN_CACHE.get(text);
+function typingPlan(text: string, profile: TypingProfile): TypingPlan {
+  const key = `${profile}\u0000${text}`;
+  const hit = PLAN_CACHE.get(key);
   if (hit) return hit;
+  const P = PROFILES[profile];
   const chars = Array.from(text);
   const typedAt: number[] = [];
   let acc = 0;
   chars.forEach((ch, i) => {
     const r = charHash(i, ch.codePointAt(0) ?? 0);
-    acc += WM_TYPE_MIN_SEC + (WM_TYPE_MAX_SEC - WM_TYPE_MIN_SEC) * r;
+    acc += P.typeMin + (P.typeMax - P.typeMin) * r;
     typedAt.push(acc);
   });
   const typeDur = acc;
-  const eraseDur = chars.length * WM_ERASE_PER_CHAR_SEC;
-  const plan = { typedAt, typeDur, eraseDur, cycle: WM_IDLE_SEC + typeDur + WM_HOLD_SEC + eraseDur };
+  const eraseDur = chars.length * P.erasePerChar;
+  const plan = { typedAt, typeDur, eraseDur, cycle: P.idle + typeDur + P.hold + eraseDur };
   if (PLAN_CACHE.size > 64) PLAN_CACHE.clear();
-  PLAN_CACHE.set(text, plan);
+  PLAN_CACHE.set(key, plan);
   return plan;
 }
 
@@ -71,17 +102,18 @@ const blinkOn = (sincePhaseStart: number) =>
   Math.floor(Math.max(0, sincePhaseStart) / WM_BLINK_HALF_SEC) % 2 === 0;
 
 /**
- * Typewriter loop: cursor blinks alone, the text types in (cursor solid), holds (cursor blinks),
+ * Typewriter loop: cursor waits alone, the text types in (cursor solid), holds (cursor blinks),
  * erases (cursor solid), and repeats. Pure function of time: preview and export match.
  * The blink phase restarts at each phase change so the cursor never stutters at a boundary.
  */
-export function computeTypingState(t: number, text: string): TypingState {
+export function computeTypingState(t: number, text: string, profile: TypingProfile = 'default'): TypingState {
   const n = Array.from(text).length;
   if (n === 0) return { visibleChars: 0, cursorOn: false, phase: 'idle' };
-  const plan = typingPlan(text);
+  const P = PROFILES[profile];
+  const plan = typingPlan(text, profile);
   const local = ((t % plan.cycle) + plan.cycle) % plan.cycle;
-  if (local < WM_IDLE_SEC) return { visibleChars: 0, cursorOn: blinkOn(local), phase: 'idle' };
-  let x = local - WM_IDLE_SEC;
+  if (local < P.idle) return { visibleChars: 0, cursorOn: P.idleBlink ? blinkOn(local) : true, phase: 'idle' };
+  let x = local - P.idle;
   if (x < plan.typeDur) {
     let k = 0;
     while (k < n && plan.typedAt[k] <= x) k++;
@@ -89,10 +121,10 @@ export function computeTypingState(t: number, text: string): TypingState {
     return { visibleChars: Math.min(n, k + 1), cursorOn: true, phase: 'typing' };
   }
   x -= plan.typeDur;
-  if (x < WM_HOLD_SEC) return { visibleChars: n, cursorOn: blinkOn(x), phase: 'hold' };
-  x -= WM_HOLD_SEC;
+  if (x < P.hold) return { visibleChars: n, cursorOn: blinkOn(x), phase: 'hold' };
+  x -= P.hold;
   return {
-    visibleChars: Math.max(0, n - 1 - Math.floor(x / WM_ERASE_PER_CHAR_SEC)),
+    visibleChars: Math.max(0, n - 1 - Math.floor(x / P.erasePerChar)),
     cursorOn: true,
     phase: 'erasing',
   };
@@ -247,6 +279,8 @@ export interface DrawWatermarkInput {
   scale?: number;
   /** Soft dark shadow for legibility over photos / video. */
   shadow?: boolean;
+  /** Typing rhythm + cursor shape ('ilham' = measured on the ilham v1 reference). */
+  typingProfile?: TypingProfile;
 }
 
 /** Draws the watermark if the user has typed text. Returns true when something was drawn. */
@@ -334,14 +368,17 @@ export function drawStyleWatermark(i: DrawWatermarkInput): boolean {
   if (!typing) {
     ctx.fillText(text, lx, ly);
   } else {
-    const state = computeTypingState(i.timeSec, text);
+    const profile = i.typingProfile ?? 'default';
+    const state = computeTypingState(i.timeSec, text, profile);
     const shown = state.visibleChars > 0 ? Array.from(text).slice(0, state.visibleChars).join('') : '';
     if (shown) ctx.fillText(shown, lx, ly);
     if (state.cursorOn) {
       const shownW = shown ? measureCached(ctx, font, shown) : 0;
-      const cw = Math.max(1, Math.round(wmPx * 0.09));
-      const ch = Math.round(wmPx * 1.25);
-      ctx.fillRect(Math.round(lx + shownW + wmPx * 0.12), Math.round(ly - ch / 2), cw, ch);
+      // ilham reference: a tall thin caret (~1.4x the text size) set ~0.3 em after the text.
+      const ilham = profile === 'ilham';
+      const cw = Math.max(1, Math.round(wmPx * (ilham ? 0.08 : 0.09)));
+      const ch = Math.round(wmPx * (ilham ? 1.4 : 1.25));
+      ctx.fillRect(Math.round(lx + shownW + wmPx * (ilham ? 0.3 : 0.12)), Math.round(ly - ch / 2), cw, ch);
     }
   }
   ctx.restore();

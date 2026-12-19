@@ -81,3 +81,46 @@ test('cloud round trip keeps per-style settings inside the style map', () => {
   assert.equal(back.styleSettings['kinetic-flip']?.normalTextSize, 61);
   assert.equal((back.style as unknown as Record<string, unknown>).styleSettings, undefined);
 });
+
+test('ilham v1 defaults to 4:3 and regular (not condensed) Arial; ratios travel with each style', () => {
+  const d = presetDefaults('ilham-v1');
+  assert.equal(d.aspectRatio, '4:3');
+  assert.equal(d.fontFamily, 'Arial');
+  assert.equal(d.textWidthPct, 100);
+  let p = fresh();
+  p.aspectRatio = '9:16';
+  p = switchProjectStyle(p, 'ilham-v1');
+  assert.equal(p.aspectRatio, '4:3', 'switching to ilham v1 opens it in 4:3');
+  p = { ...p, aspectRatio: '1:1', style: { ...p.style, aspectRatio: '1:1' } };
+  p = switchProjectStyle(p, 'kinetic-flip');
+  assert.equal(p.aspectRatio, '9:16', 'kinetic gets its own ratio back');
+  p = switchProjectStyle(p, 'ilham-v1');
+  assert.equal(p.aspectRatio, '1:1', 'ilham keeps the ratio the user picked for it');
+  p = resetActiveStyle(p);
+  assert.equal(p.aspectRatio, '4:3');
+  // a style that never had a ratio keeps the project's current one
+  p = switchProjectStyle(p, 'boxed-narrow');
+  assert.equal(p.aspectRatio, '4:3');
+});
+
+test('old ilham v1 settings move off the condensed defaults, user choices stay', () => {
+  const old = normalizeProjectStyles({
+    style: { ...presetDefaults('ilham-v1'), fontFamily: 'Arial Narrow', normalTextSize: 66, lineSpacing: 1.25, textWidthPct: undefined },
+    styleSettings: {},
+  } as unknown as LyricProject);
+  // presetDefaults includes textWidthPct, so simulate a stored object without the key
+  const raw = { ...presetDefaults('ilham-v1') } as Record<string, unknown>;
+  delete raw.textWidthPct;
+  raw.fontFamily = 'Arial Narrow';
+  raw.normalTextSize = 66;
+  raw.lineSpacing = 1.25;
+  const migrated = normalizeProjectStyles({ style: raw, styleSettings: {} } as unknown as LyricProject);
+  assert.equal(migrated.style.fontFamily, 'Arial');
+  assert.equal(migrated.style.normalTextSize, 70);
+  assert.equal(migrated.style.lineSpacing, 1.16);
+  const custom = { ...raw, normalTextSize: 80, customFontFamily: 'MyFont' };
+  const kept = normalizeProjectStyles({ style: custom, styleSettings: {} } as unknown as LyricProject);
+  assert.equal(kept.style.fontFamily, 'Arial Narrow', 'an uploaded font keeps its base choice');
+  assert.equal(kept.style.normalTextSize, 80);
+  assert.ok(old.style);
+});

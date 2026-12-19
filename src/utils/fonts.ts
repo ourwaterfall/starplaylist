@@ -7,12 +7,19 @@
  * exception, see public/fonts/LiberationSansNarrow-License.txt) as the fallback. A font the user
  * uploads (e.g. their own Arial Narrow file) goes first in the stack.
  */
+/**
+ * Regular (not condensed) Arial: "Cadence Arial" is an @font-face that resolves to the device's real
+ * Arial when installed, else the bundled Liberation Sans (SIL OFL, metric-identical to Arial).
+ */
+export const ARIAL_STACK = '"Cadence Arial", "Arial", "Liberation Sans", "Arimo", "Helvetica Neue", Helvetica, sans-serif';
+
 export const ARIAL_NARROW_STACK =
   '"Arial Narrow", "ArialNarrow", "Liberation Sans Narrow", "Helvetica Neue Condensed", "Nimbus Sans Narrow", sans-serif';
 
 export function formatCanvasFontStack(fontFamily: string, customFamily?: string): string {
   let stack: string;
-  if (fontFamily === 'Arial Narrow') stack = ARIAL_NARROW_STACK;
+  if (fontFamily === 'Arial') stack = ARIAL_STACK;
+  else if (fontFamily === 'Arial Narrow') stack = ARIAL_NARROW_STACK;
   else if (fontFamily === 'Coolvetica') stack = '"Coolvetica", "Plus Jakarta Sans", sans-serif';
   else if (fontFamily === 'Fraunces') stack = '"Fraunces", Georgia, serif';
   else stack = `"${fontFamily}", "Coolvetica", "Plus Jakarta Sans", sans-serif`;

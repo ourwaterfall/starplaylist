@@ -413,7 +413,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         sourceFileName: selectedFile.name.slice(0, 240),
         sourceType: isVideo ? 'video' : 'audio',
         hasLocalAudio: true,
-        aspectRatio: defaultAspectRatio,
+        // A style with its own ratio (ilham v1 is 4:3) opens in it; otherwise the user's default.
+        aspectRatio: defaultStyle.aspectRatio || defaultAspectRatio,
         timingOffsetMs: defaultTimingOffsetMs,
         lyrics: cleanedLines,
         waveformPeaks: extracted.waveformPeaks,

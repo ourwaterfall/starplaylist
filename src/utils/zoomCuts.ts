@@ -1,0 +1,257 @@
+/**
+ * "Zoom-bounce" edit used by the ilham v1 reference videos, measured frame by frame with optical
+ * flow (LK features + RANSAC similarity per frame pair) on the three reference clips
+ * (see the round-3 PR description for the numbers):
+ *
+ *  - The picture is cut into SEGMENTS that start on sung words. In the main reference (the
+ *    "you're my flash" clip) they start on each phrase, each new lyric row and the end of a held
+ *    note (median 1.08 s); the two faster clips cut on almost every word (median 0.45 s, IQR
+ *    0.33–0.67 s). 120 segments measured. This follows the main reference.
+ *  - Every segment is ONE keyframed zoom about the frame centre: a zoom-in from 1.0x to ~2.3x
+ *    (61 % of segments) or a zoom-out from ~2.3x back to 1.0x (39 %): the same flow estimator gives
+ *    x2.5 (median) per segment on the reference and x2.4 on this curve.
+ *  - The zoom speed is fast–slow–fast: ~2.6x faster at the segment ends than in the middle
+ *    (median 2.4 vs 0.9 log-zoom units/s), so every segment boundary is a speed spike.
+ *  - Those boundary spikes carry a radial zoom blur (sharpness drops 3–10x for ~3–5 frames).
+ *    Photo/scene changes are hard cuts hidden inside that blur (scene changes every ~1.7 s).
+ *  - A slight keyframed roll per segment (median |1.6|°/s, up to ±3° on a segment), constant rate.
+ *  - Handheld residual translation ~0.1–0.2 % of the frame per frame.
+ *  - On a long held note ("OOOHHHH") the zoom-out continues BELOW cover: the picture shrinks
+ *    to ~0.6x and black bars open around it, then the next word cuts back in.
+ *  - Clips open from black (~0.3 s) and close by shrinking into a small box and fading (~0.4 s).
+ *
+ * Everything is a pure function of the media time, so preview and export are frame-identical.
+ */
+import type { LyricLine } from '../types/studio';
+import { fbm } from './cameraMotion';
+
+export type ZoomKind = 'in' | 'out' | 'shrink';
+
+export interface ZoomSegment {
+  start: number;
+  end: number;
+  kind: ZoomKind;
+  /** Photo index (into the user's list) shown in this segment. */
+  photo: number;
+  /** Sequential segment number. */
+  shot: number;
+  /** Roll at the end of the segment, radians (starts at 0 on each cut). */
+  roll: number;
+  /** True when the photo changes at the start of this segment. */
+  cut: boolean;
+}
+
+export interface ZoomCam {
+  /** Scale relative to "cover" (1 = fills the frame exactly; < 1 shows black bars). */
+  zoom: number;
+  /** Offset as a fraction of min(frame width, height). */
+  dx: number;
+  dy: number;
+  rot: number;
+  /** Zoom speed in log-zoom per second (signed). */
+  speed: number;
+  /** 0..1 strength of the radial zoom blur for this frame. */
+  blur: number;
+  /** 0..1 picture opacity (fade from / to black at the clip ends). */
+  fade: number;
+}
+
+/** Measured zoom range of a segment. */
+export const ZOOM_HIGH = 2.3;
+export const ZOOM_LOW = 1.0;
+/** Held-note shrink target (below cover). */
+export const ZOOM_SHRINK = 0.62;
+/** Fast–slow–fast shape: speed at the ends / speed in the middle = (1+a)/(1-a) ≈ 5.7. */
+export const ZOOM_EASE_A = 0.7;
+/** Segment length limits (s). */
+export const SEG_MIN_SEC = 0.42;
+export const SEG_MAX_SEC = 1.5;
+/** A new photo only after at least this long on the current one. */
+export const PHOTO_MIN_HOLD_SEC = 1.5;
+/** Radial blur window around each boundary (s, each side). */
+export const BOUNDARY_BLUR_SEC = 0.075;
+export const FADE_IN_SEC = 0.3;
+export const OUTRO_SEC = 0.45;
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+function hash01(a: number, b: number): number {
+  let h = Math.imul((a | 0) ^ 0x2545f491, 0x9e3779b1);
+  h = Math.imul(h ^ ((b | 0) + 0x7f4a7c15), 0x85ebca77);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0xc2b2ae3d);
+  h ^= h >>> 13;
+  return (h >>> 0) / 0xffffffff;
+}
+
+/** Fast–slow–fast progress: g(0)=0, g(1)=1, g'(u) = 1 + a·cos(2πu). */
+export function bounceEase(u: number, a = ZOOM_EASE_A): number {
+  const x = clamp01(u);
+  return x + (a * Math.sin(2 * Math.PI * x)) / (2 * Math.PI);
+}
+/** Derivative of bounceEase. */
+export function bounceEaseSpeed(u: number, a = ZOOM_EASE_A): number {
+  return 1 + a * Math.cos(2 * Math.PI * clamp01(u));
+}
+
+interface TimelineWord {
+  start: number;
+  end: number;
+  text: string;
+}
+
+function wordsOf(lines: Pick<LyricLine, 'start' | 'end' | 'text' | 'words'>[]): TimelineWord[] {
+  const out: TimelineWord[] = [];
+  for (const l of lines) {
+    if (l.words && l.words.length) {
+      for (const w of l.words) if (String(w.text || '').trim()) out.push({ start: w.start, end: w.end, text: String(w.text) });
+    } else if (Number.isFinite(l.start)) {
+      out.push({ start: l.start, end: l.end, text: l.text });
+    }
+  }
+  return out.filter((w) => Number.isFinite(w.start)).sort((a, b) => a.start - b.start);
+}
+
+const isHeld = (w: TimelineWord) => /([A-Za-z])\1{2,}/.test(w.text) || (w.end - w.start >= 1.1 && /[A-Z]{2,}/.test(w.text));
+
+/**
+ * Segment timeline for the whole clip: boundaries on sung words (≥ SEG_MIN_SEC apart), long
+ * gaps split evenly (≤ SEG_MAX_SEC), direction alternating like the reference (in after out,
+ * then out 60 % / in 40 %), shrink on held notes, photo changes at most every PHOTO_MIN_HOLD_SEC.
+ */
+export function computeZoomTimeline(
+  lines: Pick<LyricLine, 'start' | 'end' | 'text' | 'words'>[],
+  photoCount: number,
+  durationSec: number,
+  /** Start times of every lyric row after the first of its phrase (from the text layout). */
+  rowStarts: number[] = []
+): ZoomSegment[] {
+  const total = Math.max(1, durationSec);
+  const words = wordsOf(lines);
+  const candidates = [
+    ...lines.map((l) => (l.words && l.words.length ? Math.min(...l.words.map((w) => w.start)) : l.start)),
+    ...rowStarts,
+    ...words.filter(isHeld).map((w) => w.end),
+  ]
+    .filter((x) => Number.isFinite(x))
+    .sort((a, b) => a - b);
+  const bounds: number[] = [0];
+  for (const at of candidates) {
+    if (at <= 0 || at >= total - 0.2) continue;
+    if (at - bounds[bounds.length - 1] >= SEG_MIN_SEC) bounds.push(at);
+  }
+  bounds.push(total);
+  // Split long stretches (intros, instrumentals) into even ~1.2 s segments.
+  const held = words.filter(isHeld);
+  const all: number[] = [];
+  for (let i = 0; i < bounds.length - 1; i++) {
+    const a = bounds[i];
+    const b = bounds[i + 1];
+    all.push(a);
+    // A held note keeps one long shrinking shot for its whole length (reference "OOOHHHH").
+    if (held.some((h) => Math.abs(h.start - a) < 0.06 && h.end >= b - 0.06)) continue;
+    const n = Math.ceil((b - a) / SEG_MAX_SEC);
+    if (b - a > SEG_MAX_SEC) for (let k = 1; k < n; k++) all.push(a + ((b - a) * k) / n);
+  }
+  all.push(total);
+
+  const n = Math.max(1, photoCount);
+  const segs: ZoomSegment[] = [];
+  let photo = 0;
+  let photoSince = 0;
+  let prevKind: ZoomKind = 'in';
+  for (let i = 0; i < all.length - 1; i++) {
+    const start = all[i];
+    const end = all[i + 1];
+    const r = hash01(i, 17);
+    let kind: ZoomKind;
+    if (i === 0) kind = 'out';
+    else if (prevKind !== 'in') kind = 'in';
+    else kind = r < 0.6 ? 'out' : 'in';
+    // A held note that starts within this segment's first third (or rings across it) shrinks it.
+    if (held.some((h) => h.start >= start - 0.05 && h.start < start + (end - start) * 0.34 && h.end - start > 0.6)) kind = 'shrink';
+    let cut = false;
+    if (i > 0 && n > 1 && start - photoSince >= PHOTO_MIN_HOLD_SEC) {
+      photo = (photo + 1) % n;
+      photoSince = start;
+      cut = true;
+    }
+    const rr = hash01(i, 29);
+    const rollDeg = rr < 0.5 ? (rr - 0.25) * 4 * 2.6 : (hash01(i, 31) - 0.5) * 0.8;
+    segs.push({ start, end, kind, photo, shot: i, roll: (rollDeg * Math.PI) / 180, cut });
+    prevKind = kind;
+  }
+  return segs;
+}
+
+export function findZoomSegment(segs: ZoomSegment[], t: number): number {
+  if (!segs.length) return -1;
+  let lo = 0;
+  let hi = segs.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (segs[mid].start <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+function zoomRange(kind: ZoomKind): [number, number] {
+  if (kind === 'in') return [Math.log(ZOOM_LOW), Math.log(ZOOM_HIGH)];
+  if (kind === 'out') return [Math.log(ZOOM_HIGH), Math.log(ZOOM_LOW)];
+  return [Math.log(ZOOM_LOW), Math.log(ZOOM_SHRINK)];
+}
+
+/**
+ * Camera for segment `seg` at time t. `durationSec` drives the fade-in / outro.
+ * Shrink segments ease out (no end spike) so the held note rests on the small picture.
+ */
+export function computeZoomCam(seg: ZoomSegment, t: number, durationSec: number, aspect = 4 / 3, clipFades = true): ZoomCam {
+  const len = Math.max(0.05, seg.end - seg.start);
+  const u = clamp01((t - seg.start) / len);
+  const [l0, l1] = zoomRange(seg.kind);
+  let g: number;
+  let gs: number;
+  if (seg.kind === 'shrink') {
+    // Fast start, then settles (the held note rests on the small picture).
+    g = 1 - Math.pow(1 - u, 2.2);
+    gs = 2.2 * Math.pow(1 - u, 1.2);
+  } else {
+    g = bounceEase(u);
+    gs = bounceEaseSpeed(u);
+  }
+  let lz = l0 + (l1 - l0) * g;
+  let speed = ((l1 - l0) * gs) / len;
+  const rot = seg.roll * u;
+  // Handheld residual: slow wander + a little high-frequency shake (fractions of min dim).
+  const s = seg.shot * 13 + 7;
+  let dx = fbm(t * 1.1, s) * 0.012 + fbm(t * 6.5, s + 3) * 0.0035;
+  let dy = fbm(t * 0.95, s + 1) * 0.01 + fbm(t * 7.3, s + 4) * 0.0035;
+  // Radial blur: speed spikes + an explicit bump right around the boundary.
+  const toStart = t - seg.start;
+  const toEnd = seg.end - t;
+  const near = Math.min(toStart, toEnd);
+  const bump = seg.shot > 0 || toEnd < toStart ? clamp01(1 - near / BOUNDARY_BLUR_SEC) : 0;
+  let blur = Math.max(clamp01((Math.abs(speed) - 1.2) / 3.2), bump * bump * 0.9);
+  if (seg.kind === 'shrink' && toEnd >= toStart) blur = Math.max(blur * 0.6, 0);
+  let fade = 1;
+  if (clipFades && t < FADE_IN_SEC) fade = clamp01(t / FADE_IN_SEC);
+  if (clipFades && durationSec > 2 && t > durationSec - OUTRO_SEC) {
+    const k = clamp01((t - (durationSec - OUTRO_SEC)) / OUTRO_SEC);
+    lz += Math.log(1 - 0.62 * k * k);
+    speed = 0;
+    fade = Math.min(fade, 1 - k * k);
+    blur = 0;
+  }
+  // When the picture covers the frame, keep the roll + wander from revealing corners.
+  let zoom = Math.exp(lz);
+  if (zoom >= 1) {
+    const lo = Math.max(aspect, 1 / aspect);
+    const need = (Math.cos(Math.abs(rot)) + Math.sin(Math.abs(rot)) * lo) * (1 + 2 * Math.max(Math.abs(dx), Math.abs(dy)) * lo);
+    zoom = Math.max(zoom, need);
+  } else {
+    dx *= 0.5;
+    dy *= 0.5;
+  }
+  return { zoom, dx, dy, rot, speed, blur: clamp01(blur), fade };
+}

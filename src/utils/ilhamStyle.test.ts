@@ -21,8 +21,8 @@ const line = (id: string, words: Array<[string, number]>, end: number): LyricLin
   words: words.map(([text, start], i) => ({ text, start, end: words[i + 1]?.[1] ?? end })),
 });
 
-// ~0.42em per character: a rough stand-in for a condensed face
-const measure = (fontPx: number) => (text: string) => (text === ' ' ? fontPx * 0.22 : text.length * fontPx * 0.42);
+// ~0.5em per character: a rough stand-in for regular Arial
+const measure = (fontPx: number) => (text: string) => (text === ' ' ? fontPx * 0.28 : text.length * fontPx * 0.5);
 
 test('tokens tag [backing vocals], shouted and held words', () => {
   const toks = buildIlhamTokens(line('a', [['I', 0], ["CAN'T", 0.2], ['[wake', 0.4], ['me', 0.5], ['up]', 0.6], ['OOOHHHHH', 0.8]], 2));
@@ -59,24 +59,25 @@ test('phrase holds until the next one and blurs out just before it', () => {
   assert.equal(findIlhamPhrase(lines, 10).visible, false);
 });
 
-test('word reveal: blur-in to sharp in ~200ms, neighbours soften briefly then return sharp', () => {
-  assert.ok(ILHAM_WORD_ENTER_SEC >= 0.15 && ILHAM_WORD_ENTER_SEC <= 0.25);
+test('word reveal: lands blurred + stretched, sharp in ~4 frames; neighbours smear briefly', () => {
+  assert.ok(ILHAM_WORD_ENTER_SEC >= 0.1 && ILHAM_WORD_ENTER_SEC <= 0.16);
   const start = computeWordReveal(1, 1, 1.0);
-  assert.equal(start.alpha, 0);
+  assert.ok(start.alpha > 0 && start.alpha < 0.5, 'visible from its first frame, like the reference');
   assert.equal(start.blur, 1);
-  const mid = computeWordReveal(1, 1, 1.08);
-  assert.ok(mid.alpha > 0.3 && mid.alpha < 1 && mid.blur > 0 && mid.blur < 0.7);
+  assert.ok((start.stretch ?? 0) > 0.3, 'starts vertically stretched');
+  const mid = computeWordReveal(1, 1, 1.05);
+  assert.ok(mid.alpha > 0.5 && mid.alpha < 1 && mid.blur > 0 && mid.blur < 0.6);
   assert.deepEqual(computeWordReveal(1, 1, 1.3), { alpha: 1, blur: 0 });
-  // an older word while a newer word lands: slightly soft, never hidden, sharp again afterwards
-  const soft = computeWordReveal(0.5, 1, 1.15);
+  // an older word while a newer word lands: softly smeared, never hidden, sharp again afterwards
+  const soft = computeWordReveal(0.5, 1, 1.07);
   assert.equal(soft.alpha, 1);
-  assert.ok(soft.blur > 0.1 && soft.blur <= 0.35);
+  assert.ok(soft.blur > 0.1 && soft.blur <= 0.35 && (soft.smear ?? 0) > 0.5);
   assert.deepEqual(computeWordReveal(0.5, 1, 1.5), { alpha: 1, blur: 0 });
-  // smooth: no big jumps between 60fps frames
+  // smooth at 60 fps: no big jumps
   let prev = computeWordReveal(1, 1, 1);
   for (let f = 1; f < 30; f++) {
     const cur = computeWordReveal(1, 1, 1 + f / 60);
-    assert.ok(Math.abs(cur.alpha - prev.alpha) < 0.25 && Math.abs(cur.blur - prev.blur) < 0.25);
+    assert.ok(Math.abs(cur.alpha - prev.alpha) < 0.3 && Math.abs(cur.blur - prev.blur) < 0.35);
     prev = cur;
   }
 });

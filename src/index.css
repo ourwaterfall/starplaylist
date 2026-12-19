@@ -250,6 +250,26 @@ input[type="range"].studio-slider::-moz-range-thumb {
 
 /* Arial Narrow fallback: Liberation Sans Narrow (metric-compatible, GPLv2 + font exception,
    see public/fonts/README-fonts.md). local() first so an installed copy is used without a download. */
+/* Regular Arial for ilham v1: the real Arial when the device has it (Windows / macOS / iOS), else the
+   bundled Liberation Sans (SIL OFL, metric-identical to Arial). A unique family name so Android's
+   "arial" -> Roboto alias can never kick in. */
+@font-face {
+  font-family: 'Cadence Arial';
+  src: local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans'),
+    url('/fonts/LiberationSans-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Cadence Arial';
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'), local('LiberationSans-Bold'),
+    url('/fonts/LiberationSans-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 @font-face {
   font-family: 'Liberation Sans Narrow';
   src: local('Liberation Sans Narrow'), local('LiberationSansNarrow-Regular'),

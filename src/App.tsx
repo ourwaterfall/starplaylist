@@ -51,7 +51,7 @@ import {
 } from './utils/styleSettings';
 import { createAssetId, deleteAsset, loadAsset, saveAsset } from './utils/assetStore';
 import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore';
-import { preparePhoto, type PreparedPhoto } from './utils/photoBackdrop';
+import { disposePhoto, PHOTO_MAX_EDGE, preparePhoto, type PreparedPhoto } from './utils/photoBackdrop';
 import { deleteLocalMediaBlob, listLocalMediaIds, loadLocalMediaBlob, saveLocalMediaBlob } from './utils/audioStore';
 import { advanceClockTime } from './utils/playbackClock';
 import { styleUsesVideoBackdrop } from './utils/ilhamStyle';
@@ -227,42 +227,66 @@ export default function App() {
   const usesVideoBackdrop = activeProject ? styleUsesVideoBackdrop(activeProject.style) : false;
 
   // Background photos of the active style, decoded + pre-scaled once (cached by asset id).
+  // Decoded one at a time straight to a capped size (see photoBackdrop.ts), so a batch of 12 MP+
+  // phone photos never sits in memory at full size (that blacked out budget Android phones).
   const backdropPhotosRef = useRef<PreparedPhoto[]>([]);
   const preparedPhotoCacheRef = useRef<Map<string, PreparedPhoto>>(new Map());
   const [backdropPhotosVersion, setBackdropPhotosVersion] = useState(0);
+  const [photosPreparing, setPhotosPreparing] = useState(0);
   const photoIdsKey = (activeProject?.style.backgroundPhotoIds ?? []).join('|');
   useEffect(() => {
     let cancelled = false;
     const ids = photoIdsKey ? photoIdsKey.split('|') : [];
     const load = async () => {
       const out: PreparedPhoto[] = [];
+      const missing = ids.filter((id) => !preparedPhotoCacheRef.current.has(id));
+      if (missing.length) setPhotosPreparing(missing.length);
+      let failed = 0;
       for (const id of ids) {
         let prepared = preparedPhotoCacheRef.current.get(id);
         if (!prepared) {
           const asset = await loadAsset(id);
+          if (cancelled) return;
           if (!asset?.blob) continue;
           try {
-            prepared = await preparePhoto(id, asset.blob, 1920);
-          } catch {
+            prepared = await preparePhoto(id, asset.blob, ids.length > 6 ? 1600 : PHOTO_MAX_EDGE);
+          } catch (err) {
+            console.warn('Background photo could not be decoded:', err);
+            failed++;
             continue;
+          } finally {
+            if (!cancelled) setPhotosPreparing((n) => Math.max(0, n - 1));
           }
           preparedPhotoCacheRef.current.set(id, prepared);
+          // Show each photo as soon as it is ready and let the UI breathe between decodes.
+          backdropPhotosRef.current = [...out, prepared];
+          setBackdropPhotosVersion((v) => v + 1);
+          await new Promise((r) => setTimeout(r, 0));
         }
         if (cancelled) return;
         out.push(prepared);
       }
       if (cancelled) return;
-      // Free decoded photos no longer used by the active style.
-      for (const key of Array.from(preparedPhotoCacheRef.current.keys())) {
-        if (!ids.includes(key)) preparedPhotoCacheRef.current.delete(key);
-      }
       backdropPhotosRef.current = out;
+      setPhotosPreparing(0);
+      // Free decoded photos no longer used by the active style (after the renderer stopped using them).
+      for (const [key, photo] of Array.from(preparedPhotoCacheRef.current.entries())) {
+        if (!ids.includes(key)) {
+          preparedPhotoCacheRef.current.delete(key);
+          disposePhoto(photo);
+        }
+      }
       setBackdropPhotosVersion((v) => v + 1);
+      if (failed) showToast(failed === 1 ? 'One photo could not be read (try JPG or PNG)' : `${failed} photos could not be read (try JPG or PNG)`, 'error');
     };
-    void load();
+    void load().catch((err) => {
+      console.error('Background photos failed to load:', err);
+      setPhotosPreparing(0);
+    });
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [photoIdsKey]);
 
   const activeLyricsRef = useRef<LyricLine[]>(activeProject?.lyrics || []);
@@ -1105,7 +1129,12 @@ export default function App() {
 
   const handleUpdateMeta = useCallback(
     (patch: Partial<LyricProject>) => {
-      updateActiveProject((p) => ({ ...p, ...patch }));
+      updateActiveProject((p) => {
+        const next = { ...p, ...patch };
+        // The ratio belongs to the active style too, so switching styles away and back keeps it.
+        if (patch.aspectRatio) next.style = { ...p.style, aspectRatio: patch.aspectRatio };
+        return next;
+      });
       if (preferences.autoSaveEnabled && (patch.aspectRatio !== undefined || patch.timingOffsetMs !== undefined)) {
         if (prefSyncTimerRef.current) window.clearTimeout(prefSyncTimerRef.current);
         prefSyncTimerRef.current = window.setTimeout(() => {
@@ -1448,6 +1477,7 @@ export default function App() {
         onResetStyle={handleResetStyle}
         backgroundPhotos={backdropPhotosRef.current}
         backgroundPhotosVersion={backdropPhotosVersion}
+        photosPreparing={photosPreparing}
         onAddPhotos={(files) => void handleAddPhotos(files)}
         onRemovePhoto={handleRemovePhoto}
         onMovePhoto={handleMovePhoto}

@@ -1,22 +1,26 @@
 /**
  * "ilham v1" lyric style renderer.
  *
- * Cinematic moving background (the user's photos, cycled per lyric phrase with blurred
- * cross-fades, or the imported video) filmed by a virtual handheld camera: slow drift, gentle roll,
- * push-in / pull-out, occasional pans and soft beat zoom pulses (see cameraMotion.ts).
- * Small white condensed lyrics build word by word: each word fades in from a slight blur to sharp
- * while the words already there soften briefly, then sharpen. No echoes or ghost copies.
+ * Background (the user's photos, or the imported video) is cut to the reference's "zoom-bounce"
+ * edit (zoomCuts.ts, measured with optical flow on the reference clips): short segments that start
+ * on sung words, each one fast–slow–fast zoom in or out about the centre with a slight roll,
+ * radial zoom blur on every boundary (the whole composite, lyrics included, as in the reference),
+ * hard photo cuts hidden in that blur, held notes shrinking the picture below cover.
+ * Small white regular Arial lyrics build word by word: each new word lands blurred and stretched
+ * vertically and is sharp ~4 frames later, while the words already there smear sideways briefly.
+ * No echoes or ghost copies.
  *
  * Performance (budget Android phones): words are pre-rendered once into small sprites (sharp /
- * soft / blurred) and cross-faded, photos are pre-scaled canvases with a tiny pre-blurred copy,
- * and the vignette is cached. No ctx.filter runs per frame.
+ * soft / blurred) and cross-faded, photos are pre-scaled ImageBitmaps with a tiny pre-blurred
+ * copy, the vignette is cached, and no ctx.filter runs per frame. The radial blur is 4 scaled
+ * draws of one frame copy, only on boundary frames. Any draw error is caught per layer, so a bad
+ * photo can never black out the preview.
  *
  * Every effect is a pure function of the media time, so preview and export match frame for frame.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import {
   buildIlhamTokens,
-  computeIlhamBeat,
   computeIlhamGlitch,
   computeWordReveal,
   findIlhamPhrase,
@@ -26,23 +30,15 @@ import {
   type IlhamRowLayout,
   type IlhamToken,
 } from './ilhamStyle';
-import {
-  cameraMoveForSegment,
-  computeCamera,
-  computePhotoTimeline,
-  findPhotoFrame,
-  shotProgress,
-  smoothstep,
-  type CameraState,
-  type PhotoSegment,
-} from './cameraMotion';
-import { ARIAL_NARROW_STACK, formatCanvasFontStack } from './fonts';
+import { smoothstep } from './cameraMotion';
+import { computeZoomCam, computeZoomTimeline, findZoomSegment, type ZoomCam, type ZoomSegment } from './zoomCuts';
+import { ARIAL_STACK, formatCanvasFontStack } from './fonts';
 import { canvasFilterSupported, type PreparedPhoto } from './photoBackdrop';
 import { drawStyleWatermark } from './watermark';
 import type { WatermarkInkBounds } from './lyrics';
 
-/** Kept for callers that imported it: Arial Narrow first, bundled Liberation Sans Narrow fallback. */
-export const ILHAM_FONT_STACK = ARIAL_NARROW_STACK;
+/** Regular Arial (device Arial, else the bundled metric-identical Liberation Sans). */
+export const ILHAM_FONT_STACK = ARIAL_STACK;
 
 export interface IlhamFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -56,6 +52,8 @@ export interface IlhamFrameOptions {
   backdropImage?: HTMLImageElement | HTMLCanvasElement | null;
   backdropPhotos?: PreparedPhoto[] | null;
   durationSec?: number;
+  /** Fade in from black at the start and shrink/fade out at the end (export only). */
+  clipFades?: boolean;
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -163,7 +161,8 @@ let scratch: HTMLCanvasElement | null = null;
 /**
  * Draws a word at a given blur level (0 sharp … 1 blurred) by cross-fading its pre-rendered
  * sharp / soft / blurred sprites in a scratch canvas ('lighter' = exact premultiplied mix), then
- * compositing once. One sharp drawImage when the word is at rest.
+ * compositing once. `sx` / `sy` scale the sprite about its text origin (text width setting, landing
+ * stretch). One drawImage when the word is at rest.
  */
 function drawWord(
   ctx: CanvasRenderingContext2D,
@@ -172,18 +171,19 @@ function drawWord(
   y: number,
   alpha: number,
   blur: number,
-  scale = 1
+  sx = 1,
+  sy = 1
 ) {
   if (alpha <= 0.004) return;
   const b = clamp01(blur);
-  const dw = sp.w * scale;
-  const dh = sp.h * scale;
-  const dx = Math.round(x - sp.ox * scale);
-  const dy = Math.round(y - sp.oy * scale);
+  const dw = sp.w * sx;
+  const dh = sp.h * sy;
+  const dx = Math.round(x - sp.ox * sx);
+  const dy = Math.round(y - sp.oy * sy);
   ctx.globalAlpha = Math.min(1, alpha);
   if (b < 0.02 || b > 0.98) {
     const src = b < 0.02 ? sp.sharp : sp.blur;
-    if (scale === 1) ctx.drawImage(src, dx, dy);
+    if (sx === 1 && sy === 1) ctx.drawImage(src, dx, dy);
     else ctx.drawImage(src, dx, dy, dw, dh);
     return;
   }
@@ -206,6 +206,23 @@ function drawWord(
   s.globalCompositeOperation = 'source-over';
   s.globalAlpha = 1;
   ctx.drawImage(scratch, 0, 0, sp.w, sp.h, dx, dy, dw, dh);
+}
+
+/**
+ * Sideways smear of an older word while a newer one lands (reference frames 12–14 of "you're my"):
+ * the blurred sprite stretched a little horizontally under a fading sharp copy. A soft smear, not
+ * offset copies, so it never reads as an echo.
+ */
+function drawSmearedWord(ctx: CanvasRenderingContext2D, sp: WordSprite, x: number, y: number, smear: number, sx: number) {
+  const k = clamp01(smear);
+  const stretch = 1 + 0.16 * k;
+  ctx.globalAlpha = 1 - 0.6 * k;
+  const dw = sp.w * sx;
+  ctx.drawImage(sp.sharp, Math.round(x - sp.ox * sx), Math.round(y - sp.oy), dw, sp.h);
+  ctx.globalAlpha = Math.min(1, 1.1 * k);
+  const bw = sp.w * sx * stretch;
+  const cx = x - sp.ox * sx + dw / 2;
+  ctx.drawImage(sp.blur, Math.round(cx - bw / 2), Math.round(y - sp.oy), bw, sp.h);
 }
 
 // ---- Layout cache ---------------------------------------------------------------------------
@@ -253,27 +270,28 @@ function getVignette(width: number, height: number): HTMLCanvasElement | null {
   if (!c) return null;
   const v = c.getContext('2d')!;
   const base = Math.min(width, height);
-  const g = v.createRadialGradient(width / 2, height / 2, base * 0.42, width / 2, height / 2, Math.hypot(width, height) * 0.62);
+  const g = v.createRadialGradient(width / 2, height / 2, base * 0.45, width / 2, height / 2, Math.hypot(width, height) * 0.62);
   g.addColorStop(0, 'rgba(0,0,0,0)');
-  g.addColorStop(1, 'rgba(0,0,0,0.45)');
+  g.addColorStop(1, 'rgba(0,0,0,0.3)');
   v.fillStyle = g;
   v.fillRect(0, 0, width, height);
   vignetteCache = { w: width, h: height, c };
   return c;
 }
 
-const TIMELINES = new WeakMap<LyricLine[], { key: string; segs: PhotoSegment[] }>();
+const TIMELINES = new WeakMap<LyricLine[], { key: string; segs: ZoomSegment[] }>();
 
-function photoTimeline(lyrics: LyricLine[], count: number, duration: number): PhotoSegment[] {
-  const key = `${count}|${duration.toFixed(2)}`;
+/** Cut timeline, cached per lyrics array + photo count + duration + text layout (font). */
+function zoomTimeline(lyrics: LyricLine[], count: number, duration: number, layoutKey: string, rowStarts: () => number[]): ZoomSegment[] {
+  const key = `${count}|${duration.toFixed(2)}|${layoutKey}`;
   const hit = TIMELINES.get(lyrics);
   if (hit && hit.key === key) return hit.segs;
-  const segs = computePhotoTimeline(lyrics, count, duration);
+  const segs = computeZoomTimeline(lyrics, count, duration, rowStarts());
   TIMELINES.set(lyrics, { key, segs });
   return segs;
 }
 
-/** Draws `src` covering the frame through the camera transform. */
+/** Draws `src` covering the frame (scaled by cam.zoom about the centre, rolled, nudged). */
 function drawThroughCamera(
   ctx: CanvasRenderingContext2D,
   src: CanvasImageSource,
@@ -281,11 +299,10 @@ function drawThroughCamera(
   srcH: number,
   width: number,
   height: number,
-  cam: CameraState,
-  extraZoom = 1
+  cam: Pick<ZoomCam, 'zoom' | 'dx' | 'dy' | 'rot'>
 ) {
   const base = Math.min(width, height);
-  const cover = Math.max(width / srcW, height / srcH) * cam.zoom * extraZoom;
+  const cover = Math.max(width / srcW, height / srcH) * cam.zoom;
   const w = srcW * cover;
   const h = srcH * cover;
   ctx.save();
@@ -295,39 +312,11 @@ function drawThroughCamera(
   ctx.restore();
 }
 
-/** One photo shot at a blur level (0 sharp … 1 soft), drawn opaque over what is below. */
-function drawPhotoShot(
-  ctx: CanvasRenderingContext2D,
-  photo: PreparedPhoto,
-  width: number,
-  height: number,
-  cam: CameraState,
-  alpha: number,
-  blur: number,
-  extraZoom = 1
-) {
-  if (alpha <= 0.004) return;
-  const b = clamp01(blur);
-  if (b > 0.01) {
-    ctx.globalAlpha = alpha;
-    drawThroughCamera(ctx, photo.soft, photo.soft.width, photo.soft.height, width, height, cam, extraZoom);
-  }
-  if (b < 0.99) {
-    ctx.globalAlpha = alpha * (1 - b);
-    drawThroughCamera(ctx, photo.sharp, photo.width, photo.height, width, height, cam, extraZoom);
-  }
-  ctx.globalAlpha = 1;
-}
-
-function shotCamera(seg: PhotoSegment, t: number, beat: number, aspect: number, pull: number): CameraState {
-  return computeCamera(t, {
-    seed: seg.shot * 7919 + 13,
-    beat,
-    shotProgress: shotProgress(seg, t),
-    move: cameraMoveForSegment(seg.shot),
-    aspect,
-    pullBack: pull,
-  });
+interface BackgroundResult {
+  /** Radial blur strength for the post pass (0 = none). */
+  blur: number;
+  /** +1 zooming in, -1 zooming out (direction of the streaks). */
+  dir: number;
 }
 
 function drawBackground(
@@ -336,63 +325,51 @@ function drawBackground(
   height: number,
   t: number,
   opts: IlhamFrameOptions,
-  beat: number,
-  pull: number
-) {
+  layoutKey: string,
+  rowStarts: () => number[]
+): BackgroundResult {
   const { style, lyrics } = opts;
   const aspect = width / height;
   ctx.save();
+  ctx.globalAlpha = 1;
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, width, height);
 
   const photos = (opts.backdropPhotos ?? []).filter(Boolean);
   const vid = !photos.length && videoReady(opts.backdropVideo) ? opts.backdropVideo : null;
   const img = !photos.length && !vid ? opts.backdropImage ?? null : null;
+  const duration = Math.max(opts.durationSec ?? 0, lyrics[lyrics.length - 1]?.end ?? 0, 3);
+  let result: BackgroundResult = { blur: 0, dir: 1 };
 
-  if (photos.length === 1) {
-    const cam = computeCamera(t, { seed: 11, beat, aspect, pullBack: pull });
-    drawPhotoShot(ctx, photos[0], width, height, cam, 1, 0);
-  } else if (photos.length > 1) {
-    const segs = photoTimeline(lyrics, photos.length, Math.max(opts.durationSec ?? 0, lyrics[lyrics.length - 1]?.end ?? 0, 10));
-    const frame = findPhotoFrame(segs, t);
-    if (frame) {
-      const cur = photos[frame.current.photo % photos.length];
-      if (frame.previous) {
-        // Blur / motion cross-fade: the outgoing shot pushes in and melts to blur, the incoming
-        // shot arrives blurred and slightly zoomed, then resolves sharp.
-        const m = frame.mix;
-        const prev = photos[frame.previous.photo % photos.length];
-        drawPhotoShot(
-          ctx,
-          prev,
-          width,
-          height,
-          shotCamera(frame.previous, t, beat, aspect, pull),
-          1,
-          smoothstep(0, 0.55, m),
-          1 + 0.07 * m
-        );
-        const inBlur = 1 - smoothstep(0.35, 1, m);
-        const curCam = shotCamera(frame.current, t, beat, aspect, pull);
-        drawPhotoShot(ctx, cur, width, height, curCam, smoothstep(0, 0.6, m), inBlur, 1 + 0.06 * (1 - m));
-        // Radial streak at the middle of the cut (one faint, larger copy of the blurred shot).
-        const streak = Math.sin(Math.PI * m);
-        if (streak > 0.05) {
-          ctx.globalAlpha = 0.22 * streak;
-          drawThroughCamera(ctx, cur.soft, cur.soft.width, cur.soft.height, width, height, curCam, 1.14);
-          ctx.globalAlpha = 1;
-        }
-      } else {
-        drawPhotoShot(ctx, cur, width, height, shotCamera(frame.current, t, beat, aspect, pull), 1, 0);
-      }
+  const source: { src: CanvasImageSource; w: number; h: number } | null = (() => {
+    if (photos.length) return null;
+    if (vid) return { src: vid, w: vid.videoWidth, h: vid.videoHeight };
+    if (img) {
+      const iw = 'naturalWidth' in img ? img.naturalWidth : img.width;
+      const ih = 'naturalHeight' in img ? img.naturalHeight : img.height;
+      return iw > 0 && ih > 0 ? { src: img, w: iw, h: ih } : null;
     }
-  } else if (vid) {
-    const cam = computeCamera(t, { seed: 29, beat, aspect, intensity: 0.85, pullBack: pull });
-    drawThroughCamera(ctx, vid, vid.videoWidth, vid.videoHeight, width, height, cam);
-  } else if (img) {
-    const iw = 'naturalWidth' in img ? img.naturalWidth : img.width;
-    const ih = 'naturalHeight' in img ? img.naturalHeight : img.height;
-    if (iw > 0 && ih > 0) drawThroughCamera(ctx, img, iw, ih, width, height, computeCamera(t, { seed: 11, beat, aspect }));
+    return null;
+  })();
+
+  if (photos.length || source) {
+    const segs = zoomTimeline(lyrics, Math.max(1, photos.length), duration, layoutKey, rowStarts);
+    const idx = findZoomSegment(segs, t);
+    const seg = segs[Math.max(0, idx)];
+    const cam = computeZoomCam(seg, t, duration, aspect, opts.clipFades ?? false);
+    try {
+      ctx.globalAlpha = cam.fade;
+      if (photos.length) {
+        const p = photos[seg.photo % photos.length];
+        drawThroughCamera(ctx, p.sharp, p.width, p.height, width, height, cam);
+      } else if (source) {
+        drawThroughCamera(ctx, source.src, source.w, source.h, width, height, cam);
+      }
+    } catch {
+      // A released / undecodable photo: keep the black frame, never throw out of the render loop.
+    }
+    ctx.globalAlpha = 1;
+    result = { blur: cam.blur, dir: cam.speed >= 0 ? 1 : -1 };
   } else {
     const g = ctx.createLinearGradient(0, 0, 0, height);
     g.addColorStop(0, style.gradientFrom || '#1c1d21');
@@ -401,16 +378,15 @@ function drawBackground(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Cinematic grade: darken, (video only) pull saturation down, cached vignette.
-  const dim = Math.max(0, Math.min(0.9, (style.backdropDim ?? 18) / 100));
-  ctx.globalAlpha = 1;
+  // Night grade: gentle darken, (video only) pull saturation down a touch, cached vignette.
+  const dim = Math.max(0, Math.min(0.9, (style.backdropDim ?? 0) / 100));
   if (dim > 0.004) {
     ctx.fillStyle = `rgba(0,0,0,${dim.toFixed(3)})`;
     ctx.fillRect(0, 0, width, height);
   }
   if (vid) {
     ctx.globalCompositeOperation = 'saturation';
-    ctx.globalAlpha = 0.22;
+    ctx.globalAlpha = 0.14;
     ctx.fillStyle = '#808080';
     ctx.fillRect(0, 0, width, height);
     ctx.globalCompositeOperation = 'source-over';
@@ -419,18 +395,40 @@ function drawBackground(
   const vg = getVignette(width, height);
   if (vg) ctx.drawImage(vg, 0, 0);
   ctx.restore();
+  return result;
 }
 
-/** Held-note pull-back: the camera eases out a little while a stretched note rings. */
-function computePullBack(tokens: IlhamToken[], t: number): number {
-  let pull = 0;
-  for (const tok of tokens) {
-    if (!tok.held || t < tok.start) continue;
-    const attack = smoothstep(0, 0.35, t - tok.start);
-    const release = 1 - smoothstep(0, 0.3, t - tok.end);
-    pull = Math.max(pull, Math.min(attack, release));
+let blurLayer: HTMLCanvasElement | null = null;
+
+/**
+ * Radial zoom blur over the whole composite (picture + lyrics), as on the reference's segment
+ * boundaries: a running average of 4 copies scaled about the centre. Only runs on boundary frames.
+ */
+function radialZoomBlur(ctx: CanvasRenderingContext2D, width: number, height: number, k: number, dir: number) {
+  if (k < 0.04) return;
+  if (!blurLayer) blurLayer = makeCanvas(width, height);
+  if (!blurLayer) return;
+  if (blurLayer.width !== width || blurLayer.height !== height) {
+    blurLayer.width = width;
+    blurLayer.height = height;
   }
-  return clamp01(pull);
+  const l = blurLayer.getContext('2d');
+  if (!l) return;
+  l.globalAlpha = 1;
+  l.drawImage(ctx.canvas, 0, 0, width, height);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const n = 4;
+  const step = 0.03 * k * (dir >= 0 ? 1 : -1);
+  for (let i = 1; i <= n; i++) {
+    const sc = 1 + step * i;
+    const w = width * sc;
+    const h = height * sc;
+    // Running average: copy i gets weight 1/(i+1).
+    ctx.globalAlpha = 1 / (i + 1);
+    ctx.drawImage(blurLayer, (width - w) / 2, (height - h) / 2, w, h);
+  }
+  ctx.restore();
 }
 
 // ---- Frame ---------------------------------------------------------------------------------
@@ -443,9 +441,11 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
   const fontPx = Math.max(10, ((style.normalTextSize ?? 66) / 1080) * base);
   const fontWeight = style.fontWeight || 400;
   const textColor = style.activeColor && style.activeColor.startsWith('#') ? style.activeColor : '#F4F4F2';
-  const fontStack = formatCanvasFontStack(style.fontFamily || 'Arial Narrow', style.customFontFamily);
+  const fontStack = formatCanvasFontStack(style.fontFamily || 'Arial', style.customFontFamily);
+  // Horizontal glyph width (100 % = the font as designed; the renderer adds no squeeze of its own).
+  const sx = Math.max(0.5, Math.min(1, (style.textWidthPct ?? 100) / 100));
   const font = `${fontWeight} ${Math.round(fontPx * 10) / 10}px ${fontStack}`;
-  const pitch = fontPx * Math.max(1.05, Math.min(1.8, style.lineSpacing || 1.25));
+  const pitch = fontPx * Math.max(1.05, Math.min(1.8, style.lineSpacing || 1.16));
   const centerY = height * (Math.max(20, Math.min(80, style.verticalPosition ?? 50)) / 100);
 
   // ---- Phrase + timing state -------------------------------------------------------------
@@ -454,17 +454,40 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
   ctx.save();
   ctx.font = font;
   setSpacing(ctx, '0px');
-  const measure = measureWith(ctx, font);
+  const measureRaw = measureWith(ctx, font);
+  const measure = (text: string) => measureRaw(text) * sx;
   const layout = line && phrase.visible ? layoutFor(ctx, line, font, fontPx) : null;
   const tokens = layout?.tokens ?? [];
   const rows = layout?.rows ?? [];
   ctx.restore();
 
-  const beat = line && tokens.length ? computeIlhamBeat(tokens, rows, line.start, t) : 0;
   const glitch = line && tokens.length ? computeIlhamGlitch(tokens, phrase.lineIndex, t) : 0;
-  const pull = computePullBack(tokens, t);
 
-  drawBackground(ctx, width, height, t, opts, beat, pull);
+  let bg: BackgroundResult = { blur: 0, dir: 1 };
+  try {
+    // Cuts land on each phrase and each new lyric row (as in the reference), so the cut timeline
+    // needs the text layout: row start times of every line (computed once, then cached).
+    const rowStarts = () => {
+      const out: number[] = [];
+      ctx.save();
+      ctx.font = font;
+      setSpacing(ctx, '0px');
+      for (const ln of lyrics) {
+        const lay = layoutFor(ctx, ln, font, fontPx);
+        lay.rows.forEach((r, i) => {
+          if (i > 0 && !r.bracket && r.tokenIdx.length) out.push(lay.tokens[r.tokenIdx[0]].start);
+        });
+      }
+      ctx.restore();
+      return out;
+    };
+    bg = drawBackground(ctx, width, height, t, opts, font, rowStarts);
+  } catch (err) {
+    ctx.restore();
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, width, height);
+    if (typeof console !== 'undefined') console.warn('ilham background draw failed', err);
+  }
 
   // ---- Lyrics ------------------------------------------------------------------------------
   let blockBox: WatermarkInkBounds | null = null;
@@ -489,7 +512,7 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
     let priorPt: { x: number; y: number } | null = null;
 
     const exitE = phrase.exitT > 0 ? smoothstep(0, 1, phrase.exitT) : 0;
-    const blockScale = (1 + 0.014 * beat) * (1 + 0.025 * exitE);
+    const blockScale = 1 + 0.025 * exitE;
 
     // Draw into the glitch layer only while a shouted word tears; otherwise straight to the frame.
     const useLayer = glitch > 0.04 && exitE === 0;
@@ -525,7 +548,7 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
       const lastAge = t - tokens[visIdx[visIdx.length - 1]].start;
       const wNow = widthOf(visIdx);
       const wPrev = visIdx.length > 1 ? widthOf(visIdx.slice(0, -1)) : wNow;
-      const rowW = lerp(wPrev, wNow, easeOutCubic(lastAge / 0.2));
+      const rowW = lerp(wPrev, wNow, easeOutCubic(lastAge / 0.12));
       let x = width / 2 - rowW / 2;
       const y = top + rIdx * pitch;
       if (!row.bracket) {
@@ -541,9 +564,12 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
         const blur = Math.max(rev.blur, exitE);
         const sp = getSprite(target, text, font, fontPx, textColor);
         if (sp) {
-          // The landing word settles from 3% larger, centred on itself.
-          const sc = 1 + 0.03 * (1 - rev.alpha);
-          drawWord(target, sp, x + (w - w * sc) / 2, y, alpha, blur, sc);
+          if (rev.smear && rev.smear > 0.02 && exitE === 0) {
+            drawSmearedWord(target, sp, x, y, rev.smear, sx);
+          } else {
+            // The landing word arrives stretched vertically (about its own middle) and blurred.
+            drawWord(target, sp, x, y, alpha, blur, sx, 1 + (rev.stretch ?? 0));
+          }
         }
         if (tok.start === newestStart) newestPt = { x: x + w / 2, y };
         if (tok.start === priorStart) priorPt = { x: x + w / 2, y };
@@ -582,6 +608,13 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
       }
       ctx.restore();
     }
+  }
+
+  // Segment-boundary radial zoom blur over picture + lyrics (the watermark stays crisp on top).
+  try {
+    radialZoomBlur(ctx, width, height, bg.blur, bg.dir);
+  } catch {
+    // ignore: a blur pass must never cost the frame
   }
 
   // Watermark anchor: the full (final) layout box of the current / last phrase, eased between
@@ -639,6 +672,7 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
       block: blockBox,
       followPoint,
       shadow: true,
+      typingProfile: 'ilham',
     });
   }
 }

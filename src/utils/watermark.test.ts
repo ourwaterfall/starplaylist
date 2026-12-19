@@ -55,3 +55,19 @@ test('watermark placement around the lyric block and in the frame', () => {
   const tr = computeWatermarkPlacement({ ...base, position: 'frame-top-right' });
   assert.ok(tr.left + 100 <= 1000 && tr.left > 800 && tr.y < 80);
 });
+
+test('ilham typing profile matches the reference rhythm (~0.15 s/char, solid idle caret)', () => {
+  const text = '@ilhmzhm';
+  const idle = computeTypingState(0.6, text, 'ilham');
+  assert.equal(idle.visibleChars, 0);
+  assert.equal(idle.cursorOn, true, 'caret stays solid while waiting');
+  // 8 characters take 0.96–1.44 s after the 0.8 s wait
+  assert.ok(computeTypingState(0.8 + 0.9, text, 'ilham').visibleChars < 8);
+  assert.equal(computeTypingState(0.8 + 1.45, text, 'ilham').visibleChars, 8);
+  // still fully typed a second later (hold lasts 2.6 s), erasing ~2.7 s after typing
+  assert.equal(computeTypingState(0.8 + 1.45 + 1.0, text, 'ilham').visibleChars, 8);
+  assert.equal(computeTypingState(0.8 + 1.45 + 2.7, text, 'ilham').phase, 'erasing');
+  // the default profile is unchanged
+  assert.equal(computeTypingState(0.1, text).cursorOn, true);
+  assert.equal(computeTypingState(WM_BLINK_HALF_SEC + 0.05, text).cursorOn, false);
+});
