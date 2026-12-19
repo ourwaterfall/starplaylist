@@ -12,7 +12,12 @@ import {
   shouldShowWatermark,
 } from './lyrics';
 import { drawBottomSymbol } from './canvasSymbols';
-import { renderWarpedFullFrame, type FractalWarpFieldContext, type FractalWarpParams } from './fractalWarp';
+import {
+  renderWarpedFullFrame,
+  type FractalWarpFieldContext,
+  type FractalWarpParams,
+  type RenderQuality,
+} from './fractalWarp';
 import { sampleWaveformEnergy } from './playbackClock';
 
 export interface RenderFrameOptions {
@@ -34,6 +39,7 @@ export interface RenderFrameOptions {
   waveformPeaks?: number[];
   previewScale?: number;
   fastSample?: boolean;
+  renderQuality?: RenderQuality;
 }
 
 interface TextInkBox {
@@ -328,7 +334,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     screenSpace: Boolean(style.fractalWarpScreenSpace),
   };
   const shouldWarp = warpParams.enabled && warpParams.magnitude > 0;
-  const previewScale = shouldWarp ? clamp(opts.previewScale ?? 1, 0.4, 1) : 1;
+  const previewScale = shouldWarp ? clamp(opts.previewScale ?? 1, 0.82, 1) : 1;
   const sceneW = previewScale < 0.99 ? Math.max(160, Math.round(width * previewScale)) : width;
   const sceneH = previewScale < 0.99 ? Math.max(160, Math.round(height * previewScale)) : height;
   const sceneRatioX = sceneW / Math.max(1, width);
@@ -1082,6 +1088,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     renderWarpedFullFrame(ctx, width, height, sceneCanvas, scaledFieldCtx, warpParams, {
       fastSample: opts.fastSample,
       blackFlashAlpha: flashAlpha,
+      quality: opts.renderQuality ?? 'preview',
     });
   } else if (flashAlpha > 0.004) {
     ctx.save();

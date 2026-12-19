@@ -46,13 +46,14 @@ export function computeAdaptivePreviewBudget(
     return { scale: 1, minFrameIntervalMs: 0, fastSample: false };
   }
 
-  const clampedPrev = clamp(Number.isFinite(prevScale) ? prevScale : 1, 0.42, 1);
+  const minPreviewScale = 0.82;
+  const clampedPrev = clamp(Number.isFinite(prevScale) ? prevScale : 1, minPreviewScale, 1);
   let nextScale = clampedPrev;
 
   if (lastRenderMs > 34) {
-    nextScale = Math.max(0.42, Number((clampedPrev - 0.18).toFixed(2)));
+    nextScale = Math.max(minPreviewScale, Number((clampedPrev - 0.12).toFixed(2)));
   } else if (lastRenderMs > 18) {
-    nextScale = Math.max(0.55, Number((clampedPrev - 0.1).toFixed(2)));
+    nextScale = Math.max(minPreviewScale, Number((clampedPrev - 0.08).toFixed(2)));
   } else if (lastRenderMs > 0 && lastRenderMs < 9 && clampedPrev < 1) {
     nextScale = Math.min(1, Number((clampedPrev + 0.08).toFixed(2)));
   }
@@ -63,7 +64,7 @@ export function computeAdaptivePreviewBudget(
   return {
     scale: nextScale,
     minFrameIntervalMs,
-    fastSample: nextScale < 0.92 || lastRenderMs > 16,
+    fastSample: nextScale <= minPreviewScale || lastRenderMs > 50,
   };
 }
 

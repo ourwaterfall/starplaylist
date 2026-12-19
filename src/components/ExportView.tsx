@@ -270,6 +270,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
         waveformPeaks: project.waveformPeaks,
         previewScale: 1,
         fastSample: false,
+        renderQuality: 'export',
       });
 
       videoTrack?.requestFrame?.();

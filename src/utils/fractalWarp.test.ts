@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeFractalWarpDisplacement,
+  getCpuFallbackDimensions,
   gradientNoise2D,
   sampleFractalNoise2D,
   type FractalWarpFieldContext,
@@ -29,6 +30,18 @@ const baseCtx: FractalWarpFieldContext = {
   layerScale: 1,
   currentTimeSec: 0,
 };
+
+test('keeps CPU preview warp legible and preserves full output resolution for exports', () => {
+  const preview = getCpuFallbackDimensions(1920, 1080, 'preview');
+  assert.ok(preview.width * preview.height <= 640_000);
+  assert.ok(preview.width * preview.height > 600_000);
+  assert.ok(Math.abs(preview.width / preview.height - 16 / 9) < 0.01);
+
+  assert.deepEqual(getCpuFallbackDimensions(1920, 1080, 'export'), {
+    width: 1920,
+    height: 1080,
+  });
+});
 
 test('produces smooth, deterministic, bounded 2D gradient and fBm noise', () => {
   const a = gradientNoise2D(1.25, 2.5);
