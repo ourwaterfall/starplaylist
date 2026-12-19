@@ -5,6 +5,16 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  applyIndexedWordTimes,
+  planAudioChunks,
+  repairAlignedLines,
+  stitchIndexedChunks,
+  tokenizeLine,
+  type ChunkPlan,
+  type IndexedWordTime,
+} from './src/utils/syncCore.ts';
+import { parseWavHeader, sliceWav } from './src/utils/wavSlice.ts';
 
 dotenv.config();
 
@@ -139,21 +149,22 @@ const LYRICS_ALIGNMENT_SCHEMA = {
           },
           start: {
             type: 'number',
-            description: 'Exact start timestamp in seconds when the first syllable of this line is sung.',
+            description:
+              'Seconds from the very start of THIS audio file (not the original song), millisecond precision (3 decimals, e.g. 12.345), when the first syllable of this line is sung.',
           },
           end: {
             type: 'number',
-            description: 'Exact end timestamp in seconds when the final syllable of this line finishes.',
+            description: 'Seconds from the start of THIS audio file, 3 decimals, when the final syllable of this line stops sounding.',
           },
           words: {
             type: 'array',
-            description: 'Word-level karaoke timestamps tightly aligned inside [start, end].',
+            description: 'One entry per whitespace-separated token of `text`, same order and spelling, timed inside [start, end].',
             items: {
               type: 'object',
               properties: {
-                text: { type: 'string' },
-                start: { type: 'number' },
-                end: { type: 'number' },
+                text: { type: 'string', description: 'The token exactly as written in `text`.' },
+                start: { type: 'number', description: 'Seconds (3 decimals) when this word starts being sung.' },
+                end: { type: 'number', description: 'Seconds (3 decimals) when this word stops being sung (later for held notes).' },
               },
               required: ['text', 'start', 'end'],
             },
@@ -203,85 +214,283 @@ function getReadableApiError(err: unknown): { status: number; message: string } 
   };
 }
 
-function approxSyllables(word: string): number {
-  const c = word.toLowerCase().replace(/[^a-z]/g, '');
-  if (c.length <= 3) return 1;
-  const g = c.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '').match(/[aeiouy]{1,2}/g);
-  return Math.max(1, g ? g.length : 1);
-}
-
+/**
+ * Validate and repair the model's timing JSON: ms vs seconds, string numbers, missing /
+ * misspelt / out-of-order words, words outside their line, overlapping lines, negative or tiny
+ * durations. Words always equal the line's tokens afterwards. See src/utils/syncCore.ts.
+ */
 function postProcessAlignedResult(raw: unknown, durationSec: number) {
   if (!raw || typeof raw !== 'object') return raw;
-  const data = raw as {
-    lines?: Array<{
-      text?: string;
-      section?: string;
-      start?: number;
-      end?: number;
-      words?: Array<{ text?: string; start?: number; end?: number }>;
-    }>;
-    [k: string]: unknown;
-  };
+  const data = raw as { lines?: unknown; [k: string]: unknown };
   if (!Array.isArray(data.lines)) return data;
+  const { lines, report } = repairAlignedLines(data.lines, durationSec);
+  return {
+    ...data,
+    lines: lines.map((l) => ({
+      text: l.text,
+      ...(l.section ? { section: l.section } : {}),
+      start: l.start,
+      end: l.end,
+      words: l.words,
+    })),
+    syncMeta: { repair: report, evenlySpaced: lines.map((l) => l.evenlySpaced) },
+  };
+}
 
-  const sorted = data.lines
-    .map((l) => ({
-      text: String(l.text || '').replace(/\s+/g, ' ').trim(),
-      section: l.section ? String(l.section).trim() : '',
-      start: Number(l.start),
-      end: Number(l.end),
-      words: Array.isArray(l.words) ? l.words : [],
-    }))
-    .filter((l) => l.text.length > 0 && Number.isFinite(l.start) && Number.isFinite(l.end))
-    .sort((a, b) => a.start - b.start);
+/* ------------------------------ Sampling settings & fallbacks ------------------------------ */
 
-  let prevEnd = 0;
-  const cleanedLines = sorted.map((line, i) => {
-    const start = Number(Math.max(prevEnd, Math.min(durationSec - 0.15, Math.max(0, line.start))).toFixed(3));
-    const nextStart = i < sorted.length - 1 ? Math.max(start + 0.18, sorted[i + 1].start) : durationSec;
-    const rawEnd = Math.max(start + 0.18, line.end);
-    const end = Number(Math.min(durationSec, nextStart, rawEnd).toFixed(3));
-    prevEnd = end;
+// Deterministic timing: temperature 0 (+ fixed seed). Override with SYNC_TEMPERATURE; set it to
+// "default" to send no temperature at all. If the API rejects the field we retry without it.
+const SYNC_TEMPERATURE_RAW = process.env.SYNC_TEMPERATURE;
+const SYNC_TEMPERATURE: number | null =
+  SYNC_TEMPERATURE_RAW === undefined ? 0 : SYNC_TEMPERATURE_RAW === 'default' ? null : Number(SYNC_TEMPERATURE_RAW);
 
-    const tokens = line.text.split(/\s+/).filter(Boolean);
-    const hasAlignedWords = line.words.length === tokens.length && line.words.every((w) => Number.isFinite(Number(w.start)) && Number.isFinite(Number(w.end)));
+function syncGenerationConfig(thinking: 'low' | 'medium' | 'high') {
+  return {
+    thinking_level: thinking,
+    seed: 7,
+    ...(SYNC_TEMPERATURE !== null && Number.isFinite(SYNC_TEMPERATURE) ? { temperature: SYNC_TEMPERATURE } : {}),
+  };
+}
 
-    let words: Array<{ text: string; start: number; end: number }>;
-    if (hasAlignedWords) {
-      let wCursor = start;
-      words = line.words.map((w, wIdx) => {
-        const ws = Number(Math.max(wCursor, Math.min(end - 0.03, Number(w.start))).toFixed(3));
-        const rawWe = Number(w.end);
-        const we = Number(
-          (wIdx === tokens.length - 1 ? end : Math.max(ws + 0.03, Math.min(end - 0.02, rawWe))).toFixed(3)
-        );
-        wCursor = we;
-        return { text: tokens[wIdx], start: ws, end: we };
-      });
-    } else {
-      const weights = tokens.map((tok) => approxSyllables(tok) * 1.15 + tok.replace(/[^a-zA-Z0-9]/g, '').length * 0.16);
-      const totalW = weights.reduce((s, x) => s + x, 0) || 1;
-      let wCursor = start;
-      const span = Math.max(0.18, end - start);
-      words = tokens.map((tok, wIdx) => {
-        const ws = Number(wCursor.toFixed(3));
-        const share = (weights[wIdx] / totalW) * span;
-        const we = wIdx === tokens.length - 1 ? end : Number(Math.max(ws + 0.03, wCursor + share).toFixed(3));
-        wCursor = we;
-        return { text: tok, start: ws, end: we };
-      });
+type SyncGenConfig = ReturnType<typeof syncGenerationConfig>;
+
+/**
+ * Run a Gemini call with deterministic sampling; if the model refuses temperature/seed
+ * (temperature is deprecated on the interactions API), retry once without them.
+ */
+async function withSamplingFallback<T>(
+  thinking: 'low' | 'medium' | 'high',
+  make: (generationConfig: Partial<SyncGenConfig> & { thinking_level: 'low' | 'medium' | 'high' }) => Promise<T>
+): Promise<T> {
+  const cfg = syncGenerationConfig(thinking);
+  try {
+    return await make(cfg);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/temperature|seed|generation_config|INVALID_ARGUMENT|\b400\b/i.test(msg)) {
+      console.warn('Retrying Gemini call without temperature/seed:', msg.slice(0, 160));
+      return await make({ thinking_level: thinking });
     }
+    throw err;
+  }
+}
 
+/** Quality requested by the client ('fast' = one pass, 'precise' = + chunked per-word pass). */
+function readQuality(v: unknown): 'fast' | 'precise' {
+  return v === 'fast' ? 'fast' : 'precise';
+}
+
+/* --------------------------------------- LRCLIB ----------------------------------------- */
+
+interface LrclibTrack {
+  id?: number;
+  trackName?: string;
+  artistName?: string;
+  albumName?: string;
+  duration?: number;
+  syncedLyrics?: string | null;
+  plainLyrics?: string | null;
+}
+
+const LRCLIB_UA = 'Cadence lyric video app (https://github.com/ourwaterfall/starplaylist)';
+
+function simpleNorm(s: string): string {
+  return s.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/**
+ * Human-made synced lyrics from LRCLIB (free, no key). Returns the best match that has
+ * syncedLyrics, or one with plain lyrics only, or null. Never throws.
+ */
+async function fetchLrclib(title: string, artist: string): Promise<LrclibTrack | null> {
+  const t = title.trim();
+  const a = artist.trim();
+  if (!t) return null;
+  const params = new URLSearchParams({ track_name: t });
+  if (a && !/^unknown artist$/i.test(a)) params.set('artist_name', a);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const resp = await fetch(`https://lrclib.net/api/search?${params.toString()}`, {
+      headers: { 'User-Agent': LRCLIB_UA, Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!resp.ok) return null;
+    const list = (await resp.json()) as LrclibTrack[];
+    if (!Array.isArray(list) || list.length === 0) return null;
+    const nt = simpleNorm(t);
+    const na = simpleNorm(a);
+    const scored = list
+      .filter((x) => x && (x.syncedLyrics || x.plainLyrics))
+      .map((x) => {
+        const xt = simpleNorm(x.trackName || '');
+        const xa = simpleNorm(x.artistName || '');
+        let score = 0;
+        if (xt === nt) score += 3;
+        else if (xt.includes(nt) || nt.includes(xt)) score += 1.5;
+        if (na && (xa === na || xa.includes(na) || na.includes(xa))) score += 2;
+        if (x.syncedLyrics) score += 1;
+        return { x, score };
+      })
+      .sort((p, q) => q.score - p.score);
+    const best = scored[0];
+    if (!best || best.score < 3) return null;
+    const x = best.x;
     return {
-      text: line.text,
-      section: line.section || undefined,
-      start,
-      end,
-      words,
+      id: x.id,
+      trackName: x.trackName,
+      artistName: x.artistName,
+      albumName: x.albumName,
+      duration: x.duration,
+      syncedLyrics: typeof x.syncedLyrics === 'string' ? x.syncedLyrics.slice(0, 60000) : null,
+      plainLyrics: typeof x.plainLyrics === 'string' ? x.plainLyrics.slice(0, 30000) : null,
     };
+  } catch (err) {
+    console.warn('LRCLIB lookup skipped:', err instanceof Error ? err.message : String(err));
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* ------------------------- Indexed, chunked word-level sync (Gemini) ------------------------ */
+
+const WORD_SYNC_SCHEMA = {
+  type: 'object',
+  properties: {
+    words: {
+      type: 'array',
+      description: 'Every listed word that is audibly sung in THIS audio, in order. Omit words not sung in this audio.',
+      items: {
+        type: 'object',
+        properties: {
+          i: { type: 'integer', description: 'The word number from the numbered list.' },
+          s: { type: 'integer', description: 'Start in integer MILLISECONDS from the start of this audio file.' },
+          e: { type: 'integer', description: 'End in integer MILLISECONDS from the start of this audio file (later for held notes).' },
+        },
+        required: ['i', 's', 'e'],
+      },
+    },
+  },
+  required: ['words'],
+} as const;
+
+function buildWordSyncPrompt(params: {
+  numbered: string;
+  chunk: ChunkPlan;
+  totalSec: number;
+  isChunked: boolean;
+}): string {
+  const { numbered, chunk, totalSec, isChunked } = params;
+  const len = chunk.endSec - chunk.startSec;
+  return [
+    `You are given ${isChunked ? `a ${len.toFixed(2)} s excerpt (from ${chunk.startSec.toFixed(2)} s to ${chunk.endSec.toFixed(2)} s) of a ${totalSec.toFixed(2)} s song` : `a ${len.toFixed(2)} s audio file`} and its lyrics as a numbered word list.`,
+    'Task: forced alignment. For every listed word that is sung in THIS audio, give the exact moment its first sound starts (s) and the moment it stops sounding (e), in INTEGER MILLISECONDS measured from the start of THIS audio file (0 = first sample of this file).',
+    'Rules:',
+    '1. Listen to the vocals; do NOT spread words evenly and do NOT guess from tempo. Fast rap syllables, pauses, breaths and syncopation must show in the times.',
+    '2. Times strictly increase with i. A word never starts before the previous word started.',
+    '3. Held / sustained notes: e is when the note actually stops (can be seconds later).',
+    '4. Words in [brackets] or (parentheses) are backing vocals; time them where the backing voice sings them.',
+    '5. Repeated words: use their order in the list to tell repeats apart.',
+    `6. Every s and e must be between 0 and ${Math.round(len * 1000)}.`,
+    isChunked ? '7. Only return words sung inside this excerpt; a word cut by the excerpt edge may be omitted.' : '7. Return every listed word you can hear.',
+    '',
+    'Numbered lyric words (i: word), lines separated by "/":',
+    numbered,
+  ].join('\n');
+}
+
+/**
+ * Time every word of known lyrics with Gemini. Long WAVs are sent in overlapping chunks (60 s
+ * with 6 s overlap) and stitched; output is validated, repaired and interpolated.
+ * Returns null when nothing usable came back (callers fall back to the line-level pass).
+ */
+async function geminiWordSync(params: {
+  audio: Buffer;
+  mimeType: string;
+  lines: Array<{ text: string; section?: string; start?: number; end?: number }>;
+  durationSec: number;
+  quality: 'fast' | 'precise';
+  onProgress?: (done: number, total: number) => void;
+}) {
+  const { audio, mimeType, lines, durationSec, quality } = params;
+  const tokens: string[] = [];
+  const lineOfWord: number[] = [];
+  lines.forEach((l, li) => {
+    for (const t of tokenizeLine(l.text)) {
+      tokens.push(t);
+      lineOfWord.push(li);
+    }
+  });
+  if (tokens.length === 0) return null;
+  let numbered = '';
+  tokens.forEach((t, i) => {
+    numbered += `${i}: ${t}${i < tokens.length - 1 && lineOfWord[i + 1] !== lineOfWord[i] ? ' /' : ''}\n`;
   });
 
-  return { ...data, lines: cleanedLines };
+  const wav = mimeType === 'audio/wav' ? parseWavHeader(new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength)) : null;
+  const plans = wav && quality === 'precise' ? planAudioChunks(durationSec, 60, 6) : [{ index: 0, startSec: 0, endSec: durationSec }];
+  const chunked = plans.length > 1;
+
+  const runChunk = async (plan: ChunkPlan): Promise<IndexedWordTime[]> => {
+    const data = chunked
+      ? Buffer.from(sliceWav(new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength), plan.startSec, plan.endSec)).toString('base64')
+      : audio.toString('base64');
+    const interaction = await runWithRetry(() =>
+      withSamplingFallback(quality === 'precise' ? 'high' : 'low', (generation_config) =>
+        ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction:
+            'You are a forced-alignment engine for sung vocals. You output only JSON matching the schema, with millisecond word timings measured from the start of the given audio.',
+          input: [
+            { type: 'audio', data, mime_type: chunked ? 'audio/wav' : mimeType },
+            { type: 'text', text: buildWordSyncPrompt({ numbered, chunk: plan, totalSec: durationSec, isChunked: chunked }) },
+          ],
+          generation_config,
+          response_format: { type: 'text', mime_type: 'application/json', schema: WORD_SYNC_SCHEMA },
+          store: false,
+        })
+      )
+    );
+    const text = interaction.output_text;
+    if (!text) return [];
+    try {
+      const parsed = JSON.parse(sanitizeJsonString(text)) as { words?: IndexedWordTime[] };
+      return Array.isArray(parsed.words) ? parsed.words : [];
+    } catch {
+      return [];
+    }
+  };
+
+  // Two chunks at a time keeps latency down without tripping free-tier rate limits.
+  const results: Array<{ plan: ChunkPlan; words: IndexedWordTime[] }> = [];
+  let done = 0;
+  for (let k = 0; k < plans.length; k += 2) {
+    const batch = plans.slice(k, k + 2);
+    const out = await Promise.all(
+      batch.map(async (plan) => {
+        try {
+          return { plan, words: await runChunk(plan) };
+        } catch (err) {
+          console.warn(`Word sync chunk ${plan.index} failed:`, err instanceof Error ? err.message : String(err));
+          return { plan, words: [] as IndexedWordTime[] };
+        }
+      })
+    );
+    results.push(...out);
+    done += batch.length;
+    params.onProgress?.(done, plans.length);
+  }
+  const times = stitchIndexedChunks(results, tokens.length, durationSec);
+  const found = times.filter(Boolean).length;
+  if (found < Math.max(1, Math.ceil(tokens.length * 0.3))) return null;
+  const fallbackLines = lines.map((l) => ({ text: l.text, section: l.section, start: Number(l.start) || 0, end: Number(l.end) || 0 }));
+  const { lines: repaired, report } = applyIndexedWordTimes(fallbackLines, times, durationSec);
+  return {
+    lines: repaired.map((l) => ({ text: l.text, ...(l.section ? { section: l.section } : {}), start: l.start, end: l.end, words: l.words })),
+    syncMeta: { repair: report, evenlySpaced: repaired.map((l) => l.evenlySpaced), wordsTimedByModel: found, totalWords: tokens.length, chunks: plans.length },
+  };
 }
 
 async function runWithRetry<T>(fn: () => Promise<T>, attempts = 2): Promise<T> {
@@ -420,6 +629,7 @@ function buildAlignmentPromptLines(params: {
   energySummaryText: string;
   verbatimTranscript: string;
   webVerifiedNotes?: string;
+  officialLyrics?: string;
 }): string[] {
   const {
     durationSec,
@@ -430,6 +640,7 @@ function buildAlignmentPromptLines(params: {
     energySummaryText,
     verbatimTranscript,
     webVerifiedNotes,
+    officialLyrics,
   } = params;
 
   return [
@@ -442,20 +653,74 @@ function buildAlignmentPromptLines(params: {
     webVerifiedNotes
       ? `\nWeb-verified song identity & official lyric reference:\n"""\n${webVerifiedNotes.slice(0, 6500)}\n"""\nUse this reference to confirm exact spelling, slang, song title, artist, album, and BPM — ONLY include lines actually sung in THIS audio clip in the exact order heard.`
       : '',
+    officialLyrics
+      ? `\nOfficial lyrics from LRCLIB (human-made; spellings to prefer, but only lines actually sung in THIS clip, in the order heard):\n"""\n${officialLyrics.slice(0, 6000)}\n"""`
+      : '',
     verbatimTranscript
       ? `\nVerbatim vocal transcript from this exact audio:\n"""\n${verbatimTranscript}\n"""\nReconcile minor mishearings against the web-verified lyrics if provided, while strictly honoring every sung word, ad-lib, repeated hook, or skipped verse in the audio.`
       : '\nListen closely to transcribe every sung lyric line accurately, including repeated choruses, ad-libs, contractions, and vocal hooks.',
-    '\nTiming precision rules (CRITICAL — broadcast karaoke grade):',
-    `1. Every timestamp MUST be a decimal number in seconds strictly between 0.00 and ${durationSec.toFixed(2)}.`,
-    '2. Detect real instrumental intros, interludes, drops, beats, and outros — NEVER start lyrics at 0.00 unless singing literally begins at 0.00.',
-    '3. Anchor each line `start` to the EXACT millisecond the first consonant/vowel of that phrase is sung (cross-check against the 25ms vocal-band phrase windows and onset markers!).',
-    '4. Anchor each line `end` to when the final sung syllable finishes decaying.',
-    '5. Never overlap lines: line[i].start MUST be >= line[i-1].end.',
-    '6. Break long sung lines into punchy natural rhythmic phrases (2–7 words) so lyric video timing feels tight and musical.',
-    '7. Provide EXACT word-by-word `words` timestamps strictly matching the words in `line.text` — account for held notes, breaths, pauses, syncopation, and fast rap/pop syllables rather than uniform spacing!',
-    '8. Do NOT drift later or earlier across verses/choruses — continuously re-anchor to the actual vocals and phrase boundaries in the audio.',
-    '9. Identify the actual song title and artist if confidently recognized (`isIdentified: true` only when certain).',
+    '\nTiming rules (karaoke grade — every number is checked against the waveform):',
+    `1. All times are SECONDS measured from the first sample of THIS audio file (not the original full song), with millisecond precision (3 decimals, e.g. 12.345), strictly between 0.000 and ${durationSec.toFixed(3)}.`,
+    '2. Detect real instrumental intros, drops and outros — never start lyrics at 0.000 unless singing literally begins at 0.000.',
+    '3. Line `start` = the moment the first consonant/vowel of the line is heard (use the vocal-band phrase windows and onset markers as hints). Line `end` = when its last syllable stops sounding.',
+    '4. Lines never overlap: line[i].start >= line[i-1].end. Times always increase.',
+    '5. Break long sung lines into natural rhythmic phrases (2–7 words).',
+    '6. `words` must list every whitespace-separated token of `text`, same order and spelling, one entry each. Time each word where it is actually sung: fast rap syllables, breaths, pauses, syncopation and held notes must show. NEVER space words evenly or derive them from the tempo.',
+    '7. Held / sustained notes ("OOOHHH", "MEEE"): the word ends when the note stops, not when the next word starts.',
+    '8. Backing vocals / ad-libs go in [brackets] inside the line where they are heard; repeated hooks are written out each time they are sung.',
+    '9. Re-anchor on every phrase: no drift later or earlier across verses and choruses.',
+    '10. Identify the actual song title and artist if confidently recognized (`isIdentified: true` only when certain).',
   ].filter(Boolean);
+}
+
+/**
+ * After the identify+align pass: fetch LRCLIB synced lyrics (human line anchors, applied on the
+ * client) and, in Precise mode, re-time every word with the indexed / chunked word-sync pass.
+ */
+async function finishWithLrclibAndWordSync(params: {
+  parsed: unknown;
+  titleHint: string;
+  artistHint: string;
+  audio: Buffer;
+  mimeType: string;
+  durationSec: number;
+  quality: 'fast' | 'precise';
+  knownLrclib?: LrclibTrack | null;
+  onStage?: (label: string, progress: number) => void;
+}): Promise<{ result: unknown; lrclib: LrclibTrack | null }> {
+  const data = (params.parsed && typeof params.parsed === 'object' ? params.parsed : {}) as {
+    title?: string;
+    artist?: string;
+    isIdentified?: boolean;
+    lines?: Array<{ text: string; section?: string; start: number; end: number }>;
+    [k: string]: unknown;
+  };
+  const title = params.titleHint || (data.isIdentified ? String(data.title || '') : '');
+  const artist = params.artistHint || (data.isIdentified ? String(data.artist || '') : '');
+  const lrclibPromise = params.knownLrclib !== undefined && params.knownLrclib !== null
+    ? Promise.resolve(params.knownLrclib)
+    : title
+      ? fetchLrclib(title, artist)
+      : Promise.resolve(null);
+
+  let result: unknown = data;
+  if (params.quality === 'precise' && Array.isArray(data.lines) && data.lines.length > 0) {
+    params.onStage?.('Fine-timing every word against the vocals', 90);
+    try {
+      const synced = await geminiWordSync({
+        audio: params.audio,
+        mimeType: params.mimeType,
+        lines: data.lines,
+        durationSec: params.durationSec,
+        quality: 'precise',
+      });
+      if (synced) result = { ...data, lines: synced.lines, syncMeta: { ...(data.syncMeta as object), wordSync: synced.syncMeta } };
+    } catch (err) {
+      console.warn('Word-sync pass skipped:', err instanceof Error ? err.message : String(err));
+    }
+  }
+  const lrclib = await lrclibPromise;
+  return { result, lrclib };
 }
 
 const app = express();
@@ -538,33 +803,33 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     });
 
     const alignmentInteraction = await runWithRetry(() =>
-      ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction:
-          'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
-          'Your word-level timestamps are famous for zero drift and exact syllable onset synchronization against the raw audio waveform. ' +
-          'Always respond with valid JSON conforming strictly to the provided schema.',
-        input: [
-          {
-            type: 'audio',
-            data: base64Audio,
-            mime_type: mimeType,
-          },
-          {
+      withSamplingFallback('high', (generation_config) =>
+        ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction:
+            'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
+            'Your word-level timestamps are famous for zero drift and exact syllable onset synchronization against the raw audio waveform. ' +
+            'Always respond with valid JSON conforming strictly to the provided schema.',
+          input: [
+            {
+              type: 'audio',
+              data: base64Audio,
+              mime_type: mimeType,
+            },
+            {
+              type: 'text',
+              text: promptLines.join('\n'),
+            },
+          ],
+          generation_config,
+          response_format: {
             type: 'text',
-            text: promptLines.join('\n'),
+            mime_type: 'application/json',
+            schema: LYRICS_ALIGNMENT_SCHEMA,
           },
-        ],
-        generation_config: {
-          thinking_level: 'high',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: LYRICS_ALIGNMENT_SCHEMA,
-        },
-        store: false,
-      })
+          store: false,
+        })
+      )
     );
 
     const rawOutput = alignmentInteraction.output_text;
@@ -581,8 +846,20 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       return;
     }
 
+    const quality = readQuality(req.body.quality);
+    const finished = await finishWithLrclibAndWordSync({
+      parsed,
+      titleHint,
+      artistHint,
+      audio: file.buffer,
+      mimeType,
+      durationSec,
+      quality,
+    });
+
     res.json({
-      result: parsed,
+      result: finished.result,
+      lrclib: finished.lrclib,
       stageUsed,
       hasVerbatimPass: stageUsed === 'two_stage_transcribe_plus_alignment',
     });
@@ -853,6 +1130,10 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       progress: 74,
     });
 
+    // Human-made lyrics from LRCLIB when the user told us the song (anchors are applied later).
+    const quality = readQuality(req.body.quality);
+    const earlyLrclib = titleHint ? await fetchLrclib(titleHint, artistHint) : null;
+
     const alignPromptLines = buildAlignmentPromptLines({
       durationSec,
       fileName,
@@ -862,10 +1143,11 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       energySummaryText,
       verbatimTranscript,
       webVerifiedNotes,
+      officialLyrics: earlyLrclib?.plainLyrics || undefined,
     });
 
     const alignStream = await runWithRetry(() =>
-      ai.interactions.create({
+      withSamplingFallback('high', (generation_config) => ai.interactions.create({
         model: 'gemini-helium',
         system_instruction:
           'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
@@ -882,9 +1164,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
             text: alignPromptLines.join('\n'),
           },
         ],
-        generation_config: {
-          thinking_level: 'high',
-        },
+        generation_config,
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -892,7 +1172,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         },
         stream: true,
         store: false,
-      })
+      }))
     );
 
     const outputParts: string[] = [];
@@ -963,15 +1243,31 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       return;
     }
 
+    const finished = await finishWithLrclibAndWordSync({
+      parsed,
+      titleHint,
+      artistHint,
+      audio: file.buffer,
+      mimeType,
+      durationSec,
+      quality,
+      knownLrclib: earlyLrclib,
+      onStage: (label, progress) => sendEvent('stage', { step: 'align', status: 'active', label, progress }),
+    });
+    if (clientClosed) return;
+
     sendEvent('stage', {
       step: 'align',
       status: 'done',
-      label: 'Precision word-level timing complete',
+      label: finished.lrclib?.syncedLyrics
+        ? 'Word timing complete · human line timing found on LRCLIB'
+        : 'Precision word-level timing complete',
       progress: 98,
     });
 
     sendEvent('result', {
-      result: parsed,
+      result: finished.result,
+      lrclib: finished.lrclib,
       stageUsed,
       sources: Array.from(seenUrls.values()),
       searchQueries: Array.from(seenQueries.values()),
@@ -989,7 +1285,19 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
   }
 });
 
-// Refine timing for user-edited lyrics against uploaded audio
+// LRCLIB lookup for the client (Re-sync of an existing project).
+app.get('/api/lrclib', async (req, res) => {
+  const title = String(req.query.title || '').trim().slice(0, 160);
+  const artist = String(req.query.artist || '').trim().slice(0, 160);
+  if (!title) {
+    res.status(400).json({ error: 'title is required' });
+    return;
+  }
+  res.json({ track: await fetchLrclib(title, artist) });
+});
+
+// Re-time user-edited lyrics against the uploaded audio: indexed per-word sync (chunked for long
+// songs in Precise mode), with the older line-level pass as a fallback, plus LRCLIB anchors.
 app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
   try {
     if (!process.env.GEMINI_API_KEY) {
@@ -1001,6 +1309,9 @@ app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
     const lyricsText = String(req.body.lyricsText || '').trim().slice(0, 15000);
     const durationSec = Math.max(1, Math.min(7200, Number(req.body.durationSec) || 180));
     const fileName = String(req.body.fileName || file?.originalname || 'track').slice(0, 200);
+    const quality = readQuality(req.body.quality);
+    const titleHint = String(req.body.titleHint || '').trim().slice(0, 160);
+    const artistHint = String(req.body.artistHint || '').trim().slice(0, 160);
 
     if (!file || !file.buffer) {
       res.status(400).json({ error: 'Attach the track audio to re-sync lyric timing.' });
@@ -1012,46 +1323,66 @@ app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
     }
 
     const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
-    const base64Audio = file.buffer.toString('base64');
-
-    const interaction = await runWithRetry(() =>
-      ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction:
-          'You are a precision lyric alignment specialist. Keep the user-provided lyric lines verbatim in the exact order given, and snap every line and word start/end timestamp precisely to when each syllable is sung in the audio.',
-        input: [
-          {
-            type: 'audio',
-            data: base64Audio,
-            mime_type: mimeType,
-          },
-          {
-            type: 'text',
-            text:
-              `Audio duration: ${durationSec.toFixed(2)} seconds.\n` +
-              `Preserve these exact lines and compute ultra-accurate [start, end] line and word timestamps inside [0, ${durationSec.toFixed(2)}]:\n\n` +
-              lyricsText,
-          },
-        ],
-        generation_config: {
-          thinking_level: 'high',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: LYRICS_ALIGNMENT_SCHEMA,
-        },
-        store: false,
-      })
-    );
-
-    const rawOutput = interaction.output_text;
-    if (!rawOutput) {
-      res.status(502).json({ error: 'Empty response while refining timing.' });
-      return;
+    // Current line timing (if sent) is the fallback for words the model could not place.
+    let knownLines: Array<{ text: string; section?: string; start?: number; end?: number }> = lyricsText
+      .split(/\r?\n/)
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .map((text) => ({ text }));
+    try {
+      const lj = JSON.parse(String(req.body.linesJson || 'null')) as Array<{ text?: string; section?: string; start?: number; end?: number }> | null;
+      if (Array.isArray(lj) && lj.length > 0) {
+        knownLines = lj
+          .filter((l) => l && typeof l.text === 'string' && l.text.trim())
+          .slice(0, 300)
+          .map((l) => ({ text: String(l.text).trim(), section: l.section ? String(l.section) : undefined, start: Number(l.start), end: Number(l.end) }));
+      }
+    } catch {
+      /* ignore malformed linesJson */
     }
-    const parsed = postProcessAlignedResult(JSON.parse(sanitizeJsonString(rawOutput)), durationSec);
-    res.json({ result: parsed });
+
+    const lrclibPromise = titleHint ? fetchLrclib(titleHint, artistHint) : Promise.resolve(null);
+
+    let result: unknown = null;
+    try {
+      result = await geminiWordSync({ audio: file.buffer, mimeType, lines: knownLines, durationSec, quality });
+    } catch (err) {
+      console.warn('Indexed word sync failed, using line-level pass:', err instanceof Error ? err.message : String(err));
+    }
+
+    if (!result) {
+      const base64Audio = file.buffer.toString('base64');
+      const interaction = await runWithRetry(() =>
+        withSamplingFallback('high', (generation_config) =>
+          ai.interactions.create({
+            model: 'gemini-helium',
+            system_instruction:
+              'You are a precision lyric alignment specialist. Keep the user-provided lyric lines verbatim in the exact order given, and time every line and word where it is actually sung in the audio.',
+            input: [
+              { type: 'audio', data: base64Audio, mime_type: mimeType },
+              {
+                type: 'text',
+                text:
+                  `Audio duration: ${durationSec.toFixed(3)} seconds.\n` +
+                  'Keep these exact lines. Give line and word start/end in SECONDS from the start of this audio file with millisecond precision (3 decimals). ' +
+                  'One word entry per whitespace-separated token, same order and spelling. Never space words evenly; held notes end when the note stops.\n\n' +
+                  knownLines.map((l) => l.text).join('\n'),
+              },
+            ],
+            generation_config,
+            response_format: { type: 'text', mime_type: 'application/json', schema: LYRICS_ALIGNMENT_SCHEMA },
+            store: false,
+          })
+        )
+      );
+      const rawOutput = interaction.output_text;
+      if (!rawOutput) {
+        res.status(502).json({ error: 'Empty response while refining timing.' });
+        return;
+      }
+      result = postProcessAlignedResult(JSON.parse(sanitizeJsonString(rawOutput)), durationSec);
+    }
+    res.json({ result, lrclib: await lrclibPromise, quality });
   } catch (err) {
     const { status, message } = getReadableApiError(err);
     console.error('Refine timing API error:', message);

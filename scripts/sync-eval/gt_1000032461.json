@@ -1,0 +1,107 @@
+{
+ "clip": "1000032461-8184b415f775",
+ "song": "flashlight clip",
+ "source": "Human-made: time each word first appears on screen in the reference lyric video (read from frames at 10 fps, so +-50 ms quantisation). Word end times unknown.",
+ "lines": [
+  {
+   "text": "you're my flash",
+   "words": [
+    {
+     "text": "you're",
+     "start": 1.4,
+     "reliable": true
+    },
+    {
+     "text": "my",
+     "start": 1.6,
+     "reliable": true
+    },
+    {
+     "text": "flash",
+     "start": 1.85,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "OOOHHHH",
+   "words": [
+    {
+     "text": "OOOHHHH",
+     "start": 2.6,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "i got all i need",
+   "words": [
+    {
+     "text": "i",
+     "start": 4.95,
+     "reliable": true
+    },
+    {
+     "text": "got",
+     "start": 5.2,
+     "reliable": true
+    },
+    {
+     "text": "all",
+     "start": 5.5,
+     "reliable": true
+    },
+    {
+     "text": "i",
+     "start": 5.7,
+     "reliable": true
+    },
+    {
+     "text": "need",
+     "start": 6.0,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "when i got",
+   "words": [
+    {
+     "text": "when",
+     "start": 6.2,
+     "reliable": true
+    },
+    {
+     "text": "i",
+     "start": 6.4,
+     "reliable": true
+    },
+    {
+     "text": "got",
+     "start": 6.6,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "you and i",
+   "words": [
+    {
+     "text": "you",
+     "start": 6.8,
+     "reliable": true
+    },
+    {
+     "text": "and",
+     "start": 6.9,
+     "reliable": true
+    },
+    {
+     "text": "i",
+     "start": 7.2,
+     "reliable": true
+    }
+   ]
+  }
+ ]
+}

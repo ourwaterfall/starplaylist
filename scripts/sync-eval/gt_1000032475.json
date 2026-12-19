@@ -1,0 +1,269 @@
+{
+ "clip": "1000032475-04c54b123d8f",
+ "song": "rap clip (Btchs ain't sht ...)",
+ "source": "torchaudio MMS_FA forced alignment (CPU); words with score < 0.05 marked unreliable and not scored. Cross-checked against on-screen word reveals in the reference video (ink rise events, 25 fps).",
+ "onscreenRevealEvents": [
+  0.56,
+  0.84,
+  1.2,
+  1.84,
+  2.04,
+  2.32,
+  2.6,
+  2.68,
+  2.76,
+  3.36,
+  3.6,
+  4.08,
+  4.2,
+  4.36,
+  5.16,
+  5.92,
+  6.16,
+  6.48,
+  6.84,
+  7.24,
+  7.48,
+  7.6,
+  8.28,
+  8.8,
+  8.96,
+  9.16,
+  10.12,
+  10.52,
+  10.72,
+  10.88,
+  11.56,
+  12.12,
+  12.32,
+  12.56
+ ],
+ "lines": [
+  {
+   "text": "Btchs ain't sht",
+   "words": [
+    {
+     "text": "Btchs",
+     "start": 0.4,
+     "end": 0.801,
+     "reliable": true
+    },
+    {
+     "text": "ain't",
+     "start": 0.881,
+     "end": 1.061,
+     "reliable": true
+    },
+    {
+     "text": "sht",
+     "start": 1.181,
+     "end": 1.502,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "and they ain't saying nothing",
+   "words": [
+    {
+     "text": "and",
+     "start": 1.642,
+     "end": 1.822,
+     "reliable": true
+    },
+    {
+     "text": "they",
+     "start": 1.822,
+     "end": 1.902,
+     "reliable": true
+    },
+    {
+     "text": "ain't",
+     "start": 2.062,
+     "end": 2.262,
+     "reliable": true
+    },
+    {
+     "text": "saying",
+     "start": 2.362,
+     "end": 2.683,
+     "reliable": true
+    },
+    {
+     "text": "nothing",
+     "start": 2.763,
+     "end": 3.183,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "A hundred mthafckas",
+   "words": [
+    {
+     "text": "A",
+     "start": 3.444,
+     "end": 3.464,
+     "reliable": true
+    },
+    {
+     "text": "hundred",
+     "start": 3.564,
+     "end": 3.904,
+     "reliable": true
+    },
+    {
+     "text": "mthafckas",
+     "start": 3.964,
+     "end": 4.705,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "can't tell me nothing",
+   "words": [
+    {
+     "text": "can't",
+     "start": 4.765,
+     "end": 5.065,
+     "reliable": true
+    },
+    {
+     "text": "tell",
+     "start": 5.145,
+     "end": 5.486,
+     "reliable": true
+    },
+    {
+     "text": "me",
+     "start": 5.606,
+     "end": 5.726,
+     "reliable": true
+    },
+    {
+     "text": "nothing",
+     "start": 5.946,
+     "end": 6.387,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "I beez in the trap",
+   "words": [
+    {
+     "text": "I",
+     "start": 6.667,
+     "end": 6.687,
+     "reliable": false
+    },
+    {
+     "text": "beez",
+     "start": 6.807,
+     "end": 7.187,
+     "reliable": true
+    },
+    {
+     "text": "in",
+     "start": 7.267,
+     "end": 7.388,
+     "reliable": true
+    },
+    {
+     "text": "the",
+     "start": 7.388,
+     "end": 7.448,
+     "reliable": false
+    },
+    {
+     "text": "trap",
+     "start": 7.548,
+     "end": 7.828,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "be-beez in the trap",
+   "words": [
+    {
+     "text": "be-beez",
+     "start": 8.008,
+     "end": 8.789,
+     "reliable": true
+    },
+    {
+     "text": "in",
+     "start": 8.849,
+     "end": 8.969,
+     "reliable": true
+    },
+    {
+     "text": "the",
+     "start": 9.129,
+     "end": 9.31,
+     "reliable": true
+    },
+    {
+     "text": "trap",
+     "start": 9.39,
+     "end": 9.93,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "I beez in the trap",
+   "words": [
+    {
+     "text": "I",
+     "start": 9.97,
+     "end": 9.99,
+     "reliable": false
+    },
+    {
+     "text": "beez",
+     "start": 10.01,
+     "end": 10.411,
+     "reliable": true
+    },
+    {
+     "text": "in",
+     "start": 10.471,
+     "end": 10.591,
+     "reliable": true
+    },
+    {
+     "text": "the",
+     "start": 10.591,
+     "end": 10.651,
+     "reliable": false
+    },
+    {
+     "text": "trap",
+     "start": 10.731,
+     "end": 10.991,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "be-beez in",
+   "words": [
+    {
+     "text": "be-beez",
+     "start": 11.212,
+     "end": 11.992,
+     "reliable": true
+    },
+    {
+     "text": "in",
+     "start": 12.052,
+     "end": 12.172,
+     "reliable": true
+    }
+   ]
+  }
+ ]
+}

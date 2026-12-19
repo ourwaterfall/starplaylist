@@ -34,8 +34,17 @@ export interface SearchSourceItem {
   title?: string;
 }
 
+export interface LrclibTrackPayload {
+  trackName?: string;
+  artistName?: string;
+  syncedLyrics?: string | null;
+  plainLyrics?: string | null;
+}
+
 export interface StreamResultEnvelope {
   result?: TranscriptionResultPayload;
+  /** Human-made LRCLIB lyrics for the identified song (line anchors), when found. */
+  lrclib?: LrclibTrackPayload | null;
   sources?: SearchSourceItem[];
   stageUsed?: string;
   thoughtSummary?: string;
