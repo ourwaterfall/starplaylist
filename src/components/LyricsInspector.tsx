@@ -21,6 +21,7 @@ import type {
   LyricProject,
   LyricStyleConfig,
   WatermarkMode,
+  WatermarkMotionBlurDirection,
   WatermarkPosition,
 } from '../types/studio';
 import { ANIMATION_STYLES, COLOR_COMBINATIONS, FONT_OPTIONS, SYMBOL_OPTIONS } from '../data/presets';
@@ -220,7 +221,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 
   const autoInvertOn = style.autoInvertEnabled !== false;
   const invertMode: InvertMode = style.invertMode ?? 'word';
-  const normalSize = style.normalTextSize ?? style.fontSize ?? 56;
+  const normalSize = style.normalTextSize ?? style.fontSize ?? 110;
   const bigWordSize = style.bigWordSize ?? 74;
   const flashEnabled = Boolean(style.blackFlashEnabled);
   const flashIntensity = style.blackFlashIntensity ?? 72;
@@ -228,6 +229,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const wmMode: WatermarkMode = style.watermarkMode ?? 'off';
   const wmPosition: WatermarkPosition = style.watermarkPosition ?? 'near-auto';
   const wmMotion = style.watermarkMotion !== false;
+  const wmMotionIntensity = style.watermarkMotionIntensity ?? 100;
+  const wmEveryLines = style.watermarkEveryLines ?? 3;
   const wmOpacity = style.watermarkOpacity ?? 55;
   const wmSize = style.watermarkSize ?? 18;
   const textSheen = Boolean(style.textSheen);
@@ -975,6 +978,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     <option value="always">Always</option>
                     <option value="big">Big words only</option>
                     <option value="normal">Normal words only</option>
+                    <option value="every">Every N lines</option>
                     <option value="random">Random (1–6 lines)</option>
                   </select>
                 </div>
@@ -999,6 +1003,28 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               </div>
 
+              {wmMode === 'every' && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px]">
+                    <label htmlFor="watermark-every-lines" className="text-[var(--text-muted)]">Repeat every</label>
+                    <span className="font-mono-time text-[var(--text-secondary)]">
+                      {wmEveryLines} {wmEveryLines === 1 ? 'line' : 'lines'}
+                    </span>
+                  </div>
+                  <input
+                    id="watermark-every-lines"
+                    type="range"
+                    aria-label="Watermark frequency in lyric lines"
+                    min={1}
+                    max={6}
+                    step={1}
+                    value={wmEveryLines}
+                    onChange={(e) => onUpdateStyle({ watermarkEveryLines: Number(e.target.value) })}
+                    className="w-full studio-slider"
+                  />
+                </div>
+              )}
+
               {wmMode !== 'off' && (
                 <div className="space-y-2.5 pt-0.5">
                   <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
@@ -1011,6 +1037,23 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       className="accent-[var(--accent)] w-4 h-4 rounded"
                     />
                   </label>
+                  {wmMotion && (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Slide intensity</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">{wmMotionIntensity}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Watermark smooth movement intensity"
+                        min={0}
+                        max={100}
+                        value={wmMotionIntensity}
+                        onChange={(e) => onUpdateStyle({ watermarkMotionIntensity: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
                       <div className="flex justify-between text-[11px]">
@@ -1046,6 +1089,96 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               )}
             </div>
+
+            {style.animationStyle === 'boxed-narrow' && (
+              <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
+                <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
+                  <span>Brat Lyrics v1 motion blur</span>
+                  <input
+                    type="checkbox"
+                    aria-label="Enable Brat Lyrics v1 motion blur"
+                    checked={Boolean(style.boxedNarrowMotionBlurEnabled)}
+                    onChange={(e) => onUpdateStyle({ boxedNarrowMotionBlurEnabled: e.target.checked })}
+                    className="accent-[var(--accent)] w-4 h-4 rounded"
+                  />
+                </label>
+                {style.boxedNarrowMotionBlurEnabled && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="text-[var(--text-muted)]">Blur</span>
+                          <span className="font-mono-time text-[var(--text-secondary)]">{style.boxedNarrowMotionBlur ?? 42}</span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Brat Lyrics motion blur intensity"
+                          min={0}
+                          max={100}
+                          value={style.boxedNarrowMotionBlur ?? 42}
+                          onChange={(e) => onUpdateStyle({ boxedNarrowMotionBlur: Number(e.target.value) })}
+                          className="w-full studio-slider"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="text-[var(--text-muted)]">Blend</span>
+                          <span className="font-mono-time text-[var(--text-secondary)]">{style.boxedNarrowMotionBlurBlend ?? 55}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Brat Lyrics motion blur blend"
+                          min={0}
+                          max={100}
+                          value={style.boxedNarrowMotionBlurBlend ?? 55}
+                          onChange={(e) => onUpdateStyle({ boxedNarrowMotionBlurBlend: Number(e.target.value) })}
+                          className="w-full studio-slider"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <label htmlFor="brat-blur-direction" className="text-[11px] text-[var(--text-muted)] block">
+                          Direction
+                        </label>
+                        <select
+                          id="brat-blur-direction"
+                          value={style.boxedNarrowMotionBlurDirection ?? 'backward'}
+                          onChange={(e) =>
+                            onUpdateStyle({ boxedNarrowMotionBlurDirection: e.target.value as WatermarkMotionBlurDirection })
+                          }
+                          className="w-full h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)]"
+                        >
+                          <option value="backward">Backward</option>
+                          <option value="forward">Forward</option>
+                          <option value="both">Both</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label htmlFor="brat-blur-samples" className="text-[11px] text-[var(--text-muted)] block">
+                          Samples
+                        </label>
+                        <select
+                          id="brat-blur-samples"
+                          value={style.boxedNarrowMotionBlurSamples ?? 4}
+                          onChange={(e) =>
+                            onUpdateStyle({ boxedNarrowMotionBlurSamples: Number(e.target.value) as 1 | 2 | 4 | 6 })
+                          }
+                          className="w-full h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)]"
+                        >
+                          {[1, 2, 4, 6].map((samples) => (
+                            <option key={samples} value={samples}>{samples}×</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
+                      Directional text trails follow the lyric layout animation; this is a lightweight canvas effect, not optical-flow analysis.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* 6. Fractal Warp (Alight Motion–style distortion) */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">

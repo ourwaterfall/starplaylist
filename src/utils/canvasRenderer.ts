@@ -5,6 +5,7 @@ import {
   computeBoxedNarrowLayout,
   computeContinuousFlashAlpha,
   computeGlobalWordIndex,
+  computeMotionBlurTrail,
   computeUniformBigWordPx,
   computeWatermarkSpawnLayout,
   findActiveLyric,
@@ -200,6 +201,7 @@ function drawWatermark(
     spawnElapsedSec,
     spawnDurationSec,
     motionEnabled: style.watermarkMotion !== false,
+    motionIntensity: style.watermarkMotionIntensity ?? 100,
   });
 
   if (layout.alphaFactor <= 0.01) {
@@ -449,7 +451,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
 
         const currIdx = Math.max(0, Math.min(parts.length - 1, active.wordIndex >= 0 ? active.wordIndex : 0));
         const visibleWords = parts.slice(0, currIdx + 1);
-        const boxFactor = 0.34 + clamp(((style.normalTextSize ?? 58) - 24) / 86, 0, 1) * 0.22;
+        const boxFactor = 0.34 + clamp(((style.normalTextSize ?? 110) - 24) / 86, 0, 1) * 0.22;
         const boxSize = Math.round(Math.min(width, height) * boxFactor);
         const boxLeft = Math.round(width / 2 - boxSize / 2);
 
@@ -502,9 +504,13 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           let drawX = target.x;
           let drawY = target.y;
           let alpha = 1;
+          let motionFromX = target.x;
+          let motionFromY = target.y;
 
           if (prevLayout && i < prevLayout.items.length) {
             const from = prevLayout.items[i];
+            motionFromX = from.x;
+            motionFromY = from.y;
             drawFontPx = prevLayout.fontPx + (currLayout.fontPx - prevLayout.fontPx) * morphT;
             drawX = from.x + (target.x - from.x) * morphT;
             drawY = from.y + (target.y - from.y) * morphT;
@@ -512,12 +518,29 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
             const enterAlpha = easeOutCubic(clamp(wordElapsed / 0.085, 0, 1));
             alpha = enterAlpha;
             drawY = target.y + (1 - enterAlpha) * (currLayout.fontPx * 0.1);
+            motionFromY = target.y + currLayout.fontPx * 0.1;
           }
 
           drawCtx.save();
-          drawCtx.globalAlpha = alpha;
           drawCtx.font = `${fontWeight} ${Math.round(drawFontPx * 10) / 10}px ${fontStack}`;
           setLetterSpacing(drawCtx, '-0.025em');
+          if (style.boxedNarrowMotionBlurEnabled && morphT < 0.999) {
+            const trail = computeMotionBlurTrail({
+              fromX: motionFromX,
+              fromY: motionFromY,
+              toX: target.x,
+              toY: target.y,
+              intensity: (style.boxedNarrowMotionBlur ?? 0) * (1 - morphT),
+              blend: style.boxedNarrowMotionBlurBlend ?? 55,
+              direction: style.boxedNarrowMotionBlurDirection ?? 'backward',
+              samples: style.boxedNarrowMotionBlurSamples ?? 4,
+            });
+            for (const sample of trail) {
+              drawCtx.globalAlpha = alpha * sample.alpha;
+              drawCtx.fillText(target.text, drawX + sample.offsetX, drawY + sample.offsetY);
+            }
+          }
+          drawCtx.globalAlpha = alpha;
           drawCtx.fillText(target.text, drawX, drawY);
           drawCtx.restore();
         }
@@ -536,7 +559,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         };
       } else if (!isKinetic) {
         // Unified multi-line / progressive word reveal engine for Primo v1 (editorial) and legacy styles
-        const normalSize = style.normalTextSize ?? style.fontSize ?? 58;
+        const normalSize = style.normalTextSize ?? style.fontSize ?? 110;
         const baseScaleRef = height > width ? width * 1.48 : Math.min(width * 0.85, height * 1.32);
         const lineFontPx = Math.max(22, Math.round((normalSize / 1080) * baseScaleRef));
         const safeTextCase =
@@ -747,7 +770,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         };
       } else if (!isBigWordLine) {
         // Kinetic-Flip Verse line: crisp Coolvetica Rg phrase building word-by-word
-        const normalSize = style.normalTextSize ?? style.fontSize ?? 56;
+        const normalSize = style.normalTextSize ?? style.fontSize ?? 110;
         const lineFontPx = Math.max(
           22,
           Math.round((normalSize / 1080) * (height > width ? width * 1.48 : Math.min(width * 0.85, height * 1.32)))
@@ -992,7 +1015,10 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
 
       // Watermark rendering (off / always / big / normal / random every 1-6 lines)
       const wmMode = style.watermarkMode ?? 'off';
-      if (style.watermarkText?.trim() && shouldShowWatermark(wmMode, isBigWordLine, active.lineIndex)) {
+      if (
+        style.watermarkText?.trim() &&
+        shouldShowWatermark(wmMode, isBigWordLine, active.lineIndex, style.watermarkEveryLines ?? 1)
+      ) {
         drawWatermark(
           drawCtx,
           width,
@@ -1012,7 +1038,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     } else if (animStyle === 'boxed-narrow') {
       // Instrumental / pre-vocal pause indicator ("...") matching Narrow Box aesthetic
       const centerFrameY = height * (Math.max(22, Math.min(78, style.verticalPosition)) / 100);
-      const boxFactor = 0.34 + clamp(((style.normalTextSize ?? 58) - 24) / 86, 0, 1) * 0.22;
+      const boxFactor = 0.34 + clamp(((style.normalTextSize ?? 110) - 24) / 86, 0, 1) * 0.22;
       const boxSize = Math.round(Math.min(width, height) * boxFactor);
       const dotPx = Math.max(26, Math.round(boxSize * 0.22));
       drawCtx.save();
