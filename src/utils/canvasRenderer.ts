@@ -19,6 +19,7 @@ import {
   type RenderQuality,
 } from './fractalWarp';
 import { sampleWaveformEnergy } from './playbackClock';
+import { renderIlhamFrame } from './ilhamRenderer';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -283,6 +284,22 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
 
   ctx.save();
   ctx.clearRect(0, 0, width, height);
+
+  if (style.animationStyle === 'ilham-v1') {
+    // ilham v1 is a self-contained cinematic style (video backdrop, per-word smears, glitch, typewriter watermark)
+    renderIlhamFrame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - timingOffsetMs / 1000),
+      lyrics,
+      style,
+      backdropVideo: opts.backdropVideo ?? null,
+      backdropImage: opts.backdropImage ?? null,
+    });
+    ctx.restore();
+    return;
+  }
 
   const active = findActiveLyric(lyrics, currentTimeSec, timingOffsetMs);
   const adjustedTime = Math.max(0, currentTimeSec - timingOffsetMs / 1000);

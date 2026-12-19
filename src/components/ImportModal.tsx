@@ -465,10 +465,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="import-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/65 backdrop-blur-sm"
     >
-      <div className="w-full max-w-2xl rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] overflow-hidden">
-        <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4">
+      <div className="w-full max-w-2xl max-h-full overflow-y-auto overscroll-contain studio-scroll rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4 sticky top-0 z-10 bg-[var(--bg-surface)]">
           <div>
             <h2 id="import-modal-title" className="text-base font-semibold">
               {showAgentView ? 'AI Lyrics Sync Agent' : 'Import Audio or Video'}
@@ -493,7 +493,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         </div>
 
         {showAgentView ? (
-          <div className="p-6 space-y-5">
+          <div className="p-4 sm:p-6 space-y-5">
             {/* Overall Progress Bar */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs gap-3">
@@ -603,7 +603,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                         className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]"
                       >
                         <Search className="w-3 h-3 shrink-0" />
-                        <span className="truncate max-w-[260px]">&ldquo;{q}&rdquo;</span>
+                        <span className="truncate max-w-[180px] sm:max-w-[260px]">&ldquo;{q}&rdquo;</span>
                       </div>
                     ))}
                   </div>
@@ -671,7 +671,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             </div>
           </div>
         ) : (
-          <form onSubmit={handleStart} className="p-6 space-y-4">
+          <form onSubmit={handleStart} className="p-4 sm:p-6 space-y-4">
             {/* Dropzone */}
             <div
               onDragOver={(e) => {
@@ -708,7 +708,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     <FileAudio className="w-7 h-7 text-[var(--accent)] shrink-0" />
                   )}
                   <div className="text-left min-w-0">
-                    <div className="text-sm font-medium truncate max-w-[340px]">{selectedFile.name}</div>
+                    <div className="text-sm font-medium truncate max-w-[200px] sm:max-w-[340px]">{selectedFile.name}</div>
                     <div className="text-xs text-[var(--text-muted)] tabular-nums">
                       {isVideoFile ? 'Video → Audio extraction' : 'Audio file'} ·{' '}
                       {(selectedFile.size / (1024 * 1024)).toFixed(1)} MB

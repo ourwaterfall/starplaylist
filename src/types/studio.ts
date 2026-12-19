@@ -38,7 +38,8 @@ export type LyricAnimationStyle =
   | 'fade'
   | 'editorial'
   | 'typewriter'
-  | 'subtitle';
+  | 'subtitle'
+  | 'ilham-v1';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 

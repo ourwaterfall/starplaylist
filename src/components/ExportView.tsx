@@ -11,6 +11,7 @@ import {
   formatTimecode,
 } from '../utils/lyrics';
 import { getExportDimensions, renderLyricFrame } from '../utils/canvasRenderer';
+import { styleUsesVideoBackdrop } from '../utils/ilhamStyle';
 
 interface ExportViewProps {
   project: LyricProject;
@@ -220,6 +221,11 @@ export const ExportView: React.FC<ExportViewProps> = ({
       recorder.onerror = () => reject(new Error('Video encoder encountered an error.'));
     });
 
+    if (project.style.animationStyle === 'ilham-v1' && typeof document !== 'undefined' && document.fonts?.load) {
+      // Same condensed face as the live preview, so the export matches it frame for frame
+      await document.fonts.load('500 48px "Cadence Narrow"').catch(() => undefined);
+    }
+
     const totalDur = Math.max(2, project.durationSec);
     const frameIntervalMs = Math.max(10, Math.round(1000 / fps));
     const startWall = performance.now();
@@ -234,7 +240,8 @@ export const ExportView: React.FC<ExportViewProps> = ({
     }
 
     const bgVideo = backdropVideoRef.current;
-    if (project.style.backdropMode === 'video' && bgVideo) {
+    const usesVideoBackdrop = styleUsesVideoBackdrop(project.style) && Boolean(bgVideo?.src);
+    if (usesVideoBackdrop && bgVideo) {
       bgVideo.currentTime = 0;
       await bgVideo.play().catch(() => undefined);
     }
@@ -271,6 +278,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
         previewScale: 1,
         fastSample: false,
         renderQuality: 'export',
+        backdropVideo: usesVideoBackdrop ? bgVideo : null,
       });
 
       videoTrack?.requestFrame?.();
@@ -313,7 +321,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
 
   return (
     <main className="flex-1 overflow-y-auto studio-scroll">
-      <div className="max-w-5xl mx-auto px-6 py-8 space-y-8">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-8">
         <div className="pb-6 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Export</h1>

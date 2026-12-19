@@ -164,6 +164,8 @@ interface LyricsInspectorProps {
   onOpenImport: () => void;
   onRefineWithAi: () => void;
   onCommitHistory: () => void;
+  /** Extra classes for the panel root (phone layout lets the page scroll instead of the panel). */
+  className?: string;
 }
 
 const TABS: Array<{ id: LeftInspectorTab; label: string }> = [
@@ -194,6 +196,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onOpenImport,
   onRefineWithAi,
   onCommitHistory,
+  className = '',
 }) => {
   const [paletteCategory, setPaletteCategory] = useState<ColorPaletteCategory>('All');
   const [paletteQuery, setPaletteQuery] = useState('');
@@ -256,7 +259,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   return (
     <aside
       aria-label="Lyrics and video styling inspector"
-      className="w-full lg:w-[356px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col min-h-0"
+      className={`w-full lg:w-[356px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col min-h-0 ${className}`}
     >
       {/* Tab bar */}
       <div
@@ -948,6 +951,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {/* 5. Watermark Controls */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Watermark</h3>
+              {style.animationStyle === 'ilham-v1' && (
+                <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                  ilham v1 types this handle out letter by letter at the bottom centre with a blinking cursor.
+                  Text, size, opacity and Off apply; position and slide do not.
+                </p>
+              )}
               <div className="space-y-1.5">
                 <label htmlFor="watermark-text-input" className="text-[11px] text-[var(--text-muted)]">
                   Handle or credit

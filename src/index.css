@@ -217,3 +217,43 @@ input[type="range"].studio-slider::-moz-range-thumb {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- Phone layout (< 1024px): preview on top, inspector below ---------- */
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Keep the preview + transport pinned while the inspector scrolls, but only on phones tall
+   enough that the inspector still gets real room (e.g. a full-screen browser, not an embed). */
+@media (max-width: 1023.98px) and (min-height: 700px) {
+  .mobile-stage {
+    position: sticky;
+    top: 0;
+  }
+}
+
+.mobile-preview-box {
+  width: min(100%, calc(var(--stage-max-h, 40dvh) * var(--stage-ratio, 1.7778)));
+  aspect-ratio: var(--stage-ratio, 1.7778);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+/* Self-hosted condensed face for the "ilham v1" lyric style (SIL OFL 1.1, see public/fonts/ArchivoNarrow-OFL.txt),
+   so the canvas renders the same narrow look even when Google Fonts is slow or blocked. */
+@font-face {
+  font-family: 'Cadence Narrow';
+  src: url('/fonts/archivo-narrow-latin.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
