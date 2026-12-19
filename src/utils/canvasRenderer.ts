@@ -46,6 +46,8 @@ export interface RenderFrameOptions {
   previewScale?: number;
   fastSample?: boolean;
   renderQuality?: RenderQuality;
+  /** The live preview is playing (styles may show their intro while playing, never on a paused frame). */
+  isPlaying?: boolean;
 }
 
 interface TextInkBox {
@@ -248,9 +250,10 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       style,
       backdropPhotos: opts.backdropPhotos ?? null,
       durationSec,
-      // Ring / flash intro and its reverse at the end only in the exported video, like ilham's fades:
-      // a paused editor preview must never sit on a white or black frame.
-      introOutro: opts.renderQuality === 'export',
+      // Ring / flash intro and its reverse at the end: in the export, and in the preview only while it
+      // plays (a paused editor preview must never sit on a white or black frame).
+      introOutro: opts.renderQuality === 'export' || Boolean(opts.isPlaying),
+      quality: opts.renderQuality === 'export' ? 'export' : 'preview',
     });
     ctx.restore();
     return;

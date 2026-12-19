@@ -804,24 +804,32 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       <option value="none">None</option>
                     </select>
                   </div>
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-[var(--text-muted)]">Camera</span>
-                      <span className="font-mono-time text-[var(--text-secondary)]">{riri.cameraMotion}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label="Camera motion amount"
-                      min={0}
-                      max={100}
-                      value={riri.cameraMotion}
-                      onChange={(e) => setRiri({ cameraMotion: Number(e.target.value) })}
-                      className="w-full studio-slider"
-                    />
+                </div>
+                <div className="space-y-2 pt-1" data-testid="riri-camera">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)]">Camera</span>
+                    <button
+                      type="button"
+                      onClick={() => setRiri({ cameraMotion: 100, cameraSpeed: 100, cameraGlow: 0, motionBlur: 0, cameraSmooth: 0, beatPulse: 0 })}
+                      className="h-6 px-2 rounded text-[10.5px] text-[var(--text-muted)] border border-[var(--border-subtle)] hover:text-[var(--text-primary)]"
+                    >
+                      Reference
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                    <MiniSlider label="Speed" aria="Camera speed" value={riri.cameraSpeed} min={25} max={200} unit="%" onChange={(v) => setRiri({ cameraSpeed: v })} />
+                    <MiniSlider label="Intensity" aria="Camera intensity" value={riri.cameraMotion} min={0} max={200} unit="%" onChange={(v) => setRiri({ cameraMotion: v })} />
+                    <MiniSlider label="Glow" aria="Camera glow amount" value={riri.cameraGlow} min={0} max={100} unit="%" onChange={(v) => setRiri({ cameraGlow: v })} />
+                    <MiniSlider label="Motion blur" aria="Camera motion blur" value={riri.motionBlur} min={0} max={100} unit="%" onChange={(v) => setRiri({ motionBlur: v })} />
+                    <MiniSlider label="Smoothing" aria="Camera smoothing" value={riri.cameraSmooth} min={0} max={100} unit="%" onChange={(v) => setRiri({ cameraSmooth: v })} />
+                    <MiniSlider label="Beat pulse" aria="Beat pulse" value={riri.beatPulse} min={0} max={100} unit="%" onChange={(v) => setRiri({ beatPulse: v })} />
+                    {riri.beatPulse > 0 && (
+                      <MiniSlider label="Beat" aria="Beat pulse tempo" value={riri.beatBpm} min={60} max={200} unit=" bpm" onChange={(v) => setRiri({ beatBpm: v })} />
+                    )}
                   </div>
                 </div>
                 <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
-                  <span>Ring intro and outro (in the export)</span>
+                  <span>Ring intro and outro</span>
                   <input
                     type="checkbox"
                     aria-label="Ring intro and outro"
@@ -908,7 +916,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {/* 1. Separate Auto-Invert */}
+            {!isRiri && (
+            <>
+{/* 1. Separate Auto-Invert */}
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
               <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
                 <span>Auto-invert colors</span>
@@ -1001,6 +1011,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               )}
             </div>
+            </>
+            )}
 
             {/* 2. Typography & Separate Sizes */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
@@ -1078,6 +1090,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     className="w-full studio-slider"
                   />
                 </div>
+                {!isRiri && (
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px]">
                     <span className="text-[var(--text-muted)]">Big words</span>
@@ -1093,6 +1106,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     className="w-full studio-slider"
                   />
                 </div>
+                )}
               </div>
 
               {(isIlham || isRiri) && (
@@ -1116,6 +1130,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               )}
 
+              {!isRiri && (
+              <>
               <div className="grid grid-cols-2 gap-3 items-end">
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px]">
@@ -1157,6 +1173,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   className="accent-[var(--accent)] w-4 h-4 rounded"
                 />
               </label>
+              </>
+              )}
             </div>
 
             {/* 3. Color Combinations (56) */}
@@ -1279,7 +1297,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             </div>
 
-            {/* 4. Bottom Spinning Symbol Picker */}
+            {!isRiri && (
+            <>
+{/* 4. Bottom Spinning Symbol Picker */}
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">Bottom symbol</h3>
@@ -1346,6 +1366,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               )}
             </div>
+            </>
+            )}
 
             {/* 5. Watermark Controls */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
@@ -1368,6 +1390,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 />
               </div>
 
+{!isRiri && (
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="space-y-1">
                   <label htmlFor="watermark-mode-select" className="text-[11px] text-[var(--text-muted)] block">
@@ -1427,8 +1450,98 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </select>
                 </div>
               </div>
+              )}
 
-              {wmMode === 'every' && (
+              {isRiri && (
+                <div className="space-y-2.5" data-testid="riri-watermark">
+                  <div className="space-y-1">
+                    <span className="text-[11px] text-[var(--text-muted)] block">Where</span>
+                    <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Watermark placement">
+                      {(
+                        [
+                          { id: 'player' as const, label: 'By the CD' },
+                          { id: 'lyrics' as const, label: 'On lyrics' },
+                          { id: 'both' as const, label: 'Both' },
+                        ]
+                      ).map((o) => (
+                        <button
+                          key={o.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={riri.wmPlace === o.id}
+                          onClick={() => {
+                            setRiri({ wmPlace: o.id });
+                            if (wmPosition !== 'player-right') onUpdateStyle({ watermarkPosition: 'player-right' });
+                          }}
+                          className={`h-8 text-[11px] font-medium rounded ${riri.wmPlace === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                        >
+                          {o.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {riri.wmPlace !== 'lyrics' && (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <label htmlFor="riri-wm-side" className="text-[11px] text-[var(--text-muted)] block">Side of the CD</label>
+                        <select
+                          id="riri-wm-side"
+                          value={riri.wmSide}
+                          onChange={(e) => setRiri({ wmSide: e.target.value as RiriSettings['wmSide'] })}
+                          className="w-full h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)]"
+                        >
+                          <option value="right">Right</option>
+                          <option value="left">Left</option>
+                          <option value="above">Above</option>
+                          <option value="below">Below</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label htmlFor="riri-wm-orient" className="text-[11px] text-[var(--text-muted)] block">Reads</label>
+                        <select
+                          id="riri-wm-orient"
+                          value={riri.wmSide === 'above' || riri.wmSide === 'below' ? 'horizontal' : riri.wmOrient}
+                          disabled={riri.wmSide === 'above' || riri.wmSide === 'below'}
+                          onChange={(e) => setRiri({ wmOrient: e.target.value as RiriSettings['wmOrient'] })}
+                          className="w-full h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] disabled:opacity-50"
+                        >
+                          <option value="vertical">Vertical</option>
+                          <option value="horizontal">Horizontal</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                  {riri.wmPlace !== 'player' && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                        <MiniSlider label="Every" aria="Watermark every N lyric lines" value={riri.wmEvery} min={1} max={6} unit={riri.wmEvery === 1 ? ' line' : ' lines'} onChange={(v) => setRiri({ wmEvery: v })} />
+                        <MiniSlider label="From line" aria="Watermark first lyric line" value={riri.wmStart + 1} min={1} max={6} onChange={(v) => setRiri({ wmStart: v - 1 })} />
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Watermark animation on the lyrics">
+                        {(
+                          [
+                            { id: 'type' as const, label: 'Typing' },
+                            { id: 'fade' as const, label: 'Fade' },
+                          ]
+                        ).map((o) => (
+                          <button
+                            key={o.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={riri.wmAnim === o.id}
+                            onClick={() => setRiri({ wmAnim: o.id })}
+                            className={`h-8 text-[11px] font-medium rounded ${riri.wmAnim === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!isRiri && wmMode === 'every' && (
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px]">
                     <label htmlFor="watermark-every-lines" className="text-[var(--text-muted)]">Repeat every</label>
@@ -1452,8 +1565,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 
               {wmMode !== 'off' && (
                 <div className="space-y-2.5 pt-0.5">
+                  {!(isRiri && riri.wmPlace === 'lyrics') && (
                   <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
-                    <span>Typing animation (blinking cursor)</span>
+                    <span>{isRiri ? 'Typing (by the CD)' : 'Typing animation (blinking cursor)'}</span>
                     <input
                       type="checkbox"
                       aria-label="Watermark typing animation"
@@ -1462,7 +1576,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       className="accent-[var(--accent)] w-4 h-4 rounded"
                     />
                   </label>
-                  {isLegacySpawnPosition(wmPosition) && !isIlham && (
+                  )}
+                  {isLegacySpawnPosition(wmPosition) && !isIlham && !isRiri && (
                   <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                     <span>Smooth slide</span>
                     <input
@@ -1474,7 +1589,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     />
                   </label>
                   )}
-                  {wmMotion && isLegacySpawnPosition(wmPosition) && !isIlham && (
+                  {wmMotion && isLegacySpawnPosition(wmPosition) && !isIlham && !isRiri && (
                     <div className="space-y-1">
                       <div className="flex justify-between text-[11px]">
                         <span className="text-[var(--text-muted)]">Slide intensity</span>
@@ -1617,7 +1732,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {/* 6. Fractal Warp (Alight Motion–style distortion) */}
+            {!isRiri && (
+            <>
+{/* 6. Fractal Warp (Alight Motion–style distortion) */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
                 <span>Fractal warp</span>
@@ -1963,6 +2080,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               )}
             </div>
+            </>
+            )}
 
           </div>
         )}
@@ -2114,3 +2233,46 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
     </aside>
   );
 });
+
+/** Compact labelled range slider (riri v1 controls; fits two per row on a 360 px phone). */
+function MiniSlider({
+  label,
+  aria,
+  value,
+  min,
+  max,
+  step = 1,
+  unit = '',
+  onChange,
+}: {
+  label: string;
+  aria: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  unit?: string;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <div className="space-y-1 min-w-0">
+      <div className="flex justify-between gap-1 text-[11px]">
+        <span className="text-[var(--text-muted)] truncate">{label}</span>
+        <span className="font-mono-time text-[var(--text-secondary)] shrink-0">
+          {Math.round(value)}
+          {unit}
+        </span>
+      </div>
+      <input
+        type="range"
+        aria-label={aria}
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="w-full studio-slider"
+      />
+    </div>
+  );
+}

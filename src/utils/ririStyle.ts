@@ -59,7 +59,22 @@ export const RIRI_DEFAULTS: RiriSettings = {
   ornament: 'ornate',
   cameraMotion: 100,
   intro: true,
+  cameraSpeed: 100,
+  cameraGlow: 0,
+  motionBlur: 0,
+  cameraSmooth: 0,
+  beatPulse: 0,
+  beatBpm: 112,
+  wmPlace: 'player',
+  wmSide: 'right',
+  wmOrient: 'vertical',
+  wmEvery: 2,
+  wmStart: 0,
+  wmAnim: 'type',
 };
+
+/** Every riri setting key (all nested in the style's single `riri` field). */
+export const RIRI_SETTING_KEYS = Object.keys(RIRI_DEFAULTS) as Array<keyof RiriSettings>;
 
 const clampNum = (v: unknown, lo: number, hi: number, d: number) => {
   const n = typeof v === 'number' && Number.isFinite(v) ? v : d;
@@ -70,15 +85,28 @@ const clampNum = (v: unknown, lo: number, hi: number, d: number) => {
 export function ririSettings(style: Pick<LyricStyleConfig, 'riri'> | null | undefined): RiriSettings {
   const r = (style?.riri ?? {}) as Partial<RiriSettings>;
   const pick = <T extends string>(v: unknown, allowed: readonly T[], d: T): T => (allowed.includes(v as T) ? (v as T) : d);
+  const D = RIRI_DEFAULTS;
   return {
-    player: pick(r.player, ['discman', 'jewel'] as const, RIRI_DEFAULTS.player),
-    tint: pick(r.tint, ['none', 'purple', 'mono-red', 'gold', 'custom'] as const, RIRI_DEFAULTS.tint),
-    tintColor: typeof r.tintColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.tintColor) ? r.tintColor : RIRI_DEFAULTS.tintColor,
-    spinRpm: clampNum(r.spinRpm, 0, 40, RIRI_DEFAULTS.spinRpm),
-    spinDirection: pick(r.spinDirection, ['cw', 'ccw'] as const, RIRI_DEFAULTS.spinDirection),
-    ornament: pick(r.ornament, ['ornate', 'sleigh', 'crown', 'none'] as const, RIRI_DEFAULTS.ornament),
-    cameraMotion: clampNum(r.cameraMotion, 0, 100, RIRI_DEFAULTS.cameraMotion),
+    player: pick(r.player, ['discman', 'jewel'] as const, D.player),
+    tint: pick(r.tint, ['none', 'purple', 'mono-red', 'gold', 'custom'] as const, D.tint),
+    tintColor: typeof r.tintColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.tintColor) ? r.tintColor : D.tintColor,
+    spinRpm: clampNum(r.spinRpm, 0, 40, D.spinRpm),
+    spinDirection: pick(r.spinDirection, ['cw', 'ccw'] as const, D.spinDirection),
+    ornament: pick(r.ornament, ['ornate', 'sleigh', 'crown', 'none'] as const, D.ornament),
+    cameraMotion: clampNum(r.cameraMotion, 0, 200, D.cameraMotion),
     intro: r.intro !== false,
+    cameraSpeed: clampNum(r.cameraSpeed, 25, 200, D.cameraSpeed),
+    cameraGlow: clampNum(r.cameraGlow, 0, 100, D.cameraGlow),
+    motionBlur: clampNum(r.motionBlur, 0, 100, D.motionBlur),
+    cameraSmooth: clampNum(r.cameraSmooth, 0, 100, D.cameraSmooth),
+    beatPulse: clampNum(r.beatPulse, 0, 100, D.beatPulse),
+    beatBpm: clampNum(r.beatBpm, 60, 200, D.beatBpm),
+    wmPlace: pick(r.wmPlace, ['player', 'lyrics', 'both'] as const, D.wmPlace),
+    wmSide: pick(r.wmSide, ['right', 'left', 'above', 'below'] as const, D.wmSide),
+    wmOrient: pick(r.wmOrient, ['vertical', 'horizontal'] as const, D.wmOrient),
+    wmEvery: Math.round(clampNum(r.wmEvery, 1, 6, D.wmEvery)),
+    wmStart: Math.round(clampNum(r.wmStart, 0, 5, D.wmStart)),
+    wmAnim: pick(r.wmAnim, ['type', 'fade'] as const, D.wmAnim),
   };
 }
 
@@ -116,24 +144,208 @@ function sampleLoop(table: readonly number[], phase: number): number {
   return b + 0.5 * u * (c - a + u * (2 * a - 5 * b + 4 * c - d + u * (3 * (b - c) + d - a)));
 }
 
-/**
- * The measured group camera at time t. `intensity` 0..1 scales every term toward rest
- * (scale 1, no tilt, no drift). Before the loop start the camera holds the loop's first sample.
- */
-export function computeRiriCamera(t: number, intensity = 1): RiriCamera {
-  const k = Math.max(0, Math.min(1, intensity));
-  const tt = Math.max(0, t - RIRI_CAM_START_SEC);
-  const phase = tt % RIRI_CAM_PERIOD_SEC;
-  const s = sampleLoop(RIRI_CAM_SCALE, phase);
-  const r = sampleLoop(RIRI_CAM_ROT_DEG, phase);
-  const dx = sampleLoop(RIRI_CAM_DX, phase);
-  const dy = sampleLoop(RIRI_CAM_DY, phase);
+/** Camera controls (all default to the measured reference loop). */
+export interface RiriCameraControls {
+  /** 0..2 amplitude of zoom / tilt / drift (1 = measured). */
+  intensity: number;
+  /** 0.25..2 tempo of the loop (1 = measured 5.65 s period). */
+  speed: number;
+  /** 0..1 extra smoothing (0 = the measured loop exactly). */
+  smooth: number;
+  /** 0..1 beat zoom pulse strength, and its tempo. */
+  pulse: number;
+  bpm: number;
+}
+
+export const RIRI_CAM_DEFAULTS: RiriCameraControls = { intensity: 1, speed: 1, smooth: 0, pulse: 0, bpm: 112 };
+
+/** Camera controls from the style's settings. */
+export function ririCameraControls(s: Pick<RiriSettings, 'cameraMotion' | 'cameraSpeed' | 'cameraSmooth' | 'beatPulse' | 'beatBpm'>): RiriCameraControls {
   return {
-    scale: 1 + (s - 1) * k,
-    rot: ((r * Math.PI) / 180) * k,
-    dx: dx * RIRI_DESIGN_H * k,
-    dy: dy * RIRI_DESIGN_H * k,
+    intensity: s.cameraMotion / 100,
+    speed: s.cameraSpeed / 100,
+    smooth: s.cameraSmooth / 100,
+    pulse: s.beatPulse / 100,
+    bpm: s.beatBpm,
   };
+}
+
+/** Peak extra zoom of one beat pulse at 100 %. */
+export const RIRI_PULSE_SCALE = 0.035;
+/** Widest smoothing window (seconds of loop phase) at 100 %. */
+export const RIRI_SMOOTH_WINDOW = 0.9;
+
+function sampleAll(phase: number) {
+  return {
+    s: sampleLoop(RIRI_CAM_SCALE, phase),
+    r: sampleLoop(RIRI_CAM_ROT_DEG, phase),
+    dx: sampleLoop(RIRI_CAM_DX, phase),
+    dy: sampleLoop(RIRI_CAM_DY, phase),
+  };
+}
+
+/**
+ * The group camera at time t. With the default controls this is exactly the measured loop
+ * (a plain number is read as the intensity, for older callers). `intensity` scales every term toward
+ * rest (scale 1, no tilt, no drift); `speed` plays the loop faster or slower; `smooth` averages the
+ * loop over a raised-cosine window (5 taps) so the keys blend into slower, rounder moves; `pulse`
+ * adds a short zoom-in on each beat that eases back out.
+ */
+export function computeRiriCamera(t: number, controls: number | Partial<RiriCameraControls> = 1): RiriCamera {
+  const c: RiriCameraControls =
+    typeof controls === 'number' ? { ...RIRI_CAM_DEFAULTS, intensity: controls } : { ...RIRI_CAM_DEFAULTS, ...controls };
+  const k = Math.max(0, Math.min(2, c.intensity));
+  const speed = Math.max(0.25, Math.min(2, c.speed));
+  const tt = Math.max(0, t - RIRI_CAM_START_SEC);
+  const phase = (tt * speed) % RIRI_CAM_PERIOD_SEC;
+  let v = sampleAll(phase);
+  const sm = Math.max(0, Math.min(1, c.smooth));
+  if (sm > 0.001) {
+    const w = sm * RIRI_SMOOTH_WINDOW;
+    const taps = [-1, -0.5, 0, 0.5, 1];
+    const wts = taps.map((x) => 0.5 + 0.5 * Math.cos(Math.PI * x * 0.8));
+    const tot = wts.reduce((a, b) => a + b, 0);
+    const acc = { s: 0, r: 0, dx: 0, dy: 0 };
+    taps.forEach((x, i) => {
+      const p = (((phase + x * w) % RIRI_CAM_PERIOD_SEC) + RIRI_CAM_PERIOD_SEC) % RIRI_CAM_PERIOD_SEC;
+      const q = sampleAll(p);
+      acc.s += q.s * wts[i];
+      acc.r += q.r * wts[i];
+      acc.dx += q.dx * wts[i];
+      acc.dy += q.dy * wts[i];
+    });
+    v = { s: acc.s / tot, r: acc.r / tot, dx: acc.dx / tot, dy: acc.dy / tot };
+  }
+  let scale = 1 + (v.s - 1) * k;
+  if (c.pulse > 0.001) scale *= 1 + RIRI_PULSE_SCALE * Math.max(0, Math.min(1, c.pulse)) * beatEnvelope(t, c.bpm);
+  return {
+    scale,
+    rot: ((v.r * Math.PI) / 180) * k,
+    dx: v.dx * RIRI_DESIGN_H * k,
+    dy: v.dy * RIRI_DESIGN_H * k,
+  };
+}
+
+/** 0..1 beat envelope: a fast attack (40 ms) on each beat, exponential release. */
+export function beatEnvelope(t: number, bpm: number): number {
+  const beat = 60 / Math.max(30, bpm);
+  const u = (Math.max(0, t - RIRI_CAM_START_SEC) % beat) / beat;
+  const atk = 0.04 / beat;
+  if (u < atk) {
+    const a = u / atk;
+    return a * a * (3 - 2 * a);
+  }
+  return Math.exp(-((u - atk) * beat) / 0.12);
+}
+
+/** Radius (design px) around the pivot at which camera motion is measured: the player's edge. */
+export const RIRI_MOTION_RADIUS = 300;
+
+/**
+ * Speed of the group at the player's edge, design px per second: drift + zoom + tilt, from a central
+ * difference of the camera (pure, so the preview and the export blur the same).
+ */
+export function ririCameraVelocity(t: number, controls: number | Partial<RiriCameraControls> = 1, h = 0.01): number {
+  const a = computeRiriCamera(Math.max(0, t - h), controls);
+  const b = computeRiriCamera(t + h, controls);
+  const dt = t - h < 0 ? t + h : 2 * h;
+  const drift = Math.hypot(b.dx - a.dx, b.dy - a.dy);
+  const zoom = Math.abs(b.scale - a.scale) * RIRI_MOTION_RADIUS;
+  const tilt = Math.abs(b.rot - a.rot) * RIRI_MOTION_RADIUS;
+  return (drift + zoom + tilt) / Math.max(1e-6, dt);
+}
+
+/** Shutter (seconds of camera motion smeared into one frame) at motion blur 100 %. */
+export const RIRI_BLUR_SHUTTER_SEC = 0.15;
+/** Design px of smear per extra sample. */
+export const RIRI_BLUR_PX_PER_SAMPLE = 5;
+export const RIRI_BLUR_MAX_SAMPLES = 6;
+
+export interface RiriMotionBlur {
+  /** Seconds of camera motion covered by the smear (0 = sharp). */
+  shutter: number;
+  /** Length of the smear at the player's edge, design px (proportional to velocity). */
+  spanPx: number;
+  /** Extra draws of the group at earlier camera positions (0 = none). */
+  samples: number;
+}
+
+/**
+ * Motion blur for the frame at t: the group is redrawn `samples` times at the camera positions of the
+ * last `shutter` seconds and averaged, which smears along the real motion (directional for drifts,
+ * radial for zooms, arcs for tilts). The smear length is velocity x shutter, so it is zero at rest and
+ * grows in proportion to how fast the camera moves.
+ */
+export function ririMotionBlur(t: number, amount: number, controls: number | Partial<RiriCameraControls> = 1): RiriMotionBlur {
+  const a = Math.max(0, Math.min(1, amount));
+  if (a <= 0) return { shutter: 0, spanPx: 0, samples: 0 };
+  const shutter = a * RIRI_BLUR_SHUTTER_SEC;
+  const spanPx = ririCameraVelocity(t, controls) * shutter;
+  const samples = spanPx < 1.2 ? 0 : Math.min(RIRI_BLUR_MAX_SAMPLES, Math.ceil(spanPx / RIRI_BLUR_PX_PER_SAMPLE));
+  return { shutter, spanPx, samples };
+}
+
+/** Velocity (design px/s) treated as "fast" for the motion-scaled glow. */
+export const RIRI_GLOW_FAST_VEL = 180;
+
+/** 0..1 bloom strength: a base share of the setting plus the rest scaled by camera speed. */
+export function ririGlowAmount(glow: number, velocity: number): number {
+  const g = Math.max(0, Math.min(1, glow));
+  if (g <= 0) return 0;
+  return g * (0.4 + 0.6 * Math.min(1, velocity / RIRI_GLOW_FAST_VEL));
+}
+
+// ---- Watermark placement -----------------------------------------------------------------------
+
+/** On-the-lyrics watermark: is it shown on phrase `lineIndex` ("every N lines" from `start`)? */
+export function ririWatermarkOnLine(lineIndex: number, every: number, start = 0): boolean {
+  const n = Math.max(1, Math.min(6, Math.round(every)));
+  const s = Math.max(0, Math.round(start));
+  if (lineIndex < s) return false;
+  return (lineIndex - s) % n === 0;
+}
+
+export interface RiriWmAnchor {
+  /** Design-space anchor point, rotation (radians), alignment along the text, longest length. */
+  x: number;
+  y: number;
+  rot: number;
+  align: 'left' | 'center' | 'right';
+  maxLen: number;
+  /** Text size relative to the reference watermark (smaller above / below, where room is short). */
+  emK: number;
+}
+
+/**
+ * Where the beside-the-player watermark sits. Right + vertical is the reference (reads top to bottom
+ * at (1695, 527)). Left + vertical sits in the gap between the lyrics and the player, reading bottom
+ * to top. Above / below always read horizontally (there is no room for a vertical column there).
+ */
+export function ririPlayerWatermarkAnchor(side: RiriSettings['wmSide'], orient: RiriSettings['wmOrient']): RiriWmAnchor {
+  const vertical = orient === 'vertical';
+  switch (side) {
+    case 'left':
+      return vertical
+        ? { x: 946, y: 543, rot: -Math.PI / 2, align: 'center', maxLen: 560, emK: 1 }
+        : { x: 975, y: 236, rot: 0, align: 'right', maxLen: 420, emK: 1 };
+    case 'above':
+      return { x: 1320, y: 92, rot: 0, align: 'center', maxLen: 640, emK: 0.75 };
+    case 'below':
+      return { x: 1320, y: 1022, rot: 0, align: 'center', maxLen: 640, emK: 0.75 };
+    default:
+      return vertical
+        ? { x: RIRI_WM.cx, y: RIRI_WM.cy, rot: Math.PI / 2, align: 'center', maxLen: 600, emK: 1 }
+        : { x: 1662, y: RIRI_WM.cy, rot: 0, align: 'left', maxLen: 236, emK: 1 };
+  }
+}
+
+/** On-the-lyrics watermark: 0..1 reveal `age` s after the phrase's last word (typed or faded). */
+export const RIRI_LYRIC_WM_DELAY = 0.12;
+export const RIRI_LYRIC_WM_IN = 0.45;
+export function lyricWatermarkReveal(age: number): number {
+  if (age < RIRI_LYRIC_WM_DELAY) return 0;
+  const k = Math.min(1, (age - RIRI_LYRIC_WM_DELAY) / RIRI_LYRIC_WM_IN);
+  return 1 - Math.pow(1 - k, 2);
 }
 
 // ---- Intro / outro -----------------------------------------------------------------------------

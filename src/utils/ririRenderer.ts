@@ -9,10 +9,8 @@
  * The disc picture is the style's first background photo (backgroundPhotoIds[0]), so the existing
  * export path (which already passes the prepared photos) needs no change.
  */
-import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import type { LyricLine, LyricStyleConfig, RiriSettings } from '../types/studio';
 import {
-  RIRI_DESIGN_H,
-  RIRI_DESIGN_W,
   RIRI_DISC,
   RIRI_PIVOT,
   RIRI_SWAP_SEC,
@@ -24,16 +22,34 @@ import {
   computeRiriIntro,
   findRiriPhrase,
   layoutRiriRows,
+  lyricWatermarkReveal,
+  ririCameraControls,
+  ririCameraVelocity,
   ririDiscAngle,
+  ririGlowAmount,
   ririLayout,
+  ririMotionBlur,
+  ririPlayerWatermarkAnchor,
   ririSettings,
+  ririWatermarkOnLine,
   ririWords,
   rowBaseline,
   shiftProgress,
   unitReveal,
+  type RiriCamera,
+  type RiriLayout,
   type RiriUnit,
 } from './ririStyle';
-import { RIRI_ART_BOX, getRiriDisc, getRiriOrnament, getRiriPlayerArt, type RiriDiscSource } from './ririPlayer';
+import {
+  RIRI_ART_BOX,
+  RIRI_ART_OVERSAMPLE,
+  getRiriDisc,
+  getRiriDiscGlow,
+  getRiriOrnament,
+  getRiriPlayerArt,
+  getRiriSheen,
+  type RiriDiscSource,
+} from './ririPlayer';
 import { ARIAL_STACK, formatCanvasFontStack } from './fonts';
 import { computeTypingState, drawStyleWatermark } from './watermark';
 import type { PreparedPhoto } from './photoBackdrop';
@@ -50,6 +66,8 @@ export interface RiriFrameOptions {
   durationSec?: number;
   /** Intro at the start / reversed intro at the end (export, and preview while playing from 0). */
   introOutro?: boolean;
+  /** Export renders take more motion-blur samples than the live preview. */
+  quality?: 'preview' | 'export';
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -141,6 +159,8 @@ interface TextCtx {
   active: string;
   inactive: string;
   glow: number;
+  /** 0..1 camera glow (bloom that follows the camera's motion). */
+  camGlow: number;
 }
 
 function drawUnitText(tc: TextCtx, text: string, x: number, y: number, fit: number, strokeW = 0) {
@@ -160,59 +180,66 @@ function drawUnitText(tc: TextCtx, text: string, x: number, y: number, fit: numb
   ctx.restore();
 }
 
-/** Draws a phrase block at time t. `forceFull` shows every unit settled (the outgoing block). */
+/**
+ * Draws a phrase block at time t. `forceFull` shows every unit settled (the outgoing block).
+ * Returns the baseline of the lowest visible row (design px, after re-centring) or null.
+ */
 function drawBlock(
   tc: TextCtx,
   L: PhraseLayout,
   t: number,
-  opts: { alpha: number; dy: number; vSmear: number; forceFull: boolean }
-) {
+  opts: { alpha: number; dy: number; vSmear: number; forceFull: boolean; ghost?: boolean }
+): number | null {
   const { ctx, em } = tc;
   // rows visible now, and the block's vertical re-centring when a row is added
   let nVis = 0;
   for (let r = 0; r < L.rows; r++) if (opts.forceFull || L.rowStart[r] <= t) nVis = r + 1;
-  if (nVis === 0) return;
+  if (nVis === 0) return null;
   const p = opts.forceFull || nVis === 1 ? 1 : shiftProgress(t, L.rowStart[nVis - 1]);
   const baseOf = (row: number) => lerp(rowBaseline(row, Math.max(1, nVis - 1)), rowBaseline(row, nVis), p);
   const pitchK = em / RIRI_TEXT.em;
+  const yOf = (row: number) => RIRI_TEXT.baseline1 + (baseOf(row) - RIRI_TEXT.baseline1) * pitchK + opts.dy;
   const shiftV = opts.forceFull || nVis === 1 ? 0 : (1 - p) * (rowBaseline(0, nVis - 1) - rowBaseline(0, nVis)); // >0 while moving up
   for (const u of L.units) {
     const st = opts.forceFull ? { alpha: 1, offsetEm: 0, smear: 0, bloom: 0 } : unitReveal(t - u.start);
     if (!st) continue;
-    const y = RIRI_TEXT.baseline1 + (baseOf(u.row) - RIRI_TEXT.baseline1) * pitchK + opts.dy;
+    const y = yOf(u.row);
     const x = u.x + st.offsetEm * em;
     const a = opts.alpha * st.alpha;
     if (a <= 0.003) continue;
     ctx.fillStyle = mixHex(tc.inactive, tc.active, clamp01((st.alpha - 0.15) / 0.85));
-    // fresh text glows a little brighter, relaxing over ~0.35 s
-    const glow = Math.max(st.bloom * 0.9, tc.glow * 0.22);
-    if (glow > 0.01) {
-      ctx.shadowColor = `rgba(255,255,255,${(0.75 * glow).toFixed(3)})`;
-      ctx.shadowBlur = em * 0.16 * glow * tc.px;
+    // horizontal smear from the right while landing: a fading streak of copies behind the word
+    if (st.smear > 0.02 && !opts.ghost) {
+      const n = 5;
+      for (let i = n; i >= 1; i--) {
+        const f = i / n;
+        ctx.globalAlpha = a * 0.34 * st.smear * (1 - f) ** 1.4;
+        drawUnitText(tc, u.text, x + f * 0.42 * em * st.smear, y, L.fit);
+      }
+    }
+    // fresh text glows a little brighter, relaxing over ~0.35 s; the camera glow adds to it
+    const glow = Math.max(st.bloom * 0.9, tc.glow * 0.22) + tc.camGlow * 0.6;
+    if (glow > 0.01 && !opts.ghost) {
+      ctx.shadowColor = `rgba(255,255,255,${Math.min(0.95, 0.75 * glow).toFixed(3)})`;
+      ctx.shadowBlur = em * (0.16 + 0.1 * tc.camGlow) * Math.min(1.6, glow) * tc.px;
     } else {
       ctx.shadowBlur = 0;
     }
     ctx.globalAlpha = a;
-    drawUnitText(tc, u.text, x, y, L.fit, st.bloom > 0.02 ? em * 0.035 * st.bloom : 0);
+    drawUnitText(tc, u.text, x, y, L.fit, st.bloom > 0.02 && !opts.ghost ? em * 0.035 * st.bloom : 0);
     ctx.shadowBlur = 0;
-    // horizontal smear from the right while landing
-    if (st.smear > 0.02) {
-      for (let i = 1; i <= 3; i++) {
-        ctx.globalAlpha = a * 0.28 * st.smear * (1 - i / 4);
-        drawUnitText(tc, u.text, x + (i / 3) * 0.32 * em * st.smear, y, L.fit);
-      }
-    }
     // vertical smear while the block re-centres or swaps
     const vs = opts.vSmear + Math.abs(shiftV) / (em * 0.6);
-    if (vs > 0.02) {
+    if (vs > 0.02 && !opts.ghost) {
       const dir = opts.vSmear > 0 ? 1 : -1;
-      for (let i = 1; i <= 3; i++) {
-        ctx.globalAlpha = a * 0.22 * Math.min(1, vs) * (1 - i / 4);
-        drawUnitText(tc, u.text, x, y + dir * (i / 3) * 0.28 * em * Math.min(1, vs), L.fit);
+      for (let i = 1; i <= 4; i++) {
+        ctx.globalAlpha = a * 0.24 * Math.min(1, vs) * (1 - i / 5);
+        drawUnitText(tc, u.text, x, y + dir * (i / 4) * 0.3 * em * Math.min(1, vs), L.fit);
       }
     }
   }
   ctx.globalAlpha = 1;
+  return yOf(nVis - 1);
 }
 
 // ---- Frame ----------------------------------------------------------------------------------------
@@ -221,6 +248,166 @@ function discSource(photos: PreparedPhoto[] | null | undefined): RiriDiscSource 
   const p = (photos ?? []).find(Boolean);
   if (!p || !p.sharp || !p.width) return null;
   return { id: p.id, image: p.sharp };
+}
+
+/** Group transform: design -> frame, camera about the pivot. */
+function applyGroup(ctx: CanvasRenderingContext2D, lay: RiriLayout, cam: RiriCamera) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.translate(lay.ox, lay.oy);
+  ctx.scale(lay.s, lay.s);
+  ctx.translate(RIRI_PIVOT.x + cam.dx, RIRI_PIVOT.y + cam.dy);
+  ctx.rotate(cam.rot);
+  ctx.scale(cam.scale, cam.scale);
+  ctx.translate(-RIRI_PIVOT.x, -RIRI_PIVOT.y);
+}
+
+interface ArtSet {
+  orn: ReturnType<typeof getRiriOrnament>;
+  art: ReturnType<typeof getRiriPlayerArt>;
+  disc: ReturnType<typeof getRiriDisc>;
+  sheen: ReturnType<typeof getRiriSheen>;
+}
+
+function loadArt(rs: RiriSettings, photos: PreparedPhoto[] | null | undefined, artK: number): ArtSet {
+  const safe = <T,>(f: () => T): T | null => {
+    try {
+      return f();
+    } catch {
+      return null; // decoration only: a broken bitmap must never black out the lyrics
+    }
+  };
+  const src = discSource(photos);
+  return {
+    orn: safe(() => getRiriOrnament(rs.ornament, artK)),
+    art: safe(() => getRiriPlayerArt(rs.player, rs, artK)),
+    disc: safe(() => getRiriDisc(src, rs, artK)),
+    sheen: safe(() => getRiriSheen(rs.player, rs, Boolean(src), artK)),
+  };
+}
+
+/** One full draw of the player group (ornament, back, rotated disc, static sheen, lid). */
+function drawArt(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number, alpha: number) {
+  if (alpha <= 0.002) return;
+  ctx.globalAlpha = alpha;
+  const { orn, art, disc, sheen } = a;
+  if (orn) ctx.drawImage(orn.canvas, orn.x, orn.y, orn.canvas.width / orn.k, orn.canvas.height / orn.k);
+  if (art) ctx.drawImage(art.back, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
+  if (disc && art) {
+    const d = disc.width / art.k;
+    ctx.save();
+    ctx.translate(RIRI_DISC.cx, RIRI_DISC.cy);
+    ctx.rotate(angle);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(disc, -d / 2, -d / 2, d, d);
+    ctx.restore();
+  }
+  // the light on the disc and the lid stays put while the disc turns under it (diffraction rainbow,
+  // specular streaks): one static bitmap, screened over the disc
+  if (sheen) {
+    const op = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = 'screen';
+    ctx.drawImage(sheen.canvas, sheen.x, sheen.y, sheen.canvas.width / sheen.k, sheen.canvas.height / sheen.k);
+    ctx.globalCompositeOperation = op;
+  }
+  if (art) ctx.drawImage(art.front, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
+}
+
+/** Bloom: small pre-blurred copies of the art, added on top (no per-frame filters). */
+function drawGlow(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number, amount: number) {
+  if (amount <= 0.003) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = Math.min(1, amount * 0.55);
+  ctx.imageSmoothingQuality = 'high';
+  if (a.art?.glow) ctx.drawImage(a.art.glow, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
+  const dg = a.disc ? getRiriDiscGlow(a.disc) : null;
+  if (dg && a.art) {
+    const d = a.disc!.width / a.art.k;
+    ctx.translate(RIRI_DISC.cx, RIRI_DISC.cy);
+    ctx.rotate(angle);
+    ctx.globalAlpha = Math.min(1, amount * 0.4);
+    ctx.drawImage(dg, -d / 2, -d / 2, d, d);
+  }
+  ctx.restore();
+}
+
+/** Beside-the-player watermark (reference: right of the player, vertical, top to bottom). */
+function drawPlayerWatermark(
+  ctx: CanvasRenderingContext2D,
+  style: LyricStyleConfig,
+  rs: RiriSettings,
+  wmText: string,
+  t: number,
+  px: number,
+  alpha: number
+) {
+  const anchor = ririPlayerWatermarkAnchor(rs.wmSide, rs.wmOrient);
+  let emW = RIRI_WM.em * anchor.emK * ((style.watermarkSize ?? RIRI_WM.defaultSize) / RIRI_WM.defaultSize);
+  ctx.save();
+  ctx.font = `italic 700 ${emW}px ${ARIAL_STACK}`;
+  let fullW = ctx.measureText(wmText).width;
+  if (fullW > anchor.maxLen) {
+    emW *= anchor.maxLen / fullW;
+    ctx.font = `italic 700 ${emW}px ${ARIAL_STACK}`;
+    fullW = ctx.measureText(wmText).width;
+  }
+  let shown = wmText;
+  if (style.watermarkTyping) {
+    const ts = computeTypingState(t, wmText);
+    shown = Array.from(wmText).slice(0, ts.visibleChars).join('');
+  }
+  ctx.translate(anchor.x, anchor.y);
+  ctx.rotate(anchor.rot);
+  ctx.textBaseline = 'middle';
+  ctx.globalAlpha = alpha * Math.max(0.15, Math.min(1, (style.watermarkOpacity ?? 100) / 100));
+  ctx.fillStyle = style.activeColor || '#FFFFFF';
+  ctx.shadowColor = 'rgba(255,255,255,0.45)';
+  ctx.shadowBlur = emW * 0.12 * px;
+  const x0 = anchor.align === 'left' ? 0 : anchor.align === 'right' ? -fullW : -fullW / 2;
+  ctx.fillText(shown, x0, 0);
+  ctx.restore();
+}
+
+/** On-the-lyrics watermark: small italic credit under the block's last row, typed or faded in. */
+function drawLyricWatermark(
+  tc: TextCtx,
+  style: LyricStyleConfig,
+  rs: RiriSettings,
+  wmText: string,
+  bottomBaseline: number,
+  age: number,
+  alpha: number
+) {
+  const k = lyricWatermarkReveal(age);
+  if (k <= 0 || alpha <= 0.003) return;
+  const { ctx, em } = tc;
+  const emW = em * 0.24 * ((style.watermarkSize ?? RIRI_WM.defaultSize) / RIRI_WM.defaultSize);
+  const chars = Array.from(wmText);
+  let shown = wmText;
+  let a = alpha * Math.max(0.15, Math.min(1, (style.watermarkOpacity ?? 100) / 100));
+  let dx = 0;
+  if (rs.wmAnim === 'type') {
+    shown = chars.slice(0, Math.max(1, Math.ceil(k * chars.length))).join('');
+  } else {
+    a *= k;
+    dx = (1 - k) * emW * 0.6;
+  }
+  ctx.save();
+  ctx.font = `italic 700 ${emW}px ${ARIAL_STACK}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = tc.active;
+  ctx.globalAlpha = a;
+  ctx.shadowColor = 'rgba(255,255,255,0.4)';
+  ctx.shadowBlur = emW * 0.25 * tc.px;
+  const x = RIRI_TEXT.left + em * 0.03 + dx;
+  const y = bottomBaseline + em * 0.2 + emW * 1.05;
+  ctx.fillText(shown, x, y);
+  if (rs.wmAnim === 'type' && k < 1) {
+    const w = ctx.measureText(shown).width;
+    ctx.shadowBlur = 0;
+    ctx.fillRect(x + w + emW * 0.12, y - emW * 0.95, Math.max(1, emW * 0.09), emW * 1.15);
+  }
+  ctx.restore();
 }
 
 export function renderRiriFrame(o: RiriFrameOptions) {
@@ -237,67 +424,36 @@ export function renderRiriFrame(o: RiriFrameOptions) {
   ctx.fillStyle = /^#[0-9a-fA-F]{6}$/.test(style.solidColor || '') ? style.solidColor : '#000000';
   ctx.fillRect(0, 0, width, height);
 
-  const cam = computeRiriCamera(t, rs.cameraMotion / 100);
+  const ctrl = ririCameraControls(rs);
+  const cam = computeRiriCamera(t, ctrl);
   const px = lay.s * cam.scale;
-  const artK = lay.s; // bitmaps at the layout scale (the camera only ever zooms out a little)
+  const vel = rs.cameraGlow > 0 ? ririCameraVelocity(t, ctrl) : 0;
+  const glowAmt = ririGlowAmount(rs.cameraGlow / 100, vel);
+  const mb = ririMotionBlur(t, rs.motionBlur / 100, ctrl);
+  const nS = Math.min(mb.samples, o.quality === 'export' ? 6 : 3);
+  const sampleT = (j: number) => Math.max(0, t - (mb.shutter * j) / nS);
+  const sampleCams = Array.from({ length: nS }, (_, j) => computeRiriCamera(sampleT(j + 1), ctrl));
+
+  const wmText = (style.watermarkText ?? '').trim();
+  const wmOn = Boolean(wmText) && (style.watermarkMode ?? 'always') !== 'off';
+  const wmPlayerPos = (style.watermarkPosition ?? 'player-right') === 'player-right';
 
   if (intro.content > 0.001) {
-    // group transform: design -> frame, camera about the pivot
-    ctx.translate(lay.ox, lay.oy);
-    ctx.scale(lay.s, lay.s);
-    ctx.translate(RIRI_PIVOT.x + cam.dx, RIRI_PIVOT.y + cam.dy);
-    ctx.rotate(cam.rot);
-    ctx.scale(cam.scale, cam.scale);
-    ctx.translate(-RIRI_PIVOT.x, -RIRI_PIVOT.y);
+    // bitmaps at >= 2x the output scale (the camera only ever zooms out a little)
+    const set = loadArt(rs, o.backdropPhotos, lay.s * RIRI_ART_OVERSAMPLE);
+    applyGroup(ctx, lay, cam);
+    drawArt(ctx, set, ririDiscAngle(t, rs), intro.content);
+    // motion blur: average the group over the camera's last `shutter` seconds (disc spin included)
+    for (let j = 0; j < nS; j++) {
+      applyGroup(ctx, lay, sampleCams[j]);
+      drawArt(ctx, set, ririDiscAngle(sampleT(j + 1), rs), intro.content / (j + 2));
+    }
+    applyGroup(ctx, lay, cam);
+    drawGlow(ctx, set, ririDiscAngle(t, rs), glowAmt * intro.content);
     ctx.globalAlpha = intro.content;
 
-    try {
-      const orn = getRiriOrnament(rs.ornament, artK);
-      if (orn) ctx.drawImage(orn.canvas, orn.x, orn.y, orn.canvas.width / orn.k, orn.canvas.height / orn.k);
-    } catch {
-      /* ornament is decoration only */
-    }
-    try {
-      const art = getRiriPlayerArt(rs.player, rs, artK);
-      const disc = getRiriDisc(discSource(o.backdropPhotos), rs, artK);
-      if (art) ctx.drawImage(art.back, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
-      if (disc) {
-        const d = disc.width / art!.k;
-        ctx.save();
-        ctx.translate(RIRI_DISC.cx, RIRI_DISC.cy);
-        ctx.rotate(ririDiscAngle(t, rs));
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(disc, -d / 2, -d / 2, d, d);
-        ctx.restore();
-      }
-      if (art) ctx.drawImage(art.front, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
-    } catch {
-      /* a broken bitmap must never black out the lyrics */
-    }
-
-    // vertical watermark right of the player (reads top to bottom)
-    const wmText = (style.watermarkText ?? '').trim();
-    const wmOn = wmText && (style.watermarkMode ?? 'always') !== 'off';
-    if (wmOn && (style.watermarkPosition ?? 'player-right') === 'player-right') {
-      const emW = RIRI_WM.em * ((style.watermarkSize ?? RIRI_WM.defaultSize) / RIRI_WM.defaultSize);
-      let shown = wmText;
-      if (style.watermarkTyping) {
-        const ts = computeTypingState(t, wmText);
-        shown = Array.from(wmText).slice(0, ts.visibleChars).join('');
-      }
-      ctx.save();
-      ctx.translate(RIRI_WM.cx, RIRI_WM.cy);
-      ctx.rotate(Math.PI / 2);
-      ctx.font = `italic 700 ${emW}px ${ARIAL_STACK}`;
-      ctx.textBaseline = 'middle';
-      const fullW = ctx.measureText(wmText).width;
-      ctx.globalAlpha = intro.content * Math.max(0.15, Math.min(1, (style.watermarkOpacity ?? 100) / 100));
-      ctx.fillStyle = style.activeColor || '#FFFFFF';
-      ctx.shadowColor = 'rgba(255,255,255,0.45)';
-      ctx.shadowBlur = emW * 0.12 * px;
-      ctx.fillText(shown, -fullW / 2, 0);
-      ctx.restore();
-      ctx.globalAlpha = intro.content;
+    if (wmOn && wmPlayerPos && rs.wmPlace !== 'lyrics') {
+      drawPlayerWatermark(ctx, style, rs, wmText, t, px, intro.content);
     }
 
     // lyrics
@@ -314,45 +470,64 @@ export function renderRiriFrame(o: RiriFrameOptions) {
       active: style.activeColor || '#FFFFFF',
       inactive: style.inactiveColor || '#8A8A8A',
       glow: clamp01((style.glowIntensity ?? 30) / 100),
+      camGlow: glowAmt,
     };
-    ctx.save();
-    ctx.translate(lay.textDX, lay.textDY);
-    ctx.font = font;
-    ctx.textBaseline = 'alphabetic';
-    ctx.textAlign = 'left';
     const win = findRiriPhrase(o.lyrics, t);
-    const contentA = intro.content;
-    if (win.prevIndex >= 0) {
-      const L = phraseLayout(ctx, o.lyrics[win.prevIndex], font, em, widthK);
-      const k = clamp01(win.prevExit);
-      drawBlock(tc, L, t, { alpha: contentA * (1 - k), dy: k * 0.35 * em, vSmear: 1 - k, forceFull: true });
+    const lyricWm = wmOn && rs.wmPlace !== 'player';
+    const drawLyrics = (alphaMul: number, ghost: boolean) => {
+      ctx.save();
+      ctx.translate(lay.textDX, lay.textDY);
+      ctx.font = font;
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'left';
+      const contentA = intro.content * alphaMul;
+      const phraseStart = (L: PhraseLayout, line: LyricLine) => Math.min(...L.units.map((u) => u.start), line.start);
+      if (win.prevIndex >= 0) {
+        const line = o.lyrics[win.prevIndex];
+        const L = phraseLayout(ctx, line, font, em, widthK);
+        const k = clamp01(win.prevExit);
+        const a = contentA * (1 - k);
+        const bottom = drawBlock(tc, L, t, { alpha: a, dy: k * 0.35 * em, vSmear: 1 - k, forceFull: true, ghost });
+        if (lyricWm && !ghost && bottom !== null && ririWatermarkOnLine(win.prevIndex, rs.wmEvery, rs.wmStart)) {
+          drawLyricWatermark(tc, style, rs, wmText, bottom, t - phraseStart(L, line), a);
+        }
+      }
+      if (win.lineIndex >= 0) {
+        const line = o.lyrics[win.lineIndex];
+        const L = phraseLayout(ctx, line, font, em, widthK);
+        const since = t - phraseStart(L, line);
+        const drop = win.prevIndex >= 0 ? 1 - clamp01(since / RIRI_SWAP_SEC) : 0;
+        const a = contentA * (1 - clamp01(win.fadeOut));
+        const bottom = drawBlock(tc, L, t, {
+          alpha: a,
+          dy: -drop * 0.3 * em,
+          vSmear: drop > 0 ? -drop : win.fadeOut > 0 ? win.fadeOut : 0,
+          forceFull: false,
+          ghost,
+        });
+        if (lyricWm && !ghost && bottom !== null && ririWatermarkOnLine(win.lineIndex, rs.wmEvery, rs.wmStart)) {
+          drawLyricWatermark(tc, style, rs, wmText, bottom, since, a);
+        }
+      } else if (win.dots > 0) {
+        ctx.globalAlpha = contentA;
+        ctx.fillStyle = tc.active;
+        ctx.shadowColor = 'rgba(255,255,255,0.4)';
+        ctx.shadowBlur = ghost ? 0 : em * 0.08 * px;
+        drawUnitText(tc, '.'.repeat(win.dots), RIRI_TEXT.left, RIRI_TEXT.baseline1, 1);
+        ctx.shadowBlur = 0;
+      }
+      ctx.restore();
+    };
+    drawLyrics(1, false);
+    for (let j = 0; j < nS; j++) {
+      applyGroup(ctx, lay, sampleCams[j]);
+      drawLyrics(0.55 / (j + 2), true);
     }
-    if (win.lineIndex >= 0) {
-      const line = o.lyrics[win.lineIndex];
-      const L = phraseLayout(ctx, line, font, em, widthK);
-      const since = t - Math.min(...L.units.map((u) => u.start), line.start);
-      const drop = win.prevIndex >= 0 ? 1 - clamp01(since / RIRI_SWAP_SEC) : 0;
-      drawBlock(tc, L, t, {
-        alpha: contentA * (1 - clamp01(win.fadeOut)),
-        dy: -drop * 0.3 * em,
-        vSmear: drop > 0 ? -drop : win.fadeOut > 0 ? win.fadeOut : 0,
-        forceFull: false,
-      });
-    } else if (win.dots > 0) {
-      ctx.globalAlpha = contentA;
-      ctx.fillStyle = tc.active;
-      ctx.shadowColor = 'rgba(255,255,255,0.4)';
-      ctx.shadowBlur = em * 0.08 * px;
-      drawUnitText(tc, '.'.repeat(win.dots), RIRI_TEXT.left, RIRI_TEXT.baseline1, 1);
-      ctx.shadowBlur = 0;
-    }
-    ctx.restore();
   }
   ctx.restore();
 
   // watermark at a frame position (any other choice than "beside the player")
-  const wmText = (style.watermarkText ?? '').trim();
-  if (wmText && (style.watermarkPosition ?? 'player-right') !== 'player-right' && intro.content > 0.5) {
+  if (wmOn && !wmPlayerPos && intro.content > 0.5) {
     try {
       const L = lay;
       drawStyleWatermark({
@@ -378,52 +553,89 @@ export function renderRiriFrame(o: RiriFrameOptions) {
     }
   }
 
-  // intro / outro overlays (frame space)
-  if (intro.ringR > 0 || intro.white > 0 || intro.bar > 0 || intro.edgeGlow > 0) {
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const cx = width / 2;
-    const cy = height / 2;
-    if (intro.ringR > 0) {
-      const r = intro.ringR * height;
-      const lw = Math.max(2, r * 0.18);
-      ctx.globalCompositeOperation = 'lighter';
-      for (const [k, a] of [
-        [2.6, 0.18],
-        [1.6, 0.35],
-        [1, 1],
-      ] as Array<[number, number]>) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(255,255,255,${a})`;
-        ctx.lineWidth = lw * k;
-        ctx.stroke();
-      }
-      ctx.globalCompositeOperation = 'source-over';
+  drawIntroOverlay(ctx, width, height, lay, intro);
+}
+
+/** Ring / flash / scan bar of the intro and outro (frame space). */
+function drawIntroOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  lay: RiriLayout,
+  intro: ReturnType<typeof computeRiriIntro>
+) {
+  if (!(intro.ringR > 0 || intro.white > 0 || intro.bar > 0 || intro.edgeGlow > 0)) return;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const cx = width / 2;
+  const cy = height / 2;
+  if (intro.ringR > 0) {
+    // a soft-edged glowing annulus with a hot core line and a wide faint halo
+    const r = intro.ringR * height;
+    const lw = Math.max(2.5, r * 0.18);
+    ctx.globalCompositeOperation = 'lighter';
+    const halo = Math.max(lw * 2.6, 6);
+    const r0 = Math.max(0, r - halo);
+    const r1 = r + halo;
+    const gr = ctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
+    const at = (rr: number) => clamp01((rr - r0) / Math.max(1e-3, r1 - r0));
+    gr.addColorStop(0, 'rgba(255,255,255,0)');
+    gr.addColorStop(at(r - lw * 1.2), 'rgba(255,255,255,0.14)');
+    gr.addColorStop(at(r - lw * 0.5), 'rgba(255,255,255,0.75)');
+    gr.addColorStop(at(r), 'rgba(255,255,255,1)');
+    gr.addColorStop(at(r + lw * 0.5), 'rgba(255,255,255,0.75)');
+    gr.addColorStop(at(r + lw * 1.2), 'rgba(255,255,255,0.14)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gr;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r1, 0, Math.PI * 2);
+    ctx.fill();
+    // faint inner fill so the centre is not a dead hole while the ring is small
+    if (r < height * 0.3) {
+      const ig = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      ig.addColorStop(0, 'rgba(255,255,255,0.10)');
+      ig.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = ig;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
     }
-    if (intro.edgeGlow > 0) {
-      const gr = ctx.createRadialGradient(cx, cy, height * 0.35, cx, cy, Math.hypot(cx, cy));
-      gr.addColorStop(0, 'rgba(255,255,255,0)');
-      gr.addColorStop(1, `rgba(255,255,255,${0.8 * intro.edgeGlow})`);
-      ctx.fillStyle = gr;
-      ctx.fillRect(0, 0, width, height);
-    }
-    if (intro.white > 0) {
-      ctx.fillStyle = `rgba(255,255,255,${clamp01(intro.white)})`;
-      ctx.fillRect(0, 0, width, height);
-    }
-    if (intro.bar > 0) {
-      const bh = intro.barH * height;
-      const by = lay.oy + (RIRI_DISC.cy + 0) * lay.s;
-      const gr = ctx.createLinearGradient(0, by - bh / 2, 0, by + bh / 2);
-      gr.addColorStop(0, 'rgba(255,255,255,0)');
-      gr.addColorStop(0.5, `rgba(255,255,255,${0.9 * intro.bar})`);
-      gr.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = gr;
-      ctx.fillRect(0, by - bh / 2, width, bh);
-    }
-    ctx.restore();
+    ctx.globalCompositeOperation = 'source-over';
   }
-  void RIRI_DESIGN_W;
-  void RIRI_DESIGN_H;
+  if (intro.edgeGlow > 0) {
+    const gr = ctx.createRadialGradient(cx, cy, height * 0.35, cx, cy, Math.hypot(cx, cy));
+    gr.addColorStop(0, 'rgba(255,255,255,0)');
+    gr.addColorStop(0.6, `rgba(255,255,255,${0.35 * intro.edgeGlow})`);
+    gr.addColorStop(1, `rgba(255,255,255,${0.85 * intro.edgeGlow})`);
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, 0, width, height);
+  }
+  if (intro.white > 0) {
+    // the flash is a touch hotter in the middle
+    const w = clamp01(intro.white);
+    const gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(cx, cy));
+    gr.addColorStop(0, `rgba(255,255,255,${w})`);
+    gr.addColorStop(1, `rgba(255,255,255,${w * 0.82})`);
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, 0, width, height);
+  }
+  if (intro.bar > 0) {
+    const bh = intro.barH * height;
+    const by = lay.oy + RIRI_DISC.cy * lay.s;
+    const gr = ctx.createLinearGradient(0, by - bh / 2, 0, by + bh / 2);
+    gr.addColorStop(0, 'rgba(255,255,255,0)');
+    gr.addColorStop(0.3, `rgba(255,255,255,${0.35 * intro.bar})`);
+    gr.addColorStop(0.5, `rgba(255,255,255,${0.92 * intro.bar})`);
+    gr.addColorStop(0.7, `rgba(255,255,255,${0.35 * intro.bar})`);
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, by - bh / 2, width, bh);
+    // hot core line and faint scan lines through the bar
+    ctx.fillStyle = `rgba(255,255,255,${intro.bar})`;
+    ctx.fillRect(0, by - Math.max(1, height * 0.0016), width, Math.max(2, height * 0.0032));
+    ctx.fillStyle = `rgba(0,0,0,${0.12 * intro.bar})`;
+    const step = Math.max(3, Math.round(height / 270));
+    for (let y = Math.round(by - bh / 2); y < by + bh / 2; y += step) ctx.fillRect(0, y, width, 1);
+  }
+  ctx.restore();
 }
