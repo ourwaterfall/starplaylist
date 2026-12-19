@@ -233,23 +233,35 @@ export default function App() {
   const preparedPhotoCacheRef = useRef<Map<string, PreparedPhoto>>(new Map());
   const [backdropPhotosVersion, setBackdropPhotosVersion] = useState(0);
   const [photosPreparing, setPhotosPreparing] = useState(0);
-  const photoIdsKey = (activeProject?.style.backgroundPhotoIds ?? []).join('|');
+  // riri v1 puts only the FIRST photo on its disc, ungraded (its own tint grades it): prepared under
+  // a separate cache key so the night-graded copy of another style is never reused.
+  const discMode = activeProject?.style.animationStyle === 'riri-v1';
+  const discStyleRef = useRef<{ riri: boolean; ids: string[] }>({ riri: false, ids: [] });
+  discStyleRef.current = { riri: discMode, ids: activeProject?.style.backgroundPhotoIds ?? [] };
+  const photoIdsKey =
+    (discMode ? 'disc:' : '') +
+    (discMode ? (activeProject?.style.backgroundPhotoIds ?? []).slice(0, 1) : activeProject?.style.backgroundPhotoIds ?? []).join('|');
   useEffect(() => {
     let cancelled = false;
-    const ids = photoIdsKey ? photoIdsKey.split('|') : [];
+    const disc = photoIdsKey.startsWith('disc:');
+    const idsPart = disc ? photoIdsKey.slice(5) : photoIdsKey;
+    const ids = idsPart ? idsPart.split('|') : [];
+    const cacheKey = (id: string) => (disc ? `disc:${id}` : id);
     const load = async () => {
       const out: PreparedPhoto[] = [];
-      const missing = ids.filter((id) => !preparedPhotoCacheRef.current.has(id));
+      const missing = ids.filter((id) => !preparedPhotoCacheRef.current.has(cacheKey(id)));
       if (missing.length) setPhotosPreparing(missing.length);
       let failed = 0;
       for (const id of ids) {
-        let prepared = preparedPhotoCacheRef.current.get(id);
+        let prepared = preparedPhotoCacheRef.current.get(cacheKey(id));
         if (!prepared) {
           const asset = await loadAsset(id);
           if (cancelled) return;
           if (!asset?.blob) continue;
           try {
-            prepared = await preparePhoto(id, asset.blob, ids.length > 6 ? 1600 : PHOTO_MAX_EDGE);
+            prepared = disc
+              ? await preparePhoto(id, asset.blob, 1200, false)
+              : await preparePhoto(id, asset.blob, ids.length > 6 ? 1600 : PHOTO_MAX_EDGE);
           } catch (err) {
             console.warn('Background photo could not be decoded:', err);
             failed++;
@@ -257,7 +269,7 @@ export default function App() {
           } finally {
             if (!cancelled) setPhotosPreparing((n) => Math.max(0, n - 1));
           }
-          preparedPhotoCacheRef.current.set(id, prepared);
+          preparedPhotoCacheRef.current.set(cacheKey(id), prepared);
           // Show each photo as soon as it is ready and let the UI breathe between decodes.
           backdropPhotosRef.current = [...out, prepared];
           setBackdropPhotosVersion((v) => v + 1);
@@ -271,7 +283,7 @@ export default function App() {
       setPhotosPreparing(0);
       // Free decoded photos no longer used by the active style (after the renderer stopped using them).
       for (const [key, photo] of Array.from(preparedPhotoCacheRef.current.entries())) {
-        if (!ids.includes(key)) {
+        if (!ids.map(cacheKey).includes(key)) {
           preparedPhotoCacheRef.current.delete(key);
           disposePhoto(photo);
         }
@@ -1056,13 +1068,27 @@ export default function App() {
         return;
       }
       const ids: string[] = [];
-      for (const file of images.slice(0, 12)) {
+      for (const file of images.slice(0, discStyleRef.current.riri ? 1 : 12)) {
         const id = createAssetId('photo');
         const ok = await saveAsset({ id, kind: 'photo', blob: file, name: file.name, mimeType: file.type || 'image/jpeg', savedAt: Date.now() });
         if (ok) ids.push(id);
       }
       if (ids.length === 0) {
         showToast('Could not store the photos on this device', 'error');
+        return;
+      }
+      if (discStyleRef.current.riri) {
+        // riri v1 has ONE disc picture: a new one replaces the old one
+        const replaced = [...discStyleRef.current.ids.filter((x) => x !== ids[0]), ...ids.slice(1)];
+        updateActiveProject((p) => patchActiveStyle(p, { backgroundPhotoIds: [ids[0]] }));
+        // free stored files nothing uses any more (the replaced disc picture, extra picks)
+        window.setTimeout(() => {
+          for (const photoId of replaced) {
+            const stillUsed = projectsRef.current.some((proj) => referencedPhotoIds(proj).has(photoId));
+            if (!stillUsed) void deleteAsset(photoId);
+          }
+        }, 600);
+        showToast('Disc picture updated');
         return;
       }
       updateActiveProject((p) =>

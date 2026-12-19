@@ -39,7 +39,8 @@ export type LyricAnimationStyle =
   | 'editorial'
   | 'typewriter'
   | 'subtitle'
-  | 'ilham-v1';
+  | 'ilham-v1'
+  | 'riri-v1';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -67,6 +68,8 @@ export type WatermarkPosition =
   | 'frame-top-right'
   | 'frame-bottom-left'
   | 'frame-bottom-right'
+  // riri v1: vertical, reading top to bottom, just right of the CD player
+  | 'player-right'
   // Legacy "hug the text" spawn positions (classic styles)
   | 'near-auto'
   | 'above'
@@ -100,6 +103,32 @@ export interface LyricLine {
   start: number;
   end: number;
   words: LyricWord[];
+}
+
+/** riri v1: which CD-player artwork carries the spinning disc. */
+export type RiriPlayerStyle = 'discman' | 'jewel';
+/** riri v1: colour grade of the player + disc (applied once to the cached bitmaps). */
+export type RiriTint = 'none' | 'purple' | 'gold' | 'mono-red' | 'custom';
+/** riri v1: decoration around the player. */
+export type RiriOrnament = 'ornate' | 'sleigh' | 'crown' | 'none';
+
+/**
+ * riri v1 settings, kept NESTED in one field: the Firestore rules cap a style map at 80 keys and
+ * the style already has ~77, so new per-style knobs must not add top-level keys.
+ */
+export interface RiriSettings {
+  player: RiriPlayerStyle;
+  tint: RiriTint;
+  /** Custom tint colour (#RRGGBB), used when tint = 'custom'. */
+  tintColor: string;
+  /** Disc spin speed in revolutions per minute (reference: 4.45). */
+  spinRpm: number;
+  spinDirection: 'cw' | 'ccw';
+  ornament: RiriOrnament;
+  /** 0-100 % of the measured camera loop (zoom / tilt / drift of the whole group). */
+  cameraMotion: number;
+  /** Ring + flash + scan-bar intro at the start, reversed at the end. */
+  intro: boolean;
 }
 
 export interface LyricStyleConfig {
@@ -186,6 +215,8 @@ export interface LyricStyleConfig {
   fractalWarpLacunarity?: number; // 100 - 400 (displayed 1.00 - 4.00)
   fractalWarpOctaves?: number; // 1 - 4
   fractalWarpScreenSpace?: boolean;
+  /** riri v1 settings (nested on purpose, see RiriSettings). Missing fields use the defaults. */
+  riri?: Partial<RiriSettings>;
 }
 
 export interface LyricProject {

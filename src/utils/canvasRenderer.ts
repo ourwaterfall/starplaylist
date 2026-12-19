@@ -19,6 +19,7 @@ import {
 } from './fractalWarp';
 import { sampleWaveformEnergy } from './playbackClock';
 import { renderIlhamFrame } from './ilhamRenderer';
+import { renderRiriFrame } from './ririRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
 import type { PreparedPhoto } from './photoBackdrop';
@@ -231,6 +232,25 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       // Open-from-black / close-to-black only in the exported video: a paused editor preview
       // must never sit on a black frame.
       clipFades: opts.renderQuality === 'export',
+    });
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'riri-v1') {
+    // riri v1: clear CD player with the user's photo on a spinning disc (first background photo)
+    renderRiriFrame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - timingOffsetMs / 1000),
+      lyrics,
+      style,
+      backdropPhotos: opts.backdropPhotos ?? null,
+      durationSec,
+      // Ring / flash intro and its reverse at the end only in the exported video, like ilham's fades:
+      // a paused editor preview must never sit on a white or black frame.
+      introOutro: opts.renderQuality === 'export',
     });
     ctx.restore();
     return;

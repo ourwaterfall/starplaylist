@@ -258,7 +258,10 @@ function releaseCanvas(c: HTMLCanvasElement) {
   c.height = 1;
 }
 
-export async function preparePhoto(id: string, blob: Blob, maxDim = PHOTO_MAX_EDGE): Promise<PreparedPhoto> {
+/**
+ * `nightGrade` false keeps the photo's own brightness (riri v1 puts it on a CD, graded by its own tint).
+ */
+export async function preparePhoto(id: string, blob: Blob, maxDim = PHOTO_MAX_EDGE, nightGrade = true): Promise<PreparedPhoto> {
   const d = await decodeScaled(blob, maxDim);
   try {
     const t = fitLongEdge(d.w, d.h, maxDim);
@@ -269,7 +272,7 @@ export async function preparePhoto(id: string, blob: Blob, maxDim = PHOTO_MAX_ED
     const probe = makeCanvas(32, 32);
     const pctx = probe.getContext('2d', { willReadFrequently: true } as CanvasRenderingContext2DSettings);
     let gain = 1;
-    if (pctx) {
+    if (pctx && nightGrade) {
       pctx.drawImage(d.src, 0, 0, 32, 32);
       gain = nightGain(pctx.getImageData(0, 0, 32, 32).data);
     }
@@ -278,7 +281,7 @@ export async function preparePhoto(id: string, blob: Blob, maxDim = PHOTO_MAX_ED
     const wctx = work.getContext('2d', { alpha: false });
     if (!wctx) throw new Error('No 2D context');
     wctx.imageSmoothingQuality = 'high';
-    if (canvasFilterSupported()) wctx.filter = `saturate(0.95) brightness(${gain.toFixed(3)})`;
+    if (canvasFilterSupported() && nightGrade) wctx.filter = `saturate(0.95) brightness(${gain.toFixed(3)})`;
     wctx.drawImage(d.src, 0, 0, w, h);
     wctx.filter = 'none';
     if (!canvasFilterSupported() && gain < 0.99) {
