@@ -13,3 +13,13 @@
 
 Arial Narrow itself is a commercial Monotype font and is not bundled. Users can upload their own
 licensed copy in the Style tab ("Upload font"); it is stored only in their browser.
+
+## Liberation Sans 2.1 (fallback for regular Arial, ilham v1 default)
+
+- Files: `LiberationSans-Regular.woff2`, `LiberationSans-Bold.woff2` (the upstream TTFs, only
+  re-wrapped as WOFF2; no glyph changes).
+- Metric-identical to Arial: same advance widths, so text sets exactly like Arial. Loaded through
+  the `Cadence Arial` @font-face, which prefers the device's real Arial (Windows / macOS / iOS)
+  and falls back to this file (Android, ChromeOS, Linux).
+- Licence: SIL Open Font License 1.1 (see `LiberationSans-OFL.txt`).
+- Source: https://github.com/liberationfonts/liberation-fonts

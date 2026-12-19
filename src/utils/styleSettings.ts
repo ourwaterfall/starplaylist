@@ -7,7 +7,7 @@
  * settings, or that style's defaults if it was never used. Edits only ever touch `project.style`,
  * so they can never leak into another style.
  */
-import type { LyricAnimationStyle, LyricProject, LyricStyleConfig } from '../types/studio';
+import type { AspectRatio, LyricAnimationStyle, LyricProject, LyricStyleConfig } from '../types/studio';
 import { ANIMATION_STYLES, DEFAULT_STYLE_CONFIG } from '../data/presets';
 
 export type StyleSettingsMap = Partial<Record<LyricAnimationStyle, LyricStyleConfig>>;
@@ -49,17 +49,27 @@ export function settingsForStyle(project: Pick<LyricProject, 'style' | 'styleSet
   return saved ? cloneStyle({ ...presetDefaults(id), ...saved, animationStyle: id }) : presetDefaults(id);
 }
 
-/** Switch the active style: keep the current one's settings, load the target's own. */
-export function switchProjectStyle<P extends Pick<LyricProject, 'style' | 'styleSettings'>>(
+type WithAspect = { aspectRatio?: AspectRatio };
+
+/**
+ * Switch the active style: keep the current one's settings, load the target's own. The aspect
+ * ratio travels with the style: the outgoing style remembers the project's current ratio, and the
+ * target style's own ratio (saved, or its default such as 4:3 for ilham v1) is applied when it has one.
+ */
+export function switchProjectStyle<P extends Pick<LyricProject, 'style' | 'styleSettings'> & WithAspect>(
   project: P,
   id: LyricAnimationStyle
 ): P {
   const cur = activeId(project.style);
   if (cur === id) return project;
   const nextSettings: StyleSettingsMap = { ...(project.styleSettings ?? {}) };
-  nextSettings[cur] = cloneStyle(project.style);
+  const outgoing = cloneStyle(project.style);
+  if (project.aspectRatio) outgoing.aspectRatio = project.aspectRatio;
+  nextSettings[cur] = outgoing;
   const nextStyle = settingsForStyle({ style: project.style, styleSettings: nextSettings }, id);
-  return { ...project, style: nextStyle, styleSettings: nextSettings };
+  const next = { ...project, style: nextStyle, styleSettings: nextSettings };
+  if (project.aspectRatio && nextStyle.aspectRatio) next.aspectRatio = nextStyle.aspectRatio;
+  return next;
 }
 
 /** Apply an edit to the active style only. A patch can never change which style is active. */
@@ -76,11 +86,14 @@ export function patchActiveStyle<P extends Pick<LyricProject, 'style' | 'styleSe
 }
 
 /** "Reset this style": the active style goes back to its own defaults; other styles untouched. */
-export function resetActiveStyle<P extends Pick<LyricProject, 'style' | 'styleSettings'>>(project: P): P {
+export function resetActiveStyle<P extends Pick<LyricProject, 'style' | 'styleSettings'> & WithAspect>(project: P): P {
   const cur = activeId(project.style);
   const nextSettings: StyleSettingsMap = { ...(project.styleSettings ?? {}) };
   delete nextSettings[cur];
-  return { ...project, style: presetDefaults(cur), styleSettings: nextSettings };
+  const style = presetDefaults(cur);
+  const next = { ...project, style, styleSettings: nextSettings };
+  if (project.aspectRatio && style.aspectRatio) next.aspectRatio = style.aspectRatio;
+  return next;
 }
 
 /** Every photo id referenced by any style of the project (to know when a photo is unused). */
@@ -98,6 +111,15 @@ function normalizeStyleObject(raw: unknown, legacy: boolean): LyricStyleConfig {
   const merged = { ...presetDefaults(id), ...obj, animationStyle: id } as LyricStyleConfig & { styleSettings?: unknown };
   delete merged.styleSettings;
   if (legacy && merged.watermarkText === LEGACY_PRESET_WATERMARK) merged.watermarkText = '';
+  // ilham v1 settings saved before round 3 still carry the old condensed defaults the user never
+  // picked (Arial Narrow 66 / 1.25): move them to the measured reference look (regular Arial).
+  if (id === 'ilham-v1' && !('textWidthPct' in obj)) {
+    if (merged.fontFamily === 'Arial Narrow' && !merged.customFontFamily) merged.fontFamily = 'Arial';
+    if (merged.normalTextSize === 66) merged.normalTextSize = 70;
+    if (merged.fontSize === 66) merged.fontSize = 70;
+    if (merged.lineSpacing === 1.25) merged.lineSpacing = 1.16;
+    if (merged.backdropDim === 18) merged.backdropDim = 0;
+  }
   if (!Array.isArray(merged.backgroundPhotoIds)) merged.backgroundPhotoIds = [];
   return merged;
 }

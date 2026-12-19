@@ -160,7 +160,11 @@ const PhotoThumb: React.FC<{ photo?: PreparedPhoto }> = ({ photo }) => {
     const k = Math.max(size / photo.width, size / photo.height);
     const w = photo.width * k;
     const h = photo.height * k;
-    ctx.drawImage(photo.sharp, (size - w) / 2, (size - h) / 2, w, h);
+    try {
+      ctx.drawImage(photo.sharp, (size - w) / 2, (size - h) / 2, w, h);
+    } catch {
+      // photo was released (removed) while this thumb was mounting
+    }
   }, [photo]);
   return photo ? (
     <canvas ref={ref} className="w-full h-full block" aria-hidden="true" />
@@ -193,6 +197,8 @@ interface LyricsInspectorProps {
   onResetStyle: () => void;
   backgroundPhotos: PreparedPhoto[];
   backgroundPhotosVersion: number;
+  /** Photos still being decoded / scaled (shows a small loading line). */
+  photosPreparing?: number;
   onAddPhotos: (files: File[]) => void;
   onRemovePhoto: (id: string) => void;
   onMovePhoto: (id: string, delta: -1 | 1) => void;
@@ -234,6 +240,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onResetStyle,
   backgroundPhotos,
   backgroundPhotosVersion,
+  photosPreparing = 0,
   onAddPhotos,
   onRemovePhoto,
   onMovePhoto,
@@ -637,6 +644,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   Add one or more photos. They move like a handheld camera and change on each lyric phrase with a
                   soft blur cross-fade. Without photos, the imported video is used.
                 </p>
+                {photosPreparing > 0 && (
+                  <div className="flex items-center gap-2 text-[10.5px] text-[var(--text-secondary)]" role="status" aria-live="polite" data-testid="photos-preparing">
+                    <span className="inline-block w-3 h-3 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" aria-hidden="true" />
+                    Preparing {photosPreparing === 1 ? '1 photo' : `${photosPreparing} photos`}…
+                  </div>
+                )}
                 {photoIds.length > 0 && (
                   <div className="grid grid-cols-4 gap-1.5">
                     {photoIds.map((id, idx) => (
@@ -882,6 +895,27 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   />
                 </div>
               </div>
+
+              {isIlham && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-[var(--text-muted)]">Text width</span>
+                    <span className="font-mono-time text-[var(--text-secondary)]">{style.textWidthPct ?? 100}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Text width"
+                    min={60}
+                    max={100}
+                    value={style.textWidthPct ?? 100}
+                    onChange={(e) => onUpdateStyle({ textWidthPct: Number(e.target.value) })}
+                    className="w-full studio-slider"
+                  />
+                  <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                    100% = the font as designed (not condensed). Lower squeezes the letters sideways.
+                  </p>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3 items-end">
                 <div className="space-y-1">

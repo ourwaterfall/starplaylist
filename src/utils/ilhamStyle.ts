@@ -13,18 +13,30 @@ export function styleUsesVideoBackdrop(style: Pick<LyricStyleConfig, 'backdropMo
   return style.backdropMode === 'video' || style.animationStyle === 'ilham-v1';
 }
 
-/** Word entry: fades in from a slight blur to sharp. */
-export const ILHAM_WORD_ENTER_SEC = 0.2;
-/** While a new word resolves, the words already on screen soften slightly, then sharpen again. */
-export const ILHAM_NEIGHBOUR_SOFTEN_SEC = 0.3;
+/**
+ * Word entry, measured on the reference at 30 fps: the new word lands blurred and stretched
+ * vertically (~1.35x tall) and is sharp after ~4 frames.
+ */
+export const ILHAM_WORD_ENTER_SEC = 0.13;
+/**
+ * While a new word lands, the words already on screen smear sideways (soft horizontal blur, no
+ * copies) for ~4 frames, then are sharp again (reference: frames 12–14 of "you're my").
+ */
+export const ILHAM_NEIGHBOUR_SOFTEN_SEC = 0.14;
+/** New-word vertical stretch at its first frame (scaleY = 1 + this). */
+export const ILHAM_WORD_STRETCH = 0.35;
 /** Phrase exit: the whole block blurs and fades. */
 export const ILHAM_BLOCK_EXIT_SEC = 0.26;
 /** How long a phrase lingers after its last word when the next phrase is not right behind it. */
 export const ILHAM_HOLD_AFTER_END_SEC = 0.9;
-/** Max row width in em for lowercase phrases (≈ "i got all i need" fits, "i'm stuck in the" wraps). */
-export const ILHAM_MAX_ROW_EM = 5.2;
+/**
+ * Max row width in em of regular Arial (measured before any text-width squeeze), fitted to the
+ * reference's own wraps: "i got all i need" (6.17 em) and "the sweet life" fit; "when i got you"
+ * (6.45 em), "i look around me," and "i'm stuck in the" wrap.
+ */
+export const ILHAM_MAX_ROW_EM = 6.3;
 /** Shouted / bracketed rows are allowed to run wider ("I CAN'T WAKE UP", "[wake me up inside]"). */
-export const ILHAM_MAX_CAPS_ROW_EM = 7.4;
+export const ILHAM_MAX_CAPS_ROW_EM = 9.0;
 
 export interface IlhamToken {
   text: string;
@@ -138,6 +150,22 @@ export function layoutIlhamRows(
       cur.w += spaceW + w;
     }
   });
+  // No orphan: a phrase's last word alone on its row rejoins the row above when that row stays
+  // within 10 % of the limit (reference: "you're my flash" is one row, 6.7 em).
+  const main = rows.filter((r) => !r.bracket);
+  if (main.length >= 2) {
+    const last = main[main.length - 1];
+    const prev = main[main.length - 2];
+    const lastTok = tokens[last.tokenIdx[0]];
+    if (last.tokenIdx.length === 1 && !lastTok.caps) {
+      const rowW = (r: IlhamRowLayout) =>
+        r.tokenIdx.reduce((acc, i) => acc + measure(tokens[i].text), 0) + Math.max(0, r.tokenIdx.length - 1) * spaceW;
+      if (rowW(prev) + spaceW + rowW(last) <= ILHAM_MAX_ROW_EM * fontPx * 1.1) {
+        prev.tokenIdx.push(...last.tokenIdx);
+        rows.splice(rows.indexOf(last), 1);
+      }
+    }
+  }
   // Backing vocals always sit under the main words, even when they are sung first.
   return [...rows.filter((r) => !r.bracket), ...rows.filter((r) => r.bracket)];
 }
@@ -208,26 +236,31 @@ export interface IlhamWordReveal {
   alpha: number;
   /** 0 sharp … 1 fully blurred. */
   blur: number;
+  /** Extra vertical scale (0 = none) while the word lands. */
+  stretch?: number;
+  /** 0..1 sideways smear of an older word while a newer one lands. */
+  smear?: number;
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const easeOutCubic = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
 
 /**
- * Word reveal: the new word fades in from a slight blur to sharp over ILHAM_WORD_ENTER_SEC; the
- * words already visible soften a little while it lands (a smooth sine bump), then return sharp.
- * `newestStart` is the start time of the newest visible word in the phrase.
+ * Word reveal: the new word fades in blurred and vertically stretched, sharp after
+ * ILHAM_WORD_ENTER_SEC; the words already visible smear sideways briefly (a smooth sine bump),
+ * then return sharp. `newestStart` is the start time of the newest visible word in the phrase.
  */
 export function computeWordReveal(tokStart: number, newestStart: number, t: number): IlhamWordReveal {
   const age = t - tokStart;
   if (age < 0) return { alpha: 0, blur: 1 };
   if (age < ILHAM_WORD_ENTER_SEC) {
     const p = easeOutCubic(age / ILHAM_WORD_ENTER_SEC);
-    return { alpha: p, blur: 1 - p };
+    return { alpha: Math.min(1, 0.25 + 0.75 * p), blur: 1 - p, stretch: ILHAM_WORD_STRETCH * (1 - p) };
   }
   const sinceNewest = t - newestStart;
   if (newestStart > tokStart && sinceNewest >= 0 && sinceNewest < ILHAM_NEIGHBOUR_SOFTEN_SEC) {
-    return { alpha: 1, blur: 0.32 * Math.sin(Math.PI * (sinceNewest / ILHAM_NEIGHBOUR_SOFTEN_SEC)) };
+    const bump = Math.sin(Math.PI * (sinceNewest / ILHAM_NEIGHBOUR_SOFTEN_SEC));
+    return { alpha: 1, blur: 0.3 * bump, smear: bump };
   }
   return { alpha: 1, blur: 0 };
 }
