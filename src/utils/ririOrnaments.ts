@@ -116,9 +116,10 @@ function drawOrnate(ctx: Ctx) {
   ctx.globalAlpha = 1;
 
   // ---- bottom: double rule, then a scallop shell between two S-scrolls
-  rule(ctx, 1004, 911, 1644, 899, 2.4, 3.6, 4.2);
+  // (traced on a tilted reference frame: parallel to the top rule; the renderer levels all three)
+  rule(ctx, 1004, 911, 1644, 896.7, 2.4, 3.6, 4.2);
   for (const xx of [1020, 1031, 1617, 1628]) dot(ctx, xx, 911 - ((xx - 1004) / 640) * 12, 2.4);
-  rule(ctx, 1064, 921, 1580, 911, 1.6, 2.4, 3.2);
+  rule(ctx, 1064, 921, 1580, 909.5, 1.6, 2.4, 3.2);
   const cx = 1324;
   const cy = 942;
   // S-scrolls: from beside the shell up over a crest, down through a trough, out into a spiral

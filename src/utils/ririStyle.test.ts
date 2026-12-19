@@ -83,20 +83,20 @@ test('disc spins clockwise at the measured 4.45 rpm', () => {
   assert.ok(ririDiscAngle(1, { ...s, spinDirection: 'ccw' }) < 0);
 });
 
-test('camera: one continuous loop (no jumps), scale 0.91-1, tilt 0-3.5 deg, drift <= 60 px', () => {
+test('camera: one continuous curve (no jumps), scale 0.91-1.01, tilt -1.4..2.2 deg, drift <= 70 px', () => {
   let prev = computeRiriCamera(0);
   for (let t = 0.01; t < 20; t += 0.01) {
     const c = computeRiriCamera(t);
-    assert.ok(c.scale >= 0.9 && c.scale <= 1.003, `scale ${c.scale} at ${t}`);
+    assert.ok(c.scale >= 0.9 && c.scale <= 1.01, `scale ${c.scale} at ${t}`);
     const deg = (c.rot * 180) / Math.PI;
-    assert.ok(deg >= -0.2 && deg <= 3.7, `tilt ${deg} at ${t}`);
+    assert.ok(deg >= -1.45 && deg <= 2.3, `tilt ${deg} at ${t}`);
     assert.ok(Math.hypot(c.dx, c.dy) <= 70, `drift at ${t}`);
     assert.ok(Math.abs(c.scale - prev.scale) < 0.004 && Math.abs(c.rot - prev.rot) < 0.003, `jump at ${t}`);
     prev = c;
   }
-  const a = computeRiriCamera(1);
-  const b = computeRiriCamera(1 + RIRI_CAM_PERIOD_SEC);
-  assert.ok(Math.abs(a.scale - b.scale) < 1e-9, 'periodic');
+  const a = computeRiriCamera(13);
+  const b = computeRiriCamera(13 + RIRI_CAM_PERIOD_SEC);
+  assert.ok(Math.abs(a.scale - b.scale) < 1e-9, 'periodic after the measured curve');
   const rest = computeRiriCamera(3, 0);
   assert.deepEqual([rest.scale, rest.rot, rest.dx, rest.dy], [1, 0, 0, 0]);
 });

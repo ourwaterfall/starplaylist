@@ -24,7 +24,7 @@ import {
   layoutRiriRows,
   lyricWatermarkReveal,
   ririCameraControls,
-  ririCameraVelocity,
+  ririGlowEnvelope,
   ririDiscAngle,
   ririGlowAmount,
   ririLayout,
@@ -71,6 +71,9 @@ export interface RiriFrameOptions {
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+/** Camera glow calibration vs the reference (sharp lift share, blurred bloom share, per unit amount). */
+export const RIRI_GLOW_LIFT = 0.37;
+export const RIRI_GLOW_BLOOM = 0.23;
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 
 function mixHex(a: string, b: string, k: number): string {
@@ -261,8 +264,17 @@ function applyGroup(ctx: CanvasRenderingContext2D, lay: RiriLayout, cam: RiriCam
   ctx.translate(-RIRI_PIVOT.x, -RIRI_PIVOT.y);
 }
 
+/**
+ * The flower-lines ornament was traced on a reference frame that is tilted 1.28 deg counter-clockwise
+ * (its rules fall 14 px over 628 px); the player art is drawn level. Turning the ornament back about the
+ * group pivot makes its rules exactly level when the camera is at rest, like the reference.
+ */
+export const RIRI_ORNATE_DESKEW = Math.atan2(14, 628);
+
 interface ArtSet {
   orn: ReturnType<typeof getRiriOrnament>;
+  /** Clockwise correction of the ornament bitmap (radians, about the pivot). */
+  ornRot: number;
   art: ReturnType<typeof getRiriPlayerArt>;
   disc: ReturnType<typeof getRiriDisc>;
   sheen: ReturnType<typeof getRiriSheen>;
@@ -279,6 +291,7 @@ function loadArt(rs: RiriSettings, photos: PreparedPhoto[] | null | undefined, a
   const src = discSource(photos);
   return {
     orn: safe(() => getRiriOrnament(rs.ornament, artK)),
+    ornRot: rs.ornament === 'ornate' ? RIRI_ORNATE_DESKEW : 0,
     art: safe(() => getRiriPlayerArt(rs.player, rs, artK)),
     disc: safe(() => getRiriDisc(src, rs, artK)),
     sheen: safe(() => getRiriSheen(rs.player, rs, Boolean(src), artK)),
@@ -290,7 +303,17 @@ function drawArt(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number, alpha:
   if (alpha <= 0.002) return;
   ctx.globalAlpha = alpha;
   const { orn, art, disc, sheen } = a;
-  if (orn) ctx.drawImage(orn.canvas, orn.x, orn.y, orn.canvas.width / orn.k, orn.canvas.height / orn.k);
+  if (orn) {
+    ctx.save();
+    if (a.ornRot) {
+      ctx.translate(RIRI_PIVOT.x, RIRI_PIVOT.y);
+      ctx.rotate(a.ornRot);
+      ctx.translate(-RIRI_PIVOT.x, -RIRI_PIVOT.y);
+    }
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(orn.canvas, orn.x, orn.y, orn.canvas.width / orn.k, orn.canvas.height / orn.k);
+    ctx.restore();
+  }
   if (art) ctx.drawImage(art.back, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
   if (disc && art) {
     const d = disc.width / art.k;
@@ -312,12 +335,18 @@ function drawArt(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number, alpha:
   if (art) ctx.drawImage(art.front, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
 }
 
-/** Bloom: small pre-blurred copies of the art, added on top (no per-frame filters). */
+/**
+ * Camera glow (amount 0..2, 1 = the reference). The reference's player brightens by ~90 % on the
+ * fastest moves and blooms softly: the sharp art is added back over itself ('lighter') for the lift,
+ * then small pre-blurred copies for the bloom (no per-frame filters).
+ */
 function drawGlow(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number, amount: number) {
   if (amount <= 0.003) return;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = Math.min(1, amount * 0.55);
+  drawArt(ctx, a, angle, Math.min(1, amount * RIRI_GLOW_LIFT));
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = Math.min(1, amount * RIRI_GLOW_BLOOM);
   ctx.imageSmoothingQuality = 'high';
   if (a.art?.glow) ctx.drawImage(a.art.glow, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
   const dg = a.disc ? getRiriDiscGlow(a.disc) : null;
@@ -325,7 +354,7 @@ function drawGlow(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number, amoun
     const d = a.disc!.width / a.art.k;
     ctx.translate(RIRI_DISC.cx, RIRI_DISC.cy);
     ctx.rotate(angle);
-    ctx.globalAlpha = Math.min(1, amount * 0.4);
+    ctx.globalAlpha = Math.min(1, amount * RIRI_GLOW_BLOOM * 0.75);
     ctx.drawImage(dg, -d / 2, -d / 2, d, d);
   }
   ctx.restore();
@@ -427,8 +456,8 @@ export function renderRiriFrame(o: RiriFrameOptions) {
   const ctrl = ririCameraControls(rs);
   const cam = computeRiriCamera(t, ctrl);
   const px = lay.s * cam.scale;
-  const vel = rs.cameraGlow > 0 ? ririCameraVelocity(t, ctrl) : 0;
-  const glowAmt = ririGlowAmount(rs.cameraGlow / 100, vel);
+  // glow follows the camera: a burst on every move / shake, back to nothing on each hold
+  const glowAmt = rs.cameraGlow > 0 ? ririGlowAmount(rs.cameraGlow, ririGlowEnvelope(t, ctrl)) : 0;
   const mb = ririMotionBlur(t, rs.motionBlur / 100, ctrl);
   const nS = Math.min(mb.samples, o.quality === 'export' ? 6 : 3);
   const sampleT = (j: number) => Math.max(0, t - (mb.shutter * j) / nS);
@@ -470,7 +499,7 @@ export function renderRiriFrame(o: RiriFrameOptions) {
       active: style.activeColor || '#FFFFFF',
       inactive: style.inactiveColor || '#8A8A8A',
       glow: clamp01((style.glowIntensity ?? 30) / 100),
-      camGlow: glowAmt,
+      camGlow: Math.min(1, glowAmt),
     };
     const win = findRiriPhrase(o.lyrics, t);
     const lyricWm = wmOn && rs.wmPlace !== 'player';

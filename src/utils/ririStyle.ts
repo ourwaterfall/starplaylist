@@ -23,10 +23,11 @@ import type { LyricLine, LyricStyleConfig, RiriSettings } from '../types/studio'
 import {
   RIRI_CAM_DX,
   RIRI_CAM_DY,
+  RIRI_CAM_FPS,
   RIRI_CAM_PERIOD_SEC,
   RIRI_CAM_ROT_DEG,
   RIRI_CAM_SCALE,
-  RIRI_CAM_STEP_SEC,
+  RIRI_CAM_T0,
 } from '../data/ririCamera';
 
 // ---- Design-space layout (1920x1080, camera at rest) -----------------------------------------
@@ -50,7 +51,13 @@ export const RIRI_DEFAULT_TEXT_SIZE = 70;
 
 export const RIRI_MEASURED_RPM = 4.45;
 
+/** Settings version of the measured per-frame camera (no smoothing, motion glow on by default). */
+export const RIRI_CAM_VERSION = 2;
+/** Default Glow slider: reproduces the reference's flashes. */
+export const RIRI_GLOW_DEFAULT = 50;
+
 export const RIRI_DEFAULTS: RiriSettings = {
+  camV: RIRI_CAM_VERSION,
   player: 'discman',
   tint: 'purple',
   tintColor: '#B07CC6',
@@ -60,9 +67,8 @@ export const RIRI_DEFAULTS: RiriSettings = {
   cameraMotion: 100,
   intro: true,
   cameraSpeed: 100,
-  cameraGlow: 0,
+  cameraGlow: RIRI_GLOW_DEFAULT,
   motionBlur: 0,
-  cameraSmooth: 0,
   beatPulse: 0,
   beatBpm: 112,
   wmPlace: 'player',
@@ -86,7 +92,9 @@ export function ririSettings(style: Pick<LyricStyleConfig, 'riri'> | null | unde
   const r = (style?.riri ?? {}) as Partial<RiriSettings>;
   const pick = <T extends string>(v: unknown, allowed: readonly T[], d: T): T => (allowed.includes(v as T) ? (v as T) : d);
   const D = RIRI_DEFAULTS;
+  const legacy = r.camV !== RIRI_CAM_VERSION;
   return {
+    camV: RIRI_CAM_VERSION,
     player: pick(r.player, ['discman', 'jewel'] as const, D.player),
     tint: pick(r.tint, ['none', 'purple', 'mono-red', 'gold', 'custom'] as const, D.tint),
     tintColor: typeof r.tintColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.tintColor) ? r.tintColor : D.tintColor,
@@ -96,9 +104,10 @@ export function ririSettings(style: Pick<LyricStyleConfig, 'riri'> | null | unde
     cameraMotion: clampNum(r.cameraMotion, 0, 200, D.cameraMotion),
     intro: r.intro !== false,
     cameraSpeed: clampNum(r.cameraSpeed, 25, 200, D.cameraSpeed),
-    cameraGlow: clampNum(r.cameraGlow, 0, 100, D.cameraGlow),
+    // settings saved before the measured-glow camera (they still carry cameraSmooth, now gone) had
+    // glow off by default: read their untouched 0 as the new default
+    cameraGlow: clampNum(legacy && (r.cameraGlow ?? 0) === 0 ? D.cameraGlow : r.cameraGlow, 0, 100, D.cameraGlow),
     motionBlur: clampNum(r.motionBlur, 0, 100, D.motionBlur),
-    cameraSmooth: clampNum(r.cameraSmooth, 0, 100, D.cameraSmooth),
     beatPulse: clampNum(r.beatPulse, 0, 100, D.beatPulse),
     beatBpm: clampNum(r.beatBpm, 60, 200, D.beatBpm),
     wmPlace: pick(r.wmPlace, ['player', 'lyrics', 'both'] as const, D.wmPlace),
@@ -127,44 +136,47 @@ export interface RiriCamera {
   dy: number;
 }
 
-/** Where the camera loop starts (end of the intro on the reference). */
-export const RIRI_CAM_START_SEC = 0.45;
+/** Where the measured camera curve starts (first tracked frame after the reference's intro). */
+export const RIRI_CAM_START_SEC = RIRI_CAM_T0;
+/** Last measured sample; after it the curve repeats with its 5.65 s period. */
+export const RIRI_CAM_END_SEC = RIRI_CAM_T0 + (RIRI_CAM_SCALE.length - 1) / RIRI_CAM_FPS;
 
-function sampleLoop(table: readonly number[], phase: number): number {
-  const n = table.length;
-  const f = phase / RIRI_CAM_STEP_SEC;
-  const i0 = Math.floor(f);
-  const u = f - i0;
-  const p = (k: number) => table[((k % n) + n) % n];
-  // Catmull-Rom through the measured samples (the table is already smooth; this keeps velocity continuous)
-  const a = p(i0 - 1);
-  const b = p(i0);
-  const c = p(i0 + 1);
-  const d = p(i0 + 2);
-  return b + 0.5 * u * (c - a + u * (2 * a - 5 * b + 4 * c - d + u * (3 * (b - c) + d - a)));
+/**
+ * Reference time for media time t: the curve plays from RIRI_CAM_START_SEC at `speed`, holds its
+ * first frame before that, and after the last measured frame steps back whole periods.
+ */
+export function ririCamCurveTime(t: number, speed = 1): number {
+  let tau = RIRI_CAM_START_SEC + Math.max(0, t - RIRI_CAM_START_SEC) * speed;
+  if (tau > RIRI_CAM_END_SEC) tau -= RIRI_CAM_PERIOD_SEC * Math.ceil((tau - RIRI_CAM_END_SEC) / RIRI_CAM_PERIOD_SEC);
+  return tau;
 }
 
-/** Camera controls (all default to the measured reference loop). */
+/** The measured per-frame table at reference time tau: the frame itself, linear between frames. */
+export function sampleRiriCurve(table: readonly number[], tau: number): number {
+  const f = Math.max(0, Math.min(table.length - 1, (tau - RIRI_CAM_START_SEC) * RIRI_CAM_FPS));
+  const i0 = Math.min(table.length - 2, Math.floor(f));
+  const u = f - i0;
+  return table[i0] + (table[i0 + 1] - table[i0]) * u;
+}
+
+/** Camera controls (all default to the measured reference curve). */
 export interface RiriCameraControls {
   /** 0..2 amplitude of zoom / tilt / drift (1 = measured). */
   intensity: number;
-  /** 0.25..2 tempo of the loop (1 = measured 5.65 s period). */
+  /** 0.25..2 tempo of the curve (1 = measured, 5.65 s period). */
   speed: number;
-  /** 0..1 extra smoothing (0 = the measured loop exactly). */
-  smooth: number;
   /** 0..1 beat zoom pulse strength, and its tempo. */
   pulse: number;
   bpm: number;
 }
 
-export const RIRI_CAM_DEFAULTS: RiriCameraControls = { intensity: 1, speed: 1, smooth: 0, pulse: 0, bpm: 112 };
+export const RIRI_CAM_DEFAULTS: RiriCameraControls = { intensity: 1, speed: 1, pulse: 0, bpm: 112 };
 
 /** Camera controls from the style's settings. */
-export function ririCameraControls(s: Pick<RiriSettings, 'cameraMotion' | 'cameraSpeed' | 'cameraSmooth' | 'beatPulse' | 'beatBpm'>): RiriCameraControls {
+export function ririCameraControls(s: Pick<RiriSettings, 'cameraMotion' | 'cameraSpeed' | 'beatPulse' | 'beatBpm'>): RiriCameraControls {
   return {
     intensity: s.cameraMotion / 100,
     speed: s.cameraSpeed / 100,
-    smooth: s.cameraSmooth / 100,
     pulse: s.beatPulse / 100,
     bpm: s.beatBpm,
   };
@@ -172,57 +184,27 @@ export function ririCameraControls(s: Pick<RiriSettings, 'cameraMotion' | 'camer
 
 /** Peak extra zoom of one beat pulse at 100 %. */
 export const RIRI_PULSE_SCALE = 0.035;
-/** Widest smoothing window (seconds of loop phase) at 100 %. */
-export const RIRI_SMOOTH_WINDOW = 0.9;
-
-function sampleAll(phase: number) {
-  return {
-    s: sampleLoop(RIRI_CAM_SCALE, phase),
-    r: sampleLoop(RIRI_CAM_ROT_DEG, phase),
-    dx: sampleLoop(RIRI_CAM_DX, phase),
-    dy: sampleLoop(RIRI_CAM_DY, phase),
-  };
-}
 
 /**
- * The group camera at time t. With the default controls this is exactly the measured loop
+ * The group camera at time t. With the default controls this is exactly the measured per-frame curve
  * (a plain number is read as the intensity, for older callers). `intensity` scales every term toward
- * rest (scale 1, no tilt, no drift); `speed` plays the loop faster or slower; `smooth` averages the
- * loop over a raised-cosine window (5 taps) so the keys blend into slower, rounder moves; `pulse`
- * adds a short zoom-in on each beat that eases back out.
+ * rest (scale 1, level, no drift); `speed` plays the curve faster or slower; `pulse` adds a short
+ * zoom-in on each beat that eases back out.
  */
 export function computeRiriCamera(t: number, controls: number | Partial<RiriCameraControls> = 1): RiriCamera {
   const c: RiriCameraControls =
     typeof controls === 'number' ? { ...RIRI_CAM_DEFAULTS, intensity: controls } : { ...RIRI_CAM_DEFAULTS, ...controls };
   const k = Math.max(0, Math.min(2, c.intensity));
   const speed = Math.max(0.25, Math.min(2, c.speed));
-  const tt = Math.max(0, t - RIRI_CAM_START_SEC);
-  const phase = (tt * speed) % RIRI_CAM_PERIOD_SEC;
-  let v = sampleAll(phase);
-  const sm = Math.max(0, Math.min(1, c.smooth));
-  if (sm > 0.001) {
-    const w = sm * RIRI_SMOOTH_WINDOW;
-    const taps = [-1, -0.5, 0, 0.5, 1];
-    const wts = taps.map((x) => 0.5 + 0.5 * Math.cos(Math.PI * x * 0.8));
-    const tot = wts.reduce((a, b) => a + b, 0);
-    const acc = { s: 0, r: 0, dx: 0, dy: 0 };
-    taps.forEach((x, i) => {
-      const p = (((phase + x * w) % RIRI_CAM_PERIOD_SEC) + RIRI_CAM_PERIOD_SEC) % RIRI_CAM_PERIOD_SEC;
-      const q = sampleAll(p);
-      acc.s += q.s * wts[i];
-      acc.r += q.r * wts[i];
-      acc.dx += q.dx * wts[i];
-      acc.dy += q.dy * wts[i];
-    });
-    v = { s: acc.s / tot, r: acc.r / tot, dx: acc.dx / tot, dy: acc.dy / tot };
-  }
-  let scale = 1 + (v.s - 1) * k;
+  const tau = ririCamCurveTime(t, speed);
+  let scale = 1 + (sampleRiriCurve(RIRI_CAM_SCALE, tau) - 1) * k;
   if (c.pulse > 0.001) scale *= 1 + RIRI_PULSE_SCALE * Math.max(0, Math.min(1, c.pulse)) * beatEnvelope(t, c.bpm);
   return {
     scale,
-    rot: ((v.r * Math.PI) / 180) * k,
-    dx: v.dx * RIRI_DESIGN_H * k,
-    dy: v.dy * RIRI_DESIGN_H * k,
+    // (+ 0 turns -0 into 0 at intensity 0)
+    rot: ((sampleRiriCurve(RIRI_CAM_ROT_DEG, tau) * Math.PI) / 180) * k + 0,
+    dx: sampleRiriCurve(RIRI_CAM_DX, tau) * k + 0,
+    dy: sampleRiriCurve(RIRI_CAM_DY, tau) * k + 0,
   };
 }
 
@@ -285,14 +267,43 @@ export function ririMotionBlur(t: number, amount: number, controls: number | Par
   return { shutter, spanPx, samples };
 }
 
-/** Velocity (design px/s) treated as "fast" for the motion-scaled glow. */
-export const RIRI_GLOW_FAST_VEL = 180;
+// ---- Camera glow -------------------------------------------------------------------------------
+// Measured on the reference: the player brightens on every camera move and drops back on each hold
+// (mean luminance of the shell, stabilised: ~47 at rest -> ~90 on the fastest moves). Best fit
+// against the camera: 47.5 + 42.5 * sqrt(min(1, speed / 220 px/s)), held and released over ~0.08 s.
 
-/** 0..1 bloom strength: a base share of the setting plus the rest scaled by camera speed. */
-export function ririGlowAmount(glow: number, velocity: number): number {
-  const g = Math.max(0, Math.min(1, glow));
-  if (g <= 0) return 0;
-  return g * (0.4 + 0.6 * Math.min(1, velocity / RIRI_GLOW_FAST_VEL));
+/** Camera speed (design px/s at the player's edge) at which the glow is full. */
+export const RIRI_GLOW_FULL_VEL = 220;
+/** Release time constant of the glow after a move (s). */
+export const RIRI_GLOW_RELEASE_SEC = 0.08;
+/** Look-back window of the glow's peak hold (s), in steps of one reference frame. */
+export const RIRI_GLOW_STEP_SEC = 0.02;
+export const RIRI_GLOW_TAPS = 12;
+/** The Glow slider value that reproduces the reference (100 = twice as strong). */
+export const RIRI_GLOW_REF_SETTING = 50;
+
+/**
+ * 0..1 motion glow envelope at t: rises at once with the camera's speed (sqrt response, full at
+ * RIRI_GLOW_FULL_VEL) and decays exponentially once the camera stops. A pure function of t: it is a
+ * peak hold over the camera speed of the last few frames, so preview and export agree.
+ */
+export function ririGlowEnvelope(t: number, controls: number | Partial<RiriCameraControls> = 1): number {
+  let e = 0;
+  for (let j = 0; j < RIRI_GLOW_TAPS; j++) {
+    const tj = t - j * RIRI_GLOW_STEP_SEC;
+    if (tj < 0) break;
+    const decay = Math.exp(-(j * RIRI_GLOW_STEP_SEC) / RIRI_GLOW_RELEASE_SEC);
+    if (decay <= e) break;
+    const v = Math.sqrt(Math.min(1, ririCameraVelocity(tj, controls) / RIRI_GLOW_FULL_VEL));
+    e = Math.max(e, v * decay);
+  }
+  return e;
+}
+
+/** Glow strength for the frame: the slider (0-100, 50 = reference) times the motion envelope; 0..2. */
+export function ririGlowAmount(glowSetting: number, envelope: number): number {
+  const g = Math.max(0, Math.min(100, glowSetting)) / RIRI_GLOW_REF_SETTING;
+  return g * Math.max(0, Math.min(1, envelope));
 }
 
 // ---- Watermark placement -----------------------------------------------------------------------
