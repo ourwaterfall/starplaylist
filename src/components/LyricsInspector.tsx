@@ -14,6 +14,7 @@ import {
 import type { PreparedPhoto } from '../utils/photoBackdrop';
 import type { UserFont } from '../utils/fontStore';
 import { isLegacySpawnPosition } from '../utils/watermark';
+import { RIRI_MEASURED_RPM, ririSettings } from '../utils/ririStyle';
 import type {
   BottomSymbolId,
   LyricAnimationStyle,
@@ -24,6 +25,7 @@ import type {
   LyricLine,
   LyricProject,
   LyricStyleConfig,
+  RiriSettings,
   WatermarkMode,
   WatermarkMotionBlurDirection,
   WatermarkPosition,
@@ -287,6 +289,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const wmPosition: WatermarkPosition = style.watermarkPosition ?? 'near-auto';
   const wmTyping = Boolean(style.watermarkTyping);
   const isIlham = style.animationStyle === 'ilham-v1';
+  const isRiri = style.animationStyle === 'riri-v1';
+  const riri = ririSettings(style);
+  const setRiri = (patch: Partial<RiriSettings>) => onUpdateStyle({ riri: { ...riri, ...patch } });
   const photoIds = style.backgroundPhotoIds ?? [];
   const photoById = new Map(backgroundPhotos.map((p) => [p.id, p]));
   void backgroundPhotosVersion;
@@ -634,6 +639,200 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </button>
             </div>
 
+            {isRiri && (
+              <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
+                <h3 className="text-xs font-medium text-[var(--text-secondary)]">CD player</h3>
+                <div className="flex items-center gap-2.5" data-testid="riri-disc-picture">
+                  <div className="relative w-16 h-16 shrink-0 rounded-full overflow-hidden border border-[var(--border-subtle)] bg-black">
+                    {photoIds[0] ? (
+                      <PhotoThumb photo={photoById.get(photoIds[0])} />
+                    ) : (
+                      <span className="absolute inset-0 flex items-center justify-center text-[9px] text-[var(--text-muted)]">plain</span>
+                    )}
+                    <span className="absolute left-1/2 top-1/2 w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-black border border-white/60" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                      Your picture spins on the disc. A new one replaces the old one.
+                    </p>
+                    <div className="flex gap-1.5">
+                      <label className="flex-1 h-9 rounded-md border border-dashed border-[var(--accent)]/70 bg-[var(--accent-soft)] text-xs font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        {photoIds[0] ? 'Replace picture' : 'Add disc picture'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          aria-label="Upload disc picture"
+                          className="sr-only"
+                          onChange={(e) => {
+                            const files = Array.from(e.target.files || []);
+                            e.target.value = '';
+                            if (files.length) onAddPhotos(files.slice(0, 1));
+                          }}
+                        />
+                      </label>
+                      {photoIds[0] && (
+                        <button
+                          type="button"
+                          aria-label="Remove disc picture"
+                          onClick={() => onRemovePhoto(photoIds[0])}
+                          className="w-9 h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] flex items-center justify-center"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    {photosPreparing > 0 && (
+                      <div className="text-[10.5px] text-[var(--text-secondary)]" role="status" aria-live="polite">Preparing picture…</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-[11px] text-[var(--text-muted)] block">Player</span>
+                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="CD player style">
+                    {([
+                      { id: 'discman' as const, label: 'Discman' },
+                      { id: 'jewel' as const, label: 'Basic CD case' },
+                    ]).map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={riri.player === o.id}
+                        onClick={() => setRiri({ player: o.id })}
+                        className={`h-9 text-xs font-medium rounded ${riri.player === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-[11px] text-[var(--text-muted)] block">Tint</span>
+                  <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="Player tint">
+                    {([
+                      { id: 'none' as const, label: 'None', sw: 'linear-gradient(135deg,#d8d8d8,#6a6a6a)' },
+                      { id: 'purple' as const, label: 'Purple', sw: 'linear-gradient(135deg,#e6d6ee,#523050)' },
+                      { id: 'gold' as const, label: 'Gold sepia', sw: 'linear-gradient(135deg,#fae2b0,#603a10)' },
+                      { id: 'mono-red' as const, label: 'Mono + red', sw: 'linear-gradient(135deg,#f0f0f0 50%,#e01828 50%)' },
+                      { id: 'custom' as const, label: 'Custom', sw: riri.tintColor },
+                    ]).map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={riri.tint === o.id}
+                        onClick={() => setRiri({ tint: o.id })}
+                        className={`h-9 px-1.5 rounded-md border text-[11px] flex items-center gap-1.5 ${riri.tint === o.id ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
+                      >
+                        <span className="w-4 h-4 rounded-full shrink-0 border border-black/20" style={{ background: o.sw }} aria-hidden="true" />
+                        <span className="truncate">{o.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {riri.tint === 'custom' && (
+                    <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] pt-1">
+                      <span>Custom tint colour</span>
+                      <input
+                        type="color"
+                        aria-label="Custom tint colour"
+                        value={riri.tintColor}
+                        onChange={(e) => setRiri({ tintColor: e.target.value })}
+                        className="w-10 h-8 rounded border border-[var(--border-subtle)] bg-transparent"
+                      />
+                    </label>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-[var(--text-muted)]">Spin speed</span>
+                    <span className="font-mono-time text-[var(--text-secondary)]">{riri.spinRpm.toFixed(2)} rpm</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Disc spin speed"
+                    min={0}
+                    max={20}
+                    step={0.05}
+                    value={riri.spinRpm}
+                    onChange={(e) => setRiri({ spinRpm: Number(e.target.value) })}
+                    className="w-full studio-slider"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <div className="grid grid-cols-2 gap-1 p-0.5 flex-1 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Spin direction">
+                      {([
+                        { id: 'cw' as const, label: 'Clockwise' },
+                        { id: 'ccw' as const, label: 'Counter' },
+                      ]).map((o) => (
+                        <button
+                          key={o.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={riri.spinDirection === o.id}
+                          onClick={() => setRiri({ spinDirection: o.id })}
+                          className={`h-8 text-[11px] font-medium rounded ${riri.spinDirection === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                        >
+                          {o.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setRiri({ spinRpm: RIRI_MEASURED_RPM })}
+                      className="h-9 px-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)]"
+                    >
+                      Reference
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label htmlFor="riri-ornament-select" className="text-[11px] text-[var(--text-muted)] block">Ornament</label>
+                    <select
+                      id="riri-ornament-select"
+                      value={riri.ornament}
+                      onChange={(e) => setRiri({ ornament: e.target.value as RiriSettings['ornament'] })}
+                      className="w-full h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                    >
+                      <option value="ornate">Flower lines</option>
+                      <option value="sleigh">Sleigh</option>
+                      <option value="crown">Crown</option>
+                      <option value="none">None</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--text-muted)]">Camera</span>
+                      <span className="font-mono-time text-[var(--text-secondary)]">{riri.cameraMotion}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Camera motion amount"
+                      min={0}
+                      max={100}
+                      value={riri.cameraMotion}
+                      onChange={(e) => setRiri({ cameraMotion: Number(e.target.value) })}
+                      className="w-full studio-slider"
+                    />
+                  </div>
+                </div>
+                <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                  <span>Ring intro and outro (in the export)</span>
+                  <input
+                    type="checkbox"
+                    aria-label="Ring intro and outro"
+                    checked={riri.intro}
+                    onChange={(e) => setRiri({ intro: e.target.checked })}
+                    className="accent-[var(--accent)] w-4 h-4 rounded"
+                  />
+                </label>
+              </div>
+            )}
+
             {isIlham && (
               <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]" data-testid="photo-background-section">
                 <div className="flex items-center justify-between gap-2">
@@ -896,7 +1095,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               </div>
 
-              {isIlham && (
+              {(isIlham || isRiri) && (
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px]">
                     <span className="text-[var(--text-muted)]">Text width</span>
@@ -1198,6 +1397,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     onChange={(e) => onUpdateStyle({ watermarkPosition: e.target.value as WatermarkPosition })}
                     className="w-full h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)]"
                   >
+                    {isRiri && (
+                      <optgroup label="riri v1">
+                        <option value="player-right">Beside the player (vertical)</option>
+                      </optgroup>
+                    )}
                     <optgroup label="Around the lyrics">
                       <option value="block-below">Just below lyrics</option>
                       <option value="block-above">Just above lyrics</option>

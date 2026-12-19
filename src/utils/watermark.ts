@@ -159,6 +159,7 @@ export const FRAME_POSITIONS: WatermarkPosition[] = [
   'frame-top-right',
   'frame-bottom-left',
   'frame-bottom-right',
+  'player-right',
 ];
 
 export const BLOCK_POSITIONS: WatermarkPosition[] = ['block-below', 'block-above', 'follow'];
