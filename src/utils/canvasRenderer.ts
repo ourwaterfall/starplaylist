@@ -1,0 +1,1068 @@
+import type { AspectRatio, LyricLine, LyricStyleConfig } from '../types/studio';
+import {
+  applyTextCase,
+  clamp,
+  computeBoxedNarrowLayout,
+  computeContinuousFlashAlpha,
+  computeGlobalWordIndex,
+  computeUniformBigWordPx,
+  computeWatermarkSpawnLayout,
+  findActiveLyric,
+  shouldShowWatermark,
+} from './lyrics';
+import { drawBottomSymbol } from './canvasSymbols';
+import { renderWarpedFullFrame, type FractalWarpFieldContext, type FractalWarpParams } from './fractalWarp';
+import { sampleWaveformEnergy } from './playbackClock';
+
+export interface RenderFrameOptions {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  currentTimeSec: number;
+  durationSec: number;
+  title: string;
+  artist: string;
+  bpm?: number;
+  lyrics: LyricLine[];
+  style: LyricStyleConfig;
+  timingOffsetMs: number;
+  backdropImage?: HTMLImageElement | HTMLCanvasElement | null;
+  backdropImagePreblurred?: boolean;
+  backdropVideo?: HTMLVideoElement | null;
+  frequencyData?: Uint8Array | null;
+  waveformPeaks?: number[];
+  previewScale?: number;
+  fastSample?: boolean;
+}
+
+interface TextInkBox {
+  centerX: number;
+  centerY: number;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+interface CachedBigWordLayout {
+  placed: Array<{ ch: string; x: number }>;
+  minLeft: number;
+  maxRight: number;
+  inkW: number;
+  inkH: number;
+  maxAscent: number;
+  maxDescent: number;
+}
+
+const BIG_WORD_LAYOUT_CACHE = new Map<string, CachedBigWordLayout>();
+const VERSE_MEASURE_CACHE = new Map<
+  string,
+  { drawSpecs: Array<{ wl: string; drawX: number; drawY: number }>; minX: number; maxX: number; minY: number; maxY: number }
+>();
+
+function setBoundedCache<K, V>(cache: Map<K, V>, key: K, val: V, max = 160) {
+  if (cache.size >= max) {
+    const first = cache.keys().next().value;
+    if (first !== undefined) cache.delete(first);
+  }
+  cache.set(key, val);
+}
+
+let cachedSceneCanvas: HTMLCanvasElement | null = null;
+let cachedTextLayerCanvas: HTMLCanvasElement | null = null;
+
+function getSceneCanvas(width: number, height: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!cachedSceneCanvas) cachedSceneCanvas = document.createElement('canvas');
+  if (cachedSceneCanvas.width !== width || cachedSceneCanvas.height !== height) {
+    cachedSceneCanvas.width = width;
+    cachedSceneCanvas.height = height;
+  }
+  return cachedSceneCanvas;
+}
+
+function getTextLayerCanvas(width: number, height: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!cachedTextLayerCanvas) cachedTextLayerCanvas = document.createElement('canvas');
+  if (cachedTextLayerCanvas.width !== width || cachedTextLayerCanvas.height !== height) {
+    cachedTextLayerCanvas.width = width;
+    cachedTextLayerCanvas.height = height;
+  }
+  return cachedTextLayerCanvas;
+}
+
+function isLightHexColor(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return lum > 0.52;
+}
+
+export function getExportDimensions(aspectRatio: AspectRatio, resolution: '720p' | '1080p'): { width: number; height: number } {
+  const isHd = resolution === '1080p';
+  switch (aspectRatio) {
+    case '4:3':
+      return isHd ? { width: 1440, height: 1080 } : { width: 960, height: 720 };
+    case '9:16':
+      return isHd ? { width: 1080, height: 1920 } : { width: 720, height: 1280 };
+    case '1:1':
+      return isHd ? { width: 1080, height: 1080 } : { width: 720, height: 720 };
+    default:
+      return isHd ? { width: 1920, height: 1080 } : { width: 1280, height: 720 };
+  }
+}
+
+function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines: string[] = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i++) {
+    const test = `${current} ${words[i]}`;
+    if (ctx.measureText(test).width <= maxWidth) {
+      current = test;
+    } else {
+      lines.push(current);
+      current = words[i];
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
+function easeOutCubic(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return 1 - Math.pow(1 - c, 3);
+}
+
+function setLetterSpacing(ctx: CanvasRenderingContext2D, value: string) {
+  if ('letterSpacing' in ctx) {
+    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = value;
+  }
+}
+
+function formatCanvasFontStack(fontFamily: string): string {
+  if (fontFamily === 'Arial Narrow') {
+    return '"Arial Narrow", "Archivo Narrow", "Helvetica Condensed", sans-serif';
+  }
+  if (fontFamily === 'Coolvetica') {
+    return '"Coolvetica", "Plus Jakarta Sans", sans-serif';
+  }
+  if (fontFamily === 'Fraunces') {
+    return '"Fraunces", Georgia, serif';
+  }
+  return `"${fontFamily}", "Coolvetica", "Plus Jakarta Sans", sans-serif`;
+}
+
+function drawWatermark(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  text: string,
+  fgColor: string,
+  style: LyricStyleConfig,
+  inkBox: TextInkBox,
+  lineIndex: number,
+  wordIndex: number,
+  isBigWordLine: boolean,
+  hasSymbol: boolean,
+  spawnElapsedSec: number,
+  spawnDurationSec: number
+) {
+  const cleanText = text.trim();
+  if (!cleanText) return;
+
+  const fontFamily = style.fontFamily || 'Coolvetica';
+  const wmWeight = fontFamily === 'Coolvetica' || fontFamily === 'Arial Narrow' ? 400 : 500;
+  const scaleFactor = Math.min(width, height) / 720;
+  const wmPx = Math.max(11, Math.round((style.watermarkSize ?? 18) * scaleFactor));
+  const opacity = clamp(style.watermarkOpacity ?? 55, 15, 100) / 100;
+
+  ctx.save();
+  ctx.font = `${wmWeight} ${wmPx}px ${formatCanvasFontStack(fontFamily)}`;
+  setLetterSpacing(ctx, '0.015em');
+  const wmWidth = Math.max(1, ctx.measureText(cleanText).width);
+
+  const layout = computeWatermarkSpawnLayout({
+    width,
+    height,
+    wmPx,
+    wmWidth,
+    requestedPosition: style.watermarkPosition ?? 'near-auto',
+    lineIndex,
+    wordIndex,
+    isBigWordLine,
+    inkBox,
+    hasSymbol,
+    spawnElapsedSec,
+    spawnDurationSec,
+    motionEnabled: style.watermarkMotion !== false,
+  });
+
+  if (layout.alphaFactor <= 0.01) {
+    ctx.restore();
+    return;
+  }
+
+  ctx.fillStyle = fgColor;
+  ctx.globalAlpha = opacity * layout.alphaFactor;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = layout.textAlign;
+  ctx.translate(layout.x, layout.y);
+  ctx.scale(layout.scale, layout.scale);
+  ctx.fillText(cleanText, 0, 0);
+  ctx.restore();
+}
+
+interface PositionedWordToken {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  start: number;
+  end: number;
+}
+
+function buildBalancedWordRows(
+  ctx: CanvasRenderingContext2D,
+  tokens: Array<{ text: string; start: number; end: number }>,
+  maxRowWidth: number,
+  fontPx: number
+): Array<Array<{ text: string; start: number; end: number; width: number }>> {
+  if (tokens.length === 0) return [];
+  const spaceW = Math.max(fontPx * 0.22, ctx.measureText(' ').width);
+  const measured = tokens.map((tok) => ({
+    ...tok,
+    width: ctx.measureText(tok.text).width,
+  }));
+
+  const rows: Array<Array<{ text: string; start: number; end: number; width: number }>> = [];
+  let row: typeof measured = [];
+  let rowW = 0;
+
+  for (const item of measured) {
+    const addW = row.length === 0 ? item.width : spaceW + item.width;
+    if (row.length > 0 && rowW + addW > maxRowWidth) {
+      rows.push(row);
+      row = [item];
+      rowW = item.width;
+    } else {
+      row.push(item);
+      rowW += addW;
+    }
+  }
+  if (row.length > 0) rows.push(row);
+  return rows;
+}
+
+export function renderLyricFrame(opts: RenderFrameOptions) {
+  const {
+    ctx,
+    width,
+    height,
+    currentTimeSec,
+    durationSec,
+    bpm = 0,
+    lyrics,
+    style,
+    timingOffsetMs,
+    frequencyData,
+    waveformPeaks,
+  } = opts;
+
+  ctx.save();
+  ctx.clearRect(0, 0, width, height);
+
+  const active = findActiveLyric(lyrics, currentTimeSec, timingOffsetMs);
+  const adjustedTime = Math.max(0, currentTimeSec - timingOffsetMs / 1000);
+
+  const colorA = style.solidColor && style.solidColor.startsWith('#') ? style.solidColor : '#330704';
+  const colorB = style.activeColor && style.activeColor.startsWith('#') ? style.activeColor : '#F8DB9B';
+
+  const autoInvertOn = style.autoInvertEnabled !== false;
+  const invertMode = style.invertMode ?? 'word';
+  const animStyle = style.animationStyle || 'kinetic-flip';
+  const lineIdx = active.lineIndex >= 0 ? active.lineIndex : 0;
+  const isKinetic = animStyle === 'kinetic-flip';
+  const isBigWordLine = isKinetic && Boolean(active.line) && lineIdx % 2 === 1;
+
+  // Separate Auto-Invert: flips Color A <-> Color B on each word or line when enabled
+  let isInverted = false;
+  if (autoInvertOn && active.line) {
+    const safeWordIdx = Math.max(0, active.wordIndex >= 0 ? active.wordIndex : 0);
+    if (invertMode === 'word') {
+      const globalWordIdx = computeGlobalWordIndex(lyrics, active.lineIndex, safeWordIdx);
+      isInverted = globalWordIdx % 2 === 1;
+    } else {
+      isInverted = active.lineIndex % 2 === 1;
+    }
+  }
+
+  const bgColor = isInverted ? colorB : colorA;
+  const fgColor = isInverted ? colorA : colorB;
+  const symbolOutlined = animStyle === 'editorial' && isLightHexColor(bgColor);
+
+  const warpParams: FractalWarpParams = {
+    enabled: Boolean(style.fractalWarpEnabled),
+    posXEnabled: Boolean(style.fractalWarpPosXEnabled),
+    posYEnabled: Boolean(style.fractalWarpPosYEnabled),
+    parallaxXEnabled: Boolean(style.fractalWarpParallaxXEnabled),
+    parallaxYEnabled: style.fractalWarpParallaxYEnabled !== false,
+    posX: style.fractalWarpPosX ?? 0,
+    posY: style.fractalWarpPosY ?? 0,
+    posXSpeed: style.fractalWarpPosXSpeed ?? 0,
+    posYSpeed: style.fractalWarpPosYSpeed ?? 0,
+    parallaxX: style.fractalWarpParallaxX ?? 0,
+    parallaxY: style.fractalWarpParallaxY ?? 22,
+    parallaxXSpeed: style.fractalWarpParallaxXSpeed ?? 100,
+    parallaxYSpeed: style.fractalWarpParallaxYSpeed ?? 100,
+    magnitude: style.fractalWarpMagnitude ?? 24,
+    detail: style.fractalWarpDetail ?? 100,
+    lacunarity: style.fractalWarpLacunarity ?? 200,
+    octaves: style.fractalWarpOctaves ?? 3,
+    screenSpace: Boolean(style.fractalWarpScreenSpace),
+  };
+  const shouldWarp = warpParams.enabled && warpParams.magnitude > 0;
+  const previewScale = shouldWarp ? clamp(opts.previewScale ?? 1, 0.4, 1) : 1;
+  const sceneW = previewScale < 0.99 ? Math.max(160, Math.round(width * previewScale)) : width;
+  const sceneH = previewScale < 0.99 ? Math.max(160, Math.round(height * previewScale)) : height;
+  const sceneRatioX = sceneW / Math.max(1, width);
+  const sceneRatioY = sceneH / Math.max(1, height);
+
+  // When Fractal Warp is active, render background + lyrics + watermark + symbol
+  // into a single unified scene buffer so the ENTIRE video warps together in 100% sync.
+  const sceneCanvas = shouldWarp ? getSceneCanvas(sceneW, sceneH) : null;
+  const drawCtx = sceneCanvas ? sceneCanvas.getContext('2d') || ctx : ctx;
+  const isCompositingOffscreen = drawCtx !== ctx;
+
+  if (isCompositingOffscreen) {
+    drawCtx.save();
+    drawCtx.clearRect(0, 0, sceneW, sceneH);
+    if (sceneW !== width || sceneH !== height) {
+      drawCtx.scale(sceneRatioX, sceneRatioY);
+    }
+  }
+
+  drawCtx.fillStyle = bgColor;
+  drawCtx.fillRect(0, 0, width, height);
+
+  const symbolId = style.bottomSymbol ?? 'star';
+  const hasSymbol = symbolId !== 'none';
+
+  const renderSymbol = (symbolColor: string) => {
+    if (!hasSymbol) return;
+    const basePx = (style.symbolSize ?? 30) * (Math.min(width, height) / 720);
+    const spin = style.symbolSpin !== false;
+    const angle = spin
+      ? symbolId === 'heart' ||
+        symbolId === 'crown' ||
+        symbolId === 'music-note' ||
+        symbolId === 'flame' ||
+        symbolId === 'butterfly'
+        ? Math.sin(currentTimeSec * 2.1) * 0.24
+        : currentTimeSec * 1.15
+      : 0;
+
+    let bassBoost = 0;
+    if (style.symbolBeatBounce !== false) {
+      if (frequencyData && frequencyData.length > 4) {
+        const avgBass =
+          (frequencyData[0] + frequencyData[1] + frequencyData[2] + frequencyData[3]) / (4 * 255);
+        bassBoost = avgBass * 0.24;
+      } else {
+        const peakEnergy = sampleWaveformEnergy(waveformPeaks, currentTimeSec, durationSec);
+        let onsetPulse = 0;
+        if (active.line) {
+          const wStart =
+            active.wordIndex >= 0 && active.line.words?.[active.wordIndex]
+              ? active.line.words[active.wordIndex].start
+              : active.line.start;
+          const elapsed = Math.max(0, adjustedTime - wStart);
+          onsetPulse = elapsed < 0.22 ? (1 - elapsed / 0.22) * 0.16 : 0;
+        }
+        bassBoost = peakEnergy * 0.16 + onsetPulse;
+      }
+    }
+
+    drawBottomSymbol(
+      drawCtx,
+      symbolId,
+      width / 2,
+      height * 0.91,
+      basePx,
+      symbolColor,
+      angle,
+      1 + bassBoost,
+      symbolOutlined
+    );
+  };
+
+  let warpFieldCtx: FractalWarpFieldContext = {
+    width,
+    height,
+    layerCenterX: width / 2,
+    layerCenterY: height / 2,
+    layerScale: 1,
+    currentTimeSec: adjustedTime,
+  };
+
+  if (lyrics.length === 0) {
+    renderSymbol(colorB);
+  } else {
+    if (active.line) {
+      const line = active.line;
+      const fontFamily = style.fontFamily || 'Coolvetica';
+      const fontWeight =
+        fontFamily === 'Coolvetica'
+          ? 400
+          : fontFamily === 'Arial Narrow'
+            ? style.fontWeight || 400
+            : Math.max(500, style.fontWeight || 600);
+      const fontStack = formatCanvasFontStack(fontFamily);
+      const centerFrameY = height * (Math.max(22, Math.min(78, style.verticalPosition)) / 100);
+      let inkBox: TextInkBox = {
+        centerX: width / 2,
+        centerY: centerFrameY,
+        left: width * 0.25,
+        right: width * 0.75,
+        top: centerFrameY - height * 0.08,
+        bottom: centerFrameY + height * 0.08,
+      };
+      let activeSpawnWordIdx = 0;
+      let spawnStartSec = line.start;
+      let spawnEndSec = line.end;
+
+      if (animStyle === 'boxed-narrow') {
+        // Narrow Box: Arial Narrow centered square box with live auto-resizing & edge-justified organizing motion
+        const safeTextCase = style.textCase === 'none' ? 'lower' : style.textCase;
+        const casedFull = applyTextCase(line.text, safeTextCase);
+        const parts = casedFull.split(/\s+/).filter(Boolean);
+        const rawWords = line.words?.length
+          ? line.words
+          : parts.map((w, idx) => {
+              const span = (line.end - line.start) / Math.max(1, parts.length);
+              return { text: w, start: line.start + idx * span, end: line.start + (idx + 1) * span };
+            });
+
+        const currIdx = Math.max(0, Math.min(parts.length - 1, active.wordIndex >= 0 ? active.wordIndex : 0));
+        const visibleWords = parts.slice(0, currIdx + 1);
+        const boxFactor = 0.34 + clamp(((style.normalTextSize ?? 58) - 24) / 86, 0, 1) * 0.22;
+        const boxSize = Math.round(Math.min(width, height) * boxFactor);
+        const boxLeft = Math.round(width / 2 - boxSize / 2);
+
+        const measureCache = new Map<string, number>();
+        const measureWidth = (text: string, px: number) => {
+          const key = `${px}|${text}`;
+          const hit = measureCache.get(key);
+          if (hit !== undefined) return hit;
+          drawCtx.font = `${fontWeight} ${px}px ${fontStack}`;
+          setLetterSpacing(drawCtx, '-0.025em');
+          const m = drawCtx.measureText(text).width;
+          measureCache.set(key, m);
+          return m;
+        };
+
+        drawCtx.save();
+        const currLayout = computeBoxedNarrowLayout({
+          words: visibleWords,
+          boxLeft,
+          boxCenterY: centerFrameY,
+          boxSize,
+          lineSpacing: style.lineSpacing || 1.06,
+          measureWidth,
+        });
+
+        const currWordTiming = rawWords[currIdx];
+        const wordElapsed = Math.max(0, adjustedTime - (currWordTiming?.start ?? line.start));
+        const morphT = easeOutCubic(clamp(wordElapsed / 0.13, 0, 1));
+
+        const prevLayout =
+          currIdx > 0 && morphT < 0.999
+            ? computeBoxedNarrowLayout({
+                words: visibleWords.slice(0, currIdx),
+                boxLeft,
+                boxCenterY: centerFrameY,
+                boxSize,
+                lineSpacing: style.lineSpacing || 1.06,
+                measureWidth,
+              })
+            : null;
+
+        inkBox = currLayout.inkBox;
+        drawCtx.textAlign = 'left';
+        drawCtx.textBaseline = 'middle';
+        drawCtx.fillStyle = fgColor;
+
+        for (let i = 0; i < currLayout.items.length; i++) {
+          const target = currLayout.items[i];
+          let drawFontPx = currLayout.fontPx;
+          let drawX = target.x;
+          let drawY = target.y;
+          let alpha = 1;
+
+          if (prevLayout && i < prevLayout.items.length) {
+            const from = prevLayout.items[i];
+            drawFontPx = prevLayout.fontPx + (currLayout.fontPx - prevLayout.fontPx) * morphT;
+            drawX = from.x + (target.x - from.x) * morphT;
+            drawY = from.y + (target.y - from.y) * morphT;
+          } else if (i === currIdx) {
+            const enterAlpha = easeOutCubic(clamp(wordElapsed / 0.085, 0, 1));
+            alpha = enterAlpha;
+            drawY = target.y + (1 - enterAlpha) * (currLayout.fontPx * 0.1);
+          }
+
+          drawCtx.save();
+          drawCtx.globalAlpha = alpha;
+          drawCtx.font = `${fontWeight} ${Math.round(drawFontPx * 10) / 10}px ${fontStack}`;
+          setLetterSpacing(drawCtx, '-0.025em');
+          drawCtx.fillText(target.text, drawX, drawY);
+          drawCtx.restore();
+        }
+        drawCtx.restore();
+
+        activeSpawnWordIdx = currIdx;
+        spawnStartSec = line.start;
+        spawnEndSec = line.end;
+        warpFieldCtx = {
+          width,
+          height,
+          layerCenterX: width / 2,
+          layerCenterY: centerFrameY,
+          layerScale: 1,
+          currentTimeSec: adjustedTime,
+        };
+      } else if (!isKinetic) {
+        // Unified multi-line / progressive word reveal engine for Primo v1 (editorial) and legacy styles
+        const normalSize = style.normalTextSize ?? style.fontSize ?? 58;
+        const baseScaleRef = height > width ? width * 1.48 : Math.min(width * 0.85, height * 1.32);
+        const lineFontPx = Math.max(22, Math.round((normalSize / 1080) * baseScaleRef));
+        const safeTextCase =
+          animStyle === 'editorial' && style.textCase === 'none'
+            ? 'lower'
+            : style.textCase;
+        const casedFull = applyTextCase(line.text, safeTextCase);
+        const parts = casedFull.split(/\s+/).filter(Boolean);
+        const rawWords = line.words?.length
+          ? line.words
+          : parts.map((w, idx) => {
+              const span = (line.end - line.start) / Math.max(1, parts.length);
+              return { text: w, start: line.start + idx * span, end: line.start + (idx + 1) * span };
+            });
+
+        const wordTokens = parts.map((p, idx) => ({
+          text: p,
+          start: rawWords[idx]?.start ?? line.start,
+          end: rawWords[idx]?.end ?? line.end,
+        }));
+
+        const maxBlockW =
+          animStyle === 'editorial'
+            ? Math.min(width * 0.44, lineFontPx * 5.2)
+            : width * 0.78;
+        const trackingCss = animStyle === 'editorial' ? '-0.03em' : '-0.015em';
+        const lineMult = animStyle === 'editorial' ? Math.max(0.95, Math.min(1.18, style.lineSpacing || 1.04)) : Math.max(1.05, Math.min(1.45, style.lineSpacing || 1.18));
+
+        drawCtx.save();
+        drawCtx.font = `${fontWeight} ${lineFontPx}px ${fontStack}`;
+        setLetterSpacing(drawCtx, trackingCss);
+        const spaceW = Math.max(lineFontPx * 0.22, drawCtx.measureText(' ').width);
+        const rows = buildBalancedWordRows(drawCtx, wordTokens, maxBlockW, lineFontPx);
+        const lineStep = lineFontPx * lineMult;
+        const totalRowsH = (rows.length - 1) * lineStep;
+        const startY = centerFrameY - totalRowsH / 2;
+
+        const positioned: PositionedWordToken[] = [];
+        let minX = width;
+        let maxX = 0;
+        let minY = height;
+        let maxY = 0;
+
+        rows.forEach((rowItems, rIdx) => {
+          const rowTextW =
+            rowItems.reduce((acc, w) => acc + w.width, 0) +
+            Math.max(0, rowItems.length - 1) * spaceW;
+          let cursorX = width / 2 - rowTextW / 2;
+          const cy = startY + rIdx * lineStep;
+          minX = Math.min(minX, cursorX);
+          maxX = Math.max(maxX, cursorX + rowTextW);
+          minY = Math.min(minY, cy - lineFontPx * 0.55);
+          maxY = Math.max(maxY, cy + lineFontPx * 0.55);
+
+          for (const item of rowItems) {
+            positioned.push({
+              text: item.text,
+              x: cursorX + item.width / 2,
+              y: cy,
+              width: item.width,
+              start: item.start,
+              end: item.end,
+            });
+            cursorX += item.width + spaceW;
+          }
+        });
+        drawCtx.restore();
+
+        if (maxX > minX && maxY > minY) {
+          inkBox = {
+            centerX: (minX + maxX) / 2,
+            centerY: (minY + maxY) / 2,
+            left: minX,
+            right: maxX,
+            top: minY,
+            bottom: maxY,
+          };
+        }
+
+        const useSheen = style.textSheen ?? animStyle === 'editorial';
+        const layerCanvas = useSheen ? getTextLayerCanvas(sceneW, sceneH) : null;
+        const layerCtx = layerCanvas ? layerCanvas.getContext('2d') : null;
+        const targetTextCtx = layerCtx || drawCtx;
+
+        if (layerCtx && layerCanvas) {
+          layerCtx.save();
+          layerCtx.clearRect(0, 0, sceneW, sceneH);
+          if (sceneW !== width || sceneH !== height) {
+            layerCtx.scale(sceneRatioX, sceneRatioY);
+          }
+        }
+
+        targetTextCtx.save();
+        targetTextCtx.font = `${fontWeight} ${lineFontPx}px ${fontStack}`;
+        setLetterSpacing(targetTextCtx, trackingCss);
+        targetTextCtx.textAlign = 'center';
+        targetTextCtx.textBaseline = 'middle';
+
+        const activeWordIdx = Math.max(0, active.wordIndex >= 0 ? active.wordIndex : 0);
+        const lineDur = Math.max(0.25, line.end - line.start);
+        const lineElapsed = Math.max(0, adjustedTime - line.start);
+        const fadeOutTail =
+          animStyle === 'editorial' || animStyle === 'fade'
+            ? clamp((line.end - adjustedTime) / Math.min(0.14, lineDur * 0.2), 0, 1)
+            : 1;
+
+        for (let i = 0; i < positioned.length; i++) {
+          const tok = positioned[i];
+          let wordAlpha = 1;
+          let yLift = 0;
+          let wScale = 1;
+
+          if (animStyle === 'editorial') {
+            // Reference video style: spoken words full ink, emerging word fades up smoothly, immediate next word peeks softly
+            const sinceStart = adjustedTime - tok.start;
+            if (sinceStart >= 0) {
+              const revT = easeOutCubic(clamp(sinceStart / 0.16, 0, 1));
+              wordAlpha = 0.3 + 0.7 * revT;
+              yLift = (1 - revT) * (lineFontPx * 0.06);
+            } else if (sinceStart >= -0.22 || i === activeWordIdx + 1) {
+              const preT = clamp(1 + sinceStart / 0.28, 0, 1);
+              wordAlpha = 0.26 * preT;
+              yLift = lineFontPx * 0.05;
+            } else {
+              continue;
+            }
+          } else if (animStyle === 'karaoke') {
+            const isPastOrCurr = adjustedTime >= tok.start;
+            const isCurr = i === activeWordIdx;
+            wordAlpha = isPastOrCurr ? 1 : 0.34;
+            if (isCurr) {
+              const popT = easeOutCubic(clamp((adjustedTime - tok.start) / 0.12, 0, 1));
+              wScale = 1 + 0.07 * (1 - Math.abs(popT - 0.5) * 1.4);
+            }
+          } else if (animStyle === 'spotlight') {
+            const isCurr = i === activeWordIdx;
+            const isPast = adjustedTime >= tok.start;
+            wordAlpha = isCurr ? 1 : isPast ? 0.85 : 0.24;
+            if (isCurr) {
+              const popT = easeOutCubic(clamp((adjustedTime - tok.start) / 0.14, 0, 1));
+              wScale = 1.05 - 0.05 * popT;
+            }
+          } else {
+            // Minimal fade
+            const lineIn = easeOutCubic(clamp(lineElapsed / 0.22, 0, 1));
+            wordAlpha = lineIn;
+          }
+
+          const finalAlpha = clamp(wordAlpha * fadeOutTail, 0, 1);
+          if (finalAlpha <= 0.01) continue;
+
+          targetTextCtx.save();
+          targetTextCtx.globalAlpha = finalAlpha;
+          targetTextCtx.fillStyle = fgColor;
+          targetTextCtx.translate(tok.x, tok.y + yLift);
+          if (wScale !== 1) targetTextCtx.scale(wScale, wScale);
+          targetTextCtx.fillText(tok.text, 0, 0);
+          targetTextCtx.restore();
+        }
+        targetTextCtx.restore();
+
+        // Clipped diagonal metallic sheen sweep across freshly revealed letters
+        if (layerCtx && layerCanvas && useSheen) {
+          const activeTok = positioned[Math.min(positioned.length - 1, activeWordIdx)];
+          const sheenAnchorSec = activeTok ? activeTok.start : line.start;
+          const sheenElapsed = adjustedTime - sheenAnchorSec;
+          const sheenWindow = 0.34;
+          if (sheenElapsed >= 0 && sheenElapsed <= sheenWindow) {
+            const sweepP = sheenElapsed / sheenWindow;
+            const bandCenterX = (inkBox.left - 80) + (inkBox.right - inkBox.left + 160) * sweepP;
+            const bandHalfW = Math.max(36, lineFontPx * 0.9);
+            const grad = layerCtx.createLinearGradient(
+              bandCenterX - bandHalfW,
+              inkBox.top - 20,
+              bandCenterX + bandHalfW,
+              inkBox.bottom + 20
+            );
+            grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+            grad.addColorStop(0.42, 'rgba(255, 255, 255, 0.22)');
+            grad.addColorStop(0.5, 'rgba(255, 255, 255, 0.85)');
+            grad.addColorStop(0.58, 'rgba(255, 255, 255, 0.22)');
+            grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+            layerCtx.save();
+            layerCtx.globalCompositeOperation = 'source-atop';
+            layerCtx.fillStyle = grad;
+            layerCtx.fillRect(0, 0, width, height);
+            layerCtx.restore();
+          }
+
+          layerCtx.restore();
+          drawCtx.save();
+          drawCtx.setTransform(1, 0, 0, 1, 0, 0);
+          drawCtx.drawImage(layerCanvas, 0, 0, sceneW, sceneH);
+          drawCtx.restore();
+        }
+
+        activeSpawnWordIdx = activeWordIdx;
+        spawnStartSec = line.start;
+        spawnEndSec = line.end;
+        warpFieldCtx = {
+          width,
+          height,
+          layerCenterX: width / 2,
+          layerCenterY: centerFrameY,
+          layerScale: 1,
+          currentTimeSec: adjustedTime,
+        };
+      } else if (!isBigWordLine) {
+        // Kinetic-Flip Verse line: crisp Coolvetica Rg phrase building word-by-word
+        const normalSize = style.normalTextSize ?? style.fontSize ?? 56;
+        const lineFontPx = Math.max(
+          22,
+          Math.round((normalSize / 1080) * (height > width ? width * 1.48 : Math.min(width * 0.85, height * 1.32)))
+        );
+
+        const fullText = applyTextCase(line.text, style.textCase === 'none' ? 'lower' : style.textCase);
+        const words = line.words?.length ? line.words : [];
+
+        let visibleText = fullText;
+        if (words.length > 0) {
+          const builtParts: string[] = [];
+          const parts = fullText.split(/\s+/).filter(Boolean);
+          for (let i = 0; i < parts.length; i++) {
+            const wTiming = words[i];
+            const word = parts[i];
+            if (!wTiming) {
+              builtParts.push(word);
+              continue;
+            }
+            if (i === 0 || adjustedTime >= wTiming.start) {
+              builtParts.push(word);
+            } else {
+              break;
+            }
+          }
+          visibleText = builtParts.join(' ') || parts[0] || '';
+        }
+
+        const enterT = Math.min(1, Math.max(0, adjustedTime - line.start) / 0.16);
+        const enterScale = 0.96 + 0.04 * easeOutCubic(enterT);
+
+        const verseCacheKey = `${width}x${height}|${fontFamily}|${fontWeight}|${lineFontPx}|${centerFrameY.toFixed(1)}|${visibleText}`;
+        let cachedVerse = VERSE_MEASURE_CACHE.get(verseCacheKey);
+        if (!cachedVerse) {
+          drawCtx.save();
+          drawCtx.font = `${fontWeight} ${lineFontPx}px ${fontStack}`;
+          setLetterSpacing(drawCtx, '-0.02em');
+          drawCtx.textAlign = 'center';
+          drawCtx.textBaseline = 'alphabetic';
+
+          const wrapped = wrapTextLines(drawCtx, visibleText, width * 0.82);
+          const lineStep = lineFontPx * 1.14;
+          const totalLinesH = (wrapped.length - 1) * lineStep;
+          let cy = centerFrameY - totalLinesH / 2;
+
+          const drawSpecs: Array<{ wl: string; drawX: number; drawY: number }> = [];
+          let minX = width;
+          let maxX = 0;
+          let minY = height;
+          let maxY = 0;
+
+          for (const wl of wrapped) {
+            const m = drawCtx.measureText(wl);
+            const ascent = typeof m.actualBoundingBoxAscent === 'number' ? m.actualBoundingBoxAscent : lineFontPx * 0.72;
+            const descent = typeof m.actualBoundingBoxDescent === 'number' ? m.actualBoundingBoxDescent : lineFontPx * 0.16;
+            const leftBox = typeof m.actualBoundingBoxLeft === 'number' ? m.actualBoundingBoxLeft : m.width / 2;
+            const rightBox = typeof m.actualBoundingBoxRight === 'number' ? m.actualBoundingBoxRight : m.width / 2;
+
+            const optY = (ascent - descent) / 2;
+            const optX = (leftBox - rightBox) / 2;
+            const drawX = width / 2 + optX;
+            const drawY = cy + optY;
+
+            drawSpecs.push({ wl, drawX, drawY });
+            minX = Math.min(minX, drawX - leftBox);
+            maxX = Math.max(maxX, drawX + rightBox);
+            minY = Math.min(minY, drawY - ascent);
+            maxY = Math.max(maxY, drawY + descent);
+            cy += lineStep;
+          }
+          drawCtx.restore();
+
+          cachedVerse = { drawSpecs, minX, maxX, minY, maxY };
+          setBoundedCache(VERSE_MEASURE_CACHE, verseCacheKey, cachedVerse);
+        }
+
+        if (cachedVerse.maxX > cachedVerse.minX && cachedVerse.maxY > cachedVerse.minY) {
+          const scaledLeft = width / 2 + (cachedVerse.minX - width / 2) * enterScale;
+          const scaledRight = width / 2 + (cachedVerse.maxX - width / 2) * enterScale;
+          const scaledTop = centerFrameY + (cachedVerse.minY - centerFrameY) * enterScale;
+          const scaledBottom = centerFrameY + (cachedVerse.maxY - centerFrameY) * enterScale;
+          inkBox = {
+            centerX: (scaledLeft + scaledRight) / 2,
+            centerY: (scaledTop + scaledBottom) / 2,
+            left: scaledLeft,
+            right: scaledRight,
+            top: scaledTop,
+            bottom: scaledBottom,
+          };
+        }
+
+        drawCtx.save();
+        drawCtx.textAlign = 'center';
+        drawCtx.textBaseline = 'alphabetic';
+        drawCtx.fillStyle = fgColor;
+        drawCtx.font = `${fontWeight} ${lineFontPx}px ${fontStack}`;
+        setLetterSpacing(drawCtx, '-0.02em');
+        drawCtx.translate(width / 2, centerFrameY);
+        drawCtx.scale(enterScale, enterScale);
+        drawCtx.translate(-width / 2, -centerFrameY);
+        for (const s of cachedVerse.drawSpecs) {
+          drawCtx.fillText(s.wl, s.drawX, s.drawY);
+        }
+        drawCtx.restore();
+
+        warpFieldCtx = {
+          width,
+          height,
+          layerCenterX: width / 2,
+          layerCenterY: centerFrameY,
+          layerScale: enterScale,
+          currentTimeSec: adjustedTime,
+        };
+      } else {
+        // Big punch word line: UPPERCASE Coolvetica Rg, natural proportions, mathematically dead-centered
+        const words = line.words?.length
+          ? line.words
+          : line.text
+              .trim()
+              .split(/\s+/)
+              .filter(Boolean)
+              .map((w, idx, arr) => {
+                const span = (line.end - line.start) / Math.max(1, arr.length);
+                return { text: w, start: line.start + idx * span, end: line.start + (idx + 1) * span };
+              });
+
+        const wordIdx = Math.max(0, Math.min(words.length - 1, active.wordIndex >= 0 ? active.wordIndex : 0));
+        const activeWord = words[wordIdx];
+        const rawWord =
+          (activeWord?.text || line.text)
+            .replace(/[^a-zA-Z0-9'\u00C0-\u024F-]/g, '')
+            .toUpperCase() ||
+          activeWord?.text?.toUpperCase() ||
+          '';
+
+        // Punchy scale settle on each word onset
+        const wordSpan = Math.max(0.06, (activeWord?.end ?? line.end) - (activeWord?.start ?? line.start));
+        const wordElapsed = Math.max(0, adjustedTime - (activeWord?.start ?? line.start));
+        const popT = Math.min(1, wordElapsed / Math.min(0.14, wordSpan * 0.42));
+        const popScale = 1.06 - 0.06 * easeOutCubic(popT);
+
+        activeSpawnWordIdx = wordIdx;
+        spawnStartSec = activeWord?.start ?? line.start;
+        spawnEndSec = activeWord?.end ?? line.end;
+
+        // Single uniform font size for ALL big words — never shrink long words or inflate short ones
+        const drawFontPx = computeUniformBigWordPx(width, height, style.bigWordSize ?? 74, hasSymbol);
+        const bigWordCacheKey = `${fontFamily}|${fontWeight}|${drawFontPx}|${rawWord}`;
+        let finalLayout = BIG_WORD_LAYOUT_CACHE.get(bigWordCacheKey);
+
+        if (!finalLayout) {
+          const chars = Array.from(rawWord);
+          const trackingEm = -0.01;
+
+          drawCtx.save();
+          drawCtx.font = `${fontWeight} ${drawFontPx}px ${fontStack}`;
+          setLetterSpacing(drawCtx, '0px');
+          drawCtx.textAlign = 'left';
+          drawCtx.textBaseline = 'alphabetic';
+
+          const trackingPx = drawFontPx * trackingEm;
+          const placed: Array<{ ch: string; x: number }> = [];
+          let cursorX = 0;
+          let minLeft = Infinity;
+          let maxRight = -Infinity;
+          let maxAscent = 0;
+          let maxDescent = 0;
+
+          for (let i = 0; i < chars.length; i++) {
+            const ch = chars[i];
+            const m = drawCtx.measureText(ch);
+            placed.push({ ch, x: cursorX });
+
+            const left = typeof m.actualBoundingBoxLeft === 'number' ? cursorX - m.actualBoundingBoxLeft : cursorX;
+            const right = typeof m.actualBoundingBoxRight === 'number' ? cursorX + m.actualBoundingBoxRight : cursorX + m.width;
+            const asc = typeof m.actualBoundingBoxAscent === 'number' ? m.actualBoundingBoxAscent : drawFontPx * 0.74;
+            const desc = typeof m.actualBoundingBoxDescent === 'number' ? m.actualBoundingBoxDescent : 0;
+
+            if (left < minLeft) minLeft = left;
+            if (right > maxRight) maxRight = right;
+            if (asc > maxAscent) maxAscent = asc;
+            if (desc > maxDescent) maxDescent = desc;
+
+            cursorX += m.width + (i < chars.length - 1 ? trackingPx : 0);
+          }
+
+          if (!Number.isFinite(minLeft) || !Number.isFinite(maxRight)) {
+            minLeft = 0;
+            maxRight = Math.max(1, cursorX);
+          }
+          drawCtx.restore();
+
+          finalLayout = {
+            placed,
+            minLeft,
+            maxRight,
+            inkW: Math.max(1, maxRight - minLeft),
+            inkH: Math.max(1, maxAscent + maxDescent),
+            maxAscent,
+            maxDescent,
+          };
+          setBoundedCache(BIG_WORD_LAYOUT_CACHE, bigWordCacheKey, finalLayout);
+        }
+
+        const offsetX = -(finalLayout.minLeft + finalLayout.maxRight) / 2;
+        const offsetY = (finalLayout.maxAscent - finalLayout.maxDescent) / 2;
+        const bigWordY = !hasSymbol ? centerFrameY : Math.min(centerFrameY, height * 0.47);
+
+        const scaledHalfW = (finalLayout.inkW / 2) * popScale;
+        const scaledHalfH = (finalLayout.inkH / 2) * popScale;
+        inkBox = {
+          centerX: width / 2,
+          centerY: bigWordY,
+          left: width / 2 - scaledHalfW,
+          right: width / 2 + scaledHalfW,
+          top: bigWordY - scaledHalfH,
+          bottom: bigWordY + scaledHalfH,
+        };
+
+        drawCtx.save();
+        drawCtx.font = `${fontWeight} ${drawFontPx}px ${fontStack}`;
+        setLetterSpacing(drawCtx, '0px');
+        drawCtx.textAlign = 'left';
+        drawCtx.textBaseline = 'alphabetic';
+        drawCtx.translate(width / 2, bigWordY);
+        drawCtx.scale(popScale, popScale);
+        drawCtx.fillStyle = fgColor;
+        for (const g of finalLayout.placed) {
+          drawCtx.fillText(g.ch, offsetX + g.x, offsetY);
+        }
+        drawCtx.restore();
+
+        warpFieldCtx = {
+          width,
+          height,
+          layerCenterX: width / 2,
+          layerCenterY: bigWordY,
+          layerScale: popScale,
+          currentTimeSec: adjustedTime,
+        };
+      }
+
+      // Watermark rendering (off / always / big / normal / random every 1-6 lines)
+      const wmMode = style.watermarkMode ?? 'off';
+      if (style.watermarkText?.trim() && shouldShowWatermark(wmMode, isBigWordLine, active.lineIndex)) {
+        drawWatermark(
+          drawCtx,
+          width,
+          height,
+          style.watermarkText,
+          fgColor,
+          style,
+          inkBox,
+          active.lineIndex,
+          activeSpawnWordIdx,
+          isBigWordLine,
+          hasSymbol,
+          Math.max(0, adjustedTime - spawnStartSec),
+          Math.max(0.25, spawnEndSec - spawnStartSec)
+        );
+      }
+    } else if (animStyle === 'boxed-narrow') {
+      // Instrumental / pre-vocal pause indicator ("...") matching Narrow Box aesthetic
+      const centerFrameY = height * (Math.max(22, Math.min(78, style.verticalPosition)) / 100);
+      const boxFactor = 0.34 + clamp(((style.normalTextSize ?? 58) - 24) / 86, 0, 1) * 0.22;
+      const boxSize = Math.round(Math.min(width, height) * boxFactor);
+      const dotPx = Math.max(26, Math.round(boxSize * 0.22));
+      drawCtx.save();
+      drawCtx.font = `${style.fontWeight || 400} ${dotPx}px ${formatCanvasFontStack(style.fontFamily || 'Arial Narrow')}`;
+      drawCtx.fillStyle = fgColor;
+      drawCtx.textAlign = 'left';
+      drawCtx.textBaseline = 'middle';
+      drawCtx.fillText('...', Math.round(width / 2 - boxSize / 2), centerFrameY);
+      drawCtx.restore();
+    }
+
+    renderSymbol(fgColor);
+  }
+
+  // Continuous dark strobe Flash (cleanly named "Flash" in studio)
+  let flashAlpha = 0;
+  if (style.blackFlashEnabled) {
+    const flashIntensity = style.blackFlashIntensity ?? 72;
+    const flashSpeed = style.blackFlashSpeed ?? 65;
+    flashAlpha = computeContinuousFlashAlpha(
+      currentTimeSec,
+      true,
+      flashIntensity,
+      flashSpeed,
+      'strobe',
+      bpm
+    );
+  }
+
+  if (isCompositingOffscreen && sceneCanvas) {
+    drawCtx.restore();
+    // Apply unified GPU Fractal Warp + Black Flash in a single pass across the composited frame
+    const scaledFieldCtx: FractalWarpFieldContext = {
+      width: sceneW,
+      height: sceneH,
+      layerCenterX: warpFieldCtx.layerCenterX * sceneRatioX,
+      layerCenterY: warpFieldCtx.layerCenterY * sceneRatioY,
+      layerScale: warpFieldCtx.layerScale,
+      currentTimeSec: warpFieldCtx.currentTimeSec,
+    };
+    renderWarpedFullFrame(ctx, width, height, sceneCanvas, scaledFieldCtx, warpParams, {
+      fastSample: opts.fastSample,
+      blackFlashAlpha: flashAlpha,
+    });
+  } else if (flashAlpha > 0.004) {
+    ctx.save();
+    ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.98, flashAlpha).toFixed(4)})`;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}

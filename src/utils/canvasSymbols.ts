@@ -1,0 +1,247 @@
+import type { BottomSymbolId } from '../types/studio';
+
+function drawRoundedStarPath(ctx: CanvasRenderingContext2D, points: number, outerR: number, innerR: number) {
+  ctx.beginPath();
+  const step = Math.PI / points;
+  const total = points * 2;
+  const verts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < total; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const angle = i * step - Math.PI / 2;
+    verts.push({ x: Math.cos(angle) * r, y: Math.sin(angle) * r });
+  }
+  const roundness = 0.24;
+  for (let i = 0; i < total; i++) {
+    const prev = verts[(i - 1 + total) % total];
+    const curr = verts[i];
+    const next = verts[(i + 1) % total];
+    const startX = curr.x + (prev.x - curr.x) * roundness;
+    const startY = curr.y + (prev.y - curr.y) * roundness;
+    const endX = curr.x + (next.x - curr.x) * roundness;
+    const endY = curr.y + (next.y - curr.y) * roundness;
+    if (i === 0) ctx.moveTo(startX, startY);
+    else ctx.lineTo(startX, startY);
+    ctx.quadraticCurveTo(curr.x, curr.y, endX, endY);
+  }
+  ctx.closePath();
+}
+
+export function drawBottomSymbol(
+  ctx: CanvasRenderingContext2D,
+  symbol: BottomSymbolId,
+  cx: number,
+  cy: number,
+  size: number,
+  color: string,
+  angleRad: number,
+  scale = 1,
+  outlined = false
+) {
+  if (!symbol || symbol === 'none') return;
+  const r = Math.max(6, size * 0.5);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angleRad);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1.6, r * 0.17);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  const paintPath = () => {
+    if (outlined) ctx.stroke();
+    else ctx.fill();
+  };
+
+  switch (symbol) {
+    case 'star':
+      drawRoundedStarPath(ctx, 5, r * 1.05, r * 0.48);
+      paintPath();
+      break;
+
+    case 'sparkle':
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.1);
+      ctx.quadraticCurveTo(r * 0.14, -r * 0.14, r * 1.08, 0);
+      ctx.quadraticCurveTo(r * 0.14, r * 0.14, 0, r * 1.1);
+      ctx.quadraticCurveTo(-r * 0.14, r * 0.14, -r * 1.08, 0);
+      ctx.quadraticCurveTo(-r * 0.14, -r * 0.14, 0, -r * 1.1);
+      ctx.closePath();
+      paintPath();
+      break;
+
+    case 'heart':
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.88);
+      ctx.bezierCurveTo(-r * 1.15, r * 0.18, -r * 1.15, -r * 0.88, -r * 0.46, -r * 0.88);
+      ctx.bezierCurveTo(-r * 0.14, -r * 0.88, 0, -r * 0.56, 0, -r * 0.42);
+      ctx.bezierCurveTo(0, -r * 0.56, r * 0.14, -r * 0.88, r * 0.46, -r * 0.88);
+      ctx.bezierCurveTo(r * 1.15, -r * 0.88, r * 1.15, r * 0.18, 0, r * 0.88);
+      ctx.closePath();
+      paintPath();
+      break;
+
+    case 'diamond':
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.04);
+      ctx.lineTo(r * 0.78, 0);
+      ctx.lineTo(0, r * 1.04);
+      ctx.lineTo(-r * 0.78, 0);
+      ctx.closePath();
+      paintPath();
+      break;
+
+    case 'music-note':
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.25, r * 0.52, r * 0.36, r * 0.26, -0.35, 0, Math.PI * 2);
+      paintPath();
+      if (outlined) ctx.strokeRect(r * 0.02, -r * 0.85, Math.max(2, r * 0.2), r * 1.38);
+      else ctx.fillRect(r * 0.02, -r * 0.85, Math.max(2, r * 0.2), r * 1.38);
+      ctx.beginPath();
+      ctx.moveTo(r * 0.12, -r * 0.85);
+      ctx.quadraticCurveTo(r * 0.92, -r * 0.55, r * 0.68, -r * 0.02);
+      ctx.quadraticCurveTo(r * 0.58, -r * 0.32, r * 0.12, -r * 0.48);
+      ctx.closePath();
+      paintPath();
+      break;
+
+    case 'flower':
+      for (let i = 0; i < 6; i++) {
+        ctx.save();
+        ctx.rotate((i * Math.PI) / 3);
+        ctx.beginPath();
+        ctx.ellipse(0, -r * 0.54, r * 0.28, r * 0.42, 0, 0, Math.PI * 2);
+        paintPath();
+        ctx.restore();
+      }
+      if (!outlined) {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2);
+      paintPath();
+      break;
+
+    case 'bolt':
+      ctx.beginPath();
+      ctx.moveTo(r * 0.22, -r * 1.05);
+      ctx.lineTo(-r * 0.62, r * 0.08);
+      ctx.lineTo(-r * 0.04, r * 0.08);
+      ctx.lineTo(-r * 0.28, r * 1.05);
+      ctx.lineTo(r * 0.62, -r * 0.12);
+      ctx.lineTo(r * 0.04, -r * 0.12);
+      ctx.closePath();
+      paintPath();
+      break;
+
+    case 'moon':
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.92, 0.45, Math.PI * 2 - 0.45, false);
+      ctx.arc(r * 0.36, -r * 0.12, r * 0.72, Math.PI * 2 - 0.7, 0.7, true);
+      ctx.closePath();
+      paintPath();
+      break;
+
+    case 'vinyl':
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2);
+      if (outlined) {
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2, true);
+        ctx.fill('evenodd');
+      }
+      ctx.save();
+      ctx.lineWidth = Math.max(1, r * 0.09);
+      ctx.globalAlpha = 0.45;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.66, -0.5, 0.85);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.66, Math.PI - 0.5, Math.PI + 0.85);
+      ctx.stroke();
+      ctx.restore();
+      break;
+
+    case 'cross':
+      for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.rotate((i * Math.PI) / 2);
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.22, -r * 0.98, r * 0.44, r * 0.98, r * 0.16);
+        paintPath();
+        ctx.restore();
+      }
+      break;
+
+    case 'crown':
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.92, r * 0.58);
+      ctx.lineTo(-r * 0.92, -r * 0.36);
+      ctx.lineTo(-r * 0.36, r * 0.12);
+      ctx.lineTo(0, -r * 0.64);
+      ctx.lineTo(r * 0.36, r * 0.12);
+      ctx.lineTo(r * 0.92, -r * 0.36);
+      ctx.lineTo(r * 0.92, r * 0.58);
+      ctx.closePath();
+      paintPath();
+      if (outlined) ctx.strokeRect(-r * 0.88, r * 0.7, r * 1.76, r * 0.18);
+      else ctx.fillRect(-r * 0.88, r * 0.7, r * 1.76, r * 0.18);
+      break;
+
+    case 'sun':
+      drawRoundedStarPath(ctx, 10, r * 1.04, r * 0.68);
+      paintPath();
+      break;
+
+    case 'butterfly':
+      for (const dir of [-1, 1]) {
+        ctx.save();
+        ctx.scale(dir, 1);
+        ctx.beginPath();
+        ctx.ellipse(r * 0.48, -r * 0.26, r * 0.48, r * 0.38, -0.45, 0, Math.PI * 2);
+        paintPath();
+        ctx.beginPath();
+        ctx.ellipse(r * 0.38, r * 0.36, r * 0.34, r * 0.26, 0.35, 0, Math.PI * 2);
+        paintPath();
+        ctx.restore();
+      }
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.14, r * 0.64, 0, 0, Math.PI * 2);
+      paintPath();
+      break;
+
+    case 'flame':
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.05);
+      ctx.bezierCurveTo(r * 0.6, -r * 0.5, r * 0.96, r * 0.08, r * 0.68, r * 0.64);
+      ctx.bezierCurveTo(r * 0.46, r * 1.04, -r * 0.46, r * 1.04, -r * 0.68, r * 0.64);
+      ctx.bezierCurveTo(-r * 0.96, r * 0.08, -r * 0.45, -r * 0.35, -r * 0.22, -r * 0.56);
+      ctx.bezierCurveTo(-r * 0.15, -r * 0.34, 0, -r * 0.35, 0, -r * 1.05);
+      ctx.closePath();
+      paintPath();
+      break;
+
+    case 'infinity':
+      ctx.lineWidth = Math.max(2.5, r * 0.26);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(r * 0.42, -r * 0.72, r * 1.15, -r * 0.6, r * 1.04, 0);
+      ctx.bezierCurveTo(r * 0.94, r * 0.6, r * 0.35, r * 0.72, 0, 0);
+      ctx.bezierCurveTo(-r * 0.35, -r * 0.72, -r * 0.94, -r * 0.6, -r * 1.04, 0);
+      ctx.bezierCurveTo(-r * 1.15, r * 0.6, -r * 0.42, r * 0.72, 0, 0);
+      ctx.stroke();
+      break;
+  }
+
+  ctx.restore();
+}

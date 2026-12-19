@@ -1,0 +1,1683 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  Check,
+  Palette,
+  Pause,
+  Play,
+  Redo2,
+  Save,
+  SkipBack,
+  Undo2,
+  Upload,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import type {
+  AppSection,
+  AspectRatio,
+  CloudSyncState,
+  LeftInspectorTab,
+  LyricLine,
+  LyricProject,
+  LyricStyleConfig,
+  ThemeId,
+  UserPreferences,
+} from './types/studio';
+import { DEFAULT_PREFERENCES, DEFAULT_STYLE_CONFIG, THEMES, createDemoProject } from './data/presets';
+import {
+  clamp,
+  createSafeId,
+  distributeWordsProportionally,
+  findActiveLyric,
+  formatTimecode,
+  mergeLyricLines,
+  normalizeLyricLines,
+  shiftAllLines,
+  splitLyricLine,
+} from './utils/lyrics';
+import { extractAudioAndWaveform, generateDemoAmbientWav } from './utils/audioExtract';
+import { deleteLocalMediaBlob, listLocalMediaIds, loadLocalMediaBlob, saveLocalMediaBlob } from './utils/audioStore';
+import { advanceClockTime } from './utils/playbackClock';
+import {
+  auth,
+  deleteCloudProject,
+  listCloudProjects,
+  listenCloudProjects,
+  loadCloudPreferences,
+  saveCloudPreferences,
+  saveCloudProject,
+  signInWithGoogle,
+  signOutUser,
+} from './firebase';
+import { PreviewCanvas } from './components/PreviewCanvas';
+import { WaveformTimeline } from './components/WaveformTimeline';
+import { LyricsInspector } from './components/LyricsInspector';
+import { ImportModal } from './components/ImportModal';
+import { ProjectsView } from './components/ProjectsView';
+import { SettingsView } from './components/SettingsView';
+import { ExportView } from './components/ExportView';
+
+const LS_PROJECTS_KEY = 'cadence_projects_v2';
+const LS_ACTIVE_ID_KEY = 'cadence_active_project_v2';
+const LS_PREFS_KEY = 'cadence_preferences_v2';
+
+function loadLocalProjects(): LyricProject[] {
+  try {
+    // Clear legacy v1 seed demo lyrics once
+    localStorage.removeItem('cadence_projects_v1');
+    localStorage.removeItem('cadence_active_project_v1');
+    const raw = localStorage.getItem(LS_PROJECTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((proj) => ({
+      ...proj,
+      style: {
+        ...DEFAULT_STYLE_CONFIG,
+        ...(proj?.style || {}),
+      },
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function loadLocalPrefs(): UserPreferences {
+  try {
+    const raw = localStorage.getItem(LS_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_PREFERENCES };
+    const parsed = JSON.parse(raw) as Partial<UserPreferences>;
+    const validTheme = THEMES.some((t) => t.id === parsed.theme) ? (parsed.theme as ThemeId) : 'obsidian';
+    return {
+      ...DEFAULT_PREFERENCES,
+      ...parsed,
+      theme: validTheme,
+      defaultStyle: {
+        ...DEFAULT_PREFERENCES.defaultStyle,
+        ...(parsed.defaultStyle || {}),
+      },
+    };
+  } catch {
+    return { ...DEFAULT_PREFERENCES };
+  }
+}
+
+const NAV_ITEMS: Array<{ id: AppSection; label: string }> = [
+  { id: 'studio', label: 'Studio' },
+  { id: 'projects', label: 'Projects' },
+  { id: 'settings', label: 'Settings' },
+  { id: 'export', label: 'Export' },
+];
+
+const TransportTimecode: React.FC<{
+  currentTimeRef: React.MutableRefObject<number>;
+  durationSec: number;
+  subscribeTime: (cb: (t: number) => void) => () => void;
+}> = React.memo(({ currentTimeRef, durationSec, subscribeTime }) => {
+  const spanRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const apply = (t: number) => {
+      if (spanRef.current) spanRef.current.textContent = formatTimecode(t, true);
+    };
+    apply(currentTimeRef.current);
+    return subscribeTime(apply);
+  }, [currentTimeRef, subscribeTime]);
+
+  return (
+    <div className="font-mono-time text-xs text-[var(--text-primary)] ml-2 tabular-nums">
+      <span ref={spanRef}>{formatTimecode(currentTimeRef.current, true)}</span>
+      <span className="text-[var(--text-muted)]"> / {formatTimecode(durationSec, true)}</span>
+    </div>
+  );
+});
+
+export default function App() {
+  // Initial deterministic hydration
+  const initialData = useMemo(() => {
+    const local = loadLocalProjects();
+    const list = local.length > 0 ? local : [createDemoProject('local')];
+    const savedActive = localStorage.getItem(LS_ACTIVE_ID_KEY);
+    const active = list.find((p) => p.id === savedActive)?.id || list[0].id;
+    return { list, active, prefs: loadLocalPrefs() };
+  }, []);
+
+  const [section, setSection] = useState<AppSection>('studio');
+  const [inspectorTab, setInspectorTab] = useState<LeftInspectorTab>('lyrics');
+  const [projects, setProjects] = useState<LyricProject[]>(initialData.list);
+  const [activeProjectId, setActiveProjectId] = useState<string>(initialData.active);
+  const [preferences, setPreferences] = useState<UserPreferences>(initialData.prefs);
+  const [selectedLineId, setSelectedLineId] = useState<string | null>(initialData.list[0]?.lyrics[0]?.id || null);
+  const [importOpen, setImportOpen] = useState(false);
+
+  // Auth & cloud sync
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [syncState, setSyncState] = useState<CloudSyncState>('local');
+  const [toast, setToast] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
+  const [defaultSavedFlash, setDefaultSavedFlash] = useState(false);
+  const [justSavedFlash, setJustSavedFlash] = useState(false);
+  const [storedMediaIds, setStoredMediaIds] = useState<Set<string>>(() => new Set());
+
+  // Playback & media refs
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const backdropVideoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasExportRef = useRef<HTMLCanvasElement | null>(null);
+  const currentTimeRef = useRef<number>(0);
+  const activeMediaUrlRef = useRef<string | null>(null);
+  const activeVideoUrlRef = useRef<string | null>(null);
+  const loadedMediaProjectRef = useRef<string | null>(null);
+  const timeSubscribersRef = useRef<Set<(t: number) => void>>(new Set());
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [activeLineId, setActiveLineId] = useState<string | null>(null);
+  const [volume, setVolume] = useState(0.85);
+  const [isMuted, setIsMuted] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [hasLocalMedia, setHasLocalMedia] = useState(true);
+  const [isRefining, setIsRefining] = useState(false);
+
+  const isPlayingRef = useRef(false);
+  const activeLineIdRef = useRef<string | null>(null);
+  const volumeRef = useRef(0.85);
+  const isMutedRef = useRef(false);
+  const playbackRateRef = useRef(1);
+  const durationSecRef = useRef(42);
+  const playbackModeRef = useRef<'audio' | 'clock'>('audio');
+  const lastClockMsRef = useRef<number>(0);
+  const lastAudioSampleRef = useRef<number>(-1);
+  const audioStallStartMsRef = useRef<number>(0);
+
+  // Undo / redo history for lyrics edits
+  const [history, setHistory] = useState<LyricLine[][]>([]);
+  const [redoStack, setRedoStack] = useState<LyricLine[][]>([]);
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) || projects[0],
+    [projects, activeProjectId]
+  );
+
+  const activeLyricsRef = useRef<LyricLine[]>(activeProject?.lyrics || []);
+  const activeOffsetMsRef = useRef<number>(activeProject?.timingOffsetMs || 0);
+  activeLyricsRef.current = activeProject?.lyrics || [];
+  activeOffsetMsRef.current = activeProject?.timingOffsetMs || 0;
+
+  isPlayingRef.current = isPlaying;
+  volumeRef.current = volume;
+  isMutedRef.current = isMuted;
+  playbackRateRef.current = playbackRate;
+  durationSecRef.current = activeProject?.durationSec || 42;
+
+  const subscribeTime = useCallback((cb: (t: number) => void) => {
+    timeSubscribersRef.current.add(cb);
+    return () => {
+      timeSubscribersRef.current.delete(cb);
+    };
+  }, []);
+
+  const notifyTime = useCallback((t: number) => {
+    currentTimeRef.current = t;
+    timeSubscribersRef.current.forEach((cb) => cb(t));
+    const matched = findActiveLyric(activeLyricsRef.current, t, activeOffsetMsRef.current);
+    const nextActiveId = matched.line?.id || null;
+    if (nextActiveId !== activeLineIdRef.current) {
+      activeLineIdRef.current = nextActiveId;
+      setActiveLineId(nextActiveId);
+    }
+  }, []);
+
+  const getCurrentTime = useCallback(() => currentTimeRef.current, []);
+
+  const showToast = useCallback((text: string, tone: 'info' | 'error' = 'info') => {
+    setToast({ text, tone });
+    setTimeout(() => {
+      setToast((prev) => (prev?.text === text ? null : prev));
+    }, 3600);
+  }, []);
+
+  const prefsRef = useRef(preferences);
+  const projectsRef = useRef(projects);
+  const activeProjectIdRef = useRef(activeProjectId);
+  const pendingLocalPrefsRef = useRef(false);
+  const pendingLocalProjectsRef = useRef(false);
+  const isFirstMountPrefsRef = useRef(true);
+  const isFirstMountProjectsRef = useRef(true);
+  prefsRef.current = preferences;
+  projectsRef.current = projects;
+  activeProjectIdRef.current = activeProjectId;
+
+  const writeLocalProjectsSnapshot = useCallback((list: LyricProject[], targetActiveId: string) => {
+    try {
+      const stripped = list.map((p) => ({
+        ...p,
+        style: {
+          ...p.style,
+          customBackdropDataUrl: undefined,
+        },
+      }));
+      localStorage.setItem(LS_PROJECTS_KEY, JSON.stringify(stripped));
+      localStorage.setItem(LS_ACTIVE_ID_KEY, targetActiveId);
+      pendingLocalProjectsRef.current = false;
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  const flushLocalSnapshots = useCallback(() => {
+    try {
+      if (pendingLocalPrefsRef.current) {
+        localStorage.setItem(LS_PREFS_KEY, JSON.stringify(prefsRef.current));
+        pendingLocalPrefsRef.current = false;
+      }
+      if (pendingLocalProjectsRef.current) {
+        writeLocalProjectsSnapshot(projectsRef.current, activeProjectIdRef.current);
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [writeLocalProjectsSnapshot]);
+
+  useEffect(() => {
+    window.addEventListener('beforeunload', flushLocalSnapshots);
+    window.addEventListener('pagehide', flushLocalSnapshots);
+    return () => {
+      window.removeEventListener('beforeunload', flushLocalSnapshots);
+      window.removeEventListener('pagehide', flushLocalSnapshots);
+    };
+  }, [flushLocalSnapshots]);
+
+  // Apply theme attribute & .dark class ONLY when theme actually changes
+  useEffect(() => {
+    const meta = THEMES.find((t) => t.id === preferences.theme) || THEMES[0];
+    document.documentElement.setAttribute('data-theme', meta.id);
+    if (meta.isDark) {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+  }, [preferences.theme]);
+
+  useEffect(() => {
+    if (isFirstMountPrefsRef.current) {
+      isFirstMountPrefsRef.current = false;
+      return;
+    }
+    pendingLocalPrefsRef.current = true;
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(LS_PREFS_KEY, JSON.stringify(preferences));
+        pendingLocalPrefsRef.current = false;
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [preferences]);
+
+  // Persist local project snapshots safely (debounced so rapid slider drags stay 60fps)
+  useEffect(() => {
+    if (isFirstMountProjectsRef.current) {
+      isFirstMountProjectsRef.current = false;
+      return;
+    }
+    pendingLocalProjectsRef.current = true;
+    const timer = window.setTimeout(() => {
+      writeLocalProjectsSnapshot(projects, activeProjectId);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [projects, activeProjectId, writeLocalProjectsSnapshot]);
+
+  // Refresh local IndexedDB audio/video availability when projects list changes
+  useEffect(() => {
+    let cancelled = false;
+    void listLocalMediaIds().then((ids) => {
+      if (!cancelled) setStoredMediaIds(new Set(ids));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projects]);
+
+  // Firebase Auth listener & cloud hydration
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (!nextUser) {
+        setSyncState('local');
+        return;
+      }
+
+      setSyncState('saving');
+      try {
+        const [cloudPrefs, cloudProjects] = await Promise.all([
+          loadCloudPreferences(nextUser.uid),
+          listCloudProjects(nextUser.uid),
+        ]);
+
+        if (cloudPrefs) {
+          lastSavedPrefStampRef.current = String(cloudPrefs.updatedAt || '');
+          setPreferences((prev) => ({
+            ...prev,
+            ...cloudPrefs,
+            defaultStyle: {
+              ...prev.defaultStyle,
+              ...(cloudPrefs.defaultStyle || {}),
+            },
+          }));
+        } else {
+          await saveCloudPreferences(nextUser.uid, preferences);
+          lastSavedPrefStampRef.current = String(preferences.updatedAt || '');
+        }
+
+        const cloudMap = new Map<string, LyricProject>();
+        cloudProjects.forEach((p) => {
+          cloudMap.set(p.id, {
+            ...p,
+            style: { ...DEFAULT_STYLE_CONFIG, ...p.style },
+          });
+        });
+
+        const toUpload: LyricProject[] = [];
+        const localSnapshot = projectsRef.current;
+        const merged = new Map<string, LyricProject>(cloudMap);
+        localSnapshot.forEach((p) => {
+          const existing = cloudMap.get(p.id);
+          const normalized = {
+            ...p,
+            ownerId: nextUser.uid,
+            style: { ...DEFAULT_STYLE_CONFIG, ...p.style },
+          };
+          const isRealUserWork = p.sourceType !== 'demo' || p.lyrics.length > 0;
+          if ((!existing && isRealUserWork) || (existing && p.updatedAt > existing.updatedAt + 1500)) {
+            merged.set(p.id, normalized);
+            toUpload.push(normalized);
+          } else if (!existing && cloudMap.size === 0) {
+            merged.set(p.id, normalized);
+          }
+        });
+
+        if (toUpload.length > 0) {
+          await Promise.all(toUpload.map((proj) => saveCloudProject(nextUser.uid, proj)));
+        }
+
+        if (merged.size > 0) {
+          const nextList = Array.from(merged.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+          nextList.forEach((p) => {
+            if (p.id === activeProjectIdRef.current) {
+              lastSavedStampRef.current = `${p.id}:${p.updatedAt}`;
+            }
+          });
+          setProjects(nextList);
+        }
+        setSyncState('saved');
+      } catch {
+        setSyncState('error');
+      }
+    });
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Real-time cloud project sync listener while signed in
+  useEffect(() => {
+    if (!authReady || !user || !preferences.autoSaveEnabled) return;
+    const unsub = listenCloudProjects(
+      user.uid,
+      (remoteProjects) => {
+        if (remoteProjects.length === 0) return;
+        setProjects((localList) => {
+          let changed = false;
+          const byId = new Map(localList.map((p) => [p.id, p]));
+          remoteProjects.forEach((remote) => {
+            const existing = byId.get(remote.id);
+            const normalizedRemote: LyricProject = {
+              ...remote,
+              style: { ...DEFAULT_STYLE_CONFIG, ...remote.style },
+            };
+            if (!existing || remote.updatedAt > existing.updatedAt + 1500) {
+              byId.set(remote.id, normalizedRemote);
+              if (remote.id === activeProjectIdRef.current) {
+                lastSavedStampRef.current = `${normalizedRemote.id}:${normalizedRemote.updatedAt}`;
+              }
+              changed = true;
+            }
+          });
+          if (!changed) return localList;
+          return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+        });
+      },
+      () => {
+        setSyncState('error');
+      }
+    );
+    return () => unsub();
+  }, [authReady, user, preferences.autoSaveEnabled]);
+
+  // Debounced cloud auto-save for active project
+  const cloudSaveTimerRef = useRef<number | null>(null);
+  const lastSavedStampRef = useRef<string>('');
+  useEffect(() => {
+    if (!authReady || !user || !preferences.autoSaveEnabled || !activeProject) return;
+    const stamp = `${activeProject.id}:${activeProject.updatedAt}`;
+    if (stamp === lastSavedStampRef.current) return;
+
+    if (cloudSaveTimerRef.current) window.clearTimeout(cloudSaveTimerRef.current);
+    setSyncState('saving');
+    cloudSaveTimerRef.current = window.setTimeout(async () => {
+      try {
+        await saveCloudProject(user.uid, activeProject);
+        lastSavedStampRef.current = stamp;
+        setSyncState('saved');
+      } catch {
+        setSyncState('error');
+      }
+    }, 1500);
+
+    return () => {
+      if (cloudSaveTimerRef.current) window.clearTimeout(cloudSaveTimerRef.current);
+    };
+  }, [activeProject, authReady, user, preferences.autoSaveEnabled]);
+
+  // Debounced cloud auto-save for preferences
+  const prefSaveTimerRef = useRef<number | null>(null);
+  const lastSavedPrefStampRef = useRef<string>('');
+  useEffect(() => {
+    if (!authReady || !user || !preferences.autoSaveEnabled) return;
+    const stamp = String(preferences.updatedAt || '');
+    if (stamp && stamp === lastSavedPrefStampRef.current) return;
+    if (prefSaveTimerRef.current) window.clearTimeout(prefSaveTimerRef.current);
+    setSyncState('saving');
+    prefSaveTimerRef.current = window.setTimeout(async () => {
+      try {
+        await saveCloudPreferences(user.uid, preferences);
+        lastSavedPrefStampRef.current = stamp;
+        setSyncState('saved');
+      } catch {
+        setSyncState('error');
+        showToast('Could not sync preferences to cloud. Saved locally.', 'error');
+      }
+    }, 900);
+    return () => {
+      if (prefSaveTimerRef.current) window.clearTimeout(prefSaveTimerRef.current);
+    };
+  }, [preferences, authReady, user, showToast]);
+
+  // Attach media blob (demo ambient synth OR IndexedDB stored audio/video)
+  const attachMediaBlob = useCallback(async (projectId: string, blob: Blob, isVideoBackdrop: boolean) => {
+    const audioEl = audioElRef.current;
+    if (!audioEl) return;
+
+    audioEl.pause();
+    playbackModeRef.current = 'audio';
+    if (activeMediaUrlRef.current) {
+      URL.revokeObjectURL(activeMediaUrlRef.current);
+      activeMediaUrlRef.current = null;
+    }
+    const url = URL.createObjectURL(blob);
+    activeMediaUrlRef.current = url;
+    audioEl.src = url;
+    audioEl.load();
+    loadedMediaProjectRef.current = projectId;
+    setHasLocalMedia(true);
+
+    if (isVideoBackdrop && backdropVideoRef.current) {
+      if (activeVideoUrlRef.current) URL.revokeObjectURL(activeVideoUrlRef.current);
+      const vUrl = URL.createObjectURL(blob);
+      activeVideoUrlRef.current = vUrl;
+      backdropVideoRef.current.src = vUrl;
+      backdropVideoRef.current.muted = true;
+      backdropVideoRef.current.load();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!activeProject || loadedMediaProjectRef.current === activeProject.id) return;
+    let cancelled = false;
+
+    const load = async () => {
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      notifyTime(0);
+
+      if (activeProject.sourceType === 'demo') {
+        const demoWav = await generateDemoAmbientWav(activeProject.durationSec || 42);
+        if (!cancelled) await attachMediaBlob(activeProject.id, demoWav, false);
+        return;
+      }
+
+      const stored = await loadLocalMediaBlob(activeProject.id);
+      if (cancelled) return;
+      if (stored?.blob) {
+        await attachMediaBlob(
+          activeProject.id,
+          stored.blob,
+          activeProject.sourceType === 'video' && activeProject.style.backdropMode === 'video'
+        );
+      } else {
+        setHasLocalMedia(false);
+        playbackModeRef.current = 'clock';
+        loadedMediaProjectRef.current = activeProject.id;
+        if (audioElRef.current) {
+          audioElRef.current.pause();
+          audioElRef.current.removeAttribute('src');
+        }
+      }
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProject, attachMediaBlob, notifyTime]);
+
+  // Sync native audio playhead (or clock fallback) directly to subscribers with zero React re-render storm
+  useEffect(() => {
+    let raf = 0;
+    let lastNotifyMs = 0;
+
+    const tick = (now: number) => {
+      if (isPlayingRef.current) {
+        const audio = audioElRef.current;
+        const dur = Math.max(0.5, durationSecRef.current || 42);
+
+        if (playbackModeRef.current === 'audio' && audio && audio.src && !audio.error) {
+          if (audio.ended) {
+            notifyTime(dur);
+            isPlayingRef.current = false;
+            setIsPlaying(false);
+            backdropVideoRef.current?.pause();
+          } else if (!audio.paused) {
+            const t = audio.currentTime;
+            if (Math.abs(t - lastAudioSampleRef.current) > 0.001) {
+              lastAudioSampleRef.current = t;
+              audioStallStartMsRef.current = 0;
+              currentTimeRef.current = t;
+              if (now - lastNotifyMs > 32) {
+                notifyTime(t);
+                lastNotifyMs = now;
+              }
+            } else if (audio.readyState >= 3 && !audio.seeking) {
+              // Only fall back to clock if audio clock truly cannot advance for >1000ms despite buffered data
+              if (audioStallStartMsRef.current === 0) audioStallStartMsRef.current = now;
+              else if (now - audioStallStartMsRef.current > 1000) {
+                playbackModeRef.current = 'clock';
+                lastClockMsRef.current = now;
+              }
+            }
+            const vid = backdropVideoRef.current;
+            if (vid && activeProject?.style.backdropMode === 'video' && Math.abs(vid.currentTime - t) > 0.3) {
+              vid.currentTime = t;
+            }
+          } else if (lastClockMsRef.current > 0 && now - lastClockMsRef.current > 900) {
+            playbackModeRef.current = 'clock';
+            lastClockMsRef.current = now;
+          }
+        } else {
+          const prevMs = lastClockMsRef.current || now;
+          const deltaSec = Math.max(0, (now - prevMs) / 1000);
+          lastClockMsRef.current = now;
+          const step = advanceClockTime(currentTimeRef.current, deltaSec, dur, playbackRateRef.current);
+          currentTimeRef.current = step.nextTimeSec;
+          if (step.ended || now - lastNotifyMs > 32) {
+            notifyTime(step.nextTimeSec);
+            lastNotifyMs = now;
+          }
+          if (step.ended) {
+            isPlayingRef.current = false;
+            setIsPlaying(false);
+            backdropVideoRef.current?.pause();
+          }
+        }
+      } else {
+        lastClockMsRef.current = 0;
+        audioStallStartMsRef.current = 0;
+        lastAudioSampleRef.current = -1;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [activeProject?.style.backdropMode, notifyTime]);
+
+  useEffect(() => {
+    if (audioElRef.current) {
+      audioElRef.current.muted = isMuted;
+      audioElRef.current.volume = isMuted ? 0 : volume;
+      audioElRef.current.playbackRate = playbackRate;
+    }
+    if (backdropVideoRef.current) {
+      backdropVideoRef.current.playbackRate = playbackRate;
+    }
+  }, [volume, isMuted, playbackRate]);
+
+  const handleTogglePlay = useCallback(async () => {
+    if (isPlayingRef.current) {
+      audioElRef.current?.pause();
+      backdropVideoRef.current?.pause();
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      return;
+    }
+
+    const dur = Math.max(0.5, durationSecRef.current || 42);
+    if (currentTimeRef.current >= dur - 0.08) {
+      notifyTime(0);
+    }
+
+    const audio = audioElRef.current;
+    const canTryAudio = Boolean(audio && audio.src && !audio.error);
+
+    if (canTryAudio && audio) {
+      audio.muted = isMutedRef.current;
+      audio.volume = isMutedRef.current ? 0 : volumeRef.current;
+      audio.playbackRate = playbackRateRef.current;
+
+      try {
+        if (Math.abs(audio.currentTime - currentTimeRef.current) > 0.12) {
+          audio.currentTime = clamp(currentTimeRef.current, 0, Math.max(0, dur - 0.05));
+        }
+      } catch {
+        // ignore if audio metadata is still loading
+      }
+
+      playbackModeRef.current = 'audio';
+      audioStallStartMsRef.current = 0;
+      lastAudioSampleRef.current = audio.currentTime;
+      lastClockMsRef.current = performance.now();
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+
+      try {
+        await audio.play();
+        if (activeProject?.style.backdropMode === 'video' && backdropVideoRef.current?.src) {
+          backdropVideoRef.current.currentTime = audio.currentTime;
+          void backdropVideoRef.current.play().catch(() => undefined);
+        }
+      } catch {
+        playbackModeRef.current = 'clock';
+        lastClockMsRef.current = performance.now();
+      }
+      return;
+    }
+
+    playbackModeRef.current = 'clock';
+    lastClockMsRef.current = performance.now();
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+  }, [activeProject?.style.backdropMode, notifyTime]);
+
+  const handleSeek = useCallback((timeSec: number, commitAudio = true) => {
+    const safe = clamp(timeSec, 0, Math.max(0.5, durationSecRef.current || 1));
+    lastClockMsRef.current = performance.now();
+    audioStallStartMsRef.current = 0;
+    notifyTime(safe);
+
+    if (commitAudio && audioElRef.current && audioElRef.current.src && !audioElRef.current.error) {
+      try {
+        audioElRef.current.currentTime = safe;
+        lastAudioSampleRef.current = safe;
+      } catch {
+        // ignore if metadata not yet loaded
+      }
+    }
+    if (commitAudio && backdropVideoRef.current && backdropVideoRef.current.src) {
+      try {
+        backdropVideoRef.current.currentTime = safe;
+      } catch {
+        // ignore
+      }
+    }
+  }, [notifyTime]);
+
+  const pauseMainPlayback = useCallback(() => {
+    audioElRef.current?.pause();
+    backdropVideoRef.current?.pause();
+    isPlayingRef.current = false;
+    setIsPlaying(false);
+  }, []);
+
+  // Mutators with timestamp updates
+  const updateActiveProject = useCallback(
+    (updater: (prev: LyricProject) => LyricProject) => {
+      setProjects((list) =>
+        list.map((p) => {
+          if (p.id !== activeProjectId) return p;
+          const next = updater(p);
+          return { ...next, updatedAt: Date.now() };
+        })
+      );
+    },
+    [activeProjectId]
+  );
+
+  const pushHistory = useCallback((snapshot?: LyricLine[]) => {
+    const base = snapshot || activeProject?.lyrics;
+    if (!base) return;
+    setHistory((h) => [...h.slice(-39), structuredClone(base)]);
+    setRedoStack([]);
+  }, [activeProject?.lyrics]);
+
+  const handleUndo = useCallback(() => {
+    if (history.length === 0 || !activeProject) return;
+    const prev = history[history.length - 1];
+    setHistory((h) => h.slice(0, -1));
+    setRedoStack((r) => [...r, structuredClone(activeProject.lyrics)]);
+    updateActiveProject((p) => ({ ...p, lyrics: prev }));
+  }, [activeProject, history, updateActiveProject]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStack.length === 0 || !activeProject) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setHistory((h) => [...h, structuredClone(activeProject.lyrics)]);
+    updateActiveProject((p) => ({ ...p, lyrics: next }));
+  }, [activeProject, redoStack, updateActiveProject]);
+
+  const handleUpdateLine = useCallback(
+    (id: string, patch: Partial<LyricLine>) => {
+      updateActiveProject((p) => ({
+        ...p,
+        lyrics: p.lyrics.map((ln) => (ln.id === id ? { ...ln, ...patch } : ln)),
+      }));
+    },
+    [updateActiveProject]
+  );
+
+  const handleUpdateLineTiming = useCallback(
+    (id: string, start: number, end: number) => {
+      updateActiveProject((p) => ({
+        ...p,
+        lyrics: p.lyrics.map((ln) =>
+          ln.id === id
+            ? { ...ln, start, end, words: distributeWordsProportionally(ln.text, start, end) }
+            : ln
+        ),
+      }));
+    },
+    [updateActiveProject]
+  );
+
+  const handleAddLine = useCallback(
+    (atTimeSec: number) => {
+      if (!activeProject) return;
+      pushHistory();
+      let proposedStart = atTimeSec;
+      const overlapping = activeProject.lyrics.find(
+        (l) => proposedStart >= l.start - 0.05 && proposedStart < l.end - 0.05
+      );
+      if (overlapping) {
+        proposedStart = Math.max(...activeProject.lyrics.map((l) => l.end));
+      }
+      const start = Number(clamp(proposedStart, 0, Math.max(0, activeProject.durationSec - 1)).toFixed(2));
+      const end = Number(clamp(start + 3.2, start + 0.5, activeProject.durationSec).toFixed(2));
+      const newLine: LyricLine = {
+        id: createSafeId('ln'),
+        text: 'New lyric line',
+        start,
+        end,
+        words: distributeWordsProportionally('New lyric line', start, end),
+      };
+      updateActiveProject((p) => ({
+        ...p,
+        lyrics: [...p.lyrics, newLine].sort((a, b) => a.start - b.start),
+      }));
+      setSelectedLineId(newLine.id);
+    },
+    [activeProject, pushHistory, updateActiveProject]
+  );
+
+  const handleDeleteLine = useCallback(
+    (id: string) => {
+      pushHistory();
+      updateActiveProject((p) => ({
+        ...p,
+        lyrics: p.lyrics.filter((ln) => ln.id !== id),
+      }));
+      if (selectedLineId === id) setSelectedLineId(null);
+    },
+    [pushHistory, selectedLineId, updateActiveProject]
+  );
+
+  const handleClearAllLines = useCallback(() => {
+    if (!activeProject || activeProject.lyrics.length === 0) return;
+    pushHistory();
+    updateActiveProject((p) => ({ ...p, lyrics: [] }));
+    setSelectedLineId(null);
+    showToast('Cleared all lyrics');
+  }, [activeProject, pushHistory, showToast, updateActiveProject]);
+
+  const handleSplitLine = useCallback(
+    (id: string) => {
+      if (!activeProject) return;
+      const target = activeProject.lyrics.find((ln) => ln.id === id);
+      if (!target) return;
+      pushHistory();
+      const inside = currentTimeRef.current > target.start + 0.25 && currentTimeRef.current < target.end - 0.25;
+      const [a, b] = splitLyricLine(target, inside ? currentTimeRef.current : undefined);
+      updateActiveProject((p) => ({
+        ...p,
+        lyrics: p.lyrics.flatMap((ln) => (ln.id === id ? [a, b] : [ln])),
+      }));
+      setSelectedLineId(b.id);
+    },
+    [activeProject, pushHistory, updateActiveProject]
+  );
+
+  const handleMergeWithNext = useCallback(
+    (id: string) => {
+      if (!activeProject) return;
+      const idx = activeProject.lyrics.findIndex((ln) => ln.id === id);
+      if (idx === -1 || idx >= activeProject.lyrics.length - 1) return;
+      pushHistory();
+      const merged = mergeLyricLines(activeProject.lyrics[idx], activeProject.lyrics[idx + 1]);
+      updateActiveProject((p) => {
+        const next = [...p.lyrics];
+        next.splice(idx, 2, merged);
+        return { ...p, lyrics: next };
+      });
+      setSelectedLineId(merged.id);
+    },
+    [activeProject, pushHistory, updateActiveProject]
+  );
+
+  const handleShiftAll = useCallback(
+    (deltaSec: number) => {
+      if (!activeProject) return;
+      pushHistory();
+      updateActiveProject((p) => ({
+        ...p,
+        lyrics: shiftAllLines(p.lyrics, deltaSec, p.durationSec),
+      }));
+    },
+    [activeProject, pushHistory, updateActiveProject]
+  );
+
+  const prefSyncTimerRef = useRef<number | null>(null);
+  const pendingStylePatchRef = useRef<Partial<LyricStyleConfig>>({});
+
+  const handleUpdateStyle = useCallback(
+    (patch: Partial<LyricStyleConfig>) => {
+      updateActiveProject((p) => ({
+        ...p,
+        style: { ...p.style, ...patch },
+      }));
+      if (preferences.autoSaveEnabled) {
+        const cleanPatch: Partial<LyricStyleConfig> = { ...patch };
+        delete cleanPatch.customBackdropDataUrl;
+        pendingStylePatchRef.current = { ...pendingStylePatchRef.current, ...cleanPatch };
+        if (prefSyncTimerRef.current) window.clearTimeout(prefSyncTimerRef.current);
+        prefSyncTimerRef.current = window.setTimeout(() => {
+          const batch = pendingStylePatchRef.current;
+          pendingStylePatchRef.current = {};
+          setPreferences((prev) => ({
+            ...prev,
+            defaultStyle: { ...prev.defaultStyle, ...batch },
+            updatedAt: Date.now(),
+          }));
+        }, 420);
+      }
+    },
+    [preferences.autoSaveEnabled, updateActiveProject]
+  );
+
+  const handleUpdateMeta = useCallback(
+    (patch: Partial<LyricProject>) => {
+      updateActiveProject((p) => ({ ...p, ...patch }));
+      if (preferences.autoSaveEnabled && (patch.aspectRatio !== undefined || patch.timingOffsetMs !== undefined)) {
+        if (prefSyncTimerRef.current) window.clearTimeout(prefSyncTimerRef.current);
+        prefSyncTimerRef.current = window.setTimeout(() => {
+          setPreferences((prev) => ({
+            ...prev,
+            ...(patch.aspectRatio !== undefined ? { defaultAspectRatio: patch.aspectRatio } : {}),
+            ...(patch.timingOffsetMs !== undefined ? { defaultTimingOffsetMs: patch.timingOffsetMs } : {}),
+            updatedAt: Date.now(),
+          }));
+        }, 420);
+      }
+    },
+    [preferences.autoSaveEnabled, updateActiveProject]
+  );
+
+  const handleUpdatePreferences = useCallback((patch: Partial<UserPreferences>) => {
+    setPreferences((prev) => ({
+      ...prev,
+      ...patch,
+      updatedAt: Date.now(),
+    }));
+  }, []);
+
+  const handleCycleTheme = useCallback(() => {
+    const idx = THEMES.findIndex((t) => t.id === preferences.theme);
+    const next = THEMES[(idx + 1) % THEMES.length];
+    handleUpdatePreferences({ theme: next.id });
+    showToast(`Theme: ${next.label}`);
+  }, [handleUpdatePreferences, preferences.theme, showToast]);
+
+  const handleProjectCreated = useCallback(
+    async (newProject: LyricProject, mediaBlob: Blob, rawVideoFile?: File) => {
+      const normalizedProject: LyricProject = {
+        ...newProject,
+        ownerId: user?.uid || newProject.ownerId || 'local',
+        style: { ...DEFAULT_STYLE_CONFIG, ...newProject.style },
+      };
+      await saveLocalMediaBlob(normalizedProject.id, rawVideoFile || mediaBlob, (rawVideoFile || mediaBlob).type);
+      setStoredMediaIds((prev) => new Set(prev).add(normalizedProject.id));
+      loadedMediaProjectRef.current = normalizedProject.id;
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      notifyTime(0);
+
+      const nextList = [
+        normalizedProject,
+        ...projectsRef.current.filter(
+          (p) => !(p.id === 'project_untitled' && p.sourceType === 'demo' && p.lyrics.length === 0)
+        ),
+      ];
+      setProjects(nextList);
+      setActiveProjectId(normalizedProject.id);
+      setSelectedLineId(normalizedProject.lyrics[0]?.id || null);
+      setHistory([]);
+      setRedoStack([]);
+      setSection('studio');
+      setInspectorTab('lyrics');
+      writeLocalProjectsSnapshot(nextList, normalizedProject.id);
+
+      await attachMediaBlob(normalizedProject.id, rawVideoFile || mediaBlob, Boolean(rawVideoFile));
+
+      if (user) {
+        setSyncState('saving');
+        try {
+          await saveCloudProject(user.uid, normalizedProject);
+          lastSavedStampRef.current = `${normalizedProject.id}:${normalizedProject.updatedAt}`;
+          setSyncState('saved');
+        } catch {
+          setSyncState('error');
+        }
+      }
+
+      showToast(`"${normalizedProject.title}" ready with ${normalizedProject.lyrics.length} synced lines`);
+    },
+    [attachMediaBlob, notifyTime, showToast, user, writeLocalProjectsSnapshot]
+  );
+
+  const handleSaveProjectNow = useCallback(async () => {
+    if (!activeProject) return;
+    const now = Date.now();
+    const updatedProj: LyricProject = {
+      ...activeProject,
+      ownerId: user?.uid || activeProject.ownerId || 'local',
+      updatedAt: now,
+    };
+    const nextList = projectsRef.current.map((p) => (p.id === updatedProj.id ? updatedProj : p));
+    setProjects(nextList);
+    writeLocalProjectsSnapshot(nextList, updatedProj.id);
+
+    if (user) {
+      setSyncState('saving');
+      try {
+        await saveCloudProject(user.uid, updatedProj);
+        lastSavedStampRef.current = `${updatedProj.id}:${updatedProj.updatedAt}`;
+        setSyncState('saved');
+        setJustSavedFlash(true);
+        window.setTimeout(() => setJustSavedFlash(false), 1800);
+        showToast('Project saved & synced to cloud');
+      } catch {
+        setSyncState('error');
+        showToast('Saved locally — cloud sync paused', 'error');
+      }
+    } else {
+      setJustSavedFlash(true);
+      window.setTimeout(() => setJustSavedFlash(false), 1800);
+      showToast('Project saved locally — sign in with Google to sync across devices');
+    }
+  }, [activeProject, showToast, user, writeLocalProjectsSnapshot]);
+
+  const handleRefineWithAi = useCallback(async () => {
+    if (!activeProject || activeProject.lyrics.length === 0) return;
+    setIsRefining(true);
+    try {
+      const stored = await loadLocalMediaBlob(activeProject.id);
+      let audioBlob: Blob | null = stored?.blob || null;
+      if (!audioBlob && activeProject.sourceType === 'demo') {
+        audioBlob = await generateDemoAmbientWav(activeProject.durationSec);
+      }
+      if (!audioBlob) {
+        throw new Error('Original audio is not stored locally in this browser.');
+      }
+
+      // If stored blob is a video file, extract compact wav before sending
+      let uploadBlob = audioBlob;
+      if (audioBlob.type.startsWith('video/')) {
+        const file = new File([audioBlob], activeProject.sourceFileName || 'track.mp4', { type: audioBlob.type });
+        const extracted = await extractAudioAndWaveform(file);
+        uploadBlob = extracted.extractedWavBlob;
+      }
+
+      const form = new FormData();
+      form.append('audio', uploadBlob, 'track.wav');
+      form.append('mimeType', uploadBlob.type || 'audio/wav');
+      form.append('durationSec', String(activeProject.durationSec));
+      form.append('lyricsText', activeProject.lyrics.map((l) => l.text).join('\n'));
+
+      const resp = await fetch('/api/refine-timing', {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        body: form,
+      });
+      const respCt = (resp.headers.get('content-type') || '').toLowerCase();
+      if (respCt.includes('text/html')) {
+        throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
+      }
+      const payload = (await resp.json().catch(() => ({}))) as {
+        error?: string;
+        result?: { lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> };
+      };
+      if (!resp.ok || !payload.result?.lines) {
+        throw new Error(payload.error || 'Failed to re-sync lyrics.');
+      }
+      pushHistory();
+      const aligned = normalizeLyricLines(payload.result.lines, activeProject.durationSec);
+      updateActiveProject((p) => ({ ...p, lyrics: aligned }));
+      showToast('Re-synced lyrics with AI precision');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to re-sync lyrics.', 'error');
+    } finally {
+      setIsRefining(false);
+    }
+  }, [activeProject, pushHistory, showToast, updateActiveProject]);
+
+  const handleDuplicateProject = useCallback(
+    async (id: string) => {
+      const target = projects.find((p) => p.id === id);
+      if (!target) return;
+      const now = Date.now();
+      const copy: LyricProject = {
+        ...structuredClone(target),
+        id: createSafeId('proj'),
+        ownerId: user?.uid || target.ownerId || 'local',
+        title: `${target.title} (Copy)`.slice(0, 160),
+        createdAt: now,
+        updatedAt: now,
+      };
+      const existingMedia = await loadLocalMediaBlob(target.id);
+      if (existingMedia?.blob) {
+        await saveLocalMediaBlob(copy.id, existingMedia.blob, existingMedia.mimeType);
+        setStoredMediaIds((prev) => new Set(prev).add(copy.id));
+      }
+      setProjects((list) => [copy, ...list]);
+      if (user) {
+        void saveCloudProject(user.uid, copy).catch(() => undefined);
+      }
+      showToast(`Duplicated "${target.title}"`);
+    },
+    [projects, showToast, user]
+  );
+
+  const handleDeleteProject = useCallback(
+    async (id: string) => {
+      const remaining = projects.filter((p) => p.id !== id);
+      if (remaining.length === 0) {
+        const fresh = createDemoProject(user?.uid || 'local');
+        setProjects([fresh]);
+        setActiveProjectId(fresh.id);
+      } else {
+        setProjects(remaining);
+        if (activeProjectId === id) {
+          setActiveProjectId(remaining[0].id);
+        }
+      }
+      await deleteLocalMediaBlob(id);
+      if (user) {
+        await deleteCloudProject(user.uid, id).catch(() => undefined);
+      }
+      showToast('Project deleted');
+    },
+    [activeProjectId, projects, showToast, user]
+  );
+
+  const handleSignIn = useCallback(async () => {
+    try {
+      await signInWithGoogle();
+      showToast('Signed in with Google — cloud auto-save active');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sign-in cancelled.';
+      if (!/popup-closed-by-user/i.test(msg)) {
+        showToast(msg, 'error');
+      }
+    }
+  }, [showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    await signOutUser();
+    showToast('Signed out');
+  }, [showToast]);
+
+  const handleSelectLineFromInspector = useCallback(
+    (id: string, seek?: boolean) => {
+      setSelectedLineId(id);
+      if (seek) {
+        const target = activeLyricsRef.current.find((l) => l.id === id);
+        if (target) handleSeek(target.start, true);
+      }
+    },
+    [handleSeek]
+  );
+
+  const handleOpenImport = useCallback(() => setImportOpen(true), []);
+
+  const handleTriggerRefine = useCallback(() => {
+    void handleRefineWithAi();
+  }, [handleRefineWithAi]);
+
+  const handleCommitHistory = useCallback(() => {
+    pushHistory();
+  }, [pushHistory]);
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditingText =
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        if (isEditingText) return;
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+
+      if (isEditingText || importOpen || section !== 'studio') return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        void handleTogglePlay();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleSeek(currentTimeRef.current - 2);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleSeek(currentTimeRef.current + 2);
+      } else if (e.key.toLowerCase() === 'm' && selectedLineId && activeProject) {
+        const line = activeProject.lyrics.find((l) => l.id === selectedLineId);
+        if (line) {
+          pushHistory();
+          const start = Number(clamp(currentTimeRef.current, 0, Math.max(0, line.end - 0.25)).toFixed(2));
+          handleUpdateLineTiming(line.id, start, line.end);
+          showToast(`Stamped start at ${formatTimecode(start, true)}`);
+        }
+      } else if (e.key.toLowerCase() === 's' && selectedLineId) {
+        e.preventDefault();
+        handleSplitLine(selectedLineId);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeProject,
+    handleRedo,
+    handleSeek,
+    handleSplitLine,
+    handleTogglePlay,
+    handleUndo,
+    handleUpdateLineTiming,
+    importOpen,
+    pushHistory,
+    section,
+    selectedLineId,
+    showToast,
+  ]);
+
+  const syncLabel = !user
+    ? 'Local save'
+    : syncState === 'saving'
+      ? 'Saving…'
+      : syncState === 'error'
+        ? 'Sync paused'
+        : 'Saved to cloud';
+
+  const currentThemeMeta = THEMES.find((t) => t.id === preferences.theme) || THEMES[0];
+
+  return (
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {/* Hidden native media elements (zero AudioContext hijacking for rock-solid sound) */}
+      <audio
+        ref={audioElRef}
+        preload="auto"
+        onPlaying={() => {
+          if (isPlayingRef.current) {
+            playbackModeRef.current = 'audio';
+            audioStallStartMsRef.current = 0;
+          }
+        }}
+        onTimeUpdate={(e) => {
+          const el = e.currentTarget;
+          if (isPlayingRef.current && !el.paused && playbackModeRef.current !== 'audio') {
+            playbackModeRef.current = 'audio';
+            audioStallStartMsRef.current = 0;
+          }
+        }}
+        onEnded={() => {
+          isPlayingRef.current = false;
+          setIsPlaying(false);
+          backdropVideoRef.current?.pause();
+        }}
+        onError={() => {
+          playbackModeRef.current = 'clock';
+          lastClockMsRef.current = performance.now();
+        }}
+        className="hidden"
+      />
+      <video ref={backdropVideoRef} muted playsInline loop className="hidden" />
+
+      {/* Top Bar Contract: 3 clean zones separated by gap-8 */}
+      <header className="h-14 px-5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-8 shrink-0">
+        {/* Zone 1: Single-line brand wordmark */}
+        <a
+          href="#studio"
+          onClick={(e) => {
+            e.preventDefault();
+            setSection('studio');
+          }}
+          className="text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0"
+        >
+          Cadence
+        </a>
+
+        {/* Zone 2: 4 concise single-line nav links */}
+        <nav aria-label="Primary navigation" className="flex items-center gap-6 h-full overflow-x-auto">
+          {NAV_ITEMS.map((item) => {
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setSection(item.id)}
+                className={`h-full relative text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                }`}
+              >
+                {item.label}
+                {active && (
+                  <span className="absolute bottom-0 inset-x-0 h-[2px] bg-[var(--accent)]" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Zone 3: 1 primary action (Google sign-in or avatar trigger) */}
+        <div className="flex items-center shrink-0">
+          {user ? (
+            <button
+              type="button"
+              onClick={() => setSection('settings')}
+              className="flex items-center gap-2 py-1 px-2 rounded-md hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+              aria-label="Open account and theme settings"
+            >
+              {user.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || 'Account'}
+                  referrerPolicy="no-referrer"
+                  className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)]"
+                />
+              ) : (
+                <span className="w-6 h-6 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold flex items-center justify-center">
+                  {(user.displayName || user.email || 'U')[0].toUpperCase()}
+                </span>
+              )}
+              <span className="text-xs font-medium text-[var(--text-primary)] hidden sm:inline">
+                {user.displayName?.split(' ')[0] || 'Account'}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSignIn}
+              className="px-4 py-1.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+            >
+              Sign in with Google
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Main content area */}
+      {section === 'studio' && activeProject && (
+        <div className="flex-1 flex flex-col min-h-0">
+          {/* Studio workspace sub-toolbar */}
+          <div className="h-11 px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-4 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              {projects.length > 1 ? (
+                <select
+                  aria-label="Switch saved project"
+                  value={activeProject.id}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setActiveProjectId(nextId);
+                    const nextProj = projects.find((p) => p.id === nextId);
+                    setSelectedLineId(nextProj?.lyrics[0]?.id || null);
+                  }}
+                  className="h-7 max-w-[200px] sm:max-w-[240px] px-2 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] truncate"
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="text-sm font-medium text-[var(--text-primary)] truncate">
+                  {activeProject.title}
+                </span>
+              )}
+              {activeProject.artist && (
+                <>
+                  <span aria-hidden="true" className="text-[var(--text-muted)] hidden sm:inline">·</span>
+                  <span className="text-xs text-[var(--text-muted)] truncate hidden sm:inline">
+                    {activeProject.artist}
+                  </span>
+                </>
+              )}
+              <span aria-hidden="true" className="text-[var(--text-muted)] hidden md:inline">·</span>
+              <span className="text-xs text-[var(--text-muted)] whitespace-nowrap hidden md:inline">
+                {syncLabel}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {/* Save project CTA */}
+              <button
+                type="button"
+                aria-label="Save project"
+                onClick={() => void handleSaveProjectNow()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
+              >
+                {justSavedFlash ? (
+                  <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+                ) : (
+                  <Save className="w-3.5 h-3.5 text-[var(--accent)]" />
+                )}
+                <span>{justSavedFlash ? 'Saved' : 'Save project'}</span>
+              </button>
+
+              {/* Aspect Ratio switcher */}
+              <div className="hidden sm:flex items-center p-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                {(['16:9', '4:3', '9:16', '1:1'] as AspectRatio[]).map((ratio) => (
+                  <button
+                    key={ratio}
+                    type="button"
+                    aria-label={`Set aspect ratio ${ratio}`}
+                    aria-pressed={activeProject.aspectRatio === ratio}
+                    onClick={() => handleUpdateMeta({ aspectRatio: ratio })}
+                    className={`px-2 py-1 text-[11px] font-mono-time rounded transition-colors whitespace-nowrap shrink-0 ${
+                      activeProject.aspectRatio === ratio
+                        ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {ratio}
+                  </button>
+                ))}
+              </div>
+
+              {/* Undo / Redo */}
+              <div className="flex items-center">
+                <button
+                  type="button"
+                  aria-label="Undo edit"
+                  disabled={history.length === 0}
+                  onClick={handleUndo}
+                  className="p-1.5 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] disabled:opacity-30"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Redo edit"
+                  disabled={redoStack.length === 0}
+                  onClick={handleRedo}
+                  className="p-1.5 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] disabled:opacity-30"
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Quick theme switcher */}
+              <button
+                type="button"
+                onClick={handleCycleTheme}
+                aria-label={`Switch theme (current: ${currentThemeMeta.label})`}
+                title={`Switch theme (${currentThemeMeta.label})`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap shrink-0"
+              >
+                <Palette className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span className="hidden md:inline">{currentThemeMeta.label}</span>
+              </button>
+
+              {/* Upload audio / video primary studio CTA */}
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--bg-surface-raised)] border border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
+              >
+                <Upload className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Import media
+              </button>
+            </div>
+          </div>
+
+          {/* Center workspace split */}
+          <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
+            <LyricsInspector
+              activeTab={inspectorTab}
+              onTabChange={setInspectorTab}
+              project={activeProject}
+              activeLineId={activeLineId}
+              getCurrentTime={getCurrentTime}
+              selectedLineId={selectedLineId}
+              hasLocalMedia={hasLocalMedia}
+              isRefining={isRefining}
+              onSelectLine={handleSelectLineFromInspector}
+              onUpdateLine={handleUpdateLine}
+              onAddLine={handleAddLine}
+              onClearAllLines={handleClearAllLines}
+              onDeleteLine={handleDeleteLine}
+              onSplitLine={handleSplitLine}
+              onMergeWithNext={handleMergeWithNext}
+              onShiftAll={handleShiftAll}
+              onUpdateStyle={handleUpdateStyle}
+              onUpdateMeta={handleUpdateMeta}
+              onOpenImport={handleOpenImport}
+              onRefineWithAi={handleTriggerRefine}
+              onCommitHistory={handleCommitHistory}
+            />
+
+            {/* Preview Stage + Transport */}
+            <main className="flex-1 flex flex-col min-w-0 min-h-0 bg-[radial-gradient(ellipse_at_center,var(--bg-surface)_0%,var(--bg-canvas)_75%)]">
+              <PreviewCanvas
+                project={activeProject}
+                currentTimeRef={currentTimeRef}
+                isPlaying={isPlaying}
+                backdropVideoRef={backdropVideoRef}
+                canvasExportRef={canvasExportRef}
+              />
+
+              {/* Transport Bar */}
+              <div className="h-12 px-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-4 shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    aria-label="Jump to start"
+                    onClick={() => handleSeek(0, true)}
+                    className="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    <SkipBack className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={isPlaying ? 'Pause playback' : 'Play playback'}
+                    onClick={() => void handleTogglePlay()}
+                    className="w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] flex items-center justify-center hover:opacity-90 transition-opacity"
+                  >
+                    {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+                  </button>
+                  <TransportTimecode
+                    currentTimeRef={currentTimeRef}
+                    durationSec={activeProject.durationSec}
+                    subscribeTime={subscribeTime}
+                  />
+                </div>
+
+                <div className="hidden md:flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                  <span>Space play</span>
+                  <span aria-hidden="true">·</span>
+                  <span>M stamp line</span>
+                  <span aria-hidden="true">·</span>
+                  <span>S split</span>
+                </div>
+
+                <div className="flex items-center gap-3 shrink-0">
+                  <select
+                    aria-label="Playback speed"
+                    value={playbackRate}
+                    onChange={(e) => setPlaybackRate(Number(e.target.value))}
+                    className="h-7 px-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] font-mono-time text-[var(--text-secondary)]"
+                  >
+                    <option value={0.5}>0.5×</option>
+                    <option value={0.75}>0.75×</option>
+                    <option value={1}>1.0×</option>
+                    <option value={1.25}>1.25×</option>
+                    <option value={1.5}>1.5×</option>
+                  </select>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
+                      onClick={() => setIsMuted((m) => !m)}
+                      className="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      {isMuted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                    </button>
+                    <input
+                      type="range"
+                      aria-label="Playback volume"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={isMuted ? 0 : volume}
+                      onChange={(e) => {
+                        setIsMuted(false);
+                        setVolume(Number(e.target.value));
+                      }}
+                      className="w-20 studio-slider hidden sm:block"
+                    />
+                  </div>
+                </div>
+              </div>
+            </main>
+          </div>
+
+          {/* Interactive Smooth Scrubber Timeline */}
+          <WaveformTimeline
+            peaks={activeProject.waveformPeaks}
+            durationSec={activeProject.durationSec}
+            currentTimeRef={currentTimeRef}
+            subscribeTime={subscribeTime}
+            lyrics={activeProject.lyrics}
+            selectedLineId={selectedLineId}
+            activeLineId={activeLineId}
+            onSeek={handleSeek}
+            onSelectLine={setSelectedLineId}
+          />
+        </div>
+      )}
+
+      {section === 'projects' && (
+        <ProjectsView
+          projects={projects}
+          activeProjectId={activeProjectId}
+          storedMediaIds={storedMediaIds}
+          isSignedIn={Boolean(user)}
+          onOpenProject={(id) => {
+            setActiveProjectId(id);
+            const proj = projects.find((p) => p.id === id);
+            setSelectedLineId(proj?.lyrics[0]?.id || null);
+            setSection('studio');
+          }}
+          onDuplicateProject={handleDuplicateProject}
+          onDeleteProject={(id) => void handleDeleteProject(id)}
+          onNewImport={() => setImportOpen(true)}
+        />
+      )}
+
+      {section === 'settings' && activeProject && (
+        <SettingsView
+          preferences={preferences}
+          currentProjectStyle={activeProject.style}
+          user={user}
+          onUpdatePreferences={handleUpdatePreferences}
+          onSaveCurrentStyleAsDefault={() => {
+            const cleanStyle = { ...activeProject.style };
+            delete cleanStyle.customBackdropDataUrl;
+            handleUpdatePreferences({
+              defaultStyle: cleanStyle,
+              defaultAspectRatio: activeProject.aspectRatio,
+              defaultTimingOffsetMs: activeProject.timingOffsetMs,
+            });
+            setDefaultSavedFlash(true);
+            setTimeout(() => setDefaultSavedFlash(false), 2000);
+            showToast('Saved current lyric styling as default');
+          }}
+          onSignIn={() => void handleSignIn()}
+          onSignOut={() => void handleSignOut()}
+          defaultSavedFlash={defaultSavedFlash}
+        />
+      )}
+
+      {section === 'export' && activeProject && (
+        <ExportView
+          project={activeProject}
+          preferences={preferences}
+          audioElementRef={audioElRef}
+          backdropVideoRef={backdropVideoRef}
+          onPauseMainPlayback={pauseMainPlayback}
+        />
+      )}
+
+      {/* Upload Audio / Video-to-Audio AI Modal */}
+      <ImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        defaultStyle={preferences.defaultStyle}
+        defaultAspectRatio={preferences.defaultAspectRatio}
+        defaultTimingOffsetMs={preferences.defaultTimingOffsetMs}
+        ownerId={user?.uid || 'local'}
+        onProjectCreated={handleProjectCreated}
+      />
+
+      {/* Quiet status toast */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg border text-xs font-medium shadow-lg ${
+            toast.tone === 'error'
+              ? 'bg-[var(--bg-surface-raised)] border-[var(--danger)] text-[var(--danger)]'
+              : 'bg-[var(--bg-surface-raised)] border-[var(--border-strong)] text-[var(--text-primary)]'
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
+    </div>
+  );
+}

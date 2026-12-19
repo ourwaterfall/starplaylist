@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { advanceClockTime, computeAdaptivePreviewBudget, sampleWaveformEnergy } from './playbackClock';
+
+test('advanceClockTime steps forward at playbackRate and ends cleanly at duration', () => {
+  const step1 = advanceClockTime(1.0, 0.016, 10, 1.5);
+  assert.equal(step1.ended, false);
+  assert.ok(Math.abs(step1.nextTimeSec - 1.024) < 1e-6);
+
+  const stepCap = advanceClockTime(1.0, 5.0, 10, 1.0);
+  // Delta is clamped to 0.25s so background tab wakes do not jump abruptly
+  assert.equal(stepCap.ended, false);
+  assert.ok(Math.abs(stepCap.nextTimeSec - 1.25) < 1e-6);
+
+  const stepEnd = advanceClockTime(9.95, 0.1, 10, 1.0);
+  assert.equal(stepEnd.ended, true);
+  assert.equal(stepEnd.nextTimeSec, 10);
+});
+
+test('computeAdaptivePreviewBudget relaxes scale and sets frame interval under load', () => {
+  const idle = computeAdaptivePreviewBudget(30, 0.6, false);
+  assert.equal(idle.scale, 1);
+  assert.equal(idle.minFrameIntervalMs, 0);
+  assert.equal(idle.fastSample, false);
+
+  const heavy = computeAdaptivePreviewBudget(44, 1.0, true);
+  assert.ok(heavy.scale < 1);
+  assert.equal(heavy.minFrameIntervalMs, 40);
+  assert.equal(heavy.fastSample, true);
+
+  const recovered = computeAdaptivePreviewBudget(5, 0.7, true);
+  assert.ok(recovered.scale > 0.7);
+  assert.equal(recovered.minFrameIntervalMs, 0);
+});
+
+test('sampleWaveformEnergy interpolates peak amplitude smoothly across track duration', () => {
+  assert.equal(sampleWaveformEnergy(undefined, 2, 10), 0);
+  assert.equal(sampleWaveformEnergy([0.2, 0.8], 0, 10), 0.2);
+  assert.ok(Math.abs(sampleWaveformEnergy([0.2, 0.8], 5, 10) - 0.5) < 1e-6);
+  assert.equal(sampleWaveformEnergy([0.2, 0.8], 20, 10), 0.8);
+});

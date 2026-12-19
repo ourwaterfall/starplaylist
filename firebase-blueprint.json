@@ -1,0 +1,181 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile isolated for PII protection.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Saved studio theme, default lyric styling, timing offset, and export preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["obsidian", "paper", "midnight", "amber"]
+        },
+        "defaultAspectRatio": {
+          "type": "string",
+          "enum": ["16:9", "4:3", "9:16", "1:1"]
+        },
+        "defaultTimingOffsetMs": {
+          "type": "number"
+        },
+        "autoSaveEnabled": {
+          "type": "boolean"
+        },
+        "defaultExportResolution": {
+          "type": "string",
+          "enum": ["720p", "1080p"]
+        },
+        "defaultExportFps": {
+          "type": "number"
+        },
+        "defaultStyle": {
+          "type": "object"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "theme", "defaultAspectRatio", "defaultTimingOffsetMs", "autoSaveEnabled", "defaultExportResolution", "defaultExportFps", "defaultStyle", "updatedAt"]
+    },
+    "LyricProject": {
+      "title": "LyricProject",
+      "description": "AI-transcribed lyrics video editor project metadata, synced lyrics, styling settings, and waveform summary peaks (no binary audio blobs).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "artist": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "album": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "genre": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "mood": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "bpm": {
+          "type": "number"
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "sourceFileName": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["demo", "audio", "video"]
+        },
+        "hasLocalAudio": {
+          "type": "boolean"
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["16:9", "4:3", "9:16", "1:1"]
+        },
+        "timingOffsetMs": {
+          "type": "number"
+        },
+        "lyrics": {
+          "type": "array"
+        },
+        "waveformPeaks": {
+          "type": "array"
+        },
+        "style": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "artist", "language", "durationSec", "sourceType", "aspectRatio", "timingOffsetMs", "lyrics", "waveformPeaks", "style", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/{profileDoc}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Isolated private user profile document storing email and display identity."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "User saved UI theme, default lyric typography/animation style, and export preferences."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/LyricProject" },
+      "description": "User-owned AI lyrics video projects synced across sessions."
+    }
+  }
+}

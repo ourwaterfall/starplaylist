@@ -1,0 +1,1546 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Merge,
+  Minus,
+  Plus,
+  RefreshCw,
+  Scissors,
+  Shuffle,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type {
+  BottomSymbolId,
+  ColorPaletteCategory,
+  InvertMode,
+  LeftInspectorTab,
+  LyricFontFamily,
+  LyricLine,
+  LyricProject,
+  LyricStyleConfig,
+  WatermarkMode,
+  WatermarkPosition,
+} from '../types/studio';
+import { ANIMATION_STYLES, COLOR_COMBINATIONS, FONT_OPTIONS, SYMBOL_OPTIONS } from '../data/presets';
+import { clamp, distributeWordsProportionally, formatTimecode } from '../utils/lyrics';
+
+const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
+
+const MiniSymbolGlyph: React.FC<{ id: BottomSymbolId }> = ({ id }) => {
+  switch (id) {
+    case 'star':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <path d="M12 2.4l2.7 6.1 6.6.6-5 4.4 1.5 6.5L12 16.6 6.2 20l1.5-6.5-5-4.4 6.6-.6z" />
+        </svg>
+      );
+    case 'sparkle':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <path d="M12 2c1.1 5.6 4.4 8.9 10 10-5.6 1.1-8.9 4.4-10 10-1.1-5.6-4.4-8.9-10-10 5.6-1.1 8.9-4.4 10-10z" />
+        </svg>
+      );
+    case 'heart':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <path d="M12 20.5S3.5 15 3.5 8.8A4.8 4.8 0 0 1 12 6a4.8 4.8 0 0 1 8.5 2.8c0 6.2-8.5 11.7-8.5 11.7z" />
+        </svg>
+      );
+    case 'diamond':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <path d="M12 2l8 10-8 10-8-10z" />
+        </svg>
+      );
+    case 'music-note':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <path d="M12 3v10.6A3.5 3.5 0 1 0 14 17V8h5V4h-7z" />
+        </svg>
+      );
+    case 'flower':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <circle cx="12" cy="7" r="3.4" />
+          <circle cx="16.3" cy="9.5" r="3.4" />
+          <circle cx="16.3" cy="14.5" r="3.4" />
+          <circle cx="12" cy="17" r="3.4" />
+          <circle cx="7.7" cy="14.5" r="3.4" />
+          <circle cx="7.7" cy="9.5" r="3.4" />
+        </svg>
+      );
+    case 'bolt':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <path d="M13.5 2L5.5 13h5.5L9.5 22l9-11.5H13z" />
+        </svg>
+      );
+    case 'moon':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <path d="M15.5 3.5A8.8 8.8 0 1 0 20.5 16a7 7 0 1 1-5-12.5z" />
+        </svg>
+      );
+    case 'vinyl':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 13a3 3 0 1 1 0-6 3 3 0 0 1 0 6z" />
+        </svg>
+      );
+    case 'cross':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <rect x="9.5" y="2.5" width="5" height="19" rx="2" />
+          <rect x="2.5" y="9.5" width="19" height="5" rx="2" />
+        </svg>
+      );
+    case 'crown':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <path d="M3 17V7l5.2 4.5L12 4.5l3.8 7L21 7v10H3zm0 2h18v2H3z" />
+        </svg>
+      );
+    case 'sun':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <circle cx="12" cy="12" r="5" />
+          <path d="M12 1v3m0 16v3M1 12h3m16 0h3m-3.2-7.8l-2.1 2.1M6.3 17.7l-2.1 2.1m15.6 0l-2.1-2.1M6.3 6.3L4.2 4.2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" />
+        </svg>
+      );
+    case 'butterfly':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <ellipse cx="7.5" cy="9" rx="4.5" ry="3.6" transform="rotate(-22 7.5 9)" />
+          <ellipse cx="16.5" cy="9" rx="4.5" ry="3.6" transform="rotate(22 16.5 9)" />
+          <ellipse cx="8.2" cy="15.2" rx="3.2" ry="2.5" transform="rotate(18 8.2 15.2)" />
+          <ellipse cx="15.8" cy="15.2" rx="3.2" ry="2.5" transform="rotate(-18 15.8 15.2)" />
+          <rect x="10.9" y="6" width="2.2" height="12" rx="1.1" />
+        </svg>
+      );
+    case 'flame':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
+          <path d="M12 2c3.5 4.2 7 7.8 7 12a7 7 0 1 1-14 0c0-2.5 1.4-4.7 3.2-6.5.2 1.8 1.3 2.5 1.3 2.5S10 5.5 12 2z" />
+        </svg>
+      );
+    case 'infinity':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-none stroke-current" strokeWidth="2.4">
+          <path d="M12 12c2.2-3.5 6.8-3.8 7.6 0 .8 3.8-4.4 4.2-7.6 0-3.2-4.2-8.4-3.8-7.6 0 .8 3.8 5.4 3.5 7.6 0z" />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-none stroke-current" strokeWidth="2">
+          <circle cx="12" cy="12" r="7" />
+          <path d="M7 17L17 7" />
+        </svg>
+      );
+  }
+};
+
+interface LyricsInspectorProps {
+  activeTab: LeftInspectorTab;
+  onTabChange: (tab: LeftInspectorTab) => void;
+  project: LyricProject;
+  activeLineId: string | null;
+  getCurrentTime: () => number;
+  selectedLineId: string | null;
+  hasLocalMedia: boolean;
+  isRefining: boolean;
+  onSelectLine: (id: string, seek?: boolean) => void;
+  onUpdateLine: (id: string, patch: Partial<LyricLine>) => void;
+  onAddLine: (atTimeSec: number) => void;
+  onClearAllLines: () => void;
+  onDeleteLine: (id: string) => void;
+  onSplitLine: (id: string) => void;
+  onMergeWithNext: (id: string) => void;
+  onShiftAll: (deltaSec: number) => void;
+  onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
+  onUpdateMeta: (patch: Partial<LyricProject>) => void;
+  onOpenImport: () => void;
+  onRefineWithAi: () => void;
+  onCommitHistory: () => void;
+}
+
+const TABS: Array<{ id: LeftInspectorTab; label: string }> = [
+  { id: 'lyrics', label: 'Lyrics' },
+  { id: 'style', label: 'Style' },
+  { id: 'track', label: 'Track' },
+];
+
+export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
+  activeTab,
+  onTabChange,
+  project,
+  activeLineId,
+  getCurrentTime,
+  selectedLineId,
+  hasLocalMedia,
+  isRefining,
+  onSelectLine,
+  onUpdateLine,
+  onAddLine,
+  onClearAllLines,
+  onDeleteLine,
+  onSplitLine,
+  onMergeWithNext,
+  onShiftAll,
+  onUpdateStyle,
+  onUpdateMeta,
+  onOpenImport,
+  onRefineWithAi,
+  onCommitHistory,
+}) => {
+  const [paletteCategory, setPaletteCategory] = useState<ColorPaletteCategory>('All');
+  const [paletteQuery, setPaletteQuery] = useState('');
+  const { style } = project;
+
+  const filteredPalettes = useMemo(() => {
+    const q = paletteQuery.trim().toLowerCase();
+    return COLOR_COMBINATIONS.filter((p) => {
+      if (paletteCategory !== 'All' && p.category !== paletteCategory) return false;
+      if (q && !p.label.toLowerCase().includes(q) && !p.category.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [paletteCategory, paletteQuery]);
+
+  const applyColorPair = (bg: string, fg: string) => {
+    onUpdateStyle({
+      solidColor: bg,
+      gradientFrom: bg,
+      gradientTo: bg,
+      activeColor: fg,
+      accentColor: fg,
+      backdropMode: 'solid',
+    });
+  };
+
+  const autoInvertOn = style.autoInvertEnabled !== false;
+  const invertMode: InvertMode = style.invertMode ?? 'word';
+  const normalSize = style.normalTextSize ?? style.fontSize ?? 56;
+  const bigWordSize = style.bigWordSize ?? 74;
+  const flashEnabled = Boolean(style.blackFlashEnabled);
+  const flashIntensity = style.blackFlashIntensity ?? 72;
+  const flashSpeed = style.blackFlashSpeed ?? 65;
+  const wmMode: WatermarkMode = style.watermarkMode ?? 'off';
+  const wmPosition: WatermarkPosition = style.watermarkPosition ?? 'near-auto';
+  const wmMotion = style.watermarkMotion !== false;
+  const wmOpacity = style.watermarkOpacity ?? 55;
+  const wmSize = style.watermarkSize ?? 18;
+  const textSheen = Boolean(style.textSheen);
+  const warpEnabled = Boolean(style.fractalWarpEnabled);
+  const warpPosXEnabled = Boolean(style.fractalWarpPosXEnabled);
+  const warpPosYEnabled = Boolean(style.fractalWarpPosYEnabled);
+  const warpParallaxXEnabled = Boolean(style.fractalWarpParallaxXEnabled);
+  const warpParallaxYEnabled = style.fractalWarpParallaxYEnabled !== false;
+  const warpPosX = style.fractalWarpPosX ?? 0;
+  const warpPosY = style.fractalWarpPosY ?? 0;
+  const warpPosXSpeed = style.fractalWarpPosXSpeed ?? 0;
+  const warpPosYSpeed = style.fractalWarpPosYSpeed ?? 0;
+  const warpParallaxX = style.fractalWarpParallaxX ?? 0;
+  const warpParallaxY = style.fractalWarpParallaxY ?? 22;
+  const warpParallaxXSpeed = style.fractalWarpParallaxXSpeed ?? 100;
+  const warpParallaxYSpeed = style.fractalWarpParallaxYSpeed ?? 100;
+  const warpMagnitude = style.fractalWarpMagnitude ?? 24;
+  const warpDetail = style.fractalWarpDetail ?? 100;
+  const warpLacunarity = style.fractalWarpLacunarity ?? 200;
+  const warpOctaves = Math.round(clamp(style.fractalWarpOctaves ?? 3, 1, 4));
+  const warpScreenSpace = Boolean(style.fractalWarpScreenSpace);
+
+  return (
+    <aside
+      aria-label="Lyrics and video styling inspector"
+      className="w-full lg:w-[356px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col min-h-0"
+    >
+      {/* Tab bar */}
+      <div
+        role="tablist"
+        aria-label="Inspector sections"
+        className="h-11 px-3 border-b border-[var(--border-subtle)] flex items-center gap-1 shrink-0"
+      >
+        {TABS.map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => onTabChange(tab.id)}
+              className={`flex-1 h-8 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                isActive
+                  ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Scrollable panel body */}
+      <div className="flex-1 overflow-y-auto studio-scroll min-h-0">
+        {activeTab === 'lyrics' && (
+          <div className="p-3 space-y-3">
+            {/* Quick toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2 border-b border-[var(--border-subtle)]">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onAddLine(getCurrentTime())}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md bg-[var(--bg-surface-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add line
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onShiftAll(-0.2)}
+                  title="Shift all lines 0.2s earlier"
+                  className="px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
+                >
+                  -0.2s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onShiftAll(0.2)}
+                  title="Shift all lines 0.2s later"
+                  className="px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
+                >
+                  +0.2s
+                </button>
+              </div>
+              <div className="flex items-center gap-1">
+                {project.lyrics.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearAllLines}
+                    title="Remove all lyrics"
+                    className="px-1.5 py-1 text-xs font-medium rounded-md text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Clear
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isRefining || !hasLocalMedia || project.lyrics.length === 0}
+                  onClick={onRefineWithAi}
+                  title="Re-align edited lyrics with AI against the uploaded audio"
+                  className="inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium rounded-md text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefining ? 'animate-spin' : ''}`} />
+                  {isRefining ? 'Syncing…' : 'Re-sync'}
+                </button>
+              </div>
+            </div>
+
+            {project.lyrics.length === 0 ? (
+              <div className="py-12 px-4 text-center space-y-3">
+                <p className="text-sm font-medium text-[var(--text-primary)]">No lyrics yet</p>
+                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                  Upload audio or video to generate word-synced lyrics, or add lines manually.
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenImport}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-[var(--accent)] text-[var(--accent-ink)] hover:opacity-90"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Import audio or video
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {project.lyrics.map((line, idx) => {
+                  const isSelected = line.id === selectedLineId;
+                  const isBig = idx % 2 === 1;
+                  const isNow = line.id === activeLineId;
+
+                  return (
+                    <div
+                      key={line.id}
+                      onClick={() => onSelectLine(line.id, true)}
+                      className={`p-2.5 rounded-lg border transition-colors ${
+                        isSelected
+                          ? 'bg-[var(--bg-surface-raised)] border-[var(--accent)]'
+                          : isNow
+                            ? 'bg-[var(--accent-soft)] border-[var(--border-strong)]'
+                            : 'bg-[var(--bg-input)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] min-w-0">
+                          <span className="font-mono-time text-[var(--text-secondary)] shrink-0">
+                            {formatTimecode(line.start, true)}
+                          </span>
+                          <span aria-hidden="true">→</span>
+                          <span className="font-mono-time shrink-0">{formatTimecode(line.end, true)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate text-[10px] uppercase tracking-wider">
+                            {isBig ? 'Big' : 'Verse'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            aria-label={`Split line ${idx + 1}`}
+                            title="Split line"
+                            onClick={() => onSplitLine(line.id)}
+                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                          >
+                            <Scissors className="w-3 h-3" />
+                          </button>
+                          {idx < project.lyrics.length - 1 && (
+                            <button
+                              type="button"
+                              aria-label={`Merge line ${idx + 1} with next`}
+                              title="Merge with next"
+                              onClick={() => onMergeWithNext(line.id)}
+                              className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                            >
+                              <Merge className="w-3 h-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={`Delete line ${idx + 1}`}
+                            title="Delete line"
+                            onClick={() => onDeleteLine(line.id)}
+                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)]"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <textarea
+                        rows={1}
+                        aria-label={`Lyric text for line ${idx + 1}`}
+                        value={line.text}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                          const nextText = e.target.value;
+                          onUpdateLine(line.id, {
+                            text: nextText,
+                            words: distributeWordsProportionally(nextText, line.start, line.end),
+                          });
+                        }}
+                        onBlur={onCommitHistory}
+                        className="w-full resize-none bg-transparent text-[13px] leading-snug text-[var(--text-primary)] focus:outline-none placeholder:text-[var(--text-muted)]"
+                        placeholder="Type lyric line…"
+                      />
+
+                      {isSelected && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="mt-2 pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const start = Number(clamp(getCurrentTime(), 0, Math.max(0, line.end - 0.25)).toFixed(2));
+                                onUpdateLine(line.id, {
+                                  start,
+                                  words: distributeWordsProportionally(line.text, start, line.end),
+                                });
+                                onCommitHistory();
+                              }}
+                              className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            >
+                              Set In
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const end = Number(clamp(getCurrentTime(), line.start + 0.25, project.durationSec).toFixed(2));
+                                onUpdateLine(line.id, {
+                                  end,
+                                  words: distributeWordsProportionally(line.text, line.start, end),
+                                });
+                                onCommitHistory();
+                              }}
+                              className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            >
+                              Set Out
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label="Nudge line earlier"
+                              onClick={() => {
+                                const s = Number(clamp(line.start - 0.1, 0, project.durationSec - 0.3).toFixed(2));
+                                const e = Number(clamp(line.end - 0.1, s + 0.25, project.durationSec).toFixed(2));
+                                onUpdateLine(line.id, {
+                                  start: s,
+                                  end: e,
+                                  words: distributeWordsProportionally(line.text, s, e),
+                                });
+                                onCommitHistory();
+                              }}
+                              className="p-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <span className="font-mono-time text-[var(--text-muted)] px-1">0.1s</span>
+                            <button
+                              type="button"
+                              aria-label="Nudge line later"
+                              onClick={() => {
+                                const s = Number(clamp(line.start + 0.1, 0, project.durationSec - 0.3).toFixed(2));
+                                const e = Number(clamp(line.end + 0.1, s + 0.25, project.durationSec).toFixed(2));
+                                onUpdateLine(line.id, {
+                                  start: s,
+                                  end: e,
+                                  words: distributeWordsProportionally(line.text, s, e),
+                                });
+                                onCommitHistory();
+                              }}
+                              className="p-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'style' && (
+          <div className="p-4 space-y-5">
+            {/* 0. Video Style Presets (each switches all style settings) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-medium text-[var(--text-secondary)]">Video style</h3>
+                <span className="text-[10.5px] text-[var(--text-muted)]">Switches all settings</span>
+              </div>
+              <div className="grid grid-cols-1 gap-1.5" role="radiogroup" aria-label="Video style presets">
+                {ANIMATION_STYLES.map((preset) => {
+                  const active = (style.animationStyle || 'kinetic-flip') === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => onUpdateStyle(preset.patch)}
+                      className={`w-full px-2.5 py-2 rounded-lg border text-left flex items-center gap-2.5 transition-colors ${
+                        active
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <span
+                        className="w-7 h-7 rounded-md shrink-0 flex items-center justify-center text-[11px] font-bold border border-black/15"
+                        style={{ backgroundColor: preset.swatchBg, color: preset.swatchFg }}
+                      >
+                        Aa
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="text-xs font-semibold block truncate text-[var(--text-primary)]">
+                          {preset.label}
+                        </span>
+                        <span className="text-[10.5px] text-[var(--text-muted)] block truncate">
+                          {preset.summary}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 1. Separate Auto-Invert */}
+            <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
+              <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
+                <span>Auto-invert colors</span>
+                <input
+                  type="checkbox"
+                  checked={autoInvertOn}
+                  onChange={(e) => onUpdateStyle({ autoInvertEnabled: e.target.checked })}
+                  className="accent-[var(--accent)] w-4 h-4 rounded"
+                />
+              </label>
+
+              {autoInvertOn && (
+                <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  {(
+                    [
+                      { id: 'word' as const, label: 'Per Word' },
+                      { id: 'line' as const, label: 'Per Line' },
+                    ]
+                  ).map((mode) => {
+                    const active = invertMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onUpdateStyle({ invertMode: mode.id })}
+                        className={`h-8 text-xs font-medium rounded transition-colors ${
+                          active
+                            ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 2. Strobe Flash */}
+            <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
+              <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
+                <span>Flash</span>
+                <input
+                  type="checkbox"
+                  checked={flashEnabled}
+                  onChange={(e) =>
+                    onUpdateStyle({
+                      blackFlashEnabled: e.target.checked,
+                      blackFlashPattern: 'strobe',
+                    })
+                  }
+                  className="accent-[var(--accent)] w-4 h-4 rounded"
+                />
+              </label>
+
+              {flashEnabled && (
+                <div className="grid grid-cols-2 gap-3 pt-0.5">
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--text-muted)]">Intensity</span>
+                      <span className="font-mono-time text-[var(--text-secondary)]">{flashIntensity}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Flash intensity"
+                      min={0}
+                      max={100}
+                      value={flashIntensity}
+                      onChange={(e) => onUpdateStyle({ blackFlashIntensity: Number(e.target.value) })}
+                      className="w-full studio-slider"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--text-muted)]">Speed</span>
+                      <span className="font-mono-time text-[var(--text-secondary)]">{flashSpeed}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Flash speed"
+                      min={10}
+                      max={100}
+                      value={flashSpeed}
+                      onChange={(e) => onUpdateStyle({ blackFlashSpeed: Number(e.target.value) })}
+                      className="w-full studio-slider"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Typography & Separate Sizes */}
+            <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
+              <h3 className="text-xs font-medium text-[var(--text-secondary)]">Typography & sizing</h3>
+              <div className="space-y-1.5">
+                <label htmlFor="lyric-font-select" className="text-[11px] text-[var(--text-muted)]">
+                  Font family (big words always uppercase)
+                </label>
+                <select
+                  id="lyric-font-select"
+                  value={style.fontFamily}
+                  onChange={(e) => onUpdateStyle({ fontFamily: e.target.value as LyricFontFamily })}
+                  className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                >
+                  {FONT_OPTIONS.map((f) => (
+                    <option key={f.value} value={f.value}>
+                      {f.label} — {f.style}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-[var(--text-muted)]">Normal text</span>
+                    <span className="font-mono-time text-[var(--text-secondary)]">{normalSize}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Normal text size"
+                    min={24}
+                    max={110}
+                    value={normalSize}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      onUpdateStyle({ normalTextSize: val, fontSize: val });
+                    }}
+                    className="w-full studio-slider"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-[var(--text-muted)]">Big words</span>
+                    <span className="font-mono-time text-[var(--text-secondary)]">{bigWordSize}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Big words size"
+                    min={35}
+                    max={100}
+                    value={bigWordSize}
+                    onChange={(e) => onUpdateStyle({ bigWordSize: Number(e.target.value) })}
+                    className="w-full studio-slider"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 items-end">
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-[var(--text-muted)]">Vertical</span>
+                    <span className="font-mono-time text-[var(--text-secondary)]">{style.verticalPosition}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Lyric vertical position"
+                    min={22}
+                    max={78}
+                    value={style.verticalPosition}
+                    onChange={(e) => onUpdateStyle({ verticalPosition: Number(e.target.value) })}
+                    className="w-full studio-slider"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="text-[11px] text-[var(--text-muted)] block">Verse case</span>
+                  <select
+                    aria-label="Verse text case transform"
+                    value={style.textCase}
+                    onChange={(e) => onUpdateStyle({ textCase: e.target.value as LyricStyleConfig['textCase'] })}
+                    className="w-full h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="lower">lowercase</option>
+                    <option value="none">Original</option>
+                    <option value="title">Title Case</option>
+                    <option value="upper">UPPERCASE</option>
+                  </select>
+                </div>
+              </div>
+
+              <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
+                <span>Metallic light sheen</span>
+                <input
+                  type="checkbox"
+                  checked={textSheen}
+                  onChange={(e) => onUpdateStyle({ textSheen: e.target.checked })}
+                  className="accent-[var(--accent)] w-4 h-4 rounded"
+                />
+              </label>
+            </div>
+
+            {/* 3. Color Combinations (56) */}
+            <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-medium text-[var(--text-secondary)]">
+                  Color combinations
+                  <span className="ml-1.5 font-mono-time text-[10px] text-[var(--text-muted)]">
+                    {filteredPalettes.length}
+                  </span>
+                </h3>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    title="Swap Color A and Color B"
+                    aria-label="Swap foreground and background colors"
+                    onClick={() => applyColorPair(style.activeColor || '#F8DB9B', style.solidColor || '#330704')}
+                    className="p-1 rounded border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    <ArrowLeftRight className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Pick a random color pair"
+                    aria-label="Shuffle color combination"
+                    onClick={() => {
+                      const pool = filteredPalettes.length > 0 ? filteredPalettes : COLOR_COMBINATIONS;
+                      const pick = pool[Math.floor(Math.random() * pool.length)];
+                      if (pick) applyColorPair(pick.bg, pick.fg);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    <Shuffle className="w-3 h-3" />
+                    Shuffle
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="search"
+                  aria-label="Search color combinations"
+                  value={paletteQuery}
+                  onChange={(e) => setPaletteQuery(e.target.value)}
+                  placeholder="Search palettes…"
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+                <select
+                  aria-label="Filter palette category"
+                  value={paletteCategory}
+                  onChange={(e) => setPaletteCategory(e.target.value as ColorPaletteCategory)}
+                  className="h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] shrink-0"
+                >
+                  {PALETTE_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5 max-h-[188px] overflow-y-auto studio-scroll pr-1">
+                {filteredPalettes.map((pair) => {
+                  const selected =
+                    style.solidColor.toLowerCase() === pair.bg.toLowerCase() &&
+                    style.activeColor.toLowerCase() === pair.fg.toLowerCase();
+                  return (
+                    <button
+                      key={pair.id}
+                      type="button"
+                      title={`${pair.label} (${pair.category})`}
+                      onClick={() => applyColorPair(pair.bg, pair.fg)}
+                      className={`p-1 rounded-md border text-center transition-colors ${
+                        selected
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-input)]'
+                      }`}
+                    >
+                      <div className="flex h-4 rounded-sm overflow-hidden border border-black/15">
+                        <span className="flex-1" style={{ backgroundColor: pair.bg }} />
+                        <span className="flex-1" style={{ backgroundColor: pair.fg }} />
+                      </div>
+                      <span className="text-[10px] text-[var(--text-secondary)] block mt-1 truncate">
+                        {pair.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <label className="space-y-1">
+                  <span className="text-[10.5px] text-[var(--text-muted)] block">Color A</span>
+                  <div className="flex items-center gap-2 p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)]">
+                    <input
+                      type="color"
+                      aria-label="Color A background"
+                      value={style.solidColor.startsWith('#') ? style.solidColor : '#330704'}
+                      onChange={(e) => onUpdateStyle({ solidColor: e.target.value, gradientFrom: e.target.value })}
+                      className="w-5 h-5 rounded border-0 bg-transparent p-0"
+                    />
+                    <span className="text-[10.5px] font-mono-time text-[var(--text-secondary)]">
+                      {style.solidColor.slice(0, 7).toUpperCase()}
+                    </span>
+                  </div>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10.5px] text-[var(--text-muted)] block">Color B</span>
+                  <div className="flex items-center gap-2 p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)]">
+                    <input
+                      type="color"
+                      aria-label="Color B foreground"
+                      value={style.activeColor.startsWith('#') ? style.activeColor : '#F8DB9B'}
+                      onChange={(e) => onUpdateStyle({ activeColor: e.target.value, accentColor: e.target.value })}
+                      className="w-5 h-5 rounded border-0 bg-transparent p-0"
+                    />
+                    <span className="text-[10.5px] font-mono-time text-[var(--text-secondary)]">
+                      {style.activeColor.slice(0, 7).toUpperCase()}
+                    </span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            {/* 4. Bottom Spinning Symbol Picker */}
+            <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-medium text-[var(--text-secondary)]">Bottom symbol</h3>
+                <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={style.symbolSpin !== false}
+                      onChange={(e) => onUpdateStyle({ symbolSpin: e.target.checked })}
+                      className="accent-[var(--accent)] w-3.5 h-3.5 rounded"
+                    />
+                    Spin
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={style.symbolBeatBounce !== false}
+                      onChange={(e) => onUpdateStyle({ symbolBeatBounce: e.target.checked })}
+                      className="accent-[var(--accent)] w-3.5 h-3.5 rounded"
+                    />
+                    Bounce
+                  </label>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {SYMBOL_OPTIONS.map((sym) => {
+                  const isActive = (style.bottomSymbol ?? 'star') === sym.id;
+                  return (
+                    <button
+                      key={sym.id}
+                      type="button"
+                      aria-label={`Symbol ${sym.label}`}
+                      aria-pressed={isActive}
+                      onClick={() => onUpdateStyle({ bottomSymbol: sym.id })}
+                      className={`py-1.5 px-1 rounded-md border flex flex-col items-center gap-0.5 transition-colors ${
+                        isActive
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <MiniSymbolGlyph id={sym.id} />
+                      <span className="text-[9.5px] leading-tight">{sym.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(style.bottomSymbol ?? 'star') !== 'none' && (
+                <div className="space-y-1 pt-1">
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-[var(--text-muted)]">Symbol size</span>
+                    <span className="font-mono-time text-[var(--text-secondary)]">{style.symbolSize ?? 30}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Bottom symbol size"
+                    min={16}
+                    max={64}
+                    value={style.symbolSize ?? 30}
+                    onChange={(e) => onUpdateStyle({ symbolSize: Number(e.target.value) })}
+                    className="w-full studio-slider"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* 5. Watermark Controls */}
+            <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
+              <h3 className="text-xs font-medium text-[var(--text-secondary)]">Watermark</h3>
+              <div className="space-y-1.5">
+                <label htmlFor="watermark-text-input" className="text-[11px] text-[var(--text-muted)]">
+                  Handle or credit
+                </label>
+                <input
+                  id="watermark-text-input"
+                  type="text"
+                  maxLength={64}
+                  value={style.watermarkText || ''}
+                  onChange={(e) => onUpdateStyle({ watermarkText: e.target.value })}
+                  placeholder="@yourhandle"
+                  className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label htmlFor="watermark-mode-select" className="text-[11px] text-[var(--text-muted)] block">
+                    Frequency
+                  </label>
+                  <select
+                    id="watermark-mode-select"
+                    value={wmMode}
+                    onChange={(e) => onUpdateStyle({ watermarkMode: e.target.value as WatermarkMode })}
+                    className="w-full h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)]"
+                  >
+                    <option value="off">Off</option>
+                    <option value="always">Always</option>
+                    <option value="big">Big words only</option>
+                    <option value="normal">Normal words only</option>
+                    <option value="random">Random (1–6 lines)</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="watermark-position-select" className="text-[11px] text-[var(--text-muted)] block">
+                    Position
+                  </label>
+                  <select
+                    id="watermark-position-select"
+                    value={wmPosition}
+                    onChange={(e) => onUpdateStyle({ watermarkPosition: e.target.value as WatermarkPosition })}
+                    className="w-full h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)]"
+                  >
+                    <option value="near-auto">Above or below</option>
+                    <option value="above">Above text</option>
+                    <option value="below">Below text</option>
+                    <option value="top-left">Above left</option>
+                    <option value="top-right">Above right</option>
+                    <option value="bottom-left">Below left</option>
+                    <option value="bottom-right">Below right</option>
+                  </select>
+                </div>
+              </div>
+
+              {wmMode !== 'off' && (
+                <div className="space-y-2.5 pt-0.5">
+                  <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                    <span>Smooth slide</span>
+                    <input
+                      type="checkbox"
+                      aria-label="Watermark smooth slide"
+                      checked={wmMotion}
+                      onChange={(e) => onUpdateStyle({ watermarkMotion: e.target.checked })}
+                      className="accent-[var(--accent)] w-4 h-4 rounded"
+                    />
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Size</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">{wmSize}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Watermark size"
+                        min={12}
+                        max={42}
+                        value={wmSize}
+                        onChange={(e) => onUpdateStyle({ watermarkSize: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Opacity</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">{wmOpacity}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Watermark opacity"
+                        min={15}
+                        max={100}
+                        value={wmOpacity}
+                        onChange={(e) => onUpdateStyle({ watermarkOpacity: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 6. Fractal Warp (Alight Motion–style distortion) */}
+            <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
+              <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
+                <span>Fractal warp</span>
+                <input
+                  type="checkbox"
+                  checked={warpEnabled}
+                  onChange={(e) => onUpdateStyle({ fractalWarpEnabled: e.target.checked })}
+                  className="accent-[var(--accent)] w-4 h-4 rounded"
+                />
+              </label>
+
+              {warpEnabled && (
+                <div className="space-y-3">
+                  {/* Quick warp presets */}
+                  <div className="flex items-center gap-1">
+                    <div className="flex-1 grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                      {[
+                        {
+                          label: 'Heat',
+                          patch: {
+                            fractalWarpPosXEnabled: false,
+                            fractalWarpPosYEnabled: false,
+                            fractalWarpParallaxXEnabled: false,
+                            fractalWarpParallaxYEnabled: true,
+                            fractalWarpPosX: 0,
+                            fractalWarpPosY: 0,
+                            fractalWarpPosXSpeed: 0,
+                            fractalWarpPosYSpeed: 0,
+                            fractalWarpParallaxX: 0,
+                            fractalWarpParallaxY: 42,
+                            fractalWarpParallaxXSpeed: 100,
+                            fractalWarpParallaxYSpeed: 140,
+                            fractalWarpMagnitude: 24,
+                            fractalWarpDetail: 145,
+                            fractalWarpLacunarity: 210,
+                            fractalWarpOctaves: 3,
+                            fractalWarpScreenSpace: false,
+                          },
+                        },
+                        {
+                          label: 'Water',
+                          patch: {
+                            fractalWarpPosXEnabled: false,
+                            fractalWarpPosYEnabled: false,
+                            fractalWarpParallaxXEnabled: true,
+                            fractalWarpParallaxYEnabled: true,
+                            fractalWarpPosX: 0,
+                            fractalWarpPosY: 0,
+                            fractalWarpPosXSpeed: 0,
+                            fractalWarpPosYSpeed: 0,
+                            fractalWarpParallaxX: 28,
+                            fractalWarpParallaxY: 14,
+                            fractalWarpParallaxXSpeed: 110,
+                            fractalWarpParallaxYSpeed: 80,
+                            fractalWarpMagnitude: 34,
+                            fractalWarpDetail: 78,
+                            fractalWarpLacunarity: 175,
+                            fractalWarpOctaves: 2,
+                            fractalWarpScreenSpace: false,
+                          },
+                        },
+                        {
+                          label: 'Wobble',
+                          patch: {
+                            fractalWarpPosXEnabled: true,
+                            fractalWarpPosYEnabled: true,
+                            fractalWarpParallaxXEnabled: true,
+                            fractalWarpParallaxYEnabled: true,
+                            fractalWarpPosX: 0,
+                            fractalWarpPosY: 0,
+                            fractalWarpPosXSpeed: 30,
+                            fractalWarpPosYSpeed: 20,
+                            fractalWarpParallaxX: 10,
+                            fractalWarpParallaxY: 10,
+                            fractalWarpParallaxXSpeed: 80,
+                            fractalWarpParallaxYSpeed: 80,
+                            fractalWarpMagnitude: 16,
+                            fractalWarpDetail: 62,
+                            fractalWarpLacunarity: 155,
+                            fractalWarpOctaves: 2,
+                            fractalWarpScreenSpace: false,
+                          },
+                        },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => onUpdateStyle(preset.patch)}
+                          className="h-7 text-[11px] font-medium rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      title="Reset Fractal Warp settings"
+                      onClick={() =>
+                        onUpdateStyle({
+                          fractalWarpPosXEnabled: false,
+                          fractalWarpPosYEnabled: false,
+                          fractalWarpParallaxXEnabled: false,
+                          fractalWarpParallaxYEnabled: true,
+                          fractalWarpPosX: 0,
+                          fractalWarpPosY: 0,
+                          fractalWarpPosXSpeed: 0,
+                          fractalWarpPosYSpeed: 0,
+                          fractalWarpParallaxX: 0,
+                          fractalWarpParallaxY: 22,
+                          fractalWarpParallaxXSpeed: 100,
+                          fractalWarpParallaxYSpeed: 100,
+                          fractalWarpMagnitude: 24,
+                          fractalWarpDetail: 100,
+                          fractalWarpLacunarity: 200,
+                          fractalWarpOctaves: 3,
+                          fractalWarpScreenSpace: false,
+                        })
+                      }
+                      className="h-8 px-2 text-[10.5px] rounded-md border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                    >
+                      Reset
+                    </button>
+                  </div>
+
+                  {/* Independent Position X/Y & Parallax X/Y channels with enable toggle + speed */}
+                  <div className="space-y-2">
+                    {[
+                      {
+                        key: 'posX',
+                        label: 'Position X',
+                        enabled: warpPosXEnabled,
+                        value: warpPosX,
+                        speed: warpPosXSpeed,
+                        speedMin: -300,
+                        speedMax: 300,
+                        valueLabel: 'Offset',
+                        onToggle: (checked: boolean) => onUpdateStyle({ fractalWarpPosXEnabled: checked }),
+                        onValue: (v: number) => onUpdateStyle({ fractalWarpPosX: v }),
+                        onSpeed: (s: number) => onUpdateStyle({ fractalWarpPosXSpeed: s }),
+                      },
+                      {
+                        key: 'posY',
+                        label: 'Position Y',
+                        enabled: warpPosYEnabled,
+                        value: warpPosY,
+                        speed: warpPosYSpeed,
+                        speedMin: -300,
+                        speedMax: 300,
+                        valueLabel: 'Offset',
+                        onToggle: (checked: boolean) => onUpdateStyle({ fractalWarpPosYEnabled: checked }),
+                        onValue: (v: number) => onUpdateStyle({ fractalWarpPosY: v }),
+                        onSpeed: (s: number) => onUpdateStyle({ fractalWarpPosYSpeed: s }),
+                      },
+                      {
+                        key: 'parallaxX',
+                        label: 'Parallax X',
+                        enabled: warpParallaxXEnabled,
+                        value: warpParallaxX,
+                        speed: warpParallaxXSpeed,
+                        speedMin: 0,
+                        speedMax: 300,
+                        valueLabel: 'Flow',
+                        onToggle: (checked: boolean) =>
+                          onUpdateStyle({
+                            fractalWarpParallaxXEnabled: checked,
+                            ...(checked && warpParallaxX === 0 ? { fractalWarpParallaxX: 22 } : {}),
+                          }),
+                        onValue: (v: number) => onUpdateStyle({ fractalWarpParallaxX: v }),
+                        onSpeed: (s: number) => onUpdateStyle({ fractalWarpParallaxXSpeed: s }),
+                      },
+                      {
+                        key: 'parallaxY',
+                        label: 'Parallax Y',
+                        enabled: warpParallaxYEnabled,
+                        value: warpParallaxY,
+                        speed: warpParallaxYSpeed,
+                        speedMin: 0,
+                        speedMax: 300,
+                        valueLabel: 'Flow',
+                        onToggle: (checked: boolean) =>
+                          onUpdateStyle({
+                            fractalWarpParallaxYEnabled: checked,
+                            ...(checked && warpParallaxY === 0 ? { fractalWarpParallaxY: 22 } : {}),
+                          }),
+                        onValue: (v: number) => onUpdateStyle({ fractalWarpParallaxY: v }),
+                        onSpeed: (s: number) => onUpdateStyle({ fractalWarpParallaxYSpeed: s }),
+                      },
+                    ].map((ch) => (
+                      <div
+                        key={ch.key}
+                        className={`p-2 rounded-md border transition-colors ${
+                          ch.enabled
+                            ? 'bg-[var(--bg-input)] border-[var(--border-strong)]'
+                            : 'bg-[var(--bg-input)]/50 border-[var(--border-subtle)]'
+                        }`}
+                      >
+                        <label className="flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer">
+                          <span className={ch.enabled ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}>
+                            {ch.label}
+                          </span>
+                          <input
+                            type="checkbox"
+                            aria-label={`Enable fractal warp ${ch.label.toLowerCase()}`}
+                            checked={ch.enabled}
+                            onChange={(e) => ch.onToggle(e.target.checked)}
+                            className="accent-[var(--accent)] w-3.5 h-3.5 rounded"
+                          />
+                        </label>
+                        {ch.enabled && (
+                          <div className="grid grid-cols-2 gap-2.5 mt-2">
+                            <div className="space-y-1">
+                              <div className="flex justify-between text-[10.5px]">
+                                <span className="text-[var(--text-muted)]">{ch.valueLabel}</span>
+                                <span className="font-mono-time text-[var(--text-secondary)]">{ch.value}</span>
+                              </div>
+                              <input
+                                type="range"
+                                aria-label={`Fractal warp ${ch.label.toLowerCase()}`}
+                                min={-200}
+                                max={200}
+                                value={ch.value}
+                                onChange={(e) => ch.onValue(Number(e.target.value))}
+                                className="w-full studio-slider"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <div className="flex justify-between text-[10.5px]">
+                                <span className="text-[var(--text-muted)]">Speed</span>
+                                <span className="font-mono-time text-[var(--text-secondary)]">
+                                  {(ch.speed / 100).toFixed(1)}×
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                aria-label={`Fractal warp ${ch.label.toLowerCase()} speed`}
+                                min={ch.speedMin}
+                                max={ch.speedMax}
+                                step={10}
+                                value={ch.speed}
+                                onChange={(e) => ch.onSpeed(Number(e.target.value))}
+                                className="w-full studio-slider"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Magnitude & Detail */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Magnitude</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">
+                          {(warpMagnitude / 100).toFixed(2)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Fractal warp magnitude"
+                        min={0}
+                        max={100}
+                        value={warpMagnitude}
+                        onChange={(e) => onUpdateStyle({ fractalWarpMagnitude: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Detail</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">
+                          {(warpDetail / 100).toFixed(2)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Fractal warp detail"
+                        min={10}
+                        max={400}
+                        value={warpDetail}
+                        onChange={(e) => onUpdateStyle({ fractalWarpDetail: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Lacunarity & Octaves */}
+                  <div className="grid grid-cols-2 gap-3 items-end">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Lacunarity</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">
+                          {(warpLacunarity / 100).toFixed(2)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Fractal warp lacunarity"
+                        min={100}
+                        max={400}
+                        value={warpLacunarity}
+                        onChange={(e) => onUpdateStyle({ fractalWarpLacunarity: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-[var(--text-muted)] block">Octaves</span>
+                      <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                        {[1, 2, 3, 4].map((oct) => {
+                          const active = warpOctaves === oct;
+                          return (
+                            <button
+                              key={oct}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => onUpdateStyle({ fractalWarpOctaves: oct })}
+                              className={`h-6 text-[11px] font-mono-time rounded transition-colors ${
+                                active
+                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60'
+                                  : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent'
+                              }`}
+                            >
+                              {oct}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Screen Space */}
+                  <label className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-secondary)] cursor-pointer pt-0.5">
+                    <span>Screen space</span>
+                    <input
+                      type="checkbox"
+                      aria-label="Fractal warp screen space"
+                      checked={warpScreenSpace}
+                      onChange={(e) => onUpdateStyle({ fractalWarpScreenSpace: e.target.checked })}
+                      className="accent-[var(--accent)] w-4 h-4 rounded"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
+          </div>
+        )}
+
+        {activeTab === 'track' && (
+          <div className="p-4 space-y-4">
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="track-title" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                  Song title
+                </label>
+                <input
+                  id="track-title"
+                  type="text"
+                  value={project.title}
+                  onChange={(e) => onUpdateMeta({ title: e.target.value.slice(0, 160) })}
+                  className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                />
+              </div>
+              <div>
+                <label htmlFor="track-artist" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                  Artist
+                </label>
+                <input
+                  id="track-artist"
+                  type="text"
+                  value={project.artist}
+                  onChange={(e) => onUpdateMeta({ artist: e.target.value.slice(0, 160) })}
+                  className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label htmlFor="track-album" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                    Album
+                  </label>
+                  <input
+                    id="track-album"
+                    type="text"
+                    value={project.album || ''}
+                    onChange={(e) => onUpdateMeta({ album: e.target.value.slice(0, 160) })}
+                    className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="track-language" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                    Language
+                  </label>
+                  <input
+                    id="track-language"
+                    type="text"
+                    value={project.language}
+                    onChange={(e) => onUpdateMeta({ language: e.target.value.slice(0, 64) })}
+                    className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label htmlFor="track-genre" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                    Genre
+                  </label>
+                  <input
+                    id="track-genre"
+                    type="text"
+                    value={project.genre || ''}
+                    onChange={(e) => onUpdateMeta({ genre: e.target.value.slice(0, 80) })}
+                    className="w-full h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="track-mood" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                    Mood
+                  </label>
+                  <input
+                    id="track-mood"
+                    type="text"
+                    value={project.mood || ''}
+                    onChange={(e) => onUpdateMeta({ mood: e.target.value.slice(0, 80) })}
+                    className="w-full h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="track-bpm" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                    BPM
+                  </label>
+                  <input
+                    id="track-bpm"
+                    type="number"
+                    min={0}
+                    max={320}
+                    value={project.bpm || 0}
+                    onChange={(e) => onUpdateMeta({ bpm: clamp(Number(e.target.value), 0, 320) })}
+                    className="w-full h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs font-mono-time text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Timing calibration */}
+            <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[var(--text-secondary)]">Sync offset calibration</span>
+                <span className="font-mono-time text-[var(--accent)]">
+                  {project.timingOffsetMs > 0 ? `+${project.timingOffsetMs}ms` : `${project.timingOffsetMs}ms`}
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Global timing offset in milliseconds"
+                min={-1500}
+                max={1500}
+                step={25}
+                value={project.timingOffsetMs}
+                onChange={(e) => onUpdateMeta({ timingOffsetMs: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+              <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
+                <span>Earlier (-1.5s)</span>
+                <button
+                  type="button"
+                  onClick={() => onUpdateMeta({ timingOffsetMs: 0 })}
+                  className="hover:text-[var(--text-primary)]"
+                >
+                  Reset
+                </button>
+                <span>Later (+1.5s)</span>
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2">
+              <button
+                type="button"
+                onClick={onOpenImport}
+                className="w-full py-2.5 px-3 rounded-md bg-[var(--bg-surface-raised)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] inline-flex items-center justify-center gap-2"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Upload new audio or video
+              </button>
+              {project.sourceFileName && (
+                <p className="text-[11px] text-[var(--text-muted)] truncate text-center">
+                  Source: {project.sourceFileName}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+});

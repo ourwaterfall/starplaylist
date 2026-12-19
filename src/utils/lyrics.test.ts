@@ -1,0 +1,476 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  formatTimecode,
+  formatSrtTime,
+  formatVttTime,
+  formatLrcTime,
+  normalizeLyricLines,
+  findActiveLyric,
+  splitLyricLine,
+  mergeLyricLines,
+  shiftAllLines,
+  exportToSRT,
+  exportToVTT,
+  exportToLRC,
+  exportToEnhancedLRC,
+  sanitizeProjectForCloud,
+  countSyllables,
+  snapLinesToAudioOnsets,
+  computeGlobalWordIndex,
+  computeBlackFlashAlpha,
+  computeContinuousFlashAlpha,
+  computeUniformBigWordPx,
+  computeWatermarkSpawnLayout,
+  computeBoxedNarrowLayout,
+  shouldShowWatermark,
+  resolveWatermarkPosition,
+  MAX_LYRIC_LINES,
+  MAX_WAVEFORM_PEAKS,
+} from './lyrics';
+import type { LyricProject, LyricStyleConfig } from '../types/studio';
+
+const baseStyle: LyricStyleConfig = {
+  animationStyle: 'karaoke',
+  fontFamily: 'Plus Jakarta Sans',
+  fontSize: 56,
+  fontWeight: 700,
+  textAlign: 'center',
+  textCase: 'none',
+  lineSpacing: 1.35,
+  verticalPosition: 52,
+  activeColor: '#F5F5F7',
+  inactiveColor: '#7A8190',
+  accentColor: '#E87040',
+  glowIntensity: 35,
+  shadowStrength: 60,
+  blurInactive: true,
+  showContextLines: true,
+  showTitleOverlay: true,
+  showProgressBar: true,
+  showVisualizer: true,
+  visualizerStyle: 'bars',
+  backdropMode: 'image',
+  backdropPresetId: 'midnight-rain',
+  gradientFrom: '#12151C',
+  gradientTo: '#2A1D19',
+  solidColor: '#0D0E12',
+  backdropDim: 48,
+  backdropBlur: 0,
+  subtleMotion: true,
+  filmGrain: true,
+};
+
+test('formats timecodes for studio, SRT, VTT, and LRC', () => {
+  assert.equal(formatTimecode(0), '00:00');
+  assert.equal(formatTimecode(125.4, true), '02:05.4');
+  assert.equal(formatSrtTime(3723.456), '01:02:03,456');
+  assert.equal(formatVttTime(3723.456), '01:02:03.456');
+  assert.equal(formatLrcTime(65.25), '01:05.25');
+});
+
+test('normalizes overlapping lines and clamps to track duration', () => {
+  const result = normalizeLyricLines(
+    [
+      { text: 'Second line', start: 6, end: 11 },
+      { text: 'First line', start: 2, end: 7.5 },
+      { text: 'Final line', start: 25, end: 99 },
+    ],
+    30
+  );
+
+  assert.equal(result.length, 3);
+  assert.equal(result[0].text, 'First line');
+  assert.equal(result[0].start, 2);
+  assert.ok(result[0].end <= result[1].start, 'lines must not overlap');
+  assert.ok(result[2].end <= 30, 'line end must clamp to duration');
+  assert.ok(result[0].words.length === 2, 'missing word timings are auto-distributed');
+  assert.ok(result[0].words[0].start >= result[0].start);
+  assert.ok(result[0].words[1].end <= result[0].end);
+});
+
+test('finds active line and word with offset calibration', () => {
+  const lines = normalizeLyricLines(
+    [
+      {
+        text: 'Neon city rain',
+        start: 4,
+        end: 7,
+        words: [
+          { text: 'Neon', start: 4, end: 5 },
+          { text: 'city', start: 5, end: 6 },
+          { text: 'rain', start: 6, end: 7 },
+        ],
+      },
+    ],
+    20
+  );
+
+  const inIntro = findActiveLyric(lines, 1.5);
+  assert.equal(inIntro.isInGap, true);
+  assert.equal(inIntro.line, null);
+
+  const onCity = findActiveLyric(lines, 5.4);
+  assert.equal(onCity.isInGap, false);
+  assert.equal(onCity.lineIndex, 0);
+  assert.equal(onCity.wordIndex, 1);
+
+  // Offset +500ms shifts playback check 0.5s earlier
+  const withOffset = findActiveLyric(lines, 5.4, 500);
+  assert.equal(withOffset.wordIndex, 0);
+});
+
+test('splits, merges, and shifts lyric lines accurately', () => {
+  const lines = normalizeLyricLines([{ text: 'Hold the night inside your hands', start: 10, end: 16 }], 30);
+  const [a, b] = splitLyricLine(lines[0], 13);
+  assert.equal(a.start, 10);
+  assert.equal(a.end, 13);
+  assert.equal(b.start, 13);
+  assert.equal(b.end, 16);
+
+  const merged = mergeLyricLines(a, b);
+  assert.equal(merged.text, 'Hold the night inside your hands');
+  assert.equal(merged.start, 10);
+  assert.equal(merged.end, 16);
+
+  const shifted = shiftAllLines([merged], 2.5, 30);
+  assert.equal(shifted[0].start, 12.5);
+  assert.equal(shifted[0].end, 18.5);
+});
+
+test('exports valid SRT, VTT, LRC, and Enhanced LRC', () => {
+  const lines = normalizeLyricLines(
+    [{ text: 'Midnight echoes fade', start: 5, end: 8.5, section: 'Chorus' }],
+    60
+  );
+  const srt = exportToSRT(lines);
+  assert.match(srt, /^1\n00:00:05,000 --> 00:00:08,500\nMidnight echoes fade$/);
+
+  const vtt = exportToVTT(lines);
+  assert.match(vtt, /^WEBVTT\n\n00:00:05\.000 --> 00:00:08\.500/);
+
+  const lrc = exportToLRC({
+    title: 'Afterglow',
+    artist: 'Solene',
+    album: 'Nocturne',
+    lyrics: lines,
+    timingOffsetMs: 0,
+  });
+  assert.match(lrc, /\[ti:Afterglow\]/);
+  assert.match(lrc, /\[00:05\.00\]Midnight echoes fade/);
+
+  const elrc = exportToEnhancedLRC({
+    title: 'Afterglow',
+    artist: 'Solene',
+    lyrics: lines,
+    timingOffsetMs: 0,
+  });
+  assert.match(elrc, /\[00:05\.00\]<00:05\.00>Midnight/);
+});
+
+test('sanitizes project payloads to enforce Firestore boundaries', () => {
+  const hugeLyrics = Array.from({ length: MAX_LYRIC_LINES + 50 }, (_, i) => ({
+    id: `ln_${i}`,
+    text: `Line ${i}`,
+    start: i,
+    end: i + 0.8,
+    words: [{ text: 'Line', start: i, end: i + 0.4 }],
+  }));
+  const hugePeaks = Array.from({ length: MAX_WAVEFORM_PEAKS + 80 }, () => 0.5);
+
+  const project: LyricProject = {
+    id: 'proj-test!@#',
+    ownerId: 'old',
+    title: 'A'.repeat(220),
+    artist: 'B'.repeat(200),
+    language: 'English',
+    durationSec: 200,
+    sourceType: 'video',
+    aspectRatio: '16:9',
+    timingOffsetMs: 0,
+    lyrics: hugeLyrics,
+    waveformPeaks: hugePeaks,
+    style: {
+      ...baseStyle,
+      customBackdropDataUrl: `data:image/jpeg;base64,${'x'.repeat(2000)}`,
+      backdropMode: 'video',
+    },
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  const clean = sanitizeProjectForCloud(project, 'user_123');
+  assert.equal(clean.ownerId, 'user_123');
+  assert.equal(clean.title.length, 160);
+  assert.equal(clean.artist.length, 160);
+  assert.equal(clean.lyrics.length, MAX_LYRIC_LINES);
+  assert.equal(clean.waveformPeaks.length, MAX_WAVEFORM_PEAKS);
+  assert.equal(clean.style.backdropMode, 'image');
+  assert.equal(clean.style.customBackdropDataUrl, undefined);
+  assert.match(clean.id, /^[a-zA-Z0-9_-]+$/);
+});
+
+test('counts syllables and snaps line onsets cleanly to nearby audio attacks', () => {
+  assert.equal(countSyllables('I'), 1);
+  assert.equal(countSyllables('season'), 2);
+  assert.equal(countSyllables('together'), 3);
+
+  const lines = normalizeLyricLines([{ text: 'hold me closer', start: 2.08, end: 4.5 }], 10);
+  const snapped = snapLinesToAudioOnsets(lines, [1.2, 2.0, 5.1], 10, 0.14);
+  assert.equal(snapped[0].start, 2.0);
+  assert.equal(snapped[0].words[0].start, 2.0);
+
+  // Far onset (>0.14s away) should NOT snap
+  const unchanged = snapLinesToAudioOnsets(lines, [2.5], 10, 0.14);
+  assert.equal(unchanged[0].start, 2.08);
+});
+
+test('computes global word index, black flash alpha, and deterministic watermark cadence', () => {
+  const lines = normalizeLyricLines(
+    [
+      { text: 'one two three', start: 0, end: 3 },
+      { text: 'four five', start: 3, end: 5 },
+      { text: 'six', start: 5, end: 6 },
+    ],
+    10
+  );
+  assert.equal(computeGlobalWordIndex(lines, 0, 0), 0);
+  assert.equal(computeGlobalWordIndex(lines, 0, 2), 2);
+  assert.equal(computeGlobalWordIndex(lines, 1, 0), 3);
+  assert.equal(computeGlobalWordIndex(lines, 1, 1), 4);
+  assert.equal(computeGlobalWordIndex(lines, 2, 0), 5);
+
+  // Black flash decays cleanly from intensity% down to 0
+  assert.equal(computeBlackFlashAlpha(0, false, 80, 60), 0);
+  assert.ok(Math.abs(computeBlackFlashAlpha(0, true, 50, 70) - 0.5) < 0.001);
+  assert.ok(computeBlackFlashAlpha(0.05, true, 50, 70) < 0.5);
+  assert.equal(computeBlackFlashAlpha(1.0, true, 50, 70), 0);
+
+  // Watermark modes
+  assert.equal(shouldShowWatermark('off', false, 0), false);
+  assert.equal(shouldShowWatermark('always', true, 1), true);
+  assert.equal(shouldShowWatermark('big', true, 1), true);
+  assert.equal(shouldShowWatermark('big', false, 0), false);
+  assert.equal(shouldShowWatermark('normal', false, 0), true);
+  assert.equal(shouldShowWatermark('normal', true, 1), false);
+
+  // Deterministic random mode triggers every 1..6 lines
+  const triggers: number[] = [];
+  for (let i = 0; i < 40; i++) {
+    if (shouldShowWatermark('random', i % 2 === 1, i)) triggers.push(i);
+  }
+  assert.ok(triggers.length >= 6, 'random watermark should trigger multiple times over 40 lines');
+  for (let i = 1; i < triggers.length; i++) {
+    const gap = triggers[i] - triggers[i - 1];
+    assert.ok(gap >= 1 && gap <= 6, `gap ${gap} must be between 1 and 6 lines`);
+  }
+
+  // Position resolution
+  assert.equal(resolveWatermarkPosition('top-right', 'always', 0), 'top-right');
+  const auto0 = resolveWatermarkPosition('near-auto', 'random', 0);
+  assert.ok(auto0 === 'above' || auto0 === 'below');
+});
+
+test('computes independent continuous black flash alpha for strobe and beat modes', () => {
+  assert.equal(computeContinuousFlashAlpha(0.1, false, 80, 60, 'strobe'), 0);
+  assert.equal(computeContinuousFlashAlpha(0.1, true, 0, 60, 'strobe'), 0);
+
+  // Strobe peaks at full requested intensity at phase 0 and returns to 0 between pulses
+  const strobePeak = computeContinuousFlashAlpha(0, true, 85, 50, 'strobe');
+  assert.ok(Math.abs(strobePeak - 0.85) < 0.001);
+  // At 50% speed, flashesPerSec = 5.6 => period ~ 0.1785s; at 0.12s (phase ~ 0.67 > 0.36 duty) flash is off
+  assert.equal(computeContinuousFlashAlpha(0.12, true, 85, 50, 'strobe'), 0);
+
+  // Faster speed produces shorter period (more frequent flashes)
+  const slowOn = computeContinuousFlashAlpha(0.05, true, 100, 10, 'strobe');
+  const slowOff = computeContinuousFlashAlpha(0.35, true, 100, 10, 'strobe');
+  const fastRetrigger = computeContinuousFlashAlpha(0.105, true, 100, 100, 'strobe');
+  assert.ok(slowOn > 0.5);
+  assert.equal(slowOff, 0);
+  assert.ok(fastRetrigger > 0.5);
+
+  // Beat mode respects BPM: at 120 BPM (0.5s beat) and speed 50 (1x beat), flash fires at 0.0s and 0.5s
+  const beat0 = computeContinuousFlashAlpha(0, true, 90, 50, 'beat', 120);
+  const beatHalf = computeContinuousFlashAlpha(0.5, true, 90, 50, 'beat', 120);
+  const beatGap = computeContinuousFlashAlpha(0.3, true, 90, 50, 'beat', 120);
+  assert.ok(Math.abs(beat0 - 0.9) < 0.001);
+  assert.ok(Math.abs(beatHalf - 0.9) < 0.001);
+  assert.equal(beatGap, 0);
+});
+
+test('tightens line ends to vocal phrases and nudges word starts to strong onsets', () => {
+  const lines = normalizeLyricLines(
+    [
+      {
+        text: 'turn up the lights',
+        start: 1.05,
+        end: 3.1,
+        words: [
+          { text: 'turn', start: 1.05, end: 1.52 },
+          { text: 'up', start: 1.52, end: 1.98 },
+          { text: 'the', start: 1.98, end: 2.35 },
+          { text: 'lights', start: 2.35, end: 3.1 },
+        ],
+      },
+    ],
+    10
+  );
+
+  const snapped = snapLinesToAudioOnsets(
+    lines,
+    [1.0, 1.56, 2.32],
+    10,
+    0.12,
+    [{ start: 1.0, end: 3.04 }]
+  );
+
+  assert.equal(snapped[0].start, 1.0);
+  assert.equal(snapped[0].end, 3.04);
+  assert.equal(snapped[0].words[0].start, 1.0);
+  assert.equal(snapped[0].words[1].start, 1.56);
+  assert.equal(snapped[0].words[3].start, 2.32);
+  assert.equal(snapped[0].words[3].end, 3.04);
+
+  // Strictly monotonic non-overlapping words
+  for (let i = 1; i < snapped[0].words.length; i++) {
+    assert.ok(snapped[0].words[i].start >= snapped[0].words[i - 1].start);
+    assert.ok(snapped[0].words[i].end > snapped[0].words[i].start);
+  }
+});
+
+test('keeps big word font size strictly uniform and scales monotonically with slider', () => {
+  const px35 = computeUniformBigWordPx(960, 720, 35, true);
+  const px74 = computeUniformBigWordPx(960, 720, 74, true);
+  const px100 = computeUniformBigWordPx(960, 720, 100, true);
+  assert.ok(px35 < px74 && px74 < px100);
+
+  // Calling twice with the same viewport & slider yields identical pixel size (no word-length shrinking)
+  assert.equal(computeUniformBigWordPx(1280, 720, 74, true), computeUniformBigWordPx(1280, 720, 74, true));
+  assert.ok(computeUniformBigWordPx(1280, 720, 74, false) >= computeUniformBigWordPx(1280, 720, 74, true));
+});
+
+test('places watermark close above/below lyrics with smooth multi-direction slide and toggle', () => {
+  const inkBox = { centerX: 640, centerY: 360, left: 460, right: 820, top: 270, bottom: 450 };
+  const anchors = new Set<string>();
+  const movedHoriz = [];
+  const movedVert = [];
+
+  for (let w = 0; w < 14; w++) {
+    const startState = computeWatermarkSpawnLayout({
+      width: 1280,
+      height: 720,
+      wmPx: 18,
+      wmWidth: 96,
+      requestedPosition: 'near-auto',
+      lineIndex: 1,
+      wordIndex: w,
+      isBigWordLine: true,
+      inkBox,
+      hasSymbol: true,
+      spawnElapsedSec: 0.0,
+      spawnDurationSec: 1.4,
+      motionEnabled: true,
+    });
+    const midState = computeWatermarkSpawnLayout({
+      width: 1280,
+      height: 720,
+      wmPx: 18,
+      wmWidth: 96,
+      requestedPosition: 'near-auto',
+      lineIndex: 1,
+      wordIndex: w,
+      isBigWordLine: true,
+      inkBox,
+      hasSymbol: true,
+      spawnElapsedSec: 0.65,
+      spawnDurationSec: 1.4,
+      motionEnabled: true,
+    });
+    anchors.add(midState.anchor);
+
+    assert.equal(startState.alphaFactor, 0);
+    assert.equal(midState.alphaFactor, 1);
+    assert.ok(midState.anchor.startsWith('top-') || midState.anchor.startsWith('bottom-'));
+    // Closer hugging above or below inkBox
+    const distFromInk = midState.y < inkBox.top ? inkBox.top - midState.y : midState.y - inkBox.bottom;
+    assert.ok(distFromInk > 0 && distFromInk <= 32, `watermark should hug close to lyrics, got ${distFromInk}`);
+
+    const dx = Math.abs(midState.x - startState.x);
+    const dy = Math.abs(midState.y - startState.y);
+    if (dx > 2) movedHoriz.push(dx);
+    if (dy > 2) movedVert.push(dy);
+    assert.ok(dx > 2 || dy > 2, 'each spawn should smoothly slide along a directional axis');
+  }
+
+  assert.ok(anchors.size >= 4, `expected diverse above/below anchors, got ${anchors.size}`);
+  assert.ok(movedHoriz.length > 0 && movedVert.length > 0, 'spawns should smoothly slide both horizontally and vertically');
+
+  // Motion disabled: completely stationary across the entire spawn
+  const staticStart = computeWatermarkSpawnLayout({
+    width: 1280,
+    height: 720,
+    wmPx: 18,
+    wmWidth: 96,
+    requestedPosition: 'near-auto',
+    lineIndex: 2,
+    wordIndex: 0,
+    isBigWordLine: false,
+    inkBox,
+    hasSymbol: true,
+    spawnElapsedSec: 0.0,
+    spawnDurationSec: 2.0,
+    motionEnabled: false,
+  });
+  const staticEnd = computeWatermarkSpawnLayout({
+    width: 1280,
+    height: 720,
+    wmPx: 18,
+    wmWidth: 96,
+    requestedPosition: 'near-auto',
+    lineIndex: 2,
+    wordIndex: 0,
+    isBigWordLine: false,
+    inkBox,
+    hasSymbol: true,
+    spawnElapsedSec: 1.9,
+    spawnDurationSec: 2.0,
+    motionEnabled: false,
+  });
+  assert.equal(staticStart.alphaFactor, 1);
+  assert.equal(staticStart.x, staticEnd.x);
+  assert.equal(staticStart.y, staticEnd.y);
+  assert.equal(staticStart.scale, 1);
+});
+
+test('computeBoxedNarrowLayout auto-resizes and justifies multi-word rows inside centered square box', () => {
+  const measureWidth = (text: string, fontPx: number) => text.length * fontPx * 0.44;
+  const single = computeBoxedNarrowLayout({
+    words: ["that's"],
+    boxLeft: 440,
+    boxCenterY: 360,
+    boxSize: 280,
+    lineSpacing: 1.06,
+    measureWidth,
+  });
+  const stacked = computeBoxedNarrowLayout({
+    words: ["that's", 'just', 'my', 'alternate', 'ego'],
+    boxLeft: 440,
+    boxCenterY: 360,
+    boxSize: 280,
+    lineSpacing: 1.06,
+    measureWidth,
+  });
+
+  assert.ok(single.fontPx > stacked.fontPx, 'fewer words should auto-size larger than full multi-word block');
+  assert.equal(single.items[0].x, 440);
+
+  // Check multi-word justification touches both left (440) and right (440 + 280 = 720) edges
+  const sameRow = stacked.items.filter((item) => Math.abs(item.y - stacked.items[0].y) < 1);
+  if (sameRow.length >= 2) {
+    assert.equal(Math.round(sameRow[0].x), 440);
+    const last = sameRow[sameRow.length - 1];
+    assert.ok(Math.abs((last.x + last.width) - 720) < 2, 'justified row should span to box right edge');
+  }
+  assert.ok(stacked.inkBox.bottom - stacked.inkBox.top <= 280 * 1.05);
+});
+

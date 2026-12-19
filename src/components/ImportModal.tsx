@@ -1,0 +1,814 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  ExternalLink,
+  FileAudio,
+  Film,
+  Globe,
+  Loader2,
+  MinusCircle,
+  Search,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
+import { extractAudioAndWaveform } from '../utils/audioExtract';
+import { createSafeId, formatTimecode, normalizeLyricLines, snapLinesToAudioOnsets } from '../utils/lyrics';
+import {
+  consumeTranscriptionStreamResponse,
+  NonSseFallbackError,
+  type StreamResultEnvelope,
+} from '../utils/transcribeStream';
+import type { LyricProject, LyricStyleConfig } from '../types/studio';
+
+interface ImportModalProps {
+  open: boolean;
+  onClose: () => void;
+  defaultStyle: LyricStyleConfig;
+  defaultAspectRatio: LyricProject['aspectRatio'];
+  defaultTimingOffsetMs: number;
+  ownerId: string;
+  onProjectCreated: (project: LyricProject, mediaBlob: Blob, rawVideoFile?: File) => Promise<void>;
+}
+
+type AgentStepId = 'extract' | 'transcribe' | 'search' | 'align';
+type AgentStepStatus = 'pending' | 'active' | 'done' | 'skipped';
+
+interface AgentStepState {
+  id: AgentStepId;
+  title: string;
+  detail: string;
+  status: AgentStepStatus;
+}
+
+interface SearchSource {
+  url: string;
+  title?: string;
+}
+
+interface PendingCompletedProject {
+  project: LyricProject;
+  mediaBlob: Blob;
+  lineCount: number;
+  wordCount: number;
+}
+
+const SUPPORTED_HINT = 'MP3, WAV, M4A, OGG, FLAC, MP4, MOV, or WEBM';
+
+const INITIAL_STEPS: AgentStepState[] = [
+  { id: 'extract', title: 'Audio & vocal extraction', detail: '25ms vocal-band analysis', status: 'pending' },
+  { id: 'transcribe', title: 'Transcribe vocals', detail: 'Verbatim sung lyric draft', status: 'pending' },
+  { id: 'search', title: 'Web search & verification', detail: 'Confirm song title and official lyrics', status: 'pending' },
+  { id: 'align', title: 'Precision word timing', detail: 'Anchor syllables to vocal onsets', status: 'pending' },
+];
+
+function formatDomain(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
+
+export const ImportModal: React.FC<ImportModalProps> = ({
+  open,
+  onClose,
+  defaultStyle,
+  defaultAspectRatio,
+  defaultTimingOffsetMs,
+  ownerId,
+  onProjectCreated,
+}) => {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const thoughtsEndRef = useRef<HTMLDivElement>(null);
+
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [titleHint, setTitleHint] = useState('');
+  const [artistHint, setArtistHint] = useState('');
+  const [languageHint, setLanguageHint] = useState('');
+  const [existingLyrics, setExistingLyrics] = useState('');
+
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [isOpening, setIsOpening] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [stageLabel, setStageLabel] = useState('');
+  const [steps, setSteps] = useState<AgentStepState[]>(INITIAL_STEPS);
+  const [thoughtText, setThoughtText] = useState('');
+  const [searchQueries, setSearchQueries] = useState<string[]>([]);
+  const [searchSources, setSearchSources] = useState<SearchSource[]>([]);
+  const [draftSnippet, setDraftSnippet] = useState('');
+  const [draftLineCount, setDraftLineCount] = useState(0);
+  const [pendingResult, setPendingResult] = useState<PendingCompletedProject | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (thoughtText && thoughtsEndRef.current) {
+      thoughtsEndRef.current.scrollIntoView({ block: 'end' });
+    }
+  }, [thoughtText]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  if (!open) return null;
+
+  const isVideoFile = selectedFile
+    ? selectedFile.type.startsWith('video/') || /\.(mp4|mov|mkv|webm)$/i.test(selectedFile.name)
+    : false;
+
+  const showAgentView = isProcessing || pendingResult !== null;
+
+  const updateStep = (id: AgentStepId, status: AgentStepStatus, detail?: string) => {
+    setSteps((prev) =>
+      prev.map((s) =>
+        s.id === id ? { ...s, status, ...(detail !== undefined ? { detail } : {}) } : s
+      )
+    );
+  };
+
+  const resetAllState = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setSelectedFile(null);
+    setTitleHint('');
+    setArtistHint('');
+    setLanguageHint('');
+    setExistingLyrics('');
+    setIsProcessing(false);
+    setIsOpening(false);
+    setProgress(0);
+    setStageLabel('');
+    setSteps(INITIAL_STEPS);
+    setThoughtText('');
+    setSearchQueries([]);
+    setSearchSources([]);
+    setDraftSnippet('');
+    setDraftLineCount(0);
+    setPendingResult(null);
+    setError(null);
+  };
+
+  const handleClose = () => {
+    if (isOpening) return;
+    if (isProcessing) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setIsProcessing(false);
+      setStageLabel('Cancelled');
+      setError('Transcription cancelled.');
+      return;
+    }
+    resetAllState();
+    onClose();
+  };
+
+  const handleCancelProcessing = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsProcessing(false);
+    setProgress(0);
+    setStageLabel('');
+    setSteps(INITIAL_STEPS);
+    setError('Transcription cancelled. You can adjust hints or start again.');
+  };
+
+  const handleOpenInStudio = async () => {
+    if (!pendingResult || isOpening) return;
+    setIsOpening(true);
+    setError(null);
+    try {
+      await onProjectCreated(pendingResult.project, pendingResult.mediaBlob, undefined);
+      resetAllState();
+      onClose();
+    } catch (err) {
+      setIsOpening(false);
+      setError(err instanceof Error ? err.message : 'Unable to save project.');
+    }
+  };
+
+  const handleFilePick = (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    setSelectedFile(file);
+  };
+
+  const handleStart = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFile) {
+      setError('Choose an audio or video file first.');
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setIsProcessing(true);
+    setPendingResult(null);
+    setError(null);
+    setProgress(6);
+    setStageLabel('Extracting audio & vocal-band onsets');
+    setSteps(INITIAL_STEPS.map((s) => (s.id === 'extract' ? { ...s, status: 'active' } : s)));
+    setThoughtText('');
+    setSearchQueries([]);
+    setSearchSources([]);
+    setDraftSnippet('');
+    setDraftLineCount(0);
+
+    try {
+      const extracted = await extractAudioAndWaveform(selectedFile, (pct, label) => {
+        setProgress(Math.round(pct * 0.22));
+        setStageLabel(label);
+        updateStep('extract', 'active', label);
+      });
+
+      if (controller.signal.aborted) return;
+
+      if (extracted.extractedWavBlob.size > 27 * 1024 * 1024) {
+        throw new Error('Extracted audio exceeds the 28 MB limit. Please upload a shorter clip or compressed MP3.');
+      }
+
+      const phraseCount = extracted.energyHints?.vocalPhrases?.length ?? 0;
+      const onsetCount = extracted.energyHints?.energyOnsets?.length ?? 0;
+      updateStep(
+        'extract',
+        'done',
+        `${formatTimecode(extracted.durationSec)} · ${phraseCount} vocal phrases · ${onsetCount} onsets`
+      );
+      setProgress(24);
+
+      const buildFormPayload = () => {
+        const form = new FormData();
+        form.append('audio', extracted.extractedWavBlob, `${selectedFile.name.replace(/\.[^.]+$/, '')}.wav`);
+        form.append('mimeType', 'audio/wav');
+        form.append('durationSec', String(extracted.durationSec));
+        form.append('fileName', selectedFile.name);
+        if (titleHint.trim()) form.append('titleHint', titleHint.trim());
+        if (artistHint.trim()) form.append('artistHint', artistHint.trim());
+        if (languageHint.trim()) form.append('languageHint', languageHint.trim());
+        if (existingLyrics.trim()) form.append('existingLyrics', existingLyrics.trim());
+        if (extracted.energyHints) {
+          form.append('energyHints', JSON.stringify(extracted.energyHints));
+        }
+        return form;
+      };
+
+      const handleSseEvent = (eventName: string, data: Record<string, unknown>) => {
+        if (eventName === 'stage') {
+          const step = data.step as AgentStepId | undefined;
+          const status = data.status as AgentStepStatus | undefined;
+          const label = typeof data.label === 'string' ? data.label : '';
+          const nextProg = typeof data.progress === 'number' ? data.progress : undefined;
+          if (step && status) {
+            updateStep(step, status, label || undefined);
+          }
+          if (label) setStageLabel(label);
+          if (nextProg !== undefined) setProgress((p) => Math.max(p, Math.min(100, nextProg)));
+        } else if (eventName === 'progress') {
+          const nextProg = typeof data.progress === 'number' ? data.progress : undefined;
+          if (nextProg !== undefined) setProgress((p) => Math.max(p, Math.min(100, nextProg)));
+        } else if (eventName === 'draft_text') {
+          if (typeof data.snippet === 'string') setDraftSnippet(data.snippet);
+          if (typeof data.lineCount === 'number') setDraftLineCount(data.lineCount);
+        } else if (eventName === 'thought') {
+          if (typeof data.text === 'string' && data.text.length > 0) {
+            setThoughtText((prev) => `${prev}${data.text}`);
+          }
+        } else if (eventName === 'search_query') {
+          if (typeof data.query === 'string' && data.query.trim()) {
+            const q = data.query.trim();
+            setSearchQueries((prev) => (prev.includes(q) ? prev : [...prev, q]));
+          }
+        } else if (eventName === 'search_source') {
+          const src = data.source as SearchSource | undefined;
+          if (src && typeof src.url === 'string' && /^https?:\/\//i.test(src.url)) {
+            setSearchSources((prev) => (prev.some((p) => p.url === src.url) ? prev : [...prev, src]));
+          }
+        } else if (eventName === 'result') {
+          if (Array.isArray(data.sources)) {
+            const finalSources = (data.sources as SearchSource[]).filter(
+              (s) => s && typeof s.url === 'string' && /^https?:\/\//i.test(s.url)
+            );
+            if (finalSources.length > 0) {
+              setSearchSources((prev) => {
+                const map = new Map(prev.map((s) => [s.url, s]));
+                for (const s of finalSources) map.set(s.url, s);
+                return Array.from(map.values());
+              });
+            }
+          }
+        }
+      };
+
+      const runUnaryFallback = async (): Promise<StreamResultEnvelope> => {
+        updateStep('transcribe', 'active', 'Transcribing & syncing via direct pass');
+        updateStep('search', 'skipped', 'Skipped in direct sync mode');
+        updateStep('align', 'active', 'Timing lyrics to vocal onsets');
+        setStageLabel('Transcribing and timing lyrics…');
+        setProgress((p) => Math.max(p, 56));
+
+        const fallbackResp = await fetch('/api/transcribe', {
+          method: 'POST',
+          headers: { Accept: 'application/json' },
+          body: buildFormPayload(),
+          signal: controller.signal,
+        });
+
+        const fbCt = (fallbackResp.headers.get('content-type') || '').toLowerCase();
+        if (fbCt.includes('text/html')) {
+          throw new Error(
+            'Your session returned a web page instead of the transcription API. Please refresh the page and try again.'
+          );
+        }
+
+        const payload = (await fallbackResp.json().catch(() => null)) as
+          | (StreamResultEnvelope & { error?: string })
+          | null;
+
+        if (!fallbackResp.ok) {
+          throw new Error(
+            payload?.error || `AI transcription failed (HTTP ${fallbackResp.status}). Please try again.`
+          );
+        }
+
+        if (!payload?.result) {
+          throw new Error('The transcription service returned an empty result. Please try again.');
+        }
+
+        updateStep('transcribe', 'done', 'Vocal transcript complete');
+        updateStep('align', 'done', 'Precision word-level timing complete');
+        return payload;
+      };
+
+      let finalStreamResult: StreamResultEnvelope;
+      try {
+        const resp = await fetch('/api/transcribe-stream', {
+          method: 'POST',
+          headers: { Accept: 'text/event-stream, application/json' },
+          body: buildFormPayload(),
+          signal: controller.signal,
+        });
+
+        if (!resp.ok) {
+          const errCt = (resp.headers.get('content-type') || '').toLowerCase();
+          if (resp.status === 404 || resp.status === 405 || resp.status === 501 || errCt.includes('text/html')) {
+            finalStreamResult = await runUnaryFallback();
+          } else {
+            const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
+            throw new Error(errPayload.error || `AI transcription failed (HTTP ${resp.status}). Please try again.`);
+          }
+        } else {
+          finalStreamResult = await consumeTranscriptionStreamResponse(resp, handleSseEvent);
+        }
+      } catch (streamErr) {
+        if (controller.signal.aborted) return;
+        if (streamErr instanceof NonSseFallbackError) {
+          finalStreamResult = await runUnaryFallback();
+        } else {
+          throw streamErr;
+        }
+      }
+
+      if (!finalStreamResult || !finalStreamResult.result) {
+        throw new Error('The AI stream ended without returning synced lyrics. Please try again.');
+      }
+
+      const res = finalStreamResult.result;
+      const normalizedLines = normalizeLyricLines(res.lines || [], extracted.durationSec);
+      const cleanedLines =
+        extracted.energyHints?.energyOnsets?.length || extracted.energyHints?.vocalPhrases?.length
+          ? snapLinesToAudioOnsets(
+              normalizedLines,
+              extracted.energyHints.energyOnsets || [],
+              extracted.durationSec,
+              0.12,
+              extracted.energyHints.vocalPhrases
+            )
+          : normalizedLines;
+
+      const wordCount = cleanedLines.reduce(
+        (sum, ln) => sum + (ln.words?.length || ln.text.trim().split(/\s+/).filter(Boolean).length),
+        0
+      );
+
+      const fallbackTitle = selectedFile.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+      const now = Date.now();
+      const isVideo = isVideoFile;
+
+      const newProject: LyricProject = {
+        id: createSafeId('proj'),
+        ownerId,
+        title: (res.title || titleHint || fallbackTitle || 'Untitled Track').slice(0, 160),
+        artist: (res.artist || artistHint || 'Unknown Artist').slice(0, 160),
+        album: (res.album || '').slice(0, 160),
+        genre: (res.genre || '').slice(0, 80),
+        language: (res.language || languageHint || 'English').slice(0, 64),
+        mood: (res.mood || '').slice(0, 80),
+        bpm: Number(res.bpm) || 0,
+        durationSec: extracted.durationSec,
+        sourceFileName: selectedFile.name.slice(0, 240),
+        sourceType: isVideo ? 'video' : 'audio',
+        hasLocalAudio: true,
+        aspectRatio: defaultAspectRatio,
+        timingOffsetMs: defaultTimingOffsetMs,
+        lyrics: cleanedLines,
+        waveformPeaks: extracted.waveformPeaks,
+        style: {
+          ...defaultStyle,
+          animationStyle: defaultStyle.animationStyle || 'kinetic-flip',
+          backdropMode: defaultStyle.backdropMode || 'solid',
+        },
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      updateStep('align', 'done', `${cleanedLines.length} lines · ${wordCount} words synced`);
+      setProgress(100);
+      setStageLabel('Ready to open in Studio');
+      setIsProcessing(false);
+      abortRef.current = null;
+      setPendingResult({
+        project: newProject,
+        mediaBlob: isVideo ? extracted.playbackWavBlob : selectedFile,
+        lineCount: cleanedLines.length,
+        wordCount,
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setIsProcessing(false);
+      abortRef.current = null;
+      setProgress(0);
+      setStageLabel('');
+      setError(err instanceof Error ? err.message : 'Unable to process media file.');
+    }
+  };
+
+  const renderStepIcon = (status: AgentStepStatus) => {
+    switch (status) {
+      case 'done':
+        return <CheckCircle2 className="w-4 h-4 text-[var(--success)] shrink-0" />;
+      case 'active':
+        return <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)] shrink-0" />;
+      case 'skipped':
+        return <MinusCircle className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      default:
+        return <span className="w-4 h-4 rounded-full border border-[var(--border-strong)] shrink-0" />;
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="import-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
+    >
+      <div className="w-full max-w-2xl rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] overflow-hidden">
+        <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4">
+          <div>
+            <h2 id="import-modal-title" className="text-base font-semibold">
+              {showAgentView ? 'AI Lyrics Sync Agent' : 'Import Audio or Video'}
+            </h2>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              {showAgentView
+                ? pendingResult
+                  ? 'Review what the agent found before opening your project.'
+                  : 'Transcribing vocals, verifying lyrics on the web, and aligning word timings.'
+                : 'Video files are automatically converted to audio for AI song detection and synced lyrics.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Close import dialog"
+            disabled={isOpening}
+            onClick={handleClose}
+            className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {showAgentView ? (
+          <div className="p-6 space-y-5">
+            {/* Overall Progress Bar */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs gap-3">
+                <span className="inline-flex items-center gap-2 text-[var(--text-secondary)] truncate">
+                  {pendingResult ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[var(--success)] shrink-0" />
+                  ) : (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)] shrink-0" />
+                  )}
+                  <span className="truncate">{stageLabel || 'Working…'}</span>
+                </span>
+                <span className="font-mono-time text-[var(--text-primary)] shrink-0">{progress}%</span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-raised)] overflow-hidden">
+                <div
+                  className="h-full bg-[var(--accent)] transition-all duration-300"
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+            </div>
+
+            {/* 4-Step Live Checklist */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {steps.map((step) => (
+                <div
+                  key={step.id}
+                  className={`flex items-start gap-2.5 p-3 rounded-lg border transition-colors ${
+                    step.status === 'active'
+                      ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-input)]'
+                  }`}
+                >
+                  <div className="mt-0.5">{renderStepIcon(step.status)}</div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-[var(--text-primary)] leading-tight">
+                      {step.title}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
+                      {step.detail}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Completion Summary Banner */}
+            {pendingResult && (
+              <div className="p-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-raised)] flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold truncate">
+                    {pendingResult.project.title}
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+                    {pendingResult.project.artist}
+                    {(pendingResult.project.bpm ?? 0) > 0 ? ` · ${pendingResult.project.bpm} BPM` : ''}
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-xs font-medium text-[var(--text-primary)] tabular-nums">
+                    {pendingResult.lineCount} lines synced
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                    {pendingResult.wordCount} words timed
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Live Agent Thinking Stream */}
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Agent thinking
+              </div>
+              <div
+                aria-live="polite"
+                className="h-32 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3 text-[11px] leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap font-mono-time"
+              >
+                {thoughtText ? (
+                  <>
+                    {thoughtText}
+                    <div ref={thoughtsEndRef} />
+                  </>
+                ) : (
+                  <span className="text-[var(--text-muted)]">
+                    {draftSnippet
+                      ? `Heard draft (${draftLineCount} lines):\n${draftSnippet}`
+                      : 'Preparing reasoning pass…'}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Live Web Search Queries & Clickable Citations */}
+            {(searchQueries.length > 0 || searchSources.length > 0) && (
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                  <Globe className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Web verification
+                </div>
+
+                {searchQueries.length > 0 && (
+                  <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+                    {searchQueries.map((q) => (
+                      <div
+                        key={q}
+                        className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]"
+                      >
+                        <Search className="w-3 h-3 shrink-0" />
+                        <span className="truncate max-w-[260px]">&ldquo;{q}&rdquo;</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {searchSources.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-28 overflow-y-auto pr-1">
+                    {searchSources.map((src) => (
+                      <a
+                        key={src.url}
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] text-[11px] text-[var(--text-secondary)] transition-colors"
+                      >
+                        <span className="truncate">
+                          {src.title || formatDomain(src.url)}
+                        </span>
+                        <ExternalLink className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {error && (
+              <div
+                role="alert"
+                className="p-3 rounded-md border border-[var(--danger)]/40 bg-[var(--danger)]/10 text-xs text-[var(--danger)]"
+              >
+                {error}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              {pendingResult ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={isOpening}
+                    onClick={handleClose}
+                    className="px-4 py-2 text-xs font-medium rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40"
+                  >
+                    Discard
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isOpening}
+                    onClick={handleOpenInStudio}
+                    className="px-4 py-2 text-xs font-medium rounded-md bg-[var(--accent)] text-[var(--accent-ink)] hover:opacity-90 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    {isOpening ? 'Opening…' : 'Open in Studio'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleCancelProcessing}
+                  className="px-4 py-2 text-xs font-medium rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleStart} className="p-6 space-y-4">
+            {/* Dropzone */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                handleFilePick(e.dataTransfer.files?.[0]);
+              }}
+              onClick={() => inputRef.current?.click()}
+              className={`rounded-lg border border-dashed p-6 text-center transition-colors cursor-pointer ${
+                isDragging
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                  : selectedFile
+                    ? 'border-[var(--border-strong)] bg-[var(--bg-input)]'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-input)] hover:border-[var(--text-muted)]'
+              }`}
+            >
+              <input
+                ref={inputRef}
+                type="file"
+                accept="audio/*,video/*"
+                onChange={(e) => handleFilePick(e.target.files?.[0])}
+                className="hidden"
+              />
+              {selectedFile ? (
+                <div className="flex items-center justify-center gap-3">
+                  {isVideoFile ? (
+                    <Film className="w-7 h-7 text-[var(--accent)] shrink-0" />
+                  ) : (
+                    <FileAudio className="w-7 h-7 text-[var(--accent)] shrink-0" />
+                  )}
+                  <div className="text-left min-w-0">
+                    <div className="text-sm font-medium truncate max-w-[340px]">{selectedFile.name}</div>
+                    <div className="text-xs text-[var(--text-muted)] tabular-nums">
+                      {isVideoFile ? 'Video → Audio extraction' : 'Audio file'} ·{' '}
+                      {(selectedFile.size / (1024 * 1024)).toFixed(1)} MB
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <Upload className="w-6 h-6 mx-auto text-[var(--text-secondary)]" />
+                  <div className="text-sm font-medium">Drop your song or music video here</div>
+                  <div className="text-xs text-[var(--text-muted)]">{SUPPORTED_HINT}</div>
+                </div>
+              )}
+            </div>
+
+            {/* Optional AI guidance */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="hint-title" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                  Song hint (optional)
+                </label>
+                <input
+                  id="hint-title"
+                  type="text"
+                  value={titleHint}
+                  onChange={(e) => setTitleHint(e.target.value)}
+                  placeholder="Auto-detect"
+                  className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+              </div>
+              <div>
+                <label htmlFor="hint-artist" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                  Artist hint (optional)
+                </label>
+                <input
+                  id="hint-artist"
+                  type="text"
+                  value={artistHint}
+                  onChange={(e) => setArtistHint(e.target.value)}
+                  placeholder="Auto-detect"
+                  className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+              </div>
+              <div>
+                <label htmlFor="hint-lang" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                  Language (optional)
+                </label>
+                <input
+                  id="hint-lang"
+                  type="text"
+                  value={languageHint}
+                  onChange={(e) => setLanguageHint(e.target.value)}
+                  placeholder="Auto-detect"
+                  className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="hint-lyrics" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                Paste known lyrics to align (optional — leave blank for full AI transcription)
+              </label>
+              <textarea
+                id="hint-lyrics"
+                rows={3}
+                value={existingLyrics}
+                onChange={(e) => setExistingLyrics(e.target.value)}
+                placeholder="Optional: paste exact lyrics and the AI will snap every line and word to the vocal track."
+                className="w-full p-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] resize-none"
+              />
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="p-3 rounded-md border border-[var(--danger)]/40 bg-[var(--danger)]/10 text-xs text-[var(--danger)]"
+              >
+                {error}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              <button
+                type="button"
+                onClick={handleClose}
+                className="px-4 py-2 text-xs font-medium rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!selectedFile}
+                className="px-4 py-2 text-xs font-medium rounded-md bg-[var(--accent)] text-[var(--accent-ink)] hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                Transcribe &amp; sync lyrics
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+};

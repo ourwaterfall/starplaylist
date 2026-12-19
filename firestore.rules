@@ -1,0 +1,171 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened global primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'theme', 'defaultAspectRatio', 'defaultTimingOffsetMs',
+          'autoSaveEnabled', 'defaultExportResolution', 'defaultExportFps',
+          'defaultStyle', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'theme', 'defaultAspectRatio', 'defaultTimingOffsetMs',
+          'autoSaveEnabled', 'defaultExportResolution', 'defaultExportFps',
+          'defaultStyle', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.theme is string && data.theme in ['obsidian', 'paper', 'midnight', 'amber']
+        && data.defaultAspectRatio is string && data.defaultAspectRatio in ['16:9', '4:3', '9:16', '1:1']
+        && data.defaultTimingOffsetMs is number
+        && data.defaultTimingOffsetMs >= -5000 && data.defaultTimingOffsetMs <= 5000
+        && data.autoSaveEnabled is bool
+        && data.defaultExportResolution is string && data.defaultExportResolution in ['720p', '1080p']
+        && data.defaultExportFps is number && data.defaultExportFps in [24, 30, 60]
+        && data.defaultStyle is map && data.defaultStyle.size() <= 80
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLyricProject(data, userId, projectId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'artist', 'language', 'durationSec',
+          'sourceType', 'aspectRatio', 'timingOffsetMs', 'lyrics',
+          'waveformPeaks', 'style', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'artist', 'album', 'genre', 'language',
+          'mood', 'bpm', 'durationSec', 'sourceFileName', 'sourceType',
+          'hasLocalAudio', 'aspectRatio', 'timingOffsetMs', 'lyrics',
+          'waveformPeaks', 'style', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == projectId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.artist is string && data.artist.size() <= 160
+        && (!('album' in data) || (data.album is string && data.album.size() <= 160))
+        && (!('genre' in data) || (data.genre is string && data.genre.size() <= 80))
+        && data.language is string && data.language.size() <= 64
+        && (!('mood' in data) || (data.mood is string && data.mood.size() <= 80))
+        && (!('bpm' in data) || (data.bpm is number && data.bpm >= 0 && data.bpm <= 320))
+        && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 7200
+        && (!('sourceFileName' in data) || (data.sourceFileName is string && data.sourceFileName.size() <= 240))
+        && data.sourceType is string && data.sourceType in ['demo', 'audio', 'video']
+        && (!('hasLocalAudio' in data) || data.hasLocalAudio is bool)
+        && data.aspectRatio is string && data.aspectRatio in ['16:9', '4:3', '9:16', '1:1']
+        && data.timingOffsetMs is number && data.timingOffsetMs >= -10000 && data.timingOffsetMs <= 10000
+        && data.lyrics is list && data.lyrics.size() <= 350
+        && (data.lyrics.size() == 0 || data.lyrics[0] is map)
+        && data.waveformPeaks is list && data.waveformPeaks.size() <= 260
+        && (data.waveformPeaks.size() == 0 || data.waveformPeaks[0] is number)
+        && data.style is map && data.style.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Isolated private user profile (PII)
+    match /users/{userId}/private/{profileDoc} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(profileDoc) && profileDoc == 'profile';
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(profileDoc)
+        && profileDoc == 'profile'
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(profileDoc)
+        && profileDoc == 'profile'
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+      allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && profileDoc == 'profile';
+    }
+
+    // User preferences (theme, default style, export settings)
+    match /users/{userId}/preferences/{prefId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(prefId) && prefId == 'default';
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(prefId)
+        && prefId == 'default'
+        && isValidUserPreferences(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(prefId)
+        && prefId == 'default'
+        && isValidUserPreferences(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'theme', 'defaultAspectRatio', 'defaultTimingOffsetMs',
+          'autoSaveEnabled', 'defaultExportResolution', 'defaultExportFps',
+          'defaultStyle', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && prefId == 'default';
+    }
+
+    // User lyric video projects
+    match /users/{userId}/projects/{projectId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+      allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(projectId)
+        && isValidLyricProject(incoming(), userId, projectId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(projectId)
+        && isValidLyricProject(incoming(), userId, projectId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'artist', 'album', 'genre', 'language', 'mood', 'bpm',
+          'durationSec', 'sourceFileName', 'sourceType', 'hasLocalAudio',
+          'aspectRatio', 'timingOffsetMs', 'lyrics', 'waveformPeaks',
+          'style', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(projectId);
+    }
+  }
+}

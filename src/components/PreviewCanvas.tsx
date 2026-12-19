@@ -1,0 +1,208 @@
+import React, { useEffect, useRef } from 'react';
+import type { LyricProject } from '../types/studio';
+import { renderLyricFrame } from '../utils/canvasRenderer';
+import { computeAdaptivePreviewBudget } from '../utils/playbackClock';
+
+interface PreviewCanvasProps {
+  project: LyricProject;
+  currentTimeRef: React.MutableRefObject<number>;
+  isPlaying: boolean;
+  backdropVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
+  canvasExportRef: React.MutableRefObject<HTMLCanvasElement | null>;
+}
+
+const ASPECT_BASE: Record<LyricProject['aspectRatio'], { w: number; h: number }> = {
+  '16:9': { w: 1280, h: 720 },
+  '4:3': { w: 1024, h: 768 },
+  '1:1': { w: 960, h: 960 },
+  '9:16': { w: 720, h: 1280 },
+};
+
+export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
+  project,
+  currentTimeRef,
+  isPlaying,
+  canvasExportRef,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const projectRef = useRef(project);
+  const isPlayingRef = useRef(isPlaying);
+  const dirtyRef = useRef<boolean>(true);
+  const previewScaleRef = useRef<number>(1);
+  const lastFrameCostMsRef = useRef<number>(0);
+  const lastDrawTimestampRef = useRef<number>(0);
+  const displayBoxRef = useRef<{ w: number; h: number }>({ w: 1280, h: 720 });
+
+  projectRef.current = project;
+  isPlayingRef.current = isPlaying;
+
+  useEffect(() => {
+    dirtyRef.current = true;
+  }, [project, isPlaying]);
+
+  // Measure actual rendered CSS size of the preview monitor so we don't oversample offscreen pixels
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const dprCap = Math.min(window.devicePixelRatio || 1, 1.35);
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 40 && rect.height > 40) {
+        displayBoxRef.current = {
+          w: Math.round(rect.width * dprCap),
+          h: Math.round(rect.height * dprCap),
+        };
+        dirtyRef.current = true;
+      }
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.fonts?.load) return;
+    let active = true;
+    Promise.allSettled([
+      document.fonts.load('400 48px "Coolvetica"'),
+      document.fonts.load('400 96px "Coolvetica"'),
+    ]).then(() => {
+      if (active) dirtyRef.current = true;
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    canvasExportRef.current = canvasRef.current;
+  }, [canvasExportRef]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) return;
+
+    let disposed = false;
+    let rafId = 0;
+    let lastRenderedMediaTime = -1;
+
+    const draw = (now: number) => {
+      try {
+        const p = projectRef.current;
+        const playing = isPlayingRef.current;
+        const mediaTime = currentTimeRef.current;
+        const timeChanged = Math.abs(mediaTime - lastRenderedMediaTime) > 0.002;
+        const warpActive = Boolean(p.style.fractalWarpEnabled && (p.style.fractalWarpMagnitude ?? 0) > 0);
+        const budget = computeAdaptivePreviewBudget(
+          lastFrameCostMsRef.current,
+          previewScaleRef.current,
+          warpActive
+        );
+        previewScaleRef.current = budget.scale;
+
+        const frameIntervalElapsed =
+          budget.minFrameIntervalMs <= 0 ||
+          now - lastDrawTimestampRef.current >= budget.minFrameIntervalMs;
+
+        const shouldRenderNow =
+          dirtyRef.current ||
+          (playing && frameIntervalElapsed) ||
+          (timeChanged && frameIntervalElapsed);
+
+        if (shouldRenderNow) {
+          lastRenderedMediaTime = mediaTime;
+          lastDrawTimestampRef.current = now;
+          dirtyRef.current = false;
+
+          const base = ASPECT_BASE[p.aspectRatio] || ASPECT_BASE['16:9'];
+          const box = displayBoxRef.current;
+          // Fit buffer resolution neatly to on-screen size (min 640px wide/tall, max native base)
+          const fitRatio = Math.min(1, Math.max(0.58, Math.max(box.w / base.w, box.h / base.h)));
+          const targetW = Math.round((base.w * fitRatio) / 2) * 2;
+          const targetH = Math.round((base.h * fitRatio) / 2) * 2;
+
+          if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+          }
+
+          const t0 = performance.now();
+          renderLyricFrame({
+            ctx,
+            width: canvas.width,
+            height: canvas.height,
+            currentTimeSec: mediaTime,
+            durationSec: p.durationSec,
+            title: p.title,
+            artist: p.artist,
+            bpm: p.bpm,
+            lyrics: p.lyrics,
+            style: p.style,
+            timingOffsetMs: p.timingOffsetMs,
+            waveformPeaks: p.waveformPeaks,
+            previewScale: warpActive ? budget.scale : 1,
+            fastSample: warpActive ? budget.fastSample : false,
+          });
+          lastFrameCostMsRef.current = performance.now() - t0;
+        }
+      } catch (err) {
+        console.error('Preview frame render error:', err);
+      } finally {
+        if (!disposed) {
+          rafId = requestAnimationFrame(draw);
+        }
+      }
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [currentTimeRef]);
+
+  const aspectClass =
+    project.aspectRatio === '9:16'
+      ? 'h-full max-h-[660px] aspect-[9/16]'
+      : project.aspectRatio === '4:3'
+        ? 'h-full max-h-[620px] aspect-[4/3]'
+        : project.aspectRatio === '1:1'
+          ? 'h-full max-h-[620px] aspect-square'
+          : 'w-full max-w-[1060px] aspect-video';
+
+  const glowTint =
+    project.style.solidColor && project.style.solidColor.startsWith('#')
+      ? project.style.solidColor
+      : '#330704';
+
+  return (
+    <div
+      ref={containerRef}
+      className="flex-1 min-h-0 w-full flex items-center justify-center p-5 lg:p-8 overflow-hidden relative"
+    >
+      {/* Lightweight zero-blur radial ambient glow behind canvas */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute w-[78%] h-[74%] rounded-full opacity-25"
+        style={{
+          background: `radial-gradient(circle, ${glowTint} 0%, transparent 68%)`,
+        }}
+      />
+      <div
+        className={`${aspectClass} relative rounded-xl overflow-hidden border border-white/10 ring-1 ring-black/40 bg-[#090a0d] flex items-center justify-center`}
+        style={{ boxShadow: '0 28px 90px -24px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255,255,255,0.04)' }}
+      >
+        <canvas
+          ref={canvasRef}
+          data-testid="lyric-preview-canvas"
+          className="w-full h-full object-contain block"
+          aria-label={`Live lyric video preview for ${project.title}`}
+        />
+      </div>
+    </div>
+  );
+});
