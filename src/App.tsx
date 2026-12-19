@@ -41,10 +41,13 @@ import {
   shiftAllLines,
   splitLyricLine,
 } from './utils/lyrics';
-import { extractAudioAndWaveform, generateDemoAmbientWav } from './utils/audioExtract';
-import { decodeForAnalysis, finalizeSyncedLines } from './utils/syncPipeline';
-import { analyzeVocalOnsets, applyRevealLead } from './utils/audioRefine';
-import { getAppliedRevealLead, loadSyncSettings, setAppliedRevealLead, type SyncSettings } from './utils/syncSettings';
+import { extractAudioAndWaveform, encodeAudioSliceToWav, generateDemoAmbientWav } from './utils/audioExtract';
+import {
+  formatFetchErrorMessage,
+  isNetworkFetchError,
+  isRetryableHttpStatus,
+  MAX_TRANSCRIBE_CHUNK_BYTES,
+} from './utils/transcriptionPlan';
 import {
   normalizeProjectStyles,
   patchActiveStyle,
@@ -539,7 +542,12 @@ export default function App() {
             const existing = byId.get(remote.id);
             const normalizedRemote = normalizeProjectStyles(remote) as LyricProject;
             if (!existing || remote.updatedAt > existing.updatedAt + 1500) {
-              byId.set(remote.id, normalizedRemote);
+              // Firestore documents cap lyrics at 300 lines; keep fuller local lyrics (up to 7,500)
+              const keepLocalLyrics = existing && existing.lyrics.length > normalizedRemote.lyrics.length;
+              byId.set(
+                remote.id,
+                keepLocalLyrics ? { ...normalizedRemote, lyrics: existing.lyrics } : normalizedRemote
+              );
               if (remote.id === activeProjectIdRef.current) {
                 lastSavedStampRef.current = `${normalizedRemote.id}:${normalizedRemote.updatedAt}`;
               }
@@ -1286,89 +1294,86 @@ export default function App() {
         throw new Error('Original audio is not stored locally in this browser.');
       }
 
-      // If stored blob is a video file, extract compact wav before sending
+      // Keep upload compact (<= 6 MB) to prevent reverse-proxy drops / "Failed to fetch"
       let uploadBlob = audioBlob;
-      if (audioBlob.type.startsWith('video/')) {
+      let energyHintsPayload: string | undefined;
+      if (audioBlob.type.startsWith('video/') || audioBlob.size > MAX_TRANSCRIBE_CHUNK_BYTES) {
         const file = new File([audioBlob], activeProject.sourceFileName || 'track.mp4', { type: audioBlob.type });
         const extracted = await extractAudioAndWaveform(file);
-        uploadBlob = extracted.extractedWavBlob;
+        energyHintsPayload = JSON.stringify(extracted.energyHints);
+        if (extracted.extractedWavBlob.size > MAX_TRANSCRIBE_CHUNK_BYTES) {
+          const safeRate = Math.max(
+            8000,
+            Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, extracted.durationSec * 2)))
+          );
+          uploadBlob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, extracted.durationSec, safeRate);
+        } else {
+          uploadBlob = extracted.extractedWavBlob;
+        }
       }
 
-      const settings = loadSyncSettings();
-      const form = new FormData();
-      form.append('audio', uploadBlob, 'track.wav');
-      form.append('mimeType', uploadBlob.type || 'audio/wav');
-      form.append('durationSec', String(activeProject.durationSec));
-      form.append('lyricsText', activeProject.lyrics.map((l) => l.text).join('\n'));
-      form.append('quality', settings.quality);
-      // Current timing (minus the baked reveal lead) is the fallback for words the AI misses.
-      const priorLead = getAppliedRevealLead(activeProject.id) / 1000;
-      form.append(
-        'linesJson',
-        JSON.stringify(
-          activeProject.lyrics.map((l) => ({ text: l.text, section: l.section, start: l.start + priorLead, end: l.end + priorLead }))
-        )
-      );
-      if (settings.quality === 'precise' && activeProject.title && !/^untitled/i.test(activeProject.title)) {
-        form.append('titleHint', activeProject.title);
-        if (activeProject.artist && !/^unknown artist$/i.test(activeProject.artist)) form.append('artistHint', activeProject.artist);
-      }
+      const buildRefineForm = () => {
+        const form = new FormData();
+        form.append('audio', uploadBlob, 'track.wav');
+        form.append('mimeType', uploadBlob.type || 'audio/wav');
+        form.append('durationSec', String(activeProject.durationSec));
+        form.append('lyricsText', activeProject.lyrics.map((l) => l.text).join('\n'));
+        if (energyHintsPayload) form.append('energyHints', energyHintsPayload);
+        return form;
+      };
 
-      const resp = await fetch('/api/refine-timing', {
-        method: 'POST',
-        headers: { Accept: 'application/json' },
-        body: form,
-      });
-      const respCt = (resp.headers.get('content-type') || '').toLowerCase();
-      if (respCt.includes('text/html')) {
-        throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
-      }
-      const payload = (await resp.json().catch(() => ({}))) as {
+      let payload: {
         error?: string;
         result?: { lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> };
-        lrclib?: { syncedLyrics?: string | null } | null;
-      };
-      if (!resp.ok || !payload.result?.lines) {
-        throw new Error(payload.error || 'Failed to re-sync lyrics.');
+      } = {};
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const resp = await fetch('/api/refine-timing', {
+            method: 'POST',
+            headers: { Accept: 'application/json' },
+            body: buildRefineForm(),
+          });
+          const respCt = (resp.headers.get('content-type') || '').toLowerCase();
+          if (respCt.includes('text/html')) {
+            throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
+          }
+          payload = (await resp.json().catch(() => ({}))) as typeof payload;
+          if (!resp.ok || !payload.result?.lines) {
+            const err = new Error(payload.error || 'Failed to re-sync lyrics.');
+            if (isRetryableHttpStatus(resp.status) && attempt < 2) {
+              lastErr = err;
+              await new Promise((r) => window.setTimeout(r, 900 * (attempt + 1)));
+              continue;
+            }
+            throw err;
+          }
+          lastErr = undefined;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (isNetworkFetchError(err) && attempt < 2) {
+            await new Promise((r) => window.setTimeout(r, 900 * (attempt + 1)));
+            continue;
+          }
+          throw err;
+        }
       }
-      let analysis = null;
-      if (settings.audioSnap) {
-        const decoded = await decodeForAnalysis(audioBlob);
-        if (decoded) analysis = analyzeVocalOnsets(decoded.samples, decoded.sampleRate);
+      if (lastErr) throw lastErr;
+      if (!payload.result?.lines) {
+        throw new Error('Failed to re-sync lyrics.');
       }
-      const { lines: aligned, report } = finalizeSyncedLines({
-        rawLines: payload.result.lines,
-        durationSec: activeProject.durationSec,
-        lrclib: payload.lrclib,
-        analysis,
-        audioSnap: settings.audioSnap,
-        revealLeadMs: settings.revealLeadMs,
-        previousLines: activeProject.lyrics,
-      });
+
       pushHistory();
+      const aligned = normalizeLyricLines(payload.result.lines, activeProject.durationSec);
       updateActiveProject((p) => ({ ...p, lyrics: aligned }));
-      setAppliedRevealLead(activeProject.id, settings.revealLeadMs);
-      showToast(report.lrcAnchoredLines > 0 ? `Re-synced · ${report.lrcAnchoredLines} lines on LRCLIB timing` : 'Re-synced lyrics');
+      showToast('Re-synced lyrics with AI precision');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to re-sync lyrics.', 'error');
+      showToast(formatFetchErrorMessage(err, 'timing sync service'), 'error');
     } finally {
       setIsRefining(false);
     }
   }, [activeProject, pushHistory, showToast, updateActiveProject]);
-
-  /** Reveal lead changed in the inspector: shift the words by the difference already baked in. */
-  const handleSyncSettingsChange = useCallback(
-    (next: SyncSettings, prev: SyncSettings) => {
-      if (!activeProject || next.revealLeadMs === prev.revealLeadMs) return;
-      const applied = getAppliedRevealLead(activeProject.id);
-      const delta = next.revealLeadMs - applied;
-      if (delta === 0) return;
-      pushHistory();
-      updateActiveProject((p) => ({ ...p, lyrics: applyRevealLead(p.lyrics, delta, p.durationSec) }));
-      setAppliedRevealLead(activeProject.id, next.revealLeadMs);
-    },
-    [activeProject, pushHistory, updateActiveProject]
-  );
 
   const handleDuplicateProject = useCallback(
     async (id: string) => {
@@ -1558,7 +1563,6 @@ export default function App() {
         onUpdateMeta={handleUpdateMeta}
         onOpenImport={handleOpenImport}
         onRefineWithAi={handleTriggerRefine}
-        onSyncSettingsChange={handleSyncSettingsChange}
         onCommitHistory={handleCommitHistory}
         className={className}
       />

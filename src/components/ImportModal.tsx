@@ -12,16 +12,25 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { extractAudioAndWaveform } from '../utils/audioExtract';
-import { createSafeId, formatTimecode } from '../utils/lyrics';
-import { finalizeSyncedLines } from '../utils/syncPipeline';
-import { loadSyncSettings, setAppliedRevealLead } from '../utils/syncSettings';
-import { analyzeVocalOnsets, mixToMono } from '../utils/audioRefine';
+import { encodeAudioSliceToWav, extractAudioAndWaveform } from '../utils/audioExtract';
+import { createSafeId, formatTimecode, MAX_LYRIC_LINES, normalizeLyricLines, snapLinesToAudioOnsets } from '../utils/lyrics';
 import {
   consumeTranscriptionStreamResponse,
   NonSseFallbackError,
   type StreamResultEnvelope,
 } from '../utils/transcribeStream';
+import {
+  buildAudioChunks,
+  formatFetchErrorMessage,
+  isNetworkFetchError,
+  isRetryableHttpStatus,
+  MAX_TRANSCRIBE_CHUNK_BYTES,
+  mergeChunkTranscriptionLines,
+  shouldUseOriginalFileForUpload,
+  sliceEnergyHintsForChunk,
+  type AudioChunkSpec,
+  type RawAlignedLine,
+} from '../utils/transcriptionPlan';
 import type { LyricProject, LyricStyleConfig } from '../types/studio';
 
 interface ImportModalProps {
@@ -231,10 +240,6 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
       if (controller.signal.aborted) return;
 
-      if (extracted.extractedWavBlob.size > 27 * 1024 * 1024) {
-        throw new Error('Extracted audio exceeds the 28 MB limit. Please upload a shorter clip or compressed MP3.');
-      }
-
       const phraseCount = extracted.energyHints?.vocalPhrases?.length ?? 0;
       const onsetCount = extracted.energyHints?.energyOnsets?.length ?? 0;
       updateStep(
@@ -244,41 +249,105 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       );
       setProgress(24);
 
-      const syncSettings = loadSyncSettings();
-      const buildFormPayload = () => {
+      const useOriginalCompressed = shouldUseOriginalFileForUpload({
+        fileName: selectedFile.name,
+        fileType: selectedFile.type,
+        fileSizeBytes: selectedFile.size,
+        extractedWavBytes: extracted.extractedWavBlob.size,
+        durationSec: extracted.durationSec,
+      });
+
+      const chunks: AudioChunkSpec[] = useOriginalCompressed
+        ? [
+            {
+              index: 0,
+              startSec: 0,
+              endSec: extracted.durationSec,
+              coreStartSec: 0,
+              coreEndSec: extracted.durationSec,
+              durationSec: extracted.durationSec,
+            },
+          ]
+        : buildAudioChunks({
+            durationSec: extracted.durationSec,
+            estimatedWavBytes: extracted.extractedWavBlob.size,
+            maxChunkBytes: MAX_TRANSCRIBE_CHUNK_BYTES,
+          });
+
+      const buildChunkFormPayload = (
+        blob: Blob,
+        mimeType: string,
+        chunk: AudioChunkSpec,
+        includeExistingLyrics: boolean
+      ) => {
         const form = new FormData();
-        form.append('audio', extracted.extractedWavBlob, `${selectedFile.name.replace(/\.[^.]+$/, '')}.wav`);
-        form.append('mimeType', 'audio/wav');
-        form.append('durationSec', String(extracted.durationSec));
+        const baseName = selectedFile.name.replace(/\.[^.]+$/, '');
+        const ext = mimeType.includes('mp3') || mimeType.includes('mpeg')
+          ? 'mp3'
+          : mimeType.includes('mp4') || mimeType.includes('m4a')
+            ? 'm4a'
+            : mimeType.includes('ogg')
+              ? 'ogg'
+              : mimeType.includes('webm')
+                ? 'webm'
+                : 'wav';
+        form.append('audio', blob, `${baseName}${chunks.length > 1 ? `_part${chunk.index + 1}` : ''}.${ext}`);
+        form.append('mimeType', mimeType);
+        form.append('durationSec', String(chunk.durationSec));
         form.append('fileName', selectedFile.name);
-        form.append('quality', syncSettings.quality);
         if (titleHint.trim()) form.append('titleHint', titleHint.trim());
         if (artistHint.trim()) form.append('artistHint', artistHint.trim());
         if (languageHint.trim()) form.append('languageHint', languageHint.trim());
-        if (existingLyrics.trim()) form.append('existingLyrics', existingLyrics.trim());
-        if (extracted.energyHints) {
-          form.append('energyHints', JSON.stringify(extracted.energyHints));
+        if (includeExistingLyrics && existingLyrics.trim()) {
+          form.append('existingLyrics', existingLyrics.trim());
+        }
+        const chunkHints =
+          chunks.length > 1
+            ? sliceEnergyHintsForChunk(extracted.energyHints, chunk.startSec, chunk.endSec)
+            : extracted.energyHints;
+        if (chunkHints) {
+          form.append('energyHints', JSON.stringify(chunkHints));
         }
         return form;
       };
 
-      const handleSseEvent = (eventName: string, data: Record<string, unknown>) => {
+      const sleepAbortable = (ms: number) =>
+        new Promise<void>((resolve) => {
+          const timer = window.setTimeout(resolve, ms);
+          controller.signal.addEventListener(
+            'abort',
+            () => {
+              window.clearTimeout(timer);
+              resolve();
+            },
+            { once: true }
+          );
+        });
+
+      const mapChunkProgress = (chunkIdx: number, localPct: number) => {
+        const span = 72 / Math.max(1, chunks.length);
+        const mapped = Math.round(24 + chunkIdx * span + (Math.max(0, Math.min(100, localPct)) / 100) * span);
+        setProgress((p) => Math.max(p, Math.min(97, mapped)));
+      };
+
+      const makeSseHandler = (chunkIdx: number) => (eventName: string, data: Record<string, unknown>) => {
+        const partPrefix = chunks.length > 1 ? `Part ${chunkIdx + 1}/${chunks.length}: ` : '';
         if (eventName === 'stage') {
           const step = data.step as AgentStepId | undefined;
           const status = data.status as AgentStepStatus | undefined;
           const label = typeof data.label === 'string' ? data.label : '';
           const nextProg = typeof data.progress === 'number' ? data.progress : undefined;
           if (step && status) {
-            updateStep(step, status, label || undefined);
+            updateStep(step, status, label ? `${partPrefix}${label}` : undefined);
           }
-          if (label) setStageLabel(label);
-          if (nextProg !== undefined) setProgress((p) => Math.max(p, Math.min(100, nextProg)));
+          if (label) setStageLabel(`${partPrefix}${label}`);
+          if (nextProg !== undefined) mapChunkProgress(chunkIdx, nextProg);
         } else if (eventName === 'progress') {
           const nextProg = typeof data.progress === 'number' ? data.progress : undefined;
-          if (nextProg !== undefined) setProgress((p) => Math.max(p, Math.min(100, nextProg)));
+          if (nextProg !== undefined) mapChunkProgress(chunkIdx, nextProg);
         } else if (eventName === 'draft_text') {
           if (typeof data.snippet === 'string') setDraftSnippet(data.snippet);
-          if (typeof data.lineCount === 'number') setDraftLineCount(data.lineCount);
+          if (typeof data.lineCount === 'number') setDraftLineCount((prev) => (chunkIdx === 0 ? data.lineCount as number : prev + (data.lineCount as number)));
         } else if (eventName === 'thought') {
           if (typeof data.text === 'string' && data.text.length > 0) {
             setThoughtText((prev) => `${prev}${data.text}`);
@@ -309,92 +378,186 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         }
       };
 
-      const runUnaryFallback = async (): Promise<StreamResultEnvelope> => {
-        updateStep('transcribe', 'active', 'Transcribing & syncing via direct pass');
-        updateStep('search', 'skipped', 'Skipped in direct sync mode');
-        updateStep('align', 'active', 'Timing lyrics to vocal onsets');
-        setStageLabel('Transcribing and timing lyrics…');
-        setProgress((p) => Math.max(p, 56));
+      const transcribeChunkWithFallback = async (
+        blob: Blob,
+        mimeType: string,
+        chunk: AudioChunkSpec
+      ): Promise<StreamResultEnvelope> => {
+        const partPrefix = chunks.length > 1 ? `Part ${chunk.index + 1}/${chunks.length}: ` : '';
+        const includeExistingLyrics = chunks.length === 1;
 
-        const fallbackResp = await fetch('/api/transcribe', {
-          method: 'POST',
-          headers: { Accept: 'application/json' },
-          body: buildFormPayload(),
-          signal: controller.signal,
-        });
+        const runUnaryAttempt = async (): Promise<StreamResultEnvelope> => {
+          updateStep('transcribe', 'active', `${partPrefix}Transcribing & syncing via direct pass`);
+          updateStep('align', 'active', `${partPrefix}Timing lyrics to vocal onsets`);
+          setStageLabel(`${partPrefix}Transcribing and timing lyrics…`);
+          mapChunkProgress(chunk.index, 56);
 
-        const fbCt = (fallbackResp.headers.get('content-type') || '').toLowerCase();
-        if (fbCt.includes('text/html')) {
-          throw new Error(
-            'Your session returned a web page instead of the transcription API. Please refresh the page and try again.'
-          );
+          let lastErr: unknown;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+            try {
+              const fallbackResp = await fetch('/api/transcribe', {
+                method: 'POST',
+                headers: { Accept: 'application/json' },
+                body: buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
+                signal: controller.signal,
+              });
+
+              const fbCt = (fallbackResp.headers.get('content-type') || '').toLowerCase();
+              if (fbCt.includes('text/html')) {
+                throw new Error(
+                  'Your session returned a web page instead of the transcription API. Please refresh the page and try again.'
+                );
+              }
+
+              const payload = (await fallbackResp.json().catch(() => null)) as
+                | (StreamResultEnvelope & { error?: string })
+                | null;
+
+              if (!fallbackResp.ok) {
+                const err = new Error(
+                  payload?.error || `AI transcription failed (HTTP ${fallbackResp.status}). Please try again.`
+                );
+                if (isRetryableHttpStatus(fallbackResp.status) && attempt < 2) {
+                  lastErr = err;
+                  setStageLabel(`${partPrefix}Retrying connection (${attempt + 2}/3)…`);
+                  await sleepAbortable(900 * (attempt + 1));
+                  continue;
+                }
+                throw err;
+              }
+
+              if (!payload?.result) {
+                throw new Error('The transcription service returned an empty result. Please try again.');
+              }
+
+              updateStep('transcribe', 'done', `${partPrefix}Vocal transcript complete`);
+              updateStep('align', 'done', `${partPrefix}Precision word-level timing complete`);
+              return payload;
+            } catch (err) {
+              if (controller.signal.aborted) throw err;
+              lastErr = err;
+              if (isNetworkFetchError(err) && attempt < 2) {
+                setStageLabel(`${partPrefix}Connection interrupted — retrying (${attempt + 2}/3)…`);
+                await sleepAbortable(900 * (attempt + 1));
+                continue;
+              }
+              throw err;
+            }
+          }
+          throw lastErr;
+        };
+
+        // Attempt streaming endpoint first, falling back to unary /api/transcribe on SSE, proxy, or network fetch drops
+        for (let streamAttempt = 0; streamAttempt < 2; streamAttempt++) {
+          if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+          try {
+            const resp = await fetch('/api/transcribe-stream', {
+              method: 'POST',
+              headers: { Accept: 'text/event-stream, application/json' },
+              body: buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
+              signal: controller.signal,
+            });
+
+            if (!resp.ok) {
+              const errCt = (resp.headers.get('content-type') || '').toLowerCase();
+              if (
+                resp.status === 404 ||
+                resp.status === 405 ||
+                resp.status === 501 ||
+                isRetryableHttpStatus(resp.status) ||
+                errCt.includes('text/html')
+              ) {
+                return await runUnaryAttempt();
+              }
+              const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
+              throw new Error(errPayload.error || `AI transcription failed (HTTP ${resp.status}). Please try again.`);
+            }
+
+            return await consumeTranscriptionStreamResponse(resp, makeSseHandler(chunk.index));
+          } catch (streamErr) {
+            if (controller.signal.aborted) throw streamErr;
+            if (streamErr instanceof NonSseFallbackError) {
+              return await runUnaryAttempt();
+            }
+            if (isNetworkFetchError(streamErr)) {
+              if (streamAttempt === 0) {
+                setStageLabel(`${partPrefix}Reconnecting to transcription service…`);
+                await sleepAbortable(700);
+                continue;
+              }
+              return await runUnaryAttempt();
+            }
+            throw streamErr;
+          }
         }
 
-        const payload = (await fallbackResp.json().catch(() => null)) as
-          | (StreamResultEnvelope & { error?: string })
-          | null;
-
-        if (!fallbackResp.ok) {
-          throw new Error(
-            payload?.error || `AI transcription failed (HTTP ${fallbackResp.status}). Please try again.`
-          );
-        }
-
-        if (!payload?.result) {
-          throw new Error('The transcription service returned an empty result. Please try again.');
-        }
-
-        updateStep('transcribe', 'done', 'Vocal transcript complete');
-        updateStep('align', 'done', 'Precision word-level timing complete');
-        return payload;
+        return await runUnaryAttempt();
       };
 
-      let finalStreamResult: StreamResultEnvelope;
-      try {
-        const resp = await fetch('/api/transcribe-stream', {
-          method: 'POST',
-          headers: { Accept: 'text/event-stream, application/json' },
-          body: buildFormPayload(),
-          signal: controller.signal,
-        });
+      const chunkOutputs: Array<{ chunk: AudioChunkSpec; lines: RawAlignedLine[] }> = [];
+      let bestMeta: StreamResultEnvelope['result'] | undefined;
 
-        if (!resp.ok) {
-          const errCt = (resp.headers.get('content-type') || '').toLowerCase();
-          if (resp.status === 404 || resp.status === 405 || resp.status === 501 || errCt.includes('text/html')) {
-            finalStreamResult = await runUnaryFallback();
-          } else {
-            const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
-            throw new Error(errPayload.error || `AI transcription failed (HTTP ${resp.status}). Please try again.`);
-          }
-        } else {
-          finalStreamResult = await consumeTranscriptionStreamResponse(resp, handleSseEvent);
-        }
-      } catch (streamErr) {
+      for (const chunk of chunks) {
         if (controller.signal.aborted) return;
-        if (streamErr instanceof NonSseFallbackError) {
-          finalStreamResult = await runUnaryFallback();
+
+        let uploadBlob: Blob;
+        let uploadMime: string;
+        if (useOriginalCompressed) {
+          uploadBlob = selectedFile;
+          uploadMime = selectedFile.type || 'audio/mp3';
+        } else if (chunks.length === 1 && extracted.extractedWavBlob.size <= MAX_TRANSCRIBE_CHUNK_BYTES) {
+          uploadBlob = extracted.extractedWavBlob;
+          uploadMime = 'audio/wav';
         } else {
-          throw streamErr;
+          setStageLabel(
+            chunks.length > 1
+              ? `Preparing part ${chunk.index + 1} of ${chunks.length}…`
+              : 'Optimizing audio for reliable upload…'
+          );
+          const safeRate = Math.max(
+            8000,
+            Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, chunk.durationSec * 2)))
+          );
+          uploadBlob = await encodeAudioSliceToWav(extracted.audioBuffer, chunk.startSec, chunk.endSec, safeRate);
+          uploadMime = 'audio/wav';
         }
+
+        if (controller.signal.aborted) return;
+
+        const env = await transcribeChunkWithFallback(uploadBlob, uploadMime, chunk);
+        if (!env?.result) {
+          throw new Error('The AI stream ended without returning synced lyrics. Please try again.');
+        }
+
+        if (!bestMeta || (env.result.isIdentified && !bestMeta.isIdentified)) {
+          bestMeta = env.result;
+        }
+        chunkOutputs.push({
+          chunk,
+          lines: (env.result.lines || []) as RawAlignedLine[],
+        });
       }
 
-      if (!finalStreamResult || !finalStreamResult.result) {
-        throw new Error('The AI stream ended without returning synced lyrics. Please try again.');
-      }
+      if (controller.signal.aborted) return;
 
-      const res = finalStreamResult.result;
-      // Repair the AI timing, anchor lines on LRCLIB's human timing when the song was found,
-      // optionally snap to vocal onsets, then apply the reveal lead.
-      const { lines: cleanedLines } = finalizeSyncedLines({
-        rawLines: res.lines || [],
-        durationSec: extracted.durationSec,
-        lrclib: finalStreamResult.lrclib,
-        analysis: syncSettings.audioSnap
-          ? analyzeVocalOnsets(mixToMono(extracted.audioBuffer), extracted.audioBuffer.sampleRate)
-          : null,
-        audioSnap: syncSettings.audioSnap,
-        revealLeadMs: syncSettings.revealLeadMs,
-      });
+      const mergedLines =
+        chunkOutputs.length === 1
+          ? (chunkOutputs[0].lines || []).slice(0, MAX_LYRIC_LINES)
+          : mergeChunkTranscriptionLines(chunkOutputs, extracted.durationSec, MAX_LYRIC_LINES);
+
+      const res = bestMeta || {};
+      const normalizedLines = normalizeLyricLines(mergedLines, extracted.durationSec);
+      const cleanedLines =
+        extracted.energyHints?.energyOnsets?.length || extracted.energyHints?.vocalPhrases?.length
+          ? snapLinesToAudioOnsets(
+              normalizedLines,
+              extracted.energyHints.energyOnsets || [],
+              extracted.durationSec,
+              0.12,
+              extracted.energyHints.vocalPhrases
+            )
+          : normalizedLines;
 
       const wordCount = cleanedLines.reduce(
         (sum, ln) => sum + (ln.words?.length || ln.text.trim().split(/\s+/).filter(Boolean).length),
@@ -433,12 +596,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         updatedAt: now,
       };
 
-      setAppliedRevealLead(newProject.id, syncSettings.revealLeadMs);
-      updateStep(
-        'align',
-        'done',
-        `${cleanedLines.length} lines · ${wordCount} words synced${finalStreamResult.lrclib?.syncedLyrics ? ' · LRCLIB line timing' : ''}`
-      );
+      updateStep('align', 'done', `${cleanedLines.length} lines · ${wordCount} words synced`);
       setProgress(100);
       setStageLabel('Ready to open in Studio');
       setIsProcessing(false);
@@ -455,7 +613,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       abortRef.current = null;
       setProgress(0);
       setStageLabel('');
-      setError(err instanceof Error ? err.message : 'Unable to process media file.');
+      setError(formatFetchErrorMessage(err, 'transcription service'));
     }
   };
 

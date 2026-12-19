@@ -10,7 +10,12 @@ import type {
   WatermarkPosition,
 } from '../types/studio';
 
-export const MAX_LYRIC_LINES = 300;
+export const MAX_LYRIC_LINES = 7500;
+export const MAX_WORDS_PER_LINE = 1000;
+export const MAX_LINE_TEXT_LENGTH = 8000;
+export const CLOUD_MAX_LYRIC_LINES = 300;
+export const CLOUD_MAX_WORDS_PER_LINE = 40;
+export const CLOUD_MAX_LINE_TEXT_LENGTH = 320;
 export const MAX_WAVEFORM_PEAKS = 240;
 export const MAX_ID_LENGTH = 128;
 export const MAX_TITLE_LENGTH = 160;
@@ -284,7 +289,7 @@ export function normalizeLyricLines(
     .slice(0, MAX_LYRIC_LINES)
     .map((line, index) => ({
       id: line.id && /^[a-zA-Z0-9_-]{1,128}$/.test(line.id) ? line.id : createSafeId(`ln${index}`),
-      text: String(line.text ?? '').trim().slice(0, 320),
+      text: String(line.text ?? '').trim().slice(0, MAX_LINE_TEXT_LENGTH),
       section: line.section ? String(line.section).trim().slice(0, 48) : undefined,
       start: Number.isFinite(Number(line.start)) ? Number(line.start) : index * 3,
       end: Number.isFinite(Number(line.end)) ? Number(line.end) : index * 3 + 2.8,
@@ -1121,13 +1126,13 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
   // Each style's own settings ride inside the style map (Firestore rules accept any style map value).
   safeStyle.styleSettings = packStyleSettingsForCloud(project.styleSettings, project.style.animationStyle, cleanStyle);
 
-  const boundedLyrics = project.lyrics.slice(0, MAX_LYRIC_LINES).map((line) => ({
+  const boundedLyrics = project.lyrics.slice(0, CLOUD_MAX_LYRIC_LINES).map((line) => ({
     id: line.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'ln',
-    text: line.text.slice(0, 320),
+    text: line.text.slice(0, CLOUD_MAX_LINE_TEXT_LENGTH),
     ...(line.section ? { section: line.section.slice(0, 48) } : {}),
     start: Number(clamp(line.start, 0, 7200).toFixed(3)),
     end: Number(clamp(line.end, 0, 7200).toFixed(3)),
-    words: (line.words || []).slice(0, 40).map((w) => ({
+    words: (line.words || []).slice(0, CLOUD_MAX_WORDS_PER_LINE).map((w) => ({
       text: String(w.text || '').slice(0, 64),
       start: Number(clamp(w.start, 0, 7200).toFixed(3)),
       end: Number(clamp(w.end, 0, 7200).toFixed(3)),

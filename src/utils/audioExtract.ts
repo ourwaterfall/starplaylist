@@ -55,6 +55,31 @@ function encodeMonoWav(samples: Float32Array, sampleRate: number): Blob {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+/**
+ * Renders a compact mono PCM WAV for a specific `[startSec, endSec]` window of
+ * a decoded AudioBuffer so long tracks can be uploaded in small, reliable chunks.
+ */
+export async function encodeAudioSliceToWav(
+  decoded: AudioBuffer,
+  startSec: number,
+  endSec: number,
+  targetRate = 12000
+): Promise<Blob> {
+  const safeStart = Math.max(0, Math.min(decoded.duration - 0.1, startSec));
+  const safeEnd = Math.max(safeStart + 0.1, Math.min(decoded.duration, endSec));
+  const sliceDur = safeEnd - safeStart;
+  const safeRate = Math.max(8000, Math.min(16000, Math.round(targetRate)));
+  const frameCount = Math.max(1, Math.ceil(sliceDur * safeRate));
+
+  const offline = new OfflineAudioContext(1, frameCount, safeRate);
+  const source = offline.createBufferSource();
+  source.buffer = decoded;
+  source.connect(offline.destination);
+  source.start(0, safeStart, sliceDur);
+  const rendered = await offline.startRendering();
+  return encodeMonoWav(rendered.getChannelData(0), safeRate);
+}
+
 export function extractWaveformPeaks(buffer: AudioBuffer, peakCount = 180): number[] {
   const safeCount = Math.min(MAX_WAVEFORM_PEAKS, Math.max(40, peakCount));
   const channel0 = buffer.getChannelData(0);
@@ -263,7 +288,7 @@ export function analyzeAudioEnergyHints(buffer: AudioBuffer): AudioEnergyHints {
   }
   const vocalPhrases = mergedPhrases
     .filter((seg) => seg.end - seg.start >= 0.15)
-    .slice(0, 60);
+    .slice(0, 1500);
 
   // Detect quiet/instrumental breaks >= 0.6s
   const silenceGaps: Array<{ start: number; end: number }> = [];
@@ -302,11 +327,11 @@ export function analyzeAudioEnergyHints(buffer: AudioBuffer): AudioEnergyHints {
     }
   }
 
-  // Keep strongest peaks spaced at least 0.18s apart, capped to 140 high-resolution markers
+  // Keep strongest peaks spaced at least 0.18s apart, capped to 3500 markers (25x boost)
   rawOnsets.sort((a, b) => b.strength - a.strength);
   const kept: number[] = [];
   for (const cand of rawOnsets) {
-    if (kept.length >= 140) break;
+    if (kept.length >= 3500) break;
     if (kept.every((existing) => Math.abs(existing - cand.t) >= 0.18)) {
       kept.push(cand.t);
     }
@@ -316,7 +341,7 @@ export function analyzeAudioEnergyHints(buffer: AudioBuffer): AudioEnergyHints {
   return {
     firstActiveSec,
     lastActiveSec,
-    silenceGaps: silenceGaps.slice(0, 28),
+    silenceGaps: silenceGaps.slice(0, 700),
     energyOnsets: kept,
     vocalPhrases,
     onsetResolutionMs: 25,

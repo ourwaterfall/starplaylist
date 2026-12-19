@@ -26,6 +26,7 @@ import {
   computeMotionBlurTrail,
   shouldShowWatermark,
   resolveWatermarkPosition,
+  CLOUD_MAX_LYRIC_LINES,
   MAX_LYRIC_LINES,
   MAX_WAVEFORM_PEAKS,
 } from './lyrics';
@@ -169,8 +170,9 @@ test('exports valid SRT, VTT, LRC, and Enhanced LRC', () => {
   assert.match(elrc, /\[00:05\.00\]<00:05\.00>Midnight/);
 });
 
-test('sanitizes project payloads to enforce Firestore boundaries', () => {
-  const hugeLyrics = Array.from({ length: MAX_LYRIC_LINES + 50 }, (_, i) => ({
+test('sanitizes project payloads to enforce Firestore boundaries while keeping 25x local limit', () => {
+  assert.equal(MAX_LYRIC_LINES, 7500);
+  const hugeLyrics = Array.from({ length: CLOUD_MAX_LYRIC_LINES + 50 }, (_, i) => ({
     id: `ln_${i}`,
     text: `Line ${i}`,
     start: i,
@@ -204,7 +206,7 @@ test('sanitizes project payloads to enforce Firestore boundaries', () => {
   assert.equal(clean.ownerId, 'user_123');
   assert.equal(clean.title.length, 160);
   assert.equal(clean.artist.length, 160);
-  assert.equal(clean.lyrics.length, MAX_LYRIC_LINES);
+  assert.equal(clean.lyrics.length, CLOUD_MAX_LYRIC_LINES);
   assert.equal(clean.waveformPeaks.length, MAX_WAVEFORM_PEAKS);
   assert.equal(clean.style.backdropMode, 'image');
   assert.equal(clean.style.customBackdropDataUrl, undefined);
