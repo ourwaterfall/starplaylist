@@ -106,6 +106,8 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
     } catch {
       // ignore if pointer capture already released
     }
+    // Touch has no hover: drop the time badge once the finger lifts.
+    if (e.pointerType !== 'mouse') updateHoverBadge(null);
     if (isDraggingRef.current) {
       isDraggingRef.current = false;
       setIsDragging(false);
@@ -119,11 +121,11 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
   return (
     <section
       aria-label="Smooth playback timeline scrubber"
-      className="px-5 py-3 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center gap-4 select-none"
+      className="px-3 lg:px-5 py-2 lg:py-3 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center gap-2.5 lg:gap-4 select-none"
     >
       <span
         ref={timeLabelRef}
-        className="font-mono-time text-[11px] text-[var(--text-primary)] tabular-nums w-12 shrink-0"
+        className="font-mono-time text-[10px] lg:text-[11px] text-[var(--text-primary)] tabular-nums w-11 lg:w-12 shrink-0"
       >
         {formatTimecode(currentTimeRef.current, true)}
       </span>
@@ -157,7 +159,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
         onPointerLeave={() => {
           if (!isDraggingRef.current) updateHoverBadge(null);
         }}
-        className="flex-1 h-8 flex items-center relative cursor-pointer group focus:outline-none"
+        className="flex-1 min-w-0 h-11 lg:h-8 flex items-center relative cursor-pointer group focus:outline-none touch-none"
       >
         {/* Smooth hover timestamp tooltip updated directly via ref */}
         <div
@@ -223,12 +225,12 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
           ref={thumbRef}
           style={{ left: `${initialPct}%` }}
           className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--text-primary)] ring-2 ring-[var(--accent)] shadow-md pointer-events-none transition-transform duration-100 z-20 ${
-            isDragging ? 'w-4 h-4 scale-110' : 'w-3 h-3 group-hover:scale-125'
+            isDragging ? 'w-5 h-5 lg:w-4 lg:h-4 scale-110' : 'w-4 h-4 lg:w-3 lg:h-3 group-hover:scale-125'
           }`}
         />
       </div>
 
-      <span className="font-mono-time text-[11px] text-[var(--text-muted)] tabular-nums w-12 text-right shrink-0">
+      <span className="font-mono-time text-[10px] lg:text-[11px] text-[var(--text-muted)] tabular-nums w-11 lg:w-12 text-right shrink-0">
         {formatTimecode(safeDuration, true)}
       </span>
     </section>

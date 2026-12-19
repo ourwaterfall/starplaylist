@@ -35,7 +35,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   return (
     <main className="flex-1 overflow-y-auto studio-scroll">
-      <div className="max-w-4xl mx-auto px-6 py-8 space-y-10">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-10">
         <div className="pb-6 border-b border-[var(--border-subtle)]">
           <h1 className="text-2xl font-semibold tracking-tight">Settings & Themes</h1>
           <p className="text-sm text-[var(--text-muted)] mt-1">

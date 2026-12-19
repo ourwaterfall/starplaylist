@@ -9,6 +9,8 @@ interface PreviewCanvasProps {
   isPlaying: boolean;
   backdropVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
   canvasExportRef: React.MutableRefObject<HTMLCanvasElement | null>;
+  /** Phone layout: size the monitor by the aspect ratio instead of filling the stage. */
+  compact?: boolean;
 }
 
 const ASPECT_BASE: Record<LyricProject['aspectRatio'], { w: number; h: number }> = {
@@ -22,7 +24,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   project,
   currentTimeRef,
   isPlaying,
+  backdropVideoRef,
   canvasExportRef,
+  compact = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -33,6 +37,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   const lastFrameCostMsRef = useRef<number>(0);
   const lastDrawTimestampRef = useRef<number>(0);
   const displayBoxRef = useRef<{ w: number; h: number }>({ w: 1280, h: 720 });
+  const lastBgReadyRef = useRef<boolean>(false);
 
   projectRef.current = project;
   isPlayingRef.current = isPlaying;
@@ -68,6 +73,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     Promise.allSettled([
       document.fonts.load('400 48px "Coolvetica"'),
       document.fonts.load('400 96px "Coolvetica"'),
+      document.fonts.load('400 48px "Archivo Narrow"'),
+      document.fonts.load('500 48px "Cadence Narrow"'),
     ]).then(() => {
       if (active) dirtyRef.current = true;
     });
@@ -108,6 +115,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
           budget.minFrameIntervalMs <= 0 ||
           now - lastDrawTimestampRef.current >= budget.minFrameIntervalMs;
 
+        // ilham v1 draws the backdrop video: redraw once its first frame becomes available
+        const bgVideo = backdropVideoRef.current;
+        const bgReady = Boolean(bgVideo && bgVideo.readyState >= 2 && bgVideo.videoWidth > 0);
+        if (bgReady !== lastBgReadyRef.current) {
+          lastBgReadyRef.current = bgReady;
+          dirtyRef.current = true;
+        }
+
         const shouldRenderNow =
           dirtyRef.current ||
           (playing && frameIntervalElapsed) ||
@@ -146,6 +161,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
             waveformPeaks: p.waveformPeaks,
             previewScale: warpActive ? budget.scale : 1,
             fastSample: warpActive ? budget.fastSample : false,
+            backdropVideo: bgVideo,
           });
           lastFrameCostMsRef.current = performance.now() - t0;
         }
@@ -163,7 +179,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       disposed = true;
       cancelAnimationFrame(rafId);
     };
-  }, [currentTimeRef]);
+  }, [currentTimeRef, backdropVideoRef]);
 
   const aspectClass =
     project.aspectRatio === '9:16'
@@ -178,6 +194,30 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     project.style.solidColor && project.style.solidColor.startsWith('#')
       ? project.style.solidColor
       : '#330704';
+
+  if (compact) {
+    const base = ASPECT_BASE[project.aspectRatio] || ASPECT_BASE['16:9'];
+    const stageVars = {
+      '--stage-ratio': String(base.w / base.h),
+      '--stage-max-h': project.aspectRatio === '9:16' ? '46dvh' : '40dvh',
+    } as React.CSSProperties;
+    return (
+      <div
+        ref={containerRef}
+        className="w-full shrink-0 flex items-center justify-center px-3 pt-2 pb-2 relative"
+        style={stageVars}
+      >
+        <div className="mobile-preview-box relative rounded-lg overflow-hidden border border-white/10 bg-[#090a0d]">
+          <canvas
+            ref={canvasRef}
+            data-testid="lyric-preview-canvas"
+            className="w-full h-full block"
+            aria-label={`Live lyric video preview for ${project.title}`}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
