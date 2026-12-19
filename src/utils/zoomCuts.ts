@@ -16,16 +16,22 @@
  *    Photo/scene changes are hard cuts hidden inside that blur (scene changes every ~1.7 s).
  *  - A slight keyframed roll per segment (median |1.6|°/s, up to ±3° on a segment), constant rate.
  *  - Handheld residual translation ~0.1–0.2 % of the frame per frame.
- *  - On a long held note ("OOOHHHH") the zoom-out continues BELOW cover: the picture shrinks
- *    to ~0.6x and black bars open around it, then the next word cuts back in.
- *  - Clips open from black (~0.3 s) and close by shrinking into a small box and fading (~0.4 s).
+ *  - On a long held note ("OOOHHHH") the reference shrinks the picture below cover; we do NOT
+ *    copy that (the picture's edges must never show). A held note is one long, slow, gentle
+ *    push-in instead (1.0x → ~1.12x, easing out), so the note still "rests" but stays full-frame.
+ *  - Clips open from black (~0.3 s) and close with a fade to black (~0.45 s); the picture keeps
+ *    covering the frame throughout (no shrink-to-a-box).
+ *
+ * The renderer applies the exact cover constraint (coverFit.ts) after all of these motion terms,
+ * so whatever the roll, wander, zoom, photo shape or frame aspect, the frame stays inside the
+ * picture: zoom-outs bottom out at the cover scale and the wander is clamped to the picture.
  *
  * Everything is a pure function of the media time, so preview and export are frame-identical.
  */
 import type { LyricLine } from '../types/studio';
 import { fbm } from './cameraMotion';
 
-export type ZoomKind = 'in' | 'out' | 'shrink';
+export type ZoomKind = 'in' | 'out' | 'hold';
 
 export interface ZoomSegment {
   start: number;
@@ -42,7 +48,7 @@ export interface ZoomSegment {
 }
 
 export interface ZoomCam {
-  /** Scale relative to "cover" (1 = fills the frame exactly; < 1 shows black bars). */
+  /** Scale relative to axis-aligned "cover" (always ≥ 1; the renderer raises it further for roll). */
   zoom: number;
   /** Offset as a fraction of min(frame width, height). */
   dx: number;
@@ -59,8 +65,10 @@ export interface ZoomCam {
 /** Measured zoom range of a segment. */
 export const ZOOM_HIGH = 2.3;
 export const ZOOM_LOW = 1.0;
-/** Held-note shrink target (below cover). */
-export const ZOOM_SHRINK = 0.62;
+/** Held-note slow push-in target (stays above cover: the picture never shrinks). */
+export const ZOOM_HOLD = 1.12;
+/** Floor of every zoom: a hair above cover so the handheld wander has room to move. */
+export const ZOOM_FLOOR = 1.02;
 /** Fast–slow–fast shape: speed at the ends / speed in the middle = (1+a)/(1-a) ≈ 5.7. */
 export const ZOOM_EASE_A = 0.7;
 /** Segment length limits (s). */
@@ -117,7 +125,7 @@ const isHeld = (w: TimelineWord) => /([A-Za-z])\1{2,}/.test(w.text) || (w.end - 
 /**
  * Segment timeline for the whole clip: boundaries on sung words (≥ SEG_MIN_SEC apart), long
  * gaps split evenly (≤ SEG_MAX_SEC), direction alternating like the reference (in after out,
- * then out 60 % / in 40 %), shrink on held notes, photo changes at most every PHOTO_MIN_HOLD_SEC.
+ * then out 60 % / in 40 %), a slow push-in on held notes, photo changes at most every PHOTO_MIN_HOLD_SEC.
  */
 export function computeZoomTimeline(
   lines: Pick<LyricLine, 'start' | 'end' | 'text' | 'words'>[],
@@ -148,7 +156,7 @@ export function computeZoomTimeline(
     const a = bounds[i];
     const b = bounds[i + 1];
     all.push(a);
-    // A held note keeps one long shrinking shot for its whole length (reference "OOOHHHH").
+    // A held note keeps one long slow push-in shot for its whole length (reference "OOOHHHH").
     if (held.some((h) => Math.abs(h.start - a) < 0.06 && h.end >= b - 0.06)) continue;
     const n = Math.ceil((b - a) / SEG_MAX_SEC);
     if (b - a > SEG_MAX_SEC) for (let k = 1; k < n; k++) all.push(a + ((b - a) * k) / n);
@@ -168,8 +176,8 @@ export function computeZoomTimeline(
     if (i === 0) kind = 'out';
     else if (prevKind !== 'in') kind = 'in';
     else kind = r < 0.6 ? 'out' : 'in';
-    // A held note that starts within this segment's first third (or rings across it) shrinks it.
-    if (held.some((h) => h.start >= start - 0.05 && h.start < start + (end - start) * 0.34 && h.end - start > 0.6)) kind = 'shrink';
+    // A held note that starts within this segment's first third (or rings across it) holds it.
+    if (held.some((h) => h.start >= start - 0.05 && h.start < start + (end - start) * 0.34 && h.end - start > 0.6)) kind = 'hold';
     let cut = false;
     if (i > 0 && n > 1 && start - photoSince >= PHOTO_MIN_HOLD_SEC) {
       photo = (photo + 1) % n;
@@ -199,12 +207,12 @@ export function findZoomSegment(segs: ZoomSegment[], t: number): number {
 function zoomRange(kind: ZoomKind): [number, number] {
   if (kind === 'in') return [Math.log(ZOOM_LOW), Math.log(ZOOM_HIGH)];
   if (kind === 'out') return [Math.log(ZOOM_HIGH), Math.log(ZOOM_LOW)];
-  return [Math.log(ZOOM_LOW), Math.log(ZOOM_SHRINK)];
+  return [Math.log(ZOOM_LOW), Math.log(ZOOM_HOLD)];
 }
 
 /**
  * Camera for segment `seg` at time t. `durationSec` drives the fade-in / outro.
- * Shrink segments ease out (no end spike) so the held note rests on the small picture.
+ * Held-note segments push in slowly and ease out (no end spike), always full-frame.
  */
 export function computeZoomCam(seg: ZoomSegment, t: number, durationSec: number, aspect = 4 / 3, clipFades = true): ZoomCam {
   const len = Math.max(0.05, seg.end - seg.start);
@@ -212,8 +220,8 @@ export function computeZoomCam(seg: ZoomSegment, t: number, durationSec: number,
   const [l0, l1] = zoomRange(seg.kind);
   let g: number;
   let gs: number;
-  if (seg.kind === 'shrink') {
-    // Fast start, then settles (the held note rests on the small picture).
+  if (seg.kind === 'hold') {
+    // Gentle push-in that settles (the held note rests, the picture keeps filling the frame).
     g = 1 - Math.pow(1 - u, 2.2);
     gs = 2.2 * Math.pow(1 - u, 1.2);
   } else {
@@ -225,33 +233,28 @@ export function computeZoomCam(seg: ZoomSegment, t: number, durationSec: number,
   const rot = seg.roll * u;
   // Handheld residual: slow wander + a little high-frequency shake (fractions of min dim).
   const s = seg.shot * 13 + 7;
-  let dx = fbm(t * 1.1, s) * 0.012 + fbm(t * 6.5, s + 3) * 0.0035;
-  let dy = fbm(t * 0.95, s + 1) * 0.01 + fbm(t * 7.3, s + 4) * 0.0035;
+  const dx = fbm(t * 1.1, s) * 0.012 + fbm(t * 6.5, s + 3) * 0.0035;
+  const dy = fbm(t * 0.95, s + 1) * 0.01 + fbm(t * 7.3, s + 4) * 0.0035;
   // Radial blur: speed spikes + an explicit bump right around the boundary.
   const toStart = t - seg.start;
   const toEnd = seg.end - t;
   const near = Math.min(toStart, toEnd);
   const bump = seg.shot > 0 || toEnd < toStart ? clamp01(1 - near / BOUNDARY_BLUR_SEC) : 0;
   let blur = Math.max(clamp01((Math.abs(speed) - 1.2) / 3.2), bump * bump * 0.9);
-  if (seg.kind === 'shrink' && toEnd >= toStart) blur = Math.max(blur * 0.6, 0);
+  if (seg.kind === 'hold' && toEnd >= toStart) blur = Math.max(blur * 0.6, 0);
   let fade = 1;
   if (clipFades && t < FADE_IN_SEC) fade = clamp01(t / FADE_IN_SEC);
   if (clipFades && durationSec > 2 && t > durationSec - OUTRO_SEC) {
     const k = clamp01((t - (durationSec - OUTRO_SEC)) / OUTRO_SEC);
-    lz += Math.log(1 - 0.62 * k * k);
+    // Close with a fade to black while the picture keeps covering (a slight push-in, never a shrink).
+    lz += Math.log(1 + 0.06 * k * k);
     speed = 0;
     fade = Math.min(fade, 1 - k * k);
     blur = 0;
   }
-  // When the picture covers the frame, keep the roll + wander from revealing corners.
-  let zoom = Math.exp(lz);
-  if (zoom >= 1) {
-    const lo = Math.max(aspect, 1 / aspect);
-    const need = (Math.cos(Math.abs(rot)) + Math.sin(Math.abs(rot)) * lo) * (1 + 2 * Math.max(Math.abs(dx), Math.abs(dy)) * lo);
-    zoom = Math.max(zoom, need);
-  } else {
-    dx *= 0.5;
-    dy *= 0.5;
-  }
+  // Never below cover. The exact rotated-frame cover + wander clamp is applied by the renderer
+  // (coverFit.constrainCover), which knows the picture's shape; `aspect` is kept for API stability.
+  void aspect;
+  const zoom = Math.max(ZOOM_FLOOR, Math.exp(lz));
   return { zoom, dx, dy, rot, speed, blur: clamp01(blur), fade };
 }

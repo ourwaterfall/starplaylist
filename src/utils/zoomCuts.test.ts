@@ -45,13 +45,13 @@ test('timeline: segments start on sung words, within the measured length range',
   assert.equal(segs[0].start, 0);
   assert.equal(segs[segs.length - 1].end, 9);
   for (const s of segs) {
-    if (s.kind !== 'shrink') assert.ok(s.end - s.start <= SEG_MAX_SEC + 1e-6, 'never longer than the max (a held note keeps one shot)');
+    if (s.kind !== 'hold') assert.ok(s.end - s.start <= SEG_MAX_SEC + 1e-6, 'never longer than the max (a held note keeps one shot)');
     if (s.shot > 0 && s.end < 9) assert.ok(s.end - s.start >= Math.min(SEG_MIN_SEC, 0.3) - 1e-6);
   }
   assert.ok(segs.some((s) => Math.abs(s.start - 1.2) < 1e-6), 'a cut on "you\u2019re"');
-  // a held note shrinks the picture below cover
+  // a held note is one slow push-in shot (never a shrink below cover)
   const held = segs[findZoomSegment(segs, 3.0)];
-  assert.equal(held.kind, 'shrink');
+  assert.equal(held.kind, 'hold');
   // photos change at most every PHOTO_MIN_HOLD_SEC, cycling
   const cuts = segs.filter((s) => s.cut);
   assert.ok(cuts.length >= 2);
@@ -72,6 +72,20 @@ test('camera: zoom spans ~1.0–2.3x per segment, blur peaks at boundaries, fade
   assert.ok(computeZoomCam(segs[0], 0.05, 9).fade < 0.3, 'opens from black');
   assert.ok(computeZoomCam(segs[segs.length - 1], 8.98, 9).fade < 0.1, 'closes to black');
   assert.equal(computeZoomCam(segs[0], 0, 9, 4 / 3, false).fade, 1, 'the editor preview never sits on black at 0:00');
-  const shrink = segs[findZoomSegment(segs, 3.5)];
-  assert.ok(computeZoomCam(shrink, 3.9, 9).zoom < 0.75, 'held note shows the picture smaller than the frame');
+  const hold = segs[findZoomSegment(segs, 3.5)];
+  const z0 = computeZoomCam(hold, hold.start + 0.01, 9).zoom;
+  const z1 = computeZoomCam(hold, 3.9, 9).zoom;
+  assert.ok(z1 >= 1 && z1 > z0 && z1 < 1.2, `held note: gentle push-in, never below cover (${z0} -> ${z1})`);
+});
+
+test('camera: zoom never drops below cover anywhere (zoom-outs, held notes, outro)', () => {
+  for (const fades of [true, false]) {
+    const segs = computeZoomTimeline(LYRICS, 3, 9);
+    for (let i = 0; i <= 9 * 60; i++) {
+      const t = i / 60;
+      const cam = computeZoomCam(segs[findZoomSegment(segs, t)], t, 9, 4 / 3, fades);
+      assert.ok(cam.zoom >= 1, `t=${t} zoom ${cam.zoom}`);
+      assert.ok(Math.abs(cam.rot) <= (3.2 * Math.PI) / 180, `t=${t} roll ${cam.rot}`);
+    }
+  }
 });

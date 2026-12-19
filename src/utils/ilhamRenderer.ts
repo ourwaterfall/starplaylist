@@ -5,7 +5,9 @@
  * edit (zoomCuts.ts, measured with optical flow on the reference clips): short segments that start
  * on sung words, each one fast–slow–fast zoom in or out about the centre with a slight roll,
  * radial zoom blur on every boundary (the whole composite, lyrics included, as in the reference),
- * hard photo cuts hidden in that blur, held notes shrinking the picture below cover.
+ * hard photo cuts hidden in that blur, a slow push-in on held notes. The picture ALWAYS covers the
+ * frame: an exact cover constraint (coverFit.ts) runs after every motion term, so no edge of the
+ * photo / video and no black ever shows, at any roll, zoom, wander, frame aspect or photo shape.
  * Small white regular Arial lyrics build word by word: each new word lands blurred and stretched
  * vertically and is sharp ~4 frames later, while the words already there smear sideways briefly.
  * No echoes or ghost copies.
@@ -34,6 +36,7 @@ import { smoothstep } from './cameraMotion';
 import { computeZoomCam, computeZoomTimeline, findZoomSegment, type ZoomCam, type ZoomSegment } from './zoomCuts';
 import { ARIAL_STACK, formatCanvasFontStack } from './fonts';
 import { canvasFilterSupported, type PreparedPhoto } from './photoBackdrop';
+import { constrainCover } from './coverFit';
 import { drawStyleWatermark } from './watermark';
 import type { WatermarkInkBounds } from './lyrics';
 
@@ -52,7 +55,7 @@ export interface IlhamFrameOptions {
   backdropImage?: HTMLImageElement | HTMLCanvasElement | null;
   backdropPhotos?: PreparedPhoto[] | null;
   durationSec?: number;
-  /** Fade in from black at the start and shrink/fade out at the end (export only). */
+  /** Fade in from black at the start and fade out at the end (export only; never a shrink). */
   clipFades?: boolean;
 }
 
@@ -291,7 +294,11 @@ function zoomTimeline(lyrics: LyricLine[], count: number, duration: number, layo
   return segs;
 }
 
-/** Draws `src` covering the frame (scaled by cam.zoom about the centre, rolled, nudged). */
+/**
+ * Draws `src` covering the frame (scaled by cam.zoom about the centre, rolled, nudged). The cover
+ * constraint is applied last: scale never below the cover scale of the ROLLED frame, offset clamped
+ * so all four frame corners stay inside the picture.
+ */
 function drawThroughCamera(
   ctx: CanvasRenderingContext2D,
   src: CanvasImageSource,
@@ -301,13 +308,24 @@ function drawThroughCamera(
   height: number,
   cam: Pick<ZoomCam, 'zoom' | 'dx' | 'dy' | 'rot'>
 ) {
+  if (!(srcW > 0) || !(srcH > 0)) return;
   const base = Math.min(width, height);
-  const cover = Math.max(width / srcW, height / srcH) * cam.zoom;
-  const w = srcW * cover;
-  const h = srcH * cover;
+  const rot = Number.isFinite(cam.rot) ? cam.rot : 0;
+  const fit = constrainCover({
+    frameW: width,
+    frameH: height,
+    srcW,
+    srcH,
+    scale: Math.max(width / srcW, height / srcH) * cam.zoom,
+    rot,
+    offsetX: cam.dx * base,
+    offsetY: cam.dy * base,
+  });
+  const w = srcW * fit.scale;
+  const h = srcH * fit.scale;
   ctx.save();
-  ctx.translate(width / 2 + cam.dx * base, height / 2 + cam.dy * base);
-  if (Math.abs(cam.rot) > 1e-5) ctx.rotate(cam.rot);
+  ctx.translate(width / 2 + fit.offsetX, height / 2 + fit.offsetY);
+  if (Math.abs(rot) > 1e-5) ctx.rotate(rot);
   ctx.drawImage(src, -w / 2, -h / 2, w, h);
   ctx.restore();
 }
@@ -403,6 +421,8 @@ let blurLayer: HTMLCanvasElement | null = null;
 /**
  * Radial zoom blur over the whole composite (picture + lyrics), as on the reference's segment
  * boundaries: a running average of 4 copies scaled about the centre. Only runs on boundary frames.
+ * Every copy is scaled UP (≥ 1x) so each layer covers the whole frame (a shrunken copy would show
+ * its own edges inside the picture); the streak direction is the same either way.
  */
 function radialZoomBlur(ctx: CanvasRenderingContext2D, width: number, height: number, k: number, dir: number) {
   if (k < 0.04) return;
@@ -419,7 +439,8 @@ function radialZoomBlur(ctx: CanvasRenderingContext2D, width: number, height: nu
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   const n = 4;
-  const step = 0.03 * k * (dir >= 0 ? 1 : -1);
+  void dir;
+  const step = 0.03 * k;
   for (let i = 1; i <= n; i++) {
     const sc = 1 + step * i;
     const w = width * sc;
