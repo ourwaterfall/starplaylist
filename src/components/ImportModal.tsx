@@ -13,7 +13,10 @@ import {
   X,
 } from 'lucide-react';
 import { extractAudioAndWaveform } from '../utils/audioExtract';
-import { createSafeId, formatTimecode, normalizeLyricLines, snapLinesToAudioOnsets } from '../utils/lyrics';
+import { createSafeId, formatTimecode } from '../utils/lyrics';
+import { finalizeSyncedLines } from '../utils/syncPipeline';
+import { loadSyncSettings, setAppliedRevealLead } from '../utils/syncSettings';
+import { analyzeVocalOnsets, mixToMono } from '../utils/audioRefine';
 import {
   consumeTranscriptionStreamResponse,
   NonSseFallbackError,
@@ -241,12 +244,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       );
       setProgress(24);
 
+      const syncSettings = loadSyncSettings();
       const buildFormPayload = () => {
         const form = new FormData();
         form.append('audio', extracted.extractedWavBlob, `${selectedFile.name.replace(/\.[^.]+$/, '')}.wav`);
         form.append('mimeType', 'audio/wav');
         form.append('durationSec', String(extracted.durationSec));
         form.append('fileName', selectedFile.name);
+        form.append('quality', syncSettings.quality);
         if (titleHint.trim()) form.append('titleHint', titleHint.trim());
         if (artistHint.trim()) form.append('artistHint', artistHint.trim());
         if (languageHint.trim()) form.append('languageHint', languageHint.trim());
@@ -378,17 +383,18 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       }
 
       const res = finalStreamResult.result;
-      const normalizedLines = normalizeLyricLines(res.lines || [], extracted.durationSec);
-      const cleanedLines =
-        extracted.energyHints?.energyOnsets?.length || extracted.energyHints?.vocalPhrases?.length
-          ? snapLinesToAudioOnsets(
-              normalizedLines,
-              extracted.energyHints.energyOnsets || [],
-              extracted.durationSec,
-              0.12,
-              extracted.energyHints.vocalPhrases
-            )
-          : normalizedLines;
+      // Repair the AI timing, anchor lines on LRCLIB's human timing when the song was found,
+      // optionally snap to vocal onsets, then apply the reveal lead.
+      const { lines: cleanedLines } = finalizeSyncedLines({
+        rawLines: res.lines || [],
+        durationSec: extracted.durationSec,
+        lrclib: finalStreamResult.lrclib,
+        analysis: syncSettings.audioSnap
+          ? analyzeVocalOnsets(mixToMono(extracted.audioBuffer), extracted.audioBuffer.sampleRate)
+          : null,
+        audioSnap: syncSettings.audioSnap,
+        revealLeadMs: syncSettings.revealLeadMs,
+      });
 
       const wordCount = cleanedLines.reduce(
         (sum, ln) => sum + (ln.words?.length || ln.text.trim().split(/\s+/).filter(Boolean).length),
@@ -427,7 +433,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         updatedAt: now,
       };
 
-      updateStep('align', 'done', `${cleanedLines.length} lines · ${wordCount} words synced`);
+      setAppliedRevealLead(newProject.id, syncSettings.revealLeadMs);
+      updateStep(
+        'align',
+        'done',
+        `${cleanedLines.length} lines · ${wordCount} words synced${finalStreamResult.lrclib?.syncedLyrics ? ' · LRCLIB line timing' : ''}`
+      );
       setProgress(100);
       setStageLabel('Ready to open in Studio');
       setIsProcessing(false);

@@ -32,6 +32,7 @@ import type {
 } from '../types/studio';
 import { ANIMATION_STYLES, COLOR_COMBINATIONS, FONT_OPTIONS, SYMBOL_OPTIONS } from '../data/presets';
 import { clamp, distributeWordsProportionally, formatTimecode } from '../utils/lyrics';
+import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
 
@@ -209,6 +210,8 @@ interface LyricsInspectorProps {
   onUpdateMeta: (patch: Partial<LyricProject>) => void;
   onOpenImport: () => void;
   onRefineWithAi: () => void;
+  /** Sync preferences changed (quality, reveal lead, audio snap). */
+  onSyncSettingsChange?: (next: SyncSettings, prev: SyncSettings) => void;
   onCommitHistory: () => void;
   /** Extra classes for the panel root (phone layout lets the page scroll instead of the panel). */
   className?: string;
@@ -251,10 +254,18 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onUpdateMeta,
   onOpenImport,
   onRefineWithAi,
+  onSyncSettingsChange,
   onCommitHistory,
   className = '',
 }) => {
   const [paletteCategory, setPaletteCategory] = useState<ColorPaletteCategory>('All');
+  const [syncSettings, setSyncSettings] = useState<SyncSettings>(() => loadSyncSettings());
+  const updateSyncSettings = (patch: Partial<SyncSettings>) => {
+    const next = { ...syncSettings, ...patch };
+    saveSyncSettings(next);
+    setSyncSettings(next);
+    onSyncSettingsChange?.(next, syncSettings);
+  };
   const [paletteQuery, setPaletteQuery] = useState('');
   const { style } = project;
 
@@ -399,7 +410,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   type="button"
                   disabled={isRefining || !hasLocalMedia || project.lyrics.length === 0}
                   onClick={onRefineWithAi}
-                  title="Re-align edited lyrics with AI against the uploaded audio"
+                  title={`Re-time every word with AI against the uploaded audio (${syncSettings.quality === 'precise' ? 'Precise' : 'Fast'} — change in Track › Timing & sync)`}
                   className="inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium rounded-md text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefining ? 'animate-spin' : ''}`} />
@@ -2180,34 +2191,96 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             </div>
 
-            {/* Timing calibration */}
-            <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[var(--text-secondary)]">Sync offset calibration</span>
-                <span className="font-mono-time text-[var(--accent)]">
-                  {project.timingOffsetMs > 0 ? `+${project.timingOffsetMs}ms` : `${project.timingOffsetMs}ms`}
-                </span>
+            {/* Timing & sync */}
+            <div className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[var(--text-secondary)]">Sync quality</span>
+                  <span className="text-[10px] text-[var(--text-muted)]">used by import & Re-sync</span>
+                </div>
+                <div role="radiogroup" aria-label="Sync quality" className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  {(['fast', 'precise'] as const).map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      role="radio"
+                      aria-checked={syncSettings.quality === q}
+                      onClick={() => updateSyncSettings({ quality: q })}
+                      className={`h-7 text-xs font-medium rounded transition-colors ${
+                        syncSettings.quality === q
+                          ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {q === 'fast' ? 'Fast' : 'Precise'}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                  {syncSettings.quality === 'precise'
+                    ? 'Precise: human line timing from LRCLIB when the song is found, plus a second AI pass that times every word (long songs in chunks). Slower, uses more AI quota.'
+                    : 'Fast: one AI pass. Quickest and lightest on your quota.'}
+                </p>
               </div>
-              <input
-                type="range"
-                aria-label="Global timing offset in milliseconds"
-                min={-1500}
-                max={1500}
-                step={25}
-                value={project.timingOffsetMs}
-                onChange={(e) => onUpdateMeta({ timingOffsetMs: Number(e.target.value) })}
-                className="w-full studio-slider"
-              />
-              <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
-                <span>Earlier (-1.5s)</span>
-                <button
-                  type="button"
-                  onClick={() => onUpdateMeta({ timingOffsetMs: 0 })}
-                  className="hover:text-[var(--text-primary)]"
-                >
-                  Reset
-                </button>
-                <span>Later (+1.5s)</span>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[var(--text-secondary)]">Reveal lead</span>
+                  <span className="font-mono-time text-[var(--accent)]">{syncSettings.revealLeadMs}ms</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Show each word this many milliseconds before it is sung"
+                  min={0}
+                  max={REVEAL_LEAD_MAX_MS}
+                  step={10}
+                  value={syncSettings.revealLeadMs}
+                  onChange={(e) => updateSyncSettings({ revealLeadMs: Number(e.target.value) })}
+                  className="w-full studio-slider"
+                />
+                <p className="text-[10px] leading-snug text-[var(--text-muted)]">Words appear this much before they are sung, so reading feels in time (30–60 ms feels natural).</p>
+              </div>
+
+              <label className="flex items-start gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={syncSettings.audioSnap}
+                  onChange={(e) => updateSyncSettings({ audioSnap: e.target.checked })}
+                  className="mt-0.5"
+                />
+                <span>
+                  Snap words to vocal onsets <span className="text-[var(--text-muted)]">(experimental — can misfire on drums)</span>
+                </span>
+              </label>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[var(--text-secondary)]">Sync offset calibration</span>
+                  <span className="font-mono-time text-[var(--accent)]">
+                    {project.timingOffsetMs > 0 ? `+${project.timingOffsetMs}ms` : `${project.timingOffsetMs}ms`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Global timing offset in milliseconds"
+                  min={-1000}
+                  max={1000}
+                  step={10}
+                  value={clamp(project.timingOffsetMs, -1000, 1000)}
+                  onChange={(e) => onUpdateMeta({ timingOffsetMs: Number(e.target.value) })}
+                  className="w-full studio-slider"
+                />
+                <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
+                  <span>Earlier (-1s)</span>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateMeta({ timingOffsetMs: 0 })}
+                    className="hover:text-[var(--text-primary)]"
+                  >
+                    Reset
+                  </button>
+                  <span>Later (+1s)</span>
+                </div>
               </div>
             </div>
 

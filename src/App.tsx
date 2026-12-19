@@ -42,6 +42,9 @@ import {
   splitLyricLine,
 } from './utils/lyrics';
 import { extractAudioAndWaveform, generateDemoAmbientWav } from './utils/audioExtract';
+import { decodeForAnalysis, finalizeSyncedLines } from './utils/syncPipeline';
+import { analyzeVocalOnsets, applyRevealLead } from './utils/audioRefine';
+import { getAppliedRevealLead, loadSyncSettings, setAppliedRevealLead, type SyncSettings } from './utils/syncSettings';
 import {
   normalizeProjectStyles,
   patchActiveStyle,
@@ -1291,11 +1294,25 @@ export default function App() {
         uploadBlob = extracted.extractedWavBlob;
       }
 
+      const settings = loadSyncSettings();
       const form = new FormData();
       form.append('audio', uploadBlob, 'track.wav');
       form.append('mimeType', uploadBlob.type || 'audio/wav');
       form.append('durationSec', String(activeProject.durationSec));
       form.append('lyricsText', activeProject.lyrics.map((l) => l.text).join('\n'));
+      form.append('quality', settings.quality);
+      // Current timing (minus the baked reveal lead) is the fallback for words the AI misses.
+      const priorLead = getAppliedRevealLead(activeProject.id) / 1000;
+      form.append(
+        'linesJson',
+        JSON.stringify(
+          activeProject.lyrics.map((l) => ({ text: l.text, section: l.section, start: l.start + priorLead, end: l.end + priorLead }))
+        )
+      );
+      if (settings.quality === 'precise' && activeProject.title && !/^untitled/i.test(activeProject.title)) {
+        form.append('titleHint', activeProject.title);
+        if (activeProject.artist && !/^unknown artist$/i.test(activeProject.artist)) form.append('artistHint', activeProject.artist);
+      }
 
       const resp = await fetch('/api/refine-timing', {
         method: 'POST',
@@ -1309,20 +1326,49 @@ export default function App() {
       const payload = (await resp.json().catch(() => ({}))) as {
         error?: string;
         result?: { lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> };
+        lrclib?: { syncedLyrics?: string | null } | null;
       };
       if (!resp.ok || !payload.result?.lines) {
         throw new Error(payload.error || 'Failed to re-sync lyrics.');
       }
+      let analysis = null;
+      if (settings.audioSnap) {
+        const decoded = await decodeForAnalysis(audioBlob);
+        if (decoded) analysis = analyzeVocalOnsets(decoded.samples, decoded.sampleRate);
+      }
+      const { lines: aligned, report } = finalizeSyncedLines({
+        rawLines: payload.result.lines,
+        durationSec: activeProject.durationSec,
+        lrclib: payload.lrclib,
+        analysis,
+        audioSnap: settings.audioSnap,
+        revealLeadMs: settings.revealLeadMs,
+        previousLines: activeProject.lyrics,
+      });
       pushHistory();
-      const aligned = normalizeLyricLines(payload.result.lines, activeProject.durationSec);
       updateActiveProject((p) => ({ ...p, lyrics: aligned }));
-      showToast('Re-synced lyrics with AI precision');
+      setAppliedRevealLead(activeProject.id, settings.revealLeadMs);
+      showToast(report.lrcAnchoredLines > 0 ? `Re-synced · ${report.lrcAnchoredLines} lines on LRCLIB timing` : 'Re-synced lyrics');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to re-sync lyrics.', 'error');
     } finally {
       setIsRefining(false);
     }
   }, [activeProject, pushHistory, showToast, updateActiveProject]);
+
+  /** Reveal lead changed in the inspector: shift the words by the difference already baked in. */
+  const handleSyncSettingsChange = useCallback(
+    (next: SyncSettings, prev: SyncSettings) => {
+      if (!activeProject || next.revealLeadMs === prev.revealLeadMs) return;
+      const applied = getAppliedRevealLead(activeProject.id);
+      const delta = next.revealLeadMs - applied;
+      if (delta === 0) return;
+      pushHistory();
+      updateActiveProject((p) => ({ ...p, lyrics: applyRevealLead(p.lyrics, delta, p.durationSec) }));
+      setAppliedRevealLead(activeProject.id, next.revealLeadMs);
+    },
+    [activeProject, pushHistory, updateActiveProject]
+  );
 
   const handleDuplicateProject = useCallback(
     async (id: string) => {
@@ -1512,6 +1558,7 @@ export default function App() {
         onUpdateMeta={handleUpdateMeta}
         onOpenImport={handleOpenImport}
         onRefineWithAi={handleTriggerRefine}
+        onSyncSettingsChange={handleSyncSettingsChange}
         onCommitHistory={handleCommitHistory}
         className={className}
       />

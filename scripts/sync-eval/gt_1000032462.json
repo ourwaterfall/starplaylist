@@ -1,0 +1,137 @@
+{
+ "clip": "1000032462-5025a20039da",
+ "song": "Bring Me To Life clip",
+ "source": "Human-made: time each word first appears on screen in the reference lyric video (read from frames at 10 fps, so +-50 ms quantisation). Word end times unknown.",
+ "lines": [
+  {
+   "text": "BRING ME TO LIFE [wake me up]",
+   "words": [
+    {
+     "text": "BRING",
+     "start": 0.1,
+     "reliable": true
+    },
+    {
+     "text": "ME",
+     "start": 1.2,
+     "reliable": true
+    },
+    {
+     "text": "TO",
+     "start": 2.3,
+     "reliable": true
+    },
+    {
+     "text": "LIFE",
+     "start": 3.65,
+     "reliable": true
+    },
+    {
+     "text": "[wake",
+     "start": 3.75,
+     "reliable": true
+    },
+    {
+     "text": "me",
+     "start": 4.0,
+     "reliable": true
+    },
+    {
+     "text": "up]",
+     "start": 4.3,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "wake me up inside",
+   "words": [
+    {
+     "text": "wake",
+     "start": 4.7,
+     "reliable": true
+    },
+    {
+     "text": "me",
+     "start": 5.0,
+     "reliable": true
+    },
+    {
+     "text": "up",
+     "start": 5.3,
+     "reliable": true
+    },
+    {
+     "text": "inside",
+     "start": 5.6,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "I CAN'T WAKE UP",
+   "words": [
+    {
+     "text": "I",
+     "start": 6.0,
+     "reliable": true
+    },
+    {
+     "text": "CAN'T",
+     "start": 6.1,
+     "reliable": true
+    },
+    {
+     "text": "WAKE",
+     "start": 6.3,
+     "reliable": true
+    },
+    {
+     "text": "UP",
+     "start": 6.6,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "wake me up inside",
+   "words": [
+    {
+     "text": "wake",
+     "start": 7.0,
+     "reliable": true
+    },
+    {
+     "text": "me",
+     "start": 7.4,
+     "reliable": true
+    },
+    {
+     "text": "up",
+     "start": 7.7,
+     "reliable": true
+    },
+    {
+     "text": "inside",
+     "start": 8.0,
+     "reliable": true
+    }
+   ]
+  },
+  {
+   "text": "SAVE ME",
+   "words": [
+    {
+     "text": "SAVE",
+     "start": 8.4,
+     "reliable": true
+    },
+    {
+     "text": "ME",
+     "start": 9.0,
+     "reliable": true
+    }
+   ]
+  }
+ ]
+}
