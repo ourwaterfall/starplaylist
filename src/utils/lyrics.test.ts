@@ -23,6 +23,7 @@ import {
   computeUniformBigWordPx,
   computeWatermarkSpawnLayout,
   computeBoxedNarrowLayout,
+  computeMotionBlurTrail,
   shouldShowWatermark,
   resolveWatermarkPosition,
   MAX_LYRIC_LINES,
@@ -253,6 +254,9 @@ test('computes global word index, black flash alpha, and deterministic watermark
   assert.equal(shouldShowWatermark('big', false, 0), false);
   assert.equal(shouldShowWatermark('normal', false, 0), true);
   assert.equal(shouldShowWatermark('normal', true, 1), false);
+  assert.equal(shouldShowWatermark('every', false, 0, 4), true);
+  assert.equal(shouldShowWatermark('every', false, 3, 4), false);
+  assert.equal(shouldShowWatermark('every', false, 4, 4), true);
 
   // Deterministic random mode triggers every 1..6 lines
   const triggers: number[] = [];
@@ -269,6 +273,45 @@ test('computes global word index, black flash alpha, and deterministic watermark
   assert.equal(resolveWatermarkPosition('top-right', 'always', 0), 'top-right');
   const auto0 = resolveWatermarkPosition('near-auto', 'random', 0);
   assert.ok(auto0 === 'above' || auto0 === 'below');
+});
+
+test('computes directional motion-blur samples with blend and intensity controls', () => {
+  const backward = computeMotionBlurTrail({
+    fromX: 0,
+    fromY: 0,
+    toX: 10,
+    toY: 20,
+    intensity: 100,
+    blend: 60,
+    direction: 'backward',
+    samples: 2,
+  });
+  assert.equal(backward.length, 2);
+  assert.ok(backward[0].offsetX < 0 && backward[0].offsetY < 0);
+  assert.ok(backward[0].alpha > backward[1].alpha);
+
+  const both = computeMotionBlurTrail({
+    fromX: 0,
+    fromY: 0,
+    toX: 10,
+    toY: 0,
+    intensity: 50,
+    blend: 80,
+    direction: 'both',
+    samples: 1,
+  });
+  assert.equal(both.length, 2);
+  assert.ok(both[0].offsetX < 0 && both[1].offsetX > 0);
+  assert.equal(computeMotionBlurTrail({
+    fromX: 0,
+    fromY: 0,
+    toX: 10,
+    toY: 0,
+    intensity: 0,
+    blend: 80,
+    direction: 'backward',
+    samples: 4,
+  }).length, 0);
 });
 
 test('computes independent continuous black flash alpha for strobe and beat modes', () => {
@@ -440,6 +483,38 @@ test('places watermark close above/below lyrics with smooth multi-direction slid
   assert.equal(staticStart.x, staticEnd.x);
   assert.equal(staticStart.y, staticEnd.y);
   assert.equal(staticStart.scale, 1);
+
+  const noIntensity = computeWatermarkSpawnLayout({
+    width: 1280,
+    height: 720,
+    wmPx: 18,
+    wmWidth: 96,
+    requestedPosition: 'above',
+    lineIndex: 5,
+    wordIndex: 1,
+    isBigWordLine: false,
+    inkBox,
+    hasSymbol: false,
+    spawnElapsedSec: 0.1,
+    spawnDurationSec: 1.4,
+    motionIntensity: 0,
+  });
+  const fullIntensity = computeWatermarkSpawnLayout({
+    width: 1280,
+    height: 720,
+    wmPx: 18,
+    wmWidth: 96,
+    requestedPosition: 'above',
+    lineIndex: 5,
+    wordIndex: 1,
+    isBigWordLine: false,
+    inkBox,
+    hasSymbol: false,
+    spawnElapsedSec: 0.1,
+    spawnDurationSec: 1.4,
+    motionIntensity: 100,
+  });
+  assert.ok(noIntensity.x !== fullIntensity.x || noIntensity.y !== fullIntensity.y);
 });
 
 test('computeBoxedNarrowLayout auto-resizes and justifies multi-word rows inside centered square box', () => {

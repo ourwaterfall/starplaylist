@@ -4,6 +4,7 @@ import type {
   LyricWord,
   TextCaseMode,
   UserPreferences,
+  WatermarkMotionBlurDirection,
   WatermarkMode,
   WatermarkPosition,
 } from '../types/studio';
@@ -470,13 +471,15 @@ function seededInt(seed: number): number {
 export function shouldShowWatermark(
   mode: WatermarkMode,
   isBigWordLine: boolean,
-  lineIndex: number
+  lineIndex: number,
+  everyLines = 1
 ): boolean {
   if (mode === 'off') return false;
   if (mode === 'always') return true;
   if (mode === 'big') return isBigWordLine;
   if (mode === 'normal') return !isBigWordLine;
   if (lineIndex < 0) return false;
+  if (mode === 'every') return lineIndex % Math.round(clamp(everyLines, 1, 6)) === 0;
 
   let trigger = 0;
   let stepCount = 0;
@@ -487,6 +490,43 @@ export function shouldShowWatermark(
     stepCount++;
   }
   return false;
+}
+
+export interface MotionBlurSample {
+  offsetX: number;
+  offsetY: number;
+  alpha: number;
+}
+
+export function computeMotionBlurTrail(params: {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  intensity: number;
+  blend: number;
+  direction: WatermarkMotionBlurDirection;
+  samples: number;
+}): MotionBlurSample[] {
+  const { fromX, fromY, toX, toY, direction } = params;
+  const sampleCount = Math.round(clamp(params.samples, 1, 6));
+  const intensity = clamp(params.intensity, 0, 100) / 100;
+  const blend = clamp(params.blend, 0, 100) / 100;
+  if (intensity === 0 || blend === 0) return [];
+
+  const dx = (toX - fromX) * intensity;
+  const dy = (toY - fromY) * intensity;
+  const signs = direction === 'both' ? [-1, 1] : direction === 'backward' ? [-1] : [1];
+  return signs.flatMap((sign) =>
+    Array.from({ length: sampleCount }, (_, index) => {
+      const progress = (index + 1) / (sampleCount + 1);
+      return {
+        offsetX: dx * progress * sign,
+        offsetY: dy * progress * sign,
+        alpha: (blend * (1 - progress * 0.55)) / (sampleCount * signs.length),
+      };
+    })
+  );
 }
 
 export function resolveWatermarkPosition(
@@ -727,6 +767,7 @@ export function computeWatermarkSpawnLayout(params: {
   spawnElapsedSec: number;
   spawnDurationSec: number;
   motionEnabled?: boolean;
+  motionIntensity?: number;
 }): WatermarkSpawnLayout {
   const {
     width,
@@ -742,7 +783,9 @@ export function computeWatermarkSpawnLayout(params: {
     spawnElapsedSec,
     spawnDurationSec,
     motionEnabled = true,
+    motionIntensity: requestedMotionIntensity = 100,
   } = params;
+  const motionIntensity = clamp(requestedMotionIntensity, 0, 100) / 100;
 
   const scaleFactor = Math.min(width, height) / 720;
   const spawnSeed = Math.max(0, lineIndex) * 131 + (isBigWordLine ? Math.max(0, wordIndex) * 17 + 7 : 3);
@@ -849,8 +892,8 @@ export function computeWatermarkSpawnLayout(params: {
       ? (['left', 'right', 'down', 'left', 'right'] as const)
       : (['left', 'right', 'up', 'left', 'right'] as const);
     const slideDir = dirs[seededInt(spawnSeed * 29 + 7) % dirs.length];
-    const enterShift = (1 - enterEase) * (12 * scaleFactor);
-    const glideDrift = (progress - 0.5) * (6 * scaleFactor);
+    const enterShift = (1 - enterEase) * (12 * scaleFactor) * motionIntensity;
+    const glideDrift = (progress - 0.5) * (6 * scaleFactor) * motionIntensity;
 
     switch (slideDir) {
       case 'left':

@@ -50,7 +50,9 @@ export type InvertMode = 'line' | 'word';
 
 export type BlackFlashPattern = 'word' | 'line' | 'beat' | 'strobe';
 
-export type WatermarkMode = 'off' | 'always' | 'big' | 'normal' | 'random';
+export type WatermarkMode = 'off' | 'always' | 'big' | 'normal' | 'every' | 'random';
+
+export type WatermarkMotionBlurDirection = 'backward' | 'forward' | 'both';
 
 export type WatermarkPosition =
   | 'near-auto'
@@ -89,7 +91,7 @@ export interface LyricLine {
 export interface LyricStyleConfig {
   animationStyle: LyricAnimationStyle;
   fontFamily: LyricFontFamily;
-  fontSize: number; // relative base px on 1080p height (28 - 92)
+  fontSize: number; // relative base px on 1080p height (28 - 110)
   fontWeight: 400 | 500 | 600 | 700 | 800;
   textAlign: TextAlignMode;
   textCase: TextCaseMode;
@@ -132,8 +134,15 @@ export interface LyricStyleConfig {
   watermarkMode?: WatermarkMode;
   watermarkPosition?: WatermarkPosition;
   watermarkMotion?: boolean;
+  watermarkMotionIntensity?: number; // 0 - 100
+  watermarkEveryLines?: number; // 1 - 6
   watermarkOpacity?: number; // 15 - 100
   watermarkSize?: number; // 12 - 42
+  boxedNarrowMotionBlurEnabled?: boolean;
+  boxedNarrowMotionBlur?: number; // 0 - 100
+  boxedNarrowMotionBlurBlend?: number; // 0 - 100
+  boxedNarrowMotionBlurDirection?: WatermarkMotionBlurDirection;
+  boxedNarrowMotionBlurSamples?: 1 | 2 | 4 | 6;
   textSheen?: boolean;
   fractalWarpEnabled?: boolean;
   fractalWarpPosXEnabled?: boolean;

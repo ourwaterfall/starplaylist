@@ -903,23 +903,21 @@ export default function App() {
         ...p,
         style: { ...p.style, ...patch },
       }));
-      if (preferences.autoSaveEnabled) {
-        const cleanPatch: Partial<LyricStyleConfig> = { ...patch };
-        delete cleanPatch.customBackdropDataUrl;
-        pendingStylePatchRef.current = { ...pendingStylePatchRef.current, ...cleanPatch };
-        if (prefSyncTimerRef.current) window.clearTimeout(prefSyncTimerRef.current);
-        prefSyncTimerRef.current = window.setTimeout(() => {
-          const batch = pendingStylePatchRef.current;
-          pendingStylePatchRef.current = {};
-          setPreferences((prev) => ({
-            ...prev,
-            defaultStyle: { ...prev.defaultStyle, ...batch },
-            updatedAt: Date.now(),
-          }));
-        }, 420);
-      }
+      const cleanPatch: Partial<LyricStyleConfig> = { ...patch };
+      delete cleanPatch.customBackdropDataUrl;
+      pendingStylePatchRef.current = { ...pendingStylePatchRef.current, ...cleanPatch };
+      if (prefSyncTimerRef.current) window.clearTimeout(prefSyncTimerRef.current);
+      prefSyncTimerRef.current = window.setTimeout(() => {
+        const batch = pendingStylePatchRef.current;
+        pendingStylePatchRef.current = {};
+        setPreferences((prev) => ({
+          ...prev,
+          defaultStyle: { ...prev.defaultStyle, ...batch },
+          updatedAt: Date.now(),
+        }));
+      }, 420);
     },
-    [preferences.autoSaveEnabled, updateActiveProject]
+    [updateActiveProject]
   );
 
   const handleUpdateMeta = useCallback(
