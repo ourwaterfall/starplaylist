@@ -117,6 +117,8 @@ export type RiriOrnament = 'ornate' | 'sleigh' | 'crown' | 'none';
  * the style already has ~77, so new per-style knobs must not add top-level keys.
  */
 export interface RiriSettings {
+  /** Settings version (2 = measured per-frame camera; older saves are migrated on read). */
+  camV: number;
   player: RiriPlayerStyle;
   tint: RiriTint;
   /** Custom tint colour (#RRGGBB), used when tint = 'custom'. */
@@ -131,12 +133,10 @@ export interface RiriSettings {
   intro: boolean;
   /** Camera speed: 25-200 % of the measured loop's tempo (100 = the reference, 5.65 s loop). */
   cameraSpeed: number;
-  /** 0-100: soft bloom on the player and the text, stronger while the camera moves. */
+  /** 0-100: the player and the text brighten and bloom on every camera move (50 = the reference). */
   cameraGlow: number;
   /** 0-100: blur along the camera's motion (directional + zoom), proportional to its velocity. */
   motionBlur: number;
-  /** 0-100: extra smoothing of the camera loop (0 = the measured loop exactly). */
-  cameraSmooth: number;
   /** 0-100: small zoom pulse on every beat (0 = off). */
   beatPulse: number;
   /** Beats per minute for the pulse. */

@@ -348,6 +348,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       textSheen: false,
       boxedNarrowMotionBlurEnabled: false,
       riri: {
+        camV: 2,
         player: 'discman',
         tint: 'purple',
         tintColor: '#B07CC6',
@@ -357,9 +358,8 @@ export const ANIMATION_STYLES: StylePreset[] = [
         cameraMotion: 100,
         intro: true,
         cameraSpeed: 100,
-        cameraGlow: 0,
+        cameraGlow: 50,
         motionBlur: 0,
-        cameraSmooth: 0,
         beatPulse: 0,
         beatBpm: 112,
         wmPlace: 'player',

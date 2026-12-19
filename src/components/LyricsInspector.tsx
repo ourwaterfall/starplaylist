@@ -14,7 +14,7 @@ import {
 import type { PreparedPhoto } from '../utils/photoBackdrop';
 import type { UserFont } from '../utils/fontStore';
 import { isLegacySpawnPosition } from '../utils/watermark';
-import { RIRI_MEASURED_RPM, ririSettings } from '../utils/ririStyle';
+import { RIRI_GLOW_DEFAULT, RIRI_MEASURED_RPM, ririSettings } from '../utils/ririStyle';
 import type {
   BottomSymbolId,
   LyricAnimationStyle,
@@ -810,7 +810,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     <span className="text-[11px] font-medium text-[var(--text-secondary)]">Camera</span>
                     <button
                       type="button"
-                      onClick={() => setRiri({ cameraMotion: 100, cameraSpeed: 100, cameraGlow: 0, motionBlur: 0, cameraSmooth: 0, beatPulse: 0 })}
+                      onClick={() => setRiri({ cameraMotion: 100, cameraSpeed: 100, cameraGlow: RIRI_GLOW_DEFAULT, motionBlur: 0, beatPulse: 0 })}
                       className="h-6 px-2 rounded text-[10.5px] text-[var(--text-muted)] border border-[var(--border-subtle)] hover:text-[var(--text-primary)]"
                     >
                       Reference
@@ -821,7 +821,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     <MiniSlider label="Intensity" aria="Camera intensity" value={riri.cameraMotion} min={0} max={200} unit="%" onChange={(v) => setRiri({ cameraMotion: v })} />
                     <MiniSlider label="Glow" aria="Camera glow amount" value={riri.cameraGlow} min={0} max={100} unit="%" onChange={(v) => setRiri({ cameraGlow: v })} />
                     <MiniSlider label="Motion blur" aria="Camera motion blur" value={riri.motionBlur} min={0} max={100} unit="%" onChange={(v) => setRiri({ motionBlur: v })} />
-                    <MiniSlider label="Smoothing" aria="Camera smoothing" value={riri.cameraSmooth} min={0} max={100} unit="%" onChange={(v) => setRiri({ cameraSmooth: v })} />
                     <MiniSlider label="Beat pulse" aria="Beat pulse" value={riri.beatPulse} min={0} max={100} unit="%" onChange={(v) => setRiri({ beatPulse: v })} />
                     {riri.beatPulse > 0 && (
                       <MiniSlider label="Beat" aria="Beat pulse tempo" value={riri.beatBpm} min={60} max={200} unit=" bpm" onChange={(v) => setRiri({ beatBpm: v })} />
