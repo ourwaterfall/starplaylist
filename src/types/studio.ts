@@ -56,6 +56,18 @@ export type WatermarkMode = 'off' | 'always' | 'big' | 'normal' | 'every' | 'ran
 export type WatermarkMotionBlurDirection = 'backward' | 'forward' | 'both';
 
 export type WatermarkPosition =
+  // Around the lyric block
+  | 'block-below'
+  | 'block-above'
+  | 'follow'
+  // Fixed spots in the frame
+  | 'frame-bottom-center'
+  | 'frame-top-center'
+  | 'frame-top-left'
+  | 'frame-top-right'
+  | 'frame-bottom-left'
+  | 'frame-bottom-right'
+  // Legacy "hug the text" spawn positions (classic styles)
   | 'near-auto'
   | 'above'
   | 'below'
@@ -139,6 +151,12 @@ export interface LyricStyleConfig {
   watermarkEveryLines?: number; // 1 - 6
   watermarkOpacity?: number; // 15 - 100
   watermarkSize?: number; // 12 - 42
+  /** Typewriter animation: types the text letter by letter with a blinking cursor, holds, erases, loops. */
+  watermarkTyping?: boolean;
+  /** Family name of a font the user uploaded (registered via FontFace); overrides fontFamily when set. */
+  customFontFamily?: string;
+  /** Local photo asset ids (IndexedDB) used as the moving background, in order. */
+  backgroundPhotoIds?: string[];
   boxedNarrowMotionBlurEnabled?: boolean;
   boxedNarrowMotionBlur?: number; // 0 - 100
   boxedNarrowMotionBlurBlend?: number; // 0 - 100
@@ -184,6 +202,11 @@ export interface LyricProject {
   lyrics: LyricLine[];
   waveformPeaks: number[];
   style: LyricStyleConfig;
+  /**
+   * Each video style's own saved settings, keyed by preset id. `style` is always the active
+   * style's settings; switching styles stores `style` here and loads the target's own entry.
+   */
+  styleSettings?: Partial<Record<LyricAnimationStyle, LyricStyleConfig>>;
   createdAt: number;
   updatedAt: number;
 }

@@ -4,7 +4,8 @@ import type { LyricLine } from '../types/studio';
 import {
   buildIlhamTokens,
   computeIlhamGlitch,
-  computeIlhamWatermarkState,
+  computeWordReveal,
+  ILHAM_WORD_ENTER_SEC,
   findIlhamPhrase,
   ilhamDisplayText,
   isCapsPhrase,
@@ -58,19 +59,26 @@ test('phrase holds until the next one and blurs out just before it', () => {
   assert.equal(findIlhamPhrase(lines, 10).visible, false);
 });
 
-test('typewriter watermark types, holds and erases on a loop', () => {
-  const text = '@ilhmzhm';
-  assert.equal(computeIlhamWatermarkState(0.5, text).visibleChars, 0);
-  const typing = computeIlhamWatermarkState(1.6 + 0.17 * 3 + 0.01, text);
-  assert.equal(typing.phase, 'typing');
-  assert.equal(typing.visibleChars, 4);
-  assert.equal(typing.cursorOn, true);
-  assert.equal(computeIlhamWatermarkState(1.6 + 0.17 * 8 + 1, text).visibleChars, 8);
-  const erasing = computeIlhamWatermarkState(1.6 + 0.17 * 8 + 2.2 + 0.5, text);
-  assert.equal(erasing.phase, 'erasing');
-  assert.ok(erasing.visibleChars < 8);
-  // deterministic: same time → same state (preview and export match)
-  assert.deepEqual(computeIlhamWatermarkState(7.3, text), computeIlhamWatermarkState(7.3, text));
+test('word reveal: blur-in to sharp in ~200ms, neighbours soften briefly then return sharp', () => {
+  assert.ok(ILHAM_WORD_ENTER_SEC >= 0.15 && ILHAM_WORD_ENTER_SEC <= 0.25);
+  const start = computeWordReveal(1, 1, 1.0);
+  assert.equal(start.alpha, 0);
+  assert.equal(start.blur, 1);
+  const mid = computeWordReveal(1, 1, 1.08);
+  assert.ok(mid.alpha > 0.3 && mid.alpha < 1 && mid.blur > 0 && mid.blur < 0.7);
+  assert.deepEqual(computeWordReveal(1, 1, 1.3), { alpha: 1, blur: 0 });
+  // an older word while a newer word lands: slightly soft, never hidden, sharp again afterwards
+  const soft = computeWordReveal(0.5, 1, 1.15);
+  assert.equal(soft.alpha, 1);
+  assert.ok(soft.blur > 0.1 && soft.blur <= 0.35);
+  assert.deepEqual(computeWordReveal(0.5, 1, 1.5), { alpha: 1, blur: 0 });
+  // smooth: no big jumps between 60fps frames
+  let prev = computeWordReveal(1, 1, 1);
+  for (let f = 1; f < 30; f++) {
+    const cur = computeWordReveal(1, 1, 1 + f / 60);
+    assert.ok(Math.abs(cur.alpha - prev.alpha) < 0.25 && Math.abs(cur.blur - prev.blur) < 0.25);
+    prev = cur;
+  }
 });
 
 test('held notes grow letter by letter; glitch fires on shouted words only', () => {
@@ -79,7 +87,9 @@ test('held notes grow letter by letter; glitch fires on shouted words only', () 
   assert.equal(ilhamDisplayText(held, 2.9), 'OOOHHHHHHHHH');
 
   const shout = buildIlhamTokens(line('s', [['BRING', 0], ['ME', 0.3]], 1));
-  assert.ok(computeIlhamGlitch(shout, 0, 0.02) > 0.5);
+  const g = computeIlhamGlitch(shout, 0, 0.02);
+  assert.ok(g > 0.2 && g <= 0.6, 'toned-down glitch on the shouted onset');
+  assert.equal(computeIlhamGlitch(shout, 0, 0.9), 0, 'no random bursts while the phrase holds');
   const calm = buildIlhamTokens(line('c', [['bring', 0], ['me', 0.3]], 1));
   assert.equal(computeIlhamGlitch(calm, 0, 0.02), 0);
 });

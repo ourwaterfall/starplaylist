@@ -6,18 +6,19 @@
  * Drawing lives in ilhamRenderer.ts.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
-
-export const ILHAM_DEFAULT_WATERMARK = '@ilhmzhm';
+import { softPulse } from './cameraMotion';
 
 /** Styles that draw the imported video behind the lyrics (classic video backdrop, or ilham v1). */
 export function styleUsesVideoBackdrop(style: Pick<LyricStyleConfig, 'backdropMode' | 'animationStyle'>): boolean {
   return style.backdropMode === 'video' || style.animationStyle === 'ilham-v1';
 }
 
-/** Word entry: horizontal smear that resolves sharp. */
-export const ILHAM_WORD_ENTER_SEC = 0.16;
-/** Phrase exit: whole block blurs out sideways and fades. */
-export const ILHAM_BLOCK_EXIT_SEC = 0.22;
+/** Word entry: fades in from a slight blur to sharp. */
+export const ILHAM_WORD_ENTER_SEC = 0.2;
+/** While a new word resolves, the words already on screen soften slightly, then sharpen again. */
+export const ILHAM_NEIGHBOUR_SOFTEN_SEC = 0.3;
+/** Phrase exit: the whole block blurs and fades. */
+export const ILHAM_BLOCK_EXIT_SEC = 0.26;
 /** How long a phrase lingers after its last word when the next phrase is not right behind it. */
 export const ILHAM_HOLD_AFTER_END_SEC = 0.9;
 /** Max row width in em for lowercase phrases (≈ "i got all i need" fits, "i'm stuck in the" wraps). */
@@ -181,110 +182,66 @@ export function findIlhamPhrase(lines: LyricLine[], t: number): IlhamPhraseWindo
   return { lineIndex: idx, exitT, visible: true };
 }
 
-export type IlhamWatermarkPhase = 'idle' | 'typing' | 'hold' | 'erasing';
-
-export interface IlhamWatermarkState {
-  visibleChars: number;
-  cursorOn: boolean;
-  phase: IlhamWatermarkPhase;
-}
-
-const WM_IDLE_SEC = 1.6;
-const WM_TYPE_PER_CHAR = 0.17;
-const WM_HOLD_SEC = 2.2;
-const WM_ERASE_PER_CHAR = 0.18;
-const WM_BLINK_PERIOD = 1.0;
-
 /**
- * Typewriter watermark loop measured from the reference clips: a blinking "|" alone, then the
- * handle typed one letter at a time (~6 letters/s), held, erased letter by letter, and again.
- * The cursor is solid while typing or erasing and blinks while idle or holding.
+ * Smooth beat envelope (0..1) for the camera zoom pulse and the lyric block pulse: phrase start,
+ * each new row and each shouted word. Eased attack, exponential release: never a hard jump.
  */
-export function computeIlhamWatermarkState(t: number, text: string): IlhamWatermarkState {
-  const n = Array.from(text).length;
-  const typeDur = n * WM_TYPE_PER_CHAR;
-  const eraseDur = n * WM_ERASE_PER_CHAR;
-  const cycle = WM_IDLE_SEC + typeDur + WM_HOLD_SEC + eraseDur;
-  const local = ((t % cycle) + cycle) % cycle;
-  const blink = ((t % WM_BLINK_PERIOD) + WM_BLINK_PERIOD) % WM_BLINK_PERIOD < WM_BLINK_PERIOD * 0.55;
-
-  if (local < WM_IDLE_SEC) return { visibleChars: 0, cursorOn: blink, phase: 'idle' };
-  let x = local - WM_IDLE_SEC;
-  if (x < typeDur) {
-    return { visibleChars: Math.min(n, Math.floor(x / WM_TYPE_PER_CHAR) + 1), cursorOn: true, phase: 'typing' };
-  }
-  x -= typeDur;
-  if (x < WM_HOLD_SEC) return { visibleChars: n, cursorOn: blink, phase: 'hold' };
-  x -= WM_HOLD_SEC;
-  return {
-    visibleChars: Math.max(0, n - Math.floor(x / WM_ERASE_PER_CHAR) - 1),
-    cursorOn: true,
-    phase: 'erasing',
-  };
-}
-
-/** Exponential impulse envelope used for beat pulses (camera shake, zoom blur, smears). */
-export function impulse(t: number, t0: number, decaySec: number, preSec = 0): number {
-  if (t < t0 - preSec) return 0;
-  if (t < t0) return preSec > 0 ? (t - (t0 - preSec)) / preSec : 0;
-  return Math.exp(-(t - t0) / decaySec);
-}
-
-export interface IlhamPulseState {
-  /** Strength 0..1 of the strongest recent beat (phrase start, new row, shouted word). */
-  beat: number;
-  /** Strength 0..1 of a row-break vertical smear. */
-  rowSmear: number;
-  /** Seed that changes per pulse, for deterministic shake direction. */
-  seed: number;
-}
-
-export function computeIlhamPulses(
+export function computeIlhamBeat(
   tokens: IlhamToken[],
   rows: IlhamRowLayout[],
-  lineIndex: number,
   lineStart: number,
   t: number
-): IlhamPulseState {
-  let beat = impulse(t, lineStart, 0.22) * 0.9;
-  let rowSmear = 0;
-  let seed = lineIndex * 131;
+): number {
+  let beat = softPulse(t, lineStart, 0.12, 0.42) * 0.9;
   rows.forEach((row, rIdx) => {
     if (rIdx === 0 || row.bracket) return;
-    const first = tokens[row.tokenIdx[0]];
-    const s = impulse(t, first.start, 0.07, 0.1);
-    if (s > rowSmear) {
-      rowSmear = s;
-      seed = lineIndex * 131 + rIdx * 17;
-    }
-    beat = Math.max(beat, impulse(t, first.start, 0.2) * 0.7);
+    beat = Math.max(beat, softPulse(t, tokens[row.tokenIdx[0]].start, 0.12, 0.36) * 0.4);
   });
-  tokens.forEach((tok, i) => {
-    if (tok.caps) {
-      const s = impulse(t, tok.start, 0.18) * 0.75;
-      if (s > beat) {
-        beat = s;
-        seed = lineIndex * 131 + i * 7 + 3;
-      }
-    }
-  });
-  return { beat: Math.min(1, beat), rowSmear: Math.min(1, rowSmear), seed };
+  for (const tok of tokens) {
+    if (tok.caps) beat = Math.max(beat, softPulse(t, tok.start, 0.1, 0.32) * 0.6);
+  }
+  return Math.min(1, beat);
+}
+
+export interface IlhamWordReveal {
+  /** 0..1 opacity. */
+  alpha: number;
+  /** 0 sharp … 1 fully blurred. */
+  blur: number;
+}
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+const easeOutCubic = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
+
+/**
+ * Word reveal: the new word fades in from a slight blur to sharp over ILHAM_WORD_ENTER_SEC; the
+ * words already visible soften a little while it lands (a smooth sine bump), then return sharp.
+ * `newestStart` is the start time of the newest visible word in the phrase.
+ */
+export function computeWordReveal(tokStart: number, newestStart: number, t: number): IlhamWordReveal {
+  const age = t - tokStart;
+  if (age < 0) return { alpha: 0, blur: 1 };
+  if (age < ILHAM_WORD_ENTER_SEC) {
+    const p = easeOutCubic(age / ILHAM_WORD_ENTER_SEC);
+    return { alpha: p, blur: 1 - p };
+  }
+  const sinceNewest = t - newestStart;
+  if (newestStart > tokStart && sinceNewest >= 0 && sinceNewest < ILHAM_NEIGHBOUR_SOFTEN_SEC) {
+    return { alpha: 1, blur: 0.32 * Math.sin(Math.PI * (sinceNewest / ILHAM_NEIGHBOUR_SOFTEN_SEC)) };
+  }
+  return { alpha: 1, blur: 0 };
 }
 
 /**
- * Glitch slicing for shouted phrases: on for a short burst after every shouted word, plus
- * sparse deterministic bursts while a shouted phrase holds. Returns 0..1 strength.
+ * Toned-down glitch for shouted words: a short, decaying horizontal slice offset right on the
+ * shouted word's onset (no duplicated slices, no random bursts). Returns 0..1 strength.
  */
-export function computeIlhamGlitch(tokens: IlhamToken[], lineIndex: number, t: number): number {
+export function computeIlhamGlitch(tokens: IlhamToken[], _lineIndex: number, t: number): number {
   let g = 0;
   for (const tok of tokens) {
     if (!tok.caps || t < tok.start) continue;
     const age = t - tok.start;
-    if (age < 0.14) g = Math.max(g, 1 - age / 0.14);
+    if (age < 0.16) g = Math.max(g, Math.pow(1 - age / 0.16, 2));
   }
-  if (isCapsPhrase(tokens)) {
-    const bucket = Math.floor(t / 0.1);
-    if (ilhamHash(bucket, lineIndex, 11) < 0.07) g = Math.max(g, 0.45 + ilhamHash(bucket, lineIndex, 12) * 0.4);
-  }
-  return g;
+  return g * 0.6;
 }

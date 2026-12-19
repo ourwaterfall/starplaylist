@@ -1,31 +1,48 @@
 /**
  * "ilham v1" lyric style renderer.
  *
- * Dark cinematic backdrop (the imported video when there is one, a deep gradient otherwise)
- * with small white condensed lyrics built word by word, each word smearing in sideways,
- * row breaks with a vertical smear + camera pulse, held notes echoing wide, shouted phrases
- * glitch-sliced, the phrase blurring out sideways, and a typewriter "@handle|" watermark.
+ * Cinematic moving background (the user's photos, cycled per lyric phrase with blurred
+ * cross-fades, or the imported video) filmed by a virtual handheld camera: slow drift, gentle roll,
+ * push-in / pull-out, occasional pans and soft beat zoom pulses (see cameraMotion.ts).
+ * Small white condensed lyrics build word by word: each word fades in from a slight blur to sharp
+ * while the words already there soften briefly, then sharpen. No echoes or ghost copies.
+ *
+ * Performance (budget Android phones): words are pre-rendered once into small sprites (sharp /
+ * soft / blurred) and cross-faded, photos are pre-scaled canvases with a tiny pre-blurred copy,
+ * and the vignette is cached. No ctx.filter runs per frame.
  *
  * Every effect is a pure function of the media time, so preview and export match frame for frame.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import {
-  ILHAM_DEFAULT_WATERMARK,
-  ILHAM_WORD_ENTER_SEC,
   buildIlhamTokens,
+  computeIlhamBeat,
   computeIlhamGlitch,
-  computeIlhamPulses,
-  computeIlhamWatermarkState,
+  computeWordReveal,
   findIlhamPhrase,
-  ilhamHash,
   ilhamDisplayText,
-  impulse,
+  ilhamHash,
   layoutIlhamRows,
+  type IlhamRowLayout,
   type IlhamToken,
 } from './ilhamStyle';
+import {
+  cameraMoveForSegment,
+  computeCamera,
+  computePhotoTimeline,
+  findPhotoFrame,
+  shotProgress,
+  smoothstep,
+  type CameraState,
+  type PhotoSegment,
+} from './cameraMotion';
+import { ARIAL_NARROW_STACK, formatCanvasFontStack } from './fonts';
+import { canvasFilterSupported, type PreparedPhoto } from './photoBackdrop';
+import { drawStyleWatermark } from './watermark';
+import type { WatermarkInkBounds } from './lyrics';
 
-export const ILHAM_FONT_STACK =
-  '"Arial Narrow", "Helvetica Neue Condensed", "HelveticaNeue-Condensed", "Cadence Narrow", "Archivo Narrow", "Nimbus Sans Narrow", "Liberation Sans Narrow", sans-serif';
+/** Kept for callers that imported it: Arial Narrow first, bundled Liberation Sans Narrow fallback. */
+export const ILHAM_FONT_STACK = ARIAL_NARROW_STACK;
 
 export interface IlhamFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -37,47 +54,16 @@ export interface IlhamFrameOptions {
   style: LyricStyleConfig;
   backdropVideo?: HTMLVideoElement | null;
   backdropImage?: HTMLImageElement | HTMLCanvasElement | null;
-}
-
-let layerCanvas: HTMLCanvasElement | null = null;
-
-function getLayer(width: number, height: number): HTMLCanvasElement | null {
-  if (typeof document === 'undefined') return null;
-  if (!layerCanvas) layerCanvas = document.createElement('canvas');
-  if (layerCanvas.width !== width || layerCanvas.height !== height) {
-    layerCanvas.width = width;
-    layerCanvas.height = height;
-  }
-  return layerCanvas;
+  backdropPhotos?: PreparedPhoto[] | null;
+  durationSec?: number;
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const easeOutCubic = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
-const easeInOut = (v: number) => {
-  const c = clamp01(v);
-  return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) / 2;
-};
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 
 function videoReady(v?: HTMLVideoElement | null): v is HTMLVideoElement {
   return Boolean(v && v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0);
-}
-
-function drawCover(
-  ctx: CanvasRenderingContext2D,
-  src: CanvasImageSource,
-  srcW: number,
-  srcH: number,
-  width: number,
-  height: number,
-  zoom: number,
-  dx: number,
-  dy: number
-) {
-  const scale = Math.max(width / srcW, height / srcH) * zoom;
-  const w = srcW * scale;
-  const h = srcH * scale;
-  ctx.drawImage(src, (width - w) / 2 + dx, (height - h) / 2 + dy, w, h);
 }
 
 function setSpacing(ctx: CanvasRenderingContext2D, value: string) {
@@ -86,386 +72,573 @@ function setSpacing(ctx: CanvasRenderingContext2D, value: string) {
   }
 }
 
-/** Held-note pull-back: the whole picture shrinks a little while a stretched note rings out. */
+function makeCanvas(w: number, h: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.ceil(w));
+  c.height = Math.max(1, Math.ceil(h));
+  return c;
+}
+
+// ---- Word sprites --------------------------------------------------------------------------
+
+interface WordSprite {
+  sharp: HTMLCanvasElement;
+  soft: HTMLCanvasElement;
+  blur: HTMLCanvasElement;
+  /** Text origin (left, vertical middle) inside the sprite. */
+  ox: number;
+  oy: number;
+  w: number;
+  h: number;
+}
+
+const SPRITES = new Map<string, WordSprite>();
+const SPRITE_LIMIT = 360;
+
+function blurredCopy(src: HTMLCanvasElement, radius: number): HTMLCanvasElement {
+  const out = makeCanvas(src.width, src.height)!;
+  const octx = out.getContext('2d')!;
+  if (canvasFilterSupported()) {
+    octx.filter = `blur(${radius.toFixed(2)}px)`;
+    octx.drawImage(src, 0, 0);
+    octx.filter = 'none';
+  } else {
+    // Down/up-sample fallback (older Safari): close enough to a gaussian at these radii.
+    const f = Math.max(1.4, radius / 1.1);
+    const small = makeCanvas(src.width / f, src.height / f)!;
+    const sctx = small.getContext('2d')!;
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(src, 0, 0, small.width, small.height);
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(small, 0, 0, src.width, src.height);
+  }
+  return out;
+}
+
+function getSprite(ctx: CanvasRenderingContext2D, text: string, font: string, fontPx: number, color: string): WordSprite | null {
+  const key = `${font}\u0000${color}\u0000${text}`;
+  const hit = SPRITES.get(key);
+  if (hit) {
+    // LRU touch
+    SPRITES.delete(key);
+    SPRITES.set(key, hit);
+    return hit;
+  }
+  const textW = ctx.measureText(text).width;
+  const pad = Math.ceil(fontPx * 0.45);
+  const w = Math.ceil(textW + pad * 2);
+  const h = Math.ceil(fontPx * 1.5 + pad * 2);
+  const sharp = makeCanvas(w, h);
+  if (!sharp) return null;
+  const sctx = sharp.getContext('2d')!;
+  sctx.font = font;
+  setSpacing(sctx, '0px');
+  sctx.textAlign = 'left';
+  sctx.textBaseline = 'middle';
+  sctx.fillStyle = color;
+  sctx.shadowColor = 'rgba(0,0,0,0.6)';
+  sctx.shadowBlur = fontPx * 0.2;
+  sctx.shadowOffsetY = fontPx * 0.03;
+  sctx.fillText(text, pad, h / 2);
+  const sprite: WordSprite = {
+    sharp,
+    soft: blurredCopy(sharp, Math.max(0.8, fontPx * 0.045)),
+    blur: blurredCopy(sharp, Math.max(1.6, fontPx * 0.13)),
+    ox: pad,
+    oy: h / 2,
+    w,
+    h,
+  };
+  if (SPRITES.size >= SPRITE_LIMIT) {
+    const first = SPRITES.keys().next().value;
+    if (first !== undefined) SPRITES.delete(first);
+  }
+  SPRITES.set(key, sprite);
+  return sprite;
+}
+
+let scratch: HTMLCanvasElement | null = null;
+
+/**
+ * Draws a word at a given blur level (0 sharp … 1 blurred) by cross-fading its pre-rendered
+ * sharp / soft / blurred sprites in a scratch canvas ('lighter' = exact premultiplied mix), then
+ * compositing once. One sharp drawImage when the word is at rest.
+ */
+function drawWord(
+  ctx: CanvasRenderingContext2D,
+  sp: WordSprite,
+  x: number,
+  y: number,
+  alpha: number,
+  blur: number,
+  scale = 1
+) {
+  if (alpha <= 0.004) return;
+  const b = clamp01(blur);
+  const dw = sp.w * scale;
+  const dh = sp.h * scale;
+  const dx = Math.round(x - sp.ox * scale);
+  const dy = Math.round(y - sp.oy * scale);
+  ctx.globalAlpha = Math.min(1, alpha);
+  if (b < 0.02 || b > 0.98) {
+    const src = b < 0.02 ? sp.sharp : sp.blur;
+    if (scale === 1) ctx.drawImage(src, dx, dy);
+    else ctx.drawImage(src, dx, dy, dw, dh);
+    return;
+  }
+  const [a, c, u] = b < 0.5 ? [sp.sharp, sp.soft, b / 0.5] : [sp.soft, sp.blur, (b - 0.5) / 0.5];
+  if (!scratch) scratch = makeCanvas(sp.w, sp.h);
+  if (!scratch) return;
+  if (scratch.width < sp.w || scratch.height < sp.h) {
+    scratch.width = Math.max(scratch.width, sp.w);
+    scratch.height = Math.max(scratch.height, sp.h);
+  }
+  const s = scratch.getContext('2d')!;
+  s.globalCompositeOperation = 'source-over';
+  s.globalAlpha = 1;
+  s.clearRect(0, 0, sp.w, sp.h);
+  s.globalAlpha = 1 - u;
+  s.drawImage(a, 0, 0);
+  s.globalCompositeOperation = 'lighter';
+  s.globalAlpha = u;
+  s.drawImage(c, 0, 0);
+  s.globalCompositeOperation = 'source-over';
+  s.globalAlpha = 1;
+  ctx.drawImage(scratch, 0, 0, sp.w, sp.h, dx, dy, dw, dh);
+}
+
+// ---- Layout cache ---------------------------------------------------------------------------
+
+interface LineLayout {
+  font: string;
+  tokens: IlhamToken[];
+  rows: IlhamRowLayout[];
+}
+const LAYOUTS = new WeakMap<LyricLine, LineLayout>();
+const MEASURES = new Map<string, number>();
+
+function measureWith(ctx: CanvasRenderingContext2D, font: string) {
+  return (text: string) => {
+    const key = `${font}\u0000${text}`;
+    const hit = MEASURES.get(key);
+    if (hit !== undefined) return hit;
+    const prevFont = ctx.font;
+    ctx.font = font;
+    const w = ctx.measureText(text).width;
+    ctx.font = prevFont;
+    if (MEASURES.size > 3000) MEASURES.clear();
+    MEASURES.set(key, w);
+    return w;
+  };
+}
+
+function layoutFor(ctx: CanvasRenderingContext2D, line: LyricLine, font: string, fontPx: number): LineLayout {
+  const hit = LAYOUTS.get(line);
+  if (hit && hit.font === font) return hit;
+  const tokens = buildIlhamTokens(line);
+  const rows = tokens.length ? layoutIlhamRows(tokens, measureWith(ctx, font), fontPx) : [];
+  const out = { font, tokens, rows };
+  LAYOUTS.set(line, out);
+  return out;
+}
+
+// ---- Background ---------------------------------------------------------------------------
+
+let vignetteCache: { w: number; h: number; c: HTMLCanvasElement } | null = null;
+
+function getVignette(width: number, height: number): HTMLCanvasElement | null {
+  if (vignetteCache && vignetteCache.w === width && vignetteCache.h === height) return vignetteCache.c;
+  const c = makeCanvas(width, height);
+  if (!c) return null;
+  const v = c.getContext('2d')!;
+  const base = Math.min(width, height);
+  const g = v.createRadialGradient(width / 2, height / 2, base * 0.42, width / 2, height / 2, Math.hypot(width, height) * 0.62);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.45)');
+  v.fillStyle = g;
+  v.fillRect(0, 0, width, height);
+  vignetteCache = { w: width, h: height, c };
+  return c;
+}
+
+const TIMELINES = new WeakMap<LyricLine[], { key: string; segs: PhotoSegment[] }>();
+
+function photoTimeline(lyrics: LyricLine[], count: number, duration: number): PhotoSegment[] {
+  const key = `${count}|${duration.toFixed(2)}`;
+  const hit = TIMELINES.get(lyrics);
+  if (hit && hit.key === key) return hit.segs;
+  const segs = computePhotoTimeline(lyrics, count, duration);
+  TIMELINES.set(lyrics, { key, segs });
+  return segs;
+}
+
+/** Draws `src` covering the frame through the camera transform. */
+function drawThroughCamera(
+  ctx: CanvasRenderingContext2D,
+  src: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  width: number,
+  height: number,
+  cam: CameraState,
+  extraZoom = 1
+) {
+  const base = Math.min(width, height);
+  const cover = Math.max(width / srcW, height / srcH) * cam.zoom * extraZoom;
+  const w = srcW * cover;
+  const h = srcH * cover;
+  ctx.save();
+  ctx.translate(width / 2 + cam.dx * base, height / 2 + cam.dy * base);
+  if (Math.abs(cam.rot) > 1e-5) ctx.rotate(cam.rot);
+  ctx.drawImage(src, -w / 2, -h / 2, w, h);
+  ctx.restore();
+}
+
+/** One photo shot at a blur level (0 sharp … 1 soft), drawn opaque over what is below. */
+function drawPhotoShot(
+  ctx: CanvasRenderingContext2D,
+  photo: PreparedPhoto,
+  width: number,
+  height: number,
+  cam: CameraState,
+  alpha: number,
+  blur: number,
+  extraZoom = 1
+) {
+  if (alpha <= 0.004) return;
+  const b = clamp01(blur);
+  if (b > 0.01) {
+    ctx.globalAlpha = alpha;
+    drawThroughCamera(ctx, photo.soft, photo.soft.width, photo.soft.height, width, height, cam, extraZoom);
+  }
+  if (b < 0.99) {
+    ctx.globalAlpha = alpha * (1 - b);
+    drawThroughCamera(ctx, photo.sharp, photo.width, photo.height, width, height, cam, extraZoom);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function shotCamera(seg: PhotoSegment, t: number, beat: number, aspect: number, pull: number): CameraState {
+  return computeCamera(t, {
+    seed: seg.shot * 7919 + 13,
+    beat,
+    shotProgress: shotProgress(seg, t),
+    move: cameraMoveForSegment(seg.shot),
+    aspect,
+    pullBack: pull,
+  });
+}
+
+function drawBackground(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  t: number,
+  opts: IlhamFrameOptions,
+  beat: number,
+  pull: number
+) {
+  const { style, lyrics } = opts;
+  const aspect = width / height;
+  ctx.save();
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, width, height);
+
+  const photos = (opts.backdropPhotos ?? []).filter(Boolean);
+  const vid = !photos.length && videoReady(opts.backdropVideo) ? opts.backdropVideo : null;
+  const img = !photos.length && !vid ? opts.backdropImage ?? null : null;
+
+  if (photos.length === 1) {
+    const cam = computeCamera(t, { seed: 11, beat, aspect, pullBack: pull });
+    drawPhotoShot(ctx, photos[0], width, height, cam, 1, 0);
+  } else if (photos.length > 1) {
+    const segs = photoTimeline(lyrics, photos.length, Math.max(opts.durationSec ?? 0, lyrics[lyrics.length - 1]?.end ?? 0, 10));
+    const frame = findPhotoFrame(segs, t);
+    if (frame) {
+      const cur = photos[frame.current.photo % photos.length];
+      if (frame.previous) {
+        // Blur / motion cross-fade: the outgoing shot pushes in and melts to blur, the incoming
+        // shot arrives blurred and slightly zoomed, then resolves sharp.
+        const m = frame.mix;
+        const prev = photos[frame.previous.photo % photos.length];
+        drawPhotoShot(
+          ctx,
+          prev,
+          width,
+          height,
+          shotCamera(frame.previous, t, beat, aspect, pull),
+          1,
+          smoothstep(0, 0.55, m),
+          1 + 0.07 * m
+        );
+        const inBlur = 1 - smoothstep(0.35, 1, m);
+        const curCam = shotCamera(frame.current, t, beat, aspect, pull);
+        drawPhotoShot(ctx, cur, width, height, curCam, smoothstep(0, 0.6, m), inBlur, 1 + 0.06 * (1 - m));
+        // Radial streak at the middle of the cut (one faint, larger copy of the blurred shot).
+        const streak = Math.sin(Math.PI * m);
+        if (streak > 0.05) {
+          ctx.globalAlpha = 0.22 * streak;
+          drawThroughCamera(ctx, cur.soft, cur.soft.width, cur.soft.height, width, height, curCam, 1.14);
+          ctx.globalAlpha = 1;
+        }
+      } else {
+        drawPhotoShot(ctx, cur, width, height, shotCamera(frame.current, t, beat, aspect, pull), 1, 0);
+      }
+    }
+  } else if (vid) {
+    const cam = computeCamera(t, { seed: 29, beat, aspect, intensity: 0.85, pullBack: pull });
+    drawThroughCamera(ctx, vid, vid.videoWidth, vid.videoHeight, width, height, cam);
+  } else if (img) {
+    const iw = 'naturalWidth' in img ? img.naturalWidth : img.width;
+    const ih = 'naturalHeight' in img ? img.naturalHeight : img.height;
+    if (iw > 0 && ih > 0) drawThroughCamera(ctx, img, iw, ih, width, height, computeCamera(t, { seed: 11, beat, aspect }));
+  } else {
+    const g = ctx.createLinearGradient(0, 0, 0, height);
+    g.addColorStop(0, style.gradientFrom || '#1c1d21');
+    g.addColorStop(1, style.gradientTo || '#060607');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // Cinematic grade: darken, (video only) pull saturation down, cached vignette.
+  const dim = Math.max(0, Math.min(0.9, (style.backdropDim ?? 18) / 100));
+  ctx.globalAlpha = 1;
+  if (dim > 0.004) {
+    ctx.fillStyle = `rgba(0,0,0,${dim.toFixed(3)})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+  if (vid) {
+    ctx.globalCompositeOperation = 'saturation';
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  }
+  const vg = getVignette(width, height);
+  if (vg) ctx.drawImage(vg, 0, 0);
+  ctx.restore();
+}
+
+/** Held-note pull-back: the camera eases out a little while a stretched note rings. */
 function computePullBack(tokens: IlhamToken[], t: number): number {
   let pull = 0;
   for (const tok of tokens) {
     if (!tok.held || t < tok.start) continue;
-    const attack = easeInOut((t - tok.start) / 0.28);
-    const release = 1 - easeInOut((t - tok.end) / 0.24);
+    const attack = smoothstep(0, 0.35, t - tok.start);
+    const release = 1 - smoothstep(0, 0.3, t - tok.end);
     pull = Math.max(pull, Math.min(attack, release));
   }
   return clamp01(pull);
 }
 
+// ---- Frame ---------------------------------------------------------------------------------
+
+let glitchLayer: HTMLCanvasElement | null = null;
+
 export function renderIlhamFrame(opts: IlhamFrameOptions) {
   const { ctx, width, height, timeSec: t, lyrics, style } = opts;
   const base = Math.min(width, height);
-  const fontPx = Math.max(10, ((style.normalTextSize ?? 66) / 1080) * base * 1.0);
+  const fontPx = Math.max(10, ((style.normalTextSize ?? 66) / 1080) * base);
   const fontWeight = style.fontWeight || 400;
   const textColor = style.activeColor && style.activeColor.startsWith('#') ? style.activeColor : '#F4F4F2';
-  const font = `${fontWeight} ${Math.round(fontPx * 10) / 10}px ${ILHAM_FONT_STACK}`;
+  const fontStack = formatCanvasFontStack(style.fontFamily || 'Arial Narrow', style.customFontFamily);
+  const font = `${fontWeight} ${Math.round(fontPx * 10) / 10}px ${fontStack}`;
+  const pitch = fontPx * Math.max(1.05, Math.min(1.8, style.lineSpacing || 1.25));
+  const centerY = height * (Math.max(20, Math.min(80, style.verticalPosition ?? 50)) / 100);
 
   // ---- Phrase + timing state -------------------------------------------------------------
   const phrase = findIlhamPhrase(lyrics, t);
   const line = phrase.lineIndex >= 0 ? lyrics[phrase.lineIndex] : null;
-  const tokens = line && phrase.visible ? buildIlhamTokens(line) : [];
-
   ctx.save();
   ctx.font = font;
   setSpacing(ctx, '0px');
-  const measureCache = new Map<string, number>();
-  const measure = (text: string) => {
-    const hit = measureCache.get(text);
-    if (hit !== undefined) return hit;
-    const w = ctx.measureText(text).width;
-    measureCache.set(text, w);
-    return w;
-  };
-  const rows = tokens.length ? layoutIlhamRows(tokens, measure, fontPx) : [];
+  const measure = measureWith(ctx, font);
+  const layout = line && phrase.visible ? layoutFor(ctx, line, font, fontPx) : null;
+  const tokens = layout?.tokens ?? [];
+  const rows = layout?.rows ?? [];
   ctx.restore();
 
-  const pulses =
-    line && tokens.length
-      ? computeIlhamPulses(tokens, rows, phrase.lineIndex, line.start, t)
-      : { beat: 0, rowSmear: 0, seed: 0 };
+  const beat = line && tokens.length ? computeIlhamBeat(tokens, rows, line.start, t) : 0;
   const glitch = line && tokens.length ? computeIlhamGlitch(tokens, phrase.lineIndex, t) : 0;
   const pull = computePullBack(tokens, t);
 
-  // ---- Background: dark, slightly desaturated, zoom pulses + camera shake -----------------
-  ctx.save();
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, width, height);
+  drawBackground(ctx, width, height, t, opts, beat, pull);
 
-  const shakeAmp = base * 0.014 * pulses.beat;
-  const shakeX = (ilhamHash(pulses.seed, 1) - 0.5) * 2 * shakeAmp;
-  const shakeY = (ilhamHash(pulses.seed, 2) - 0.5) * 2 * shakeAmp * 0.7;
-  const drift = 1.04 + 0.012 * Math.sin(t * 0.35);
-  const zoom = drift + pulses.beat * 0.045;
-  const pullScale = 1 - 0.11 * pull;
-  const pullDy = -height * 0.035 * pull;
+  // ---- Lyrics ------------------------------------------------------------------------------
+  let blockBox: WatermarkInkBounds | null = null;
+  let followPoint: { x: number; y: number } | null = null;
+  const spaceW = measure(' ') || fontPx * 0.22;
 
-  const vid = videoReady(opts.backdropVideo) ? opts.backdropVideo : null;
-  const img = !vid ? opts.backdropImage ?? null : null;
-  const drawSource = (z: number, dx: number, dy: number) => {
-    if (vid) drawCover(ctx, vid, vid.videoWidth, vid.videoHeight, width, height, z, dx, dy);
-    else if (img) {
-      const iw = 'naturalWidth' in img ? img.naturalWidth : img.width;
-      const ih = 'naturalHeight' in img ? img.naturalHeight : img.height;
-      if (iw > 0 && ih > 0) drawCover(ctx, img, iw, ih, width, height, z, dx, dy);
-    } else {
-      const g = ctx.createLinearGradient(0, 0, 0, height);
-      g.addColorStop(0, style.gradientFrom || '#1c1d21');
-      g.addColorStop(1, style.gradientTo || '#060607');
-      ctx.fillStyle = g;
-      ctx.fillRect(-width * 0.1, -height * 0.1, width * 1.2, height * 1.2);
-    }
-  };
-
-  ctx.translate(width / 2, height / 2 + pullDy);
-  ctx.scale(pullScale, pullScale);
-  ctx.translate(-width / 2, -height / 2);
-  ctx.beginPath();
-  ctx.rect(0, 0, width, height);
-  ctx.clip();
-  ctx.globalAlpha = 1;
-  drawSource(zoom, shakeX, shakeY);
-
-  // Radial zoom blur on beats: stacked, progressively larger, faint copies of the frame.
-  if (pulses.beat > 0.08 && (vid || img)) {
-    const samples = 4;
-    for (let k = 1; k <= samples; k++) {
-      ctx.globalAlpha = 0.24 * pulses.beat;
-      drawSource(zoom * (1 + k * 0.03 * pulses.beat), shakeX, shakeY);
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  // Cinematic grade: darken, pull saturation down, vignette.
-  const dim = Math.max(0, Math.min(0.9, (style.backdropDim ?? 38) / 100));
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = `rgba(0,0,0,${dim.toFixed(3)})`;
-  ctx.fillRect(0, 0, width, height);
-  ctx.globalCompositeOperation = 'saturation';
-  ctx.globalAlpha = 0.25;
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, width, height);
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.globalAlpha = 1;
-  const vg = ctx.createRadialGradient(width / 2, height / 2, base * 0.45, width / 2, height / 2, Math.hypot(width, height) * 0.62);
-  vg.addColorStop(0, 'rgba(0,0,0,0)');
-  vg.addColorStop(1, 'rgba(0,0,0,0.4)');
-  ctx.fillStyle = vg;
-  ctx.fillRect(0, 0, width, height);
-  ctx.restore();
-
-  // ---- Lyrics layer ------------------------------------------------------------------------
   if (line && tokens.length && rows.length) {
-    const layer = getLayer(width, height);
-    const lctx = layer?.getContext('2d') ?? null;
-    if (layer && lctx) {
-      lctx.save();
-      lctx.clearRect(0, 0, width, height);
-      lctx.font = font;
-      setSpacing(lctx, '0px');
-      lctx.textAlign = 'left';
-      lctx.textBaseline = 'middle';
-      lctx.fillStyle = textColor;
+    const visRows = rows.filter((r) => r.tokenIdx.some((i) => tokens[i].start <= t));
+    const nVis = Math.max(1, visRows.length);
+    const newestRow = visRows[visRows.length - 1];
+    const newestRowStart = newestRow ? Math.min(...newestRow.tokenIdx.map((i) => tokens[i].start)) : t - 1;
+    const rowShiftK = visRows.length > 1 ? easeOutCubic((t - newestRowStart) / 0.24) : 1;
+    const topNow = centerY - ((nVis - 1) * pitch) / 2;
+    const topPrev = centerY - ((Math.max(1, nVis - 1) - 1) * pitch) / 2;
+    const top = lerp(topPrev, topNow, rowShiftK);
 
-      const spaceW = measure(' ') || fontPx * 0.22;
-      const pitch = fontPx * Math.max(1.05, Math.min(1.8, style.lineSpacing || 1.25));
-      const centerY = height * (Math.max(20, Math.min(80, style.verticalPosition ?? 50)) / 100);
+    let newestStart = -Infinity;
+    let priorStart = -Infinity;
+    for (const tok of tokens) if (tok.start <= t && tok.start > newestStart) newestStart = tok.start;
+    for (const tok of tokens) if (tok.start < newestStart && tok.start > priorStart) priorStart = tok.start;
+    let newestPt: { x: number; y: number } | null = null;
+    let priorPt: { x: number; y: number } | null = null;
 
-      const visRows = rows.filter((r) => r.tokenIdx.some((i) => tokens[i].start <= t));
-      const nVis = Math.max(1, visRows.length);
-      const newestRow = visRows[visRows.length - 1];
-      const newestRowAge = newestRow
-        ? t - Math.min(...newestRow.tokenIdx.map((i) => tokens[i].start))
-        : 1;
-      const rowShiftK = visRows.length > 1 ? easeOutCubic(newestRowAge / 0.14) : 1;
-      const topNow = centerY - ((nVis - 1) * pitch) / 2;
-      const topPrev = centerY - ((Math.max(1, nVis - 1) - 1) * pitch) / 2;
-      const top = lerp(topPrev, topNow, rowShiftK);
+    const exitE = phrase.exitT > 0 ? smoothstep(0, 1, phrase.exitT) : 0;
+    const blockScale = (1 + 0.014 * beat) * (1 + 0.025 * exitE);
 
-      let blockTop = height;
-      let blockBottom = 0;
-      let blockLeft = width;
-      let blockRight = 0;
-      let mainTop = height;
-      let mainBottom = 0;
-      const rowBands: Array<{ top: number; bottom: number; whip: number }> = [];
+    // Draw into the glitch layer only while a shouted word tears; otherwise straight to the frame.
+    const useLayer = glitch > 0.04 && exitE === 0;
+    let target = ctx;
+    if (useLayer) {
+      if (!glitchLayer) glitchLayer = makeCanvas(width, height);
+      if (glitchLayer && (glitchLayer.width !== width || glitchLayer.height !== height)) {
+        glitchLayer.width = width;
+        glitchLayer.height = height;
+      }
+      const lctx = glitchLayer?.getContext('2d');
+      if (lctx) {
+        lctx.setTransform(1, 0, 0, 1, 0, 0);
+        lctx.clearRect(0, 0, width, height);
+        target = lctx;
+      }
+    }
 
-      visRows.forEach((row, rIdx) => {
-        const visIdx = row.tokenIdx.filter((i) => tokens[i].start <= t);
-        if (visIdx.length === 0) return;
-        const widthOf = (ids: number[]) =>
-          ids.reduce((acc, i) => acc + measure(ilhamDisplayText(tokens[i], t)), 0) +
-          Math.max(0, ids.length - 1) * spaceW;
-        const lastIdx = visIdx[visIdx.length - 1];
-        const lastAge = t - tokens[lastIdx].start;
-        const wNow = widthOf(visIdx);
-        const wPrev = visIdx.length > 1 ? widthOf(visIdx.slice(0, -1)) : wNow;
-        const rowW = lerp(wPrev, wNow, easeOutCubic(lastAge / 0.12));
-        let x = width / 2 - rowW / 2;
-        const y = top + rIdx * pitch;
-        blockTop = Math.min(blockTop, y - fontPx * 0.7);
-        blockBottom = Math.max(blockBottom, y + fontPx * 0.7);
-        blockLeft = Math.min(blockLeft, x - fontPx * 0.5);
-        blockRight = Math.max(blockRight, x + wNow + fontPx * 0.5);
-        if (!row.bracket) {
-          mainTop = Math.min(mainTop, y - pitch / 2);
-          mainBottom = Math.max(mainBottom, y + pitch / 2);
+    target.save();
+    target.font = font;
+    setSpacing(target, '0px');
+    target.translate(width / 2, centerY);
+    target.scale(blockScale, blockScale);
+    target.translate(-width / 2, -centerY);
+
+    let mainTop = height;
+    let mainBottom = 0;
+    visRows.forEach((row, rIdx) => {
+      const visIdx = row.tokenIdx.filter((i) => tokens[i].start <= t);
+      if (visIdx.length === 0) return;
+      const widthOf = (ids: number[]) =>
+        ids.reduce((acc, i) => acc + measure(ilhamDisplayText(tokens[i], t)), 0) + Math.max(0, ids.length - 1) * spaceW;
+      const lastAge = t - tokens[visIdx[visIdx.length - 1]].start;
+      const wNow = widthOf(visIdx);
+      const wPrev = visIdx.length > 1 ? widthOf(visIdx.slice(0, -1)) : wNow;
+      const rowW = lerp(wPrev, wNow, easeOutCubic(lastAge / 0.2));
+      let x = width / 2 - rowW / 2;
+      const y = top + rIdx * pitch;
+      if (!row.bracket) {
+        mainTop = Math.min(mainTop, y - pitch / 2);
+        mainBottom = Math.max(mainBottom, y + pitch / 2);
+      }
+      for (const i of visIdx) {
+        const tok = tokens[i];
+        const text = ilhamDisplayText(tok, t);
+        const w = measure(text);
+        const rev = computeWordReveal(tok.start, newestStart, t);
+        const alpha = rev.alpha * (1 - exitE);
+        const blur = Math.max(rev.blur, exitE);
+        const sp = getSprite(target, text, font, fontPx, textColor);
+        if (sp) {
+          // The landing word settles from 3% larger, centred on itself.
+          const sc = 1 + 0.03 * (1 - rev.alpha);
+          drawWord(target, sp, x + (w - w * sc) / 2, y, alpha, blur, sc);
         }
-        let whip = 0;
-        for (const i of row.tokenIdx) {
-          if (i === row.tokenIdx[0] || row.bracket || ilhamHash(phrase.lineIndex, i, 21) > 0.75) continue;
-          if (Math.abs(tokens[i].start - tokens[i - 1].start) < 0.02) continue;
-          whip = Math.max(whip, impulse(t, tokens[i].start, 0.05, 0.07));
-        }
-        rowBands.push({ top: y - pitch / 2, bottom: y + pitch / 2, whip });
+        if (tok.start === newestStart) newestPt = { x: x + w / 2, y };
+        if (tok.start === priorStart) priorPt = { x: x + w / 2, y };
+        x += w + spaceW;
+      }
+    });
+    target.restore();
+    target.globalAlpha = 1;
+    if (newestPt) {
+      const np = newestPt as { x: number; y: number };
+      const pp = priorPt as { x: number; y: number } | null;
+      const k = easeOutCubic((t - newestStart) / 0.22);
+      followPoint = pp ? { x: lerp(pp.x, np.x, k), y: lerp(pp.y, np.y, k) } : np;
+    }
 
-        for (const i of visIdx) {
-          const tok = tokens[i];
-          const text = ilhamDisplayText(tok, t);
-          const w = measure(text);
-          const cx = x + w / 2;
-          const age = t - tok.start;
-          const p = easeOutCubic(age / ILHAM_WORD_ENTER_SEC);
-
-          // Held notes: horizontally stretched, faded echoes behind the word.
-          if (tok.held) {
-            const prog = clamp01(age / Math.max(0.3, tok.end - tok.start));
-            for (let k = 1; k <= 3; k++) {
-              const sx = 1 + k * 0.09 * (0.5 + prog);
-              lctx.save();
-              lctx.globalAlpha = (0.2 / k) * (0.4 + 0.6 * p);
-              lctx.translate(cx, y);
-              lctx.scale(sx, 1 + k * 0.02);
-              lctx.fillText(text, -w / 2, 0);
-              lctx.restore();
-            }
-          }
-
-          if (p < 0.999 && !tok.bracket) {
-            // Entry: horizontal motion-blur smear that resolves sharp.
-            const spread = fontPx * 1.1 * (1 - p);
-            const stretch = 1 + 0.6 * (1 - p);
-            const samples = 7;
-            for (let s = 0; s < samples; s++) {
-              const f = s / (samples - 1) - 0.5;
-              lctx.save();
-              lctx.globalAlpha = 0.2 * (0.35 + 0.65 * p);
-              lctx.translate(cx + f * 2 * spread, y);
-              lctx.scale(stretch, 1);
-              lctx.fillText(text, -w / 2, 0);
-              lctx.restore();
-            }
-            // Short ghost trailing the entry.
-            lctx.save();
-            lctx.globalAlpha = 0.25 * (1 - p);
-            lctx.fillText(text, x + fontPx * 0.35 * (1 - p), y);
-            lctx.restore();
-          }
-
-          lctx.save();
-          lctx.globalAlpha = tok.bracket ? clamp01(age / 0.06) : Math.pow(p, 0.8);
-          lctx.shadowColor = 'rgba(0,0,0,0.6)';
-          lctx.shadowBlur = fontPx * 0.22;
-          lctx.shadowOffsetY = fontPx * 0.03;
-          lctx.fillText(text, x, y);
-          lctx.restore();
-
-          x += w + spaceW;
-        }
-      });
-      lctx.restore();
-
-      // ---- Composite the lyrics layer with block-level effects ------------------------
+    if (useLayer && glitchLayer && target !== ctx) {
+      // Toned-down shouted-word glitch: a few thin bands slide sideways and settle back.
+      const bandTop = Math.max(0, Math.floor(mainBottom > mainTop ? mainTop : top - pitch / 2));
+      const bandBottom = Math.min(height, Math.ceil(mainBottom > mainTop ? mainBottom : top + nVis * pitch));
       ctx.save();
-      const blockCx = width / 2;
-      const blockCy = centerY;
-      const beatScale = 1 + 0.035 * pulses.beat;
-      ctx.translate(blockCx, blockCy);
-      ctx.scale(beatScale, beatScale);
-      ctx.translate(-blockCx, -blockCy);
-
-      if (phrase.exitT > 0) {
-        // Phrase exit: blur out sideways and fade.
-        const e = easeInOut(phrase.exitT);
-        const spread = width * 0.09 * e;
-        const samples = 8;
-        for (let s = 0; s < samples; s++) {
-          const f = s / (samples - 1);
-          ctx.globalAlpha = (1 - e) * (s === 0 ? 0.7 : 0.26);
-          ctx.drawImage(layer, -f * spread, 0);
-        }
-      } else {
-        const smear = pulses.rowSmear;
-        let mainAlpha = 1;
-
-        if (pulses.beat > 0.25) {
-          // Beat zoom blur on the lyrics: faint copies pushed outward from the block centre.
-          const zb = (pulses.beat - 0.25) / 0.75;
-          for (let k = 1; k <= 4; k++) {
-            const z = 1 + k * 0.045 * zb;
-            ctx.save();
-            ctx.globalAlpha = 0.2 * zb;
-            ctx.translate(blockCx, blockCy);
-            ctx.scale(z, z);
-            ctx.translate(-blockCx, -blockCy);
-            ctx.drawImage(layer, 0, 0);
-            ctx.restore();
-          }
-          mainAlpha *= 1 - 0.3 * zb;
-        }
-
-        if (smear > 0.05) {
-          // Row break: vertical smear of the whole block.
-          const spread = fontPx * 0.9 * smear;
-          const samples = 8;
-          for (let s = 0; s < samples; s++) {
-            const f = s / (samples - 1) - 0.5;
-            ctx.globalAlpha = 0.2 * smear;
-            ctx.drawImage(layer, 0, f * 2 * spread);
-          }
-          mainAlpha = 1 - 0.55 * smear;
-        }
-        // Beat whip: the row receiving a word is smeared sideways into a streak for a frame or two.
-        const whipRows = rowBands.filter((b) => b.whip > 0.05);
-        for (const band of whipRows) {
-          const bt = Math.max(0, Math.floor(band.top));
-          const bh = Math.max(1, Math.min(height, Math.ceil(band.bottom)) - bt);
-          const spread = fontPx * 0.9 * band.whip;
-          const samples = 9;
-          for (let s = 0; s < samples; s++) {
-            const f = s / (samples - 1) - 0.5;
-            ctx.globalAlpha = 0.22 * band.whip * mainAlpha;
-            ctx.drawImage(layer, 0, bt, width, bh, f * 2 * spread, bt, width, bh);
-          }
-        }
-        if (glitch > 0.05) {
-          // Shouted phrase: horizontal slice displacement, duplicated slices, scanline tears.
-          const bucket = Math.floor(t / 0.05);
-          // Only the shouted (main) rows tear; backing-vocal rows stay intact.
-          const bandTop = Math.max(0, Math.floor(mainBottom > mainTop ? mainTop : blockTop));
-          const bandBottom = Math.min(height, Math.ceil(mainBottom > mainTop ? mainBottom : blockBottom));
-          const bandH = Math.max(4, bandBottom - bandTop);
-          ctx.globalAlpha = mainAlpha;
-          if (bandTop > 0) ctx.drawImage(layer, 0, 0, width, bandTop, 0, 0, width, bandTop);
-          if (bandBottom < height) {
-            ctx.drawImage(layer, 0, bandBottom, width, height - bandBottom, 0, bandBottom, width, height - bandBottom);
-          }
-          let y = bandTop;
-          let k = 0;
-          ctx.globalAlpha = mainAlpha;
-          while (y < bandTop + bandH) {
-            const h = Math.max(2, fontPx * (0.06 + ilhamHash(bucket, k, 1) * 0.22));
-            const shifted = ilhamHash(bucket, k, 2) < 0.55;
-            const dx = shifted ? (ilhamHash(bucket, k, 3) - 0.5) * 2 * fontPx * 0.55 * glitch : 0;
-            const sh = Math.min(h, bandTop + bandH - y);
-            ctx.drawImage(layer, 0, y, width, sh, dx, y, width, sh);
-            if (ilhamHash(bucket, k, 4) < 0.22 * glitch) {
-              ctx.globalAlpha = 0.55 * mainAlpha;
-              const dx2 = dx + (ilhamHash(bucket, k, 5) - 0.5) * fontPx * 1.4;
-              ctx.drawImage(layer, 0, y, width, sh, dx2, y, width, sh);
-              ctx.globalAlpha = mainAlpha;
-            }
-            y += h;
-            k++;
-          }
-          // Scanline tears cutting through the letters.
-          ctx.globalAlpha = 0.5 * glitch;
-          ctx.fillStyle = '#050505';
-          for (let s = 0; s < 3; s++) {
-            if (ilhamHash(bucket, s, 6) > 0.5) continue;
-            const ly = bandTop + ilhamHash(bucket, s, 7) * bandH;
-            ctx.fillRect(blockLeft, ly, blockRight - blockLeft, Math.max(1, fontPx * 0.05));
-          }
-        } else if (whipRows.length === 0) {
-          ctx.globalAlpha = mainAlpha;
-          ctx.drawImage(layer, 0, 0);
-        } else {
-          // Sharp copy per row; whipped rows fade so the streak reads as motion, not a double image.
-          for (const band of rowBands) {
-            const bt = Math.max(0, Math.floor(band.top));
-            const bh = Math.max(1, Math.min(height, Math.ceil(band.bottom)) - bt);
-            ctx.globalAlpha = mainAlpha * (1 - 0.85 * band.whip);
-            ctx.drawImage(layer, 0, bt, width, bh, 0, bt, width, bh);
-          }
-        }
+      if (bandTop > 0) ctx.drawImage(glitchLayer, 0, 0, width, bandTop, 0, 0, width, bandTop);
+      if (bandBottom < height) {
+        ctx.drawImage(glitchLayer, 0, bandBottom, width, height - bandBottom, 0, bandBottom, width, height - bandBottom);
+      }
+      const bucket = Math.floor(t / 0.06);
+      let y = bandTop;
+      let k = 0;
+      while (y < bandBottom) {
+        const h = Math.max(2, Math.round(fontPx * (0.14 + ilhamHash(bucket, k, 1) * 0.22)));
+        const sh = Math.min(h, bandBottom - y);
+        const shifted = ilhamHash(bucket, k, 2) < 0.4;
+        const dx = shifted ? Math.round((ilhamHash(bucket, k, 3) - 0.5) * 2 * fontPx * 0.16 * glitch) : 0;
+        ctx.drawImage(glitchLayer, 0, y, width, sh, dx, y, width, sh);
+        y += h;
+        k++;
       }
       ctx.restore();
     }
   }
 
-  // ---- Typewriter watermark "@handle|" -----------------------------------------------------
-  const wmMode = style.watermarkMode ?? 'always';
-  const wmText = (style.watermarkText ?? ILHAM_DEFAULT_WATERMARK).trim();
-  if (wmMode !== 'off' && wmText) {
-    const wmPx = Math.max(8, (style.watermarkSize ?? 22) * (base / 720));
-    const opacity = Math.max(0.15, Math.min(1, (style.watermarkOpacity ?? 92) / 100));
-    const state = computeIlhamWatermarkState(t, wmText);
-    const chars = Array.from(wmText);
-    const shown = chars.slice(0, state.visibleChars).join('');
-    ctx.save();
-    ctx.font = `400 ${Math.round(wmPx * 10) / 10}px ${ILHAM_FONT_STACK}`;
-    setSpacing(ctx, '0px');
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    const fullW = ctx.measureText(wmText).width;
-    const left = width / 2 - fullW / 2;
-    const y = height * 0.94;
-    ctx.globalAlpha = opacity;
-    ctx.fillStyle = textColor;
-    ctx.shadowColor = 'rgba(0,0,0,0.55)';
-    ctx.shadowBlur = wmPx * 0.25;
-    if (shown) ctx.fillText(shown, left, y);
-    if (state.cursorOn) {
-      const shownW = shown ? ctx.measureText(shown).width : 0;
-      const cw = Math.max(1, wmPx * 0.1);
-      const ch = wmPx * 1.55;
-      ctx.fillRect(left + shownW + wmPx * 0.2, y - ch * 0.46, cw, ch);
+  // Watermark anchor: the full (final) layout box of the current / last phrase, eased between
+  // phrases, so "just below / above the lyrics" never jumps.
+  if ((style.watermarkText ?? '').trim()) {
+    const boxFor = (idx: number): WatermarkInkBounds | null => {
+      const ln = lyrics[idx];
+      if (!ln) return null;
+      ctx.save();
+      ctx.font = font;
+      setSpacing(ctx, '0px');
+      const lay = layoutFor(ctx, ln, font, fontPx);
+      ctx.restore();
+      if (!lay.rows.length) return null;
+      let maxW = 0;
+      for (const r of lay.rows) {
+        const w = r.tokenIdx.reduce((acc, i) => acc + measure(lay.tokens[i].text), 0) + Math.max(0, r.tokenIdx.length - 1) * spaceW;
+        maxW = Math.max(maxW, w);
+      }
+      const half = ((lay.rows.length - 1) * pitch) / 2 + fontPx * 0.6;
+      return {
+        centerX: width / 2,
+        centerY,
+        left: width / 2 - maxW / 2,
+        right: width / 2 + maxW / 2,
+        top: centerY - half,
+        bottom: centerY + half,
+      };
+    };
+    const curIdx = Math.max(0, phrase.lineIndex);
+    const cur = lyrics.length ? boxFor(curIdx) : null;
+    const prev = phrase.lineIndex > 0 ? boxFor(phrase.lineIndex - 1) : null;
+    if (cur && prev && line) {
+      const k = easeOutCubic((t - line.start) / 0.35);
+      blockBox = {
+        centerX: lerp(prev.centerX, cur.centerX, k),
+        centerY: lerp(prev.centerY, cur.centerY, k),
+        left: lerp(prev.left, cur.left, k),
+        right: lerp(prev.right, cur.right, k),
+        top: lerp(prev.top, cur.top, k),
+        bottom: lerp(prev.bottom, cur.bottom, k),
+      };
+    } else {
+      blockBox = cur;
     }
-    ctx.restore();
+    drawStyleWatermark({
+      ctx,
+      width,
+      height,
+      timeSec: t,
+      style,
+      color: textColor,
+      fontStack,
+      fontWeight: 400,
+      block: blockBox,
+      followPoint,
+      shadow: true,
+    });
   }
 }

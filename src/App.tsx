@@ -18,6 +18,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type {
+  LyricAnimationStyle,
   AppSection,
   AspectRatio,
   CloudSyncState,
@@ -41,6 +42,16 @@ import {
   splitLyricLine,
 } from './utils/lyrics';
 import { extractAudioAndWaveform, generateDemoAmbientWav } from './utils/audioExtract';
+import {
+  normalizeProjectStyles,
+  patchActiveStyle,
+  referencedPhotoIds,
+  resetActiveStyle,
+  switchProjectStyle,
+} from './utils/styleSettings';
+import { createAssetId, deleteAsset, loadAsset, saveAsset } from './utils/assetStore';
+import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore';
+import { preparePhoto, type PreparedPhoto } from './utils/photoBackdrop';
 import { deleteLocalMediaBlob, listLocalMediaIds, loadLocalMediaBlob, saveLocalMediaBlob } from './utils/audioStore';
 import { advanceClockTime } from './utils/playbackClock';
 import { styleUsesVideoBackdrop } from './utils/ilhamStyle';
@@ -76,13 +87,7 @@ function loadLocalProjects(): LyricProject[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.map((proj) => ({
-      ...proj,
-      style: {
-        ...DEFAULT_STYLE_CONFIG,
-        ...(proj?.style || {}),
-      },
-    }));
+    return parsed.map((proj) => normalizeProjectStyles(proj) as LyricProject);
   } catch {
     return [];
   }
@@ -221,6 +226,45 @@ export default function App() {
   );
   const usesVideoBackdrop = activeProject ? styleUsesVideoBackdrop(activeProject.style) : false;
 
+  // Background photos of the active style, decoded + pre-scaled once (cached by asset id).
+  const backdropPhotosRef = useRef<PreparedPhoto[]>([]);
+  const preparedPhotoCacheRef = useRef<Map<string, PreparedPhoto>>(new Map());
+  const [backdropPhotosVersion, setBackdropPhotosVersion] = useState(0);
+  const photoIdsKey = (activeProject?.style.backgroundPhotoIds ?? []).join('|');
+  useEffect(() => {
+    let cancelled = false;
+    const ids = photoIdsKey ? photoIdsKey.split('|') : [];
+    const load = async () => {
+      const out: PreparedPhoto[] = [];
+      for (const id of ids) {
+        let prepared = preparedPhotoCacheRef.current.get(id);
+        if (!prepared) {
+          const asset = await loadAsset(id);
+          if (!asset?.blob) continue;
+          try {
+            prepared = await preparePhoto(id, asset.blob, 1920);
+          } catch {
+            continue;
+          }
+          preparedPhotoCacheRef.current.set(id, prepared);
+        }
+        if (cancelled) return;
+        out.push(prepared);
+      }
+      if (cancelled) return;
+      // Free decoded photos no longer used by the active style.
+      for (const key of Array.from(preparedPhotoCacheRef.current.keys())) {
+        if (!ids.includes(key)) preparedPhotoCacheRef.current.delete(key);
+      }
+      backdropPhotosRef.current = out;
+      setBackdropPhotosVersion((v) => v + 1);
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [photoIdsKey]);
+
   const activeLyricsRef = useRef<LyricLine[]>(activeProject?.lyrics || []);
   const activeOffsetMsRef = useRef<number>(activeProject?.timingOffsetMs || 0);
   activeLyricsRef.current = activeProject?.lyrics || [];
@@ -278,6 +322,9 @@ export default function App() {
           ...p.style,
           customBackdropDataUrl: undefined,
         },
+        styleSettings: Object.fromEntries(
+          Object.entries(p.styleSettings || {}).map(([k, v]) => [k, { ...v, customBackdropDataUrl: undefined }])
+        ),
       }));
       localStorage.setItem(LS_PROJECTS_KEY, JSON.stringify(stripped));
       localStorage.setItem(LS_ACTIVE_ID_KEY, targetActiveId);
@@ -396,10 +443,7 @@ export default function App() {
 
         const cloudMap = new Map<string, LyricProject>();
         cloudProjects.forEach((p) => {
-          cloudMap.set(p.id, {
-            ...p,
-            style: { ...DEFAULT_STYLE_CONFIG, ...p.style },
-          });
+          cloudMap.set(p.id, normalizeProjectStyles(p) as LyricProject);
         });
 
         const toUpload: LyricProject[] = [];
@@ -407,11 +451,10 @@ export default function App() {
         const merged = new Map<string, LyricProject>(cloudMap);
         localSnapshot.forEach((p) => {
           const existing = cloudMap.get(p.id);
-          const normalized = {
+          const normalized = normalizeProjectStyles({
             ...p,
             ownerId: nextUser.uid,
-            style: { ...DEFAULT_STYLE_CONFIG, ...p.style },
-          };
+          }) as LyricProject;
           const isRealUserWork = p.sourceType !== 'demo' || p.lyrics.length > 0;
           if ((!existing && isRealUserWork) || (existing && p.updatedAt > existing.updatedAt + 1500)) {
             merged.set(p.id, normalized);
@@ -455,10 +498,7 @@ export default function App() {
           const byId = new Map(localList.map((p) => [p.id, p]));
           remoteProjects.forEach((remote) => {
             const existing = byId.get(remote.id);
-            const normalizedRemote: LyricProject = {
-              ...remote,
-              style: { ...DEFAULT_STYLE_CONFIG, ...remote.style },
-            };
+            const normalizedRemote = normalizeProjectStyles(remote) as LyricProject;
             if (!existing || remote.updatedAt > existing.updatedAt + 1500) {
               byId.set(remote.id, normalizedRemote);
               if (remote.id === activeProjectIdRef.current) {
@@ -948,27 +988,119 @@ export default function App() {
   const prefSyncTimerRef = useRef<number | null>(null);
   const pendingStylePatchRef = useRef<Partial<LyricStyleConfig>>({});
 
+  /** Remembers the current style's own settings as the default for new projects (no photos / big images). */
+  const queueDefaultStyleSync = useCallback(() => {
+    if (prefSyncTimerRef.current) window.clearTimeout(prefSyncTimerRef.current);
+    prefSyncTimerRef.current = window.setTimeout(() => {
+      const current = projectsRef.current.find((p) => p.id === activeProjectIdRef.current);
+      if (!current) return;
+      const snapshot: LyricStyleConfig = { ...current.style, backgroundPhotoIds: [] };
+      delete snapshot.customBackdropDataUrl;
+      setPreferences((prev) => ({ ...prev, defaultStyle: snapshot, updatedAt: Date.now() }));
+    }, 420);
+  }, []);
+
+  // Edits only ever change the ACTIVE style's own settings (see utils/styleSettings.ts).
   const handleUpdateStyle = useCallback(
     (patch: Partial<LyricStyleConfig>) => {
-      updateActiveProject((p) => ({
-        ...p,
-        style: { ...p.style, ...patch },
-      }));
-      const cleanPatch: Partial<LyricStyleConfig> = { ...patch };
-      delete cleanPatch.customBackdropDataUrl;
-      pendingStylePatchRef.current = { ...pendingStylePatchRef.current, ...cleanPatch };
-      if (prefSyncTimerRef.current) window.clearTimeout(prefSyncTimerRef.current);
-      prefSyncTimerRef.current = window.setTimeout(() => {
-        const batch = pendingStylePatchRef.current;
-        pendingStylePatchRef.current = {};
-        setPreferences((prev) => ({
-          ...prev,
-          defaultStyle: { ...prev.defaultStyle, ...batch },
-          updatedAt: Date.now(),
-        }));
-      }, 420);
+      updateActiveProject((p) => patchActiveStyle(p, patch));
+      queueDefaultStyleSync();
+    },
+    [updateActiveProject, queueDefaultStyleSync]
+  );
+
+  const handleSwitchStyle = useCallback(
+    (id: LyricAnimationStyle) => {
+      updateActiveProject((p) => switchProjectStyle(p, id));
+      queueDefaultStyleSync();
+    },
+    [updateActiveProject, queueDefaultStyleSync]
+  );
+
+  const handleResetStyle = useCallback(() => {
+    updateActiveProject((p) => resetActiveStyle(p));
+    queueDefaultStyleSync();
+    showToast('Style reset to its defaults');
+  }, [updateActiveProject, queueDefaultStyleSync, showToast]);
+
+  // ---- Background photos (stored locally like the media store) -------------------------
+  const handleAddPhotos = useCallback(
+    async (files: File[]) => {
+      const images = files.filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|avif|gif)$/i.test(f.name));
+      if (images.length === 0) {
+        showToast('Choose image files (JPG, PNG, WebP)', 'error');
+        return;
+      }
+      const ids: string[] = [];
+      for (const file of images.slice(0, 12)) {
+        const id = createAssetId('photo');
+        const ok = await saveAsset({ id, kind: 'photo', blob: file, name: file.name, mimeType: file.type || 'image/jpeg', savedAt: Date.now() });
+        if (ok) ids.push(id);
+      }
+      if (ids.length === 0) {
+        showToast('Could not store the photos on this device', 'error');
+        return;
+      }
+      updateActiveProject((p) =>
+        patchActiveStyle(p, { backgroundPhotoIds: [...(p.style.backgroundPhotoIds ?? []), ...ids].slice(0, 12) })
+      );
+      showToast(ids.length === 1 ? 'Photo added' : `${ids.length} photos added`);
+    },
+    [showToast, updateActiveProject]
+  );
+
+  const handleRemovePhoto = useCallback(
+    (photoId: string) => {
+      updateActiveProject((p) =>
+        patchActiveStyle(p, { backgroundPhotoIds: (p.style.backgroundPhotoIds ?? []).filter((x) => x !== photoId) })
+      );
+      // Delete the stored file only when no project / style still uses it.
+      window.setTimeout(() => {
+        const stillUsed = projectsRef.current.some((proj) => referencedPhotoIds(proj).has(photoId));
+        if (!stillUsed) void deleteAsset(photoId);
+      }, 600);
     },
     [updateActiveProject]
+  );
+
+  const handleMovePhoto = useCallback(
+    (photoId: string, delta: -1 | 1) => {
+      updateActiveProject((p) => {
+        const list = [...(p.style.backgroundPhotoIds ?? [])];
+        const i = list.indexOf(photoId);
+        const j = i + delta;
+        if (i < 0 || j < 0 || j >= list.length) return p;
+        [list[i], list[j]] = [list[j], list[i]];
+        return patchActiveStyle(p, { backgroundPhotoIds: list });
+      });
+    },
+    [updateActiveProject]
+  );
+
+  // ---- Uploaded fonts ------------------------------------------------------------------
+  const [userFonts, setUserFonts] = useState<UserFont[]>([]);
+  useEffect(() => {
+    let active = true;
+    void restoreUserFonts().then((fonts) => {
+      if (active) setUserFonts(fonts);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleUploadFont = useCallback(
+    async (file: File) => {
+      try {
+        const font = await addUserFont(file);
+        setUserFonts((prev) => [...prev, font]);
+        handleUpdateStyle({ customFontFamily: font.family });
+        showToast(`Font "${font.label}" loaded`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not load that font', 'error');
+      }
+    },
+    [handleUpdateStyle, showToast]
   );
 
   const handleUpdateMeta = useCallback(
@@ -1006,11 +1138,11 @@ export default function App() {
 
   const handleProjectCreated = useCallback(
     async (newProject: LyricProject, mediaBlob: Blob, rawVideoFile?: File) => {
-      const normalizedProject: LyricProject = {
+      const normalizedProject = normalizeProjectStyles({
         ...newProject,
         ownerId: user?.uid || newProject.ownerId || 'local',
-        style: { ...DEFAULT_STYLE_CONFIG, ...newProject.style },
-      };
+        styleSettings: newProject.styleSettings ?? {},
+      }) as LyricProject;
       await saveLocalMediaBlob(normalizedProject.id, rawVideoFile || mediaBlob, (rawVideoFile || mediaBlob).type);
       setStoredMediaIds((prev) => new Set(prev).add(normalizedProject.id));
       loadedMediaProjectRef.current = normalizedProject.id;
@@ -1312,6 +1444,15 @@ export default function App() {
         onMergeWithNext={handleMergeWithNext}
         onShiftAll={handleShiftAll}
         onUpdateStyle={handleUpdateStyle}
+        onSwitchStyle={handleSwitchStyle}
+        onResetStyle={handleResetStyle}
+        backgroundPhotos={backdropPhotosRef.current}
+        backgroundPhotosVersion={backdropPhotosVersion}
+        onAddPhotos={(files) => void handleAddPhotos(files)}
+        onRemovePhoto={handleRemovePhoto}
+        onMovePhoto={handleMovePhoto}
+        userFonts={userFonts}
+        onUploadFont={(file) => void handleUploadFont(file)}
         onUpdateMeta={handleUpdateMeta}
         onOpenImport={handleOpenImport}
         onRefineWithAi={handleTriggerRefine}
@@ -1677,6 +1818,8 @@ export default function App() {
                     currentTimeRef={currentTimeRef}
                     isPlaying={isPlaying}
                     backdropVideoRef={backdropVideoRef}
+                    backdropPhotosRef={backdropPhotosRef}
+                    backdropPhotosVersion={backdropPhotosVersion}
                     canvasExportRef={canvasExportRef}
                   />
 
@@ -1698,6 +1841,8 @@ export default function App() {
                   currentTimeRef={currentTimeRef}
                   isPlaying={isPlaying}
                   backdropVideoRef={backdropVideoRef}
+                  backdropPhotosRef={backdropPhotosRef}
+                  backdropPhotosVersion={backdropPhotosVersion}
                   canvasExportRef={canvasExportRef}
                 />
                 {renderTransport()}
@@ -1757,6 +1902,7 @@ export default function App() {
           preferences={preferences}
           audioElementRef={audioElRef}
           backdropVideoRef={backdropVideoRef}
+          backdropPhotosRef={backdropPhotosRef}
           onPauseMainPlayback={pauseMainPlayback}
         />
       )}

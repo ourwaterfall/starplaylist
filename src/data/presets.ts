@@ -75,7 +75,7 @@ export const BACKDROP_PRESETS: BackdropPreset[] = [
 
 export const FONT_OPTIONS: Array<{ value: LyricFontFamily; label: string; style: string }> = [
   { value: 'Coolvetica', label: 'Coolvetica Rg', style: 'Tight Neo-Grotesk Display' },
-  { value: 'Arial Narrow', label: 'Arial Narrow', style: 'Condensed Editorial Sans' },
+  { value: 'Arial Narrow', label: 'Arial Narrow', style: 'Condensed Sans (Liberation Sans Narrow where missing)' },
   { value: 'Plus Jakarta Sans', label: 'Plus Jakarta Sans', style: 'Modern Studio Sans' },
   { value: 'Fraunces', label: 'Fraunces', style: 'Editorial Display Serif' },
   { value: 'DM Sans', label: 'DM Sans', style: 'Clean Geometric Sans' },
@@ -258,13 +258,14 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'ilham-v1',
     label: 'ilham v1',
-    summary: 'Dark cinematic video, small condensed words smearing in, glitch on shouts, typed @handle',
+    summary: 'Cinematic moving photos or video, small Arial Narrow words blurring in sharp',
     swatchBg: '#141416',
     swatchFg: '#F4F4F2',
     patch: {
       animationStyle: 'ilham-v1',
       fontFamily: 'Arial Narrow',
-      fontWeight: 500,
+      customFontFamily: '',
+      fontWeight: 400,
       textCase: 'none',
       textAlign: 'center',
       normalTextSize: 66,
@@ -284,11 +285,14 @@ export const ANIMATION_STYLES: StylePreset[] = [
       bottomSymbol: 'none',
       symbolSpin: false,
       symbolBeatBounce: false,
-      watermarkText: '@ilhmzhm',
+      watermarkText: '',
       watermarkMode: 'always',
-      watermarkSize: 24,
+      watermarkPosition: 'frame-bottom-center',
+      watermarkTyping: true,
+      watermarkSize: 22,
       watermarkOpacity: 92,
       watermarkMotion: false,
+      backgroundPhotoIds: [],
       fractalWarpEnabled: false,
       textSheen: false,
       boxedNarrowMotionBlurEnabled: false,
@@ -426,8 +430,9 @@ export const DEFAULT_STYLE_CONFIG: LyricStyleConfig = {
   normalTextSize: 110,
   bigWordSize: 74,
   watermarkText: '',
-  watermarkMode: 'off',
+  watermarkMode: 'always',
   watermarkPosition: 'near-auto',
+  watermarkTyping: false,
   watermarkMotion: true,
   watermarkMotionIntensity: 100,
   watermarkEveryLines: 3,
@@ -457,6 +462,8 @@ export const DEFAULT_STYLE_CONFIG: LyricStyleConfig = {
   fractalWarpLacunarity: 200,
   fractalWarpOctaves: 3,
   fractalWarpScreenSpace: false,
+  customFontFamily: '',
+  backgroundPhotoIds: [],
 };
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
@@ -467,7 +474,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   autoSaveEnabled: true,
   defaultExportResolution: '1080p',
   defaultExportFps: 30,
-  defaultStyle: { ...DEFAULT_STYLE_CONFIG },
+  defaultStyle: { ...DEFAULT_STYLE_CONFIG, ...ANIMATION_STYLES[0].patch },
   updatedAt: Date.now(),
 };
 
@@ -491,7 +498,9 @@ export function createDemoProject(ownerId = 'local'): LyricProject {
     timingOffsetMs: 0,
     lyrics: [],
     waveformPeaks: generateDeterministicPeaks(7, 180),
-    style: { ...DEFAULT_STYLE_CONFIG },
+    // A new project starts on Primo v2 with that style's own defaults.
+    style: { ...DEFAULT_STYLE_CONFIG, ...ANIMATION_STYLES[0].patch },
+    styleSettings: {},
     createdAt: now,
     updatedAt: now,
   };

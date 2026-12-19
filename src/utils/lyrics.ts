@@ -1,3 +1,4 @@
+import { packStyleSettingsForCloud } from './styleSettings';
 import type {
   LyricLine,
   LyricProject,
@@ -1096,20 +1097,29 @@ export function exportToJSON(project: LyricProject): string {
 // Sanitize payloads to match firebase-blueprint.json & firestore.rules verbatim
 export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) {
   const safeId = project.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, MAX_ID_LENGTH) || createSafeId('proj');
-  const safeStyle: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(project.style || {})) {
-    if (v !== undefined && k !== 'filmGrain') safeStyle[k] = v;
-  }
-  // Never store large base64 images inside Firestore documents
-  if (typeof safeStyle.customBackdropDataUrl === 'string' && safeStyle.customBackdropDataUrl.length > 500) {
-    delete safeStyle.customBackdropDataUrl;
-    if (safeStyle.backdropMode === 'image' && !safeStyle.backdropPresetId) {
-      safeStyle.backdropPresetId = 'midnight-rain';
+  const cleanStyle = (style: Record<string, unknown>) => {
+    const safe: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(style || {})) {
+      if (v !== undefined && k !== 'filmGrain' && k !== 'styleSettings') safe[k] = v;
     }
-  }
-  if (safeStyle.backdropMode === 'video') {
-    safeStyle.backdropMode = 'image';
-  }
+    // Never store large base64 images inside Firestore documents
+    if (typeof safe.customBackdropDataUrl === 'string' && safe.customBackdropDataUrl.length > 500) {
+      delete safe.customBackdropDataUrl;
+      if (safe.backdropMode === 'image' && !safe.backdropPresetId) {
+        safe.backdropPresetId = 'midnight-rain';
+      }
+    }
+    if (safe.backdropMode === 'video') {
+      safe.backdropMode = 'image';
+    }
+    if (Array.isArray(safe.backgroundPhotoIds)) {
+      safe.backgroundPhotoIds = (safe.backgroundPhotoIds as unknown[]).filter((x) => typeof x === 'string').slice(0, 24);
+    }
+    return safe;
+  };
+  const safeStyle = cleanStyle((project.style || {}) as unknown as Record<string, unknown>);
+  // Each style's own settings ride inside the style map (Firestore rules accept any style map value).
+  safeStyle.styleSettings = packStyleSettingsForCloud(project.styleSettings, project.style.animationStyle, cleanStyle);
 
   const boundedLyrics = project.lyrics.slice(0, MAX_LYRIC_LINES).map((line) => ({
     id: line.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'ln',
@@ -1153,7 +1163,13 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
 export function sanitizePreferencesForCloud(prefs: UserPreferences, ownerId: string) {
   const safeStyle: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(prefs.defaultStyle || {})) {
-    if (v !== undefined && k !== 'customBackdropDataUrl' && k !== 'filmGrain') {
+    if (
+      v !== undefined &&
+      k !== 'customBackdropDataUrl' &&
+      k !== 'filmGrain' &&
+      k !== 'styleSettings' &&
+      k !== 'backgroundPhotoIds'
+    ) {
       safeStyle[k] = v;
     }
   }
