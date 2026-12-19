@@ -248,12 +248,21 @@ input[type="range"].studio-slider::-moz-range-thumb {
   scrollbar-width: none;
 }
 
-/* Self-hosted condensed face for the "ilham v1" lyric style (SIL OFL 1.1, see public/fonts/ArchivoNarrow-OFL.txt),
-   so the canvas renders the same narrow look even when Google Fonts is slow or blocked. */
+/* Arial Narrow fallback: Liberation Sans Narrow (metric-compatible, GPLv2 + font exception,
+   see public/fonts/README-fonts.md). local() first so an installed copy is used without a download. */
 @font-face {
-  font-family: 'Cadence Narrow';
-  src: url('/fonts/archivo-narrow-latin.woff2') format('woff2');
-  font-weight: 400 700;
+  font-family: 'Liberation Sans Narrow';
+  src: local('Liberation Sans Narrow'), local('LiberationSansNarrow-Regular'),
+    url('/fonts/LiberationSansNarrow-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Liberation Sans Narrow';
+  src: local('Liberation Sans Narrow Bold'), local('LiberationSansNarrow-Bold'),
+    url('/fonts/LiberationSansNarrow-Bold.ttf') format('truetype');
+  font-weight: 700;
   font-style: normal;
   font-display: swap;
 }

@@ -12,12 +12,14 @@ import {
 } from '../utils/lyrics';
 import { getExportDimensions, renderLyricFrame } from '../utils/canvasRenderer';
 import { styleUsesVideoBackdrop } from '../utils/ilhamStyle';
+import type { PreparedPhoto } from '../utils/photoBackdrop';
 
 interface ExportViewProps {
   project: LyricProject;
   preferences: UserPreferences;
   audioElementRef: React.MutableRefObject<HTMLAudioElement | null>;
   backdropVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
+  backdropPhotosRef?: React.MutableRefObject<PreparedPhoto[]>;
   onPauseMainPlayback: () => void;
 }
 
@@ -77,6 +79,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
   preferences,
   audioElementRef,
   backdropVideoRef,
+  backdropPhotosRef,
   onPauseMainPlayback,
 }) => {
   const [format, setFormat] = useState<ExportFormat>('webm');
@@ -221,9 +224,13 @@ export const ExportView: React.FC<ExportViewProps> = ({
       recorder.onerror = () => reject(new Error('Video encoder encountered an error.'));
     });
 
-    if (project.style.animationStyle === 'ilham-v1' && typeof document !== 'undefined' && document.fonts?.load) {
+    if (typeof document !== 'undefined' && document.fonts?.load) {
       // Same condensed face as the live preview, so the export matches it frame for frame
-      await document.fonts.load('500 48px "Cadence Narrow"').catch(() => undefined);
+      await Promise.allSettled([
+        document.fonts.load('400 48px "Liberation Sans Narrow"'),
+        document.fonts.load('700 48px "Liberation Sans Narrow"'),
+        ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
+      ]);
     }
 
     const totalDur = Math.max(2, project.durationSec);
@@ -279,6 +286,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
         fastSample: false,
         renderQuality: 'export',
         backdropVideo: usesVideoBackdrop ? bgVideo : null,
+        backdropPhotos: backdropPhotosRef?.current ?? null,
       });
 
       videoTrack?.requestFrame?.();

@@ -7,7 +7,6 @@ import {
   computeGlobalWordIndex,
   computeMotionBlurTrail,
   computeUniformBigWordPx,
-  computeWatermarkSpawnLayout,
   findActiveLyric,
   shouldShowWatermark,
 } from './lyrics';
@@ -20,6 +19,9 @@ import {
 } from './fractalWarp';
 import { sampleWaveformEnergy } from './playbackClock';
 import { renderIlhamFrame } from './ilhamRenderer';
+import { formatCanvasFontStack } from './fonts';
+import { drawStyleWatermark } from './watermark';
+import type { PreparedPhoto } from './photoBackdrop';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -36,6 +38,8 @@ export interface RenderFrameOptions {
   backdropImage?: HTMLImageElement | HTMLCanvasElement | null;
   backdropImagePreblurred?: boolean;
   backdropVideo?: HTMLVideoElement | null;
+  /** Prepared background photos (ilham v1 moving photo background). */
+  backdropPhotos?: PreparedPhoto[] | null;
   frequencyData?: Uint8Array | null;
   waveformPeaks?: number[];
   previewScale?: number;
@@ -152,80 +156,6 @@ function setLetterSpacing(ctx: CanvasRenderingContext2D, value: string) {
   }
 }
 
-function formatCanvasFontStack(fontFamily: string): string {
-  if (fontFamily === 'Arial Narrow') {
-    return '"Arial Narrow", "Archivo Narrow", "Helvetica Condensed", sans-serif';
-  }
-  if (fontFamily === 'Coolvetica') {
-    return '"Coolvetica", "Plus Jakarta Sans", sans-serif';
-  }
-  if (fontFamily === 'Fraunces') {
-    return '"Fraunces", Georgia, serif';
-  }
-  return `"${fontFamily}", "Coolvetica", "Plus Jakarta Sans", sans-serif`;
-}
-
-function drawWatermark(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  text: string,
-  fgColor: string,
-  style: LyricStyleConfig,
-  inkBox: TextInkBox,
-  lineIndex: number,
-  wordIndex: number,
-  isBigWordLine: boolean,
-  hasSymbol: boolean,
-  spawnElapsedSec: number,
-  spawnDurationSec: number
-) {
-  const cleanText = text.trim();
-  if (!cleanText) return;
-
-  const fontFamily = style.fontFamily || 'Coolvetica';
-  const wmWeight = fontFamily === 'Coolvetica' || fontFamily === 'Arial Narrow' ? 400 : 500;
-  const scaleFactor = Math.min(width, height) / 720;
-  const wmPx = Math.max(11, Math.round((style.watermarkSize ?? 18) * scaleFactor));
-  const opacity = clamp(style.watermarkOpacity ?? 55, 15, 100) / 100;
-
-  ctx.save();
-  ctx.font = `${wmWeight} ${wmPx}px ${formatCanvasFontStack(fontFamily)}`;
-  setLetterSpacing(ctx, '0.015em');
-  const wmWidth = Math.max(1, ctx.measureText(cleanText).width);
-
-  const layout = computeWatermarkSpawnLayout({
-    width,
-    height,
-    wmPx,
-    wmWidth,
-    requestedPosition: style.watermarkPosition ?? 'near-auto',
-    lineIndex,
-    wordIndex,
-    isBigWordLine,
-    inkBox,
-    hasSymbol,
-    spawnElapsedSec,
-    spawnDurationSec,
-    motionEnabled: style.watermarkMotion !== false,
-    motionIntensity: style.watermarkMotionIntensity ?? 100,
-  });
-
-  if (layout.alphaFactor <= 0.01) {
-    ctx.restore();
-    return;
-  }
-
-  ctx.fillStyle = fgColor;
-  ctx.globalAlpha = opacity * layout.alphaFactor;
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = layout.textAlign;
-  ctx.translate(layout.x, layout.y);
-  ctx.scale(layout.scale, layout.scale);
-  ctx.fillText(cleanText, 0, 0);
-  ctx.restore();
-}
-
 interface PositionedWordToken {
   text: string;
   x: number;
@@ -296,6 +226,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       style,
       backdropVideo: opts.backdropVideo ?? null,
       backdropImage: opts.backdropImage ?? null,
+      backdropPhotos: opts.backdropPhotos ?? null,
+      durationSec,
     });
     ctx.restore();
     return;
@@ -446,7 +378,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           : fontFamily === 'Arial Narrow'
             ? style.fontWeight || 400
             : Math.max(500, style.fontWeight || 600);
-      const fontStack = formatCanvasFontStack(fontFamily);
+      const fontStack = formatCanvasFontStack(fontFamily, style.customFontFamily);
       const centerFrameY = height * (Math.max(22, Math.min(78, style.verticalPosition)) / 100);
       let inkBox: TextInkBox = {
         centerX: width / 2,
@@ -1036,27 +968,31 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         };
       }
 
-      // Watermark rendering (off / always / big / normal / random every 1-6 lines)
-      const wmMode = style.watermarkMode ?? 'off';
+      // Watermark (shared with every style): off / always / big / normal / every N / random lines
+      const wmMode = style.watermarkMode ?? 'always';
       if (
         style.watermarkText?.trim() &&
         shouldShowWatermark(wmMode, isBigWordLine, active.lineIndex, style.watermarkEveryLines ?? 1)
       ) {
-        drawWatermark(
-          drawCtx,
+        drawStyleWatermark({
+          ctx: drawCtx,
           width,
           height,
-          style.watermarkText,
-          fgColor,
+          timeSec: adjustedTime,
           style,
-          inkBox,
-          active.lineIndex,
-          activeSpawnWordIdx,
-          isBigWordLine,
-          hasSymbol,
-          Math.max(0, adjustedTime - spawnStartSec),
-          Math.max(0.25, spawnEndSec - spawnStartSec)
-        );
+          color: fgColor,
+          fontStack: formatCanvasFontStack(fontFamily, style.customFontFamily),
+          fontWeight: fontFamily === 'Coolvetica' || fontFamily === 'Arial Narrow' ? 400 : 500,
+          block: inkBox,
+          hasBottomSymbol: hasSymbol,
+          legacy: {
+            lineIndex: active.lineIndex,
+            wordIndex: activeSpawnWordIdx,
+            isBigWordLine,
+            spawnElapsedSec: Math.max(0, adjustedTime - spawnStartSec),
+            spawnDurationSec: Math.max(0.25, spawnEndSec - spawnStartSec),
+          },
+        });
       }
     } else if (animStyle === 'boxed-narrow') {
       // Instrumental / pre-vocal pause indicator ("...") matching Narrow Box aesthetic
@@ -1065,7 +1001,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       const boxSize = Math.round(Math.min(width, height) * boxFactor);
       const dotPx = Math.max(26, Math.round(boxSize * 0.22));
       drawCtx.save();
-      drawCtx.font = `${style.fontWeight || 400} ${dotPx}px ${formatCanvasFontStack(style.fontFamily || 'Arial Narrow')}`;
+      drawCtx.font = `${style.fontWeight || 400} ${dotPx}px ${formatCanvasFontStack(style.fontFamily || 'Arial Narrow', style.customFontFamily)}`;
       drawCtx.fillStyle = fgColor;
       drawCtx.textAlign = 'left';
       drawCtx.textBaseline = 'middle';

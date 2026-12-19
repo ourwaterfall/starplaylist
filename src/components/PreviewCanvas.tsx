@@ -2,12 +2,17 @@ import React, { useEffect, useRef } from 'react';
 import type { LyricProject } from '../types/studio';
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { computeAdaptivePreviewBudget } from '../utils/playbackClock';
+import type { PreparedPhoto } from '../utils/photoBackdrop';
 
 interface PreviewCanvasProps {
   project: LyricProject;
   currentTimeRef: React.MutableRefObject<number>;
   isPlaying: boolean;
   backdropVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
+  /** Prepared background photos (ilham v1). */
+  backdropPhotosRef?: React.MutableRefObject<PreparedPhoto[]>;
+  /** Bumped when the photo list changes, to force a redraw while paused. */
+  backdropPhotosVersion?: number;
   canvasExportRef: React.MutableRefObject<HTMLCanvasElement | null>;
   /** Phone layout: size the monitor by the aspect ratio instead of filling the stage. */
   compact?: boolean;
@@ -25,6 +30,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   currentTimeRef,
   isPlaying,
   backdropVideoRef,
+  backdropPhotosRef,
+  backdropPhotosVersion = 0,
   canvasExportRef,
   compact = false,
 }) => {
@@ -44,7 +51,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
 
   useEffect(() => {
     dirtyRef.current = true;
-  }, [project, isPlaying]);
+  }, [project, isPlaying, backdropPhotosVersion]);
 
   // Measure actual rendered CSS size of the preview monitor so we don't oversample offscreen pixels
   useEffect(() => {
@@ -73,8 +80,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     Promise.allSettled([
       document.fonts.load('400 48px "Coolvetica"'),
       document.fonts.load('400 96px "Coolvetica"'),
-      document.fonts.load('400 48px "Archivo Narrow"'),
-      document.fonts.load('500 48px "Cadence Narrow"'),
+      document.fonts.load('400 48px "Liberation Sans Narrow"'),
+      document.fonts.load('700 48px "Liberation Sans Narrow"'),
     ]).then(() => {
       if (active) dirtyRef.current = true;
     });
@@ -162,6 +169,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
             previewScale: warpActive ? budget.scale : 1,
             fastSample: warpActive ? budget.fastSample : false,
             backdropVideo: bgVideo,
+            backdropPhotos: backdropPhotosRef?.current ?? null,
           });
           lastFrameCostMsRef.current = performance.now() - t0;
         }
@@ -179,7 +187,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       disposed = true;
       cancelAnimationFrame(rafId);
     };
-  }, [currentTimeRef, backdropVideoRef]);
+  }, [currentTimeRef, backdropVideoRef, backdropPhotosRef]);
 
   const aspectClass =
     project.aspectRatio === '9:16'

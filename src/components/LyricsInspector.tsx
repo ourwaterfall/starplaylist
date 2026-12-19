@@ -11,8 +11,12 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import type { PreparedPhoto } from '../utils/photoBackdrop';
+import type { UserFont } from '../utils/fontStore';
+import { isLegacySpawnPosition } from '../utils/watermark';
 import type {
   BottomSymbolId,
+  LyricAnimationStyle,
   ColorPaletteCategory,
   InvertMode,
   LeftInspectorTab,
@@ -142,6 +146,29 @@ const MiniSymbolGlyph: React.FC<{ id: BottomSymbolId }> = ({ id }) => {
   }
 };
 
+/** Small preview of a prepared background photo (drawn once from its pre-scaled canvas). */
+const PhotoThumb: React.FC<{ photo?: PreparedPhoto }> = ({ photo }) => {
+  const ref = React.useRef<HTMLCanvasElement>(null);
+  React.useEffect(() => {
+    const c = ref.current;
+    if (!c || !photo) return;
+    const size = 120;
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    const k = Math.max(size / photo.width, size / photo.height);
+    const w = photo.width * k;
+    const h = photo.height * k;
+    ctx.drawImage(photo.sharp, (size - w) / 2, (size - h) / 2, w, h);
+  }, [photo]);
+  return photo ? (
+    <canvas ref={ref} className="w-full h-full block" aria-hidden="true" />
+  ) : (
+    <div className="w-full h-full flex items-center justify-center text-[9px] text-white/50">loading…</div>
+  );
+};
+
 interface LyricsInspectorProps {
   activeTab: LeftInspectorTab;
   onTabChange: (tab: LeftInspectorTab) => void;
@@ -160,6 +187,17 @@ interface LyricsInspectorProps {
   onMergeWithNext: (id: string) => void;
   onShiftAll: (deltaSec: number) => void;
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
+  /** Switch video style: saves this style's settings, loads the target style's own settings. */
+  onSwitchStyle: (id: LyricAnimationStyle) => void;
+  /** Reset the active style to its own defaults (other styles untouched). */
+  onResetStyle: () => void;
+  backgroundPhotos: PreparedPhoto[];
+  backgroundPhotosVersion: number;
+  onAddPhotos: (files: File[]) => void;
+  onRemovePhoto: (id: string) => void;
+  onMovePhoto: (id: string, delta: -1 | 1) => void;
+  userFonts: UserFont[];
+  onUploadFont: (file: File) => void;
   onUpdateMeta: (patch: Partial<LyricProject>) => void;
   onOpenImport: () => void;
   onRefineWithAi: () => void;
@@ -192,6 +230,15 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onMergeWithNext,
   onShiftAll,
   onUpdateStyle,
+  onSwitchStyle,
+  onResetStyle,
+  backgroundPhotos,
+  backgroundPhotosVersion,
+  onAddPhotos,
+  onRemovePhoto,
+  onMovePhoto,
+  userFonts,
+  onUploadFont,
   onUpdateMeta,
   onOpenImport,
   onRefineWithAi,
@@ -229,8 +276,13 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const flashEnabled = Boolean(style.blackFlashEnabled);
   const flashIntensity = style.blackFlashIntensity ?? 72;
   const flashSpeed = style.blackFlashSpeed ?? 65;
-  const wmMode: WatermarkMode = style.watermarkMode ?? 'off';
+  const wmMode: WatermarkMode = style.watermarkMode ?? 'always';
   const wmPosition: WatermarkPosition = style.watermarkPosition ?? 'near-auto';
+  const wmTyping = Boolean(style.watermarkTyping);
+  const isIlham = style.animationStyle === 'ilham-v1';
+  const photoIds = style.backgroundPhotoIds ?? [];
+  const photoById = new Map(backgroundPhotos.map((p) => [p.id, p]));
+  void backgroundPhotosVersion;
   const wmMotion = style.watermarkMotion !== false;
   const wmMotionIntensity = style.watermarkMotionIntensity ?? 100;
   const wmEveryLines = style.watermarkEveryLines ?? 3;
@@ -528,7 +580,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">Video style</h3>
-                <span className="text-[10.5px] text-[var(--text-muted)]">Switches all settings</span>
+                <span className="text-[10.5px] text-[var(--text-muted)]">Each style keeps its own settings</span>
               </div>
               <div className="grid grid-cols-1 gap-1.5" role="radiogroup" aria-label="Video style presets">
                 {ANIMATION_STYLES.map((preset) => {
@@ -539,7 +591,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       type="button"
                       role="radio"
                       aria-checked={active}
-                      onClick={() => onUpdateStyle(preset.patch)}
+                      onClick={() => onSwitchStyle(preset.id)}
                       className={`w-full px-2.5 py-2 rounded-lg border text-left flex items-center gap-2.5 transition-colors ${
                         active
                           ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]'
@@ -564,7 +616,85 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   );
                 })}
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm('Reset this style to its default settings? Other styles keep theirs.')) onResetStyle();
+                }}
+                className="w-full h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] flex items-center justify-center gap-1.5"
+              >
+                <RefreshCw className="w-3 h-3" /> Reset this style
+              </button>
             </div>
+
+            {isIlham && (
+              <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]" data-testid="photo-background-section">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-medium text-[var(--text-secondary)]">Background photos</h3>
+                  <span className="text-[10.5px] text-[var(--text-muted)]">{photoIds.length}/12</span>
+                </div>
+                <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                  Add one or more photos. They move like a handheld camera and change on each lyric phrase with a
+                  soft blur cross-fade. Without photos, the imported video is used.
+                </p>
+                {photoIds.length > 0 && (
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {photoIds.map((id, idx) => (
+                      <div key={id} className="relative aspect-square rounded-md overflow-hidden border border-[var(--border-subtle)] bg-black">
+                        <PhotoThumb photo={photoById.get(id)} />
+                        <span className="absolute left-1 top-1 text-[9px] px-1 rounded bg-black/60 text-white">{idx + 1}</span>
+                        <div className="absolute inset-x-0 bottom-0 flex justify-between bg-black/55">
+                          <button
+                            type="button"
+                            aria-label={`Move photo ${idx + 1} earlier`}
+                            disabled={idx === 0}
+                            onClick={() => onMovePhoto(id, -1)}
+                            className="w-6 h-6 text-white text-[11px] disabled:opacity-30"
+                          >
+                            ‹
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove photo ${idx + 1}`}
+                            onClick={() => onRemovePhoto(id)}
+                            className="w-6 h-6 text-white flex items-center justify-center"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Move photo ${idx + 1} later`}
+                            disabled={idx === photoIds.length - 1}
+                            onClick={() => onMovePhoto(id, 1)}
+                            className="w-6 h-6 text-white text-[11px] disabled:opacity-30"
+                          >
+                            ›
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <label
+                  className={`w-full h-10 rounded-md border border-dashed border-[var(--accent)]/70 bg-[var(--accent-soft)] text-xs font-medium text-[var(--text-primary)] flex items-center justify-center gap-2 cursor-pointer ${photoIds.length >= 12 ? 'opacity-50 pointer-events-none' : ''}`}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  {photoIds.length ? 'Add more photos' : 'Upload photos'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    aria-label="Upload background photos"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files || []);
+                      e.target.value = '';
+                      if (files.length) onAddPhotos(files);
+                    }}
+                  />
+                </label>
+              </div>
+            )}
 
             {/* 1. Separate Auto-Invert */}
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
@@ -667,18 +797,54 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 <label htmlFor="lyric-font-select" className="text-[11px] text-[var(--text-muted)]">
                   Font family (big words always uppercase)
                 </label>
-                <select
-                  id="lyric-font-select"
-                  value={style.fontFamily}
-                  onChange={(e) => onUpdateStyle({ fontFamily: e.target.value as LyricFontFamily })}
-                  className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                >
-                  {FONT_OPTIONS.map((f) => (
-                    <option key={f.value} value={f.value}>
-                      {f.label} — {f.style}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex gap-1.5">
+                  <select
+                    id="lyric-font-select"
+                    value={style.customFontFamily ? `custom:${style.customFontFamily}` : style.fontFamily}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v.startsWith('custom:')) onUpdateStyle({ customFontFamily: v.slice(7) });
+                      else onUpdateStyle({ fontFamily: v as LyricFontFamily, customFontFamily: '' });
+                    }}
+                    className="flex-1 min-w-0 h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                  >
+                    {FONT_OPTIONS.map((f) => (
+                      <option key={f.value} value={f.value}>
+                        {f.label} — {f.style}
+                      </option>
+                    ))}
+                    {userFonts.length > 0 && (
+                      <optgroup label="Your fonts">
+                        {userFonts.map((f) => (
+                          <option key={f.id} value={`custom:${f.family}`}>
+                            {f.label} (uploaded)
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {style.customFontFamily && !userFonts.some((f) => f.family === style.customFontFamily) && (
+                      <option value={`custom:${style.customFontFamily}`}>Uploaded font (not on this device)</option>
+                    )}
+                  </select>
+                  <label className="shrink-0 h-9 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer">
+                    <Upload className="w-3 h-3" /> Upload font
+                    <input
+                      type="file"
+                      accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+                      aria-label="Upload a font file"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) onUploadFont(f);
+                      }}
+                    />
+                  </label>
+                </div>
+                <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                  Arial Narrow is used when your device has it; otherwise the bundled look-alike Liberation Sans Narrow.
+                  Upload your own Arial Narrow (.ttf/.otf/.woff) to use the exact font.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -951,12 +1117,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {/* 5. Watermark Controls */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Watermark</h3>
-              {style.animationStyle === 'ilham-v1' && (
-                <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
-                  ilham v1 types this handle out letter by letter at the bottom centre with a blinking cursor.
-                  Text, size, opacity and Off apply; position and slide do not.
-                </p>
-              )}
+              <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                Blank by default — nothing shows until you type your own text.
+              </p>
               <div className="space-y-1.5">
                 <label htmlFor="watermark-text-input" className="text-[11px] text-[var(--text-muted)]">
                   Handle or credit
@@ -1001,13 +1164,28 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     onChange={(e) => onUpdateStyle({ watermarkPosition: e.target.value as WatermarkPosition })}
                     className="w-full h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)]"
                   >
-                    <option value="near-auto">Above or below</option>
-                    <option value="above">Above text</option>
-                    <option value="below">Below text</option>
-                    <option value="top-left">Above left</option>
-                    <option value="top-right">Above right</option>
-                    <option value="bottom-left">Below left</option>
-                    <option value="bottom-right">Below right</option>
+                    <optgroup label="Around the lyrics">
+                      <option value="block-below">Just below lyrics</option>
+                      <option value="block-above">Just above lyrics</option>
+                      <option value="follow">Follow the words</option>
+                    </optgroup>
+                    <optgroup label="In the frame">
+                      <option value="frame-bottom-center">Bottom centre</option>
+                      <option value="frame-top-center">Top centre</option>
+                      <option value="frame-bottom-left">Bottom left</option>
+                      <option value="frame-bottom-right">Bottom right</option>
+                      <option value="frame-top-left">Top left</option>
+                      <option value="frame-top-right">Top right</option>
+                    </optgroup>
+                    <optgroup label="Hop around the text">
+                      <option value="near-auto">Above or below</option>
+                      <option value="above">Above text</option>
+                      <option value="below">Below text</option>
+                      <option value="top-left">Above left</option>
+                      <option value="top-right">Above right</option>
+                      <option value="bottom-left">Below left</option>
+                      <option value="bottom-right">Below right</option>
+                    </optgroup>
                   </select>
                 </div>
               </div>
@@ -1037,6 +1215,17 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               {wmMode !== 'off' && (
                 <div className="space-y-2.5 pt-0.5">
                   <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                    <span>Typing animation (blinking cursor)</span>
+                    <input
+                      type="checkbox"
+                      aria-label="Watermark typing animation"
+                      checked={wmTyping}
+                      onChange={(e) => onUpdateStyle({ watermarkTyping: e.target.checked })}
+                      className="accent-[var(--accent)] w-4 h-4 rounded"
+                    />
+                  </label>
+                  {isLegacySpawnPosition(wmPosition) && !isIlham && (
+                  <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                     <span>Smooth slide</span>
                     <input
                       type="checkbox"
@@ -1046,7 +1235,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       className="accent-[var(--accent)] w-4 h-4 rounded"
                     />
                   </label>
-                  {wmMotion && (
+                  )}
+                  {wmMotion && isLegacySpawnPosition(wmPosition) && !isIlham && (
                     <div className="space-y-1">
                       <div className="flex justify-between text-[11px]">
                         <span className="text-[var(--text-muted)]">Slide intensity</span>
