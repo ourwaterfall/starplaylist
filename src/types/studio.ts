@@ -125,11 +125,35 @@ export interface RiriSettings {
   spinRpm: number;
   spinDirection: 'cw' | 'ccw';
   ornament: RiriOrnament;
-  /** 0-100 % of the measured camera loop (zoom / tilt / drift of the whole group). */
+  /** Camera intensity: 0-200 % of the measured loop's zoom / tilt / drift (100 = the reference). */
   cameraMotion: number;
   /** Ring + flash + scan-bar intro at the start, reversed at the end. */
   intro: boolean;
+  /** Camera speed: 25-200 % of the measured loop's tempo (100 = the reference, 5.65 s loop). */
+  cameraSpeed: number;
+  /** 0-100: soft bloom on the player and the text, stronger while the camera moves. */
+  cameraGlow: number;
+  /** 0-100: blur along the camera's motion (directional + zoom), proportional to its velocity. */
+  motionBlur: number;
+  /** 0-100: extra smoothing of the camera loop (0 = the measured loop exactly). */
+  cameraSmooth: number;
+  /** 0-100: small zoom pulse on every beat (0 = off). */
+  beatPulse: number;
+  /** Beats per minute for the pulse. */
+  beatBpm: number;
+  /** Watermark: beside the player, on the lyrics, or both. */
+  wmPlace: RiriWatermarkPlace;
+  /** Beside the player: which side, and which way the text reads. */
+  wmSide: 'right' | 'left' | 'above' | 'below';
+  wmOrient: 'vertical' | 'horizontal';
+  /** On the lyrics: shown under the last row of every Nth phrase (1-6), from phrase `wmStart` (0-5). */
+  wmEvery: number;
+  wmStart: number;
+  /** On the lyrics: typed letter by letter, or faded in. */
+  wmAnim: 'type' | 'fade';
 }
+
+export type RiriWatermarkPlace = 'player' | 'lyrics' | 'both';
 
 export interface LyricStyleConfig {
   animationStyle: LyricAnimationStyle;

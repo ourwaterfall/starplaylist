@@ -178,6 +178,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
             fastSample: warpActive ? budget.fastSample : false,
             backdropVideo: bgVideo,
             backdropPhotos: backdropPhotosRef?.current ?? null,
+            isPlaying: playing,
           });
           lastFrameCostMsRef.current = performance.now() - t0;
         }
