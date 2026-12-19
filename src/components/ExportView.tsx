@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Check, Copy, Download, Film, FileText, Loader2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Copy, Download, Film, FileText, Loader2, Share2 } from 'lucide-react';
 import type { ExportFormat, LyricProject, UserPreferences } from '../types/studio';
 import {
   exportToEnhancedLRC,
@@ -10,9 +10,11 @@ import {
   exportToVTT,
   formatTimecode,
 } from '../utils/lyrics';
-import { getExportDimensions, renderLyricFrame } from '../utils/canvasRenderer';
+import { getExportDimensions } from '../utils/canvasRenderer';
 import { styleUsesVideoBackdrop } from '../utils/ilhamStyle';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
+import { videoBitrate } from '../utils/exportPlan';
+import type { ExportProgressInfo, VideoExportResult } from '../utils/videoExport';
 
 interface ExportViewProps {
   project: LyricProject;
@@ -23,10 +25,8 @@ interface ExportViewProps {
   onPauseMainPlayback: () => void;
 }
 
-type VideoCodecChoice = 'auto' | 'vp9' | 'vp8' | 'mp4';
-
 const FORMAT_OPTIONS: Array<{ id: ExportFormat; label: string; desc: string }> = [
-  { id: 'webm', label: 'Video (WebM / MP4)', desc: 'High-bitrate GPU rendered video with audio' },
+  { id: 'webm', label: 'Video (MP4)', desc: 'Full-length lyric video with audio, rendered faster than realtime' },
   { id: 'srt', label: 'SRT Subtitles', desc: 'YouTube, Premiere, DaVinci, CapCut' },
   { id: 'lrc', label: 'LRC Lyrics', desc: 'Standard line-synced lyric format' },
   { id: 'elrc', label: 'Enhanced LRC', desc: 'Word-level karaoke timestamps' },
@@ -54,24 +54,60 @@ function safeFileSlug(title: string): string {
     .slice(0, 64) || 'cadence-track';
 }
 
-function pickSupportedRecorderMime(choice: VideoCodecChoice): { mimeType: string; ext: 'mp4' | 'webm' } {
-  if (typeof MediaRecorder === 'undefined') return { mimeType: '', ext: 'webm' };
-  const vp9 = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp9'];
-  const vp8 = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp8', 'video/webm'];
-  const mp4 = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=h264,aac', 'video/mp4'];
+function formatDuration(sec: number | null): string {
+  if (sec === null || !Number.isFinite(sec)) return '…';
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  return m > 0 ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
+}
 
-  const order =
-    choice === 'mp4'
-      ? [...mp4, ...vp9, ...vp8]
-      : choice === 'vp8'
-        ? [...vp8, ...vp9]
-        : choice === 'vp9'
-          ? [...vp9, ...vp8]
-          : [...vp9, ...mp4, ...vp8];
+interface FinishedVideo {
+  url: string;
+  blob: Blob;
+  filename: string;
+  result: Omit<VideoExportResult, 'blob'>;
+}
 
-  const found = order.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-  const ext = found.startsWith('video/mp4') ? 'mp4' : 'webm';
-  return { mimeType: found, ext };
+/** Keeps the phone screen on while rendering (a sleeping screen pauses the tab). */
+function useScreenWakeLock() {
+  const lockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const wantedRef = useRef(false);
+
+  const acquire = async () => {
+    const nav = navigator as Navigator & { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } };
+    if (!nav.wakeLock || lockRef.current) return;
+    try {
+      lockRef.current = await nav.wakeLock.request('screen');
+      (lockRef.current as unknown as EventTarget).addEventListener?.('release', () => {
+        lockRef.current = null;
+      });
+    } catch {
+      // not allowed (battery saver / no user gesture) — export still works
+    }
+  };
+
+  useEffect(() => {
+    const onVis = () => {
+      if (wantedRef.current && document.visibilityState === 'visible') void acquire();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      void lockRef.current?.release().catch(() => undefined);
+    };
+  }, []);
+
+  return {
+    hold: () => {
+      wantedRef.current = true;
+      void acquire();
+    },
+    release: () => {
+      wantedRef.current = false;
+      void lockRef.current?.release().catch(() => undefined);
+      lockRef.current = null;
+    },
+  };
 }
 
 export const ExportView: React.FC<ExportViewProps> = ({
@@ -85,18 +121,25 @@ export const ExportView: React.FC<ExportViewProps> = ({
   const [format, setFormat] = useState<ExportFormat>('webm');
   const [resolution, setResolution] = useState<'720p' | '1080p'>(preferences.defaultExportResolution);
   const [fps, setFps] = useState<24 | 30 | 60>(preferences.defaultExportFps);
-  const [codecChoice, setCodecChoice] = useState<VideoCodecChoice>('auto');
   const [isRendering, setIsRendering] = useState(false);
-  const [renderPct, setRenderPct] = useState(0);
-  const [renderTime, setRenderTime] = useState(0);
+  const [progress, setProgress] = useState<ExportProgressInfo | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const cancelRef = useRef(false);
+  const [finished, setFinished] = useState<FinishedVideo | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const finishedUrlRef = useRef<string | null>(null);
+  const wakeLock = useScreenWakeLock();
 
-  const mp4Supported = useMemo(() => {
-    if (typeof MediaRecorder === 'undefined') return false;
-    return ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4'].some((m) => MediaRecorder.isTypeSupported(m));
-  }, []);
+  // The finished video's blob URL stays alive (for Download again / Share) until the next export
+  // or until this view goes away.
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      if (finishedUrlRef.current) URL.revokeObjectURL(finishedUrlRef.current);
+    },
+    []
+  );
 
   const textOutput = useMemo(() => {
     switch (format) {
@@ -138,194 +181,109 @@ export const ExportView: React.FC<ExportViewProps> = ({
     setTimeout(() => setCopied(false), 1600);
   };
 
+  const blobFromUrl = async (url: string | null | undefined): Promise<Blob | null> => {
+    if (!url) return null;
+    try {
+      const resp = await fetch(url);
+      return resp.ok ? await resp.blob() : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const saveFinished = (video: FinishedVideo) => {
+    const a = document.createElement('a');
+    a.href = video.url;
+    a.download = video.filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const handleShare = async () => {
+    if (!finished) return;
+    setShareError(null);
+    const file = new File([finished.blob], finished.filename, { type: finished.blob.type });
+    const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+    if (!nav.share || !nav.canShare?.({ files: [file] })) {
+      setShareError('Sharing files is not supported here — use Download, then share from your gallery.');
+      return;
+    }
+    try {
+      await nav.share({ files: [file], title: project.title || 'Lyric video' });
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') setShareError('Could not open the share sheet.');
+    }
+  };
+
   const handleVideoExport = async () => {
     setExportError(null);
+    setShareError(null);
     onPauseMainPlayback();
 
-    if (typeof MediaRecorder === 'undefined') {
-      setExportError('Your browser does not support video recording export. Please use Chrome, Edge, or Firefox.');
-      return;
+    if (finishedUrlRef.current) {
+      URL.revokeObjectURL(finishedUrlRef.current);
+      finishedUrlRef.current = null;
     }
+    setFinished(null);
 
     const { width, height } = getExportDimensions(project.aspectRatio, resolution);
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) {
-      setExportError('Could not initialize offscreen rendering canvas.');
-      return;
-    }
-
+    const controller = new AbortController();
+    abortRef.current = controller;
     setIsRendering(true);
-    setRenderPct(0);
-    setRenderTime(0);
-    cancelRef.current = false;
-
-    const canvasStream = canvas.captureStream(fps);
-    const videoTrack = canvasStream.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
-    const audioEl = audioElementRef.current;
-
-    let audioCtx: AudioContext | null = null;
-    let bufferSource: AudioBufferSourceNode | null = null;
-    let fallbackExportAudio: HTMLAudioElement | null = null;
-    let audioClockStartCtxTime = -1;
-
-    if (audioEl?.src) {
-      try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        audioCtx = new AudioCtx();
-        if (audioCtx.state === 'suspended') {
-          await audioCtx.resume().catch(() => undefined);
-        }
-        const destNode = audioCtx.createMediaStreamDestination();
-
-        try {
-          // Sample-locked decoded AudioBuffer export prevents <audio> buffer stalls/crackles
-          const resp = await fetch(audioEl.src);
-          const rawBuf = await resp.arrayBuffer();
-          const decoded = await audioCtx.decodeAudioData(rawBuf);
-          bufferSource = audioCtx.createBufferSource();
-          bufferSource.buffer = decoded;
-          bufferSource.connect(destNode);
-        } catch {
-          fallbackExportAudio = new Audio(audioEl.src);
-          fallbackExportAudio.preload = 'auto';
-          await new Promise<void>((resolve) => {
-            if (!fallbackExportAudio) return resolve();
-            fallbackExportAudio.oncanplay = () => resolve();
-            fallbackExportAudio.onerror = () => resolve();
-            setTimeout(resolve, 1500);
-          });
-          const srcNode = audioCtx.createMediaElementSource(fallbackExportAudio);
-          srcNode.connect(destNode);
-        }
-
-        destNode.stream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
-      } catch {
-        // Proceed with video-only stream if browser restricts audio capture
-      }
-    }
-
-    const { mimeType: selectedMime, ext } = pickSupportedRecorderMime(codecChoice);
-    const chunks: Blob[] = [];
-    const recorder = new MediaRecorder(canvasStream, {
-      ...(selectedMime ? { mimeType: selectedMime } : {}),
-      videoBitsPerSecond: resolution === '1080p' ? 12_000_000 : 6_500_000,
-      audioBitsPerSecond: 160_000,
-    });
-
-    recorder.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-    };
-
-    const donePromise = new Promise<Blob>((resolve, reject) => {
-      recorder.onstop = () => resolve(new Blob(chunks, { type: selectedMime || `video/${ext}` }));
-      recorder.onerror = () => reject(new Error('Video encoder encountered an error.'));
-    });
-
-    if (typeof document !== 'undefined' && document.fonts?.load) {
-      // Same condensed face as the live preview, so the export matches it frame for frame
-      await Promise.allSettled([
-        document.fonts.load('400 48px "Liberation Sans Narrow"'),
-        document.fonts.load('700 48px "Liberation Sans Narrow"'),
-        ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
-      ]);
-    }
-
-    const totalDur = Math.max(2, project.durationSec);
-    const frameIntervalMs = Math.max(10, Math.round(1000 / fps));
-    const startWall = performance.now();
-    recorder.start(250);
-
-    if (bufferSource && audioCtx) {
-      audioClockStartCtxTime = audioCtx.currentTime;
-      bufferSource.start(audioClockStartCtxTime);
-    } else if (fallbackExportAudio) {
-      fallbackExportAudio.currentTime = 0;
-      await fallbackExportAudio.play().catch(() => undefined);
-    }
-
-    const bgVideo = backdropVideoRef.current;
-    const usesVideoBackdrop = styleUsesVideoBackdrop(project.style) && Boolean(bgVideo?.src);
-    if (usesVideoBackdrop && bgVideo) {
-      bgVideo.currentTime = 0;
-      await bgVideo.play().catch(() => undefined);
-    }
-
-    let timerId = 0;
-    const renderLoop = () => {
-      if (cancelRef.current) {
-        if (recorder.state !== 'inactive') recorder.stop();
-        return;
-      }
-
-      const elapsed =
-        bufferSource && audioCtx && audioClockStartCtxTime >= 0
-          ? audioCtx.currentTime - audioClockStartCtxTime
-          : fallbackExportAudio && !fallbackExportAudio.paused
-            ? fallbackExportAudio.currentTime
-            : (performance.now() - startWall) / 1000;
-
-      const clamped = Math.min(totalDur, Math.max(0, elapsed));
-
-      renderLyricFrame({
-        ctx,
-        width,
-        height,
-        currentTimeSec: clamped,
-        durationSec: totalDur,
-        title: project.title,
-        artist: project.artist,
-        bpm: project.bpm,
-        lyrics: project.lyrics,
-        style: project.style,
-        timingOffsetMs: project.timingOffsetMs,
-        waveformPeaks: project.waveformPeaks,
-        previewScale: 1,
-        fastSample: false,
-        renderQuality: 'export',
-        backdropVideo: usesVideoBackdrop ? bgVideo : null,
-        backdropPhotos: backdropPhotosRef?.current ?? null,
-      });
-
-      videoTrack?.requestFrame?.();
-
-      setRenderTime(clamped);
-      setRenderPct(Math.round((clamped / totalDur) * 100));
-
-      if (clamped >= totalDur) {
-        if (recorder.state !== 'inactive') recorder.stop();
-        return;
-      }
-      timerId = window.setTimeout(renderLoop, frameIntervalMs);
-    };
-
-    timerId = window.setTimeout(renderLoop, 0);
+    setProgress(null);
+    wakeLock.hold();
 
     try {
-      const outputBlob = await donePromise;
-      window.clearTimeout(timerId);
-      if (bufferSource) {
-        try {
-          bufferSource.stop();
-        } catch {
-          // already stopped
-        }
-      }
-      if (fallbackExportAudio) fallbackExportAudio.pause();
-      if (audioCtx) await audioCtx.close().catch(() => undefined);
-      if (bgVideo) bgVideo.pause();
-      if (!cancelRef.current && outputBlob.size > 0) {
-        triggerDownload(outputBlob, `${safeFileSlug(project.title)}-${resolution}.${ext}`);
-      }
+      const { exportLyricVideo } = await import('../utils/videoExport');
+      const mediaUrl = audioElementRef.current?.getAttribute('src') || audioElementRef.current?.src || null;
+      const mediaBlob = await blobFromUrl(mediaUrl);
+      const videoUrl = backdropVideoRef.current?.getAttribute('src') || null;
+      const backdropVideoBlob = styleUsesVideoBackdrop(project.style)
+        ? videoUrl && videoUrl === mediaUrl
+          ? mediaBlob
+          : await blobFromUrl(videoUrl)
+        : null;
+
+      const result = await exportLyricVideo({
+        project,
+        width,
+        height,
+        resolution,
+        fps,
+        mediaBlob,
+        backdropVideoBlob,
+        backdropPhotos: backdropPhotosRef?.current ?? null,
+        signal: controller.signal,
+        onProgress: setProgress,
+      });
+
+      const { blob, ...meta } = result;
+      const url = URL.createObjectURL(blob);
+      finishedUrlRef.current = url;
+      const video: FinishedVideo = {
+        url,
+        blob,
+        filename: `${safeFileSlug(project.title)}-${resolution}-${fps}fps.${result.ext}`,
+        result: meta,
+      };
+      setFinished(video);
+      saveFinished(video);
     } catch (err) {
-      window.clearTimeout(timerId);
-      setExportError(err instanceof Error ? err.message : 'Export failed.');
+      if ((err as Error)?.name !== 'AbortError') {
+        console.error('[export] failed', err);
+        setExportError(err instanceof Error ? err.message : 'Export failed.');
+      }
     } finally {
+      wakeLock.release();
+      abortRef.current = null;
       setIsRendering(false);
     }
   };
+
+  const dims = getExportDimensions(project.aspectRatio, resolution);
+  const mbps = (videoBitrate(resolution, fps) / 1_000_000).toFixed(1);
+  const pct = progress?.pct ?? 0;
 
   return (
     <main className="flex-1 overflow-y-auto studio-scroll">
@@ -374,11 +332,11 @@ export const ExportView: React.FC<ExportViewProps> = ({
                 <div>
                   <h2 className="text-base font-semibold">High-Bitrate Studio Video Render</h2>
                   <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
-                    Renders your Verse &amp; Big Words lyric video with full GPU Fractal Warp, auto-invert, black flash, watermark, bottom symbol, and sample-locked audio at up to 12 Mbps.
+                    Renders every frame of the full song (not in realtime, so it is usually faster than playing it) into an MP4 with the complete audio. Keep this tab open; the screen stays on while it renders.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <label htmlFor="export-res" className="text-xs text-[var(--text-secondary)] block">
                       Resolution
@@ -390,8 +348,8 @@ export const ExportView: React.FC<ExportViewProps> = ({
                       onChange={(e) => setResolution(e.target.value as '720p' | '1080p')}
                       className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                     >
-                      <option value="1080p">1080p Full HD (12 Mbps)</option>
-                      <option value="720p">720p HD (6.5 Mbps)</option>
+                      <option value="1080p">1080p Full HD</option>
+                      <option value="720p">720p HD (faster, smaller)</option>
                     </select>
                   </div>
                   <div className="space-y-1.5">
@@ -410,28 +368,11 @@ export const ExportView: React.FC<ExportViewProps> = ({
                       <option value={60}>60 fps</option>
                     </select>
                   </div>
-                  <div className="space-y-1.5">
-                    <label htmlFor="export-codec" className="text-xs text-[var(--text-secondary)] block">
-                      Video format
-                    </label>
-                    <select
-                      id="export-codec"
-                      disabled={isRendering}
-                      value={codecChoice}
-                      onChange={(e) => setCodecChoice(e.target.value as VideoCodecChoice)}
-                      className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                    >
-                      <option value="auto">Auto Best</option>
-                      <option value="vp9">WebM (VP9 Sharp)</option>
-                      <option value="vp8">WebM (VP8 Fast)</option>
-                      {mp4Supported && <option value="mp4">MP4 (H.264)</option>}
-                    </select>
-                  </div>
                 </div>
 
                 <div className="p-3.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-muted)] space-y-1 tabular-nums">
-                  <div>Output dimensions: {getExportDimensions(project.aspectRatio, resolution).width} × {getExportDimensions(project.aspectRatio, resolution).height} · {fps} fps</div>
-                  <div>Video bitrate: {resolution === '1080p' ? '12.0 Mbps' : '6.5 Mbps'} · Audio: 160 kbps sample-locked</div>
+                  <div>Output: {dims.width} × {dims.height} · {fps} fps · MP4 (H.264, hardware when available)</div>
+                  <div>Video ~{mbps} Mbps · Audio AAC 160 kbps · full song length</div>
                 </div>
 
                 {exportError && (
@@ -441,36 +382,74 @@ export const ExportView: React.FC<ExportViewProps> = ({
                 )}
 
                 {isRendering ? (
-                  <div className="space-y-3">
+                  <div className="space-y-3" aria-live="polite">
                     <div className="flex items-center justify-between text-xs">
                       <span className="inline-flex items-center gap-2 text-[var(--text-secondary)]">
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
-                        Rendering {formatTimecode(renderTime, true)} / {formatTimecode(project.durationSec, true)}
+                        {!progress || progress.phase === 'preparing'
+                          ? 'Preparing audio and encoder…'
+                          : progress.phase === 'finishing'
+                            ? 'Finishing file…'
+                            : `Rendering ${formatTimecode(progress.mediaSec, true)} / ${formatTimecode(progress.durationSec, true)}`}
                       </span>
-                      <span className="font-mono-time text-[var(--text-primary)]">{renderPct}%</span>
+                      <span className="font-mono-time text-[var(--text-primary)]">{pct}%</span>
                     </div>
                     <div className="h-2 rounded-full bg-[var(--bg-surface-raised)] overflow-hidden">
-                      <div className="h-full bg-[var(--accent)] transition-all duration-150" style={{ width: `${renderPct}%` }} />
+                      <div className="h-full bg-[var(--accent)] transition-all duration-150" style={{ width: `${pct}%` }} />
                     </div>
+                    {progress?.phase === 'rendering' && (
+                      <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                        About {formatDuration(progress.etaSec)} left · {progress.speed > 0 ? `${progress.speed.toFixed(1)}× realtime` : 'measuring speed…'}
+                      </div>
+                    )}
                     <button
                       type="button"
-                      onClick={() => {
-                        cancelRef.current = true;
-                      }}
+                      onClick={() => abortRef.current?.abort()}
                       className="px-3.5 py-1.5 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     >
                       Cancel render
                     </button>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={handleVideoExport}
-                    className="px-5 py-2.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold hover:opacity-90 inline-flex items-center gap-2"
-                  >
-                    <Download className="w-4 h-4" />
-                    Render &amp; download video
-                  </button>
+                  <div className="space-y-3">
+                    {finished && (
+                      <div className="p-3.5 rounded-lg border border-[var(--success)]/40 bg-[var(--success)]/10 text-xs space-y-2.5">
+                        <div className="text-[var(--text-primary)] font-medium">
+                          Video ready · {formatTimecode(finished.result.durationSec, true)} · {(finished.blob.size / 1_048_576).toFixed(1)} MB
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          Rendered in {formatDuration(finished.result.elapsedSec)} ({finished.result.speed.toFixed(1)}× realtime) · {finished.result.videoEncoder}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => saveFinished(finished)}
+                            className="px-3 py-2 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Download again
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleShare}
+                            className="px-3 py-2 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            Share
+                          </button>
+                        </div>
+                        {shareError && <div className="text-[11px] text-[var(--danger)]">{shareError}</div>}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleVideoExport}
+                      className="px-5 py-2.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold hover:opacity-90 inline-flex items-center gap-2"
+                    >
+                      <Download className="w-4 h-4" />
+                      {finished ? 'Render again' : <>Render &amp; download video</>}
+                    </button>
+                  </div>
                 )}
               </>
             ) : (
