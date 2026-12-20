@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
 import type { SongMatchInfo } from '../utils/songAgentClient';
 import { describeTempo } from '../utils/lyricsAgent';
+import { describeVerification } from '../utils/songVerify';
 
 export interface SongAgentPanelProps {
   match: SongMatchInfo | null;
@@ -63,18 +64,20 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
               <AlertTriangle className="w-3.5 h-3.5 text-[var(--danger)] shrink-0 mt-px" />
             )}
             <div className="min-w-0">
-              <div className="text-[var(--text-primary)] font-medium truncate">
-                {match.confirmed ? 'Found: ' : 'Best guess: '}
-                {match.title || 'Unknown song'}
-                {match.artist ? ` — ${match.artist}` : ''}
+              <div className="text-[var(--text-primary)] font-medium truncate" data-testid="song-agent-status">
+                {describeVerification(
+                  match.confirmed
+                    ? { status: 'verified', title: match.title, artist: match.artist, source: match.verifiedSource || 'LRCLIB' }
+                    : null
+                )}
               </div>
               <div className="text-[var(--text-muted)]">
                 {[
-                  typeof match.lyricScore === 'number' ? `${Math.round(match.lyricScore * 100)}% lyric match` : null,
-                  match.hasSynced ? 'LRCLIB synced lyrics' : match.lrclibId ? 'LRCLIB lyrics' : 'no LRCLIB lyrics',
+                  match.confirmed && typeof match.lyricScore === 'number' ? `${Math.round(match.lyricScore * 100)}% of heard words match` : null,
+                  match.confirmed ? (match.hasSynced ? 'LRCLIB synced lyrics' : match.lrclibId ? 'LRCLIB lyrics' : null) : null,
                   match.anchoredLines ? `${match.anchoredLines} lines on LRCLIB timing` : null,
                   match.speed && Math.abs(match.speed - 1) >= 0.025 ? describeTempo(match.speed) : null,
-                  match.confirmed ? null : 'lyrics did not match the audio — check the song',
+                  match.confirmed ? null : 'no real song matched the audio — know it? enter the title below',
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -87,7 +90,7 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
               onClick={() => setEditing(true)}
               className="text-[var(--accent)] hover:underline"
             >
-              Wrong song? Correct it
+              {match.confirmed ? 'Wrong song? Correct it' : 'Know the song? Enter it'}
             </button>
           )}
         </div>
