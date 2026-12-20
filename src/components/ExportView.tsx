@@ -312,7 +312,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
         }
       }
       const videoUrl = backdropVideoRef.current?.getAttribute('src') || null;
-      // A moving background picked for the ilham glow / flower styles wins over the source video.
+      // A moving background picked for the ilham v1 glow / ilham v2 / riri v2 styles wins over the source video.
       const fxBg = isIlhamFxStyle(project.style.animationStyle) ? ilhamFxSettings(project.style) : null;
       let movingBgBlob: Blob | null = null;
       if (fxBg?.bgMediaId && fxBg.bgMediaKind === 'video') movingBgBlob = (await loadAsset(fxBg.bgMediaId))?.blob ?? null;

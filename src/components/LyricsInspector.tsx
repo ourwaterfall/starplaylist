@@ -409,7 +409,24 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const ridgeFlow = Math.round((Math.hypot(fx.fractal.driftX, fx.fractal.driftY) / ridgeFlowBase) * 100);
   const setRidgeFlow = (pct: number) => {
     const k = Math.max(0, pct) / 100;
-    setFractal({ driftX: ridgeDefaults.driftX * k, driftY: ridgeDefaults.driftY * k, evolutionSpeed: ridgeDefaults.evolutionSpeed * k });
+    // keep the chosen flow direction while changing the speed
+    const dir = Math.atan2(fx.fractal.driftY, fx.fractal.driftX);
+    const hasDir = Math.hypot(fx.fractal.driftX, fx.fractal.driftY) > 1e-6;
+    const mag = ridgeFlowBase * k;
+    setFractal({
+      driftX: hasDir ? Math.cos(dir) * mag : ridgeDefaults.driftX * k,
+      driftY: hasDir ? Math.sin(dir) * mag : ridgeDefaults.driftY * k,
+      evolutionSpeed: ridgeDefaults.evolutionSpeed * k,
+    });
+  };
+  // "Flow direction": which way the ridges drift through the letters (degrees, 0 = to the right,
+  // 90 = down), keeping the flow speed.
+  const ridgeDirDefault = Math.round((Math.atan2(ridgeDefaults.driftY, ridgeDefaults.driftX) * 180) / Math.PI);
+  const ridgeDir = Math.hypot(fx.fractal.driftX, fx.fractal.driftY) > 1e-6 ? Math.round((Math.atan2(fx.fractal.driftY, fx.fractal.driftX) * 180) / Math.PI) : ridgeDirDefault;
+  const setRidgeDir = (deg: number) => {
+    const mag = Math.hypot(fx.fractal.driftX, fx.fractal.driftY) || ridgeFlowBase;
+    const r = (deg * Math.PI) / 180;
+    setFractal({ driftX: Math.cos(r) * mag, driftY: Math.sin(r) * mag });
   };
   const [bgPickError, setBgPickError] = useState<string | null>(null);
   const pickMovingBackground = async (file: File) => {
@@ -1486,7 +1503,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         </div>
                       </div>
                     )}
-                    {fxSlider('Text expand speed', 'expand', 0, 100)}
+                    {fxSlider('Text expand', 'expand', 0, 100)}
+                    {fxSlider('Bounce, sway & tilt', 'bounce', 0, 100)}
+                    {fxSlider('Bounce speed', 'speed', 50, 200, '%')}
                     {fxSlider('Zoom in / out', 'zoom', 0, 100)}
                     {fxSlider('Whole-video wave warp', 'warp', 0, 100)}
                     {fxSlider('Matrix glitch HUD', 'hud', 0, 100)}
@@ -1508,14 +1527,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </div>
                   </>
                 )}
-                <div className="space-y-1" key="fadeOut">
+                <div className="space-y-1" key="fadeOut" data-testid="ilham-fade-out">
                   <div className="flex justify-between text-[11px]">
-                    <span className="text-[var(--text-muted)]">Fade out</span>
-                    <span className="font-mono-time text-[var(--text-secondary)]">{fx.fadeOut.toFixed(2)} s</span>
+                    <span className="text-[var(--text-muted)]">Text fade-out</span>
+                    <span className="font-mono-time text-[var(--text-secondary)]">{fx.fadeOut === 0 ? 'Cut' : `${fx.fadeOut.toFixed(2)} s`}</span>
                   </div>
                   <input
                     type="range"
-                    aria-label="Fade out"
+                    aria-label="Text fade-out duration"
                     min={0}
                     max={FX_FADE_OUT_MAX}
                     step={0.05}
@@ -1543,7 +1562,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     {fx.fractal.enabled && (
                       <>
                         {frSlider('Visibility', 'opacity', 0, 100, 1)}
-                        {frSlider('Brightness', 'intensity', 0.1, 1.5, 0.01)}
+                        {frSlider('Highlight', 'intensity', 0.1, 1.5, 0.01)}
                         {frSlider('Sharpness (thinner crests)', 'contrast', 0, 100, 1)}
                         {frSlider('Size (higher = smaller ridges)', 'scale', 0.1, 4, 0.05)}
                         <div className="space-y-1" key="fr-flow">
@@ -1559,6 +1578,22 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             step={5}
                             value={Math.min(300, ridgeFlow)}
                             onChange={(e) => setRidgeFlow(Number(e.target.value))}
+                            className="w-full studio-slider"
+                          />
+                        </div>
+                        <div className="space-y-1" key="fr-dir">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="text-[var(--text-muted)]">Flow direction</span>
+                            <span className="font-mono-time text-[var(--text-secondary)]">{ridgeDir}°</span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label="Fractal ridges flow direction"
+                            min={-180}
+                            max={180}
+                            step={5}
+                            value={ridgeDir}
+                            onChange={(e) => setRidgeDir(Number(e.target.value))}
                             className="w-full studio-slider"
                           />
                         </div>

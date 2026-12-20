@@ -25,14 +25,9 @@
  *    off by default (they read as flashes).
  *  - A phrase leaves ~0.2 s before the next one starts. Frame fades in from black at the start.
  *
- * ilham v2 flower (two reference clips: blue lily, white lotus)
- *  - Bold calligraphic serif (Mickten, condensed), left aligned in short stacked rows at ~0.12 W,
- *    each row starting with a capital; white with a soft white glow; words fade grey → white.
- *  - Text motion is the reference's own, recovered by tracking the text block frame by frame
- *    (homography per frame, 1,100 frames over both clips) and fitted with two periods, 0.741 s
- *    (bob) and 1.132 s (perspective turn / sway), on the media clock: see V2_MOTION.
- *  - The flower was removed from the style on request (flowerPose stays for old projects / tests,
- *    but nothing draws it).
+ * ilham v2 (stacked style, see ilhamV2.ts): no flower. The lyrics bounce smoothly with a
+ *    side-to-side sway, tilt and roll (v2BouncePose, the motion ilham v2 had before the measured
+ *    two-beat rework), eased in from rest so nothing jumps.
  *
  * Everything is a deterministic function of the media time so preview and export match.
  */
@@ -42,7 +37,7 @@ import { wordFadeAlpha, wordFadeIn } from './wordFade';
 import { ILHAM_V2_PALETTE } from './ilhamV2';
 import { FRACTAL_RIDGES_DEFAULTS, isLegacyFractalRidges, normalizeFractalRidges, type FractalRidgesSettings } from './fractalRidges';
 
-export type { IlhamFxSettings, IlhamFxFlowerKind } from '../types/studio';
+export type { IlhamFxSettings } from '../types/studio';
 
 /** Reference phrase exit: text + glow gone ~0.3 s after they start to dim (frames 392–401). */
 export const V1_FADE_OUT_DEFAULT = 0.3;
@@ -67,11 +62,7 @@ export const ILHAM_V1_GLOW_DEFAULTS: IlhamFxSettings = {
   warp: 0,
   zoom: 0,
   hud: 0,
-  flower: 'lily',
-  flowerSize: 50,
-  flowerCount: 1,
-  flowerWarp: 45,
-  flowerSide: 'right',
+  bounce: 0,
   fractal: FRACTAL_RIDGES_DEFAULTS,
   bgMediaId: '',
   bgMediaKind: '',
@@ -172,7 +163,8 @@ export const ILHAM_V2_NEW_DEFAULTS: IlhamFxSettings = {
   ridges: 0,
   particles: 0,
   float: 0,
-  fadeOut: 0.2,
+  fadeOut: V1_FADE_OUT_DEFAULT,
+  bounce: 60,
   bgDim: 0,
   palette: true,
   invertEvery: 6,
@@ -249,11 +241,7 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     warp: clampN(r.warp, 0, 100, d.warp),
     zoom: clampN(r.zoom, 0, 100, d.zoom),
     hud: clampN(r.hud, 0, 100, d.hud),
-    flower: r.flower === 'lotus' ? 'lotus' : r.flower === 'lily' ? 'lily' : d.flower,
-    flowerSize: clampN(r.flowerSize, 0, 100, d.flowerSize),
-    flowerCount: Math.round(clampN(r.flowerCount, 1, 5, d.flowerCount)),
-    flowerWarp: clampN(r.flowerWarp, 0, 100, d.flowerWarp),
-    flowerSide: r.flowerSide === 'left' ? 'left' : r.flowerSide === 'right' ? 'right' : d.flowerSide,
+    bounce: clampN(r.bounce, 0, 100, d.bounce),
     fractal: !r.fractal
       ? d.fractal
       : isLegacyFractalRidges(r.fractal)
@@ -513,26 +501,39 @@ const smooth = (v: number) => {
   return x * x * (3 - 2 * x);
 };
 /** 1 − e^(−x/τ), 0 for x ≤ 0. */
-const easeOutCubic = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
 const rise = (x: number, tau: number) => (x <= 0 ? 0 : 1 - Math.exp(-x / tau));
 
+/** Smootherstep 0..1 (zero speed and zero acceleration at both ends). */
+export function smootherStep(v: number): number {
+  const x = clamp01(v);
+  return x * x * x * (x * (x * 6 - 15) + 10);
+}
+
 /**
- * Letter-spacing curve (em), from the reference's row widths frame by frame (4 phrases): the
- * spread is ~0.26 em per letter gap over a phrase, ~85 % of it reached ~1.1 s in. The user asked
- * for it to settle rather than creep, so: ease open over `inSec`, hold still, spread on exit.
+ * Text expand timing shared by ilham v1 glow and ilham v2: the phrase lands and holds still for
+ * `hold` seconds, then the words expand on a smooth ease-in / ease-out over `dur` seconds and stop.
+ * No continuous growth and no pop at the start (zero speed when the expand begins and ends).
  */
-export const V1_TRACK = { base: -0.07, amount: 0.24, inSec: 1.2 } as const;
+export const FX_EXPAND = { hold: 0.3, dur: 1.1 } as const;
+
+/** 0..1 expand progress `age` seconds into a phrase: 0 during the hold, eased to 1, then still. */
+export function fxExpandProgress(age: number): number {
+  if (!(age > FX_EXPAND.hold)) return 0;
+  if (age >= FX_EXPAND.hold + FX_EXPAND.dur) return 1;
+  return smootherStep((age - FX_EXPAND.hold) / FX_EXPAND.dur);
+}
+
+/**
+ * v1 letter spacing (em): `base` while the phrase holds, then opens by `amount` (at expand 60, the
+ * reference) on the hold-then-ease curve and stays put.
+ */
+export const V1_TRACK = { base: -0.07, amount: 0.24 } as const;
 /** Exit spread: up to +0.1 em, growing exponentially (τ 0.11 s) into the cut. */
 export const V1_EXIT_TRACK = { amount: 0.1, tau: 0.11 } as const;
 
-/** 0..1 opening curve of a phrase: zero slope at 0 (smooth start), zero slope at `inSec` (hold). */
+/** 0..1 opening curve of a v1 phrase (same as fxExpandProgress). */
 export function v1ExpandIn(age: number): number {
-  const T = V1_TRACK;
-  if (!(age > 0)) return 0;
-  if (age >= T.inSec) return 1;
-  const x = age / T.inSec;
-  // smootherstep: eases in from rest, peaks mid-way (0.375 em/s), settles with zero slope
-  return x * x * x * (x * (x * 6 - 15) + 10);
+  return fxExpandProgress(age);
 }
 
 /** 0..1 exit spread over the last FX_EXIT_SEC before the phrase leaves (0 before the window). */
@@ -545,33 +546,24 @@ export function v1ExpandOut(timeLeft: number): number {
 
 /**
  * Letter spacing (em) of a v1 phrase `age` seconds after it starts, at expand 0..100 (60 = the
- * reference). Three beats: smooth open (v1ExpandIn), still hold, then over the last FX_EXIT_SEC
- * the letters spread out faster and faster (v1ExpandOut). Continuous everywhere.
+ * reference amount). Hold ~0.3 s, eased expand ~1.1 s, still; then over the last FX_EXIT_SEC the
+ * letters spread out as the phrase leaves (v1ExpandOut). Continuous everywhere.
  */
 export function v1Tracking(age: number, expand: number, timeLeft = Infinity): number {
   const k = Math.max(0, Math.min(100, expand)) / 60;
   const T = V1_TRACK;
-  const base = T.base + T.amount * v1Open(age, Number.isFinite(timeLeft) ? age + timeLeft : Infinity);
+  const base = T.base + T.amount * fxExpandProgress(age);
   return base * k + V1_EXIT_TRACK.amount * v1ExpandOut(timeLeft) * Math.max(0.3, k);
 }
 
-/**
- * Opening curve 0..1 for a phrase on screen for `dur` seconds, fitted to the reference's row widths
- * frame by frame (4 phrases, rms < 5 px): the letters spread on a decaying curve whose time constant
- * is ~0.34 × the phrase length (0.75 s on a 2.1 s phrase, 1.55 s on a 4.8 s one), so they open
- * quickly, slow down and are all but still (a short pause) before the exit spread. A smoothstep
- * ramp over the first 0.3 s makes the start ease in from rest. Normalised to reach 1 where the exit
- * window begins, so the final spacing matches the reference for every phrase length.
- */
-export function v1Open(age: number, dur = Infinity): number {
-  if (!(age > 0)) return 0;
-  const D = Number.isFinite(dur) && dur > 0 ? dur : 3.5;
-  const openEnd = Math.max(0.5, D - FX_EXIT_SEC);
-  const tau = Math.max(0.45, Math.min(2.0, 0.34 * D));
-  const a = Math.min(age, openEnd);
-  const norm = 1 - Math.exp(-openEnd / tau);
-  const p = (1 - Math.exp(-a / tau)) / norm;
-  return clamp01(p * smooth(a / 0.3));
+/** ilham v2 letter spacing (em): base, plus `amount` at Text expand 50 (scales 0..2x for 0..100). */
+export const ILHAM_V2_TRACK = { base: 0.005, amount: 0.2, max: 0.6 } as const;
+
+/** ilham v2 letter spacing (em) `age` seconds into a phrase: hold, eased expand, then still. */
+export function ilhamV2Tracking(age: number, expand: number): number {
+  const k = Math.max(0, Math.min(100, Number.isFinite(expand) ? expand : 50)) / 50;
+  const T = ILHAM_V2_TRACK;
+  return Math.min(T.max, T.base + T.amount * k * fxExpandProgress(age));
 }
 
 /**
@@ -808,8 +800,77 @@ export function ridgeMeander(ridge: FxRidge, y: number, widthPx: number): number
 }
 
 // ---------------------------------------------------------------------------------------------
-// v2 card motion, flower motion
+// v2 motion
 // ---------------------------------------------------------------------------------------------
+
+export interface V2BouncePose {
+  /** Translation: tx in frame widths, ty in frame heights. */
+  tx: number;
+  ty: number;
+  /** Rotations in radians: rotX tilt (pitch), rotY side-to-side turn (yaw), rotZ roll. */
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  /** Uniform scale (a gentle breathe). */
+  scale: number;
+}
+
+/** Seconds of media time over which the bounce eases in from rest at the start of the video. */
+export const V2_BOUNCE_EASE_IN = 0.8;
+
+/**
+ * ilham v2 lyric motion: the smooth bounce with side-to-side sway, tilt and roll the style had
+ * before the measured two-beat rework (bounce 0..100, 60 = that look; speed 50..200 %). Sums of
+ * incommensurate sines on the media clock, so it is smooth at any frame rate, never visibly loops
+ * and never jitters; the amplitude eases in (smootherstep) over the first V2_BOUNCE_EASE_IN s so the
+ * motion starts from rest. bob ±3 % H at ~0.73 s, sway ±1.7 % W at ~1.1 s, turn ±11°, tilt ±6°,
+ * roll ±2.5°.
+ */
+export function v2BouncePose(t: number, bounce: number, speed = 100): V2BouncePose {
+  const T0 = Number.isFinite(t) ? Math.max(0, t) : 0;
+  const amt = Number.isFinite(bounce) ? Math.max(0, Math.min(100, bounce)) : 0;
+  const m = (amt / 60) * smootherStep(T0 / V2_BOUNCE_EASE_IN);
+  if (m <= 0) return { tx: 0, ty: 0, rotX: 0, rotY: 0, rotZ: 0, scale: 1 };
+  const sp = Math.max(50, Math.min(200, Number.isFinite(speed) ? speed : 100)) / 100;
+  const T = T0 * sp;
+  const deg = Math.PI / 180;
+  const w = (p: number, ph: number) => Math.sin((2 * Math.PI * T) / p + ph);
+  return {
+    tx: m * 0.017 * (0.75 * w(1.1, 0.4) + 0.25 * w(2.9, 1.7)),
+    ty: m * 0.03 * (0.8 * w(0.73, 0) + 0.2 * w(1.9, 2.1)),
+    rotY: m * 11 * deg * (0.7 * w(1.45, 0.9) + 0.3 * w(3.3, 0.2)),
+    rotX: m * 6 * deg * (0.7 * w(1.17, 2.4) + 0.3 * w(2.6, 1.1)),
+    rotZ: m * 2.5 * deg * (0.6 * w(1.9, 0.3) + 0.4 * w(4.1, 2.8)),
+    scale: 1 + m * 0.025 * w(2.1, 0.7),
+  };
+}
+
+/**
+ * Projects a point (x, y) given relative to the pivot (pixels) through the bounce pose: roll, then
+ * tilt, then turn, with a perspective divide at `focal` pixels. Returns the offset from the pivot.
+ */
+export function projectBounce(p: V2BouncePose, x: number, y: number, focal: number): [number, number] {
+  let X = x * p.scale;
+  let Y = y * p.scale;
+  let Z = 0;
+  const cZ = Math.cos(p.rotZ), sZ = Math.sin(p.rotZ);
+  const cX = Math.cos(p.rotX), sX = Math.sin(p.rotX);
+  const cY = Math.cos(p.rotY), sY = Math.sin(p.rotY);
+  let x1 = X * cZ - Y * sZ;
+  let y1 = X * sZ + Y * cZ;
+  X = x1;
+  Y = y1;
+  y1 = Y * cX - Z * sX;
+  let z1 = Y * sX + Z * cX;
+  Y = y1;
+  Z = z1;
+  x1 = X * cY + Z * sY;
+  z1 = -X * sY + Z * cY;
+  X = x1;
+  Z = z1;
+  const k = focal / Math.max(focal * 0.2, focal + Z);
+  return [X * k, Y * k];
+}
 
 /**
  * The v2 text motion, measured on the reference (white lotus clip, 1280x720 @ 30 fps): the text
@@ -904,52 +965,6 @@ export function capitalizeRowStarts(words: string[], rows: number[][]): string[]
   const out = words.slice();
   for (const r of rows) if (r.length && r[0] >= 0 && r[0] < out.length) out[r[0]] = capitalizeFirst(out[r[0]]);
   return out;
-}
-
-export interface FlowerPose {
-  /** Centre in units of the frame (x of W, y of H). */
-  cx: number;
-  cy: number;
-  /** Diameter in units of H. */
-  size: number;
-  rot: number;
-  alpha: number;
-  /** 0..1 warp phase driver. */
-  time: number;
-}
-
-/**
- * Pose of flower `i` (0 = the main one). The main flower sits at (0.705 W, 0.5 H) and is ~0.56 H
- * across at size 50; it breathes ±6 % every ~2.1 s, sways a little, and grows / fades in over the
- * first 0.5 s of the video. Extra flowers (density) are smaller, seeded around it and behind it.
- */
-export function flowerPose(i: number, t: number, s: IlhamFxSettings, aspect: number, introT: number): FlowerPose {
-  const sp = s.speed / 100;
-  const T = t * sp;
-  const sizeK = 0.66 * (0.55 + (s.flowerSize / 100) * 0.9);
-  const side = s.flowerSide === 'left' ? -1 : 1;
-  const intro = easeOutCubic(introT);
-  if (i === 0) {
-    return {
-      cx: (aspect >= 1 ? 0.5 + side * 0.205 : 0.5 + side * 0.12) + 0.004 * Math.sin((2 * Math.PI * T) / 3.1),
-      cy: 0.5 + 0.008 * Math.sin((2 * Math.PI * T) / 2.6 + 1.2),
-      size: sizeK * (aspect >= 1 ? 1 : 0.8) * (1 + 0.06 * Math.sin((2 * Math.PI * T) / 2.1 + 0.4)) * (0.9 + 0.1 * intro),
-      rot: 0.05 * Math.sin((2 * Math.PI * T) / 4.3),
-      alpha: intro,
-      time: T,
-    };
-  }
-  const a = fxHash(i, 41) * Math.PI * 2;
-  const r = 0.16 + fxHash(i, 42) * 0.14;
-  const main = flowerPose(0, t, s, aspect, introT);
-  return {
-    cx: main.cx + (Math.cos(a) * r) / Math.max(0.6, aspect),
-    cy: main.cy + Math.sin(a) * r * 1.2,
-    size: main.size * (0.32 + fxHash(i, 43) * 0.2) * (1 + 0.05 * Math.sin((2 * Math.PI * T) / (1.7 + i * 0.3) + i)),
-    rot: fxHash(i, 44) * Math.PI * 2 + 0.08 * Math.sin((2 * Math.PI * T) / (3 + i)),
-    alpha: intro * 0.85,
-    time: T + i * 1.7,
-  };
 }
 
 /** Fade in from black over the first `dur` seconds (reference: ~0.3 s). */

@@ -34,6 +34,10 @@ import {
   v1Particles,
   v1TopWordLook,
   v1Tracking,
+  ilhamV2Tracking,
+  projectBounce,
+  v2BouncePose,
+  type V2BouncePose,
   v2Homography,
   v2Pose,
   v2WordLook,
@@ -932,10 +936,11 @@ function renderStacked(
   const bigPx = px * RIRI_V2_BIG_SCALE;
   const bigFont = `${ownWeight || custom ? 400 : 600} ${bigPx}px ${fontStack}`;
   const age = t - phraseStart;
-  const ls = ririV2Tracking(age, s.expand) * px;
+  // ilham v2: hold ~0.3 s, then an eased expand (~1.1 s) that stops; riri v2 keeps its linear creep
+  const ls = (il2 ? ilhamV2Tracking(age, s.expand) : ririV2Tracking(age, s.expand)) * px;
   // wrap once per phrase (stable rows, never re-wraps mid-phrase)
   const life = Number.isFinite(timeLeft) ? age + Math.max(0, timeLeft) : age + 3;
-  const lsEnd = ririV2Tracking(Math.min(life, 1.5), s.expand) * px;
+  const lsEnd = (il2 ? ilhamV2Tracking(life, s.expand) : ririV2Tracking(Math.min(life, 1.5), s.expand)) * px;
   T.setTransform(1, 0, 0, 1, 0, 0);
   T.font = font;
   T.textAlign = 'left';
@@ -1162,6 +1167,46 @@ function renderStacked(
     }
   }
 
+  // ilham v2 bounce: the front lyrics (text + glow) bob, sway side to side, tilt and roll together
+  // around the block centre (v2BouncePose; eased in from rest, smooth on the media clock).
+  let outBox = fbox;
+  if (il2 && s.bounce > 0 && fbox.right > fbox.left) {
+    const pose = v2BouncePose(t, s.bounce, s.speed);
+    if (pose.tx || pose.ty || pose.rotX || pose.rotY || pose.rotZ || pose.scale !== 1) {
+      const pcx = (fbox.left + fbox.right) / 2;
+      const pcy = (fbox.top + fbox.bottom) / 2;
+      const zpx = px * zoom;
+      const mx = zpx * 1.2;
+      const rx0 = Math.max(0, Math.floor(fbox.left - mx));
+      const ry0 = Math.max(0, Math.floor(fbox.top - mx));
+      const rw = Math.min(W, Math.ceil(fbox.right + mx)) - rx0;
+      const rh = Math.min(H, Math.ceil(fbox.bottom + mx)) - ry0;
+      const dx = pose.tx * W;
+      const dy = pose.ty * H;
+      const focal = Math.max(W, H) * 1.25;
+      if (rw > 2 && rh > 2) {
+        for (const [ctxL, name] of [[T, 'fx-il2-bounce-t'], [G, 'fx-il2-bounce-g']] as const) {
+          const tmp = layer(name, rw, rh);
+          const tc = tmp?.getContext('2d');
+          if (!tmp || !tc) continue;
+          tc.setTransform(1, 0, 0, 1, 0, 0);
+          tc.globalCompositeOperation = 'copy';
+          tc.globalAlpha = 1;
+          tc.drawImage(ctxL.canvas, rx0, ry0, rw, rh, 0, 0, rw, rh);
+          tc.globalCompositeOperation = 'source-over';
+          ctxL.save();
+          ctxL.setTransform(1, 0, 0, 1, 0, 0);
+          ctxL.globalAlpha = 1;
+          ctxL.clearRect(rx0, ry0, rw, rh);
+          ctxL.imageSmoothingEnabled = true;
+          drawBounce(ctxL, tmp, rx0 - pcx, ry0 - pcy, pcx + dx, pcy + dy, pose, focal);
+          ctxL.restore();
+        }
+        outBox = { left: fbox.left + dx, right: fbox.right + dx, top: fbox.top + dy, bottom: fbox.bottom + dy };
+      }
+    }
+  }
+
   // white flash: the black letters sit in a soft dark haze (reference)
   if (il2 && fm > 0.01) {
     S.save();
@@ -1228,7 +1273,52 @@ function renderStacked(
       G.restore();
     }
   }
-  return fbox;
+  return outBox;
+}
+
+/**
+ * Draws `src` (a crop whose top-left sits at (ox, oy) relative to the pivot) through the ilham v2
+ * bounce pose around the screen point (cx, cy): vertical strips, each an affine quad between its
+ * projected corners (perspective turn, tilt and roll without WebGL), with a hair of overlap so no
+ * seams show.
+ */
+function drawBounce(
+  ctx: CanvasRenderingContext2D,
+  src: HTMLCanvasElement,
+  ox: number,
+  oy: number,
+  cx: number,
+  cy: number,
+  pose: V2BouncePose,
+  focal: number
+) {
+  const w = src.width;
+  const h = src.height;
+  const strips = Math.max(8, Math.min(64, Math.round(w / 14)));
+  const P = (x: number, y: number): [number, number] => {
+    const [X, Y] = projectBounce(pose, ox + x, oy + y, focal);
+    return [cx + X, cy + Y];
+  };
+  for (let i = 0; i < strips; i++) {
+    const sx0 = (i / strips) * w;
+    const sx1 = ((i + 1) / strips) * w;
+    const sw = sx1 - sx0;
+    const p00 = P(sx0, 0);
+    const p10 = P(sx1, 0);
+    const p01 = P(sx0, h);
+    const p11 = P(sx1, h);
+    const a = (p10[0] - p00[0] + p11[0] - p01[0]) / 2 / sw;
+    const b = (p10[1] - p00[1] + p11[1] - p01[1]) / 2 / sw;
+    const c = (p01[0] - p00[0] + p11[0] - p10[0]) / 2 / h;
+    const d = (p01[1] - p00[1] + p11[1] - p10[1]) / 2 / h;
+    // centre the affine strip on its true projected centre (no drift between neighbouring strips)
+    const mx = (p00[0] + p10[0] + p01[0] + p11[0]) / 4;
+    const my = (p00[1] + p10[1] + p01[1] + p11[1]) / 4;
+    ctx.setTransform(a, b, c, d, mx - (a * sw + c * h) / 2, my - (b * sw + d * h) / 2);
+    const ow = Math.min(w - sx0, sw + 0.7);
+    ctx.drawImage(src, sx0, 0, ow, h, 0, 0, ow, h);
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
 function ridgeComposite(blend: FractalRidgesSettings['blend']): GlobalCompositeOperation {
@@ -1476,7 +1566,7 @@ function drawCardHomography(ctx: CanvasRenderingContext2D, src: HTMLCanvasElemen
 
 export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
   const { ctx, width: W, height: H, timeSec: t, lyrics, style } = o;
-  // ilham v2 was rebuilt as a stacked style (the old flower/Mickten v2 renderer is no longer used).
+  // ilham v2 was rebuilt as a stacked style (the old Mickten v2 card renderer is no longer used).
   const v2 = false;
   const riri = style.animationStyle === 'riri-v2';
   const il2 = style.animationStyle === 'ilham-v2';
@@ -1566,7 +1656,7 @@ export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
       }
     }
   } else {
-    // (the flower was removed from ilham v2 on request; text only)
+    // (legacy card path, unused: ilham v2 renders through renderStacked)
     if (line) {
       const card = renderV2Card(o, s, line, phrase.lineIndex, phrase.start, phrase.timeLeft);
       if (card) {

@@ -5,12 +5,17 @@ import {
   findFxPhrase,
   clampFadeOut,
   FX_EXIT_SEC,
-  flowerPose,
   fxFadeOutAlpha,
   V1_FADE_OUT_DEFAULT,
   V1_TRACK,
   v1ExpandIn,
-  v1Open,
+  fxExpandProgress,
+  FX_EXPAND,
+  ilhamV2Tracking,
+  ILHAM_V2_TRACK,
+  v2BouncePose,
+  projectBounce,
+  V2_BOUNCE_EASE_IN,
   v1FloatPose,
   V1_FLOAT,
   fxRidgesAt,
@@ -100,41 +105,76 @@ test('v2 wraps like the reference: row count from length, even and bottom-heavy 
   assert.deepEqual(wrapRows(['a', 'b', 'c'], (s) => s.length * 10, 35), [[0, 1], [2]]);
 });
 
-test('letter spacing: eased start, decaying open fitted to the reference, near-still pause, exit spread', () => {
-  const D = 4.8; // a phrase on screen 4.8 s (like "STILL IT WOULDN'T BE ENOUGH")
-  const at = (a: number) => v1Tracking(a, 60, D - a);
-  assert.ok(Math.abs(at(0) + 0.07) < 1e-9);
-  // monotonic, no jumps
-  let prev = at(0);
-  for (let a = 0.01; a < D - FX_EXIT_SEC; a += 0.01) {
-    const v = at(a);
-    assert.ok(v >= prev - 1e-12, `tracking shrank at ${a}`);
-    assert.ok(v - prev < 0.004, `tracking jumped at ${a}`);
+test('text expand: holds ~0.3 s, eases out over ~1.1 s with no pop, then stops (v1 + ilham v2)', () => {
+  assert.equal(FX_EXPAND.hold, 0.3);
+  assert.equal(FX_EXPAND.dur, 1.1);
+  // hold: nothing moves for the first 0.3 s
+  for (let a = 0; a <= 0.3; a += 0.01) assert.equal(fxExpandProgress(a), 0, `held at ${a}`);
+  assert.equal(fxExpandProgress(-1), 0);
+  // no pop: the first frame after the hold barely moves; smooth and monotonic; stops at 1
+  assert.ok(fxExpandProgress(0.3 + 1 / 30) < 0.002, 'eases in from rest');
+  let prev = 0;
+  let maxStep = 0;
+  for (let a = 0.3; a <= 1.4 + 1e-9; a += 1 / 60) {
+    const v = fxExpandProgress(a);
+    assert.ok(v >= prev - 1e-12, `shrank at ${a}`);
+    maxStep = Math.max(maxStep, v - prev);
     prev = v;
   }
-  assert.ok(at(1 / 30) - at(0) < 0.002, 'eases in: the first frame barely moves');
-  // fast early, slow late: the last second before the exit window moves far less than the first
-  const early = at(1.2) - at(0.2);
-  const late = at(D - FX_EXIT_SEC) - at(D - FX_EXIT_SEC - 1);
-  assert.ok(late < early * 0.25, `pauses before the exit (${late} vs ${early})`);
-  // reaches the full spread where the exit window starts, for any phrase length
-  for (const d of [1.5, 2.1, 3, 4.8, 7]) {
-    assert.ok(Math.abs(v1Open(d - FX_EXIT_SEC, d) - 1) < 1e-9);
-    assert.equal(v1Open(d, d), 1);
-  }
-  // time constant scales with the phrase (reference: 0.75 s on 2.1 s, 1.55 s on 4.8 s)
-  assert.ok(v1Open(0.75, 2.1) > v1Open(0.75, 4.8));
-  assert.equal(v1Open(-1), 0);
+  assert.ok(maxStep < 0.035, `no jumps (max step ${maxStep})`);
+  assert.ok(Math.abs(fxExpandProgress(0.3 + 0.55) - 0.5) < 1e-9, 'symmetric ease-in-out');
+  assert.ok(fxExpandProgress(1.4 - 1 / 30) > 0.998, 'eases out to a stop');
+  assert.ok(Math.abs(fxExpandProgress(1.4) - 1) < 1e-9);
+  for (const a of [1.41, 2, 5, 30]) assert.equal(fxExpandProgress(a), 1, `still at ${a}`);
+  // v1: base during the hold, full spread after, still between (no continuous creep)
+  assert.ok(Math.abs(v1Tracking(0.2, 60) - V1_TRACK.base) < 1e-12);
+  assert.ok(Math.abs(v1Tracking(2, 60) - (V1_TRACK.base + V1_TRACK.amount)) < 1e-12);
+  assert.equal(v1Tracking(2, 60), v1Tracking(4, 60), 'no expansion after it settles');
   assert.equal(v1ExpandIn(-1), 0);
   assert.equal(v1ExpandIn(10), 1);
-  // exit: spreads again, accelerating into the cut
+  assert.equal(v1Tracking(1, 0), 0, 'expand 0 = no tracking change');
+  // v1 exit: spreads again, accelerating into the cut
   const base = v1Tracking(3, 60, FX_EXIT_SEC + 0.01);
   const e1 = v1Tracking(3, 60, 0.3) - base;
   const e2 = v1Tracking(3, 60, 0.15) - base;
   const e3 = v1Tracking(3, 60, 0.0) - base;
   assert.ok(e2 > e1 && e3 > e2 && e3 - e2 > e2 - e1, 'exit spread accelerates');
   assert.ok(Math.abs(v1Tracking(8, 60, 0) - (V1_TRACK.base + V1_TRACK.amount + 0.1)) < 1e-9);
-  assert.equal(v1Tracking(1, 0), 0, 'expand 0 = no tracking change');
+  // ilham v2: same hold-then-ease, then still
+  assert.equal(ilhamV2Tracking(0.25, 50), ILHAM_V2_TRACK.base);
+  assert.ok(Math.abs(ilhamV2Tracking(1.4, 50) - (ILHAM_V2_TRACK.base + ILHAM_V2_TRACK.amount)) < 1e-12);
+  assert.equal(ilhamV2Tracking(1.5, 50), ilhamV2Tracking(6, 50), 'ilham v2 stops expanding');
+  assert.equal(ilhamV2Tracking(3, 0), ILHAM_V2_TRACK.base, 'expand 0 = still');
+});
+
+test('ilham v2 bounce: eased in from rest, smooth bob / sway / tilt / roll, off at 0', () => {
+  const p0 = v2BouncePose(0, 60);
+  assert.deepEqual(p0, { tx: 0, ty: 0, rotX: 0, rotY: 0, rotZ: 0, scale: 1 }, 'starts from rest');
+  assert.deepEqual(v2BouncePose(5, 0), { tx: 0, ty: 0, rotX: 0, rotY: 0, rotZ: 0, scale: 1 }, 'bounce 0 = still');
+  let maxTy = 0, maxTx = 0, maxRy = 0, maxRx = 0, maxRz = 0;
+  let prev = v2BouncePose(V2_BOUNCE_EASE_IN, 60);
+  for (let t = V2_BOUNCE_EASE_IN; t < 20; t += 1 / 60) {
+    const p = v2BouncePose(t, 60);
+    maxTy = Math.max(maxTy, Math.abs(p.ty));
+    maxTx = Math.max(maxTx, Math.abs(p.tx));
+    maxRy = Math.max(maxRy, Math.abs(p.rotY));
+    maxRx = Math.max(maxRx, Math.abs(p.rotX));
+    maxRz = Math.max(maxRz, Math.abs(p.rotZ));
+    // no jitter: per-frame change stays small at 60 fps
+    assert.ok(Math.abs(p.ty - prev.ty) < 0.005 && Math.abs(p.rotZ - prev.rotZ) < 0.003, `jitter at ${t}`);
+    prev = p;
+  }
+  const deg = Math.PI / 180;
+  assert.ok(maxTy > 0.015 && maxTy <= 0.0301, `bob ~±3 % H, got ${maxTy}`);
+  assert.ok(maxTx > 0.008 && maxTx <= 0.0171, `sway ~±1.7 % W, got ${maxTx}`);
+  assert.ok(maxRy > 5 * deg && maxRy <= 11.01 * deg, 'side-to-side turn');
+  assert.ok(maxRx > 3 * deg && maxRx <= 6.01 * deg, 'tilt');
+  assert.ok(maxRz > 1 * deg && maxRz <= 2.51 * deg, 'roll');
+  // ease-in: the amplitude grows smoothly over the first V2_BOUNCE_EASE_IN seconds
+  assert.ok(Math.abs(v2BouncePose(1 / 60, 60).ty) < 1e-4);
+  // projection: the pivot stays put, no rotation = identity
+  assert.deepEqual(projectBounce({ tx: 0, ty: 0, rotX: 0, rotY: 0, rotZ: 0, scale: 1 }, 12, -7, 1000), [12, -7]);
+  assert.deepEqual(projectBounce(v2BouncePose(3, 60), 0, 0, 1000).map((v) => Math.abs(v) < 1e-9), [true, true]);
 });
 
 test('fade out: 0–0.8 s range clamps, 0 is a hard cut, default matches the reference', () => {
@@ -216,14 +256,16 @@ test('phrases: last started line is shown, exits quickly before the next, holds 
   assert.ok(Math.abs(toks[2].start - 1) < 1e-9);
 });
 
-test('legacy flower pose (flower no longer drawn in v2) still resolves for old projects', () => {
-  const s = ilhamFxSettings({ animationStyle: 'ilham-v2', ilhamFx: {} });
-  const f = flowerPose(0, 5, s, 16 / 9, 1);
-  assert.ok(Math.abs(f.cx - 0.705) < 0.01 && Math.abs(f.cy - 0.5) < 0.02);
-  assert.ok(f.size > 0.5 && f.size < 0.75, `main flower ~0.56–0.66 H, got ${f.size}`);
-  assert.equal(flowerPose(0, 0, s, 16 / 9, 0).alpha, 0, 'flower fades in at the start');
-  const left = flowerPose(0, 5, { ...s, flowerSide: 'left' }, 16 / 9, 1);
-  assert.ok(left.cx < 0.5);
+test('old projects saved with flower settings still load (flower keys ignored)', () => {
+  const s = ilhamFxSettings({
+    animationStyle: 'ilham-v2',
+    ilhamFx: { hud: 40, flower: 'lotus', flowerSize: 80, flowerCount: 3, flowerWarp: 10, flowerSide: 'left' } as never,
+  });
+  assert.equal(s.hud, 40);
+  for (const k of ['flower', 'flowerSize', 'flowerCount', 'flowerWarp', 'flowerSide']) assert.equal(k in s, false, k);
+  assert.equal(s.bounce, ILHAM_V2_NEW_DEFAULTS.bounce, 'old saves get the bounce back');
+  assert.equal(ILHAM_V2_NEW_DEFAULTS.bounce, 60);
+  assert.equal(ILHAM_V2_NEW_DEFAULTS.fadeOut, 0.3, 'text fade-out default 0.3 s');
 });
 
 test('fractal ridges: seeded per phrase, fade in and out, sharp crests and a displacement that pulls into the seam', () => {
@@ -258,11 +300,13 @@ test('settings: defaults per style, clamping, presets select both styles', () =>
   assert.deepEqual(ilhamFxSettings({ animationStyle: 'riri-v2' }), RIRI_V2_DEFAULTS);
   const c = ilhamFxSettings({
     animationStyle: 'riri-v2',
-    ilhamFx: { glow: 500, speed: 1, flowerCount: 9, flower: 'rose' as never, accentColor: 'nope', textColor: '#abcdef' },
+    ilhamFx: { glow: 500, speed: 1, bounce: 900, flowerCount: 9, flower: 'rose', accentColor: 'nope', textColor: '#abcdef' } as never,
   });
   assert.equal(c.glow, 100);
   assert.equal(c.speed, 50);
-  assert.equal(c.flowerCount, 5);
+  assert.equal(c.bounce, 100);
+  assert.equal('flowerCount' in c, false, 'old flower settings are ignored');
+  assert.equal('flower' in c, false);
   assert.equal(c.accentColor, RIRI_V2_DEFAULTS.accentColor);
   assert.equal(c.textColor, '#ABCDEF');
   const v1 = presetDefaults('ilham-v1-glow');
@@ -275,7 +319,7 @@ test('settings: defaults per style, clamping, presets select both styles', () =>
   assert.equal(r2.fontFamily, 'Vogue', 'riri v2 uses Vogue (Playfair Display stands in until it is uploaded)');
   const i2 = presetDefaults('ilham-v2');
   assert.equal(i2.aspectRatio, '1:1');
-  assert.equal(i2.ilhamFx?.flower, undefined, 'ilham v2 has no flower');
+  assert.equal((i2.ilhamFx as Record<string, unknown> | undefined)?.flower, undefined, 'ilham v2 has no flower');
   assert.equal(i2.fontFamily, 'Vogue', 'ilham v2 uses Vogue by default');
   assert.equal(ANIMATION_STYLES.filter((p) => p.id === 'ilham-v2').length, 1);
   assert.equal(ILHAM_V1_GLOW_DEFAULTS.ridges, 0, 'glass seams (read as flashes) are off by default');
