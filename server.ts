@@ -12,7 +12,6 @@ import {
   applyIndexedWordTimes,
   planAudioChunks,
   repairAlignedLines,
-  selectChunkWordIndices,
   stitchIndexedChunks,
   tokenizeLine,
   type ChunkPlan,
@@ -27,16 +26,6 @@ import {
 } from './src/utils/songSearch.ts';
 import { collectSongGuesses, rankLrclibCandidates } from './src/utils/lyricsAgent.ts';
 import { buildModelChain, withModelFallback } from './src/utils/modelFallback.ts';
-import {
-  assessAlignment,
-  buildAlignmentRetryNote,
-  buildNumberedWordList,
-  cleanTranscriptText,
-  countLyricWords,
-  parseModelJson,
-  readVocalWindow,
-  type AlignmentAssessment,
-} from './src/utils/lyricsQuality.ts';
 import {
   formatVideoReferenceLyrics,
   normalizeDetectedVideoLyrics,
@@ -388,117 +377,6 @@ function postProcessAlignedResult(raw: unknown, durationSec: number) {
   };
 }
 
-/** Parse + repair an alignment answer; null when the model's output holds no usable JSON. */
-function parseAlignmentOutput(rawOutput: string | undefined | null, durationSec: number): unknown | null {
-  if (!rawOutput || !rawOutput.trim()) return null;
-  try {
-    const { value, repaired } = parseModelJson(rawOutput);
-    if (repaired) console.warn('Alignment JSON needed repair (truncated or wrapped output).');
-    return postProcessAlignedResult(value, durationSec);
-  } catch {
-    return null;
-  }
-}
-
-/** Prompt for the stage-1 verbatim transcript (free text, lyric lines only). */
-function buildVerbatimTranscribePrompt(languageHint: string): string {
-  return [
-    'Transcribe the sung and rapped lyrics of this audio verbatim, exactly as performed in THIS recording.',
-    'Rules:',
-    '- One sung phrase per line, in the order sung. Output ONLY lyric lines: no title, no commentary, no section labels like [Chorus], no timestamps, no markdown.',
-    '- Write every repeat each time it is actually sung; never add a chorus, verse or line that is not audible in this audio, and never complete a line from memory of the song.',
-    '- Keep ad-libs and backing vocals in (parentheses) where they are heard.',
-    '- Keep the original language and script of each line (do not translate or romanize); keep slang, contractions and dialect spellings as sung.',
-    '- If a word is truly unintelligible, write your best phonetic guess rather than skipping it.',
-    '- If there are no vocals at all, output nothing.',
-    languageHint ? `Primary language hint: ${languageHint}.` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
-}
-
-/**
- * Check an aligned result (no lines, guessed even spacing, skipped verses compared with the
- * reference transcript, stopping long before the vocals end, crushed words) and, when it fails,
- * ask the model once more with the problems spelled out and higher thinking. The better-scoring
- * answer wins. Never throws; returns the first answer when the re-ask fails.
- */
-async function checkAndReaskAlignment(params: {
-  parsed: unknown | null;
-  base64Audio: string;
-  mimeType: string;
-  promptLines: string[];
-  systemInstruction: string;
-  durationSec: number;
-  referenceText: string;
-  rawEnergyHints: string;
-  onRetry?: () => void;
-}): Promise<{ parsed: unknown | null; assessment: AlignmentAssessment; retried: boolean }> {
-  const vocal = readVocalWindow(params.rawEnergyHints);
-  const referenceWords = params.referenceText ? countLyricWords(params.referenceText) : 0;
-  const assess = (p: unknown | null): AlignmentAssessment => {
-    const d = (p && typeof p === 'object' ? p : {}) as { lines?: unknown; syncMeta?: { evenlySpaced?: boolean[] } };
-    return assessAlignment({
-      lines: Array.isArray(d.lines) ? (d.lines as AlignmentLinesIn) : [],
-      durationSec: params.durationSec,
-      evenlySpaced: d.syncMeta?.evenlySpaced,
-      referenceWords,
-      vocalStartSec: vocal?.startSec,
-      vocalEndSec: vocal?.endSec,
-    });
-  };
-  const first = assess(params.parsed);
-  if (!first.needsRetry) return { parsed: params.parsed, assessment: first, retried: false };
-  console.warn(`Alignment failed checks (${first.issues.join(', ')}); asking again.`);
-  params.onRetry?.();
-  try {
-    const note = buildAlignmentRetryNote(first.issues, { referenceWords, words: first.words, vocalEndSec: vocal?.endSec });
-    const interaction = await runTimed(
-      retryWithFallback(HELIUM_MODELS, 'Lyrics alignment re-ask', (model) =>
-        withSamplingFallback('high', (generation_config) =>
-          ai.interactions.create({
-            model,
-            system_instruction: params.systemInstruction,
-            input: [
-              { type: 'audio', data: params.base64Audio, mime_type: params.mimeType },
-              { type: 'text', text: [...params.promptLines, note].join('\n') },
-            ],
-            generation_config,
-            response_format: { type: 'text', mime_type: 'application/json', schema: LYRICS_ALIGNMENT_SCHEMA },
-            store: false,
-          })
-        )
-      ),
-      40_000,
-      null
-    );
-    const second = parseAlignmentOutput(interaction?.output_text, params.durationSec);
-    const secondAssessment = assess(second);
-    if (second && secondAssessment.score > first.score) return { parsed: second, assessment: secondAssessment, retried: true };
-  } catch (err) {
-    console.warn('Alignment re-ask failed:', err instanceof Error ? err.message : String(err));
-  }
-  return { parsed: params.parsed, assessment: first, retried: true };
-}
-
-type AlignmentLinesIn = Array<{ text: string; start: number; end: number; words?: Array<{ start: number; end: number }> }>;
-
-/** Attach the quality check outcome to the result's syncMeta (for debugging in the client). */
-function withCheckMeta(parsed: unknown, check: { assessment: AlignmentAssessment; retried: boolean }): unknown {
-  if (!parsed || typeof parsed !== 'object') return parsed;
-  const p = parsed as { syncMeta?: object };
-  return {
-    ...p,
-    syncMeta: { ...(p.syncMeta || {}), check: { issues: check.assessment.issues, score: Number(check.assessment.score.toFixed(3)), retried: check.retried } },
-  };
-}
-
-const ALIGNMENT_SYSTEM_INSTRUCTION =
-  'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
-  'Your word-level timestamps are famous for zero drift and exact syllable onset synchronization against the raw audio waveform. ' +
-  'You transcribe only what is actually sung in the given audio, verbatim, and never invent lines. ' +
-  'Always respond with valid JSON conforming strictly to the provided schema.';
-
 /* ------------------------------ Sampling settings & fallbacks ------------------------------ */
 
 // Only send temperature/seed when explicitly opted in via SYNC_TEMPERATURE (Interactions API
@@ -787,12 +665,9 @@ function buildWordSyncPrompt(params: {
   chunk: ChunkPlan;
   totalSec: number;
   isChunked: boolean;
-  /** The list holds only the words expected near this excerpt ("…" marks skipped words). */
-  partialList?: boolean;
 }): string {
   const { numbered, chunk, totalSec, isChunked } = params;
   const len = chunk.endSec - chunk.startSec;
-  const partialList = Boolean(params.partialList);
   return [
     `You are given ${isChunked ? `a ${len.toFixed(2)} s excerpt (from ${chunk.startSec.toFixed(2)} s to ${chunk.endSec.toFixed(2)} s) of a ${totalSec.toFixed(2)} s song` : `a ${len.toFixed(2)} s audio file`} and its lyrics as a numbered word list.`,
     'Task: forced alignment. For every listed word that is sung in THIS audio, give the exact moment its first sound starts (s) and the moment it stops sounding (e), in INTEGER MILLISECONDS measured from the start of THIS audio file (0 = first sample of this file).',
@@ -804,8 +679,6 @@ function buildWordSyncPrompt(params: {
     '5. Repeated words: use their order in the list to tell repeats apart.',
     `6. Every s and e must be between 0 and ${Math.round(len * 1000)}.`,
     isChunked ? '7. Only return words sung inside this excerpt; a word cut by the excerpt edge may be omitted.' : '7. Return every listed word you can hear.',
-    '8. Use the word numbers exactly as listed (they are not consecutive from 0). Never return a number that is not in the list, and never time a word you cannot hear.',
-    partialList ? '9. The list covers only the lyrics expected around this excerpt; "…" marks lyrics sung elsewhere in the song.' : '',
     '',
     'Numbered lyric words (i: word), lines separated by "/":',
     numbered,
@@ -843,17 +716,16 @@ async function geminiWordSync(params: {
     }
   });
   if (tokens.length === 0) return null;
-  const fullNumbered = buildNumberedWordList(tokens, lineOfWord);
+  let numbered = '';
+  tokens.forEach((t, i) => {
+    numbered += `${i}: ${t}${i < tokens.length - 1 && lineOfWord[i + 1] !== lineOfWord[i] ? ' /' : ''}\n`;
+  });
 
   const wav = mimeType === 'audio/wav' ? parseWavHeader(new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength)) : null;
   const plans = wav && quality === 'precise' ? planAudioChunks(durationSec, 60, 6) : [{ index: 0, startSec: 0, endSec: durationSec }];
   const chunked = plans.length > 1;
 
-  const runChunk = async (plan: ChunkPlan, attempt = 0): Promise<IndexedWordTime[]> => {
-    // Long songs: ask each chunk only about the words its line-level timing puts near it, so a
-    // repeated chorus cannot be pinned onto the wrong repeat. Falls back to the full list.
-    const subset = chunked ? selectChunkWordIndices(lines, lineOfWord, plan, 8) : null;
-    const numbered = subset ? buildNumberedWordList(tokens, lineOfWord, subset) : fullNumbered;
+  const runChunk = async (plan: ChunkPlan): Promise<IndexedWordTime[]> => {
     const data = chunked
       ? Buffer.from(sliceWav(new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength), plan.startSec, plan.endSec)).toString('base64')
       : audio.toString('base64');
@@ -865,7 +737,7 @@ async function geminiWordSync(params: {
             'You are a forced-alignment engine for sung vocals. You output only JSON matching the schema, with millisecond word timings measured from the start of the given audio.',
           input: [
             { type: 'audio', data, mime_type: chunked ? 'audio/wav' : mimeType },
-            { type: 'text', text: buildWordSyncPrompt({ numbered, chunk: plan, totalSec: durationSec, isChunked: chunked, partialList: Boolean(subset) }) },
+            { type: 'text', text: buildWordSyncPrompt({ numbered, chunk: plan, totalSec: durationSec, isChunked: chunked }) },
           ],
           generation_config,
           response_format: { type: 'text', mime_type: 'application/json', schema: WORD_SYNC_SCHEMA },
@@ -874,24 +746,13 @@ async function geminiWordSync(params: {
       )
     );
     const text = interaction.output_text;
-    let words: IndexedWordTime[] | null = null;
+    if (!text) return [];
     try {
-      const parsed = parseModelJson(text || '').value as { words?: IndexedWordTime[] } | IndexedWordTime[];
-      words = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.words) ? parsed.words : null;
+      const parsed = JSON.parse(sanitizeJsonString(text)) as { words?: IndexedWordTime[] };
+      return Array.isArray(parsed.words) ? parsed.words : [];
     } catch {
-      words = null;
-    }
-    // Empty or unreadable answer: ask once more before giving up on this chunk.
-    if (words === null) {
-      if (attempt === 0) return runChunk(plan, 1);
       return [];
     }
-    // Only the indices this chunk was asked about.
-    if (subset) {
-      const allowed = new Set(subset);
-      words = words.filter((w) => allowed.has(Math.round(Number(w?.i))));
-    }
-    return words;
   };
 
   // Three chunks in flight cuts fine-timing latency dramatically while staying gentle on rate limits.
@@ -1144,9 +1005,6 @@ function buildAlignmentPromptLines(params: {
     '8. Backing vocals / ad-libs go in [brackets] inside the line where they are heard; repeated hooks are written out each time they are sung.',
     '9. Re-anchor on every phrase: no drift later or earlier across verses and choruses.',
     '10. Identify the actual song title and artist if confidently recognized (`isIdentified: true` only when certain).',
-    '11. Verbatim only: every line must be audible in THIS audio, in the order sung. Never add lines from memory of the song or from the references above if they are not sung here, never put lyrics over an instrumental section, and never write out a chorus repeat that is not sung again.',
-    '12. Keep each line in the language and script it is sung in (no translation, no romanization); keep slang, contractions and dialect spellings as sung.',
-    '13. `text` holds sung words only: no section labels, speaker names or stage directions such as [Music] or (Chorus).',
   ].filter(Boolean);
 }
 
@@ -1468,7 +1326,10 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
               },
               {
                 type: 'text',
-                text: buildVerbatimTranscribePrompt(languageHint),
+                text:
+                  'Transcribe all sung lyrics from this song verbatim with clean line breaks matching sung phrases. ' +
+                  'Ignore purely instrumental sections unless vocals are present. Preserve repeated choruses accurately.' +
+                  (languageHint ? ` Primary language hint: ${languageHint}.` : ''),
               },
             ],
             store: false,
@@ -1476,7 +1337,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
           14000,
           null
         );
-        const text = cleanTranscriptText(transcribeInteraction?.output_text || '', { durationSec });
+        const text = transcribeInteraction?.output_text?.trim();
         if (text && text.length > 0) {
           verbatimTranscript = text;
           stageUsed = 'two_stage_transcribe_plus_alignment';
@@ -1506,7 +1367,10 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       withSamplingFallback('medium', (generation_config) =>
         ai.interactions.create({
           model,
-          system_instruction: ALIGNMENT_SYSTEM_INSTRUCTION,
+          system_instruction:
+            'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
+            'Your word-level timestamps are famous for zero drift and exact syllable onset synchronization against the raw audio waveform. ' +
+            'Always respond with valid JSON conforming strictly to the provided schema.',
           input: [
             {
               type: 'audio',
@@ -1530,26 +1394,18 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     );
 
     const rawOutput = alignmentInteraction.output_text;
-    // Tolerant parse, then sanity checks; a failed check (or unreadable output) is re-asked once.
-    const checked = await checkAndReaskAlignment({
-      parsed: parseAlignmentOutput(rawOutput, durationSec),
-      base64Audio,
-      mimeType,
-      promptLines,
-      systemInstruction: ALIGNMENT_SYSTEM_INSTRUCTION,
-      durationSec,
-      referenceText: verbatimTranscript,
-      rawEnergyHints,
-    });
-    if (!checked.parsed) {
-      res.status(502).json({
-        error: rawOutput
-          ? 'Could not parse AI timing output. Please try transcribing again.'
-          : 'The AI returned an empty transcription. Please try again with a clearer vocal track.',
-      });
+    if (!rawOutput) {
+      res.status(502).json({ error: 'The AI returned an empty transcription. Please try again with a clearer vocal track.' });
       return;
     }
-    const parsed: unknown = withCheckMeta(checked.parsed, checked);
+
+    let parsed: unknown;
+    try {
+      parsed = postProcessAlignedResult(JSON.parse(sanitizeJsonString(rawOutput)), durationSec);
+    } catch {
+      res.status(502).json({ error: 'Could not parse AI timing output. Please try transcribing again.' });
+      return;
+    }
 
     const quality = readQuality(req.body.quality);
     const finished = await finishWithLrclibAndWordSync({
@@ -1724,7 +1580,10 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
             },
             {
               type: 'text',
-              text: buildVerbatimTranscribePrompt(languageHint),
+              text:
+                'Transcribe all sung lyrics from this song verbatim with clean line breaks matching sung phrases. ' +
+                'Ignore purely instrumental sections unless vocals are present. Preserve repeated choruses accurately.' +
+                (languageHint ? ` Primary language hint: ${languageHint}.` : ''),
             },
           ],
           store: false,
@@ -1732,7 +1591,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
           12000,
           null
         );
-        const text = cleanTranscriptText(transcribeInteraction?.output_text || '', { durationSec });
+        const text = transcribeInteraction?.output_text?.trim();
         if (text && text.length > 0) {
           verbatimTranscript = text;
           stageUsed = 'agent_transcribe_search_align';
@@ -1998,7 +1857,10 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         runTimedOrThrow(
           ai.interactions.create({
             model,
-            system_instruction: ALIGNMENT_SYSTEM_INSTRUCTION,
+            system_instruction:
+              'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
+              'Your word-level timestamps are famous for zero drift and exact syllable onset synchronization against the raw audio waveform and vocal-band phrase markers. ' +
+              'Always respond with valid JSON conforming strictly to the provided schema.',
             input: [
               {
                 type: 'audio',
@@ -2099,31 +1961,24 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     if (clientClosed) return;
 
     const rawOutput = outputParts.join('').trim();
-    // Tolerant parse (a dropped stream keeps every complete line), then sanity checks; a failed
-    // check or unreadable output is re-asked once with the problems spelled out.
-    const checked = await checkAndReaskAlignment({
-      parsed: parseAlignmentOutput(rawOutput, durationSec),
-      base64Audio,
-      mimeType,
-      promptLines: alignPromptLines,
-      systemInstruction: ALIGNMENT_SYSTEM_INSTRUCTION,
-      durationSec,
-      referenceText: verbatimTranscript,
-      rawEnergyHints,
-      onRetry: () =>
-        sendEvent('stage', { step: 'align', status: 'active', label: 'Double-checking the lyrics against the vocals', progress: 86 }),
-    });
-    if (clientClosed) return;
-    if (!checked.parsed) {
+    if (!rawOutput) {
       sendEvent('error', {
-        error: rawOutput
-          ? 'Could not parse AI timing output. Please try transcribing again.'
-          : 'The AI returned an empty transcription. Please try again with a clearer vocal track.',
+        error: 'The AI returned an empty transcription. Please try again with a clearer vocal track.',
       });
       res.end();
       return;
     }
-    const parsed: unknown = withCheckMeta(checked.parsed, checked);
+
+    let parsed: unknown;
+    try {
+      parsed = postProcessAlignedResult(JSON.parse(sanitizeJsonString(rawOutput)), durationSec);
+    } catch {
+      sendEvent('error', {
+        error: 'Could not parse AI timing output. Please try transcribing again.',
+      });
+      res.end();
+      return;
+    }
 
     // Backfill canonical title/artist from iTunes/LRCLIB if Gemini didn't identify it
     if (parsed && typeof parsed === 'object') {
@@ -2320,7 +2175,7 @@ async function geminiIdentifySong(params: {
       ), 'Song identify');
     const raw = (interaction as { output_text?: string }).output_text;
     if (!raw) return null;
-    const j = parseModelJson(raw).value as Record<string, unknown>;
+    const j = JSON.parse(sanitizeJsonString(raw)) as Record<string, unknown>;
     return {
       title: String(j.title || '').trim().slice(0, 160),
       artist: String(j.artist || '').trim().slice(0, 160),
@@ -2344,7 +2199,10 @@ async function geminiTranscribeVocals(base64Audio: string, mimeType: string, lan
           { type: 'audio', data: base64Audio, mime_type: mimeType },
           {
             type: 'text',
-            text: buildVerbatimTranscribePrompt(languageHint),
+            text:
+              'Transcribe all sung lyrics from this song verbatim with clean line breaks matching sung phrases. ' +
+              'Ignore purely instrumental sections.' +
+              (languageHint ? ` Primary language hint: ${languageHint}.` : ''),
           },
         ],
         store: false,
@@ -2352,8 +2210,7 @@ async function geminiTranscribeVocals(base64Audio: string, mimeType: string, lan
       10_000,
       null
     );
-    // Lyric lines only: chatter or "[Chorus]" labels would otherwise count as heard lyrics.
-    return cleanTranscriptText(String((out as { output_text?: string } | null)?.output_text || ''));
+    return String((out as { output_text?: string } | null)?.output_text || '').trim();
   } catch (err) {
     console.warn('Agent transcription failed:', err instanceof Error ? err.message : String(err));
     return '';
@@ -2597,8 +2454,7 @@ app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
                 text:
                   `Audio duration: ${durationSec.toFixed(3)} seconds.\n` +
                   'Keep these exact lines. Give line and word start/end in SECONDS from the start of this audio file with millisecond precision (3 decimals). ' +
-                  'One word entry per whitespace-separated token, same order and spelling. Never space words evenly; held notes end when the note stops. ' +
-                  'Do not add, drop or reword lines; lines that are not sung in this audio keep their place with your best estimate.\n\n' +
+                  'One word entry per whitespace-separated token, same order and spelling. Never space words evenly; held notes end when the note stops.\n\n' +
                   knownLines.map((l) => l.text).join('\n'),
               },
             ],
@@ -2613,11 +2469,7 @@ app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
         res.status(502).json({ error: 'Empty response while refining timing.' });
         return;
       }
-      result = parseAlignmentOutput(rawOutput, durationSec);
-      if (!result) {
-        res.status(502).json({ error: 'Could not read the AI timing output. Please try again.' });
-        return;
-      }
+      result = postProcessAlignedResult(JSON.parse(sanitizeJsonString(rawOutput)), durationSec);
     }
     res.json({ result, lrclib: await lrclibPromise, quality });
   } catch (err) {
