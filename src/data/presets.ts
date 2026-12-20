@@ -85,7 +85,7 @@ export const FONT_OPTIONS: Array<{ value: LyricFontFamily; label: string; style:
   { value: 'Oswald', label: 'Oswald', style: 'Tall Condensed Poster' },
   { value: 'JetBrains Mono', label: 'JetBrains Mono', style: 'Monospace Timecode' },
   { value: 'Playfair Display', label: 'Playfair Display', style: 'High-contrast Didone serif (ilham v1 glow)' },
-  { value: 'Vogue', label: 'Vogue', style: 'Didone display serif (riri v2). Upload your licensed copy; Playfair Display draws until then' },
+  { value: 'Vogue', label: 'Vogue', style: 'Didone display serif (riri v2, ilham v2). Upload your licensed copy; Playfair Display draws until then' },
   { value: 'Mickten', label: 'Mickten', style: 'Display serif (ilham v2). Upload your licensed copy; Berkshire Swash draws until then' },
   { value: 'Berkshire Swash', label: 'Berkshire Swash', style: 'Bold calligraphic (free stand-in for Mickten)' },
 ];
@@ -406,7 +406,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
     swatchFg: '#FF2B2B',
     patch: {
       animationStyle: 'ilham-v2',
-      fontFamily: 'Playfair Display',
+      fontFamily: 'Vogue',
       customFontFamily: '',
       fontWeight: 700,
       textCase: 'upper',

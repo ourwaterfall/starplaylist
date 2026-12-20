@@ -158,11 +158,19 @@ export interface RiriV2LightPool {
  * lit navy like the reference. Continuous in t.
  */
 export function ririV2LightPools(t: number): RiriV2LightPool[] {
+  // A real moving gradient (2026-12-20 request): four soft blue light pools wander on smooth,
+  // random-looking paths (three incommensurate sines per axis, periods 6-17 s) and breathe in and
+  // out, so the navy field keeps shifting like the reference, where corners light up to about
+  // rgb(25,38,56) and fall back to near-black.
   const tt = Number.isFinite(t) ? t : 0;
   const w = (p: number, ph = 0) => Math.sin((2 * Math.PI * tt) / p + ph);
-  const breathe = (p: number, ph: number) => 0.25 + 0.75 * smooth(0.5 + 0.5 * w(p, ph));
+  const path = (c: number, amp: number, p1: number, p2: number, p3: number, ph: number) =>
+    c + amp * (0.55 * w(p1, ph) + 0.3 * w(p2, ph * 1.7 + 1.1) + 0.15 * w(p3, ph * 2.3 + 2.4));
+  const breathe = (p1: number, p2: number, ph: number) => 0.2 + 0.8 * smooth(0.5 + 0.35 * w(p1, ph) + 0.15 * w(p2, ph + 2));
   return [
-    { x: 0.7 + 0.22 * w(23, 0.4), y: 0.82 + 0.14 * w(31, 1.3), r: 0.62, a: breathe(19, -1.2), color: [9, 24, 52] },
-    { x: 0.25 + 0.2 * w(29, 2.1), y: 0.7 + 0.18 * w(17, 0.2), r: 0.55, a: 0.8 * breathe(27, 1.9), color: [6, 17, 40] },
+    { x: path(0.72, 0.38, 13.1, 7.3, 4.9, 0.4), y: path(0.78, 0.3, 11.7, 6.1, 3.7, 1.3), r: 0.58, a: breathe(9.7, 5.3, -1.2), color: [22, 40, 66] },
+    { x: path(0.25, 0.36, 15.3, 8.9, 5.7, 2.1), y: path(0.7, 0.32, 9.1, 6.7, 4.3, 0.2), r: 0.52, a: 0.9 * breathe(11.3, 6.1, 1.9), color: [12, 28, 54] },
+    { x: path(0.5, 0.45, 17.1, 9.7, 6.3, 4.2), y: path(0.18, 0.25, 12.9, 7.9, 5.1, 3.3), r: 0.5, a: 0.75 * breathe(8.3, 4.7, 3.1), color: [18, 32, 58] },
+    { x: path(0.85, 0.3, 10.3, 6.9, 4.1, 5.5), y: path(0.3, 0.35, 14.7, 8.3, 5.9, 2.6), r: 0.45, a: 0.6 * breathe(12.1, 7.1, 0.7), color: [10, 22, 46] },
   ];
 }

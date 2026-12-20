@@ -52,6 +52,7 @@ import { renderFractalRidges, type FractalRidgesSettings } from './fractalRidges
 import {
   ilhamV2Accent,
   ilhamV2AccentRow,
+  ilhamV2Cracks,
   ILHAM_V2_FLASH_AT,
   ILHAM_V2_SEGMENTS,
   ilhamV2BigLand,
@@ -198,7 +199,8 @@ function drawBackground(
   s: IlhamFxSettings,
   phraseIndex: number,
   phraseStart: number,
-  kind: 'v1' | 'riri' | 'ilham2'
+  kind: 'v1' | 'riri' | 'ilham2',
+  timeLeft = Infinity
 ) {
   const riri = kind !== 'v1';
   const { width: W, height: H, timeSec: t } = o;
@@ -256,7 +258,7 @@ function drawBackground(
   if (!drew && kind === 'riri') {
     drawRiriV2Background(ctx, W, H, t);
   } else if (!drew && kind === 'ilham2') {
-    drawIlhamV2Background(ctx, W, H, t, s, phraseIndex, phraseStart);
+    drawIlhamV2Background(ctx, W, H, t, s, phraseIndex, phraseStart, timeLeft);
   } else if (!drew) {
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#141922');
@@ -331,8 +333,19 @@ function drawSegGlyph(ctx: CanvasRenderingContext2D, ch: string, x: number, y: n
  * blurred light blocks, thin rules and chevrons, each cutting in and out in short time slices and
  * sometimes tearing sideways.
  */
-function drawIlhamV2Background(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, s: IlhamFxSettings, phraseIndex: number, phraseStart: number) {
-  const inverted = ilhamV2Inverted(phraseIndex, s.invertEvery) && t - phraseStart >= ILHAM_V2_FLASH_AT;
+function drawIlhamV2Background(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  t: number,
+  s: IlhamFxSettings,
+  phraseIndex: number,
+  phraseStart: number,
+  timeLeft = Infinity
+) {
+  // the white flash lasts only while its phrase is on screen (it never lingers in a gap)
+  const inverted =
+    ilhamV2Inverted(phraseIndex, s.invertEvery) && t - phraseStart >= ILHAM_V2_FLASH_AT && timeLeft > 0;
   ctx.fillStyle = inverted ? '#F2F2F2' : '#010101';
   ctx.fillRect(0, 0, W, H);
   if (inverted) return;
@@ -412,7 +425,7 @@ function drawIlhamV2Background(ctx: CanvasRenderingContext2D, W: number, H: numb
   ctx.restore();
 }
 
-/** riri v2 background: near-black navy lit by two drifting, breathing blue light pools (ririV2LightPools). */
+/** riri v2 background: near-black navy with a moving gradient of four wandering, breathing blue light pools (ririV2LightPools). */
 function drawRiriV2Background(ctx: CanvasRenderingContext2D, W: number, H: number, t: number) {
   ctx.fillStyle = '#010307';
   ctx.fillRect(0, 0, W, H);
@@ -889,7 +902,7 @@ function renderStacked(
   // ilham v2 front caps are ~0.042 H in the references; riri v2's ~0.051 H
   const px = H * (il2 ? 0.06 : RIRI_V2_FONT_H) * sizeK;
   // ilham v2's Didone is condensed: draw the whole composition squeezed horizontally
-  const hs = il2 ? 0.86 : 1;
+  const hs = il2 && !(style.fontFamily === 'Vogue' && fontResolvesFamily('Vogue')) ? 0.86 : 1;
   const fontStack = v1FontStack(style);
   // single-weight display faces (Vogue, uploads) draw at their own weight: no faux bold
   const ownWeight = style.fontFamily === 'Vogue' && fontResolvesFamily('Vogue');
@@ -983,8 +996,9 @@ function renderStacked(
           const final = accentRow && !inverted ? mixRgb(accent, WHITE, 0.08) : textC;
           const landing = mixRgb(mixRgb(accent, BLACK, 0.45), mixRgb(accent, WHITE, 0.6), wl.tint);
           col = inverted ? textC : mixRgb(landing, final, wl.settle);
-          glowCol = inverted ? textC : accentRow ? accent : mixRgb(accent, WHITE, 0.3 + 0.7 * wl.settle);
-          glowA = a * (accentRow ? 1 : 0.2 + 0.55 * wl.glow) * (inverted ? 0.05 : 1);
+          glowCol = inverted ? rgb('#000000') : accentRow ? accent : mixRgb(accent, WHITE, 0.3 + 0.7 * wl.settle);
+          // white flash: a soft dark haze around the black letters (reference), not a light glow
+          glowA = a * (accentRow ? 1 : 0.12 + 0.4 * wl.glow) * (inverted ? 0.03 : 1);
         } else {
           const fl = ririV2FrontLook(wAge);
           a = fl.alpha * exitAlpha;
@@ -1005,7 +1019,7 @@ function renderStacked(
         if (il2) {
           const bl = ilhamV2BigLand(wAge);
           // big copy of a white row is translucent grey, of the colour row a dim deep colour
-          ba = bl.alpha * exitAlpha * (inverted ? 0.6 : accentRow ? 0.75 : 0.5);
+          ba = bl.alpha * exitAlpha * (inverted ? 0.75 : accentRow ? 0.8 : 0.6);
           bcol = inverted ? rgb('#8C8C8C') : accentRow ? mixRgb(accent, BLACK, 0.5) : rgb('#8A8A8E');
         } else {
           const bl = ririV2BigLook(wAge);
@@ -1077,6 +1091,63 @@ function renderStacked(
     }
   }
 
+  // ilham v2 seam tears: along a jagged seam the letters on one side slip by a couple of pixels
+  // (the references' broken "ÉTERNEL" / "LUNGS" strokes). Driven by the Warp slider.
+  if (il2 && s.warp > 0 && fbox.right > fbox.left) {
+    const k = clamp01(s.warp / 100) * 2;
+    const zpx = px * zoom;
+    const x0 = Math.max(0, Math.floor(fbox.left - zpx * 0.5));
+    const y0 = Math.max(0, Math.floor(fbox.top - zpx * 0.5));
+    const ww = Math.min(W, Math.ceil(fbox.right + zpx * 0.5)) - x0;
+    const hh = Math.min(H, Math.ceil(fbox.bottom + zpx * 0.4)) - y0;
+    const cracks = ilhamV2Cracks(phraseIndex, t).slice(0, 2);
+    if (ww > 4 && hh > 4 && cracks.length) {
+      for (const [src, name] of [[T, 'fx-tear-t'], [G, 'fx-tear-g']] as const) {
+        const tmp = layer(name, ww, hh);
+        const tc = tmp?.getContext('2d');
+        if (!tmp || !tc) continue;
+        for (let ci = 0; ci < cracks.length; ci++) {
+          const cr = cracks[ci];
+          tc.setTransform(1, 0, 0, 1, 0, 0);
+          tc.globalCompositeOperation = 'copy';
+          tc.drawImage(src.canvas, x0, y0, ww, hh, 0, 0, ww, hh);
+          tc.globalCompositeOperation = 'source-over';
+          const dx = (ci % 2 ? -1 : 1) * Math.max(1, H * 0.0016) * k * cr.alpha;
+          const dy = (ci % 2 ? 1 : -1) * Math.max(1, H * 0.0012) * k * cr.alpha;
+          src.save();
+          src.setTransform(1, 0, 0, 1, 0, 0);
+          src.beginPath();
+          const n = cr.path.length;
+          const bw = fbox.right - fbox.left;
+          const hgt = hh;
+          for (let j = 0; j < n; j++) {
+            const x = fbox.left + cr.x * bw + cr.path[j] * hgt * 0.35;
+            const y = y0 + (j / (n - 1)) * hgt;
+            if (j === 0) src.moveTo(x, y);
+            else src.lineTo(x, y);
+          }
+          src.lineTo(x0 + ww, y0 + hh);
+          src.lineTo(x0 + ww, y0);
+          src.closePath();
+          src.clip();
+          src.clearRect(x0, y0, ww, hh);
+          src.drawImage(tmp, x0 + dx, y0 + dy);
+          src.restore();
+        }
+      }
+    }
+  }
+
+  // white flash: the black letters sit in a soft dark haze (reference)
+  if (il2 && inverted) {
+    S.save();
+    S.filter = `blur(${Math.max(1, px * zoom * 0.14).toFixed(2)}px)`;
+    S.globalAlpha = 0.55;
+    S.drawImage(T.canvas, 0, 0);
+    S.filter = 'none';
+    S.restore();
+  }
+
   if (b && B && bigBox.right > bigBox.left) {
     const zb = zmap(bigBox);
     const zbig = bigPx * zoom;
@@ -1118,7 +1189,7 @@ function renderStacked(
     S.globalAlpha = 1;
     if (il2) {
       // depth: a little blur on black, a heavy one on the white flash (reference)
-      S.filter = `blur(${(inverted ? zbig * 0.03 : zbig * 0.006).toFixed(2)}px)`;
+      S.filter = `blur(${(inverted ? zbig * 0.012 : zbig * 0.005).toFixed(2)}px)`;
       S.drawImage(B, 0, 0);
     } else {
       S.filter = `blur(${Math.max(0.5, zbig * 0.004).toFixed(2)}px)`;
@@ -1148,7 +1219,8 @@ function ridgeComposite(blend: FractalRidgesSettings['blend']): GlobalCompositeO
 function wholeFrameWarp(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, amount: number) {
   const k = clamp01(amount / 100) * 2;
   if (k <= 0.001) return;
-  const A = H * 0.009 * k;
+  // the references barely bend: straight HUD rules stay within ~2-3 px; a soft organic shimmer
+  const A = H * 0.0026 * k;
   const tmp = layer('fx-il2-warp', W, H);
   const tc = tmp?.getContext('2d');
   if (!tmp || !tc) return;
@@ -1166,8 +1238,8 @@ function wholeFrameWarp(ctx: CanvasRenderingContext2D, W: number, H: number, t: 
     for (let i = 0; i < n; i += strip) {
       const u = i / H;
       const d = horizontal
-        ? A * (Math.sin(2 * Math.PI * (u / 0.55 + t * 0.32)) + 0.45 * Math.sin(2 * Math.PI * (u / 0.23 - t * 0.57) + 1.3))
-        : A * 0.8 * (Math.sin(2 * Math.PI * (u / 0.62 - t * 0.27) + 0.7) + 0.4 * Math.sin(2 * Math.PI * (u / 0.27 + t * 0.49) + 2.1));
+        ? A * (0.6 * Math.sin(2 * Math.PI * (u / 0.53 + t * 0.21)) + 0.35 * Math.sin(2 * Math.PI * (u / 0.31 - t * 0.37) + 1.3) + 0.25 * Math.sin(2 * Math.PI * (u / 0.17 + t * 0.53) + 4.1))
+        : A * (0.55 * Math.sin(2 * Math.PI * (u / 0.61 - t * 0.19) + 0.7) + 0.3 * Math.sin(2 * Math.PI * (u / 0.29 + t * 0.41) + 2.1) + 0.2 * Math.sin(2 * Math.PI * (u / 0.19 - t * 0.47) + 5.2));
       if (horizontal) ctx.drawImage(tmp, 0, i, W, strip, d - pad, i, W + pad * 2, strip);
       else ctx.drawImage(tmp, i, 0, strip, H, i, d - pad, strip, H + pad * 2);
     }
@@ -1405,7 +1477,7 @@ export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
   tctx.clearRect(0, 0, W, H);
   gctx.clearRect(0, 0, W, H);
 
-  drawBackground(sctx, o, s, phrase.lineIndex, phrase.start, riri ? 'riri' : il2 ? 'ilham2' : 'v1');
+  drawBackground(sctx, o, s, phrase.lineIndex, phrase.start, riri ? 'riri' : il2 ? 'ilham2' : 'v1', phrase.visible ? phrase.timeLeft : 0);
 
   let block: Box | null = null;
   if (riri || il2) {
