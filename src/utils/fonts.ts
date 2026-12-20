@@ -16,6 +16,8 @@ export const ARIAL_STACK = '"Cadence Arial", "Arial", "Liberation Sans", "Arimo"
 export const ARIAL_NARROW_STACK =
   '"Arial Narrow", "ArialNarrow", "Liberation Sans Narrow", "Helvetica Neue Condensed", "Nimbus Sans Narrow", sans-serif';
 
+export const MICKTEN_STACK = '"Mickten", "Berkshire Swash", "Lobster Two", Georgia, cursive';
+
 export function formatCanvasFontStack(fontFamily: string, customFamily?: string): string {
   let stack: string;
   if (fontFamily === 'Arial') stack = ARIAL_STACK;
@@ -24,7 +26,35 @@ export function formatCanvasFontStack(fontFamily: string, customFamily?: string)
   else if (fontFamily === 'Fraunces') stack = '"Fraunces", Georgia, serif';
   else if (fontFamily === 'Playfair Display') stack = '"Playfair Display", "Bodoni Moda", Georgia, serif';
   else if (fontFamily === 'Berkshire Swash') stack = '"Berkshire Swash", "Lobster Two", Georgia, cursive';
+  // Mickten (Sronstudio) is a commercial font and is not bundled: it is used when the device has it
+  // or the user uploads their licensed copy; until then the closest free face (Berkshire Swash) draws.
+  else if (fontFamily === 'Mickten') stack = MICKTEN_STACK;
   else stack = `"${fontFamily}", "Coolvetica", "Plus Jakarta Sans", sans-serif`;
   const custom = (customFamily || '').replace(/"/g, '').trim();
   return custom ? `"${custom}", ${stack}` : stack;
+}
+
+const AVAILABLE = new Map<string, boolean>();
+/**
+ * True when `family` really draws on this device (installed, bundled or uploaded): its glyph widths
+ * differ from the generic fallback's. `generation` busts the cache (e.g. the uploaded-font count).
+ */
+export function isFontFamilyAvailable(family: string, generation: number | string = 0): boolean {
+  if (typeof document === 'undefined') return false;
+  const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+  const key = `${family}|${generation}|${fonts ? fonts.size : 0}|${fonts ? fonts.status : ''}`;
+  const hit = AVAILABLE.get(key);
+  if (hit !== undefined) return hit;
+  const c = document.createElement('canvas').getContext('2d');
+  let ok = false;
+  if (c) {
+    const sample = 'For you, risk it all Wg';
+    c.font = '40px monospace';
+    const a = c.measureText(sample).width;
+    c.font = `40px "${family.replace(/"/g, '')}", monospace`;
+    ok = Math.abs(c.measureText(sample).width - a) > 0.5;
+  }
+  if (AVAILABLE.size > 50) AVAILABLE.clear();
+  AVAILABLE.set(key, ok);
+  return ok;
 }

@@ -9,25 +9,31 @@
  *    accent colour (blue #2F7BFF / purple #A64DFF) with a strong colour glow that tints the frame.
  *    Short phrases ("SO WEAK") stay on one row.
  *  - Smooth text expand: letter spacing grows the whole time the phrase is up, fast at first then
- *    creeping (-0.06 em → +0.14 em over ~2 s), with a small extra burst while it leaves.
- *  - Words land with the colour fade: a top-row word appears tinted / half bright and turns white
- *    in ~0.15 s; a bottom-row word appears dark in its colour and brightens over ~0.4 s.
- *  - The whole block floats up and down (±1.7 % H, period ~0.87 s = 2 beats at 138 bpm).
+ *    creeping, then spreads out quickly (accelerating, ~0.4 s) just before the phrase cuts away.
+ *    Layout is a closed-form function of time (no per-frame re-layout), drawn at sub-pixel positions.
+ *  - Words land with the colour fade (measured frame by frame): a top-row word lands in the accent
+ *    colour and turns white in ~0.2 s; a bottom-row word lands deep and saturated, is full colour
+ *    after ~0.1 s and keeps warming for ~0.4 s.
+ *  - The block stays still (the float was removed on request).
+ *  - Soft light blobs and fine specks drift inside the letters of the colour row.
  *  - Procedural fractal ridges: thin vertical "glass" seams with a ridged-fractal meander that
  *    slice through the letters, smear them sideways and catch a bright edge, then dissolve.
- *  - Phrase exit: ~0.12 s fade + blur + expand. Frame fades in from black at the start.
+ *  - A phrase leaves ~0.2 s before the next one starts. Frame fades in from black at the start.
  *
  * ilham v2 flower (two reference clips: blue lily, white lotus)
- *  - Bold calligraphic lowercase (Berkshire Swash, ~0.09 H, squeezed to 88 %), left aligned in
- *    short stacked rows at ~0.125 W; white with a soft white glow; words fade from grey to white.
- *  - The text block moves and bends like a card in 3D: it bobs (±3 % H, ~0.73 s), sways
- *    (±1.7 % W, ~1.1 s), turns in perspective (rotateY ±11°, rotateX ±6°, roll ±2.5°) and bows.
+ *  - Bold calligraphic serif (Mickten, condensed), left aligned in short stacked rows at ~0.12 W,
+ *    each row starting with a capital; white with a soft white glow; words fade grey → white.
+ *  - Text motion is the reference's own, recovered by tracking the text block frame by frame
+ *    (homography per frame, 1,100 frames over both clips) and fitted with two periods, 0.741 s
+ *    (bob) and 1.132 s (perspective turn / sway), on the media clock: see V2_MOTION.
  *  - A large glowing flower on the right (centre 0.705 W / 0.5 H, ~0.56 H tall) breathes
  *    (±6 %, ~2.1 s), sways and its petals warp gently; it fades / grows in at the start.
  *
  * Everything is a deterministic function of the media time so preview and export match.
  */
 import type { IlhamFxSettings, LyricLine, LyricStyleConfig } from '../types/studio';
+
+import { FRACTAL_RIDGES_DEFAULTS, normalizeFractalRidges } from './fractalRidges';
 
 export type { IlhamFxSettings, IlhamFxFlowerKind } from '../types/studio';
 
@@ -37,16 +43,20 @@ export const ILHAM_V1_GLOW_DEFAULTS: IlhamFxSettings = {
   glow: 70,
   glowSize: 50,
   expand: 60,
-  motion: 50,
   speed: 100,
   ridges: 55,
+  particles: 35,
   bgDim: 30,
-  bgDesat: 85,
+  bgDesat: 0,
   flower: 'lily',
   flowerSize: 50,
   flowerCount: 1,
   flowerWarp: 45,
   flowerSide: 'right',
+  fractal: FRACTAL_RIDGES_DEFAULTS,
+  bgMediaId: '',
+  bgMediaKind: '',
+  bgMediaName: '',
 };
 
 export const ILHAM_V2_DEFAULTS: IlhamFxSettings = {
@@ -55,10 +65,11 @@ export const ILHAM_V2_DEFAULTS: IlhamFxSettings = {
   glow: 55,
   glowSize: 40,
   expand: 0,
-  motion: 60,
   ridges: 30,
+  particles: 0,
   bgDim: 30,
-  bgDesat: 70,
+  bgDesat: 0,
+  fractal: { ...FRACTAL_RIDGES_DEFAULTS, enabled: false },
 };
 
 export const ILHAM_FX_ACCENT_SWATCHES: ReadonlyArray<{ label: string; color: string }> = [
@@ -92,9 +103,9 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     glow: clampN(r.glow, 0, 100, d.glow),
     glowSize: clampN(r.glowSize, 0, 100, d.glowSize),
     expand: clampN(r.expand, 0, 100, d.expand),
-    motion: clampN(r.motion, 0, 100, d.motion),
     speed: clampN(r.speed, 50, 200, d.speed),
     ridges: clampN(r.ridges, 0, 100, d.ridges),
+    particles: clampN(r.particles, 0, 100, d.particles),
     bgDim: clampN(r.bgDim, 0, 100, d.bgDim),
     bgDesat: clampN(r.bgDesat, 0, 100, d.bgDesat),
     flower: r.flower === 'lotus' ? 'lotus' : r.flower === 'lily' ? 'lily' : d.flower,
@@ -102,6 +113,10 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     flowerCount: Math.round(clampN(r.flowerCount, 1, 5, d.flowerCount)),
     flowerWarp: clampN(r.flowerWarp, 0, 100, d.flowerWarp),
     flowerSide: r.flowerSide === 'left' ? 'left' : r.flowerSide === 'right' ? 'right' : d.flowerSide,
+    fractal: r.fractal ? normalizeFractalRidges({ ...d.fractal, ...r.fractal }) : d.fractal,
+    bgMediaId: typeof r.bgMediaId === 'string' ? r.bgMediaId.slice(0, 80) : '',
+    bgMediaKind: r.bgMediaKind === 'video' || r.bgMediaKind === 'gif' ? r.bgMediaKind : '',
+    bgMediaName: typeof r.bgMediaName === 'string' ? r.bgMediaName.slice(0, 120) : '',
   };
 }
 
@@ -256,19 +271,23 @@ export interface FxPhrase {
   start: number;
   /** When the phrase is fully gone. */
   goneAt: number;
-  /** 0 visible … 1 gone (exit animation progress). */
+  /** 0 visible … 1 gone (exit animation progress over FX_EXIT_SEC). */
   exitT: number;
+  /** Seconds left until the phrase is gone (Infinity when not visible). */
+  timeLeft: number;
   visible: boolean;
 }
 
-/** Exit (fade + blur + expand) duration, measured: 3–4 frames at 30 fps. */
-export const FX_EXIT_SEC = 0.12;
+/** Exit (accelerating spread, then a cut) duration, measured on the reference: ~0.4 s. */
+export const FX_EXIT_SEC = 0.35;
 /** A phrase lingers this long after its last word when nothing follows straight away. */
 export const FX_HOLD_SEC = 0.6;
+/** The reference leaves the frame empty for ~0.2 s (6–7 frames) between phrases. */
+export const FX_PHRASE_GAP_SEC = 0.2;
 
 /** The phrase on screen at `t` (the last line that has started), with its exit progress. */
 export function findFxPhrase(lines: LyricLine[], t: number): FxPhrase {
-  const none: FxPhrase = { lineIndex: -1, start: 0, goneAt: 0, exitT: 1, visible: false };
+  const none: FxPhrase = { lineIndex: -1, start: 0, goneAt: 0, exitT: 1, timeLeft: Infinity, visible: false };
   if (!Array.isArray(lines) || !lines.length || !Number.isFinite(t)) return none;
   let idx = -1;
   let bestStart = -Infinity;
@@ -287,48 +306,63 @@ export function findFxPhrase(lines: LyricLine[], t: number): FxPhrase {
   const line = lines[idx];
   const toks = fxTokens(line);
   const lastWordEnd = toks.length ? Math.max(...toks.map((k) => k.end)) : line.start + 0.5;
+  const lastWordStart = toks.length ? Math.max(...toks.map((k) => k.start)) : line.start;
   const end = Math.max(Number.isFinite(line.end) ? line.end : 0, lastWordEnd);
-  const goneAt = Math.min(Number.isFinite(nextStart) ? nextStart - 0.02 : Infinity, end + FX_HOLD_SEC);
-  if (t >= goneAt) return { lineIndex: idx, start: bestStart, goneAt, exitT: 1, visible: false };
-  const exitDur = Math.min(FX_EXIT_SEC, Math.max(0.04, (goneAt - bestStart) * 0.25));
+  let cut = Infinity;
+  if (Number.isFinite(nextStart)) {
+    // Leave a short empty gap before the next phrase, unless that would cut the last word short.
+    cut = nextStart - FX_PHRASE_GAP_SEC;
+    if (cut < lastWordStart + 0.35) cut = nextStart - 0.02;
+  }
+  const goneAt = Math.min(cut, end + FX_HOLD_SEC);
+  if (t >= goneAt) return { lineIndex: idx, start: bestStart, goneAt, exitT: 1, timeLeft: 0, visible: false };
+  const exitDur = Math.min(FX_EXIT_SEC, Math.max(0.04, (goneAt - bestStart) * 0.3));
   const exitT = Math.max(0, Math.min(1, (t - (goneAt - exitDur)) / exitDur));
-  return { lineIndex: idx, start: bestStart, goneAt, exitT, visible: true };
+  return { lineIndex: idx, start: bestStart, goneAt, exitT, timeLeft: goneAt - t, visible: true };
 }
 
 // ---------------------------------------------------------------------------------------------
-// v1 motion curves
+// v1 motion curves (all closed-form in time: smooth at any frame rate, no stepping)
 // ---------------------------------------------------------------------------------------------
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-const easeOutCubic = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
 const smooth = (v: number) => {
   const x = clamp01(v);
   return x * x * (3 - 2 * x);
 };
+/** 1 − e^(−x/τ), 0 for x ≤ 0. */
+const easeOutCubic = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
+const rise = (x: number, tau: number) => (x <= 0 ? 0 : 1 - Math.exp(-x / tau));
+
+/** Letter-spacing curve constants (em), fitted to the reference's row widths frame by frame. */
+export const V1_TRACK = { base: -0.07, fast: 0.03, fastTau: 0.25, slow: 0.2855, slowTau: 1.96 } as const;
+/** Exit spread: up to +0.1 em, growing exponentially (τ 0.11 s) into the cut. */
+export const V1_EXIT_TRACK = { amount: 0.1, tau: 0.11 } as const;
 
 /**
- * Letter spacing (em) of a v1 phrase `age` seconds after it starts, at expand 0..100 (60 =
- * reference). Fitted to the reference ("IGNORE ALL" ink width at 0.43 / 0.93 / 1.27 / 1.6 / 1.93 s):
- * -0.06 + 0.14·(1−e^(−age/0.6)) + 0.17·(1−e^(−age/3.5)) em. The exit adds a quick extra spread.
+ * Letter spacing (em) of a v1 phrase `age` seconds after it starts, at expand 0..100 (60 = the
+ * reference). `timeLeft` is the time until the phrase cuts away: over the last FX_EXIT_SEC the
+ * letters spread out faster and faster (measured: +0.8 %, 2 %, 5 %, 8 %, 13 %, 16 % of the row
+ * width at 0.4, 0.33, 0.2, 0.13, 0.067, 0.033 s before the cut). Smooth (C1) everywhere.
  */
-export function v1Tracking(age: number, expand: number, exitT = 0): number {
+export function v1Tracking(age: number, expand: number, timeLeft = Infinity): number {
   const a = Math.max(0, age);
   const k = Math.max(0, Math.min(100, expand)) / 60;
-  const base = -0.06 + 0.14 * (1 - Math.exp(-a / 0.6)) + 0.17 * (1 - Math.exp(-a / 3.5));
-  return base * k + easeOutCubic(exitT) * 0.07 * Math.max(0.3, k);
+  const T = V1_TRACK;
+  const base = T.base + T.fast * rise(a, T.fastTau) + T.slow * rise(a, T.slowTau);
+  let exit = 0;
+  if (Number.isFinite(timeLeft) && timeLeft < FX_EXIT_SEC) {
+    const E = V1_EXIT_TRACK;
+    const z = Math.exp(-FX_EXIT_SEC / E.tau);
+    exit = (E.amount * (Math.exp(-Math.max(0, timeLeft) / E.tau) - z)) / (1 - z);
+  }
+  return base * k + exit * Math.max(0.3, k);
 }
 
-/** Bob period: two beats of the song when its tempo is known, else the reference's 0.87 s. */
-export function fxBeatPeriod(bpm?: number): number {
-  if (bpm && Number.isFinite(bpm) && bpm >= 60 && bpm <= 220) return 120 / bpm;
-  return 0.87;
-}
-
-/** v1 vertical float in units of the frame height (±0.017 at motion 50). */
-export function v1Bob(t: number, motion: number, speed: number, bpm?: number): number {
-  const amp = 0.017 * (Math.max(0, Math.min(100, motion)) / 50);
-  const period = fxBeatPeriod(bpm) / (Math.max(50, Math.min(200, speed)) / 100);
-  return amp * Math.sin((2 * Math.PI * t) / period);
+/** v1 exit opacity: the block dims to ~70 % over the final 0.15 s, then cuts. */
+export function v1ExitAlpha(timeLeft: number): number {
+  if (!Number.isFinite(timeLeft)) return 1;
+  return 1 - 0.3 * smooth(1 - timeLeft / 0.15);
 }
 
 export interface FxWordLook {
@@ -342,25 +376,75 @@ export interface FxWordLook {
   glow: number;
 }
 
-/** v1 top-row word: lands half bright and tinted, white after ~0.15 s. */
+/**
+ * v1 top-row word, measured on the reference (core colour of "I'D" per frame at 30 fps): it lands
+ * in the accent colour at ~half opacity and turns white along 1 − e^(−age/0.07)
+ * ((132,181,254) → (168,210,255) → (191,226,255) → (218,241,255) → (240,252,255) for blue).
+ */
 export function v1TopWordLook(age: number): FxWordLook {
   if (age < 0) return { alpha: 0, color: 0, blur: 1, glow: 0 };
-  const p = easeOutCubic(age / 0.16);
-  return { alpha: 0.45 + 0.55 * p, color: p, blur: 0.6 * (1 - p), glow: 0.5 + 0.5 * p };
+  const alpha = rise(age + 0.004, 0.022);
+  const color = rise(age - 0.012, 0.07);
+  return { alpha, color, blur: 0.35 * (1 - rise(age, 0.03)), glow: 1 - 0.55 * color };
 }
 
-/** v1 bottom-row word: lands dark in its colour, brightens and glows up over ~0.4 s. */
+/**
+ * v1 bottom-row word: lands deep and saturated ((24,51,103) → (9,66,175) → (9,90,253) at 30 fps),
+ * is at full strength after ~0.1 s, then keeps warming towards the accent over ~0.4 s.
+ */
 export function v1BottomWordLook(age: number): FxWordLook {
   if (age < 0) return { alpha: 0, color: 0, blur: 1, glow: 0 };
-  const p = smooth(age / 0.42);
-  return { alpha: 0.35 + 0.65 * Math.min(1, p * 1.4), color: p, blur: 0.5 * (1 - easeOutCubic(age / 0.2)), glow: p };
+  const alpha = rise(age + 0.004, 0.032);
+  return { alpha, color: rise(age - 0.03, 0.16), blur: 0.3 * (1 - rise(age, 0.035)), glow: rise(age, 0.06) };
 }
 
 /** v2 word: grey at ~45 % then white after ~0.25 s. */
 export function v2WordLook(age: number): FxWordLook {
   if (age < 0) return { alpha: 0, color: 0, blur: 1, glow: 0 };
-  const p = easeOutCubic(age / 0.26);
+  const p = 1 - Math.pow(1 - clamp01(age / 0.26), 3);
   return { alpha: 0.5 + 0.5 * p, color: p, blur: 0.35 * (1 - p), glow: p };
+}
+
+/**
+ * v1 colour-row particles (deterministic, on the media clock so they never jump between phrases):
+ * soft light blobs ~0.2–0.5 em that drift right through the glyphs and breathe, plus fine specks
+ * that twinkle. Positions are in em relative to the row's left edge / cap top; `spanEm` is the
+ * row width in em. `amount` 0..100 (60 = reference).
+ */
+export interface FxParticle {
+  x: number;
+  y: number;
+  r: number;
+  alpha: number;
+  speck: boolean;
+}
+
+export function v1Particles(t: number, spanEm: number, amount: number, seed = 0): FxParticle[] {
+  if (amount <= 0 || !(spanEm > 0)) return [];
+  const k = Math.min(100, amount) / 60;
+  const out: FxParticle[] = [];
+  const span = spanEm + 1.2;
+  const blobs = Math.max(1, Math.round(spanEm * 1.15 * Math.min(1.6, k)));
+  for (let i = 0; i < blobs; i++) {
+    const h = (n: number) => fxHash(seed * 131 + i, n + 11);
+    const vx = 0.35 + 0.55 * h(2); // em / s, drifting right
+    const x = ((h(1) * span + vx * t) % span) - 0.6;
+    const y = 0.15 + 0.7 * h(3) + 0.12 * Math.sin(t * (0.6 + 0.9 * h(4)) + h(5) * 6.283);
+    const r = 0.17 + 0.3 * h(6);
+    const breathe = 0.55 + 0.45 * Math.sin(t * (1.1 + 1.6 * h(7)) + h(8) * 6.283);
+    out.push({ x, y, r, alpha: Math.min(1, (0.3 + 0.3 * h(9)) * breathe * Math.min(1.4, k)), speck: false });
+  }
+  const specks = Math.round(spanEm * 5 * Math.min(1.6, k));
+  for (let i = 0; i < specks; i++) {
+    const h = (n: number) => fxHash(seed * 977 + i, n + 51);
+    const vx = 0.1 + 0.25 * h(2);
+    const vy = -(0.05 + 0.12 * h(3));
+    const x = ((h(1) * span + vx * t) % span) - 0.6;
+    const y = ((((h(4) + vy * t) % 1) + 1) % 1) * 1.1 - 0.05;
+    const tw = Math.max(0, Math.sin(t * (2.2 + 3.5 * h(5)) + h(6) * 6.283));
+    out.push({ x, y, r: 0.012 + 0.02 * h(7), alpha: Math.min(1, tw * tw * (0.5 + 0.5 * h(8)) * Math.min(1.3, k)), speck: true });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -477,40 +561,99 @@ export function ridgeMeander(ridge: FxRidge, y: number, widthPx: number): number
 // v2 card motion, flower motion
 // ---------------------------------------------------------------------------------------------
 
-export interface V2CardPose {
-  /** Translation in units of frame width / height. */
+/**
+ * The v2 text motion, measured on the reference (white lotus clip, 1280x720 @ 30 fps): the text
+ * block was tracked frame by frame (ECC homography, 700+ frames over 12 phrases), each frame's
+ * homography decomposed around the block centre in units of the frame height, and each parameter
+ * fitted with the same two periods on the media clock (continuous across phrases):
+ *   A = 0.7411 s (vertical bob) and B = 1.1323 s (perspective turn, sway, roll and shear),
+ * fundamental and 2nd harmonic. Per parameter: [A1 sin, A1 cos, A2 sin, A2 cos, B1 sin, B1 cos,
+ * B2 sin, B2 cos]. tx / ty in frame heights, sx / sy scale offsets, rz radians, k shear,
+ * gx / gy projective terms (per frame height). R² of the fit: ty 0.92, tx 0.76, sx 0.71.
+ */
+export const V2_MOTION = {
+  periods: [0.7411, 1.1323] as const,
+  tx: [-0.00031, -0.00004, 0.00015, 0.00004, -0.00924, 0.00769, -0.00023, 0.00044],
+  ty: [-0.01444, 0.01077, 0.00019, 0.00019, -0.01138, -0.00058, 0.00005, -0.00000],
+  sx: [0.00002, -0.00095, 0.00149, -0.00054, -0.03630, -0.02179, -0.00228, -0.00191],
+  sy: [-0.00945, -0.00109, 0.00128, 0.00191, 0.02257, 0.01346, 0.00585, 0.00050],
+  rz: [0.00267, -0.00076, 0.00106, 0.00022, -0.01647, -0.01428, -0.00235, -0.00437],
+  k: [0.00090, -0.00037, 0.00216, 0.00194, 0.04439, 0.02748, 0.00811, -0.00112],
+  gx: [0.00094, 0.01249, -0.00260, -0.00037, -0.02276, 0.04649, 0.00110, -0.00379],
+  gy: [-0.00197, 0.01690, -0.00886, -0.01238, 0.05896, -0.23190, -0.02377, 0.00700],
+} as const;
+
+export interface V2Pose {
   tx: number;
   ty: number;
-  /** Rotations in radians. */
-  rotX: number;
-  rotY: number;
-  rotZ: number;
-  /** Cylindrical bow (−1..1): bends the rows into a gentle arc. */
-  bend: number;
-  /** Scale. */
-  scale: number;
+  sx: number;
+  sy: number;
+  rz: number;
+  k: number;
+  gx: number;
+  gy: number;
+}
+
+const V2_KEYS = ['tx', 'ty', 'sx', 'sy', 'rz', 'k', 'gx', 'gy'] as const;
+
+/** The reference's text pose at media time `t` (seconds). Smooth, deterministic, never loops visibly. */
+export function v2Pose(t: number): V2Pose {
+  const T = Number.isFinite(t) ? t : 0;
+  const trig: number[] = [];
+  for (const per of V2_MOTION.periods) {
+    for (let h = 1; h <= 2; h++) {
+      const w = (2 * Math.PI * h * T) / per;
+      trig.push(Math.sin(w), Math.cos(w));
+    }
+  }
+  const out = {} as Record<(typeof V2_KEYS)[number], number>;
+  for (const key of V2_KEYS) {
+    const c = V2_MOTION[key];
+    let v = 0;
+    for (let i = 0; i < 8; i++) v += c[i] * trig[i];
+    out[key] = v;
+  }
+  return { ...out, sx: 1 + out.sx, sy: 1 + out.sy };
 }
 
 /**
- * The v2 text card pose at `t` (motion 0..100, 60 = reference). Sums of incommensurate sines so it
- * never visibly loops: bob ±3 % H at ~0.73 s, sway ±1.7 % W at ~1.1 s, rotateY ±11°, rotateX ±6°,
- * roll ±2.5°, and a slow bow.
+ * 3x3 homography (row-major) for the pose: maps a point of the flat text block, relative to the
+ * block centre and in frame heights, to its place on screen (same units).
  */
-export function v2CardPose(t: number, motion: number, speed: number): V2CardPose {
-  const m = Math.max(0, Math.min(100, motion)) / 60;
-  const sp = Math.max(50, Math.min(200, speed)) / 100;
-  const T = t * sp;
-  const deg = Math.PI / 180;
-  const w = (p: number, ph: number) => Math.sin((2 * Math.PI * T) / p + ph);
-  return {
-    tx: m * 0.017 * (0.75 * w(1.1, 0.4) + 0.25 * w(2.9, 1.7)),
-    ty: m * 0.03 * (0.8 * w(0.73, 0) + 0.2 * w(1.9, 2.1)),
-    rotY: m * 11 * deg * (0.7 * w(1.45, 0.9) + 0.3 * w(3.3, 0.2)),
-    rotX: m * 6 * deg * (0.7 * w(1.17, 2.4) + 0.3 * w(2.6, 1.1)),
-    rotZ: m * 2.5 * deg * (0.6 * w(1.9, 0.3) + 0.4 * w(4.1, 2.8)),
-    bend: m * (0.6 * w(2.3, 1.3) + 0.4 * w(3.7, 0.5)),
-    scale: 1 + m * 0.025 * w(2.1, 0.7),
-  };
+export function v2Homography(p: V2Pose): number[] {
+  const c = Math.cos(p.rz);
+  const s = Math.sin(p.rz);
+  const a = c * p.sx;
+  const b = c * p.k - s * p.sy;
+  const d = s * p.sx;
+  const e = s * p.k + c * p.sy;
+  return [a, b, p.tx, d, e, p.ty, p.gx, p.gy, 1];
+}
+
+/** Applies a row-major homography to (x, y). */
+export function applyHomography(h: number[], x: number, y: number): [number, number] {
+  const w = h[6] * x + h[7] * y + h[8];
+  const iw = Math.abs(w) < 1e-6 ? 1e6 : 1 / w;
+  return [(h[0] * x + h[1] * y + h[2]) * iw, (h[3] * x + h[4] * y + h[5]) * iw];
+}
+
+/** Sentence case per displayed row: the first letter of the row's first word becomes a capital. */
+export function capitalizeFirst(word: string): string {
+  const chars = Array.from(word);
+  const i = chars.findIndex((ch) => /\p{L}/u.test(ch));
+  if (i < 0) return word;
+  chars[i] = chars[i].toLocaleUpperCase();
+  return chars.join('');
+}
+
+/**
+ * Capitalises the first word of every displayed row (rows are lists of word indices). Returns a
+ * new array; words that do not start a row are left as typed.
+ */
+export function capitalizeRowStarts(words: string[], rows: number[][]): string[] {
+  const out = words.slice();
+  for (const r of rows) if (r.length && r[0] >= 0 && r[0] < out.length) out[r[0]] = capitalizeFirst(out[r[0]]);
+  return out;
 }
 
 export interface FlowerPose {

@@ -85,7 +85,8 @@ export const FONT_OPTIONS: Array<{ value: LyricFontFamily; label: string; style:
   { value: 'Oswald', label: 'Oswald', style: 'Tall Condensed Poster' },
   { value: 'JetBrains Mono', label: 'JetBrains Mono', style: 'Monospace Timecode' },
   { value: 'Playfair Display', label: 'Playfair Display', style: 'High-contrast Didone serif (ilham v1 glow)' },
-  { value: 'Berkshire Swash', label: 'Berkshire Swash', style: 'Bold calligraphic (ilham v2)' },
+  { value: 'Mickten', label: 'Mickten', style: 'Display serif (ilham v2). Upload your licensed copy; Berkshire Swash draws until then' },
+  { value: 'Berkshire Swash', label: 'Berkshire Swash', style: 'Bold calligraphic (free stand-in for Mickten)' },
 ];
 
 export interface StylePreset {
@@ -353,12 +354,12 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'ilham-v2',
     label: 'ilham v2',
-    summary: 'Glowing flower that breathes and warps, calligraphic lyrics bending in 3D, 16:9',
+    summary: 'Glowing flower that breathes and warps, Mickten lyrics moving exactly like the reference, 16:9',
     swatchBg: '#070A14',
     swatchFg: '#4F7BFF',
     patch: {
       animationStyle: 'ilham-v2',
-      fontFamily: 'Berkshire Swash',
+      fontFamily: 'Mickten',
       customFontFamily: '',
       fontWeight: 400,
       textCase: 'none',

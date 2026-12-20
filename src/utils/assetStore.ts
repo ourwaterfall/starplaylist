@@ -6,7 +6,7 @@
 const DB_NAME = 'cadence_asset_store_v1';
 const STORE_NAME = 'assets';
 
-export type AssetKind = 'photo' | 'font';
+export type AssetKind = 'photo' | 'font' | 'bgmedia';
 
 export interface StoredAsset {
   id: string;

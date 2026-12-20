@@ -4,6 +4,7 @@ import { renderLyricFrame } from '../utils/canvasRenderer';
 import { computeAdaptivePreviewBudget } from '../utils/playbackClock';
 import { computeEffectiveDurationSec } from '../utils/lyrics';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
+import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
 
 interface PreviewCanvasProps {
   project: LyricProject;
@@ -41,6 +42,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   const projectRef = useRef(project);
   const isPlayingRef = useRef(isPlaying);
   const dirtyRef = useRef<boolean>(true);
+  // A moving background (video / GIF) finished loading or seeking: draw the new frame.
+  useEffect(
+    () =>
+      onMovingBackdropUpdate(() => {
+        dirtyRef.current = true;
+      }),
+    []
+  );
   const previewScaleRef = useRef<number>(1);
   const lastFrameCostMsRef = useRef<number>(0);
   const lastDrawTimestampRef = useRef<number>(0);
