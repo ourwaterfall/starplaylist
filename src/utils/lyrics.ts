@@ -1677,3 +1677,88 @@ export function sanitizePreferencesForCloud(prefs: UserPreferences, ownerId: str
     defaultStyle: safeStyle,
   };
 }
+
+/** A kinetic-flip lyric line longer than this (words or characters) is shown in two halves. */
+export const KINETIC_SPLIT_MIN_WORDS = 7;
+export const KINETIC_SPLIT_MIN_CHARS = 30;
+
+/**
+ * Where to cut a long line: a word index k (first half = words[0..k)) that balances the two halves'
+ * characters, preferring a cut after a comma / dash / natural phrase break. -1 when the line is
+ * short enough to stay whole.
+ */
+export function kineticSplitIndex(words: string[]): number {
+  const n = words.length;
+  const chars = words.join(' ').length;
+  if (n < 2 || (n < KINETIC_SPLIT_MIN_WORDS && chars < KINETIC_SPLIT_MIN_CHARS)) return -1;
+  const lo = Math.max(1, Math.ceil(n * 0.3));
+  const hi = Math.min(n - 1, Math.floor(n * 0.7));
+  let best = Math.round(n / 2);
+  let bestScore = Infinity;
+  for (let k = lo; k <= hi; k++) {
+    const left = words.slice(0, k).join(' ').length;
+    const right = words.slice(k).join(' ').length;
+    let score = Math.abs(left - right) / Math.max(1, chars);
+    if (/[,;:!?\u2014-]$/.test(words[k - 1])) score -= 0.4;
+    if (/^(and|but|or|for|to|cause|'cause|cuz|when|while|if|that|so|because)$/i.test(words[k])) score -= 0.08;
+    if (score < bestScore) {
+      bestScore = score;
+      best = k;
+    }
+  }
+  return best;
+}
+
+/**
+ * kinetic flip: a long active line is cut in half; before the second half's first word is sung the
+ * first half shows (as the small line), then the second half takes over as big words. Returns the
+ * match for the half on screen and whether it is the big half, or null when the line stays whole.
+ */
+export function splitKineticMatch(match: ActiveLyricMatch, timeSec: number): { match: ActiveLyricMatch; big: boolean } | null {
+  const line = match.line;
+  if (!line) return null;
+  const tokens = String(line.text || '').trim().split(/\s+/).filter(Boolean);
+  const timed = Array.isArray(line.words) && line.words.length === tokens.length && line.words.every((w) => w && Number.isFinite(w.start) && Number.isFinite(w.end));
+  const k = kineticSplitIndex(tokens);
+  if (k < 0) return null;
+  let words: LyricWord[];
+  if (timed) words = line.words!.map((w, i) => ({ ...w, text: tokens[i] }));
+  else {
+    // no word timings: spread the line by characters
+    const total = tokens.reduce((s, w) => s + w.length + 1, 0);
+    const dur = Math.max(0.05, line.end - line.start);
+    let acc = 0;
+    words = tokens.map((w) => {
+      const start = line.start + (acc / total) * dur;
+      acc += w.length + 1;
+      return { text: w, start, end: line.start + (acc / total) * dur };
+    });
+  }
+  const cut = words[k].start;
+  const big = timeSec >= cut;
+  const part = big ? words.slice(k) : words.slice(0, k);
+  const start = big ? cut : line.start;
+  const end = big ? line.end : Math.max(start, cut);
+  const sub: LyricLine = { ...line, id: `${line.id}${big ? '#b' : '#a'}`, text: part.map((w) => w.text).join(' '), words: part, start, end };
+  let wordIndex = -1;
+  let wordProgress = 0;
+  for (let i = 0; i < part.length; i++) {
+    const w = part[i];
+    if (timeSec >= w.start && timeSec <= w.end) {
+      wordIndex = i;
+      wordProgress = clamp((timeSec - w.start) / Math.max(0.02, w.end - w.start), 0, 1);
+      break;
+    }
+    if (timeSec > w.end) wordIndex = i;
+  }
+  return {
+    big,
+    match: {
+      ...match,
+      line: sub,
+      wordIndex,
+      wordProgress,
+      lineProgress: clamp((timeSec - start) / Math.max(0.05, end - start), 0, 1),
+    },
+  };
+}
