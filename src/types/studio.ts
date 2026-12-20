@@ -96,7 +96,8 @@ export type LyricFontFamily =
   | 'JetBrains Mono'
   | 'Playfair Display'
   | 'Berkshire Swash'
-  | 'Mickten';
+  | 'Mickten'
+  | 'Vogue';
 
 export interface LyricWord {
   text: string;

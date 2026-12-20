@@ -1,3 +1,4 @@
+import { isFontFamilyAvailable } from '../utils/fonts';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -1352,6 +1353,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     />
                   </div>
                 </div>
+                )}
+                {isRiriV2 && style.fontFamily === 'Vogue' && !style.customFontFamily && !isFontFamilyAvailable('Vogue', userFonts.length) && (
+                  <p className="text-[10.5px] leading-snug text-[var(--text-muted)]" data-testid="vogue-hint">
+                    Vogue is a paid font, so it isn&apos;t bundled. Upload your licensed copy with &quot;Upload font&quot; below and riri v2
+                    uses it straight away; Playfair Display stands in until then.
+                  </p>
                 )}
                 {!isRiriV2 ? (
                   <>

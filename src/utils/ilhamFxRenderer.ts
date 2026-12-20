@@ -46,7 +46,7 @@ import { applyDeepGlowToCanvas } from './deepGlow';
 import { drawStyleWatermark } from './watermark';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { applyTextCase } from './lyrics';
-import { formatCanvasFontStack } from './fonts';
+import { formatCanvasFontStack, isFontFamilyAvailable } from './fonts';
 import { gifFrameAt, gifFramesFor, previewVideoFor } from './movingBackdrop';
 import { renderFractalRidges } from './fractalRidges';
 import {
@@ -821,9 +821,12 @@ function renderStacked(
   const sizeK = Math.max(0.4, Math.min(1.8, (style.normalTextSize ?? 70) / 70));
   const px = H * RIRI_V2_FONT_H * sizeK;
   const fontStack = v1FontStack(style);
-  const font = `700 ${px}px ${fontStack}`;
+  // single-weight display faces (Vogue, uploads) draw at their own weight: no faux bold
+  const ownWeight = style.fontFamily === 'Vogue' && fontResolvesFamily('Vogue');
+  const custom = Boolean((style.customFontFamily || '').trim());
+  const font = `${ownWeight || custom ? 400 : 700} ${px}px ${fontStack}`;
   const bigPx = px * RIRI_V2_BIG_SCALE;
-  const bigFont = `600 ${bigPx}px ${fontStack}`;
+  const bigFont = `${ownWeight || custom ? 400 : 600} ${bigPx}px ${fontStack}`;
   const age = t - phraseStart;
   const ls = ririV2Tracking(age, s.expand) * px;
   // wrap once per phrase (stable rows, never re-wraps mid-phrase)
@@ -1060,6 +1063,10 @@ function renderStacked(
     }
   }
   return fbox;
+}
+
+function fontResolvesFamily(family: string): boolean {
+  return isFontFamilyAvailable(family, typeof document !== 'undefined' && document.fonts ? document.fonts.size : 0);
 }
 
 function v1FontStack(style: LyricStyleConfig): string {

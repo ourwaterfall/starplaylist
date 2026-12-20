@@ -270,7 +270,7 @@ test('settings: defaults per style, clamping, presets select both styles', () =>
   const r2 = presetDefaults('riri-v2');
   assert.equal(r2.animationStyle, 'riri-v2');
   assert.equal(r2.aspectRatio, '1:1');
-  assert.equal(r2.fontFamily, 'Playfair Display');
+  assert.equal(r2.fontFamily, 'Vogue', 'riri v2 uses Vogue (Playfair Display stands in until it is uploaded)');
   const i2 = presetDefaults('ilham-v2');
   assert.equal(i2.aspectRatio, '1:1');
   assert.equal(i2.ilhamFx?.flower, undefined, 'ilham v2 has no flower');
