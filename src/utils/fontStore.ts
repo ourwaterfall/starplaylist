@@ -39,6 +39,8 @@ export function aliasFamilyFor(label: string): string | null {
   if (!clean || clean.length > 40) return null;
   if (/mickten/i.test(clean)) return 'Mickten';
   if (/^vogue/i.test(clean)) return 'Vogue';
+  // "coolvetica rg.otf", "Coolvetica-Regular.ttf" -> the family kenn v1 asks for
+  if (/^coolvetica([ _-]?(rg|regular))?$/i.test(clean)) return 'Coolvetica Rg';
   return clean;
 }
 

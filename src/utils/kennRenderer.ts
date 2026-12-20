@@ -7,8 +7,8 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
-import { KENN_GIANT_STACK, KENN_TEXT_STACK } from './fonts';
-import { scratchCanvas, setLetterSpacing, type ScratchCtx } from './scratchCanvas';
+import { KENN_GIANT_STACK, KENN_SCRIPT_STACK, KENN_TEXT_STACK } from './fonts';
+import { drawGrain, scratchCanvas, setLetterSpacing, type ScratchCtx } from './scratchCanvas';
 import {
   KENN_CIRCLE_R0,
   KENN_GIANT_CAP,
@@ -17,7 +17,6 @@ import {
   KENN_GIANT_SQUEEZE,
   KENN_KARA_CAP,
   KENN_KARA_PITCH,
-  KENN_OUTLINE_SOLID,
   KENN_SCATTER_L,
   KENN_SCATTER_R,
   KENN_SPLIT_GAP,
@@ -39,15 +38,17 @@ import {
   echoGhosts,
   giantText,
   kennBgLight,
-  kennDrips,
-  kennDrops,
   kennSceneIndexAt,
   kennSettings,
   kennUnit,
   kennWatermarkOn,
-  smearProgress,
+  outlineChunk,
+  squeezeOn,
+  hash01,
+  KENN_SCRIPT,
+  KENN_SQUEEZE_CAP,
+  KENN_SQUEEZE_SX,
   splitOpen,
-  swapOps,
   visibleWords,
   type KennPlan,
   type KennScene,
@@ -65,10 +66,82 @@ export interface KennFrameInput {
   exporting?: boolean;
 }
 
-/** Onest metrics (x-height / cap height per em) and League Gothic's cap height per em. */
-const ONEST_XH = 0.527;
-const ONEST_CAP = 0.708;
+/** League Gothic's cap height per em. */
 const LG_CAP = 0.735;
+
+// ---- line face: Coolvetica Rg (the reference font) when the device has it or the user uploaded it,
+// else Onest. Metrics are measured from the real glyphs so the measured x-height holds for either. ----
+
+export interface LineFace {
+  stack: string;
+  /** Weights for typed lines, outline caps / watermark, thin lines. */
+  heavy: number;
+  bold: number;
+  thin: number;
+  thinStack: string;
+  /** x-height and cap height per em, tracking in em. */
+  xh: number;
+  cap: number;
+  trackEm: number;
+  coolvetica: boolean;
+}
+
+const ONEST_FACE: LineFace = { stack: KENN_TEXT_STACK, heavy: 800, bold: 700, thin: 400, thinStack: KENN_TEXT_STACK, xh: 0.527, cap: 0.708, trackEm: KENN_TRACK_EM, coolvetica: false };
+let faceCache: { face: LineFace; custom: string; checkedAt: number } | null = null;
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+/** Is `family` really drawn (not a fallback)? Compared against two generic fallbacks. */
+function familyDrawn(c: ScratchCtx, family: string): boolean {
+  const probe = 'Hamburgefonstiv 0123';
+  for (const generic of ['monospace', 'serif']) {
+    c.font = `400 40px ${generic}`;
+    const a = c.measureText(probe).width;
+    c.font = `400 40px ${family}, ${generic}`;
+    if (Math.abs(c.measureText(probe).width - a) > 0.5) return true;
+  }
+  return false;
+}
+
+function glyphMetrics(c: ScratchCtx, font: string): { xh: number; cap: number } | null {
+  c.font = font;
+  const mx = c.measureText('x') as TextMetrics;
+  const mh = c.measureText('H') as TextMetrics;
+  const px = parseFloat(font.replace(/^\d+\s+/, ''));
+  if (!Number.isFinite(mx.actualBoundingBoxAscent) || !(mx.actualBoundingBoxAscent > 0) || !(px > 0)) return null;
+  return { xh: mx.actualBoundingBoxAscent / px, cap: mh.actualBoundingBoxAscent / px };
+}
+
+/** The face kenn's lines use now (re-checked every 2 s until Coolvetica shows up, e.g. after an upload). */
+export function kennLineFace(c: ScratchCtx, custom: string): LineFace {
+  const t = nowMs();
+  if (faceCache && faceCache.custom === custom && (faceCache.face.coolvetica || t - faceCache.checkedAt < 2000)) return faceCache.face;
+  let face = ONEST_FACE;
+  c.save();
+  const fam = custom ? `"${custom.replace(/"/g, '')}"` : '"Coolvetica Rg"';
+  const candidates = custom ? [fam] : ['"Coolvetica Rg"', '"Coolvetica"'];
+  const hit = candidates.find((f) => familyDrawn(c, f));
+  if (hit) {
+    const m = glyphMetrics(c, `400 100px ${hit}`);
+    face = {
+      stack: `${hit}, ${KENN_TEXT_STACK}`,
+      heavy: 400,
+      bold: 400,
+      thin: 400,
+      thinStack: KENN_TEXT_STACK,
+      xh: m && m.xh > 0.3 && m.xh < 0.8 ? m.xh : 0.53,
+      cap: m && m.cap > 0.5 && m.cap < 0.95 ? m.cap : 0.72,
+      // Coolvetica is spaced tight already
+      trackEm: -0.015,
+      coolvetica: true,
+    };
+  }
+  c.restore();
+  faceCache = { face, custom, checkedAt: t };
+  return face;
+}
 
 // ---- plan cache ------------------------------------------------------------------------------------
 
@@ -94,17 +167,28 @@ function planKey(lines: LyricLine[], s: KennSettings): string {
     s.stackChance,
     s.karaokeChance,
     s.thinChance,
-    s.smear,
     s.circle,
     s.circleChance,
+    s.squeeze,
+    s.squeezeChance,
+    s.script,
+    s.scriptChance,
+    s.scriptWords,
   ].join('/');
 }
 
+let lastPlan: { key: string; plan: KennPlan } | null = null;
+
+/**
+ * The scene plan, cached. The renderer gets a fresh display-lines array every frame, so besides the
+ * per-array cache the last plan is kept by content key: the plan is built once per change, not per frame.
+ */
 export function kennPlan(lines: LyricLine[], s: KennSettings): KennPlan {
   const key = planKey(lines, s);
   const hit = planCache.get(lines);
   if (hit && hit.key === key) return hit.plan;
-  const plan = buildKennPlan(lines, s);
+  const plan = lastPlan && lastPlan.key === key ? lastPlan.plan : buildKennPlan(lines, s);
+  lastPlan = { key, plan };
   planCache.set(lines, { key, plan });
   return plan;
 }
@@ -184,30 +268,35 @@ interface Scene {
   fg: string;
   bg: string;
   t: number;
+  face: LineFace;
 }
 
 /** One centred line of words at a given x-height (shrunk to fit `maxW`). Returns font px used. */
-function lineFont(sc: Scene, words: string[], xh: number, weight: number, maxW: number): { ink: Ink; px: number; track: number } {
-  let px = xh / ONEST_XH;
-  let track = KENN_TRACK_EM * px;
-  let ink = setFont(sc.c, KENN_TEXT_STACK, weight, px, track);
+function lineFont(sc: Scene, words: string[], xh: number, weight: number, maxW: number, thin = false): { ink: Ink; px: number; track: number } {
+  const f = sc.face;
+  const stack = thin ? f.thinStack : f.stack;
+  const xhEm = thin ? ONEST_FACE.xh : f.xh;
+  const tEm = thin ? ONEST_FACE.trackEm : f.trackEm;
+  let px = xh / xhEm;
+  let track = tEm * px;
+  let ink = setFont(sc.c, stack, weight, px, track);
   const full = textWidth(ink, words.join(' '), track);
   if (full > maxW) {
     px *= maxW / full;
-    track = KENN_TRACK_EM * px;
-    ink = setFont(sc.c, KENN_TEXT_STACK, weight, px, track);
+    track = tEm * px;
+    ink = setFont(sc.c, stack, weight, px, track);
   }
   return { ink, px, track };
 }
 
-function drawBuild(sc: Scene, scene: KennScene, weight: number, xhFrac: number): void {
+function drawBuild(sc: Scene, scene: KennScene, thin: boolean, xhFrac: number): void {
   const all = scene.words.map((w) => smallWord(w.text, sc.style));
   const n = Math.max(1, visibleWords(scene, sc.t));
   const xh = xhFrac * sc.u * (sc.s.textSize / 100);
-  const { ink, px, track } = lineFont(sc, all, xh, weight, sc.W * 0.97);
+  const { ink, px, track } = lineFont(sc, all, xh, thin ? sc.face.thin : sc.face.heavy, sc.W * 0.97, thin);
   const text = all.slice(0, n).join(' ');
   const w = textWidth(ink, text, track);
-  const base = sc.H * KENN_TEXT_CY + (px * ONEST_XH) / 2;
+  const base = sc.H * KENN_TEXT_CY + (px * (thin ? ONEST_FACE.xh : sc.face.xh)) / 2;
   sc.c.fillStyle = sc.fg;
   drawText(ink, text, sc.W / 2 - w / 2, base, track);
 }
@@ -218,7 +307,7 @@ function drawScatter(sc: Scene, scene: KennScene): void {
   const xh = KENN_XH * sc.u * (sc.s.textSize / 100);
   const L = sc.W * KENN_SCATTER_L;
   const R = sc.W * KENN_SCATTER_R;
-  const { ink, px, track } = lineFont(sc, all, xh, 800, R - L);
+  const { ink, px, track } = lineFont(sc, all, xh, sc.face.heavy, R - L);
   const widths = all.map((t) => textWidth(ink, t, track));
   const space = textWidth(ink, 'a a', track) - 2 * textWidth(ink, 'a', track);
   const natural = widths.reduce((a, b) => a + b, 0) + space * (all.length - 1);
@@ -226,7 +315,7 @@ function drawScatter(sc: Scene, scene: KennScene): void {
   const total = widths.reduce((a, b) => a + b, 0) + gap * (all.length - 1);
   let x = all.length > 1 ? (sc.W - Math.max(natural, total)) / 2 + (L + R - sc.W) / 2 : sc.W / 2 - widths[0] / 2;
   for (let k = 0; k < i; k++) x += widths[k] + gap;
-  const base = sc.H * KENN_TEXT_CY + (px * ONEST_XH) / 2;
+  const base = sc.H * KENN_TEXT_CY + (px * sc.face.xh) / 2;
   sc.c.fillStyle = sc.fg;
   drawText(ink, all[i], x, base, track);
 }
@@ -244,7 +333,7 @@ function drawStack(sc: Scene, scene: KennScene): void {
     k += r;
   }
   const widest = rows.reduce((a, r) => (r.join(' ').length > a.join(' ').length ? r : a), rows[0] ?? []);
-  const { ink, px, track } = lineFont(sc, widest, xh, 800, sc.W * 0.94);
+  const { ink, px, track } = lineFont(sc, widest, xh, sc.face.heavy, sc.W * 0.94);
   const shown: string[][] = [];
   let left = n;
   for (const r of rows) {
@@ -257,8 +346,8 @@ function drawStack(sc: Scene, scene: KennScene): void {
   shown.forEach((r, i) => {
     const text = r.join(' ');
     const w = textWidth(ink, text, track);
-    const midY = cy + (i - (shown.length - 1) / 2) * (pitch * (px / (xh / ONEST_XH)));
-    drawText(ink, text, sc.W / 2 - w / 2, midY + (px * ONEST_XH) / 2, track);
+    const midY = cy + (i - (shown.length - 1) / 2) * (pitch * (px / (xh / sc.face.xh)));
+    drawText(ink, text, sc.W / 2 - w / 2, midY + (px * sc.face.xh) / 2, track);
   });
 }
 
@@ -266,10 +355,10 @@ function drawKaraoke(sc: Scene, scene: KennScene): void {
   const all = scene.words.map((w) => smallWord(w.text, sc.style).toUpperCase());
   const cur = currentWord(scene, sc.t);
   const cap = KENN_KARA_CAP * sc.u * (sc.s.textSize / 100);
-  let px = cap / ONEST_CAP;
+  let px = cap / sc.face.cap;
   const pitch0 = KENN_KARA_PITCH * sc.u * (sc.s.textSize / 100);
-  let track = -0.02 * px;
-  let ink = setFont(sc.c, KENN_TEXT_STACK, 700, px, track);
+  let track = (sc.face.coolvetica ? 0 : -0.02) * px;
+  let ink = setFont(sc.c, sc.face.stack, sc.face.bold, px, track);
   const rows: number[][] = [];
   let k = 0;
   for (const r of scene.rows) {
@@ -280,21 +369,21 @@ function drawKaraoke(sc: Scene, scene: KennScene): void {
   const widest = Math.max(...rows.map(rowW));
   if (widest > sc.W * 0.94) {
     px *= (sc.W * 0.94) / widest;
-    track = -0.02 * px;
-    ink = setFont(sc.c, KENN_TEXT_STACK, 700, px, track);
+    track = (sc.face.coolvetica ? 0 : -0.02) * px;
+    ink = setFont(sc.c, sc.face.stack, sc.face.bold, px, track);
   }
-  const pitch = pitch0 * (px / (cap / ONEST_CAP));
+  const pitch = pitch0 * (px / (cap / sc.face.cap));
   const space = textWidth(ink, 'A A', track) - 2 * textWidth(ink, 'A', track);
   const cy = sc.H * 0.505;
   const c = sc.c;
   c.lineJoin = 'round';
-  c.lineWidth = Math.max(1, 2.4 * (sc.u / 720) * (px / (cap / ONEST_CAP)));
+  c.lineWidth = Math.max(1, 2.4 * (sc.u / 720) * (px / (cap / sc.face.cap)));
   c.strokeStyle = sc.fg;
   c.fillStyle = sc.fg;
   rows.forEach((r, ri) => {
     const w = rowW(r);
     let x = sc.W / 2 - w / 2;
-    const base = cy + (ri - (rows.length - 1) / 2) * pitch + (px * ONEST_CAP) / 2;
+    const base = cy + (ri - (rows.length - 1) / 2) * pitch + (px * sc.face.cap) / 2;
     for (const i of r) {
       const ww = textWidth(ink, all[i], track);
       if (i === cur) {
@@ -351,6 +440,30 @@ function giantPart(sc: Scene, g: GiantGeom, from: number, to: number, mode: 'fil
   c.restore();
 }
 
+let giantCacheKey = '';
+let giantCacheCanvas: unknown = null;
+
+function drawGiantMain(sc: Scene, scene: KennScene, g: GiantGeom, n: number, build: number, chunk: [number, number] | null): void {
+  const c = sc.c;
+  c.fillStyle = sc.fg;
+  c.strokeStyle = sc.fg;
+  if (build >= 0) {
+    giantPart(sc, g, 0, build, 'fill');
+  } else if (scene.fx === 'outline') {
+    // karaoke fill by syllable: all outlined, then one chunk solid at a time (IMMA|TURITY)
+    c.lineWidth = Math.max(1, (2.6 * sc.u) / 720 / g.sx);
+    c.lineJoin = 'round';
+    if (!chunk) giantPart(sc, g, 0, n, 'stroke');
+    else {
+      if (chunk[0] > 0) giantPart(sc, g, 0, chunk[0], 'stroke');
+      giantPart(sc, g, chunk[0], chunk[1], 'fill');
+      if (chunk[1] < n) giantPart(sc, g, chunk[1], n, 'stroke');
+    }
+  } else {
+    giantPart(sc, g, 0, n, 'fill');
+  }
+}
+
 function drawGiant(sc: Scene, scene: KennScene): void {
   const g = giantGeom(sc, scene);
   const c = sc.c;
@@ -373,34 +486,94 @@ function drawGiant(sc: Scene, scene: KennScene): void {
       giantPart(sc, g, 0, n, 'fill', gh.scale, gh.dx * sc.W);
     }
   }
-  c.fillStyle = sc.fg;
-  c.strokeStyle = sc.fg;
-  if (scene.fx === 'build' && scene.words.length === 1) {
-    giantPart(sc, g, 0, buildLetters(w0, sc.t, g.text), 'fill');
-  } else if (scene.fx === 'outline') {
-    const solid = Math.max(1, Math.round(n * KENN_OUTLINE_SOLID));
-    giantPart(sc, g, 0, solid, 'fill');
-    c.lineWidth = Math.max(1, (2.6 * sc.u) / 720 / g.sx);
-    c.lineJoin = 'miter';
-    giantPart(sc, g, solid, n, 'stroke');
+  // The giant word itself only changes a few times per scene (build step, outline chunk), so it is
+  // drawn once into a cached bitmap and blitted every frame. Stroking ~600 px outlined glyphs every
+  // frame is what stalled playback on Android Chrome (outline words); a blit costs next to nothing.
+  const build = scene.fx === 'build' && scene.words.length === 1 ? buildLetters(w0, sc.t, g.text) : -1;
+  const chunk = scene.fx === 'outline' ? outlineChunk(scene, sc.t, g.text) : null;
+  const key = [g.text, sc.W, sc.H, g.px.toFixed(2), g.sx.toFixed(4), scene.fx, build, chunk ? chunk.join('-') : 'x', sc.fg, sc.u].join('|');
+  const cache = scratchCanvas('kenn-giant', sc.W, sc.H);
+  if (cache) {
+    if (giantCacheKey !== key || giantCacheCanvas !== cache.canvas) {
+      const gc = cache.ctx;
+      gc.setTransform(1, 0, 0, 1, 0, 0);
+      gc.globalAlpha = 1;
+      gc.globalCompositeOperation = 'source-over';
+      gc.clearRect(0, 0, sc.W, sc.H);
+      const sc2: Scene = { ...sc, c: gc };
+      drawGiantMain(sc2, scene, giantGeom(sc2, scene), n, build, chunk);
+      setLetterSpacing(gc, 0);
+      giantCacheKey = key;
+      giantCacheCanvas = cache.canvas;
+    }
+    c.drawImage(cache.canvas as CanvasImageSource, 0, 0, sc.W, sc.H, 0, 0, sc.W, sc.H);
   } else {
-    giantPart(sc, g, 0, n, 'fill');
+    drawGiantMain(sc, scene, g, n, build, chunk);
   }
   c.restore();
+  if (scene.script) drawScript(sc, scene);
   if (scene.companion && open > 0) {
     const words = scene.companion.map((w) => smallWord(w.text, sc.style));
     const k = sc.u * (sc.s.textSize / 100);
-    const probe = lineFont(sc, words, KENN_SPLIT_XH * k, 800, sc.W * 0.78);
+    const probe = lineFont(sc, words, KENN_SPLIT_XH * k, sc.face.heavy, sc.W * 0.78);
     const grow = Math.min(KENN_SPLIT_XH_MAX / KENN_SPLIT_XH, (KENN_SPLIT_FILL * sc.W) / Math.max(1, textWidth(probe.ink, words.join(' '), probe.track)));
-    const { ink, px, track } = grow > 1 ? lineFont(sc, words, KENN_SPLIT_XH * k * grow, 800, sc.W * 0.78) : probe;
+    const { ink, px, track } = grow > 1 ? lineFont(sc, words, KENN_SPLIT_XH * k * grow, sc.face.heavy, sc.W * 0.78) : probe;
     const text = words.join(' ');
     const w = textWidth(ink, text, track);
     c.fillStyle = sc.fg;
-    drawText(ink, text, sc.W / 2 - w / 2, g.cy + (px * ONEST_XH) / 2, track);
+    drawText(ink, text, sc.W / 2 - w / 2, g.cy + (px * sc.face.xh) / 2, track);
   }
 }
 
+/** Red monoline script copy of the word written across a giant word ("Scared" over SCARED). */
+function drawScript(sc: Scene, scene: KennScene): void {
+  const raw = scene.words.map((w) => smallWord(w.text, sc.style)).join(' ').replace(/[^\p{L}\p{N}' -]/gu, '');
+  if (!raw.trim()) return;
+  const text = raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
+  const c = sc.c;
+  c.save();
+  let px = sc.H * 0.3;
+  c.font = `400 ${px.toFixed(2)}px ${KENN_SCRIPT_STACK}`;
+  const w0 = Math.max(1, c.measureText(text).width);
+  px *= Math.min(1.6, (KENN_SCRIPT.width * sc.W) / w0);
+  c.font = `400 ${px.toFixed(2)}px ${KENN_SCRIPT_STACK}`;
+  const w = c.measureText(text).width;
+  c.translate(KENN_SCRIPT.cx * sc.W, KENN_SCRIPT.cy * sc.H);
+  c.rotate((KENN_SCRIPT.tiltDeg * Math.PI) / 180);
+  c.fillStyle = sc.s.scriptColor;
+  c.textBaseline = 'middle';
+  c.fillText(text, -w / 2, px * 0.12);
+  c.restore();
+}
+
+/** Squeeze flash: the scene's first word in the giant face, blown up past the frame and squeezed into a column. */
+function drawSqueeze(sc: Scene, scene: KennScene, line: number): void {
+  const word = smallWord(scene.words[0]?.text ?? '', sc.style);
+  const text = scene.kind === 'giant' ? giantText(word) : word.replace(/[^\p{L}\p{N}']/gu, '');
+  if (!text) return;
+  const cap = KENN_SQUEEZE_CAP * sc.H;
+  const px = cap / LG_CAP;
+  const ink = setFont(sc.c, KENN_GIANT_STACK, 400, px, 0);
+  const natural = textWidth(ink, text, 0);
+  const sx = Math.min(KENN_SQUEEZE_SX, (sc.W * 0.5) / Math.max(1, natural));
+  const w = natural * sx;
+  // at the left edge or a little left of centre (seeded)
+  const where = hash01(sc.s.seed, line, 71);
+  const left = where < 0.5 ? -w * 0.08 : sc.W * (0.28 + 0.12 * where) - w / 2;
+  const c = sc.c;
+  c.save();
+  c.fillStyle = sc.fg;
+  c.translate(left, sc.H / 2 + cap / 2);
+  c.scale(sx, 1);
+  c.fillText(text, 0, 0);
+  c.restore();
+}
+
 function drawScene(sc: Scene, scene: KennScene): void {
+  if (squeezeOn(scene, sc.t)) {
+    drawSqueeze(sc, scene, scene.line * 131 + Math.round(scene.start * 30));
+    return;
+  }
   switch (scene.kind) {
     case 'giant':
       drawGiant(sc, scene);
@@ -415,10 +588,10 @@ function drawScene(sc: Scene, scene: KennScene): void {
       drawKaraoke(sc, scene);
       break;
     case 'thin':
-      drawBuild(sc, scene, 400, KENN_THIN_XH);
+      drawBuild(sc, scene, true, KENN_THIN_XH);
       break;
     default:
-      drawBuild(sc, scene, 800, KENN_XH);
+      drawBuild(sc, scene, false, KENN_XH);
   }
   setLetterSpacing(sc.c, 0);
 }
@@ -440,120 +613,17 @@ function compositeWobble(ctx: CanvasRenderingContext2D, layer: CanvasImageSource
   }
 }
 
-function compositeSmear(ctx: CanvasRenderingContext2D, layer: CanvasImageSource, W: number, H: number, p: number): void {
-  const acc = scratchCanvas('kenn-smear', W, H);
-  if (!acc) {
-    ctx.globalAlpha = 1 - p * 0.5;
-    ctx.drawImage(layer, 0, 0);
-    ctx.globalAlpha = 1;
-    return;
-  }
-  const a = acc.ctx;
-  a.setTransform(1, 0, 0, 1, 0, 0);
-  a.globalCompositeOperation = 'source-over';
-  a.clearRect(0, 0, W, H);
-  a.globalCompositeOperation = 'lighter';
-  const N = 14;
-  const spread = W * (0.012 + 0.2 * p * p);
-  const shift = W * 0.02 * p;
-  a.globalAlpha = 1 / N;
-  for (let i = 0; i < N; i++) a.drawImage(layer, shift + spread * (i / (N - 1) - 0.5), 0);
-  a.globalAlpha = 1;
-  a.globalCompositeOperation = 'source-over';
-  ctx.drawImage(acc.canvas, 0, 0);
-}
-
-function dripPath(c: ScratchCtx, d: { x: number; y0: number; len: number; phase: number }, W: number, H: number, k: number): void {
-  c.beginPath();
-  const steps = 12;
-  for (let i = 0; i <= steps; i++) {
-    const y = (d.y0 + (d.len * i) / steps) * H;
-    const x = d.x * W + 3 * k * Math.sin(d.phase + i * 0.9) + 1.2 * k * Math.sin(d.phase * 2 + i * 2.3);
-    if (i === 0) c.moveTo(x, y);
-    else c.lineTo(x, y);
-  }
-}
-
-/** Water on the glass over the letters: drops and drips cut background-coloured holes into the text layer. */
-function punchRain(c: ScratchCtx, W: number, H: number, u: number, t: number, s: KennSettings): void {
-  if (s.rain <= 0) return;
-  const k = u / 720;
-  c.save();
-  c.setTransform(1, 0, 0, 1, 0, 0);
-  c.globalCompositeOperation = 'destination-out';
-  c.fillStyle = '#000';
-  c.strokeStyle = '#000';
-  for (const d of kennDrops(s.seed, t, s.rain)) {
-    c.globalAlpha = d.a;
-    c.beginPath();
-    c.ellipse(d.x * W, d.y * H, d.r * k, d.r * k * 1.2, 0, 0, Math.PI * 2);
-    c.fill();
-  }
-  c.lineCap = 'round';
-  for (const d of kennDrips(s.seed + 7, t, s.rain * 3)) {
-    c.globalAlpha = d.a;
-    c.lineWidth = Math.max(0.7, d.w * k * 1.3);
-    dripPath(c, d, W, H, k);
-    c.stroke();
-  }
-  c.restore();
-}
-
-/** A few faint drips and scratch lines on the background (two-colour swap). */
-function drawRain(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, t: number, s: KennSettings): void {
-  if (s.rain <= 0) return;
-  const ops = swapOps(s.dark, s.light);
-  const k = u / 720;
-  const drips = kennDrips(s.seed + 13, t, s.rain * 0.5);
-  const passes: Array<[GlobalCompositeOperation, [number, number, number]]> = [['difference', ops.diff]];
-  if (ops.add.some((v) => v > 0)) passes.push(['lighter', ops.add]);
-  ctx.save();
-  for (const [op, col] of passes) {
-    ctx.globalCompositeOperation = op;
-    const css = `rgb(${col[0]},${col[1]},${col[2]})`;
-    ctx.fillStyle = css;
-    ctx.strokeStyle = css;
-    ctx.lineCap = 'round';
-    for (const d of drips) {
-      ctx.globalAlpha = d.a * 0.45;
-      ctx.lineWidth = Math.max(0.6, d.w * k * 0.8);
-      dripPath(ctx, d, W, H, k);
-      ctx.stroke();
-    }
-    // a few small specks on the background
-    for (const d of kennDrops(s.seed + 29, t, s.rain * 0.05)) {
-      ctx.globalAlpha = d.a * 0.45;
-      ctx.beginPath();
-      ctx.arc(d.x * W, d.y * H, d.r * k * 0.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // faint full-height scratch lines (film damage), refreshed every 0.15 s
-    const slot = Math.floor(t / 0.15);
-    ctx.lineWidth = Math.max(0.5, 0.8 * k);
-    for (let j = 0; j < 3; j++) {
-      const r = Math.sin((slot + 1) * 12.9898 + j * 78.233 + s.seed) * 43758.5453;
-      const f = r - Math.floor(r);
-      ctx.globalAlpha = 0.05 + 0.06 * f * (s.rain / 100);
-      const x = f * W;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x + 2 * k, H);
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
-}
-
-function drawWatermark(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, s: KennSettings, color: string): void {
+function drawWatermark(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, s: KennSettings, color: string, face: LineFace): void {
   const text = s.wmText.trim();
   if (!text) return;
   const cap = KENN_WM_CAP * u * (s.wmSize / 100);
-  const px = cap / ONEST_CAP;
+  const px = cap / face.cap;
+  const tr = (face.coolvetica ? 0 : -0.03) * px;
   ctx.save();
-  const ink = setFont(ctx, KENN_TEXT_STACK, 700, px, -0.03 * px);
-  const w = textWidth(ink, text, -0.03 * px);
+  const ink = setFont(ctx, face.stack, face.bold, px, tr);
+  const w = textWidth(ink, text, tr);
   ctx.fillStyle = color;
-  drawText(ink, text, W / 2 - w / 2, H * KENN_WM_BASELINE, -0.03 * px);
+  drawText(ink, text, W / 2 - w / 2, H * KENN_WM_BASELINE, tr);
   setLetterSpacing(ctx, 0);
   ctx.restore();
 }
@@ -571,18 +641,21 @@ export function renderKennFrame(i: KennFrameInput): void {
   const light = kennBgLight(plan, t, flipOff);
   const bg = light ? s.light : s.dark;
   const fg = light ? s.dark : s.light;
+  const face = kennLineFace(ctx, style.customFontFamily || '');
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
+  ctx.filter = 'none';
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
   const idx = kennSceneIndexAt(plan, t);
   const scene = idx >= 0 ? plan.scenes[idx] : null;
   if (scene) {
-    const layer = scratchCanvas('kenn-layer', W, H);
+    // the text layer is only needed for the wobble; otherwise draw straight onto the frame
+    const layer = s.wobble > 0 ? scratchCanvas('kenn-layer', W, H) : null;
     if (layer) {
       const c = layer.ctx;
       c.setTransform(1, 0, 0, 1, 0, 0);
@@ -590,18 +663,17 @@ export function renderKennFrame(i: KennFrameInput): void {
       c.globalCompositeOperation = 'source-over';
       c.clearRect(0, 0, W, H);
       c.save();
-      drawScene({ c, W, H, u, s, style, fg, bg, t }, scene);
+      drawScene({ c, W, H, u, s, style, fg, bg, t, face }, scene);
       c.restore();
-      punchRain(c, W, H, u, t, s);
-      const p = s.smear ? smearProgress(scene, t, s.smearMs) : 0;
-      if (p > 0.001) compositeSmear(ctx, layer.canvas, W, H, p);
-      else compositeWobble(ctx, layer.canvas, W, H, u, t, s.wobble);
+      compositeWobble(ctx, layer.canvas, W, H, u, t, s.wobble);
     } else {
-      drawScene({ c: ctx, W, H, u, s, style, fg, bg, t }, scene);
+      ctx.save();
+      drawScene({ c: ctx, W, H, u, s, style, fg, bg, t, face }, scene);
+      ctx.restore();
     }
   }
 
-  if (kennWatermarkOn(s, scene)) drawWatermark(ctx, W, H, u, s, fg);
+  if (kennWatermarkOn(s, scene)) drawWatermark(ctx, W, H, u, s, fg, face);
 
   if (scene) {
     const cp = circleProgress(scene, t);
@@ -616,6 +688,6 @@ export function renderKennFrame(i: KennFrameInput): void {
     }
   }
 
-  drawRain(ctx, W, H, u, t, s);
+  drawGrain(ctx, W, H, u, t, s.grain, s.seed);
   ctx.restore();
 }

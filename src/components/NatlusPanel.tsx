@@ -5,8 +5,8 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { NATLUS_PALETTES, natlusColors, natlusSettings, type NatlusPaletteId, type NatlusSettings } from '../utils/natlusStyle';
-import { PColor, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+import { NATLUS_PALETTES, natlusColors, natlusSettings, type NatEntryMode, type NatlusPaletteId, type NatlusSettings } from '../utils/natlusStyle';
+import { PColor, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
 
 interface Props {
   style: LyricStyleConfig;
@@ -23,26 +23,12 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
     <div data-testid="natlus-section">
       <div className={panelBox}>
         <h3 className={panelH3}>Palette</h3>
-        <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="natlusmd palette">
-          {[...NATLUS_PALETTES, { id: 'custom' as const, label: 'Custom', ...cur }].map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              role="radio"
-              aria-checked={s.palette === p.id}
-              onClick={() => set({ palette: p.id as NatlusPaletteId })}
-              className={`h-9 px-2 rounded-md border text-[11px] flex items-center gap-2 min-w-0 ${
-                s.palette === p.id ? 'border-[var(--accent)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
-              }`}
-            >
-              <span className="flex shrink-0 rounded overflow-hidden border border-white/10" aria-hidden="true">
-                <span className="w-3.5 h-5" style={{ background: p.bgDark }} />
-                <span className="w-3.5 h-5" style={{ background: p.bgLight }} />
-              </span>
-              <span className="truncate">{p.label}</span>
-            </button>
-          ))}
-        </div>
+        <PaletteGrid
+          label="natlusmd palette"
+          items={[...NATLUS_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.bgDark, b: p.bgLight })), { id: 'custom', label: 'Custom', a: cur.bgDark, b: cur.bgLight }]}
+          value={s.palette}
+          onPick={(id) => set({ palette: id as NatlusPaletteId })}
+        />
         <div className="grid grid-cols-2 gap-3">
           <PColor label="Dark background" value={cur.bgDark} onChange={(v) => setColour({ bgDark: v })} />
           <PColor label="Light background" value={cur.bgLight} onChange={(v) => setColour({ bgLight: v })} />
@@ -50,6 +36,7 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           <PColor label="Text on light" value={cur.textOnLight} onChange={(v) => setColour({ textOnLight: v })} />
         </div>
         <PToggle label="First phrase on the light colour" checked={s.startLight} onChange={(v) => set({ startLight: v })} />
+        <PSlider label="Flip ahead of the words" value={s.flipLeadMs} min={0} max={500} unit=" ms" onChange={(v) => set({ flipLeadMs: v })} />
       </div>
 
       <div className={panelBox}>
@@ -57,10 +44,10 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Size" value={s.textSize} min={40} max={200} unit="%" onChange={(v) => set({ textSize: v })} />
           <PSlider label="Spread" value={s.spread} min={40} max={200} unit="%" onChange={(v) => set({ spread: v })} />
-          <PSlider label="Fade in" value={s.fadeMs} min={0} max={1500} unit=" ms" onChange={(v) => set({ fadeMs: v })} />
           <PSlider label="Fade out" value={s.outMs} min={0} max={1500} unit=" ms" onChange={(v) => set({ outMs: v })} />
           <PSlider label="Softness" value={s.softness} min={0} max={100} unit="%" onChange={(v) => set({ softness: v })} />
           <PSlider label="Flicker" value={s.flicker} min={0} max={100} unit="%" onChange={(v) => set({ flicker: v })} />
+          <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
         </div>
         <div className="space-y-1">
           <label htmlFor="natlus-case" className="text-[11px] text-[var(--text-muted)]">
@@ -81,11 +68,31 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
       </div>
 
       <div className={panelBox}>
-        <h3 className={panelH3}>Camera</h3>
+        <h3 className={panelH3}>Motion</h3>
         <div className="grid grid-cols-2 gap-3">
-          <PSlider label="Drift" value={s.drift} min={0} max={300} unit="%" onChange={(v) => set({ drift: v })} />
+          <PSlider label="Movement" value={s.drift} min={0} max={300} unit="%" onChange={(v) => set({ drift: v })} />
           <PSlider label="Lean" value={s.lean} min={0} max={100} unit="%" onChange={(v) => set({ lean: v })} />
         </div>
+        <div className="space-y-1">
+          <label htmlFor="natlus-entry" className="text-[11px] text-[var(--text-muted)]">
+            Words come in
+          </label>
+          <select
+            id="natlus-entry"
+            value={s.entry}
+            onChange={(e) => set({ entry: e.target.value as NatEntryMode })}
+            className="w-full h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+          >
+            <option value="strobe">Strobe + slide (reference)</option>
+            <option value="slide">Smooth slide</option>
+            <option value="fade">Fade</option>
+          </select>
+        </div>
+        {s.entry !== 'strobe' && (
+          <PSlider label="Fade in" value={s.fadeMs} min={0} max={1500} unit=" ms" onChange={(v) => set({ fadeMs: v })} />
+        )}
+        <PToggle label="Long words come in by syllables" checked={s.syllables} onChange={(v) => set({ syllables: v })} />
+        <p className={panelHint}>Every word keeps gliding while it is on screen (sideways, sometimes up or down); Movement 100 % is the reference speed.</p>
         <PToggle label="Blurred echoes at the edges" checked={s.echo} onChange={(v) => set({ echo: v })} />
         {s.echo && (
           <div className="grid grid-cols-2 gap-3">

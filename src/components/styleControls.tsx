@@ -83,3 +83,36 @@ export function PSeg<T extends string>(p: { value: T; options: Array<[T, string]
     </div>
   );
 }
+
+export interface PaletteChoice {
+  id: string;
+  label: string;
+  /** The two swatch colours (dark, light). */
+  a: string;
+  b: string;
+}
+
+/** A scrollable grid of named two-colour palettes (radio group). */
+export const PaletteGrid: React.FC<{ label: string; items: PaletteChoice[]; value: string; onPick: (id: string) => void }> = ({ label, items, value, onPick }) => (
+  <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-1" role="radiogroup" aria-label={label}>
+    {items.map((p) => (
+      <button
+        key={p.id}
+        type="button"
+        role="radio"
+        aria-checked={value === p.id}
+        title={p.label}
+        onClick={() => onPick(p.id)}
+        className={`h-9 px-2 rounded-md border text-[11px] flex items-center gap-2 min-w-0 ${
+          value === p.id ? 'border-[var(--accent)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+        }`}
+      >
+        <span className="flex shrink-0 rounded overflow-hidden border border-white/10" aria-hidden="true">
+          <span className="w-3.5 h-5" style={{ background: p.a }} />
+          <span className="w-3.5 h-5" style={{ background: p.b }} />
+        </span>
+        <span className="truncate">{p.label}</span>
+      </button>
+    ))}
+  </div>
+);

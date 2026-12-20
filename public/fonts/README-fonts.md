@@ -60,3 +60,11 @@ licensed copy in the Style tab ("Upload font"); it is stored only in their brows
 - Source: https://github.com/google/fonts/tree/main/ofl/leaguegothic
 
 natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
+
+## Allison (kenn v1 red script overlay)
+
+- File: `Allison-Regular.woff2` — the upstream `Allison-Regular.ttf` from google/fonts, only
+  re-wrapped as WOFF2 (no glyph or name changes). Monoline signature script, closest free match to
+  the red handwritten word in the kenn reference ("Scared" over SCARED).
+- Licence: SIL Open Font License 1.1 (see `Allison-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/allison

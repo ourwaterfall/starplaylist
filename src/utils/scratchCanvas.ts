@@ -56,3 +56,56 @@ export function setLetterSpacing(ctx: ScratchCtx | CanvasRenderingContext2D, px:
   if (c.letterSpacing !== v) c.letterSpacing = v;
   return true;
 }
+
+// ---- grain / dither ------------------------------------------------------------------------------
+
+const GRAIN_TILE = 128;
+let grainCanvas: ScratchCanvas | null = null;
+let grainPattern: CanvasPattern | null = null;
+
+function grainTile(ctx: CanvasRenderingContext2D): CanvasPattern | null {
+  const tile = scratchCanvas('grain-tile', GRAIN_TILE, GRAIN_TILE);
+  if (!tile) return null;
+  if (grainCanvas !== tile.canvas || !grainPattern) {
+    const img = tile.ctx.createImageData(GRAIN_TILE, GRAIN_TILE);
+    let h = 0x9e3779b9;
+    for (let i = 0; i < img.data.length; i += 4) {
+      // xorshift noise: white or black specks with a random small alpha (plain source-over, no blend
+      // mode, so it costs one pattern fill even on phones)
+      h ^= h << 13;
+      h ^= h >>> 17;
+      h ^= h << 5;
+      const r = (h >>> 0) / 4294967296;
+      const v = r < 0.5 ? 0 : 255;
+      img.data[i] = v;
+      img.data[i + 1] = v;
+      img.data[i + 2] = v;
+      img.data[i + 3] = Math.round(Math.abs(r - 0.5) * 2 * 255);
+    }
+    tile.ctx.putImageData(img, 0, 0);
+    grainCanvas = tile.canvas;
+    grainPattern = ctx.createPattern(tile.canvas as CanvasImageSource, 'repeat');
+  }
+  return grainPattern;
+}
+
+/**
+ * Light film grain / dither over the frame (breaks up banding in blurred echoes and gradients).
+ * `amount` 0-100; the pattern jumps 24 times a second, the same in the preview and the export.
+ */
+export function drawGrain(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, t: number, amount: number, seed: number): void {
+  if (amount <= 0) return;
+  const pat = grainTile(ctx);
+  if (!pat) return;
+  const slot = Math.floor(t * 24);
+  const ox = (((slot * 7919 + seed * 31) % GRAIN_TILE) + GRAIN_TILE) % GRAIN_TILE;
+  const oy = (((slot * 104729 + seed * 17) % GRAIN_TILE) + GRAIN_TILE) % GRAIN_TILE;
+  const k = Math.max(1, u / 720);
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = Math.min(1, amount / 100) * 0.16;
+  ctx.setTransform(k, 0, 0, k, -ox * k, -oy * k);
+  ctx.fillStyle = pat;
+  ctx.fillRect(0, 0, W / k + ox + 1, H / k + oy + 1);
+  ctx.restore();
+}

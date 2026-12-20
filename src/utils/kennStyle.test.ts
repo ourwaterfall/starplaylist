@@ -15,14 +15,14 @@ import {
   giantList,
   giantText,
   kennBgLight,
-  kennDrops,
+  KENN_PALETTES,
+  outlineChunk,
+  squeezeOn,
   kennSceneIndexAt,
   kennSettings,
   kennWatermarkOn,
-  smearProgress,
   splitOpen,
   stackRowsBalanced,
-  swapOps,
   visibleWords,
   type KennSettings,
 } from './kennStyle';
@@ -59,12 +59,12 @@ test('preset: exact name, 16:9, settings nested in one field, shared watermark b
 });
 
 test('settings are validated (bad values fall back, ranges clamp)', () => {
-  const s = kennSettings({ kenn: { dark: 'navy', light: '#abcdef', flip: 'sometimes' as never, textSize: 9999, rain: -5, wmText: 42 as never } });
+  const s = kennSettings({ kenn: { dark: 'navy', light: '#abcdef', flip: 'sometimes' as never, textSize: 9999, grain: -5, wmText: 42 as never } });
   assert.equal(s.dark, KENN_DEFAULTS.dark);
   assert.equal(s.light, '#ABCDEF');
   assert.equal(s.flip, 'word');
   assert.equal(s.textSize, 200);
-  assert.equal(s.rain, 0);
+  assert.equal(s.grain, 0);
   assert.equal(s.wmText, KENN_DEFAULTS.wmText);
   assert.deepEqual(kennSettings(undefined), kennSettings({}));
 });
@@ -140,12 +140,9 @@ test('echo ghost: zooms out 1.2x -> ~1.9x, slides left, fades towards the backgr
   assert.equal(echoGhosts(0.1).length, 3, 'two trailing copies early on');
 });
 
-test('exits: smear over the last smearMs, circle wipe in the last 0.17 s (ease-in), scenes cover the timeline', () => {
+test('exits: hard cuts (no smear any more), circle wipe in the last 0.17 s (ease-in), scenes cover the timeline', () => {
   const plan = buildKennPlan(REF, S({ giantMode: 'list', giantWords: 'baby, gold, sensitive', circle: false }));
-  const sc = plan.scenes[0];
-  assert.equal(sc.exit, 'smear');
-  assert.equal(smearProgress(sc, sc.end - 0.5, 240), 0);
-  assert.ok(smearProgress(sc, sc.end - 0.12, 240) > 0.4);
+  assert.ok(plan.scenes.every((x) => x.exit === 'cut'));
   const circ = { end: 10, exit: 'circle' as const };
   assert.equal(circleProgress(circ, 9.8), 0);
   assert.ok(circleProgress(circ, 9.9) > 0 && circleProgress(circ, 9.9) < 0.5);
@@ -166,8 +163,6 @@ test('deterministic: the same lyrics + seed give the same plan; another seed can
   const kinds = new Set<string>();
   for (let seed = 0; seed < 40; seed++) kinds.add(buildKennPlan(REF, S({ seed })).scenes.map((x) => x.kind + x.fx).join());
   assert.ok(kinds.size > 3, 'seeds vary the layouts');
-  assert.deepEqual(kennDrops(3, 5.5, 60), kennDrops(3, 5.5, 60));
-  assert.equal(kennDrops(3, 5.5, 0).length, 0);
 });
 
 test('stack rows are balanced by length ("it\'s pure perfection / when we kiss and")', () => {
@@ -184,11 +179,79 @@ test('watermark: under plain giant words by default (BABY), never when blank', (
   assert.equal(kennWatermarkOn(S({ wmText: '  ' }), { kind: 'giant', fx: 'plain', companion: null }), false);
 });
 
-test('rain swap maps each colour onto the other exactly (P + N - x per channel)', () => {
-  const { diff, add } = swapOps('#000127', '#D3DDF2');
-  const apply = (x: number[]) => x.map((v, i) => Math.abs(v - diff[i]) + add[i]);
-  assert.deepEqual(apply([0, 1, 39]), [211, 221, 242]);
-  assert.deepEqual(apply([211, 221, 242]), [0, 1, 39]);
+function lum(hex: string): number {
+  const c = [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+const contrast = (a: string, b: string) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+
+test('palettes: 35+ named deep-dark / pale-tint pairs with strong contrast; a preset id sets both colours; custom keeps its own', () => {
+  assert.ok(KENN_PALETTES.length >= 35, `${KENN_PALETTES.length} palettes`);
+  assert.equal(new Set(KENN_PALETTES.map((p) => p.id)).size, KENN_PALETTES.length, 'unique ids');
+  assert.equal(new Set(KENN_PALETTES.map((p) => p.label)).size, KENN_PALETTES.length, 'unique names');
+  for (const p of KENN_PALETTES) {
+    assert.ok(contrast(p.dark, p.light) >= 10, `${p.label} contrast ${contrast(p.dark, p.light).toFixed(1)}`);
+    assert.ok(lum(p.dark) < 0.03 && lum(p.light) > 0.6, `${p.label}: deep dark + pale tint`);
+  }
+  assert.deepEqual(KENN_PALETTES[0], { id: 'navy-ice', label: 'Navy / Ice', dark: '#000127', light: '#D3DDF2' }, 'the reference first');
+  const forest = kennSettings({ kenn: { palette: 'forest-mint' } });
+  assert.equal(forest.dark, '#03200F');
+  assert.equal(forest.light, '#D8F0E0');
+  const custom = kennSettings({ kenn: { palette: 'custom', dark: '#111111', light: '#eeeeee' } });
+  assert.deepEqual([custom.dark, custom.light], ['#111111', '#EEEEEE']);
+  // a v1 save (no palette field): its own colours become custom, untouched ones the reference palette
+  assert.equal(kennSettings({ kenn: { v: 1, dark: '#222222', light: '#DDDDDD' } }).palette, 'custom');
+  assert.equal(kennSettings({ kenn: { v: 1, dark: '#000127', light: '#D3DDF2' } }).palette, 'navy-ice');
+  assert.equal(kennSettings({ kenn: { palette: 'nope' } }).palette, 'navy-ice');
+});
+
+test('v1 saves load: rain / smear fields are ignored, every other setting kept', () => {
+  const s = kennSettings({ kenn: { v: 1, rain: 80, smear: true, smearMs: 300, wobble: 35, seed: 9 } as never });
+  assert.equal(s.seed, 9);
+  assert.equal(s.wobble, 35, 'an explicit wobble is kept');
+  assert.equal('rain' in s, false);
+  assert.equal('smear' in s, false);
+  assert.equal(KENN_DEFAULTS.wobble, 0, 'no rain refraction by default (Fractal Warp instead)');
+});
+
+test('outline giant words fill like karaoke: all outlined, then IMMA, then TURITY', () => {
+  const sc = { words: [{ text: 'immaturity', start: 8.88, end: 10.2 }], start: 8.88 };
+  assert.equal(outlineChunk(sc, 8.9, 'IMMATURITY'), null);
+  assert.deepEqual(outlineChunk(sc, 9.1, 'IMMATURITY'), [0, 4]);
+  assert.deepEqual(outlineChunk(sc, 9.8, 'IMMATURITY'), [4, 10]);
+  const two = { words: [{ text: 'dont', start: 19.4, end: 19.9 }, { text: 'forget', start: 19.9, end: 21 }], start: 19.4 };
+  assert.deepEqual(outlineChunk(two, 19.6, 'DONT FORGET'), [0, 4]);
+  assert.deepEqual(outlineChunk(two, 20.2, 'DONT FORGET'), [5, 11]);
+});
+
+test('squeeze flash: one frame at the start of the scenes picked for it', () => {
+  const sc = { squeeze: true, start: 5, end: 7 };
+  assert.equal(squeezeOn(sc, 4.99), false);
+  assert.equal(squeezeOn(sc, 5.0), true);
+  assert.equal(squeezeOn(sc, 5.0 + 1 / 30), true);
+  assert.equal(squeezeOn(sc, 5.0 + 2 / 30), false);
+  assert.equal(squeezeOn({ ...sc, squeeze: false }, 5.01), false);
+  let n = 0;
+  let total = 0;
+  for (let seed = 0; seed < 30; seed++) {
+    const plan = buildKennPlan(REF, S({ seed }));
+    total += plan.scenes.length - 1;
+    n += plan.scenes.filter((x) => x.squeeze).length;
+  }
+  assert.ok(n > 0 && n < total * 0.4, `some cuts squeeze (${n}/${total})`);
+  assert.ok(buildKennPlan(REF, S({ squeeze: false })).scenes.every((x) => !x.squeeze));
+});
+
+test('long lines prefer stacked / outline-caps / thin layouts; layouts rarely repeat back to back', () => {
+  const long = (i: number) => mk(`l${i}`, ["you", 'know', 'you', 'are', 'my', 'treasure', 'chest'].map((w, k) => [w, i * 4 + k * 0.4] as [string, number]), i * 4 + 3.5);
+  const lines = Array.from({ length: 30 }, (_, i) => long(i));
+  const plan = buildKennPlan(lines, S({ giantMode: 'off' }));
+  const kinds = plan.scenes.map((x) => x.kind);
+  const fancy = kinds.filter((k) => k === 'stack' || k === 'karaoke' || k === 'thin').length;
+  assert.ok(fancy / kinds.length > 0.55, `long lines mostly stacked / caps / thin (${fancy}/${kinds.length})`);
+  let repeats = 0;
+  for (let i = 1; i < kinds.length; i++) if (kinds[i] === kinds[i - 1]) repeats++;
+  assert.equal(repeats, 0, 'never the same layout twice in a row');
 });
 
 test('Firestore: the style map stays within 80 keys with the nested kenn field kept; switching / reset keep settings apart', () => {
@@ -196,18 +259,18 @@ test('Firestore: the style map stays within 80 keys with the nested kenn field k
   assert.ok(keys <= 80, `${keys} style fields`);
   let p: LyricProject = { ...createDemoProject(), style: presetDefaults('kinetic-flip'), styleSettings: {} };
   p = switchProjectStyle(p, 'kenn-v1');
-  p = { ...p, style: { ...p.style, kenn: { ...kennSettings(p.style), rain: 12, wmText: '@me' } } };
+  p = { ...p, style: { ...p.style, kenn: { ...kennSettings(p.style), grain: 12, wmText: '@me' } } };
   const cloud = sanitizeProjectForCloud(p, 'u1') as unknown as { style: Record<string, unknown> };
   assert.ok(Object.keys(cloud.style).length <= 80);
-  assert.equal((cloud.style.kenn as { rain: number }).rain, 12);
+  assert.equal((cloud.style.kenn as { grain: number }).grain, 12);
   p = switchProjectStyle(p, 'ourplaylist-v1');
   p = switchProjectStyle(p, 'kenn-v1');
   assert.equal(kennSettings(p.style).wmText, '@me');
   const n = normalizeProjectStyles(JSON.parse(JSON.stringify(p)));
-  assert.equal(kennSettings(n.style).rain, 12, 'kept through a reload');
+  assert.equal(kennSettings(n.style).grain, 12, 'kept through a reload');
   p = resetActiveStyle(p);
-  assert.equal(kennSettings(p.style).rain, KENN_DEFAULTS.rain);
+  assert.equal(kennSettings(p.style).grain, KENN_DEFAULTS.grain);
   const a = presetDefaults('kenn-v1');
-  a.kenn = { ...a.kenn, rain: 1 };
-  assert.notEqual(kennSettings(presetDefaults('kenn-v1')).rain, 1, 'independent copies');
+  a.kenn = { ...a.kenn, grain: 1 };
+  assert.notEqual(kennSettings(presetDefaults('kenn-v1')).grain, 1, 'independent copies');
 });

@@ -560,7 +560,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'kenn-v1',
     label: 'kenn v1',
-    summary: 'Navy / ice-blue flipping every word, heavy grotesk typing on, giant condensed words (echo, build, outline, split), smear + circle cuts, rain on glass, 16:9',
+    summary: 'Two colours flipping every word (35 palettes), Coolvetica lines typing on, giant condensed words (echo, build, outline, split), circle cuts, squeeze flashes, red script, fractal-warp water, 16:9',
     swatchBg: '#000127',
     swatchFg: '#D3DDF2',
     patch: {
@@ -583,7 +583,25 @@ export const ANIMATION_STYLES: StylePreset[] = [
       watermarkText: '',
       watermarkMode: 'off',
       aspectRatio: '16:9',
-      fractalWarpEnabled: false,
+      // a gentle flowing Fractal Warp gives the reference's water-on-glass refraction
+      fractalWarpEnabled: true,
+      fractalWarpPosXEnabled: false,
+      fractalWarpPosYEnabled: false,
+      fractalWarpParallaxXEnabled: true,
+      fractalWarpParallaxYEnabled: true,
+      fractalWarpPosX: 0,
+      fractalWarpPosY: 0,
+      fractalWarpPosXSpeed: 0,
+      fractalWarpPosYSpeed: 0,
+      fractalWarpParallaxX: 18,
+      fractalWarpParallaxY: 30,
+      fractalWarpParallaxXSpeed: 80,
+      fractalWarpParallaxYSpeed: 110,
+      fractalWarpMagnitude: 7,
+      fractalWarpDetail: 160,
+      fractalWarpLacunarity: 200,
+      fractalWarpOctaves: 3,
+      fractalWarpScreenSpace: false,
       textSheen: false,
       boxedNarrowMotionBlurEnabled: false,
       solidColor: '#000127',
@@ -592,7 +610,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       activeColor: '#D3DDF2',
       accentColor: '#D3DDF2',
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      kenn: { v: 1 },
+      kenn: { v: 2 },
     },
   },
   {
@@ -630,7 +648,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       activeColor: '#DCBE99',
       accentColor: '#DCBE99',
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      natlus: { v: 1 },
+      natlus: { v: 2 },
     },
   },
 ];
