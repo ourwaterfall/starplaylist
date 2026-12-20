@@ -26,6 +26,12 @@ import {
 } from './src/utils/songSearch.ts';
 import { collectSongGuesses, rankLrclibCandidates } from './src/utils/lyricsAgent.ts';
 import { buildModelChain, withModelFallback } from './src/utils/modelFallback.ts';
+import {
+  formatVideoReferenceLyrics,
+  normalizeDetectedVideoLyrics,
+  parseSafeFrameDataUrl,
+  shouldUseVideoLyricsAsReference,
+} from './src/utils/videoLyricsDetect.ts';
 
 dotenv.config();
 
@@ -955,6 +961,7 @@ function buildAlignmentPromptLines(params: {
   verbatimTranscript: string;
   webVerifiedNotes?: string;
   officialLyrics?: string;
+  videoReferenceUsed?: boolean;
 }): string[] {
   const {
     durationSec,
@@ -966,6 +973,7 @@ function buildAlignmentPromptLines(params: {
     verbatimTranscript,
     webVerifiedNotes,
     officialLyrics,
+    videoReferenceUsed,
   } = params;
 
   return [
@@ -982,7 +990,9 @@ function buildAlignmentPromptLines(params: {
       ? `\nOfficial lyrics from LRCLIB (human-made; spellings to prefer, but only lines actually sung in THIS clip, in the order heard):\n"""\n${officialLyrics.slice(0, 6000)}\n"""`
       : '',
     verbatimTranscript
-      ? `\nVerbatim vocal transcript from this exact audio:\n"""\n${verbatimTranscript}\n"""\nReconcile minor mishearings against the web-verified lyrics if provided, while strictly honoring every sung word, ad-lib, repeated hook, or skipped verse in the audio.`
+      ? videoReferenceUsed
+        ? `\nOn-screen lyrics automatically read from the imported video (high-accuracy wording reference):\n"""\n${verbatimTranscript}\n"""\nUse these on-screen video lyrics as your primary wording and spelling reference, while listening closely to the vocals to fix any minor OCR typos, restore any repeated/skipped/ad-lib lines actually sung in the audio, and lock EVERY word precisely to the sung audio timestamps.`
+        : `\nVerbatim vocal transcript from this exact audio:\n"""\n${verbatimTranscript}\n"""\nReconcile minor mishearings against the web-verified lyrics if provided, while strictly honoring every sung word, ad-lib, repeated hook, or skipped verse in the audio.`
       : '\nListen closely to transcribe every sung lyric line accurately, including repeated choruses, ad-libs, contractions, and vocal hooks.',
     '\nTiming rules (karaoke grade — every number is checked against the waveform):',
     `1. All times are SECONDS measured from the first sample of THIS audio file (not the original full song), with millisecond precision (3 decimals, e.g. 12.345), strictly between 0.000 and ${durationSec.toFixed(3)}.`,
@@ -1065,6 +1075,198 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY) });
 });
 
+const VIDEO_LYRICS_DETECT_SCHEMA = {
+  type: 'object',
+  properties: {
+    hasOnScreenLyrics: {
+      type: 'boolean',
+      description: 'True ONLY if multiple actual sung lyric lines/captions appear on screen across the video frames (not just watermarks, usernames, UI chrome, or a single title card).',
+    },
+    confidence: {
+      type: 'number',
+      description: '0..1 confidence that the extracted text represents real sung lyrics displayed in the video.',
+    },
+    detectedTitle: {
+      type: 'string',
+      description: 'Song title shown on screen if clearly visible, otherwise empty string.',
+    },
+    detectedArtist: {
+      type: 'string',
+      description: 'Artist name shown on screen if clearly visible, otherwise empty string.',
+    },
+    reason: {
+      type: 'string',
+      description: 'Short 1-sentence explanation of what text was or was not seen.',
+    },
+    lines: {
+      type: 'array',
+      description: 'Distinct sung lyric lines visible across the tiles, in chronological order.',
+      items: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: 'Exact lyric line read from the frame (exclude watermarks, handles, UI labels).' },
+          approxTimeSec: { type: 'number', description: 'Timestamp in seconds shown in the top-left badge of the tile where this lyric first appears.' },
+        },
+        required: ['text', 'approxTimeSec'],
+      },
+    },
+  },
+  required: ['hasOnScreenLyrics', 'confidence', 'detectedTitle', 'detectedArtist', 'reason', 'lines'],
+} as const;
+
+const VISION_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium'];
+
+// Detect burned-in / on-screen lyrics in compact 2x2 video contact sheets
+app.post('/api/detect-video-lyrics', express.json({ limit: '6mb' }), async (req, res) => {
+  try {
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+      return;
+    }
+
+    const rawFrames = Array.isArray(req.body?.frames) ? req.body.frames : [];
+    const durationSec = Math.max(1, Math.min(7200, Number(req.body?.durationSec) || 60));
+    const languageHint = String(req.body?.languageHint || '').trim().slice(0, 64);
+
+    if (rawFrames.length === 0) {
+      res.json({
+        hasOnScreenLyrics: false,
+        confidence: 0,
+        detectedTitle: '',
+        detectedArtist: '',
+        reason: 'No video frames provided.',
+        lines: [],
+        referenceText: '',
+      });
+      return;
+    }
+
+    const limitedFrames = rawFrames.slice(0, 10);
+    const inputParts: Array<Record<string, unknown>> = [];
+    const sheetDescriptions: string[] = [];
+    let totalBase64Chars = 0;
+
+    for (let i = 0; i < limitedFrames.length; i++) {
+      const f = limitedFrames[i] as { dataUrl?: unknown; times?: unknown };
+      const parsed = parseSafeFrameDataUrl(String(f?.dataUrl || ''));
+      if (!parsed) continue;
+      totalBase64Chars += parsed.data.length;
+      if (totalBase64Chars > 5_000_000) break;
+
+      const timesList = Array.isArray(f?.times)
+        ? f.times.map((t) => Number(t)).filter((n) => Number.isFinite(n)).map((n) => `${n.toFixed(1)}s`).join(', ')
+        : '';
+      sheetDescriptions.push(`Sheet ${inputParts.length + 1}: tiles at [${timesList || 'labeled in image'}]`);
+      inputParts.push({
+        type: 'image',
+        data: parsed.data,
+        mime_type: parsed.mimeType,
+      });
+    }
+
+    if (inputParts.length === 0) {
+      res.json({
+        hasOnScreenLyrics: false,
+        confidence: 0,
+        detectedTitle: '',
+        detectedArtist: '',
+        reason: 'No readable JPEG/WebP frames found.',
+        lines: [],
+        referenceText: '',
+      });
+      return;
+    }
+
+    inputParts.push({
+      type: 'text',
+      text: [
+        `These ${inputParts.length} images are 2x2 contact sheets of chronological frames sampled from a ${durationSec.toFixed(1)}-second video.`,
+        'Each tile has its exact video timestamp in the top-left corner badge.',
+        ...sheetDescriptions,
+        languageHint ? `Expected language hint: "${languageHint}".` : '',
+        '',
+        'Task: Determine if this video displays burned-in / on-screen song LYRICS (captions, karaoke text, kinetic typography).',
+        'Rules:',
+        '1. IGNORE social handles (@user), watermarks, logos, timestamps, "Subscribe / Like / Follow", or software credits.',
+        '2. A single static song title card or artist name is NOT on-screen lyrics — set hasOnScreenLyrics=false (though you may still fill detectedTitle/detectedArtist).',
+        '3. If real sung lyrics appear on screen and change across frames, set hasOnScreenLyrics=true and transcribe EVERY distinct sung lyric line verbatim in chronological order, using the tile timestamp badge for approxTimeSec.',
+        '4. Preserve punctuation, casing, slang, contractions, and original language accurately.',
+        '5. If the same line stays on screen across consecutive tiles, list it only once at its first appearance. Keep repeated choruses that reappear later in the video.',
+        '6. If a line animates word-by-word across consecutive tiles, output the complete line once.',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    });
+
+    const interaction = await withModelFallback(
+      VISION_MODELS,
+      (model) =>
+        runTimedOrThrow(
+          ai.interactions.create({
+            model,
+            system_instruction:
+              'You are a careful video OCR assistant specializing in lyric videos. Distinguish true changing song lyrics from watermarks, titles, or UI clutter. Always output strict JSON matching the schema.',
+            input: inputParts as never,
+            generation_config: { thinking_level: 'low' },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: VIDEO_LYRICS_DETECT_SCHEMA,
+            },
+            store: false,
+          } as never),
+          16_000,
+          `Video lyrics detect (${model})`
+        ),
+      'Video lyrics detect'
+    );
+
+    const rawText = (interaction as { output_text?: string }).output_text || '';
+    let parsed: {
+      hasOnScreenLyrics?: boolean;
+      confidence?: number;
+      detectedTitle?: string;
+      detectedArtist?: string;
+      reason?: string;
+      lines?: Array<{ text?: unknown; approxTimeSec?: unknown }>;
+    } = {};
+    try {
+      parsed = JSON.parse(sanitizeJsonString(rawText));
+    } catch {
+      parsed = {};
+    }
+
+    const lines = normalizeDetectedVideoLyrics(parsed.lines, durationSec);
+    const confidence = Math.max(0, Math.min(1, Number(parsed.confidence) || 0));
+    const hasOnScreenLyrics = shouldUseVideoLyricsAsReference({
+      hasOnScreenLyrics: Boolean(parsed.hasOnScreenLyrics),
+      confidence,
+      lines,
+    });
+
+    res.json({
+      hasOnScreenLyrics,
+      confidence,
+      detectedTitle: String(parsed.detectedTitle || '').trim().slice(0, 140),
+      detectedArtist: String(parsed.detectedArtist || '').trim().slice(0, 140),
+      reason: String(parsed.reason || '').trim().slice(0, 240),
+      lines: hasOnScreenLyrics ? lines : [],
+      referenceText: hasOnScreenLyrics ? formatVideoReferenceLyrics(lines) : '',
+    });
+  } catch (err) {
+    console.warn('Video lyrics detect skipped:', err instanceof Error ? err.message : String(err));
+    res.json({
+      hasOnScreenLyrics: false,
+      confidence: 0,
+      detectedTitle: '',
+      detectedArtist: '',
+      reason: 'Could not scan video frames; falling back to audio transcription.',
+      lines: [],
+      referenceText: '',
+    });
+  }
+});
+
 app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
   try {
     if (!process.env.GEMINI_API_KEY) {
@@ -1087,6 +1289,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     const titleHint = String(req.body.titleHint || '').trim().slice(0, 120) || fileHints.title;
     const artistHint = String(req.body.artistHint || '').trim().slice(0, 120) || fileHints.artist;
     const existingLyrics = String(req.body.existingLyrics || '').trim().slice(0, 15000);
+    const videoReferenceUsed = String(req.body.videoReferenceUsed || '') === 'true';
     const rawEnergyHints = String(req.body.energyHints || '').trim().slice(0, 64000);
     const energySummaryText = buildEnergySummaryText(rawEnergyHints, durationSec);
     const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
@@ -1104,7 +1307,11 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
 
     // Stage 1: High-accuracy verbatim transcript pass with gemini-3.5-transcribe (v1beta)
     let verbatimTranscript = existingLyrics;
-    let stageUsed = existingLyrics ? 'user_lyrics_plus_alignment' : 'gemini_helium_direct';
+    let stageUsed = existingLyrics
+      ? videoReferenceUsed
+        ? 'video_lyrics_ref_plus_alignment'
+        : 'user_lyrics_plus_alignment'
+      : 'gemini_helium_direct';
 
     if (!verbatimTranscript) {
       try {
@@ -1153,6 +1360,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       energySummaryText,
       verbatimTranscript,
       officialLyrics: earlyLrclib?.plainLyrics || undefined,
+      videoReferenceUsed,
     });
 
     const alignmentInteraction = await retryWithFallback(HELIUM_MODELS, 'Lyrics alignment', (model) =>
@@ -1246,6 +1454,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
   const titleHint = String(req.body.titleHint || '').trim().slice(0, 120) || fileHints.title;
   const artistHint = String(req.body.artistHint || '').trim().slice(0, 120) || fileHints.artist;
   const existingLyrics = String(req.body.existingLyrics || '').trim().slice(0, 15000);
+  const videoReferenceUsed = String(req.body.videoReferenceUsed || '') === 'true';
   const rawEnergyHints = String(req.body.energyHints || '').trim().slice(0, 64000);
   const energySummaryText = buildEnergySummaryText(rawEnergyHints, durationSec);
   const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
@@ -1336,13 +1545,19 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
 
     // Stage 1: Verbatim vocal transcription with free-tier gemini-3.5-transcribe (v1beta)
     let verbatimTranscript = existingLyrics;
-    let stageUsed = existingLyrics ? 'user_lyrics_agent_alignment' : 'helium_agent_direct';
+    let stageUsed = existingLyrics
+      ? videoReferenceUsed
+        ? 'video_lyrics_ref_agent_alignment'
+        : 'user_lyrics_agent_alignment'
+      : 'helium_agent_direct';
 
     if (existingLyrics) {
       sendEvent('stage', {
         step: 'transcribe',
         status: 'done',
-        label: 'Using your provided lyrics as reference',
+        label: videoReferenceUsed
+          ? 'Using on-screen video lyrics as reference'
+          : 'Using your provided lyrics as reference',
         progress: 40,
       });
     } else {
@@ -1634,6 +1849,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       verbatimTranscript,
       webVerifiedNotes,
       officialLyrics: earlyLrclib?.plainLyrics || undefined,
+      videoReferenceUsed,
     });
 
     const alignStream = await retryWithFallback(HELIUM_MODELS, 'Stream alignment', (model) =>

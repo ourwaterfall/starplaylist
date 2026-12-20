@@ -37,6 +37,11 @@ import { identifySong, saveSongMatch, type IdentifiedSong, type SongMatchInfo } 
 import { finalizeSyncedLines, type LrclibPayload } from '../utils/syncPipeline';
 import { loadSyncSettings, setAppliedRevealLead } from '../utils/syncSettings';
 import { describeSongMatch } from '../utils/lyricsAgent';
+import { extractVideoContactSheets } from '../utils/videoFrameExtract';
+import {
+  resolveReferenceLyrics,
+  type VideoLyricsDetectionResult,
+} from '../utils/videoLyricsDetect';
 
 interface ImportModalProps {
   open: boolean;
@@ -144,6 +149,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [pendingResult, setPendingResult] = useState<PendingCompletedProject | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [songFoundLabel, setSongFoundLabel] = useState('');
+  const [videoLyricsLabel, setVideoLyricsLabel] = useState('');
 
   useEffect(() => {
     if (thoughtText && thoughtsEndRef.current) {
@@ -201,6 +207,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setPendingResult(null);
     setError(null);
     setSongFoundLabel('');
+    setVideoLyricsLabel('');
   };
 
   const handleClose = () => {
@@ -270,8 +277,48 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setDraftLineCount(0);
     setWordProgress(INITIAL_WORD_PROGRESS);
     setSongFoundLabel('');
+    setVideoLyricsLabel('');
 
     try {
+      // For video imports with no manually pasted lyrics, sample compact 2x2 contact sheets
+      // in parallel with audio extraction so on-screen lyric detection adds almost zero wait.
+      const shouldScanVideoLyrics = isVideoFile && !existingLyrics.trim();
+      const videoScanPromise: Promise<VideoLyricsDetectionResult | null> = shouldScanVideoLyrics
+        ? (async () => {
+            try {
+              const sheets = await extractVideoContactSheets(selectedFile, {
+                maxFrames: 24,
+                signal: controller.signal,
+              });
+              if (controller.signal.aborted || sheets.length === 0) return null;
+              const ocrCtrl = new AbortController();
+              const ocrTimer = window.setTimeout(() => ocrCtrl.abort(), 22_000);
+              const onAbort = () => ocrCtrl.abort();
+              controller.signal.addEventListener('abort', onAbort, { once: true });
+              try {
+                const resp = await fetch('/api/detect-video-lyrics', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                  body: JSON.stringify({
+                    frames: sheets.map((s) => ({ times: s.times, dataUrl: s.dataUrl })),
+                    durationSec: sheets[sheets.length - 1]?.endSec || 60,
+                    languageHint: languageHint.trim() || undefined,
+                  }),
+                  signal: ocrCtrl.signal,
+                });
+                if (!resp.ok) return null;
+                const data = (await resp.json().catch(() => null)) as VideoLyricsDetectionResult | null;
+                return data && typeof data === 'object' ? data : null;
+              } finally {
+                window.clearTimeout(ocrTimer);
+                controller.signal.removeEventListener('abort', onAbort);
+              }
+            } catch {
+              return null;
+            }
+          })()
+        : Promise.resolve(null);
+
       const extracted = await extractAudioAndWaveform(selectedFile, (pct, label) => {
         setProgress(Math.round(pct * 0.22));
         setStageLabel(label);
@@ -289,6 +336,35 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       );
       setProgress(24);
 
+      let videoDetection: VideoLyricsDetectionResult | null = null;
+      if (shouldScanVideoLyrics) {
+        setStageLabel('Checking video frames for on-screen lyrics…');
+        updateStep('transcribe', 'active', 'Scanning video frames for on-screen lyrics…');
+        videoDetection = await videoScanPromise;
+        if (controller.signal.aborted) return;
+      }
+
+      const resolvedRef = resolveReferenceLyrics({
+        userExistingLyrics: existingLyrics,
+        videoDetection,
+      });
+      const usingVideoLyrics = resolvedRef.source === 'video';
+      const effectiveTitleHint = titleHint.trim() || videoDetection?.detectedTitle || '';
+      const effectiveArtistHint = artistHint.trim() || videoDetection?.detectedArtist || '';
+
+      if (shouldScanVideoLyrics) {
+        if (usingVideoLyrics && videoDetection) {
+          const lineCount = videoDetection.lines.length;
+          setVideoLyricsLabel(
+            `Found ${lineCount} on-screen lyric ${lineCount === 1 ? 'line' : 'lines'} in the video — using as reference and verifying against the audio.`
+          );
+          updateStep('transcribe', 'done', `Using ${lineCount} on-screen video lyric lines as reference`);
+        } else {
+          setVideoLyricsLabel('No on-screen lyrics found in the video — generating lyrics from the audio.');
+          updateStep('transcribe', 'pending', 'No on-screen lyrics — transcribing from audio');
+        }
+      }
+
       // AI agent, step 1+2: identify the song (typed hints, Gemini listening, file name, web) and
       // find its real lyrics on LRCLIB, confirmed against a transcript of the audio.
       let agentFound: IdentifiedSong | null = null;
@@ -301,8 +377,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           audio: idBlob,
           durationSec: idClipEnd,
           fileName: selectedFile.name,
-          titleHint: titleHint.trim() || undefined,
-          artistHint: artistHint.trim() || undefined,
+          titleHint: effectiveTitleHint || undefined,
+          artistHint: effectiveArtistHint || undefined,
           languageHint: languageHint.trim() || undefined,
           signal: controller.signal,
         });
@@ -377,15 +453,16 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         form.append('mimeType', mimeType);
         form.append('durationSec', String(chunk.durationSec));
         form.append('fileName', selectedFile.name);
-        const formTitle = titleHint.trim() || agentTitle;
-        const formArtist = artistHint.trim() || agentArtist;
+        const formTitle = effectiveTitleHint || agentTitle;
+        const formArtist = effectiveArtistHint || agentArtist;
         if (formTitle) form.append('titleHint', formTitle);
         if (formArtist) form.append('artistHint', formArtist);
         if (agentLrclib?.id) form.append('lrclibId', String(agentLrclib.id));
         form.append('quality', loadSyncSettings().quality);
         if (languageHint.trim()) form.append('languageHint', languageHint.trim());
-        if (includeExistingLyrics && existingLyrics.trim()) {
-          form.append('existingLyrics', existingLyrics.trim());
+        if (includeExistingLyrics && resolvedRef.lyrics) {
+          form.append('existingLyrics', resolvedRef.lyrics);
+          if (usingVideoLyrics) form.append('videoReferenceUsed', 'true');
         }
         const chunkHints =
           chunks.length > 1
@@ -702,8 +779,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       const newProject: LyricProject = {
         id: createSafeId('proj'),
         ownerId,
-        title: (titleHint.trim() || agentTitle || res.title || fallbackTitle || 'Untitled Track').slice(0, 160),
-        artist: (artistHint.trim() || agentArtist || res.artist || 'Unknown Artist').slice(0, 160),
+        title: (effectiveTitleHint || agentTitle || res.title || fallbackTitle || 'Untitled Track').slice(0, 160),
+        artist: (effectiveArtistHint || agentArtist || res.artist || 'Unknown Artist').slice(0, 160),
         album: (res.album || agentLrclib?.albumName || '').slice(0, 160),
         genre: (res.genre || '').slice(0, 80),
         language: (res.language || languageHint || 'English').slice(0, 64),
@@ -982,6 +1059,16 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+
+            {videoLyricsLabel && (
+              <div
+                data-testid="import-video-lyrics-status"
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-[11.5px] text-[var(--text-primary)]"
+              >
+                <span className="text-[var(--text-muted)]">Video scan: </span>
+                {videoLyricsLabel}
               </div>
             )}
 
