@@ -381,6 +381,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isRiriV2 = style.animationStyle === 'riri-v2';
   const isIlhamV2 = style.animationStyle === 'ilham-v2';
   const isStacked = isRiriV2 || isIlhamV2;
+  // the classic styles drawn by canvasRenderer (kinetic flip, boxed narrow, ...): they alone use
+  // auto-invert, big-word size, text sheen, the bottom symbol and colour pairs as text colours
+  const isStandard = !isIlham && !isRiri && !isFx;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
   const setFractal = (patch: Partial<FractalRidgesSettings>) => setFx({ fractal: { ...fx.fractal, ...patch } });
@@ -1360,7 +1363,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     uses it straight away; Playfair Display stands in until then.
                   </p>
                 )}
-                {!isRiriV2 ? (
+                {!isStacked ? (
                   <>
                     {fxSlider('Float / sway', 'float', 0, 100)}
                     {fxSlider('Text expand', 'expand', 0, 100)}
@@ -1383,7 +1386,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     {fxSlider('Text expand speed', 'expand', 0, 100)}
                     {fxSlider('Zoom in / out', 'zoom', 0, 100)}
                     {fxSlider('Whole-video wave warp', 'warp', 0, 100)}
-                    {fxSlider('HUD & particles', 'hud', 0, 100)}
+                    {fxSlider('Matrix glitch HUD', 'hud', 0, 100)}
                     <div className="space-y-1" key="invertEvery">
                       <div className="flex justify-between text-[11px]">
                         <span className="text-[var(--text-muted)]">White flash phrase</span>
@@ -1425,7 +1428,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 {(
                   <div className="space-y-2 pt-3 border-t border-[var(--border-subtle)]" data-testid="fractal-ridges-section">
                     <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-                      <span>{isStacked ? 'Fractal ridges (big text)' : 'Fractal ridges (colour row)'}</span>
+                      <span>{isIlhamV2 ? 'Fractal ridges (lyrics + big text)' : isRiriV2 ? 'Fractal ridges (big text)' : 'Fractal ridges (colour row)'}</span>
                       <input
                         type="checkbox"
                         aria-label="Fractal ridges on the colour row"
@@ -1459,7 +1462,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         <details className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)]/40" data-testid="fractal-ridges-advanced">
                           <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] text-[var(--text-secondary)]">More ridge settings</summary>
                           <div className="space-y-2 p-2 pt-1">
-                        <div className="grid grid-cols-5 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Ridges blend">
+                        <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Ridges blend">
                           {(['overlay', 'screen', 'add', 'soft-light', 'normal', 'difference'] as const).map((b) => (
                             <button
                               key={b}
@@ -1621,6 +1624,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {!isRiri && (
             <>
 {/* 1. Separate Auto-Invert */}
+{isStandard && (
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
               <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
                 <span>Auto-invert colors</span>
@@ -1660,6 +1664,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               )}
             </div>
+
+            )}
 
             {/* 2. Strobe Flash */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
@@ -1792,7 +1798,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     className="w-full studio-slider"
                   />
                 </div>
-                {!isRiri && (
+                {isStandard && (
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px]">
                     <span className="text-[var(--text-muted)]">Big words</span>
@@ -1850,6 +1856,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     className="w-full studio-slider"
                   />
                 </div>
+                {!isIlham && (
                 <div className="space-y-1">
                   <span className="text-[11px] text-[var(--text-muted)] block">Verse case</span>
                   <select
@@ -1864,8 +1871,10 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     <option value="upper">UPPERCASE</option>
                   </select>
                 </div>
+                )}
               </div>
 
+              {isStandard && (
               <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
                 <span>Soft pearl sheen</span>
                 <input
@@ -1875,6 +1884,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   className="accent-[var(--accent)] w-4 h-4 rounded"
                 />
               </label>
+              )}
               </>
               )}
 
@@ -1890,7 +1900,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </label>
             </div>
 
-            {/* 3. Color Combinations (56) */}
+            {/* 3. Color Combinations (56): the fx styles (ilham v1 glow, riri v2, ilham v2) draw their own colours */}
+            {!isFx && (
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">
@@ -2010,7 +2021,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             </div>
 
-            {!isRiri && (
+            )}
+
+            {isStandard && (
             <>
 {/* 4. Bottom Spinning Symbol Picker */}
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
@@ -2445,7 +2458,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {!isRiri && (
+            {!isRiri && !isFx && (
             <>
 {/* 6. Fractal Warp (Alight Motion–style distortion) */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="fractal-warp-section">

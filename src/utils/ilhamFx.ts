@@ -215,7 +215,15 @@ export function isIlhamFxStyle(id: unknown): id is 'ilham-v1-glow' | 'ilham-v2' 
 export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' | 'ilhamFx'> | null | undefined): IlhamFxSettings {
   const d =
     style?.animationStyle === 'riri-v2' ? RIRI_V2_DEFAULTS : style?.animationStyle === 'ilham-v2' ? ILHAM_V2_NEW_DEFAULTS : ILHAM_V1_GLOW_DEFAULTS;
-  const r = (style?.ilhamFx ?? {}) as Partial<IlhamFxSettings>;
+  let r = (style?.ilhamFx ?? {}) as Partial<IlhamFxSettings>;
+  if (style?.animationStyle === 'ilham-v2') {
+    // Settings saved by the old flower ilham v2 (no HUD key) belong to a different style: start fresh,
+    // keeping only a moving background the user picked.
+    if (r.hud === undefined) r = { bgMediaId: r.bgMediaId, bgMediaKind: r.bgMediaKind, bgMediaName: r.bgMediaName };
+    // The first rebuild saved its ridges switched off; the ridges are part of the look now.
+    const fr = r.fractal as Partial<FractalRidgesSettings> | undefined;
+    if (fr && fr.enabled === false && fr.blend !== 'difference') r = { ...r, fractal: undefined };
+  }
   const hex = (v: unknown, def: string) => (typeof v === 'string' && HEX6.test(v.trim()) ? v.trim().toUpperCase() : def);
   return {
     textColor: hex(r.textColor, d.textColor),
