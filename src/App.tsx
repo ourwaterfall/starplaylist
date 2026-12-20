@@ -2751,8 +2751,10 @@ export default function App() {
           if (confirmed && songArtist) form.append('artistHint', songArtist);
           if (confirmed && lrclib?.id) form.append('lrclibId', String(lrclib.id));
           if (activeProject.language) form.append('languageHint', activeProject.language);
-          // The agent already transcribed the audio: reuse it instead of transcribing twice.
-          if (found.transcript) form.append('existingLyrics', found.transcript.slice(0, 15000));
+          // The agent already transcribed the whole audio: reuse it instead of transcribing twice.
+          // A partial transcript (the identify step's first heard lines) is never sent: as the
+          // reference it made the aligner time only those lines.
+          if (found.transcript && found.transcriptComplete) form.append('existingLyrics', found.transcript.slice(0, 15000));
           if (audio.energyHints) form.append('energyHints', audio.energyHints);
           form.append('quality', loadSyncSettings().quality);
           return form;
