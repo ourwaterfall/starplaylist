@@ -42,8 +42,10 @@ export type LyricAnimationStyle =
   | 'subtitle'
   | 'ilham-v1'
   | 'ilham-v1-glow'
+  /** removed style: old projects draw as ilham v1 glow */
   | 'ilham-v2'
-  | 'riri-v1';
+  | 'riri-v1'
+  | 'riri-v2';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -198,6 +200,16 @@ export interface IlhamFxSettings {
   bgDim: number;
   /** 0-100: how much colour is taken out of the background. */
   bgDesat: number;
+  /** ilham v2: cycle the accent through a colour palette, one colour per phrase (off = accentColor). */
+  palette: boolean;
+  /** ilham v2: every Nth phrase flashes white (white frame, dark text); 0 = never. */
+  invertEvery: number;
+  /** ilham v2: 0-100 wave warp of the text. */
+  warp: number;
+  /** ilham v2: 0-100 zoom in / out of the text block. */
+  zoom: number;
+  /** ilham v2: 0-100 visibility of the HUD (digits, brackets) and particles in the background. */
+  hud: number;
   /** Legacy (the ilham v2 flower was removed): flower type, kept so old projects still load. */
   flower: IlhamFxFlowerKind;
   /** v2: 0-100 flower size. */

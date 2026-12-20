@@ -49,6 +49,27 @@ import { applyTextCase } from './lyrics';
 import { formatCanvasFontStack } from './fonts';
 import { gifFrameAt, gifFramesFor, previewVideoFor } from './movingBackdrop';
 import { renderFractalRidges } from './fractalRidges';
+import {
+  ilhamV2Accent,
+  ilhamV2BigLand,
+  ilhamV2Hud,
+  ilhamV2Inverted,
+  ilhamV2Particles,
+  ilhamV2WaveDx,
+  ilhamV2WordLand,
+  ilhamV2Zoom,
+} from './ilhamV2';
+import {
+  RIRI_V2_BIG_SCALE,
+  RIRI_V2_FONT_H,
+  RIRI_V2_MAX_ROW,
+  RIRI_V2_PITCH,
+  ririV2BigLook,
+  ririV2FrontLook,
+  ririV2LightPools,
+  ririV2Rows,
+  ririV2Tracking,
+} from './ririV2';
 
 export const ILHAM_V1_FONT_STACK = '"Playfair Display", "Bodoni Moda", "Didot", Georgia, serif';
 export const ILHAM_V2_FONT_STACK = '"Mickten", "Berkshire Swash", "Lobster Two", Georgia, cursive';
@@ -176,8 +197,9 @@ function drawBackground(
   s: IlhamFxSettings,
   phraseIndex: number,
   phraseStart: number,
-  v2: boolean
+  kind: 'v1' | 'riri' | 'ilham2'
 ) {
+  const riri = kind !== 'v1';
   const { width: W, height: H, timeSec: t } = o;
   ctx.save();
   ctx.fillStyle = '#05070B';
@@ -213,6 +235,8 @@ function drawBackground(
       if (k < 1) drawCover(ctx, prev.sharp, prev.width, prev.height, W, H, kb + 0.04);
       drawCover(ctx, cur.sharp, cur.width, cur.height, W, H, kb, k);
       drew = true;
+    } else if (riri) {
+      // riri v2 draws its own navy light-pool background (below) unless media was picked
     } else if (videoReady(o.backdropVideo)) {
       drawCover(ctx, o.backdropVideo, o.backdropVideo.videoWidth, o.backdropVideo.videoHeight, W, H, push);
       drew = true;
@@ -228,7 +252,11 @@ function drawBackground(
   } catch {
     drew = false;
   }
-  if (!drew) {
+  if (!drew && kind === 'riri') {
+    drawRiriV2Background(ctx, W, H, t);
+  } else if (!drew && kind === 'ilham2') {
+    drawIlhamV2Background(ctx, W, H, t, s, phraseIndex);
+  } else if (!drew) {
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#141922');
     g.addColorStop(1, '#040507');
@@ -243,6 +271,100 @@ function drawBackground(
   const vig = getVignette(W, H);
   if (vig) ctx.drawImage(vig, 0, 0, W, H);
   ctx.restore();
+}
+
+/** ilham v2 background: black (white on flash phrases) with the HUD and particles in the phrase colour. */
+function drawIlhamV2Background(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, s: IlhamFxSettings, phraseIndex: number) {
+  const inverted = ilhamV2Inverted(phraseIndex, s.invertEvery);
+  ctx.fillStyle = inverted ? '#F3F3F3' : '#020203';
+  ctx.fillRect(0, 0, W, H);
+  const k = clamp01(s.hud / 100);
+  if (k <= 0) return;
+  const acc = rgb(ilhamV2Accent(Math.max(0, phraseIndex), s.palette, s.accentColor));
+  const col = inverted ? rgb('#B8B8B8') : acc;
+  // soft colour haze behind the text
+  if (!inverted) {
+    const g = ctx.createRadialGradient(W / 2, H * 0.48, 0, W / 2, H * 0.48, Math.max(W, H) * 0.6);
+    g.addColorStop(0, css(acc, 0.13 * k));
+    g.addColorStop(1, css(acc, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.save();
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  for (const it of ilhamV2Hud(phraseIndex, t)) {
+    const y = it.y * H;
+    if (it.kind === 'code') {
+      ctx.font = `600 ${(it.size * H).toFixed(1)}px "Cadence Arial", "Arial Narrow", monospace`;
+      if ('letterSpacing' in ctx) (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${(it.size * H * 0.25).toFixed(1)}px`;
+      ctx.filter = `blur(${Math.max(0.8, H * 0.0022).toFixed(2)}px)`;
+      ctx.globalAlpha = it.alpha * 0.32 * k;
+      ctx.fillStyle = css(col);
+      ctx.fillText(it.text, it.x * W, y);
+    } else if (it.kind === 'digit') {
+      ctx.font = `700 ${(it.size * H).toFixed(1)}px "Cadence Arial", "Arial Narrow", monospace`;
+      if ('letterSpacing' in ctx) (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '0px';
+      ctx.filter = `blur(${(H * 0.008).toFixed(2)}px)`;
+      ctx.globalAlpha = it.alpha * 0.3 * k;
+      ctx.fillStyle = css(col);
+      ctx.fillText(it.text, it.x * W, y);
+    } else {
+      ctx.filter = `blur(${Math.max(0.5, H * 0.001).toFixed(2)}px)`;
+      ctx.globalAlpha = it.alpha * 0.3 * k;
+      ctx.strokeStyle = css(col);
+      ctx.lineWidth = Math.max(1, H * 0.002);
+      const x0 = it.x * W;
+      const x1 = x0 + it.size * W;
+      ctx.beginPath();
+      ctx.moveTo(x0, y);
+      ctx.lineTo(x1, y);
+      ctx.moveTo(x1 - H * 0.01, y - H * 0.01);
+      ctx.lineTo(x1, y);
+      ctx.lineTo(x1 - H * 0.01, y + H * 0.01);
+      ctx.stroke();
+    }
+  }
+  if ('letterSpacing' in ctx) (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '0px';
+  ctx.filter = 'none';
+  // particles
+  ctx.globalCompositeOperation = inverted ? 'source-over' : 'lighter';
+  for (const p of ilhamV2Particles(t)) {
+    const r = Math.max(0.8, p.r * H);
+    const x = p.x * W;
+    const y = p.y * H;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 3.5);
+    const pc = inverted ? rgb('#7A7A7A') : mixRgb(acc, WHITE, 0.25);
+    g.addColorStop(0, css(pc, p.alpha * k));
+    g.addColorStop(0.3, css(pc, p.alpha * 0.5 * k));
+    g.addColorStop(1, css(pc, 0));
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r * 3.5, y - r * 3.5, r * 7, r * 7);
+  }
+  ctx.restore();
+}
+
+/** riri v2 background: near-black navy lit by two drifting, breathing blue light pools (ririV2LightPools). */
+function drawRiriV2Background(ctx: CanvasRenderingContext2D, W: number, H: number, t: number) {
+  ctx.fillStyle = '#010307';
+  ctx.fillRect(0, 0, W, H);
+  const diag = Math.hypot(W, H);
+  ctx.globalCompositeOperation = 'lighter';
+  for (const p of ririV2LightPools(t)) {
+    const x = p.x * W;
+    const y = p.y * H;
+    const r = p.r * diag;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const [cr, cg, cb] = p.color;
+    // soft, wide falloff (gaussian-like stops) so no ring or banding shows
+    for (const [k, a] of [[0, 1], [0.2, 0.82], [0.4, 0.52], [0.6, 0.25], [0.8, 0.08], [1, 0]] as const) {
+      g.addColorStop(k, `rgba(${cr},${cg},${cb},${(a * p.a).toFixed(4)})`);
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.globalCompositeOperation = 'source-over';
 }
 
 // ---- text helpers ----------------------------------------------------------------------------
@@ -417,7 +539,41 @@ function drawRidgeHairline(
 
 // ---- glow ------------------------------------------------------------------------------------
 
-function textGlowSettings(s: IlhamFxSettings, v2: boolean) {
+function textGlowSettings(s: IlhamFxSettings, v2: boolean, kind: 'v1' | 'riri' | 'ilham2' = 'v1') {
+  if (kind === 'ilham2') {
+    return {
+      enabled: true,
+      // deep glow: strong coloured bloom from the accent row and landing words
+      radius: 70 + (s.glowSize / 100) * 600,
+      exposure: (s.glow / 100) * 2.6,
+      threshold: 0,
+      thresholdSmooth: 0,
+      repeatEdgePixels: true,
+      colorMode: 'original' as const,
+      glowColor: '#FFFFFF',
+      falloff: 32,
+      saturation: 130,
+      aspect: 0,
+      chromatic: 0,
+    };
+  }
+  if (kind === 'riri') {
+    return {
+      enabled: true,
+      // fitted to the reference: a tight white halo on the front text, a wide soft blue haze on the big copy
+      radius: 50 + (s.glowSize / 100) * 420,
+      exposure: (s.glow / 100) * 1.9,
+      threshold: 0,
+      thresholdSmooth: 0,
+      repeatEdgePixels: true,
+      colorMode: 'original' as const,
+      glowColor: '#FFFFFF',
+      falloff: 40,
+      saturation: 100,
+      aspect: 0,
+      chromatic: 0,
+    };
+  }
   return {
     enabled: true,
     // v1 fitted to the reference's halo profile (added light at 1–180 px from the glyphs).
@@ -636,6 +792,276 @@ function renderV1Text(
   return box;
 }
 
+// ---- riri v2 ---------------------------------------------------------------------------------
+
+/**
+ * The stacked styles (riri v2, ilham v2; see ririV2.ts / ilhamV2.ts): a huge copy of the phrase (front
+ * layout ×2.4 about the frame centre) drawn straight onto the scene, the front text onto `T`, both
+ * feeding the glow layer `G`. riri v2: steel-blue big copy with Fractal Ridges, white front text.
+ * ilham v2: phrase colour palette, landing tint, translucent big copy greying out, zoom, wave warp,
+ * white flash phrases. Returns the front block (frame coordinates).
+ */
+function renderStacked(
+  mode: 'riri' | 'ilham2',
+  S: CanvasRenderingContext2D,
+  T: CanvasRenderingContext2D,
+  G: CanvasRenderingContext2D,
+  o: IlhamFxFrameOptions,
+  s: IlhamFxSettings,
+  line: LyricLine,
+  phraseStart: number,
+  timeLeft: number,
+  phraseIndex: number
+): Box | null {
+  const { width: W, height: H, timeSec: t, style } = o;
+  const il2 = mode === 'ilham2';
+  const toks = fxTokens(line);
+  if (!toks.length) return null;
+  const words = toks.map((k) => displayWord(k, style, 'upper'));
+  const sizeK = Math.max(0.4, Math.min(1.8, (style.normalTextSize ?? 70) / 70));
+  const px = H * RIRI_V2_FONT_H * sizeK;
+  const fontStack = v1FontStack(style);
+  const font = `700 ${px}px ${fontStack}`;
+  const bigPx = px * RIRI_V2_BIG_SCALE;
+  const bigFont = `600 ${bigPx}px ${fontStack}`;
+  const age = t - phraseStart;
+  const ls = ririV2Tracking(age, s.expand) * px;
+  // wrap once per phrase (stable rows, never re-wraps mid-phrase)
+  const life = Number.isFinite(timeLeft) ? age + Math.max(0, timeLeft) : age + 3;
+  const lsEnd = ririV2Tracking(Math.min(life, 1.5), s.expand) * px;
+  T.setTransform(1, 0, 0, 1, 0, 0);
+  T.font = font;
+  T.textAlign = 'left';
+  T.textBaseline = 'alphabetic';
+  setSpacing0(T);
+  const widths = words.map((w) => trackedWidth(kernedAdvances(T, font, w), lsEnd));
+  const spaceW = T.measureText(' ').width + lsEnd * 2;
+  const rows = ririV2Rows(widths, spaceW, px, W * RIRI_V2_MAX_ROW);
+  const pitch = px * RIRI_V2_PITCH;
+  const capH = px * 0.71;
+  const vPos = (style.verticalPosition ?? 50) / 50;
+  const cy = H * 0.5 * vPos;
+  const cx = W / 2;
+  const SC = RIRI_V2_BIG_SCALE;
+  const inverted = il2 && ilhamV2Inverted(phraseIndex, s.invertEvery);
+  const phraseAccent = rgb(il2 ? ilhamV2Accent(phraseIndex, s.palette, s.accentColor) : s.accentColor);
+  const textC = inverted ? rgb('#141414') : rgb(s.textColor);
+  const grey = mixRgb(textC, BLACK, 0.45);
+  const accent = phraseAccent;
+  const exitAlpha = fxFadeOutAlpha(timeLeft, s.fadeOut);
+  const zoom = il2 ? ilhamV2Zoom(age, phraseIndex, s.zoom) : 1;
+  const box: Box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+  const bigBox: Box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+  let newestWord = -Infinity;
+  for (const k of toks) if (k.start <= t) newestWord = Math.max(newestWord, k.start);
+
+  const B = layer('fx-riri-big', W, H);
+  const b = B?.getContext('2d') ?? null;
+  // zoom about the frame centre (both layers), applied as a canvas transform
+  const zt: [number, number, number, number, number, number] = [zoom, 0, 0, zoom, cx - cx * zoom, cy - cy * zoom];
+  if (b) {
+    b.setTransform(1, 0, 0, 1, 0, 0);
+    b.clearRect(0, 0, W, H);
+    b.setTransform(...zt);
+    b.font = bigFont;
+    b.textAlign = 'left';
+    b.textBaseline = 'alphabetic';
+    setSpacing0(b);
+  }
+  T.setTransform(...zt);
+  G.setTransform(...zt);
+  G.font = font;
+  G.textAlign = 'left';
+  G.textBaseline = 'alphabetic';
+  setSpacing0(G);
+
+  const n = rows.length;
+  rows.forEach((row, ri) => {
+    const txt = row.map((i) => words[i]).join(' ');
+    const chars = Array.from(txt);
+    const adv = kernedAdvances(T, font, txt);
+    const bigAdv = b ? kernedAdvances(b, bigFont, txt) : adv;
+    const total = trackedWidth(adv, ls);
+    const left = cx - total / 2;
+    const baseY = cy - ((n - 1) * pitch) / 2 + ri * pitch + capH / 2;
+    box.left = Math.min(box.left, left);
+    box.right = Math.max(box.right, left + total);
+    box.top = Math.min(box.top, baseY - capH);
+    box.bottom = Math.max(box.bottom, baseY);
+    const bigBase = cy + (baseY - cy) * SC;
+    const accentRow = il2 && (n === 1 || ri === 1);
+    const owner: number[] = [];
+    row.forEach((wi, k) => {
+      for (let j = 0; j < Array.from(words[wi]).length; j++) owner.push(wi);
+      if (k < row.length - 1) owner.push(-1);
+    });
+    let x = left;
+    for (let i = 0; i < chars.length; i++) {
+      const wi = owner[i];
+      if (wi >= 0 && chars[i] !== ' ') {
+        const wAge = t - toks[wi].start;
+        let a: number;
+        let col: Rgb;
+        let glowA: number;
+        let glowCol: Rgb;
+        if (il2) {
+          const wl = ilhamV2WordLand(wAge);
+          a = wl.alpha * exitAlpha;
+          const final = accentRow && !inverted ? accent : textC;
+          col = inverted ? textC : mixRgb(mixRgb(accent, WHITE, 0.35), final, wl.settle);
+          glowCol = inverted ? textC : accentRow ? accent : mixRgb(accent, WHITE, wl.settle);
+          glowA = a * (accentRow ? 0.95 : 0.25 + 0.6 * wl.glow) * (inverted ? 0.06 : 1);
+        } else {
+          const fl = ririV2FrontLook(wAge);
+          a = fl.alpha * exitAlpha;
+          col = mixRgb(grey, textC, fl.color);
+          glowCol = col;
+          glowA = a * 0.6;
+        }
+        if (a > 0.003) {
+          T.globalAlpha = a;
+          T.fillStyle = css(col);
+          T.fillText(chars[i], x, baseY);
+          G.globalAlpha = clamp01(glowA);
+          G.fillStyle = css(glowCol);
+          G.fillText(chars[i], x, baseY);
+        }
+        let ba: number;
+        let bcol: Rgb;
+        if (il2) {
+          const bl = ilhamV2BigLand(wAge);
+          ba = bl.alpha * exitAlpha;
+          const greyC = inverted ? rgb('#9A9A9A') : rgb('#5E5E62');
+          bcol = mixRgb(inverted ? greyC : deepen(accent), greyC, bl.grey);
+        } else {
+          const bl = ririV2BigLook(wAge);
+          ba = bl.alpha * exitAlpha;
+          bcol = mixRgb(BLACK, accent, Math.min(1.3, 0.72 * bl.gain));
+        }
+        if (b && ba > 0.003) {
+          const fx = x + adv[i] / 2;
+          // the reference's big face is lighter but as wide as the scaled front glyphs: stretch to ~95 %
+          const hs = bigAdv[i] > 0 ? Math.max(0.9, Math.min(1.3, (adv[i] * SC * 0.95) / bigAdv[i])) : 1;
+          const bx = cx + (fx - cx) * SC - (bigAdv[i] * hs) / 2;
+          b.globalAlpha = ba;
+          b.fillStyle = css(bcol);
+          b.save();
+          b.translate(bx, bigBase);
+          if (hs !== 1) b.scale(hs, 1);
+          b.fillText(chars[i], 0, 0);
+          b.restore();
+          bigBox.left = Math.min(bigBox.left, bx);
+          bigBox.right = Math.max(bigBox.right, bx + bigAdv[i] * hs);
+          bigBox.top = Math.min(bigBox.top, bigBase - bigPx * 0.95);
+          bigBox.bottom = Math.max(bigBox.bottom, bigBase + bigPx * 0.08);
+        }
+      }
+      x += adv[i] + ls;
+    }
+  });
+  T.globalAlpha = 1;
+  G.globalAlpha = 1;
+  T.setTransform(1, 0, 0, 1, 0, 0);
+  G.setTransform(1, 0, 0, 1, 0, 0);
+  if (b) b.setTransform(1, 0, 0, 1, 0, 0);
+  const zmap = (bx: Box): Box => ({
+    left: cx + (bx.left - cx) * zoom,
+    right: cx + (bx.right - cx) * zoom,
+    top: cy + (bx.top - cy) * zoom,
+    bottom: cy + (bx.bottom - cy) * zoom,
+  });
+  const fbox = zmap(box);
+
+  // ilham v2 wave warp: horizontal ripple of the front text (and its glow), strip by strip.
+  if (il2 && s.warp > 0 && fbox.right > fbox.left) {
+    const wordAge = Number.isFinite(newestWord) ? t - newestWord : 10;
+    const zpx = px * zoom;
+    const y0 = Math.max(0, Math.floor(fbox.top - zpx * 0.6));
+    const y1 = Math.min(H, Math.ceil(fbox.bottom + zpx * 0.4));
+    const x0 = Math.max(0, Math.floor(fbox.left - zpx));
+    const x1 = Math.min(W, Math.ceil(fbox.right + zpx));
+    const ww = x1 - x0;
+    const hh = y1 - y0;
+    if (ww > 2 && hh > 2) {
+      for (const [src, name] of [[T, 'fx-warp-t'], [G, 'fx-warp-g']] as const) {
+        const tmp = layer(name, ww, hh);
+        const tc = tmp?.getContext('2d');
+        if (!tmp || !tc) continue;
+        tc.setTransform(1, 0, 0, 1, 0, 0);
+        tc.globalCompositeOperation = 'copy';
+        tc.drawImage(src.canvas, x0, y0, ww, hh, 0, 0, ww, hh);
+        tc.globalCompositeOperation = 'source-over';
+        src.clearRect(x0, y0, ww, hh);
+        const strip = Math.max(1, Math.round(H / 540));
+        for (let yy = 0; yy < hh; yy += strip) {
+          const dx = ilhamV2WaveDx((yy + y0 - fbox.top) / zpx, t, wordAge, s.warp) * zpx;
+          src.drawImage(tmp, 0, yy, ww, strip, x0 + dx, y0 + yy, ww, strip);
+        }
+      }
+    }
+  }
+
+  if (b && B && bigBox.right > bigBox.left) {
+    const zb = zmap(bigBox);
+    const zbig = bigPx * zoom;
+    // Fractal Ridges flowing through the big letters (same field maths as ilham v1).
+    const fr = s.fractal;
+    const bx0 = Math.max(0, Math.floor(zb.left - zbig * 0.1));
+    const by0 = Math.max(0, Math.floor(zb.top - zbig * 0.1));
+    const bw = Math.min(W, Math.ceil(zb.right + zbig * 0.1)) - bx0;
+    const bh = Math.min(H, Math.ceil(zb.bottom + zbig * 0.1)) - by0;
+    if (fr.enabled && fr.opacity > 0 && bw > 2 && bh > 2) {
+      const noise = renderFractalRidges(bx0, by0, bw, bh, H, t, fr);
+      const M = noise ? layer('fx-riri-ridges', bw, bh) : null;
+      const m = M?.getContext('2d');
+      if (noise && M && m) {
+        m.setTransform(1, 0, 0, 1, 0, 0);
+        m.globalCompositeOperation = 'copy';
+        m.globalAlpha = 1;
+        m.drawImage(noise, 0, 0, bw, bh);
+        m.globalCompositeOperation = 'destination-in';
+        m.drawImage(B, bx0, by0, bw, bh, 0, 0, bw, bh);
+        m.globalCompositeOperation = 'source-over';
+        b.save();
+        b.globalCompositeOperation = fr.blend === 'add' ? 'lighter' : fr.blend === 'normal' ? 'source-atop' : fr.blend;
+        b.globalAlpha = clamp01(fr.opacity / 100);
+        b.drawImage(M, bx0, by0);
+        if (fr.blend === 'add' || fr.blend === 'screen') {
+          b.filter = `blur(${Math.max(1, zbig * 0.03).toFixed(2)}px)`;
+          b.globalAlpha = clamp01(fr.opacity / 100) * 0.5;
+          b.globalCompositeOperation = 'lighter';
+          b.drawImage(M, bx0, by0);
+          b.filter = 'none';
+        }
+        b.restore();
+      }
+    }
+    // big copy onto the scene with depth blur (ilham v2: a soft horizontal smear like the reference)
+    S.save();
+    S.globalAlpha = 1;
+    if (il2) {
+      const sm = Math.max(1, zbig * 0.012);
+      S.filter = `blur(${(zbig * 0.006).toFixed(2)}px)`;
+      for (const [off, al] of [[-sm, 0.35], [0, 0.5], [sm, 0.35]] as const) {
+        S.globalAlpha = al;
+        S.drawImage(B, off, 0);
+      }
+    } else {
+      S.filter = `blur(${Math.max(0.5, zbig * 0.004).toFixed(2)}px)`;
+      S.drawImage(B, 0, 0);
+    }
+    S.filter = 'none';
+    S.restore();
+    if (!inverted) {
+      G.save();
+      G.globalAlpha = il2 ? 0.1 : 0.14;
+      G.drawImage(B, 0, 0);
+      G.restore();
+    }
+  }
+  return fbox;
+}
+
 function v1FontStack(style: LyricStyleConfig): string {
   const fam = style.fontFamily || 'Playfair Display';
   if (fam === 'Playfair Display' && !style.customFontFamily) return ILHAM_V1_FONT_STACK;
@@ -835,7 +1261,10 @@ function drawCardHomography(ctx: CanvasRenderingContext2D, src: HTMLCanvasElemen
 
 export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
   const { ctx, width: W, height: H, timeSec: t, lyrics, style } = o;
-  const v2 = style.animationStyle === 'ilham-v2';
+  // ilham v2 was rebuilt as a stacked style (the old flower/Mickten v2 renderer is no longer used).
+  const v2 = false;
+  const riri = style.animationStyle === 'riri-v2';
+  const il2 = style.animationStyle === 'ilham-v2';
   const s = ilhamFxSettings(style);
   const phrase = findFxPhrase(lyrics, t);
   const line = phrase.visible && phrase.lineIndex >= 0 ? lyrics[phrase.lineIndex] : null;
@@ -857,10 +1286,20 @@ export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
   tctx.clearRect(0, 0, W, H);
   gctx.clearRect(0, 0, W, H);
 
-  drawBackground(sctx, o, s, phrase.lineIndex, phrase.start, v2);
+  drawBackground(sctx, o, s, phrase.lineIndex, phrase.start, riri ? 'riri' : il2 ? 'ilham2' : 'v1');
 
   let block: Box | null = null;
-  if (!v2) {
+  if (riri || il2) {
+    if (line) {
+      try {
+        block = renderStacked(riri ? 'riri' : 'ilham2', sctx, tctx, gctx, o, s, line, phrase.start, phrase.timeLeft, phrase.lineIndex);
+        // ilham v2's name tag sits well clear of the text (reference: ~0.06 H under the last row)
+        if (il2 && block) block = { ...block, bottom: block.bottom + H * 0.055 };
+      } catch {
+        block = null;
+      }
+    }
+  } else if (!v2) {
     if (line) {
       try {
         block = renderV1Text(tctx, gctx, o, s, line, phrase.start, phrase.timeLeft, phrase.lineIndex);
@@ -931,7 +1370,7 @@ export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
   // text over the scene, then the glow in linear light
   sctx.drawImage(T, 0, 0);
   const fade = o.clipFades ? fxIntroFade(t) * (o.durationSec && o.durationSec > 1 ? clamp01((o.durationSec - t) / 0.5) : 1) : 1;
-  const glow = textGlowSettings(s, v2);
+  const glow = textGlowSettings(s, v2, riri ? 'riri' : il2 ? 'ilham2' : 'v1');
   applyDeepGlowToCanvas(ctx, W, H, S, glow, { glowSource: G, blackFlashAlpha: 1 - fade });
 
   if ((style.watermarkText ?? '').trim()) {
