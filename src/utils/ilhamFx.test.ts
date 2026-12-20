@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import {
   balanceRows,
   findFxPhrase,
+  clampFadeOut,
+  FX_EXIT_SEC,
   flowerPose,
+  fxFadeOutAlpha,
+  V1_FADE_OUT_DEFAULT,
+  V1_TRACK,
+  v1ExpandIn,
+  v1FloatPose,
+  V1_FLOAT,
   fxRidgesAt,
   fxTokens,
   ilhamFxSettings,
@@ -33,6 +41,9 @@ import {
   ridgedValue,
   ridgesEvolution,
   ridgesPixel,
+  ridgesContrast,
+  ridgesCut,
+  ridgesOffset,
 } from './fractalRidges.ts';
 import { loopFrameIndex, loopTime, movingBackdropKind } from './movingBackdrop.ts';
 import type { LyricLine } from '../types/studio';
@@ -85,23 +96,85 @@ test('v2 wraps like the reference: row count from length, even and bottom-heavy 
   assert.deepEqual(wrapRows(['a', 'b', 'c'], (s) => s.length * 10, 35), [[0, 1], [2]]);
 });
 
-test('letter spacing expands smoothly, fast then creeping, and bursts on exit (fitted to the reference)', () => {
+test('letter spacing: smooth eased start, then a still hold, then the exit spread (no constant creep)', () => {
   const at = (a: number) => v1Tracking(a, 60);
   assert.ok(Math.abs(at(0) + 0.07) < 1e-9);
-  // monotonic, no jumps
+  // monotonic, no jumps, smooth start (tiny first-frame step)
   let prev = at(0);
-  for (let a = 0.02; a < 6; a += 0.02) {
+  for (let a = 0.01; a < 6; a += 0.01) {
     const v = at(a);
     assert.ok(v >= prev - 1e-12, `tracking shrank at ${a}`);
-    assert.ok(v - prev < 0.01, `tracking jumped at ${a}`);
+    assert.ok(v - prev < 0.006, `tracking jumped at ${a}`);
     prev = v;
   }
-  // fitted points (row widths frame by frame in the reference): ~0.07 em at 0.93 s, ~0.14 em at 1.93 s
-  assert.ok(Math.abs(at(0.93) - 0.07) < 0.012);
-  assert.ok(Math.abs(at(1.93) - 0.14) < 0.012);
-  assert.ok(v1Tracking(1, 60, 0.03) > at(1) + 0.05, 'exit spreads the letters');
-  assert.equal(v1Tracking(1, 60, 1), at(1), 'no spread before the exit window');
+  assert.ok(at(1 / 30) - at(0) < 0.002, 'eases in: the first frame barely moves');
+  // mid-way it is opening fast, then it settles
+  assert.ok(at(0.4) - at(0.3) > 0.012, 'opening in the first half second');
+  assert.ok(Math.abs(at(V1_TRACK.inSec) - (V1_TRACK.base + V1_TRACK.amount)) < 1e-9, 'reaches the plateau');
+  // hold: perfectly still between the opening and the exit window
+  assert.equal(at(1.5), at(3));
+  assert.equal(at(V1_TRACK.inSec + 0.01), at(5));
+  // slope ~0 entering the hold (no kink)
+  assert.ok(at(V1_TRACK.inSec) - at(V1_TRACK.inSec - 1 / 30) < 0.001);
+  assert.equal(v1ExpandIn(-1), 0);
+  assert.equal(v1ExpandIn(10), 1);
+  // exit: spreads again, accelerating into the cut
+  assert.equal(v1Tracking(3, 60, FX_EXIT_SEC + 0.01), at(3), 'no spread before the exit window');
+  const e1 = v1Tracking(3, 60, 0.3) - at(3);
+  const e2 = v1Tracking(3, 60, 0.15) - at(3);
+  const e3 = v1Tracking(3, 60, 0.0) - at(3);
+  assert.ok(e1 >= 0 && e2 > e1 && e3 > e2 && e3 - e2 > e2 - e1, 'exit spread accelerates');
+  assert.ok(Math.abs(e3 - 0.1) < 1e-9);
   assert.equal(v1Tracking(1, 0), 0, 'expand 0 = no tracking change');
+});
+
+test('fade out: 0–0.8 s range clamps, 0 is a hard cut, default matches the reference', () => {
+  assert.equal(clampFadeOut(-1), 0);
+  assert.equal(clampFadeOut(5), 0.8);
+  assert.equal(clampFadeOut('x' as never), V1_FADE_OUT_DEFAULT);
+  assert.equal(clampFadeOut(0.333), 0.33);
+  assert.equal(ILHAM_V1_GLOW_DEFAULTS.fadeOut, 0.3);
+  assert.equal(ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fadeOut: 2 } }).fadeOut, 0.8);
+  assert.equal(ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fadeOut: -3 } }).fadeOut, 0);
+  // curve
+  assert.equal(fxFadeOutAlpha(Infinity, 0.3), 1);
+  assert.equal(fxFadeOutAlpha(0.5, 0.3), 1, 'not fading before the window');
+  assert.equal(fxFadeOutAlpha(0, 0.3), 0);
+  assert.ok(Math.abs(fxFadeOutAlpha(0.15, 0.3) - 0.5) < 1e-9);
+  assert.equal(fxFadeOutAlpha(0.01, 0), 1, '0 s = hard cut: fully visible until gone');
+  assert.equal(fxFadeOutAlpha(0.7, 0.8) < 1, true);
+  let prev = 1;
+  for (let tl = 0.8; tl >= 0; tl -= 0.01) {
+    const a = fxFadeOutAlpha(tl, 0.8);
+    assert.ok(a <= prev + 1e-12);
+    prev = a;
+  }
+});
+
+test('float / sway: measured bob, drift and tilt, smooth, 0 = still', () => {
+  assert.deepEqual(v1FloatPose(3.2, 0), { dx: 0, dy: 0, rot: 0 });
+  let maxY = 0, maxX = 0, maxR = 0;
+  let prev = v1FloatPose(0, 50);
+  for (let t = 1 / 30; t < 20; t += 1 / 30) {
+    const p = v1FloatPose(t, 50);
+    maxY = Math.max(maxY, Math.abs(p.dy));
+    maxX = Math.max(maxX, Math.abs(p.dx));
+    maxR = Math.max(maxR, Math.abs(p.rot));
+    // per-frame steps stay small (no jitter / jumps)
+    assert.ok(Math.abs(p.dy - prev.dy) * 720 < 2.6, `bob step at ${t}`);
+    assert.ok(Math.abs(p.dx - prev.dx) * 720 < 1.1, `drift step at ${t}`);
+    prev = p;
+  }
+  // reference at 720p: ±9.7 px bob, ±4.7 px drift, ±0.68° tilt
+  assert.ok(Math.abs(maxY * 720 - 9.73) < 0.2, `bob ${maxY * 720}`);
+  assert.ok(Math.abs(maxX * 720 - 4.69) < 0.2, `drift ${maxX * 720}`);
+  assert.ok(Math.abs((maxR * 180) / Math.PI - 0.678) < 0.02);
+  // sways, not just up and down: the three periods differ
+  assert.ok(Math.abs(V1_FLOAT.x.period - V1_FLOAT.y.period) > 0.1 && V1_FLOAT.rot.period > V1_FLOAT.y.period * 2);
+  // amount scales linearly
+  assert.ok(Math.abs(v1FloatPose(1.3, 100).dy - 2 * v1FloatPose(1.3, 50).dy) < 1e-12);
+  assert.equal(ILHAM_V1_GLOW_DEFAULTS.float, 50);
+  assert.equal(ILHAM_V2_DEFAULTS.float, 0);
 });
 
 test('word looks: top row lands tinted and turns white fast, colour row brightens slower, v2 grey → white', () => {
@@ -132,7 +205,7 @@ test('phrases: last started line is shown, exits quickly before the next, holds 
   assert.ok(Math.abs(toks[2].start - 1) < 1e-9);
 });
 
-test('flower pose (v2) sits right of centre, fades in, mirrors left', () => {
+test('legacy flower pose (flower no longer drawn in v2) still resolves for old projects', () => {
   const s = ilhamFxSettings({ animationStyle: 'ilham-v2', ilhamFx: {} });
   const f = flowerPose(0, 5, s, 16 / 9, 1);
   assert.ok(Math.abs(f.cx - 0.705) < 0.01 && Math.abs(f.cy - 0.5) < 0.02);
@@ -185,7 +258,8 @@ test('settings: defaults per style, clamping, presets select both styles', () =>
   assert.equal(v1.aspectRatio, '16:9');
   const v2 = presetDefaults('ilham-v2');
   assert.equal(v2.fontFamily, 'Mickten', 'Mickten is the v2 default (Berkshire Swash is the fallback stack)');
-  assert.equal(v2.ilhamFx?.flower, 'lily');
+  assert.equal(v2.ilhamFx?.flower, undefined, 'ilham v2 has no flower any more');
+  assert.equal(ILHAM_V1_GLOW_DEFAULTS.ridges, 0, 'glass seams (read as flashes) are off by default');
 });
 
 test('v2 motion: continuous, bounded, deterministic, two measured beats', () => {
@@ -263,6 +337,43 @@ test('fractal ridges: deterministic, octaves add detail, masked by the text alph
   assert.deepEqual(sample(0), sample(1));
   assert.deepEqual(sample(40), sample(9));
   // evolution advances with media time and seed
+  // continuous animation: evolution and offset drift advance every frame by the same small step
+  // (no reseeding, no time quantisation), so consecutive frames are close and never identical
+  {
+    const field = (t: number) => {
+      const z = ridgesEvolution(s, t);
+      const vals: number[] = [];
+      for (let j = 0; j < 10; j++) for (let i = 0; i < 40; i++) {
+        const [nx, ny] = ridgeCoords(300 + i * 16, 350 + j * 6, 720, s, t);
+        vals.push(ridgesContrast(ridgedValue(nx, ny, z, s.octaves, 2 / s.intensity), ridgesCut(s)));
+      }
+      return vals;
+    };
+    const diff = (a: number[], b: number[]) => a.reduce((acc, v, i) => acc + Math.abs(v - b[i]), 0) / a.length;
+    const steps: number[] = [];
+    let prev = field(3);
+    for (let f = 1; f <= 24; f++) {
+      const cur = field(3 + f / 30);
+      steps.push(diff(prev, cur));
+      prev = cur;
+    }
+    const mean = steps.reduce((a, b) => a + b, 0) / steps.length;
+    for (const d of steps) {
+      assert.ok(d > 0.0005, 'moves every frame');
+      assert.ok(d < 0.06, `no flash between frames (${d})`);
+      assert.ok(d < mean * 3, 'no frame-to-frame spikes');
+    }
+    // a frame a second later has clearly moved on
+    assert.ok(diff(field(3), field(4)) > mean * 4);
+    const [ox0] = ridgesOffset(s, 0);
+    const [ox1] = ridgesOffset(s, 1);
+    assert.ok(Math.abs(ox1 - ox0 - s.driftX * 0.01) < 1e-12, 'offset drifts at driftX per second');
+    // visible: a good share of the glyph area is lit white, with dark valleys between
+    const f = field(3);
+    assert.ok(f.filter((v) => v > 0.35).length / f.length > 0.08, 'white ridges show');
+    assert.ok(f.filter((v) => v < 0.1).length / f.length > 0.12, 'valleys stay dark');
+    assert.equal(s.color2, '#FFFFFF');
+  }
   assert.ok(ridgesEvolution({ ...s, evolutionSpeed: 1.4 }, 2) - ridgesEvolution({ ...s, evolutionSpeed: 1.4 }, 1) - 1.4 < 1e-9);
   assert.notEqual(ridgesEvolution({ ...s, seed: 1 }, 0), ridgesEvolution(s, 0));
   // alpha mask: outside the glyph nothing shows, inside it is the colour mix

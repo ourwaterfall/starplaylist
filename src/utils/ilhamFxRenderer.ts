@@ -1,17 +1,17 @@
 /**
- * Renderer for "ilham v1 glow" and "ilham v2 flower" (logic and measurements in ilhamFx.ts).
+ * Renderer for "ilham v1 glow" and "ilham v2" (logic and measurements in ilhamFx.ts).
  *
  * Frame pipeline (identical in the live preview and the export; everything is a pure function of
  * the media time):
  *  1. Background: the imported video or the user's photos (cover-fit, slow push-in, photos change
  *     per phrase with a short cross-fade), desaturated, darkened and cooled, plus a vignette.
  *  2. Lyrics into a transparent text layer, and a second "glow source" layer that says how much
- *     each word glows (v1: the coloured bottom row glows hardest, as in the reference).
- *  3. v1: procedural fractal ridges sliced through both layers (CPU, only inside the thin seam).
- *     v2: the text card is projected in 3D (perspective strips) so it bends and turns; the flower
- *     is warped (two-pass wave warp) and also feeds the glow.
- *  4. The Deep Glow engine adds the lyric / flower bloom in linear light (WebGL2; Canvas 2D
- *     fallback), then the watermark and the clip fades.
+ *     each word glows (v1: the coloured bottom row glows hardest, as in the reference). v1's colour
+ *     row carries the Fractal Ridges (WebGL2, Canvas 2D fallback) masked to its glyphs.
+ *  3. v1: optional glass seams, then the measured float / sway moves both layers together.
+ *     v2: the text card is projected in 3D (perspective strips) so it bends and turns.
+ *  4. The Deep Glow engine adds the lyric bloom in linear light (WebGL2; Canvas 2D fallback),
+ *     then the watermark and the clip fades. Phrase exits fade text + glow over `fadeOut`.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import type { PreparedPhoto } from './photoBackdrop';
@@ -20,7 +20,6 @@ import {
   capitalizeFirst,
   capitalizeRowStarts,
   findFxPhrase,
-  flowerPose,
   fxIntroFade,
   fxRidgesAt,
   fxTokens,
@@ -30,7 +29,8 @@ import {
   ridgedFbm,
   splitV1Rows,
   v1BottomWordLook,
-  v1ExitAlpha,
+  fxFadeOutAlpha,
+  v1FloatPose,
   v1Particles,
   v1TopWordLook,
   v1Tracking,
@@ -42,7 +42,6 @@ import {
   type FxToken,
   type IlhamFxSettings,
 } from './ilhamFx';
-import { getFlowerSprite } from './ilhamFlower';
 import { applyDeepGlowToCanvas } from './deepGlow';
 import { drawStyleWatermark } from './watermark';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
@@ -498,7 +497,7 @@ function renderV1Text(
   const accent = rgb(s.accentColor);
   const deep = deepen(accent);
   const textC = rgb(s.textColor);
-  const exitAlpha = v1ExitAlpha(timeLeft);
+  const exitAlpha = fxFadeOutAlpha(timeLeft, s.fadeOut);
   const box: Box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
   const R2 = layer('fx-row2', W, H);
   const r2 = R2?.getContext('2d') ?? null;
@@ -536,7 +535,7 @@ function renderV1Text(
       const look = bottomRow ? v1BottomWordLook(wAge) : v1TopWordLook(wAge);
       if (look.alpha > 0.003) {
         // The colour row's own fill stays a little deeper than the accent: the fractal ridges light it up.
-        const col = bottomRow ? mixRgb(deep, accent, look.color * (s.fractal.enabled ? 0.6 : 1)) : mixRgb(accent, textC, look.color);
+        const col = bottomRow ? mixRgb(deep, accent, look.color * (s.fractal.enabled ? 0.42 : 1)) : mixRgb(accent, textC, look.color);
         const a = look.alpha * exitAlpha;
         const blurPx = look.blur * px * 0.05;
         // text
@@ -681,7 +680,7 @@ function renderV2Card(
   line: LyricLine,
   lineIndex: number,
   phraseStart: number,
-  exitT: number
+  timeLeft: number
 ): CardLayout | null {
   const { width: W, height: H, timeSec: t, style } = o;
   const toks = fxTokens(line);
@@ -722,7 +721,8 @@ function renderV2Card(
   if (!c || !g) return null;
   const textC = rgb(s.textColor);
   const grey = mixRgb(textC, { r: 128, g: 128, b: 132 }, 0.55);
-  const exitAlpha = 1 - clamp01(exitT);
+  const exitAlpha = fxFadeOutAlpha(timeLeft, s.fadeOut);
+  const exitT = 1 - exitAlpha;
   for (const k of [c, g]) {
     k.setTransform(1, 0, 0, 1, 0, 0);
     k.clearRect(0, 0, cw, ch);
@@ -822,72 +822,6 @@ function drawCardHomography(ctx: CanvasRenderingContext2D, src: HTMLCanvasElemen
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
-/** Two-pass wave warp of the flower sprite (horizontal then vertical slices). */
-function warpFlower(src: HTMLCanvasElement, time: number, amount: number, key: string): HTMLCanvasElement {
-  if (amount <= 0.01) return src;
-  const w = src.width;
-  const h = src.height;
-  const A = layer(`fx-fw-a-${key}`, w, h);
-  const B = layer(`fx-fw-b-${key}`, w, h);
-  if (!A || !B) return src;
-  const a = A.getContext('2d');
-  const b = B.getContext('2d');
-  if (!a || !b) return src;
-  const amp = w * 0.022 * amount;
-  const bands = 48;
-  a.setTransform(1, 0, 0, 1, 0, 0);
-  a.clearRect(0, 0, w, h);
-  for (let i = 0; i < bands; i++) {
-    const y0 = (i / bands) * h;
-    const bh = h / bands + 0.6;
-    const yn = (i + 0.5) / bands;
-    const r = Math.abs(yn - 0.5) * 2; // stronger towards the petal tips
-    const dx = amp * (0.35 + r) * (Math.sin(yn * 7.1 + time * 2.3) * 0.65 + Math.sin(yn * 15.3 - time * 3.1) * 0.35);
-    a.drawImage(src, 0, y0, w, bh, dx, y0, w, bh);
-  }
-  b.setTransform(1, 0, 0, 1, 0, 0);
-  b.clearRect(0, 0, w, h);
-  for (let i = 0; i < bands; i++) {
-    const x0 = (i / bands) * w;
-    const bw = w / bands + 0.6;
-    const xn = (i + 0.5) / bands;
-    const r = Math.abs(xn - 0.5) * 2;
-    const dy = amp * (0.35 + r) * (Math.sin(xn * 6.3 - time * 2.0 + 1.1) * 0.65 + Math.sin(xn * 13.7 + time * 2.7) * 0.35);
-    b.drawImage(A, x0, 0, bw, h, x0, dy, bw, h);
-  }
-  return B;
-}
-
-function drawFlowers(
-  ctxs: Array<{ ctx: CanvasRenderingContext2D; alpha: number }>,
-  o: IlhamFxFrameOptions,
-  s: IlhamFxSettings
-) {
-  const { width: W, height: H, timeSec: t } = o;
-  const aspect = W / H;
-  const introT = clamp01((t - 0.1) / 0.45);
-  // back flowers first, main flower last
-  for (let i = s.flowerCount - 1; i >= 0; i--) {
-    const pose = flowerPose(i, t, s, aspect, introT);
-    if (pose.alpha <= 0.003) continue;
-    const sizePx = pose.size * H;
-    const sprite = getFlowerSprite(s.flower, s.accentColor, sizePx, i);
-    if (!sprite) continue;
-    const warped = warpFlower(sprite, pose.time, (s.flowerWarp / 100) * (i === 0 ? 1 : 0.6), String(i));
-    const drawSide = sizePx / 0.86;
-    for (const { ctx, alpha } of ctxs) {
-      ctx.save();
-      ctx.translate(pose.cx * W, pose.cy * H);
-      ctx.rotate(pose.rot);
-      ctx.globalAlpha = clamp01(pose.alpha * alpha * (i === 0 ? 1 : 0.8));
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(warped, -drawSide / 2, -drawSide / 2, drawSide, drawSide);
-      ctx.restore();
-    }
-  }
-}
-
 // ---- entry -----------------------------------------------------------------------------------
 
 export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
@@ -936,20 +870,42 @@ export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
           drawRidgeHairline(gctx, r, seamX, top, bottom, wpx, 'rgba(235,242,255,1)');
           drawRidgeHairline(tctx, r, seamX, top, bottom, wpx * 0.6, 'rgba(235,242,255,0.55)');
         }
+        // Float / sway (measured on the reference): bob, sideways drift and tilt around the block centre.
+        const pose = v1FloatPose(t, s.float);
+        if (pose.dx || pose.dy || pose.rot) {
+          const pcx = (block.left + block.right) / 2;
+          const pcy = (block.top + block.bottom) / 2;
+          for (const [src, c, name] of [[T, tctx, 'fx-float-t'], [G, gctx, 'fx-float-g']] as const) {
+            const tmp = layer(name, W, H);
+            const tc = tmp?.getContext('2d');
+            if (!tmp || !tc) continue;
+            tc.setTransform(1, 0, 0, 1, 0, 0);
+            tc.globalCompositeOperation = 'copy';
+            tc.drawImage(src, 0, 0);
+            tc.globalCompositeOperation = 'source-over';
+            c.save();
+            c.setTransform(1, 0, 0, 1, 0, 0);
+            c.clearRect(0, 0, W, H);
+            c.imageSmoothingEnabled = true;
+            c.translate(pcx + pose.dx * H, pcy + pose.dy * H);
+            c.rotate(pose.rot);
+            c.translate(-pcx, -pcy);
+            c.drawImage(tmp, 0, 0);
+            c.restore();
+          }
+          block = {
+            left: block.left + pose.dx * H,
+            right: block.right + pose.dx * H,
+            top: block.top + pose.dy * H,
+            bottom: block.bottom + pose.dy * H,
+          };
+        }
       }
     }
   } else {
-    // flower: into the scene (sharp) and the glow source
-    drawFlowers(
-      [
-        { ctx: sctx, alpha: 1 },
-        { ctx: gctx, alpha: s.flower === 'lotus' ? 0.2 : 0.38 },
-      ],
-      o,
-      s
-    );
+    // (the flower was removed from ilham v2 on request; text only)
     if (line) {
-      const card = renderV2Card(o, s, line, phrase.lineIndex, phrase.start, phrase.exitT);
+      const card = renderV2Card(o, s, line, phrase.lineIndex, phrase.start, phrase.timeLeft);
       if (card) {
         // The reference's own motion on the media clock (see V2_MOTION), in frame-height units.
         const hm = v2Homography(v2Pose(t));

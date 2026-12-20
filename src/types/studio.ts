@@ -183,6 +183,10 @@ export interface IlhamFxSettings {
   ridges: number;
   /** 0-100: v1 light particles drifting inside the letters of the colour (second) row. */
   particles: number;
+  /** 0-100: v1 float / sway of the text block (bob + sideways drift + tilt). 50 = the reference, 0 = still. */
+  float: number;
+  /** 0-0.8 s: how long a phrase's text and glow take to fade out when it leaves (0 = hard cut). */
+  fadeOut: number;
   /** v1: Alight Motion style "Fractal Ridges" (ridges2) inside the colour row's letters. */
   fractal: FractalRidgesSettings;
   /** Moving background (video or GIF) chosen for these styles: local asset id, '' = none. */
@@ -194,7 +198,7 @@ export interface IlhamFxSettings {
   bgDim: number;
   /** 0-100: how much colour is taken out of the background. */
   bgDesat: number;
-  /** v2: flower type. */
+  /** Legacy (the ilham v2 flower was removed): flower type, kept so old projects still load. */
   flower: IlhamFxFlowerKind;
   /** v2: 0-100 flower size. */
   flowerSize: number;
