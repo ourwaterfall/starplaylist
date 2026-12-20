@@ -10,6 +10,7 @@
 7. Unbounded media/binary blobs are excluded from Firestore; `lyrics` is capped at 350 entries and `waveformPeaks` at 260 numbers; `style` maps are capped at 80 keys.
 8. List queries on `/users/{userId}/projects` and `/users/{userId}/stylePresets` enforce `existing().ownerId == request.auth.uid`; list queries on `/publicSongs` enforce `existing().visibility == 'public'`.
 9. `/mediaFiles/{mediaId}` manifests and `/mediaFiles/{mediaId}/chunks/{chunkId}` binary chunks (`payload` bytes <= 524,288 B, `chunkCount` <= 80, `sizeBytes` <= 32 MiB) can only be created/updated by the verified uploader (`ownerId == request.auth.uid`), can be read by signed-in users when `visibility == 'public'`, and cannot be deleted (`allow delete: if false`).
+10. `/stylePresets/{presetId}` (presets shared across accounts) is readable (get/list) by any signed-in user, contains no PII beyond an optional `ownerName` display label (<= 80 chars), and can only be created with `ownerId == request.auth.uid` and updated or deleted by its owner (`existing().ownerId == request.auth.uid`). `id`, `ownerId` and `createdAt` are immutable; updates may only touch `ownerName`, `name`, `styleId`, `aspectRatio`, `style`, `updatedAt`. The older `/users/{userId}/stylePresets` path stays owner-only and is still read so existing presets are not lost.
 
 ## Dirty Dozen Rejection Scenarios
 1. Cross-user read on `/users/victim/private/profile` or `/users/victim/stylePresets/p1` -> DENIED.
@@ -24,3 +25,7 @@
 10. Unbounded `lyrics` array (`size() > 350`) or `waveformPeaks` array (`size() > 260`) -> DENIED.
 11. Unauthenticated access to any Firestore document or `/api/public-media` endpoint -> DENIED.
 12. `title` or preset `name` missing or exceeding length caps (`160` / `80` chars) -> DENIED.
+13. Create on `/stylePresets/p1` with `ownerId` set to another user's uid -> DENIED.
+14. Update or delete on `/stylePresets/p1` where `existing().ownerId != request.auth.uid` (another account's shared preset) -> DENIED.
+15. Shadow field injection on `/stylePresets/p1` (`isAdmin: true`, `email: ...`) or `ownerName` > 80 chars -> DENIED.
+16. Unauthenticated get/list on `/stylePresets` -> DENIED.

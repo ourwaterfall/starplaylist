@@ -635,6 +635,44 @@ export async function fetchPublicMediaBlob(
   throw lastErr || new Error('Could not download public song file.');
 }
 
+// ---------------------------------------------------------------------------------------------
+// Saved style presets
+//
+// Presets are saved in the top-level `stylePresets` collection, which every signed-in account can
+// read, so a preset saved on one Google account shows up on every other account too. Only the
+// account that saved a preset (ownerId) can update or delete it (enforced in firestore.rules).
+// Presets saved before this change live under `users/{uid}/stylePresets` ("legacy"); they are
+// still read and merged in, and copied into the shared collection on sign-in, so nothing is lost.
+// ---------------------------------------------------------------------------------------------
+
+const SHARED_PRESETS_COLLECTION = 'stylePresets';
+const SHARED_PRESETS_LIMIT = 300;
+
+function safePresetId(presetId: string): string {
+  return presetId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+}
+
+function mapPresetDoc(id: string, data: Record<string, unknown>, source: SavedStylePreset['source']): SavedStylePreset {
+  return {
+    ...(data as unknown as SavedStylePreset),
+    id,
+    source,
+    createdAt: toMillis(data.createdAt),
+    updatedAt: toMillis(data.updatedAt),
+  };
+}
+
+function sortPresets(list: SavedStylePreset[]): SavedStylePreset[] {
+  return list.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+function isPermissionError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  const code = (error as { code?: string } | null)?.code || '';
+  return /permission|insufficient/i.test(msg) || /permission-denied/.test(code);
+}
+
+/** Legacy per-account presets (users/{uid}/stylePresets). */
 export async function listCloudStylePresets(uid: string): Promise<SavedStylePreset[]> {
   const path = `users/${uid}/stylePresets`;
   try {
@@ -644,17 +682,18 @@ export async function listCloudStylePresets(uid: string): Promise<SavedStylePres
       limit(100)
     );
     const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => {
-        const data = d.data();
-        return {
-          ...data,
-          id: d.id,
-          createdAt: toMillis(data.createdAt),
-          updatedAt: toMillis(data.updatedAt),
-        } as SavedStylePreset;
-      })
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+    return sortPresets(snap.docs.map((d) => mapPresetDoc(d.id, d.data(), 'legacy')));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/** Presets every signed-in account can see (top-level stylePresets). */
+export async function listSharedStylePresets(): Promise<SavedStylePreset[]> {
+  const path = SHARED_PRESETS_COLLECTION;
+  try {
+    const snap = await getDocs(query(collection(db, SHARED_PRESETS_COLLECTION), limit(SHARED_PRESETS_LIMIT)));
+    return sortPresets(snap.docs.map((d) => mapPresetDoc(d.id, d.data(), 'shared')));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -674,18 +713,7 @@ export function listenCloudStylePresets(
   return onSnapshot(
     q,
     (snap) => {
-      const list = snap.docs
-        .map((d) => {
-          const data = d.data();
-          return {
-            ...data,
-            id: d.id,
-            createdAt: toMillis(data.createdAt),
-            updatedAt: toMillis(data.updatedAt),
-          } as SavedStylePreset;
-        })
-        .sort((a, b) => b.updatedAt - a.updatedAt);
-      onUpdate(list);
+      onUpdate(sortPresets(snap.docs.map((d) => mapPresetDoc(d.id, d.data(), 'legacy'))));
     },
     (error) => {
       try {
@@ -697,7 +725,27 @@ export function listenCloudStylePresets(
   );
 }
 
-export async function saveCloudStylePreset(
+export function listenSharedStylePresets(
+  onUpdate: (presets: SavedStylePreset[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = SHARED_PRESETS_COLLECTION;
+  return onSnapshot(
+    query(collection(db, SHARED_PRESETS_COLLECTION), limit(SHARED_PRESETS_LIMIT)),
+    (snap) => {
+      onUpdate(sortPresets(snap.docs.map((d) => mapPresetDoc(d.id, d.data(), 'shared'))));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) onError(wrapped);
+      }
+    }
+  );
+}
+
+async function writeLegacyStylePreset(
   uid: string,
   preset: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'>
 ): Promise<void> {
@@ -724,13 +772,83 @@ export async function saveCloudStylePreset(
   }
 }
 
+/**
+ * Save (create or overwrite) a preset in the shared collection so every account sees it.
+ * Overwriting keeps the preset's id, owner and createdAt. If the shared collection's rules have not
+ * been deployed yet (permission denied), it falls back to the old per-account path so the save
+ * still lands. Returns where it was saved.
+ */
+export async function saveCloudStylePreset(
+  uid: string,
+  preset: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'> & { ownerName?: string },
+  options: { legacyOnly?: boolean } = {}
+): Promise<'shared' | 'legacy'> {
+  if (options.legacyOnly) {
+    await writeLegacyStylePreset(uid, preset);
+    return 'legacy';
+  }
+  const base = sanitizeStylePresetForCloud(preset, uid);
+  const ownerName = String(preset.ownerName || '').trim().slice(0, 80);
+  const path = `${SHARED_PRESETS_COLLECTION}/${base.id}`;
+  const ref = doc(db, SHARED_PRESETS_COLLECTION, base.id);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ...base,
+        ...(ownerName ? { ownerName } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const current = snap.data();
+      if (current?.ownerId && current.ownerId !== uid) {
+        throw new Error('Only the account that saved this preset can change it.');
+      }
+      const { id: _id, ownerId: _ownerId, ...mutableFields } = base;
+      await updateDoc(ref, {
+        ...mutableFields,
+        ...(ownerName ? { ownerName } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return 'shared';
+  } catch (error) {
+    if (isPermissionError(error)) {
+      // Shared collection rules not deployed yet: keep the preset on the old per-account path.
+      await writeLegacyStylePreset(uid, preset);
+      return 'legacy';
+    }
+    if (error instanceof Error && /Only the account/.test(error.message)) throw error;
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/** Delete a preset everywhere it is stored for this owner (shared copy and legacy copy). */
 export async function deleteCloudStylePreset(uid: string, presetId: string): Promise<void> {
-  const safeId = presetId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
-  const path = `users/${uid}/stylePresets/${safeId}`;
+  const safeId = safePresetId(presetId);
+  let sharedErr: unknown = null;
+  try {
+    const ref = doc(db, SHARED_PRESETS_COLLECTION, safeId);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      if (snap.data()?.ownerId !== uid) {
+        throw new Error('Only the account that saved this preset can delete it.');
+      }
+      await deleteDoc(ref);
+    }
+  } catch (error) {
+    if (error instanceof Error && /Only the account/.test(error.message)) throw error;
+    sharedErr = error;
+  }
+  const legacyPath = `users/${uid}/stylePresets/${safeId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'stylePresets', safeId));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.DELETE, legacyPath);
+  }
+  if (sharedErr && !isPermissionError(sharedErr)) {
+    handleFirestoreError(sharedErr, OperationType.DELETE, `${SHARED_PRESETS_COLLECTION}/${safeId}`);
   }
 }
 

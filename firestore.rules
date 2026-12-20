@@ -128,6 +128,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSharedStylePreset(data, presetId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'styleId', 'aspectRatio', 'style', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ownerName', 'name', 'styleId', 'aspectRatio', 'style', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == presetId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 80))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.styleId is string && data.styleId in ['kinetic-flip', 'editorial', 'boxed-narrow', 'ilham-v1', 'riri-v1']
+        && data.aspectRatio is string && data.aspectRatio in ['16:9', '4:3', '9:16', '1:1']
+        && data.style is map && data.style.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidPublicSong(data, songId) {
       return data.keys().hasAll([
           'id', 'visibility', 'createdBy', 'creatorName', 'title', 'artist', 'language',
@@ -256,7 +274,7 @@ service cloud.firestore {
       allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(projectId);
     }
 
-    // Permanent user-saved style presets (all styles)
+    // Older per-account style presets (still read and kept; new presets go to /stylePresets)
     match /users/{userId}/stylePresets/{presetId} {
       allow get: if isOwner(userId) && isValidId(userId) && isValidId(presetId);
       allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
@@ -274,6 +292,29 @@ service cloud.firestore {
           'name', 'styleId', 'aspectRatio', 'style', 'updatedAt'
         ]);
       allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(presetId);
+    }
+
+    // Saved style presets shared across every signed-in account. Anyone signed in can read them;
+    // only the account that saved a preset (ownerId) can update or delete it.
+    match /stylePresets/{presetId} {
+      allow get: if isSignedIn() && isValidId(presetId);
+      allow list: if isSignedIn();
+      allow create: if isVerified() && isValidId(presetId)
+        && isValidSharedStylePreset(incoming(), presetId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(presetId)
+        && existing().ownerId == request.auth.uid
+        && isValidSharedStylePreset(incoming(), presetId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerName', 'name', 'styleId', 'aspectRatio', 'style', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(presetId) && existing().ownerId == request.auth.uid;
     }
 
     // Shared public songs catalog (audio & lyrics only; zero user visual settings)

@@ -93,9 +93,11 @@ import {
   uploadCloudMediaBlob,
   listCloudProjects,
   listCloudStylePresets,
+  listSharedStylePresets,
   listPublicSongs,
   listenCloudProjects,
   listenCloudStylePresets,
+  listenSharedStylePresets,
   listenPublicSongs,
   loadCloudPreferences,
   publishPublicSong,
@@ -106,6 +108,7 @@ import {
   signOutUser,
   uploadPublicMediaFile,
 } from './firebase';
+import { canEditStylePreset, legacyPresetsToMigrate, mergeStylePresetLists } from './utils/presetMerge';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
 import { LyricsInspector } from './components/LyricsInspector';
@@ -119,7 +122,10 @@ const LEGACY_LS_PREFS_KEY = 'cadence_preferences_v2';
 const lsProjectsKey = (uid: string) => `cadence_projects_v3_${uid}`;
 const lsActiveIdKey = (uid: string) => `cadence_active_project_v3_${uid}`;
 const lsPrefsKey = (uid: string) => `cadence_preferences_v3_${uid}`;
-const lsPresetsKey = (uid: string) => `cadence_style_presets_v1_${uid}`;
+/** Old per-account preset cache (read only, so presets cached before are not lost). */
+const LEGACY_LS_PRESETS_PREFIX = 'cadence_style_presets_v1_';
+/** One preset cache for the whole device, the same on every account (presets are shared). */
+const LS_SHARED_PRESETS_KEY = 'cadence_style_presets_shared_v2';
 
 function normalizeLocalLoadedProject(raw: LyricProject, uidOverride?: string): LyricProject {
   const styled = normalizeProjectStyles(uidOverride ? { ...raw, ownerId: uidOverride } : raw) as LyricProject;
@@ -180,12 +186,24 @@ function loadUserLocalPrefs(uid?: string): UserPreferences {
   }
 }
 
-function loadUserLocalPresets(uid: string): SavedStylePreset[] {
-  try {
-    const raw = localStorage.getItem(lsPresetsKey(uid));
+function loadLocalPresetCache(): SavedStylePreset[] {
+  const readList = (raw: string | null): SavedStylePreset[] => {
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SavedStylePreset[]) : [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as SavedStylePreset[]) : [];
+    } catch {
+      return [];
+    }
+  };
+  try {
+    const shared = readList(localStorage.getItem(LS_SHARED_PRESETS_KEY));
+    const legacy: SavedStylePreset[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(LEGACY_LS_PRESETS_PREFIX)) legacy.push(...readList(localStorage.getItem(key)));
+    }
+    return mergeStylePresetLists(shared, legacy);
   } catch {
     return [];
   }
@@ -477,15 +495,26 @@ export default function App() {
     }
   }, []);
 
-  const writeLocalPresetsSnapshot = useCallback((list: SavedStylePreset[], uid?: string) => {
-    const resolvedUid = uid || userRef.current?.uid;
-    if (!resolvedUid) return;
+  // Presets read from the shared collection and from the old per-account path, kept apart so a
+  // snapshot from one listener never wipes the other's.
+  const sharedPresetsRef = useRef<SavedStylePreset[]>([]);
+  const legacyPresetsRef = useRef<SavedStylePreset[]>([]);
+
+  const writeLocalPresetsSnapshot = useCallback((list: SavedStylePreset[], _uid?: string) => {
     try {
-      localStorage.setItem(lsPresetsKey(resolvedUid), JSON.stringify(list));
+      // One cache for every account on this device: presets are shared across accounts.
+      localStorage.setItem(LS_SHARED_PRESETS_KEY, JSON.stringify(list.map(({ source: _s, ...p }) => p)));
     } catch {
       // ignore storage quota errors
     }
   }, []);
+
+  const publishMergedPresets = useCallback(() => {
+    const merged = mergeStylePresetLists(sharedPresetsRef.current, legacyPresetsRef.current);
+    setStylePresets(merged);
+    writeLocalPresetsSnapshot(merged);
+    return merged;
+  }, [writeLocalPresetsSnapshot]);
 
   const flushPendingCloudProjects = useCallback(() => {
     const uid = userRef.current?.uid;
@@ -721,6 +750,8 @@ export default function App() {
         setProjects([]);
         setActiveProjectId('');
         setSelectedLineId(null);
+        sharedPresetsRef.current = [];
+        legacyPresetsRef.current = [];
         setStylePresets([]);
         setActivePresetId(null);
         setPublicSongs([]);
@@ -743,7 +774,7 @@ export default function App() {
       setAuthError(null);
       const localProjects = loadUserLocalProjects(nextUser.uid);
       const localPrefs = loadUserLocalPrefs(nextUser.uid);
-      const localPresets = loadUserLocalPresets(nextUser.uid);
+      const localPresets = loadLocalPresetCache();
       setPreferences(localPrefs);
       if (localPresets.length > 0) setStylePresets(localPresets);
       if (localProjects.length > 0) {
@@ -756,10 +787,12 @@ export default function App() {
 
       setSyncState('saving');
       try {
-        const [cloudPrefs, cloudProjects, cloudPresets, fetchedPublicSongs] = await Promise.all([
+        const [cloudPrefs, cloudProjects, cloudPresets, sharedPresets, fetchedPublicSongs] = await Promise.all([
           loadCloudPreferences(nextUser.uid),
           listCloudProjects(nextUser.uid),
-          listCloudStylePresets(nextUser.uid),
+          listCloudStylePresets(nextUser.uid).catch(() => [] as SavedStylePreset[]),
+          // Shared presets (every account). Empty if the new rules are not deployed yet.
+          listSharedStylePresets().catch(() => [] as SavedStylePreset[]),
           listPublicSongs(),
         ]);
 
@@ -786,12 +819,20 @@ export default function App() {
           lastSavedPrefStampRef.current = String(localPrefs.updatedAt || '');
         }
 
-        // Permanent saved style presets across all styles
-        const presetMap = new Map<string, SavedStylePreset>();
-        cloudPresets.forEach((p) => presetMap.set(p.id, p));
-        const mergedPresets = Array.from(presetMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
-        setStylePresets(mergedPresets);
-        writeLocalPresetsSnapshot(mergedPresets, nextUser.uid);
+        // Saved style presets: shared (every account) + this account's older per-account presets
+        sharedPresetsRef.current = sharedPresets;
+        legacyPresetsRef.current = cloudPresets;
+        publishMergedPresets();
+        // Copy this account's older presets into the shared collection so other accounts see them.
+        // The old copies are kept, so nothing is lost if a copy fails.
+        const toMigrate = legacyPresetsToMigrate(sharedPresets, cloudPresets, nextUser.uid);
+        if (toMigrate.length > 0) {
+          void Promise.all(
+            toMigrate.map((p) =>
+              saveCloudStylePreset(nextUser.uid, { ...p, ownerName: nextUser.displayName || '' }).catch(() => 'legacy' as const)
+            )
+          );
+        }
 
         // Public songs catalog
         setPublicSongs(fetchedPublicSongs);
@@ -976,14 +1017,25 @@ export default function App() {
       () => undefined
     );
 
-    const unsubPresets = listenCloudStylePresets(
+    const unsubLegacyPresets = listenCloudStylePresets(
       user.uid,
       (remotePresets) => {
-        setStylePresets(remotePresets);
-        writeLocalPresetsSnapshot(remotePresets, user.uid);
+        legacyPresetsRef.current = remotePresets;
+        publishMergedPresets();
       },
       () => undefined
     );
+    const unsubSharedPresets = listenSharedStylePresets(
+      (remotePresets) => {
+        sharedPresetsRef.current = remotePresets;
+        publishMergedPresets();
+      },
+      () => undefined
+    );
+    const unsubPresets = () => {
+      unsubLegacyPresets();
+      unsubSharedPresets();
+    };
 
     // Always keep project settings synced in real time across devices
     const unsubProjects = listenCloudProjects(
@@ -1044,7 +1096,7 @@ export default function App() {
       unsubPresets();
       unsubProjects();
     };
-  }, [authReady, user, showToast, writeLocalPresetsSnapshot]);
+  }, [authReady, user, showToast, publishMergedPresets]);
 
   // Ref stamp for last confirmed cloud save of active project
   const lastSavedStampRef = useRef<string>('');
@@ -2186,7 +2238,21 @@ export default function App() {
     }
   }, [activeProject, showToast, user, writeLocalProjectsSnapshot]);
 
-  // Saved Style Presets CRUD (all styles, permanent per logged-in Google account)
+  // Saved Style Presets CRUD (all styles). Saved to the shared collection, so every signed-in
+  // account sees them; only the account that saved a preset can update, rename or delete it.
+  const applyLocalPresetChange = useCallback(
+    (preset: SavedStylePreset, savedTo: 'shared' | 'legacy') => {
+      const tagged: SavedStylePreset = { ...preset, source: savedTo };
+      if (savedTo === 'shared') {
+        sharedPresetsRef.current = [tagged, ...sharedPresetsRef.current.filter((p) => p.id !== preset.id)];
+      } else {
+        legacyPresetsRef.current = [tagged, ...legacyPresetsRef.current.filter((p) => p.id !== preset.id)];
+      }
+      publishMergedPresets();
+    },
+    [publishMergedPresets]
+  );
+
   const handleSaveNewStylePreset = useCallback(
     async (name: string): Promise<boolean> => {
       if (!user || !activeProject) return false;
@@ -2197,6 +2263,7 @@ export default function App() {
       const newPreset: SavedStylePreset = {
         id: createSafeId('preset'),
         ownerId: user.uid,
+        ownerName: (user.displayName || '').slice(0, 80),
         name: trimmed,
         styleId,
         aspectRatio: activeProject.aspectRatio,
@@ -2210,12 +2277,14 @@ export default function App() {
       };
       setPresetBusyId('new');
       try {
-        await saveCloudStylePreset(user.uid, newPreset);
-        const nextList = [newPreset, ...stylePresetsRef.current.filter((p) => p.id !== newPreset.id)];
-        setStylePresets(nextList);
-        writeLocalPresetsSnapshot(nextList, user.uid);
+        const savedTo = await saveCloudStylePreset(user.uid, newPreset);
+        applyLocalPresetChange(newPreset, savedTo);
         setActivePresetId(newPreset.id);
-        showToast(`Saved preset "${newPreset.name}" to your account`);
+        showToast(
+          savedTo === 'shared'
+            ? `Saved preset "${newPreset.name}" (visible on all your accounts)`
+            : `Saved preset "${newPreset.name}" to this account`
+        );
         return true;
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not save preset to cloud.', 'error');
@@ -2224,18 +2293,27 @@ export default function App() {
         setPresetBusyId(null);
       }
     },
-    [activeProject, showToast, user, writeLocalPresetsSnapshot]
+    [activeProject, applyLocalPresetChange, showToast, user]
   );
 
+  /**
+   * Overwrite a saved preset with the current style settings (or only rename it when newName is
+   * given). Keeps the preset's id, name (unless renamed) and owner. Owner only.
+   */
   const handleUpdateStylePreset = useCallback(
     async (presetId: string, newName?: string): Promise<boolean> => {
       if (!user || !activeProject) return false;
       const existing = stylePresetsRef.current.find((p) => p.id === presetId);
       if (!existing) return false;
+      if (!canEditStylePreset(existing, user.uid)) {
+        showToast('Only the account that saved this preset can update it. Save it as a new preset instead.', 'error');
+        return false;
+      }
       const isRenameOnly = typeof newName === 'string';
       const styleId = isRenameOnly ? existing.styleId : activeProject.style.animationStyle || 'kinetic-flip';
       const updatedPreset: SavedStylePreset = {
         ...existing,
+        ownerName: existing.ownerName || (user.displayName || '').slice(0, 80),
         name: (isRenameOnly ? newName : existing.name).trim().slice(0, 80) || existing.name,
         styleId,
         aspectRatio: isRenameOnly ? existing.aspectRatio : activeProject.aspectRatio,
@@ -2250,12 +2328,8 @@ export default function App() {
       };
       setPresetBusyId(presetId);
       try {
-        await saveCloudStylePreset(user.uid, updatedPreset);
-        const nextList = stylePresetsRef.current
-          .map((p) => (p.id === presetId ? updatedPreset : p))
-          .sort((a, b) => b.updatedAt - a.updatedAt);
-        setStylePresets(nextList);
-        writeLocalPresetsSnapshot(nextList, user.uid);
+        const savedTo = await saveCloudStylePreset(user.uid, updatedPreset);
+        applyLocalPresetChange(updatedPreset, savedTo);
         setActivePresetId(presetId);
         showToast(
           isRenameOnly
@@ -2270,7 +2344,7 @@ export default function App() {
         setPresetBusyId(null);
       }
     },
-    [activeProject, showToast, user, writeLocalPresetsSnapshot]
+    [activeProject, applyLocalPresetChange, showToast, user]
   );
 
   const handleLoadStylePreset = useCallback(
@@ -2300,12 +2374,17 @@ export default function App() {
   const handleDeleteStylePreset = useCallback(
     async (presetId: string) => {
       if (!user) return;
+      const existing = stylePresetsRef.current.find((p) => p.id === presetId);
+      if (existing && !canEditStylePreset(existing, user.uid)) {
+        showToast('Only the account that saved this preset can delete it.', 'error');
+        return;
+      }
       setPresetBusyId(presetId);
       try {
         await deleteCloudStylePreset(user.uid, presetId);
-        const nextList = stylePresetsRef.current.filter((p) => p.id !== presetId);
-        setStylePresets(nextList);
-        writeLocalPresetsSnapshot(nextList, user.uid);
+        sharedPresetsRef.current = sharedPresetsRef.current.filter((p) => p.id !== presetId);
+        legacyPresetsRef.current = legacyPresetsRef.current.filter((p) => p.id !== presetId);
+        publishMergedPresets();
         if (activePresetId === presetId) setActivePresetId(null);
         showToast('Preset deleted');
       } catch (err) {
@@ -2314,7 +2393,7 @@ export default function App() {
         setPresetBusyId(null);
       }
     },
-    [activePresetId, showToast, user, writeLocalPresetsSnapshot]
+    [activePresetId, publishMergedPresets, showToast, user]
   );
 
   // Open any Public Song with the logged-in user's own private settings
@@ -2734,6 +2813,7 @@ export default function App() {
         onRefineWithAi={handleTriggerRefine}
         onCommitHistory={handleCommitHistory}
         stylePresets={stylePresets}
+        currentUid={user?.uid || null}
         activePresetId={activePresetId}
         presetBusyId={presetBusyId}
         onSaveNewStylePreset={handleSaveNewStylePreset}
