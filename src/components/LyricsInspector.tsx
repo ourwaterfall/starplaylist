@@ -3164,6 +3164,18 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               <label className="flex items-start gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                 <input
                   type="checkbox"
+                  checked={syncSettings.audioAlign}
+                  onChange={(e) => updateSyncSettings({ audioAlign: e.target.checked })}
+                  className="mt-0.5"
+                />
+                <span>
+                  Align lines to the vocals in the audio <span className="text-[var(--text-muted)]">(AI timing used only as a guide)</span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                <input
+                  type="checkbox"
                   checked={syncSettings.audioSnap}
                   onChange={(e) => updateSyncSettings({ audioSnap: e.target.checked })}
                   className="mt-0.5"

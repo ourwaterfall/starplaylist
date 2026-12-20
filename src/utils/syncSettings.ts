@@ -11,9 +11,11 @@ export interface SyncSettings {
   revealLeadMs: number;
   /** Experimental: pull word starts onto detected vocal onsets (off: it did not beat the AI on our test clips). */
   audioSnap: boolean;
+  /** Re-time every line onto the vocals found in the audio (AI / LRCLIB times only as a guide). */
+  audioAlign: boolean;
 }
 
-export const DEFAULT_SYNC_SETTINGS: SyncSettings = { quality: 'precise', revealLeadMs: 40, audioSnap: false };
+export const DEFAULT_SYNC_SETTINGS: SyncSettings = { quality: 'precise', revealLeadMs: 40, audioSnap: false, audioAlign: true };
 export const REVEAL_LEAD_MAX_MS = 150;
 
 const KEY = 'cadence.syncSettings.v1';
@@ -34,6 +36,7 @@ export function sanitizeSyncSettings(raw: unknown): SyncSettings {
     quality: r.quality === 'fast' ? 'fast' : r.quality === 'precise' ? 'precise' : DEFAULT_SYNC_SETTINGS.quality,
     revealLeadMs: Number.isFinite(lead) ? Math.round(Math.min(REVEAL_LEAD_MAX_MS, Math.max(0, lead))) : DEFAULT_SYNC_SETTINGS.revealLeadMs,
     audioSnap: r.audioSnap === true,
+    audioAlign: r.audioAlign !== false,
   };
 }
 

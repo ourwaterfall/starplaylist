@@ -34,7 +34,7 @@ import {
 import type { LyricProject, LyricStyleConfig } from '../types/studio';
 import type { StreamedLyricLine } from '../utils/songSearch';
 import { identifySong, saveSongMatch, type IdentifiedSong, type SongMatchInfo } from '../utils/songAgentClient';
-import { finalizeSyncedLines, type LrclibPayload } from '../utils/syncPipeline';
+import { finalizeSyncedLines, vocalActivityFromBuffer, type LrclibPayload } from '../utils/syncPipeline';
 import { holdLinesUntilNext } from '../utils/syncCore';
 import { loadSyncSettings, setAppliedRevealLead } from '../utils/syncSettings';
 import { describeSongMatch } from '../utils/lyricsAgent';
@@ -748,13 +748,20 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       // AI agent, step 3+4: repair, then anchor lines on LRCLIB's human timestamps; the tempo of a
       // sped-up / nightcore / slowed upload is detected from the line times and scaled.
       const syncPrefs = loadSyncSettings();
+      // Every line re-timed onto the vocals found in the audio itself (the AI's times are a prior).
+      const vocal = syncPrefs.audioAlign ? vocalActivityFromBuffer(extracted.audioBuffer) : null;
       const finalized = finalizeSyncedLines({
         rawLines: mergedLines,
         durationSec: extracted.durationSec,
         lrclib: agentLrclib || streamLrclib,
         revealLeadMs: syncPrefs.revealLeadMs,
+        vocal,
       });
-      const anchored = finalized.report.lrcAnchoredLines > 0 && finalized.lines.length > 0;
+      console.info('[lyrics sync] import', { lines: finalized.lines.length, repair: finalized.report, audioAlign: finalized.report.audioAlign });
+      // The repaired + audio-aligned lines are used whenever the alignment ran or LRCLIB anchored
+      // them. (Before, without LRCLIB anchors the import skipped the repair pipeline entirely.)
+      const anchored =
+        finalized.lines.length > 0 && (finalized.report.lrcAnchoredLines > 0 || finalized.report.audioAlign?.applied === true);
       const normalizedLines = normalizeLyricLines(mergedLines, extracted.durationSec);
       const cleanedLines = anchored
         ? finalized.lines

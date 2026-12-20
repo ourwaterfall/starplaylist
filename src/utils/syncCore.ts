@@ -343,6 +343,8 @@ export interface RepairedLine extends SyncLine {
   confidence: number[];
   /** Model gave suspiciously even spacing (it guessed rather than listened). */
   evenlySpaced: boolean;
+  /** The model gave this line a usable (in-order) time; false = the repair invented it. */
+  timed?: boolean;
 }
 
 export interface RepairReport {
@@ -595,6 +597,7 @@ export function repairAlignedLines(
   if (!opts.keepAllLines) dropExactDuplicateLines(pre, report);
   if (knownDuration) fitLinesInsideAudio(pre, dur, report);
   nullOutOfOrderLines(pre, report);
+  const timed = pre.map((p) => Number.isFinite(p.start));
   // Lines without any time: spread between the neighbours that have one, by index.
   for (let i = 0; i < pre.length; i++) {
     if (!Number.isFinite(pre[i].start)) {
@@ -614,7 +617,7 @@ export function repairAlignedLines(
   }
   const sorted = pre;
 
-  const out: RepairedLine[] = sorted.map((p) => {
+  const out: RepairedLine[] = sorted.map((p, lineIdx) => {
     const tokens = tokenizeLine(p.text);
     const lineStart = clampN(p.start, 0, dur);
     const lineEnd = clampN(Math.max(p.end, lineStart + 0.1), 0, dur);
@@ -694,6 +697,7 @@ export function repairAlignedLines(
       words,
       confidence: conf,
       evenlySpaced: even,
+      timed: timed[lineIdx],
     };
   });
 
