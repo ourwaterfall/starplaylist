@@ -1,3 +1,28 @@
+/**
+ * Deep Glow: an After Effects "Deep Glow" / Node Video style bloom for every lyric style.
+ *
+ * How it works (WebGL2 path, used on every modern phone and desktop browser):
+ *  1. The frame is decoded from sRGB to LINEAR light (exact sRGB curve), so light adds up the way
+ *     real light does: a blue glow over a white core turns white-hot, not muddy.
+ *  2. Prefilter at half resolution: a 13-tap anti-aliased downsample with a Karis (luma-weighted)
+ *     average, so single bright pixels never flicker, then a soft-knee threshold (Threshold /
+ *     Smooth) and the colour controls (original or custom tint, saturation).
+ *  3. A mip chain of up to 10 levels, each a 13-tap downsample (Jimenez / Call of Duty filter) in
+ *     16-bit float, so there is no banding and no blockiness at any radius.
+ *  4. Upsample back with 9-tap tent filters, adding each level with a physically plausible weight:
+ *     equal energy per octave gives an inverse-square tail (the Deep Glow look); Falloff tilts it
+ *     tighter or hazier, Radius sets where the tail ends (a smooth roll-off, never a hard edge).
+ *     Aspect stretches the filter taps for anamorphic streaks.
+ *  5. Composite in linear light over the untouched sharp frame (the crisp core is preserved),
+ *     optional chromatic fringe, a soft highlight shoulder instead of hard clipping, back to sRGB,
+ *     and a triangular-noise dither so the smooth gradients never band in 8-bit video.
+ *
+ * Radius is resolution independent (it is defined on a 1080 px tall frame and scaled), so the
+ * preview and the full-resolution export look the same.
+ *
+ * Without WebGL2 a Canvas 2D fallback runs the same idea at quarter resolution (CPU soft-knee
+ * threshold + several blurred octaves added together).
+ */
 import type { DeepGlowSettings, LyricStyleConfig } from '../types/studio';
 
 export const DEEP_GLOW_MIN_RADIUS = 0;
@@ -8,7 +33,10 @@ export const DEEP_GLOW_MIN_THRESHOLD = 0;
 export const DEEP_GLOW_MAX_THRESHOLD = 200; // HDR > 100 glows only super-bright highlights
 export const DEEP_GLOW_MIN_SMOOTH = 0;
 export const DEEP_GLOW_MAX_SMOOTH = 100;
-export const DEEP_GLOW_MIP_COUNT = 6;
+/** Bloom pyramid depth (levels at 1/2 … 1/1024 of the frame). */
+export const DEEP_GLOW_MIP_COUNT = 10;
+/** Radius is measured on a frame this tall and scaled with the real frame height. */
+export const DEEP_GLOW_REFERENCE_HEIGHT = 1080;
 
 export const DEEP_GLOW_DEFAULTS: DeepGlowSettings = {
   enabled: false,
@@ -19,6 +47,10 @@ export const DEEP_GLOW_DEFAULTS: DeepGlowSettings = {
   repeatEdgePixels: true,
   colorMode: 'original',
   glowColor: '#FFFFFF',
+  falloff: 50,
+  saturation: 100,
+  aspect: 0,
+  chromatic: 0,
 };
 
 export const DEEP_GLOW_SWATCHES: readonly { label: string; color: string }[] = [
@@ -60,6 +92,10 @@ export function normalizeDeepGlow(raw: Partial<DeepGlowSettings> | null | undefi
     repeatEdgePixels: d.repeatEdgePixels !== false,
     colorMode,
     glowColor,
+    falloff: clampNum(d.falloff, 0, 100, DEEP_GLOW_DEFAULTS.falloff ?? 50),
+    saturation: clampNum(d.saturation, 0, 200, DEEP_GLOW_DEFAULTS.saturation ?? 100),
+    aspect: clampNum(d.aspect, -100, 100, DEEP_GLOW_DEFAULTS.aspect ?? 0),
+    chromatic: clampNum(d.chromatic, 0, 100, DEEP_GLOW_DEFAULTS.chromatic ?? 0),
   };
 }
 
@@ -72,16 +108,23 @@ export function isDeepGlowActive(settings: DeepGlowSettings): boolean {
 }
 
 /**
+ * Brightness the threshold is compared with, from a pixel's brightest sRGB channel (0..1).
+ * Up to 90 % it is the channel value itself; above that it expands to 2.0 for pure white, so
+ * Threshold values of 100–200 % ("HDR") isolate only the very brightest highlights.
+ */
+export function deepGlowBrightness(maxChannel: number): number {
+  const b = Number.isFinite(maxChannel) ? Math.max(0, maxChannel) : 0;
+  return b + Math.max(0, b - 0.9) * 10;
+}
+
+/**
  * Pure threshold-smoothness transfer curve matching After Effects Deep Glow:
  * - At smooth = 0, behaves as a hard on/off cutoff at `thresholdPct / 100`.
  * - At smooth > 0, softly feathers pixels sitting just below the cutoff with a smoothstep ramp.
  * - Supports HDR cutoff values above 100% (100..200) so only super-bright highlights glow.
+ * The shaders use exactly this curve.
  */
-export function computeDeepGlowThresholdGain(
-  luma: number,
-  thresholdPct: number,
-  smoothPct: number
-): number {
+export function computeDeepGlowThresholdGain(luma: number, thresholdPct: number, smoothPct: number): number {
   const safeLuma = Number.isFinite(luma) ? Math.max(0, luma) : 0;
   const thresh = Math.max(0, Math.min(2, thresholdPct / 100));
   const smooth = Math.max(0, Math.min(1, smoothPct / 100));
@@ -89,8 +132,6 @@ export function computeDeepGlowThresholdGain(
   if (smooth <= 0.0001) {
     return safeLuma >= thresh ? 1 : 0;
   }
-
-  // Feather band spans below threshold (and gently into highlights) so edges never pop or flicker
   const knee = Math.max(0.015, smooth * 0.55);
   const lo = Math.max(0, thresh - knee);
   const hi = thresh + knee * 0.35;
@@ -100,33 +141,51 @@ export function computeDeepGlowThresholdGain(
 }
 
 /**
- * Physically-inspired inverse-square multi-octave bloom weights across 6 mip levels.
- * Maps Radius (0..2000) smoothly from a tight crisp edge halo at low values to a
- * lush full-frame atmospheric glow at high values.
+ * Radius (0..2000) → reach of the glow in pixels on a frame `frameHeight` tall.
+ * 360 (the default) reaches ~0.2 of the frame height; 2000 fills the frame.
  */
-export function computeDeepGlowMipWeights(radius: number): number[] {
+export function deepGlowRadiusPx(radius: number, frameHeight = DEEP_GLOW_REFERENCE_HEIGHT): number {
   const r = Math.max(0, Math.min(DEEP_GLOW_MAX_RADIUS, Number.isFinite(radius) ? radius : 0));
-  if (r <= 0.5) return [0, 0, 0, 0, 0, 0];
+  return r * 0.6 * (Math.max(1, frameHeight) / DEEP_GLOW_REFERENCE_HEIGHT);
+}
 
-  // Normalized perceptual spread in [0, 1] using sqrt curve so 20..400px feels super responsive
-  const spread = Math.pow(r / DEEP_GLOW_MAX_RADIUS, 0.58);
-  const activeCenter = spread * (DEEP_GLOW_MIP_COUNT - 0.5);
-  const raw: number[] = [];
-
-  for (let i = 0; i < DEEP_GLOW_MIP_COUNT; i++) {
-    // Low mips (tight core) always stay present slightly so text never detaches from its halo
-    const falloff = i <= activeCenter
-      ? Math.pow(0.84, Math.max(0, activeCenter - i) * 0.45)
-      : Math.exp(-Math.pow((i - activeCenter) / Math.max(0.55, 0.75 + spread * 0.6), 2) * 2.4);
-    // Gentle inverse-square weighting gives classic AE Deep Glow luminous core + silky tail
-    const coreBoost = i === 0 ? 0.95 : i === 1 ? 0.9 : i === 2 ? 0.78 : i === 3 ? 0.62 : i === 4 ? 0.46 : 0.34;
-    raw.push(falloff * coreBoost);
+/**
+ * Per-level bloom weights. Level i is blurred to roughly sigma = 2^(i+1) px of the full frame.
+ * Equal weight per octave = an inverse-square (1/r²) tail, the physically plausible falloff of a
+ * light scattering in a lens; `falloff` tilts it (0 tight … 100 hazy). Levels wider than the
+ * radius roll off smoothly (log-gaussian), so there is never a visible edge.
+ *
+ * The weights are normalised on the CORE (the three tightest octaves sum to 1): the glow right
+ * around a bright edge keeps the same strength at every radius, and a bigger radius adds a
+ * longer tail on top, which is how Deep Glow's Radius behaves.
+ *
+ * `frameHeight` scales the radius; `levels` is how many pyramid levels exist for this frame.
+ */
+export function computeDeepGlowMipWeights(
+  radius: number,
+  falloff = 50,
+  frameHeight = DEEP_GLOW_REFERENCE_HEIGHT,
+  levels = DEEP_GLOW_MIP_COUNT
+): number[] {
+  const n = Math.max(1, Math.floor(levels));
+  const reach = deepGlowRadiusPx(radius, frameHeight);
+  if (reach <= 0.3) return new Array(n).fill(0);
+  const f = Math.max(0, Math.min(100, Number.isFinite(falloff) ? falloff : 50)) / 100;
+  // Octave tilt: 0 → each octave 0.66x the previous (tight); 0.5 → ~0.93x; 1 → 1.32x (hazy).
+  const tilt = Math.pow(2, -(0.6 - f));
+  const core = 1 + tilt + tilt * tilt;
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const sigma = Math.pow(2, i + 1);
+    let w = Math.pow(tilt, i);
+    const over = sigma / Math.max(1, reach);
+    if (over > 1) {
+      const l = Math.log2(over);
+      w *= Math.exp(-l * l * 1.6);
+    }
+    out.push(w / core);
   }
-
-  const sum = raw.reduce((a, b) => a + b, 0) || 1;
-  // Scale energy up gently as radius grows so broad glows stay luminous
-  const energy = 0.85 + spread * 0.85;
-  return raw.map((w) => (w / sum) * energy);
+  return out;
 }
 
 export function hexToRgbNormalized(hex: string): [number, number, number] {
@@ -137,226 +196,295 @@ export function hexToRgbNormalized(hex: string): [number, number, number] {
   return [r, g, b];
 }
 
+/** Exact sRGB → linear transfer. */
+export function srgbToLinear(c: number): number {
+  const v = Math.max(0, Math.min(1, c));
+  return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+}
+
+/** Exact linear → sRGB transfer (input clamped to 0..1). */
+export function linearToSrgb(c: number): number {
+  const v = Math.max(0, Math.min(1, c));
+  return v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+}
+
+/**
+ * Highlight shoulder used by the composite: values up to 0.8 pass unchanged (the sharp image
+ * is untouched), brighter values roll smoothly towards 1 instead of clipping flat.
+ */
+export function deepGlowShoulder(x: number): number {
+  const k = 0.8;
+  if (!(x > k)) return Math.max(0, x);
+  return k + (1 - k) * (1 - Math.exp(-(x - k) / (1 - k)));
+}
+
+/** Anamorphic tap scale for the blur filters: [x, y]. */
+export function deepGlowAspectScale(aspect: number): [number, number] {
+  const a = Math.max(-100, Math.min(100, Number.isFinite(aspect) ? aspect : 0)) / 100;
+  if (a >= 0) return [1 + a * 2.2, Math.max(0.25, 1 - a * 0.75)];
+  return [Math.max(0.25, 1 + a * 0.75), 1 - a * 2.2];
+}
+
 // ============================================================================
-// GPU WebGL1 6-Level Dual-Kawase / Tent-Filter Deep Glow Compositor
+// WebGL2 pipeline
 // ============================================================================
 
-const DG_VERT_SRC = `
-attribute vec2 a_pos;
-varying vec2 v_uv;
+const VS = `#version 300 es
+in vec2 a_pos;
+out vec2 v_uv;
 void main() {
+  v_uv = a_pos * 0.5 + 0.5;
   gl_Position = vec4(a_pos, 0.0, 1.0);
-  v_uv = vec2(a_pos.x * 0.5 + 0.5, a_pos.y * 0.5 + 0.5);
+}`;
+
+const COMMON = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 o;
+uniform int u_repeat;
+vec3 toLin(vec3 c) {
+  c = clamp(c, 0.0, 1.0);
+  return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+vec3 toSrgb(vec3 c) {
+  c = clamp(c, 0.0, 1.0);
+  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+}
+float inside(vec2 uv) {
+  if (u_repeat == 1) return 1.0;
+  return (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? 0.0 : 1.0;
 }
 `;
 
-// Pass 1: Perceptual luma threshold (with smoothstep feathering) + Exposure + Original/Custom color
-const DG_PREFILTER_FRAG_SRC = `
-precision highp float;
-uniform sampler2D u_tex;
-uniform float u_threshold;
-uniform float u_smooth;
-uniform float u_exposure;
-uniform int u_useCustomColor;
-uniform vec3 u_glowColor;
-uniform int u_repeatEdge;
-varying vec2 v_uv;
-
+// Source (sRGB, 8-bit) → half-res linear, thresholded, coloured.
+const FS_PREFILTER = `${COMMON}
+uniform sampler2D u_src;
+uniform vec2 u_texel;      // source texel
+uniform float u_thr;       // 0..2
+uniform float u_smooth;    // 0..1
+uniform float u_sat;       // 0..2
+uniform int u_custom;
+uniform vec3 u_tintLin;
+uniform float u_enc;       // 1 = store sqrt-encoded (8-bit targets)
+vec3 tap(vec2 uv) { vec4 c = texture(u_src, uv); return toLin(c.rgb) * c.a * inside(uv); }
+float karis(vec3 c) { return 1.0 / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722)) * 4.0); }
+float gainOf(vec3 lin) {
+  vec3 s = toSrgb(lin);
+  float b = max(s.r, max(s.g, s.b));
+  b = b + max(0.0, b - 0.9) * 10.0;
+  if (u_smooth <= 0.0001) return b >= u_thr ? 1.0 : 0.0;
+  float knee = max(0.015, u_smooth * 0.55);
+  float lo = max(0.0, u_thr - knee);
+  float hi = u_thr + knee * 0.35;
+  return smoothstep(lo, max(lo + 0.0001, hi), b);
+}
 void main() {
-  vec4 src = texture2D(u_tex, v_uv);
-  // Decode slightly into quasi-linear energy so brights bloom naturally and darks stay dark
-  vec3 lin = pow(max(src.rgb, vec3(0.0)), vec3(1.85));
-  float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-  // Treat saturated bright colors faithfully using max-channel perceptual blend
-  float maxC = max(lin.r, max(lin.g, lin.b));
-  float energy = mix(luma, maxC, 0.42);
-
-  // HDR-aware cutoff: threshold in [0..2], >1 targets super-bright highlights
-  float effEnergy = energy * (1.0 + max(0.0, u_threshold - 0.85) * 0.15);
-  float gain = 0.0;
-  if (u_smooth <= 0.0001) {
-    gain = effEnergy >= u_threshold ? 1.0 : 0.0;
-  } else {
-    float knee = max(0.015, u_smooth * 0.55);
-    float lo = max(0.0, u_threshold - knee);
-    float hi = u_threshold + knee * 0.35;
-    gain = smoothstep(lo, max(lo + 0.001, hi), effEnergy);
+  vec2 t = u_texel;
+  vec2 uv = v_uv;
+  // 13-tap downsample (Jimenez 2014) in 5 overlapping 4-tap boxes, each Karis-weighted.
+  vec3 A = tap(uv + t * vec2(-2.0, -2.0));
+  vec3 B = tap(uv + t * vec2( 0.0, -2.0));
+  vec3 C = tap(uv + t * vec2( 2.0, -2.0));
+  vec3 D = tap(uv + t * vec2(-1.0, -1.0));
+  vec3 E = tap(uv + t * vec2( 1.0, -1.0));
+  vec3 F = tap(uv + t * vec2(-2.0,  0.0));
+  vec3 G = tap(uv);
+  vec3 H = tap(uv + t * vec2( 2.0,  0.0));
+  vec3 I = tap(uv + t * vec2(-1.0,  1.0));
+  vec3 J = tap(uv + t * vec2( 1.0,  1.0));
+  vec3 K = tap(uv + t * vec2(-2.0,  2.0));
+  vec3 L = tap(uv + t * vec2( 0.0,  2.0));
+  vec3 M = tap(uv + t * vec2( 2.0,  2.0));
+  // Threshold each tap before averaging so a dark background never leaks into the glow.
+  A *= gainOf(A); B *= gainOf(B); C *= gainOf(C); D *= gainOf(D); E *= gainOf(E); F *= gainOf(F); G *= gainOf(G);
+  H *= gainOf(H); I *= gainOf(I); J *= gainOf(J); K *= gainOf(K); L *= gainOf(L); M *= gainOf(M);
+  vec3 b0 = (D + E + I + J) * 0.25;
+  vec3 b1 = (A + B + F + G) * 0.25;
+  vec3 b2 = (B + C + G + H) * 0.25;
+  vec3 b3 = (F + G + K + L) * 0.25;
+  vec3 b4 = (G + H + L + M) * 0.25;
+  float w0 = karis(b0) * 0.5, w1 = karis(b1) * 0.125, w2 = karis(b2) * 0.125, w3 = karis(b3) * 0.125, w4 = karis(b4) * 0.125;
+  vec3 c = (b0 * w0 + b1 * w1 + b2 * w2 + b3 * w3 + b4 * w4) / max(1e-5, w0 + w1 + w2 + w3 + w4);
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = max(vec3(0.0), mix(vec3(l), c, u_sat));
+  if (u_custom == 1) {
+    float tl = max(0.02, dot(u_tintLin, vec3(0.2126, 0.7152, 0.0722)));
+    float strength = max(l, max(c.r, max(c.g, c.b)) * 0.6);
+    c = u_tintLin * (strength / tl);
   }
+  if (u_enc > 0.5) c = sqrt(clamp(c * 0.25, 0.0, 1.0));
+  o = vec4(c, 1.0);
+}`;
 
-  // Keep edge attenuation optional: repeat edge pixels ON = border glows cleanly
-  if (u_repeatEdge == 0) {
-    vec2 edge = smoothstep(vec2(0.0), vec2(0.03), v_uv) * smoothstep(vec2(0.0), vec2(0.03), 1.0 - v_uv);
-    gain *= edge.x * edge.y;
-  }
-
-  // Subtract partial cutoff floor so HDR highlights glow crisply without lighting up dark backdrops
-  float excess = max(0.0, energy - u_threshold * 0.32);
-  float intensity = gain * (excess / max(0.001, energy));
-  vec3 bloomColor = lin * intensity;
-  if (u_useCustomColor == 1) {
-    float bluma = dot(bloomColor, vec3(0.2126, 0.7152, 0.0722));
-    float bmax = max(bloomColor.r, max(bloomColor.g, bloomColor.b));
-    float bStrength = mix(bluma, bmax, 0.55);
-    vec3 tintLin = pow(max(u_glowColor, vec3(0.0)), vec3(1.85));
-    bloomColor = tintLin * bStrength;
-  }
-
-  // Store scaled HDR radiance compressed smoothly into 8-bit FBO range (re-expanded during composite)
-  vec3 hdr = bloomColor * u_exposure * 0.25;
-  gl_FragColor = vec4(clamp(hdr, 0.0, 1.0), 1.0);
-}
-`;
-
-// Pass 2: High-quality 13-tap-inspired smooth downsample blur (zero ringing, zero blockiness)
-const DG_DOWN_FRAG_SRC = `
-precision highp float;
-uniform sampler2D u_tex;
+// Level i → level i+1 (13-tap, anamorphic aware).
+const FS_DOWN = `${COMMON}
+uniform sampler2D u_src;
 uniform vec2 u_texel;
-uniform float u_spread;
-uniform int u_repeatEdge;
-varying vec2 v_uv;
+uniform vec2 u_aspect;
+uniform float u_enc;
+vec3 dec(vec3 c) { return u_enc > 0.5 ? c * c * 4.0 : c; }
+vec3 tap(vec2 uv) {
+  vec2 cuv = u_repeat == 1 ? clamp(uv, u_texel * 0.5, 1.0 - u_texel * 0.5) : uv;
+  return dec(texture(u_src, cuv).rgb) * inside(uv);
+}
+void main() {
+  vec2 t = u_texel * u_aspect;
+  vec2 uv = v_uv;
+  vec3 A = tap(uv + t * vec2(-2.0, -2.0));
+  vec3 B = tap(uv + t * vec2( 0.0, -2.0));
+  vec3 C = tap(uv + t * vec2( 2.0, -2.0));
+  vec3 D = tap(uv + t * vec2(-1.0, -1.0));
+  vec3 E = tap(uv + t * vec2( 1.0, -1.0));
+  vec3 F = tap(uv + t * vec2(-2.0,  0.0));
+  vec3 G = tap(uv);
+  vec3 H = tap(uv + t * vec2( 2.0,  0.0));
+  vec3 I = tap(uv + t * vec2(-1.0,  1.0));
+  vec3 J = tap(uv + t * vec2( 1.0,  1.0));
+  vec3 K = tap(uv + t * vec2(-2.0,  2.0));
+  vec3 L = tap(uv + t * vec2( 0.0,  2.0));
+  vec3 M = tap(uv + t * vec2( 2.0,  2.0));
+  vec3 c = (D + E + I + J) * 0.125;
+  c += (A + B + F + G) * 0.03125;
+  c += (B + C + G + H) * 0.03125;
+  c += (F + G + K + L) * 0.03125;
+  c += (G + H + L + M) * 0.03125;
+  if (u_enc > 0.5) c = sqrt(clamp(c * 0.25, 0.0, 1.0));
+  o = vec4(c, 1.0);
+}`;
 
-vec3 sampleSafe(vec2 uv) {
-  if (u_repeatEdge == 1) {
-    return texture2D(u_tex, clamp(uv, u_texel * 0.5, 1.0 - u_texel * 0.5)).rgb;
+// acc_i = w_i * down_i + tent(acc_{i+1})
+const FS_UP = `${COMMON}
+uniform sampler2D u_down;   // this level
+uniform sampler2D u_prev;   // accumulated smaller level
+uniform vec2 u_prevTexel;
+uniform vec2 u_aspect;
+uniform float u_w;
+uniform float u_hasPrev;
+uniform float u_enc;
+vec3 dec(vec3 c) { return u_enc > 0.5 ? c * c * 4.0 : c; }
+vec3 tp(vec2 uv) { return dec(texture(u_prev, uv).rgb); }
+void main() {
+  vec3 acc = dec(texture(u_down, v_uv).rgb) * u_w;
+  if (u_hasPrev > 0.5) {
+    vec2 t = u_prevTexel * u_aspect;
+    vec3 s = tp(v_uv) * 4.0;
+    s += (tp(v_uv + vec2(-t.x, 0.0)) + tp(v_uv + vec2(t.x, 0.0)) + tp(v_uv + vec2(0.0, -t.y)) + tp(v_uv + vec2(0.0, t.y))) * 2.0;
+    s += tp(v_uv + vec2(-t.x, -t.y)) + tp(v_uv + vec2(t.x, -t.y)) + tp(v_uv + vec2(-t.x, t.y)) + tp(v_uv + vec2(t.x, t.y));
+    acc += s / 16.0;
   }
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec3(0.0);
-  return texture2D(u_tex, uv).rgb;
-}
+  if (u_enc > 0.5) acc = sqrt(clamp(acc * 0.25, 0.0, 1.0));
+  o = vec4(acc, 1.0);
+}`;
 
-void main() {
-  vec2 o = u_texel * u_spread;
-  vec3 sum = sampleSafe(v_uv) * 0.25;
-  sum += sampleSafe(v_uv + vec2( o.x,  0.0)) * 0.125;
-  sum += sampleSafe(v_uv + vec2(-o.x,  0.0)) * 0.125;
-  sum += sampleSafe(v_uv + vec2( 0.0,  o.y)) * 0.125;
-  sum += sampleSafe(v_uv + vec2( 0.0, -o.y)) * 0.125;
-  sum += sampleSafe(v_uv + vec2( o.x,  o.y)) * 0.0625;
-  sum += sampleSafe(v_uv + vec2(-o.x,  o.y)) * 0.0625;
-  sum += sampleSafe(v_uv + vec2( o.x, -o.y)) * 0.0625;
-  sum += sampleSafe(v_uv + vec2(-o.x, -o.y)) * 0.0625;
-  gl_FragColor = vec4(sum, 1.0);
-}
-`;
-
-// Pass 3: Smooth tent upsample + weighted sum across all 6 mip levels + soft-knee HDR composite
-const DG_COMPOSITE_FRAG_SRC = `
-precision highp float;
+const FS_COMPOSITE = `${COMMON}
 uniform sampler2D u_base;
-uniform sampler2D u_m0;
-uniform sampler2D u_m1;
-uniform sampler2D u_m2;
-uniform sampler2D u_m3;
-uniform sampler2D u_m4;
-uniform sampler2D u_m5;
-uniform float u_w0;
-uniform float u_w1;
-uniform float u_w2;
-uniform float u_w3;
-uniform float u_w4;
-uniform float u_w5;
-uniform float u_blackFlash;
-varying vec2 v_uv;
-
-void main() {
-  vec4 base = texture2D(u_base, v_uv);
-  vec3 bloom = vec3(0.0);
-  bloom += texture2D(u_m0, v_uv).rgb * u_w0;
-  bloom += texture2D(u_m1, v_uv).rgb * u_w1;
-  bloom += texture2D(u_m2, v_uv).rgb * u_w2;
-  bloom += texture2D(u_m3, v_uv).rgb * u_w3;
-  bloom += texture2D(u_m4, v_uv).rgb * u_w4;
-  bloom += texture2D(u_m5, v_uv).rgb * u_w5;
-
-  // Expand back from FBO packing
-  bloom *= 4.0;
-  // Cinematic filmic soft-knee tone rolloff so Exposure 10 looks lush instead of flat clipped white
-  bloom = bloom / (1.0 + bloom * 0.35);
-
-  vec3 baseLin = pow(max(base.rgb, vec3(0.0)), vec3(1.85));
-  vec3 combinedLin = baseLin + bloom;
-  // Gentle ACES-like highlight shoulder
-  combinedLin = combinedLin / (1.0 + max(vec3(0.0), combinedLin - 0.85) * 0.28);
-  vec3 outRgb = pow(clamp(combinedLin, 0.0, 1.0), vec3(1.0 / 1.85));
-
-  float flashDim = 1.0 - clamp(u_blackFlash, 0.0, 0.98);
-  gl_FragColor = vec4(outRgb * flashDim, base.a);
+uniform sampler2D u_bloom;
+uniform vec2 u_bloomTexel;
+uniform float u_exposure;
+uniform float u_chroma;
+uniform float u_flash;
+uniform float u_enc;
+uniform float u_seed;
+vec3 dec(vec3 c) { return u_enc > 0.5 ? c * c * 4.0 : c; }
+vec3 tent(vec2 uv) {
+  vec2 t = u_bloomTexel;
+  vec3 s = dec(texture(u_bloom, uv).rgb) * 4.0;
+  s += (dec(texture(u_bloom, uv + vec2(-t.x, 0.0)).rgb) + dec(texture(u_bloom, uv + vec2(t.x, 0.0)).rgb)
+     + dec(texture(u_bloom, uv + vec2(0.0, -t.y)).rgb) + dec(texture(u_bloom, uv + vec2(0.0, t.y)).rgb)) * 2.0;
+  s += dec(texture(u_bloom, uv + vec2(-t.x, -t.y)).rgb) + dec(texture(u_bloom, uv + vec2(t.x, -t.y)).rgb)
+     + dec(texture(u_bloom, uv + vec2(-t.x, t.y)).rgb) + dec(texture(u_bloom, uv + vec2(t.x, t.y)).rgb);
+  return s / 16.0;
 }
-`;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + u_seed) * 43758.5453); }
+float shoulder(float x) { float k = 0.8; return x <= k ? x : k + (1.0 - k) * (1.0 - exp(-(x - k) / (1.0 - k))); }
+void main() {
+  vec4 base = texture(u_base, v_uv);
+  vec3 bl;
+  if (u_chroma > 0.0001) {
+    vec2 d = v_uv - 0.5;
+    bl.r = tent(0.5 + d * (1.0 - u_chroma)).r;
+    bl.g = tent(v_uv).g;
+    bl.b = tent(0.5 + d * (1.0 + u_chroma)).b;
+  } else {
+    bl = tent(v_uv);
+  }
+  vec3 lin = toLin(base.rgb) + bl * u_exposure;
+  lin = vec3(shoulder(lin.r), shoulder(lin.g), shoulder(lin.b));
+  lin *= 1.0 - clamp(u_flash, 0.0, 0.98);
+  vec3 s = toSrgb(lin);
+  // Triangular-PDF dither (+-1 LSB) kills banding in the soft tail.
+  float n = hash(gl_FragCoord.xy) + hash(gl_FragCoord.yx + 17.0) - 1.0;
+  s += n / 255.0;
+  float a = clamp(base.a + max(bl.r, max(bl.g, bl.b)) * u_exposure, 0.0, 1.0);
+  o = vec4(clamp(s, 0.0, 1.0) * a, a);
+}`;
 
-interface FboTarget {
+interface Level {
   fbo: WebGLFramebuffer;
   tex: WebGLTexture;
   w: number;
   h: number;
 }
 
-interface DeepGlowGlState {
-  canvas: HTMLCanvasElement;
-  gl: WebGLRenderingContext;
-  baseTex: WebGLTexture;
-  baseW: number;
-  baseH: number;
-  mips: FboTarget[];
-  prefilterProg: WebGLProgram;
-  downProg: WebGLProgram;
-  compProg: WebGLProgram;
-  preLocs: {
-    tex: WebGLUniformLocation | null;
-    threshold: WebGLUniformLocation | null;
-    smooth: WebGLUniformLocation | null;
-    exposure: WebGLUniformLocation | null;
-    useCustomColor: WebGLUniformLocation | null;
-    glowColor: WebGLUniformLocation | null;
-    repeatEdge: WebGLUniformLocation | null;
-  };
-  downLocs: {
-    tex: WebGLUniformLocation | null;
-    texel: WebGLUniformLocation | null;
-    spread: WebGLUniformLocation | null;
-    repeatEdge: WebGLUniformLocation | null;
-  };
-  compLocs: {
-    base: WebGLUniformLocation | null;
-    m: Array<WebGLUniformLocation | null>;
-    w: Array<WebGLUniformLocation | null>;
-    blackFlash: WebGLUniformLocation | null;
-  };
-  contextLost: boolean;
+interface Prog {
+  p: WebGLProgram;
+  u: Record<string, WebGLUniformLocation | null>;
 }
 
-let cachedDgState: DeepGlowGlState | null = null;
-let dgGlDisabled = false;
+interface GlState {
+  canvas: HTMLCanvasElement;
+  gl: WebGL2RenderingContext;
+  vao: WebGLVertexArrayObject;
+  baseTex: WebGLTexture;
+  srcTex: WebGLTexture;
+  down: Level[];
+  up: Level[];
+  pre: Prog;
+  dn: Prog;
+  upP: Prog;
+  comp: Prog;
+  floatTargets: boolean;
+  lost: boolean;
+  baseSize: [number, number];
+  srcSize: [number, number];
+}
 
-function compileDgShader(gl: WebGLRenderingContext, type: number, src: string): WebGLShader | null {
+let glState: GlState | null = null;
+let glDisabled = false;
+
+function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader | null {
   const s = gl.createShader(type);
   if (!s) return null;
   gl.shaderSource(s, src);
   gl.compileShader(s);
   if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    if (typeof console !== 'undefined') console.warn('[deepGlow] shader:', gl.getShaderInfoLog(s));
     gl.deleteShader(s);
     return null;
   }
   return s;
 }
 
-function linkDgProgram(gl: WebGLRenderingContext, vertSrc: string, fragSrc: string): WebGLProgram | null {
-  const vs = compileDgShader(gl, gl.VERTEX_SHADER, vertSrc);
-  const fs = compileDgShader(gl, gl.FRAGMENT_SHADER, fragSrc);
-  if (!vs || !fs) return null;
+function program(gl: WebGL2RenderingContext, fs: string, names: string[]): Prog | null {
+  const v = compile(gl, gl.VERTEX_SHADER, VS);
+  const f = compile(gl, gl.FRAGMENT_SHADER, fs);
+  if (!v || !f) return null;
   const p = gl.createProgram();
   if (!p) return null;
-  gl.attachShader(p, vs);
-  gl.attachShader(p, fs);
+  gl.attachShader(p, v);
+  gl.attachShader(p, f);
+  gl.bindAttribLocation(p, 0, 'a_pos');
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
     gl.deleteProgram(p);
     return null;
   }
-  return p;
+  const u: Record<string, WebGLUniformLocation | null> = {};
+  for (const n of names) u[n] = gl.getUniformLocation(p, n);
+  return { p, u };
 }
 
-function createLinearTex(gl: WebGLRenderingContext): WebGLTexture | null {
+function makeTex(gl: WebGL2RenderingContext): WebGLTexture | null {
   const t = gl.createTexture();
   if (!t) return null;
   gl.bindTexture(gl.TEXTURE_2D, t);
@@ -367,190 +495,390 @@ function createLinearTex(gl: WebGLRenderingContext): WebGLTexture | null {
   return t;
 }
 
-function ensureFbo(gl: WebGLRenderingContext, target: FboTarget, w: number, h: number): void {
-  const sw = Math.max(2, w);
-  const sh = Math.max(2, h);
-  if (target.w === sw && target.h === sh) return;
-  target.w = sw;
-  target.h = sh;
-  gl.bindTexture(gl.TEXTURE_2D, target.tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sw, sh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.tex, 0);
+function sizeLevel(gl: WebGL2RenderingContext, lv: Level, w: number, h: number, float: boolean) {
+  if (lv.w === w && lv.h === h) return;
+  lv.w = w;
+  lv.h = h;
+  gl.bindTexture(gl.TEXTURE_2D, lv.tex);
+  if (float) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, lv.fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, lv.tex, 0);
 }
 
-function getDeepGlowGl(): DeepGlowGlState | null {
-  if (dgGlDisabled || typeof document === 'undefined') return null;
-  if (cachedDgState && !cachedDgState.contextLost && !cachedDgState.gl.isContextLost()) {
-    return cachedDgState;
-  }
-
+function getGl(): GlState | null {
+  if (glDisabled || typeof document === 'undefined') return null;
+  if (glState && !glState.lost && !glState.gl.isContextLost()) return glState;
   try {
     const canvas = document.createElement('canvas');
-    const gl = (
-      canvas.getContext('webgl', {
-        alpha: true,
-        antialias: false,
-        depth: false,
-        stencil: false,
-        preserveDrawingBuffer: true,
-        premultipliedAlpha: true,
-      }) ||
-      canvas.getContext('experimental-webgl', {
-        alpha: true,
-        antialias: false,
-        depth: false,
-        stencil: false,
-        preserveDrawingBuffer: true,
-        premultipliedAlpha: true,
-      })
-    ) as WebGLRenderingContext | null;
-
+    const gl = canvas.getContext('webgl2', {
+      alpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: true,
+    }) as WebGL2RenderingContext | null;
     if (!gl) {
-      dgGlDisabled = true;
+      glDisabled = true;
       return null;
     }
-
-    const prefilterProg = linkDgProgram(gl, DG_VERT_SRC, DG_PREFILTER_FRAG_SRC);
-    const downProg = linkDgProgram(gl, DG_VERT_SRC, DG_DOWN_FRAG_SRC);
-    const compProg = linkDgProgram(gl, DG_VERT_SRC, DG_COMPOSITE_FRAG_SRC);
-    if (!prefilterProg || !downProg || !compProg) {
-      dgGlDisabled = true;
+    const floatTargets = Boolean(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+    gl.getExtension('OES_texture_float_linear');
+    const pre = program(gl, FS_PREFILTER, ['u_src', 'u_texel', 'u_thr', 'u_smooth', 'u_sat', 'u_custom', 'u_tintLin', 'u_enc', 'u_repeat']);
+    const dn = program(gl, FS_DOWN, ['u_src', 'u_texel', 'u_aspect', 'u_enc', 'u_repeat']);
+    const upP = program(gl, FS_UP, ['u_down', 'u_prev', 'u_prevTexel', 'u_aspect', 'u_w', 'u_hasPrev', 'u_enc', 'u_repeat']);
+    const comp = program(gl, FS_COMPOSITE, [
+      'u_base', 'u_bloom', 'u_bloomTexel', 'u_exposure', 'u_chroma', 'u_flash', 'u_enc', 'u_seed', 'u_repeat',
+    ]);
+    const vao = gl.createVertexArray();
+    const buf = gl.createBuffer();
+    const baseTex = makeTex(gl);
+    const srcTex = makeTex(gl);
+    if (!pre || !dn || !upP || !comp || !vao || !buf || !baseTex || !srcTex) {
+      glDisabled = true;
       return null;
     }
-
-    const quad = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    for (const prog of [prefilterProg, downProg, compProg]) {
-      gl.useProgram(prog);
-      const loc = gl.getAttribLocation(prog, 'a_pos');
-      gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    }
-
-    const baseTex = createLinearTex(gl);
-    if (!baseTex) {
-      dgGlDisabled = true;
-      return null;
-    }
-
-    const mips: FboTarget[] = [];
-    for (let i = 0; i < DEEP_GLOW_MIP_COUNT; i++) {
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    const mk = (): Level | null => {
       const fbo = gl.createFramebuffer();
-      const tex = createLinearTex(gl);
-      if (!fbo || !tex) {
-        dgGlDisabled = true;
+      const tex = makeTex(gl);
+      return fbo && tex ? { fbo, tex, w: 0, h: 0 } : null;
+    };
+    const down: Level[] = [];
+    const up: Level[] = [];
+    for (let i = 0; i < DEEP_GLOW_MIP_COUNT; i++) {
+      const a = mk();
+      const b = mk();
+      if (!a || !b) {
+        glDisabled = true;
         return null;
       }
-      mips.push({ fbo, tex, w: 0, h: 0 });
+      down.push(a);
+      up.push(b);
     }
-
-    const state: DeepGlowGlState = {
-      canvas,
-      gl,
-      baseTex,
-      baseW: 0,
-      baseH: 0,
-      mips,
-      prefilterProg,
-      downProg,
-      compProg,
-      preLocs: {
-        tex: gl.getUniformLocation(prefilterProg, 'u_tex'),
-        threshold: gl.getUniformLocation(prefilterProg, 'u_threshold'),
-        smooth: gl.getUniformLocation(prefilterProg, 'u_smooth'),
-        exposure: gl.getUniformLocation(prefilterProg, 'u_exposure'),
-        useCustomColor: gl.getUniformLocation(prefilterProg, 'u_useCustomColor'),
-        glowColor: gl.getUniformLocation(prefilterProg, 'u_glowColor'),
-        repeatEdge: gl.getUniformLocation(prefilterProg, 'u_repeatEdge'),
-      },
-      downLocs: {
-        tex: gl.getUniformLocation(downProg, 'u_tex'),
-        texel: gl.getUniformLocation(downProg, 'u_texel'),
-        spread: gl.getUniformLocation(downProg, 'u_spread'),
-        repeatEdge: gl.getUniformLocation(downProg, 'u_repeatEdge'),
-      },
-      compLocs: {
-        base: gl.getUniformLocation(compProg, 'u_base'),
-        m: Array.from({ length: DEEP_GLOW_MIP_COUNT }, (_, i) => gl.getUniformLocation(compProg, `u_m${i}`)),
-        w: Array.from({ length: DEEP_GLOW_MIP_COUNT }, (_, i) => gl.getUniformLocation(compProg, `u_w${i}`)),
-        blackFlash: gl.getUniformLocation(compProg, 'u_blackFlash'),
-      },
-      contextLost: false,
+    const state: GlState = {
+      canvas, gl, vao, baseTex, srcTex, down, up, pre, dn, upP, comp, floatTargets, lost: false,
+      baseSize: [0, 0], srcSize: [0, 0],
     };
-
+    // Float render targets must really be complete, else use 8-bit sqrt-encoded ones.
+    if (floatTargets) {
+      sizeLevel(gl, down[0], 4, 4, true);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        state.floatTargets = false;
+        down[0].w = 0;
+      }
+    }
     canvas.addEventListener(
       'webglcontextlost',
       (e) => {
         e.preventDefault();
-        state.contextLost = true;
-        cachedDgState = null;
+        state.lost = true;
+        glState = null;
       },
       { once: true }
     );
-
-    cachedDgState = state;
+    glState = state;
     return state;
   } catch {
-    dgGlDisabled = true;
+    glDisabled = true;
     return null;
   }
 }
 
-let dgFallbackCanvas: HTMLCanvasElement | null = null;
-let dgFallbackWork: HTMLCanvasElement | null = null;
+/** True when the high-quality WebGL2 path is available (else the Canvas 2D fallback runs). */
+export function isDeepGlowGpuAvailable(): boolean {
+  return Boolean(getGl());
+}
 
-function applyDeepGlowFallback(
+function upload(gl: WebGL2RenderingContext, tex: WebGLTexture, src: TexImageSource, size: [number, number], w: number, h: number) {
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  if (size[0] !== w || size[1] !== h) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    size[0] = w;
+    size[1] = h;
+  } else {
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  }
+}
+
+let frameSeed = 0;
+
+function runGl(
+  state: GlState,
+  base: HTMLCanvasElement,
+  glowSrc: HTMLCanvasElement,
+  s: DeepGlowSettings,
+  flash: number,
+  exposureScale: number
+): HTMLCanvasElement {
+  const { gl, canvas } = state;
+  const W = Math.max(8, base.width);
+  const H = Math.max(8, base.height);
+  if (canvas.width !== W || canvas.height !== H) {
+    canvas.width = W;
+    canvas.height = H;
+  }
+  gl.bindVertexArray(state.vao);
+  gl.disable(gl.BLEND);
+  upload(gl, state.baseTex, base, state.baseSize, W, H);
+  const sameSrc = glowSrc === base;
+  if (!sameSrc) upload(gl, state.srcTex, glowSrc, state.srcSize, glowSrc.width, glowSrc.height);
+  const srcTex = sameSrc ? state.baseTex : state.srcTex;
+  const sw = sameSrc ? W : glowSrc.width;
+  const sh = sameSrc ? H : glowSrc.height;
+
+  // Pyramid sizes
+  const sizes: Array<[number, number]> = [];
+  let lw = Math.max(2, Math.round(W / 2));
+  let lh = Math.max(2, Math.round(H / 2));
+  for (let i = 0; i < DEEP_GLOW_MIP_COUNT; i++) {
+    sizes.push([lw, lh]);
+    if (Math.min(lw, lh) <= 3) break;
+    lw = Math.max(2, Math.round(lw / 2));
+    lh = Math.max(2, Math.round(lh / 2));
+  }
+  const n = sizes.length;
+  const float = state.floatTargets;
+  const enc = float ? 0 : 1;
+  const repeat = s.repeatEdgePixels ? 1 : 0;
+  const [ax, ay] = deepGlowAspectScale(s.aspect ?? 0);
+  for (let i = 0; i < n; i++) {
+    sizeLevel(gl, state.down[i], sizes[i][0], sizes[i][1], float);
+    sizeLevel(gl, state.up[i], sizes[i][0], sizes[i][1], float);
+  }
+
+  // 1. prefilter
+  const pre = state.pre;
+  gl.useProgram(pre.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, state.down[0].fbo);
+  gl.viewport(0, 0, sizes[0][0], sizes[0][1]);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, srcTex);
+  gl.uniform1i(pre.u.u_src, 0);
+  gl.uniform2f(pre.u.u_texel, 1 / sw, 1 / sh);
+  gl.uniform1f(pre.u.u_thr, Math.max(0, Math.min(2, s.threshold / 100)));
+  gl.uniform1f(pre.u.u_smooth, Math.max(0, Math.min(1, s.thresholdSmooth / 100)));
+  gl.uniform1f(pre.u.u_sat, (s.saturation ?? 100) / 100);
+  gl.uniform1i(pre.u.u_custom, s.colorMode === 'custom' ? 1 : 0);
+  const [tr, tg, tb] = hexToRgbNormalized(s.glowColor);
+  gl.uniform3f(pre.u.u_tintLin, srgbToLinear(tr), srgbToLinear(tg), srgbToLinear(tb));
+  gl.uniform1f(pre.u.u_enc, enc);
+  gl.uniform1i(pre.u.u_repeat, repeat);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  // 2. downsample chain
+  const dn = state.dn;
+  gl.useProgram(dn.p);
+  gl.uniform1i(dn.u.u_src, 0);
+  gl.uniform2f(dn.u.u_aspect, ax, ay);
+  gl.uniform1f(dn.u.u_enc, enc);
+  gl.uniform1i(dn.u.u_repeat, repeat);
+  for (let i = 1; i < n; i++) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.down[i].fbo);
+    gl.viewport(0, 0, sizes[i][0], sizes[i][1]);
+    gl.bindTexture(gl.TEXTURE_2D, state.down[i - 1].tex);
+    gl.uniform2f(dn.u.u_texel, 1 / sizes[i - 1][0], 1 / sizes[i - 1][1]);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  // 3. upsample + weighted accumulate
+  const weights = computeDeepGlowMipWeights(s.radius, s.falloff ?? 50, H, n);
+  const upP = state.upP;
+  gl.useProgram(upP.p);
+  gl.uniform1i(upP.u.u_down, 0);
+  gl.uniform1i(upP.u.u_prev, 1);
+  gl.uniform2f(upP.u.u_aspect, ax, ay);
+  gl.uniform1f(upP.u.u_enc, enc);
+  gl.uniform1i(upP.u.u_repeat, repeat);
+  for (let i = n - 1; i >= 0; i--) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.up[i].fbo);
+    gl.viewport(0, 0, sizes[i][0], sizes[i][1]);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, state.down[i].tex);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, i < n - 1 ? state.up[i + 1].tex : state.down[i].tex);
+    gl.uniform1f(upP.u.u_hasPrev, i < n - 1 ? 1 : 0);
+    if (i < n - 1) gl.uniform2f(upP.u.u_prevTexel, 1 / sizes[i + 1][0], 1 / sizes[i + 1][1]);
+    gl.uniform1f(upP.u.u_w, weights[i]);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  // 4. composite
+  const comp = state.comp;
+  gl.useProgram(comp.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, W, H);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, state.baseTex);
+  gl.uniform1i(comp.u.u_base, 0);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, state.up[0].tex);
+  gl.uniform1i(comp.u.u_bloom, 1);
+  gl.uniform2f(comp.u.u_bloomTexel, 1 / sizes[0][0], 1 / sizes[0][1]);
+  gl.uniform1f(comp.u.u_exposure, s.exposure * exposureScale);
+  gl.uniform1f(comp.u.u_chroma, ((s.chromatic ?? 0) / 100) * 0.06);
+  gl.uniform1f(comp.u.u_flash, flash);
+  gl.uniform1f(comp.u.u_enc, enc);
+  gl.uniform1f(comp.u.u_seed, (frameSeed = (frameSeed + 1) % 97) * 0.37);
+  gl.uniform1i(comp.u.u_repeat, repeat);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.activeTexture(gl.TEXTURE0);
+  return canvas;
+}
+
+// ============================================================================
+// Canvas 2D fallback (no WebGL2): quarter-res CPU threshold + summed blurred octaves
+// ============================================================================
+
+let fbSmall: HTMLCanvasElement | null = null;
+let fbAcc: HTMLCanvasElement | null = null;
+const fbLevels: HTMLCanvasElement[] = [];
+
+function sizedCanvas(c: HTMLCanvasElement | null, w: number, h: number): HTMLCanvasElement {
+  const out = c ?? document.createElement('canvas');
+  if (out.width !== w || out.height !== h) {
+    out.width = w;
+    out.height = h;
+  }
+  return out;
+}
+
+function fallbackGlowLayer(src: HTMLCanvasElement, s: DeepGlowSettings, frameH: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const sw = Math.max(16, Math.round(src.width / 4));
+  const sh = Math.max(16, Math.round(src.height / 4));
+  fbSmall = sizedCanvas(fbSmall, sw, sh);
+  const sctx = fbSmall.getContext('2d', { willReadFrequently: true });
+  if (!sctx) return null;
+  sctx.clearRect(0, 0, sw, sh);
+  sctx.imageSmoothingEnabled = true;
+  sctx.imageSmoothingQuality = 'high';
+  sctx.drawImage(src, 0, 0, sw, sh);
+  try {
+    const img = sctx.getImageData(0, 0, sw, sh);
+    const d = img.data;
+    const sat = (s.saturation ?? 100) / 100;
+    const custom = s.colorMode === 'custom' ? hexToRgbNormalized(s.glowColor) : null;
+    for (let i = 0; i < d.length; i += 4) {
+      const a = d[i + 3] / 255;
+      if (a <= 0) continue;
+      const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+      const gain = computeDeepGlowThresholdGain(deepGlowBrightness(Math.max(r, g, b)), s.threshold, s.thresholdSmooth);
+      if (gain <= 0) {
+        d[i] = d[i + 1] = d[i + 2] = 0;
+        continue;
+      }
+      const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      let nr = l + (r - l) * sat, ng = l + (g - l) * sat, nb = l + (b - l) * sat;
+      if (custom) {
+        const m = Math.max(l, Math.max(r, g, b) * 0.6);
+        nr = custom[0] * m; ng = custom[1] * m; nb = custom[2] * m;
+      }
+      d[i] = Math.max(0, Math.min(255, nr * gain * a * 255));
+      d[i + 1] = Math.max(0, Math.min(255, ng * gain * a * 255));
+      d[i + 2] = Math.max(0, Math.min(255, nb * gain * a * 255));
+      d[i + 3] = 255;
+    }
+    sctx.putImageData(img, 0, 0);
+  } catch {
+    // tainted canvas: glow the frame as is
+  }
+  fbAcc = sizedCanvas(fbAcc, sw, sh);
+  const actx = fbAcc.getContext('2d');
+  if (!actx) return null;
+  actx.clearRect(0, 0, sw, sh);
+  actx.globalCompositeOperation = 'lighter';
+  const weights = computeDeepGlowMipWeights(s.radius, s.falloff ?? 50, frameH, 8);
+  const filterOk = 'filter' in actx;
+  let prev: HTMLCanvasElement = fbSmall;
+  for (let i = 0; i < weights.length; i++) {
+    // level i ~ sigma 2^(i+1) full-res px = 2^(i-1) quarter-res px
+    const w = weights[i];
+    const lw = Math.max(2, Math.round(sw / Math.pow(2, Math.max(0, i - 1))));
+    const lh = Math.max(2, Math.round(sh / Math.pow(2, Math.max(0, i - 1))));
+    fbLevels[i] = sizedCanvas(fbLevels[i] ?? null, lw, lh);
+    const lctx = fbLevels[i].getContext('2d');
+    if (!lctx) break;
+    lctx.clearRect(0, 0, lw, lh);
+    lctx.imageSmoothingEnabled = true;
+    lctx.imageSmoothingQuality = 'high';
+    if (filterOk) lctx.filter = 'blur(1px)';
+    lctx.drawImage(prev, 0, 0, lw, lh);
+    if (filterOk) lctx.filter = 'none';
+    prev = fbLevels[i];
+    if (w > 0.002) {
+      actx.globalAlpha = Math.min(1, w * 2.2);
+      actx.imageSmoothingEnabled = true;
+      actx.drawImage(fbLevels[i], 0, 0, sw, sh);
+    }
+    if (Math.min(lw, lh) <= 3) break;
+  }
+  actx.globalAlpha = 1;
+  actx.globalCompositeOperation = 'source-over';
+  return fbAcc;
+}
+
+function drawFlash(ctx: CanvasRenderingContext2D, width: number, height: number, flash: number) {
+  if (flash <= 0.004) return;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = `rgba(0, 0, 0, ${flash.toFixed(4)})`;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+}
+
+function applyFallback(
   targetCtx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  sourceCanvas: HTMLCanvasElement,
-  settings: DeepGlowSettings
-): void {
-  if (typeof document === 'undefined') {
-    targetCtx.drawImage(sourceCanvas, 0, 0, width, height);
-    return;
-  }
-  const blurRadius = Math.max(4, Math.min(180, (settings.radius / 2000) * Math.min(width, height) * 0.28));
-  if (!dgFallbackCanvas) dgFallbackCanvas = document.createElement('canvas');
-  if (!dgFallbackWork) dgFallbackWork = document.createElement('canvas');
-  const ds = Math.max(0.2, Math.min(0.5, 360 / Math.max(width, height)));
-  const sw = Math.max(32, Math.round(width * ds));
-  const sh = Math.max(32, Math.round(height * ds));
-  if (dgFallbackCanvas.width !== sw || dgFallbackCanvas.height !== sh) {
-    dgFallbackCanvas.width = sw;
-    dgFallbackCanvas.height = sh;
-  }
-  if (dgFallbackWork.width !== sw || dgFallbackWork.height !== sh) {
-    dgFallbackWork.width = sw;
-    dgFallbackWork.height = sh;
-  }
-  const wctx = dgFallbackWork.getContext('2d');
-  const bctx = dgFallbackCanvas.getContext('2d');
-  if (!wctx || !bctx) {
-    targetCtx.drawImage(sourceCanvas, 0, 0, width, height);
-    return;
-  }
-  wctx.clearRect(0, 0, sw, sh);
-  wctx.drawImage(sourceCanvas, 0, 0, sw, sh);
-  bctx.clearRect(0, 0, sw, sh);
-  bctx.filter = `blur(${(blurRadius * ds).toFixed(1)}px)`;
-  bctx.drawImage(dgFallbackWork, 0, 0);
-  bctx.filter = 'none';
-
+  base: HTMLCanvasElement,
+  glowSrc: HTMLCanvasElement,
+  s: DeepGlowSettings,
+  exposureScale: number
+) {
+  const layer = fallbackGlowLayer(glowSrc, s, height);
   targetCtx.save();
-  targetCtx.drawImage(sourceCanvas, 0, 0, width, height);
-  targetCtx.globalCompositeOperation = 'screen';
-  targetCtx.globalAlpha = Math.max(0.05, Math.min(0.95, settings.exposure / 6));
-  targetCtx.drawImage(dgFallbackCanvas, 0, 0, width, height);
+  targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+  if (base !== targetCtx.canvas) {
+    targetCtx.globalCompositeOperation = 'source-over';
+    targetCtx.drawImage(base, 0, 0, width, height);
+  }
+  if (layer) {
+    targetCtx.globalCompositeOperation = 'lighter';
+    targetCtx.imageSmoothingEnabled = true;
+    targetCtx.imageSmoothingQuality = 'high';
+    let e = s.exposure * exposureScale * 0.8;
+    while (e > 0.01) {
+      targetCtx.globalAlpha = Math.min(1, e);
+      targetCtx.drawImage(layer, 0, 0, width, height);
+      e -= 1;
+    }
+  }
   targetCtx.restore();
 }
 
+export interface DeepGlowApplyOptions {
+  blackFlashAlpha?: number;
+  /**
+   * Glow from this layer instead of the frame itself (e.g. only the lyrics), added onto the frame
+   * in linear light. Must be the same size as the frame.
+   */
+  glowSource?: HTMLCanvasElement | null;
+  /** Extra exposure multiplier (styles that drive the glow with their own animation). */
+  exposureScale?: number;
+}
+
 /**
- * Applies high-quality GPU Deep Glow to a composited frame canvas across any of the 5 styles.
- * Uses a 6-level multi-octave mip pyramid so even Radius 2000 renders in a few milliseconds
- * with smooth exponential light falloff and zero blocky edges.
+ * Applies Deep Glow to a composited frame canvas and draws the result into `targetCtx`
+ * (which may be the source canvas's own context only via the fallback; normally it is the
+ * visible / export canvas). Works for every style.
  */
 export function applyDeepGlowToCanvas(
   targetCtx: CanvasRenderingContext2D,
@@ -558,145 +886,46 @@ export function applyDeepGlowToCanvas(
   height: number,
   sourceCanvas: HTMLCanvasElement,
   rawSettings: Partial<DeepGlowSettings> | null | undefined,
-  options?: { blackFlashAlpha?: number }
+  options?: DeepGlowApplyOptions
 ): void {
   const settings = normalizeDeepGlow(rawSettings);
-  const flashAlpha = Math.max(0, Math.min(0.98, options?.blackFlashAlpha ?? 0));
+  const flash = Math.max(0, Math.min(0.98, options?.blackFlashAlpha ?? 0));
+  const exposureScale = Math.max(0, options?.exposureScale ?? 1);
+  const glowSrc = options?.glowSource && options.glowSource.width === sourceCanvas.width && options.glowSource.height === sourceCanvas.height
+    ? options.glowSource
+    : sourceCanvas;
 
-  if (!isDeepGlowActive(settings)) {
+  if (!isDeepGlowActive(settings) || exposureScale <= 0.0001) {
     if (sourceCanvas !== targetCtx.canvas) {
+      targetCtx.save();
+      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
       targetCtx.drawImage(sourceCanvas, 0, 0, width, height);
-    }
-    if (flashAlpha > 0.004) {
-      targetCtx.save();
-      targetCtx.fillStyle = `rgba(0, 0, 0, ${flashAlpha.toFixed(4)})`;
-      targetCtx.fillRect(0, 0, width, height);
       targetCtx.restore();
     }
+    drawFlash(targetCtx, width, height, flash);
     return;
   }
 
-  const state = getDeepGlowGl();
-  if (!state) {
-    applyDeepGlowFallback(targetCtx, width, height, sourceCanvas, settings);
-    if (flashAlpha > 0.004) {
+  const state = getGl();
+  if (state) {
+    try {
+      if (state.gl.isContextLost()) throw new Error('lost');
+      const out = runGl(state, sourceCanvas, glowSrc, settings, flash, exposureScale);
       targetCtx.save();
-      targetCtx.fillStyle = `rgba(0, 0, 0, ${flashAlpha.toFixed(4)})`;
-      targetCtx.fillRect(0, 0, width, height);
+      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+      targetCtx.globalCompositeOperation = 'source-over';
+      targetCtx.globalAlpha = 1;
+      targetCtx.clearRect(0, 0, width, height);
+      targetCtx.imageSmoothingEnabled = true;
+      targetCtx.imageSmoothingQuality = 'high';
+      targetCtx.drawImage(out, 0, 0, width, height);
       targetCtx.restore();
-    }
-    return;
-  }
-
-  const { gl, canvas } = state;
-  const rw = Math.max(64, sourceCanvas.width || width);
-  const rh = Math.max(64, sourceCanvas.height || height);
-
-  try {
-    if (gl.isContextLost()) {
-      state.contextLost = true;
-      cachedDgState = null;
-      applyDeepGlowFallback(targetCtx, width, height, sourceCanvas, settings);
       return;
-    }
-
-    if (canvas.width !== rw || canvas.height !== rh) {
-      canvas.width = rw;
-      canvas.height = rh;
-    }
-
-    // Upload source canvas once
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, state.baseTex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
-    if (state.baseW !== rw || state.baseH !== rh) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvas);
-      state.baseW = rw;
-      state.baseH = rh;
-    } else {
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvas);
-    }
-
-    // Size 6-level mip pyramid (each level halves dimensions down to ~1/64)
-    let mw = Math.max(2, rw >> 1);
-    let mh = Math.max(2, rh >> 1);
-    for (let i = 0; i < DEEP_GLOW_MIP_COUNT; i++) {
-      ensureFbo(gl, state.mips[i], mw, mh);
-      mw = Math.max(2, mw >> 1);
-      mh = Math.max(2, mh >> 1);
-    }
-
-    const [gr, gg, gb] = hexToRgbNormalized(settings.glowColor);
-    const repeatInt = settings.repeatEdgePixels ? 1 : 0;
-
-    // Pass 1: Threshold + Exposure + Color tint -> mip[0]
-    gl.bindFramebuffer(gl.FRAMEBUFFER, state.mips[0].fbo);
-    gl.viewport(0, 0, state.mips[0].w, state.mips[0].h);
-    gl.useProgram(state.prefilterProg);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, state.baseTex);
-    gl.uniform1i(state.preLocs.tex, 0);
-    gl.uniform1f(state.preLocs.threshold, settings.threshold / 100);
-    gl.uniform1f(state.preLocs.smooth, settings.thresholdSmooth / 100);
-    gl.uniform1f(state.preLocs.exposure, settings.exposure);
-    gl.uniform1i(state.preLocs.useCustomColor, settings.colorMode === 'custom' ? 1 : 0);
-    gl.uniform3f(state.preLocs.glowColor, gr, gg, gb);
-    gl.uniform1i(state.preLocs.repeatEdge, repeatInt);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-    // Pass 2: Smooth multi-scale blur pyramid down mip[1..5]
-    const spreadScale = 1.0 + Math.min(2.2, (settings.radius / 2000) * 1.9);
-    gl.useProgram(state.downProg);
-    gl.uniform1i(state.downLocs.tex, 0);
-    gl.uniform1i(state.downLocs.repeatEdge, repeatInt);
-
-    for (let i = 1; i < DEEP_GLOW_MIP_COUNT; i++) {
-      const prev = state.mips[i - 1];
-      const curr = state.mips[i];
-      gl.bindFramebuffer(gl.FRAMEBUFFER, curr.fbo);
-      gl.viewport(0, 0, curr.w, curr.h);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, prev.tex);
-      gl.uniform2f(state.downLocs.texel, 1 / prev.w, 1 / prev.h);
-      gl.uniform1f(state.downLocs.spread, spreadScale * (i === 1 ? 1.1 : 1.35));
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
-
-    // Pass 3: Combine base + 6 weighted bloom mips -> screen
-    const weights = computeDeepGlowMipWeights(settings.radius);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, rw, rh);
-    gl.useProgram(state.compProg);
-
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, state.baseTex);
-    gl.uniform1i(state.compLocs.base, 0);
-
-    for (let i = 0; i < DEEP_GLOW_MIP_COUNT; i++) {
-      gl.activeTexture(gl.TEXTURE1 + i);
-      gl.bindTexture(gl.TEXTURE_2D, state.mips[i].tex);
-      gl.uniform1i(state.compLocs.m[i], 1 + i);
-      gl.uniform1f(state.compLocs.w[i], weights[i]);
-    }
-    gl.uniform1f(state.compLocs.blackFlash, flashAlpha);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-    targetCtx.save();
-    targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-    targetCtx.clearRect(0, 0, width, height);
-    targetCtx.imageSmoothingEnabled = true;
-    targetCtx.imageSmoothingQuality = 'high';
-    targetCtx.drawImage(canvas, 0, 0, width, height);
-    targetCtx.restore();
-  } catch {
-    state.contextLost = true;
-    cachedDgState = null;
-    applyDeepGlowFallback(targetCtx, width, height, sourceCanvas, settings);
-    if (flashAlpha > 0.004) {
-      targetCtx.save();
-      targetCtx.fillStyle = `rgba(0, 0, 0, ${flashAlpha.toFixed(4)})`;
-      targetCtx.fillRect(0, 0, width, height);
-      targetCtx.restore();
+    } catch {
+      state.lost = true;
+      glState = null;
     }
   }
+  applyFallback(targetCtx, width, height, sourceCanvas, glowSrc, settings, exposureScale);
+  drawFlash(targetCtx, width, height, flash);
 }

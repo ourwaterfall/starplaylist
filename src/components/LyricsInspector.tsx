@@ -20,6 +20,7 @@ import type { PreparedPhoto } from '../utils/photoBackdrop';
 import type { UserFont } from '../utils/fontStore';
 import { isLegacySpawnPosition } from '../utils/watermark';
 import { RIRI_GLOW_DEFAULT, RIRI_MEASURED_RPM, ririSettings } from '../utils/ririStyle';
+import { ILHAM_FX_ACCENT_SWATCHES, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
 import type {
   BottomSymbolId,
   LyricAnimationStyle,
@@ -372,6 +373,31 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const wmTyping = Boolean(style.watermarkTyping);
   const isIlham = style.animationStyle === 'ilham-v1';
   const isRiri = style.animationStyle === 'riri-v1';
+  const isFx = isIlhamFxStyle(style.animationStyle);
+  const isFxV2 = style.animationStyle === 'ilham-v2';
+  const fx = ilhamFxSettings(style);
+  const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
+  const fxSlider = (label: string, key: keyof IlhamFxSettings, min: number, max: number, unit = '') => (
+    <div className="space-y-1" key={key}>
+      <div className="flex justify-between text-[11px]">
+        <span className="text-[var(--text-muted)]">{label}</span>
+        <span className="font-mono-time text-[var(--text-secondary)]">
+          {Math.round(Number(fx[key]))}
+          {unit}
+        </span>
+      </div>
+      <input
+        type="range"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={1}
+        value={Number(fx[key])}
+        onChange={(e) => setFx({ [key]: Number(e.target.value) } as Partial<IlhamFxSettings>)}
+        className="w-full studio-slider"
+      />
+    </div>
+  );
   const riri = ririSettings(style);
   const setRiri = (patch: Partial<RiriSettings>) => onUpdateStyle({ riri: { ...riri, ...patch } });
   const photoIds = style.backgroundPhotoIds ?? [];
@@ -1240,15 +1266,102 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {isIlham && (
+            {isFx && (
+              <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="ilham-fx-section">
+                <h3 className="text-xs font-medium text-[var(--text-secondary)]">
+                  {isFxV2 ? 'Flower & motion' : 'Glow, expand & ridges'}
+                </h3>
+                <div className="space-y-1.5">
+                  <span className="text-[11px] text-[var(--text-muted)] block">
+                    {isFxV2 ? 'Flower colour' : 'Second row colour'}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={isFxV2 ? 'Flower colour' : 'Second row colour'}>
+                    {ILHAM_FX_ACCENT_SWATCHES.map((sw) => (
+                      <button
+                        key={sw.color}
+                        type="button"
+                        role="radio"
+                        aria-checked={fx.accentColor === sw.color}
+                        aria-label={sw.label}
+                        title={sw.label}
+                        onClick={() => setFx({ accentColor: sw.color })}
+                        className={`w-7 h-7 rounded-full border ${fx.accentColor === sw.color ? 'border-white ring-2 ring-[var(--accent)]' : 'border-[var(--border-subtle)]'}`}
+                        style={{ background: sw.color }}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      aria-label="Custom colour"
+                      value={fx.accentColor}
+                      onChange={(e) => setFx({ accentColor: e.target.value.toUpperCase() })}
+                      className="w-7 h-7 rounded border border-[var(--border-subtle)] bg-transparent"
+                    />
+                  </div>
+                </div>
+                {isFxV2 && (
+                  <>
+                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Flower">
+                      {([
+                        { id: 'lily' as const, label: 'Lily', color: '#2F5BFF' },
+                        { id: 'lotus' as const, label: 'Lotus', color: '#FFFFFF' },
+                      ]).map((o) => (
+                        <button
+                          key={o.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={fx.flower === o.id}
+                          onClick={() => setFx({ flower: o.id, accentColor: o.color, bgDesat: o.id === 'lotus' ? 95 : 70 })}
+                          className={`h-9 text-xs font-medium rounded ${fx.flower === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                        >
+                          {o.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Flower side">
+                      {(['left', 'right'] as const).map((side) => (
+                        <button
+                          key={side}
+                          type="button"
+                          role="radio"
+                          aria-checked={fx.flowerSide === side}
+                          onClick={() => setFx({ flowerSide: side })}
+                          className={`h-8 text-xs rounded ${fx.flowerSide === side ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                        >
+                          Flower {side}
+                        </button>
+                      ))}
+                    </div>
+                    {fxSlider('Flower size', 'flowerSize', 0, 100)}
+                    {fxSlider('Flowers (density)', 'flowerCount', 1, 5)}
+                    {fxSlider('Petal warp', 'flowerWarp', 0, 100)}
+                    {fxSlider('Text bend & move', 'motion', 0, 100)}
+                  </>
+                )}
+                {!isFxV2 && (
+                  <>
+                    {fxSlider('Text expand', 'expand', 0, 100)}
+                    {fxSlider('Float', 'motion', 0, 100)}
+                  </>
+                )}
+                {fxSlider('Motion speed', 'speed', 50, 200, '%')}
+                {fxSlider('Fractal ridges', 'ridges', 0, 100)}
+                {fxSlider('Lyric glow', 'glow', 0, 100)}
+                {fxSlider('Glow size', 'glowSize', 0, 100)}
+                {fxSlider('Background dim', 'bgDim', 0, 100)}
+                {fxSlider('Background colour removed', 'bgDesat', 0, 100, '%')}
+              </div>
+            )}
+
+            {(isIlham || isFx) && (
               <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]" data-testid="photo-background-section">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-medium text-[var(--text-secondary)]">Background photos</h3>
                   <span className="text-[10.5px] text-[var(--text-muted)]">{photoIds.length}/12</span>
                 </div>
                 <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
-                  Add one or more photos. They move like a handheld camera and change on each lyric phrase with a
-                  soft blur cross-fade. Without photos, the imported video is used.
+                  {isFx
+                    ? 'Add one or more photos. They slowly push in and change on each lyric phrase with a short cross-fade. Without photos, the imported video is used.'
+                    : 'Add one or more photos. They move like a handheld camera and change on each lyric phrase with a soft blur cross-fade. Without photos, the imported video is used.'}
                 </p>
                 {photosPreparing > 0 && (
                   <div className="flex items-center gap-2 text-[10.5px] text-[var(--text-secondary)]" role="status" aria-live="polite" data-testid="photos-preparing">
@@ -2556,6 +2669,34 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       />
                     </div>
                   </div>
+
+                  {/* Falloff, colour, streak (new engine) */}
+                  {([
+                    { key: 'falloff' as const, label: 'Falloff', min: 0, max: 100, unit: '', hint: 'tight … hazy' },
+                    { key: 'saturation' as const, label: 'Glow saturation', min: 0, max: 200, unit: '%', hint: '' },
+                    { key: 'aspect' as const, label: 'Streak (aspect)', min: -100, max: 100, unit: '', hint: '' },
+                    { key: 'chromatic' as const, label: 'Chromatic fringe', min: 0, max: 100, unit: '', hint: '' },
+                  ]).map((c) => (
+                    <div className="space-y-1" key={c.key}>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">{c.label}</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">
+                          {Math.round(Number(deepGlow[c.key] ?? 0))}
+                          {c.unit}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label={`Deep glow ${c.label.toLowerCase()}`}
+                        min={c.min}
+                        max={c.max}
+                        step={1}
+                        value={Number(deepGlow[c.key] ?? 0)}
+                        onChange={(e) => updateDeepGlow({ [c.key]: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                  ))}
 
                   {/* Repeat edge pixels */}
                   <label className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-secondary)] cursor-pointer">

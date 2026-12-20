@@ -40,6 +40,8 @@ export type LyricAnimationStyle =
   | 'typewriter'
   | 'subtitle'
   | 'ilham-v1'
+  | 'ilham-v1-glow'
+  | 'ilham-v2'
   | 'riri-v1';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
@@ -88,7 +90,9 @@ export type LyricFontFamily =
   | 'DM Sans'
   | 'Syne'
   | 'Oswald'
-  | 'JetBrains Mono';
+  | 'JetBrains Mono'
+  | 'Playfair Display'
+  | 'Berkshire Swash';
 
 export interface LyricWord {
   text: string;
@@ -157,6 +161,42 @@ export type RiriWatermarkPlace = 'player' | 'lyrics' | 'both';
 
 export type DeepGlowColorMode = 'original' | 'custom';
 
+export type IlhamFxFlowerKind = 'lily' | 'lotus';
+
+/** ilham v1 glow / ilham v2 settings, nested in `style.ilhamFx`. Missing fields use the style's defaults. */
+export interface IlhamFxSettings {
+  /** Top row / v2 text colour. */
+  textColor: string;
+  /** v1: colour of the bottom row and its glow. v2: flower colour. */
+  accentColor: string;
+  /** 0-100: strength of the lyric glow. */
+  glow: number;
+  /** 0-100: size of the lyric glow. */
+  glowSize: number;
+  /** 0-100: v1 letter-spacing expansion amount. */
+  expand: number;
+  /** 0-100: v1 vertical float / v2 card motion amount. */
+  motion: number;
+  /** 50-200 %: motion speed. */
+  speed: number;
+  /** 0-100: v1 fractal ridges (seams through the text); also used lightly on v2. */
+  ridges: number;
+  /** 0-100: how much the background video / photo is darkened. */
+  bgDim: number;
+  /** 0-100: how much colour is taken out of the background. */
+  bgDesat: number;
+  /** v2: flower type. */
+  flower: IlhamFxFlowerKind;
+  /** v2: 0-100 flower size. */
+  flowerSize: number;
+  /** v2: 1-5 flowers (density). */
+  flowerCount: number;
+  /** v2: 0-100 petal warp. */
+  flowerWarp: number;
+  /** v2: flower on the right (reference) or left. */
+  flowerSide: 'right' | 'left';
+}
+
 /**
  * Deep Glow settings, kept NESTED in one field (`style.deepGlow`) so Firestore's
  * 80-key style map limit is strictly respected across all 5 styles.
@@ -177,6 +217,17 @@ export interface DeepGlowSettings {
   colorMode: DeepGlowColorMode;
   /** Hex tint color (#RRGGBB) when colorMode is 'custom'. */
   glowColor: string;
+  /**
+   * 0 - 100: how the light falls off with distance. 0 = tight, fast falloff; 50 = physically
+   * plausible inverse-square tail (After Effects Deep Glow look); 100 = very long, hazy tail.
+   */
+  falloff?: number;
+  /** 0 - 200 %: glow saturation (100 = the source colour; 0 = white light; 200 = richer colour). */
+  saturation?: number;
+  /** -100 - 100: anamorphic stretch (positive = horizontal streak, negative = vertical). */
+  aspect?: number;
+  /** 0 - 100: chromatic fringe (red spreads wider than blue, like a real lens). */
+  chromatic?: number;
 }
 
 export interface LyricStyleConfig {
@@ -269,6 +320,8 @@ export interface LyricStyleConfig {
   riri?: Partial<RiriSettings>;
   /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */
   deepGlow?: Partial<DeepGlowSettings>;
+  /** ilham v1 glow / ilham v2 settings (nested on purpose, see IlhamFxSettings). */
+  ilhamFx?: Partial<IlhamFxSettings>;
 }
 
 export interface LyricProject {
