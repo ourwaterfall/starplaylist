@@ -651,3 +651,25 @@ test('sanitizes public songs without visual settings and creates isolated per-us
   assert.equal(syncedViewerCloud.mediaId, 'med_xyz');
 });
 
+
+test('kinetic flip: long lines split in half (small half, then big words); short lines stay whole', async () => {
+  const L = await import('./lyrics.ts');
+  const text = 'been waiting and waiting for you to make a move';
+  const toks = text.split(' ');
+  const words = toks.map((w, i) => ({ text: w, start: 10 + i * 0.3, end: 10 + i * 0.3 + 0.28 }));
+  const line = { id: 'l1', text, start: 10, end: 13, words };
+  const k = L.kineticSplitIndex(toks);
+  assert.ok(k >= 3 && k <= 7, `balanced cut, got ${k}`);
+  const m = L.findActiveLyric([line], 10.1);
+  const a = L.splitKineticMatch(m, 10.1)!;
+  assert.equal(a.big, false);
+  assert.equal(a.match.line!.text, toks.slice(0, k).join(' '));
+  const t2 = words[k].start + 0.05;
+  const b = L.splitKineticMatch(L.findActiveLyric([line], t2), t2)!;
+  assert.equal(b.big, true);
+  assert.equal(b.match.line!.text, toks.slice(k).join(' '));
+  assert.equal(b.match.wordIndex, 0);
+  assert.equal(L.splitKineticMatch(L.findActiveLyric([{ id: 's', text: 'into you', start: 0, end: 1, words: [] }], 0.5), 0.5), null);
+  // comma preferred as the cut
+  assert.equal(L.kineticSplitIndex('i was there, and you never even looked my way'.split(' ')), 3);
+});

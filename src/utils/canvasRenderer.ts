@@ -8,6 +8,7 @@ import {
   computeMotionBlurTrail,
   computeUniformBigWordPx,
   findActiveLyric,
+  splitKineticMatch,
   shouldShowWatermark,
 } from './lyrics';
 import { drawBottomSymbol } from './canvasSymbols';
@@ -441,8 +442,12 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     return;
   }
 
-  const active = findActiveLyric(lyrics, currentTimeSec, timingOffsetMs);
+  let active = findActiveLyric(lyrics, currentTimeSec, timingOffsetMs);
   const adjustedTime = Math.max(0, currentTimeSec - timingOffsetMs / 1000);
+  // kinetic flip: a line too long for one row is cut in half, small first half then big words
+  const kineticSplit =
+    (style.animationStyle || 'kinetic-flip') === 'kinetic-flip' ? splitKineticMatch(active, adjustedTime) : null;
+  if (kineticSplit) active = kineticSplit.match;
   const blurProfanity = style.blurProfanity !== false;
 
   const colorA = style.solidColor && style.solidColor.startsWith('#') ? style.solidColor : '#330704';
@@ -453,7 +458,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   const animStyle = style.animationStyle || 'kinetic-flip';
   const lineIdx = active.lineIndex >= 0 ? active.lineIndex : 0;
   const isKinetic = animStyle === 'kinetic-flip';
-  const isBigWordLine = isKinetic && Boolean(active.line) && lineIdx % 2 === 1;
+  const isBigWordLine = isKinetic && Boolean(active.line) && (kineticSplit ? kineticSplit.big : lineIdx % 2 === 1);
 
   // Separate Auto-Invert: flips Color A <-> Color B on each word or line when enabled
   let isInverted = false;
