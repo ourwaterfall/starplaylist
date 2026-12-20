@@ -436,7 +436,11 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       width,
       height,
       timeSec: Math.max(0, currentTimeSec - timingOffsetMs / 1000),
-      lyrics: ourDisplayLines(opts.lyrics, ourplaylistSettings(style)),
+      lyrics: applyWordFinisher(
+        ourDisplayLines(opts.lyrics, ourplaylistSettings(style)),
+        Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        style
+      ),
       style,
       durationSec,
       bpm: bpm || undefined,

@@ -530,6 +530,66 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
     onUpdateStyle({ deepGlow: normalizeDeepGlow({ ...deepGlow, ...patch }) });
   };
 
+  // Word finisher picker (shared: typography section, and the ourplaylist v1 panel which hides that section)
+  const finisherControls = (
+              <div className="space-y-1" data-testid="word-finisher">
+                <span className="text-[11px] text-[var(--text-muted)] block">Word finisher</span>
+                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Word finisher">
+                  {([
+                    { id: 'none' as const, label: 'None' },
+                    { id: 'typing' as const, label: 'While typing' },
+                    { id: 'line-end' as const, label: 'End of line' },
+                  ]).map((o) => (
+                    <button
+                      key={o.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={finisher.mode === o.id}
+                      onClick={() => onUpdateStyle({ finisher: { ...finisher, mode: o.id } })}
+                      className={`h-9 text-[11px] font-medium rounded ${finisher.mode === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+                {finisher.mode !== 'none' && (
+                  <div className="flex flex-wrap items-center gap-1 pt-1" role="radiogroup" aria-label="Finisher symbol">
+                    {WORD_FINISHER_SYMBOLS.map((sym) => (
+                      <button
+                        key={sym}
+                        type="button"
+                        role="radio"
+                        aria-label={sym === 'custom' ? 'Custom finisher' : `Finisher ${sym}`}
+                        aria-checked={finisher.symbol === sym}
+                        onClick={() => onUpdateStyle({ finisher: { ...finisher, symbol: sym } })}
+                        className={`h-8 min-w-9 px-2 rounded-md border text-xs ${finisher.symbol === sym ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
+                      >
+                        {sym === 'custom' ? 'Custom' : sym}
+                      </button>
+                    ))}
+                    {finisher.symbol === 'custom' && (
+                      <input
+                        type="text"
+                        aria-label="Custom finisher text"
+                        maxLength={4}
+                        value={finisher.custom}
+                        placeholder="e.g. ..."
+                        onChange={(e) => onUpdateStyle({ finisher: { ...finisher, custom: e.target.value.slice(0, 4) } })}
+                        className="w-20 h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                      />
+                    )}
+                  </div>
+                )}
+                <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                  {finisher.mode === 'typing'
+                    ? `A word being sung shows its first letters with the mark, e.g. "per${finisherText(finisher) || '-'}" then "perfect".`
+                    : finisher.mode === 'line-end'
+                      ? `The mark follows the last word of every line, e.g. "nothing${finisherText(finisher) || '~'}".`
+                      : 'Add a mark to words as they appear (off keeps the style as it is).'}
+                </p>
+              </div>
+  );
+
   return (
     <aside
       aria-label="Lyrics and video styling inspector"
@@ -1170,6 +1230,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 onUploadFont={onUploadFont}
               />
             )}
+            {isOurplaylist && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
 
             {isRiri && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
@@ -2095,62 +2156,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               )}
 
-              <div className="space-y-1" data-testid="word-finisher">
-                <span className="text-[11px] text-[var(--text-muted)] block">Word finisher</span>
-                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Word finisher">
-                  {([
-                    { id: 'none' as const, label: 'None' },
-                    { id: 'typing' as const, label: 'While typing' },
-                    { id: 'line-end' as const, label: 'End of line' },
-                  ]).map((o) => (
-                    <button
-                      key={o.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={finisher.mode === o.id}
-                      onClick={() => onUpdateStyle({ finisher: { ...finisher, mode: o.id } })}
-                      className={`h-9 text-[11px] font-medium rounded ${finisher.mode === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
-                    >
-                      {o.label}
-                    </button>
-                  ))}
-                </div>
-                {finisher.mode !== 'none' && (
-                  <div className="flex flex-wrap items-center gap-1 pt-1" role="radiogroup" aria-label="Finisher symbol">
-                    {WORD_FINISHER_SYMBOLS.map((sym) => (
-                      <button
-                        key={sym}
-                        type="button"
-                        role="radio"
-                        aria-label={sym === 'custom' ? 'Custom finisher' : `Finisher ${sym}`}
-                        aria-checked={finisher.symbol === sym}
-                        onClick={() => onUpdateStyle({ finisher: { ...finisher, symbol: sym } })}
-                        className={`h-8 min-w-9 px-2 rounded-md border text-xs ${finisher.symbol === sym ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
-                      >
-                        {sym === 'custom' ? 'Custom' : sym}
-                      </button>
-                    ))}
-                    {finisher.symbol === 'custom' && (
-                      <input
-                        type="text"
-                        aria-label="Custom finisher text"
-                        maxLength={4}
-                        value={finisher.custom}
-                        placeholder="e.g. ..."
-                        onChange={(e) => onUpdateStyle({ finisher: { ...finisher, custom: e.target.value.slice(0, 4) } })}
-                        className="w-20 h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                      />
-                    )}
-                  </div>
-                )}
-                <p className="text-[10px] leading-snug text-[var(--text-muted)]">
-                  {finisher.mode === 'typing'
-                    ? `A word being sung shows its first letters with the mark, e.g. "per${finisherText(finisher) || '-'}" then "perfect".`
-                    : finisher.mode === 'line-end'
-                      ? `The mark follows the last word of every line, e.g. "nothing${finisherText(finisher) || '~'}".`
-                      : 'Add a mark to words as they appear (off keeps the style as it is).'}
-                </p>
-              </div>
+              {finisherControls}
             </div>
 
             )}
