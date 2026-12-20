@@ -107,6 +107,22 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserPreset(data, userId, presetId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'style', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'style', 'aspectRatio', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == presetId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.style is map && data.style.size() <= 80
+        && (!('aspectRatio' in data) || (data.aspectRatio is string && data.aspectRatio in ['16:9', '4:3', '9:16', '1:1']))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Isolated private user profile (PII)
     match /users/{userId}/private/{profileDoc} {
       allow get: if isOwner(userId) && isValidId(userId) && isValidId(profileDoc) && profileDoc == 'profile';
@@ -166,6 +182,26 @@ service cloud.firestore {
           'style', 'updatedAt'
         ]);
       allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(projectId);
+    }
+
+    // User-synced style presets
+    match /users/{userId}/presets/{presetId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(presetId);
+      allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(presetId)
+        && isValidUserPreset(incoming(), userId, presetId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(presetId)
+        && isValidUserPreset(incoming(), userId, presetId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'style', 'aspectRatio', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(presetId);
     }
   }
 }
