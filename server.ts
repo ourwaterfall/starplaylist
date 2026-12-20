@@ -2038,7 +2038,15 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
       tempoHint: heard?.tempo || 'normal',
       usedWebSearch: usedWeb,
       lrclib: best ? best.candidate : null,
-      candidates: ranked.slice(0, 6).map((r) => ({
+      candidates: ranked
+        .filter((r, i, all) => {
+          // Same song, same length = same choice for the user: list it once.
+          const key = (x: typeof r) =>
+            `${simpleNorm(x.candidate.trackName || '')}|${simpleNorm(x.candidate.artistName || '')}|${Math.round((x.candidate.duration || 0) / 4)}`;
+          return all.findIndex((o) => key(o) === key(r)) === i;
+        })
+        .slice(0, 6)
+        .map((r) => ({
         id: r.candidate.id,
         trackName: r.candidate.trackName,
         artistName: r.candidate.artistName,

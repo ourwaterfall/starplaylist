@@ -157,6 +157,7 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
                   <span className="text-[var(--text-muted)]">
                     {typeof c.lyricScore === 'number' ? ` · ${Math.round(c.lyricScore * 100)}% match` : ''}
                     {c.hasSynced ? ' · synced' : ''}
+                    {c.duration ? ` · ${Math.floor(c.duration / 60)}:${String(Math.round(c.duration % 60)).padStart(2, '0')}` : ''}
                   </span>
                 </button>
               ))}
