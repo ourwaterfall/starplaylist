@@ -64,8 +64,13 @@ test('preset: exact name, 16:9, Arial Narrow lower case white, blank watermark, 
   assert.equal(s.flashOn, true);
   assert.equal(s.popAmount, 0, 'no bounce');
   assert.equal(s.ghostMs, 0, 'no overlap jiggle');
-  assert.equal(s.invert, 100);
-  assert.equal(s.letterWidth, 71);
+  assert.equal(s.invert, 0, 'fully white text, no difference blend');
+  assert.equal(s.letterWidth, 100, 'the font at its own width, as the watermark draws it');
+  assert.equal(s.textColor, '#FFFFFF');
+  assert.equal(s.restOpacity, 100, 'never dimmed');
+  assert.equal(s.lineLayout, 'recentre', 'reference re-centres per word');
+  assert.equal(s.blackOn, true);
+  assert.equal(s.endFadeSec, 0.52);
   assert.equal(s.blackWhere, 'end', 'reference has only the end fade');
   assert.deepEqual(s.clips, []);
 });
@@ -273,7 +278,21 @@ test('steady size: every word of a line has the same state except the instant la
   for (let f = 10; f < 52; f++) assert.equal(ourGhostState(LINES, t(f), S, S.ghostMs / 1000), null);
 });
 
-test('flash: exactly 2 wash frames at 30 fps on every line, then 1 tail frame (not on the first line)', () => {
+test('flash: exactly 2 wash frames at 30 fps whatever the sub-frame start; the 3rd (tail) frame only when the word starts in the first half of a frame', () => {
+  for (const phase of [0, 0.1, 0.25, 0.49, 0.5, 0.51, 0.75, 0.9, 0.99]) {
+    const f0 = 52;
+    const start = (f0 - phase) / 30;
+    const L2: LyricLine[] = [LINES[0], mk('l2', [['let', start], ['me', 60 / 30]], 85 / 30)];
+    const at = (k: number) => ourTextState(L2, (f0 + k) / 30, S);
+    assert.equal(at(0).phase, 'flash', `phase ${phase}`);
+    assert.equal(at(1).phase, 'flash', `phase ${phase}`);
+    assert.equal(at(2).phase, 'text', `phase ${phase}: never a third wash frame`);
+    assert.equal(at(2).tail, phase < 0.5, `phase ${phase}: tail only when the word starts < half a frame before the tick`);
+    assert.equal(at(3).tail, false);
+  }
+});
+
+test('flash on frame-exact word times: 2 wash frames, then 1 tail frame (not on the first line)', () => {
   for (const [li, f0] of [[1, 52], [2, 85]] as const) {
     const at = (k: number) => ourTextState(LINES, (f0 + k) / 30, S);
     assert.equal(at(0).phase, 'flash');
@@ -291,17 +310,18 @@ test('flash: exactly 2 wash frames at 30 fps on every line, then 1 tail frame (n
   assert.equal(ourTextState(LINES, 54 / 30, { ...S, flashTailMs: 0 }).tail, false);
 });
 
-test('v1 saves migrate: untouched old defaults move to v2, user changes are kept', () => {
+test('v1 saves migrate: untouched old defaults move to the current look, user changes are kept', () => {
   const old = { v: 1, popAmount: 8, ghostMs: 33, restOpacity: 82, letterWidth: 59, flashColor: '#ffffff', flashOpacity: 62, flashWordColor: '#000000', flashWordOpacity: 44, flashMs: 60, blackWhere: 'both', glowOn: true, glowRadius: 25, textSize: 120 };
   const s = ourplaylistSettings({ ourplaylist: old as never });
   assert.equal(s.popAmount, 0);
   assert.equal(s.ghostMs, 0);
   assert.equal(s.restOpacity, 100);
-  assert.equal(s.letterWidth, 71);
-  assert.equal(s.flashColor, '#D7D7D7');
+  assert.equal(s.letterWidth, 100);
+  assert.equal(s.invert, 0);
+  assert.equal(s.flashColor, '#F3F3F3');
   assert.equal(s.flashWordColor, '#FFFFFF');
   assert.equal(s.flashWordOpacity, 100);
-  assert.equal(s.flashMs, 65);
+  assert.equal(s.flashMs, 66.6);
   assert.equal(s.blackWhere, 'end');
   assert.equal(s.glowOn, false);
   assert.equal(s.glowRadius, 25, 'user value kept');
@@ -310,15 +330,36 @@ test('v1 saves migrate: untouched old defaults move to v2, user changes are kept
   assert.equal(custom.popAmount, 20, 'a pop the user chose is kept');
   assert.equal(custom.blackWhere, 'lines');
   const v2 = ourplaylistSettings({ ourplaylist: { v: 2, popAmount: 8, glowOn: true } as never });
-  assert.equal(v2.popAmount, 8, 'v2 values are never touched');
+  assert.equal(v2.popAmount, 8, 'v1-only migrations never touch v2 values');
   assert.equal(v2.glowOn, true);
+});
+
+test('v2 saves migrate: untouched invert 100 / letter width 71 / wash / flash timing move to v3, user changes are kept', () => {
+  const full = { ...OURPLAYLIST_DEFAULTS, v: 2, invert: 100, letterWidth: 71, flashColor: '#D7D7D7', flashOpacity: 72, flashMs: 65, flashTailMs: 33, endFadeSec: 0.55, textSize: 130 };
+  const s = ourplaylistSettings({ ourplaylist: full as never });
+  assert.equal(s.invert, 0);
+  assert.equal(s.letterWidth, 100);
+  assert.equal(s.flashColor, '#F3F3F3');
+  assert.equal(s.flashOpacity, 63);
+  assert.equal(s.flashMs, 66.6);
+  assert.equal(s.flashTailMs, 16.7);
+  assert.equal(s.endFadeSec, 0.52);
+  assert.equal(s.textSize, 130, 'user value kept');
+  const chosen = ourplaylistSettings({ ourplaylist: { v: 2, invert: 40, letterWidth: 80 } as never });
+  assert.equal(chosen.invert, 40, 'an invert the user picked stays');
+  assert.equal(chosen.letterWidth, 80);
+  const v3 = ourplaylistSettings({ ourplaylist: { v: 3, invert: 100, letterWidth: 71 } as never });
+  assert.equal(v3.invert, 100, 'v3 values are never touched');
+  assert.equal(v3.letterWidth, 71);
+  assert.equal(ourplaylistSettings({ ourplaylist: { v: 3, lineLayout: 'bogus' } as never }).lineLayout, 'recentre');
+  assert.equal(ourplaylistSettings({ ourplaylist: { v: 3, lineLayout: 'fixed' } as never }).lineLayout, 'fixed');
 });
 
 test('v1 saves migrate the old default font Arial -> Arial Narrow on load; a picked font stays', () => {
   const mkP = (style: Record<string, unknown>) => ({ ...createDemoProject(), style: { ...presetDefaults('ourplaylist-v1'), ...style }, styleSettings: {} });
   const n = normalizeProjectStyles(JSON.parse(JSON.stringify(mkP({ fontFamily: 'Arial', ourplaylist: { v: 1, popAmount: 8 } }))));
   assert.equal(n.style.fontFamily, 'Arial Narrow');
-  assert.equal((n.style.ourplaylist as { v: number }).v, 2);
+  assert.equal((n.style.ourplaylist as { v: number }).v, 3);
   assert.equal(ourplaylistSettings(n.style).popAmount, 0);
   const picked = normalizeProjectStyles(JSON.parse(JSON.stringify(mkP({ fontFamily: 'Arial', ourplaylist: { v: 2 } }))));
   assert.equal(picked.style.fontFamily, 'Arial', 'Arial chosen after v2 is kept');
@@ -329,11 +370,12 @@ test('v1 saves migrate the old default font Arial -> Arial Narrow on load; a pic
   assert.equal(bg.styleSettings['ourplaylist-v1']?.fontFamily, 'Arial Narrow');
 });
 
-test('invert setting is clamped 0-100, default 100', () => {
-  assert.equal(ourplaylistSettings({ ourplaylist: { v: 2, invert: 250 } as never }).invert, 100);
-  assert.equal(ourplaylistSettings({ ourplaylist: { v: 2, invert: -5 } as never }).invert, 0);
-  assert.equal(ourplaylistSettings({ ourplaylist: { v: 2, invert: 35 } as never }).invert, 35);
-  assert.equal(ourplaylistSettings({ ourplaylist: { v: 2 } as never }).invert, 100);
+test('invert setting is clamped 0-100, default 0 (fully white)', () => {
+  assert.equal(ourplaylistSettings({ ourplaylist: { v: 3, invert: 250 } as never }).invert, 100);
+  assert.equal(ourplaylistSettings({ ourplaylist: { v: 3, invert: -5 } as never }).invert, 0);
+  assert.equal(ourplaylistSettings({ ourplaylist: { v: 3, invert: 35 } as never }).invert, 35);
+  assert.equal(ourplaylistSettings({ ourplaylist: { v: 3 } as never }).invert, 0);
+  assert.equal(ourplaylistSettings({ ourplaylist: { v: 3, invert: 100 } as never }).invert, 100);
 });
 
 test('preview at a low frame rate never skips a flash (each line flashes once); scrubbing does not', () => {
