@@ -72,6 +72,8 @@ export const ILHAM_RIDGES: FractalRidgesSettings = {
   evolutionSpeed: 1.1,
   angle: 84,
   width: 1,
+  // Ridge colour: 'auto' = contrast with each letter; a hex colour = that colour (see fractalRidges.ts)
+  lineColor: 'auto',
 };
 /** Kept name: ilham v2's ridges are the shared ilham ridges. */
 export const ILHAM_V2_RIDGES = ILHAM_RIDGES;

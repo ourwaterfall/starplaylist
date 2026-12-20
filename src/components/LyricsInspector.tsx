@@ -69,6 +69,13 @@ import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettin
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
 
+/** Black or white, whichever reads on a #RRGGBB background. */
+const contrastHex = (hex: string) => {
+  const h = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : '#FFFFFF';
+  const y = 0.299 * parseInt(h.slice(1, 3), 16) + 0.587 * parseInt(h.slice(3, 5), 16) + 0.114 * parseInt(h.slice(5, 7), 16);
+  return y > 150 ? '#000000' : '#FFFFFF';
+};
+
 const MiniSymbolGlyph: React.FC<{ id: BottomSymbolId }> = ({ id }) => {
   switch (id) {
     case 'star':
@@ -452,6 +459,70 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
     setBgPickError(null);
     setFx({ bgMediaId: id, bgMediaKind: kind, bgMediaName: file.name.slice(0, 120) });
   };
+  // ilham v1, ilham v1 glow and ilham v2 draw the ridges as coloured lines with a Ridge colour control;
+  // riri v2 keeps its colour 1 → colour 2 field.
+  const ridgeLinesUi = !isRiriV2 && (isIlham || isFx);
+  const ridgeTextColour = (isFx ? fx.textColor : style.activeColor && style.activeColor.startsWith('#') ? style.activeColor : '#F4F4F2').toUpperCase();
+  const ridgeLine = fx.fractal.lineColor === 'auto' || !fx.fractal.lineColor ? 'auto' : fx.fractal.lineColor.toUpperCase();
+  const setRidgeLine = (c: string) => setFractal(c === 'auto' ? { lineColor: 'auto' } : { lineColor: c.toUpperCase(), ...(fx.fractal.blend === 'contrast' ? { blend: 'normal' as const } : {}) });
+  const renderRidgeColour = () => {
+    const sw: Array<{ id: string; label: string; c: string }> = [
+      { id: 'white', label: 'White', c: '#FFFFFF' },
+      { id: 'black', label: 'Black', c: '#000000' },
+      { id: 'text', label: 'Text colour', c: ridgeTextColour },
+    ];
+    const isSw = (c: string) => ridgeLine === c;
+    const custom = ridgeLine !== 'auto' && !sw.some((x) => isSw(x.c));
+    const ring = (on: boolean) => (on ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-panel,#111)]' : '');
+    return (
+      <div className="space-y-1" data-testid="ridge-colour">
+        <div className="flex justify-between text-[11px]">
+          <span className="text-[var(--text-muted)]">Ridge colour</span>
+          <span className="font-mono-time text-[var(--text-secondary)]">{ridgeLine === 'auto' ? 'Auto' : ridgeLine}</span>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap" role="radiogroup" aria-label="Ridge colour">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={ridgeLine === 'auto'}
+            aria-label="Ridge colour auto contrast"
+            title="Auto: dark lines on light letters, light lines on dark letters"
+            onClick={() => setRidgeLine('auto')}
+            className={`h-7 px-2 text-[11px] rounded border ${ridgeLine === 'auto' ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border-[var(--accent)]/60' : 'text-[var(--text-muted)] border-[var(--border-subtle)]'}`}
+          >
+            Auto
+          </button>
+          {sw.map((x) => (
+            <button
+              key={x.id}
+              type="button"
+              role="radio"
+              aria-checked={isSw(x.c)}
+              aria-label={`Ridge colour ${x.label}`}
+              title={x.label}
+              onClick={() => setRidgeLine(x.c)}
+              className={`w-7 h-7 rounded-full border border-[var(--border-subtle)] ${ring(isSw(x.c))} ${x.id === 'text' ? 'text-[9px] font-semibold' : ''}`}
+              style={{ background: x.c, color: x.id === 'text' ? (contrastHex(x.c)) : undefined }}
+            >
+              {x.id === 'text' ? 'Aa' : ''}
+            </button>
+          ))}
+          <label className={`relative w-7 h-7 rounded-full overflow-hidden border border-[var(--border-subtle)] ${ring(custom)}`} title="Custom colour" style={{ background: custom ? ridgeLine : 'conic-gradient(#f33,#ff3,#3f3,#3ff,#33f,#f3f,#f33)' }}>
+            <input
+              type="color"
+              aria-label="Ridge colour custom"
+              value={ridgeLine === 'auto' ? '#FF3B30' : ridgeLine}
+              onChange={(e) => setRidgeLine(e.target.value)}
+              className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+            />
+          </label>
+        </div>
+        {ridgeLine !== 'auto' && (
+          <p className="text-[10px] leading-snug text-[var(--text-muted)]">Lines close to the letter colour (white on white) get a thin dark or light edge so they still show.</p>
+        )}
+      </div>
+    );
+  };
   const renderRidgesSection = () => (
                   <div className="space-y-2 pt-3 border-t border-[var(--border-subtle)]" data-testid="fractal-ridges-section">
                     <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
@@ -485,16 +556,20 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             className="w-full studio-slider"
                           />
                         </div>
-                        <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
-                          <span>Auto contrast (lines stay visible on any text colour)</span>
-                          <input
-                            type="checkbox"
-                            aria-label="Fractal ridges auto contrast"
-                            checked={fx.fractal.blend === 'contrast'}
-                            onChange={(e) => setFractal({ blend: e.target.checked ? 'contrast' : ridgeDefaults.blend === 'contrast' ? 'difference' : ridgeDefaults.blend })}
-                            className="accent-[var(--accent)] w-4 h-4 rounded"
-                          />
-                        </label>
+                        {ridgeLinesUi ? (
+                          renderRidgeColour()
+                        ) : (
+                          <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                            <span>Auto contrast (lines stay visible on any text colour)</span>
+                            <input
+                              type="checkbox"
+                              aria-label="Fractal ridges auto contrast"
+                              checked={fx.fractal.blend === 'contrast'}
+                              onChange={(e) => setFractal({ blend: e.target.checked ? 'contrast' : ridgeDefaults.blend === 'contrast' ? 'difference' : ridgeDefaults.blend })}
+                              className="accent-[var(--accent)] w-4 h-4 rounded"
+                            />
+                          </label>
+                        )}
                         {frSlider('Size (higher = smaller ridges)', 'scale', 0.1, 4, 0.05)}
                         <div className="space-y-1" key="fr-flow">
                           <div className="flex justify-between text-[11px]">
@@ -532,19 +607,26 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] text-[var(--text-secondary)]">More ridge settings</summary>
                           <div className="space-y-2 p-2 pt-1">
                         <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Ridges blend">
-                          {(['contrast', 'overlay', 'screen', 'add', 'soft-light', 'normal', 'difference'] as const).map((b) => (
-                            <button
-                              key={b}
-                              type="button"
-                              role="radio"
-                              aria-checked={fx.fractal.blend === b}
-                              onClick={() => setFractal({ blend: b })}
-                              className={`h-7 text-[11px] rounded capitalize ${fx.fractal.blend === b ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
-                            >
-                              {b === 'contrast' ? 'auto' : b}
-                            </button>
-                          ))}
+                          {(ridgeLinesUi ? (['normal', 'difference', 'screen', 'add', 'overlay', 'soft-light'] as const) : (['contrast', 'overlay', 'screen', 'add', 'soft-light', 'normal', 'difference'] as const)).map((b) => {
+                            // the ilham line styles: 'normal' also stands for the saved 'contrast' blend (lines painted as they are)
+                            const on = fx.fractal.blend === b || (ridgeLinesUi && b === 'normal' && fx.fractal.blend === 'contrast');
+                            return (
+                              <button
+                                key={b}
+                                type="button"
+                                role="radio"
+                                aria-checked={on}
+                                onClick={() => setFractal({ blend: b })}
+                                className={`h-7 text-[11px] rounded capitalize ${on ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                              >
+                                {b === 'contrast' ? 'auto' : b}
+                              </button>
+                            );
+                          })}
                         </div>
+                        {ridgeLinesUi && (
+                          <p className="text-[10px] leading-snug text-[var(--text-muted)]">Normal paints the ridge colour as it is. Add / Screen only brighten and Overlay / Soft light keep white letters white, so on white text pick Normal or Difference.</p>
+                        )}
                         {frSlider('Evolution', 'evolution', -50, 50, 0.1)}
                         {frSlider('Evolution speed', 'evolutionSpeed', -5, 5, 0.05)}
                         {frSlider('Scale (fine)', 'scale', 0.01, 50, 0.01)}
@@ -562,6 +644,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           </div>
                         </details>
                         <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
+                          {!ridgeLinesUi && (
+                          <>
                           <label className="flex items-center gap-1.5">
                             Colour 1
                             <input type="color" aria-label="Ridges colour 1 (valleys)" value={fx.fractal.color1} onChange={(e) => setFractal({ color1: e.target.value.toUpperCase() })} className="w-7 h-7 rounded border border-[var(--border-subtle)] bg-transparent" />
@@ -570,6 +654,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             Colour 2
                             <input type="color" aria-label="Ridges colour 2 (ridges)" value={fx.fractal.color2} onChange={(e) => setFractal({ color2: e.target.value.toUpperCase() })} className="w-7 h-7 rounded border border-[var(--border-subtle)] bg-transparent" />
                           </label>
+                          </>
+                          )}
                           <button type="button" className="ml-auto underline" onClick={() => setFx({ fractal: ridgeDefaults })}>
                             Reset
                           </button>
