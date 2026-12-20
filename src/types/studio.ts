@@ -180,13 +180,11 @@ export type RiriWatermarkPlace = 'player' | 'lyrics' | 'both';
 
 export type DeepGlowColorMode = 'original' | 'custom';
 
-export type IlhamFxFlowerKind = 'lily' | 'lotus';
-
 /** ilham v1 glow / ilham v2 settings, nested in `style.ilhamFx`. Missing fields use the style's defaults. */
 export interface IlhamFxSettings {
   /** Top row / v2 text colour. */
   textColor: string;
-  /** v1: colour of the bottom row and its glow. v2: flower colour. */
+  /** v1: colour of the bottom row and its glow. v2: accent colour when the palette is off. */
   accentColor: string;
   /** 0-100: strength of the lyric glow. */
   glow: number;
@@ -194,7 +192,7 @@ export interface IlhamFxSettings {
   glowSize: number;
   /** 0-100: v1 letter-spacing expansion amount. */
   expand: number;
-  /** 50-200 %: v2 flower motion speed (the lyric motion follows the reference exactly). */
+  /** 50-200 %: ilham v2 bounce / sway speed. */
   speed: number;
   /** 0-100: v1 fractal ridges (seams through the text); also used lightly on v2. */
   ridges: number;
@@ -233,16 +231,12 @@ export interface IlhamFxSettings {
   zoom: number;
   /** ilham v2: 0-100 visibility of the HUD (digits, brackets) and particles in the background. */
   hud: number;
-  /** Legacy (the ilham v2 flower was removed): flower type, kept so old projects still load. */
-  flower: IlhamFxFlowerKind;
-  /** v2: 0-100 flower size. */
-  flowerSize: number;
-  /** v2: 1-5 flowers (density). */
-  flowerCount: number;
-  /** v2: 0-100 petal warp. */
-  flowerWarp: number;
-  /** v2: flower on the right (reference) or left. */
-  flowerSide: 'right' | 'left';
+  /**
+   * ilham v2: 0-100 smooth bounce of the lyrics with side-to-side sway, tilt and roll (60 = the
+   * earlier ilham v2 motion, 0 = still). Settings saved by the old flower style (flower, flowerSize,
+   * flowerCount, flowerWarp, flowerSide) are ignored when they load.
+   */
+  bounce: number;
 }
 
 /**

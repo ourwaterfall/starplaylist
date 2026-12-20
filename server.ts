@@ -24,7 +24,7 @@ import {
   parseSongHintFromFileName,
   type StreamedLyricLine,
 } from './src/utils/songSearch.ts';
-import { buildModelChain, withModelFallback } from './src/utils/modelFallback.ts';
+import { buildModelChain, generationConfigFor, isLastResortModel, usualModels, withModelFallback } from './src/utils/modelFallback.ts';
 import {
   applyGroundedCorrections,
   describeVerification,
@@ -105,7 +105,7 @@ const audioAi = new GoogleGenAI({
 });
 
 // Model chains for lyrics work: primary model first, fast Gemini 3.5 Flash Lite immediately on
-// 404/429/500/503/timeout. Stage 1 transcribe only tries gemini-3.5-transcribe so any timeout
+// 404/429/500/503/timeout, then Gemini 3.8 Flash as the last resort. Stage 1 transcribe only tries gemini-3.5-transcribe so any timeout
 // skips straight to direct multimodal listening with HELIUM_MODELS.
 const HELIUM_MODELS = buildModelChain('gemini-helium');
 const TRANSCRIBE_MODELS = ['gemini-3.5-transcribe'];
@@ -749,7 +749,7 @@ async function geminiWordSync(params: {
             { type: 'audio', data, mime_type: chunked ? 'audio/wav' : mimeType },
             { type: 'text', text: buildWordSyncPrompt({ numbered, chunk: plan, totalSec: durationSec, isChunked: chunked }) },
           ],
-          generation_config,
+          generation_config: generationConfigFor(model, generation_config),
           response_format: { type: 'text', mime_type: 'application/json', schema: WORD_SYNC_SCHEMA },
           store: false,
         })
@@ -822,12 +822,17 @@ async function geminiWordSync(params: {
   };
 }
 
-/** Try each model in the chain; fail fast to the next model on error, retrying only the last model once. */
+/**
+ * Try each model in the chain; fail fast to the next model on error, retrying only the last usual
+ * model once. Gemini 3.8 Flash (the last resort) runs once, only after those retries are used up.
+ */
 async function retryWithFallback<T>(chain: string[], label: string, make: (model: string) => Promise<T>): Promise<T> {
+  const usual = usualModels(chain);
   return withModelFallback(
     chain,
     (model) => {
-      const isLast = model === chain[chain.length - 1];
+      if (isLastResortModel(model)) return make(model);
+      const isLast = model === usual[usual.length - 1];
       return runWithRetry(() => make(model), isLast ? 2 : 1);
     },
     label
@@ -1138,7 +1143,8 @@ const VIDEO_LYRICS_DETECT_SCHEMA = {
   required: ['hasOnScreenLyrics', 'confidence', 'detectedTitle', 'detectedArtist', 'reason', 'lines'],
 } as const;
 
-const VISION_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium'];
+// Vision: Flash Lite first, then helium, then Gemini 3.8 Flash as the last resort.
+const VISION_MODELS = buildModelChain('gemini-3.5-flash-lite', 'gemini-helium');
 
 // Detect burned-in / on-screen lyrics in compact 2x2 video contact sheets
 app.post('/api/detect-video-lyrics', express.json({ limit: '6mb' }), async (req, res) => {
@@ -1231,7 +1237,7 @@ app.post('/api/detect-video-lyrics', express.json({ limit: '6mb' }), async (req,
             system_instruction:
               'You are a careful video OCR assistant specializing in lyric videos. Distinguish true changing song lyrics from watermarks, titles, or UI clutter. Always output strict JSON matching the schema.',
             input: inputParts as never,
-            generation_config: { thinking_level: 'low' },
+            generation_config: generationConfigFor(model, { thinking_level: 'low' }),
             response_format: {
               type: 'text',
               mime_type: 'application/json',
@@ -1408,7 +1414,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
               text: promptLines.join('\n'),
             },
           ],
-          generation_config,
+          generation_config: generationConfigFor(model, generation_config),
           response_format: {
             type: 'text',
             mime_type: 'application/json',
@@ -1728,9 +1734,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
           model,
           input: searchInput as never,
           tools: [{ type: 'google_search' }],
-          generation_config: {
-            thinking_level: 'low',
-          },
+          generation_config: generationConfigFor(model, { thinking_level: 'low' }),
           stream: true,
           store: false,
         }), 'Stream web search');
@@ -1905,7 +1909,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
                 text: alignPromptLines.join('\n'),
               },
             ],
-            generation_config,
+            generation_config: generationConfigFor(model, generation_config),
             response_format: {
               type: 'text',
               mime_type: 'application/json',
@@ -2164,7 +2168,7 @@ async function geminiIdentifySong(params: {
                 .join('\n'),
             },
           ],
-          generation_config: { thinking_level: 'low' },
+          generation_config: generationConfigFor(model, { thinking_level: 'low' }),
           response_format: { type: 'text', mime_type: 'application/json', schema: SONG_ID_SCHEMA },
           store: false,
         } as never),
@@ -2553,7 +2557,7 @@ app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
                   knownLines.map((l) => l.text).join('\n'),
               },
             ],
-            generation_config,
+            generation_config: generationConfigFor(model, generation_config),
             response_format: { type: 'text', mime_type: 'application/json', schema: LYRICS_ALIGNMENT_SCHEMA },
             store: false,
           })

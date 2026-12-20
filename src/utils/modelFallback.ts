@@ -12,11 +12,21 @@
  */
 export const LYRICS_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
+/**
+ * Last-resort model: Gemini 3.8 Flash. It is tried only after every configured model (and the
+ * 3.5 Flash Lite fallback) has used its usual attempts and failed because the model could not
+ * serve the request (404 / not found, 429 / quota / RESOURCE_EXHAUSTED, 500-504 / UNAVAILABLE,
+ * timeouts). Auth and bad-request errors still fail straight away (see isModelUnavailableError).
+ * It never receives `thinking_level: 'minimal'` or a `thinking_budget` (see generationConfigFor).
+ */
+export const LYRICS_LAST_RESORT_MODEL = 'gemini-3.8-flash';
+
 /** Thinking levels supported by both primary and fallback lyrics models. */
 export const FALLBACK_THINKING_LEVELS = ['low', 'medium', 'high'] as const;
 
 /**
- * The models a lyrics call tries, in order: configured models first, Gemini 3.5 Flash Lite last.
+ * The models a lyrics call tries, in order: configured models first, then Gemini 3.5 Flash Lite,
+ * then Gemini 3.8 Flash as the last resort.
  * Set `includeFallback = false` for specialized endpoints (such as `gemini-3.5-transcribe` on
  * `v1beta`) where callers fall straight back to the next pipeline stage instead.
  */
@@ -27,7 +37,45 @@ export function buildModelChain(...configured: Array<string | null | undefined>)
     if (id && !chain.includes(id)) chain.push(id);
   }
   if (!chain.includes(LYRICS_FALLBACK_MODEL)) chain.push(LYRICS_FALLBACK_MODEL);
+  if (!chain.includes(LYRICS_LAST_RESORT_MODEL)) chain.push(LYRICS_LAST_RESORT_MODEL);
   return chain;
+}
+
+/** True for the last-resort model (Gemini 3.8 Flash). */
+export function isLastResortModel(model: string): boolean {
+  return String(model || '').trim() === LYRICS_LAST_RESORT_MODEL;
+}
+
+/** The chain without the last-resort model (the models that get their usual retries). */
+export function usualModels(chain: string[]): string[] {
+  return chain.filter((m) => !isLastResortModel(m));
+}
+
+/**
+ * The generation config to send to `model`. For Gemini 3.8 Flash, `thinking_budget` /
+ * `thinkingBudget` are dropped and a `minimal` thinking level is raised to `low`; every other
+ * model gets the config unchanged.
+ */
+export function generationConfigFor<T extends Record<string, unknown> | undefined>(model: string, cfg: T): T {
+  if (!cfg || !isLastResortModel(model)) return cfg;
+  const out: Record<string, unknown> = { ...cfg };
+  delete out.thinking_budget;
+  delete out.thinkingBudget;
+  for (const key of ['thinking_level', 'thinkingLevel'] as const) {
+    if (typeof out[key] === 'string' && String(out[key]).toLowerCase() === 'minimal') out[key] = 'low';
+  }
+  const tc = out.thinkingConfig ?? out.thinking_config;
+  if (tc && typeof tc === 'object') {
+    const t: Record<string, unknown> = { ...(tc as Record<string, unknown>) };
+    delete t.thinking_budget;
+    delete t.thinkingBudget;
+    for (const key of ['thinking_level', 'thinkingLevel'] as const) {
+      if (typeof t[key] === 'string' && String(t[key]).toLowerCase() === 'minimal') t[key] = 'low';
+    }
+    if ('thinkingConfig' in out) out.thinkingConfig = t;
+    else out.thinking_config = t;
+  }
+  return out as T;
 }
 
 function errorText(err: unknown): string {

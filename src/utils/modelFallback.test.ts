@@ -1,16 +1,70 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildModelChain, isModelUnavailableError, LYRICS_FALLBACK_MODEL, withModelFallback } from './modelFallback.ts';
+import {
+  buildModelChain,
+  generationConfigFor,
+  isModelUnavailableError,
+  LYRICS_FALLBACK_MODEL,
+  LYRICS_LAST_RESORT_MODEL,
+  usualModels,
+  withModelFallback,
+} from './modelFallback.ts';
 
-test('fallback model id is gemini-3.5-flash-lite and goes last', () => {
+test('order: configured models, then gemini-3.5-flash-lite, then gemini-3.8-flash last', () => {
   assert.equal(LYRICS_FALLBACK_MODEL, 'gemini-3.5-flash-lite');
-  assert.deepEqual(buildModelChain('gemini-helium'), ['gemini-helium', 'gemini-3.5-flash-lite']);
+  assert.equal(LYRICS_LAST_RESORT_MODEL, 'gemini-3.8-flash');
+  assert.deepEqual(buildModelChain('gemini-helium'), ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-3.8-flash']);
   assert.deepEqual(buildModelChain('gemini-3.5-transcribe', 'gemini-helium', 'gemini-helium'), [
     'gemini-3.5-transcribe',
     'gemini-helium',
     'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
   ]);
-  assert.deepEqual(buildModelChain('gemini-3.5-flash-lite'), ['gemini-3.5-flash-lite']);
+  assert.deepEqual(buildModelChain('gemini-3.5-flash-lite'), ['gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+  assert.deepEqual(buildModelChain('gemini-3.5-flash-lite', 'gemini-helium'), ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-3.8-flash']);
+  assert.deepEqual(usualModels(buildModelChain('gemini-helium')), ['gemini-helium', 'gemini-3.5-flash-lite']);
+});
+
+test('gemini-3.8-flash never gets a minimal thinking level or a thinking budget', () => {
+  assert.deepEqual(generationConfigFor('gemini-3.8-flash', { thinking_level: 'minimal', thinking_budget: 0, temperature: 0.2 }), {
+    thinking_level: 'low',
+    temperature: 0.2,
+  });
+  assert.deepEqual(generationConfigFor('gemini-3.8-flash', { thinkingConfig: { thinkingBudget: 128, thinkingLevel: 'minimal' } }), {
+    thinkingConfig: { thinkingLevel: 'low' },
+  });
+  assert.deepEqual(generationConfigFor('gemini-3.8-flash', { thinking_level: 'medium' }), { thinking_level: 'medium' });
+  // other models get their config untouched
+  const cfg = { thinking_level: 'minimal', thinking_budget: 0 };
+  assert.equal(generationConfigFor('gemini-3.5-flash-lite', cfg), cfg);
+});
+
+test('gemini-3.8-flash is reached only after every usual model is unavailable', async () => {
+  for (const msg of ['404 NOT_FOUND', '429 RESOURCE_EXHAUSTED quota', '500 INTERNAL', '502 Bad Gateway', '503 UNAVAILABLE', '504 Gateway Timeout']) {
+    const tried: string[] = [];
+    const out = await withModelFallback(
+      buildModelChain('gemini-helium'),
+      async (model) => {
+        tried.push(model);
+        if (model !== 'gemini-3.8-flash') throw new Error(msg);
+        return 'ok';
+      },
+      'test',
+      () => {}
+    );
+    assert.equal(out, 'ok', msg);
+    assert.deepEqual(tried, ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'], msg);
+  }
+  for (const msg of ['401 UNAUTHENTICATED', '403 PERMISSION_DENIED', '400 API_KEY_INVALID', '400 INVALID_ARGUMENT: bad schema']) {
+    const tried: string[] = [];
+    await assert.rejects(
+      withModelFallback(buildModelChain('gemini-helium'), async (m) => {
+        tried.push(m);
+        throw new Error(msg);
+      }, 'test', () => {})
+    );
+    assert.deepEqual(tried, ['gemini-helium'], msg);
+  }
 });
 
 test('unavailable errors are recognised, auth and input errors are not', () => {
