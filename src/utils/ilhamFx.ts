@@ -147,9 +147,9 @@ export const ILHAM_V2_NEW_DEFAULTS: IlhamFxSettings = {
   bgDim: 0,
   palette: true,
   invertEvery: 6,
-  warp: 50,
+  warp: 35,
   zoom: 50,
-  hud: 55,
+  hud: 60,
   fractal: { ...FRACTAL_RIDGES_DEFAULTS, enabled: false },
 };
 
