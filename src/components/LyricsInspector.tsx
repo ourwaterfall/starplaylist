@@ -20,7 +20,7 @@ import {
 import type { PreparedPhoto } from '../utils/photoBackdrop';
 import type { UserFont } from '../utils/fontStore';
 import { isLegacySpawnPosition } from '../utils/watermark';
-import { RIRI_GLOW_DEFAULT, RIRI_MEASURED_RPM, ririSettings } from '../utils/ririStyle';
+import { RIRI_CASE_DESIGNS, RIRI_GLOW_DEFAULT, RIRI_MEASURED_RPM, isRiriCaseDesign, ririCaseAccent, ririSettings } from '../utils/ririStyle';
 import { FRACTAL_RIDGES_DEFAULTS, type FractalRidgesSettings } from '../utils/fractalRidges';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import { createAssetId, saveAsset } from '../utils/assetStore';
@@ -1210,6 +1210,79 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 </div>
 
+                <div className="space-y-1" data-testid="riri-case-designs">
+                  <span className="text-[11px] text-[var(--text-muted)] block">CD case designs</span>
+                  <div className="grid grid-cols-2 gap-1" role="radiogroup" aria-label="CD case design">
+                    {RIRI_CASE_DESIGNS.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={riri.player === d.id}
+                        title={d.hint}
+                        onClick={() => setRiri({ player: d.id })}
+                        className={`h-9 px-1.5 rounded-md border text-[11px] flex items-center gap-1.5 ${riri.player === d.id ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
+                      >
+                        <span
+                          className="w-4 h-4 rounded-full shrink-0 border border-white/30"
+                          style={{ background: `radial-gradient(circle at 50% 50%, #000 0 18%, ${d.accent} 19% 30%, #1a1a1a 31% 100%)` }}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{d.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {isRiriCaseDesign(riri.player) && (
+                  <div className="space-y-1" data-testid="riri-case-color">
+                    <span className="text-[11px] text-[var(--text-muted)] block">Case colour (lights, print, stickers)</span>
+                    <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Case colour">
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={riri.caseColor === ''}
+                        onClick={() => setRiri({ caseColor: '' })}
+                        className={`h-8 px-2 rounded-md border text-[11px] ${riri.caseColor === '' ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
+                      >
+                        Design
+                      </button>
+                      {/^#[0-9a-fA-F]{6}$/.test(style.activeColor || '') && (
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={riri.caseColor !== '' && riri.caseColor.toUpperCase() === (style.activeColor || '').toUpperCase()}
+                          onClick={() => setRiri({ caseColor: (style.activeColor || '').toUpperCase() })}
+                          className={`h-8 px-2 rounded-md border text-[11px] flex items-center gap-1.5 ${riri.caseColor !== '' && riri.caseColor.toUpperCase() === (style.activeColor || '').toUpperCase() ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
+                        >
+                          <span className="w-3.5 h-3.5 rounded-full border border-black/20" style={{ background: style.activeColor }} aria-hidden="true" />
+                          Lyric colour
+                        </button>
+                      )}
+                      {['#FF2B2B', '#FFB21A', '#3FA9FF', '#9B6BFF', '#E88FB2', '#7CFFB2'].map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          role="radio"
+                          aria-label={`Case colour ${c}`}
+                          aria-checked={riri.caseColor === c}
+                          onClick={() => setRiri({ caseColor: c })}
+                          className={`w-7 h-7 rounded-full border-2 ${riri.caseColor === c ? 'border-[var(--accent)]' : 'border-[var(--border-subtle)]'}`}
+                          style={{ background: c }}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        aria-label="Custom case colour"
+                        value={ririCaseAccent(riri).toLowerCase()}
+                        onChange={(e) => setRiri({ caseColor: e.target.value.toUpperCase() })}
+                        className="w-9 h-8 rounded border border-[var(--border-subtle)] bg-transparent"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {!isRiriCaseDesign(riri.player) && (
                 <div className="space-y-1">
                   <span className="text-[11px] text-[var(--text-muted)] block">Tint</span>
                   <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="Player tint">
@@ -1246,6 +1319,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </label>
                   )}
                 </div>
+                )}
 
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px]">

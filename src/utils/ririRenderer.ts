@@ -20,6 +20,11 @@ import {
   buildRiriUnits,
   computeRiriCamera,
   computeRiriIntro,
+  isRiriCaseDesign,
+  ririArtBounds,
+  ririCaseAccent,
+  ririFitBlock,
+  ririTextZone,
   findRiriPhrase,
   layoutRiriRows,
   lyricWatermarkReveal,
@@ -50,6 +55,8 @@ import {
   getRiriSheen,
   type RiriDiscSource,
 } from './ririPlayer';
+import { getRiriCaseArt, getRiriCaseDisc, type RiriCaseArt, type RiriCaseDisc } from './ririCases';
+import { artScale } from './ririPlayer';
 import { ARIAL_STACK, formatCanvasFontStack } from './fonts';
 import { computeTypingState, drawStyleWatermark } from './watermark';
 import { drawBlurredTextToken, shouldBlurLyricWord } from './profanity';
@@ -103,6 +110,8 @@ interface PhraseLayout {
   rowStart: number[];
   /** Horizontal squeeze for rows that still overflow (1 = none). */
   fit: number;
+  /** Widest row at the full em (design px). */
+  widest: number;
 }
 
 const phraseCache = new Map<string, PhraseLayout>();
@@ -113,10 +122,12 @@ function phraseLayout(
   font: string,
   em: number,
   widthK: number,
-  blurProfanity: boolean
+  blurProfanity: boolean,
+  maxRowW: number = RIRI_TEXT.maxRowW,
+  left: number = RIRI_TEXT.left
 ): PhraseLayout {
   const words = ririWords(line);
-  const key = `${line.id}|${font}|${widthK}|${blurProfanity ? 1 : 0}|${words.map((w) => `${w.text}@${w.start.toFixed(3)}`).join(' ')}`;
+  const key = `${line.id}|${font}|${widthK}|${blurProfanity ? 1 : 0}|${maxRowW.toFixed(1)}|${left}|${words.map((w) => `${w.text}@${w.start.toFixed(3)}`).join(' ')}`;
   const hit = phraseCache.get(key);
   if (hit) return hit;
   ctx.save();
@@ -125,8 +136,8 @@ function phraseLayout(
   const m = (s: string) => ctx.measureText(s).width * widthK;
   const widths = words.map((w) => m(w.text));
   const spaceW = m(' ');
-  // the row width limit is the space left of the player (fixed; bigger text wraps into more rows)
-  const maxW = RIRI_TEXT.maxRowW;
+  // the row width limit is the clear space beside / under the CD art (bigger text wraps into more rows)
+  const maxW = maxRowW;
   const rows = layoutRiriRows(widths, spaceW, maxW);
   const units = buildRiriUnits(words);
   const wordRow: number[] = [];
@@ -142,9 +153,9 @@ function phraseLayout(
     });
     widest = Math.max(widest, x);
   });
-  // rows may overflow only by a lot of text in 3 rows: squeeze so the block never runs into the player
-  const limit = RIRI_TEXT.maxRowW + 120;
-  const fit = widest > limit ? limit / widest : 1;
+  // a block that still overflows (long words, 3 full rows) is scaled down as a whole by the frame
+  // (see ririFitBlock), never squeezed into the CD: the layout itself stays at the full em
+  const fit = 1;
   const chunkOffset = new Map<number, number>();
   const placed: PlacedUnit[] = units.map((u) => {
     const off = chunkOffset.get(u.word) ?? 0;
@@ -155,13 +166,13 @@ function phraseLayout(
     return {
       ...u,
       row: wordRow[u.word] ?? 0,
-      x: RIRI_TEXT.left + (wordX[u.word] + off) * fit,
+      x: left + (wordX[u.word] + off) * fit,
       isProfane,
     };
   });
   const rowStart = rows.map((_, r) => Math.min(...placed.filter((u) => u.row === r).map((u) => u.start)));
   ctx.restore();
-  const out = { units: placed, rows: rows.length, rowStart, fit };
+  const out = { units: placed, rows: rows.length, rowStart, fit, widest };
   if (phraseCache.size > 80) phraseCache.delete(phraseCache.keys().next().value as string);
   phraseCache.set(key, out);
   return out;
@@ -181,6 +192,8 @@ interface TextCtx {
   glow: number;
   /** 0..1 camera glow (bloom that follows the camera's motion). */
   camGlow: number;
+  /** Left edge of the lyric block (design px, text-local). */
+  left: number;
 }
 
 function drawUnitText(
@@ -257,17 +270,10 @@ function drawBlock(
         drawUnitText(tc, u.text, x + f * 0.42 * em * st.smear, y, L.fit, 0, u.isProfane);
       }
     }
-    // fresh text glows a little brighter, relaxing over ~0.35 s; the camera glow adds to it
-    const glow = Math.max(st.bloom * 0.9, tc.glow * 0.22) + tc.camGlow * 0.6;
-    if (glow > 0.01 && !opts.ghost) {
-      ctx.shadowColor = `rgba(255,255,255,${Math.min(0.95, 0.75 * glow).toFixed(3)})`;
-      ctx.shadowBlur = em * (0.16 + 0.1 * tc.camGlow) * Math.min(1.6, glow) * tc.px;
-    } else {
-      ctx.shadowBlur = 0;
-    }
-    ctx.globalAlpha = a;
-    drawUnitText(tc, u.text, x, y, L.fit, st.bloom > 0.02 && !opts.ghost ? em * 0.035 * st.bloom : 0, u.isProfane);
+    // no glow on the lyrics: words land crisp (no bloom halo, no bold flash while they type in)
     ctx.shadowBlur = 0;
+    ctx.globalAlpha = a;
+    drawUnitText(tc, u.text, x, y, L.fit, 0, u.isProfane);
     // vertical smear while the block re-centres or swaps
     const vs = opts.vSmear + Math.abs(shiftV) / (em * 0.6);
     if (vs > 0.02 && !opts.ghost) {
@@ -309,6 +315,11 @@ function applyGroup(ctx: CanvasRenderingContext2D, lay: RiriLayout, cam: RiriCam
 export const RIRI_ORNATE_DESKEW = Math.atan2(14, 628);
 
 interface ArtSet {
+  /** CD case design art (when the player is one of the case designs). */
+  caseArt?: RiriCaseArt | null;
+  caseDisc?: RiriCaseDisc | null;
+  /** Turn of the case design's light over the disc (radians), set per frame. */
+  sheenRot?: number;
   orn: ReturnType<typeof getRiriOrnament>;
   /** Clockwise correction of the ornament bitmap (radians, about the pivot). */
   ornRot: number;
@@ -326,6 +337,19 @@ function loadArt(rs: RiriSettings, photos: PreparedPhoto[] | null | undefined, a
     }
   };
   const src = discSource(photos);
+  if (isRiriCaseDesign(rs.player)) {
+    const k = artScale(artK);
+    const accent = ririCaseAccent(rs);
+    return {
+      caseArt: safe(() => getRiriCaseArt(rs.player as never, accent, k)),
+      caseDisc: safe(() => getRiriCaseDisc(rs.player as never, accent, src, k)),
+      orn: safe(() => getRiriOrnament(rs.ornament, artK)),
+      ornRot: rs.ornament === 'ornate' ? RIRI_ORNATE_DESKEW : 0,
+      art: null,
+      disc: null,
+      sheen: null,
+    };
+  }
   return {
     orn: safe(() => getRiriOrnament(rs.ornament, artK)),
     ornRot: rs.ornament === 'ornate' ? RIRI_ORNATE_DESKEW : 0,
@@ -351,6 +375,10 @@ function drawArt(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number, alpha:
     ctx.drawImage(orn.canvas, orn.x, orn.y, orn.canvas.width / orn.k, orn.canvas.height / orn.k);
     ctx.restore();
   }
+  if (a.caseArt || a.caseDisc) {
+    drawCaseArt(ctx, a, angle);
+    return;
+  }
   if (art) ctx.drawImage(art.back, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
   if (disc && art) {
     const d = disc.width / art.k;
@@ -372,6 +400,40 @@ function drawArt(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number, alpha:
   if (art) ctx.drawImage(art.front, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
 }
 
+/** A CD case design: back, turning disc, the light over it (screened, turning slightly), front. */
+function drawCaseArt(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number) {
+  const ca = a.caseArt;
+  const cd = a.caseDisc;
+  ctx.imageSmoothingQuality = 'high';
+  if (ca) ctx.drawImage(ca.back, ca.box.x, ca.box.y, ca.box.w, ca.box.h);
+  if (cd) {
+    const h = cd.half;
+    ctx.save();
+    ctx.translate(RIRI_DISC.cx, RIRI_DISC.cy);
+    ctx.save();
+    ctx.rotate(angle);
+    ctx.drawImage(cd.disc, -h, -h, 2 * h, 2 * h);
+    ctx.restore();
+    if (cd.sheen) {
+      ctx.rotate(a.sheenRot ?? 0);
+      const op = ctx.globalCompositeOperation;
+      ctx.globalCompositeOperation = op === 'lighter' ? 'lighter' : 'screen';
+      ctx.drawImage(cd.sheen, -h, -h, 2 * h, 2 * h);
+      ctx.globalCompositeOperation = op;
+    }
+    ctx.restore();
+  }
+  if (ca) ctx.drawImage(ca.front, ca.box.x, ca.box.y, ca.box.w, ca.box.h);
+}
+
+/**
+ * The light over a case design's disc shimmers: it swings a little with time and follows the camera's
+ * tilt (amplified), so the rainbow slides across the disc while the print turns under it.
+ */
+export function ririSheenRotation(t: number, camRot: number): number {
+  return 0.32 * Math.sin(t * 0.55) + 0.12 * Math.sin(t * 1.37 + 1.1) + camRot * 4;
+}
+
 /**
  * Camera glow (amount 0..2, 1 = the reference). The reference's player brightens by ~90 % on the
  * fastest moves and blooms softly: the sharp art is added back over itself ('lighter') for the lift,
@@ -386,6 +448,7 @@ function drawGlow(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number, amoun
   ctx.globalAlpha = Math.min(1, amount * RIRI_GLOW_BLOOM);
   ctx.imageSmoothingQuality = 'high';
   if (a.art?.glow) ctx.drawImage(a.art.glow, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
+  if (a.caseArt?.glow) ctx.drawImage(a.caseArt.glow, a.caseArt.box.x, a.caseArt.box.y, a.caseArt.box.w, a.caseArt.box.h);
   const dg = a.disc ? getRiriDiscGlow(a.disc) : null;
   if (dg && a.art) {
     const d = a.disc!.width / a.art.k;
@@ -407,7 +470,7 @@ function drawPlayerWatermark(
   px: number,
   alpha: number
 ) {
-  const anchor = ririPlayerWatermarkAnchor(rs.wmSide, rs.wmOrient);
+  const anchor = ririPlayerWatermarkAnchor(rs.wmSide, rs.wmOrient, ririArtBounds(rs));
   let emW = RIRI_WM.em * anchor.emK * ((style.watermarkSize ?? RIRI_WM.defaultSize) / RIRI_WM.defaultSize);
   ctx.save();
   ctx.font = `italic 700 ${emW}px ${ARIAL_STACK}`;
@@ -427,8 +490,8 @@ function drawPlayerWatermark(
   ctx.textBaseline = 'middle';
   ctx.globalAlpha = alpha * Math.max(0.15, Math.min(1, (style.watermarkOpacity ?? 100) / 100));
   ctx.fillStyle = style.activeColor || '#FFFFFF';
-  ctx.shadowColor = 'rgba(255,255,255,0.45)';
-  ctx.shadowBlur = emW * 0.12 * px;
+  ctx.shadowBlur = 0; // crisp, no glow while it types in
+  void px;
   const x0 = anchor.align === 'left' ? 0 : anchor.align === 'right' ? -fullW : -fullW / 2;
   ctx.fillText(shown, x0, 0);
   ctx.restore();
@@ -463,9 +526,8 @@ function drawLyricWatermark(
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = tc.active;
   ctx.globalAlpha = a;
-  ctx.shadowColor = 'rgba(255,255,255,0.4)';
-  ctx.shadowBlur = emW * 0.25 * tc.px;
-  const x = RIRI_TEXT.left + em * 0.03 + dx;
+  ctx.shadowBlur = 0; // typed in without a glow
+  const x = tc.left + em * 0.03 + dx;
   const y = bottomBaseline + em * 0.2 + emW * 1.05;
   ctx.fillText(shown, x, y);
   if (rs.wmAnim === 'type' && k < 1) {
@@ -507,6 +569,7 @@ export function renderRiriFrame(o: RiriFrameOptions) {
   if (intro.content > 0.001) {
     // bitmaps at >= 2x the output scale (the camera only ever zooms out a little)
     const set = loadArt(rs, o.backdropPhotos, lay.s * RIRI_ART_OVERSAMPLE);
+    set.sheenRot = ririSheenRotation(t, cam.rot);
     applyGroup(ctx, lay, cam);
     drawArt(ctx, set, ririDiscAngle(t, rs), intro.content);
     // motion blur: average the group over the camera's last `shutter` seconds (disc spin included)
@@ -537,6 +600,19 @@ export function renderRiriFrame(o: RiriFrameOptions) {
       inactive: style.inactiveColor || '#8A8A8A',
       glow: clamp01((style.glowIntensity ?? 30) / 100),
       camGlow: Math.min(1, glowAmt),
+      left: RIRI_TEXT.left,
+    };
+    // the clear zone the lyrics live in (text-local design px): beside / under the CD art with a gap
+    const zoneD = ririTextZone(rs, lay.portrait, wmOn && wmPlayerPos);
+    const zone = { x: zoneD.x - lay.textDX, y: zoneD.y - lay.textDY, w: zoneD.w, h: zoneD.h };
+    tc.left = zone.x;
+    const pitch = RIRI_TEXT.pitch * (em / RIRI_TEXT.em);
+    /** Scales + shifts a block so it fits the zone (about its left edge / centre baseline). */
+    const fitBlock = (L: PhraseLayout) => {
+      const f = ririFitBlock(zone, L.widest, L.rows, em, pitch, RIRI_TEXT.baseline1);
+      ctx.translate(zone.x, RIRI_TEXT.baseline1 + f.dy);
+      ctx.scale(f.scale, f.scale);
+      ctx.translate(-zone.x, -RIRI_TEXT.baseline1);
     };
     const win = findRiriPhrase(o.lyrics, t);
     const lyricWm = wmOn && rs.wmPlace !== 'player';
@@ -555,18 +631,23 @@ export function renderRiriFrame(o: RiriFrameOptions) {
       const blurProfanity = style.blurProfanity !== false;
       if (win.prevIndex >= 0) {
         const line = o.lyrics[win.prevIndex];
-        const L = phraseLayout(ctx, line, font, em, widthK, blurProfanity);
+        const L = phraseLayout(ctx, line, font, em, widthK, blurProfanity, zone.w, zone.x);
         const k = clamp01(win.prevExit);
         const a = contentA * (1 - k);
+        ctx.save();
+        fitBlock(L);
         const bottom = drawBlock(tc, L, t, { alpha: a, dy: k * 0.35 * em, vSmear: 1 - k, forceFull: true, ghost });
         if (lyricWm && !ghost && bottom !== null && ririWatermarkOnLine(win.prevIndex, rs.wmEvery, rs.wmStart)) {
           drawLyricWatermark(tc, style, rs, wmText, bottom, t - phraseStart(L, line), a);
         }
+        ctx.restore();
       }
       if (win.lineIndex >= 0) {
         const line = o.lyrics[win.lineIndex];
-        const L = phraseLayout(ctx, line, font, em, widthK, blurProfanity);
+        const L = phraseLayout(ctx, line, font, em, widthK, blurProfanity, zone.w, zone.x);
         const since = t - phraseStart(L, line);
+        ctx.save();
+        fitBlock(L);
         const drop = win.prevIndex >= 0 ? 1 - clamp01(since / RIRI_SWAP_SEC) : 0;
         const a = contentA * (1 - clamp01(win.fadeOut));
         const bottom = drawBlock(tc, L, t, {
@@ -579,13 +660,12 @@ export function renderRiriFrame(o: RiriFrameOptions) {
         if (lyricWm && !ghost && bottom !== null && ririWatermarkOnLine(win.lineIndex, rs.wmEvery, rs.wmStart)) {
           drawLyricWatermark(tc, style, rs, wmText, bottom, since, a);
         }
+        ctx.restore();
       } else if (win.dots > 0) {
         ctx.globalAlpha = contentA;
         ctx.fillStyle = tc.active;
-        ctx.shadowColor = 'rgba(255,255,255,0.4)';
-        ctx.shadowBlur = ghost ? 0 : em * 0.08 * px;
-        drawUnitText(tc, '.'.repeat(win.dots), RIRI_TEXT.left, RIRI_TEXT.baseline1, 1);
         ctx.shadowBlur = 0;
+        drawUnitText(tc, '.'.repeat(win.dots), tc.left, RIRI_TEXT.baseline1, 1);
       }
       ctx.restore();
     };
@@ -612,7 +692,7 @@ export function renderRiriFrame(o: RiriFrameOptions) {
         fontWeight: 700,
         block: {
           left: L.ox + RIRI_TEXT.left * L.s,
-          right: L.ox + (RIRI_TEXT.left + RIRI_TEXT.maxRowW) * L.s,
+          right: L.ox + (RIRI_TEXT.left + Math.min(RIRI_TEXT.maxRowW, ririTextZone(rs, false).w)) * L.s,
           top: L.oy + 380 * L.s,
           bottom: L.oy + 720 * L.s,
           centerX: L.ox + (RIRI_TEXT.left + RIRI_TEXT.maxRowW / 2) * L.s,
