@@ -8,6 +8,7 @@
  * so they can never leak into another style.
  */
 import type { AspectRatio, LyricAnimationStyle, LyricProject, LyricStyleConfig } from '../types/studio';
+import { isLegacyOurplaylist, migrateOurplaylist, type OurplaylistSettings } from './ourplaylistStyle';
 import { ANIMATION_STYLES, DEFAULT_STYLE_CONFIG } from '../data/presets';
 
 export type StyleSettingsMap = Partial<Record<LyricAnimationStyle, LyricStyleConfig>>;
@@ -130,6 +131,12 @@ function normalizeStyleObject(raw: unknown, legacy: boolean): LyricStyleConfig {
     if (merged.fontSize === 66) merged.fontSize = 70;
     if (merged.lineSpacing === 1.25) merged.lineSpacing = 1.16;
     if (merged.backdropDim === 18) merged.backdropDim = 0;
+  }
+  // ourplaylist v1 saved before v2 (2026-12-20): the default font was regular Arial squeezed to 59 %;
+  // the reference is Arial Narrow. Move the untouched old defaults (font + nested settings) to v2.
+  if (id === 'ourplaylist-v1' && isLegacyOurplaylist(obj.ourplaylist)) {
+    if (merged.fontFamily === 'Arial' && !merged.customFontFamily) merged.fontFamily = 'Arial Narrow';
+    merged.ourplaylist = migrateOurplaylist(obj.ourplaylist as Partial<OurplaylistSettings>);
   }
   if (!Array.isArray(merged.backgroundPhotoIds)) merged.backgroundPhotoIds = [];
   return merged;

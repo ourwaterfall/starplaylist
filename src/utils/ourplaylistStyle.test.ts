@@ -14,6 +14,7 @@ import {
   clipSequence,
   clipTargetSize,
   fadeAlpha,
+  flashCatchUp,
   growFactors,
   lineWords,
   loopClipTime,
@@ -45,13 +46,13 @@ const LINES: LyricLine[] = [
 const S = OURPLAYLIST_DEFAULTS;
 const clips = (n: number): OurClip[] => Array.from({ length: n }, (_, i) => ({ id: `c${i}`, kind: 'video' as const, name: `c${i}`, dur: 2 }));
 
-test('preset: exact name, 16:9, Arial lower case white, blank watermark, settings nested in one field', () => {
+test('preset: exact name, 16:9, Arial Narrow lower case white, blank watermark, settings nested in one field', () => {
   const preset = ANIMATION_STYLES.find((p) => p.id === 'ourplaylist-v1');
   assert.ok(preset);
   assert.equal(preset.label, 'ourplaylist v1');
   const d = presetDefaults('ourplaylist-v1');
   assert.equal(d.aspectRatio, '16:9');
-  assert.equal(d.fontFamily, 'Arial');
+  assert.equal(d.fontFamily, 'Arial Narrow', 'reference font is Arial Narrow (Liberation Sans Narrow fallback)');
   assert.equal(d.textCase, 'lower');
   assert.equal(d.watermarkText, '');
   assert.equal(d.blackFlashEnabled, false, 'the global strobe stays off; the style has its own black flash');
@@ -59,8 +60,13 @@ test('preset: exact name, 16:9, Arial lower case white, blank watermark, setting
   const s = ourplaylistSettings(d);
   assert.equal(s.saturation, 0, 'black & white by default');
   assert.equal(s.reveal, 'type');
-  assert.equal(s.glowOn, true);
+  assert.equal(s.glowOn, false, 'reference has no glow');
   assert.equal(s.flashOn, true);
+  assert.equal(s.popAmount, 0, 'no bounce');
+  assert.equal(s.ghostMs, 0, 'no overlap jiggle');
+  assert.equal(s.invert, 100);
+  assert.equal(s.letterWidth, 71);
+  assert.equal(s.blackWhere, 'end', 'reference has only the end fade');
   assert.deepEqual(s.clips, []);
 });
 
@@ -131,19 +137,19 @@ test('word type reveal: flash for 2 frames, then one more word per word start, g
   const f52 = ourTextState(LINES, t(52), S);
   assert.equal(f52.phase, 'flash');
   assert.equal(f52.lineIndex, 1);
-  assert.equal(f52.plain, false, 'later lines: white wash + dark word');
+  assert.equal(f52.plain, false, 'later lines: grey wash + inverted word');
   assert.equal(ourTextState(LINES, t(52), { ...S, flashOn: false }).phase, 'text');
   assert.equal(ourTextState(LINES, t(43), { ...S, lastWordGrow: 0 }).grown, false);
 });
 
-test('ghost frame: the previous layout shows for ghostMs after each change, never otherwise', () => {
+test('overlap frame (optional): the previous layout shows for ghostMs after each change, never otherwise', () => {
   const g = ourGhostState(LINES, 15 / 30 + 0.005, S, 0.033);
   assert.ok(g);
   assert.equal(g.prev.visible, 1);
   assert.equal(ourGhostState(LINES, 15 / 30 + 0.05, S, 0.033), null);
   const afterFlash = ourGhostState(LINES, 10 / 30 + 0.003, S, 0.033);
   assert.ok(afterFlash);
-  assert.equal(afterFlash.prev.phase, 'flash', 'first small frame dissolves from the big word');
+  assert.equal(afterFlash.prev.phase, 'flash');
   assert.equal(ourGhostState(LINES, 15 / 30 + 0.005, S, 0), null, 'off at 0 ms');
 });
 
@@ -248,4 +254,101 @@ test('words: timed words used as is, untimed lines spread evenly; 7-word referen
   assert.deepEqual(lineWords(untimed).map((x) => x.start), [1, 1.5, 2, 2.5]);
   assert.equal(ourDisplayLines(LINES, S).length, 3, 'reference lines (7 words) stay whole');
   assert.equal(ourDisplayLines(LINES, { maxWords: 4 }).length, 5, 'the user can cut shorter');
+});
+
+// ---- v2 (2026-12-20): no bounce, exact flash, inverted text, Arial Narrow ----------------------------
+
+test('steady size: every word of a line has the same state except the instant last-word grow', () => {
+  const t = (f: number) => f / 30 + 0.001;
+  // pop is off by default: the newest word is never scaled
+  for (const f of [15, 21, 26, 32, 37]) {
+    const st = ourTextState(LINES, t(f), S);
+    assert.equal(popScale(t(f) - st.since, S.popAmount, S.popMs), 1, `frame ${f}: no pop`);
+    assert.equal(st.grown, false, `frame ${f}: not grown before the last word`);
+  }
+  // the grow is a hard switch: one frame before = not grown, the frame of the last word = grown, and it stays
+  assert.equal(ourTextState(LINES, 43 / 30 - 0.001, S).grown, false);
+  for (const f of [43, 44, 47, 51]) assert.equal(ourTextState(LINES, t(f), S).grown, true);
+  // no overlap/dissolve frames by default
+  for (let f = 10; f < 52; f++) assert.equal(ourGhostState(LINES, t(f), S, S.ghostMs / 1000), null);
+});
+
+test('flash: exactly 2 wash frames at 30 fps on every line, then 1 tail frame (not on the first line)', () => {
+  for (const [li, f0] of [[1, 52], [2, 85]] as const) {
+    const at = (k: number) => ourTextState(LINES, (f0 + k) / 30, S);
+    assert.equal(at(0).phase, 'flash');
+    assert.equal(at(1).phase, 'flash');
+    assert.equal(at(2).phase, 'text', `line ${li}: third frame is the small line`);
+    assert.equal(at(2).tail, true, 'with the huge word still drawn');
+    assert.equal(at(3).tail, false);
+    assert.equal(at(0).lineIndex, li);
+  }
+  const first = (k: number) => ourTextState(LINES, (8 + k) / 30, S);
+  assert.equal(first(0).plain, true);
+  assert.equal(first(1).phase, 'flash');
+  assert.equal(first(2).phase, 'text');
+  assert.equal(first(2).tail, false, 'first line: no tail');
+  assert.equal(ourTextState(LINES, 54 / 30, { ...S, flashTailMs: 0 }).tail, false);
+});
+
+test('v1 saves migrate: untouched old defaults move to v2, user changes are kept', () => {
+  const old = { v: 1, popAmount: 8, ghostMs: 33, restOpacity: 82, letterWidth: 59, flashColor: '#ffffff', flashOpacity: 62, flashWordColor: '#000000', flashWordOpacity: 44, flashMs: 60, blackWhere: 'both', glowOn: true, glowRadius: 25, textSize: 120 };
+  const s = ourplaylistSettings({ ourplaylist: old as never });
+  assert.equal(s.popAmount, 0);
+  assert.equal(s.ghostMs, 0);
+  assert.equal(s.restOpacity, 100);
+  assert.equal(s.letterWidth, 71);
+  assert.equal(s.flashColor, '#D7D7D7');
+  assert.equal(s.flashWordColor, '#FFFFFF');
+  assert.equal(s.flashWordOpacity, 100);
+  assert.equal(s.flashMs, 65);
+  assert.equal(s.blackWhere, 'end');
+  assert.equal(s.glowOn, false);
+  assert.equal(s.glowRadius, 25, 'user value kept');
+  assert.equal(s.textSize, 120, 'user value kept');
+  const custom = ourplaylistSettings({ ourplaylist: { v: 1, popAmount: 20, blackWhere: 'lines' } as never });
+  assert.equal(custom.popAmount, 20, 'a pop the user chose is kept');
+  assert.equal(custom.blackWhere, 'lines');
+  const v2 = ourplaylistSettings({ ourplaylist: { v: 2, popAmount: 8, glowOn: true } as never });
+  assert.equal(v2.popAmount, 8, 'v2 values are never touched');
+  assert.equal(v2.glowOn, true);
+});
+
+test('v1 saves migrate the old default font Arial -> Arial Narrow on load; a picked font stays', () => {
+  const mkP = (style: Record<string, unknown>) => ({ ...createDemoProject(), style: { ...presetDefaults('ourplaylist-v1'), ...style }, styleSettings: {} });
+  const n = normalizeProjectStyles(JSON.parse(JSON.stringify(mkP({ fontFamily: 'Arial', ourplaylist: { v: 1, popAmount: 8 } }))));
+  assert.equal(n.style.fontFamily, 'Arial Narrow');
+  assert.equal((n.style.ourplaylist as { v: number }).v, 2);
+  assert.equal(ourplaylistSettings(n.style).popAmount, 0);
+  const picked = normalizeProjectStyles(JSON.parse(JSON.stringify(mkP({ fontFamily: 'Arial', ourplaylist: { v: 2 } }))));
+  assert.equal(picked.style.fontFamily, 'Arial', 'Arial chosen after v2 is kept');
+  const other = normalizeProjectStyles(JSON.parse(JSON.stringify(mkP({ fontFamily: 'Coolvetica', ourplaylist: { v: 1 } }))));
+  assert.equal(other.style.fontFamily, 'Coolvetica');
+  // saved in the other-styles map too
+  const bg = normalizeProjectStyles(JSON.parse(JSON.stringify({ ...createDemoProject(), style: presetDefaults('kinetic-flip'), styleSettings: { 'ourplaylist-v1': { ...presetDefaults('ourplaylist-v1'), fontFamily: 'Arial', ourplaylist: { v: 1 } } } })));
+  assert.equal(bg.styleSettings['ourplaylist-v1']?.fontFamily, 'Arial Narrow');
+});
+
+test('invert setting is clamped 0-100, default 100', () => {
+  assert.equal(ourplaylistSettings({ ourplaylist: { v: 2, invert: 250 } as never }).invert, 100);
+  assert.equal(ourplaylistSettings({ ourplaylist: { v: 2, invert: -5 } as never }).invert, 0);
+  assert.equal(ourplaylistSettings({ ourplaylist: { v: 2, invert: 35 } as never }).invert, 35);
+  assert.equal(ourplaylistSettings({ ourplaylist: { v: 2 } as never }).invert, 100);
+});
+
+test('preview at a low frame rate never skips a flash (each line flashes once); scrubbing does not', () => {
+  // 12 fps phone preview: frames 83 ms apart can jump over the 65 ms flash window
+  const memo = { lastT: Number.NEGATIVE_INFINITY, shownStart: Number.NaN };
+  const seen = new Set<number>();
+  for (let t = 0; t < 4; t += 1 / 12) {
+    const st = flashCatchUp(LINES, ourTextState(LINES, t, S), t, S, true, memo);
+    if (st.phase === 'flash') seen.add(st.lineIndex);
+  }
+  assert.deepEqual([...seen].sort(), [0, 1, 2], 'every line flashed');
+  // a line jumped to by seeking (previous frame far away) does not flash late
+  const m2 = { lastT: 0.2, shownStart: Number.NaN };
+  assert.equal(flashCatchUp(LINES, ourTextState(LINES, 2.9, S), 2.9, S, true, m2).phase, 'text');
+  // paused: never forced
+  const m3 = { lastT: 52 / 30 - 0.01, shownStart: Number.NaN };
+  assert.equal(flashCatchUp(LINES, ourTextState(LINES, 52 / 30 + 0.08, S), 52 / 30 + 0.08, S, false, m3).phase, 'text');
 });

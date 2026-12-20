@@ -1,7 +1,8 @@
 /**
- * ourplaylist v1 renderer: switching black & white background clips, the white first-word flash,
- * word-by-word type reveal with a small pop and the one-frame ghost dissolve, the last-word grow,
- * a soft glow, black flashes. All timing comes from ourplaylistStyle.ts (pure, tested).
+ * ourplaylist v1 renderer: switching black & white background clips, the grey-white wash + huge
+ * difference-blended first word, word-by-word type reveal (steady size, no pop by default), the
+ * instant last-word grow, text partly inverted against the picture (difference blend), a soft glow,
+ * the end fade. All timing comes from ourplaylistStyle.ts (pure, tested).
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
@@ -20,7 +21,9 @@ import {
   buildBgSchedule,
   clipListKey,
   fadeAlpha,
+  flashCatchUp,
   growFactors,
+  isLegacyOurplaylist,
   lineWords,
   ourGhostState,
   ourTextState,
@@ -28,6 +31,7 @@ import {
   ourplaylistSettings,
   popScale,
   type OurBgSegment,
+  type OurFlashMemo,
   type OurTextState,
   type OurplaylistSettings,
 } from './ourplaylistStyle';
@@ -219,27 +223,71 @@ interface TextCtx {
   glowPx: number;
 }
 
-/** Draws text with a two-layer glow (wide soft + tight) drawn as shadows only, then the crisp text. */
-function fillGlowText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, sx: number, color: string, alpha: number, glowPx: number, glowColor: string, glowAmt: number, thicken = 0): void {
+// ---- text layer -----------------------------------------------------------------------------------
+
+let layerCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+function textLayer(W: number, H: number): CanvasRenderingContext2D | null {
+  try {
+    if (!layerCanvas) {
+      layerCanvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : document.createElement('canvas');
+    }
+    if (layerCanvas.width !== W) layerCanvas.width = W;
+    if (layerCanvas.height !== H) layerCanvas.height = H;
+    const c = layerCanvas.getContext('2d') as CanvasRenderingContext2D | null;
+    if (!c) return null;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = 1;
+    c.clearRect(0, 0, W, H);
+    return c;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Composites a finished text layer (the glyphs, already in the text colour) onto the frame:
+ * 1. difference pass at full strength (white text inverts the picture under it, as the reference),
+ * 2. the soft glow (shadow only, so it never doubles the glyphs),
+ * 3. plain text at (1 - invert) on top.
+ * Result inside the glyphs = invert x |text - picture| + (1 - invert) x text. Drawing the whole
+ * line as ONE layer keeps the thickening stroke and the fill from inverting each other.
+ */
+function compositeTextLayer(ctx: CanvasRenderingContext2D, layer: CanvasImageSource, W: number, H: number, invert: number, glowPx: number, glowColor: string, glowAmt: number): void {
+  const inv = Math.max(0, Math.min(1, invert));
+  if (inv > 0.001) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'difference';
+    ctx.drawImage(layer, 0, 0, W, H);
+    ctx.restore();
+  }
   if (glowPx > 0.5 && glowAmt > 0.01) {
     const OFF = 30000;
     ctx.save();
-    ctx.fillStyle = '#000';
     ctx.shadowOffsetX = OFF;
     ctx.shadowOffsetY = 0;
-    // wide, faint layer: the "deep" part of the glow
-    ctx.shadowColor = rgba(glowColor, glowAmt * 0.4 * alpha);
+    ctx.shadowColor = rgba(glowColor, glowAmt * 0.4);
     ctx.shadowBlur = glowPx * 2.4;
-    ctx.fillText(text, x - OFF / sx, y);
-    ctx.shadowColor = rgba(glowColor, glowAmt * 0.8 * alpha);
+    ctx.drawImage(layer, -OFF, 0, W, H);
+    ctx.shadowColor = rgba(glowColor, glowAmt * 0.8);
     ctx.shadowBlur = glowPx;
-    ctx.fillText(text, x - OFF / sx, y);
+    ctx.drawImage(layer, -OFF, 0, W, H);
     ctx.restore();
   }
+  if (inv < 0.999) {
+    ctx.save();
+    ctx.globalAlpha = 1 - inv;
+    ctx.drawImage(layer, 0, 0, W, H);
+    ctx.restore();
+  }
+}
+
+/** Glyphs (fill + hairline thickening) of one word in the text colour. */
+function fillGlyphs(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, alpha: number, thicken = 0): void {
   ctx.fillStyle = rgba(color, alpha);
   ctx.fillText(text, x, y);
   if (thicken > 0) {
-    // the reference strokes read slightly heavier than Arial regular: a hairline outline in the same colour
+    // the reference strokes read slightly heavier than the regular face: a hairline outline in the same colour
     ctx.strokeStyle = ctx.fillStyle;
     ctx.lineWidth = thicken;
     ctx.lineJoin = 'round';
@@ -252,11 +300,17 @@ function displayWord(t: string, style: LyricStyleConfig): string {
   return shouldBlurLyricWord(cased, style.blurProfanity !== false) ? maskCurseWord(cased) : cased;
 }
 
-/** Returns the ink box of the line drawn (for the watermark). */
+/**
+ * Returns the ink box of the line drawn (for the watermark). Every word of a line is drawn at the
+ * same size and brightness; the only size change is the instant last-word grow (as the reference).
+ * The optional pop (off by default) is the only animated scale.
+ */
 function drawLineState(tc: TextCtx, st: OurTextState, alpha: number, t: number, withPop: boolean, revealFade: boolean): { left: number; right: number; top: number; bottom: number } | null {
-  const { ctx, W, s, font, vEm, cy } = tc;
+  const { W, H, s, font, vEm, cy } = tc;
   const n = Math.min(st.visible, tc.words.length);
   if (n <= 0 || alpha <= 0.003) return null;
+  const layer = textLayer(W, H);
+  const ctx = layer ?? tc.ctx;
   const g = st.grown ? growFactors(s.lastWordGrow) : { x: 1, y: 1 };
   const lw = s.letterWidth / 100;
   const sx = lw * g.x * tc.fitK;
@@ -272,8 +326,8 @@ function drawLineState(tc: TextCtx, st: OurTextState, alpha: number, t: number, 
   const base = OUR_ASCENDER_EM * vEm * 0.5; // baseline below the tall-letter centre
   ctx.translate(W / 2, cy);
   ctx.scale(sx, sy);
-  const restA = st.grown ? 1 : s.restOpacity / 100;
-  const glowAmt = s.glowOn ? (s.glowIntensity / 100) * (st.grown ? 0.35 : 1) : 0;
+  const restA = s.restOpacity / 100;
+  const glowAmt = s.glowOn ? s.glowIntensity / 100 : 0;
   const thicken = (style400(font) ? OUR_THICKEN_EM : 0) * vEm;
   let x = -total / 2;
   for (let k = 0; k < n; k++) {
@@ -291,14 +345,15 @@ function drawLineState(tc: TextCtx, st: OurTextState, alpha: number, t: number, 
       ctx.translate(cxw, 0);
       ctx.scale(pop, pop);
       ctx.translate(-cxw, 0);
-      fillGlowText(ctx, w.text, x, base, sx * pop, s.textColor, a, tc.glowPx, s.glowColor, glowAmt, thicken);
+      fillGlyphs(ctx, w.text, x, base, s.textColor, a, thicken);
       ctx.restore();
     } else {
-      fillGlowText(ctx, w.text, x, base, sx, s.textColor, a, tc.glowPx, s.glowColor, glowAmt, thicken);
+      fillGlyphs(ctx, w.text, x, base, s.textColor, a, thicken);
     }
     x += widths[k] + space;
   }
   ctx.restore();
+  if (layer && layerCanvas) compositeTextLayer(tc.ctx, layerCanvas as CanvasImageSource, W, H, s.invert / 100, tc.glowPx, s.glowColor, glowAmt);
   const halfW = (total / 2) * sx;
   return {
     left: W / 2 - halfW,
@@ -308,11 +363,15 @@ function drawLineState(tc: TextCtx, st: OurTextState, alpha: number, t: number, 
   };
 }
 
-/** The huge first word: wash + dark word, or plain white (first line / ghost frame). */
-function drawFlashWord(tc: TextCtx, word: string, plain: boolean, alpha: number, withWash: boolean): void {
+/**
+ * The huge first word. Measured on the reference: the new clip is washed with light grey at ~72 %,
+ * then the huge word is WHITE drawn with a difference blend, so it reads dark grey (255 - wash) on
+ * the wash and white over the dark clip (first line, tail frame).
+ */
+function drawFlashWord(tc: TextCtx, word: string, withWash: boolean, alpha: number): void {
   const { ctx, W, H, s } = tc;
   if (alpha <= 0.003) return;
-  if (withWash && !plain && s.flashOpacity > 0) {
+  if (withWash && s.flashOpacity > 0) {
     ctx.fillStyle = rgba(s.flashColor, (s.flashOpacity / 100) * alpha);
     ctx.fillRect(0, 0, W, H);
   }
@@ -332,25 +391,37 @@ function drawFlashWord(tc: TextCtx, word: string, plain: boolean, alpha: number,
   const baseline = H * 0.5 + (OUR_FLASH_BASELINE - 0.5) * H * size - OUR_FLASH_DESC_LIFT * descPx;
   ctx.translate(W / 2, baseline);
   ctx.scale(sx, sy);
-  const color = plain || !withWash ? s.textColor : s.flashWordColor;
-  const a = plain || !withWash ? alpha : alpha * (s.flashWordOpacity / 100);
-  ctx.fillStyle = rgba(color, a);
+  ctx.globalCompositeOperation = 'difference';
+  ctx.fillStyle = rgba(s.flashWordColor, alpha * (s.flashWordOpacity / 100));
   ctx.fillText(word, -m.width / 2, 0);
   ctx.restore();
 }
 
-function drawState(tc: TextCtx, st: OurTextState, alpha: number, t: number, ghost: boolean): { left: number; right: number; top: number; bottom: number } | null {
+function drawState(tc: TextCtx, st: OurTextState, alpha: number, t: number): { left: number; right: number; top: number; bottom: number } | null {
   if (st.phase === 'flash') {
-    const first = tc.words[0]?.text ?? '';
-    // as a ghost the flash word is drawn plain white without the wash (reference frames 119, 203)
-    drawFlashWord(tc, first, st.plain, alpha, !ghost);
+    drawFlashWord(tc, tc.words[0]?.text ?? '', !st.plain, alpha);
     return null;
   }
-  if (st.phase === 'text') return drawLineState(tc, st, alpha * st.alpha, t, !ghost, !ghost && tc.s.reveal === 'fade');
+  if (st.phase === 'text') {
+    // tail frame: the huge word (no wash) stays one more frame under the small line (reference)
+    if (st.tail) drawFlashWord(tc, tc.words[0]?.text ?? '', false, alpha);
+    return drawLineState(tc, st, alpha * st.alpha, t, true, tc.s.reveal === 'fade');
+  }
   return null;
 }
 
+// ---- preview flash guarantee ---------------------------------------------------------------------
+
+const previewFlash: OurFlashMemo = { lastT: Number.NEGATIVE_INFINITY, shownStart: Number.NaN };
+
 // ---- frame ---------------------------------------------------------------------------------------
+
+/** Font stack: Arial Narrow by default (Liberation Sans Narrow on Android); v1 saves still on the old Arial default move too. */
+export function ourFontStack(style: LyricStyleConfig): string {
+  const fam = style.fontFamily || 'Arial Narrow';
+  const legacyArial = fam === 'Arial' && !style.customFontFamily && isLegacyOurplaylist(style.ourplaylist);
+  return formatCanvasFontStack(legacyArial ? 'Arial Narrow' : fam, style.customFontFamily);
+}
 
 export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
   const { ctx, width: W, height: H, style, timeSec: t } = i;
@@ -363,7 +434,8 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
   ctx.restore();
 
   const lines = i.lyrics;
-  const st = ourTextState(lines, t, s);
+  let st = ourTextState(lines, t, s);
+  if (!i.exporting) st = flashCatchUp(lines, st, t, s, i.isPlaying, previewFlash);
   let box: { left: number; right: number; top: number; bottom: number } | null = null;
   if (st.phase !== 'none') {
     const line = lines[st.lineIndex];
@@ -371,7 +443,7 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
     const u = ourUnit(W, H);
     const vEm = OUR_TEXT_VEM * u * (s.textSize / 100);
     const weight = style.fontWeight ?? 400;
-    const font = `${weight} ${vEm.toFixed(2)}px ${formatCanvasFontStack(style.fontFamily || 'Arial', style.customFontFamily)}`;
+    const font = `${weight} ${vEm.toFixed(2)}px ${ourFontStack(style)}`;
     // shrink the whole line (all states alike) when its full, grown width would not fit
     ctx.save();
     ctx.font = font;
@@ -390,21 +462,13 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
       words,
       glowPx: s.glowRadius * (H / 720),
     };
-    const ghost = s.reveal === 'type' ? ourGhostState(lines, t, s, s.ghostMs / 1000) : null;
+    const ghost = s.reveal === 'type' && st.phase === 'text' ? ourGhostState(lines, t, s, s.ghostMs / 1000) : null;
     if (ghost) {
-      // reference: one frame showing the old and the new layout at ~50 % each
-      const kNew = 0.5 + 0.5 * ghost.k;
-      const prevLine = ghost.prev.lineIndex === st.lineIndex ? tc : { ...tc, words: lineWords(lines[ghost.prev.lineIndex]).map((w) => ({ ...w, text: displayWord(w.text, style) })) };
-      if (st.phase === 'flash') {
-        // the flash itself always lands hard (it is the cut)
-        box = drawState(tc, st, 1, t, false);
-      } else {
-        drawState(prevLine, ghost.prev, 1 - kNew, t, true);
-        box = drawState(tc, st, kNew, t, false);
-      }
-    } else {
-      box = drawState(tc, st, 1, t, false);
+      // optional overlap frame (reference): the old layout stays drawn at full strength with the new one
+      const prevTc = ghost.prev.lineIndex === st.lineIndex ? tc : { ...tc, words: lineWords(lines[ghost.prev.lineIndex]).map((w) => ({ ...w, text: displayWord(w.text, style) })) };
+      if (ghost.prev.phase === 'text') drawLineState(prevTc, ghost.prev, ghost.prev.alpha, t, false, false);
     }
+    box = drawState(tc, st, 1, t);
   }
 
   // watermark (blank by default: draws nothing until the user types one)
@@ -416,7 +480,7 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
       timeSec: t,
       style,
       color: s.textColor,
-      fontStack: formatCanvasFontStack(style.fontFamily || 'Arial', style.customFontFamily),
+      fontStack: ourFontStack(style),
       fontWeight: style.fontWeight ?? 400,
       block: box ? { ...box, centerX: (box.left + box.right) / 2, centerY: (box.top + box.bottom) / 2 } : null,
       shadow: true,
