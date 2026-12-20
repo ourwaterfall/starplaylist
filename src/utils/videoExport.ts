@@ -105,6 +105,9 @@ async function loadExportFonts(project: LyricProject) {
   await Promise.allSettled([
     document.fonts.load('400 48px "Liberation Sans Narrow"'),
     document.fonts.load('700 48px "Liberation Sans Narrow"'),
+    // ilham v1 glow / ilham v2 faces
+    document.fonts.load('700 48px "Playfair Display"'),
+    document.fonts.load('400 48px "Berkshire Swash"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
   ]);
 }

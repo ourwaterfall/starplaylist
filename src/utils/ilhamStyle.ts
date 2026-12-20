@@ -10,7 +10,12 @@ import { softPulse } from './cameraMotion';
 
 /** Styles that draw the imported video behind the lyrics (classic video backdrop, or ilham v1). */
 export function styleUsesVideoBackdrop(style: Pick<LyricStyleConfig, 'backdropMode' | 'animationStyle'>): boolean {
-  return style.backdropMode === 'video' || style.animationStyle === 'ilham-v1';
+  return (
+    style.backdropMode === 'video' ||
+    style.animationStyle === 'ilham-v1' ||
+    style.animationStyle === 'ilham-v1-glow' ||
+    style.animationStyle === 'ilham-v2'
+  );
 }
 
 /**

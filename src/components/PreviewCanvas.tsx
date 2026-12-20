@@ -83,6 +83,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       document.fonts.load('400 96px "Coolvetica"'),
       document.fonts.load('400 48px "Liberation Sans Narrow"'),
       document.fonts.load('700 48px "Liberation Sans Narrow"'),
+      document.fonts.load('700 48px "Playfair Display"'),
+      document.fonts.load('400 48px "Berkshire Swash"'),
     ]).then(() => {
       if (active) dirtyRef.current = true;
     });
@@ -124,7 +126,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
         const budget = computeAdaptivePreviewBudget(
           lastFrameCostMsRef.current,
           previewScaleRef.current,
-          warpActive || deepGlowActive
+          warpActive || deepGlowActive || p.style.animationStyle === 'ilham-v1-glow' || p.style.animationStyle === 'ilham-v2'
         );
         previewScaleRef.current = budget.scale;
 

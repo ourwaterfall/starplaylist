@@ -271,6 +271,22 @@ input[type="range"].studio-slider::-moz-range-thumb {
 }
 
 @font-face {
+  font-family: 'Playfair Display';
+  src: local('Playfair Display'), url('/fonts/PlayfairDisplay-VF.woff2') format('woff2');
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Berkshire Swash';
+  src: local('Berkshire Swash'), local('BerkshireSwash-Regular'), url('/fonts/BerkshireSwash-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   font-family: 'Liberation Sans Narrow';
   src: local('Liberation Sans Narrow'), local('LiberationSansNarrow-Regular'),
     url('/fonts/LiberationSansNarrow-Regular.ttf') format('truetype');

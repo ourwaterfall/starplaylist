@@ -23,3 +23,17 @@ licensed copy in the Style tab ("Upload font"); it is stored only in their brows
   and falls back to this file (Android, ChromeOS, Linux).
 - Licence: SIL Open Font License 1.1 (see `LiberationSans-OFL.txt`).
 - Source: https://github.com/liberationfonts/liberation-fonts
+
+## Playfair Display (ilham v1 glow)
+
+- File: `PlayfairDisplay-VF.woff2` — the upstream variable font `PlayfairDisplay[wght].ttf` from
+  google/fonts, only re-wrapped as WOFF2 (no glyph or name changes). Weights 400–900.
+- Licence: SIL Open Font License 1.1 (see `PlayfairDisplay-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/playfairdisplay
+
+## Berkshire Swash (ilham v2)
+
+- File: `BerkshireSwash-Regular.woff2` — the upstream `BerkshireSwash-Regular.ttf` from
+  google/fonts, only re-wrapped as WOFF2 (no glyph or name changes).
+- Licence: SIL Open Font License 1.1 (see `BerkshireSwash-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/berkshireswash

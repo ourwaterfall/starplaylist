@@ -22,6 +22,7 @@ import {
 import { sampleWaveformEnergy } from './playbackClock';
 import { renderIlhamFrame } from './ilhamRenderer';
 import { renderRiriFrame } from './ririRenderer';
+import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
 import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
@@ -354,6 +355,43 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       } else {
         applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: flashAlpha });
       }
+    } else if (flashAlpha > 0.004) {
+      ctx.save();
+      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.98, flashAlpha).toFixed(4)})`;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'ilham-v1-glow' || style.animationStyle === 'ilham-v2') {
+    const flashAlpha = computeFrameFlash();
+    const offscreen = deepGlowActive ? getSceneCanvas(width, height) : null;
+    const targetCtx = offscreen ? offscreen.getContext('2d') || ctx : ctx;
+    if (offscreen && targetCtx !== ctx) {
+      targetCtx.save();
+      targetCtx.clearRect(0, 0, width, height);
+    }
+    // ilham v1 glow / ilham v2: self-contained (background grade, lyric glow, ridges / flower)
+    renderIlhamFxFrame({
+      ctx: targetCtx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - timingOffsetMs / 1000),
+      lyrics,
+      style,
+      backdropVideo: opts.backdropVideo ?? null,
+      backdropImage: opts.backdropImage ?? null,
+      backdropPhotos: opts.backdropPhotos ?? null,
+      durationSec,
+      bpm: bpm || undefined,
+      // Open-from-black / close-to-black only in the export (a paused preview never sits on black).
+      clipFades: opts.renderQuality === 'export',
+    });
+    if (offscreen && targetCtx !== ctx) {
+      targetCtx.restore();
+      applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: flashAlpha });
     } else if (flashAlpha > 0.004) {
       ctx.save();
       ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.98, flashAlpha).toFixed(4)})`;
