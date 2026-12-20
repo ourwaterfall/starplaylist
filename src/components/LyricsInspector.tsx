@@ -27,6 +27,7 @@ import { movingBackdropKind } from '../utils/movingBackdrop';
 import { createAssetId, saveAsset } from '../utils/assetStore';
 import { FX_FADE_OUT_MAX, FX_MAX_TEXT_COLORS, ILHAM_FX_ACCENT_SWATCHES, RIRI_V2_BIG_SWATCHES, clampFadeOut, ridgeDefaultsFor, fxColorComboPatch, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
 import { ILHAM_V2_PALETTE } from '../utils/ilhamV2';
+import { GroupedStylePicker } from './styleLibrary/GroupedStylePicker';
 import type {
   BottomSymbolId,
   LyricAnimationStyle,
@@ -1109,40 +1110,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">Video style</h3>
                 <span className="text-[10.5px] text-[var(--text-muted)]">Each style keeps its own settings</span>
               </div>
-              <div className="grid grid-cols-1 gap-1.5" role="radiogroup" aria-label="Video style presets">
-                {ANIMATION_STYLES.map((preset) => {
-                  const active = (style.animationStyle || 'kinetic-flip') === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => onSwitchStyle(preset.id)}
-                      className={`w-full px-2.5 py-2 rounded-lg border text-left flex items-center gap-2.5 transition-colors ${
-                        active
-                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]'
-                          : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      <span
-                        className="w-7 h-7 rounded-md shrink-0 flex items-center justify-center text-[11px] font-bold border border-black/15"
-                        style={{ backgroundColor: preset.swatchBg, color: preset.swatchFg }}
-                      >
-                        Aa
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="text-xs font-semibold block truncate text-[var(--text-primary)]">
-                          {preset.label}
-                        </span>
-                        <span className="text-[10.5px] text-[var(--text-muted)] block truncate">
-                          {preset.summary}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              <GroupedStylePicker activeId={style.animationStyle || 'kinetic-flip'} onSwitchStyle={onSwitchStyle} />
               {confirmResetStyle ? (
                 <div className="flex items-center gap-1.5">
                   <button
