@@ -11,7 +11,6 @@
  */
 import type { LyricLine, LyricStyleConfig, RiriSettings } from '../types/studio';
 import {
-  RIRI_DISC,
   RIRI_PIVOT,
   RIRI_SWAP_SEC,
   RIRI_TEXT,
@@ -20,9 +19,10 @@ import {
   buildRiriUnits,
   computeRiriCamera,
   computeRiriIntro,
-  isRiriCaseDesign,
   ririArtBounds,
-  ririCaseAccent,
+  ririPlayerGeometry,
+  ririOrnamentFit,
+  RIRI_CLASSIC_CENTRE,
   ririFitBlock,
   ririTextZone,
   findRiriPhrase,
@@ -46,17 +46,17 @@ import {
   type RiriUnit,
 } from './ririStyle';
 import {
-  RIRI_ART_BOX,
   RIRI_ART_OVERSAMPLE,
+  artScale,
   getRiriDisc,
   getRiriDiscGlow,
   getRiriOrnament,
   getRiriPlayerArt,
   getRiriSheen,
+  isRealPlayer,
   type RiriDiscSource,
 } from './ririPlayer';
-import { getRiriCaseArt, getRiriCaseDisc, type RiriCaseArt, type RiriCaseDisc } from './ririCases';
-import { artScale } from './ririPlayer';
+import { DISC_R } from './ririCaseKit';
 import { ARIAL_STACK, formatCanvasFontStack } from './fonts';
 import { computeTypingState, drawStyleWatermark } from './watermark';
 import { drawBlurredTextToken, shouldBlurLyricWord } from './profanity';
@@ -134,7 +134,7 @@ function phraseLayout(
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.font = font;
   const m = (s: string) => ctx.measureText(s).width * widthK;
-  const widths = words.map((w) => m(w.text));
+  const widths = words.map((w) => m(w.layout ?? w.text));
   const spaceW = m(' ');
   // the row width limit is the clear space beside / under the CD art (bigger text wraps into more rows)
   const maxW = maxRowW;
@@ -194,6 +194,8 @@ interface TextCtx {
   camGlow: number;
   /** Left edge of the lyric block (design px, text-local). */
   left: number;
+  /** Lyric reveal: 'fade' (eased fade + smear in) or 'type' (each word appears at once). */
+  reveal: RiriSettings['reveal'];
 }
 
 function drawUnitText(
@@ -254,7 +256,7 @@ function drawBlock(
   const yOf = (row: number) => RIRI_TEXT.baseline1 + (baseOf(row) - RIRI_TEXT.baseline1) * pitchK + opts.dy;
   const shiftV = opts.forceFull || nVis === 1 ? 0 : (1 - p) * (rowBaseline(0, nVis - 1) - rowBaseline(0, nVis)); // >0 while moving up
   for (const u of L.units) {
-    const st = opts.forceFull ? { alpha: 1, offsetEm: 0, smear: 0, bloom: 0 } : unitReveal(t - u.start);
+    const st = opts.forceFull ? { alpha: 1, offsetEm: 0, smear: 0, bloom: 0 } : unitReveal(t - u.start, tc.reveal);
     if (!st) continue;
     const y = yOf(u.row);
     const x = u.x + st.offsetEm * em;
@@ -315,17 +317,18 @@ function applyGroup(ctx: CanvasRenderingContext2D, lay: RiriLayout, cam: RiriCam
 export const RIRI_ORNATE_DESKEW = Math.atan2(14, 628);
 
 interface ArtSet {
-  /** CD case design art (when the player is one of the case designs). */
-  caseArt?: RiriCaseArt | null;
-  caseDisc?: RiriCaseDisc | null;
-  /** Turn of the case design's light over the disc (radians), set per frame. */
-  sheenRot?: number;
   orn: ReturnType<typeof getRiriOrnament>;
   /** Clockwise correction of the ornament bitmap (radians, about the pivot). */
   ornRot: number;
+  /** Ornament placed around this player (centre + scale). */
+  ornFit: { cx: number; cy: number; s: number };
   art: ReturnType<typeof getRiriPlayerArt>;
   disc: ReturnType<typeof getRiriDisc>;
+  /** Disc bitmap px per design px. */
+  discK: number;
   sheen: ReturnType<typeof getRiriSheen>;
+  /** Turn of the light over the disc (radians), set per frame. */
+  sheenRot?: number;
 }
 
 function loadArt(rs: RiriSettings, photos: PreparedPhoto[] | null | undefined, artK: number): ArtSet {
@@ -337,35 +340,31 @@ function loadArt(rs: RiriSettings, photos: PreparedPhoto[] | null | undefined, a
     }
   };
   const src = discSource(photos);
-  if (isRiriCaseDesign(rs.player)) {
-    const k = artScale(artK);
-    const accent = ririCaseAccent(rs);
-    return {
-      caseArt: safe(() => getRiriCaseArt(rs.player as never, accent, k)),
-      caseDisc: safe(() => getRiriCaseDisc(rs.player as never, accent, src, k)),
-      orn: safe(() => getRiriOrnament(rs.ornament, artK)),
-      ornRot: rs.ornament === 'ornate' ? RIRI_ORNATE_DESKEW : 0,
-      art: null,
-      disc: null,
-      sheen: null,
-    };
-  }
+  const geo = ririPlayerGeometry(rs.player);
+  const real = isRealPlayer(rs.player);
   return {
     orn: safe(() => getRiriOrnament(rs.ornament, artK)),
     ornRot: rs.ornament === 'ornate' ? RIRI_ORNATE_DESKEW : 0,
+    ornFit: ririOrnamentFit(rs.player),
     art: safe(() => getRiriPlayerArt(rs.player, rs, artK)),
-    disc: safe(() => getRiriDisc(src, rs, artK)),
+    disc: safe(() => getRiriDisc(src, rs, artK, rs.player)),
+    discK: real ? artScale(artK) * (geo.disc.r / DISC_R.rim) : artScale(artK),
     sheen: safe(() => getRiriSheen(rs.player, rs, Boolean(src), artK)),
   };
 }
 
-/** One full draw of the player group (ornament, back, rotated disc, static sheen, lid). */
+/** One full draw of the player group (ornament, body, turning disc + clamp, light, glass). */
 function drawArt(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number, alpha: number) {
   if (alpha <= 0.002) return;
   ctx.globalAlpha = alpha;
   const { orn, art, disc, sheen } = a;
   if (orn) {
     ctx.save();
+    if (a.ornFit.s !== 1 || a.ornFit.cx !== RIRI_CLASSIC_CENTRE.x || a.ornFit.cy !== RIRI_CLASSIC_CENTRE.y) {
+      ctx.translate(a.ornFit.cx, a.ornFit.cy);
+      ctx.scale(a.ornFit.s, a.ornFit.s);
+      ctx.translate(-RIRI_CLASSIC_CENTRE.x, -RIRI_CLASSIC_CENTRE.y);
+    }
     if (a.ornRot) {
       ctx.translate(RIRI_PIVOT.x, RIRI_PIVOT.y);
       ctx.rotate(a.ornRot);
@@ -375,63 +374,48 @@ function drawArt(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number, alpha:
     ctx.drawImage(orn.canvas, orn.x, orn.y, orn.canvas.width / orn.k, orn.canvas.height / orn.k);
     ctx.restore();
   }
-  if (a.caseArt || a.caseDisc) {
-    drawCaseArt(ctx, a, angle);
-    return;
-  }
-  if (art) ctx.drawImage(art.back, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
-  if (disc && art) {
-    const d = disc.width / art.k;
+  // while a photographic body is still loading nothing of the player is drawn (no floating disc)
+  if (!art) return;
+  const { geo } = art;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(art.back, geo.image.x, geo.image.y, geo.image.w, geo.image.h);
+  ctx.save();
+  ctx.translate(geo.disc.cx, geo.disc.cy);
+  if (disc) {
+    const d = disc.width / a.discK;
     ctx.save();
-    ctx.translate(RIRI_DISC.cx, RIRI_DISC.cy);
     ctx.rotate(angle);
-    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(disc, -d / 2, -d / 2, d, d);
     ctx.restore();
   }
-  // the light on the disc and the lid stays put while the disc turns under it (diffraction rainbow,
-  // specular streaks): one static bitmap, screened over the disc
+  // the light on the disc turns only slowly while the print spins under it (screened)
   if (sheen) {
-    const op = ctx.globalCompositeOperation;
-    ctx.globalCompositeOperation = 'screen';
-    ctx.drawImage(sheen.canvas, sheen.x, sheen.y, sheen.canvas.width / sheen.k, sheen.canvas.height / sheen.k);
-    ctx.globalCompositeOperation = op;
-  }
-  if (art) ctx.drawImage(art.front, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
-}
-
-/** A CD case design: back, turning disc, the light over it (screened, turning slightly), front. */
-function drawCaseArt(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number) {
-  const ca = a.caseArt;
-  const cd = a.caseDisc;
-  ctx.imageSmoothingQuality = 'high';
-  if (ca) ctx.drawImage(ca.back, ca.box.x, ca.box.y, ca.box.w, ca.box.h);
-  if (cd) {
-    const h = cd.half;
     ctx.save();
-    ctx.translate(RIRI_DISC.cx, RIRI_DISC.cy);
+    ctx.rotate(a.sheenRot ?? 0);
+    const op = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = op === 'lighter' ? 'lighter' : 'screen';
+    const h = geo.disc.r;
+    ctx.drawImage(sheen, -h, -h, 2 * h, 2 * h);
+    ctx.globalCompositeOperation = op;
+    ctx.restore();
+  }
+  // the clamp / puck turns with the disc
+  if (art.hub && geo.hub) {
     ctx.save();
     ctx.rotate(angle);
-    ctx.drawImage(cd.disc, -h, -h, 2 * h, 2 * h);
-    ctx.restore();
-    if (cd.sheen) {
-      ctx.rotate(a.sheenRot ?? 0);
-      const op = ctx.globalCompositeOperation;
-      ctx.globalCompositeOperation = op === 'lighter' ? 'lighter' : 'screen';
-      ctx.drawImage(cd.sheen, -h, -h, 2 * h, 2 * h);
-      ctx.globalCompositeOperation = op;
-    }
+    ctx.drawImage(art.hub, geo.hub.x - geo.disc.cx, geo.hub.y - geo.disc.cy, geo.hub.w, geo.hub.h);
     ctx.restore();
   }
-  if (ca) ctx.drawImage(ca.front, ca.box.x, ca.box.y, ca.box.w, ca.box.h);
+  ctx.restore();
+  if (art.front) ctx.drawImage(art.front, art.frontBox.x, art.frontBox.y, art.frontBox.w, art.frontBox.h);
 }
 
 /**
- * The light over a case design's disc shimmers: it swings a little with time and follows the camera's
- * tilt (amplified), so the rainbow slides across the disc while the print turns under it.
+ * The light over the disc shimmers: it swings a little with time, follows the camera's tilt
+ * (amplified) and drifts with the spin, so the rainbow slides across the disc as it turns.
  */
-export function ririSheenRotation(t: number, camRot: number): number {
-  return 0.32 * Math.sin(t * 0.55) + 0.12 * Math.sin(t * 1.37 + 1.1) + camRot * 4;
+export function ririSheenRotation(t: number, camRot: number, discAngle = 0): number {
+  return 0.32 * Math.sin(t * 0.55) + 0.12 * Math.sin(t * 1.37 + 1.1) + camRot * 4 + discAngle * 0.18;
 }
 
 /**
@@ -447,12 +431,11 @@ function drawGlow(ctx: CanvasRenderingContext2D, a: ArtSet, angle: number, amoun
   ctx.globalCompositeOperation = 'lighter';
   ctx.globalAlpha = Math.min(1, amount * RIRI_GLOW_BLOOM);
   ctx.imageSmoothingQuality = 'high';
-  if (a.art?.glow) ctx.drawImage(a.art.glow, RIRI_ART_BOX.x, RIRI_ART_BOX.y, RIRI_ART_BOX.w, RIRI_ART_BOX.h);
-  if (a.caseArt?.glow) ctx.drawImage(a.caseArt.glow, a.caseArt.box.x, a.caseArt.box.y, a.caseArt.box.w, a.caseArt.box.h);
+  if (a.art?.glow) ctx.drawImage(a.art.glow, a.art.geo.image.x, a.art.geo.image.y, a.art.geo.image.w, a.art.geo.image.h);
   const dg = a.disc ? getRiriDiscGlow(a.disc) : null;
   if (dg && a.art) {
-    const d = a.disc!.width / a.art.k;
-    ctx.translate(RIRI_DISC.cx, RIRI_DISC.cy);
+    const d = a.disc!.width / a.discK;
+    ctx.translate(a.art.geo.disc.cx, a.art.geo.disc.cy);
     ctx.rotate(angle);
     ctx.globalAlpha = Math.min(1, amount * RIRI_GLOW_BLOOM * 0.75);
     ctx.drawImage(dg, -d / 2, -d / 2, d, d);
@@ -569,7 +552,7 @@ export function renderRiriFrame(o: RiriFrameOptions) {
   if (intro.content > 0.001) {
     // bitmaps at >= 2x the output scale (the camera only ever zooms out a little)
     const set = loadArt(rs, o.backdropPhotos, lay.s * RIRI_ART_OVERSAMPLE);
-    set.sheenRot = ririSheenRotation(t, cam.rot);
+    set.sheenRot = ririSheenRotation(t, cam.rot, ririDiscAngle(t, rs));
     applyGroup(ctx, lay, cam);
     drawArt(ctx, set, ririDiscAngle(t, rs), intro.content);
     // motion blur: average the group over the camera's last `shutter` seconds (disc spin included)
@@ -601,6 +584,7 @@ export function renderRiriFrame(o: RiriFrameOptions) {
       glow: clamp01((style.glowIntensity ?? 30) / 100),
       camGlow: Math.min(1, glowAmt),
       left: RIRI_TEXT.left,
+      reveal: rs.reveal,
     };
     // the clear zone the lyrics live in (text-local design px): beside / under the CD art with a gap
     const zoneD = ririTextZone(rs, lay.portrait, wmOn && wmPlayerPos);
@@ -704,7 +688,7 @@ export function renderRiriFrame(o: RiriFrameOptions) {
     }
   }
 
-  drawIntroOverlay(ctx, width, height, lay, intro);
+  drawIntroOverlay(ctx, width, height, lay, { ...intro, discCy: ririPlayerGeometry(rs.player).disc.cy });
 }
 
 /** Ring / flash / scan bar of the intro and outro (frame space). */
@@ -713,7 +697,7 @@ function drawIntroOverlay(
   width: number,
   height: number,
   lay: RiriLayout,
-  intro: ReturnType<typeof computeRiriIntro>
+  intro: ReturnType<typeof computeRiriIntro> & { discCy: number }
 ) {
   if (!(intro.ringR > 0 || intro.white > 0 || intro.bar > 0 || intro.edgeGlow > 0)) return;
   ctx.save();
@@ -772,7 +756,7 @@ function drawIntroOverlay(
   }
   if (intro.bar > 0) {
     const bh = intro.barH * height;
-    const by = lay.oy + RIRI_DISC.cy * lay.s;
+    const by = lay.oy + intro.discCy * lay.s;
     const gr = ctx.createLinearGradient(0, by - bh / 2, 0, by + bh / 2);
     gr.addColorStop(0, 'rgba(255,255,255,0)');
     gr.addColorStop(0.3, `rgba(255,255,255,${0.35 * intro.bar})`);

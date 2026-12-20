@@ -13,6 +13,8 @@
  * event, waiting for the final chunk, with the missing WebM Duration patched in afterwards.
  */
 import { renderLyricFrame } from './canvasRenderer';
+import { preloadRiriPlayer } from './ririPlayer';
+import { ririSettings } from './ririStyle';
 import { styleUsesVideoBackdrop } from './ilhamStyle';
 import type { LyricProject } from '../types/studio';
 import type { PreparedPhoto } from './photoBackdrop';
@@ -109,6 +111,8 @@ async function loadExportFonts(project: LyricProject) {
     document.fonts.load('700 48px "Playfair Display"'),
     document.fonts.load('400 48px "Berkshire Swash"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
+    // riri v1: the chosen CD player's photo layers must be decoded before the first frame
+    ...(project.style.animationStyle === 'riri-v1' ? [preloadRiriPlayer(ririSettings(project.style).player)] : []),
   ]);
 }
 

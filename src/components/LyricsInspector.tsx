@@ -20,7 +20,8 @@ import {
 import type { PreparedPhoto } from '../utils/photoBackdrop';
 import type { UserFont } from '../utils/fontStore';
 import { isLegacySpawnPosition } from '../utils/watermark';
-import { RIRI_CASE_DESIGNS, RIRI_GLOW_DEFAULT, RIRI_MEASURED_RPM, isRiriCaseDesign, ririCaseAccent, ririSettings } from '../utils/ririStyle';
+import { WORD_FINISHER_SYMBOLS, finisherText, wordFinisherSettings } from '../utils/wordFinisher';
+import { RIRI_GLOW_DEFAULT, RIRI_MEASURED_RPM, RIRI_PLAYERS, ririSettings } from '../utils/ririStyle';
 import { FRACTAL_RIDGES_DEFAULTS, type FractalRidgesSettings } from '../utils/fractalRidges';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import { createAssetId, saveAsset } from '../utils/assetStore';
@@ -492,6 +493,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   );
   const riri = ririSettings(style);
   const setRiri = (patch: Partial<RiriSettings>) => onUpdateStyle({ riri: { ...riri, ...patch } });
+  const finisher = wordFinisherSettings(style);
   const photoIds = style.backgroundPhotoIds ?? [];
   const photoById = new Map(backgroundPhotos.map((p) => [p.id, p]));
   void backgroundPhotosVersion;
@@ -1206,20 +1208,18 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-1" data-testid="riri-players">
                   <span className="text-[11px] text-[var(--text-muted)] block">Player</span>
-                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="CD player style">
-                    {([
-                      { id: 'discman' as const, label: 'Discman' },
-                      { id: 'jewel' as const, label: 'Basic CD case' },
-                    ]).map((o) => (
+                  <div className="grid grid-cols-2 gap-1" role="radiogroup" aria-label="CD player style">
+                    {RIRI_PLAYERS.map((o) => (
                       <button
                         key={o.id}
                         type="button"
                         role="radio"
                         aria-checked={riri.player === o.id}
+                        title={o.hint}
                         onClick={() => setRiri({ player: o.id })}
-                        className={`h-9 text-xs font-medium rounded ${riri.player === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                        className={`h-9 px-1.5 rounded-md border text-[11px] font-medium ${riri.player === o.id ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
                       >
                         {o.label}
                       </button>
@@ -1227,79 +1227,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 </div>
 
-                <div className="space-y-1" data-testid="riri-case-designs">
-                  <span className="text-[11px] text-[var(--text-muted)] block">CD case designs</span>
-                  <div className="grid grid-cols-2 gap-1" role="radiogroup" aria-label="CD case design">
-                    {RIRI_CASE_DESIGNS.map((d) => (
-                      <button
-                        key={d.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={riri.player === d.id}
-                        title={d.hint}
-                        onClick={() => setRiri({ player: d.id })}
-                        className={`h-9 px-1.5 rounded-md border text-[11px] flex items-center gap-1.5 ${riri.player === d.id ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
-                      >
-                        <span
-                          className="w-4 h-4 rounded-full shrink-0 border border-white/30"
-                          style={{ background: `radial-gradient(circle at 50% 50%, #000 0 18%, ${d.accent} 19% 30%, #1a1a1a 31% 100%)` }}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">{d.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {isRiriCaseDesign(riri.player) && (
-                  <div className="space-y-1" data-testid="riri-case-color">
-                    <span className="text-[11px] text-[var(--text-muted)] block">Case colour (lights, print, stickers)</span>
-                    <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Case colour">
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={riri.caseColor === ''}
-                        onClick={() => setRiri({ caseColor: '' })}
-                        className={`h-8 px-2 rounded-md border text-[11px] ${riri.caseColor === '' ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
-                      >
-                        Design
-                      </button>
-                      {/^#[0-9a-fA-F]{6}$/.test(style.activeColor || '') && (
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={riri.caseColor !== '' && riri.caseColor.toUpperCase() === (style.activeColor || '').toUpperCase()}
-                          onClick={() => setRiri({ caseColor: (style.activeColor || '').toUpperCase() })}
-                          className={`h-8 px-2 rounded-md border text-[11px] flex items-center gap-1.5 ${riri.caseColor !== '' && riri.caseColor.toUpperCase() === (style.activeColor || '').toUpperCase() ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
-                        >
-                          <span className="w-3.5 h-3.5 rounded-full border border-black/20" style={{ background: style.activeColor }} aria-hidden="true" />
-                          Lyric colour
-                        </button>
-                      )}
-                      {['#FF2B2B', '#FFB21A', '#3FA9FF', '#9B6BFF', '#E88FB2', '#7CFFB2'].map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          role="radio"
-                          aria-label={`Case colour ${c}`}
-                          aria-checked={riri.caseColor === c}
-                          onClick={() => setRiri({ caseColor: c })}
-                          className={`w-7 h-7 rounded-full border-2 ${riri.caseColor === c ? 'border-[var(--accent)]' : 'border-[var(--border-subtle)]'}`}
-                          style={{ background: c }}
-                        />
-                      ))}
-                      <input
-                        type="color"
-                        aria-label="Custom case colour"
-                        value={ririCaseAccent(riri).toLowerCase()}
-                        onChange={(e) => setRiri({ caseColor: e.target.value.toUpperCase() })}
-                        className="w-9 h-8 rounded border border-[var(--border-subtle)] bg-transparent"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {!isRiriCaseDesign(riri.player) && (
                 <div className="space-y-1">
                   <span className="text-[11px] text-[var(--text-muted)] block">Tint</span>
                   <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="Player tint">
@@ -1336,7 +1263,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </label>
                   )}
                 </div>
-                )}
+
 
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px]">
@@ -2128,6 +2055,89 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   className="accent-[var(--accent)] w-4 h-4 rounded"
                 />
               </label>
+
+              {isRiri && (
+                <div className="space-y-1" data-testid="riri-reveal">
+                  <span className="text-[11px] text-[var(--text-muted)] block">Lyric reveal</span>
+                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Lyric reveal">
+                    {([
+                      { id: 'fade' as const, label: 'Fade in' },
+                      { id: 'type' as const, label: 'Word type' },
+                    ]).map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={riri.reveal === o.id}
+                        onClick={() => setRiri({ reveal: o.id })}
+                        className={`h-9 text-xs font-medium rounded ${riri.reveal === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                    {riri.reveal === 'type' ? 'Each word appears at once when it is sung (no fade).' : 'Words fade in as they are sung.'}
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-1" data-testid="word-finisher">
+                <span className="text-[11px] text-[var(--text-muted)] block">Word finisher</span>
+                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Word finisher">
+                  {([
+                    { id: 'none' as const, label: 'None' },
+                    { id: 'typing' as const, label: 'While typing' },
+                    { id: 'line-end' as const, label: 'End of line' },
+                  ]).map((o) => (
+                    <button
+                      key={o.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={finisher.mode === o.id}
+                      onClick={() => onUpdateStyle({ finisher: { ...finisher, mode: o.id } })}
+                      className={`h-9 text-[11px] font-medium rounded ${finisher.mode === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+                {finisher.mode !== 'none' && (
+                  <div className="flex flex-wrap items-center gap-1 pt-1" role="radiogroup" aria-label="Finisher symbol">
+                    {WORD_FINISHER_SYMBOLS.map((sym) => (
+                      <button
+                        key={sym}
+                        type="button"
+                        role="radio"
+                        aria-label={sym === 'custom' ? 'Custom finisher' : `Finisher ${sym}`}
+                        aria-checked={finisher.symbol === sym}
+                        onClick={() => onUpdateStyle({ finisher: { ...finisher, symbol: sym } })}
+                        className={`h-8 min-w-9 px-2 rounded-md border text-xs ${finisher.symbol === sym ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
+                      >
+                        {sym === 'custom' ? 'Custom' : sym}
+                      </button>
+                    ))}
+                    {finisher.symbol === 'custom' && (
+                      <input
+                        type="text"
+                        aria-label="Custom finisher text"
+                        maxLength={4}
+                        value={finisher.custom}
+                        placeholder="e.g. ..."
+                        onChange={(e) => onUpdateStyle({ finisher: { ...finisher, custom: e.target.value.slice(0, 4) } })}
+                        className="w-20 h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                      />
+                    )}
+                  </div>
+                )}
+                <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                  {finisher.mode === 'typing'
+                    ? `A word being sung shows its first letters with the mark, e.g. "per${finisherText(finisher) || '-'}" then "perfect".`
+                    : finisher.mode === 'line-end'
+                      ? `The mark follows the last word of every line, e.g. "nothing${finisherText(finisher) || '~'}".`
+                      : 'Add a mark to words as they appear (off keeps the style as it is).'}
+                </p>
+              </div>
             </div>
 
             {/* 3. Color Combinations: every style (fx styles map them onto their own text / background colours) */}

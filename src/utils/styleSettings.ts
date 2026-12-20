@@ -36,6 +36,7 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (Array.isArray(style.backgroundPhotoIds)) copy.backgroundPhotoIds = [...style.backgroundPhotoIds];
   if (style.deepGlow) copy.deepGlow = { ...style.deepGlow };
   if (style.riri) copy.riri = { ...style.riri };
+  if (style.finisher) copy.finisher = { ...style.finisher };
   return copy;
 }
 

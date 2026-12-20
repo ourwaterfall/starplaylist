@@ -103,6 +103,11 @@ export interface LyricWord {
   text: string;
   start: number;
   end: number;
+  /**
+   * Display only (never saved): the full word while a word finisher shows part of it ("per-"), so a
+   * style can keep the layout of the finished line and words do not jump when the word completes.
+   */
+  layoutText?: string;
 }
 
 export interface LyricLine {
@@ -114,20 +119,12 @@ export interface LyricLine {
   words: LyricWord[];
 }
 
-/** riri v1: CD case designs (fully drawn cases / frames with their own printed disc). */
-export type RiriCaseDesign =
-  | 'chrome-mech'
-  | 'ember'
-  | 'gothic'
-  | 'sticker'
-  | 'holo'
-  | 'hud'
-  | 'midnight'
-  | 'sakura'
-  | 'minidisc'
-  | 'glitter';
-/** riri v1: which CD-player artwork carries the spinning disc. */
-export type RiriPlayerStyle = 'discman' | 'jewel' | RiriCaseDesign;
+/**
+ * riri v1: which CD-player artwork carries the spinning disc. discman / crystal / jewel / deck are
+ * the photo-real players; classic is the original drawn player of the first riri version.
+ * (Saved settings that name a removed CD case design open on the nearest realistic player.)
+ */
+export type RiriPlayerStyle = 'discman' | 'crystal' | 'jewel' | 'deck' | 'classic';
 /** riri v1: colour grade of the player + disc (applied once to the cached bitmaps). */
 export type RiriTint = 'none' | 'purple' | 'gold' | 'mono-red' | 'custom';
 /** riri v1: decoration around the player. */
@@ -172,11 +169,27 @@ export interface RiriSettings {
   wmStart: number;
   /** On the lyrics: typed letter by letter, or faded in. */
   wmAnim: 'type' | 'fade';
-  /** CD case designs: accent colour (#RRGGBB) of the case's lights / print, '' = the design's own. */
-  caseColor: string;
+  /** Lyric reveal: words fade in, or each word appears at once when sung ("Word type"). */
+  reveal: 'fade' | 'type';
 }
 
 export type RiriWatermarkPlace = 'player' | 'lyrics' | 'both';
+
+/** Word finisher: how the symbol is used (off by default, so existing looks never change). */
+export type WordFinisherMode = 'none' | 'typing' | 'line-end';
+export type WordFinisherSymbol = '-' | '~' | '…' | '—' | 'custom';
+
+/**
+ * Word finisher settings (every style, nested in the style's single `finisher` field). "typing":
+ * a word being sung shows its first letters plus the symbol ("per-" -> "perfect"); "line-end": the
+ * symbol follows the last word of every line.
+ */
+export interface WordFinisherSettings {
+  mode: WordFinisherMode;
+  symbol: WordFinisherSymbol;
+  /** Text used when symbol = 'custom' (max 4 characters). */
+  custom: string;
+}
 
 export type DeepGlowColorMode = 'original' | 'custom';
 
@@ -360,6 +373,8 @@ export interface LyricStyleConfig {
   fractalWarpScreenSpace?: boolean;
   /** riri v1 settings (nested on purpose, see RiriSettings). Missing fields use the defaults. */
   riri?: Partial<RiriSettings>;
+  /** Word finisher (nested in one field, see WordFinisherSettings). Missing = off. */
+  finisher?: Partial<WordFinisherSettings>;
   /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */
   deepGlow?: Partial<DeepGlowSettings>;
   /** ilham v1 glow / ilham v2 settings (nested on purpose, see IlhamFxSettings). */
