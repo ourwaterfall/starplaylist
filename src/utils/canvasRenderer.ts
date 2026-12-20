@@ -818,25 +818,10 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           let wScale = 1;
 
           if (animStyle === 'editorial') {
-            // Reference video style: spoken words full ink, emerging word fades up smoothly, immediate
-            // next word peeks softly. Every step is eased (wordFade.ts): the peek fades in from
-            // nothing and the sung word rises from the peek to full ink, so nothing pops.
-            const PEEK = 0.26;
-            const sinceStart = adjustedTime - tok.start;
-            const prevStart = i > 0 ? positioned[i - 1].start : line.start;
-            // the peek starts when the word before it is sung (or 0.28 s ahead of this word)
-            const peekAge = Math.max(adjustedTime - prevStart, 0.28 + sinceStart);
-            const peek = PEEK * wordFadeIn(peekAge, 0.28).alpha;
-            if (sinceStart >= 0) {
-              const rev = wordFadeIn(sinceStart);
-              wordAlpha = peek + (1 - peek) * rev.alpha;
-              yLift = rev.rise * (lineFontPx * 0.06);
-            } else if (peek > 0.004 && (sinceStart >= -0.28 || i === activeWordIdx + 1)) {
-              wordAlpha = peek;
-              yLift = lineFontPx * 0.05;
-            } else {
-              continue;
-            }
+            // Primo v1: no word fade-in at all. Each word appears at full ink the moment it is sung.
+            if (adjustedTime - tok.start < 0) continue;
+            wordAlpha = 1;
+            yLift = 0;
           } else if (animStyle === 'karaoke') {
             const isPastOrCurr = adjustedTime >= tok.start;
             const isCurr = i === activeWordIdx;
