@@ -183,14 +183,16 @@ export type WordFinisherSymbol = '-' | '~' | '…' | '—' | 'custom';
 
 /**
  * Word finisher settings (every style, nested in the style's single `finisher` field). "typing":
- * a word being sung shows its first letters plus the symbol ("per-" -> "perfect"); "line-end": the
- * symbol follows the last word of every line.
+ * a word being sung finishes in 1-4 syllable steps with the symbol ("per-" -> "perfect-" ->
+ * "perfection"); "line-end": the symbol follows the last word of every line.
  */
 export interface WordFinisherSettings {
   mode: WordFinisherMode;
   symbol: WordFinisherSymbol;
   /** Text used when symbol = 'custom' (max 4 characters). */
   custom: string;
+  /** While typing: the finished word keeps the mark ("perfection-"). Off by default. */
+  keepMark?: boolean;
 }
 
 export type DeepGlowColorMode = 'original' | 'custom';

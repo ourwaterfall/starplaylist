@@ -23,6 +23,7 @@ import {
   fxIntroFade,
   fxRidgesAt,
   fxTokens,
+  fxSlotGlyphs,
   ilhamFxSettings,
   ridgeDisplacement,
   ridgeMeander,
@@ -513,7 +514,8 @@ function setSpacing0(ctx: CanvasRenderingContext2D) {
 /** Draws text one glyph at a time with tracking `ls` (px), `blur` 0..1 faked with 3 offset passes. */
 function drawTracked(
   ctx: CanvasRenderingContext2D,
-  text: string,
+  /** the text, or one glyph per slot ('' = empty slot; see fxSlotGlyphs) */
+  text: string | string[],
   adv: number[],
   x: number,
   y: number,
@@ -522,22 +524,26 @@ function drawTracked(
   alpha: number,
   blurPx: number
 ) {
-  const chars = Array.from(text);
+  const chars = typeof text === 'string' ? Array.from(text) : text;
   const passes: Array<[number, number]> = blurPx > 0.4 ? [[-blurPx, 0.3], [0, 0.4], [blurPx, 0.3]] : [[0, 1]];
   ctx.fillStyle = color;
   for (const [off, a] of passes) {
     ctx.globalAlpha = clamp01(alpha * a * (passes.length > 1 ? 1.15 : 1));
     let cx = x + off;
     for (let i = 0; i < chars.length; i++) {
-      ctx.fillText(chars[i], cx, y);
+      if (chars[i]) ctx.fillText(chars[i], cx, y);
       cx += adv[i] + ls;
     }
   }
   ctx.globalAlpha = 1;
 }
 
-function displayWord(tok: FxToken, style: LyricStyleConfig, mode: 'upper' | 'none'): string {
-  let w = tok.text;
+/**
+ * The word as laid out (`shown` false: the finished word while a word finisher shows part of it)
+ * or as drawn (`shown` true: "per-").
+ */
+function displayWord(tok: FxToken, style: LyricStyleConfig, mode: 'upper' | 'none', shown = false): string {
+  let w = shown ? tok.text : tok.layout ?? tok.text;
   if (style.blurProfanity !== false && shouldBlurLyricWord(w, true)) w = maskCurseWord(w);
   const tc = style.textCase && style.textCase !== 'none' ? style.textCase : mode;
   return applyTextCase(w, tc);
@@ -725,6 +731,7 @@ function renderV1Text(
   const toks = fxTokens(line);
   if (!toks.length) return null;
   const words = toks.map((k) => displayWord(k, style, 'upper'));
+  const shownWords = toks.map((k) => displayWord(k, style, 'upper', true));
   const split = splitV1Rows(words);
   const rows = [words.slice(0, split).map((_, i) => i), words.slice(split).map((_, i) => i + split)].filter((r) => r.length);
   const sizeK = Math.max(0.4, Math.min(1.8, (style.normalTextSize ?? 70) / 70));
@@ -806,7 +813,8 @@ function renderV1Text(
         tc.save();
         tc.translate(rowLeft, baseY);
         tc.scale(V1_HSCALE, 1);
-        drawTracked(tc, w, wordAdv, xOff, 0, ls, css(col), a, blurPx);
+        const glyphs = shownWords[wi] === w ? w : fxSlotGlyphs(w, shownWords[wi]);
+        drawTracked(tc, glyphs, wordAdv, xOff, 0, ls, css(col), a, blurPx);
         tc.restore();
         if (bottomRow) row2Drawn = true;
         // glow source: the colour row glows hardest; a landing top word glows in the accent first
@@ -815,7 +823,7 @@ function renderV1Text(
         G.scale(V1_HSCALE, 1);
         const gcol = bottomRow ? accent : mixRgb(accent, textC, look.color);
         const ga = a * (bottomRow ? 0.25 + 0.75 * look.glow : 0.32 * look.glow);
-        drawTracked(G, w, wordAdv, xOff, 0, ls, css(gcol), ga, blurPx);
+        drawTracked(G, glyphs, wordAdv, xOff, 0, ls, css(gcol), ga, blurPx);
         G.restore();
       }
       charIdx += n + (k < row.length - 1 ? 1 : 0);
@@ -889,6 +897,7 @@ function renderStacked(
   const toks = fxTokens(line);
   if (!toks.length) return null;
   const words = toks.map((k) => displayWord(k, style, 'upper'));
+  const shownWords = toks.map((k) => displayWord(k, style, 'upper', true));
   const sizeK = Math.max(0.4, Math.min(1.8, (style.normalTextSize ?? 70) / 70));
   // ilham v2 front caps are ~0.042 H in the references; riri v2's ~0.051 H
   const px = H * (il2 ? 0.06 : RIRI_V2_FONT_H) * sizeK;
@@ -972,14 +981,23 @@ function renderStacked(
     const bigBase = cy + (baseY - cy) * SC;
     const accentRow = il2 && ilhamV2AccentRow(n, ri, row.length);
     const owner: number[] = [];
+    // what each character slot draws: the laid-out word, or a finisher's "per-" in its slots
+    const glyph: string[] = [];
     row.forEach((wi, k) => {
-      for (let j = 0; j < Array.from(words[wi]).length; j++) owner.push(wi);
-      if (k < row.length - 1) owner.push(-1);
+      const g = fxSlotGlyphs(words[wi], shownWords[wi]);
+      for (let j = 0; j < g.length; j++) {
+        owner.push(wi);
+        glyph.push(g[j]);
+      }
+      if (k < row.length - 1) {
+        owner.push(-1);
+        glyph.push(' ');
+      }
     });
     let x = left;
     for (let i = 0; i < chars.length; i++) {
       const wi = owner[i];
-      if (wi >= 0 && chars[i] !== ' ') {
+      if (wi >= 0 && chars[i] !== ' ' && glyph[i]) {
         const wAge = t - toks[wi].start;
         let a: number;
         let col: Rgb;
@@ -1004,10 +1022,10 @@ function renderStacked(
         if (a > 0.003) {
           T.globalAlpha = a;
           T.fillStyle = css(col);
-          T.fillText(chars[i], x, baseY);
+          T.fillText(glyph[i], x, baseY);
           G.globalAlpha = clamp01(glowA);
           G.fillStyle = css(glowCol);
-          G.fillText(chars[i], x, baseY);
+          G.fillText(glyph[i], x, baseY);
         }
         let ba: number;
         let bcol: Rgb;
@@ -1031,7 +1049,7 @@ function renderStacked(
           b.save();
           b.translate(bx, bigBase);
           if (hs !== 1) b.scale(hs, 1);
-          b.fillText(chars[i], 0, 0);
+          b.fillText(glyph[i], 0, 0);
           b.restore();
           bigBox.left = Math.min(bigBox.left, bx);
           bigBox.right = Math.max(bigBox.right, bx + bigAdv[i] * hs);
@@ -1358,6 +1376,7 @@ function renderV2Card(
   const toks = fxTokens(line);
   if (!toks.length) return null;
   const rawWords = toks.map((k) => displayWord(k, style, 'none'));
+  const rawShown = toks.map((k) => displayWord(k, style, 'none', true));
   const sizeK = Math.max(0.4, Math.min(1.8, (style.normalTextSize ?? 70) / 70));
   const aspect = W / H;
   const { stack, mickten } = v2FontStack(style);
@@ -1380,6 +1399,8 @@ function renderV2Card(
   // Each displayed row starts with a capital ("For you, / I'll risk it all").
   const capitalise = style.textCase !== 'lower';
   const words = capitalise ? capitalizeRowStarts(rawWords, rows) : rawWords.slice();
+  // a finisher's "per-" is drawn at the left of the finished word's slot
+  const shownWords = capitalise ? capitalizeRowStarts(rawShown, rows) : rawShown.slice();
   const pitch = px * 1.04;
   const pad = px * 0.9;
   const rowW = rows.map((r) => meas(r.map((i) => words[i]).join(' ')));
@@ -1423,7 +1444,7 @@ function renderV2Card(
           const passes: Array<[number, number]> = blur > 0.4 ? [[-blur, 0.33], [0, 0.4], [blur, 0.33]] : [[0, 1]];
           for (const [off, pa] of passes) {
             k.globalAlpha = clamp01((isGlow ? a * look.glow * 0.8 : a) * pa * (passes.length > 1 ? 1.1 : 1));
-            k.fillText(w, x + off, y);
+            k.fillText(shownWords[wi], x + off, y);
           }
           k.restore();
         }

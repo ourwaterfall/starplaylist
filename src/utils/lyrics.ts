@@ -1,3 +1,4 @@
+import { lineLayoutText } from './wordFinisher';
 import { knownStyleId, packStyleSettingsForCloud, presetDefaults } from './styleSettings';
 import type {
   AspectRatio,
@@ -1748,12 +1749,14 @@ export function kineticSplitIndex(words: string[]): number {
 export function splitKineticMatch(match: ActiveLyricMatch, timeSec: number): { match: ActiveLyricMatch; big: boolean } | null {
   const line = match.line;
   if (!line) return null;
-  const tokens = String(line.text || '').trim().split(/\s+/).filter(Boolean);
+  // split by the finished words (word finisher), so the cut never moves while a word finishes
+  const tokens = lineLayoutText(line).trim().split(/\s+/).filter(Boolean);
+  const shown = String(line.text || '').trim().split(/\s+/).filter(Boolean);
   const timed = Array.isArray(line.words) && line.words.length === tokens.length && line.words.every((w) => w && Number.isFinite(w.start) && Number.isFinite(w.end));
   const k = kineticSplitIndex(tokens);
   if (k < 0) return null;
   let words: LyricWord[];
-  if (timed) words = line.words!.map((w, i) => ({ ...w, text: tokens[i] }));
+  if (timed) words = line.words!.map((w, i) => ({ ...w, text: shown.length === tokens.length ? shown[i] : tokens[i] }));
   else {
     // no word timings: spread the line by characters
     const total = tokens.reduce((s, w) => s + w.length + 1, 0);

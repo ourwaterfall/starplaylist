@@ -1,20 +1,24 @@
 /**
  * Word finishers (every style): a symbol added to words as they appear.
  *
- *  - "typing" (While word is typing): a word that is being sung shows only its first letters plus
- *    the symbol, growing letter by letter until it completes ("per-" -> "perf-" -> "perfect"). Words
- *    not reached yet and words already sung are untouched.
+ *  - "typing" (While typing): a word being sung is finished in 1-4 readable steps cut at its
+ *    syllables ("per-" -> "perfect-" -> "perfection"; "noth-" -> "nothing"; "I" -> "I"), never
+ *    letter by letter. The step count follows the English syllable estimate (wordChunks.ts), and the
+ *    steps are timed across the word's sung time by syllable share. With "Keep mark on finished
+ *    word" the finished word keeps the mark ("perfection-"). Words not reached yet are untouched.
  *  - "line-end" (End of line): the symbol follows the last word of every line ("nothing~").
  *
  * Applied to the display lyrics right before a style draws them, so every style (and the preview and
  * the export alike) gets it with no change to its own renderer. Pure and deterministic: the result
- * depends only on the lyrics, the media time and the settings. Lines that do not change keep their
- * identity (renderer caches keyed on line objects stay warm), and the same frame state returns the
- * same array object.
+ * depends only on the lyrics, the media time and the settings. Words that change carry `layoutText`
+ * (the finished word as it will finally read) so a style lays the line out once and words never
+ * rewrap or jump while they finish. Lines that do not change keep their identity (renderer caches
+ * keyed on line objects stay warm), and the same frame state returns the same array object.
  */
 import type { LyricLine, LyricStyleConfig, WordFinisherSettings, WordFinisherSymbol } from '../types/studio';
+import { wordChunks } from './wordChunks';
 
-export const WORD_FINISHER_DEFAULTS: WordFinisherSettings = { mode: 'none', symbol: '-', custom: '' };
+export const WORD_FINISHER_DEFAULTS: WordFinisherSettings = { mode: 'none', symbol: '-', custom: '', keepMark: false };
 export const WORD_FINISHER_SYMBOLS: readonly WordFinisherSymbol[] = ['-', '~', '…', '—', 'custom'];
 
 /** The style's finisher settings, filled in and checked. */
@@ -25,6 +29,7 @@ export function wordFinisherSettings(style: Pick<LyricStyleConfig, 'finisher'> |
     mode: f.mode === 'typing' || f.mode === 'line-end' ? f.mode : D.mode,
     symbol: WORD_FINISHER_SYMBOLS.includes(f.symbol as WordFinisherSymbol) ? (f.symbol as WordFinisherSymbol) : D.symbol,
     custom: typeof f.custom === 'string' ? Array.from(f.custom.replace(/[\r\n\t]/g, '')).slice(0, 4).join('') : '',
+    keepMark: f.keepMark === true,
   };
 }
 
@@ -34,40 +39,97 @@ export function finisherText(f: WordFinisherSettings): string {
   return f.symbol === 'custom' ? f.custom : f.symbol;
 }
 
-/** How long a word takes to type out: a share of its sung length, kept between 0.12 s and 0.6 s. */
-export function typingDuration(start: number, end: number): number {
-  const d = Number.isFinite(end) && end > start ? end - start : 0.3;
-  return Math.max(0.12, Math.min(0.6, d * 0.7));
+/**
+ * How long a word takes to finish: its sung length (0.3 s per step when it has none), at least
+ * 0.07 s per step so every step shows for a few frames, at most 0.5 s per step + 0.2 s so a word
+ * held into a long pause still completes while it is sung.
+ */
+export function typingDuration(start: number, end: number, steps = 2): number {
+  const n = Math.max(1, steps);
+  const d = Number.isFinite(end) && end > start ? end - start : 0.3 * n;
+  return Math.max(0.07 * n, Math.min(0.5 * n + 0.2, d));
 }
 
-const LETTER = /[\p{L}\p{N}]/u;
+/** The steps of one word: display text and start time of each (the last one is the finished word). */
+export interface TypingSchedule {
+  texts: string[];
+  times: number[];
+}
+
+/** Schedule for a word, or null when it has a single step (short / one-syllable words). */
+export function typingSchedule(text: string, start: number, end: number, sym: string, keepMark = false): TypingSchedule | null {
+  if (!sym || !Number.isFinite(start)) return null;
+  const chunks = wordChunks(text);
+  if (chunks.length <= 1) return null;
+  const dur = typingDuration(start, end, chunks.length);
+  const texts: string[] = [];
+  const times: number[] = [];
+  let acc = 0;
+  chunks.forEach((c, i) => {
+    const last = i === chunks.length - 1;
+    texts.push(last ? (keepMark ? finishedWithMark(c.text, sym) : c.text) : c.text + sym);
+    times.push(start + dur * acc);
+    acc += c.share;
+  });
+  return { texts, times };
+}
+
+/** The finished word with the mark: trailing , . ; : are replaced, ! ? are kept before it. */
+function finishedWithMark(text: string, sym: string): string {
+  const base = text.replace(/[,.;:]+$/, '');
+  return (base || text) + sym;
+}
+
+/** Index of the step shown at `t` (-1 before the word starts). */
+function stepAt(s: TypingSchedule, t: number): number {
+  if (t < s.times[0]) return -1;
+  let i = 0;
+  while (i + 1 < s.times.length && t >= s.times[i + 1]) i++;
+  return i;
+}
 
 /**
- * The word as shown at `t` in typing mode: null when it is not being typed (not reached, or done).
- * Short words (3 letters or fewer) are never cut.
+ * The word as shown at `t` in typing mode: null when it is shown as written (not reached yet, a
+ * one-step word, or finished without "keep mark").
  */
-export function typingWordText(text: string, start: number, end: number, t: number, sym: string): string | null {
-  if (!sym || !Number.isFinite(start) || t < start) return null;
-  const chars = Array.from(text);
-  const letters = chars.filter((c) => LETTER.test(c)).length;
-  if (letters <= 3) return null;
-  const k = (t - start) / typingDuration(start, end);
-  if (k >= 1) return null;
-  // reveal by letters (punctuation rides along with the letter before it)
-  const showLetters = Math.max(1, Math.min(letters - 1, Math.floor(k * letters) + 1));
-  let seen = 0;
-  let cut = 0;
-  for (let i = 0; i < chars.length; i++) {
-    if (LETTER.test(chars[i])) {
-      seen++;
-      if (seen > showLetters) break;
-    }
-    cut = i + 1;
-  }
-  // a cut right after a hyphen / apostrophe reads badly: drop it ("be-" + "-" -> "be-")
-  let head = chars.slice(0, cut).join('').replace(/[-'’]+$/, '');
-  if (!head) head = chars[0];
-  return head + sym;
+export function typingWordText(text: string, start: number, end: number, t: number, sym: string, keepMark = false): string | null {
+  const s = typingSchedule(text, start, end, sym, keepMark);
+  if (!s) return null;
+  const i = stepAt(s, t);
+  if (i < 0) return null;
+  if (i === s.texts.length - 1 && !keepMark) return null;
+  return s.texts[i];
+}
+
+/**
+ * What to draw in each character slot of a laid-out word `lay` while a word finisher shows `shown`
+ * ("per-" in the slot of "perfection"): the shared prefix keeps its own slots, the mark takes the
+ * slots after it ('' = draw nothing). A mark longer than the slots left is drawn as one string from
+ * its first slot. Equal words map one character per slot.
+ */
+export function finisherSlotGlyphs(lay: string, shown: string): string[] {
+  const L = Array.from(lay);
+  if (shown === lay) return L;
+  const S = Array.from(shown);
+  let p = 0;
+  while (p < L.length && p < S.length && L[p] === S[p]) p++;
+  const out = L.map((c, i) => (i < p ? c : ''));
+  const tail = S.slice(p);
+  if (!tail.length) return out;
+  if (tail.length <= L.length - p) tail.forEach((c, k) => (out[p + k] = c));
+  else if (p < L.length) out[p] = tail.join('');
+  else out[L.length - 1] = (out[L.length - 1] || '') + tail.join('');
+  return out;
+}
+
+/**
+ * A line's text as it finally reads: the words' layout text while a word finisher shows part of
+ * some of them, else the line's own text.
+ */
+export function lineLayoutText(line: Pick<LyricLine, 'text' | 'words'>): string {
+  const ws = line.words;
+  if (!Array.isArray(ws) || !ws.some((w) => w && w.layoutText)) return String(line.text ?? '');
+  return ws.map((w) => w.layoutText ?? w.text).join(' ');
 }
 
 /** Last word with the symbol: trailing , . ; : are replaced, ! ? … are kept before it. */
@@ -83,6 +145,8 @@ function withWords(line: LyricLine, words: LyricLine['words']): LyricLine {
 
 const lineEndCache = new WeakMap<LyricLine[], { key: string; out: LyricLine[] }>();
 const typingCache = new WeakMap<LyricLine[], { key: string; out: LyricLine[] }>();
+const scheduleCache = new WeakMap<LyricLine[], { key: string; lines: Array<Array<TypingSchedule | null>> }>();
+const lineStateCache = new WeakMap<LyricLine[], { key: string; lines: Array<Map<string, LyricLine>> }>();
 
 /**
  * Lyrics with the finisher applied at media time `t` (timing offset already removed). Returns the
@@ -108,31 +172,72 @@ export function applyWordFinisher(lyrics: LyricLine[], t: number, style: Pick<Ly
     lineEndCache.set(lyrics, { key, out });
     return out;
   }
-  // typing: only lines with a word in progress change
-  const changes: Array<[number, number, string]> = [];
-  for (let li = 0; li < lyrics.length; li++) {
-    const line = lyrics[li];
-    if (!line || !Array.isArray(line.words)) continue;
-    if (Number.isFinite(line.start) && t < line.start - 0.05) continue;
-    if (Number.isFinite(line.end) && t > line.end + 0.7) continue;
-    line.words.forEach((w, wi) => {
-      const shown = typingWordText(String(w.text ?? ''), w.start, w.end, t, sym);
-      if (shown !== null) changes.push([li, wi, shown]);
-    });
+  // typing: per-word step schedules (cached per lyrics array + settings), then the state at t
+  const keep = f.keepMark;
+  const schedKey = sym + (keep ? '|k' : '|-');
+  let sched = scheduleCache.get(lyrics);
+  if (!sched || sched.key !== schedKey) {
+    sched = {
+      key: schedKey,
+      lines: lyrics.map((line) =>
+        Array.isArray(line?.words)
+          ? line.words.map((w) => typingSchedule(String(w?.text ?? ''), w?.start, w?.end, sym, keep))
+          : []
+      ),
+    };
+    scheduleCache.set(lyrics, sched);
   }
-  if (changes.length === 0) return lyrics;
-  const key = sym + '|' + changes.map((c) => c.join(':')).join('|');
+  // state of each line: the step index of each scheduled word ('.' = untouched)
+  const states: string[] = [];
+  let anyChange = false;
+  for (let li = 0; li < lyrics.length; li++) {
+    const ss = sched.lines[li];
+    let st = '';
+    let changed = false;
+    for (let wi = 0; wi < ss.length; wi++) {
+      const s = ss[wi];
+      if (!s) {
+        st += '.';
+        continue;
+      }
+      // a scheduled word always carries its finished layout, so lay out never changes with t
+      changed = true;
+      const i = stepAt(s, t);
+      st += i < 0 ? 'w' : String(i);
+    }
+    states.push(changed ? st : '');
+    if (changed) anyChange = true;
+  }
+  if (!anyChange) return lyrics;
+  const key = schedKey + '#' + states.join('/');
   const hit = typingCache.get(lyrics);
   if (hit && hit.key === key) return hit.out;
-  const out = lyrics.slice();
-  const byLine = new Map<number, Map<number, string>>();
-  for (const [li, wi, txt] of changes) {
-    if (!byLine.has(li)) byLine.set(li, new Map());
-    byLine.get(li)!.set(wi, txt);
+  let lineCache = lineStateCache.get(lyrics);
+  if (!lineCache || lineCache.key !== schedKey) {
+    lineCache = { key: schedKey, lines: lyrics.map(() => new Map()) };
+    lineStateCache.set(lyrics, lineCache);
   }
-  byLine.forEach((m, li) => {
-    const line = lyrics[li];
-    out[li] = withWords(line, line.words.map((w, wi) => (m.has(wi) ? { ...w, text: m.get(wi)!, layoutText: w.layoutText ?? w.text } : w)));
+  const out = lyrics.map((line, li) => {
+    const st = states[li];
+    if (!st) return line;
+    const m = lineCache!.lines[li];
+    const cached = m.get(st);
+    if (cached) return cached;
+    const ss = sched!.lines[li];
+    const made = withWords(
+      line,
+      line.words.map((w, wi) => {
+        const s = ss[wi];
+        if (!s) return w;
+        const full = s.texts[s.texts.length - 1];
+        const i = stepAt(s, t);
+        const shown = i < 0 ? String(w.text ?? '') : s.texts[i];
+        return { ...w, text: shown, layoutText: w.layoutText ?? full };
+      })
+    );
+    if (m.size > 12) m.clear();
+    m.set(st, made);
+    return made;
   });
   typingCache.set(lyrics, { key, out });
   return out;

@@ -23,7 +23,7 @@ import {
 import { sampleWaveformEnergy } from './playbackClock';
 import { renderIlhamFrame } from './ilhamRenderer';
 import { renderRiriFrame } from './ririRenderer';
-import { applyWordFinisher } from './wordFinisher';
+import { applyWordFinisher, finisherSlotGlyphs, lineLayoutText } from './wordFinisher';
 import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
@@ -649,9 +649,12 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       if (animStyle === 'boxed-narrow') {
         // Narrow Box: Arial Narrow centered square box with live auto-resizing & edge-justified organizing motion
         const safeTextCase = style.textCase === 'none' ? 'lower' : style.textCase;
-        const casedFull = applyTextCase(line.text, safeTextCase);
+        // laid out with the finished words (word finisher), drawn with what is shown now ("per-")
+        const casedFull = applyTextCase(lineLayoutText(line), safeTextCase);
         const rawParts = casedFull.split(/\s+/).filter(Boolean);
         const parts = blurProfanity ? rawParts.map((p) => maskCurseWord(p)) : rawParts;
+        const shownRaw = applyTextCase(line.text, safeTextCase).split(/\s+/).filter(Boolean);
+        const shownParts = blurProfanity ? shownRaw.map((p) => maskCurseWord(p)) : shownRaw;
         const rawWords = safeLineWords(line, parts);
 
         const currIdx = Math.max(0, Math.min(parts.length - 1, active.wordIndex >= 0 ? active.wordIndex : 0));
@@ -745,11 +748,12 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
             });
             for (const sample of trail) {
               drawCtx.globalAlpha = alpha * sample.alpha;
-              drawCtx.fillText(target.text, drawX + sample.offsetX, drawY + sample.offsetY);
+              drawCtx.fillText(shownParts.length === parts.length && shownParts[i] !== parts[i] ? shownParts[i] : target.text, drawX + sample.offsetX, drawY + sample.offsetY);
             }
           }
           drawCtx.globalAlpha = alpha;
-          drawCtx.fillText(target.text, drawX, drawY);
+          const shownText = shownParts.length === parts.length && shownParts[i] !== parts[i] ? shownParts[i] : target.text;
+          drawCtx.fillText(shownText, drawX, drawY);
           drawCtx.restore();
         }
         drawCtx.restore();
@@ -774,9 +778,11 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           animStyle === 'editorial' && style.textCase === 'none'
             ? 'lower'
             : style.textCase;
-        const casedFull = applyTextCase(line.text, safeTextCase);
+        const casedFull = applyTextCase(lineLayoutText(line), safeTextCase);
         const rawParts = casedFull.split(/\s+/).filter(Boolean);
         const parts = blurProfanity ? rawParts.map((p) => maskCurseWord(p)) : rawParts;
+        const shownRaw = applyTextCase(line.text, safeTextCase).split(/\s+/).filter(Boolean);
+        const shownParts = blurProfanity ? shownRaw.map((p) => maskCurseWord(p)) : shownRaw;
         const wordTokens = safeLineWords(line, parts);
 
         const maxBlockW =
@@ -905,7 +911,13 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           targetTextCtx.fillStyle = fgColor;
           targetTextCtx.translate(tok.x, tok.y + yLift);
           if (wScale !== 1) targetTextCtx.scale(wScale, wScale);
-          targetTextCtx.fillText(tok.text, 0, 0);
+          if (shownParts.length === parts.length && shownParts[i] !== undefined && shownParts[i] !== tok.text) {
+            // word finisher: "per-" sits at the left of the finished word's slot
+            targetTextCtx.textAlign = 'left';
+            targetTextCtx.fillText(shownParts[i], -tok.width / 2, 0);
+          } else {
+            targetTextCtx.fillText(tok.text, 0, 0);
+          }
           targetTextCtx.restore();
         }
         targetTextCtx.restore();
@@ -974,9 +986,12 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           Math.round((normalSize / 1080) * (height > width ? width * 1.48 : Math.min(width * 0.85, height * 1.32)))
         );
 
-        const rawFullText = applyTextCase(line.text, style.textCase === 'none' ? 'lower' : style.textCase);
+        // laid out (font fit, centring) with the finished words; drawn with what is shown ("per-")
+        const rawFullText = applyTextCase(lineLayoutText(line), style.textCase === 'none' ? 'lower' : style.textCase);
         const fullText = blurProfanity ? maskProfanityInText(rawFullText, true) : rawFullText;
         const parts = fullText.split(/\s+/).filter(Boolean);
+        const rawShownText = applyTextCase(line.text, style.textCase === 'none' ? 'lower' : style.textCase);
+        const shownTextParts = (blurProfanity ? maskProfanityInText(rawShownText, true) : rawShownText).split(/\s+/).filter(Boolean);
         const words = safeLineWords(line, parts);
 
         // Primo v2 shows ONE row only: the current line's words revealed so far, never wrapped.
@@ -1088,7 +1103,15 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         const enter = { alpha: 1, rise: 0 };
         for (const s of cachedVerse.drawSpecs) {
           if (enter.alpha >= 0.999 || shownCount === 0) {
-            drawCtx.fillText(s.wl, s.drawX, s.drawY);
+            const shownRow = shownTextParts.length === parts.length ? shownTextParts.slice(0, shownCount).join(' ') : s.wl;
+            if (shownRow && shownRow !== s.wl) {
+              // the row keeps the finished words' centring; the shown text starts at its left edge
+              drawCtx.textAlign = 'left';
+              drawCtx.fillText(shownRow, s.drawX - drawCtx.measureText(s.wl).width / 2, s.drawY);
+              drawCtx.textAlign = 'center';
+            } else {
+              drawCtx.fillText(s.wl, s.drawX, s.drawY);
+            }
             continue;
           }
           const fullW = drawCtx.measureText(s.wl).width;
@@ -1125,8 +1148,10 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         };
       } else {
         // Big punch word line: UPPERCASE Coolvetica Rg, natural proportions, mathematically dead-centered
-        const bigParts = String(line.text || '').trim().split(/\s+/).filter(Boolean);
-        const words = safeLineWords(line, bigParts.length > 0 ? bigParts : [line.text || '']);
+        const layoutLine = lineLayoutText(line);
+        const bigParts = String(layoutLine || '').trim().split(/\s+/).filter(Boolean);
+        const shownBigParts = String(line.text || '').trim().split(/\s+/).filter(Boolean);
+        const words = safeLineWords(line, bigParts.length > 0 ? bigParts : [layoutLine || '']);
 
         const wordIdx = Math.max(0, Math.min(words.length - 1, active.wordIndex >= 0 ? active.wordIndex : 0));
         const activeWord = words[wordIdx];
@@ -1137,6 +1162,16 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           return profane ? maskCurseWord(raw) : raw;
         };
         const rawWord = cleanBigWord(activeWord);
+        // word finisher: what each glyph slot of the finished big word draws now ("PER-" in "PERFECTION")
+        const bigLay = bigParts[wordIdx];
+        const bigShown = shownBigParts.length === bigParts.length ? shownBigParts[wordIdx] : undefined;
+        let bigGlyphs: string[] | null = null;
+        if (bigLay && bigShown !== undefined && bigShown !== bigLay) {
+          let p = 0;
+          while (p < bigLay.length && p < bigShown.length && bigLay[p] === bigShown[p]) p++;
+          const head = p > 0 ? cleanBigWord({ text: bigShown.slice(0, p) }) : '';
+          bigGlyphs = finisherSlotGlyphs(rawWord, head + bigShown.slice(p));
+        }
         // Punchy scale settle on each word onset
         const wordSpan = Math.max(0.06, (activeWord?.end ?? line.end) - (activeWord?.start ?? line.start));
         const wordElapsed = Math.max(0, adjustedTime - (activeWord?.start ?? line.start));
@@ -1249,9 +1284,10 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         }
         drawCtx.globalAlpha = prevBig === rawWord ? 1 : bigIn;
         drawCtx.scale(popScale, popScale);
-        for (const g of finalLayout.placed) {
-          drawCtx.fillText(g.ch, offsetX + g.x, offsetY);
-        }
+        finalLayout.placed.forEach((g, gi) => {
+          const ch = bigGlyphs ? bigGlyphs[gi] : g.ch;
+          if (ch) drawCtx.fillText(ch, offsetX + g.x, offsetY);
+        });
         drawCtx.restore();
 
         warpFieldCtx = {
