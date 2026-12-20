@@ -18,6 +18,7 @@ import {
   type OurBlackFlashWhere,
   type OurClip,
   type OurRevealMode,
+  type OurLineLayout,
   type OurSwitchMode,
   type OurplaylistSettings,
 } from '../utils/ourplaylistStyle';
@@ -357,7 +358,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           <Slider label="Last-word grow" value={s.lastWordGrow} min={0} max={100} unit="%" onChange={(v) => set({ lastWordGrow: v })} />
           <Slider label="Invert vs background" value={s.invert} min={0} max={100} unit="%" onChange={(v) => set({ invert: v })} />
         </div>
-        <p className={hint}>Invert: the text flips the brightness of the picture behind it (darker over bright spots), as in the reference. 0 = plain white. Last-word grow is an instant switch; 0 = every word stays the same size.</p>
+        <p className={hint}>Lyrics use the same font as the watermark. Letter width 100 % = the font as it is; Invert 0 = fully white text (raise it to flip the picture behind the letters). Last-word grow is an instant switch; 0 = every word stays the same size.</p>
         <Color label="Text colour" value={s.textColor} onChange={(v) => set({ textColor: v })} />
       </div>
 
@@ -365,12 +366,13 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
       <div className={box}>
         <h3 className={h3}>Word reveal</h3>
         <Seg<OurRevealMode> label="Reveal type" value={s.reveal} options={[['type', 'Word type'], ['fade', 'Fade in']]} onChange={(v) => set({ reveal: v })} />
+        <Seg<OurLineLayout> label="Line layout" value={s.lineLayout} options={[['recentre', 'Centre each word'], ['fixed', 'Words stay put']]} onChange={(v) => set({ lineLayout: v })} />
         <div className="grid grid-cols-2 gap-2.5">
           <Slider label="Pop size" value={s.popAmount} min={0} max={40} unit="%" onChange={(v) => set({ popAmount: v })} />
           {s.popAmount > 0 && <Slider label="Pop settle" value={s.popMs} min={30} max={600} step={10} unit="ms" onChange={(v) => set({ popMs: v })} />}
           {s.reveal === 'type' && <Slider label="Overlap frame" value={s.ghostMs} min={0} max={150} unit="ms" onChange={(v) => set({ ghostMs: v })} />}
         </div>
-        <p className={hint}>Pop 0 = no bounce (reference). Overlap frame 0 = clean switch between words.</p>
+        <p className={hint}>Pop 0 = no bounce: each word appears instantly at its final size. Centre each word = the line re-centres as words come in (reference); Words stay put = every word lands where the full line puts it, nothing slides.</p>
       </div>
 
       {/* First-word overlay */}
@@ -381,9 +383,10 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
             <div className="grid grid-cols-2 gap-2.5">
               <Slider label="Flash opacity" value={s.flashOpacity} min={0} max={100} unit="%" onChange={(v) => set({ flashOpacity: v })} />
               <Slider label="Word opacity" value={s.flashWordOpacity} min={0} max={100} unit="%" onChange={(v) => set({ flashWordOpacity: v })} />
-              <Slider label="Length" value={s.flashMs} min={17} max={600} unit="ms" onChange={(v) => set({ flashMs: v })} />
-              <Slider label="Big word after" value={s.flashTailMs} min={0} max={300} unit="ms" onChange={(v) => set({ flashTailMs: v })} />
+              <Slider label="Length" value={s.flashMs} min={17} max={600} step={0.1} digits={1} unit="ms" onChange={(v) => set({ flashMs: v })} />
+              <Slider label="Big word after" value={s.flashTailMs} min={0} max={300} step={0.1} digits={1} unit="ms" onChange={(v) => set({ flashTailMs: v })} />
               <Slider label="Big word size" value={s.flashWordSize} min={30} max={150} unit="%" onChange={(v) => set({ flashWordSize: v })} />
+              <Slider label="Big letter spacing" value={s.flashTracking} min={0} max={60} unit="%" onChange={(v) => set({ flashTracking: v })} />
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <Color label="Flash colour" value={s.flashColor} onChange={(v) => set({ flashColor: v })} />
@@ -393,7 +396,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
               <input type="checkbox" checked={s.firstLinePlain} onChange={(e) => set({ firstLinePlain: e.target.checked })} />
               First line: plain white big word (no flash)
             </label>
-            <p className={hint}>Reference: 2-frame (65 ms) light-grey wash with the big word inverted (dark grey), then the big word stays 33 ms over the new clip.</p>
+            <p className={hint}>Reference: 66 ms (2 frames) near-white wash at 63 % with the big spaced-out word inverted (dark grey); the big word stays 17 ms longer, so at 30 fps it shows a third frame over the new clip only when the word starts in the first half of a frame (about half the lines, as the reference).</p>
           </>
         )}
       </div>
@@ -404,6 +407,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
         {s.blackOn && (
           <>
             <Seg<OurBlackFlashWhere> label="Where" value={s.blackWhere} options={[['lines', 'Line changes'], ['end', 'End fade'], ['both', 'Both']]} onChange={(v) => set({ blackWhere: v })} />
+            <p className={hint}>Reference: no black between lines; only the end fade (0.52 s to full black, text and picture together).</p>
             <div className="grid grid-cols-2 gap-2.5">
               {s.blackWhere !== 'end' && <Slider label="Length" value={s.blackMs} min={17} max={500} unit="ms" onChange={(v) => set({ blackMs: v })} />}
               {s.blackWhere !== 'end' && <Slider label="Darkness" value={s.blackIntensity} min={0} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />}

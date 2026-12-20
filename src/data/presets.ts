@@ -517,7 +517,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'ourplaylist-v1',
     label: 'ourplaylist v1',
-    summary: 'Black & white clips switching every line, white flash + huge first word, inverted Arial Narrow word type, 16:9',
+    summary: 'Black & white clips switching every line, white flash + huge first word, fully white Arial Narrow word type, 16:9',
     swatchBg: '#1A1A1A',
     swatchFg: '#F2F2F2',
     patch: {
@@ -554,7 +554,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       textSheen: false,
       boxedNarrowMotionBlurEnabled: false,
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      ourplaylist: { v: 2 },
+      ourplaylist: { v: 3 },
     },
   },
 ];

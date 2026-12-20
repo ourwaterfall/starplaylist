@@ -197,11 +197,6 @@ function drawBackground(i: OurplaylistFrameInput, s: OurplaylistSettings): void 
   }
 }
 
-/** Hairline thickening for regular weights (em fraction), measured stroke ~1.1x Arial regular. */
-const OUR_THICKEN_EM = 0.014;
-function style400(font: string): boolean {
-  return /^\s*400\b/.test(font);
-}
 
 // ---- text ----------------------------------------------------------------------------------------
 
@@ -251,7 +246,8 @@ function textLayer(W: number, H: number): CanvasRenderingContext2D | null {
  * 2. the soft glow (shadow only, so it never doubles the glyphs),
  * 3. plain text at (1 - invert) on top.
  * Result inside the glyphs = invert x |text - picture| + (1 - invert) x text. Drawing the whole
- * line as ONE layer keeps the thickening stroke and the fill from inverting each other.
+ * line as ONE layer keeps overlapping glyphs from inverting each other. With Invert 0 and no glow
+ * (the default) the line is drawn straight onto the frame: plain white, no extra full-frame pass.
  */
 function compositeTextLayer(ctx: CanvasRenderingContext2D, layer: CanvasImageSource, W: number, H: number, invert: number, glowPx: number, glowColor: string, glowAmt: number): void {
   const inv = Math.max(0, Math.min(1, invert));
@@ -282,17 +278,10 @@ function compositeTextLayer(ctx: CanvasRenderingContext2D, layer: CanvasImageSou
   }
 }
 
-/** Glyphs (fill + hairline thickening) of one word in the text colour. */
-function fillGlyphs(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, alpha: number, thicken = 0): void {
+/** Glyphs of one word in the text colour: the plain face, exactly as the watermark draws it (no outline). */
+function fillGlyphs(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, alpha: number): void {
   ctx.fillStyle = rgba(color, alpha);
   ctx.fillText(text, x, y);
-  if (thicken > 0) {
-    // the reference strokes read slightly heavier than the regular face: a hairline outline in the same colour
-    ctx.strokeStyle = ctx.fillStyle;
-    ctx.lineWidth = thicken;
-    ctx.lineJoin = 'round';
-    ctx.strokeText(text, x, y);
-  }
 }
 
 function displayWord(t: string, style: LyricStyleConfig): string {
@@ -302,14 +291,17 @@ function displayWord(t: string, style: LyricStyleConfig): string {
 
 /**
  * Returns the ink box of the line drawn (for the watermark). Every word of a line is drawn at the
- * same size and brightness; the only size change is the instant last-word grow (as the reference).
- * The optional pop (off by default) is the only animated scale.
+ * same size and full brightness, appearing instantly; the only size change is the instant last-word
+ * grow (as the reference). The optional pop (off by default) is the only animated scale.
+ * Layout 'recentre' centres the words shown so far (reference); 'fixed' puts every word where the
+ * full line puts it, so nothing already on screen moves when the next word comes in.
  */
 function drawLineState(tc: TextCtx, st: OurTextState, alpha: number, t: number, withPop: boolean, revealFade: boolean): { left: number; right: number; top: number; bottom: number } | null {
   const { W, H, s, font, vEm, cy } = tc;
   const n = Math.min(st.visible, tc.words.length);
   if (n <= 0 || alpha <= 0.003) return null;
-  const layer = textLayer(W, H);
+  const glowOn = s.glowOn && s.glowIntensity > 0 && tc.glowPx > 0.5;
+  const layer = s.invert > 0.1 || glowOn ? textLayer(W, H) : null;
   const ctx = layer ?? tc.ctx;
   const g = st.grown ? growFactors(s.lastWordGrow) : { x: 1, y: 1 };
   const lw = s.letterWidth / 100;
@@ -319,16 +311,17 @@ function drawLineState(tc: TextCtx, st: OurTextState, alpha: number, t: number, 
   ctx.font = font;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  const texts = tc.words.slice(0, n).map((w) => w.text);
+  const fixed = s.lineLayout === 'fixed';
+  const laidOut = fixed ? tc.words.length : n;
+  const texts = tc.words.slice(0, laidOut).map((w) => w.text);
   const space = ctx.measureText(' ').width;
   const widths = texts.map((x) => ctx.measureText(x).width);
-  const total = widths.reduce((a, b) => a + b, 0) + space * (n - 1);
+  const total = widths.reduce((a, b) => a + b, 0) + space * (laidOut - 1);
   const base = OUR_ASCENDER_EM * vEm * 0.5; // baseline below the tall-letter centre
   ctx.translate(W / 2, cy);
   ctx.scale(sx, sy);
   const restA = s.restOpacity / 100;
   const glowAmt = s.glowOn ? s.glowIntensity / 100 : 0;
-  const thicken = (style400(font) ? OUR_THICKEN_EM : 0) * vEm;
   let x = -total / 2;
   for (let k = 0; k < n; k++) {
     const w = tc.words[k];
@@ -345,10 +338,10 @@ function drawLineState(tc: TextCtx, st: OurTextState, alpha: number, t: number, 
       ctx.translate(cxw, 0);
       ctx.scale(pop, pop);
       ctx.translate(-cxw, 0);
-      fillGlyphs(ctx, w.text, x, base, s.textColor, a, thicken);
+      fillGlyphs(ctx, w.text, x, base, s.textColor, a);
       ctx.restore();
     } else {
-      fillGlyphs(ctx, w.text, x, base, s.textColor, a, thicken);
+      fillGlyphs(ctx, w.text, x, base, s.textColor, a);
     }
     x += widths[k] + space;
   }
@@ -385,15 +378,27 @@ function drawFlashWord(tc: TextCtx, word: string, withWash: boolean, alpha: numb
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   const m = ctx.measureText(word);
+  // the reference spaces the huge letters out (tracking, measured 16 % of the horizontal em)
+  const chars = Array.from(word);
+  const track = (s.flashTracking / 100) * hEm;
+  const adv = chars.map((c) => ctx.measureText(c).width);
+  const total = adv.reduce((a, b) => a + b, 0) + track * Math.max(0, chars.length - 1);
   const sy = vEm / hEm;
-  const sx = Math.min(1, (W * 0.96) / Math.max(1, m.width));
+  const sx = Math.min(1, (W * 0.96) / Math.max(1, total));
   const descPx = Math.max(0, m.actualBoundingBoxDescent || 0) * sy;
   const baseline = H * 0.5 + (OUR_FLASH_BASELINE - 0.5) * H * size - OUR_FLASH_DESC_LIFT * descPx;
   ctx.translate(W / 2, baseline);
   ctx.scale(sx, sy);
   ctx.globalCompositeOperation = 'difference';
   ctx.fillStyle = rgba(s.flashWordColor, alpha * (s.flashWordOpacity / 100));
-  ctx.fillText(word, -m.width / 2, 0);
+  if (track === 0) ctx.fillText(word, -m.width / 2, 0);
+  else {
+    let x = -total / 2;
+    for (let k = 0; k < chars.length; k++) {
+      ctx.fillText(chars[k], x, 0);
+      x += adv[k] + track;
+    }
+  }
   ctx.restore();
 }
 
@@ -403,9 +408,11 @@ function drawState(tc: TextCtx, st: OurTextState, alpha: number, t: number): { l
     return null;
   }
   if (st.phase === 'text') {
-    // tail frame: the huge word (no wash) stays one more frame under the small line (reference)
+    // tail frame: the huge word (no wash) is still up with the small line. It is drawn last with its
+    // difference blend, as the reference: white over the clip, the small word under it turns black.
+    const box = drawLineState(tc, st, alpha * st.alpha, t, true, tc.s.reveal === 'fade');
     if (st.tail) drawFlashWord(tc, tc.words[0]?.text ?? '', false, alpha);
-    return drawLineState(tc, st, alpha * st.alpha, t, true, tc.s.reveal === 'fade');
+    return box;
   }
   return null;
 }

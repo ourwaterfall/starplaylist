@@ -2,33 +2,29 @@
  * "ourplaylist v1": pure (DOM-free, unit-tested) logic.
  *
  * Measured frame by frame on the reference clip (1000032695, 1280x720, 30 fps, 14.3 s):
- *  - Lyrics: Arial Narrow (Liberation Sans Narrow fallback), lower case, centred, at 71 % of the
- *    narrow face's width (best glyph fit to the reference: IoU 0.61 vs 0.52 for squeezed Arial),
- *    vertical em 106 px at 720 p. The centre of a tall letter ("l") sits on the frame's middle.
- *  - Blend (re-measured 2026-12-20, review13): ALL text is a DIFFERENCE blend of white: over dark
- *    footage it reads white, over bright footage it darkens (text ≈ 245 - 0.6..1 x background), and
- *    where a small word overlaps the huge white word it turns almost black (5-30 / 255).
- *  - Word type reveal: each word appears on the frame its sound starts, no fade, no scale. The line
- *    re-centres on every word; the reference shows one overlap frame (old + new layout, difference),
- *    which reads as a jiggle, so it is OFF by default (slider "Overlap frame").
- *  - Text brightness is the same before and after the last word (no resting dim, measured equal).
- *  - No glow: the 1-40 px ring around the letters is the plain background (measured), so glow is
- *    off by default (still available).
- *  - Invert default 100 %: small text over the huge white word measures 5-30 / 255, i.e. a full
- *    difference blend; over the dark night footage it still reads as white.
+ *  - Lyrics (v3, 2026-12-20, the user's call): plain FULLY WHITE text in the style's font exactly as
+ *    the watermark draws it (Arial Narrow, Liberation Sans Narrow fallback, at its own width, no
+ *    outline), lower case, centred, vertical em 106 px at 720 p. The centre of a tall letter sits on
+ *    the frame's middle. (The reference itself reads at ~71 % width and difference-blended; both stay
+ *    available: Letter width and Invert sliders.)
+ *  - Word type reveal: each word appears on the frame its sound starts at its final size, no fade, no
+ *    scale. The reference re-centres the line on every word (default 'recentre'); 'fixed' lays out the
+ *    full line so nothing on screen moves. The reference's one overlap frame per word is OFF.
  *  - Last word of a line: the whole line switches instantly to 1.37x taller and 1.045x wider (scaled
  *    about the frame centre). Hard switch, no easing.
- *  - First word of every line: for 2 frames (67 ms) the NEW clip is washed with light grey #D7D7D7 at
- *    ~72 % (wash = 0.28 x clip + 155) and the first word is drawn huge in white with a difference
- *    blend, so it reads dark grey (~90/255 = 255 - wash) - measured on all 9 line flashes. Huge word:
- *    vertical em 1.27 x frame height, horizontal em 0.285 x height (Arial Narrow), baseline at
- *    96.7 % of the height (raised for words with descenders). On about half the lines a third frame
- *    shows the huge word (white, difference, no wash) over the new clip together with the small line
- *    ("tail", 33 ms). The very first line shows the huge word over the clip with no wash and no tail.
- *    The flash starts on the word's sound; the small line follows.
+ *  - First word of every line (review14, all 9 line flashes): for exactly 2 frames the NEW clip is
+ *    washed: wash = 0.37 x clip + 153 (near-white #F3F3F3 at 63 %), and the first word is drawn huge
+ *    in white with a difference blend (dark grey = 255 - wash), letters spaced out by 16 % of the
+ *    horizontal em. The huge word stays up 16.7 ms longer than the wash (83.3 ms = 2.5 frames from
+ *    the word's exact time): at 30 fps it shows a third frame (white over the new clip, the small
+ *    line under it turned black) only when the word starts in the first half of a frame interval -
+ *    in the reference 4 of 9 lines (you, you, shake, sho). Its sub-frame timing is the only thing
+ *    that differs between those lines, so that is what decides it here too. The very first line
+ *    shows the huge word over the clip with no wash and no tail.
  *  - Background: a different black & white clip on every line, hard cut on the flash frame. Each
  *    clip keeps playing where it left off.
- *  - End: ~0.3 s after the last line the whole frame (text and picture) fades to black over ~0.55 s.
+ *  - Black: no dips between lines (measured: no dark frames mid-clip). End: the whole frame (text and
+ *    picture) fades linearly to black over 0.52 s, starting ~0.3 s after the last line.
  *    Between lines with a pause, the text fades out over 0.2 s.
  *
  * Everything here is a pure function of time, so the preview and the export draw identical frames.
@@ -52,6 +48,7 @@ export interface OurClip {
 export type OurSwitchMode = 'line' | 'lines' | 'interval' | 'beat' | 'manual';
 export type OurRevealMode = 'type' | 'fade';
 export type OurBlackFlashWhere = 'lines' | 'end' | 'both';
+export type OurLineLayout = 'recentre' | 'fixed';
 
 export interface OurplaylistSettings {
   v: number;
@@ -83,8 +80,10 @@ export interface OurplaylistSettings {
   restOpacity: number;
   /** 0-100: the whole line grows taller on its last word (37 = reference, 0 = off). Instant switch. */
   lastWordGrow: number;
-  /** 0-100 %: how much the text inverts the picture behind it (difference blend mixed with plain text). */
+  /** 0-100 %: how much the text inverts the picture behind it (difference blend mixed with plain text). 0 = plain white (default). */
   invert: number;
+  /** 'recentre': the line re-centres on every new word (reference); 'fixed': every word sits where the full line puts it. */
+  lineLayout: OurLineLayout;
 
   /** First-word overlay (white wash + huge first word). */
   flashOn: boolean;
@@ -100,6 +99,8 @@ export interface OurplaylistSettings {
   flashTailMs: number;
   /** Huge word size, 100 = the reference (fills the frame height). */
   flashWordSize: number;
+  /** Letter spacing of the huge word, % of its horizontal em (reference 16). */
+  flashTracking: number;
   /** The first line of the song shows the huge word in plain white, no wash (as the reference). */
   firstLinePlain: boolean;
 
@@ -138,7 +139,7 @@ export interface OurplaylistSettings {
   glowColor: string;
 }
 
-export const OURPLAYLIST_VERSION = 2;
+export const OURPLAYLIST_VERSION = 3;
 
 export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   v: OURPLAYLIST_VERSION,
@@ -152,20 +153,22 @@ export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   clipOrder: 'order',
   maxWords: 7,
   textSize: 100,
-  letterWidth: 71,
+  letterWidth: 100,
   maxLineWidth: 90,
   textColor: '#FFFFFF',
   restOpacity: 100,
   lastWordGrow: 37,
-  invert: 100,
+  invert: 0,
+  lineLayout: 'recentre',
   flashOn: true,
-  flashColor: '#D7D7D7',
-  flashOpacity: 72,
+  flashColor: '#F3F3F3',
+  flashOpacity: 63,
   flashWordColor: '#FFFFFF',
   flashWordOpacity: 100,
-  flashMs: 65,
-  flashTailMs: 33,
+  flashMs: 66.6,
+  flashTailMs: 16.7,
   flashWordSize: 100,
+  flashTracking: 16,
   firstLinePlain: true,
   reveal: 'type',
   popAmount: 0,
@@ -175,7 +178,7 @@ export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   blackWhere: 'end',
   blackMs: 40,
   blackIntensity: 90,
-  endFadeSec: 0.55,
+  endFadeSec: 0.52,
   saturation: 0,
   contrast: 100,
   brightness: 100,
@@ -239,16 +242,36 @@ export const OURPLAYLIST_V1_DEFAULTS: Partial<OurplaylistSettings> = {
   glowOn: true,
 };
 
-/** v1 save -> v2: replace untouched old defaults (pop, ghost, dim, flash look, black dips, letter width). */
-export function migrateOurplaylist(raw: Partial<OurplaylistSettings> | null | undefined): Partial<OurplaylistSettings> {
-  const r = { ...(raw ?? {}) } as Record<string, unknown>;
-  const v = typeof r.v === 'number' ? r.v : 1;
-  if (v >= 2) return r as Partial<OurplaylistSettings>;
-  for (const [k, old] of Object.entries(OURPLAYLIST_V1_DEFAULTS)) {
+/**
+ * Version-2 defaults (PR #39). Saves from v2 that still hold one of these untouched values move to
+ * the v3 look: plain fully white text (no difference blend), the font at its own width (as the
+ * watermark draws it), the re-measured wash and flash timing, the re-measured end fade.
+ */
+export const OURPLAYLIST_V2_DEFAULTS: Partial<OurplaylistSettings> = {
+  letterWidth: 71,
+  invert: 100,
+  flashColor: '#D7D7D7',
+  flashOpacity: 72,
+  flashMs: 65,
+  flashTailMs: 33,
+  endFadeSec: 0.55,
+};
+
+function replaceUntouched(r: Record<string, unknown>, olds: Partial<OurplaylistSettings>): void {
+  for (const [k, old] of Object.entries(olds)) {
     const cur = r[k];
     const same = typeof old === 'string' && typeof cur === 'string' ? old.toUpperCase() === cur.toUpperCase() : cur === old;
     if (same || cur === undefined) r[k] = (OURPLAYLIST_DEFAULTS as unknown as Record<string, unknown>)[k];
   }
+}
+
+/** Old saves -> v3: replace untouched old defaults (v1: pop, ghost, dim, flash look, black dips; v2: invert, letter width, wash, flash timing). */
+export function migrateOurplaylist(raw: Partial<OurplaylistSettings> | null | undefined): Partial<OurplaylistSettings> {
+  const r = { ...(raw ?? {}) } as Record<string, unknown>;
+  const v = typeof r.v === 'number' ? r.v : 1;
+  if (v >= OURPLAYLIST_VERSION) return r as Partial<OurplaylistSettings>;
+  if (v < 2) replaceUntouched(r, OURPLAYLIST_V1_DEFAULTS);
+  replaceUntouched(r, OURPLAYLIST_V2_DEFAULTS);
   r.v = OURPLAYLIST_VERSION;
   return r as Partial<OurplaylistSettings>;
 }
@@ -286,6 +309,7 @@ export function ourplaylistSettings(style: Pick<LyricStyleConfig, 'ourplaylist'>
     restOpacity: num(r.restOpacity, 40, 100, D.restOpacity),
     lastWordGrow: num(r.lastWordGrow, 0, 100, D.lastWordGrow),
     invert: num(r.invert, 0, 100, D.invert),
+    lineLayout: pick(r.lineLayout, ['recentre', 'fixed'] as const, D.lineLayout),
     flashOn: r.flashOn !== false,
     flashColor: hex(r.flashColor, D.flashColor),
     flashOpacity: num(r.flashOpacity, 0, 100, D.flashOpacity),
@@ -294,6 +318,7 @@ export function ourplaylistSettings(style: Pick<LyricStyleConfig, 'ourplaylist'>
     flashMs: num(r.flashMs, 17, 600, D.flashMs),
     flashTailMs: num(r.flashTailMs, 0, 300, D.flashTailMs),
     flashWordSize: num(r.flashWordSize, 30, 150, D.flashWordSize),
+    flashTracking: num(r.flashTracking, 0, 60, D.flashTracking),
     firstLinePlain: r.firstLinePlain !== false,
     reveal: pick(r.reveal, ['type', 'fade'] as const, D.reveal),
     popAmount: num(r.popAmount, 0, 40, D.popAmount),
@@ -333,13 +358,15 @@ export const OUR_ASCENDER_EM = 0.725;
 /** Last-word grow: vertical and horizontal factor at grow = 37 (the reference). */
 export const OUR_GROW_REF = 37;
 export const OUR_GROW_X_PER_Y = 0.045 / 0.37;
-/** Huge first word (Arial Narrow): vertical em = 1.27 x height, horizontal em = 0.285 x unit
- * (ink widths of let/get/you/break/then/shake/sho -> 193-211 px at 720 p, median 205). */
-export const OUR_FLASH_VEM = 1.272;
-export const OUR_FLASH_HEM = 0.285;
-export const OUR_FLASH_BASELINE = 0.967;
-/** Descender words are raised by this fraction of their descent (measured "you", "get"). */
-export const OUR_FLASH_DESC_LIFT = 0.68;
+/** Huge first word (Arial Narrow / Liberation Sans Narrow), glyph-fitted on the wash frames of
+ * let / break / then / shake (IoU 0.80-0.87, review14/fithuge.py): vertical em = 1.257 x height,
+ * horizontal em = 0.225 x unit, letters spaced out by 16 % of the horizontal em (flashTracking),
+ * baseline at 96.1 % of the height (692 px at 720 p; ink top/bottom matched within 3 px). */
+export const OUR_FLASH_VEM = 1.257;
+export const OUR_FLASH_HEM = 0.225;
+export const OUR_FLASH_BASELINE = 0.961;
+/** Descender words are raised by this fraction of their descent (fitted "get", "you": baseline ~566 px). */
+export const OUR_FLASH_DESC_LIFT = 0.64;
 /** Text fade at the end of a line followed by a pause. */
 export const OUR_LINE_FADE_SEC = 0.2;
 /** A line stays this long after its end when nothing follows. */
