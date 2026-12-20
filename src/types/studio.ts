@@ -114,8 +114,20 @@ export interface LyricLine {
   words: LyricWord[];
 }
 
+/** riri v1: CD case designs (fully drawn cases / frames with their own printed disc). */
+export type RiriCaseDesign =
+  | 'chrome-mech'
+  | 'ember'
+  | 'gothic'
+  | 'sticker'
+  | 'holo'
+  | 'hud'
+  | 'midnight'
+  | 'sakura'
+  | 'minidisc'
+  | 'glitter';
 /** riri v1: which CD-player artwork carries the spinning disc. */
-export type RiriPlayerStyle = 'discman' | 'jewel';
+export type RiriPlayerStyle = 'discman' | 'jewel' | RiriCaseDesign;
 /** riri v1: colour grade of the player + disc (applied once to the cached bitmaps). */
 export type RiriTint = 'none' | 'purple' | 'gold' | 'mono-red' | 'custom';
 /** riri v1: decoration around the player. */
@@ -160,6 +172,8 @@ export interface RiriSettings {
   wmStart: number;
   /** On the lyrics: typed letter by letter, or faded in. */
   wmAnim: 'type' | 'fade';
+  /** CD case designs: accent colour (#RRGGBB) of the case's lights / print, '' = the design's own. */
+  caseColor: string;
 }
 
 export type RiriWatermarkPlace = 'player' | 'lyrics' | 'both';

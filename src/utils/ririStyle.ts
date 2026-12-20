@@ -19,7 +19,7 @@
  *    the outro is the same played backwards
  *  - instrumental gaps: "." ".." "..." stepping every ~1.07 s in the lyric font
  */
-import type { LyricLine, LyricStyleConfig, RiriSettings } from '../types/studio';
+import type { LyricLine, LyricStyleConfig, RiriCaseDesign, RiriOrnament, RiriPlayerStyle, RiriSettings } from '../types/studio';
 import { wordFadeAlpha } from './wordFade';
 import {
   RIRI_CAM_DX,
@@ -47,6 +47,147 @@ export const RIRI_TEXT = { left: 242, em: 160, pitch: 178, baseline1: 622, maxRo
 export const RIRI_WM = { cx: 1695, cy: 527, em: 84, defaultSize: 28 };
 /** Default lyric size setting that maps to the measured 160 px em. */
 export const RIRI_DEFAULT_TEXT_SIZE = 70;
+
+// ---- CD case designs --------------------------------------------------------------------------
+
+export interface RiriCaseDesignInfo {
+  id: RiriCaseDesign;
+  label: string;
+  /** One line for the picker. */
+  hint: string;
+  /** The design's own accent colour (lights, neon, print), used when caseColor is ''. */
+  accent: string;
+  /** Extent of the drawn case / frame in design px (camera at rest), glow excluded. */
+  bounds: Box;
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Square clear case centred on the disc (the slim "square" jewel case of several references). */
+const SQUARE_CASE: Box = { x: 1008, y: 212, w: 650, h: 650 };
+
+/**
+ * The CD case designs, every one drawn procedurally around the same disc (centre 1333, 537; r 292)
+ * so the camera, spin and lyric layout work unchanged. Order = order in the picker.
+ */
+export const RIRI_CASE_DESIGNS: readonly RiriCaseDesignInfo[] = [
+  { id: 'chrome-mech', label: 'Chrome mech', hint: 'Machined gunmetal chassis, amber LED vent', accent: '#FFB21A', bounds: { x: 972, y: 210, w: 734, h: 656 } },
+  { id: 'ember', label: 'Ember acrylic', hint: 'Red acrylic frame, chrome flame ring, light bar', accent: '#FF4A1C', bounds: { x: 958, y: 214, w: 748, h: 652 } },
+  { id: 'gothic', label: 'Gothic clear', hint: 'Clear case, carved silver cross on black', accent: '#D9D9D9', bounds: SQUARE_CASE },
+  { id: 'sticker', label: 'Sticker bomb', hint: 'Marble disc, warning labels, tape, handwriting', accent: '#FFFFFF', bounds: { x: 990, y: 182, w: 706, h: 694 } },
+  { id: 'holo', label: 'Holo press', hint: 'Holographic silver disc, white insert, shrink wrap', accent: '#F4E04D', bounds: { x: 994, y: 222, w: 668, h: 630 } },
+  { id: 'hud', label: 'Neon HUD', hint: 'Blue sci-fi panel, etched disc, glowing arcs', accent: '#3FA9FF', bounds: { x: 984, y: 196, w: 726, h: 690 } },
+  { id: 'midnight', label: 'Midnight metal', hint: 'Brushed blue metal disc, bolted clear case', accent: '#4A7CC8', bounds: SQUARE_CASE },
+  { id: 'sakura', label: 'Sakura print', hint: 'Pink blossom print, crisp clear case, ribbon', accent: '#E88FB2', bounds: { x: 1008, y: 196, w: 666, h: 666 } },
+  { id: 'minidisc', label: 'MiniDisc', hint: 'Smoky MiniDisc shell, metal shutter, glow label', accent: '#9B6BFF', bounds: { x: 1010, y: 212, w: 646, h: 650 } },
+  { id: 'glitter', label: 'Black glitter', hint: 'Glitter disc, clear case, sparkle charms', accent: '#FFFFFF', bounds: SQUARE_CASE },
+];
+
+export const RIRI_CASE_IDS = RIRI_CASE_DESIGNS.map((d) => d.id) as readonly RiriCaseDesign[];
+export const RIRI_PLAYER_IDS: readonly RiriPlayerStyle[] = ['discman', 'jewel', ...RIRI_CASE_IDS];
+
+export function isRiriCaseDesign(p: unknown): p is RiriCaseDesign {
+  return RIRI_CASE_IDS.includes(p as RiriCaseDesign);
+}
+
+export function ririCaseDesign(id: RiriCaseDesign): RiriCaseDesignInfo {
+  return RIRI_CASE_DESIGNS.find((d) => d.id === id) ?? RIRI_CASE_DESIGNS[0];
+}
+
+/** Accent colour a case design draws with: the user's caseColor, else the design's own. */
+export function ririCaseAccent(s: Pick<RiriSettings, 'player' | 'caseColor'>): string {
+  if (/^#[0-9a-fA-F]{6}$/.test(s.caseColor)) return s.caseColor.toUpperCase();
+  return isRiriCaseDesign(s.player) ? ririCaseDesign(s.player).accent : '#FFFFFF';
+}
+
+/** Player artwork extents (design px), measured on the drawn art. */
+const PLAYER_BOUNDS: Record<'discman' | 'jewel', Box> = {
+  discman: { x: 1001, y: 230, w: 636, h: 625 },
+  jewel: { x: 996, y: 238, w: 650, h: 600 },
+};
+/** Ornament extents (design px). */
+const ORNAMENT_BOUNDS: Record<Exclude<RiriOrnament, 'none'>, Box> = {
+  ornate: { x: 990, y: 170, w: 640, h: 800 },
+  sleigh: { x: 985, y: 70, w: 670, h: 160 },
+  crown: { x: 1530, y: 120, w: 175, h: 165 },
+};
+
+function unionBox(a: Box, b: Box): Box {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+}
+
+/** Everything the group draws around the disc (player or case + ornament), design px at rest. */
+export function ririArtBounds(s: Pick<RiriSettings, 'player' | 'ornament'>): Box {
+  const base = isRiriCaseDesign(s.player) ? ririCaseDesign(s.player).bounds : PLAYER_BOUNDS[s.player === 'jewel' ? 'jewel' : 'discman'];
+  return s.ornament && s.ornament !== 'none' ? unionBox(base, ORNAMENT_BOUNDS[s.ornament]) : { ...base };
+}
+
+/** Clear space kept between the lyrics and the CD art (design px). */
+export const RIRI_TEXT_GAP = 72;
+
+/**
+ * The box the lyric block must stay inside (design px, before the portrait text offset): left of
+ * the art in landscape, under it when the layout is stacked. The watermark column beside the player
+ * on the lyric side is kept clear too.
+ */
+export function ririTextZone(
+  s: Pick<RiriSettings, 'player' | 'ornament' | 'wmPlace' | 'wmSide' | 'wmOrient'>,
+  portrait: boolean,
+  wmBeside = false
+): Box {
+  const b = ririArtBounds(s);
+  if (!portrait) {
+    let right = b.x - RIRI_TEXT_GAP;
+    if (wmBeside && s.wmPlace !== 'lyrics' && s.wmSide === 'left' && s.wmOrient === 'vertical') right -= 110;
+    const left = RIRI_TEXT.left;
+    return { x: left, y: 70, w: Math.max(240, right - left), h: RIRI_DESIGN_H - 140 };
+  }
+  // stacked: the design region is x 940..1780 and y 150..1554 (see ririLayout)
+  let top = b.y + b.h + RIRI_TEXT_GAP;
+  if (wmBeside && s.wmPlace !== 'lyrics' && s.wmSide === 'below') top += 70;
+  const left = RIRI_TEXT.left + RIRI_PORTRAIT_TEXT_DX;
+  return { x: left, y: top, w: 1780 - 40 - left, h: Math.max(200, 1554 - 30 - top) };
+}
+
+/** Portrait (stacked) offset of the lyric block in design px. */
+export const RIRI_PORTRAIT_TEXT_DX = 788;
+export const RIRI_PORTRAIT_TEXT_DY = 727;
+
+export interface RiriBlockFit {
+  /** Em scale (<= 1) so the block fits the zone. */
+  scale: number;
+  /** Vertical shift (design px) that keeps the block inside the zone. */
+  dy: number;
+}
+
+/**
+ * Fits a lyric block into the zone: `widest` is the widest row at the full em, `rows` the row count.
+ * The block is centred on `baseline1` (rows at `pitch`, cap height ~0.74 em, descenders ~0.24 em);
+ * it shrinks until it fits the zone's width and height, then shifts to stay inside it.
+ */
+export function ririFitBlock(zone: Box, widest: number, rows: number, em: number, pitch: number, baseline1: number): RiriBlockFit {
+  const asc = 0.76 * em;
+  const desc = 0.26 * em;
+  const hAt = (k: number) => (Math.max(1, rows) - 1) * pitch * k + (asc + desc) * k;
+  let scale = 1;
+  if (widest > zone.w) scale = Math.min(scale, zone.w / widest);
+  if (hAt(1) > zone.h) scale = Math.min(scale, zone.h / hAt(1));
+  scale = Math.max(0.12, scale);
+  const half = ((Math.max(1, rows) - 1) * pitch * scale) / 2;
+  const top = baseline1 - half - asc * scale;
+  const bottom = baseline1 + half + desc * scale;
+  let dy = 0;
+  if (top < zone.y) dy = zone.y - top;
+  else if (bottom > zone.y + zone.h) dy = zone.y + zone.h - bottom;
+  return { scale, dy };
+}
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -78,6 +219,7 @@ export const RIRI_DEFAULTS: RiriSettings = {
   wmEvery: 2,
   wmStart: 0,
   wmAnim: 'type',
+  caseColor: '',
 };
 
 /** Every riri setting key (all nested in the style's single `riri` field). */
@@ -96,7 +238,7 @@ export function ririSettings(style: Pick<LyricStyleConfig, 'riri'> | null | unde
   const legacy = r.camV !== RIRI_CAM_VERSION;
   return {
     camV: RIRI_CAM_VERSION,
-    player: pick(r.player, ['discman', 'jewel'] as const, D.player),
+    player: pick(r.player, RIRI_PLAYER_IDS, D.player),
     tint: pick(r.tint, ['none', 'purple', 'mono-red', 'gold', 'custom'] as const, D.tint),
     tintColor: typeof r.tintColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.tintColor) ? r.tintColor : D.tintColor,
     spinRpm: clampNum(r.spinRpm, 0, 40, D.spinRpm),
@@ -117,6 +259,7 @@ export function ririSettings(style: Pick<LyricStyleConfig, 'riri'> | null | unde
     wmEvery: Math.round(clampNum(r.wmEvery, 1, 6, D.wmEvery)),
     wmStart: Math.round(clampNum(r.wmStart, 0, 5, D.wmStart)),
     wmAnim: pick(r.wmAnim, ['type', 'fade'] as const, D.wmAnim),
+    caseColor: typeof r.caseColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.caseColor) ? r.caseColor.toUpperCase() : '',
   };
 }
 
@@ -333,21 +476,24 @@ export interface RiriWmAnchor {
  * at (1695, 527)). Left + vertical sits in the gap between the lyrics and the player, reading bottom
  * to top. Above / below always read horizontally (there is no room for a vertical column there).
  */
-export function ririPlayerWatermarkAnchor(side: RiriSettings['wmSide'], orient: RiriSettings['wmOrient']): RiriWmAnchor {
+export function ririPlayerWatermarkAnchor(side: RiriSettings['wmSide'], orient: RiriSettings['wmOrient'], art?: Box): RiriWmAnchor {
   const vertical = orient === 'vertical';
+  // wider case designs push the side columns out so the watermark never sits on the case
+  const leftX = art ? Math.min(946, art.x - 50) : 946;
+  const rightX = art ? Math.max(RIRI_WM.cx, art.x + art.w + 52) : RIRI_WM.cx;
   switch (side) {
     case 'left':
       return vertical
-        ? { x: 946, y: 543, rot: -Math.PI / 2, align: 'center', maxLen: 560, emK: 1 }
-        : { x: 975, y: 236, rot: 0, align: 'right', maxLen: 420, emK: 1 };
+        ? { x: leftX, y: 543, rot: -Math.PI / 2, align: 'center', maxLen: 560, emK: 1 }
+        : { x: leftX + 29, y: 236, rot: 0, align: 'right', maxLen: 420, emK: 1 };
     case 'above':
       return { x: 1320, y: 92, rot: 0, align: 'center', maxLen: 640, emK: 0.75 };
     case 'below':
       return { x: 1320, y: 1022, rot: 0, align: 'center', maxLen: 640, emK: 0.75 };
     default:
       return vertical
-        ? { x: RIRI_WM.cx, y: RIRI_WM.cy, rot: Math.PI / 2, align: 'center', maxLen: 600, emK: 1 }
-        : { x: 1662, y: RIRI_WM.cy, rot: 0, align: 'left', maxLen: 236, emK: 1 };
+        ? { x: rightX, y: RIRI_WM.cy, rot: Math.PI / 2, align: 'center', maxLen: 600, emK: 1 }
+        : { x: rightX - 33, y: RIRI_WM.cy, rot: 0, align: 'left', maxLen: 1898 - (rightX - 33), emK: 1 };
   }
 }
 
@@ -725,5 +871,5 @@ export function ririLayout(width: number, height: number): RiriLayout {
     return { s: sLand, ox, oy: (height - RIRI_DESIGN_H * sLand) / 2, textDX: 0, textDY: 0, portrait: false };
   }
   const top = (height - 1404 * sPort) / 2;
-  return { s: sPort, ox: width / 2 - 1360 * sPort, oy: top - 150 * sPort, textDX: 788, textDY: 727, portrait: true };
+  return { s: sPort, ox: width / 2 - 1360 * sPort, oy: top - 150 * sPort, textDX: RIRI_PORTRAIT_TEXT_DX, textDY: RIRI_PORTRAIT_TEXT_DY, portrait: true };
 }
