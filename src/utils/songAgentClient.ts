@@ -5,6 +5,7 @@
  */
 import type { LrclibPayload } from './syncPipeline';
 import { isNetworkFetchError, isRetryableHttpStatus } from './transcriptionPlan';
+import { describeVerification } from './songVerify';
 
 export interface SongCandidateSummary {
   id?: number;
@@ -26,7 +27,23 @@ export interface IdentifiedSong {
   usedWebSearch?: boolean;
   lrclib: (LrclibPayload & { id?: number; albumName?: string; duration?: number }) | null;
   candidates: SongCandidateSummary[];
+  /** Agent transcript (when not identified: after the grounded word-accuracy pass). */
   transcript: string;
+  /** Verified against a real source, or "not identified". */
+  verification: {
+    status: 'verified' | 'not_identified';
+    source?: 'LRCLIB' | 'lyrics.ovh';
+    title?: string;
+    artist?: string;
+    overlap?: number;
+    durationDelta?: number | null;
+    message: string;
+  };
+  /** Authoritative words of the verified song (null when not identified). */
+  verifiedLyrics: { source: string; plainLyrics: string; syncedLyrics: string | null } | null;
+  /** Web pages / databases the agent used. */
+  sources: string[];
+  correctionsApplied: number;
 }
 
 /** What the Studio shows under "AI: find song + sync" (kept on this device, per project). */
@@ -38,6 +55,8 @@ export interface SongMatchInfo {
   lyricScore: number | null;
   lrclibId?: number;
   hasSynced: boolean;
+  /** Which real source verified the song (LRCLIB / lyrics.ovh). */
+  verifiedSource?: string;
   /** Upload speed vs the original (1.25 = sped up 25 %), when LRCLIB timing could measure it. */
   speed?: number | null;
   anchoredLines?: number;
@@ -86,6 +105,8 @@ async function withRetries<T>(fn: () => Promise<T>): Promise<T> {
 export async function identifySong(params: {
   audio: Blob;
   durationSec: number;
+  /** Length of the whole upload when `audio` is only its first seconds (for the ±4 s check). */
+  fullDurationSec?: number;
   fileName?: string;
   titleHint?: string;
   artistHint?: string;
@@ -97,12 +118,13 @@ export async function identifySong(params: {
     form.append('audio', params.audio, params.fileName || 'track.wav');
     form.append('mimeType', params.audio.type || 'audio/wav');
     form.append('durationSec', String(params.durationSec));
+    if (params.fullDurationSec) form.append('fullDurationSec', String(params.fullDurationSec));
     if (params.fileName) form.append('fileName', params.fileName);
     if (params.titleHint) form.append('titleHint', params.titleHint);
     if (params.artistHint) form.append('artistHint', params.artistHint);
     if (params.languageHint) form.append('languageHint', params.languageHint);
     const attemptCtrl = new AbortController();
-    const timer = window.setTimeout(() => attemptCtrl.abort(), 35_000);
+    const timer = window.setTimeout(() => attemptCtrl.abort(), 75_000);
     const onParentAbort = () => attemptCtrl.abort();
     if (params.signal?.aborted) {
       window.clearTimeout(timer);
@@ -135,6 +157,13 @@ export async function identifySong(params: {
         lrclib: payload.lrclib || null,
         candidates: Array.isArray(payload.candidates) ? payload.candidates : [],
         transcript: typeof payload.transcript === 'string' ? payload.transcript : '',
+        verification:
+          payload.verification && payload.verification.status === 'verified' && payload.confirmed
+            ? payload.verification
+            : { status: 'not_identified', message: describeVerification(null) },
+        verifiedLyrics: payload.confirmed && payload.verifiedLyrics ? payload.verifiedLyrics : null,
+        sources: Array.isArray(payload.sources) ? payload.sources.filter((u) => typeof u === 'string') : [],
+        correctionsApplied: Number(payload.correctionsApplied) || 0,
       };
     } catch (err) {
       if (attemptCtrl.signal.aborted && !params.signal?.aborted) {

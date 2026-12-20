@@ -36,7 +36,7 @@ import type { StreamedLyricLine } from '../utils/songSearch';
 import { identifySong, saveSongMatch, type IdentifiedSong, type SongMatchInfo } from '../utils/songAgentClient';
 import { finalizeSyncedLines, type LrclibPayload } from '../utils/syncPipeline';
 import { loadSyncSettings, setAppliedRevealLead } from '../utils/syncSettings';
-import { describeSongMatch } from '../utils/lyricsAgent';
+import { describeVerification, snapLinesToVerifiedLyrics } from '../utils/songVerify';
 import { extractVideoContactSheets } from '../utils/videoFrameExtract';
 import {
   resolveReferenceLyrics,
@@ -376,6 +376,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         agentFound = await identifySong({
           audio: idBlob,
           durationSec: idClipEnd,
+          fullDurationSec: extracted.durationSec,
           fileName: selectedFile.name,
           titleHint: effectiveTitleHint || undefined,
           artistHint: effectiveArtistHint || undefined,
@@ -383,19 +384,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
-        const label = describeSongMatch({
-          title: agentFound.lrclib?.trackName || agentFound.song?.title,
-          artist: agentFound.lrclib?.artistName || agentFound.song?.artist,
-          lyricScore: agentFound.lyricScore,
-          confirmed: agentFound.confirmed,
-          hasSynced: Boolean(agentFound.lrclib?.syncedLyrics),
-        });
-        setSongFoundLabel(agentFound.song || agentFound.lrclib ? label : '');
-        updateStep(
-          'search',
-          agentFound.confirmed ? 'done' : 'skipped',
-          agentFound.confirmed ? `Found: ${label}` : 'Song not confirmed — syncing from what the AI hears'
-        );
+        // "Verified: Artist – Title (LRCLIB)" or "Not identified – transcribed from audio".
+        const label = describeVerification(agentFound.confirmed ? agentFound.verification : null);
+        setSongFoundLabel(label);
+        updateStep('search', agentFound.confirmed ? 'done' : 'skipped', label);
       } catch (idErr) {
         if (controller.signal.aborted) return;
         console.warn('Song agent identify step skipped:', idErr);
@@ -458,6 +450,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         if (formTitle) form.append('titleHint', formTitle);
         if (formArtist) form.append('artistHint', formArtist);
         if (agentLrclib?.id) form.append('lrclibId', String(agentLrclib.id));
+        // Never let the sync step adopt a song name nobody verified.
+        form.append('verifiedOnly', 'true');
         form.append('quality', loadSyncSettings().quality);
         if (languageHint.trim()) form.append('languageHint', languageHint.trim());
         if (includeExistingLyrics && resolvedRef.lyrics) {
@@ -738,10 +732,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
       if (controller.signal.aborted) return;
 
-      const mergedLines =
+      const alignedLines =
         chunkOutputs.length === 1
           ? (chunkOutputs[0].lines || []).slice(0, MAX_LYRIC_LINES)
           : mergeChunkTranscriptionLines(chunkOutputs, extracted.durationSec, MAX_LYRIC_LINES);
+      // Verified song: its real words replace misheard ones (same word count only, so every word
+      // keeps exactly the time the sync gave it).
+      const verifiedText = agentConfirmed ? agentFound?.verifiedLyrics?.plainLyrics || '' : '';
+      const mergedLines = verifiedText ? snapLinesToVerifiedLyrics(alignedLines, verifiedText).lines : alignedLines;
 
       const res = bestMeta || {};
       // AI agent, step 3+4: repair, then anchor lines on LRCLIB's human timestamps; the tempo of a
@@ -814,6 +812,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           lyricScore: agentFound.lyricScore,
           lrclibId: agentLrclib?.id,
           hasSynced: Boolean(agentLrclib?.syncedLyrics),
+          verifiedSource: agentConfirmed ? agentFound.verification.source : undefined,
           speed: finalized.report.speed ?? null,
           anchoredLines: finalized.report.lrcAnchoredLines,
           candidates: agentFound.candidates,
@@ -1077,10 +1076,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 data-testid="import-song-found"
                 className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-[11.5px] text-[var(--text-primary)]"
               >
-                <span className="text-[var(--text-muted)]">Song: </span>
                 {songFoundLabel}
                 <div className="text-[10.5px] text-[var(--text-muted)] mt-0.5">
-                  Wrong song? Fix it in the Studio with “AI: find song + sync”.
+                  {songFoundLabel.startsWith('Verified')
+                    ? 'Wrong song? Fix it in the Studio with “AI: find song + sync”.'
+                    : 'Know the song? Enter it in the Studio with “AI: find song + sync”.'}
                 </div>
               </div>
             )}

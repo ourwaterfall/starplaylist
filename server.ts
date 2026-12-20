@@ -24,8 +24,18 @@ import {
   parseSongHintFromFileName,
   type StreamedLyricLine,
 } from './src/utils/songSearch.ts';
-import { collectSongGuesses, rankLrclibCandidates } from './src/utils/lyricsAgent.ts';
 import { buildModelChain, withModelFallback } from './src/utils/modelFallback.ts';
+import {
+  applyGroundedCorrections,
+  describeVerification,
+  groundingSourceUrls,
+  parseCorrections,
+  parseGroundedIdentify,
+  verifyRealSong,
+  type FetchFn,
+  type GroundedIdentifyResult,
+  type SongIdCandidate,
+} from './src/utils/songVerify.ts';
 import {
   formatVideoReferenceLyrics,
   normalizeDetectedVideoLyrics,
@@ -1009,6 +1019,18 @@ function buildAlignmentPromptLines(params: {
 }
 
 /**
+ * verifiedOnly mode: the aligner's own guess at the song's title/artist is not verified, so it is
+ * removed unless it is the verified (or user-typed) name the client sent.
+ */
+function dropUnverifiedIdentity(parsed: unknown, verifiedTitle: string, verifiedArtist: string): void {
+  if (!parsed || typeof parsed !== 'object') return;
+  const p = parsed as { title?: string; artist?: string; isIdentified?: boolean };
+  p.title = verifiedTitle || '';
+  p.artist = verifiedArtist || '';
+  if (!verifiedTitle) p.isIdentified = false;
+}
+
+/**
  * After the identify+align pass: fetch LRCLIB synced lyrics (human line anchors, applied on the
  * client) and, in Precise mode, re-time every word with the indexed / chunked word-sync pass.
  */
@@ -1021,6 +1043,8 @@ async function finishWithLrclibAndWordSync(params: {
   durationSec: number;
   quality: 'fast' | 'precise';
   knownLrclib?: LrclibTrack | null;
+  /** false (verifiedOnly): never look up LRCLIB by a name the AI guessed. */
+  allowNameLookup?: boolean;
   onStage?: (label: string, progress: number) => void;
   onWordProgress?: (info: {
     done: number;
@@ -1043,7 +1067,7 @@ async function finishWithLrclibAndWordSync(params: {
   const artist = params.artistHint || (data.isIdentified ? String(data.artist || '') : '');
   const lrclibPromise = params.knownLrclib !== undefined && params.knownLrclib !== null
     ? Promise.resolve(params.knownLrclib)
-    : title
+    : title && params.allowNameLookup !== false
       ? runTimed(fetchLrclib(title, artist), 3000, null)
       : Promise.resolve(null);
 
@@ -1286,8 +1310,10 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     const fileName = String(req.body.fileName || file.originalname || 'track').slice(0, 200);
     const fileHints = parseSongHintFromFileName(fileName);
     const languageHint = String(req.body.languageHint || '').trim().slice(0, 64);
-    const titleHint = String(req.body.titleHint || '').trim().slice(0, 120) || fileHints.title;
-    const artistHint = String(req.body.artistHint || '').trim().slice(0, 120) || fileHints.artist;
+    // verifiedOnly: the find-song agent already checked the song; never adopt an unverified name.
+    const verifiedOnly = String(req.body.verifiedOnly || '') === 'true';
+    const titleHint = String(req.body.titleHint || '').trim().slice(0, 120) || (verifiedOnly ? '' : fileHints.title);
+    const artistHint = String(req.body.artistHint || '').trim().slice(0, 120) || (verifiedOnly ? '' : fileHints.artist);
     const existingLyrics = String(req.body.existingLyrics || '').trim().slice(0, 15000);
     const videoReferenceUsed = String(req.body.videoReferenceUsed || '') === 'true';
     const rawEnergyHints = String(req.body.energyHints || '').trim().slice(0, 64000);
@@ -1299,8 +1325,8 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     const unaryLrclibId = Number(req.body.lrclibId);
     const lrclibLookupPromise =
       Number.isInteger(unaryLrclibId) && unaryLrclibId > 0
-        ? runTimed(fetchLrclibById(unaryLrclibId).then((hit) => hit || (titleHint ? fetchLrclib(titleHint, artistHint) : null)), 4500, null)
-        : titleHint
+        ? runTimed(fetchLrclibById(unaryLrclibId).then((hit) => hit || (titleHint && !verifiedOnly ? fetchLrclib(titleHint, artistHint) : null)), 4500, null)
+        : titleHint && !verifiedOnly
           ? runTimed(fetchLrclib(titleHint, artistHint), 3500, null)
           : Promise.resolve(null);
     const itunesLookupPromise = titleHint ? runTimed(fetchItunesMetadata(titleHint, artistHint), 3500, null) : Promise.resolve(null);
@@ -1407,6 +1433,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       return;
     }
 
+    if (verifiedOnly) dropUnverifiedIdentity(parsed, titleHint, artistHint);
     const quality = readQuality(req.body.quality);
     const finished = await finishWithLrclibAndWordSync({
       parsed,
@@ -1417,6 +1444,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       durationSec,
       quality,
       knownLrclib: earlyLrclib,
+      allowNameLookup: !verifiedOnly,
     });
 
     res.json({
@@ -1451,8 +1479,10 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
   const fileName = String(req.body.fileName || file.originalname || 'track').slice(0, 200);
   const fileHints = parseSongHintFromFileName(fileName);
   const languageHint = String(req.body.languageHint || '').trim().slice(0, 64);
-  const titleHint = String(req.body.titleHint || '').trim().slice(0, 120) || fileHints.title;
-  const artistHint = String(req.body.artistHint || '').trim().slice(0, 120) || fileHints.artist;
+  // verifiedOnly: the find-song agent already checked the song; never adopt an unverified name.
+  const verifiedOnly = String(req.body.verifiedOnly || '') === 'true';
+  const titleHint = String(req.body.titleHint || '').trim().slice(0, 120) || (verifiedOnly ? '' : fileHints.title);
+  const artistHint = String(req.body.artistHint || '').trim().slice(0, 120) || (verifiedOnly ? '' : fileHints.artist);
   const existingLyrics = String(req.body.existingLyrics || '').trim().slice(0, 15000);
   const videoReferenceUsed = String(req.body.videoReferenceUsed || '') === 'true';
   const rawEnergyHints = String(req.body.energyHints || '').trim().slice(0, 64000);
@@ -1507,8 +1537,10 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     const fastLrclibPromise = Number.isInteger(streamLrclibId) && streamLrclibId > 0 || titleHint
       ? runTimed(
           Number.isInteger(streamLrclibId) && streamLrclibId > 0
-            ? fetchLrclibById(streamLrclibId).then((hit) => hit || (titleHint ? fetchLrclib(titleHint, artistHint) : null))
-            : fetchLrclib(titleHint, artistHint),
+            ? fetchLrclibById(streamLrclibId).then((hit) => hit || (titleHint && !verifiedOnly ? fetchLrclib(titleHint, artistHint) : null))
+            : verifiedOnly
+              ? Promise.resolve(null)
+              : fetchLrclib(titleHint, artistHint),
           4500,
           null
         ).then((hit) => {
@@ -1763,7 +1795,8 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         });
         if (fastNotes) {
           webVerifiedNotes = [webVerifiedNotes, fastNotes].filter(Boolean).join('\n');
-          const discovered = parseIdentifiedFromNotes(fastNotes);
+          // verifiedOnly: a name the web search guessed is not verified, so it is not adopted.
+          const discovered = verifiedOnly ? { title: '', artist: '' } : parseIdentifiedFromNotes(fastNotes);
           if (discovered.title && !resolvedTitle) resolvedTitle = discovered.title;
           if (discovered.artist && !resolvedArtist) resolvedArtist = discovered.artist;
           if (discovered.title && !earlyLrclib) {
@@ -1980,6 +2013,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       return;
     }
 
+    if (verifiedOnly) dropUnverifiedIdentity(parsed, resolvedTitle, resolvedArtist);
     // Backfill canonical title/artist from iTunes/LRCLIB if Gemini didn't identify it
     if (parsed && typeof parsed === 'object') {
       const pObj = parsed as { title?: string; artist?: string; album?: string; genre?: string; isIdentified?: boolean };
@@ -1999,6 +2033,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       durationSec,
       quality,
       knownLrclib: earlyLrclib,
+      allowNameLookup: !verifiedOnly,
       onStage: (label, progress) => sendEvent('stage', { step: 'align', status: 'active', label, progress }),
       onWordProgress: (info) => {
         const pct = Math.min(99, 86 + Math.round((info.done / Math.max(1, info.total)) * 13));
@@ -2088,43 +2123,6 @@ async function fetchLrclibById(id: number): Promise<LrclibTrack | null> {
   }
 }
 
-/** Every LRCLIB search hit for a guess (strict title+artist, then free text). Never throws. */
-async function searchLrclibCandidates(title: string, artist: string): Promise<LrclibTrack[]> {
-  const t = title.trim();
-  const a = artist.trim();
-  if (!t) return [];
-  const run = async (params: URLSearchParams): Promise<LrclibTrack[]> => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
-    try {
-      const resp = await fetch(`https://lrclib.net/api/search?${params.toString()}`, {
-        headers: { 'User-Agent': LRCLIB_UA, Accept: 'application/json' },
-        signal: controller.signal,
-      });
-      if (!resp.ok) return [];
-      const list = (await resp.json()) as LrclibTrack[];
-      return Array.isArray(list) ? list.slice(0, 12) : [];
-    } catch {
-      return [];
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-  const strict = new URLSearchParams({ track_name: t });
-  if (a) strict.set('artist_name', a);
-  const q = [t, a].filter(Boolean).join(' ');
-  const [x, y] = await Promise.all([run(strict), q.length >= 3 ? run(new URLSearchParams({ q })) : Promise.resolve([])]);
-  return [...x, ...y].map((c) => ({
-    id: c.id,
-    trackName: c.trackName,
-    artistName: c.artistName,
-    albumName: c.albumName,
-    duration: c.duration,
-    syncedLyrics: typeof c.syncedLyrics === 'string' ? c.syncedLyrics.slice(0, 60000) : null,
-    plainLyrics: typeof c.plainLyrics === 'string' ? c.plainLyrics.slice(0, 30000) : null,
-  }));
-}
-
 const SONG_ID_SCHEMA = {
   type: 'object',
   properties: {
@@ -2200,7 +2198,9 @@ async function geminiTranscribeVocals(base64Audio: string, mimeType: string, lan
           {
             type: 'text',
             text:
-              'Transcribe all sung lyrics from this song verbatim with clean line breaks matching sung phrases. ' +
+              'Transcribe the sung lyrics in this audio VERBATIM, word for word, exactly as they are sung, one sung phrase per line. ' +
+              'Write only words you actually hear: do not fill in, complete or "fix" lines from memory of a song you think this is, ' +
+              'and do not add titles, section labels or commentary. Write repeated lines every time they are sung. ' +
               'Ignore purely instrumental sections.' +
               (languageHint ? ` Primary language hint: ${languageHint}.` : ''),
           },
@@ -2217,47 +2217,128 @@ async function geminiTranscribeVocals(base64Audio: string, mimeType: string, lan
   }
 }
 
-/** Web search on the transcript when nothing else named the song. */
-async function webIdentifyFromLyrics(transcript: string): Promise<{ title: string; artist: string }> {
-  const snippet = buildLyricsSyncSnippet(transcript, 700);
-  if (!snippet) return { title: '', artist: '' };
-  try {
-    const interaction = await withModelFallback(HELIUM_MODELS, (model) =>
+/* ---------------- Grounded Gemini (Google Search) — suggestions only, verified below --------------- */
+
+type GroundedPart = { text: string } | { inlineData: { mimeType: string; data: string } };
+
+/**
+ * One Gemini call with Google Search grounding (`tools: [{ googleSearch: {} }]`, free tier).
+ * Same model chain / fallback as every other lyrics call. Returns the reply text and the grounding
+ * metadata (cited web pages + which parts of the reply they support).
+ */
+async function groundedGenerate(label: string, parts: GroundedPart[], timeoutMs: number) {
+  const resp = await withModelFallback(
+    HELIUM_MODELS,
+    (model) =>
       runTimedOrThrow(
-        ai.interactions.create({
+        ai.models.generateContent({
           model,
-          input: [
-            {
-              type: 'text',
-              text: [
-                'Which released song has these sung lyrics? Search the web. Reply in exactly two lines:',
-                'Title: <exact title or Unconfirmed>',
-                'Artist: <exact artist or Unconfirmed>',
-                `Lyrics:\n"""\n${snippet}\n"""`,
-              ].join('\n'),
-            },
-          ],
-          tools: [{ type: 'google_search' }],
-          generation_config: { thinking_level: 'low' },
-          store: false,
-        } as never),
-        10_000,
-        `Web identify (${model})`
-      ), 'Web identify');
-    return parseIdentifiedFromNotes(String((interaction as { output_text?: string }).output_text || ''));
+          contents: [{ role: 'user', parts }],
+          config: { tools: [{ googleSearch: {} }], temperature: 0.1 },
+        }),
+        timeoutMs,
+        `${label} (${model})`
+      ),
+    label
+  );
+  const meta = (resp.candidates?.[0]?.groundingMetadata || null) as Parameters<typeof groundingSourceUrls>[0];
+  return { text: String(resp.text || ''), meta };
+}
+
+const GROUNDED_ID_REPLY_FORMAT = [
+  'Reply with ONLY this JSON (no prose):',
+  '{"candidates":[{"title":"<exact released title>","artist":"<original artist>","confidence":<0..1>}],"heardLyrics":"<the first sung lines you hear, verbatim, one per line>"}',
+  'List at most 3 candidates, best first. Only list songs you confirmed exist with Google Search; never invent a title or artist.',
+  'If you cannot find the song, return "candidates":[].',
+].join('\n');
+
+/** Gemini listens to the audio and searches the web for which released song it is. */
+async function geminiGroundedIdentifyAudio(params: {
+  base64Audio: string;
+  mimeType: string;
+  titleHint: string;
+  artistHint: string;
+  fileName: string;
+}): Promise<GroundedIdentifyResult | null> {
+  const prompt = [
+    'Which released song is this? It may be a short clip, or a sped-up / slowed edit. Listen to the vocals,',
+    'then use Google Search on the exact sung words (and the hints below) to find the real song.',
+    params.titleHint ? `The user says the title is: "${params.titleHint}".` : '',
+    params.artistHint ? `The user says the artist is: "${params.artistHint}".` : '',
+    params.fileName ? `File name: "${params.fileName}".` : '',
+    GROUNDED_ID_REPLY_FORMAT,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  try {
+    const { text, meta } = await groundedGenerate(
+      'Grounded identify (audio)',
+      [{ inlineData: { mimeType: params.mimeType, data: params.base64Audio } }, { text: prompt }],
+      20_000
+    );
+    const parsed = parseGroundedIdentify(text, 'grounded-audio');
+    return { candidates: parsed.candidates, heardLyrics: parsed.heardLyrics, sourceUrls: groundingSourceUrls(meta) };
   } catch (err) {
-    console.warn('Web identify failed:', err instanceof Error ? err.message : String(err));
-    return { title: '', artist: '' };
+    console.warn('Grounded identify (audio) failed:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
+/** Web search on the transcribed words when no suggestion verified. */
+async function geminiGroundedIdentifyFromLyrics(snippet: string, hints: { fileName: string }): Promise<GroundedIdentifyResult | null> {
+  if (!snippet.trim()) return null;
+  const prompt = [
+    'Use Google Search to find which released song has these sung lyrics (they may contain a few mishearings).',
+    hints.fileName ? `File name (may be meaningless): "${hints.fileName}".` : '',
+    `Lyrics:\n"""\n${snippet}\n"""`,
+    GROUNDED_ID_REPLY_FORMAT,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  try {
+    const { text, meta } = await groundedGenerate('Grounded identify (lyrics)', [{ text: prompt }], 15_000);
+    const parsed = parseGroundedIdentify(text, 'grounded-lyrics');
+    return { candidates: parsed.candidates, sourceUrls: groundingSourceUrls(meta) };
+  } catch (err) {
+    console.warn('Grounded identify (lyrics) failed:', err instanceof Error ? err.message : String(err));
+    return null;
   }
 }
 
 /**
- * Step 1 + 2 of "AI: find song + sync": identify the song in the audio and find its real lyrics.
- *   - guesses: what the user typed > Gemini listening to the audio > file name > web search
- *   - LRCLIB candidates for every guess, ranked by how much of a Gemini transcript of the audio
- *     appears in their lyrics (so the right title with the wrong lyrics is rejected)
- * The client then times the confirmed lyrics against the audio (/api/refine-timing with lrclibId)
- * and anchors / tempo-scales them with LRCLIB's timestamps.
+ * Word accuracy when the song is NOT identified: search the web for the transcribed lines and fix
+ * misheard words only where a found page agrees (checked against Google's grounding supports).
+ */
+async function geminiGroundedCorrectTranscript(transcript: string): Promise<{ text: string; applied: number; sourceUrls: string[] }> {
+  const lines = transcript.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 80);
+  if (lines.length === 0) return { text: transcript, applied: 0, sourceUrls: [] };
+  const prompt = [
+    'These lines were transcribed from a song recording and may contain misheard words.',
+    'Use Google Search to look up the lines. For each line where a lyrics page you found shows the same line with',
+    'different words (a mishearing), give the correction exactly as written on that page.',
+    'Only correct misheard words; do not rewrite, complete, translate or reorder lines. If you found no page with the line, do not list it.',
+    'Reply with ONLY this JSON: {"corrections":[{"heard":"<line exactly as given below>","corrected":"<the line as written on the page>"}]}',
+    `Lines:\n"""\n${lines.join('\n')}\n"""`,
+  ].join('\n');
+  try {
+    const { text, meta } = await groundedGenerate('Grounded lyric check', [{ text: prompt }], 15_000);
+    const fixed = applyGroundedCorrections(transcript, parseCorrections(text), meta);
+    return { text: fixed.text, applied: fixed.applied, sourceUrls: groundingSourceUrls(meta) };
+  } catch (err) {
+    console.warn('Grounded lyric check failed:', err instanceof Error ? err.message : String(err));
+    return { text: transcript, applied: 0, sourceUrls: [] };
+  }
+}
+
+/**
+ * Step 1 + 2 of "AI: find song + sync": find the REAL song and its real lyrics.
+ *   1. Gemini with Google Search grounding listens to the audio and suggests songs (+ a verbatim
+ *      transcript runs in parallel).
+ *   2. A suggestion counts only when LRCLIB confirms it: duration within ±4 s of the upload AND the
+ *      transcribed words found in order in its lyrics (≥ 50 %). Top few suggestions are tried, then
+ *      a grounded web search on the transcribed words, then lyrics.ovh (text overlap only).
+ *   3. Nothing verified -> "song not identified": no title/lyrics are presented as the song, and the
+ *      transcript gets a grounded word-accuracy pass instead.
  */
 app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
   try {
@@ -2272,6 +2353,9 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
     }
     const fileName = String(req.body.fileName || file.originalname || '').slice(0, 200);
     const durationSec = Math.max(1, Math.min(7200, Number(req.body.durationSec) || 180));
+    // The clip sent may be only the first seconds; the duration check needs the whole upload's length.
+    const fullDurationRaw = Number(req.body.fullDurationSec);
+    const audioDurationSec = Number.isFinite(fullDurationRaw) && fullDurationRaw > 0 ? Math.min(7200, fullDurationRaw) : durationSec;
     const titleHint = String(req.body.titleHint || '').trim().slice(0, 160);
     const artistHint = String(req.body.artistHint || '').trim().slice(0, 160);
     const languageHint = String(req.body.languageHint || '').trim().slice(0, 64);
@@ -2279,80 +2363,91 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
     const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
     const base64Audio = file.buffer.toString('base64');
 
-    // Listen (identify) and transcribe in parallel; hint-based LRCLIB searches start right away.
-    const hintSearch = Promise.all([
-      titleHint ? searchLrclibCandidates(titleHint, artistHint) : Promise.resolve([] as LrclibTrack[]),
-      fileHints.title && fileHints.title !== titleHint ? searchLrclibCandidates(fileHints.title, fileHints.artist) : Promise.resolve([] as LrclibTrack[]),
+    // 1. Grounded listen + verbatim transcription in parallel.
+    const [grounded, transcriptRaw] = await Promise.all([
+      runTimed(geminiGroundedIdentifyAudio({ base64Audio, mimeType, titleHint, artistHint, fileName }), 22_000, null),
+      runTimed(geminiTranscribeVocals(base64Audio, mimeType, languageHint), 12_000, ''),
     ]);
-    const [heard, transcriptRaw] = await Promise.all([
-      runTimed(geminiIdentifySong({ base64Audio, mimeType, titleHint, artistHint, fileName }), 18000, null),
-      runTimed(geminiTranscribeVocals(base64Audio, mimeType, languageHint), 12000, ''),
-    ]);
-    const transcript = transcriptRaw || heard?.heardLyrics || '';
+    // If the grounded call failed (e.g. search tool unavailable), the plain listening pass still
+    // suggests a song, which must pass exactly the same verification.
+    const heard = grounded
+      ? null
+      : await runTimed(geminiIdentifySong({ base64Audio, mimeType, titleHint, artistHint, fileName }), 15_000, null);
+    const transcript = transcriptRaw || grounded?.heardLyrics || heard?.heardLyrics || '';
 
-    let guesses = collectSongGuesses([
-      { title: titleHint, artist: artistHint, source: 'user' },
-      heard && heard.confidence >= 0.3 ? { title: heard.title, artist: heard.artist, source: 'audio' } : null,
-      { title: fileHints.title, artist: fileHints.artist, source: 'filename' },
-    ]);
-    const [hintA, hintB] = await hintSearch;
-    const candidates: LrclibTrack[] = [...hintA, ...hintB];
-    const audioGuess = guesses.find((g) => g.source === 'audio');
-    if (audioGuess) candidates.push(...(await searchLrclibCandidates(audioGuess.title, audioGuess.artist)));
+    const suggestions: SongIdCandidate[] = [
+      titleHint ? { title: titleHint, artist: artistHint, confidence: 1, origin: 'user' } : null,
+      ...(grounded?.candidates || []),
+      heard && heard.title ? { title: heard.title, artist: heard.artist, confidence: heard.confidence, origin: 'audio' } : null,
+      fileHints.title ? { title: fileHints.title, artist: fileHints.artist, confidence: 0.3, origin: 'filename' } : null,
+    ].filter(Boolean) as SongIdCandidate[];
 
-    let ranked = rankLrclibCandidates({ candidates, guesses, transcript, clipDurationSec: durationSec });
-    let usedWeb = false;
-    if ((!ranked[0] || !ranked[0].confirmed) && transcript) {
-      // Nothing confirmed: ask the web which song has these lyrics, then search LRCLIB again.
-      const web = await runTimed(webIdentifyFromLyrics(transcript), 15000, { title: '', artist: '' });
-      if (web.title) {
-        usedWeb = true;
-        guesses = collectSongGuesses([...guesses, { ...web, source: 'web' }]);
-        candidates.push(...(await searchLrclibCandidates(web.title, web.artist)));
-        ranked = rankLrclibCandidates({ candidates, guesses, transcript, clipDurationSec: durationSec });
-      }
+    // 2. Verify against the free sources.
+    const verification = await verifyRealSong({
+      fetchFn: fetch as unknown as FetchFn,
+      audioDurationSec,
+      transcript,
+      suggestions,
+      sourceUrls: grounded?.sourceUrls || [],
+      identifyFromLyrics: (snippet) => geminiGroundedIdentifyFromLyrics(snippet, { fileName }),
+    });
+
+    // 3. Not identified: improve the transcript's words where a found web page agrees.
+    let outTranscript = transcript;
+    let correctionsApplied = 0;
+    let correctionSources: string[] = [];
+    if (verification.status !== 'verified' && transcript) {
+      const fixed = await runTimed(geminiGroundedCorrectTranscript(transcript), 16_000, { text: transcript, applied: 0, sourceUrls: [] });
+      outTranscript = fixed.text;
+      correctionsApplied = fixed.applied;
+      correctionSources = fixed.sourceUrls;
     }
 
-    const best = ranked[0] || null;
-    const topGuess = guesses[0] || null;
-    const song = best
-      ? {
-          title: best.candidate.trackName || topGuess?.title || '',
-          artist: best.candidate.artistName || topGuess?.artist || '',
-          album: best.candidate.albumName || '',
-          source: best.matchedSource || topGuess?.source || 'audio',
-        }
-      : topGuess
-        ? { title: topGuess.title, artist: topGuess.artist, album: '', source: topGuess.source }
-        : null;
+    const verified = verification.status === 'verified' ? verification : null;
+    const statusLine = describeVerification(verification);
+    console.log(`Identify song: ${statusLine}`);
+    const lrclib = verified?.lrclib || null;
 
     res.json({
-      song,
-      confirmed: Boolean(best?.confirmed),
-      lyricScore: best?.lyricScore ?? null,
+      // Only a verified song is ever returned as "the song".
+      song: verified ? { title: verified.title, artist: verified.artist, album: verified.album, source: verified.source } : null,
+      confirmed: Boolean(verified),
+      lyricScore: verified ? Number(verified.overlap.toFixed(3)) : null,
       tempoHint: heard?.tempo || 'normal',
-      usedWebSearch: usedWeb,
-      lrclib: best ? best.candidate : null,
-      candidates: ranked
-        .filter((r, i, all) => {
-          // Same song, same length = same choice for the user: list it once.
-          const key = (x: typeof r) =>
-            `${simpleNorm(x.candidate.trackName || '')}|${simpleNorm(x.candidate.artistName || '')}|${Math.round((x.candidate.duration || 0) / 4)}`;
-          return all.findIndex((o) => key(o) === key(r)) === i;
-        })
-        .slice(0, 6)
-        .map((r) => ({
-        id: r.candidate.id,
-        trackName: r.candidate.trackName,
-        artistName: r.candidate.artistName,
-        albumName: r.candidate.albumName,
-        duration: r.candidate.duration,
-        hasSynced: Boolean(r.candidate.syncedLyrics),
-        lyricScore: r.lyricScore,
-        score: r.score,
-        confirmed: r.confirmed,
-      })),
-      transcript: transcript.slice(0, 8000),
+      usedWebSearch: Boolean(grounded) || verification.sourceUrls.length > 0,
+      lrclib,
+      verification: verified
+        ? {
+            status: 'verified',
+            source: verified.source,
+            title: verified.title,
+            artist: verified.artist,
+            overlap: verified.overlap,
+            durationDelta: verified.durationDelta,
+            message: statusLine,
+          }
+        : { status: 'not_identified', message: statusLine, rejected: verification.status === 'not_identified' ? verification.rejected.slice(0, 8) : [] },
+      // Authoritative lyric text for the verified song (LRCLIB, or lyrics.ovh when it passed the overlap check).
+      verifiedLyrics: verified ? { source: verified.source, plainLyrics: verified.plainLyrics, syncedLyrics: verified.syncedLyrics } : null,
+      sources: [...verification.sourceUrls, ...correctionSources].filter((u, i, all) => all.indexOf(u) === i).slice(0, 12),
+      correctionsApplied,
+      // Only the verified LRCLIB track is offered; unverified guesses are never listed as matches.
+      candidates: lrclib
+        ? [
+            {
+              id: lrclib.id,
+              trackName: lrclib.trackName,
+              artistName: lrclib.artistName,
+              albumName: lrclib.albumName,
+              duration: lrclib.duration,
+              hasSynced: Boolean(lrclib.syncedLyrics),
+              lyricScore: verified ? verified.overlap : null,
+              score: 1,
+              confirmed: true,
+            },
+          ]
+        : [],
+      transcript: outTranscript.slice(0, 8000),
     });
   } catch (err) {
     const { status, message } = getReadableApiError(err);

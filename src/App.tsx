@@ -119,6 +119,7 @@ import {
   saveSongMatch,
   type SongMatchInfo,
 } from './utils/songAgentClient';
+import { describeVerification, snapLinesToVerifiedLyrics } from './utils/songVerify';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
 import { LyricsInspector } from './components/LyricsInspector';
@@ -2722,6 +2723,8 @@ export default function App() {
         let lrclib = found.lrclib;
         let confirmed = found.confirmed;
         let lyricScore = found.lyricScore;
+        let verifiedText = found.verifiedLyrics?.plainLyrics || '';
+        let verifiedSource = found.verification.source || (found.verifiedLyrics ? found.verifiedLyrics.source : undefined);
         if (override?.lrclibId) {
           // The user picked a specific match: use exactly that track.
           const picked = await fetchLrclibTrack(override.lrclibId);
@@ -2730,15 +2733,16 @@ export default function App() {
             const summary = found.candidates.find((c) => c.id === override.lrclibId);
             lyricScore = summary?.lyricScore ?? null;
             confirmed = true;
+            verifiedText = picked.plainLyrics || '';
+            verifiedSource = 'LRCLIB';
           }
         }
         const songTitle = lrclib?.trackName || found.song?.title || titleHint || activeProject.title;
         const songArtist = lrclib?.artistName || found.song?.artist || artistHint || activeProject.artist;
-        setSongAgentStage(
-          confirmed
-            ? `Found "${songTitle}"${songArtist ? ` by ${songArtist}` : ''}. Syncing every line…`
-            : 'Could not confirm the song; syncing from what the AI hears…'
+        const verificationLine = describeVerification(
+          confirmed ? { status: 'verified', title: songTitle, artist: songArtist, source: verifiedSource } : null
         );
+        setSongAgentStage(`${verificationLine}. Syncing every line…`);
 
         // 3: transcribe + align lines and words to the audio (stream with automatic retry + unary fallback)
         const buildAgentForm = () => {
@@ -2751,8 +2755,12 @@ export default function App() {
           if (confirmed && songArtist) form.append('artistHint', songArtist);
           if (confirmed && lrclib?.id) form.append('lrclibId', String(lrclib.id));
           if (activeProject.language) form.append('languageHint', activeProject.language);
-          // The agent already transcribed the audio: reuse it instead of transcribing twice.
-          if (found.transcript) form.append('existingLyrics', found.transcript.slice(0, 15000));
+          // Words: the verified song's real lyrics when found; otherwise the agent's own transcript
+          // (already web-checked for misheard words) instead of transcribing twice.
+          const wording = confirmed && verifiedText ? verifiedText : found.transcript;
+          if (wording) form.append('existingLyrics', wording.slice(0, 15000));
+          // Never let the sync step adopt a song name nobody verified.
+          form.append('verifiedOnly', 'true');
           if (audio.energyHints) form.append('energyHints', audio.energyHints);
           form.append('quality', loadSyncSettings().quality);
           return form;
@@ -2825,8 +2833,11 @@ export default function App() {
             throw streamErr;
           }
         }
-        const rawLines = env.result?.lines || [];
+        let rawLines = env.result?.lines || [];
         if (rawLines.length === 0) throw new Error('The AI could not hear any sung lyrics in this audio.');
+        // Verified song: its real words replace misheard ones (same word count only, so every
+        // word keeps exactly the time the sync gave it).
+        if (confirmed && verifiedText) rawLines = snapLinesToVerifiedLyrics(rawLines, verifiedText).lines;
 
         // 4: repair + LRCLIB anchors with tempo detection for sped-up / slowed edits
         setSongAgentStage('Anchoring lines to the real song timing…');
@@ -2860,6 +2871,7 @@ export default function App() {
           lyricScore,
           lrclibId: lrclib?.id,
           hasSynced: Boolean(lrclib?.syncedLyrics),
+          verifiedSource: confirmed ? verifiedSource : undefined,
           speed: finalized.report.speed ?? null,
           anchoredLines: finalized.report.lrcAnchoredLines,
           candidates: found.candidates,
@@ -2868,9 +2880,9 @@ export default function App() {
         saveSongMatch(projectId, info);
         setSongMatch(info);
         showToast(
-          confirmed
-            ? `Synced "${info.title}" · ${finalized.lines.length} lines${finalized.report.lrcAnchoredLines ? ` · ${finalized.report.lrcAnchoredLines} on LRCLIB timing` : ''}`
-            : `Synced ${finalized.lines.length} lines (song not confirmed — check the match)`
+          `${verificationLine} · ${finalized.lines.length} lines${
+            confirmed && finalized.report.lrcAnchoredLines ? ` · ${finalized.report.lrcAnchoredLines} on LRCLIB timing` : ''
+          }`
         );
       } catch (err) {
         showToast(formatFetchErrorMessage(err, 'song agent'), 'error');
