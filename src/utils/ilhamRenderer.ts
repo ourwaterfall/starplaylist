@@ -38,6 +38,8 @@ import { ARIAL_STACK, formatCanvasFontStack } from './fonts';
 import { canvasFilterSupported, type PreparedPhoto } from './photoBackdrop';
 import { constrainCover } from './coverFit';
 import { drawStyleWatermark } from './watermark';
+import { drawRidgesInGlyphs } from './fractalRidges';
+import { ilhamFxSettings } from './ilhamFx';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import type { WatermarkInkBounds } from './lyrics';
 
@@ -546,8 +548,12 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
     const exitE = phrase.exitT > 0 ? smoothstep(0, 1, phrase.exitT) : 0;
     const blockScale = 1 + 0.025 * exitE;
 
-    // Draw into the glitch layer only while a shouted word tears; otherwise straight to the frame.
-    const useLayer = glitch > 0.04 && exitE === 0;
+    // Draw into the text layer while a shouted word tears or the Fractal Ridges are on (they are
+    // drawn inside the letters there); otherwise straight to the frame.
+    const tearing = glitch > 0.04 && exitE === 0;
+    const ridges = ilhamFxSettings(style).fractal;
+    const ridgesOn = ridges.enabled && ridges.opacity > 0;
+    const useLayer = tearing || ridgesOn;
     let target = ctx;
     if (useLayer) {
       if (!glitchLayer) glitchLayer = makeCanvas(width, height);
@@ -572,6 +578,10 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
 
     let mainTop = height;
     let mainBottom = 0;
+    let inkLeft = width;
+    let inkRight = 0;
+    let inkTop = height;
+    let inkBottom = 0;
     visRows.forEach((row, rIdx) => {
       const visIdx = row.tokenIdx.filter((i) => tokens[i].start <= t);
       if (visIdx.length === 0) return;
@@ -591,6 +601,10 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
       const rowW = lerp(wPrev, wNow, easeOutCubic(lastAge / 0.12));
       let x = width / 2 - rowW / 2;
       const y = top + rIdx * pitch;
+      inkLeft = Math.min(inkLeft, x);
+      inkRight = Math.max(inkRight, x + rowW);
+      inkTop = Math.min(inkTop, y - pitch / 2);
+      inkBottom = Math.max(inkBottom, y + pitch / 2);
       if (!row.bracket) {
         mainTop = Math.min(mainTop, y - pitch / 2);
         mainBottom = Math.max(mainBottom, y + pitch / 2);
@@ -625,7 +639,25 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
       followPoint = pp ? { x: lerp(pp.x, np.x, k), y: lerp(pp.y, np.y, k) } : np;
     }
 
-    if (useLayer && glitchLayer && target !== ctx) {
+    if (useLayer && glitchLayer && target !== ctx && ridgesOn && inkRight > inkLeft) {
+      // Fractal Ridges inside the letters: the same field, settings and controls as ilham v2.
+      const cx = width / 2;
+      const cy = centerY;
+      const l = cx + (inkLeft - cx) * blockScale;
+      const r = cx + (inkRight - cx) * blockScale;
+      const tp = cy + (inkTop - cy) * blockScale;
+      const bt = cy + (inkBottom - cy) * blockScale;
+      const pad = fontPx * 0.6;
+      try {
+        drawRidgesInGlyphs(target, l - pad, tp - pad * 0.5, r - l + pad * 2, bt - tp + pad, height, t, ridges, 1, fontPx * 0.045);
+      } catch {
+        // ridges must never cost the frame
+      }
+    }
+
+    if (useLayer && glitchLayer && target !== ctx && !tearing) {
+      ctx.drawImage(glitchLayer, 0, 0);
+    } else if (useLayer && glitchLayer && target !== ctx) {
       // Toned-down shouted-word glitch: a few thin bands slide sideways and settle back.
       const bandTop = Math.max(0, Math.floor(mainBottom > mainTop ? mainTop : top - pitch / 2));
       const bandBottom = Math.min(height, Math.ceil(mainBottom > mainTop ? mainBottom : top + nVis * pitch));

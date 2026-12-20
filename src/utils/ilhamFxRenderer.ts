@@ -53,7 +53,7 @@ import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { applyTextCase } from './lyrics';
 import { formatCanvasFontStack, isFontFamilyAvailable } from './fonts';
 import { gifFrameAt, gifFramesFor, previewVideoFor } from './movingBackdrop';
-import { renderFractalRidges, type FractalRidgesSettings } from './fractalRidges';
+import { drawRidgesInGlyphs, renderFractalRidges, ridgeComposite } from './fractalRidges';
 import {
   ilhamV2Accent,
   ilhamV2AccentRow,
@@ -795,8 +795,10 @@ function renderV1Text(
       const wAge = t - toks[wi].start;
       const look = bottomRow ? v1BottomWordLook(wAge) : v1TopWordLook(wAge);
       if (look.alpha > 0.003) {
-        // The colour row's own fill stays a little deeper than the accent: the fractal ridges light it up.
-        const col = bottomRow ? mixRgb(deep, accent, look.color * (s.fractal.enabled ? 0.42 : 1)) : mixRgb(accent, textC, look.color);
+        // With additive ridges the colour row's fill stays a little deeper so the crests light it up;
+        // the auto-contrast / difference ridges read on the full accent.
+        const addRidges = s.fractal.enabled && (s.fractal.blend === 'add' || s.fractal.blend === 'screen');
+        const col = bottomRow ? mixRgb(deep, accent, look.color * (addRidges ? 0.42 : 1)) : mixRgb(accent, textC, look.color);
         const a = look.alpha * exitAlpha;
         const blurPx = look.blur * px * 0.05;
         // text
@@ -855,42 +857,6 @@ function renderV1Text(
         }
       }
       r2.restore();
-    }
-    // Fractal Ridges (Alight Motion ridges2) inside the colour row's glyphs.
-    const fr = s.fractal;
-    if (fr.enabled && fr.opacity > 0) {
-      const pad = px * 0.35;
-      const bx = Math.max(0, Math.floor(rb.left - pad));
-      const by = Math.max(0, Math.floor(rb.top - capH * 0.35));
-      const bw = Math.min(W, Math.ceil(rb.right + pad)) - bx;
-      const bh = Math.min(H, Math.ceil(rb.bottom + capH * 0.35)) - by;
-      const noise = bw > 2 && bh > 2 ? renderFractalRidges(bx, by, bw, bh, H, t, fr) : null;
-      const M = noise ? layer('fx-ridges-mask', bw, bh) : null;
-      const m = M?.getContext('2d');
-      if (noise && M && m) {
-        m.setTransform(1, 0, 0, 1, 0, 0);
-        m.globalCompositeOperation = 'copy';
-        m.globalAlpha = 1;
-        m.drawImage(noise, 0, 0, bw, bh);
-        // multiply by the text layer's alpha: only inside the glyphs
-        m.globalCompositeOperation = 'destination-in';
-        m.drawImage(R2, bx, by, bw, bh, 0, 0, bw, bh);
-        m.globalCompositeOperation = 'source-over';
-        r2.save();
-        r2.globalCompositeOperation = fr.blend === 'add' ? 'lighter' : fr.blend === 'normal' ? 'source-atop' : fr.blend;
-        r2.globalAlpha = clamp01(fr.opacity / 100);
-        r2.drawImage(M, bx, by);
-        // Crest bloom: a soft copy of the masked crests added on top so the white streaks shine
-        // (they stay readable even on thin strokes and small text). Same field, so it moves with them.
-        if (fr.blend === 'add' || fr.blend === 'screen') {
-          r2.filter = `blur(${Math.max(1, px * 0.045).toFixed(2)}px)`;
-          r2.globalAlpha = clamp01(fr.opacity / 100) * 0.65;
-          r2.globalCompositeOperation = 'lighter';
-          r2.drawImage(M, bx, by);
-          r2.filter = 'none';
-        }
-        r2.restore();
-      }
     }
     T.drawImage(R2, 0, 0);
   }
@@ -1088,37 +1054,6 @@ function renderStacked(
     bottom: cy + (bx.bottom - cy) * zoom,
   });
   const fbox = zmap(box);
-
-  // ilham v2: Fractal Ridges through the front lyrics (the references' thin flowing hairlines).
-  if (il2 && s.fractal.enabled && s.fractal.opacity > 0 && fbox.right > fbox.left) {
-    const zpx = px * zoom;
-    const fx0 = Math.max(0, Math.floor(fbox.left - zpx * 0.4));
-    const fy0 = Math.max(0, Math.floor(fbox.top - zpx * 0.5));
-    const fw = Math.min(W, Math.ceil(fbox.right + zpx * 0.4)) - fx0;
-    const fh = Math.min(H, Math.ceil(fbox.bottom + zpx * 0.35)) - fy0;
-    if (fw > 2 && fh > 2) {
-      // a finer field than the big copy's: front glyphs are ~1/2.6 the size
-      const fr = s.fractal;
-      const noise = renderFractalRidges(fx0, fy0, fw, fh, H, t, fr);
-      const M = noise ? layer('fx-il2-front-ridges', fw, fh) : null;
-      const m = M?.getContext('2d');
-      if (noise && M && m) {
-        m.setTransform(1, 0, 0, 1, 0, 0);
-        m.globalCompositeOperation = 'copy';
-        m.globalAlpha = 1;
-        m.drawImage(noise, 0, 0, fw, fh);
-        m.globalCompositeOperation = 'destination-in';
-        m.drawImage(T.canvas, fx0, fy0, fw, fh, 0, 0, fw, fh);
-        m.globalCompositeOperation = 'source-over';
-        T.save();
-        T.setTransform(1, 0, 0, 1, 0, 0);
-        T.globalCompositeOperation = ridgeComposite(s.fractal.blend);
-        T.globalAlpha = clamp01(s.fractal.opacity / 100) * exitAlpha;
-        T.drawImage(M, fx0, fy0);
-        T.restore();
-      }
-    }
-  }
 
   // ilham v2 seam tears: along a jagged seam the letters on one side slip by a couple of pixels
   // (the references' broken "ÉTERNEL" / "LUNGS" strokes). Driven by the Warp slider.
@@ -1321,9 +1256,6 @@ function drawBounce(
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
-function ridgeComposite(blend: FractalRidgesSettings['blend']): GlobalCompositeOperation {
-  return blend === 'add' ? 'lighter' : blend === 'normal' ? 'source-atop' : blend;
-}
 
 /**
  * ilham v2's whole-frame wave warp (references: the entire picture, HUD and lyrics alike, bends in
@@ -1677,6 +1609,20 @@ export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
   const fade = o.clipFades ? fxIntroFade(t) * (o.durationSec && o.durationSec > 1 ? clamp01((o.durationSec - t) / 0.5) : 1) : 1;
   const glow = textGlowSettings(s, v2, riri ? 'riri' : il2 ? 'ilham2' : 'v1');
   applyDeepGlowToCanvas(ctx, W, H, S, glow, { glowSource: G, blackFlashAlpha: 1 - fade });
+
+  // Fractal Ridges (ilham v1 glow + ilham v2, the same field and settings as plain ilham v1): flowing
+  // lines inside the finished letters, after the bounce / sway / tilt / roll / float and after the
+  // glow, so the dancing text moves through them and the glow never washes them out. Masked by the
+  // text layer (it already carries the phrase fade).
+  if ((il2 || !riri) && block && s.fractal.enabled && s.fractal.opacity > 0) {
+    const fpx = H * V1_FONT_H * Math.max(0.4, Math.min(1.8, (style.normalTextSize ?? 70) / 70));
+    const pad = H * 0.09;
+    try {
+      drawRidgesInGlyphs(ctx, block.left - pad, block.top - pad, block.right - block.left + pad * 2, block.bottom - block.top + pad * 2, H, t, s.fractal, fade, fpx * 0.045, T);
+    } catch {
+      // ridges must never cost the frame
+    }
+  }
 
   if ((style.watermarkText ?? '').trim()) {
     ctx.save();
