@@ -229,14 +229,26 @@ export function mergeChunkTranscriptionLines(
     words?: Array<{ text: string; start: number; end: number }>;
   }> = [];
 
+  // Index in `merged` where each chunk's own lines begin: a line can only be a seam duplicate of
+  // a line from an EARLIER chunk. Two lines of the same chunk are two sung lines, even when the
+  // words repeat ("I want it" / "I want it, I want it" in a hook).
+  let prevChunk: AudioChunkSpec | null = null;
   for (const { chunk, lines } of chunkOutputs) {
     const offset = chunk.startSec;
+    const chunkFirstIdx = merged.length;
+    // The audio both chunks heard (with a little slack for lines cut at the edge).
+    const seamLo = chunk.startSec - 1;
+    const seamHi = prevChunk ? prevChunk.endSec + 1 : -Infinity;
+    let lastLocalEnd = 0;
     for (const raw of lines || []) {
       const text = String(raw.text || '').replace(/\s+/g, ' ').trim();
       if (!text) continue;
-      const localStart = Number(raw.start);
-      const localEnd = Number(raw.end);
-      if (!Number.isFinite(localStart) || !Number.isFinite(localEnd)) continue;
+      let localStart = Number(raw.start);
+      let localEnd = Number(raw.end);
+      // A line with no usable time is still a sung line: put it right after the previous one.
+      if (!Number.isFinite(localStart)) localStart = lastLocalEnd + 0.05;
+      if (!Number.isFinite(localEnd) || localEnd <= localStart) localEnd = localStart + Math.max(0.8, text.split(' ').length * 0.3);
+      lastLocalEnd = localEnd;
 
       const globalStart = Math.max(0, Math.min(safeDuration - 0.1, localStart + offset));
       const globalEnd = Math.max(globalStart + 0.15, Math.min(safeDuration, localEnd + offset));
@@ -249,7 +261,9 @@ export function mergeChunkTranscriptionLines(
       // The same sung line heard by both chunks at a seam (often cut short by one chunk's edge):
       // keep one copy, preferring the more complete wording.
       let dupIdx = -1;
-      for (let m = merged.length - 1; m >= 0 && m >= merged.length - 4; m--) {
+      const inSeam = chunk.index > 0 && globalStart <= seamHi && globalEnd >= seamLo;
+      for (let m = chunkFirstIdx - 1; inSeam && m >= 0 && m >= chunkFirstIdx - 6; m--) {
+        if (merged[m].end < seamLo - 2) break;
         if (isSeamDuplicate(merged[m], { text, start: globalStart, end: globalEnd })) {
           dupIdx = m;
           break;
@@ -263,10 +277,12 @@ export function mergeChunkTranscriptionLines(
             .map((w) => {
               const ws = Number(w.start);
               const we = Number(w.end);
+              // A word without a time keeps NaN (not stacked on the line start, where it would be
+              // crushed to nothing); the normaliser places it between its timed neighbours.
               return {
                 text: String(w.text || '').trim(),
-                start: Number.isFinite(ws) ? Number(Math.max(globalStart, Math.min(globalEnd, ws + offset)).toFixed(3)) : globalStart,
-                end: Number.isFinite(we) ? Number(Math.max(globalStart, Math.min(globalEnd, we + offset)).toFixed(3)) : globalEnd,
+                start: Number.isFinite(ws) ? Number(Math.max(globalStart, Math.min(globalEnd, ws + offset)).toFixed(3)) : NaN,
+                end: Number.isFinite(we) ? Number(Math.max(globalStart, Math.min(globalEnd, we + offset)).toFixed(3)) : NaN,
               };
             })
             .filter((w) => w.text.length > 0)
@@ -282,6 +298,7 @@ export function mergeChunkTranscriptionLines(
       if (dupIdx >= 0) merged[dupIdx] = entry;
       else merged.push(entry);
     }
+    prevChunk = chunk;
   }
 
   merged.sort((a, b) => a.start - b.start);

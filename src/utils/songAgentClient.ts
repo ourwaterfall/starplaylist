@@ -27,6 +27,8 @@ export interface IdentifiedSong {
   lrclib: (LrclibPayload & { id?: number; albumName?: string; duration?: number }) | null;
   candidates: SongCandidateSummary[];
   transcript: string;
+  /** True only when `transcript` is a full transcription of the upload (not a few heard lines). */
+  transcriptComplete: boolean;
 }
 
 /** What the Studio shows under "AI: find song + sync" (kept on this device, per project). */
@@ -135,6 +137,7 @@ export async function identifySong(params: {
         lrclib: payload.lrclib || null,
         candidates: Array.isArray(payload.candidates) ? payload.candidates : [],
         transcript: typeof payload.transcript === 'string' ? payload.transcript : '',
+        transcriptComplete: payload.transcriptComplete === true,
       };
     } catch (err) {
       if (attemptCtrl.signal.aborted && !params.signal?.aborted) {
