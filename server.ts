@@ -26,6 +26,12 @@ import {
 } from './src/utils/songSearch.ts';
 import { collectSongGuesses, rankLrclibCandidates } from './src/utils/lyricsAgent.ts';
 import { buildModelChain, withModelFallback } from './src/utils/modelFallback.ts';
+import {
+  formatVideoReferenceLyrics,
+  normalizeDetectedVideoLyrics,
+  parseSafeFrameDataUrl,
+  shouldUseVideoLyricsAsReference,
+} from './src/utils/videoLyricsDetect.ts';
 
 dotenv.config();
 
@@ -57,17 +63,23 @@ const PUBLIC_MEDIA_DIR = path.resolve(__dirname, '.cadence-media');
 fs.mkdirSync(PUBLIC_MEDIA_DIR, { recursive: true });
 const MEDIA_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
-// Shared Gemini client for structured alignment & song identification
+// Shared Gemini client for structured alignment & song identification.
+// Disable SDK internal 5x/60s retry backoff so our own fallback chain switches immediately
+// to gemini-3.5-flash-lite on 429/503/timeout instead of stalling past proxy timeouts.
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   httpOptions: {
     headers: {
       'User-Agent': 'aistudio-build',
     },
+    timeout: 45_000,
+    retryOptions: {
+      attempts: 1,
+    },
   },
 });
 
-// Dedicated v1beta client for gemini-3.5-transcribe
+// Dedicated v1beta client for gemini-3.5-transcribe (optional fast verbatim draft pass).
 const audioAi = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   apiVersion: 'v1beta',
@@ -75,13 +87,18 @@ const audioAi = new GoogleGenAI({
     headers: {
       'User-Agent': 'aistudio-build',
     },
+    timeout: 18_000,
+    retryOptions: {
+      attempts: 1,
+    },
   },
 });
 
-// Model chains for lyrics work: the configured model first, Gemini 3.8 Flash as the last resort
-// when it is unavailable (404 not found, 429 quota, 500/503 overloaded). See src/utils/modelFallback.ts.
+// Model chains for lyrics work: primary model first, fast Gemini 3.5 Flash Lite immediately on
+// 404/429/500/503/timeout. Stage 1 transcribe only tries gemini-3.5-transcribe so any timeout
+// skips straight to direct multimodal listening with HELIUM_MODELS.
 const HELIUM_MODELS = buildModelChain('gemini-helium');
-const TRANSCRIBE_MODELS = buildModelChain('gemini-3.5-transcribe');
+const TRANSCRIBE_MODELS = ['gemini-3.5-transcribe'];
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -362,25 +379,26 @@ function postProcessAlignedResult(raw: unknown, durationSec: number) {
 
 /* ------------------------------ Sampling settings & fallbacks ------------------------------ */
 
-// Deterministic timing: temperature 0 (+ fixed seed). Override with SYNC_TEMPERATURE; set it to
-// "default" to send no temperature at all. If the API rejects the field we retry without it.
+// Only send temperature/seed when explicitly opted in via SYNC_TEMPERATURE (Interactions API
+// deprecates sampling overrides on Gemini Helium / Flash models).
 const SYNC_TEMPERATURE_RAW = process.env.SYNC_TEMPERATURE;
 const SYNC_TEMPERATURE: number | null =
-  SYNC_TEMPERATURE_RAW === undefined ? 0 : SYNC_TEMPERATURE_RAW === 'default' ? null : Number(SYNC_TEMPERATURE_RAW);
+  SYNC_TEMPERATURE_RAW === undefined || SYNC_TEMPERATURE_RAW === 'default'
+    ? null
+    : Number(SYNC_TEMPERATURE_RAW);
 
 function syncGenerationConfig(thinking: 'low' | 'medium' | 'high') {
   return {
     thinking_level: thinking,
-    seed: 7,
-    ...(SYNC_TEMPERATURE !== null && Number.isFinite(SYNC_TEMPERATURE) ? { temperature: SYNC_TEMPERATURE } : {}),
+    ...(SYNC_TEMPERATURE !== null && Number.isFinite(SYNC_TEMPERATURE) ? { temperature: SYNC_TEMPERATURE, seed: 7 } : {}),
   };
 }
 
 type SyncGenConfig = ReturnType<typeof syncGenerationConfig>;
 
 /**
- * Run a Gemini call with deterministic sampling; if the model refuses temperature/seed
- * (temperature is deprecated on the interactions API), retry once without them.
+ * Run a Gemini call with the configured generation_config; if the model rejects optional
+ * sampling overrides (400 INVALID_ARGUMENT), retry once with just thinking_level.
  */
 async function withSamplingFallback<T>(
   thinking: 'low' | 'medium' | 'high',
@@ -391,7 +409,10 @@ async function withSamplingFallback<T>(
     return await make(cfg);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/temperature|seed|generation_config|INVALID_ARGUMENT|\b400\b/i.test(msg)) {
+    if (
+      SYNC_TEMPERATURE !== null &&
+      /temperature|seed|generation_config|INVALID_ARGUMENT|\b400\b/i.test(msg)
+    ) {
       console.warn('Retrying Gemini call without temperature/seed:', msg.slice(0, 160));
       return await make({ thinking_level: thinking });
     }
@@ -438,6 +459,20 @@ async function runTimed<T>(promise: Promise<T>, timeoutMs: number, fallback: T):
       promise,
       new Promise<T>((resolve) => {
         timer = setTimeout(() => resolve(fallback), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function runTimedOrThrow<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs);
       }),
     ]);
   } finally {
@@ -777,9 +812,16 @@ async function geminiWordSync(params: {
   };
 }
 
-/** runWithRetry on each model of the chain, moving to the next model only when one is unavailable. */
+/** Try each model in the chain; fail fast to the next model on error, retrying only the last model once. */
 async function retryWithFallback<T>(chain: string[], label: string, make: (model: string) => Promise<T>): Promise<T> {
-  return withModelFallback(chain, (model) => runWithRetry(() => make(model)), label);
+  return withModelFallback(
+    chain,
+    (model) => {
+      const isLast = model === chain[chain.length - 1];
+      return runWithRetry(() => make(model), isLast ? 2 : 1);
+    },
+    label
+  );
 }
 
 async function runWithRetry<T>(fn: () => Promise<T>, attempts = 2): Promise<T> {
@@ -790,9 +832,9 @@ async function runWithRetry<T>(fn: () => Promise<T>, attempts = 2): Promise<T> {
     } catch (err) {
       lastError = err;
       const msg = err instanceof Error ? err.message : '';
-      const retryable = /503|500|429|timeout|temporar|overloaded/i.test(msg);
+      const retryable = /503|500|502|504|429|timeout|timed? ?out|temporar|overloaded/i.test(msg);
       if (!retryable || i === attempts - 1) throw err;
-      await new Promise((resolve) => setTimeout(resolve, 900 * (i + 1)));
+      await new Promise((resolve) => setTimeout(resolve, 600 * (i + 1)));
     }
   }
   throw lastError;
@@ -919,6 +961,7 @@ function buildAlignmentPromptLines(params: {
   verbatimTranscript: string;
   webVerifiedNotes?: string;
   officialLyrics?: string;
+  videoReferenceUsed?: boolean;
 }): string[] {
   const {
     durationSec,
@@ -930,6 +973,7 @@ function buildAlignmentPromptLines(params: {
     verbatimTranscript,
     webVerifiedNotes,
     officialLyrics,
+    videoReferenceUsed,
   } = params;
 
   return [
@@ -946,7 +990,9 @@ function buildAlignmentPromptLines(params: {
       ? `\nOfficial lyrics from LRCLIB (human-made; spellings to prefer, but only lines actually sung in THIS clip, in the order heard):\n"""\n${officialLyrics.slice(0, 6000)}\n"""`
       : '',
     verbatimTranscript
-      ? `\nVerbatim vocal transcript from this exact audio:\n"""\n${verbatimTranscript}\n"""\nReconcile minor mishearings against the web-verified lyrics if provided, while strictly honoring every sung word, ad-lib, repeated hook, or skipped verse in the audio.`
+      ? videoReferenceUsed
+        ? `\nOn-screen lyrics automatically read from the imported video (high-accuracy wording reference):\n"""\n${verbatimTranscript}\n"""\nUse these on-screen video lyrics as your primary wording and spelling reference, while listening closely to the vocals to fix any minor OCR typos, restore any repeated/skipped/ad-lib lines actually sung in the audio, and lock EVERY word precisely to the sung audio timestamps.`
+        : `\nVerbatim vocal transcript from this exact audio:\n"""\n${verbatimTranscript}\n"""\nReconcile minor mishearings against the web-verified lyrics if provided, while strictly honoring every sung word, ad-lib, repeated hook, or skipped verse in the audio.`
       : '\nListen closely to transcribe every sung lyric line accurately, including repeated choruses, ad-libs, contractions, and vocal hooks.',
     '\nTiming rules (karaoke grade — every number is checked against the waveform):',
     `1. All times are SECONDS measured from the first sample of THIS audio file (not the original full song), with millisecond precision (3 decimals, e.g. 12.345), strictly between 0.000 and ${durationSec.toFixed(3)}.`,
@@ -1029,6 +1075,198 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY) });
 });
 
+const VIDEO_LYRICS_DETECT_SCHEMA = {
+  type: 'object',
+  properties: {
+    hasOnScreenLyrics: {
+      type: 'boolean',
+      description: 'True ONLY if multiple actual sung lyric lines/captions appear on screen across the video frames (not just watermarks, usernames, UI chrome, or a single title card).',
+    },
+    confidence: {
+      type: 'number',
+      description: '0..1 confidence that the extracted text represents real sung lyrics displayed in the video.',
+    },
+    detectedTitle: {
+      type: 'string',
+      description: 'Song title shown on screen if clearly visible, otherwise empty string.',
+    },
+    detectedArtist: {
+      type: 'string',
+      description: 'Artist name shown on screen if clearly visible, otherwise empty string.',
+    },
+    reason: {
+      type: 'string',
+      description: 'Short 1-sentence explanation of what text was or was not seen.',
+    },
+    lines: {
+      type: 'array',
+      description: 'Distinct sung lyric lines visible across the tiles, in chronological order.',
+      items: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: 'Exact lyric line read from the frame (exclude watermarks, handles, UI labels).' },
+          approxTimeSec: { type: 'number', description: 'Timestamp in seconds shown in the top-left badge of the tile where this lyric first appears.' },
+        },
+        required: ['text', 'approxTimeSec'],
+      },
+    },
+  },
+  required: ['hasOnScreenLyrics', 'confidence', 'detectedTitle', 'detectedArtist', 'reason', 'lines'],
+} as const;
+
+const VISION_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium'];
+
+// Detect burned-in / on-screen lyrics in compact 2x2 video contact sheets
+app.post('/api/detect-video-lyrics', express.json({ limit: '6mb' }), async (req, res) => {
+  try {
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+      return;
+    }
+
+    const rawFrames = Array.isArray(req.body?.frames) ? req.body.frames : [];
+    const durationSec = Math.max(1, Math.min(7200, Number(req.body?.durationSec) || 60));
+    const languageHint = String(req.body?.languageHint || '').trim().slice(0, 64);
+
+    if (rawFrames.length === 0) {
+      res.json({
+        hasOnScreenLyrics: false,
+        confidence: 0,
+        detectedTitle: '',
+        detectedArtist: '',
+        reason: 'No video frames provided.',
+        lines: [],
+        referenceText: '',
+      });
+      return;
+    }
+
+    const limitedFrames = rawFrames.slice(0, 10);
+    const inputParts: Array<Record<string, unknown>> = [];
+    const sheetDescriptions: string[] = [];
+    let totalBase64Chars = 0;
+
+    for (let i = 0; i < limitedFrames.length; i++) {
+      const f = limitedFrames[i] as { dataUrl?: unknown; times?: unknown };
+      const parsed = parseSafeFrameDataUrl(String(f?.dataUrl || ''));
+      if (!parsed) continue;
+      totalBase64Chars += parsed.data.length;
+      if (totalBase64Chars > 5_000_000) break;
+
+      const timesList = Array.isArray(f?.times)
+        ? f.times.map((t) => Number(t)).filter((n) => Number.isFinite(n)).map((n) => `${n.toFixed(1)}s`).join(', ')
+        : '';
+      sheetDescriptions.push(`Sheet ${inputParts.length + 1}: tiles at [${timesList || 'labeled in image'}]`);
+      inputParts.push({
+        type: 'image',
+        data: parsed.data,
+        mime_type: parsed.mimeType,
+      });
+    }
+
+    if (inputParts.length === 0) {
+      res.json({
+        hasOnScreenLyrics: false,
+        confidence: 0,
+        detectedTitle: '',
+        detectedArtist: '',
+        reason: 'No readable JPEG/WebP frames found.',
+        lines: [],
+        referenceText: '',
+      });
+      return;
+    }
+
+    inputParts.push({
+      type: 'text',
+      text: [
+        `These ${inputParts.length} images are 2x2 contact sheets of chronological frames sampled from a ${durationSec.toFixed(1)}-second video.`,
+        'Each tile has its exact video timestamp in the top-left corner badge.',
+        ...sheetDescriptions,
+        languageHint ? `Expected language hint: "${languageHint}".` : '',
+        '',
+        'Task: Determine if this video displays burned-in / on-screen song LYRICS (captions, karaoke text, kinetic typography).',
+        'Rules:',
+        '1. IGNORE social handles (@user), watermarks, logos, timestamps, "Subscribe / Like / Follow", or software credits.',
+        '2. A single static song title card or artist name is NOT on-screen lyrics — set hasOnScreenLyrics=false (though you may still fill detectedTitle/detectedArtist).',
+        '3. If real sung lyrics appear on screen and change across frames, set hasOnScreenLyrics=true and transcribe EVERY distinct sung lyric line verbatim in chronological order, using the tile timestamp badge for approxTimeSec.',
+        '4. Preserve punctuation, casing, slang, contractions, and original language accurately.',
+        '5. If the same line stays on screen across consecutive tiles, list it only once at its first appearance. Keep repeated choruses that reappear later in the video.',
+        '6. If a line animates word-by-word across consecutive tiles, output the complete line once.',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    });
+
+    const interaction = await withModelFallback(
+      VISION_MODELS,
+      (model) =>
+        runTimedOrThrow(
+          ai.interactions.create({
+            model,
+            system_instruction:
+              'You are a careful video OCR assistant specializing in lyric videos. Distinguish true changing song lyrics from watermarks, titles, or UI clutter. Always output strict JSON matching the schema.',
+            input: inputParts as never,
+            generation_config: { thinking_level: 'low' },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: VIDEO_LYRICS_DETECT_SCHEMA,
+            },
+            store: false,
+          } as never),
+          16_000,
+          `Video lyrics detect (${model})`
+        ),
+      'Video lyrics detect'
+    );
+
+    const rawText = (interaction as { output_text?: string }).output_text || '';
+    let parsed: {
+      hasOnScreenLyrics?: boolean;
+      confidence?: number;
+      detectedTitle?: string;
+      detectedArtist?: string;
+      reason?: string;
+      lines?: Array<{ text?: unknown; approxTimeSec?: unknown }>;
+    } = {};
+    try {
+      parsed = JSON.parse(sanitizeJsonString(rawText));
+    } catch {
+      parsed = {};
+    }
+
+    const lines = normalizeDetectedVideoLyrics(parsed.lines, durationSec);
+    const confidence = Math.max(0, Math.min(1, Number(parsed.confidence) || 0));
+    const hasOnScreenLyrics = shouldUseVideoLyricsAsReference({
+      hasOnScreenLyrics: Boolean(parsed.hasOnScreenLyrics),
+      confidence,
+      lines,
+    });
+
+    res.json({
+      hasOnScreenLyrics,
+      confidence,
+      detectedTitle: String(parsed.detectedTitle || '').trim().slice(0, 140),
+      detectedArtist: String(parsed.detectedArtist || '').trim().slice(0, 140),
+      reason: String(parsed.reason || '').trim().slice(0, 240),
+      lines: hasOnScreenLyrics ? lines : [],
+      referenceText: hasOnScreenLyrics ? formatVideoReferenceLyrics(lines) : '',
+    });
+  } catch (err) {
+    console.warn('Video lyrics detect skipped:', err instanceof Error ? err.message : String(err));
+    res.json({
+      hasOnScreenLyrics: false,
+      confidence: 0,
+      detectedTitle: '',
+      detectedArtist: '',
+      reason: 'Could not scan video frames; falling back to audio transcription.',
+      lines: [],
+      referenceText: '',
+    });
+  }
+});
+
 app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
   try {
     if (!process.env.GEMINI_API_KEY) {
@@ -1051,7 +1289,8 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     const titleHint = String(req.body.titleHint || '').trim().slice(0, 120) || fileHints.title;
     const artistHint = String(req.body.artistHint || '').trim().slice(0, 120) || fileHints.artist;
     const existingLyrics = String(req.body.existingLyrics || '').trim().slice(0, 15000);
-    const rawEnergyHints = String(req.body.energyHints || '').trim().slice(0, 4800);
+    const videoReferenceUsed = String(req.body.videoReferenceUsed || '') === 'true';
+    const rawEnergyHints = String(req.body.energyHints || '').trim().slice(0, 64000);
     const energySummaryText = buildEnergySummaryText(rawEnergyHints, durationSec);
     const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
     const base64Audio = file.buffer.toString('base64');
@@ -1068,29 +1307,37 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
 
     // Stage 1: High-accuracy verbatim transcript pass with gemini-3.5-transcribe (v1beta)
     let verbatimTranscript = existingLyrics;
-    let stageUsed = existingLyrics ? 'user_lyrics_plus_alignment' : 'gemini_helium_direct';
+    let stageUsed = existingLyrics
+      ? videoReferenceUsed
+        ? 'video_lyrics_ref_plus_alignment'
+        : 'user_lyrics_plus_alignment'
+      : 'gemini_helium_direct';
 
     if (!verbatimTranscript) {
       try {
-        const transcribeInteraction = await withModelFallback(TRANSCRIBE_MODELS, (model) => audioAi.interactions.create({
-          model,
-          input: [
-            {
-              type: 'audio',
-              data: base64Audio,
-              mime_type: mimeType,
-            },
-            {
-              type: 'text',
-              text:
-                'Transcribe all sung lyrics from this song verbatim with clean line breaks matching sung phrases. ' +
-                'Ignore purely instrumental sections unless vocals are present. Preserve repeated choruses accurately.' +
-                (languageHint ? ` Primary language hint: ${languageHint}.` : ''),
-            },
-          ],
-          store: false,
-        }), 'Transcribe');
-        const text = transcribeInteraction.output_text?.trim();
+        const transcribeInteraction = await runTimed(
+          withModelFallback(TRANSCRIBE_MODELS, (model) => audioAi.interactions.create({
+            model,
+            input: [
+              {
+                type: 'audio',
+                data: base64Audio,
+                mime_type: mimeType,
+              },
+              {
+                type: 'text',
+                text:
+                  'Transcribe all sung lyrics from this song verbatim with clean line breaks matching sung phrases. ' +
+                  'Ignore purely instrumental sections unless vocals are present. Preserve repeated choruses accurately.' +
+                  (languageHint ? ` Primary language hint: ${languageHint}.` : ''),
+              },
+            ],
+            store: false,
+          }), 'Transcribe'),
+          14000,
+          null
+        );
+        const text = transcribeInteraction?.output_text?.trim();
         if (text && text.length > 0) {
           verbatimTranscript = text;
           stageUsed = 'two_stage_transcribe_plus_alignment';
@@ -1113,6 +1360,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       energySummaryText,
       verbatimTranscript,
       officialLyrics: earlyLrclib?.plainLyrics || undefined,
+      videoReferenceUsed,
     });
 
     const alignmentInteraction = await retryWithFallback(HELIUM_MODELS, 'Lyrics alignment', (model) =>
@@ -1206,7 +1454,8 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
   const titleHint = String(req.body.titleHint || '').trim().slice(0, 120) || fileHints.title;
   const artistHint = String(req.body.artistHint || '').trim().slice(0, 120) || fileHints.artist;
   const existingLyrics = String(req.body.existingLyrics || '').trim().slice(0, 15000);
-  const rawEnergyHints = String(req.body.energyHints || '').trim().slice(0, 4800);
+  const videoReferenceUsed = String(req.body.videoReferenceUsed || '') === 'true';
+  const rawEnergyHints = String(req.body.energyHints || '').trim().slice(0, 64000);
   const energySummaryText = buildEnergySummaryText(rawEnergyHints, durationSec);
   const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
   const base64Audio = file.buffer.toString('base64');
@@ -1215,16 +1464,24 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders?.();
 
   let clientClosed = false;
-  const heartbeatTimer = setInterval(() => {
-    if (!clientClosed && !res.writableEnded) {
-      res.write(': keepalive\n\n');
+  const safeWrite = (chunk: string) => {
+    if (clientClosed || res.writableEnded || res.destroyed) return;
+    try {
+      res.write(chunk);
+    } catch {
+      clientClosed = true;
     }
-  }, 8000);
+  };
+
+  const heartbeatTimer = setInterval(() => {
+    safeWrite(': keepalive\n\n');
+  }, 5000);
 
   res.on('close', () => {
     if (!res.writableEnded) {
@@ -1233,13 +1490,10 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     clearInterval(heartbeatTimer);
   });
 
-  if (!clientClosed && !res.writableEnded) {
-    res.write(': stream-open\n\n');
-  }
+  safeWrite(': stream-open\n\n');
 
   const sendEvent = (eventType: string, payload: Record<string, unknown>) => {
-    if (clientClosed || res.writableEnded) return;
-    res.write(`event: ${eventType}\ndata: ${JSON.stringify(payload)}\n\n`);
+    safeWrite(`event: ${eventType}\ndata: ${JSON.stringify(payload)}\n\n`);
   };
 
   const seenUrls = new Map<string, SearchSource>();
@@ -1291,13 +1545,19 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
 
     // Stage 1: Verbatim vocal transcription with free-tier gemini-3.5-transcribe (v1beta)
     let verbatimTranscript = existingLyrics;
-    let stageUsed = existingLyrics ? 'user_lyrics_agent_alignment' : 'helium_agent_direct';
+    let stageUsed = existingLyrics
+      ? videoReferenceUsed
+        ? 'video_lyrics_ref_agent_alignment'
+        : 'user_lyrics_agent_alignment'
+      : 'helium_agent_direct';
 
     if (existingLyrics) {
       sendEvent('stage', {
         step: 'transcribe',
         status: 'done',
-        label: 'Using your provided lyrics as reference',
+        label: videoReferenceUsed
+          ? 'Using on-screen video lyrics as reference'
+          : 'Using your provided lyrics as reference',
         progress: 40,
       });
     } else {
@@ -1328,7 +1588,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
           ],
           store: false,
           }), 'Stream transcribe'),
-          24000,
+          12000,
           null
         );
         const text = transcribeInteraction?.output_text?.trim();
@@ -1407,6 +1667,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         progress: 52,
       });
       const snippet = buildLyricsSyncSnippet(verbatimTranscript, 1200);
+      let searchStopped = false;
       const runFastWebSearch = async () => {
         const searchPromptLines = [
           'Identify this song FAST and verify key lyric corrections.',
@@ -1444,7 +1705,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
 
         const searchTextParts: string[] = [];
         for await (const event of searchStream) {
-          if (clientClosed) break;
+          if (clientClosed || searchStopped) break;
           const ev = event as unknown as Record<string, unknown>;
           const evType = ev.event_type;
 
@@ -1496,8 +1757,10 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       };
 
       try {
-        // Hard 12s cap ensures web search NEVER stalls for >1 minute
-        const fastNotes = await runTimed(runFastWebSearch(), 12000, '');
+        // Hard 10s cap ensures web search NEVER stalls for >1 minute
+        const fastNotes = await runTimed(runFastWebSearch(), 10000, '').finally(() => {
+          searchStopped = true;
+        });
         if (fastNotes) {
           webVerifiedNotes = [webVerifiedNotes, fastNotes].filter(Boolean).join('\n');
           const discovered = parseIdentifiedFromNotes(fastNotes);
@@ -1586,35 +1849,42 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       verbatimTranscript,
       webVerifiedNotes,
       officialLyrics: earlyLrclib?.plainLyrics || undefined,
+      videoReferenceUsed,
     });
 
     const alignStream = await retryWithFallback(HELIUM_MODELS, 'Stream alignment', (model) =>
-      withSamplingFallback('medium', (generation_config) => ai.interactions.create({
-        model,
-        system_instruction:
-          'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
-          'Your word-level timestamps are famous for zero drift and exact syllable onset synchronization against the raw audio waveform and vocal-band phrase markers. ' +
-          'Always respond with valid JSON conforming strictly to the provided schema.',
-        input: [
-          {
-            type: 'audio',
-            data: base64Audio,
-            mime_type: mimeType,
-          },
-          {
-            type: 'text',
-            text: alignPromptLines.join('\n'),
-          },
-        ],
-        generation_config,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: LYRICS_ALIGNMENT_SCHEMA,
-        },
-        stream: true,
-        store: false,
-      }))
+      withSamplingFallback('medium', (generation_config) =>
+        runTimedOrThrow(
+          ai.interactions.create({
+            model,
+            system_instruction:
+              'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
+              'Your word-level timestamps are famous for zero drift and exact syllable onset synchronization against the raw audio waveform and vocal-band phrase markers. ' +
+              'Always respond with valid JSON conforming strictly to the provided schema.',
+            input: [
+              {
+                type: 'audio',
+                data: base64Audio,
+                mime_type: mimeType,
+              },
+              {
+                type: 'text',
+                text: alignPromptLines.join('\n'),
+              },
+            ],
+            generation_config,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: LYRICS_ALIGNMENT_SCHEMA,
+            },
+            stream: true,
+            store: false,
+          }),
+          24_000,
+          `Stream alignment (${model})`
+        )
+      )
     );
 
     const outputParts: string[] = [];
@@ -1876,28 +2146,33 @@ async function geminiIdentifySong(params: {
   fileName: string;
 }): Promise<{ title: string; artist: string; confidence: number; tempo: string; heardLyrics: string } | null> {
   try {
-    const interaction = await withModelFallback(HELIUM_MODELS, (model) => ai.interactions.create({
-      model,
-      input: [
-        { type: 'audio', data: params.base64Audio, mime_type: params.mimeType },
-        {
-          type: 'text',
-          text: [
-            'Identify the song in this audio. It may be a sped-up, nightcore, slowed or pitched edit of a released song, or a short clip from the middle of it.',
-            'Name the ORIGINAL song and its original artist. Do not invent: if you do not recognise it, return empty title and artist with low confidence.',
-            params.titleHint ? `The user says the title is: "${params.titleHint}".` : '',
-            params.artistHint ? `The user says the artist is: "${params.artistHint}".` : '',
-            params.fileName ? `File name: "${params.fileName}".` : '',
-            'Also write down the first sung lines you hear, verbatim.',
-          ]
-            .filter(Boolean)
-            .join('\n'),
-        },
-      ],
-      generation_config: { thinking_level: 'low' },
-      response_format: { type: 'text', mime_type: 'application/json', schema: SONG_ID_SCHEMA },
-      store: false,
-    } as never), 'Song identify');
+    const interaction = await withModelFallback(HELIUM_MODELS, (model) =>
+      runTimedOrThrow(
+        ai.interactions.create({
+          model,
+          input: [
+            { type: 'audio', data: params.base64Audio, mime_type: params.mimeType },
+            {
+              type: 'text',
+              text: [
+                'Identify the song in this audio. It may be a sped-up, nightcore, slowed or pitched edit of a released song, or a short clip from the middle of it.',
+                'Name the ORIGINAL song and its original artist. Do not invent: if you do not recognise it, return empty title and artist with low confidence.',
+                params.titleHint ? `The user says the title is: "${params.titleHint}".` : '',
+                params.artistHint ? `The user says the artist is: "${params.artistHint}".` : '',
+                params.fileName ? `File name: "${params.fileName}".` : '',
+                'Also write down the first sung lines you hear, verbatim.',
+              ]
+                .filter(Boolean)
+                .join('\n'),
+            },
+          ],
+          generation_config: { thinking_level: 'low' },
+          response_format: { type: 'text', mime_type: 'application/json', schema: SONG_ID_SCHEMA },
+          store: false,
+        } as never),
+        12_000,
+        `Song identify (${model})`
+      ), 'Song identify');
     const raw = (interaction as { output_text?: string }).output_text;
     if (!raw) return null;
     const j = JSON.parse(sanitizeJsonString(raw)) as Record<string, unknown>;
@@ -1917,21 +2192,25 @@ async function geminiIdentifySong(params: {
 /** Verbatim transcript of the sung vocals (the same transcribe model the import stream uses). */
 async function geminiTranscribeVocals(base64Audio: string, mimeType: string, languageHint: string): Promise<string> {
   try {
-    const out = await withModelFallback(TRANSCRIBE_MODELS, (model) => audioAi.interactions.create({
-      model,
-      input: [
-        { type: 'audio', data: base64Audio, mime_type: mimeType },
-        {
-          type: 'text',
-          text:
-            'Transcribe all sung lyrics from this song verbatim with clean line breaks matching sung phrases. ' +
-            'Ignore purely instrumental sections.' +
-            (languageHint ? ` Primary language hint: ${languageHint}.` : ''),
-        },
-      ],
-      store: false,
-    } as never), 'Agent transcribe');
-    return String((out as { output_text?: string }).output_text || '').trim();
+    const out = await runTimed(
+      withModelFallback(TRANSCRIBE_MODELS, (model) => audioAi.interactions.create({
+        model,
+        input: [
+          { type: 'audio', data: base64Audio, mime_type: mimeType },
+          {
+            type: 'text',
+            text:
+              'Transcribe all sung lyrics from this song verbatim with clean line breaks matching sung phrases. ' +
+              'Ignore purely instrumental sections.' +
+              (languageHint ? ` Primary language hint: ${languageHint}.` : ''),
+          },
+        ],
+        store: false,
+      } as never), 'Agent transcribe'),
+      10_000,
+      null
+    );
+    return String((out as { output_text?: string } | null)?.output_text || '').trim();
   } catch (err) {
     console.warn('Agent transcription failed:', err instanceof Error ? err.message : String(err));
     return '';
@@ -1943,23 +2222,28 @@ async function webIdentifyFromLyrics(transcript: string): Promise<{ title: strin
   const snippet = buildLyricsSyncSnippet(transcript, 700);
   if (!snippet) return { title: '', artist: '' };
   try {
-    const interaction = await withModelFallback(HELIUM_MODELS, (model) => ai.interactions.create({
-      model,
-      input: [
-        {
-          type: 'text',
-          text: [
-            'Which released song has these sung lyrics? Search the web. Reply in exactly two lines:',
-            'Title: <exact title or Unconfirmed>',
-            'Artist: <exact artist or Unconfirmed>',
-            `Lyrics:\n"""\n${snippet}\n"""`,
-          ].join('\n'),
-        },
-      ],
-      tools: [{ type: 'google_search' }],
-      generation_config: { thinking_level: 'low' },
-      store: false,
-    } as never), 'Web identify');
+    const interaction = await withModelFallback(HELIUM_MODELS, (model) =>
+      runTimedOrThrow(
+        ai.interactions.create({
+          model,
+          input: [
+            {
+              type: 'text',
+              text: [
+                'Which released song has these sung lyrics? Search the web. Reply in exactly two lines:',
+                'Title: <exact title or Unconfirmed>',
+                'Artist: <exact artist or Unconfirmed>',
+                `Lyrics:\n"""\n${snippet}\n"""`,
+              ].join('\n'),
+            },
+          ],
+          tools: [{ type: 'google_search' }],
+          generation_config: { thinking_level: 'low' },
+          store: false,
+        } as never),
+        10_000,
+        `Web identify (${model})`
+      ), 'Web identify');
     return parseIdentifiedFromNotes(String((interaction as { output_text?: string }).output_text || ''));
   } catch (err) {
     console.warn('Web identify failed:', err instanceof Error ? err.message : String(err));
@@ -2001,8 +2285,8 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
       fileHints.title && fileHints.title !== titleHint ? searchLrclibCandidates(fileHints.title, fileHints.artist) : Promise.resolve([] as LrclibTrack[]),
     ]);
     const [heard, transcriptRaw] = await Promise.all([
-      runTimed(geminiIdentifySong({ base64Audio, mimeType, titleHint, artistHint, fileName }), 30000, null),
-      runTimed(geminiTranscribeVocals(base64Audio, mimeType, languageHint), 30000, ''),
+      runTimed(geminiIdentifySong({ base64Audio, mimeType, titleHint, artistHint, fileName }), 18000, null),
+      runTimed(geminiTranscribeVocals(base64Audio, mimeType, languageHint), 12000, ''),
     ]);
     const transcript = transcriptRaw || heard?.heardLyrics || '';
 
@@ -2388,14 +2672,18 @@ app.all('/api/*', (_req, res) => {
 
 // Express error handler (handles multer & middleware errors cleanly as JSON)
 app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  if (res.headersSent) return;
-  if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'LIMIT_FILE_SIZE') {
+  if (res.headersSent || res.writableEnded) return;
+  if (err instanceof multer.MulterError) {
     const isMediaRoute = req.path.startsWith('/api/public-media');
-    res.status(413).json({
-      error: isMediaRoute
-        ? 'Song media file exceeds 80 MB limit.'
-        : 'Audio payload exceeds 28 MB. Please trim the track or upload a compressed MP3/M4A file.',
-    });
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      res.status(413).json({
+        error: isMediaRoute
+          ? 'Song media file exceeds 80 MB limit.'
+          : 'Audio payload exceeds 28 MB. Please trim the track or upload a compressed MP3/M4A file.',
+      });
+      return;
+    }
+    res.status(400).json({ error: `Upload error: ${err.message}` });
     return;
   }
   const message = err instanceof Error ? err.message : 'Unexpected server error.';
@@ -2420,9 +2708,13 @@ async function start() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Cadence server listening on http://localhost:${PORT}`);
   });
+  // Keep sockets open longer than reverse proxies (Cloud Run / Envoy) to avoid 5s ECONNRESET races
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 300_000;
 }
 
 start().catch((err) => {

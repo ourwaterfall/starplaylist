@@ -101,32 +101,50 @@ export async function identifySong(params: {
     if (params.titleHint) form.append('titleHint', params.titleHint);
     if (params.artistHint) form.append('artistHint', params.artistHint);
     if (params.languageHint) form.append('languageHint', params.languageHint);
-    const resp = await fetch('/api/identify-song', {
-      method: 'POST',
-      headers: { Accept: 'application/json' },
-      body: form,
-      signal: params.signal,
-    });
-    const ct = (resp.headers.get('content-type') || '').toLowerCase();
-    if (ct.includes('text/html')) {
-      throw new Error('Your session returned a web page instead of the song agent. Please refresh and try again.');
+    const attemptCtrl = new AbortController();
+    const timer = window.setTimeout(() => attemptCtrl.abort(), 35_000);
+    const onParentAbort = () => attemptCtrl.abort();
+    if (params.signal?.aborted) {
+      window.clearTimeout(timer);
+      throw new DOMException('Aborted', 'AbortError');
     }
-    const payload = (await resp.json().catch(() => ({}))) as Partial<IdentifiedSong> & { error?: string };
-    if (!resp.ok) {
-      const err = new Error(payload.error || `Song search failed (HTTP ${resp.status}).`) as Error & { status?: number };
-      err.status = resp.status;
+    params.signal?.addEventListener('abort', onParentAbort, { once: true });
+    try {
+      const resp = await fetch('/api/identify-song', {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        body: form,
+        signal: attemptCtrl.signal,
+      });
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('text/html')) {
+        throw new Error('Your session returned a web page instead of the song agent. Please refresh and try again.');
+      }
+      const payload = (await resp.json().catch(() => ({}))) as Partial<IdentifiedSong> & { error?: string };
+      if (!resp.ok) {
+        const err = new Error(payload.error || `Song search failed (HTTP ${resp.status}).`) as Error & { status?: number };
+        err.status = resp.status;
+        throw err;
+      }
+      return {
+        song: payload.song || null,
+        confirmed: Boolean(payload.confirmed),
+        lyricScore: typeof payload.lyricScore === 'number' ? payload.lyricScore : null,
+        tempoHint: payload.tempoHint,
+        usedWebSearch: payload.usedWebSearch,
+        lrclib: payload.lrclib || null,
+        candidates: Array.isArray(payload.candidates) ? payload.candidates : [],
+        transcript: typeof payload.transcript === 'string' ? payload.transcript : '',
+      };
+    } catch (err) {
+      if (attemptCtrl.signal.aborted && !params.signal?.aborted) {
+        throw new TypeError('Failed to fetch: song search timed out');
+      }
       throw err;
+    } finally {
+      window.clearTimeout(timer);
+      params.signal?.removeEventListener('abort', onParentAbort);
     }
-    return {
-      song: payload.song || null,
-      confirmed: Boolean(payload.confirmed),
-      lyricScore: typeof payload.lyricScore === 'number' ? payload.lyricScore : null,
-      tempoHint: payload.tempoHint,
-      usedWebSearch: payload.usedWebSearch,
-      lrclib: payload.lrclib || null,
-      candidates: Array.isArray(payload.candidates) ? payload.candidates : [],
-      transcript: typeof payload.transcript === 'string' ? payload.transcript : '',
-    };
   });
 }
 

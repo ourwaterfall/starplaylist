@@ -11,7 +11,7 @@
  *                   upload and the original (sped-up / nightcore / slowed edits) is detected by
  *                   matching the clip's line times to LRCLIB's and scaled.
  */
-import { fitLrcToClip, normToken, parseSyncedLrc, type LrcEntry, type LrcFit } from './syncCore';
+import { fitLrcToClip, normToken, parseSyncedLrc, type LrcEntry, type LrcFit } from './syncCore.ts';
 
 export type SongGuessSource = 'user' | 'audio' | 'web' | 'filename';
 

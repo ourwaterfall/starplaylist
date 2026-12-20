@@ -8,14 +8,16 @@ import {
   GENERATION_MAX_LINES,
   isNetworkFetchError,
   isRetryableHttpStatus,
+  MAX_TRANSCRIBE_CHUNK_BYTES,
   mergeChunkTranscriptionLines,
   shouldUseOriginalFileForUpload,
   sliceEnergyHintsForChunk,
 } from './transcriptionPlan';
 
-test('exposes 25x expanded generation limits', () => {
+test('exposes 25x expanded generation limits and safe <= 4 MB upload chunks', () => {
   assert.equal(GENERATION_MAX_LINES, 7500);
   assert.equal(GENERATION_MAX_EXISTING_LYRICS_CHARS, 375_000);
+  assert.ok(MAX_TRANSCRIBE_CHUNK_BYTES <= 4 * 1024 * 1024);
 });
 
 test('shouldUseOriginalFileForUpload keeps compact compressed audio without inflating to WAV', () => {
