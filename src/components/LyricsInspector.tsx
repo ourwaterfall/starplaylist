@@ -54,6 +54,8 @@ import {
 } from '../utils/deepGlow';
 import { FRACTAL_WARP_MAX_OCTAVES, FRACTAL_WARP_MIN_OCTAVES } from '../utils/fractalWarp';
 import { canEditStylePreset, isStylePresetDirty } from '../utils/presetMerge';
+import type { SongMatchInfo } from '../utils/songAgentClient';
+import { SongAgentPanel } from './SongAgentPanel';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
 
@@ -233,6 +235,11 @@ interface LyricsInspectorProps {
   onUpdateMeta: (patch: Partial<LyricProject>) => void;
   onOpenImport: () => void;
   onRefineWithAi: () => void;
+  /** "AI: find song + sync" agent: what it found for this project, and whether it is running. */
+  songMatch?: SongMatchInfo | null;
+  songAgentBusy?: boolean;
+  songAgentStage?: string;
+  onAiFindAndSync?: (override?: { title?: string; artist?: string; lrclibId?: number }) => void;
   /** Sync preferences changed (quality, reveal lead, audio snap). */
   onSyncSettingsChange?: (next: SyncSettings, prev: SyncSettings) => void;
   onCommitHistory: () => void;
@@ -286,6 +293,10 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onUpdateMeta,
   onOpenImport,
   onRefineWithAi,
+  songMatch = null,
+  songAgentBusy = false,
+  songAgentStage = '',
+  onAiFindAndSync,
   onSyncSettingsChange,
   onCommitHistory,
   stylePresets,
@@ -484,6 +495,20 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </button>
               </div>
             </div>
+
+            {onAiFindAndSync && (
+              <div className="mb-3">
+                <SongAgentPanel
+                  match={songMatch}
+                  busy={songAgentBusy}
+                  stage={songAgentStage}
+                  hasMedia={hasLocalMedia}
+                  projectTitle={project.title}
+                  projectArtist={project.artist}
+                  onRun={onAiFindAndSync}
+                />
+              </div>
+            )}
 
             {project.lyrics.length === 0 ? (
               <div className="py-12 px-4 text-center space-y-3">

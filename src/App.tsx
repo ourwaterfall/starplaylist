@@ -109,6 +109,16 @@ import {
   uploadPublicMediaFile,
 } from './firebase';
 import { canEditStylePreset, legacyPresetsToMigrate, mergeStylePresetLists } from './utils/presetMerge';
+import { finalizeSyncedLines, type LrclibPayload } from './utils/syncPipeline';
+import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
+import { loadSyncSettings, setAppliedRevealLead } from './utils/syncSettings';
+import {
+  fetchLrclibTrack,
+  identifySong,
+  loadSongMatch,
+  saveSongMatch,
+  type SongMatchInfo,
+} from './utils/songAgentClient';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
 import { LyricsInspector } from './components/LyricsInspector';
@@ -2555,6 +2565,13 @@ export default function App() {
         form.append('mimeType', uploadBlob.type || 'audio/wav');
         form.append('durationSec', String(activeProject.durationSec));
         form.append('lyricsText', activeProject.lyrics.map((l) => l.text).join('\n'));
+        form.append('quality', loadSyncSettings().quality);
+        const known = loadSongMatch(activeProject.id);
+        const knownTitle = known?.confirmed ? known.title : activeProject.title;
+        const knownArtist = known?.confirmed ? known.artist : activeProject.artist;
+        if (knownTitle && !/^untitled track$/i.test(knownTitle)) form.append('titleHint', knownTitle);
+        if (knownArtist && !/^unknown artist$/i.test(knownArtist)) form.append('artistHint', knownArtist);
+        if (known?.confirmed && known.lrclibId) form.append('lrclibId', String(known.lrclibId));
         if (energyHintsPayload) form.append('energyHints', energyHintsPayload);
         return form;
       };
@@ -2562,6 +2579,7 @@ export default function App() {
       let payload: {
         error?: string;
         result?: { lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> };
+        lrclib?: LrclibPayload | null;
       } = {};
       let lastErr: unknown;
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -2603,16 +2621,197 @@ export default function App() {
 
       pushHistory();
       const effectiveDur = computeEffectiveDurationSec(activeProject.durationSec, activeProject.lyrics);
-      const aligned = normalizeLyricLines(payload.result.lines, effectiveDur);
+      // Repair + LRCLIB human line anchors (tempo-scaled for sped-up edits) + reveal lead.
+      const syncPrefs = loadSyncSettings();
+      const finalized = finalizeSyncedLines({
+        rawLines: payload.result.lines,
+        durationSec: effectiveDur,
+        lrclib: payload.lrclib || null,
+        revealLeadMs: syncPrefs.revealLeadMs,
+        previousLines: activeProject.lyrics,
+      });
+      const aligned = finalized.lines.length > 0 ? finalized.lines : normalizeLyricLines(payload.result.lines, effectiveDur);
+      if (finalized.lines.length > 0) setAppliedRevealLead(activeProject.id, syncPrefs.revealLeadMs);
       if (aligned.length > 0) clearedProjectIdsRef.current.delete(activeProject.id);
       updateActiveProject((p) => ({ ...p, lyrics: aligned }));
-      showToast('Re-synced lyrics with AI precision');
+      showToast(
+        finalized.report.lrcAnchoredLines > 0
+          ? `Re-synced lyrics · ${finalized.report.lrcAnchoredLines} lines anchored to LRCLIB timing`
+          : 'Re-synced lyrics with AI precision'
+      );
     } catch (err) {
       showToast(formatFetchErrorMessage(err, 'timing sync service'), 'error');
     } finally {
       setIsRefining(false);
     }
   }, [activeProject, pushHistory, showToast, updateActiveProject]);
+
+
+  // ---------------------------------------------------------------------------------------------
+  // "AI: find song + sync" — one agent flow:
+  //   1. identify the song (what the user typed / project name, Gemini listening, file name, web)
+  //   2. find its real lyrics on LRCLIB and confirm them against a Gemini transcript of the audio
+  //   3. transcribe + align every line and word to the audio (server stream, word-level pass)
+  //   4. anchor lines on LRCLIB timestamps, detecting and scaling the tempo of sped-up edits
+  //   5. show which song it found, so the user can correct it and run again
+  // ---------------------------------------------------------------------------------------------
+  const [songAgentBusy, setSongAgentBusy] = useState(false);
+  const [songAgentStage, setSongAgentStage] = useState('');
+  const [songMatch, setSongMatch] = useState<SongMatchInfo | null>(null);
+
+  useEffect(() => {
+    setSongMatch(activeProjectId ? loadSongMatch(activeProjectId) : null);
+  }, [activeProjectId]);
+
+  const loadActiveAudioForAgent = useCallback(async (): Promise<{ blob: Blob; energyHints?: string; durationSec: number }> => {
+    if (!activeProject) throw new Error('Open a project first.');
+    const stored = await loadLocalMediaBlob(activeProject.id, activeProject.mediaId);
+    let audioBlob: Blob | null = stored?.blob || null;
+    if (!audioBlob && activeProject.mediaId) {
+      const downloaded = await fetchPublicMediaBlob(activeProject.mediaId);
+      audioBlob = downloaded.blob;
+      await saveLocalMediaBlob(activeProject.id, audioBlob, downloaded.mimeType);
+    }
+    if (!audioBlob) throw new Error('This project has no audio in this browser. Import the song first.');
+    const file = new File([audioBlob], activeProject.sourceFileName || 'track.mp3', { type: audioBlob.type });
+    const extracted = await extractAudioAndWaveform(file);
+    let blob: Blob = extracted.extractedWavBlob;
+    if (blob.size > MAX_TRANSCRIBE_CHUNK_BYTES) {
+      const safeRate = Math.max(
+        8000,
+        Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, extracted.durationSec * 2)))
+      );
+      blob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, extracted.durationSec, safeRate);
+    }
+    return { blob, energyHints: JSON.stringify(extracted.energyHints), durationSec: extracted.durationSec };
+  }, [activeProject]);
+
+  const handleAiFindAndSync = useCallback(
+    async (override?: { title?: string; artist?: string; lrclibId?: number }) => {
+      if (!activeProject || songAgentBusy) return;
+      const projectId = activeProject.id;
+      setSongAgentBusy(true);
+      try {
+        setSongAgentStage('Preparing audio…');
+        const audio = await loadActiveAudioForAgent();
+
+        // 1 + 2: identify the song and find its confirmed lyrics
+        const typedTitle = (override?.title ?? activeProject.title ?? '').trim();
+        const typedArtist = (override?.artist ?? activeProject.artist ?? '').trim();
+        const titleHint = /^untitled track$/i.test(typedTitle) ? '' : typedTitle;
+        const artistHint = /^unknown artist$/i.test(typedArtist) ? '' : typedArtist;
+        setSongAgentStage('Listening to the song and searching for its lyrics…');
+        const found = await identifySong({
+          audio: audio.blob,
+          durationSec: audio.durationSec,
+          fileName: activeProject.sourceFileName || undefined,
+          titleHint,
+          artistHint,
+          languageHint: activeProject.language || undefined,
+        });
+        let lrclib = found.lrclib;
+        let confirmed = found.confirmed;
+        let lyricScore = found.lyricScore;
+        if (override?.lrclibId) {
+          // The user picked a specific match: use exactly that track.
+          const picked = await fetchLrclibTrack(override.lrclibId);
+          if (picked) {
+            lrclib = picked;
+            const summary = found.candidates.find((c) => c.id === override.lrclibId);
+            lyricScore = summary?.lyricScore ?? null;
+            confirmed = true;
+          }
+        }
+        const songTitle = lrclib?.trackName || found.song?.title || titleHint || activeProject.title;
+        const songArtist = lrclib?.artistName || found.song?.artist || artistHint || activeProject.artist;
+        setSongAgentStage(
+          confirmed
+            ? `Found "${songTitle}"${songArtist ? ` by ${songArtist}` : ''}. Syncing every line…`
+            : 'Could not confirm the song; syncing from what the AI hears…'
+        );
+
+        // 3: transcribe + align lines and words to the audio (server stream; Gemini key stays server-side)
+        const form = new FormData();
+        form.append('audio', audio.blob, 'track.wav');
+        form.append('mimeType', audio.blob.type || 'audio/wav');
+        form.append('durationSec', String(audio.durationSec));
+        form.append('fileName', activeProject.sourceFileName || 'track.wav');
+        if (confirmed && songTitle) form.append('titleHint', songTitle);
+        if (confirmed && songArtist) form.append('artistHint', songArtist);
+        if (confirmed && lrclib?.id) form.append('lrclibId', String(lrclib.id));
+        if (activeProject.language) form.append('languageHint', activeProject.language);
+        // The agent already transcribed the audio: reuse it instead of transcribing twice.
+        if (found.transcript) form.append('existingLyrics', found.transcript.slice(0, 15000));
+        if (audio.energyHints) form.append('energyHints', audio.energyHints);
+        form.append('quality', loadSyncSettings().quality);
+        const resp = await fetch('/api/transcribe-stream', {
+          method: 'POST',
+          headers: { Accept: 'text/event-stream, application/json' },
+          body: form,
+        });
+        if (!resp.ok) {
+          const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errPayload.error || `AI sync failed (HTTP ${resp.status}).`);
+        }
+        const env = await consumeTranscriptionStreamResponse(resp, (eventName, data) => {
+          if (eventName === 'stage' && typeof data.label === 'string' && data.label) setSongAgentStage(data.label);
+        });
+        const rawLines = env.result?.lines || [];
+        if (rawLines.length === 0) throw new Error('The AI could not hear any sung lyrics in this audio.');
+
+        // 4: repair + LRCLIB anchors with tempo detection for sped-up / slowed edits
+        setSongAgentStage('Anchoring lines to the real song timing…');
+        const syncPrefs = loadSyncSettings();
+        const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
+        const finalized = finalizeSyncedLines({
+          rawLines,
+          durationSec: effectiveDur,
+          lrclib: (confirmed ? lrclib : null) || env.lrclib || null,
+          revealLeadMs: syncPrefs.revealLeadMs,
+        });
+        if (finalized.lines.length === 0) throw new Error('The AI returned no usable lyric timing.');
+
+        pushHistory();
+        clearedProjectIdsRef.current.delete(projectId);
+        updateActiveProject((p) => ({
+          ...p,
+          lyrics: finalized.lines,
+          ...(confirmed && songTitle ? { title: songTitle.slice(0, 160) } : {}),
+          ...(confirmed && songArtist ? { artist: songArtist.slice(0, 160) } : {}),
+          ...(confirmed && lrclib?.albumName && !p.album ? { album: String(lrclib.albumName).slice(0, 160) } : {}),
+        }));
+        setAppliedRevealLead(projectId, syncPrefs.revealLeadMs);
+
+        // 5: remember and show what it found
+        const info: SongMatchInfo = {
+          title: songTitle || '',
+          artist: songArtist || '',
+          source: override?.lrclibId ? 'your pick' : found.song?.source || 'audio',
+          confirmed,
+          lyricScore,
+          lrclibId: lrclib?.id,
+          hasSynced: Boolean(lrclib?.syncedLyrics),
+          speed: finalized.report.speed ?? null,
+          anchoredLines: finalized.report.lrcAnchoredLines,
+          candidates: found.candidates,
+          updatedAt: Date.now(),
+        };
+        saveSongMatch(projectId, info);
+        setSongMatch(info);
+        showToast(
+          confirmed
+            ? `Synced "${info.title}" · ${finalized.lines.length} lines${finalized.report.lrcAnchoredLines ? ` · ${finalized.report.lrcAnchoredLines} on LRCLIB timing` : ''}`
+            : `Synced ${finalized.lines.length} lines (song not confirmed — check the match)`
+        );
+      } catch (err) {
+        showToast(formatFetchErrorMessage(err, 'song agent'), 'error');
+      } finally {
+        setSongAgentBusy(false);
+        setSongAgentStage('');
+      }
+    },
+    [activeProject, loadActiveAudioForAgent, pushHistory, showToast, songAgentBusy, updateActiveProject]
+  );
 
   const handleDuplicateProject = useCallback(
     async (id: string) => {
@@ -2811,6 +3010,10 @@ export default function App() {
         onUpdateMeta={handleUpdateMeta}
         onOpenImport={handleOpenImport}
         onRefineWithAi={handleTriggerRefine}
+        songMatch={songMatch}
+        songAgentBusy={songAgentBusy}
+        songAgentStage={songAgentStage}
+        onAiFindAndSync={(override) => void handleAiFindAndSync(override)}
         onCommitHistory={handleCommitHistory}
         stylePresets={stylePresets}
         currentUid={user?.uid || null}

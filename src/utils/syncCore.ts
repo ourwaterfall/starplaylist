@@ -689,9 +689,12 @@ export interface LrcFit {
 export function fitLrcToClip(
   clipLines: Array<{ text: string; start: number }>,
   entries: LrcEntry[],
-  opts: { minSimilarity?: number; maxResidualSec?: number; maxRmsSec?: number } = {}
+  opts: { minSimilarity?: number; maxResidualSec?: number; maxRmsSec?: number; minScale?: number; maxScale?: number } = {}
 ): LrcFit | null {
   const minSim = opts.minSimilarity ?? 0.6;
+  // clip = scale * lrc: scale 0.6 is a 1.67x sped-up / nightcore edit, 1.45 a 0.69x slowed edit.
+  const minScale = opts.minScale ?? 0.6;
+  const maxScale = opts.maxScale ?? 1.45;
   const maxRes = opts.maxResidualSec ?? 0.45;
   const textual = entries.map((e, i) => ({ ...e, i })).filter((e) => e.text.length > 0);
   if (clipLines.length === 0 || textual.length === 0) return null;
@@ -734,7 +737,7 @@ export function fitLrcToClip(
 
   let best: { scale: number; offset: number; chosen: number[]; inl: number; rms: number } | null = null;
   const consider = (scale: number, offset: number) => {
-    if (!(scale >= 0.7 && scale <= 1.45) || !Number.isFinite(offset)) return;
+    if (!(scale >= minScale && scale <= maxScale) || !Number.isFinite(offset)) return;
     const ev = evaluate(scale, offset);
     if (!best || ev.inl > best.inl || (ev.inl === best.inl && ev.rms < best.rms)) best = { scale, offset, ...ev };
   };
@@ -770,7 +773,7 @@ export function fitLrcToClip(
     const sxy = xs.reduce((s, x, i) => s + (x - mx) * (ys[i] - my), 0);
     const ls = sxx > 0 ? sxy / sxx : 1;
     // Prefer exactly 1.0 when the fitted scale is within 2 % (normal-speed snippet).
-    scale = Math.abs(ls - 1) < 0.02 ? 1 : clampN(ls, 0.7, 1.45);
+    scale = Math.abs(ls - 1) < 0.02 ? 1 : clampN(ls, minScale, maxScale);
     offset = my - scale * mx;
   } else if (xs.length > 0) {
     scale = 1;

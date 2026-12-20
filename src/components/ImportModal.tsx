@@ -33,6 +33,10 @@ import {
 } from '../utils/transcriptionPlan';
 import type { LyricProject, LyricStyleConfig } from '../types/studio';
 import type { StreamedLyricLine } from '../utils/songSearch';
+import { identifySong, saveSongMatch, type IdentifiedSong, type SongMatchInfo } from '../utils/songAgentClient';
+import { finalizeSyncedLines, type LrclibPayload } from '../utils/syncPipeline';
+import { loadSyncSettings, setAppliedRevealLead } from '../utils/syncSettings';
+import { describeSongMatch } from '../utils/lyricsAgent';
 
 interface ImportModalProps {
   open: boolean;
@@ -93,7 +97,7 @@ const SUPPORTED_HINT = 'MP3, WAV, M4A, OGG, FLAC, MP4, MOV, or WEBM';
 const INITIAL_STEPS: AgentStepState[] = [
   { id: 'extract', title: 'Audio & vocal extraction', detail: '25ms vocal-band analysis', status: 'pending' },
   { id: 'transcribe', title: 'Transcribe vocals', detail: 'Verbatim sung lyric draft', status: 'pending' },
-  { id: 'search', title: 'Web search & verification', detail: 'Confirm song title and official lyrics', status: 'pending' },
+  { id: 'search', title: 'Find the song & real lyrics', detail: 'Identify the song, confirm its lyrics against the audio', status: 'pending' },
   { id: 'align', title: 'Precision word timing', detail: 'Anchor syllables to vocal onsets', status: 'pending' },
 ];
 
@@ -139,6 +143,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [wordProgress, setWordProgress] = useState<WordProgressState>(INITIAL_WORD_PROGRESS);
   const [pendingResult, setPendingResult] = useState<PendingCompletedProject | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [songFoundLabel, setSongFoundLabel] = useState('');
 
   useEffect(() => {
     if (thoughtText && thoughtsEndRef.current) {
@@ -195,6 +200,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setWordProgress(INITIAL_WORD_PROGRESS);
     setPendingResult(null);
     setError(null);
+    setSongFoundLabel('');
   };
 
   const handleClose = () => {
@@ -263,6 +269,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setDraftSnippet('');
     setDraftLineCount(0);
     setWordProgress(INITIAL_WORD_PROGRESS);
+    setSongFoundLabel('');
 
     try {
       const extracted = await extractAudioAndWaveform(selectedFile, (pct, label) => {
@@ -281,6 +288,48 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         `${formatTimecode(extracted.durationSec)} · ${phraseCount} vocal phrases · ${onsetCount} onsets`
       );
       setProgress(24);
+
+      // AI agent, step 1+2: identify the song (typed hints, Gemini listening, file name, web) and
+      // find its real lyrics on LRCLIB, confirmed against a transcript of the audio.
+      let agentFound: IdentifiedSong | null = null;
+      try {
+        updateStep('search', 'active', 'Listening to identify the song…');
+        setStageLabel('Identifying the song and searching for its real lyrics…');
+        const idClipEnd = Math.min(extracted.durationSec, 120);
+        const idBlob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, idClipEnd, 16000);
+        agentFound = await identifySong({
+          audio: idBlob,
+          durationSec: idClipEnd,
+          fileName: selectedFile.name,
+          titleHint: titleHint.trim() || undefined,
+          artistHint: artistHint.trim() || undefined,
+          languageHint: languageHint.trim() || undefined,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        const label = describeSongMatch({
+          title: agentFound.lrclib?.trackName || agentFound.song?.title,
+          artist: agentFound.lrclib?.artistName || agentFound.song?.artist,
+          lyricScore: agentFound.lyricScore,
+          confirmed: agentFound.confirmed,
+          hasSynced: Boolean(agentFound.lrclib?.syncedLyrics),
+        });
+        setSongFoundLabel(agentFound.song || agentFound.lrclib ? label : '');
+        updateStep(
+          'search',
+          agentFound.confirmed ? 'done' : 'skipped',
+          agentFound.confirmed ? `Found: ${label}` : 'Song not confirmed — syncing from what the AI hears'
+        );
+      } catch (idErr) {
+        if (controller.signal.aborted) return;
+        console.warn('Song agent identify step skipped:', idErr);
+        updateStep('search', 'skipped', 'Song search unavailable — continuing');
+      }
+      const agentConfirmed = Boolean(agentFound?.confirmed);
+      const agentLrclib: (LrclibPayload & { id?: number; albumName?: string }) | null = agentConfirmed ? agentFound?.lrclib || null : null;
+      const agentTitle = agentConfirmed ? agentLrclib?.trackName || agentFound?.song?.title || '' : '';
+      const agentArtist = agentConfirmed ? agentLrclib?.artistName || agentFound?.song?.artist || '' : '';
+      let streamLrclib: LrclibPayload | null = null;
 
       const useOriginalCompressed = shouldUseOriginalFileForUpload({
         fileName: selectedFile.name,
@@ -328,8 +377,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         form.append('mimeType', mimeType);
         form.append('durationSec', String(chunk.durationSec));
         form.append('fileName', selectedFile.name);
-        if (titleHint.trim()) form.append('titleHint', titleHint.trim());
-        if (artistHint.trim()) form.append('artistHint', artistHint.trim());
+        const formTitle = titleHint.trim() || agentTitle;
+        const formArtist = artistHint.trim() || agentArtist;
+        if (formTitle) form.append('titleHint', formTitle);
+        if (formArtist) form.append('artistHint', formArtist);
+        if (agentLrclib?.id) form.append('lrclibId', String(agentLrclib.id));
+        form.append('quality', loadSyncSettings().quality);
         if (languageHint.trim()) form.append('languageHint', languageHint.trim());
         if (includeExistingLyrics && existingLyrics.trim()) {
           form.append('existingLyrics', existingLyrics.trim());
@@ -599,6 +652,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         if (!bestMeta || (env.result.isIdentified && !bestMeta.isIdentified)) {
           bestMeta = env.result;
         }
+        if (!streamLrclib && env.lrclib) streamLrclib = env.lrclib;
         chunkOutputs.push({
           chunk,
           lines: (env.result.lines || []) as RawAlignedLine[],
@@ -613,9 +667,20 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           : mergeChunkTranscriptionLines(chunkOutputs, extracted.durationSec, MAX_LYRIC_LINES);
 
       const res = bestMeta || {};
+      // AI agent, step 3+4: repair, then anchor lines on LRCLIB's human timestamps; the tempo of a
+      // sped-up / nightcore / slowed upload is detected from the line times and scaled.
+      const syncPrefs = loadSyncSettings();
+      const finalized = finalizeSyncedLines({
+        rawLines: mergedLines,
+        durationSec: extracted.durationSec,
+        lrclib: agentLrclib || streamLrclib,
+        revealLeadMs: syncPrefs.revealLeadMs,
+      });
+      const anchored = finalized.report.lrcAnchoredLines > 0 && finalized.lines.length > 0;
       const normalizedLines = normalizeLyricLines(mergedLines, extracted.durationSec);
-      const cleanedLines =
-        extracted.energyHints?.energyOnsets?.length || extracted.energyHints?.vocalPhrases?.length
+      const cleanedLines = anchored
+        ? finalized.lines
+        : extracted.energyHints?.energyOnsets?.length || extracted.energyHints?.vocalPhrases?.length
           ? snapLinesToAudioOnsets(
               normalizedLines,
               extracted.energyHints.energyOnsets || [],
@@ -637,9 +702,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       const newProject: LyricProject = {
         id: createSafeId('proj'),
         ownerId,
-        title: (res.title || titleHint || fallbackTitle || 'Untitled Track').slice(0, 160),
-        artist: (res.artist || artistHint || 'Unknown Artist').slice(0, 160),
-        album: (res.album || '').slice(0, 160),
+        title: (titleHint.trim() || agentTitle || res.title || fallbackTitle || 'Untitled Track').slice(0, 160),
+        artist: (artistHint.trim() || agentArtist || res.artist || 'Unknown Artist').slice(0, 160),
+        album: (res.album || agentLrclib?.albumName || '').slice(0, 160),
         genre: (res.genre || '').slice(0, 80),
         language: (res.language || languageHint || 'English').slice(0, 64),
         mood: (res.mood || '').slice(0, 80),
@@ -661,6 +726,24 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         createdAt: now,
         updatedAt: now,
       };
+
+      if (anchored) setAppliedRevealLead(newProject.id, syncPrefs.revealLeadMs);
+      if (agentFound) {
+        const info: SongMatchInfo = {
+          title: newProject.title,
+          artist: newProject.artist,
+          source: agentFound.song?.source || 'audio',
+          confirmed: agentConfirmed,
+          lyricScore: agentFound.lyricScore,
+          lrclibId: agentLrclib?.id,
+          hasSynced: Boolean(agentLrclib?.syncedLyrics),
+          speed: finalized.report.speed ?? null,
+          anchoredLines: finalized.report.lrcAnchoredLines,
+          candidates: agentFound.candidates,
+          updatedAt: Date.now(),
+        };
+        saveSongMatch(newProject.id, info);
+      }
 
       setWordProgress((prev) => ({
         phase: 'done',
@@ -898,6 +981,19 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                       Aligning first words to the vocal track…
                     </div>
                   )}
+                </div>
+              </div>
+            )}
+
+            {songFoundLabel && (
+              <div
+                data-testid="import-song-found"
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-[11.5px] text-[var(--text-primary)]"
+              >
+                <span className="text-[var(--text-muted)]">Song: </span>
+                {songFoundLabel}
+                <div className="text-[10.5px] text-[var(--text-muted)] mt-0.5">
+                  Wrong song? Fix it in the Studio with “AI: find song + sync”.
                 </div>
               </div>
             )}
