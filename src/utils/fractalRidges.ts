@@ -56,6 +56,15 @@ export interface FractalRidgesSettings {
    * fade instead), above 1 they widen.
    */
   width: number;
+  /**
+   * Colour of the ridge lines (ilham v1, ilham v1 glow, ilham v2):
+   *  - 'auto': each line takes a colour that contrasts with the letter under it (see contrastRidgeColor);
+   *  - '#RRGGBB': every line in that colour at full strength; where the colour is close to the letter's
+   *    (white lines on white text, black on black) the line gets a thin contrasting edge so it still reads;
+   *  - '' (riri v2, older saves): the classic colour 1 (valleys) → colour 2 (crests) field.
+   * Lines are transparent between the crests, so the letter colour shows through.
+   */
+  lineColor: string;
 }
 
 export const RIDGE_WIDTH_MIN = 0.25;
@@ -91,6 +100,7 @@ export const FRACTAL_RIDGES_DEFAULTS: FractalRidgesSettings = {
   angle: 62,
   contrast: 72,
   width: 1,
+  lineColor: '',
 };
 
 /**
@@ -135,6 +145,7 @@ export function normalizeFractalRidges(raw: unknown): FractalRidgesSettings {
     angle: num(r.angle, -180, 180, d.angle),
     contrast: num(r.contrast, 0, 100, d.contrast),
     width: num(r.width, RIDGE_WIDTH_MIN, RIDGE_WIDTH_MAX, d.width),
+    lineColor: r.lineColor === 'auto' || r.lineColor === '' ? r.lineColor : hex(r.lineColor, d.lineColor),
   };
 }
 
@@ -309,6 +320,116 @@ export function contrastRatio(a: [number, number, number], b: [number, number, n
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
+/**
+ * How the ridges are coloured: 0 = the colour 1 → colour 2 field (riri v2 / legacy), 1 = auto-contrast
+ * lines (colour from the letter under each line), 2 = lines in one fixed colour (`lineColor`).
+ * Line modes need the text layer (for the letter colour); without it they fall back to the field.
+ */
+export function ridgeLineMode(s: Pick<FractalRidgesSettings, 'lineColor' | 'blend'>, hasText = true): 0 | 1 | 2 {
+  if (!hasText) return 0;
+  const lc = (s as Partial<FractalRidgesSettings>).lineColor;
+  if (typeof lc === 'string' && HEX6.test(lc)) return 2;
+  if (lc === 'auto' || s.blend === 'contrast') return 1;
+  return 0;
+}
+
+/** True when the ridges are drawn as coloured lines (auto or a fixed colour) rather than the field. */
+export function ridgesAreLines(s: Pick<FractalRidgesSettings, 'lineColor' | 'blend'>): boolean {
+  return ridgeLineMode(s, true) !== 0;
+}
+
+/** Halo width (× line width) of the thin contrasting edge drawn around a fixed-colour line. */
+export const RIDGE_EDGE_WIDTH = 1.9;
+/** Edge opacity at full strength. */
+export const RIDGE_EDGE_ALPHA = 0.9;
+/** The halo is boosted so the edge is solid right outside the line and fades only at its outer rim. */
+export const RIDGE_EDGE_GAIN = 2.5;
+
+const srgbLin = (v: number) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+const relLum = (c: [number, number, number]) => 0.2126 * srgbLin(c[0]) + 0.7152 * srgbLin(c[1]) + 0.0722 * srgbLin(c[2]);
+
+/**
+ * Strength (0..1) of the contrasting edge around a fixed-colour line over a letter: full when the
+ * line colour is close to the letter's (contrast ratio ≤ 1.2, e.g. white on white), none from a ratio
+ * of 3 (red or blue on white, white on blue), so lines that already read stay pure.
+ */
+export function ridgeEdgeStrength(line: [number, number, number], letter: [number, number, number]): number {
+  const r = contrastRatio(line, letter);
+  return Math.max(0, Math.min(1, (3 - r) / 1.8));
+}
+
+/** Edge colour for a line colour: black around light lines, white around dark ones. */
+export function ridgeEdgeColor(line: [number, number, number]): [number, number, number] {
+  return relLum(line) > CONTRAST_LUMA_SPLIT ? [0, 0, 0] : [1, 1, 1];
+}
+
+/**
+ * One fixed-colour line pixel (0..1 RGBA, straight alpha): the line (`core` 0..1) over its edge halo
+ * (`halo` 0..1, already × edge strength × edge alpha).
+ */
+export function fixedLinePixel(core: number, halo: number, line: [number, number, number], edge: [number, number, number]): [number, number, number, number] {
+  const c = Math.max(0, Math.min(1, core));
+  const h = Math.max(0, Math.min(1, halo)) * (1 - c);
+  const a = c + h;
+  if (a <= 1e-6) return [line[0], line[1], line[2], 0];
+  return [(line[0] * c + edge[0] * h) / a, (line[1] * c + edge[1] * h) / a, (line[2] * c + edge[2] * h) / a, a];
+}
+
+/** Ridged value and its edge-halo value (same noise samples) at a point in noise space. */
+export function ridgedValueWithHalo(px: number, py: number, z: number, octaves: number, sharp: number, width = 1, pix = 0): [number, number] {
+  let sum = 0;
+  let sumH = 0;
+  let norm = 0;
+  let amp = 1;
+  let f = 1;
+  const n = Math.max(1, Math.min(9, Math.round(octaves)));
+  for (let o = 0; o < n; o++) {
+    const nv = perlin3(px * f + o * 17.13, py * f - o * 9.71, z * (1 + o * 0.15) + o * 3.7);
+    sum += ridgeProfile(nv, sharp, width, pix * f * 1.2) * amp;
+    sumH += ridgeProfile(nv, sharp, width * RIDGE_EDGE_WIDTH, pix * f * 1.2) * amp;
+    norm += amp;
+    amp *= 0.5;
+    f *= 2;
+  }
+  return [sum / norm, sumH / norm];
+}
+
+/**
+ * One ridge-line pixel (0..1 straight RGBA) of a line mode, over a letter of colour `letter` (0..1
+ * RGB): exactly what the Canvas 2D path writes and the shader computes. `mode` 1 = auto contrast,
+ * 2 = fixed `s.lineColor` with its contrasting edge. `pix` = sample size in noise units (thin-line AA).
+ */
+export function ridgeLinePixel(
+  x: number,
+  y: number,
+  frameH: number,
+  t: number,
+  s: FractalRidgesSettings,
+  letter: [number, number, number],
+  mode: 1 | 2,
+  pix = 0
+): [number, number, number, number] {
+  const [nx, ny] = ridgeCoords(x, y, frameH, s, t);
+  const z = ridgesEvolution(s, t);
+  const sharp = ridgeSharpness(s.intensity);
+  const cut = ridgesCut(s);
+  const rw = ridgeWidthOf(s);
+  if (mode === 2) {
+    const line = hexRgb01(s.lineColor);
+    const [rv, rh] = ridgedValueWithHalo(nx, ny, z, s.octaves, sharp, rw, pix);
+    const halo = Math.min(1, ridgesContrast(rh, cut) * RIDGE_EDGE_GAIN) * ridgeEdgeStrength(line, letter) * RIDGE_EDGE_ALPHA;
+    return fixedLinePixel(ridgesContrast(rv, cut), halo, line, ridgeEdgeColor(line));
+  }
+  const v = ridgesContrast(ridgedValue(nx, ny, z, s.octaves, sharp, rw, pix), cut);
+  const lc = contrastRidgeColor(letter);
+  return [lc[0], lc[1], lc[2], v];
+}
+
+function hexRgb01(hex: string): [number, number, number] {
+  const h = HEX6.test(hex) ? hex : '#FFFFFF';
+  return [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+}
+
 // ---- rendering -------------------------------------------------------------------------------
 
 const VERT = `#version 300 es
@@ -331,7 +452,8 @@ uniform vec3 uC1;
 uniform vec3 uC2;
 uniform float uH;
 uniform float uWidth;   // ridge line width (1 = classic)
-uniform int uMode;      // 0 = colour1 -> colour2 field, 1 = auto-contrast lines over the text texture
+uniform int uMode;      // 0 = colour1 -> colour2 field, 1 = auto-contrast lines, 2 = fixed-colour lines (+ edge)
+uniform vec3 uLine;     // mode 2 line colour
 uniform sampler2D uText;
 out vec4 outColor;
 
@@ -350,6 +472,15 @@ float grad(ivec3 i, vec3 f){
   else if (g == 9u) v = vec3(0,-1,1); else if (g == 10u) v = vec3(0,1,-1); else v = vec3(0,-1,-1);
   return dot(v, f);
 }
+float prof(float n, float w, float fwn){
+  if (w == 1.0) return pow(1.0 - abs(n), uSharp);
+  // line width: widen / narrow the crest; below 1 keep it >= ~1 px (fwidth) and dim instead
+  float ww = w, gain = 1.0;
+  if (w < 1.0) { ww = max(w, min(1.0, fwn * (uSharp + 1.0) * 0.75)); gain = w / ww; }
+  return pow(max(0.0, 1.0 - abs(n) / ww), uSharp) * gain;
+}
+float lin1(float v){ return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+float rlum(vec3 c){ return 0.2126 * lin1(c.r) + 0.7152 * lin1(c.g) + 0.0722 * lin1(c.b); }
 vec3 fade3(vec3 t){ return t*t*t*(t*(t*6.0-15.0)+10.0); }
 float perlin3(vec3 p){
   vec3 fl = floor(p); ivec3 i = ivec3(fl); vec3 f = p - fl; vec3 u = fade3(f);
@@ -368,24 +499,28 @@ void main(){
   vec2 pix = uOrigin + vec2(gl_FragCoord.x, uH - gl_FragCoord.y);
   vec2 b = pix / uFrameH + uOffset;
   vec2 p = vec2(uRot.x * b.x + uRot.y * b.y, -uRot.y * b.x + uRot.x * b.y) * uFreq;
-  float sum = 0.0, norm = 0.0, amp = 1.0, f = 1.0;
+  float sum = 0.0, sumH = 0.0, norm = 0.0, amp = 1.0, f = 1.0;
   for (int o = 0; o < 9; o++) {
     if (o >= uOct) break;
     float fo = float(o);
     float n = perlin3(vec3(p.x*f + fo*17.13, p.y*f - fo*9.71, uZ*(1.0+fo*0.15) + fo*3.7));
-    float r;
-    if (uWidth == 1.0) {
-      r = pow(1.0 - abs(n), uSharp);
-    } else {
-      // line width: widen / narrow the crest; below 1 keep it >= ~1 px (fwidth) and dim instead
-      float w = uWidth, gain = 1.0;
-      if (uWidth < 1.0) { w = max(uWidth, min(1.0, fwidth(n) * (uSharp + 1.0) * 0.75)); gain = uWidth / w; }
-      r = pow(max(0.0, 1.0 - abs(n) / w), uSharp) * gain;
-    }
-    sum += r*amp; norm += amp; amp *= 0.5; f *= 2.0;
+    float fwn = fwidth(n);
+    sum += prof(n, uWidth, fwn) * amp;
+    if (uMode == 2) sumH += prof(n, uWidth * ${RIDGE_EDGE_WIDTH.toFixed(3)}, fwn) * amp;
+    norm += amp; amp *= 0.5; f *= 2.0;
   }
   float v = clamp((sum / norm - uCut) / max(0.001, 1.0 - uCut), 0.0, 1.0);
-  if (uMode == 1) {
+  if (uMode == 2) {
+    vec4 tx = texture(uText, vec2(gl_FragCoord.x, uH - gl_FragCoord.y) / vec2(textureSize(uText, 0)));
+    float lL = rlum(uLine), lT = rlum(tx.rgb);
+    float ratio = (max(lL, lT) + 0.05) / (min(lL, lT) + 0.05);
+    float k = clamp((3.0 - ratio) / 1.8, 0.0, 1.0);
+    vec3 ec = lL > 0.18 ? vec3(0.0) : vec3(1.0);
+    float vh = min(1.0, clamp((sumH / norm - uCut) / max(0.001, 1.0 - uCut), 0.0, 1.0) * ${RIDGE_EDGE_GAIN.toFixed(3)}) * k * ${RIDGE_EDGE_ALPHA.toFixed(3)};
+    float h = vh * (1.0 - v);
+    float a = v + h;
+    outColor = a > 1e-6 ? vec4((uLine * v + ec * h) / a, a) : vec4(uLine, 0.0);
+  } else if (uMode == 1) {
     vec3 tc = texture(uText, vec2(gl_FragCoord.x, uH - gl_FragCoord.y) / vec2(textureSize(uText, 0))).rgb;
     float l = dot(pow(max(tc, vec3(0.0)), vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));
     vec3 lc = l > 0.18 ? tc * 0.12 : mix(tc, vec3(1.0), 0.82);
@@ -434,7 +569,7 @@ function initGl(): GlState | null {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     const loc: GlState['loc'] = {};
-    for (const n of ['uOrigin', 'uFrameH', 'uOffset', 'uRot', 'uCut', 'uFreq', 'uZ', 'uSharp', 'uOct', 'uC1', 'uC2', 'uH', 'uWidth', 'uMode', 'uText']) loc[n] = gl.getUniformLocation(prog, n);
+    for (const n of ['uOrigin', 'uFrameH', 'uOffset', 'uRot', 'uCut', 'uFreq', 'uZ', 'uSharp', 'uOct', 'uC1', 'uC2', 'uH', 'uWidth', 'uMode', 'uLine', 'uText']) loc[n] = gl.getUniformLocation(prog, n);
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -474,7 +609,8 @@ export function renderFractalRidges(
   textCrop?: HTMLCanvasElement | null
 ): HTMLCanvasElement | null {
   const W = Math.max(1, Math.ceil(w));
-  const mode = s.blend === 'contrast' && textCrop ? 1 : 0;
+  const mode = ridgeLineMode(s, !!textCrop);
+  const lineRgb = mode === 2 ? rgb01(s.lineColor) : ([1, 1, 1] as [number, number, number]);
   const H = Math.max(1, Math.ceil(h));
   const z = ridgesEvolution(s, t);
   const sharp = ridgeSharpness(s.intensity);
@@ -505,10 +641,11 @@ export function renderFractalRidges(
     gl.uniform1f(loc.uH, H);
     gl.uniform1f(loc.uWidth, ridgeWidthOf(s));
     gl.uniform1i(loc.uMode, mode);
+    gl.uniform3fv(loc.uLine, lineRgb);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, g.tex);
     gl.uniform1i(loc.uText, 0);
-    if (mode === 1 && textCrop) {
+    if (mode !== 0 && textCrop) {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textCrop);
@@ -531,7 +668,7 @@ export function renderFractalRidges(
   const img = sctx.createImageData(sw, shh);
   // auto-contrast: the text colours at the sample grid (the crop scaled down to it)
   let txt: Uint8ClampedArray | null = null;
-  if (mode === 1 && textCrop) {
+  if (mode !== 0 && textCrop) {
     sctx.clearRect(0, 0, sw, shh);
     sctx.imageSmoothingEnabled = false;
     sctx.drawImage(textCrop, 0, 0, sw, shh);
@@ -549,9 +686,18 @@ export function renderFractalRidges(
   const pix = (q / frameH) * RIDGES_BASE_FREQ * s.scale * Math.max(s.stretchX, s.stretchY);
   for (let j = 0; j < shh; j++) {
     for (let i = 0; i < sw; i++) {
+      const o = (j * sw + i) * 4;
+      if (mode === 2 && txt) {
+        const letter: [number, number, number] = [txt[o] / 255, txt[o + 1] / 255, txt[o + 2] / 255];
+        const px4 = ridgeLinePixel(x + (i + 0.5) * q, y + (j + 0.5) * q, frameH, t, s, letter, 2, pix);
+        img.data[o] = Math.round(px4[0] * 255);
+        img.data[o + 1] = Math.round(px4[1] * 255);
+        img.data[o + 2] = Math.round(px4[2] * 255);
+        img.data[o + 3] = txt[o + 3] > 0 ? Math.round(px4[3] * 255) : 0;
+        continue;
+      }
       const [nx, ny] = ridgeCoords(x + (i + 0.5) * q, y + (j + 0.5) * q, frameH, s, t);
       const v = ridgesContrast(ridgedValue(nx, ny, z, s.octaves, sharp, rw, pix), cut);
-      const o = (j * sw + i) * 4;
       if (txt) {
         const ta = txt[o + 3] / 255;
         // canvas readback is premultiplied-then-unpremultiplied; use the colour as is
@@ -619,7 +765,10 @@ export function drawRidgesInGlyphs(
   const bh = Math.min(src.height, Math.ceil(y + h)) - by;
   if (bw <= 2 || bh <= 2 || typeof document === 'undefined') return false;
   let crop: HTMLCanvasElement | null = null;
-  if (s.blend === 'contrast') {
+  const lines = ridgesAreLines(s);
+  // 'normal' and the legacy 'contrast' blend paint the lines as they are
+  const plain = s.blend === 'contrast' || s.blend === 'normal';
+  if (lines) {
     // the letters under the ridges, so each line takes a colour that contrasts with its letter
     if (!cropCanvas) cropCanvas = document.createElement('canvas');
     if (cropCanvas.width !== bw || cropCanvas.height !== bh) {
@@ -638,7 +787,7 @@ export function drawRidgesInGlyphs(
   const noise = renderFractalRidges(bx, by, bw, bh, frameH, t, s, crop);
   if (!noise) return false;
   const a0 = Math.max(0, Math.min(1, (s.opacity / 100) * alpha));
-  if (s.blend === 'contrast' && !glyphs) {
+  if (lines && plain && !glyphs) {
     // lines already carry their colour and coverage: paint them over the letters only
     target.save();
     target.setTransform(1, 0, 0, 1, 0, 0);
@@ -667,7 +816,7 @@ export function drawRidgesInGlyphs(
   const a = Math.max(0, Math.min(1, (s.opacity / 100) * alpha));
   target.save();
   target.setTransform(1, 0, 0, 1, 0, 0);
-  target.globalCompositeOperation = s.blend === 'contrast' ? 'source-over' : ridgeComposite(s.blend);
+  target.globalCompositeOperation = lines && plain ? 'source-over' : ridgeComposite(s.blend);
   target.globalAlpha = a;
   target.drawImage(maskCanvas, bx, by);
   if (bloomPx > 0 && (s.blend === 'add' || s.blend === 'screen')) {

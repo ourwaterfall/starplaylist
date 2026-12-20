@@ -54,7 +54,7 @@ import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { applyTextCase } from './lyrics';
 import { formatCanvasFontStack, isFontFamilyAvailable } from './fonts';
 import { gifFrameAt, gifFramesFor, previewVideoFor } from './movingBackdrop';
-import { drawRidgesInGlyphs, renderFractalRidges, ridgeComposite } from './fractalRidges';
+import { drawRidgesInGlyphs, renderFractalRidges, ridgeComposite, ridgeLineMode } from './fractalRidges';
 import {
   ilhamV2Accent,
   ilhamV2AccentRow,
@@ -1183,7 +1183,14 @@ function renderStacked(
     const by0 = Math.max(0, Math.floor(zb.top - zbig * 0.1));
     const bw = Math.min(W, Math.ceil(zb.right + zbig * 0.1)) - bx0;
     const bh = Math.min(H, Math.ceil(zb.bottom + zbig * 0.1)) - by0;
-    if (fr.enabled && fr.opacity > 0 && bw > 2 && bh > 2) {
+    if (il2 && fr.enabled && fr.opacity > 0 && bw > 2 && bh > 2 && ridgeLineMode(fr) === 2) {
+      // a chosen ridge colour: the same coloured lines (and edge) as the front lyrics
+      try {
+        drawRidgesInGlyphs(b, bx0, by0, bw, bh, H, t, fr, 1, zbig * 0.03);
+      } catch {
+        // ridges must never cost the frame
+      }
+    } else if (fr.enabled && fr.opacity > 0 && bw > 2 && bh > 2) {
       const noise = renderFractalRidges(bx0, by0, bw, bh, H, t, fr);
       const M = noise ? layer('fx-riri-ridges', bw, bh) : null;
       const m = M?.getContext('2d');
