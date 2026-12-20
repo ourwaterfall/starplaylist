@@ -2,10 +2,12 @@
  * "Fractal Ridges" (Alight Motion's procedural effect, shader id ridges2), rebuilt for the
  * ilham v1 colour row.
  *
- * Per pixel: p = (screen position + offset + parallax) × scale × stretch, a ridged multifractal
+ * Per pixel: p = rotate(screen position + offset + parallax + drift·t, angle) × scale × stretch,
+ * a ridged multifractal
  * of smooth 3D gradient noise in [-1, 1] over (p, evolution + seed):
  *   ridge_o = (1 − |noise(p · 2^o)|)^sharp,  value = Σ ridge_o · 0.5^o / Σ 0.5^o  (octaves 1..9)
- * then colour = mix(color1 (valley), color2 (ridge), value), multiplied by the text layer's alpha
+ * then a contrast cut (value' = clamp((value − c) / (1 − c))) so the valleys go dark and only the
+ * crests light up, colour = mix(color1 (valley), color2 (ridge), value'), multiplied by the text layer's alpha
  * so it only shows inside the glyphs. WebGL2 when available, Canvas 2D (CPU, reduced resolution,
  * same maths) otherwise. Deterministic in its inputs, so preview and export match.
  */
@@ -37,32 +39,54 @@ export interface FractalRidgesSettings {
   color2: string;
   /** 1..9 */
   octaves: number;
+  /** Offset drift per second of media time (same units as offset: % of the frame height). */
+  driftX: number;
+  driftY: number;
+  /** -180..180°: rotates the noise field (diagonal streaks like the reference). */
+  angle: number;
+  /** 0..100: how much of the valley level is cut away (higher = thinner, brighter crests). */
+  contrast: number;
 }
 
 /**
- * Alight Motion's defaults are scale 1, intensity 1, colours black → white, 6 octaves; these are
- * fitted to the reference's colour row (large soft light patches drifting through deep blue
- * letters): screen at 85 %, scale 0.7, intensity 0.55, evolution +1.4 per second (matches how fast the reference's texture decorrelates).
+ * Fitted to the reference's colour row and tuned so the ridges read clearly in the preview: bright
+ * white crests, diagonal like the letter strokes, that flow steadily through the blue letters
+ * (drift sideways ~8 % of the frame height per second and evolve slowly; nothing reseeds or steps
+ * between frames, so they never flash). Added on top of the glyph colour with a high contrast cut,
+ * so the valleys stay blue and only the crests light up white.
  */
 export const FRACTAL_RIDGES_DEFAULTS: FractalRidgesSettings = {
   enabled: true,
-  opacity: 85,
-  blend: 'screen',
+  opacity: 100,
+  blend: 'add',
   parallaxX: 0,
   parallaxY: 0,
   offsetX: 0,
   offsetY: 0,
   evolution: 0,
-  evolutionSpeed: 1.4,
-  scale: 0.7,
-  stretchX: 1.0,
-  stretchY: 1.0,
-  intensity: 0.55,
+  evolutionSpeed: 0.6,
+  scale: 1.15,
+  stretchX: 0.4,
+  stretchY: 1.3,
+  intensity: 1.5,
   seed: 0,
   color1: '#000000',
   color2: '#FFFFFF',
-  octaves: 6,
+  octaves: 2,
+  driftX: 8,
+  driftY: -2,
+  angle: 62,
+  contrast: 76,
 };
+
+/**
+ * Settings saved before the flowing-ridges rework (no `contrast` / `angle` keys) carried the old
+ * faint, fast-reseeding look (intensity 0.55, evolution 1.4 / s) that read as flashing. Those are
+ * replaced by the current defaults, keeping only whether the effect is on.
+ */
+export function isLegacyFractalRidges(raw: unknown): boolean {
+  return !!raw && typeof raw === 'object' && !('contrast' in (raw as object)) && !('angle' in (raw as object));
+}
 
 const HEX6 = /^#[0-9a-fA-F]{6}$/;
 const num = (v: unknown, lo: number, hi: number, d: number) => {
@@ -92,6 +116,10 @@ export function normalizeFractalRidges(raw: unknown): FractalRidgesSettings {
     color1: hex(r.color1, d.color1),
     color2: hex(r.color2, d.color2),
     octaves: Math.round(num(r.octaves, 1, 9, d.octaves)),
+    driftX: num(r.driftX, -50, 50, d.driftX),
+    driftY: num(r.driftY, -50, 50, d.driftY),
+    angle: num(r.angle, -180, 180, d.angle),
+    contrast: num(r.contrast, 0, 100, d.contrast),
   };
 }
 
@@ -161,11 +189,38 @@ export function ridgedValue(px: number, py: number, z: number, octaves: number, 
   return sum / norm;
 }
 
-/** Noise-space coordinates of a frame pixel (frame-height units, then offset / scale / stretch). */
-export function ridgeCoords(x: number, y: number, frameH: number, s: FractalRidgesSettings): [number, number] {
-  const nx = (x / frameH + s.offsetX * 0.01 + s.parallaxX * 0.01) * RIDGES_BASE_FREQ * s.scale * s.stretchX;
-  const ny = (y / frameH + s.offsetY * 0.01 + s.parallaxY * 0.01) * RIDGES_BASE_FREQ * s.scale * s.stretchY;
-  return [nx, ny];
+/** Offset (frame heights) at media time `t`: static offset + parallax + drift · t. Continuous in t. */
+export function ridgesOffset(s: FractalRidgesSettings, t: number): [number, number] {
+  const tt = Number.isFinite(t) ? t : 0;
+  const dx = Number.isFinite(s.driftX) ? s.driftX : 0;
+  const dy = Number.isFinite(s.driftY) ? s.driftY : 0;
+  return [(s.offsetX + s.parallaxX + dx * tt) * 0.01, (s.offsetY + s.parallaxY + dy * tt) * 0.01];
+}
+
+/** Contrast cut level 0..0.8 for contrast 0..100. */
+export function ridgesCut(s: FractalRidgesSettings): number {
+  return (Math.max(0, Math.min(100, Number.isFinite(s.contrast) ? s.contrast : 0)) / 100) * 0.8;
+}
+
+/** Applies the contrast cut to a ridge value. */
+export function ridgesContrast(v: number, cut: number): number {
+  return Math.max(0, Math.min(1, (v - cut) / Math.max(1e-3, 1 - cut)));
+}
+
+/**
+ * Noise-space coordinates of a frame pixel at media time `t` (frame-height units, then
+ * offset + drift, rotation, scale and stretch).
+ */
+export function ridgeCoords(x: number, y: number, frameH: number, s: FractalRidgesSettings, t = 0): [number, number] {
+  const [ox, oy] = ridgesOffset(s, t);
+  const bx = x / frameH + ox;
+  const by = y / frameH + oy;
+  const a = ((Number.isFinite(s.angle) ? s.angle : 0) * Math.PI) / 180;
+  const c = Math.cos(a);
+  const sn = Math.sin(a);
+  const rx = c * bx + sn * by;
+  const ry = -sn * bx + c * by;
+  return [rx * RIDGES_BASE_FREQ * s.scale * s.stretchX, ry * RIDGES_BASE_FREQ * s.scale * s.stretchY];
 }
 
 export function ridgesEvolution(s: FractalRidgesSettings, t: number): number {
@@ -199,7 +254,9 @@ precision highp float;
 precision highp int;
 uniform vec2 uOrigin;   // frame pixel of the canvas' top-left
 uniform float uFrameH;
-uniform vec2 uOffset;   // (offset + parallax) * 0.01
+uniform vec2 uOffset;   // (offset + parallax + drift * t) * 0.01
+uniform vec2 uRot;      // cos, sin of the angle
+uniform float uCut;     // contrast cut
 uniform vec2 uFreq;     // base freq * scale * stretch
 uniform float uZ;
 uniform float uSharp;
@@ -240,7 +297,8 @@ float perlin3(vec3 p){
 }
 void main(){
   vec2 pix = uOrigin + vec2(gl_FragCoord.x, uH - gl_FragCoord.y);
-  vec2 p = (pix / uFrameH + uOffset) * uFreq;
+  vec2 b = pix / uFrameH + uOffset;
+  vec2 p = vec2(uRot.x * b.x + uRot.y * b.y, -uRot.y * b.x + uRot.x * b.y) * uFreq;
   float sum = 0.0, norm = 0.0, amp = 1.0, f = 1.0;
   for (int o = 0; o < 9; o++) {
     if (o >= uOct) break;
@@ -248,7 +306,7 @@ void main(){
     float r = pow(1.0 - abs(perlin3(vec3(p.x*f + fo*17.13, p.y*f - fo*9.71, uZ*(1.0+fo*0.15) + fo*3.7))), uSharp);
     sum += r*amp; norm += amp; amp *= 0.5; f *= 2.0;
   }
-  float v = sum / norm;
+  float v = clamp((sum / norm - uCut) / max(0.001, 1.0 - uCut), 0.0, 1.0);
   outColor = vec4(mix(uC1, uC2, v), 1.0);
 }`;
 
@@ -290,7 +348,7 @@ function initGl(): GlState | null {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     const loc: GlState['loc'] = {};
-    for (const n of ['uOrigin', 'uFrameH', 'uOffset', 'uFreq', 'uZ', 'uSharp', 'uOct', 'uC1', 'uC2', 'uH']) loc[n] = gl.getUniformLocation(prog, n);
+    for (const n of ['uOrigin', 'uFrameH', 'uOffset', 'uRot', 'uCut', 'uFreq', 'uZ', 'uSharp', 'uOct', 'uC1', 'uC2', 'uH']) loc[n] = gl.getUniformLocation(prog, n);
     glState = { canvas, gl, prog, loc };
   } catch {
     glState = null;
@@ -336,7 +394,11 @@ export function renderFractalRidges(
     gl.useProgram(prog);
     gl.uniform2f(loc.uOrigin, x, y);
     gl.uniform1f(loc.uFrameH, frameH);
-    gl.uniform2f(loc.uOffset, (s.offsetX + s.parallaxX) * 0.01, (s.offsetY + s.parallaxY) * 0.01);
+    const [ox, oy] = ridgesOffset(s, t);
+    const ang = ((Number.isFinite(s.angle) ? s.angle : 0) * Math.PI) / 180;
+    gl.uniform2f(loc.uOffset, ox, oy);
+    gl.uniform2f(loc.uRot, Math.cos(ang), Math.sin(ang));
+    gl.uniform1f(loc.uCut, ridgesCut(s));
     gl.uniform2f(loc.uFreq, RIDGES_BASE_FREQ * s.scale * s.stretchX, RIDGES_BASE_FREQ * s.scale * s.stretchY);
     gl.uniform1f(loc.uZ, z);
     gl.uniform1f(loc.uSharp, sharp);
@@ -347,9 +409,9 @@ export function renderFractalRidges(
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     return canvas;
   }
-  // Canvas 2D fallback: same maths at a quarter of the resolution, scaled up smoothly.
+  // Canvas 2D fallback: same maths at reduced resolution (≈2 px per sample at 720p), scaled up smoothly.
   if (typeof document === 'undefined') return null;
-  const q = 4;
+  const q = Math.max(2, Math.round(frameH / 360));
   const sw = Math.max(1, Math.ceil(W / q));
   const shh = Math.max(1, Math.ceil(H / q));
   const small = document.createElement('canvas');
@@ -360,10 +422,11 @@ export function renderFractalRidges(
   const img = sctx.createImageData(sw, shh);
   const c1 = rgb01(s.color1);
   const c2 = rgb01(s.color2);
+  const cut = ridgesCut(s);
   for (let j = 0; j < shh; j++) {
     for (let i = 0; i < sw; i++) {
-      const [nx, ny] = ridgeCoords(x + (i + 0.5) * q, y + (j + 0.5) * q, frameH, s);
-      const v = ridgedValue(nx, ny, z, s.octaves, sharp);
+      const [nx, ny] = ridgeCoords(x + (i + 0.5) * q, y + (j + 0.5) * q, frameH, s, t);
+      const v = ridgesContrast(ridgedValue(nx, ny, z, s.octaves, sharp), cut);
       const o = (j * sw + i) * 4;
       img.data.set(ridgesPixel(v, 1, c1, c2), o);
     }

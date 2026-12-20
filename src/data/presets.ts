@@ -354,7 +354,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'ilham-v2',
     label: 'ilham v2',
-    summary: 'Glowing flower that breathes and warps, Mickten lyrics moving exactly like the reference, 16:9',
+    summary: 'Glowing Mickten lyrics moving exactly like the reference, 16:9',
     swatchBg: '#070A14',
     swatchFg: '#4F7BFF',
     patch: {
@@ -394,7 +394,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       fractalWarpEnabled: false,
       textSheen: false,
       boxedNarrowMotionBlurEnabled: false,
-      ilhamFx: { flower: 'lily', accentColor: '#2F5BFF' },
+      ilhamFx: { accentColor: '#2F5BFF' },
     },
   },
   {

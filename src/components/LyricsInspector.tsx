@@ -24,7 +24,7 @@ import { isFontFamilyAvailable } from '../utils/fonts';
 import { FRACTAL_RIDGES_DEFAULTS, type FractalRidgesSettings } from '../utils/fractalRidges';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import { createAssetId, saveAsset } from '../utils/assetStore';
-import { ILHAM_FX_ACCENT_SWATCHES, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
+import { FX_FADE_OUT_MAX, ILHAM_FX_ACCENT_SWATCHES, clampFadeOut, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
 import type {
   BottomSymbolId,
   LyricAnimationStyle,
@@ -1316,13 +1316,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isFx && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="ilham-fx-section">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">
-                  {isFxV2 ? 'Flower & motion' : 'Glow, expand & ridges'}
+                  {isFxV2 ? 'Glow & fade' : 'Glow, motion, expand & ridges'}
                 </h3>
+                {!isFxV2 && (
                 <div className="space-y-1.5">
-                  <span className="text-[11px] text-[var(--text-muted)] block">
-                    {isFxV2 ? 'Flower colour' : 'Second row colour'}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={isFxV2 ? 'Flower colour' : 'Second row colour'}>
+                  <span className="text-[11px] text-[var(--text-muted)] block">Second row colour</span>
+                  <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Second row colour">
                     {ILHAM_FX_ACCENT_SWATCHES.map((sw) => (
                       <button
                         key={sw.color}
@@ -1345,43 +1344,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     />
                   </div>
                 </div>
+                )}
                 {isFxV2 && (
                   <>
-                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Flower">
-                      {([
-                        { id: 'lily' as const, label: 'Lily', color: '#2F5BFF' },
-                        { id: 'lotus' as const, label: 'Lotus', color: '#FFFFFF' },
-                      ]).map((o) => (
-                        <button
-                          key={o.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={fx.flower === o.id}
-                          onClick={() => setFx({ flower: o.id, accentColor: o.color })}
-                          className={`h-9 text-xs font-medium rounded ${fx.flower === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
-                        >
-                          {o.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Flower side">
-                      {(['left', 'right'] as const).map((side) => (
-                        <button
-                          key={side}
-                          type="button"
-                          role="radio"
-                          aria-checked={fx.flowerSide === side}
-                          onClick={() => setFx({ flowerSide: side })}
-                          className={`h-8 text-xs rounded ${fx.flowerSide === side ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
-                        >
-                          Flower {side}
-                        </button>
-                      ))}
-                    </div>
-                    {fxSlider('Flower size', 'flowerSize', 0, 100)}
-                    {fxSlider('Flowers (density)', 'flowerCount', 1, 5)}
-                    {fxSlider('Petal warp', 'flowerWarp', 0, 100)}
-                    {fxSlider('Flower motion speed', 'speed', 50, 200, '%')}
                     {style.fontFamily === 'Mickten' && !style.customFontFamily && !micktenReady && (
                       <p className="text-[10.5px] leading-snug text-[var(--text-muted)]" data-testid="mickten-hint">
                         Mickten is a paid font, so it isn&apos;t bundled. Upload your licensed copy with &quot;Upload font&quot; below and
@@ -1392,10 +1357,27 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 )}
                 {!isFxV2 && (
                   <>
+                    {fxSlider('Float / sway', 'float', 0, 100)}
                     {fxSlider('Text expand', 'expand', 0, 100)}
                     {fxSlider('Particles in colour row', 'particles', 0, 100)}
                   </>
                 )}
+                <div className="space-y-1" key="fadeOut">
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-[var(--text-muted)]">Fade out</span>
+                    <span className="font-mono-time text-[var(--text-secondary)]">{fx.fadeOut.toFixed(2)} s</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Fade out"
+                    min={0}
+                    max={FX_FADE_OUT_MAX}
+                    step={0.05}
+                    value={fx.fadeOut}
+                    onChange={(e) => setFx({ fadeOut: clampFadeOut(Number(e.target.value), fx.fadeOut) })}
+                    className="w-full studio-slider"
+                  />
+                </div>
                 {fxSlider('Glass seams', 'ridges', 0, 100)}
                 {fxSlider('Lyric glow', 'glow', 0, 100)}
                 {fxSlider('Glow size', 'glowSize', 0, 100)}
@@ -1437,6 +1419,10 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         {frSlider('Intensity', 'intensity', 0.1, 1.5, 0.01)}
                         {frSlider('Seed', 'seed', 0, 5, 0.01)}
                         {frSlider('Octaves', 'octaves', 1, 9, 1)}
+                        {frSlider('Contrast', 'contrast', 0, 100, 1)}
+                        {frSlider('Angle', 'angle', -180, 180, 1)}
+                        {frSlider('Offset drift X (per s)', 'driftX', -50, 50, 0.5)}
+                        {frSlider('Offset drift Y (per s)', 'driftY', -50, 50, 0.5)}
                         {frSlider('Offset X', 'offsetX', -100, 100, 0.5)}
                         {frSlider('Offset Y', 'offsetY', -100, 100, 0.5)}
                         {frSlider('Parallax X', 'parallaxX', -10, 10, 0.05)}

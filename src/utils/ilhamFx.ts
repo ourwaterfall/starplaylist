@@ -1,5 +1,5 @@
 /**
- * "ilham v1 glow" and "ilham v2 flower" lyric styles: pure timing / layout / motion logic.
+ * "ilham v1 glow" and "ilham v2" lyric styles: pure timing / layout / motion logic.
  *
  * Measured on the reference clips at 30 fps (1280x720):
  *
@@ -8,16 +8,21 @@
  *  - A phrase is split into two rows of balanced length: the top row white, the bottom row in the
  *    accent colour (blue #2F7BFF / purple #A64DFF) with a strong colour glow that tints the frame.
  *    Short phrases ("SO WEAK") stay on one row.
- *  - Smooth text expand: letter spacing grows the whole time the phrase is up, fast at first then
- *    creeping, then spreads out quickly (accelerating, ~0.4 s) just before the phrase cuts away.
- *    Layout is a closed-form function of time (no per-frame re-layout), drawn at sub-pixel positions.
+ *  - Text expand in three beats: the letters ease open over the first ~1.2 s of a phrase (the
+ *    reference covers ~85 % of its spread in about that time), hold still, then spread out quickly
+ *    (accelerating, ~0.35 s) just before the phrase leaves. Layout is a closed-form function of
+ *    time (no per-frame re-layout), drawn at sub-pixel positions.
  *  - Words land with the colour fade (measured frame by frame): a top-row word lands in the accent
  *    colour and turns white in ~0.2 s; a bottom-row word lands deep and saturated, is full colour
  *    after ~0.1 s and keeps warming for ~0.4 s.
- *  - The block stays still (the float was removed on request).
+ *  - The block floats: a vertical bob (period 0.835 s, ±9.7 px at 720p), a sideways drift
+ *    (1.001 s, ±4.7 px) and a pendulum sway (2.002 s, ±0.68°), measured by tracking the white row
+ *    frame by frame on the media clock (see V1_FLOAT).
+ *  - Phrase exit: the text and its glow fade over `fadeOut` seconds (reference ≈ 0.3 s, 0 = cut).
  *  - Soft light blobs and fine specks drift inside the letters of the colour row.
- *  - Procedural fractal ridges: thin vertical "glass" seams with a ridged-fractal meander that
- *    slice through the letters, smear them sideways and catch a bright edge, then dissolve.
+ *  - Fractal Ridges (fractalRidges.ts): bright white ridge streaks that flow continuously inside
+ *    the colour row (evolution + offset drift every frame). The old transient "glass seams" are
+ *    off by default (they read as flashes).
  *  - A phrase leaves ~0.2 s before the next one starts. Frame fades in from black at the start.
  *
  * ilham v2 flower (two reference clips: blue lily, white lotus)
@@ -26,16 +31,21 @@
  *  - Text motion is the reference's own, recovered by tracking the text block frame by frame
  *    (homography per frame, 1,100 frames over both clips) and fitted with two periods, 0.741 s
  *    (bob) and 1.132 s (perspective turn / sway), on the media clock: see V2_MOTION.
- *  - A large glowing flower on the right (centre 0.705 W / 0.5 H, ~0.56 H tall) breathes
- *    (±6 %, ~2.1 s), sways and its petals warp gently; it fades / grows in at the start.
+ *  - The flower was removed from the style on request (flowerPose stays for old projects / tests,
+ *    but nothing draws it).
  *
  * Everything is a deterministic function of the media time so preview and export match.
  */
 import type { IlhamFxSettings, LyricLine, LyricStyleConfig } from '../types/studio';
 
-import { FRACTAL_RIDGES_DEFAULTS, normalizeFractalRidges } from './fractalRidges';
+import { FRACTAL_RIDGES_DEFAULTS, isLegacyFractalRidges, normalizeFractalRidges } from './fractalRidges';
 
 export type { IlhamFxSettings, IlhamFxFlowerKind } from '../types/studio';
+
+/** Reference phrase exit: text + glow gone ~0.3 s after they start to dim (frames 392–401). */
+export const V1_FADE_OUT_DEFAULT = 0.3;
+/** Fade-out control range (seconds). */
+export const FX_FADE_OUT_MAX = 0.8;
 
 export const ILHAM_V1_GLOW_DEFAULTS: IlhamFxSettings = {
   textColor: '#FFFFFF',
@@ -44,8 +54,10 @@ export const ILHAM_V1_GLOW_DEFAULTS: IlhamFxSettings = {
   glowSize: 50,
   expand: 60,
   speed: 100,
-  ridges: 55,
+  ridges: 0,
   particles: 35,
+  float: 50,
+  fadeOut: V1_FADE_OUT_DEFAULT,
   bgDim: 30,
   bgDesat: 0,
   flower: 'lily',
@@ -65,8 +77,10 @@ export const ILHAM_V2_DEFAULTS: IlhamFxSettings = {
   glow: 55,
   glowSize: 40,
   expand: 0,
-  ridges: 30,
+  ridges: 0,
   particles: 0,
+  float: 0,
+  fadeOut: 0.35,
   bgDim: 30,
   bgDesat: 0,
   fractal: { ...FRACTAL_RIDGES_DEFAULTS, enabled: false },
@@ -89,6 +103,11 @@ const clampN = (v: unknown, lo: number, hi: number, d: number) => {
   return Math.max(lo, Math.min(hi, n));
 };
 
+/** Fade-out seconds clamped to 0..0.8 (non-numbers fall back to `d`), rounded to 0.01 s. */
+export function clampFadeOut(v: unknown, d: number = V1_FADE_OUT_DEFAULT): number {
+  return Math.round(clampN(v, 0, FX_FADE_OUT_MAX, d) * 100) / 100;
+}
+
 export function isIlhamFxStyle(id: unknown): id is 'ilham-v1-glow' | 'ilham-v2' {
   return id === 'ilham-v1-glow' || id === 'ilham-v2';
 }
@@ -106,6 +125,8 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     speed: clampN(r.speed, 50, 200, d.speed),
     ridges: clampN(r.ridges, 0, 100, d.ridges),
     particles: clampN(r.particles, 0, 100, d.particles),
+    float: clampN(r.float, 0, 100, d.float),
+    fadeOut: clampFadeOut(r.fadeOut, d.fadeOut),
     bgDim: clampN(r.bgDim, 0, 100, d.bgDim),
     bgDesat: clampN(r.bgDesat, 0, 100, d.bgDesat),
     flower: r.flower === 'lotus' ? 'lotus' : r.flower === 'lily' ? 'lily' : d.flower,
@@ -113,7 +134,11 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     flowerCount: Math.round(clampN(r.flowerCount, 1, 5, d.flowerCount)),
     flowerWarp: clampN(r.flowerWarp, 0, 100, d.flowerWarp),
     flowerSide: r.flowerSide === 'left' ? 'left' : r.flowerSide === 'right' ? 'right' : d.flowerSide,
-    fractal: r.fractal ? normalizeFractalRidges({ ...d.fractal, ...r.fractal }) : d.fractal,
+    fractal: !r.fractal
+      ? d.fractal
+      : isLegacyFractalRidges(r.fractal)
+        ? { ...d.fractal, enabled: typeof r.fractal.enabled === 'boolean' ? r.fractal.enabled : d.fractal.enabled }
+        : normalizeFractalRidges({ ...d.fractal, ...r.fractal }),
     bgMediaId: typeof r.bgMediaId === 'string' ? r.bgMediaId.slice(0, 80) : '',
     bgMediaKind: r.bgMediaKind === 'video' || r.bgMediaKind === 'gif' ? r.bgMediaKind : '',
     bgMediaName: typeof r.bgMediaName === 'string' ? r.bgMediaName.slice(0, 120) : '',
@@ -334,35 +359,83 @@ const smooth = (v: number) => {
 const easeOutCubic = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
 const rise = (x: number, tau: number) => (x <= 0 ? 0 : 1 - Math.exp(-x / tau));
 
-/** Letter-spacing curve constants (em), fitted to the reference's row widths frame by frame. */
-export const V1_TRACK = { base: -0.07, fast: 0.03, fastTau: 0.25, slow: 0.2855, slowTau: 1.96 } as const;
+/**
+ * Letter-spacing curve (em), from the reference's row widths frame by frame (4 phrases): the
+ * spread is ~0.26 em per letter gap over a phrase, ~85 % of it reached ~1.1 s in. The user asked
+ * for it to settle rather than creep, so: ease open over `inSec`, hold still, spread on exit.
+ */
+export const V1_TRACK = { base: -0.07, amount: 0.24, inSec: 1.2 } as const;
 /** Exit spread: up to +0.1 em, growing exponentially (τ 0.11 s) into the cut. */
 export const V1_EXIT_TRACK = { amount: 0.1, tau: 0.11 } as const;
 
-/**
- * Letter spacing (em) of a v1 phrase `age` seconds after it starts, at expand 0..100 (60 = the
- * reference). `timeLeft` is the time until the phrase cuts away: over the last FX_EXIT_SEC the
- * letters spread out faster and faster (measured: +0.8 %, 2 %, 5 %, 8 %, 13 %, 16 % of the row
- * width at 0.4, 0.33, 0.2, 0.13, 0.067, 0.033 s before the cut). Smooth (C1) everywhere.
- */
-export function v1Tracking(age: number, expand: number, timeLeft = Infinity): number {
-  const a = Math.max(0, age);
-  const k = Math.max(0, Math.min(100, expand)) / 60;
+/** 0..1 opening curve of a phrase: zero slope at 0 (smooth start), zero slope at `inSec` (hold). */
+export function v1ExpandIn(age: number): number {
   const T = V1_TRACK;
-  const base = T.base + T.fast * rise(a, T.fastTau) + T.slow * rise(a, T.slowTau);
-  let exit = 0;
-  if (Number.isFinite(timeLeft) && timeLeft < FX_EXIT_SEC) {
-    const E = V1_EXIT_TRACK;
-    const z = Math.exp(-FX_EXIT_SEC / E.tau);
-    exit = (E.amount * (Math.exp(-Math.max(0, timeLeft) / E.tau) - z)) / (1 - z);
-  }
-  return base * k + exit * Math.max(0.3, k);
+  if (!(age > 0)) return 0;
+  if (age >= T.inSec) return 1;
+  const x = age / T.inSec;
+  // smootherstep: eases in from rest, peaks mid-way (0.375 em/s), settles with zero slope
+  return x * x * x * (x * (x * 6 - 15) + 10);
 }
 
-/** v1 exit opacity: the block dims to ~70 % over the final 0.15 s, then cuts. */
-export function v1ExitAlpha(timeLeft: number): number {
+/** 0..1 exit spread over the last FX_EXIT_SEC before the phrase leaves (0 before the window). */
+export function v1ExpandOut(timeLeft: number): number {
+  if (!Number.isFinite(timeLeft) || timeLeft >= FX_EXIT_SEC) return 0;
+  const E = V1_EXIT_TRACK;
+  const z = Math.exp(-FX_EXIT_SEC / E.tau);
+  return (Math.exp(-Math.max(0, timeLeft) / E.tau) - z) / (1 - z);
+}
+
+/**
+ * Letter spacing (em) of a v1 phrase `age` seconds after it starts, at expand 0..100 (60 = the
+ * reference). Three beats: smooth open (v1ExpandIn), still hold, then over the last FX_EXIT_SEC
+ * the letters spread out faster and faster (v1ExpandOut). Continuous everywhere.
+ */
+export function v1Tracking(age: number, expand: number, timeLeft = Infinity): number {
+  const k = Math.max(0, Math.min(100, expand)) / 60;
+  const T = V1_TRACK;
+  const base = T.base + T.amount * v1ExpandIn(age);
+  return base * k + V1_EXIT_TRACK.amount * v1ExpandOut(timeLeft) * Math.max(0.3, k);
+}
+
+/**
+ * Phrase exit opacity: 1 until `fadeOut` seconds before the phrase leaves, then eases to 0
+ * (smoothstep). fadeOut 0 = a hard cut, like the earlier versions.
+ */
+export function fxFadeOutAlpha(timeLeft: number, fadeOut: number): number {
   if (!Number.isFinite(timeLeft)) return 1;
-  return 1 - 0.3 * smooth(1 - timeLeft / 0.15);
+  if (timeLeft <= 0) return 0;
+  const f = clampFadeOut(fadeOut, 0);
+  if (f <= 0) return 1;
+  return smooth(timeLeft / f);
+}
+
+/**
+ * The reference's float, measured by tracking the white row's centre and tilt on all 589 frames
+ * that show it (1280x720 @ 30 fps), each fitted with one sinusoid on the media clock (continuous
+ * across phrases): amplitude in frame heights (rot in radians), period in seconds, phase in
+ * radians (value = amp · sin(2πt/period + phase)). R²: y 0.79, x 0.88, rot 0.81.
+ */
+export const V1_FLOAT = {
+  y: { amp: 9.726 / 720, period: 0.835, phase: -0.596 },
+  x: { amp: 4.689 / 720, period: 1.001, phase: -0.603 },
+  rot: { amp: (0.678 * Math.PI) / 180, period: 2.002, phase: 2.916 },
+} as const;
+
+export interface V1FloatPose {
+  /** Offsets in frame heights (+y down). */
+  dx: number;
+  dy: number;
+  /** Radians, clockwise on screen. */
+  rot: number;
+}
+
+/** v1 block pose at media time `t` for Float / sway 0..100 (50 = the reference, 0 = still). */
+export function v1FloatPose(t: number, amount: number): V1FloatPose {
+  const k = Math.max(0, Math.min(100, Number.isFinite(amount) ? amount : 0)) / 50;
+  if (k <= 0 || !Number.isFinite(t)) return { dx: 0, dy: 0, rot: 0 };
+  const f = (c: { amp: number; period: number; phase: number }) => k * c.amp * Math.sin((2 * Math.PI * t) / c.period + c.phase);
+  return { dx: f(V1_FLOAT.x), dy: f(V1_FLOAT.y), rot: f(V1_FLOAT.rot) };
 }
 
 export interface FxWordLook {
