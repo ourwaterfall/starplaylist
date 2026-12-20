@@ -199,7 +199,8 @@ function drawBackground(
   s: IlhamFxSettings,
   phraseIndex: number,
   phraseStart: number,
-  kind: 'v1' | 'riri' | 'ilham2'
+  kind: 'v1' | 'riri' | 'ilham2',
+  timeLeft = Infinity
 ) {
   const riri = kind !== 'v1';
   const { width: W, height: H, timeSec: t } = o;
@@ -257,7 +258,7 @@ function drawBackground(
   if (!drew && kind === 'riri') {
     drawRiriV2Background(ctx, W, H, t);
   } else if (!drew && kind === 'ilham2') {
-    drawIlhamV2Background(ctx, W, H, t, s, phraseIndex, phraseStart);
+    drawIlhamV2Background(ctx, W, H, t, s, phraseIndex, phraseStart, timeLeft);
   } else if (!drew) {
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#141922');
@@ -332,8 +333,19 @@ function drawSegGlyph(ctx: CanvasRenderingContext2D, ch: string, x: number, y: n
  * blurred light blocks, thin rules and chevrons, each cutting in and out in short time slices and
  * sometimes tearing sideways.
  */
-function drawIlhamV2Background(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, s: IlhamFxSettings, phraseIndex: number, phraseStart: number) {
-  const inverted = ilhamV2Inverted(phraseIndex, s.invertEvery) && t - phraseStart >= ILHAM_V2_FLASH_AT;
+function drawIlhamV2Background(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  t: number,
+  s: IlhamFxSettings,
+  phraseIndex: number,
+  phraseStart: number,
+  timeLeft = Infinity
+) {
+  // the white flash lasts only while its phrase is on screen (it never lingers in a gap)
+  const inverted =
+    ilhamV2Inverted(phraseIndex, s.invertEvery) && t - phraseStart >= ILHAM_V2_FLASH_AT && timeLeft > 0;
   ctx.fillStyle = inverted ? '#F2F2F2' : '#010101';
   ctx.fillRect(0, 0, W, H);
   if (inverted) return;
@@ -1465,7 +1477,7 @@ export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
   tctx.clearRect(0, 0, W, H);
   gctx.clearRect(0, 0, W, H);
 
-  drawBackground(sctx, o, s, phrase.lineIndex, phrase.start, riri ? 'riri' : il2 ? 'ilham2' : 'v1');
+  drawBackground(sctx, o, s, phrase.lineIndex, phrase.start, riri ? 'riri' : il2 ? 'ilham2' : 'v1', phrase.visible ? phrase.timeLeft : 0);
 
   let block: Box | null = null;
   if (riri || il2) {
