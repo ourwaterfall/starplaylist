@@ -1,0 +1,85 @@
+/**
+ * Small form controls shared by the kenn v1 / natlusmd v1 settings panels (Style tab). Laid out for
+ * a 360 px phone: two sliders per row at most, no fixed widths.
+ */
+import React from 'react';
+
+export const panelBox = 'space-y-3 pt-4 border-t border-[var(--border-subtle)]';
+export const panelH3 = 'text-xs font-medium text-[var(--text-secondary)]';
+export const panelHint = 'text-[10.5px] leading-snug text-[var(--text-muted)]';
+export const panelInput =
+  'w-full min-w-0 h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]';
+export const panelBtn =
+  'h-8 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center gap-1';
+
+export function PSlider(p: { label: string; value: number; min: number; max: number; step?: number; unit?: string; digits?: number; onChange: (v: number) => void }) {
+  return (
+    <div className="space-y-1 min-w-0">
+      <div className="flex justify-between gap-1 text-[11px]">
+        <span className="text-[var(--text-muted)] truncate">{p.label}</span>
+        <span className="font-mono-time text-[var(--text-secondary)] shrink-0">
+          {p.digits ? p.value.toFixed(p.digits) : Math.round(p.value)}
+          {p.unit ?? ''}
+        </span>
+      </div>
+      <input
+        type="range"
+        aria-label={p.label}
+        min={p.min}
+        max={p.max}
+        step={p.step ?? 1}
+        value={p.value}
+        onChange={(e) => p.onChange(Number(e.target.value))}
+        className="w-full studio-slider"
+      />
+    </div>
+  );
+}
+
+export function PToggle(p: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
+      <span>{p.label}</span>
+      <input type="checkbox" checked={p.checked} onChange={(e) => p.onChange(e.target.checked)} className="accent-[var(--accent)] w-4 h-4 rounded" />
+    </label>
+  );
+}
+
+export function PColor(p: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] min-w-0">
+      <span className="truncate">{p.label}</span>
+      <input
+        type="color"
+        value={p.value}
+        onChange={(e) => p.onChange(e.target.value.toUpperCase())}
+        className="w-8 h-7 shrink-0 rounded border border-[var(--border-subtle)] bg-transparent"
+        aria-label={p.label}
+      />
+    </label>
+  );
+}
+
+export function PSeg<T extends string>(p: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string }) {
+  return (
+    <div
+      className="grid gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]"
+      style={{ gridTemplateColumns: `repeat(${p.options.length}, minmax(0, 1fr))` }}
+      role="radiogroup"
+      aria-label={p.label}
+    >
+      {p.options.map(([v, l]) => (
+        <button
+          key={v}
+          type="button"
+          role="radio"
+          aria-checked={p.value === v}
+          onClick={() => p.onChange(v)}
+          className={`h-7 px-1 rounded text-[10.5px] truncate ${p.value === v ? 'bg-[var(--accent)] text-black font-semibold' : 'text-[var(--text-secondary)]'}`}
+        >
+          {l}
+        </button>
+      ))}
+    </div>
+  );
+}
