@@ -468,13 +468,14 @@ test('riri v2: linear expand with a smooth start, word looks, balanced rows, lig
 test('ilham v2: palette, white flash, zoom, wave, HUD are deterministic and continuous', async () => {
   const V = await import('./ilhamV2.ts');
   assert.equal(V.ilhamV2Accent(0, true, '#123456'), V.ILHAM_V2_PALETTE[0]);
-  assert.equal(V.ilhamV2Accent(6, true, '#123456'), V.ILHAM_V2_PALETTE[1]);
+  assert.equal(V.ilhamV2Accent(2, true, '#123456'), V.ILHAM_V2_PALETTE[1]);
+  assert.equal(V.ilhamV2Accent(1, true, '#123456'), V.ILHAM_V2_PALETTE[0], 'colour holds for two phrases');
   assert.equal(V.ilhamV2Accent(3, false, '#123456'), '#123456');
   assert.equal(V.ilhamV2Inverted(5, 6), true);
   assert.equal(V.ilhamV2Inverted(4, 6), false);
   assert.equal(V.ilhamV2Inverted(5, 0), false);
-  assert.ok(Math.abs(V.ilhamV2Zoom(0, 0, 50) - 0.88) < 1e-9, 'even phrase zooms in from 88 %');
-  assert.ok(Math.abs(V.ilhamV2Zoom(0, 1, 50) - 1.12) < 1e-9, 'odd phrase zooms out from 112 %');
+  assert.equal(V.ilhamV2Zoom(0, 0, 50), 1, 'zoom starts at 100 %');
+  assert.ok(V.ilhamV2Zoom(1.2, 0, 50) > 1.2, 'pushes in ~22 % over 1.2 s');
   assert.equal(V.ilhamV2Zoom(2, 0, 0), 1);
   for (let a = 0; a < 3; a += 1 / 60) assert.ok(Math.abs(V.ilhamV2Zoom(a + 1 / 60, 0, 50) - V.ilhamV2Zoom(a, 0, 50)) < 0.012);
   assert.equal(V.ilhamV2WaveDx(0.3, 1, 0, 0), 0);
@@ -488,11 +489,13 @@ test('ilham v2: palette, white flash, zoom, wave, HUD are deterministic and cont
   assert.ok(maxFresh > maxCalm * 3, 'wave calms after the word lands');
   assert.deepEqual(V.ilhamV2Hud(3, 2), V.ilhamV2Hud(3, 2));
   assert.notDeepEqual(V.ilhamV2Hud(3, 2).map((h) => h.text), V.ilhamV2Hud(4, 2).map((h) => h.text));
-  const p1 = V.ilhamV2Particles(5);
-  const p2 = V.ilhamV2Particles(5 + 1 / 30);
-  assert.equal(p1.length, p2.length);
-  for (let i = 0; i < p1.length; i++) {
-    const dx = Math.abs(p1[i].x - p2[i].x);
-    assert.ok(dx < 0.002 || dx > 0.99);
-  }
+  // cracks flicker but are deterministic
+  assert.deepEqual(V.ilhamV2Cracks(2, 1.23), V.ilhamV2Cracks(2, 1.23));
+  // accent rows
+  assert.equal(V.ilhamV2AccentRow(2, 1, 3), true);
+  assert.equal(V.ilhamV2AccentRow(2, 0, 3), false);
+  assert.equal(V.ilhamV2AccentRow(1, 0, 1), true);
+  assert.equal(V.ilhamV2AccentRow(1, 0, 4), false);
+  // flash phrases punch in further
+  assert.ok(V.ilhamV2Zoom(1, 5, 50, true) > V.ilhamV2Zoom(1, 5, 50, false) + 0.2);
 });

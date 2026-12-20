@@ -27,11 +27,14 @@ const smooth = (v: number) => {
 };
 const easeOutCubic = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
 
-/** The phrase's colour: the palette entry for `phraseIndex` when the palette is on, else `accent`. */
+/**
+ * The phrase's colour. In the references the colour holds for a couple of phrases and then moves on
+ * (red, red, purple, ...), so phrases are grouped in pairs. Palette off = `accent` always.
+ */
 export function ilhamV2Accent(phraseIndex: number, palette: boolean, accent: string): string {
   if (!palette) return accent;
   const i = Math.max(0, Math.floor(Number.isFinite(phraseIndex) ? phraseIndex : 0));
-  return ILHAM_V2_PALETTE[i % ILHAM_V2_PALETTE.length];
+  return ILHAM_V2_PALETTE[Math.floor(i / 2) % ILHAM_V2_PALETTE.length];
 }
 
 /** True when this phrase flashes white (every `every`-th phrase, 0 = never). */
@@ -41,62 +44,103 @@ export function ilhamV2Inverted(phraseIndex: number, every: number): boolean {
   return (phraseIndex + 1) % n === 0;
 }
 
+/** A flash phrase lands in colour on black, then cuts to white this many seconds in (reference ~0.25 s). */
+export const ILHAM_V2_FLASH_AT = 0.25;
+
 /**
- * Block zoom `age` s into the phrase for Zoom 0..100 (50 = reference). Even phrases ease in from
- * ~88 %, odd ones ease out from ~112 %; both settle in ~0.6 s and keep a slow push-in. Continuous.
+ * Which rows take the phrase colour: two-row phrases colour the second row (the reference's
+ * "J'ÉTAIS CENSÉ / T'AIMER"); a one-row phrase of one or two words is all colour ("ATTACK",
+ * "L'AVERSE"), longer single rows stay white.
  */
-export function ilhamV2Zoom(age: number, phraseIndex: number, amount: number): number {
+export function ilhamV2AccentRow(rowCount: number, row: number, wordsInRow: number): boolean {
+  if (rowCount >= 2) return row === rowCount - 1;
+  return wordsInRow <= 2;
+}
+
+/**
+ * Zoom of the whole composition `age` s into the phrase for Zoom 0..100 (50 = reference): an
+ * eased push-in of ~22 % over ~1.2 s, then a slow creep; on a flash phrase, the cut to white comes
+ * with a punch-in (the reference's "ÉTERNEL" grows ~1.6x as it flips). Continuous, never shrinks.
+ */
+export function ilhamV2Zoom(age: number, phraseIndex: number, amount: number, flash = false): number {
   const k = Math.max(0, Math.min(100, Number.isFinite(amount) ? amount : 0)) / 50;
   if (k <= 0) return 1;
   const a = Math.max(0, Number.isFinite(age) ? age : 0);
-  const from = phraseIndex % 2 === 0 ? -0.12 : 0.12;
-  const entry = from * (1 - easeOutCubic(a / 0.6));
-  const push = 0.025 * Math.min(a, 4);
-  return 1 + k * (entry + push);
+  let z = 0.22 * easeOutCubic(a / 1.2) + 0.03 * Math.min(Math.max(0, a - 1.2), 4);
+  if (flash) z += 0.45 * easeOutCubic((a - ILHAM_V2_FLASH_AT) / 0.45);
+  void phraseIndex;
+  return 1 + k * z;
 }
 
 /**
  * Wave warp: horizontal displacement (in font-size units) of the text at height `y` (font-size
- * units from the block top), `age` s into the phrase, `wordAge` s since the newest word landed.
- * A wave that calms after each word lands, with a faint constant ripple. Warp 0..100 (50 = ref).
+ * units from the block top), `wordAge` s since the newest word landed. A ripple that calms right
+ * after each word lands, with a faint constant shimmer. Warp 0..100 (50 = ref).
  */
 export function ilhamV2WaveDx(y: number, t: number, wordAge: number, amount: number): number {
   const k = Math.max(0, Math.min(100, Number.isFinite(amount) ? amount : 0)) / 50;
   if (k <= 0) return 0;
   const wa = Math.max(0, Number.isFinite(wordAge) ? wordAge : 10);
-  const amp = 0.055 * Math.exp(-wa / 0.4) + 0.01;
-  return k * amp * Math.sin(2 * Math.PI * (y / 0.85 - t * 1.4));
+  const amp = 0.035 * Math.exp(-wa / 0.25) + 0.005;
+  return k * amp * Math.sin(2 * Math.PI * (y / 0.6 - t * 1.6));
 }
 
-/** Front word colour progress 0..1 (phrase colour → final colour) and its glow 0..1. */
-export function ilhamV2WordLand(age: number): { alpha: number; settle: number; glow: number } {
-  if (!(age > -1e-9)) return { alpha: 0, settle: 0, glow: 0 };
-  return { alpha: smooth(age / 0.12), settle: smooth(age / 0.35), glow: 0.35 + 0.65 * Math.exp(-age / 0.35) };
+/**
+ * Landing word: fades in from a dim, deep phrase colour through a pale tint of it, then settles on
+ * its final colour (white, or the phrase colour on the accent row) in ~0.45 s.
+ * `tint` 0 = deep colour, 1 = pale tint; `settle` 0..1 toward the final colour.
+ */
+export function ilhamV2WordLand(age: number): { alpha: number; tint: number; settle: number; glow: number } {
+  if (!(age > -1e-9)) return { alpha: 0, tint: 0, settle: 0, glow: 0 };
+  return {
+    alpha: smooth(age / 0.1),
+    tint: smooth(age / 0.15),
+    settle: smooth((age - 0.12) / 0.33),
+    glow: 0.4 + 0.6 * Math.exp(-age / 0.4),
+  };
 }
 
-/** Big copy: alpha and how far it has greyed out (0 = deep phrase colour, 1 = grey). */
+/** Big copy: alpha (ramps in, slightly after the front word). */
 export function ilhamV2BigLand(age: number): { alpha: number; grey: number } {
   if (!(age > -1e-9)) return { alpha: 0, grey: 0 };
-  return { alpha: 0.62 * smooth(age / 0.18), grey: smooth(age / 0.6) };
+  return { alpha: smooth(age / 0.2), grey: smooth(age / 0.6) };
 }
 
-/** Deterministic hash → [0, 1). */
-export function ilhamV2Hash(a: number, b = 0, c = 0): number {
-  let h = Math.imul((a | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((b | 0) + 0x632be5ab, 0xc2b2ae35) ^ Math.imul((c | 0) + 0x27d4eb2f, 0x165667b1);
-  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
-  h ^= h >>> 12;
-  return (h >>> 0) / 4294967296;
-}
+/**
+ * Seven-segment-style squared glyphs (the HUD font of the references). Segments a..g on a
+ * 1 x 2 box; '<' '>' '/' '-' are strokes.
+ */
+export const ILHAM_V2_SEGMENTS: Record<string, string> = {
+  '0': 'abcdef',
+  '1': 'bc',
+  '2': 'abged',
+  '3': 'abgcd',
+  '4': 'fgbc',
+  '5': 'afgcd',
+  '6': 'afgedc',
+  '7': 'abc',
+  '8': 'abcdefg',
+  '9': 'abfgcd',
+  '-': 'g',
+};
+
+export type IlhamV2HudKind = 'code' | 'digit' | 'block' | 'vline' | 'chevron' | 'frame';
 
 export interface IlhamV2HudItem {
-  kind: 'code' | 'digit' | 'line';
+  kind: IlhamV2HudKind;
   text: string;
-  /** Position in frame units; y drifts with time. */
+  /** Left / top in frame units. */
   x: number;
   y: number;
-  /** Size in frame heights. */
+  /** Glyph height (code / digit / chevron) or block height, in frame heights. */
   size: number;
+  /** Block / frame width in frame widths. */
+  w: number;
   alpha: number;
+  /** Depth blur in frame heights. */
+  blur: number;
+  /** Glitch this frame: horizontal tear offset in frame widths (0 = none). */
+  tear: number;
 }
 
 const digits = (seed: number, n: number) => {
@@ -105,67 +149,125 @@ const digits = (seed: number, n: number) => {
   return s;
 };
 
-/** HUD items for a phrase (seeded by its index), drifting with `t`. */
+/**
+ * The "matrix glitch" HUD at time `t` for a phrase. Every element lives in short time slices
+ * (0.12-0.45 s): each slice it may show or hide and jump to a new place, so the HUD flickers and
+ * cuts like the reference, never slides. Deterministic in (phraseIndex, t).
+ */
 export function ilhamV2Hud(phraseIndex: number, t: number): IlhamV2HudItem[] {
-  const p = Math.max(0, phraseIndex) + 1;
+  const p = Math.max(0, Math.floor(phraseIndex)) + 1;
+  const tt = Number.isFinite(t) ? t : 0;
   const out: IlhamV2HudItem[] = [];
-  const drift = (i: number) => (Number.isFinite(t) ? t : 0) * (0.006 + 0.01 * ilhamV2Hash(p, i, 3));
-  for (let i = 0; i < 6; i++) {
-    const r = ilhamV2Hash(p, i, 1);
-    const seed = p * 31 + i;
-    const text =
-      r < 0.35 ? `<${digits(seed, 4)}-${digits(seed + 1, 4)}/${digits(seed + 2, 2)}>` : r < 0.65 ? `CONT ${digits(seed, 8)}` : r < 0.85 ? `${digits(seed, 14)}` : `ERROR-${digits(seed, 6)}`;
-    out.push({
-      kind: 'code',
-      text,
-      x: 0.02 + 0.55 * ilhamV2Hash(p, i, 2),
-      y: ((0.08 + 0.86 * ilhamV2Hash(p, i, 4) - drift(i)) % 1 + 1) % 1,
-      size: 0.035 + 0.02 * ilhamV2Hash(p, i, 5),
-      alpha: 0.35 + 0.4 * ilhamV2Hash(p, i, 6),
-    });
-  }
-  for (let i = 0; i < 2; i++) {
-    out.push({
-      kind: 'digit',
-      text: String(Math.floor(ilhamV2Hash(p, i + 20, 1) * 10)),
-      x: i === 0 ? 0.02 + 0.08 * ilhamV2Hash(p, i, 8) : 0.82 + 0.1 * ilhamV2Hash(p, i, 8),
-      y: ((0.25 + 0.5 * ilhamV2Hash(p, i + 20, 4) - drift(i + 20)) % 1 + 1) % 1,
-      size: 0.2 + 0.08 * ilhamV2Hash(p, i + 20, 5),
-      alpha: 0.5,
-    });
-  }
-  for (let i = 0; i < 3; i++) {
-    out.push({
-      kind: 'line',
-      text: '',
-      x: 0.03 + 0.2 * ilhamV2Hash(p, i + 40, 2),
-      y: ((0.1 + 0.8 * ilhamV2Hash(p, i + 40, 4) - drift(i + 40)) % 1 + 1) % 1,
-      size: 0.35 + 0.4 * ilhamV2Hash(p, i + 40, 5),
-      alpha: 0.5,
-    });
+  const spec: Array<[IlhamV2HudKind, number]> = [
+    ['code', 7],
+    ['digit', 2],
+    ['block', 3],
+    ['vline', 2],
+    ['chevron', 3],
+    ['frame', 1],
+  ];
+  let id = 0;
+  for (const [kind, count] of spec) {
+    for (let j = 0; j < count; j++, id++) {
+      const dur = 0.12 + 0.33 * ilhamV2Hash(id, 11);
+      const off = dur * ilhamV2Hash(id, 12);
+      const k = Math.floor((tt + off) / dur);
+      const h = (n: number) => ilhamV2Hash(id * 977 + p, k, n);
+      if (h(1) > (kind === 'code' ? 0.78 : kind === 'block' ? 0.55 : 0.6)) continue;
+      const glitch = h(9) < 0.22;
+      const tear = glitch ? (h(10) - 0.5) * 0.08 : 0;
+      if (kind === 'code') {
+        // strings hold their text for the phrase (seeded by row), only the slice moves them a little
+        const row = Math.floor(ilhamV2Hash(p, id, 3) * 8);
+        const n = 10 + Math.floor(ilhamV2Hash(p, id, 4) * 7);
+        const seed = p * 131 + id;
+        const r = ilhamV2Hash(p, id, 5);
+        const text = r < 0.45 ? `<${digits(seed, n)}` : r < 0.75 ? `<${digits(seed, 4)}-${digits(seed + 1, 4)}/${digits(seed + 2, 2)}>` : `${digits(seed, n)}>`;
+        out.push({
+          kind,
+          text,
+          x: 0.02 + 0.12 * ilhamV2Hash(p, id, 6) + (h(2) - 0.5) * 0.03,
+          y: 0.06 + row * 0.115 + (h(3) - 0.5) * 0.02,
+          size: 0.032 + 0.016 * ilhamV2Hash(p, id, 7),
+          w: 0,
+          alpha: 0.3 + 0.45 * h(4),
+          blur: h(5) < 0.4 ? 0.004 + 0.006 * h(6) : 0.001,
+          tear,
+        });
+      } else if (kind === 'digit') {
+        out.push({
+          kind,
+          text: String(Math.floor(h(2) * 10)),
+          x: j === 0 ? 0.88 + 0.08 * h(3) : -0.02 + 0.06 * h(3),
+          y: 0.12 + 0.5 * h(4),
+          size: 0.22 + 0.14 * h(5),
+          w: 0,
+          alpha: 0.45 + 0.4 * h(6),
+          blur: 0.002 + 0.01 * h(7),
+          tear,
+        });
+      } else if (kind === 'block') {
+        const edge = h(2) < 0.5;
+        out.push({
+          kind,
+          text: '',
+          x: edge ? (h(3) < 0.5 ? -0.02 : 0.82) + 0.1 * h(4) : 0.1 + 0.7 * h(4),
+          y: 0.02 + 0.9 * h(5),
+          size: 0.03 + 0.14 * h(6),
+          w: 0.04 + 0.22 * h(7),
+          alpha: 0.1 + 0.22 * h(8),
+          blur: 0.012 + 0.02 * h(11),
+          tear,
+        });
+      } else if (kind === 'vline') {
+        out.push({ kind, text: '', x: j === 0 ? 0.06 + 0.05 * h(2) : 0.9 + 0.06 * h(2), y: 0, size: 1, w: 0, alpha: 0.35 + 0.3 * h(3), blur: 0.001, tear: 0 });
+      } else if (kind === 'chevron') {
+        out.push({
+          kind,
+          text: h(2) < 0.5 ? '>' : '<',
+          x: h(3) < 0.5 ? 0.02 + 0.06 * h(4) : 0.9 + 0.06 * h(4),
+          y: 0.05 + 0.9 * h(5),
+          size: 0.03 + 0.02 * h(6),
+          w: 0,
+          alpha: 0.5 + 0.4 * h(7),
+          blur: 0.0015,
+          tear: 0,
+        });
+      } else {
+        out.push({ kind, text: '', x: 0.02 + 0.1 * h(2), y: 0.25 + 0.3 * h(3), size: 0.05 + 0.04 * h(4), w: 0.03 + 0.02 * h(5), alpha: 0.4, blur: 0.002, tear: 0 });
+      }
+    }
   }
   return out;
 }
 
-export interface IlhamV2Particle {
+/** Glitch cracks through the letters: thin jagged seams, flickering (reference: hairline lightning). */
+export interface IlhamV2Crack {
+  /** x of the seam in block-width units (0..1). */
   x: number;
-  y: number;
-  /** radius in frame heights */
-  r: number;
+  /** jagged offsets along the seam (block-height units of x shift), one per step */
+  path: number[];
   alpha: number;
 }
 
-/** Floating, twinkling particles (continuous in t). */
-export function ilhamV2Particles(t: number, count = 34): IlhamV2Particle[] {
+export function ilhamV2Cracks(phraseIndex: number, t: number): IlhamV2Crack[] {
+  const p = Math.max(0, Math.floor(phraseIndex)) + 1;
   const tt = Number.isFinite(t) ? t : 0;
-  const out: IlhamV2Particle[] = [];
-  for (let i = 0; i < count; i++) {
-    const vx = (ilhamV2Hash(i, 1) - 0.5) * 0.02;
-    const vy = -0.008 - 0.02 * ilhamV2Hash(i, 2);
-    const x = (((ilhamV2Hash(i, 3) + vx * tt) % 1) + 1) % 1;
-    const y = (((ilhamV2Hash(i, 4) + vy * tt) % 1) + 1) % 1;
-    const tw = 0.5 + 0.5 * Math.sin(tt * (1.5 + 2.5 * ilhamV2Hash(i, 5)) + 6.28 * ilhamV2Hash(i, 6));
-    out.push({ x, y, r: 0.0015 + 0.003 * ilhamV2Hash(i, 7), alpha: 0.25 + 0.75 * tw * tw });
+  const out: IlhamV2Crack[] = [];
+  for (let i = 0; i < 4; i++) {
+    const k = Math.floor(tt * 10 + ilhamV2Hash(p, i, 1) * 10);
+    if (ilhamV2Hash(p * 7 + i, k, 2) > 0.55) continue;
+    const path: number[] = [];
+    for (let j = 0; j < 14; j++) path.push((ilhamV2Hash(p * 13 + i, k, 30 + j) - 0.5) * 0.18);
+    out.push({ x: ilhamV2Hash(p, i, 3) * 0.9 + 0.05 + (ilhamV2Hash(p, k, 4) - 0.5) * 0.04, path, alpha: 0.45 + 0.5 * ilhamV2Hash(p, k, 5) });
   }
   return out;
 }
+/** Deterministic hash → [0, 1). */
+export function ilhamV2Hash(a: number, b = 0, c = 0): number {
+  let h = Math.imul((a | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((b | 0) + 0x632be5ab, 0xc2b2ae35) ^ Math.imul((c | 0) + 0x27d4eb2f, 0x165667b1);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h ^= h >>> 12;
+  return (h >>> 0) / 4294967296;
+}
+
