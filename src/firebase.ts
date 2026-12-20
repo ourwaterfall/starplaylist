@@ -713,6 +713,9 @@ export function listenCloudStylePresets(
   return onSnapshot(
     q,
     (snap) => {
+      // Offline with nothing cached locally: an empty snapshot here is not the real list, so keep
+      // showing the device's preset cache instead of wiping it.
+      if (snap.metadata.fromCache && snap.empty) return;
       onUpdate(sortPresets(snap.docs.map((d) => mapPresetDoc(d.id, d.data(), 'legacy'))));
     },
     (error) => {
@@ -733,6 +736,9 @@ export function listenSharedStylePresets(
   return onSnapshot(
     query(collection(db, SHARED_PRESETS_COLLECTION), limit(SHARED_PRESETS_LIMIT)),
     (snap) => {
+      // Offline with nothing cached locally: an empty snapshot here is not the real list, so keep
+      // showing the device's preset cache instead of wiping it.
+      if (snap.metadata.fromCache && snap.empty) return;
       onUpdate(sortPresets(snap.docs.map((d) => mapPresetDoc(d.id, d.data(), 'shared'))));
     },
     (error) => {

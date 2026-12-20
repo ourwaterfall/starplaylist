@@ -306,6 +306,8 @@ export interface LyricStyleConfig {
   blackFlashSpeed?: number; // 10 - 100
   normalTextSize?: number; // 24 - 110
   bigWordSize?: number; // 35 - 100 (% max frame fit)
+  /** 'auto' fits each big word as large as it can be inside the frame; 'manual' (default) uses bigWordSize. */
+  bigWordSizeMode?: 'auto' | 'manual';
   watermarkText?: string;
   watermarkMode?: WatermarkMode;
   watermarkPosition?: WatermarkPosition;

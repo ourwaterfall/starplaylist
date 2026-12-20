@@ -60,6 +60,7 @@ import {
 } from '../utils/deepGlow';
 import { FRACTAL_WARP_MAX_OCTAVES, FRACTAL_WARP_MIN_OCTAVES } from '../utils/fractalWarp';
 import { canEditStylePreset, isStylePresetDirty } from '../utils/presetMerge';
+import { ConfirmDialog } from './ConfirmDialog';
 import type { SongMatchInfo } from '../utils/songAgentClient';
 import { SongAgentPanel } from './SongAgentPanel';
 import { presetDefaults } from '../utils/styleSettings';
@@ -321,6 +322,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [editingPresetName, setEditingPresetName] = useState('');
   const [confirmDeletePresetId, setConfirmDeletePresetId] = useState<string | null>(null);
+  const [confirmUpdatePresetId, setConfirmUpdatePresetId] = useState<string | null>(null);
   const [confirmResetStyle, setConfirmResetStyle] = useState(false);
   const [syncSettings, setSyncSettings] = useState<SyncSettings>(() => loadSyncSettings());
   const updateSyncSettings = (patch: Partial<SyncSettings>) => {
@@ -376,6 +378,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const invertMode: InvertMode = style.invertMode ?? 'word';
   const normalSize = style.normalTextSize ?? style.fontSize ?? 110;
   const bigWordSize = style.bigWordSize ?? 74;
+  const bigWordAuto = style.bigWordSizeMode === 'auto';
   const flashEnabled = Boolean(style.blackFlashEnabled);
   const flashIntensity = style.blackFlashIntensity ?? 72;
   const flashSpeed = style.blackFlashSpeed ?? 65;
@@ -904,7 +907,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     type="button"
                     data-testid="update-preset-button"
                     disabled={!canUpdateActivePreset || !activePresetDirty || presetBusyId === activePreset.id}
-                    onClick={() => void onUpdateStylePreset(activePreset.id)}
+                    onClick={() => setConfirmUpdatePresetId(activePreset.id)}
                     title={
                       !canUpdateActivePreset
                         ? 'Saved by another account: only that account can update it. Use Save new to keep your changes.'
@@ -982,7 +985,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       const isActivePreset = activePresetId === preset.id;
                       const isBusy = presetBusyId === preset.id;
                       const isEditing = editingPresetId === preset.id;
-                      const isConfirmingDelete = confirmDeletePresetId === preset.id;
                       const isMine = canEditStylePreset(preset, currentUid);
 
                       return (
@@ -1051,6 +1053,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                       <span>by {preset.ownerName || 'another account'}</span>
                                     </>
                                   )}
+                                  {preset.source === 'local' && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span title="Saved on this device; syncs to your account when you're back online">Not synced yet</span>
+                                    </>
+                                  )}
                                   {isActivePreset && (
                                     <>
                                       <span aria-hidden="true">·</span>
@@ -1060,28 +1068,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 </div>
                               </button>
 
-                              {isConfirmingDelete ? (
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={async () => {
-                                      await onDeleteStylePreset(preset.id);
-                                      setConfirmDeletePresetId(null);
-                                    }}
-                                    className="px-2 py-1 rounded bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-[10.5px] font-medium text-[var(--danger)]"
-                                  >
-                                    Delete
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeletePresetId(null)}
-                                    className="px-1.5 py-1 rounded text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              ) : (
+                              {(
                                 <div className="flex items-center gap-0.5 shrink-0">
                                   <button
                                     type="button"
@@ -1097,7 +1084,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                     title="Update this preset with current style settings"
                                     aria-label={`Update preset ${preset.name}`}
                                     disabled={isBusy}
-                                    onClick={() => void onUpdateStylePreset(preset.id)}
+                                    onClick={() => setConfirmUpdatePresetId(preset.id)}
                                     className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface)] disabled:opacity-40"
                                   >
                                     <Save className="w-3.5 h-3.5" />
@@ -1136,6 +1123,42 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       );
                     })}
                   </div>
+                );
+              })()}
+
+              {(() => {
+                const updTarget = confirmUpdatePresetId ? stylePresets.find((p) => p.id === confirmUpdatePresetId) : undefined;
+                const delTarget = confirmDeletePresetId ? stylePresets.find((p) => p.id === confirmDeletePresetId) : undefined;
+                return (
+                  <>
+                    <ConfirmDialog
+                      open={Boolean(updTarget)}
+                      title={`Update preset "${updTarget?.name ?? ''}"?`}
+                      message="This replaces its saved settings with the current style settings."
+                      confirmLabel="Update"
+                      busy={Boolean(updTarget) && presetBusyId === updTarget?.id}
+                      onCancel={() => setConfirmUpdatePresetId(null)}
+                      onConfirm={async () => {
+                        if (!updTarget) return;
+                        await onUpdateStylePreset(updTarget.id);
+                        setConfirmUpdatePresetId(null);
+                      }}
+                    />
+                    <ConfirmDialog
+                      open={Boolean(delTarget)}
+                      tone="danger"
+                      title={`Delete preset "${delTarget?.name ?? ''}"?`}
+                      message="It is removed from your account on every device. This can't be undone."
+                      confirmLabel="Delete"
+                      busy={Boolean(delTarget) && presetBusyId === delTarget?.id}
+                      onCancel={() => setConfirmDeletePresetId(null)}
+                      onConfirm={async () => {
+                        if (!delTarget) return;
+                        await onDeleteStylePreset(delTarget.id);
+                        setConfirmDeletePresetId(null);
+                      }}
+                    />
+                  </>
                 );
               })()}
             </div>
@@ -1921,19 +1944,56 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
                 {isStandard && (
                 <div className="space-y-1">
-                  <div className="flex justify-between text-[11px]">
+                  <div className="flex justify-between items-center text-[11px]">
                     <span className="text-[var(--text-muted)]">Big words</span>
-                    <span className="font-mono-time text-[var(--text-secondary)]">{bigWordSize}%</span>
+                    <span className="font-mono-time text-[var(--text-secondary)]">
+                      {bigWordAuto ? 'Auto fit' : `${bigWordSize}%`}
+                    </span>
                   </div>
-                  <input
-                    type="range"
-                    aria-label="Big words size"
-                    min={35}
-                    max={100}
-                    value={bigWordSize}
-                    onChange={(e) => onUpdateStyle({ bigWordSize: Number(e.target.value) })}
-                    className="w-full studio-slider"
-                  />
+                  <div
+                    role="radiogroup"
+                    aria-label="Big words size mode"
+                    className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]"
+                    data-testid="big-word-size-mode"
+                  >
+                    {([
+                      ['auto', 'Automatic'],
+                      ['manual', 'Manual'],
+                    ] as const).map(([mode, label]) => {
+                      const on = (bigWordAuto ? 'auto' : 'manual') === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          onClick={() => onUpdateStyle({ bigWordSizeMode: mode })}
+                          className={`h-8 rounded text-[11px] font-medium transition-colors ${
+                            on
+                              ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {bigWordAuto ? (
+                    <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                      Each big word is as large as it can be while staying fully inside the frame.
+                    </p>
+                  ) : (
+                    <input
+                      type="range"
+                      aria-label="Big words size"
+                      min={35}
+                      max={100}
+                      value={bigWordSize}
+                      onChange={(e) => onUpdateStyle({ bigWordSize: Number(e.target.value) })}
+                      className="w-full studio-slider"
+                    />
+                  )}
                 </div>
                 )}
               </div>
