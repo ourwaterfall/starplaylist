@@ -25,6 +25,7 @@ import {
   type StreamedLyricLine,
 } from './src/utils/songSearch.ts';
 import { collectSongGuesses, rankLrclibCandidates } from './src/utils/lyricsAgent.ts';
+import { buildModelChain, withModelFallback } from './src/utils/modelFallback.ts';
 
 dotenv.config();
 
@@ -76,6 +77,11 @@ const audioAi = new GoogleGenAI({
     },
   },
 });
+
+// Model chains for lyrics work: the configured model first, Gemini 3.8 Flash as the last resort
+// when it is unavailable (404 not found, 429 quota, 500/503 overloaded). See src/utils/modelFallback.ts.
+const HELIUM_MODELS = buildModelChain('gemini-helium');
+const TRANSCRIBE_MODELS = buildModelChain('gemini-3.5-transcribe');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -688,10 +694,10 @@ async function geminiWordSync(params: {
     const data = chunked
       ? Buffer.from(sliceWav(new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength), plan.startSec, plan.endSec)).toString('base64')
       : audio.toString('base64');
-    const interaction = await runWithRetry(() =>
+    const interaction = await retryWithFallback(HELIUM_MODELS, 'Word sync', (model) =>
       withSamplingFallback(quality === 'precise' ? 'medium' : 'low', (generation_config) =>
         ai.interactions.create({
-          model: 'gemini-helium',
+          model,
           system_instruction:
             'You are a forced-alignment engine for sung vocals. You output only JSON matching the schema, with millisecond word timings measured from the start of the given audio.',
           input: [
@@ -769,6 +775,11 @@ async function geminiWordSync(params: {
     lines: repaired.map((l) => ({ text: l.text, ...(l.section ? { section: l.section } : {}), start: l.start, end: l.end, words: l.words })),
     syncMeta: { repair: report, evenlySpaced: repaired.map((l) => l.evenlySpaced), wordsTimedByModel: found, totalWords: tokens.length, chunks: plans.length },
   };
+}
+
+/** runWithRetry on each model of the chain, moving to the next model only when one is unavailable. */
+async function retryWithFallback<T>(chain: string[], label: string, make: (model: string) => Promise<T>): Promise<T> {
+  return withModelFallback(chain, (model) => runWithRetry(() => make(model)), label);
 }
 
 async function runWithRetry<T>(fn: () => Promise<T>, attempts = 2): Promise<T> {
@@ -1061,8 +1072,8 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
 
     if (!verbatimTranscript) {
       try {
-        const transcribeInteraction = await audioAi.interactions.create({
-          model: 'gemini-3.5-transcribe',
+        const transcribeInteraction = await withModelFallback(TRANSCRIBE_MODELS, (model) => audioAi.interactions.create({
+          model,
           input: [
             {
               type: 'audio',
@@ -1078,7 +1089,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
             },
           ],
           store: false,
-        });
+        }), 'Transcribe');
         const text = transcribeInteraction.output_text?.trim();
         if (text && text.length > 0) {
           verbatimTranscript = text;
@@ -1104,10 +1115,10 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       officialLyrics: earlyLrclib?.plainLyrics || undefined,
     });
 
-    const alignmentInteraction = await runWithRetry(() =>
+    const alignmentInteraction = await retryWithFallback(HELIUM_MODELS, 'Lyrics alignment', (model) =>
       withSamplingFallback('medium', (generation_config) =>
         ai.interactions.create({
-          model: 'gemini-helium',
+          model,
           system_instruction:
             'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
             'Your word-level timestamps are famous for zero drift and exact syllable onset synchronization against the raw audio waveform. ' +
@@ -1299,8 +1310,8 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
 
       try {
         const transcribeInteraction = await runTimed(
-          audioAi.interactions.create({
-          model: 'gemini-3.5-transcribe',
+          withModelFallback(TRANSCRIBE_MODELS, (model) => audioAi.interactions.create({
+          model,
           input: [
             {
               type: 'audio',
@@ -1316,7 +1327,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
             },
           ],
           store: false,
-          }),
+          }), 'Stream transcribe'),
           24000,
           null
         );
@@ -1420,8 +1431,8 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         }
         searchInput.push({ type: 'text', text: searchPromptLines.join('\n') });
 
-        const searchStream = await ai.interactions.create({
-          model: 'gemini-helium',
+        const searchStream = await withModelFallback(HELIUM_MODELS, (model) => ai.interactions.create({
+          model,
           input: searchInput as never,
           tools: [{ type: 'google_search' }],
           generation_config: {
@@ -1429,7 +1440,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
           },
           stream: true,
           store: false,
-        });
+        }), 'Stream web search');
 
         const searchTextParts: string[] = [];
         for await (const event of searchStream) {
@@ -1577,9 +1588,9 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       officialLyrics: earlyLrclib?.plainLyrics || undefined,
     });
 
-    const alignStream = await runWithRetry(() =>
+    const alignStream = await retryWithFallback(HELIUM_MODELS, 'Stream alignment', (model) =>
       withSamplingFallback('medium', (generation_config) => ai.interactions.create({
-        model: 'gemini-helium',
+        model,
         system_instruction:
           'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
           'Your word-level timestamps are famous for zero drift and exact syllable onset synchronization against the raw audio waveform and vocal-band phrase markers. ' +
@@ -1865,8 +1876,8 @@ async function geminiIdentifySong(params: {
   fileName: string;
 }): Promise<{ title: string; artist: string; confidence: number; tempo: string; heardLyrics: string } | null> {
   try {
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
+    const interaction = await withModelFallback(HELIUM_MODELS, (model) => ai.interactions.create({
+      model,
       input: [
         { type: 'audio', data: params.base64Audio, mime_type: params.mimeType },
         {
@@ -1886,7 +1897,7 @@ async function geminiIdentifySong(params: {
       generation_config: { thinking_level: 'low' },
       response_format: { type: 'text', mime_type: 'application/json', schema: SONG_ID_SCHEMA },
       store: false,
-    } as never);
+    } as never), 'Song identify');
     const raw = (interaction as { output_text?: string }).output_text;
     if (!raw) return null;
     const j = JSON.parse(sanitizeJsonString(raw)) as Record<string, unknown>;
@@ -1906,8 +1917,8 @@ async function geminiIdentifySong(params: {
 /** Verbatim transcript of the sung vocals (the same transcribe model the import stream uses). */
 async function geminiTranscribeVocals(base64Audio: string, mimeType: string, languageHint: string): Promise<string> {
   try {
-    const out = await audioAi.interactions.create({
-      model: 'gemini-3.5-transcribe',
+    const out = await withModelFallback(TRANSCRIBE_MODELS, (model) => audioAi.interactions.create({
+      model,
       input: [
         { type: 'audio', data: base64Audio, mime_type: mimeType },
         {
@@ -1919,7 +1930,7 @@ async function geminiTranscribeVocals(base64Audio: string, mimeType: string, lan
         },
       ],
       store: false,
-    } as never);
+    } as never), 'Agent transcribe');
     return String((out as { output_text?: string }).output_text || '').trim();
   } catch (err) {
     console.warn('Agent transcription failed:', err instanceof Error ? err.message : String(err));
@@ -1932,8 +1943,8 @@ async function webIdentifyFromLyrics(transcript: string): Promise<{ title: strin
   const snippet = buildLyricsSyncSnippet(transcript, 700);
   if (!snippet) return { title: '', artist: '' };
   try {
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
+    const interaction = await withModelFallback(HELIUM_MODELS, (model) => ai.interactions.create({
+      model,
       input: [
         {
           type: 'text',
@@ -1948,7 +1959,7 @@ async function webIdentifyFromLyrics(transcript: string): Promise<{ title: strin
       tools: [{ type: 'google_search' }],
       generation_config: { thinking_level: 'low' },
       store: false,
-    } as never);
+    } as never), 'Web identify');
     return parseIdentifiedFromNotes(String((interaction as { output_text?: string }).output_text || ''));
   } catch (err) {
     console.warn('Web identify failed:', err instanceof Error ? err.message : String(err));
@@ -2146,10 +2157,10 @@ app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
 
     if (!result) {
       const base64Audio = file.buffer.toString('base64');
-      const interaction = await runWithRetry(() =>
+      const interaction = await retryWithFallback(HELIUM_MODELS, 'Refine timing', (model) =>
         withSamplingFallback('high', (generation_config) =>
           ai.interactions.create({
-            model: 'gemini-helium',
+            model,
             system_instruction:
               'You are a precision lyric alignment specialist. Keep the user-provided lyric lines verbatim in the exact order given, and time every line and word where it is actually sung in the audio.',
             input: [
