@@ -2561,8 +2561,18 @@ export default function App() {
 
       const buildRefineForm = () => {
         const form = new FormData();
-        form.append('audio', uploadBlob, 'track.wav');
-        form.append('mimeType', uploadBlob.type || 'audio/wav');
+        const blobMime = uploadBlob.type || 'audio/wav';
+        const ext = blobMime.includes('mp3') || blobMime.includes('mpeg')
+          ? 'mp3'
+          : blobMime.includes('mp4') || blobMime.includes('m4a')
+            ? 'm4a'
+            : blobMime.includes('ogg')
+              ? 'ogg'
+              : blobMime.includes('webm')
+                ? 'webm'
+                : 'wav';
+        form.append('audio', uploadBlob, `track.${ext}`);
+        form.append('mimeType', blobMime);
         form.append('durationSec', String(activeProject.durationSec));
         form.append('lyricsText', activeProject.lyrics.map((l) => l.text).join('\n'));
         form.append('quality', loadSyncSettings().quality);
@@ -2730,32 +2740,91 @@ export default function App() {
             : 'Could not confirm the song; syncing from what the AI hears…'
         );
 
-        // 3: transcribe + align lines and words to the audio (server stream; Gemini key stays server-side)
-        const form = new FormData();
-        form.append('audio', audio.blob, 'track.wav');
-        form.append('mimeType', audio.blob.type || 'audio/wav');
-        form.append('durationSec', String(audio.durationSec));
-        form.append('fileName', activeProject.sourceFileName || 'track.wav');
-        if (confirmed && songTitle) form.append('titleHint', songTitle);
-        if (confirmed && songArtist) form.append('artistHint', songArtist);
-        if (confirmed && lrclib?.id) form.append('lrclibId', String(lrclib.id));
-        if (activeProject.language) form.append('languageHint', activeProject.language);
-        // The agent already transcribed the audio: reuse it instead of transcribing twice.
-        if (found.transcript) form.append('existingLyrics', found.transcript.slice(0, 15000));
-        if (audio.energyHints) form.append('energyHints', audio.energyHints);
-        form.append('quality', loadSyncSettings().quality);
-        const resp = await fetch('/api/transcribe-stream', {
-          method: 'POST',
-          headers: { Accept: 'text/event-stream, application/json' },
-          body: form,
-        });
-        if (!resp.ok) {
-          const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
-          throw new Error(errPayload.error || `AI sync failed (HTTP ${resp.status}).`);
+        // 3: transcribe + align lines and words to the audio (stream with automatic retry + unary fallback)
+        const buildAgentForm = () => {
+          const form = new FormData();
+          form.append('audio', audio.blob, 'track.wav');
+          form.append('mimeType', audio.blob.type || 'audio/wav');
+          form.append('durationSec', String(audio.durationSec));
+          form.append('fileName', activeProject.sourceFileName || 'track.wav');
+          if (confirmed && songTitle) form.append('titleHint', songTitle);
+          if (confirmed && songArtist) form.append('artistHint', songArtist);
+          if (confirmed && lrclib?.id) form.append('lrclibId', String(lrclib.id));
+          if (activeProject.language) form.append('languageHint', activeProject.language);
+          // The agent already transcribed the audio: reuse it instead of transcribing twice.
+          if (found.transcript) form.append('existingLyrics', found.transcript.slice(0, 15000));
+          if (audio.energyHints) form.append('energyHints', audio.energyHints);
+          form.append('quality', loadSyncSettings().quality);
+          return form;
+        };
+
+        const runAgentUnary = async () => {
+          setSongAgentStage('Switching to direct sync pass…');
+          let lastUnaryErr: unknown;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              const fb = await fetch('/api/transcribe', {
+                method: 'POST',
+                headers: { Accept: 'application/json' },
+                body: buildAgentForm(),
+              });
+              const fbCt = (fb.headers.get('content-type') || '').toLowerCase();
+              if (fbCt.includes('text/html')) {
+                throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
+              }
+              const payload = (await fb.json().catch(() => null)) as
+                | { error?: string; result?: { lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> }; lrclib?: LrclibPayload | null }
+                | null;
+              if (!fb.ok || !payload?.result) {
+                const err = new Error(payload?.error || `AI sync failed (HTTP ${fb.status}).`);
+                if (isRetryableHttpStatus(fb.status) && attempt < 2) {
+                  lastUnaryErr = err;
+                  await new Promise((r) => window.setTimeout(r, 900 * (attempt + 1)));
+                  continue;
+                }
+                throw err;
+              }
+              return payload;
+            } catch (err) {
+              lastUnaryErr = err;
+              if (isNetworkFetchError(err) && attempt < 2) {
+                setSongAgentStage(`Reconnecting to sync service (${attempt + 2}/3)…`);
+                await new Promise((r) => window.setTimeout(r, 900 * (attempt + 1)));
+                continue;
+              }
+              throw err;
+            }
+          }
+          throw lastUnaryErr;
+        };
+
+        let env: { result?: { lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> }; lrclib?: LrclibPayload | null };
+        try {
+          const resp = await fetch('/api/transcribe-stream', {
+            method: 'POST',
+            headers: { Accept: 'text/event-stream, application/json' },
+            body: buildAgentForm(),
+          });
+          if (!resp.ok) {
+            const errCt = (resp.headers.get('content-type') || '').toLowerCase();
+            if (isRetryableHttpStatus(resp.status) || errCt.includes('text/html') || resp.status === 404 || resp.status === 405) {
+              env = await runAgentUnary();
+            } else {
+              const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
+              throw new Error(errPayload.error || `AI sync failed (HTTP ${resp.status}).`);
+            }
+          } else {
+            env = await consumeTranscriptionStreamResponse(resp, (eventName, data) => {
+              if (eventName === 'stage' && typeof data.label === 'string' && data.label) setSongAgentStage(data.label);
+            });
+          }
+        } catch (streamErr) {
+          if (isNetworkFetchError(streamErr) || (streamErr instanceof Error && streamErr.name === 'NonSseFallbackError')) {
+            env = await runAgentUnary();
+          } else {
+            throw streamErr;
+          }
         }
-        const env = await consumeTranscriptionStreamResponse(resp, (eventName, data) => {
-          if (eventName === 'stage' && typeof data.label === 'string' && data.label) setSongAgentStage(data.label);
-        });
         const rawLines = env.result?.lines || [];
         if (rawLines.length === 0) throw new Error('The AI could not hear any sung lyrics in this audio.');
 

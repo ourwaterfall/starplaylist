@@ -32,12 +32,12 @@ export interface AudioChunkSpec {
 
 /**
  * Keep every individual multipart upload comfortably under reverse-proxy body limits
- * (Cloud Run enforces a 32 MB HTTP/1.1 body cap; staying <= 6 MB eliminates proxy drops
- * and "Failed to fetch" network resets even on slow connections).
+ * (Cloud Run / edge proxies drop or stall oversized uploads; staying <= 4 MB eliminates
+ * proxy resets and "Failed to fetch" errors even on slower mobile connections).
  */
-export const MAX_TRANSCRIBE_CHUNK_BYTES = 6 * 1024 * 1024;
-/** Target chunk length for long audio so Gemini never truncates output tokens. */
-export const DEFAULT_CHUNK_DURATION_SEC = 150;
+export const MAX_TRANSCRIBE_CHUNK_BYTES = 4 * 1024 * 1024;
+/** Target chunk length for long audio so Gemini never truncates output tokens or stalls. */
+export const DEFAULT_CHUNK_DURATION_SEC = 120;
 /** Overlap on each boundary so words sung right at a split aren't cut in half. */
 export const CHUNK_OVERLAP_SEC = 4;
 
@@ -75,7 +75,7 @@ export function shouldUseOriginalFileForUpload(params: {
   maxDurationSec?: number;
 }): boolean {
   const maxBytes = params.maxBytes ?? MAX_TRANSCRIBE_CHUNK_BYTES;
-  const maxDurationSec = params.maxDurationSec ?? DEFAULT_CHUNK_DURATION_SEC + 30;
+  const maxDurationSec = params.maxDurationSec ?? Math.max(240, DEFAULT_CHUNK_DURATION_SEC + 60);
   if (params.durationSec > maxDurationSec) return false;
   if (params.fileSizeBytes <= 0 || params.fileSizeBytes > maxBytes) return false;
   if (params.fileSizeBytes >= params.extractedWavBytes * 0.92) return false;

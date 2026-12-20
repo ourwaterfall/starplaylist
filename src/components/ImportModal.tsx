@@ -295,8 +295,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       try {
         updateStep('search', 'active', 'Listening to identify the song…');
         setStageLabel('Identifying the song and searching for its real lyrics…');
-        const idClipEnd = Math.min(extracted.durationSec, 120);
-        const idBlob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, idClipEnd, 16000);
+        const idClipEnd = Math.min(extracted.durationSec, 45);
+        const idBlob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, idClipEnd, 12000);
         agentFound = await identifySong({
           audio: idBlob,
           durationSec: idClipEnd,
