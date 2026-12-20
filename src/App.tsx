@@ -109,9 +109,7 @@ import {
   uploadPublicMediaFile,
 } from './firebase';
 import { canEditStylePreset, legacyPresetsToMigrate, mergeStylePresetLists } from './utils/presetMerge';
-import { finalizeSyncedLines, vocalActivityFromBlob, vocalActivityFromBuffer, type LrclibPayload } from './utils/syncPipeline';
-import { describeAudioAlign } from './utils/vocalAlign';
-import { analyzeVocalOnsets, mixToMono } from './utils/audioRefine';
+import { finalizeSyncedLines, type LrclibPayload } from './utils/syncPipeline';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
 import { loadSyncSettings, setAppliedRevealLead } from './utils/syncSettings';
 import {
@@ -2633,28 +2631,23 @@ export default function App() {
 
       pushHistory();
       const effectiveDur = computeEffectiveDurationSec(activeProject.durationSec, activeProject.lyrics);
-      // Repair + LRCLIB human line anchors (tempo-scaled for sped-up edits) + every line re-timed
-      // onto the vocals in the audio itself + reveal lead.
+      // Repair + LRCLIB human line anchors (tempo-scaled for sped-up edits) + reveal lead.
       const syncPrefs = loadSyncSettings();
-      const vocal = syncPrefs.audioAlign ? await vocalActivityFromBlob(audioBlob) : null;
       const finalized = finalizeSyncedLines({
         rawLines: payload.result.lines,
         durationSec: effectiveDur,
         lrclib: payload.lrclib || null,
         revealLeadMs: syncPrefs.revealLeadMs,
         previousLines: activeProject.lyrics,
-        vocal,
       });
-      console.info('[lyrics sync] Re-sync', { lines: finalized.lines.length, repair: finalized.report, audioAlign: finalized.report.audioAlign });
       const aligned = finalized.lines.length > 0 ? finalized.lines : normalizeLyricLines(payload.result.lines, effectiveDur);
       if (finalized.lines.length > 0) setAppliedRevealLead(activeProject.id, syncPrefs.revealLeadMs);
       if (aligned.length > 0) clearedProjectIdsRef.current.delete(activeProject.id);
       updateActiveProject((p) => ({ ...p, lyrics: aligned }));
-      const alignNote = describeAudioAlign(finalized.report.audioAlign);
       showToast(
-        (finalized.report.lrcAnchoredLines > 0
+        finalized.report.lrcAnchoredLines > 0
           ? `Re-synced lyrics · ${finalized.report.lrcAnchoredLines} lines anchored to LRCLIB timing`
-          : 'Re-synced lyrics with AI precision') + (alignNote ? ` · ${alignNote}` : '')
+          : 'Re-synced lyrics with AI precision'
       );
     } catch (err) {
       showToast(formatFetchErrorMessage(err, 'timing sync service'), 'error');
@@ -2680,7 +2673,7 @@ export default function App() {
     setSongMatch(activeProjectId ? loadSongMatch(activeProjectId) : null);
   }, [activeProjectId]);
 
-  const loadActiveAudioForAgent = useCallback(async (): Promise<{ blob: Blob; energyHints?: string; durationSec: number; audioBuffer: AudioBuffer }> => {
+  const loadActiveAudioForAgent = useCallback(async (): Promise<{ blob: Blob; energyHints?: string; durationSec: number }> => {
     if (!activeProject) throw new Error('Open a project first.');
     const stored = await loadLocalMediaBlob(activeProject.id, activeProject.mediaId);
     let audioBlob: Blob | null = stored?.blob || null;
@@ -2700,7 +2693,7 @@ export default function App() {
       );
       blob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, extracted.durationSec, safeRate);
     }
-    return { blob, energyHints: JSON.stringify(extracted.energyHints), durationSec: extracted.durationSec, audioBuffer: extracted.audioBuffer };
+    return { blob, energyHints: JSON.stringify(extracted.energyHints), durationSec: extracted.durationSec };
   }, [activeProject]);
 
   const handleAiFindAndSync = useCallback(
@@ -2758,10 +2751,8 @@ export default function App() {
           if (confirmed && songArtist) form.append('artistHint', songArtist);
           if (confirmed && lrclib?.id) form.append('lrclibId', String(lrclib.id));
           if (activeProject.language) form.append('languageHint', activeProject.language);
-          // The agent already transcribed the whole audio: reuse it instead of transcribing twice.
-          // A partial transcript (the identify step's first heard lines) is never sent: as the
-          // reference it made the aligner time only those lines.
-          if (found.transcript && found.transcriptComplete) form.append('existingLyrics', found.transcript.slice(0, 15000));
+          // The agent already transcribed the audio: reuse it instead of transcribing twice.
+          if (found.transcript) form.append('existingLyrics', found.transcript.slice(0, 15000));
           if (audio.energyHints) form.append('energyHints', audio.energyHints);
           form.append('quality', loadSyncSettings().quality);
           return form;
@@ -2837,24 +2828,16 @@ export default function App() {
         const rawLines = env.result?.lines || [];
         if (rawLines.length === 0) throw new Error('The AI could not hear any sung lyrics in this audio.');
 
-        // 4: repair + LRCLIB anchors with tempo detection for sped-up / slowed edits, then every
-        // line re-timed onto the vocals found in the audio itself (the AI's times are only a prior).
-        setSongAgentStage('Lining every line up with the vocals…');
+        // 4: repair + LRCLIB anchors with tempo detection for sped-up / slowed edits
+        setSongAgentStage('Anchoring lines to the real song timing…');
         const syncPrefs = loadSyncSettings();
         const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
-        await new Promise((r) => window.setTimeout(r, 30)); // let the stage label paint first
-        const vocal = syncPrefs.audioAlign ? vocalActivityFromBuffer(audio.audioBuffer) : null;
         const finalized = finalizeSyncedLines({
           rawLines,
           durationSec: effectiveDur,
           lrclib: (confirmed ? lrclib : null) || env.lrclib || null,
           revealLeadMs: syncPrefs.revealLeadMs,
-          vocal,
-          // The "snap words to vocal onsets" toggle never had audio before; give it some.
-          audioSnap: syncPrefs.audioSnap,
-          analysis: syncPrefs.audioSnap ? analyzeVocalOnsets(mixToMono(audio.audioBuffer), audio.audioBuffer.sampleRate) : null,
         });
-        console.info('[lyrics sync] AI agent', { lines: finalized.lines.length, repair: finalized.report, audioAlign: finalized.report.audioAlign });
         if (finalized.lines.length === 0) throw new Error('The AI returned no usable lyric timing.');
 
         pushHistory();
@@ -2884,11 +2867,10 @@ export default function App() {
         };
         saveSongMatch(projectId, info);
         setSongMatch(info);
-        const alignNote = describeAudioAlign(finalized.report.audioAlign);
         showToast(
           confirmed
-            ? `Synced "${info.title}" · ${finalized.lines.length} lines${finalized.report.lrcAnchoredLines ? ` · ${finalized.report.lrcAnchoredLines} on LRCLIB timing` : ''}${alignNote ? ` · ${alignNote}` : ''}`
-            : `Synced ${finalized.lines.length} lines${alignNote ? ` · ${alignNote}` : ''} (song not confirmed — check the match)`
+            ? `Synced "${info.title}" · ${finalized.lines.length} lines${finalized.report.lrcAnchoredLines ? ` · ${finalized.report.lrcAnchoredLines} on LRCLIB timing` : ''}`
+            : `Synced ${finalized.lines.length} lines (song not confirmed — check the match)`
         );
       } catch (err) {
         showToast(formatFetchErrorMessage(err, 'song agent'), 'error');

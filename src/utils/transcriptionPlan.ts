@@ -1,5 +1,3 @@
-import { lineSimilarity } from './syncCore';
-
 export interface AudioEnergyHintsLike {
   firstActiveSec: number;
   lastActiveSec: number;
@@ -181,36 +179,6 @@ function normalizeComparableText(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-function comparableTokens(text: string): string[] {
-  return normalizeComparableText(text).split(' ').filter(Boolean);
-}
-
-/**
- * True when two lines from neighbouring chunks are the same sung line: they start within 2.5 s
- * (or mostly overlap in time) and their words are equal, one is the start or end of the other
- * (a line cut by a chunk edge), or they are near-identical (minor mishearing).
- */
-export function isSeamDuplicate(
-  a: { text: string; start: number; end: number },
-  b: { text: string; start: number; end: number }
-): boolean {
-  const overlap = Math.min(a.end, b.end) - Math.max(a.start, b.start);
-  const shorter = Math.max(0.01, Math.min(a.end - a.start, b.end - b.start));
-  const closeInTime = Math.abs(a.start - b.start) < 2.5 || overlap >= shorter * 0.5;
-  if (!closeInTime) return false;
-  const ta = comparableTokens(a.text);
-  const tb = comparableTokens(b.text);
-  if (ta.length === 0 || tb.length === 0) return false;
-  if (ta.join(' ') === tb.join(' ')) return true;
-  const [short, long] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
-  if (short.length >= 2) {
-    const head = long.slice(0, short.length).join(' ');
-    const tail = long.slice(long.length - short.length).join(' ');
-    if (head === short.join(' ') || tail === short.join(' ')) return true;
-  }
-  return lineSimilarity(a.text, b.text) >= 0.75;
-}
-
 /**
  * Merges chunked transcription results onto the global timeline, keeping lines
  * inside each chunk's core window and removing duplicate overlap lines.
@@ -229,26 +197,14 @@ export function mergeChunkTranscriptionLines(
     words?: Array<{ text: string; start: number; end: number }>;
   }> = [];
 
-  // Index in `merged` where each chunk's own lines begin: a line can only be a seam duplicate of
-  // a line from an EARLIER chunk. Two lines of the same chunk are two sung lines, even when the
-  // words repeat ("I want it" / "I want it, I want it" in a hook).
-  let prevChunk: AudioChunkSpec | null = null;
   for (const { chunk, lines } of chunkOutputs) {
     const offset = chunk.startSec;
-    const chunkFirstIdx = merged.length;
-    // The audio both chunks heard (with a little slack for lines cut at the edge).
-    const seamLo = chunk.startSec - 1;
-    const seamHi = prevChunk ? prevChunk.endSec + 1 : -Infinity;
-    let lastLocalEnd = 0;
     for (const raw of lines || []) {
       const text = String(raw.text || '').replace(/\s+/g, ' ').trim();
       if (!text) continue;
-      let localStart = Number(raw.start);
-      let localEnd = Number(raw.end);
-      // A line with no usable time is still a sung line: put it right after the previous one.
-      if (!Number.isFinite(localStart)) localStart = lastLocalEnd + 0.05;
-      if (!Number.isFinite(localEnd) || localEnd <= localStart) localEnd = localStart + Math.max(0.8, text.split(' ').length * 0.3);
-      lastLocalEnd = localEnd;
+      const localStart = Number(raw.start);
+      const localEnd = Number(raw.end);
+      if (!Number.isFinite(localStart) || !Number.isFinite(localEnd)) continue;
 
       const globalStart = Math.max(0, Math.min(safeDuration - 0.1, localStart + offset));
       const globalEnd = Math.max(globalStart + 0.15, Math.min(safeDuration, localEnd + offset));
@@ -258,47 +214,38 @@ export function mergeChunkTranscriptionLines(
       if (chunk.index > 0 && midpoint < chunk.coreStartSec - 0.25) continue;
       if (chunk.coreEndSec < safeDuration - 0.1 && midpoint > chunk.coreEndSec + 0.25) continue;
 
-      // The same sung line heard by both chunks at a seam (often cut short by one chunk's edge):
-      // keep one copy, preferring the more complete wording.
-      let dupIdx = -1;
-      const inSeam = chunk.index > 0 && globalStart <= seamHi && globalEnd >= seamLo;
-      for (let m = chunkFirstIdx - 1; inSeam && m >= 0 && m >= chunkFirstIdx - 6; m--) {
-        if (merged[m].end < seamLo - 2) break;
-        if (isSeamDuplicate(merged[m], { text, start: globalStart, end: globalEnd })) {
-          dupIdx = m;
-          break;
-        }
+      const comparable = normalizeComparableText(text);
+      const prev = merged[merged.length - 1];
+      if (
+        prev &&
+        Math.abs(prev.start - globalStart) < 2.2 &&
+        normalizeComparableText(prev.text) === comparable
+      ) {
+        continue;
       }
-      const isLongerThanDup = dupIdx >= 0 && comparableTokens(text).length > comparableTokens(merged[dupIdx].text).length;
-      if (dupIdx >= 0 && !isLongerThanDup) continue;
 
       const words = Array.isArray(raw.words)
         ? raw.words
             .map((w) => {
               const ws = Number(w.start);
               const we = Number(w.end);
-              // A word without a time keeps NaN (not stacked on the line start, where it would be
-              // crushed to nothing); the normaliser places it between its timed neighbours.
               return {
                 text: String(w.text || '').trim(),
-                start: Number.isFinite(ws) ? Number(Math.max(globalStart, Math.min(globalEnd, ws + offset)).toFixed(3)) : NaN,
-                end: Number.isFinite(we) ? Number(Math.max(globalStart, Math.min(globalEnd, we + offset)).toFixed(3)) : NaN,
+                start: Number.isFinite(ws) ? Number(Math.max(globalStart, Math.min(globalEnd, ws + offset)).toFixed(3)) : globalStart,
+                end: Number.isFinite(we) ? Number(Math.max(globalStart, Math.min(globalEnd, we + offset)).toFixed(3)) : globalEnd,
               };
             })
             .filter((w) => w.text.length > 0)
         : undefined;
 
-      const entry = {
+      merged.push({
         text,
         ...(raw.section ? { section: String(raw.section).trim() } : {}),
         start: Number(globalStart.toFixed(3)),
         end: Number(globalEnd.toFixed(3)),
         words: words && words.length > 0 ? words : undefined,
-      };
-      if (dupIdx >= 0) merged[dupIdx] = entry;
-      else merged.push(entry);
+      });
     }
-    prevChunk = chunk;
   }
 
   merged.sort((a, b) => a.start - b.start);

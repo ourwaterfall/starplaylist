@@ -250,45 +250,24 @@ export function normalizeWordTimings(
     return distributeWordsProportionally(text, safeStart, safeEnd);
   }
 
-  // Every word with text is kept. A word the model gave no usable time is placed between its
-  // timed neighbours instead of being dropped (a dropped word never shows on screen).
-  const items = rawWords
+  const valid = rawWords
     .map((w) => ({
       text: String(w?.text ?? '').trim(),
       start: Number(w?.start),
       end: Number(w?.end),
     }))
-    .filter((w) => w.text.length > 0);
+    .filter((w) => w.text.length > 0 && Number.isFinite(w.start) && Number.isFinite(w.end));
 
-  if (items.length === 0 || !items.some((w) => Number.isFinite(w.start))) {
+  if (valid.length === 0) {
     return distributeWordsProportionally(text, safeStart, safeEnd);
   }
 
-  // Fill missing starts by spreading them evenly between the known neighbours / line edges.
-  const starts = items.map((w) => (Number.isFinite(w.start) ? w.start : NaN));
-  for (let i = 0; i < starts.length; i++) {
-    if (Number.isFinite(starts[i])) continue;
-    let b = i;
-    while (b < starts.length && !Number.isFinite(starts[b])) b++;
-    const left = i > 0 ? Math.max(starts[i - 1], Number.isFinite(items[i - 1].end) ? items[i - 1].end : starts[i - 1]) : safeStart;
-    const right = b < starts.length ? starts[b] : safeEnd;
-    const lo = Math.min(left, right);
-    const hi = Math.max(left, right);
-    const k = b - i;
-    for (let q = i; q < b; q++) starts[q] = lo + ((hi - lo) * (q - i)) / k;
-    i = b - 1;
-  }
-
   let cursor = safeStart;
-  const normalized: LyricWord[] = items.map((w, idx) => {
-    const nextStart = idx < items.length - 1 ? starts[idx + 1] : safeEnd;
-    let rawEnd = Number.isFinite(w.end) && w.end > starts[idx] ? w.end : Math.max(starts[idx] + 0.02, nextStart);
-    // A word that runs into the next one is trimmed, never allowed to push the next word (and
-    // every word after it) late.
-    if (idx < items.length - 1 && nextStart > starts[idx] + 0.02) rawEnd = Math.min(rawEnd, nextStart);
-    const clampedStart = clamp(Math.max(cursor, starts[idx]), safeStart, safeEnd - 0.02);
-    const clampedEnd = clamp(Math.max(clampedStart + 0.02, rawEnd), clampedStart + 0.02, safeEnd);
-    cursor = clampedEnd;
+  const normalized: LyricWord[] = valid.map((w, idx) => {
+    const clampedStart = clamp(Math.max(cursor, w.start), safeStart, safeEnd - 0.02);
+    const fallbackEnd = idx === valid.length - 1 ? safeEnd : clampedStart + 0.18;
+    const clampedEnd = clamp(Math.max(clampedStart + 0.02, w.end), clampedStart + 0.02, safeEnd);
+    cursor = Number.isFinite(clampedEnd) ? clampedEnd : fallbackEnd;
     return {
       text: w.text,
       start: Number(clampedStart.toFixed(3)),

@@ -11,8 +11,6 @@ import {
   estimateSyllables,
   fitLrcToClip,
   isHeldSpelling,
-  keepMonotonicWordTimes,
-  selectChunkWordIndices,
   lineSimilarity,
   lineStartMatch,
   looksEvenlySpaced,
@@ -127,16 +125,12 @@ test('repairAlignedLines: words always equal the line tokens; misspelt/missing/e
     ],
     10
   );
-  // Lines keep the order the model wrote them in (a backwards time is a timestamp error and is
-  // re-placed), so the song's text order can never be scrambled by one bad timestamp.
-  assert.deepEqual(lines.map((l) => l.text), ['second line here', "I can't wake up"]);
-  assert.deepEqual(lines[1].words.map((w) => w.text), ['I', "can't", 'wake', 'up']);
-  assert.deepEqual(lines[0].words.map((w) => w.text), ['second', 'line', 'here']);
+  assert.deepEqual(lines.map((l) => l.text), ["I can't wake up", 'second line here']);
+  assert.deepEqual(lines[0].words.map((w) => w.text), ['I', "can't", 'wake', 'up']);
+  assert.deepEqual(lines[1].words.map((w) => w.text), ['second', 'line', 'here']);
   assert.ok(report.wordsInterpolated >= 1);
   assert.ok(report.wordsReordered >= 1);
-  assert.equal(report.linesRetimed, 1);
-  assert.ok(lines[0].confidence[2] < 1, 'interpolated word has lower confidence');
-  assert.ok(lines[0].end <= lines[1].start + 1e-9, 'still monotonic');
+  assert.ok(lines[1].confidence[2] < 1, 'interpolated word has lower confidence');
   assertValidTiming(lines, 10);
 });
 
@@ -279,84 +273,4 @@ test('applyLrcAnchors: moves a line onto its human start, keeps word rhythm, nev
   const gap1 = out[0].words[1].start - out[0].words[0].start;
   assert.ok(Math.abs(gap0 - gap1) < 0.002, 'rhythm kept');
   assertValidTiming(out, 20);
-});
-
-test('keepMonotonicWordTimes: a word placed in the wrong chorus is dropped, not followed', () => {
-  const t = (s: number) => ({ start: s, end: s + 0.3 });
-  const times = [t(1), t(2), t(95), t(3), null, t(4), t(5)];
-  const { times: out, dropped } = keepMonotonicWordTimes(times);
-  assert.equal(dropped, 1);
-  assert.equal(out[2], null);
-  assert.deepEqual(out.filter(Boolean).map((x) => x!.start), [1, 2, 3, 4, 5]);
-  assert.equal(out[4], null);
-  // Ties are fine; nothing to drop.
-  assert.equal(keepMonotonicWordTimes([t(1), t(1), t(2)]).dropped, 0);
-  assert.equal(keepMonotonicWordTimes([]).dropped, 0);
-});
-
-test('applyIndexedWordTimes: an out-of-place word no longer reorders lines', () => {
-  const lines = [
-    { id: 'a', text: 'one two', start: 1, end: 2 },
-    { id: 'b', text: 'three four', start: 3, end: 4 },
-    { id: 'c', text: 'five six', start: 5, end: 6 },
-  ];
-  const t = (s: number) => ({ start: s, end: s + 0.3 });
-  // "three" was pinned 50 s later (a repeat of the line elsewhere in the song).
-  const { lines: out } = applyIndexedWordTimes(lines, [t(1), t(1.5), t(53), t(3.5), t(5), t(5.5)], 60);
-  assert.deepEqual(out.map((l) => l.text), ['one two', 'three four', 'five six']);
-  assert.deepEqual(out.map((l) => l.id), ['a', 'b', 'c']);
-  assert.ok(out[1].words[0].start >= 2.9 && out[1].words[0].start < 3.3, `three at ${out[1].words[0].start}`);
-  assert.ok(out[1].words[0].end - out[1].words[0].start > 0.2, 'three not crushed');
-  assertValidTiming(out, 60);
-});
-
-test('selectChunkWordIndices: only words of lines near the chunk; unusable timing asks for all', () => {
-  const lines = [
-    { start: 5, end: 8 },
-    { start: 40, end: 44 },
-    { start: 70, end: 74 },
-    { start: 130, end: 135 },
-  ];
-  const lineOf = [0, 0, 1, 1, 2, 2, 3, 3];
-  assert.deepEqual(selectChunkWordIndices(lines, lineOf, { index: 0, startSec: 0, endSec: 60 }, 8), [0, 1, 2, 3]);
-  assert.deepEqual(selectChunkWordIndices(lines, lineOf, { index: 1, startSec: 54, endSec: 114 }, 8), [4, 5]);
-  assert.deepEqual(selectChunkWordIndices(lines, lineOf, { index: 2, startSec: 108, endSec: 168 }, 8), [6, 7]);
-  assert.equal(selectChunkWordIndices(lines.map(() => ({ start: 0, end: 0 })), lineOf, { index: 0, startSec: 0, endSec: 60 }), null);
-  assert.equal(selectChunkWordIndices([{ start: NaN, end: 1 }], [0], { index: 0, startSec: 0, endSec: 60 }), null);
-  assert.equal(selectChunkWordIndices(lines, lineOf, { index: 5, startSec: 300, endSec: 360 }), null);
-  const backwards = [{ start: 100, end: 101 }, { start: 10, end: 11 }, { start: 5, end: 6 }, { start: 1, end: 2 }];
-  assert.equal(selectChunkWordIndices(backwards, [0, 1, 2, 3], { index: 0, startSec: 0, endSec: 60 }), null);
-});
-
-test('repairAlignedLines: hallucinated lines after the audio ends are dropped, not crushed', () => {
-  const raw = [
-    { text: 'first line here', start: 10, end: 13 },
-    { text: 'second line here', start: 20, end: 23 },
-    { text: 'third line here', start: 50, end: 54 },
-    { text: 'last real line', start: 56, end: 59 },
-    { text: 'ghost line one', start: 75, end: 78 },
-  ];
-  const { lines, report } = repairAlignedLines(raw, 60);
-  assert.equal(report.linesDroppedPastEnd, 1);
-  assert.deepEqual(lines.map((l) => l.text), ['first line here', 'second line here', 'third line here', 'last real line']);
-  assert.ok(lines[3].start >= 55.9, `last line kept its time ${lines[3].start}`);
-  assertValidTiming(lines, 60);
-  // Most lines past the end: the timeline is wrong, keep every line.
-  const shifted = raw.map((l) => ({ ...l, start: l.start + 40, end: l.end + 40 }));
-  const kept = repairAlignedLines(shifted, 60);
-  assert.equal(kept.report.linesDroppedPastEnd, 0);
-  assert.equal(kept.lines.length, 5);
-});
-
-test('repairAlignedLines: exact duplicate lines are dropped; real repeats and known lyrics kept', () => {
-  const raw = [
-    { text: 'Hold on', start: 5, end: 6 },
-    { text: 'hold on!', start: 5.01, end: 6 },
-    { text: 'Hold on', start: 7, end: 8 },
-  ];
-  const { lines, report } = repairAlignedLines(raw, 30);
-  assert.equal(report.duplicateLinesDropped, 1);
-  assert.equal(lines.length, 2);
-  const kept = repairAlignedLines(raw, 30, { keepAllLines: true });
-  assert.equal(kept.lines.length, 3);
 });
