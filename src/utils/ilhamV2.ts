@@ -66,8 +66,8 @@ export function ilhamV2Zoom(age: number, phraseIndex: number, amount: number, fl
   const k = Math.max(0, Math.min(100, Number.isFinite(amount) ? amount : 0)) / 50;
   if (k <= 0) return 1;
   const a = Math.max(0, Number.isFinite(age) ? age : 0);
-  let z = 0.22 * easeOutCubic(a / 1.2) + 0.03 * Math.min(Math.max(0, a - 1.2), 4);
-  if (flash) z += 0.45 * easeOutCubic((a - ILHAM_V2_FLASH_AT) / 0.45);
+  let z = 0.3 * easeOutCubic(a / 1.2) + 0.03 * Math.min(Math.max(0, a - 1.2), 4);
+  if (flash) z += 0.7 * easeOutCubic((a - ILHAM_V2_FLASH_AT) / 0.45);
   void phraseIndex;
   return 1 + k * z;
 }

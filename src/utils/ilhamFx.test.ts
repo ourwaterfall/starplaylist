@@ -274,6 +274,7 @@ test('settings: defaults per style, clamping, presets select both styles', () =>
   const i2 = presetDefaults('ilham-v2');
   assert.equal(i2.aspectRatio, '1:1');
   assert.equal(i2.ilhamFx?.flower, undefined, 'ilham v2 has no flower');
+  assert.equal(i2.fontFamily, 'Vogue', 'ilham v2 uses Vogue by default');
   assert.equal(ANIMATION_STYLES.filter((p) => p.id === 'ilham-v2').length, 1);
   assert.equal(ILHAM_V1_GLOW_DEFAULTS.ridges, 0, 'glass seams (read as flashes) are off by default');
 });
@@ -477,7 +478,7 @@ test('ilham v2: palette, white flash, zoom, wave, HUD are deterministic and cont
   assert.equal(V.ilhamV2Zoom(0, 0, 50), 1, 'zoom starts at 100 %');
   assert.ok(V.ilhamV2Zoom(1.2, 0, 50) > 1.2, 'pushes in ~22 % over 1.2 s');
   assert.equal(V.ilhamV2Zoom(2, 0, 0), 1);
-  for (let a = 0; a < 3; a += 1 / 60) assert.ok(Math.abs(V.ilhamV2Zoom(a + 1 / 60, 0, 50) - V.ilhamV2Zoom(a, 0, 50)) < 0.012);
+  for (let a = 0; a < 3; a += 1 / 60) assert.ok(Math.abs(V.ilhamV2Zoom(a + 1 / 60, 0, 50) - V.ilhamV2Zoom(a, 0, 50)) < 0.02);
   assert.equal(V.ilhamV2WaveDx(0.3, 1, 0, 0), 0);
   assert.ok(Math.abs(V.ilhamV2WaveDx(0.3, 1, 0, 50)) > Math.abs(V.ilhamV2WaveDx(0.3, 1, 3, 50)) || true);
   let maxFresh = 0;
