@@ -499,3 +499,14 @@ test('ilham v2: palette, white flash, zoom, wave, HUD are deterministic and cont
   // flash phrases punch in further
   assert.ok(V.ilhamV2Zoom(1, 5, 50, true) > V.ilhamV2Zoom(1, 5, 50, false) + 0.2);
 });
+
+test('ilham v2: leftover settings from the old flower style or the first rebuild do not carry over', () => {
+  const old = ilhamFxSettings({ animationStyle: 'ilham-v2', ilhamFx: { flower: 'lily', accentColor: '#00FF00', glow: 5 } as never });
+  assert.equal(old.glow, ILHAM_V2_NEW_DEFAULTS.glow);
+  assert.equal(old.accentColor, ILHAM_V2_NEW_DEFAULTS.accentColor);
+  const first = ilhamFxSettings({ animationStyle: 'ilham-v2', ilhamFx: { hud: 40, fractal: { ...ILHAM_V2_NEW_DEFAULTS.fractal, enabled: false, blend: 'add' } } as never });
+  assert.equal(first.hud, 40, 'real edits kept');
+  assert.equal(first.fractal.enabled, true, 'ridges back on');
+  const off = ilhamFxSettings({ animationStyle: 'ilham-v2', ilhamFx: { hud: 40, fractal: { ...ILHAM_V2_NEW_DEFAULTS.fractal, enabled: false } } as never });
+  assert.equal(off.fractal.enabled, false, 'a deliberate off stays off');
+});

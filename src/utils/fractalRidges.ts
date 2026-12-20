@@ -17,7 +17,7 @@ export interface FractalRidgesSettings {
   /** 0..100: how strongly the ridges are blended over the glyph colour. */
   opacity: number;
   /** How the ridges combine with the glyph colour. */
-  blend: 'overlay' | 'screen' | 'add' | 'soft-light' | 'normal';
+  blend: 'overlay' | 'screen' | 'add' | 'soft-light' | 'normal' | 'difference';
   parallaxX: number;
   parallaxY: number;
   offsetX: number;
@@ -101,7 +101,7 @@ export function normalizeFractalRidges(raw: unknown): FractalRidgesSettings {
   return {
     enabled: typeof r.enabled === 'boolean' ? r.enabled : d.enabled,
     opacity: num(r.opacity, 0, 100, d.opacity),
-    blend: r.blend === 'add' || r.blend === 'normal' || r.blend === 'screen' || r.blend === 'overlay' || r.blend === 'soft-light' ? r.blend : d.blend,
+    blend: r.blend === 'add' || r.blend === 'normal' || r.blend === 'screen' || r.blend === 'overlay' || r.blend === 'soft-light' || r.blend === 'difference' ? r.blend : d.blend,
     parallaxX: num(r.parallaxX, -10, 10, d.parallaxX),
     parallaxY: num(r.parallaxY, -10, 10, d.parallaxY),
     offsetX: num(r.offsetX, -100, 100, d.offsetX),

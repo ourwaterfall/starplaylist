@@ -98,15 +98,15 @@ export const ILHAM_V2_DEFAULTS: IlhamFxSettings = {
 export const RIRI_V2_RIDGES: FractalRidgesSettings = {
   ...FRACTAL_RIDGES_DEFAULTS,
   blend: 'add',
-  opacity: 60,
+  opacity: 75,
   color1: '#000000',
-  color2: '#8FB2CC',
+  color2: '#9DBDD6',
   scale: 0.55,
   stretchX: 0.5,
   stretchY: 1.2,
-  intensity: 1.4,
+  intensity: 0.45,
   octaves: 3,
-  contrast: 58,
+  contrast: 42,
   driftX: 5,
   driftY: -1.5,
   evolutionSpeed: 0.5,
@@ -133,6 +133,29 @@ export const RIRI_V2_DEFAULTS: IlhamFxSettings = {
  * front text over a huge copy) with a per-phrase colour palette, HUD + particles background, zoom,
  * wave warp and white flash phrases. accentColor is used when the palette is off.
  */
+/**
+ * ilham v2 Fractal Ridges: thin, mostly vertical hairlines flowing through the lyrics (the
+ * references' "cracks"), drawn in difference so they read on white, coloured and black letters.
+ */
+export const ILHAM_V2_RIDGES: FractalRidgesSettings = {
+  ...FRACTAL_RIDGES_DEFAULTS,
+  enabled: true,
+  blend: 'difference',
+  opacity: 100,
+  color1: '#000000',
+  color2: '#FFFFFF',
+  scale: 1.2,
+  stretchX: 0.35,
+  stretchY: 1.8,
+  intensity: 0.12,
+  octaves: 2,
+  contrast: 38,
+  driftX: 3,
+  driftY: -6,
+  evolutionSpeed: 1.1,
+  angle: 84,
+};
+
 export const ILHAM_V2_NEW_DEFAULTS: IlhamFxSettings = {
   ...ILHAM_V1_GLOW_DEFAULTS,
   textColor: '#FFFFFF',
@@ -147,10 +170,10 @@ export const ILHAM_V2_NEW_DEFAULTS: IlhamFxSettings = {
   bgDim: 0,
   palette: true,
   invertEvery: 6,
-  warp: 35,
+  warp: 50,
   zoom: 50,
   hud: 60,
-  fractal: { ...FRACTAL_RIDGES_DEFAULTS, enabled: false },
+  fractal: ILHAM_V2_RIDGES,
 };
 
 export const RIRI_V2_BIG_SWATCHES: ReadonlyArray<{ label: string; color: string }> = [
@@ -192,7 +215,15 @@ export function isIlhamFxStyle(id: unknown): id is 'ilham-v1-glow' | 'ilham-v2' 
 export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' | 'ilhamFx'> | null | undefined): IlhamFxSettings {
   const d =
     style?.animationStyle === 'riri-v2' ? RIRI_V2_DEFAULTS : style?.animationStyle === 'ilham-v2' ? ILHAM_V2_NEW_DEFAULTS : ILHAM_V1_GLOW_DEFAULTS;
-  const r = (style?.ilhamFx ?? {}) as Partial<IlhamFxSettings>;
+  let r = (style?.ilhamFx ?? {}) as Partial<IlhamFxSettings>;
+  if (style?.animationStyle === 'ilham-v2') {
+    // Settings saved by the old flower ilham v2 (no HUD key) belong to a different style: start fresh,
+    // keeping only a moving background the user picked.
+    if (r.hud === undefined) r = { bgMediaId: r.bgMediaId, bgMediaKind: r.bgMediaKind, bgMediaName: r.bgMediaName };
+    // The first rebuild saved its ridges switched off; the ridges are part of the look now.
+    const fr = r.fractal as Partial<FractalRidgesSettings> | undefined;
+    if (fr && fr.enabled === false && fr.blend !== 'difference') r = { ...r, fractal: undefined };
+  }
   const hex = (v: unknown, def: string) => (typeof v === 'string' && HEX6.test(v.trim()) ? v.trim().toUpperCase() : def);
   return {
     textColor: hex(r.textColor, d.textColor),
