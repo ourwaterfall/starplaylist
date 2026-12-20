@@ -22,6 +22,8 @@ export function formatCanvasFontStack(fontFamily: string, customFamily?: string)
   else if (fontFamily === 'Arial Narrow') stack = ARIAL_NARROW_STACK;
   else if (fontFamily === 'Coolvetica') stack = '"Coolvetica", "Plus Jakarta Sans", sans-serif';
   else if (fontFamily === 'Fraunces') stack = '"Fraunces", Georgia, serif';
+  else if (fontFamily === 'Playfair Display') stack = '"Playfair Display", "Bodoni Moda", Georgia, serif';
+  else if (fontFamily === 'Berkshire Swash') stack = '"Berkshire Swash", "Lobster Two", Georgia, cursive';
   else stack = `"${fontFamily}", "Coolvetica", "Plus Jakarta Sans", sans-serif`;
   const custom = (customFamily || '').replace(/"/g, '').trim();
   return custom ? `"${custom}", ${stack}` : stack;
