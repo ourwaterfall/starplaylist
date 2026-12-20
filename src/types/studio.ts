@@ -305,6 +305,14 @@ export interface LyricProject {
 export interface SavedStylePreset {
   id: string;
   ownerId: string;
+  /** Display name of the account that saved it (shared presets only). */
+  ownerName?: string;
+  /**
+   * Where the preset was read from (client only, never saved): 'shared' is the top-level
+   * stylePresets collection every signed-in account can see; 'legacy' is the old per-account
+   * users/{uid}/stylePresets path, still read so nothing saved before is lost.
+   */
+  source?: 'shared' | 'legacy' | 'local';
   name: string;
   styleId: LyricAnimationStyle;
   aspectRatio: AspectRatio;

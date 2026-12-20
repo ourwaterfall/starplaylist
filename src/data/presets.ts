@@ -10,6 +10,7 @@ import type {
   UserPreferences,
 } from '../types/studio';
 import { generateDeterministicPeaks } from '../utils/audioExtract';
+import { nearestColorCombo } from '../utils/colorDedupe';
 
 export const THEMES: ThemeMeta[] = [
   {
@@ -393,19 +394,17 @@ export const SYMBOL_OPTIONS: Array<{ id: BottomSymbolId; label: string }> = [
 ];
 
 export const COLOR_COMBINATIONS: ColorPair[] = [
-  // Editorial (10)
+  // Editorial
   { id: 'oxblood-cream', label: 'Oxblood', category: 'Editorial', bg: '#330704', fg: '#F8DB9B' },
   { id: 'cherry-butter', label: 'Cherry', category: 'Editorial', bg: '#5C0B16', fg: '#FCE8B3' },
   { id: 'espresso-oat', label: 'Espresso', category: 'Editorial', bg: '#2B1B12', fg: '#F3E3CE' },
   { id: 'burgundy-blush', label: 'Burgundy', category: 'Editorial', bg: '#4A0E23', fg: '#FAD4D8' },
   { id: 'navy-ivory', label: 'Navy', category: 'Editorial', bg: '#0E1C36', fg: '#F7EFE0' },
-  { id: 'ink-newsprint', label: 'Newsprint', category: 'Editorial', bg: '#161920', fg: '#EFEBE0' },
   { id: 'plum-parchment', label: 'Plum', category: 'Editorial', bg: '#2E112D', fg: '#F7DEC3' },
   { id: 'crimson-linen', label: 'Crimson', category: 'Editorial', bg: '#8C1D18', fg: '#FAF1DC' },
-  { id: 'mahogany-gold', label: 'Mahogany', category: 'Editorial', bg: '#3E140B', fg: '#F4CE79' },
   { id: 'cobalt-cream', label: 'Cobalt', category: 'Editorial', bg: '#133185', fg: '#FFF2CC' },
 
-  // Cinema (10)
+  // Cinema
   { id: 'midnight-amber', label: 'Midnight', category: 'Cinema', bg: '#0A1324', fg: '#F5C97B' },
   { id: 'teal-coral', label: 'Teal', category: 'Cinema', bg: '#0B3538', fg: '#FFB69E' },
   { id: 'noir-scarlet', label: 'Scarlet', category: 'Cinema', bg: '#12080A', fg: '#F45D5D' },
@@ -413,11 +412,10 @@ export const COLOR_COMBINATIONS: ColorPair[] = [
   { id: 'indigo-lemon', label: 'Indigo', category: 'Cinema', bg: '#1A1347', fg: '#FDE879' },
   { id: 'velvet-rose', label: 'Velvet', category: 'Cinema', bg: '#2A0F24', fg: '#F7B7C8' },
   { id: 'abyss-ice', label: 'Abyss', category: 'Cinema', bg: '#071B2B', fg: '#BCEBFF' },
-  { id: 'merlot-champagne', label: 'Merlot', category: 'Cinema', bg: '#45121B', fg: '#F6E2C3' },
   { id: 'carbon-copper', label: 'Copper', category: 'Cinema', bg: '#161312', fg: '#F09D67' },
   { id: 'storm-silver', label: 'Storm', category: 'Cinema', bg: '#1D222B', fg: '#D8E1EC' },
 
-  // Pop & Y2K (10)
+  // Pop & Y2K
   { id: 'electric-lime', label: 'Acid', category: 'Pop & Y2K', bg: '#11160A', fg: '#C7FF4E' },
   { id: 'hotpink-berry', label: 'Bubblegum', category: 'Pop & Y2K', bg: '#4A082A', fg: '#FF7EC4' },
   { id: 'royal-sun', label: 'Royal', category: 'Pop & Y2K', bg: '#1A249E', fg: '#FFE047' },
@@ -429,38 +427,63 @@ export const COLOR_COMBINATIONS: ColorPair[] = [
   { id: 'grape-soda', label: 'Grape', category: 'Pop & Y2K', bg: '#461580', fg: '#FFD96B' },
   { id: 'cherry-neon', label: 'Neon Red', category: 'Pop & Y2K', bg: '#2B040D', fg: '#FF4F6E' },
 
-  // Pastel (10)
+  // Pastel
   { id: 'matcha-cream', label: 'Matcha', category: 'Pastel', bg: '#32422B', fg: '#E7F0D3' },
   { id: 'lavender-plum', label: 'Lavender', category: 'Pastel', bg: '#3B2C59', fg: '#E7DCFF' },
   { id: 'sky-navy', label: 'Cloud', category: 'Pastel', bg: '#1F3A5F', fg: '#D4EEFF' },
   { id: 'peach-cocoa', label: 'Peach', category: 'Pastel', bg: '#572924', fg: '#FFDCCF' },
   { id: 'sage-charcoal', label: 'Sage', category: 'Pastel', bg: '#25332E', fg: '#CFE2D4' },
-  { id: 'rosewater-wine', label: 'Rosewater', category: 'Pastel', bg: '#542636', fg: '#FCE1E8' },
-  { id: 'lilac-ink', label: 'Lilac', category: 'Pastel', bg: '#2B1E3E', fg: '#F2DDFC' },
-  { id: 'mint-espresso', label: 'Gelato', category: 'Pastel', bg: '#173A36', fg: '#C8F5E8' },
   { id: 'butter-umber', label: 'Butter', category: 'Pastel', bg: '#43331C', fg: '#FFF0B8' },
-  { id: 'apricot-fig', label: 'Apricot', category: 'Pastel', bg: '#4E241E', fg: '#FFE0BA' },
 
-  // Earth (8)
+  // Earth
   { id: 'forest-sand', label: 'Forest', category: 'Earth', bg: '#0E241B', fg: '#F4E3B2' },
-  { id: 'terracotta-bone', label: 'Terracotta', category: 'Earth', bg: '#6E2B1A', fg: '#F9E8CE' },
-  { id: 'olive-wheat', label: 'Olive', category: 'Earth', bg: '#2F361C', fg: '#F1E8C0' },
   { id: 'rust-cream', label: 'Rust', category: 'Earth', bg: '#5E2012', fg: '#FBE6CB' },
-  { id: 'pine-gold', label: 'Pine', category: 'Earth', bg: '#112E25', fg: '#EFC97A' },
   { id: 'clay-obsidian', label: 'Clay', category: 'Earth', bg: '#231614', fg: '#E5A98E' },
-  { id: 'moss-linen', label: 'Moss', category: 'Earth', bg: '#1D2D1E', fg: '#ECE7D5' },
   { id: 'walnut-honey', label: 'Walnut', category: 'Earth', bg: '#301F14', fg: '#F2C777' },
 
-  // Mono (8)
-  { id: 'obsidian-chalk', label: 'Obsidian', category: 'Mono', bg: '#0D0E12', fg: '#F2F0E8' },
+  // Mono
   { id: 'jet-white', label: 'Pure', category: 'Mono', bg: '#08080A', fg: '#FFFFFF' },
-  { id: 'charcoal-paper', label: 'Charcoal', category: 'Mono', bg: '#1E2024', fg: '#F4F1EA' },
-  { id: 'graphite-frost', label: 'Graphite', category: 'Mono', bg: '#2C2F36', fg: '#EEF2F7' },
   { id: 'ash-ivory', label: 'Ash', category: 'Mono', bg: '#3B3A38', fg: '#F7F3E8' },
-  { id: 'smoke-pearl', label: 'Smoke', category: 'Mono', bg: '#252729', fg: '#E5E7EB' },
-  { id: 'sepia-bone', label: 'Sepia', category: 'Mono', bg: '#2C231D', fg: '#EFE5D5' },
-  { id: 'iron-platinum', label: 'Iron', category: 'Mono', bg: '#191D24', fg: '#D4D9E2' },
 ];
+
+/**
+ * Colour combos removed because they looked the same as another combo (CIEDE2000 colour
+ * difference of the background and text colours under COMBO_DUPLICATE_THRESHOLD; see
+ * utils/colorDedupe.ts). Kept here, with their colours, so anything still holding one of these
+ * ids resolves to the nearest remaining combo instead of breaking.
+ */
+export const REMOVED_COLOR_COMBINATIONS: ReadonlyArray<{ id: string; label: string; bg: string; fg: string }> = [
+  { id: 'ink-newsprint', label: 'Newsprint', bg: '#161920', fg: '#EFEBE0' },
+  { id: 'mahogany-gold', label: 'Mahogany', bg: '#3E140B', fg: '#F4CE79' },
+  { id: 'merlot-champagne', label: 'Merlot', bg: '#45121B', fg: '#F6E2C3' },
+  { id: 'rosewater-wine', label: 'Rosewater', bg: '#542636', fg: '#FCE1E8' },
+  { id: 'lilac-ink', label: 'Lilac', bg: '#2B1E3E', fg: '#F2DDFC' },
+  { id: 'mint-espresso', label: 'Gelato', bg: '#173A36', fg: '#C8F5E8' },
+  { id: 'apricot-fig', label: 'Apricot', bg: '#4E241E', fg: '#FFE0BA' },
+  { id: 'terracotta-bone', label: 'Terracotta', bg: '#6E2B1A', fg: '#F9E8CE' },
+  { id: 'olive-wheat', label: 'Olive', bg: '#2F361C', fg: '#F1E8C0' },
+  { id: 'pine-gold', label: 'Pine', bg: '#112E25', fg: '#EFC97A' },
+  { id: 'moss-linen', label: 'Moss', bg: '#1D2D1E', fg: '#ECE7D5' },
+  { id: 'obsidian-chalk', label: 'Obsidian', bg: '#0D0E12', fg: '#F2F0E8' },
+  { id: 'charcoal-paper', label: 'Charcoal', bg: '#1E2024', fg: '#F4F1EA' },
+  { id: 'graphite-frost', label: 'Graphite', bg: '#2C2F36', fg: '#EEF2F7' },
+  { id: 'smoke-pearl', label: 'Smoke', bg: '#252729', fg: '#E5E7EB' },
+  { id: 'sepia-bone', label: 'Sepia', bg: '#2C231D', fg: '#EFE5D5' },
+  { id: 'iron-platinum', label: 'Iron', bg: '#191D24', fg: '#D4D9E2' },
+];
+
+/**
+ * A colour combo by id. A removed (near-duplicate) id falls back to the nearest remaining combo,
+ * so a saved project or preset that still refers to it never crashes.
+ */
+export function resolveColorCombination(id: string | null | undefined): ColorPair | null {
+  if (!id) return null;
+  const hit = COLOR_COMBINATIONS.find((c) => c.id === id);
+  if (hit) return hit;
+  const gone = REMOVED_COLOR_COMBINATIONS.find((c) => c.id === id);
+  if (!gone) return null;
+  return nearestColorCombo(COLOR_COMBINATIONS, gone.bg, gone.fg);
+}
 
 export const DEFAULT_STYLE_CONFIG: LyricStyleConfig = {
   animationStyle: 'kinetic-flip',

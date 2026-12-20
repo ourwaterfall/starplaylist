@@ -53,6 +53,10 @@ import {
   normalizeDeepGlow,
 } from '../utils/deepGlow';
 import { FRACTAL_WARP_MAX_OCTAVES, FRACTAL_WARP_MIN_OCTAVES } from '../utils/fractalWarp';
+import { canEditStylePreset, isStylePresetDirty } from '../utils/presetMerge';
+import type { SongMatchInfo } from '../utils/songAgentClient';
+import { SongAgentPanel } from './SongAgentPanel';
+import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
@@ -231,10 +235,17 @@ interface LyricsInspectorProps {
   onUpdateMeta: (patch: Partial<LyricProject>) => void;
   onOpenImport: () => void;
   onRefineWithAi: () => void;
+  /** "AI: find song + sync" agent: what it found for this project, and whether it is running. */
+  songMatch?: SongMatchInfo | null;
+  songAgentBusy?: boolean;
+  songAgentStage?: string;
+  onAiFindAndSync?: (override?: { title?: string; artist?: string; lrclibId?: number }) => void;
   /** Sync preferences changed (quality, reveal lead, audio snap). */
   onSyncSettingsChange?: (next: SyncSettings, prev: SyncSettings) => void;
   onCommitHistory: () => void;
   stylePresets: SavedStylePreset[];
+  /** Signed-in account; only its own presets can be updated, renamed or deleted. */
+  currentUid?: string | null;
   activePresetId: string | null;
   presetBusyId: string | null;
   onSaveNewStylePreset: (name: string) => Promise<boolean> | boolean;
@@ -282,9 +293,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onUpdateMeta,
   onOpenImport,
   onRefineWithAi,
+  songMatch = null,
+  songAgentBusy = false,
+  songAgentStage = '',
+  onAiFindAndSync,
   onSyncSettingsChange,
   onCommitHistory,
   stylePresets,
+  currentUid = null,
   activePresetId,
   presetBusyId,
   onSaveNewStylePreset,
@@ -309,6 +325,20 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   };
   const [paletteQuery, setPaletteQuery] = useState('');
   const { style } = project;
+  const activePreset = activePresetId ? stylePresets.find((p) => p.id === activePresetId) : undefined;
+  const canUpdateActivePreset = canEditStylePreset(activePreset, currentUid);
+  const activePresetDirty = useMemo(
+    () =>
+      activePreset
+        ? isStylePresetDirty(
+            activePreset,
+            style,
+            project.aspectRatio,
+            presetDefaults(activePreset.styleId)
+          )
+        : false,
+    [activePreset, style, project.aspectRatio]
+  );
 
   const filteredPalettes = useMemo(() => {
     const q = paletteQuery.trim().toLowerCase();
@@ -465,6 +495,20 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </button>
               </div>
             </div>
+
+            {onAiFindAndSync && (
+              <div className="mb-3">
+                <SongAgentPanel
+                  match={songMatch}
+                  busy={songAgentBusy}
+                  stage={songAgentStage}
+                  hasMedia={hasLocalMedia}
+                  projectTitle={project.title}
+                  projectArtist={project.artist}
+                  onRun={onAiFindAndSync}
+                />
+              </div>
+            )}
 
             {project.lyrics.length === 0 ? (
               <div className="py-12 px-4 text-center space-y-3">
@@ -721,7 +765,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]" data-testid="saved-presets-section">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">Saved style presets</h3>
-                <span className="text-[10.5px] text-[var(--text-muted)]">Saved to account</span>
+                <span className="text-[10.5px] text-[var(--text-muted)]">Shared across your accounts</span>
               </div>
 
               <form
@@ -752,6 +796,37 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   Save new
                 </button>
               </form>
+
+              {activePreset && (
+                <div className="flex items-center gap-1.5" data-testid="update-preset-row">
+                  <button
+                    type="button"
+                    data-testid="update-preset-button"
+                    disabled={!canUpdateActivePreset || !activePresetDirty || presetBusyId === activePreset.id}
+                    onClick={() => void onUpdateStylePreset(activePreset.id)}
+                    title={
+                      !canUpdateActivePreset
+                        ? 'Saved by another account: only that account can update it. Use Save new to keep your changes.'
+                        : activePresetDirty
+                          ? `Overwrite "${activePreset.name}" with the current style settings`
+                          : 'No changes since this preset was loaded'
+                    }
+                    className="flex-1 min-w-0 h-8 px-2.5 rounded-md border border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-soft)] text-[11px] font-medium inline-flex items-center justify-center gap-1 hover:opacity-90 disabled:opacity-40 disabled:border-[var(--border-subtle)] disabled:text-[var(--text-muted)] disabled:bg-[var(--bg-input)]"
+                  >
+                    <Save className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {presetBusyId === activePreset.id
+                        ? 'Updating…'
+                        : `Update preset "${activePreset.name}"`}
+                    </span>
+                  </button>
+                  {canUpdateActivePreset && (
+                    <span className="text-[10px] text-[var(--text-muted)] whitespace-nowrap shrink-0">
+                      {activePresetDirty ? 'Unsaved changes' : 'Up to date'}
+                    </span>
+                  )}
+                </div>
+              )}
 
               {stylePresets.length > 0 && (
                 <div role="tablist" aria-label="Filter saved presets" className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
@@ -807,6 +882,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       const isBusy = presetBusyId === preset.id;
                       const isEditing = editingPresetId === preset.id;
                       const isConfirmingDelete = confirmDeletePresetId === preset.id;
+                      const isMine = canEditStylePreset(preset, currentUid);
 
                       return (
                         <div
@@ -868,6 +944,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                   <span>{styleMeta?.label || preset.styleId}</span>
                                   <span aria-hidden="true">·</span>
                                   <span className="font-mono-time">{preset.aspectRatio}</span>
+                                  {!isMine && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span>by {preset.ownerName || 'another account'}</span>
+                                    </>
+                                  )}
                                   {isActivePreset && (
                                     <>
                                       <span aria-hidden="true">·</span>
@@ -907,6 +989,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                   >
                                     Load
                                   </button>
+                                  {isMine && (
+                                  <>
                                   <button
                                     type="button"
                                     title="Update this preset with current style settings"
@@ -941,6 +1025,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
+                                  </>
+                                  )}
                                 </div>
                               )}
                             </div>

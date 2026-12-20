@@ -11,6 +11,7 @@ import {
   shouldShowWatermark,
 } from './lyrics';
 import { drawBottomSymbol } from './canvasSymbols';
+import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import {
   isWebGLWarpAvailable,
   renderWarpedFullFrame,
@@ -73,6 +74,7 @@ interface CachedBigWordLayout {
 }
 
 const BIG_WORD_LAYOUT_CACHE = new Map<string, CachedBigWordLayout>();
+const PRIMO_V2_ROW_PX_CACHE = new Map<string, number>();
 const VERSE_MEASURE_CACHE = new Map<
   string,
   { drawSpecs: Array<{ wl: string; drawX: number; drawY: number }>; minX: number; maxX: number; minY: number; maxY: number }
@@ -142,24 +144,6 @@ export function getExportDimensions(aspectRatio: AspectRatio, resolution: '720p'
     default:
       return isHd ? { width: 1920, height: 1080 } : { width: 1280, height: 720 };
   }
-}
-
-function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
-  const words = text.split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
-  const lines: string[] = [];
-  let current = words[0];
-  for (let i = 1; i < words.length; i++) {
-    const test = `${current} ${words[i]}`;
-    if (ctx.measureText(test).width <= maxWidth) {
-      current = test;
-    } else {
-      lines.push(current);
-      current = words[i];
-    }
-  }
-  lines.push(current);
-  return lines;
 }
 
 function easeOutCubic(t: number): number {
@@ -904,39 +888,45 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         const parts = fullText.split(/\s+/).filter(Boolean);
         const words = safeLineWords(line, parts);
 
-        let visibleText = fullText;
-        if (words.length > 0) {
-          const builtParts: string[] = [];
-          for (let i = 0; i < parts.length; i++) {
-            const wTiming = words[i];
-            const word = parts[i];
-            if (!wTiming) {
-              builtParts.push(word);
-              continue;
-            }
-            if (i === 0 || adjustedTime >= wTiming.start) {
-              builtParts.push(word);
-            } else {
-              break;
-            }
-          }
-          visibleText = builtParts.join(' ') || parts[0] || '';
+        // Primo v2 shows ONE row only: the current line's words revealed so far, never wrapped.
+        const visibleText =
+          words.length > 0
+            ? primoV2VisibleRow(parts, parts.map((_, i) => words[i]?.start), adjustedTime)
+            : fullText;
+        const singleRowMaxW = width * 0.86;
+        const fullKey = `${width}x${height}|${fontFamily}|${fontWeight}|${lineFontPx}|${fullText}`;
+        let rowFontPx = PRIMO_V2_ROW_PX_CACHE.get(fullKey);
+        if (rowFontPx === undefined) {
+          drawCtx.save();
+          setLetterSpacing(drawCtx, '-0.02em');
+          rowFontPx = fitSingleRowFontPx(
+            (t, px) => {
+              drawCtx.font = `${fontWeight} ${px}px ${fontStack}`;
+              return drawCtx.measureText(t).width;
+            },
+            fullText,
+            lineFontPx,
+            singleRowMaxW
+          );
+          drawCtx.restore();
+          setBoundedCache(PRIMO_V2_ROW_PX_CACHE, fullKey, rowFontPx);
         }
 
         const enterT = Math.min(1, Math.max(0, adjustedTime - line.start) / 0.16);
         const enterScale = 0.96 + 0.04 * easeOutCubic(enterT);
 
-        const verseCacheKey = `${width}x${height}|${fontFamily}|${fontWeight}|${lineFontPx}|${centerFrameY.toFixed(1)}|${visibleText}`;
+        const verseCacheKey = `${width}x${height}|${fontFamily}|${fontWeight}|${rowFontPx}|${centerFrameY.toFixed(1)}|${visibleText}`;
         let cachedVerse = VERSE_MEASURE_CACHE.get(verseCacheKey);
         if (!cachedVerse) {
           drawCtx.save();
-          drawCtx.font = `${fontWeight} ${lineFontPx}px ${fontStack}`;
+          drawCtx.font = `${fontWeight} ${rowFontPx}px ${fontStack}`;
           setLetterSpacing(drawCtx, '-0.02em');
           drawCtx.textAlign = 'center';
           drawCtx.textBaseline = 'alphabetic';
 
-          const wrapped = wrapTextLines(drawCtx, visibleText, width * 0.82);
-          const lineStep = lineFontPx * 1.14;
+          // Exactly one row: never wrap a Primo v2 line onto 2 or 3 stacked rows.
+          const wrapped = visibleText ? [visibleText] : [];
+          const lineStep = rowFontPx * 1.14;
           const totalLinesH = (wrapped.length - 1) * lineStep;
           let cy = centerFrameY - totalLinesH / 2;
 
@@ -948,8 +938,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
 
           for (const wl of wrapped) {
             const m = drawCtx.measureText(wl);
-            const ascent = typeof m.actualBoundingBoxAscent === 'number' ? m.actualBoundingBoxAscent : lineFontPx * 0.72;
-            const descent = typeof m.actualBoundingBoxDescent === 'number' ? m.actualBoundingBoxDescent : lineFontPx * 0.16;
+            const ascent = typeof m.actualBoundingBoxAscent === 'number' ? m.actualBoundingBoxAscent : rowFontPx * 0.72;
+            const descent = typeof m.actualBoundingBoxDescent === 'number' ? m.actualBoundingBoxDescent : rowFontPx * 0.16;
             const leftBox = typeof m.actualBoundingBoxLeft === 'number' ? m.actualBoundingBoxLeft : m.width / 2;
             const rightBox = typeof m.actualBoundingBoxRight === 'number' ? m.actualBoundingBoxRight : m.width / 2;
 
@@ -990,7 +980,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         drawCtx.textAlign = 'center';
         drawCtx.textBaseline = 'alphabetic';
         drawCtx.fillStyle = fgColor;
-        const verseFont = `${fontWeight} ${lineFontPx}px ${fontStack}`;
+        const verseFont = `${fontWeight} ${rowFontPx}px ${fontStack}`;
         drawCtx.font = verseFont;
         setLetterSpacing(drawCtx, '-0.02em');
         drawCtx.translate(width / 2, centerFrameY);

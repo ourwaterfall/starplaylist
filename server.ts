@@ -24,6 +24,7 @@ import {
   parseSongHintFromFileName,
   type StreamedLyricLine,
 } from './src/utils/songSearch.ts';
+import { collectSongGuesses, rankLrclibCandidates } from './src/utils/lyricsAgent.ts';
 
 dotenv.config();
 
@@ -1045,7 +1046,13 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     const base64Audio = file.buffer.toString('base64');
 
     // Fire instant LRCLIB + iTunes lookups in parallel with Stage 1 transcription
-    const lrclibLookupPromise = titleHint ? runTimed(fetchLrclib(titleHint, artistHint), 3500, null) : Promise.resolve(null);
+    const unaryLrclibId = Number(req.body.lrclibId);
+    const lrclibLookupPromise =
+      Number.isInteger(unaryLrclibId) && unaryLrclibId > 0
+        ? runTimed(fetchLrclibById(unaryLrclibId).then((hit) => hit || (titleHint ? fetchLrclib(titleHint, artistHint) : null)), 4500, null)
+        : titleHint
+          ? runTimed(fetchLrclib(titleHint, artistHint), 3500, null)
+          : Promise.resolve(null);
     const itunesLookupPromise = titleHint ? runTimed(fetchItunesMetadata(titleHint, artistHint), 3500, null) : Promise.resolve(null);
 
     // Stage 1: High-accuracy verbatim transcript pass with gemini-3.5-transcribe (v1beta)
@@ -1230,8 +1237,16 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
 
   try {
     // Start instant parallel LRCLIB + iTunes lookup right away while Stage 1 listens
-    const fastLrclibPromise = titleHint
-      ? runTimed(fetchLrclib(titleHint, artistHint), 3500, null).then((hit) => {
+    // An exact LRCLIB track id (from the find-song agent) beats a fresh name search.
+    const streamLrclibId = Number(req.body.lrclibId);
+    const fastLrclibPromise = Number.isInteger(streamLrclibId) && streamLrclibId > 0 || titleHint
+      ? runTimed(
+          Number.isInteger(streamLrclibId) && streamLrclibId > 0
+            ? fetchLrclibById(streamLrclibId).then((hit) => hit || (titleHint ? fetchLrclib(titleHint, artistHint) : null))
+            : fetchLrclib(titleHint, artistHint),
+          4500,
+          null
+        ).then((hit) => {
           if (hit?.trackName) {
             const label = hit.syncedLyrics ? `LRCLIB Synced · ${hit.trackName}` : `LRCLIB Lyrics · ${hit.trackName}`;
             const url = hit.id ? `https://lrclib.net/api/get/${hit.id}` : 'https://lrclib.net';
@@ -1761,10 +1776,306 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
   }
 });
 
-// LRCLIB lookup for the client (Re-sync of an existing project).
+/* ------------------------------ AI agent: find song + sync -------------------------------- */
+
+/** One exact LRCLIB track by id (never throws). */
+async function fetchLrclibById(id: number): Promise<LrclibTrack | null> {
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const resp = await fetch(`https://lrclib.net/api/get/${id}`, {
+      headers: { 'User-Agent': LRCLIB_UA, Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!resp.ok) return null;
+    const x = (await resp.json()) as LrclibTrack;
+    if (!x || (!x.syncedLyrics && !x.plainLyrics)) return null;
+    return {
+      id: x.id,
+      trackName: x.trackName,
+      artistName: x.artistName,
+      albumName: x.albumName,
+      duration: x.duration,
+      syncedLyrics: typeof x.syncedLyrics === 'string' ? x.syncedLyrics.slice(0, 60000) : null,
+      plainLyrics: typeof x.plainLyrics === 'string' ? x.plainLyrics.slice(0, 30000) : null,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Every LRCLIB search hit for a guess (strict title+artist, then free text). Never throws. */
+async function searchLrclibCandidates(title: string, artist: string): Promise<LrclibTrack[]> {
+  const t = title.trim();
+  const a = artist.trim();
+  if (!t) return [];
+  const run = async (params: URLSearchParams): Promise<LrclibTrack[]> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const resp = await fetch(`https://lrclib.net/api/search?${params.toString()}`, {
+        headers: { 'User-Agent': LRCLIB_UA, Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!resp.ok) return [];
+      const list = (await resp.json()) as LrclibTrack[];
+      return Array.isArray(list) ? list.slice(0, 12) : [];
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const strict = new URLSearchParams({ track_name: t });
+  if (a) strict.set('artist_name', a);
+  const q = [t, a].filter(Boolean).join(' ');
+  const [x, y] = await Promise.all([run(strict), q.length >= 3 ? run(new URLSearchParams({ q })) : Promise.resolve([])]);
+  return [...x, ...y].map((c) => ({
+    id: c.id,
+    trackName: c.trackName,
+    artistName: c.artistName,
+    albumName: c.albumName,
+    duration: c.duration,
+    syncedLyrics: typeof c.syncedLyrics === 'string' ? c.syncedLyrics.slice(0, 60000) : null,
+    plainLyrics: typeof c.plainLyrics === 'string' ? c.plainLyrics.slice(0, 30000) : null,
+  }));
+}
+
+const SONG_ID_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: { type: 'string', description: 'Exact original song title, or "" if you do not recognise it.' },
+    artist: { type: 'string', description: 'Original performing artist, or "".' },
+    confidence: { type: 'number', description: '0..1 how sure you are this is the song.' },
+    tempo: { type: 'string', enum: ['normal', 'sped_up', 'slowed'], description: 'Is this a sped-up / nightcore or slowed edit of the original?' },
+    heardLyrics: { type: 'string', description: 'The first sung lines you hear, verbatim, one per line.' },
+  },
+  required: ['title', 'artist', 'confidence', 'tempo', 'heardLyrics'],
+} as const;
+
+/** Gemini listens to the audio and names the song (works on sped-up / nightcore edits too). */
+async function geminiIdentifySong(params: {
+  base64Audio: string;
+  mimeType: string;
+  titleHint: string;
+  artistHint: string;
+  fileName: string;
+}): Promise<{ title: string; artist: string; confidence: number; tempo: string; heardLyrics: string } | null> {
+  try {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input: [
+        { type: 'audio', data: params.base64Audio, mime_type: params.mimeType },
+        {
+          type: 'text',
+          text: [
+            'Identify the song in this audio. It may be a sped-up, nightcore, slowed or pitched edit of a released song, or a short clip from the middle of it.',
+            'Name the ORIGINAL song and its original artist. Do not invent: if you do not recognise it, return empty title and artist with low confidence.',
+            params.titleHint ? `The user says the title is: "${params.titleHint}".` : '',
+            params.artistHint ? `The user says the artist is: "${params.artistHint}".` : '',
+            params.fileName ? `File name: "${params.fileName}".` : '',
+            'Also write down the first sung lines you hear, verbatim.',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        },
+      ],
+      generation_config: { thinking_level: 'low' },
+      response_format: { type: 'text', mime_type: 'application/json', schema: SONG_ID_SCHEMA },
+      store: false,
+    } as never);
+    const raw = (interaction as { output_text?: string }).output_text;
+    if (!raw) return null;
+    const j = JSON.parse(sanitizeJsonString(raw)) as Record<string, unknown>;
+    return {
+      title: String(j.title || '').trim().slice(0, 160),
+      artist: String(j.artist || '').trim().slice(0, 160),
+      confidence: Math.max(0, Math.min(1, Number(j.confidence) || 0)),
+      tempo: String(j.tempo || 'normal'),
+      heardLyrics: String(j.heardLyrics || '').trim().slice(0, 4000),
+    };
+  } catch (err) {
+    console.warn('Song identify (audio) failed:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
+/** Verbatim transcript of the sung vocals (the same transcribe model the import stream uses). */
+async function geminiTranscribeVocals(base64Audio: string, mimeType: string, languageHint: string): Promise<string> {
+  try {
+    const out = await audioAi.interactions.create({
+      model: 'gemini-3.5-transcribe',
+      input: [
+        { type: 'audio', data: base64Audio, mime_type: mimeType },
+        {
+          type: 'text',
+          text:
+            'Transcribe all sung lyrics from this song verbatim with clean line breaks matching sung phrases. ' +
+            'Ignore purely instrumental sections.' +
+            (languageHint ? ` Primary language hint: ${languageHint}.` : ''),
+        },
+      ],
+      store: false,
+    } as never);
+    return String((out as { output_text?: string }).output_text || '').trim();
+  } catch (err) {
+    console.warn('Agent transcription failed:', err instanceof Error ? err.message : String(err));
+    return '';
+  }
+}
+
+/** Web search on the transcript when nothing else named the song. */
+async function webIdentifyFromLyrics(transcript: string): Promise<{ title: string; artist: string }> {
+  const snippet = buildLyricsSyncSnippet(transcript, 700);
+  if (!snippet) return { title: '', artist: '' };
+  try {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input: [
+        {
+          type: 'text',
+          text: [
+            'Which released song has these sung lyrics? Search the web. Reply in exactly two lines:',
+            'Title: <exact title or Unconfirmed>',
+            'Artist: <exact artist or Unconfirmed>',
+            `Lyrics:\n"""\n${snippet}\n"""`,
+          ].join('\n'),
+        },
+      ],
+      tools: [{ type: 'google_search' }],
+      generation_config: { thinking_level: 'low' },
+      store: false,
+    } as never);
+    return parseIdentifiedFromNotes(String((interaction as { output_text?: string }).output_text || ''));
+  } catch (err) {
+    console.warn('Web identify failed:', err instanceof Error ? err.message : String(err));
+    return { title: '', artist: '' };
+  }
+}
+
+/**
+ * Step 1 + 2 of "AI: find song + sync": identify the song in the audio and find its real lyrics.
+ *   - guesses: what the user typed > Gemini listening to the audio > file name > web search
+ *   - LRCLIB candidates for every guess, ranked by how much of a Gemini transcript of the audio
+ *     appears in their lyrics (so the right title with the wrong lyrics is rejected)
+ * The client then times the confirmed lyrics against the audio (/api/refine-timing with lrclibId)
+ * and anchors / tempo-scales them with LRCLIB's timestamps.
+ */
+app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
+  try {
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+      return;
+    }
+    const file = req.file;
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      res.status(400).json({ error: 'Attach the track audio so the agent can listen to it.' });
+      return;
+    }
+    const fileName = String(req.body.fileName || file.originalname || '').slice(0, 200);
+    const durationSec = Math.max(1, Math.min(7200, Number(req.body.durationSec) || 180));
+    const titleHint = String(req.body.titleHint || '').trim().slice(0, 160);
+    const artistHint = String(req.body.artistHint || '').trim().slice(0, 160);
+    const languageHint = String(req.body.languageHint || '').trim().slice(0, 64);
+    const fileHints = parseSongHintFromFileName(fileName);
+    const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
+    const base64Audio = file.buffer.toString('base64');
+
+    // Listen (identify) and transcribe in parallel; hint-based LRCLIB searches start right away.
+    const hintSearch = Promise.all([
+      titleHint ? searchLrclibCandidates(titleHint, artistHint) : Promise.resolve([] as LrclibTrack[]),
+      fileHints.title && fileHints.title !== titleHint ? searchLrclibCandidates(fileHints.title, fileHints.artist) : Promise.resolve([] as LrclibTrack[]),
+    ]);
+    const [heard, transcriptRaw] = await Promise.all([
+      runTimed(geminiIdentifySong({ base64Audio, mimeType, titleHint, artistHint, fileName }), 30000, null),
+      runTimed(geminiTranscribeVocals(base64Audio, mimeType, languageHint), 30000, ''),
+    ]);
+    const transcript = transcriptRaw || heard?.heardLyrics || '';
+
+    let guesses = collectSongGuesses([
+      { title: titleHint, artist: artistHint, source: 'user' },
+      heard && heard.confidence >= 0.3 ? { title: heard.title, artist: heard.artist, source: 'audio' } : null,
+      { title: fileHints.title, artist: fileHints.artist, source: 'filename' },
+    ]);
+    const [hintA, hintB] = await hintSearch;
+    const candidates: LrclibTrack[] = [...hintA, ...hintB];
+    const audioGuess = guesses.find((g) => g.source === 'audio');
+    if (audioGuess) candidates.push(...(await searchLrclibCandidates(audioGuess.title, audioGuess.artist)));
+
+    let ranked = rankLrclibCandidates({ candidates, guesses, transcript, clipDurationSec: durationSec });
+    let usedWeb = false;
+    if ((!ranked[0] || !ranked[0].confirmed) && transcript) {
+      // Nothing confirmed: ask the web which song has these lyrics, then search LRCLIB again.
+      const web = await runTimed(webIdentifyFromLyrics(transcript), 15000, { title: '', artist: '' });
+      if (web.title) {
+        usedWeb = true;
+        guesses = collectSongGuesses([...guesses, { ...web, source: 'web' }]);
+        candidates.push(...(await searchLrclibCandidates(web.title, web.artist)));
+        ranked = rankLrclibCandidates({ candidates, guesses, transcript, clipDurationSec: durationSec });
+      }
+    }
+
+    const best = ranked[0] || null;
+    const topGuess = guesses[0] || null;
+    const song = best
+      ? {
+          title: best.candidate.trackName || topGuess?.title || '',
+          artist: best.candidate.artistName || topGuess?.artist || '',
+          album: best.candidate.albumName || '',
+          source: best.matchedSource || topGuess?.source || 'audio',
+        }
+      : topGuess
+        ? { title: topGuess.title, artist: topGuess.artist, album: '', source: topGuess.source }
+        : null;
+
+    res.json({
+      song,
+      confirmed: Boolean(best?.confirmed),
+      lyricScore: best?.lyricScore ?? null,
+      tempoHint: heard?.tempo || 'normal',
+      usedWebSearch: usedWeb,
+      lrclib: best ? best.candidate : null,
+      candidates: ranked
+        .filter((r, i, all) => {
+          // Same song, same length = same choice for the user: list it once.
+          const key = (x: typeof r) =>
+            `${simpleNorm(x.candidate.trackName || '')}|${simpleNorm(x.candidate.artistName || '')}|${Math.round((x.candidate.duration || 0) / 4)}`;
+          return all.findIndex((o) => key(o) === key(r)) === i;
+        })
+        .slice(0, 6)
+        .map((r) => ({
+        id: r.candidate.id,
+        trackName: r.candidate.trackName,
+        artistName: r.candidate.artistName,
+        albumName: r.candidate.albumName,
+        duration: r.candidate.duration,
+        hasSynced: Boolean(r.candidate.syncedLyrics),
+        lyricScore: r.lyricScore,
+        score: r.score,
+        confirmed: r.confirmed,
+      })),
+      transcript: transcript.slice(0, 8000),
+    });
+  } catch (err) {
+    const { status, message } = getReadableApiError(err);
+    console.error('Identify song API error:', message);
+    res.status(status).json({ error: message });
+  }
+});
+
+// LRCLIB lookup for the client (Re-sync of an existing project). `id` fetches one exact track
+// (the song the user picked in "AI: find song + sync").
 app.get('/api/lrclib', async (req, res) => {
   const title = String(req.query.title || '').trim().slice(0, 160);
   const artist = String(req.query.artist || '').trim().slice(0, 160);
+  const idNum = Number(req.query.id);
+  if (Number.isInteger(idNum) && idNum > 0) {
+    res.json({ track: await fetchLrclibById(idNum) });
+    return;
+  }
   if (!title) {
     res.status(400).json({ error: 'title is required' });
     return;
@@ -1817,7 +2128,14 @@ app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
       /* ignore malformed linesJson */
     }
 
-    const lrclibPromise = titleHint ? fetchLrclib(titleHint, artistHint) : Promise.resolve(null);
+    // An exact LRCLIB track (picked by the find-song agent or the user) beats a fresh name search.
+    const lrclibIdNum = Number(req.body.lrclibId);
+    const lrclibPromise =
+      Number.isInteger(lrclibIdNum) && lrclibIdNum > 0
+        ? fetchLrclibById(lrclibIdNum).then((hit) => hit || (titleHint ? fetchLrclib(titleHint, artistHint) : null))
+        : titleHint
+          ? fetchLrclib(titleHint, artistHint)
+          : Promise.resolve(null);
 
     let result: unknown = null;
     try {

@@ -20,7 +20,13 @@ export interface LrclibPayload {
 
 export interface FinalizeResult {
   lines: LyricLine[];
-  report: RepairReport & { lrcAnchoredLines: number; lrcScale?: number; audioSnapped: number };
+  report: RepairReport & {
+    lrcAnchoredLines: number;
+    lrcScale?: number;
+    /** Upload speed vs the original song (1 / lrcScale): 1.25 = sped up / nightcore, 0.8 = slowed. */
+    speed?: number;
+    audioSnapped: number;
+  };
 }
 
 export function finalizeSyncedLines(params: {
@@ -73,7 +79,8 @@ export function finalizeSyncedLines(params: {
     id: prev[i] && prev[i].text === l.text ? prev[i].id : undefined,
   }));
   const normalized = normalizeLyricLines(withIds, dur);
-  return { lines: normalized, report: { ...repaired.report, lrcAnchoredLines, lrcScale, audioSnapped } };
+  const speed = lrcScale ? (Math.abs(1 / lrcScale - 1) < 0.025 ? 1 : 1 / lrcScale) : undefined;
+  return { lines: normalized, report: { ...repaired.report, lrcAnchoredLines, lrcScale, speed, audioSnapped } };
 }
 
 /** Decode a media blob to mono samples for the optional audio-snap pass. */

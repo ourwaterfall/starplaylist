@@ -181,7 +181,7 @@
     },
     "StylePreset": {
       "title": "StylePreset",
-      "description": "User-saved permanent video style preset (any style) tied to the signed-in account.",
+      "description": "Older per-account style preset (any style), still read and merged into the preset list; new presets are saved to /stylePresets.",
       "type": "object",
       "properties": {
         "id": {
@@ -195,6 +195,54 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "styleId": {
+          "type": "string",
+          "enum": ["kinetic-flip", "editorial", "boxed-narrow", "ilham-v1", "riri-v1"]
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["16:9", "4:3", "9:16", "1:1"]
+        },
+        "style": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "name", "styleId", "aspectRatio", "style", "createdAt", "updatedAt"]
+    },
+    "SharedStylePreset": {
+      "title": "SharedStylePreset",
+      "description": "Style preset (any style) saved by one account and visible to every signed-in account; only the owner (ownerId) can update or delete it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 80
         },
         "name": {
           "type": "string",
@@ -416,7 +464,11 @@
     },
     "/users/{userId}/stylePresets/{presetId}": {
       "schema": { "$ref": "#/entities/StylePreset" },
-      "description": "User-owned permanent style presets across all lyric animation styles."
+      "description": "Older per-account style presets (legacy). Still read and merged so nothing is lost; copied into /stylePresets on sign-in."
+    },
+    "/stylePresets/{presetId}": {
+      "schema": { "$ref": "#/entities/SharedStylePreset" },
+      "description": "Style presets shared across every signed-in account. Readable by any signed-in user; create, update and delete only by the owner (ownerId == auth.uid)."
     },
     "/publicSongs/{songId}": {
       "schema": { "$ref": "#/entities/PublicSong" },

@@ -93,9 +93,11 @@ import {
   uploadCloudMediaBlob,
   listCloudProjects,
   listCloudStylePresets,
+  listSharedStylePresets,
   listPublicSongs,
   listenCloudProjects,
   listenCloudStylePresets,
+  listenSharedStylePresets,
   listenPublicSongs,
   loadCloudPreferences,
   publishPublicSong,
@@ -106,6 +108,17 @@ import {
   signOutUser,
   uploadPublicMediaFile,
 } from './firebase';
+import { canEditStylePreset, legacyPresetsToMigrate, mergeStylePresetLists } from './utils/presetMerge';
+import { finalizeSyncedLines, type LrclibPayload } from './utils/syncPipeline';
+import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
+import { loadSyncSettings, setAppliedRevealLead } from './utils/syncSettings';
+import {
+  fetchLrclibTrack,
+  identifySong,
+  loadSongMatch,
+  saveSongMatch,
+  type SongMatchInfo,
+} from './utils/songAgentClient';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
 import { LyricsInspector } from './components/LyricsInspector';
@@ -119,7 +132,10 @@ const LEGACY_LS_PREFS_KEY = 'cadence_preferences_v2';
 const lsProjectsKey = (uid: string) => `cadence_projects_v3_${uid}`;
 const lsActiveIdKey = (uid: string) => `cadence_active_project_v3_${uid}`;
 const lsPrefsKey = (uid: string) => `cadence_preferences_v3_${uid}`;
-const lsPresetsKey = (uid: string) => `cadence_style_presets_v1_${uid}`;
+/** Old per-account preset cache (read only, so presets cached before are not lost). */
+const LEGACY_LS_PRESETS_PREFIX = 'cadence_style_presets_v1_';
+/** One preset cache for the whole device, the same on every account (presets are shared). */
+const LS_SHARED_PRESETS_KEY = 'cadence_style_presets_shared_v2';
 
 function normalizeLocalLoadedProject(raw: LyricProject, uidOverride?: string): LyricProject {
   const styled = normalizeProjectStyles(uidOverride ? { ...raw, ownerId: uidOverride } : raw) as LyricProject;
@@ -180,12 +196,24 @@ function loadUserLocalPrefs(uid?: string): UserPreferences {
   }
 }
 
-function loadUserLocalPresets(uid: string): SavedStylePreset[] {
-  try {
-    const raw = localStorage.getItem(lsPresetsKey(uid));
+function loadLocalPresetCache(): SavedStylePreset[] {
+  const readList = (raw: string | null): SavedStylePreset[] => {
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SavedStylePreset[]) : [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as SavedStylePreset[]) : [];
+    } catch {
+      return [];
+    }
+  };
+  try {
+    const shared = readList(localStorage.getItem(LS_SHARED_PRESETS_KEY));
+    const legacy: SavedStylePreset[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(LEGACY_LS_PRESETS_PREFIX)) legacy.push(...readList(localStorage.getItem(key)));
+    }
+    return mergeStylePresetLists(shared, legacy);
   } catch {
     return [];
   }
@@ -477,15 +505,26 @@ export default function App() {
     }
   }, []);
 
-  const writeLocalPresetsSnapshot = useCallback((list: SavedStylePreset[], uid?: string) => {
-    const resolvedUid = uid || userRef.current?.uid;
-    if (!resolvedUid) return;
+  // Presets read from the shared collection and from the old per-account path, kept apart so a
+  // snapshot from one listener never wipes the other's.
+  const sharedPresetsRef = useRef<SavedStylePreset[]>([]);
+  const legacyPresetsRef = useRef<SavedStylePreset[]>([]);
+
+  const writeLocalPresetsSnapshot = useCallback((list: SavedStylePreset[], _uid?: string) => {
     try {
-      localStorage.setItem(lsPresetsKey(resolvedUid), JSON.stringify(list));
+      // One cache for every account on this device: presets are shared across accounts.
+      localStorage.setItem(LS_SHARED_PRESETS_KEY, JSON.stringify(list.map(({ source: _s, ...p }) => p)));
     } catch {
       // ignore storage quota errors
     }
   }, []);
+
+  const publishMergedPresets = useCallback(() => {
+    const merged = mergeStylePresetLists(sharedPresetsRef.current, legacyPresetsRef.current);
+    setStylePresets(merged);
+    writeLocalPresetsSnapshot(merged);
+    return merged;
+  }, [writeLocalPresetsSnapshot]);
 
   const flushPendingCloudProjects = useCallback(() => {
     const uid = userRef.current?.uid;
@@ -721,6 +760,8 @@ export default function App() {
         setProjects([]);
         setActiveProjectId('');
         setSelectedLineId(null);
+        sharedPresetsRef.current = [];
+        legacyPresetsRef.current = [];
         setStylePresets([]);
         setActivePresetId(null);
         setPublicSongs([]);
@@ -743,7 +784,7 @@ export default function App() {
       setAuthError(null);
       const localProjects = loadUserLocalProjects(nextUser.uid);
       const localPrefs = loadUserLocalPrefs(nextUser.uid);
-      const localPresets = loadUserLocalPresets(nextUser.uid);
+      const localPresets = loadLocalPresetCache();
       setPreferences(localPrefs);
       if (localPresets.length > 0) setStylePresets(localPresets);
       if (localProjects.length > 0) {
@@ -756,10 +797,12 @@ export default function App() {
 
       setSyncState('saving');
       try {
-        const [cloudPrefs, cloudProjects, cloudPresets, fetchedPublicSongs] = await Promise.all([
+        const [cloudPrefs, cloudProjects, cloudPresets, sharedPresets, fetchedPublicSongs] = await Promise.all([
           loadCloudPreferences(nextUser.uid),
           listCloudProjects(nextUser.uid),
-          listCloudStylePresets(nextUser.uid),
+          listCloudStylePresets(nextUser.uid).catch(() => [] as SavedStylePreset[]),
+          // Shared presets (every account). Empty if the new rules are not deployed yet.
+          listSharedStylePresets().catch(() => [] as SavedStylePreset[]),
           listPublicSongs(),
         ]);
 
@@ -786,12 +829,20 @@ export default function App() {
           lastSavedPrefStampRef.current = String(localPrefs.updatedAt || '');
         }
 
-        // Permanent saved style presets across all styles
-        const presetMap = new Map<string, SavedStylePreset>();
-        cloudPresets.forEach((p) => presetMap.set(p.id, p));
-        const mergedPresets = Array.from(presetMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
-        setStylePresets(mergedPresets);
-        writeLocalPresetsSnapshot(mergedPresets, nextUser.uid);
+        // Saved style presets: shared (every account) + this account's older per-account presets
+        sharedPresetsRef.current = sharedPresets;
+        legacyPresetsRef.current = cloudPresets;
+        publishMergedPresets();
+        // Copy this account's older presets into the shared collection so other accounts see them.
+        // The old copies are kept, so nothing is lost if a copy fails.
+        const toMigrate = legacyPresetsToMigrate(sharedPresets, cloudPresets, nextUser.uid);
+        if (toMigrate.length > 0) {
+          void Promise.all(
+            toMigrate.map((p) =>
+              saveCloudStylePreset(nextUser.uid, { ...p, ownerName: nextUser.displayName || '' }).catch(() => 'legacy' as const)
+            )
+          );
+        }
 
         // Public songs catalog
         setPublicSongs(fetchedPublicSongs);
@@ -976,14 +1027,25 @@ export default function App() {
       () => undefined
     );
 
-    const unsubPresets = listenCloudStylePresets(
+    const unsubLegacyPresets = listenCloudStylePresets(
       user.uid,
       (remotePresets) => {
-        setStylePresets(remotePresets);
-        writeLocalPresetsSnapshot(remotePresets, user.uid);
+        legacyPresetsRef.current = remotePresets;
+        publishMergedPresets();
       },
       () => undefined
     );
+    const unsubSharedPresets = listenSharedStylePresets(
+      (remotePresets) => {
+        sharedPresetsRef.current = remotePresets;
+        publishMergedPresets();
+      },
+      () => undefined
+    );
+    const unsubPresets = () => {
+      unsubLegacyPresets();
+      unsubSharedPresets();
+    };
 
     // Always keep project settings synced in real time across devices
     const unsubProjects = listenCloudProjects(
@@ -1044,7 +1106,7 @@ export default function App() {
       unsubPresets();
       unsubProjects();
     };
-  }, [authReady, user, showToast, writeLocalPresetsSnapshot]);
+  }, [authReady, user, showToast, publishMergedPresets]);
 
   // Ref stamp for last confirmed cloud save of active project
   const lastSavedStampRef = useRef<string>('');
@@ -2186,7 +2248,21 @@ export default function App() {
     }
   }, [activeProject, showToast, user, writeLocalProjectsSnapshot]);
 
-  // Saved Style Presets CRUD (all styles, permanent per logged-in Google account)
+  // Saved Style Presets CRUD (all styles). Saved to the shared collection, so every signed-in
+  // account sees them; only the account that saved a preset can update, rename or delete it.
+  const applyLocalPresetChange = useCallback(
+    (preset: SavedStylePreset, savedTo: 'shared' | 'legacy') => {
+      const tagged: SavedStylePreset = { ...preset, source: savedTo };
+      if (savedTo === 'shared') {
+        sharedPresetsRef.current = [tagged, ...sharedPresetsRef.current.filter((p) => p.id !== preset.id)];
+      } else {
+        legacyPresetsRef.current = [tagged, ...legacyPresetsRef.current.filter((p) => p.id !== preset.id)];
+      }
+      publishMergedPresets();
+    },
+    [publishMergedPresets]
+  );
+
   const handleSaveNewStylePreset = useCallback(
     async (name: string): Promise<boolean> => {
       if (!user || !activeProject) return false;
@@ -2197,6 +2273,7 @@ export default function App() {
       const newPreset: SavedStylePreset = {
         id: createSafeId('preset'),
         ownerId: user.uid,
+        ownerName: (user.displayName || '').slice(0, 80),
         name: trimmed,
         styleId,
         aspectRatio: activeProject.aspectRatio,
@@ -2210,12 +2287,14 @@ export default function App() {
       };
       setPresetBusyId('new');
       try {
-        await saveCloudStylePreset(user.uid, newPreset);
-        const nextList = [newPreset, ...stylePresetsRef.current.filter((p) => p.id !== newPreset.id)];
-        setStylePresets(nextList);
-        writeLocalPresetsSnapshot(nextList, user.uid);
+        const savedTo = await saveCloudStylePreset(user.uid, newPreset);
+        applyLocalPresetChange(newPreset, savedTo);
         setActivePresetId(newPreset.id);
-        showToast(`Saved preset "${newPreset.name}" to your account`);
+        showToast(
+          savedTo === 'shared'
+            ? `Saved preset "${newPreset.name}" (visible on all your accounts)`
+            : `Saved preset "${newPreset.name}" to this account`
+        );
         return true;
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not save preset to cloud.', 'error');
@@ -2224,18 +2303,27 @@ export default function App() {
         setPresetBusyId(null);
       }
     },
-    [activeProject, showToast, user, writeLocalPresetsSnapshot]
+    [activeProject, applyLocalPresetChange, showToast, user]
   );
 
+  /**
+   * Overwrite a saved preset with the current style settings (or only rename it when newName is
+   * given). Keeps the preset's id, name (unless renamed) and owner. Owner only.
+   */
   const handleUpdateStylePreset = useCallback(
     async (presetId: string, newName?: string): Promise<boolean> => {
       if (!user || !activeProject) return false;
       const existing = stylePresetsRef.current.find((p) => p.id === presetId);
       if (!existing) return false;
+      if (!canEditStylePreset(existing, user.uid)) {
+        showToast('Only the account that saved this preset can update it. Save it as a new preset instead.', 'error');
+        return false;
+      }
       const isRenameOnly = typeof newName === 'string';
       const styleId = isRenameOnly ? existing.styleId : activeProject.style.animationStyle || 'kinetic-flip';
       const updatedPreset: SavedStylePreset = {
         ...existing,
+        ownerName: existing.ownerName || (user.displayName || '').slice(0, 80),
         name: (isRenameOnly ? newName : existing.name).trim().slice(0, 80) || existing.name,
         styleId,
         aspectRatio: isRenameOnly ? existing.aspectRatio : activeProject.aspectRatio,
@@ -2250,12 +2338,8 @@ export default function App() {
       };
       setPresetBusyId(presetId);
       try {
-        await saveCloudStylePreset(user.uid, updatedPreset);
-        const nextList = stylePresetsRef.current
-          .map((p) => (p.id === presetId ? updatedPreset : p))
-          .sort((a, b) => b.updatedAt - a.updatedAt);
-        setStylePresets(nextList);
-        writeLocalPresetsSnapshot(nextList, user.uid);
+        const savedTo = await saveCloudStylePreset(user.uid, updatedPreset);
+        applyLocalPresetChange(updatedPreset, savedTo);
         setActivePresetId(presetId);
         showToast(
           isRenameOnly
@@ -2270,7 +2354,7 @@ export default function App() {
         setPresetBusyId(null);
       }
     },
-    [activeProject, showToast, user, writeLocalPresetsSnapshot]
+    [activeProject, applyLocalPresetChange, showToast, user]
   );
 
   const handleLoadStylePreset = useCallback(
@@ -2300,12 +2384,17 @@ export default function App() {
   const handleDeleteStylePreset = useCallback(
     async (presetId: string) => {
       if (!user) return;
+      const existing = stylePresetsRef.current.find((p) => p.id === presetId);
+      if (existing && !canEditStylePreset(existing, user.uid)) {
+        showToast('Only the account that saved this preset can delete it.', 'error');
+        return;
+      }
       setPresetBusyId(presetId);
       try {
         await deleteCloudStylePreset(user.uid, presetId);
-        const nextList = stylePresetsRef.current.filter((p) => p.id !== presetId);
-        setStylePresets(nextList);
-        writeLocalPresetsSnapshot(nextList, user.uid);
+        sharedPresetsRef.current = sharedPresetsRef.current.filter((p) => p.id !== presetId);
+        legacyPresetsRef.current = legacyPresetsRef.current.filter((p) => p.id !== presetId);
+        publishMergedPresets();
         if (activePresetId === presetId) setActivePresetId(null);
         showToast('Preset deleted');
       } catch (err) {
@@ -2314,7 +2403,7 @@ export default function App() {
         setPresetBusyId(null);
       }
     },
-    [activePresetId, showToast, user, writeLocalPresetsSnapshot]
+    [activePresetId, publishMergedPresets, showToast, user]
   );
 
   // Open any Public Song with the logged-in user's own private settings
@@ -2476,6 +2565,13 @@ export default function App() {
         form.append('mimeType', uploadBlob.type || 'audio/wav');
         form.append('durationSec', String(activeProject.durationSec));
         form.append('lyricsText', activeProject.lyrics.map((l) => l.text).join('\n'));
+        form.append('quality', loadSyncSettings().quality);
+        const known = loadSongMatch(activeProject.id);
+        const knownTitle = known?.confirmed ? known.title : activeProject.title;
+        const knownArtist = known?.confirmed ? known.artist : activeProject.artist;
+        if (knownTitle && !/^untitled track$/i.test(knownTitle)) form.append('titleHint', knownTitle);
+        if (knownArtist && !/^unknown artist$/i.test(knownArtist)) form.append('artistHint', knownArtist);
+        if (known?.confirmed && known.lrclibId) form.append('lrclibId', String(known.lrclibId));
         if (energyHintsPayload) form.append('energyHints', energyHintsPayload);
         return form;
       };
@@ -2483,6 +2579,7 @@ export default function App() {
       let payload: {
         error?: string;
         result?: { lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> };
+        lrclib?: LrclibPayload | null;
       } = {};
       let lastErr: unknown;
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -2524,16 +2621,197 @@ export default function App() {
 
       pushHistory();
       const effectiveDur = computeEffectiveDurationSec(activeProject.durationSec, activeProject.lyrics);
-      const aligned = normalizeLyricLines(payload.result.lines, effectiveDur);
+      // Repair + LRCLIB human line anchors (tempo-scaled for sped-up edits) + reveal lead.
+      const syncPrefs = loadSyncSettings();
+      const finalized = finalizeSyncedLines({
+        rawLines: payload.result.lines,
+        durationSec: effectiveDur,
+        lrclib: payload.lrclib || null,
+        revealLeadMs: syncPrefs.revealLeadMs,
+        previousLines: activeProject.lyrics,
+      });
+      const aligned = finalized.lines.length > 0 ? finalized.lines : normalizeLyricLines(payload.result.lines, effectiveDur);
+      if (finalized.lines.length > 0) setAppliedRevealLead(activeProject.id, syncPrefs.revealLeadMs);
       if (aligned.length > 0) clearedProjectIdsRef.current.delete(activeProject.id);
       updateActiveProject((p) => ({ ...p, lyrics: aligned }));
-      showToast('Re-synced lyrics with AI precision');
+      showToast(
+        finalized.report.lrcAnchoredLines > 0
+          ? `Re-synced lyrics · ${finalized.report.lrcAnchoredLines} lines anchored to LRCLIB timing`
+          : 'Re-synced lyrics with AI precision'
+      );
     } catch (err) {
       showToast(formatFetchErrorMessage(err, 'timing sync service'), 'error');
     } finally {
       setIsRefining(false);
     }
   }, [activeProject, pushHistory, showToast, updateActiveProject]);
+
+
+  // ---------------------------------------------------------------------------------------------
+  // "AI: find song + sync" — one agent flow:
+  //   1. identify the song (what the user typed / project name, Gemini listening, file name, web)
+  //   2. find its real lyrics on LRCLIB and confirm them against a Gemini transcript of the audio
+  //   3. transcribe + align every line and word to the audio (server stream, word-level pass)
+  //   4. anchor lines on LRCLIB timestamps, detecting and scaling the tempo of sped-up edits
+  //   5. show which song it found, so the user can correct it and run again
+  // ---------------------------------------------------------------------------------------------
+  const [songAgentBusy, setSongAgentBusy] = useState(false);
+  const [songAgentStage, setSongAgentStage] = useState('');
+  const [songMatch, setSongMatch] = useState<SongMatchInfo | null>(null);
+
+  useEffect(() => {
+    setSongMatch(activeProjectId ? loadSongMatch(activeProjectId) : null);
+  }, [activeProjectId]);
+
+  const loadActiveAudioForAgent = useCallback(async (): Promise<{ blob: Blob; energyHints?: string; durationSec: number }> => {
+    if (!activeProject) throw new Error('Open a project first.');
+    const stored = await loadLocalMediaBlob(activeProject.id, activeProject.mediaId);
+    let audioBlob: Blob | null = stored?.blob || null;
+    if (!audioBlob && activeProject.mediaId) {
+      const downloaded = await fetchPublicMediaBlob(activeProject.mediaId);
+      audioBlob = downloaded.blob;
+      await saveLocalMediaBlob(activeProject.id, audioBlob, downloaded.mimeType);
+    }
+    if (!audioBlob) throw new Error('This project has no audio in this browser. Import the song first.');
+    const file = new File([audioBlob], activeProject.sourceFileName || 'track.mp3', { type: audioBlob.type });
+    const extracted = await extractAudioAndWaveform(file);
+    let blob: Blob = extracted.extractedWavBlob;
+    if (blob.size > MAX_TRANSCRIBE_CHUNK_BYTES) {
+      const safeRate = Math.max(
+        8000,
+        Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, extracted.durationSec * 2)))
+      );
+      blob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, extracted.durationSec, safeRate);
+    }
+    return { blob, energyHints: JSON.stringify(extracted.energyHints), durationSec: extracted.durationSec };
+  }, [activeProject]);
+
+  const handleAiFindAndSync = useCallback(
+    async (override?: { title?: string; artist?: string; lrclibId?: number }) => {
+      if (!activeProject || songAgentBusy) return;
+      const projectId = activeProject.id;
+      setSongAgentBusy(true);
+      try {
+        setSongAgentStage('Preparing audio…');
+        const audio = await loadActiveAudioForAgent();
+
+        // 1 + 2: identify the song and find its confirmed lyrics
+        const typedTitle = (override?.title ?? activeProject.title ?? '').trim();
+        const typedArtist = (override?.artist ?? activeProject.artist ?? '').trim();
+        const titleHint = /^untitled track$/i.test(typedTitle) ? '' : typedTitle;
+        const artistHint = /^unknown artist$/i.test(typedArtist) ? '' : typedArtist;
+        setSongAgentStage('Listening to the song and searching for its lyrics…');
+        const found = await identifySong({
+          audio: audio.blob,
+          durationSec: audio.durationSec,
+          fileName: activeProject.sourceFileName || undefined,
+          titleHint,
+          artistHint,
+          languageHint: activeProject.language || undefined,
+        });
+        let lrclib = found.lrclib;
+        let confirmed = found.confirmed;
+        let lyricScore = found.lyricScore;
+        if (override?.lrclibId) {
+          // The user picked a specific match: use exactly that track.
+          const picked = await fetchLrclibTrack(override.lrclibId);
+          if (picked) {
+            lrclib = picked;
+            const summary = found.candidates.find((c) => c.id === override.lrclibId);
+            lyricScore = summary?.lyricScore ?? null;
+            confirmed = true;
+          }
+        }
+        const songTitle = lrclib?.trackName || found.song?.title || titleHint || activeProject.title;
+        const songArtist = lrclib?.artistName || found.song?.artist || artistHint || activeProject.artist;
+        setSongAgentStage(
+          confirmed
+            ? `Found "${songTitle}"${songArtist ? ` by ${songArtist}` : ''}. Syncing every line…`
+            : 'Could not confirm the song; syncing from what the AI hears…'
+        );
+
+        // 3: transcribe + align lines and words to the audio (server stream; Gemini key stays server-side)
+        const form = new FormData();
+        form.append('audio', audio.blob, 'track.wav');
+        form.append('mimeType', audio.blob.type || 'audio/wav');
+        form.append('durationSec', String(audio.durationSec));
+        form.append('fileName', activeProject.sourceFileName || 'track.wav');
+        if (confirmed && songTitle) form.append('titleHint', songTitle);
+        if (confirmed && songArtist) form.append('artistHint', songArtist);
+        if (confirmed && lrclib?.id) form.append('lrclibId', String(lrclib.id));
+        if (activeProject.language) form.append('languageHint', activeProject.language);
+        // The agent already transcribed the audio: reuse it instead of transcribing twice.
+        if (found.transcript) form.append('existingLyrics', found.transcript.slice(0, 15000));
+        if (audio.energyHints) form.append('energyHints', audio.energyHints);
+        form.append('quality', loadSyncSettings().quality);
+        const resp = await fetch('/api/transcribe-stream', {
+          method: 'POST',
+          headers: { Accept: 'text/event-stream, application/json' },
+          body: form,
+        });
+        if (!resp.ok) {
+          const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errPayload.error || `AI sync failed (HTTP ${resp.status}).`);
+        }
+        const env = await consumeTranscriptionStreamResponse(resp, (eventName, data) => {
+          if (eventName === 'stage' && typeof data.label === 'string' && data.label) setSongAgentStage(data.label);
+        });
+        const rawLines = env.result?.lines || [];
+        if (rawLines.length === 0) throw new Error('The AI could not hear any sung lyrics in this audio.');
+
+        // 4: repair + LRCLIB anchors with tempo detection for sped-up / slowed edits
+        setSongAgentStage('Anchoring lines to the real song timing…');
+        const syncPrefs = loadSyncSettings();
+        const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
+        const finalized = finalizeSyncedLines({
+          rawLines,
+          durationSec: effectiveDur,
+          lrclib: (confirmed ? lrclib : null) || env.lrclib || null,
+          revealLeadMs: syncPrefs.revealLeadMs,
+        });
+        if (finalized.lines.length === 0) throw new Error('The AI returned no usable lyric timing.');
+
+        pushHistory();
+        clearedProjectIdsRef.current.delete(projectId);
+        updateActiveProject((p) => ({
+          ...p,
+          lyrics: finalized.lines,
+          ...(confirmed && songTitle ? { title: songTitle.slice(0, 160) } : {}),
+          ...(confirmed && songArtist ? { artist: songArtist.slice(0, 160) } : {}),
+          ...(confirmed && lrclib?.albumName && !p.album ? { album: String(lrclib.albumName).slice(0, 160) } : {}),
+        }));
+        setAppliedRevealLead(projectId, syncPrefs.revealLeadMs);
+
+        // 5: remember and show what it found
+        const info: SongMatchInfo = {
+          title: songTitle || '',
+          artist: songArtist || '',
+          source: override?.lrclibId ? 'your pick' : found.song?.source || 'audio',
+          confirmed,
+          lyricScore,
+          lrclibId: lrclib?.id,
+          hasSynced: Boolean(lrclib?.syncedLyrics),
+          speed: finalized.report.speed ?? null,
+          anchoredLines: finalized.report.lrcAnchoredLines,
+          candidates: found.candidates,
+          updatedAt: Date.now(),
+        };
+        saveSongMatch(projectId, info);
+        setSongMatch(info);
+        showToast(
+          confirmed
+            ? `Synced "${info.title}" · ${finalized.lines.length} lines${finalized.report.lrcAnchoredLines ? ` · ${finalized.report.lrcAnchoredLines} on LRCLIB timing` : ''}`
+            : `Synced ${finalized.lines.length} lines (song not confirmed — check the match)`
+        );
+      } catch (err) {
+        showToast(formatFetchErrorMessage(err, 'song agent'), 'error');
+      } finally {
+        setSongAgentBusy(false);
+        setSongAgentStage('');
+      }
+    },
+    [activeProject, loadActiveAudioForAgent, pushHistory, showToast, songAgentBusy, updateActiveProject]
+  );
 
   const handleDuplicateProject = useCallback(
     async (id: string) => {
@@ -2732,8 +3010,13 @@ export default function App() {
         onUpdateMeta={handleUpdateMeta}
         onOpenImport={handleOpenImport}
         onRefineWithAi={handleTriggerRefine}
+        songMatch={songMatch}
+        songAgentBusy={songAgentBusy}
+        songAgentStage={songAgentStage}
+        onAiFindAndSync={(override) => void handleAiFindAndSync(override)}
         onCommitHistory={handleCommitHistory}
         stylePresets={stylePresets}
+        currentUid={user?.uid || null}
         activePresetId={activePresetId}
         presetBusyId={presetBusyId}
         onSaveNewStylePreset={handleSaveNewStylePreset}
