@@ -1382,7 +1382,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </label>
                     {fxSlider('Text expand speed', 'expand', 0, 100)}
                     {fxSlider('Zoom in / out', 'zoom', 0, 100)}
-                    {fxSlider('Wave warp', 'warp', 0, 100)}
+                    {fxSlider('Whole-video wave warp', 'warp', 0, 100)}
                     {fxSlider('HUD & particles', 'hud', 0, 100)}
                     <div className="space-y-1" key="invertEvery">
                       <div className="flex justify-between text-[11px]">
@@ -1460,7 +1460,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] text-[var(--text-secondary)]">More ridge settings</summary>
                           <div className="space-y-2 p-2 pt-1">
                         <div className="grid grid-cols-5 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Ridges blend">
-                          {(['overlay', 'screen', 'add', 'soft-light', 'normal'] as const).map((b) => (
+                          {(['overlay', 'screen', 'add', 'soft-light', 'normal', 'difference'] as const).map((b) => (
                             <button
                               key={b}
                               type="button"

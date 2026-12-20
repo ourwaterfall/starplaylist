@@ -48,17 +48,15 @@ import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { applyTextCase } from './lyrics';
 import { formatCanvasFontStack, isFontFamilyAvailable } from './fonts';
 import { gifFrameAt, gifFramesFor, previewVideoFor } from './movingBackdrop';
-import { renderFractalRidges } from './fractalRidges';
+import { renderFractalRidges, type FractalRidgesSettings } from './fractalRidges';
 import {
   ilhamV2Accent,
   ilhamV2AccentRow,
-  ilhamV2Cracks,
   ILHAM_V2_FLASH_AT,
   ILHAM_V2_SEGMENTS,
   ilhamV2BigLand,
   ilhamV2Hud,
   ilhamV2Inverted,
-  ilhamV2WaveDx,
   ilhamV2WordLand,
   ilhamV2Zoom,
 } from './ilhamV2';
@@ -929,8 +927,6 @@ function renderStacked(
   const zoom = il2 ? ilhamV2Zoom(age, phraseIndex, s.zoom, flashPhrase) : 1;
   const box: Box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
   const bigBox: Box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
-  let newestWord = -Infinity;
-  for (const k of toks) if (k.start <= t) newestWord = Math.max(newestWord, k.start);
 
   const B = layer('fx-riri-big', W, H);
   const b = B?.getContext('2d') ?? null;
@@ -1050,63 +1046,33 @@ function renderStacked(
   });
   const fbox = zmap(box);
 
-  // ilham v2 glitch cracks: hairline jagged seams through the letters (front + big), flickering.
-  if (il2 && fbox.right > fbox.left) {
-    const cracks = ilhamV2Cracks(phraseIndex, t);
+  // ilham v2: Fractal Ridges through the front lyrics (the references' thin flowing hairlines).
+  if (il2 && s.fractal.enabled && s.fractal.opacity > 0 && fbox.right > fbox.left) {
     const zpx = px * zoom;
-    const lw = Math.max(1, H / 800);
-    const drawCracks = (c: CanvasRenderingContext2D, bx: Box, scaleY: number, col: string) => {
-      const bw = bx.right - bx.left;
-      const top = bx.top - zpx * 0.15 * scaleY;
-      const hgt = bx.bottom - bx.top + zpx * 0.3 * scaleY;
-      c.save();
-      c.globalCompositeOperation = 'source-atop';
-      c.strokeStyle = col;
-      c.lineWidth = lw;
-      c.lineJoin = 'bevel';
-      for (const cr of cracks) {
-        c.globalAlpha = cr.alpha * exitAlpha;
-        c.beginPath();
-        const n = cr.path.length;
-        for (let j = 0; j < n; j++) {
-          const x = bx.left + cr.x * bw + cr.path[j] * hgt * 0.35;
-          const y = top + (j / (n - 1)) * hgt;
-          if (j === 0) c.moveTo(x, y);
-          else c.lineTo(x, y);
-        }
-        c.stroke();
-      }
-      c.restore();
-    };
-    drawCracks(T, fbox, 1, inverted ? 'rgba(245,245,245,0.9)' : 'rgba(255,255,255,0.95)');
-    if (b && bigBox.right > bigBox.left) drawCracks(b, zmap(bigBox), SC, inverted ? 'rgba(250,250,250,0.8)' : 'rgba(255,255,255,0.55)');
-  }
-
-  // ilham v2 wave warp: horizontal ripple of the front text (and its glow), strip by strip.
-  if (il2 && s.warp > 0 && fbox.right > fbox.left) {
-    const wordAge = Number.isFinite(newestWord) ? t - newestWord : 10;
-    const zpx = px * zoom;
-    const y0 = Math.max(0, Math.floor(fbox.top - zpx * 0.6));
-    const y1 = Math.min(H, Math.ceil(fbox.bottom + zpx * 0.4));
-    const x0 = Math.max(0, Math.floor(fbox.left - zpx));
-    const x1 = Math.min(W, Math.ceil(fbox.right + zpx));
-    const ww = x1 - x0;
-    const hh = y1 - y0;
-    if (ww > 2 && hh > 2) {
-      for (const [src, name] of [[T, 'fx-warp-t'], [G, 'fx-warp-g']] as const) {
-        const tmp = layer(name, ww, hh);
-        const tc = tmp?.getContext('2d');
-        if (!tmp || !tc) continue;
-        tc.setTransform(1, 0, 0, 1, 0, 0);
-        tc.globalCompositeOperation = 'copy';
-        tc.drawImage(src.canvas, x0, y0, ww, hh, 0, 0, ww, hh);
-        tc.globalCompositeOperation = 'source-over';
-        src.clearRect(x0, y0, ww, hh);
-        const strip = Math.max(1, Math.round(H / 540));
-        for (let yy = 0; yy < hh; yy += strip) {
-          const dx = ilhamV2WaveDx((yy + y0 - fbox.top) / zpx, t, wordAge, s.warp) * zpx;
-          src.drawImage(tmp, 0, yy, ww, strip, x0 + dx, y0 + yy, ww, strip);
-        }
+    const fx0 = Math.max(0, Math.floor(fbox.left - zpx * 0.4));
+    const fy0 = Math.max(0, Math.floor(fbox.top - zpx * 0.5));
+    const fw = Math.min(W, Math.ceil(fbox.right + zpx * 0.4)) - fx0;
+    const fh = Math.min(H, Math.ceil(fbox.bottom + zpx * 0.35)) - fy0;
+    if (fw > 2 && fh > 2) {
+      // a finer field than the big copy's: front glyphs are ~1/2.6 the size
+      const fr = s.fractal;
+      const noise = renderFractalRidges(fx0, fy0, fw, fh, H, t, fr);
+      const M = noise ? layer('fx-il2-front-ridges', fw, fh) : null;
+      const m = M?.getContext('2d');
+      if (noise && M && m) {
+        m.setTransform(1, 0, 0, 1, 0, 0);
+        m.globalCompositeOperation = 'copy';
+        m.globalAlpha = 1;
+        m.drawImage(noise, 0, 0, fw, fh);
+        m.globalCompositeOperation = 'destination-in';
+        m.drawImage(T.canvas, fx0, fy0, fw, fh, 0, 0, fw, fh);
+        m.globalCompositeOperation = 'source-over';
+        T.save();
+        T.setTransform(1, 0, 0, 1, 0, 0);
+        T.globalCompositeOperation = ridgeComposite(s.fractal.blend);
+        T.globalAlpha = clamp01(s.fractal.opacity / 100) * exitAlpha;
+        T.drawImage(M, fx0, fy0);
+        T.restore();
       }
     }
   }
@@ -1115,7 +1081,8 @@ function renderStacked(
     const zb = zmap(bigBox);
     const zbig = bigPx * zoom;
     // Fractal Ridges flowing through the big letters (same field maths as ilham v1).
-    const fr = s.fractal;
+    // ilham v2: the big copy takes a coarser field (its glyphs are ~2.6x the front ones)
+    const fr = il2 ? { ...s.fractal, scale: s.fractal.scale * 0.7, opacity: s.fractal.opacity * 0.5 } : s.fractal;
     const bx0 = Math.max(0, Math.floor(zb.left - zbig * 0.1));
     const by0 = Math.max(0, Math.floor(zb.top - zbig * 0.1));
     const bw = Math.min(W, Math.ceil(zb.right + zbig * 0.1)) - bx0;
@@ -1133,7 +1100,7 @@ function renderStacked(
         m.drawImage(B, bx0, by0, bw, bh, 0, 0, bw, bh);
         m.globalCompositeOperation = 'source-over';
         b.save();
-        b.globalCompositeOperation = fr.blend === 'add' ? 'lighter' : fr.blend === 'normal' ? 'source-atop' : fr.blend;
+        b.globalCompositeOperation = ridgeComposite(fr.blend);
         b.globalAlpha = clamp01(fr.opacity / 100);
         b.drawImage(M, bx0, by0);
         if (fr.blend === 'add' || fr.blend === 'screen') {
@@ -1167,6 +1134,47 @@ function renderStacked(
     }
   }
   return fbox;
+}
+
+function ridgeComposite(blend: FractalRidgesSettings['blend']): GlobalCompositeOperation {
+  return blend === 'add' ? 'lighter' : blend === 'normal' ? 'source-atop' : blend;
+}
+
+/**
+ * ilham v2's whole-frame wave warp (references: the entire picture, HUD and lyrics alike, bends in
+ * slow travelling waves). Two passes of 2 px strips, horizontal then vertical, each strip slightly
+ * over-wide so the frame edges never show. Warp 0..100 (50 = reference, ~0.6 % of H).
+ */
+function wholeFrameWarp(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, amount: number) {
+  const k = clamp01(amount / 100) * 2;
+  if (k <= 0.001) return;
+  const A = H * 0.009 * k;
+  const tmp = layer('fx-il2-warp', W, H);
+  const tc = tmp?.getContext('2d');
+  if (!tmp || !tc) return;
+  const strip = Math.max(2, Math.round(H / 400));
+  const pad = A * 2.2;
+  const pass = (horizontal: boolean) => {
+    tc.setTransform(1, 0, 0, 1, 0, 0);
+    tc.globalCompositeOperation = 'copy';
+    tc.drawImage(ctx.canvas, 0, 0, W, H);
+    tc.globalCompositeOperation = 'source-over';
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    const n = horizontal ? H : W;
+    for (let i = 0; i < n; i += strip) {
+      const u = i / H;
+      const d = horizontal
+        ? A * (Math.sin(2 * Math.PI * (u / 0.55 + t * 0.32)) + 0.45 * Math.sin(2 * Math.PI * (u / 0.23 - t * 0.57) + 1.3))
+        : A * 0.8 * (Math.sin(2 * Math.PI * (u / 0.62 - t * 0.27) + 0.7) + 0.4 * Math.sin(2 * Math.PI * (u / 0.27 + t * 0.49) + 2.1));
+      if (horizontal) ctx.drawImage(tmp, 0, i, W, strip, d - pad, i, W + pad * 2, strip);
+      else ctx.drawImage(tmp, i, 0, strip, H, i, d - pad, strip, H + pad * 2);
+    }
+    ctx.restore();
+  };
+  pass(true);
+  pass(false);
 }
 
 function fontResolvesFamily(family: string): boolean {
@@ -1504,4 +1512,5 @@ export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
     });
     ctx.restore();
   }
+  if (il2) wholeFrameWarp(ctx, W, H, t, s.warp);
 }

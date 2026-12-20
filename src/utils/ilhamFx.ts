@@ -98,15 +98,15 @@ export const ILHAM_V2_DEFAULTS: IlhamFxSettings = {
 export const RIRI_V2_RIDGES: FractalRidgesSettings = {
   ...FRACTAL_RIDGES_DEFAULTS,
   blend: 'add',
-  opacity: 60,
+  opacity: 75,
   color1: '#000000',
-  color2: '#8FB2CC',
+  color2: '#9DBDD6',
   scale: 0.55,
   stretchX: 0.5,
   stretchY: 1.2,
-  intensity: 1.4,
+  intensity: 0.45,
   octaves: 3,
-  contrast: 58,
+  contrast: 42,
   driftX: 5,
   driftY: -1.5,
   evolutionSpeed: 0.5,
@@ -133,6 +133,29 @@ export const RIRI_V2_DEFAULTS: IlhamFxSettings = {
  * front text over a huge copy) with a per-phrase colour palette, HUD + particles background, zoom,
  * wave warp and white flash phrases. accentColor is used when the palette is off.
  */
+/**
+ * ilham v2 Fractal Ridges: thin, mostly vertical hairlines flowing through the lyrics (the
+ * references' "cracks"), drawn in difference so they read on white, coloured and black letters.
+ */
+export const ILHAM_V2_RIDGES: FractalRidgesSettings = {
+  ...FRACTAL_RIDGES_DEFAULTS,
+  enabled: true,
+  blend: 'difference',
+  opacity: 100,
+  color1: '#000000',
+  color2: '#FFFFFF',
+  scale: 1.2,
+  stretchX: 0.35,
+  stretchY: 1.8,
+  intensity: 0.12,
+  octaves: 2,
+  contrast: 38,
+  driftX: 3,
+  driftY: -6,
+  evolutionSpeed: 1.1,
+  angle: 84,
+};
+
 export const ILHAM_V2_NEW_DEFAULTS: IlhamFxSettings = {
   ...ILHAM_V1_GLOW_DEFAULTS,
   textColor: '#FFFFFF',
@@ -147,10 +170,10 @@ export const ILHAM_V2_NEW_DEFAULTS: IlhamFxSettings = {
   bgDim: 0,
   palette: true,
   invertEvery: 6,
-  warp: 35,
+  warp: 50,
   zoom: 50,
   hud: 60,
-  fractal: { ...FRACTAL_RIDGES_DEFAULTS, enabled: false },
+  fractal: ILHAM_V2_RIDGES,
 };
 
 export const RIRI_V2_BIG_SWATCHES: ReadonlyArray<{ label: string; color: string }> = [
