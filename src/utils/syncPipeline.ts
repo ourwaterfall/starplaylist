@@ -3,14 +3,18 @@
  *
  *   1. repairAlignedLines   – units, order, missing/misspelt words, overlaps, min durations
  *   2. LRCLIB anchors       – human-made line starts (located inside the clip, handles sped-up edits)
- *   3. audio snap (opt-in)  – vocal-band onset snapping (experimental)
- *   4. reveal lead          – show words a touch early
- *   5. hold                 – a line stays up until the next starts (gaps <= 2.5 s)
+ *   3. audio align          – every line, in order, re-timed onto the sung vocals found in the
+ *                             audio itself (vocalAlign.ts); AI / LRCLIB times are only a prior
+ *   4. audio snap (opt-in)  – vocal-band onset snapping (experimental)
+ *   5. reveal lead          – show words a touch early
+ *   6. hold                 – a line stays up until the next starts (gaps <= 2.5 s)
+ *   7. display guarantee    – every line kept, in order, start < end, no overlap, inside the song
  */
 import type { LyricLine } from '../types/studio';
 import { normalizeLyricLines } from './lyrics';
 import { applyLrcAnchors, fitLrcToClip, holdLinesUntilNext, parseSyncedLrc, repairAlignedLines, type RepairReport } from './syncCore';
 import { applyRevealLead, refineLinesWithAudio, type VocalAnalysis } from './audioRefine';
+import { alignLinesToVocals, looksEvenlySpacedLines, analyzeVocalActivity, guaranteeDisplayable, type AlignReport, type VocalActivity } from './vocalAlign';
 
 export interface LrclibPayload {
   syncedLyrics?: string | null;
@@ -40,6 +44,8 @@ export interface FinalizeResult {
     /** Upload speed vs the original song (1 / lrcScale): 1.25 = sped up / nightcore, 0.8 = slowed. */
     speed?: number;
     audioSnapped: number;
+    /** Audio alignment outcome (absent when no audio was given). */
+    audioAlign?: AlignReport;
   };
 }
 
@@ -48,6 +54,10 @@ export function finalizeSyncedLines(params: {
   durationSec: number;
   lrclib?: LrclibPayload | null;
   analysis?: VocalAnalysis | null;
+  /** Vocal activity of the song (analyzeVocalActivity): turns on the audio alignment pass. */
+  vocal?: VocalActivity | null;
+  /** Set false to skip the audio alignment even when `vocal` is given. */
+  audioAlign?: boolean;
   revealLeadMs?: number;
   audioSnap?: boolean;
   /** Ids to keep, matched by line order and text (Re-sync keeps the user's lines). */
@@ -73,6 +83,21 @@ export function finalizeSyncedLines(params: {
     }
   }
 
+  let audioAlign: AlignReport | undefined;
+  if (params.vocal && params.audioAlign !== false && lines.length > 0) {
+    // Only lines the model really timed (in order) are a prior; evenly spread times are a guess.
+    const starts = repaired.lines.map((l) => l.start);
+    const evenGuess = looksEvenlySpacedLines(starts.filter((_, i) => repaired.lines[i].timed !== false));
+    const hasPrior = repaired.lines.map((l) => l.timed !== false && !evenGuess);
+    const aligned = alignLinesToVocals(lines, params.vocal, {
+      durationSec: dur,
+      anchored: anchoredFlags,
+      hasPrior: hasPrior.map((h, i) => h || anchoredFlags[i]),
+    });
+    lines = aligned.lines;
+    audioAlign = aligned.report;
+  }
+
   let audioSnapped = 0;
   if (params.audioSnap && params.analysis) {
     const res = refineLinesWithAudio(lines, params.analysis, {
@@ -94,9 +119,39 @@ export function finalizeSyncedLines(params: {
     id: prev[i] && prev[i].text === l.text ? prev[i].id : undefined,
   }));
   // Lines stay on screen until the next one starts (short gaps), so nothing blinks off mid-song.
-  const normalized = normalizeLyricLines(holdLinesUntilNext(withIds, { durationSec: dur }), dur);
+  const normalized = guaranteeDisplayable(normalizeLyricLines(holdLinesUntilNext(withIds, { durationSec: dur }), dur), dur);
   const speed = lrcScale ? (Math.abs(1 / lrcScale - 1) < 0.025 ? 1 : 1 / lrcScale) : undefined;
-  return { lines: normalized, report: { ...repaired.report, lrcAnchoredLines, lrcScale, speed, audioSnapped } };
+  return {
+    lines: normalized,
+    report: { ...repaired.report, lrcAnchoredLines, lrcScale, speed, audioSnapped, ...(audioAlign ? { audioAlign } : {}) },
+  };
+}
+
+/** Vocal activity from a decoded AudioBuffer (stereo kept for the centre/side cue). */
+export function vocalActivityFromBuffer(buffer: { numberOfChannels: number; sampleRate: number; getChannelData(c: number): Float32Array }): VocalActivity | null {
+  try {
+    const ch = [buffer.getChannelData(0)];
+    if (buffer.numberOfChannels > 1) ch.push(buffer.getChannelData(1));
+    return analyzeVocalActivity(ch, buffer.sampleRate);
+  } catch {
+    return null;
+  }
+}
+
+/** Decode a media blob and analyse its vocals for the alignment pass (null when it can't decode). */
+export async function vocalActivityFromBlob(blob: Blob): Promise<VocalActivity | null> {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AudioCtx();
+    try {
+      const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+      return vocalActivityFromBuffer(buf);
+    } finally {
+      await ctx.close().catch(() => undefined);
+    }
+  } catch {
+    return null;
+  }
 }
 
 /** Decode a media blob to mono samples for the optional audio-snap pass. */
