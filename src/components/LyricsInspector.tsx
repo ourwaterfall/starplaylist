@@ -63,6 +63,7 @@ import { FRACTAL_WARP_MAX_OCTAVES, FRACTAL_WARP_MIN_OCTAVES } from '../utils/fra
 import { canEditStylePreset, isStylePresetDirty } from '../utils/presetMerge';
 import type { SongMatchInfo } from '../utils/songAgentClient';
 import { SongAgentPanel } from './SongAgentPanel';
+import { OurplaylistPanel } from './OurplaylistPanel';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
 
@@ -391,7 +392,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isStacked = isRiriV2 || isIlhamV2;
   // the classic styles drawn by canvasRenderer (kinetic flip, boxed narrow, ...): they alone use
   // auto-invert, big-word size, text sheen, the bottom symbol and colour pairs as text colours
-  const isStandard = !isIlham && !isRiri && !isFx;
+  const isOurplaylist = style.animationStyle === 'ourplaylist-v1';
+  const isStandard = !isIlham && !isRiri && !isFx && !isOurplaylist;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
   const setFractal = (patch: Partial<FractalRidgesSettings>) => setFx({ fractal: { ...fx.fractal, ...patch } });
@@ -527,6 +529,66 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const updateDeepGlow = (patch: Partial<typeof deepGlow>) => {
     onUpdateStyle({ deepGlow: normalizeDeepGlow({ ...deepGlow, ...patch }) });
   };
+
+  // Word finisher picker (shared: typography section, and the ourplaylist v1 panel which hides that section)
+  const finisherControls = (
+              <div className="space-y-1" data-testid="word-finisher">
+                <span className="text-[11px] text-[var(--text-muted)] block">Word finisher</span>
+                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Word finisher">
+                  {([
+                    { id: 'none' as const, label: 'None' },
+                    { id: 'typing' as const, label: 'While typing' },
+                    { id: 'line-end' as const, label: 'End of line' },
+                  ]).map((o) => (
+                    <button
+                      key={o.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={finisher.mode === o.id}
+                      onClick={() => onUpdateStyle({ finisher: { ...finisher, mode: o.id } })}
+                      className={`h-9 text-[11px] font-medium rounded ${finisher.mode === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+                {finisher.mode !== 'none' && (
+                  <div className="flex flex-wrap items-center gap-1 pt-1" role="radiogroup" aria-label="Finisher symbol">
+                    {WORD_FINISHER_SYMBOLS.map((sym) => (
+                      <button
+                        key={sym}
+                        type="button"
+                        role="radio"
+                        aria-label={sym === 'custom' ? 'Custom finisher' : `Finisher ${sym}`}
+                        aria-checked={finisher.symbol === sym}
+                        onClick={() => onUpdateStyle({ finisher: { ...finisher, symbol: sym } })}
+                        className={`h-8 min-w-9 px-2 rounded-md border text-xs ${finisher.symbol === sym ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
+                      >
+                        {sym === 'custom' ? 'Custom' : sym}
+                      </button>
+                    ))}
+                    {finisher.symbol === 'custom' && (
+                      <input
+                        type="text"
+                        aria-label="Custom finisher text"
+                        maxLength={4}
+                        value={finisher.custom}
+                        placeholder="e.g. ..."
+                        onChange={(e) => onUpdateStyle({ finisher: { ...finisher, custom: e.target.value.slice(0, 4) } })}
+                        className="w-20 h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                      />
+                    )}
+                  </div>
+                )}
+                <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                  {finisher.mode === 'typing'
+                    ? `A word being sung shows its first letters with the mark, e.g. "per${finisherText(finisher) || '-'}" then "perfect".`
+                    : finisher.mode === 'line-end'
+                      ? `The mark follows the last word of every line, e.g. "nothing${finisherText(finisher) || '~'}".`
+                      : 'Add a mark to words as they appear (off keeps the style as it is).'}
+                </p>
+              </div>
+  );
 
   return (
     <aside
@@ -1159,6 +1221,17 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               })()}
             </div>
 
+            {isOurplaylist && (
+              <OurplaylistPanel
+                style={style}
+                onUpdateStyle={onUpdateStyle}
+                getCurrentTime={getCurrentTime}
+                userFonts={userFonts}
+                onUploadFont={onUploadFont}
+              />
+            )}
+            {isOurplaylist && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
+
             {isRiri && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">CD player</h3>
@@ -1778,7 +1851,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {!isRiri && (
+            {!isRiri && !isOurplaylist && (
             <>
 {/* 1. Separate Auto-Invert */}
 {isStandard && (
@@ -1879,7 +1952,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             </>
             )}
 
-            {/* 2. Typography & Separate Sizes */}
+            {/* 2. Typography & Separate Sizes (ourplaylist v1 has its own text controls) */}
+            {!isOurplaylist && (
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Typography & sizing</h3>
               <div className="space-y-1.5">
@@ -2082,66 +2156,13 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               )}
 
-              <div className="space-y-1" data-testid="word-finisher">
-                <span className="text-[11px] text-[var(--text-muted)] block">Word finisher</span>
-                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Word finisher">
-                  {([
-                    { id: 'none' as const, label: 'None' },
-                    { id: 'typing' as const, label: 'While typing' },
-                    { id: 'line-end' as const, label: 'End of line' },
-                  ]).map((o) => (
-                    <button
-                      key={o.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={finisher.mode === o.id}
-                      onClick={() => onUpdateStyle({ finisher: { ...finisher, mode: o.id } })}
-                      className={`h-9 text-[11px] font-medium rounded ${finisher.mode === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
-                    >
-                      {o.label}
-                    </button>
-                  ))}
-                </div>
-                {finisher.mode !== 'none' && (
-                  <div className="flex flex-wrap items-center gap-1 pt-1" role="radiogroup" aria-label="Finisher symbol">
-                    {WORD_FINISHER_SYMBOLS.map((sym) => (
-                      <button
-                        key={sym}
-                        type="button"
-                        role="radio"
-                        aria-label={sym === 'custom' ? 'Custom finisher' : `Finisher ${sym}`}
-                        aria-checked={finisher.symbol === sym}
-                        onClick={() => onUpdateStyle({ finisher: { ...finisher, symbol: sym } })}
-                        className={`h-8 min-w-9 px-2 rounded-md border text-xs ${finisher.symbol === sym ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
-                      >
-                        {sym === 'custom' ? 'Custom' : sym}
-                      </button>
-                    ))}
-                    {finisher.symbol === 'custom' && (
-                      <input
-                        type="text"
-                        aria-label="Custom finisher text"
-                        maxLength={4}
-                        value={finisher.custom}
-                        placeholder="e.g. ..."
-                        onChange={(e) => onUpdateStyle({ finisher: { ...finisher, custom: e.target.value.slice(0, 4) } })}
-                        className="w-20 h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                      />
-                    )}
-                  </div>
-                )}
-                <p className="text-[10px] leading-snug text-[var(--text-muted)]">
-                  {finisher.mode === 'typing'
-                    ? `A word being sung shows its first letters with the mark, e.g. "per${finisherText(finisher) || '-'}" then "perfect".`
-                    : finisher.mode === 'line-end'
-                      ? `The mark follows the last word of every line, e.g. "nothing${finisherText(finisher) || '~'}".`
-                      : 'Add a mark to words as they appear (off keeps the style as it is).'}
-                </p>
-              </div>
+              {finisherControls}
             </div>
 
+            )}
+
             {/* 3. Color Combinations: every style (fx styles map them onto their own text / background colours) */}
-            {(
+            {!isOurplaylist && (
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">
@@ -2708,7 +2729,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {!isRiri && !isFx && (
+            {!isRiri && !isFx && !isOurplaylist && (
             <>
 {/* 6. Fractal Warp (Alight Motion–style distortion) */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="fractal-warp-section">

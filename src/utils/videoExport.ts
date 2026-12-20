@@ -33,6 +33,9 @@ import {
 } from './exportPlan';
 import { ChunkedBlobBuilder } from './chunkedBlob';
 import { fixWebmDuration } from './webmDuration';
+import { bgAt, ourDisplayLines, ourplaylistSettings, type OurBgSegment, type OurClip } from './ourplaylistStyle';
+import { ourSchedule } from './ourplaylistRenderer';
+import { createExportClipFrames, registry as ourRegistry, type Drawable, type ExportClipFrames } from './ourplaylistMedia';
 
 export interface ExportProgressInfo {
   phase: 'preparing' | 'rendering' | 'finishing';
@@ -222,6 +225,47 @@ async function seekingBackdrop(blob: Blob): Promise<BackdropFrames | null> {
       v.removeAttribute('src');
       v.load();
       URL.revokeObjectURL(url);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// ourplaylist v1: several background clips switching on the lyric timeline
+// ---------------------------------------------------------------------------------------------
+
+interface OurExportBg {
+  /** Decoded frame of the video clip on screen at export time t; undefined when a photo shows. */
+  frameAt(t: number): Promise<Drawable | null | undefined>;
+  frames: ExportClipFrames;
+}
+
+async function prepareOurplaylistExport(project: LyricProject, plan: ExportPlan): Promise<OurExportBg | null> {
+  if (project.style.animationStyle !== 'ourplaylist-v1') return null;
+  const s = ourplaylistSettings(project.style);
+  if (!s.clips.length) return null;
+  await ourRegistry.ready(s.clips); // photos + posters
+  const clips: OurClip[] = s.clips.map((c) => ({ ...c, dur: c.dur > 0 ? c.dur : ourRegistry.durationOf(c.id) }));
+  const lines = ourDisplayLines(project.lyrics, s);
+  const segs: OurBgSegment[] = ourSchedule(lines, { ...s, clips }, plan.durationSec, project.bpm || 0);
+  const lyricT = (t: number) => Math.max(0, t - (project.timingOffsetMs || 0) / 1000);
+  // clip times of every export frame, grouped by schedule segment (one decoder pass per segment)
+  const perSeg = new Map<number, number[]>();
+  for (let i = 0; i < plan.totalFrames; i++) {
+    const at = bgAt(segs, clips, lyricT(frameTimeSec(i, plan.fps)));
+    if (!at || clips[at.clip]?.kind !== 'video') continue;
+    let arr = perSeg.get(at.seg);
+    if (!arr) perSeg.set(at.seg, (arr = []));
+    arr.push(at.clipTime);
+  }
+  const frames = await createExportClipFrames(plan.width, plan.height, plan.fps, (k) => perSeg.get(k) ?? []);
+  return {
+    frames,
+    async frameAt(t: number) {
+      const at = bgAt(segs, clips, lyricT(t));
+      if (!at) return undefined;
+      const clip = clips[at.clip];
+      if (!clip || clip.kind !== 'video') return undefined;
+      return frames.frameAt(clip, at.clipTime, at.seg);
     },
   };
 }
@@ -520,7 +564,8 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
 
   // 4) Background video (if this style draws one).
   let backdrop: BackdropFrames | null = null;
-  if (opts.backdropVideoBlob && styleUsesVideoBackdrop(project.style)) {
+  const ourBg = await prepareOurplaylistExport(project, plan);
+  if (opts.backdropVideoBlob && styleUsesVideoBackdrop(project.style) && !ourBg) {
     backdrop = (await mediabunnyBackdrop(opts.backdropVideoBlob, plan)) ?? (await seekingBackdrop(opts.backdropVideoBlob));
   }
 
@@ -560,6 +605,7 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
       // ignore
     }
     backdrop?.dispose();
+    ourBg?.frames.dispose();
     audioFeed?.dispose();
     if (cancelOutput) await output.cancel().catch(() => undefined);
   };
@@ -584,6 +630,7 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
 
       if (audioFeed && i % plan.fps === 0) await audioFeed.pumpUntil(t + 1.5);
       const bgVideo = backdrop ? await backdrop.frameAt(t) : null;
+      const ourClipFrame = ourBg ? await ourBg.frameAt(t) : undefined;
 
       const draw = () =>
         renderLyricFrame({
@@ -604,6 +651,7 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
           renderQuality: 'export',
           backdropVideo: bgVideo,
           backdropPhotos: photos,
+          ourClipFrame,
         });
       try {
         draw();

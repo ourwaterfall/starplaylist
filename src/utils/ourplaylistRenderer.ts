@@ -1,0 +1,433 @@
+/**
+ * ourplaylist v1 renderer: switching black & white background clips, the white first-word flash,
+ * word-by-word type reveal with a small pop and the one-frame ghost dissolve, the last-word grow,
+ * a soft glow, black flashes. All timing comes from ourplaylistStyle.ts (pure, tested).
+ */
+import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { applyTextCase } from './lyrics';
+import { formatCanvasFontStack } from './fonts';
+import { drawStyleWatermark } from './watermark';
+import { maskCurseWord, shouldBlurLyricWord } from './profanity';
+import {
+  OUR_ASCENDER_EM,
+  OUR_FLASH_BASELINE,
+  OUR_FLASH_DESC_LIFT,
+  OUR_FLASH_HEM,
+  OUR_FLASH_VEM,
+  OUR_TEXT_VEM,
+  bgAt,
+  blackFlashAlpha,
+  buildBgSchedule,
+  clipListKey,
+  fadeAlpha,
+  growFactors,
+  lineWords,
+  ourGhostState,
+  ourTextState,
+  ourUnit,
+  ourplaylistSettings,
+  popScale,
+  type OurBgSegment,
+  type OurTextState,
+  type OurplaylistSettings,
+} from './ourplaylistStyle';
+import { drawableSize, registry, type Drawable } from './ourplaylistMedia';
+
+export interface OurplaylistFrameInput {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  /** Lyric time (timing offset applied). */
+  timeSec: number;
+  lyrics: LyricLine[];
+  style: LyricStyleConfig;
+  durationSec: number;
+  bpm?: number;
+  isPlaying: boolean;
+  exporting: boolean;
+  /** Export only: the decoded frame of the video clip on screen (undefined = use the preview registry). */
+  clipFrame?: Drawable | null;
+  /** Fallbacks when no clip is added: the project's own video, or an image backdrop. */
+  fallbackVideo?: HTMLVideoElement | null;
+  fallbackImage?: HTMLImageElement | HTMLCanvasElement | null;
+}
+
+// ---- schedule cache ------------------------------------------------------------------------------
+
+const scheduleCache = new WeakMap<LyricLine[], { key: string; segs: OurBgSegment[] }>();
+
+export function ourSchedule(lines: LyricLine[], s: OurplaylistSettings, durationSec: number, bpm = 0): OurBgSegment[] {
+  const key = [
+    clipListKey(s.clips),
+    s.switchMode,
+    s.switchEvery,
+    s.switchInterval,
+    s.switchBpm,
+    s.switchBeats,
+    s.cutPoints.join(','),
+    s.clipOrder,
+    Math.round(durationSec * 10),
+    bpm,
+  ].join('/');
+  const hit = scheduleCache.get(lines);
+  if (hit && hit.key === key) return hit.segs;
+  const segs = buildBgSchedule(lines, s, durationSec, bpm);
+  scheduleCache.set(lines, { key, segs });
+  return segs;
+}
+
+// ---- background ----------------------------------------------------------------------------------
+
+let lastPreviewBg: { drawable: Drawable; key: string } | null = null;
+let filterOk: boolean | null = null;
+function canFilter(ctx: CanvasRenderingContext2D): boolean {
+  if (filterOk !== null) return filterOk;
+  try {
+    const prev = ctx.filter;
+    ctx.filter = 'contrast(1.1)';
+    filterOk = ctx.filter === 'contrast(1.1)';
+    ctx.filter = prev;
+  } catch {
+    filterOk = false;
+  }
+  return filterOk;
+}
+
+/** Cover fit: the source always fills the whole frame (never shows an edge). */
+export function coverRect(sw: number, sh: number, W: number, H: number): { x: number; y: number; w: number; h: number } {
+  const k = Math.max(W / Math.max(1, sw), H / Math.max(1, sh)) * 1.002;
+  const w = sw * k;
+  const h = sh * k;
+  return { x: (W - w) / 2, y: (H - h) / 2, w, h };
+}
+
+function drawBackground(i: OurplaylistFrameInput, s: OurplaylistSettings): void {
+  const { ctx, width: W, height: H } = i;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+
+  let src: Drawable | null = null;
+  let key = '';
+  const segs = ourSchedule(i.lyrics, s, i.durationSec, i.bpm ?? 0);
+  const at = bgAt(segs, s.clips, i.timeSec);
+  if (at) {
+    const clip = s.clips[at.clip];
+    key = clip.id;
+    if (i.exporting && clip.kind === 'video' && i.clipFrame !== undefined) src = i.clipFrame ?? registry.poster(clip.id);
+    else if (clip.kind === 'photo') {
+      registry.sync([clip]);
+      src = (registry.photo(clip.id)?.sharp as Drawable) ?? null;
+    } else {
+      // realtime export fallback (no decoded frame handed in) plays the clips like the preview
+      src = registry.frame(clip, at.clipTime, i.exporting ? true : i.isPlaying);
+    }
+    if (!i.exporting) {
+      // keep the next clip seeked and ready a little before its cut
+      const next = segs[at.seg + 1];
+      if (next && next.start - i.timeSec < 1.5) {
+        const nc = s.clips[next.clip];
+        if (nc && nc.id !== clip.id) registry.prefetch(nc, next.clipStart);
+      }
+      registry.pauseAll(clip.id);
+    }
+  } else if (i.fallbackVideo && i.fallbackVideo.readyState >= 2 && i.fallbackVideo.videoWidth > 0) {
+    src = i.fallbackVideo;
+    key = 'fallback-video';
+  } else if (i.fallbackImage) {
+    src = i.fallbackImage as Drawable;
+    key = 'fallback-image';
+  }
+  // Never flash black while a clip is still loading: keep the previous picture (preview only).
+  if (!src && !i.exporting && lastPreviewBg && s.clips.length) src = lastPreviewBg.drawable;
+  if (src && !i.exporting && key) lastPreviewBg = { drawable: src, key };
+
+  const { w: sw, h: sh } = drawableSize(src);
+  if (src && sw > 0 && sh > 0) {
+    const r = coverRect(sw, sh, W, H);
+    const scale = H / 720;
+    const filters: string[] = [];
+    if (s.contrast !== 100) filters.push(`contrast(${(s.contrast / 100).toFixed(3)})`);
+    if (s.bgBlur > 0) filters.push(`blur(${(s.bgBlur * scale).toFixed(2)}px)`);
+    const useFilter = filters.length > 0 && canFilter(ctx);
+    if (useFilter) ctx.filter = filters.join(' ');
+    try {
+      ctx.drawImage(src, r.x, r.y, r.w, r.h);
+    } catch {
+      // a video element that lost its frame: leave black
+    }
+    if (useFilter) ctx.filter = 'none';
+  } else {
+    // nothing to show yet: a dark night-grey gradient, never pure black
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#1c1c1c');
+    g.addColorStop(1, '#070707');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // Grade: saturation (0 = black & white) with one cheap blend fill, brightness with a black / white fill.
+  if (s.saturation < 100) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'saturation';
+    ctx.globalAlpha = 1 - s.saturation / 100;
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+  if (s.brightness < 100) {
+    ctx.fillStyle = `rgba(0,0,0,${(1 - s.brightness / 100).toFixed(3)})`;
+    ctx.fillRect(0, 0, W, H);
+  } else if (s.brightness > 100) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.fillStyle = `rgba(255,255,255,${((s.brightness - 100) / 100).toFixed(3)})`;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+  if (s.vignette > 0) {
+    const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.25, W / 2, H / 2, Math.hypot(W, H) / 2);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, `rgba(0,0,0,${(s.vignette / 100).toFixed(3)})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+/** Hairline thickening for regular weights (em fraction), measured stroke ~1.1x Arial regular. */
+const OUR_THICKEN_EM = 0.014;
+function style400(font: string): boolean {
+  return /^\s*400\b/.test(font);
+}
+
+// ---- text ----------------------------------------------------------------------------------------
+
+function rgba(hex: string, a: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+}
+
+interface TextCtx {
+  ctx: CanvasRenderingContext2D;
+  W: number;
+  H: number;
+  s: OurplaylistSettings;
+  font: string;
+  vEm: number;
+  fitK: number;
+  cy: number;
+  words: Array<{ text: string; start: number }>;
+  glowPx: number;
+}
+
+/** Draws text with a two-layer glow (wide soft + tight) drawn as shadows only, then the crisp text. */
+function fillGlowText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, sx: number, color: string, alpha: number, glowPx: number, glowColor: string, glowAmt: number, thicken = 0): void {
+  if (glowPx > 0.5 && glowAmt > 0.01) {
+    const OFF = 30000;
+    ctx.save();
+    ctx.fillStyle = '#000';
+    ctx.shadowOffsetX = OFF;
+    ctx.shadowOffsetY = 0;
+    // wide, faint layer: the "deep" part of the glow
+    ctx.shadowColor = rgba(glowColor, glowAmt * 0.4 * alpha);
+    ctx.shadowBlur = glowPx * 2.4;
+    ctx.fillText(text, x - OFF / sx, y);
+    ctx.shadowColor = rgba(glowColor, glowAmt * 0.8 * alpha);
+    ctx.shadowBlur = glowPx;
+    ctx.fillText(text, x - OFF / sx, y);
+    ctx.restore();
+  }
+  ctx.fillStyle = rgba(color, alpha);
+  ctx.fillText(text, x, y);
+  if (thicken > 0) {
+    // the reference strokes read slightly heavier than Arial regular: a hairline outline in the same colour
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = thicken;
+    ctx.lineJoin = 'round';
+    ctx.strokeText(text, x, y);
+  }
+}
+
+function displayWord(t: string, style: LyricStyleConfig): string {
+  const cased = applyTextCase(t, style.textCase ?? 'lower');
+  return shouldBlurLyricWord(cased, style.blurProfanity !== false) ? maskCurseWord(cased) : cased;
+}
+
+/** Returns the ink box of the line drawn (for the watermark). */
+function drawLineState(tc: TextCtx, st: OurTextState, alpha: number, t: number, withPop: boolean, revealFade: boolean): { left: number; right: number; top: number; bottom: number } | null {
+  const { ctx, W, s, font, vEm, cy } = tc;
+  const n = Math.min(st.visible, tc.words.length);
+  if (n <= 0 || alpha <= 0.003) return null;
+  const g = st.grown ? growFactors(s.lastWordGrow) : { x: 1, y: 1 };
+  const lw = s.letterWidth / 100;
+  const sx = lw * g.x * tc.fitK;
+  const sy = g.y * tc.fitK;
+  ctx.save();
+  ctx.font = font;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const texts = tc.words.slice(0, n).map((w) => w.text);
+  const space = ctx.measureText(' ').width;
+  const widths = texts.map((x) => ctx.measureText(x).width);
+  const total = widths.reduce((a, b) => a + b, 0) + space * (n - 1);
+  const base = OUR_ASCENDER_EM * vEm * 0.5; // baseline below the tall-letter centre
+  ctx.translate(W / 2, cy);
+  ctx.scale(sx, sy);
+  const restA = st.grown ? 1 : s.restOpacity / 100;
+  const glowAmt = s.glowOn ? (s.glowIntensity / 100) * (st.grown ? 0.35 : 1) : 0;
+  const thicken = (style400(font) ? OUR_THICKEN_EM : 0) * vEm;
+  let x = -total / 2;
+  for (let k = 0; k < n; k++) {
+    const w = tc.words[k];
+    let a = alpha * restA;
+    let pop = 1;
+    if (k === n - 1) {
+      const age = t - st.since;
+      if (revealFade) a *= fadeAlpha(age + 1e-3);
+      else if (withPop) pop = popScale(age, s.popAmount, s.popMs);
+    }
+    if (pop !== 1) {
+      ctx.save();
+      const cxw = x + widths[k] / 2;
+      ctx.translate(cxw, 0);
+      ctx.scale(pop, pop);
+      ctx.translate(-cxw, 0);
+      fillGlowText(ctx, w.text, x, base, sx * pop, s.textColor, a, tc.glowPx, s.glowColor, glowAmt, thicken);
+      ctx.restore();
+    } else {
+      fillGlowText(ctx, w.text, x, base, sx, s.textColor, a, tc.glowPx, s.glowColor, glowAmt, thicken);
+    }
+    x += widths[k] + space;
+  }
+  ctx.restore();
+  const halfW = (total / 2) * sx;
+  return {
+    left: W / 2 - halfW,
+    right: W / 2 + halfW,
+    top: cy - base * sy,
+    bottom: cy + base * sy + 0.21 * vEm * sy,
+  };
+}
+
+/** The huge first word: wash + dark word, or plain white (first line / ghost frame). */
+function drawFlashWord(tc: TextCtx, word: string, plain: boolean, alpha: number, withWash: boolean): void {
+  const { ctx, W, H, s } = tc;
+  if (alpha <= 0.003) return;
+  if (withWash && !plain && s.flashOpacity > 0) {
+    ctx.fillStyle = rgba(s.flashColor, (s.flashOpacity / 100) * alpha);
+    ctx.fillRect(0, 0, W, H);
+  }
+  const u = ourUnit(W, H);
+  const size = s.flashWordSize / 100;
+  const hEm = OUR_FLASH_HEM * u * size;
+  const vEm = OUR_FLASH_VEM * H * size;
+  const family = tc.font.replace(/^\s*\d+\s+[\d.]+px\s+/, '');
+  ctx.save();
+  ctx.font = `${tc.font.match(/^\s*(\d+)/)?.[1] ?? 400} ${hEm.toFixed(2)}px ${family}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const m = ctx.measureText(word);
+  const sy = vEm / hEm;
+  const sx = Math.min(1, (W * 0.96) / Math.max(1, m.width));
+  const descPx = Math.max(0, m.actualBoundingBoxDescent || 0) * sy;
+  const baseline = H * 0.5 + (OUR_FLASH_BASELINE - 0.5) * H * size - OUR_FLASH_DESC_LIFT * descPx;
+  ctx.translate(W / 2, baseline);
+  ctx.scale(sx, sy);
+  const color = plain || !withWash ? s.textColor : s.flashWordColor;
+  const a = plain || !withWash ? alpha : alpha * (s.flashWordOpacity / 100);
+  ctx.fillStyle = rgba(color, a);
+  ctx.fillText(word, -m.width / 2, 0);
+  ctx.restore();
+}
+
+function drawState(tc: TextCtx, st: OurTextState, alpha: number, t: number, ghost: boolean): { left: number; right: number; top: number; bottom: number } | null {
+  if (st.phase === 'flash') {
+    const first = tc.words[0]?.text ?? '';
+    // as a ghost the flash word is drawn plain white without the wash (reference frames 119, 203)
+    drawFlashWord(tc, first, st.plain, alpha, !ghost);
+    return null;
+  }
+  if (st.phase === 'text') return drawLineState(tc, st, alpha * st.alpha, t, !ghost, !ghost && tc.s.reveal === 'fade');
+  return null;
+}
+
+// ---- frame ---------------------------------------------------------------------------------------
+
+export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
+  const { ctx, width: W, height: H, style, timeSec: t } = i;
+  const s = ourplaylistSettings(style);
+  if (!i.exporting) {
+    registry.sync(s.clips);
+  }
+  ctx.save();
+  drawBackground(i, s);
+  ctx.restore();
+
+  const lines = i.lyrics;
+  const st = ourTextState(lines, t, s);
+  let box: { left: number; right: number; top: number; bottom: number } | null = null;
+  if (st.phase !== 'none') {
+    const line = lines[st.lineIndex];
+    const words = lineWords(line).map((w) => ({ ...w, text: displayWord(w.text, style) }));
+    const u = ourUnit(W, H);
+    const vEm = OUR_TEXT_VEM * u * (s.textSize / 100);
+    const weight = style.fontWeight ?? 400;
+    const font = `${weight} ${vEm.toFixed(2)}px ${formatCanvasFontStack(style.fontFamily || 'Arial', style.customFontFamily)}`;
+    // shrink the whole line (all states alike) when its full, grown width would not fit
+    ctx.save();
+    ctx.font = font;
+    const fullW = ctx.measureText(words.map((w) => w.text).join(' ')).width * (s.letterWidth / 100) * growFactors(s.lastWordGrow).x;
+    ctx.restore();
+    const fitK = Math.min(1, ((s.maxLineWidth / 100) * W) / Math.max(1, fullW));
+    const tc: TextCtx = {
+      ctx,
+      W,
+      H,
+      s,
+      font,
+      vEm,
+      fitK,
+      cy: H * ((style.verticalPosition ?? 50) / 100),
+      words,
+      glowPx: s.glowRadius * (H / 720),
+    };
+    const ghost = s.reveal === 'type' ? ourGhostState(lines, t, s, s.ghostMs / 1000) : null;
+    if (ghost) {
+      // reference: one frame showing the old and the new layout at ~50 % each
+      const kNew = 0.5 + 0.5 * ghost.k;
+      const prevLine = ghost.prev.lineIndex === st.lineIndex ? tc : { ...tc, words: lineWords(lines[ghost.prev.lineIndex]).map((w) => ({ ...w, text: displayWord(w.text, style) })) };
+      if (st.phase === 'flash') {
+        // the flash itself always lands hard (it is the cut)
+        box = drawState(tc, st, 1, t, false);
+      } else {
+        drawState(prevLine, ghost.prev, 1 - kNew, t, true);
+        box = drawState(tc, st, kNew, t, false);
+      }
+    } else {
+      box = drawState(tc, st, 1, t, false);
+    }
+  }
+
+  // watermark (blank by default: draws nothing until the user types one)
+  try {
+    drawStyleWatermark({
+      ctx,
+      width: W,
+      height: H,
+      timeSec: t,
+      style,
+      color: s.textColor,
+      fontStack: formatCanvasFontStack(style.fontFamily || 'Arial', style.customFontFamily),
+      fontWeight: style.fontWeight ?? 400,
+      block: box ? { ...box, centerX: (box.left + box.right) / 2, centerY: (box.top + box.bottom) / 2 } : null,
+      shadow: true,
+    });
+  } catch {
+    // watermark is decoration only
+  }
+
+  const black = blackFlashAlpha(lines, t, s, { endFade: i.exporting || i.isPlaying, durationSec: i.durationSec });
+  if (black > 0.003) {
+    ctx.fillStyle = `rgba(0,0,0,${black.toFixed(3)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+}

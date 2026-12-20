@@ -1,0 +1,620 @@
+/**
+ * "ourplaylist v1": pure (DOM-free, unit-tested) logic.
+ *
+ * Measured frame by frame on the reference clip (1000032695, 1280x720, 30 fps, 14.3 s):
+ *  - Lyrics: Arial / Liberation Sans regular, lower case, centred, squeezed horizontally (the glyphs
+ *    are ~59 % of their normal width: horizontal em 61 px, vertical em 103 px at 720 p). The centre
+ *    of a tall letter ("l") sits on the frame's vertical middle.
+ *  - Word type reveal: each word appears on the frame its sound starts, no fade. The line re-centres
+ *    on every word, and the switch is a ONE-frame 50/50 dissolve of the old and new layout (the
+ *    "ghost" frame). Resting text is ~80 % white with a soft white glow.
+ *  - Last word of a line: the whole line jumps to 1.37x taller and 1.045x wider (scaled about the
+ *    frame centre), crisp pure white.
+ *  - First word of every line: for 2 frames (67 ms) the frame is washed with white at ~60 % and the
+ *    first word is drawn huge (Arial, vertical em = 1.259 x frame height, horizontal em = 0.256 x
+ *    frame height, i.e. 4.9x stretched) in dark grey (black at ~44 %), baseline at 96.7 % of the
+ *    height (raised for words with descenders). The very first line of the clip shows the big word
+ *    in plain white with no wash. The flash starts on the word's sound; the small line follows.
+ *  - Background: a different black & white clip on every line, hard cut on the flash frame. Each
+ *    clip keeps playing where it left off.
+ *  - End: ~0.3 s after the last line the whole frame (text and picture) fades to black over ~0.55 s.
+ *    Between lines with a pause, the text fades out over 0.2 s.
+ *
+ * Everything here is a pure function of time, so the preview and the export draw identical frames.
+ */
+import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { splitDisplayLyrics } from './displayLines';
+
+// ---- Settings ----------------------------------------------------------------------------------
+
+export type OurClipKind = 'video' | 'photo';
+
+/** One background clip (stored locally in IndexedDB; only these few fields ride in the project). */
+export interface OurClip {
+  id: string;
+  kind: OurClipKind;
+  name: string;
+  /** Duration in seconds (videos), measured when uploaded; 0 = unknown / photo. */
+  dur: number;
+}
+
+export type OurSwitchMode = 'line' | 'lines' | 'interval' | 'beat' | 'manual';
+export type OurRevealMode = 'type' | 'fade';
+export type OurBlackFlashWhere = 'lines' | 'end' | 'both';
+
+export interface OurplaylistSettings {
+  v: number;
+  /** Background clips (videos and photos), in order. */
+  clips: OurClip[];
+  switchMode: OurSwitchMode;
+  /** 'lines': switch every N lines (1-8). */
+  switchEvery: number;
+  /** 'interval': seconds between switches (0.25-30). */
+  switchInterval: number;
+  /** 'beat': beats per minute ('0' = the project's BPM, else 120) and beats per switch. */
+  switchBpm: number;
+  switchBeats: number;
+  /** 'manual': cut times in seconds. */
+  cutPoints: number[];
+  /** Walk the clips in order, or shuffled (never the same clip twice in a row). */
+  clipOrder: 'order' | 'shuffle';
+
+  /** Longest on-screen line in words (longer lyric lines are cut into balanced chunks). Reference: 7. */
+  maxWords: number;
+  /** Text size, 100 = the reference (vertical em 14.3 % of the frame height at 16:9). */
+  textSize: number;
+  /** Letter width in % of the font's normal width (reference 59). */
+  letterWidth: number;
+  /** Longest line as % of the frame width (longer lines shrink to fit). */
+  maxLineWidth: number;
+  textColor: string;
+  /** Resting text brightness 40-100 % (reference ~80; the line goes to 100 % on its last word). */
+  restOpacity: number;
+  /** 0-100: the whole line grows taller on its last word (37 = reference, 0 = off). */
+  lastWordGrow: number;
+
+  /** First-word overlay (white wash + huge first word). */
+  flashOn: boolean;
+  flashColor: string;
+  /** 0-100 opacity of the wash (reference ~62). */
+  flashOpacity: number;
+  flashWordColor: string;
+  /** 0-100 opacity of the huge word over the wash (reference ~44). */
+  flashWordOpacity: number;
+  /** Duration in ms (reference: 2 frames at 30 fps; 60 so the third frame is already the small line). */
+  flashMs: number;
+  /** Huge word size, 100 = the reference (fills the frame height). */
+  flashWordSize: number;
+  /** The first line of the song shows the huge word in plain white, no wash (as the reference). */
+  firstLinePlain: boolean;
+
+  /** Word reveal: instant "type" (reference) or a quick fade. */
+  reveal: OurRevealMode;
+  /** 0-40 %: a new word starts this much bigger, then settles. */
+  popAmount: number;
+  /** Pop settle time in ms (30-600). */
+  popMs: number;
+  /** One-frame dissolve between layouts (reference ghost frame), ms (0 = hard cut). */
+  ghostMs: number;
+
+  /** Black flash. */
+  blackOn: boolean;
+  blackWhere: OurBlackFlashWhere;
+  /** Dip-to-black length before each line, ms. */
+  blackMs: number;
+  /** 0-100 darkness of the dip. */
+  blackIntensity: number;
+  /** End: picture fades to black over this many seconds after the last line (0 = off). */
+  endFadeSec: number;
+
+  /** Background grade. */
+  saturation: number; // 0-100, 0 = black & white (default)
+  contrast: number; // 50-160
+  brightness: number; // 30-150
+  bgBlur: number; // 0-10 px at 720 p
+  vignette: number; // 0-100
+
+  /** Text glow. */
+  glowOn: boolean;
+  /** Glow size, px at 720 p. */
+  glowRadius: number;
+  /** 0-100 glow strength. */
+  glowIntensity: number;
+  glowColor: string;
+}
+
+export const OURPLAYLIST_VERSION = 1;
+
+export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
+  v: OURPLAYLIST_VERSION,
+  clips: [],
+  switchMode: 'line',
+  switchEvery: 1,
+  switchInterval: 2,
+  switchBpm: 0,
+  switchBeats: 4,
+  cutPoints: [],
+  clipOrder: 'order',
+  maxWords: 7,
+  textSize: 100,
+  letterWidth: 59,
+  maxLineWidth: 90,
+  textColor: '#FFFFFF',
+  restOpacity: 82,
+  lastWordGrow: 37,
+  flashOn: true,
+  flashColor: '#FFFFFF',
+  flashOpacity: 62,
+  flashWordColor: '#000000',
+  flashWordOpacity: 44,
+  flashMs: 60,
+  flashWordSize: 100,
+  firstLinePlain: true,
+  reveal: 'type',
+  popAmount: 8,
+  popMs: 110,
+  ghostMs: 33,
+  blackOn: true,
+  blackWhere: 'both',
+  blackMs: 40,
+  blackIntensity: 90,
+  endFadeSec: 0.55,
+  saturation: 0,
+  contrast: 100,
+  brightness: 100,
+  bgBlur: 0,
+  vignette: 0,
+  glowOn: true,
+  glowRadius: 10,
+  glowIntensity: 50,
+  glowColor: '#FFFFFF',
+};
+
+export const OUR_MAX_CLIPS = 16;
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+function num(v: unknown, lo: number, hi: number, d: number): number {
+  const n = typeof v === 'number' ? v : Number.NaN;
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d;
+}
+function pick<T extends string>(v: unknown, allowed: readonly T[], d: T): T {
+  return allowed.includes(v as T) ? (v as T) : d;
+}
+function hex(v: unknown, d: string): string {
+  return typeof v === 'string' && HEX.test(v) ? v.toUpperCase() : d;
+}
+
+export function sanitizeClips(raw: unknown): OurClip[] {
+  if (!Array.isArray(raw)) return [];
+  const out: OurClip[] = [];
+  const seen = new Set<string>();
+  for (const c of raw) {
+    if (!c || typeof c !== 'object') continue;
+    const r = c as Record<string, unknown>;
+    if (typeof r.id !== 'string' || !r.id || seen.has(r.id)) continue;
+    seen.add(r.id);
+    out.push({
+      id: r.id.slice(0, 80),
+      kind: r.kind === 'photo' ? 'photo' : 'video',
+      name: typeof r.name === 'string' ? r.name.slice(0, 80) : '',
+      dur: num(r.dur, 0, 36000, 0),
+    });
+    if (out.length >= OUR_MAX_CLIPS) break;
+  }
+  return out;
+}
+
+/** The style's settings with every field validated; missing fields use the defaults. */
+export function ourplaylistSettings(style: Pick<LyricStyleConfig, 'ourplaylist'> | null | undefined): OurplaylistSettings {
+  const r = (style?.ourplaylist ?? {}) as Partial<OurplaylistSettings>;
+  const D = OURPLAYLIST_DEFAULTS;
+  return {
+    v: OURPLAYLIST_VERSION,
+    clips: sanitizeClips(r.clips),
+    switchMode: pick(r.switchMode, ['line', 'lines', 'interval', 'beat', 'manual'] as const, D.switchMode),
+    switchEvery: Math.round(num(r.switchEvery, 1, 8, D.switchEvery)),
+    switchInterval: num(r.switchInterval, 0.25, 30, D.switchInterval),
+    switchBpm: num(r.switchBpm, 0, 300, D.switchBpm),
+    switchBeats: Math.round(num(r.switchBeats, 1, 32, D.switchBeats)),
+    cutPoints: Array.isArray(r.cutPoints)
+      ? [...new Set(r.cutPoints.filter((x) => typeof x === 'number' && Number.isFinite(x) && x > 0 && x < 7200).map((x) => Math.round(x * 1000) / 1000))]
+          .sort((a, b) => a - b)
+          .slice(0, 400)
+      : [],
+    clipOrder: pick(r.clipOrder, ['order', 'shuffle'] as const, D.clipOrder),
+    maxWords: Math.round(num(r.maxWords, 2, 12, D.maxWords)),
+    textSize: num(r.textSize, 30, 250, D.textSize),
+    letterWidth: num(r.letterWidth, 35, 120, D.letterWidth),
+    maxLineWidth: num(r.maxLineWidth, 40, 98, D.maxLineWidth),
+    textColor: hex(r.textColor, D.textColor),
+    restOpacity: num(r.restOpacity, 40, 100, D.restOpacity),
+    lastWordGrow: num(r.lastWordGrow, 0, 100, D.lastWordGrow),
+    flashOn: r.flashOn !== false,
+    flashColor: hex(r.flashColor, D.flashColor),
+    flashOpacity: num(r.flashOpacity, 0, 100, D.flashOpacity),
+    flashWordColor: hex(r.flashWordColor, D.flashWordColor),
+    flashWordOpacity: num(r.flashWordOpacity, 0, 100, D.flashWordOpacity),
+    flashMs: num(r.flashMs, 17, 600, D.flashMs),
+    flashWordSize: num(r.flashWordSize, 30, 150, D.flashWordSize),
+    firstLinePlain: r.firstLinePlain !== false,
+    reveal: pick(r.reveal, ['type', 'fade'] as const, D.reveal),
+    popAmount: num(r.popAmount, 0, 40, D.popAmount),
+    popMs: num(r.popMs, 30, 600, D.popMs),
+    ghostMs: num(r.ghostMs, 0, 150, D.ghostMs),
+    blackOn: r.blackOn !== false,
+    blackWhere: pick(r.blackWhere, ['lines', 'end', 'both'] as const, D.blackWhere),
+    blackMs: num(r.blackMs, 17, 500, D.blackMs),
+    blackIntensity: num(r.blackIntensity, 0, 100, D.blackIntensity),
+    endFadeSec: num(r.endFadeSec, 0, 3, D.endFadeSec),
+    saturation: num(r.saturation, 0, 100, D.saturation),
+    contrast: num(r.contrast, 50, 160, D.contrast),
+    brightness: num(r.brightness, 30, 150, D.brightness),
+    bgBlur: num(r.bgBlur, 0, 10, D.bgBlur),
+    vignette: num(r.vignette, 0, 100, D.vignette),
+    glowOn: r.glowOn !== false,
+    glowRadius: num(r.glowRadius, 0, 80, D.glowRadius),
+    glowIntensity: num(r.glowIntensity, 0, 100, D.glowIntensity),
+    glowColor: hex(r.glowColor, D.glowColor),
+  };
+}
+
+/**
+ * On-screen lines for this style. The app shows at most 6 words per line elsewhere; this style's
+ * reference shows lines of up to 7 words, so its own "max words" setting (default 7) decides.
+ */
+export function ourDisplayLines(rawLyrics: LyricLine[] | null | undefined, s: Pick<OurplaylistSettings, 'maxWords'>): LyricLine[] {
+  return splitDisplayLyrics(Array.isArray(rawLyrics) ? rawLyrics : [], s.maxWords);
+}
+
+// ---- Measured geometry (fractions of the frame height at 16:9) -----------------------------------
+
+/** Resting line: vertical em / frame height, and the horizontal em at 100 % letter width. */
+export const OUR_TEXT_VEM = 0.143;
+/** The line's tall-letter centre ("l" from ascender to baseline) sits here (fraction of height). */
+export const OUR_ASCENDER_EM = 0.725;
+/** Last-word grow: vertical and horizontal factor at grow = 37 (the reference). */
+export const OUR_GROW_REF = 37;
+export const OUR_GROW_X_PER_Y = 0.045 / 0.37;
+/** Huge first word: vertical em = 1.259 x height, horizontal em = 0.256 x unit. */
+export const OUR_FLASH_VEM = 1.259;
+export const OUR_FLASH_HEM = 0.256;
+export const OUR_FLASH_BASELINE = 0.967;
+/** Descender words are raised by this fraction of their descent (measured "you", "get"). */
+export const OUR_FLASH_DESC_LIFT = 0.68;
+/** Text fade at the end of a line followed by a pause. */
+export const OUR_LINE_FADE_SEC = 0.2;
+/** A line stays this long after its end when nothing follows. */
+export const OUR_LINE_HOLD_SEC = 0.3;
+
+/** Layout unit: the frame height at 16:9 and wider, scaled down for tall frames. */
+export function ourUnit(width: number, height: number): number {
+  return Math.min(height, width * 0.5625);
+}
+
+export function growFactors(grow: number): { x: number; y: number } {
+  const y = 1 + Math.max(0, grow) / 100;
+  return { y, x: 1 + (y - 1) * OUR_GROW_X_PER_Y };
+}
+
+// ---- Timeline ----------------------------------------------------------------------------------
+
+export function easeOutCubic(x: number): number {
+  const c = Math.min(1, Math.max(0, x));
+  return 1 - (1 - c) ** 3;
+}
+
+function validLine(l: LyricLine | null | undefined): l is LyricLine {
+  return Boolean(l && Number.isFinite(l.start) && Number.isFinite(l.end) && typeof l.text === 'string');
+}
+
+/** Words of a line with usable times (a line without word timing is spread evenly). */
+export function lineWords(line: LyricLine): Array<{ text: string; start: number }> {
+  const ws = Array.isArray(line.words) ? line.words.filter((w) => w && typeof w.text === 'string' && w.text.trim()) : [];
+  if (ws.length && ws.every((w) => Number.isFinite(w.start))) {
+    return ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start) }));
+  }
+  const parts = line.text.split(/\s+/).filter(Boolean);
+  const span = Math.max(0.05, line.end - line.start);
+  return parts.map((text, i) => ({ text, start: line.start + (span * i) / Math.max(1, parts.length) }));
+}
+
+export interface OurTextState {
+  lineIndex: number;
+  /** 'flash' = huge first word, 'text' = the small line, 'none' = nothing. */
+  phase: 'flash' | 'text' | 'none';
+  /** Words shown (text phase). */
+  visible: number;
+  /** Line grown (its last word is shown). */
+  grown: boolean;
+  /** Huge word drawn plain white without the wash (first line). */
+  plain: boolean;
+  /** When this exact state began (seconds). */
+  since: number;
+  /** Line opacity (end-of-line fade). */
+  alpha: number;
+}
+
+const NONE: OurTextState = { lineIndex: -1, phase: 'none', visible: 0, grown: false, plain: false, since: 0, alpha: 0 };
+
+/** Index of the line on screen at t: from its start until the next line starts (or its end + hold + fade). */
+export function ourLineAt(lines: LyricLine[], t: number): number {
+  let idx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (!validLine(l)) continue;
+    if (l.start <= t) idx = i;
+    else break;
+  }
+  if (idx < 0) return -1;
+  const l = lines[idx];
+  const next = lines.slice(idx + 1).find(validLine);
+  // the last line stays up: the end fade takes the whole frame (text included) to black, as the reference
+  if (!next) return idx;
+  const until = Math.min(next.start, l.end + OUR_LINE_HOLD_SEC + OUR_LINE_FADE_SEC);
+  return t < until ? idx : -1;
+}
+
+function firstValidIndex(lines: LyricLine[]): number {
+  return lines.findIndex(validLine);
+}
+
+/** What the lyric layer shows at time t. */
+export function ourTextState(lines: LyricLine[], t: number, s: Pick<OurplaylistSettings, 'flashOn' | 'flashMs' | 'firstLinePlain' | 'lastWordGrow'>): OurTextState {
+  const idx = ourLineAt(lines, t);
+  if (idx < 0) return NONE;
+  const line = lines[idx];
+  const words = lineWords(line);
+  if (!words.length) return NONE;
+  const flashEnd = line.start + (s.flashOn ? s.flashMs / 1000 : 0);
+  const next = lines.slice(idx + 1).find(validLine);
+  // end-of-line fade only when the line runs out before the next one starts
+  const fadeStart = line.end + OUR_LINE_HOLD_SEC;
+  let alpha = 1;
+  if (next && next.start > fadeStart && t > fadeStart) alpha = Math.max(0, 1 - (t - fadeStart) / OUR_LINE_FADE_SEC);
+  const plain = s.firstLinePlain && idx === firstValidIndex(lines);
+  if (s.flashOn && t < flashEnd) {
+    return { lineIndex: idx, phase: 'flash', visible: 0, grown: false, plain, since: line.start, alpha: 1 };
+  }
+  let visible = 0;
+  for (let i = 0; i < words.length; i++) {
+    const ws = i === 0 ? Math.min(words[0].start, line.start) : words[i].start;
+    if (ws <= t + 1e-6) visible = i + 1;
+    else break;
+  }
+  visible = Math.max(1, visible);
+  const wordStart = visible === 1 ? flashEnd : words[visible - 1].start;
+  const since = Math.max(flashEnd, wordStart);
+  const grown = s.lastWordGrow > 0 && visible === words.length && words.length > 1;
+  return { lineIndex: idx, phase: 'text', visible, grown, plain, since, alpha };
+}
+
+/** The state right before the current one (for the one-frame ghost dissolve), or null. */
+export function ourGhostState(lines: LyricLine[], t: number, s: Parameters<typeof ourTextState>[2], ghostSec: number): { prev: OurTextState; k: number } | null {
+  if (!(ghostSec > 0)) return null;
+  const cur = ourTextState(lines, t, s);
+  if (cur.phase === 'none') return null;
+  const age = t - cur.since;
+  if (age < 0 || age >= ghostSec) return null;
+  const prev = ourTextState(lines, cur.since - 1e-4, s);
+  if (prev.phase === 'none') return null;
+  if (prev.lineIndex === cur.lineIndex && prev.phase === cur.phase && prev.visible === cur.visible && prev.grown === cur.grown) return null;
+  return { prev, k: age / ghostSec };
+}
+
+/** Pop scale of the newest word: starts at 1 + amount, settles to 1 over popMs (ease-out). */
+export function popScale(ageSec: number, amountPct: number, popMs: number): number {
+  if (!(amountPct > 0) || ageSec < 0) return 1;
+  const p = ageSec / Math.max(0.001, popMs / 1000);
+  if (p >= 1) return 1;
+  return 1 + (amountPct / 100) * (1 - easeOutCubic(p));
+}
+
+/** Fade-in alpha of a new word in 'fade' reveal mode. */
+export const OUR_FADE_SEC = 0.18;
+export function fadeAlpha(ageSec: number): number {
+  if (ageSec <= 0) return 0;
+  const x = Math.min(1, ageSec / OUR_FADE_SEC);
+  return x * x * (3 - 2 * x);
+}
+
+// ---- Black flash -------------------------------------------------------------------------------
+
+/** Line starts (except the very first) get a short dip to black right before their flash. */
+export function blackFlashAlpha(
+  lines: LyricLine[],
+  t: number,
+  s: Pick<OurplaylistSettings, 'blackOn' | 'blackWhere' | 'blackMs' | 'blackIntensity' | 'endFadeSec'>,
+  opts: { endFade: boolean; durationSec: number }
+): number {
+  if (!s.blackOn) return 0;
+  let a = 0;
+  const peak = s.blackIntensity / 100;
+  if (s.blackWhere !== 'end') {
+    const dur = s.blackMs / 1000;
+    const first = firstValidIndex(lines);
+    for (let i = first + 1; i < lines.length; i++) {
+      const l = lines[i];
+      if (!validLine(l)) continue;
+      if (l.start - dur > t) break;
+      if (t >= l.start - dur && t < l.start) {
+        a = Math.max(a, peak);
+      }
+    }
+  }
+  if (s.blackWhere !== 'lines' && opts.endFade && s.endFadeSec > 0) {
+    let last: LyricLine | null = null;
+    for (let i = lines.length - 1; i >= 0; i--) if (validLine(lines[i])) { last = lines[i]; break; }
+    if (last) {
+      const start = last.end + OUR_LINE_HOLD_SEC;
+      if (t > start) a = Math.max(a, Math.min(1, (t - start) / s.endFadeSec));
+    }
+  }
+  return Math.min(1, a);
+}
+
+// ---- Background switching ----------------------------------------------------------------------
+
+export interface OurBgSegment {
+  start: number;
+  end: number;
+  /** Index into the clip list. */
+  clip: number;
+  /** Time inside the clip at the segment start (each clip carries on where it left off). */
+  clipStart: number;
+}
+
+/** Deterministic PRNG (mulberry32). */
+function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let x = a;
+    x = Math.imul(x ^ (x >>> 15), x | 1);
+    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Cut times (seconds, ascending, > 0) for the chosen switch mode. */
+export function bgCutTimes(
+  lines: LyricLine[],
+  s: Pick<OurplaylistSettings, 'switchMode' | 'switchEvery' | 'switchInterval' | 'switchBpm' | 'switchBeats' | 'cutPoints'>,
+  durationSec: number,
+  projectBpm = 0
+): number[] {
+  const dur = Math.max(0, durationSec);
+  const out: number[] = [];
+  const MAX = 2000;
+  if (s.switchMode === 'line' || s.switchMode === 'lines') {
+    const n = s.switchMode === 'line' ? 1 : Math.max(1, Math.round(s.switchEvery));
+    let k = 0;
+    for (const l of lines) {
+      if (!validLine(l)) continue;
+      // the first line keeps the opening clip (reference: first cut on the second line)
+      if (k > 0 && k % n === 0 && l.start > 0) out.push(l.start);
+      k++;
+    }
+  } else if (s.switchMode === 'interval' || s.switchMode === 'beat') {
+    const step =
+      s.switchMode === 'interval'
+        ? Math.max(0.25, s.switchInterval)
+        : (60 / (s.switchBpm > 0 ? s.switchBpm : projectBpm > 0 ? projectBpm : 120)) * Math.max(1, s.switchBeats);
+    for (let t = step; t < dur && out.length < MAX; t += step) out.push(Math.round(t * 1000) / 1000);
+  } else {
+    for (const c of s.cutPoints) if (c > 0 && (dur <= 0 || c < dur)) out.push(c);
+  }
+  const uniq = [...new Set(out)].sort((a, b) => a - b);
+  return uniq.slice(0, MAX);
+}
+
+/** Clip order: 0,1,2,... or a shuffle that never repeats the same clip back to back. */
+export function clipSequence(count: number, segments: number, order: 'order' | 'shuffle', seed = 7): number[] {
+  const out: number[] = [];
+  if (count <= 0) return out;
+  if (order === 'order' || count === 1) {
+    for (let i = 0; i < segments; i++) out.push(i % count);
+    return out;
+  }
+  const r = rng(seed + count * 131);
+  let bag: number[] = [];
+  let prev = -1;
+  for (let i = 0; i < segments; i++) {
+    if (!bag.length) {
+      bag = Array.from({ length: count }, (_, k) => k);
+      for (let k = bag.length - 1; k > 0; k--) {
+        const j = Math.floor(r() * (k + 1));
+        [bag[k], bag[j]] = [bag[j], bag[k]];
+      }
+      if (bag[0] === prev) bag.push(bag.shift()!);
+    }
+    const c = bag.shift()!;
+    out.push(c);
+    prev = c;
+  }
+  return out;
+}
+
+/** The background timeline: which clip plays when, and from where inside it. */
+export function buildBgSchedule(
+  lines: LyricLine[],
+  s: Pick<OurplaylistSettings, 'switchMode' | 'switchEvery' | 'switchInterval' | 'switchBpm' | 'switchBeats' | 'cutPoints' | 'clipOrder' | 'clips'>,
+  durationSec: number,
+  projectBpm = 0
+): OurBgSegment[] {
+  const n = s.clips.length;
+  if (!n) return [];
+  const cuts = bgCutTimes(lines, s, durationSec, projectBpm);
+  const bounds = [0, ...cuts];
+  const seq = clipSequence(n, bounds.length, s.clipOrder);
+  const used = new Array<number>(n).fill(0);
+  const segs: OurBgSegment[] = [];
+  for (let i = 0; i < bounds.length; i++) {
+    const start = bounds[i];
+    const end = i + 1 < bounds.length ? bounds[i + 1] : Infinity;
+    const clip = seq[i];
+    segs.push({ start, end, clip, clipStart: used[clip] });
+    if (Number.isFinite(end)) used[clip] += end - start;
+  }
+  return segs;
+}
+
+/** Segment index at time t (binary search), -1 when there is no schedule. */
+export function segmentIndexAt(segs: OurBgSegment[], t: number): number {
+  if (!segs.length) return -1;
+  let lo = 0;
+  let hi = segs.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (segs[mid].start <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** Time inside a looping clip of `dur` seconds. */
+export function loopClipTime(t: number, dur: number): number {
+  if (!(dur > 0) || !Number.isFinite(t)) return 0;
+  const r = t % dur;
+  return r < 0 ? r + dur : r;
+}
+
+/** Which clip shows at t, and the time inside it (looping by the clip's own duration). */
+export function bgAt(segs: OurBgSegment[], clips: OurClip[], t: number): { seg: number; clip: number; clipTime: number } | null {
+  const i = segmentIndexAt(segs, t);
+  if (i < 0) return null;
+  const sg = segs[i];
+  const c = clips[sg.clip];
+  const raw = sg.clipStart + Math.max(0, t - sg.start);
+  return { seg: i, clip: sg.clip, clipTime: c && c.dur > 0 ? loopClipTime(raw, c.dur) : raw };
+}
+
+/** Clip ids that change between two clip lists (to know what to (re)load). */
+export function clipListKey(clips: OurClip[]): string {
+  return clips.map((c) => `${c.kind}:${c.id}`).join('|');
+}
+
+// ---- Clip list editing (pure, used by the settings panel) ---------------------------------------
+
+export function moveClip(clips: OurClip[], id: string, delta: number): OurClip[] {
+  const i = clips.findIndex((c) => c.id === id);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= clips.length) return clips;
+  const next = [...clips];
+  [next[i], next[j]] = [next[j], next[i]];
+  return next;
+}
+
+export function removeClip(clips: OurClip[], id: string): OurClip[] {
+  return clips.filter((c) => c.id !== id);
+}
+
+export function addClips(clips: OurClip[], added: OurClip[]): OurClip[] {
+  return sanitizeClips([...clips, ...added]);
+}
+
+/** Size to downscale an uploaded clip to (long edge ≤ maxEdge, even numbers, never upscaled). */
+export function clipTargetSize(w: number, h: number, maxEdge = 1280): { w: number; h: number; scaled: boolean } {
+  const k = Math.min(1, maxEdge / Math.max(1, w, h));
+  const even = (x: number) => Math.max(2, Math.round(x / 2) * 2);
+  return { w: even(w * k), h: even(h * k), scaled: k < 1 };
+}
