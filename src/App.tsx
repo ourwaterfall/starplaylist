@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  AlertTriangle,
   Check,
   Clapperboard,
   Download,
   FolderOpen,
+  Globe,
+  Loader2,
+  Lock,
+  LogIn,
   Palette,
   Pause,
   Play,
@@ -12,6 +17,7 @@ import {
   Save,
   Settings2,
   SkipBack,
+  Sparkles,
   Undo2,
   Upload,
   Volume2,
@@ -26,22 +32,36 @@ import type {
   LyricLine,
   LyricProject,
   LyricStyleConfig,
+  PublicSong,
+  SavedStylePreset,
   ThemeId,
   UserPreferences,
 } from './types/studio';
-import { DEFAULT_PREFERENCES, DEFAULT_STYLE_CONFIG, THEMES, createDemoProject } from './data/presets';
+import { DEFAULT_PREFERENCES, THEMES, createDemoProject } from './data/presets';
 import {
   clamp,
+  cleanStyleForCloudMap,
+  computeEffectiveDurationSec,
+  createProjectFromPublicSong,
   createSafeId,
   distributeWordsProportionally,
   findActiveLyric,
   formatTimecode,
   mergeLyricLines,
+  mergeProjectPreservingLyrics,
   normalizeLyricLines,
+  restoreProjectLyricsIfMissing,
+  sanitizeLoadedLyricLines,
   shiftAllLines,
   splitLyricLine,
 } from './utils/lyrics';
-import { extractAudioAndWaveform, encodeAudioSliceToWav, generateDemoAmbientWav } from './utils/audioExtract';
+import {
+  decodeBlobToPlayableWav,
+  encodeAudioSliceToWav,
+  extractAudioAndWaveform,
+  generateDemoAmbientWav,
+} from './utils/audioExtract';
+import { ensurePlayableBlob } from './utils/audioMime';
 import {
   formatFetchErrorMessage,
   isNetworkFetchError,
@@ -51,6 +71,7 @@ import {
 import {
   normalizeProjectStyles,
   patchActiveStyle,
+  presetDefaults,
   referencedPhotoIds,
   resetActiveStyle,
   switchProjectStyle,
@@ -63,14 +84,27 @@ import { advanceClockTime } from './utils/playbackClock';
 import { styleUsesVideoBackdrop } from './utils/ilhamStyle';
 import {
   auth,
+  checkCloudMediaReady,
+  checkPublicMediaExists,
   deleteCloudProject,
+  deleteCloudStylePreset,
+  deletePublicSong,
+  fetchPublicMediaBlob,
+  uploadCloudMediaBlob,
   listCloudProjects,
+  listCloudStylePresets,
+  listPublicSongs,
   listenCloudProjects,
+  listenCloudStylePresets,
+  listenPublicSongs,
   loadCloudPreferences,
+  publishPublicSong,
   saveCloudPreferences,
   saveCloudProject,
+  saveCloudStylePreset,
   signInWithGoogle,
   signOutUser,
+  uploadPublicMediaFile,
 } from './firebase';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
@@ -80,34 +114,61 @@ import { ProjectsView } from './components/ProjectsView';
 import { SettingsView } from './components/SettingsView';
 import { ExportView } from './components/ExportView';
 
-const LS_PROJECTS_KEY = 'cadence_projects_v2';
-const LS_ACTIVE_ID_KEY = 'cadence_active_project_v2';
-const LS_PREFS_KEY = 'cadence_preferences_v2';
+const LEGACY_LS_PROJECTS_KEY = 'cadence_projects_v2';
+const LEGACY_LS_PREFS_KEY = 'cadence_preferences_v2';
+const lsProjectsKey = (uid: string) => `cadence_projects_v3_${uid}`;
+const lsActiveIdKey = (uid: string) => `cadence_active_project_v3_${uid}`;
+const lsPrefsKey = (uid: string) => `cadence_preferences_v3_${uid}`;
+const lsPresetsKey = (uid: string) => `cadence_style_presets_v1_${uid}`;
 
-function loadLocalProjects(): LyricProject[] {
+function normalizeLocalLoadedProject(raw: LyricProject, uidOverride?: string): LyricProject {
+  const styled = normalizeProjectStyles(uidOverride ? { ...raw, ownerId: uidOverride } : raw) as LyricProject;
+  const lyrics = sanitizeLoadedLyricLines(styled.lyrics, Number(styled.durationSec));
+  const durationSec = computeEffectiveDurationSec(styled.durationSec, lyrics);
+  return {
+    ...styled,
+    lyrics,
+    durationSec,
+  };
+}
+
+function loadUserLocalProjects(uid: string): LyricProject[] {
   try {
-    // Clear legacy v1 seed demo lyrics once
     localStorage.removeItem('cadence_projects_v1');
     localStorage.removeItem('cadence_active_project_v1');
-    const raw = localStorage.getItem(LS_PROJECTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.map((proj) => normalizeProjectStyles(proj) as LyricProject);
+    const raw = localStorage.getItem(lsProjectsKey(uid));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((proj) => normalizeLocalLoadedProject(proj as LyricProject));
+      }
+    }
+    // Migrate legacy single-device v2 projects only when matching uid or 'local'
+    const legacyRaw = localStorage.getItem(LEGACY_LS_PROJECTS_KEY);
+    if (legacyRaw) {
+      const legacyParsed = JSON.parse(legacyRaw);
+      if (Array.isArray(legacyParsed)) {
+        return legacyParsed
+          .filter((proj) => !proj?.ownerId || proj.ownerId === 'local' || proj.ownerId === uid)
+          .map((proj) => normalizeLocalLoadedProject(proj as LyricProject, uid));
+      }
+    }
+    return [];
   } catch {
     return [];
   }
 }
 
-function loadLocalPrefs(): UserPreferences {
+function loadUserLocalPrefs(uid?: string): UserPreferences {
   try {
-    const raw = localStorage.getItem(LS_PREFS_KEY);
-    if (!raw) return { ...DEFAULT_PREFERENCES };
+    const raw = (uid ? localStorage.getItem(lsPrefsKey(uid)) : null) || localStorage.getItem(LEGACY_LS_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_PREFERENCES, ownerId: uid || 'local' };
     const parsed = JSON.parse(raw) as Partial<UserPreferences>;
     const validTheme = THEMES.some((t) => t.id === parsed.theme) ? (parsed.theme as ThemeId) : 'obsidian';
     return {
       ...DEFAULT_PREFERENCES,
       ...parsed,
+      ownerId: uid || parsed.ownerId || 'local',
       theme: validTheme,
       defaultStyle: {
         ...DEFAULT_PREFERENCES.defaultStyle,
@@ -115,7 +176,18 @@ function loadLocalPrefs(): UserPreferences {
       },
     };
   } catch {
-    return { ...DEFAULT_PREFERENCES };
+    return { ...DEFAULT_PREFERENCES, ownerId: uid || 'local' };
+  }
+}
+
+function loadUserLocalPresets(uid: string): SavedStylePreset[] {
+  try {
+    const raw = localStorage.getItem(lsPresetsKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SavedStylePreset[]) : [];
+  } catch {
+    return [];
   }
 }
 
@@ -167,40 +239,52 @@ const TransportTimecode: React.FC<{
 });
 
 export default function App() {
-  // Initial deterministic hydration
-  const initialData = useMemo(() => {
-    const local = loadLocalProjects();
-    const list = local.length > 0 ? local : [createDemoProject('local')];
-    const savedActive = localStorage.getItem(LS_ACTIVE_ID_KEY);
-    const active = list.find((p) => p.id === savedActive)?.id || list[0].id;
-    return { list, active, prefs: loadLocalPrefs() };
-  }, []);
-
   const [section, setSection] = useState<AppSection>('studio');
   const [inspectorTab, setInspectorTab] = useState<LeftInspectorTab>('lyrics');
-  const [projects, setProjects] = useState<LyricProject[]>(initialData.list);
-  const [activeProjectId, setActiveProjectId] = useState<string>(initialData.active);
-  const [preferences, setPreferences] = useState<UserPreferences>(initialData.prefs);
-  const [selectedLineId, setSelectedLineId] = useState<string | null>(initialData.list[0]?.lyrics[0]?.id || null);
+  const [projects, setProjects] = useState<LyricProject[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string>('');
+  const [preferences, setPreferences] = useState<UserPreferences>(() => loadUserLocalPrefs());
+  const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
 
-  // Auth & cloud sync
+  // Auth, permanent presets, public songs, & cloud sync
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [syncState, setSyncState] = useState<CloudSyncState>('local');
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
   const [defaultSavedFlash, setDefaultSavedFlash] = useState(false);
   const [justSavedFlash, setJustSavedFlash] = useState(false);
   const [storedMediaIds, setStoredMediaIds] = useState<Set<string>>(() => new Set());
+  const [stylePresets, setStylePresets] = useState<SavedStylePreset[]>([]);
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [presetBusyId, setPresetBusyId] = useState<string | null>(null);
+  const [publicSongs, setPublicSongs] = useState<PublicSong[]>([]);
+  const [loadingPublicSongId, setLoadingPublicSongId] = useState<string | null>(null);
+  const [publishingProjectId, setPublishingProjectId] = useState<string | null>(null);
 
   // Playback & media refs
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const backdropVideoRef = useRef<HTMLVideoElement | null>(null);
+  const reattachInputRef = useRef<HTMLInputElement | null>(null);
   const canvasExportRef = useRef<HTMLCanvasElement | null>(null);
   const currentTimeRef = useRef<number>(0);
   const activeMediaUrlRef = useRef<string | null>(null);
+  const activeMediaBlobRef = useRef<Blob | null>(null);
   const activeVideoUrlRef = useRef<string | null>(null);
   const loadedMediaProjectRef = useRef<string | null>(null);
+  const mediaAttemptedProjectRef = useRef<string | null>(null);
+  const mediaLoadSeqRef = useRef(0);
+  const audioTranscodeAttemptedRef = useRef<Set<string>>(new Set());
+  const audioHealedIdsRef = useRef<Set<string>>(new Set());
+  const pendingAttachRef = useRef<{
+    projectId: string;
+    blob: Blob;
+    isVideoBackdrop: boolean;
+    mimeHint?: string;
+    fileName?: string;
+  } | null>(null);
   const timeSubscribersRef = useRef<Set<(t: number) => void>>(new Set());
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -209,6 +293,9 @@ export default function App() {
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [hasLocalMedia, setHasLocalMedia] = useState(true);
+  const [mediaStatus, setMediaStatus] = useState<'idle' | 'loading' | 'ready' | 'missing' | 'error'>('idle');
+  const [mediaErrorMsg, setMediaErrorMsg] = useState<string | null>(null);
+  const [reattachingAudio, setReattachingAudio] = useState(false);
   const [isRefining, setIsRefining] = useState(false);
 
   const isPlayingRef = useRef(false);
@@ -221,6 +308,7 @@ export default function App() {
   const lastClockMsRef = useRef<number>(0);
   const lastAudioSampleRef = useRef<number>(-1);
   const audioStallStartMsRef = useRef<number>(0);
+  const clearedProjectIdsRef = useRef<Set<string>>(new Set());
 
   // Undo / redo history for lyrics edits
   const [history, setHistory] = useState<LyricLine[][]>([]);
@@ -316,7 +404,7 @@ export default function App() {
   volumeRef.current = volume;
   isMutedRef.current = isMuted;
   playbackRateRef.current = playbackRate;
-  durationSecRef.current = activeProject?.durationSec || 42;
+  durationSecRef.current = computeEffectiveDurationSec(activeProject?.durationSec, activeProject?.lyrics) || 42;
 
   const subscribeTime = useCallback((cb: (t: number) => void) => {
     timeSubscribersRef.current.add(cb);
@@ -348,15 +436,28 @@ export default function App() {
   const prefsRef = useRef(preferences);
   const projectsRef = useRef(projects);
   const activeProjectIdRef = useRef(activeProjectId);
+  const userRef = useRef(user);
+  const stylePresetsRef = useRef(stylePresets);
+  const publicSongsRef = useRef(publicSongs);
   const pendingLocalPrefsRef = useRef(false);
   const pendingLocalProjectsRef = useRef(false);
+  const pendingProjectSavesRef = useRef<Map<string, LyricProject>>(new Map());
+  const projectSaveTimersRef = useRef<Map<string, number>>(new Map());
+  const dirtyProjectIdsRef = useRef<Set<string>>(new Set());
+  const inFlightProjectSavesRef = useRef<Set<string>>(new Set());
+  const seenPublicSongIdsRef = useRef<Set<string> | null>(null);
   const isFirstMountPrefsRef = useRef(true);
   const isFirstMountProjectsRef = useRef(true);
   prefsRef.current = preferences;
   projectsRef.current = projects;
   activeProjectIdRef.current = activeProjectId;
+  userRef.current = user;
+  stylePresetsRef.current = stylePresets;
+  publicSongsRef.current = publicSongs;
 
-  const writeLocalProjectsSnapshot = useCallback((list: LyricProject[], targetActiveId: string) => {
+  const writeLocalProjectsSnapshot = useCallback((list: LyricProject[], targetActiveId: string, uid?: string) => {
+    const resolvedUid = uid || userRef.current?.uid;
+    if (!resolvedUid) return;
     try {
       const stripped = list.map((p) => ({
         ...p,
@@ -368,34 +469,120 @@ export default function App() {
           Object.entries(p.styleSettings || {}).map(([k, v]) => [k, { ...v, customBackdropDataUrl: undefined }])
         ),
       }));
-      localStorage.setItem(LS_PROJECTS_KEY, JSON.stringify(stripped));
-      localStorage.setItem(LS_ACTIVE_ID_KEY, targetActiveId);
+      localStorage.setItem(lsProjectsKey(resolvedUid), JSON.stringify(stripped));
+      if (targetActiveId) localStorage.setItem(lsActiveIdKey(resolvedUid), targetActiveId);
       pendingLocalProjectsRef.current = false;
     } catch {
       // ignore storage quota errors
     }
   }, []);
 
+  const writeLocalPresetsSnapshot = useCallback((list: SavedStylePreset[], uid?: string) => {
+    const resolvedUid = uid || userRef.current?.uid;
+    if (!resolvedUid) return;
+    try {
+      localStorage.setItem(lsPresetsKey(resolvedUid), JSON.stringify(list));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  const flushPendingCloudProjects = useCallback(() => {
+    const uid = userRef.current?.uid;
+    if (!uid || pendingProjectSavesRef.current.size === 0) return;
+    const entries = Array.from(pendingProjectSavesRef.current.entries());
+    pendingProjectSavesRef.current.clear();
+    for (const [id] of entries) {
+      const timer = projectSaveTimersRef.current.get(id);
+      if (timer) {
+        window.clearTimeout(timer);
+        projectSaveTimersRef.current.delete(id);
+      }
+    }
+    setSyncState('saving');
+    void Promise.all(
+      entries.map(async ([id, proj]) => {
+        try {
+          await saveCloudProject(uid, { ...proj, ownerId: uid });
+          if (id === activeProjectIdRef.current) {
+            lastSavedStampRef.current = `${id}:${proj.updatedAt}`;
+          }
+        } catch {
+          pendingProjectSavesRef.current.set(id, proj);
+          throw new Error('sync failed');
+        }
+      })
+    )
+      .then(() => {
+        if (pendingProjectSavesRef.current.size === 0) setSyncState('saved');
+      })
+      .catch(() => {
+        setSyncState('error');
+      });
+  }, []);
+
+  const scheduleCloudProjectSave = useCallback((project: LyricProject) => {
+    const uid = userRef.current?.uid;
+    if (!uid) return;
+    const snapshot: LyricProject = { ...project, ownerId: uid };
+    pendingProjectSavesRef.current.set(snapshot.id, snapshot);
+    const existingTimer = projectSaveTimersRef.current.get(snapshot.id);
+    if (existingTimer) window.clearTimeout(existingTimer);
+    setSyncState('saving');
+    const timer = window.setTimeout(async () => {
+      projectSaveTimersRef.current.delete(snapshot.id);
+      const latest = pendingProjectSavesRef.current.get(snapshot.id);
+      if (!latest) return;
+      const activeUid = userRef.current?.uid;
+      if (!activeUid) return;
+      pendingProjectSavesRef.current.delete(snapshot.id);
+      inFlightProjectSavesRef.current.add(snapshot.id);
+      try {
+        await saveCloudProject(activeUid, { ...latest, ownerId: activeUid });
+        if (latest.id === activeProjectIdRef.current) {
+          lastSavedStampRef.current = `${latest.id}:${latest.updatedAt}`;
+        }
+        if (pendingProjectSavesRef.current.size === 0) {
+          setSyncState('saved');
+        }
+      } catch {
+        pendingProjectSavesRef.current.set(snapshot.id, latest);
+        setSyncState('error');
+      } finally {
+        inFlightProjectSavesRef.current.delete(snapshot.id);
+      }
+    }, 400);
+    projectSaveTimersRef.current.set(snapshot.id, timer);
+  }, []);
+
   const flushLocalSnapshots = useCallback(() => {
+    const uid = userRef.current?.uid;
+    if (!uid) return;
     try {
       if (pendingLocalPrefsRef.current) {
-        localStorage.setItem(LS_PREFS_KEY, JSON.stringify(prefsRef.current));
+        localStorage.setItem(lsPrefsKey(uid), JSON.stringify(prefsRef.current));
         pendingLocalPrefsRef.current = false;
       }
       if (pendingLocalProjectsRef.current) {
-        writeLocalProjectsSnapshot(projectsRef.current, activeProjectIdRef.current);
+        writeLocalProjectsSnapshot(projectsRef.current, activeProjectIdRef.current, uid);
       }
     } catch {
       // ignore storage quota errors
     }
-  }, [writeLocalProjectsSnapshot]);
+    flushPendingCloudProjects();
+  }, [flushPendingCloudProjects, writeLocalProjectsSnapshot]);
 
   useEffect(() => {
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') flushLocalSnapshots();
+    };
     window.addEventListener('beforeunload', flushLocalSnapshots);
     window.addEventListener('pagehide', flushLocalSnapshots);
+    document.addEventListener('visibilitychange', onVisChange);
     return () => {
       window.removeEventListener('beforeunload', flushLocalSnapshots);
       window.removeEventListener('pagehide', flushLocalSnapshots);
+      document.removeEventListener('visibilitychange', onVisChange);
     };
   }, [flushLocalSnapshots]);
 
@@ -415,10 +602,12 @@ export default function App() {
       isFirstMountPrefsRef.current = false;
       return;
     }
+    const uid = userRef.current?.uid;
+    if (!uid) return;
     pendingLocalPrefsRef.current = true;
     const timer = window.setTimeout(() => {
       try {
-        localStorage.setItem(LS_PREFS_KEY, JSON.stringify(preferences));
+        localStorage.setItem(lsPrefsKey(uid), JSON.stringify(preferences));
         pendingLocalPrefsRef.current = false;
       } catch {
         // ignore storage quota errors
@@ -433,15 +622,17 @@ export default function App() {
       isFirstMountProjectsRef.current = false;
       return;
     }
+    if (!user?.uid || projects.length === 0) return;
     pendingLocalProjectsRef.current = true;
     const timer = window.setTimeout(() => {
-      writeLocalProjectsSnapshot(projects, activeProjectId);
+      writeLocalProjectsSnapshot(projects, activeProjectId, user.uid);
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [projects, activeProjectId, writeLocalProjectsSnapshot]);
+  }, [projects, activeProjectId, user?.uid, writeLocalProjectsSnapshot]);
 
   // Refresh local IndexedDB audio/video availability when projects list changes
   useEffect(() => {
+    if (!user) return;
     let cancelled = false;
     void listLocalMediaIds().then((ids) => {
       if (!cancelled) setStoredMediaIds(new Set(ids));
@@ -449,77 +640,291 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [projects]);
+  }, [projects, user]);
 
-  // Firebase Auth listener & cloud hydration
+  // Share a user-owned project's audio & lyrics publicly (NEVER its style settings)
+  const shareProjectAsPublicSong = useCallback(
+    async (
+      proj: LyricProject,
+      blob: Blob,
+      uid: string,
+      creatorName: string
+    ): Promise<{ publicSongId: string; mediaId: string; mediaMimeType: string }> => {
+      const uploaded = await uploadPublicMediaFile(
+        blob,
+        proj.sourceFileName || `${proj.title || 'track'}.wav`,
+        blob.type || proj.mediaMimeType,
+        proj.mediaId
+      );
+      const existingPub = proj.publicSongId
+        ? publicSongsRef.current.find((s) => s.id === proj.publicSongId)
+        : undefined;
+      const canReuseSongId = Boolean(proj.publicSongId && (!existingPub || existingPub.createdBy === uid));
+      const songId = canReuseSongId && proj.publicSongId ? proj.publicSongId : createSafeId('song');
+      const safeLyrics =
+        proj.lyrics.length > 0
+          ? proj.lyrics
+          : existingPub?.lyrics?.length
+            ? existingPub.lyrics
+            : proj.lyrics;
+      const safePeaks =
+        proj.waveformPeaks && proj.waveformPeaks.length > 0
+          ? proj.waveformPeaks
+          : existingPub?.waveformPeaks && existingPub.waveformPeaks.length > 0
+            ? existingPub.waveformPeaks
+            : [];
+      const safeDuration = computeEffectiveDurationSec(
+        proj.durationSec > 1 ? proj.durationSec : existingPub?.durationSec,
+        safeLyrics
+      );
+      await publishPublicSong(uid, {
+        id: songId,
+        visibility: 'public',
+        createdBy: uid,
+        creatorName: creatorName || 'Creator',
+        title: proj.title,
+        artist: proj.artist,
+        album: proj.album,
+        genre: proj.genre,
+        language: proj.language,
+        mood: proj.mood,
+        bpm: proj.bpm,
+        durationSec: safeDuration,
+        sourceFileName: proj.sourceFileName,
+        sourceType: proj.sourceType === 'video' ? 'video' : 'audio',
+        mediaId: uploaded.mediaId,
+        mediaMimeType: uploaded.mimeType,
+        mediaSizeBytes: uploaded.sizeBytes,
+        lyrics: safeLyrics,
+        waveformPeaks: safePeaks,
+      });
+      return { publicSongId: songId, mediaId: uploaded.mediaId, mediaMimeType: uploaded.mimeType };
+    },
+    []
+  );
+
+  // Firebase Auth listener & cloud hydration (mandatory login)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser) {
+        seenPublicSongIdsRef.current = null;
+        for (const timer of projectSaveTimersRef.current.values()) {
+          window.clearTimeout(timer);
+        }
+        projectSaveTimersRef.current.clear();
+        pendingProjectSavesRef.current.clear();
+        dirtyProjectIdsRef.current.clear();
+        inFlightProjectSavesRef.current.clear();
         setSyncState('local');
+        setProjects([]);
+        setActiveProjectId('');
+        setSelectedLineId(null);
+        setStylePresets([]);
+        setActivePresetId(null);
+        setPublicSongs([]);
+        setImportOpen(false);
+        loadedMediaProjectRef.current = null;
+        mediaAttemptedProjectRef.current = null;
+        pendingAttachRef.current = null;
+        activeMediaBlobRef.current = null;
+        audioTranscodeAttemptedRef.current.clear();
+        audioHealedIdsRef.current.clear();
+        setMediaStatus('idle');
+        setMediaErrorMsg(null);
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+        audioElRef.current?.pause();
+        backdropVideoRef.current?.pause();
         return;
+      }
+
+      setAuthError(null);
+      const localProjects = loadUserLocalProjects(nextUser.uid);
+      const localPrefs = loadUserLocalPrefs(nextUser.uid);
+      const localPresets = loadUserLocalPresets(nextUser.uid);
+      setPreferences(localPrefs);
+      if (localPresets.length > 0) setStylePresets(localPresets);
+      if (localProjects.length > 0) {
+        const savedActive = localStorage.getItem(lsActiveIdKey(nextUser.uid));
+        const activeId = localProjects.find((p) => p.id === savedActive)?.id || localProjects[0].id;
+        setProjects(localProjects);
+        setActiveProjectId(activeId);
+        setSelectedLineId(localProjects.find((p) => p.id === activeId)?.lyrics[0]?.id || null);
       }
 
       setSyncState('saving');
       try {
-        const [cloudPrefs, cloudProjects] = await Promise.all([
+        const [cloudPrefs, cloudProjects, cloudPresets, fetchedPublicSongs] = await Promise.all([
           loadCloudPreferences(nextUser.uid),
           listCloudProjects(nextUser.uid),
+          listCloudStylePresets(nextUser.uid),
+          listPublicSongs(),
         ]);
 
+        let activePrefs = localPrefs;
         if (cloudPrefs) {
           lastSavedPrefStampRef.current = String(cloudPrefs.updatedAt || '');
-          setPreferences((prev) => ({
-            ...prev,
+          activePrefs = {
+            ...localPrefs,
             ...cloudPrefs,
+            ownerId: nextUser.uid,
             defaultStyle: {
-              ...prev.defaultStyle,
+              ...localPrefs.defaultStyle,
               ...(cloudPrefs.defaultStyle || {}),
             },
-          }));
+          };
+          setPreferences(activePrefs);
+          try {
+            localStorage.setItem(lsPrefsKey(nextUser.uid), JSON.stringify(activePrefs));
+          } catch {
+            // ignore
+          }
         } else {
-          await saveCloudPreferences(nextUser.uid, preferences);
-          lastSavedPrefStampRef.current = String(preferences.updatedAt || '');
+          await saveCloudPreferences(nextUser.uid, { ...localPrefs, ownerId: nextUser.uid });
+          lastSavedPrefStampRef.current = String(localPrefs.updatedAt || '');
         }
 
+        // Permanent saved style presets across all styles
+        const presetMap = new Map<string, SavedStylePreset>();
+        cloudPresets.forEach((p) => presetMap.set(p.id, p));
+        const mergedPresets = Array.from(presetMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+        setStylePresets(mergedPresets);
+        writeLocalPresetsSnapshot(mergedPresets, nextUser.uid);
+
+        // Public songs catalog
+        setPublicSongs(fetchedPublicSongs);
+
+        // User private projects (never allow empty lyrics to wipe populated lyrics)
         const cloudMap = new Map<string, LyricProject>();
         cloudProjects.forEach((p) => {
-          cloudMap.set(p.id, normalizeProjectStyles(p) as LyricProject);
+          cloudMap.set(p.id, normalizeLocalLoadedProject(p));
         });
 
         const toUpload: LyricProject[] = [];
-        const localSnapshot = projectsRef.current;
         const merged = new Map<string, LyricProject>(cloudMap);
-        localSnapshot.forEach((p) => {
+        localProjects.forEach((p) => {
           const existing = cloudMap.get(p.id);
-          const normalized = normalizeProjectStyles({
-            ...p,
-            ownerId: nextUser.uid,
-          }) as LyricProject;
+          const normalized = normalizeLocalLoadedProject(p, nextUser.uid);
           const isRealUserWork = p.sourceType !== 'demo' || p.lyrics.length > 0;
-          if ((!existing && isRealUserWork) || (existing && p.updatedAt > existing.updatedAt + 1500)) {
+          if (!existing && isRealUserWork) {
             merged.set(p.id, normalized);
             toUpload.push(normalized);
-          } else if (!existing && cloudMap.size === 0) {
-            merged.set(p.id, normalized);
+          } else if (existing) {
+            const localNewer = p.updatedAt > existing.updatedAt + 1500;
+            const localHasLostCloudLyrics = normalized.lyrics.length > 0 && existing.lyrics.length === 0;
+            if (localNewer || localHasLostCloudLyrics) {
+              const chosen = mergeProjectPreservingLyrics(
+                localNewer ? normalized : existing,
+                localNewer ? existing : normalized
+              );
+              merged.set(p.id, chosen);
+              toUpload.push(chosen);
+            } else {
+              const chosen = mergeProjectPreservingLyrics(existing, normalized);
+              merged.set(p.id, chosen);
+              if (chosen.lyrics.length > existing.lyrics.length) {
+                toUpload.push(chosen);
+              }
+            }
           }
         });
 
-        if (toUpload.length > 0) {
-          await Promise.all(toUpload.map((proj) => saveCloudProject(nextUser.uid, proj)));
+        // Auto-recover any project missing lyrics from its matching publicSong (preserving private style settings)
+        for (const [id, proj] of Array.from(merged.entries())) {
+          if (proj.lyrics.length === 0 && !clearedProjectIdsRef.current.has(id)) {
+            const { project: recovered, restored } = restoreProjectLyricsIfMissing(proj, fetchedPublicSongs);
+            if (restored) {
+              merged.set(id, recovered);
+              toUpload.push(recovered);
+            }
+          }
         }
 
-        if (merged.size > 0) {
-          const nextList = Array.from(merged.values()).sort((a, b) => b.updatedAt - a.updatedAt);
-          nextList.forEach((p) => {
-            if (p.id === activeProjectIdRef.current) {
-              lastSavedStampRef.current = `${p.id}:${p.updatedAt}`;
-            }
-          });
-          setProjects(nextList);
+        if (merged.size === 0) {
+          const demo = createDemoProject(nextUser.uid);
+          merged.set(demo.id, demo);
         }
+
+        if (toUpload.length > 0) {
+          const dedupUpload = new Map(toUpload.map((proj) => [proj.id, proj]));
+          await Promise.all(
+            Array.from(dedupUpload.values()).map((proj) =>
+              saveCloudProject(nextUser.uid, proj).catch(() => undefined)
+            )
+          );
+        }
+
+        const nextList = Array.from(merged.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+        const savedActive = localStorage.getItem(lsActiveIdKey(nextUser.uid));
+        const resolvedActiveId =
+          nextList.find((p) => p.id === (activeProjectIdRef.current || savedActive))?.id || nextList[0].id;
+        nextList.forEach((p) => {
+          if (p.id === resolvedActiveId) {
+            lastSavedStampRef.current = `${p.id}:${p.updatedAt}`;
+          }
+        });
+        setProjects(nextList);
+        setActiveProjectId(resolvedActiveId);
+        setSelectedLineId(nextList.find((p) => p.id === resolvedActiveId)?.lyrics[0]?.id || null);
+        writeLocalProjectsSnapshot(nextList, resolvedActiveId, nextUser.uid);
         setSyncState('saved');
+
+        // Auto-backup / auto-heal any projects with local audio so audio stays permanently in Cloud Storage
+        const creatorLabel = nextUser.displayName || 'Creator';
+        for (const proj of nextList) {
+          if (proj.sourceType === 'demo') continue;
+          const stored = await loadLocalMediaBlob(proj.id, proj.mediaId);
+          if (!stored?.blob) continue;
+
+          const existingPub = proj.publicSongId
+            ? fetchedPublicSongs.find((s) => s.id === proj.publicSongId)
+            : undefined;
+          const ownedOrUnpublished = !existingPub || existingPub.createdBy === nextUser.uid;
+          const inCloud = proj.mediaId ? await checkCloudMediaReady(proj.mediaId) : false;
+          if (inCloud && proj.publicSongId) continue;
+
+          try {
+            if (ownedOrUnpublished) {
+              const latestBefore = projectsRef.current.find((item) => item.id === proj.id) || proj;
+              const linked = await shareProjectAsPublicSong(latestBefore, stored.blob, nextUser.uid, creatorLabel);
+              const live = projectsRef.current.find((item) => item.id === proj.id) || latestBefore;
+              const patched: LyricProject = { ...live, ...linked, hasLocalAudio: true, updatedAt: Date.now() };
+              await saveLocalMediaBlob(patched.id, stored.blob, linked.mediaMimeType, linked.mediaId);
+              await saveCloudProject(nextUser.uid, patched);
+              setProjects((curr) => curr.map((item) => (item.id === patched.id ? { ...item, ...linked, hasLocalAudio: true } : item)));
+              audioHealedIdsRef.current.add(patched.id);
+            } else if (!inCloud) {
+              const backed = await uploadCloudMediaBlob(
+                stored.blob,
+                proj.sourceFileName || `${proj.title || 'track'}.mp3`,
+                stored.mimeType || proj.mediaMimeType,
+                proj.mediaId
+              );
+              const live = projectsRef.current.find((item) => item.id === proj.id) || proj;
+              const patched: LyricProject = {
+                ...live,
+                mediaId: backed.mediaId,
+                mediaMimeType: backed.mimeType,
+                hasLocalAudio: true,
+                updatedAt: Date.now(),
+              };
+              await saveLocalMediaBlob(patched.id, stored.blob, backed.mimeType, backed.mediaId);
+              await saveCloudProject(nextUser.uid, patched);
+              setProjects((curr) =>
+                curr.map((item) =>
+                  item.id === patched.id
+                    ? { ...item, mediaId: backed.mediaId, mediaMimeType: backed.mimeType, hasLocalAudio: true }
+                    : item
+                )
+              );
+              audioHealedIdsRef.current.add(patched.id);
+            }
+          } catch {
+            // Non-fatal background sync — retried on open/save
+          }
+        }
       } catch {
         setSyncState('error');
       }
@@ -528,10 +933,60 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Real-time cloud project sync listener while signed in
+  // Real-time cloud project, preset, and public songs sync listeners while signed in
   useEffect(() => {
-    if (!authReady || !user || !preferences.autoSaveEnabled) return;
-    const unsub = listenCloudProjects(
+    if (!authReady || !user) return;
+
+    const unsubPublic = listenPublicSongs(
+      (songs) => {
+        const prevSeen = seenPublicSongIdsRef.current;
+        if (prevSeen === null) {
+          seenPublicSongIdsRef.current = new Set(songs.map((s) => s.id));
+        } else {
+          const newestForeign = songs.find(
+            (s) => !prevSeen.has(s.id) && s.createdBy !== user.uid
+          );
+          songs.forEach((s) => prevSeen.add(s.id));
+          if (newestForeign) {
+            showToast(`New upload: "${newestForeign.title}" by ${newestForeign.creatorName}`);
+          }
+        }
+        setPublicSongs(songs);
+        // Auto-restore missing lyrics on any user project linked to a public song that has lyrics
+        setProjects((localList) => {
+          const restoredToSave: LyricProject[] = [];
+          let changed = false;
+          const next = localList.map((proj) => {
+            if (proj.lyrics.length > 0 || clearedProjectIdsRef.current.has(proj.id)) return proj;
+            const { project: recovered, restored } = restoreProjectLyricsIfMissing(proj, songs);
+            if (restored) {
+              changed = true;
+              restoredToSave.push(recovered);
+              return recovered;
+            }
+            return proj;
+          });
+          if (!changed) return localList;
+          restoredToSave.forEach((p) => {
+            void saveCloudProject(user.uid, p).catch(() => undefined);
+          });
+          return next;
+        });
+      },
+      () => undefined
+    );
+
+    const unsubPresets = listenCloudStylePresets(
+      user.uid,
+      (remotePresets) => {
+        setStylePresets(remotePresets);
+        writeLocalPresetsSnapshot(remotePresets, user.uid);
+      },
+      () => undefined
+    );
+
+    // Always keep project settings synced in real time across devices
+    const unsubProjects = listenCloudProjects(
       user.uid,
       (remoteProjects) => {
         if (remoteProjects.length === 0) return;
@@ -539,18 +994,39 @@ export default function App() {
           let changed = false;
           const byId = new Map(localList.map((p) => [p.id, p]));
           remoteProjects.forEach((remote) => {
+            // Never let a stale remote snapshot overwrite a project with pending, dirty, or in-flight local edits
+            if (
+              pendingProjectSavesRef.current.has(remote.id) ||
+              dirtyProjectIdsRef.current.has(remote.id) ||
+              inFlightProjectSavesRef.current.has(remote.id)
+            ) {
+              return;
+            }
             const existing = byId.get(remote.id);
-            const normalizedRemote = normalizeProjectStyles(remote) as LyricProject;
-            if (!existing || remote.updatedAt > existing.updatedAt + 1500) {
-              // Firestore documents cap lyrics at 300 lines; keep fuller local lyrics (up to 7,500)
-              const keepLocalLyrics = existing && existing.lyrics.length > normalizedRemote.lyrics.length;
-              byId.set(
-                remote.id,
-                keepLocalLyrics ? { ...normalizedRemote, lyrics: existing.lyrics } : normalizedRemote
-              );
+            const normalizedRemote = normalizeLocalLoadedProject(remote);
+            const allowEmpty = clearedProjectIdsRef.current.has(remote.id);
+            if (!existing) {
+              const recovered =
+                normalizedRemote.lyrics.length === 0 && !allowEmpty
+                  ? restoreProjectLyricsIfMissing(normalizedRemote, publicSongsRef.current).project
+                  : normalizedRemote;
+              byId.set(remote.id, recovered);
+              changed = true;
+            } else if (remote.updatedAt > existing.updatedAt + 1500) {
+              const mergedProj = mergeProjectPreservingLyrics(normalizedRemote, existing, {
+                allowEmptyIncoming: allowEmpty,
+              });
+              byId.set(remote.id, mergedProj);
               if (remote.id === activeProjectIdRef.current) {
                 lastSavedStampRef.current = `${normalizedRemote.id}:${normalizedRemote.updatedAt}`;
               }
+              changed = true;
+            } else if (existing.lyrics.length === 0 && normalizedRemote.lyrics.length > 0 && !allowEmpty) {
+              // Always hydrate missing local lyrics from remote even if remote updatedAt isn't newer
+              byId.set(
+                remote.id,
+                mergeProjectPreservingLyrics(existing, normalizedRemote)
+              );
               changed = true;
             }
           });
@@ -562,33 +1038,16 @@ export default function App() {
         setSyncState('error');
       }
     );
-    return () => unsub();
-  }, [authReady, user, preferences.autoSaveEnabled]);
-
-  // Debounced cloud auto-save for active project
-  const cloudSaveTimerRef = useRef<number | null>(null);
-  const lastSavedStampRef = useRef<string>('');
-  useEffect(() => {
-    if (!authReady || !user || !preferences.autoSaveEnabled || !activeProject) return;
-    const stamp = `${activeProject.id}:${activeProject.updatedAt}`;
-    if (stamp === lastSavedStampRef.current) return;
-
-    if (cloudSaveTimerRef.current) window.clearTimeout(cloudSaveTimerRef.current);
-    setSyncState('saving');
-    cloudSaveTimerRef.current = window.setTimeout(async () => {
-      try {
-        await saveCloudProject(user.uid, activeProject);
-        lastSavedStampRef.current = stamp;
-        setSyncState('saved');
-      } catch {
-        setSyncState('error');
-      }
-    }, 1500);
 
     return () => {
-      if (cloudSaveTimerRef.current) window.clearTimeout(cloudSaveTimerRef.current);
+      unsubPublic();
+      unsubPresets();
+      unsubProjects();
     };
-  }, [activeProject, authReady, user, preferences.autoSaveEnabled]);
+  }, [authReady, user, showToast, writeLocalPresetsSnapshot]);
+
+  // Ref stamp for last confirmed cloud save of active project
+  const lastSavedStampRef = useRef<string>('');
 
   // Debounced cloud auto-save for preferences
   const prefSaveTimerRef = useRef<number | null>(null);
@@ -614,73 +1073,244 @@ export default function App() {
     };
   }, [preferences, authReady, user, showToast]);
 
-  // Attach media blob (demo ambient synth OR IndexedDB stored audio/video)
-  const attachMediaBlob = useCallback(async (projectId: string, blob: Blob, isVideoBackdrop: boolean) => {
-    const audioEl = audioElRef.current;
-    if (!audioEl) return;
+  // Attach media blob (demo ambient synth, IndexedDB stored audio/video, or downloaded public audio)
+  const attachMediaBlob = useCallback(
+    async (
+      projectId: string,
+      blob: Blob,
+      isVideoBackdrop: boolean,
+      mimeHint?: string,
+      fileName?: string
+    ): Promise<boolean> => {
+      if (!blob || blob.size === 0) {
+        setHasLocalMedia(false);
+        setMediaStatus('missing');
+        setMediaErrorMsg('Saved audio file is empty. Please re-attach the track.');
+        return false;
+      }
 
-    audioEl.pause();
-    playbackModeRef.current = 'audio';
-    if (activeMediaUrlRef.current) {
-      URL.revokeObjectURL(activeMediaUrlRef.current);
-      activeMediaUrlRef.current = null;
-    }
-    const url = URL.createObjectURL(blob);
-    activeMediaUrlRef.current = url;
-    audioEl.src = url;
-    audioEl.load();
-    loadedMediaProjectRef.current = projectId;
-    setHasLocalMedia(true);
+      const normalized = ensurePlayableBlob(blob, mimeHint || blob.type || undefined, fileName);
+      activeMediaBlobRef.current = normalized.blob;
 
-    if (isVideoBackdrop && backdropVideoRef.current) {
-      if (activeVideoUrlRef.current) URL.revokeObjectURL(activeVideoUrlRef.current);
-      const vUrl = URL.createObjectURL(blob);
-      activeVideoUrlRef.current = vUrl;
-      backdropVideoRef.current.src = vUrl;
-      backdropVideoRef.current.muted = true;
-      backdropVideoRef.current.load();
-    }
-  }, []);
+      const audioEl = audioElRef.current;
+      if (!audioEl) {
+        // Defer attach until <audio> mounts right after auth state transitions
+        pendingAttachRef.current = {
+          projectId,
+          blob: normalized.blob,
+          isVideoBackdrop,
+          mimeHint: normalized.mimeType,
+          fileName,
+        };
+        return false;
+      }
 
+      pendingAttachRef.current = null;
+      audioEl.pause();
+      audioEl.muted = isMutedRef.current;
+      audioEl.volume = isMutedRef.current ? 0 : volumeRef.current;
+      audioEl.playbackRate = playbackRateRef.current;
+      playbackModeRef.current = 'audio';
+      audioStallStartMsRef.current = 0;
+
+      if (activeMediaUrlRef.current) {
+        URL.revokeObjectURL(activeMediaUrlRef.current);
+        activeMediaUrlRef.current = null;
+      }
+      const url = URL.createObjectURL(normalized.blob);
+      activeMediaUrlRef.current = url;
+      audioEl.src = url;
+      audioEl.load();
+      loadedMediaProjectRef.current = projectId;
+      setHasLocalMedia(true);
+      setMediaStatus('ready');
+      setMediaErrorMsg(null);
+
+      if (isVideoBackdrop && backdropVideoRef.current) {
+        if (activeVideoUrlRef.current) URL.revokeObjectURL(activeVideoUrlRef.current);
+        const vUrl = URL.createObjectURL(normalized.blob);
+        activeVideoUrlRef.current = vUrl;
+        backdropVideoRef.current.src = vUrl;
+        backdropVideoRef.current.muted = true;
+        backdropVideoRef.current.load();
+      }
+      return true;
+    },
+    []
+  );
+
+  // Flush any deferred media attach as soon as <audio> mounts after sign-in
   useEffect(() => {
-    if (!activeProject || loadedMediaProjectRef.current === activeProject.id) return;
-    let cancelled = false;
+    if (!user || !audioElRef.current || !pendingAttachRef.current) return;
+    const pending = pendingAttachRef.current;
+    pendingAttachRef.current = null;
+    void attachMediaBlob(
+      pending.projectId,
+      pending.blob,
+      pending.isVideoBackdrop,
+      pending.mimeHint,
+      pending.fileName
+    );
+  }, [user, activeProject?.id, attachMediaBlob]);
 
-    const load = async () => {
+  const healServerMediaIfMissing = useCallback(
+    async (proj: LyricProject, blob: Blob, mimeType?: string) => {
+      if (!user || proj.sourceType === 'demo' || audioHealedIdsRef.current.has(proj.id)) return;
+      audioHealedIdsRef.current.add(proj.id);
+      try {
+        const existsInCloud = proj.mediaId ? await checkPublicMediaExists(proj.mediaId) : false;
+        if (existsInCloud) return;
+
+        const existingPub = proj.publicSongId
+          ? publicSongsRef.current.find((s) => s.id === proj.publicSongId)
+          : undefined;
+
+        if (!existingPub || existingPub.createdBy === user.uid) {
+          const latestBefore = projectsRef.current.find((item) => item.id === proj.id) || proj;
+          const linked = await shareProjectAsPublicSong(
+            latestBefore,
+            blob,
+            user.uid,
+            user.displayName || 'Creator'
+          );
+          const live = projectsRef.current.find((item) => item.id === proj.id) || latestBefore;
+          const patched: LyricProject = { ...live, ...linked, hasLocalAudio: true, updatedAt: Date.now() };
+          await saveLocalMediaBlob(patched.id, blob, linked.mediaMimeType || mimeType, linked.mediaId);
+          await saveCloudProject(user.uid, patched);
+          setProjects((curr) => curr.map((item) => (item.id === patched.id ? { ...item, ...linked, hasLocalAudio: true } : item)));
+        } else {
+          const backed = await uploadCloudMediaBlob(
+            blob,
+            proj.sourceFileName || `${proj.title || 'track'}.mp3`,
+            mimeType || proj.mediaMimeType,
+            proj.mediaId
+          );
+          const live = projectsRef.current.find((item) => item.id === proj.id) || proj;
+          const patched: LyricProject = {
+            ...live,
+            mediaId: backed.mediaId,
+            mediaMimeType: backed.mimeType,
+            hasLocalAudio: true,
+            updatedAt: Date.now(),
+          };
+          await saveLocalMediaBlob(patched.id, blob, backed.mimeType, backed.mediaId);
+          await saveCloudProject(user.uid, patched);
+          setProjects((curr) =>
+            curr.map((item) =>
+              item.id === patched.id
+                ? { ...item, mediaId: backed.mediaId, mediaMimeType: backed.mimeType, hasLocalAudio: true }
+                : item
+            )
+          );
+        }
+      } catch {
+        // Allow retry later if offline or transiently failing
+        audioHealedIdsRef.current.delete(proj.id);
+      }
+    },
+    [shareProjectAsPublicSong, user]
+  );
+
+  const loadProjectMedia = useCallback(
+    async (proj: LyricProject, forceReload = false): Promise<boolean> => {
+      if (!user) return false;
+      if (!forceReload && loadedMediaProjectRef.current === proj.id && audioElRef.current?.src && !audioElRef.current.error) {
+        return true;
+      }
+
+      const seq = ++mediaLoadSeqRef.current;
+      mediaAttemptedProjectRef.current = proj.id;
       isPlayingRef.current = false;
       setIsPlaying(false);
-      notifyTime(0);
+      setMediaStatus('loading');
+      setMediaErrorMsg(null);
+      if (forceReload) notifyTime(currentTimeRef.current);
+      else notifyTime(0);
 
-      if (activeProject.sourceType === 'demo') {
-        const demoWav = await generateDemoAmbientWav(activeProject.durationSec || 42);
-        if (!cancelled) await attachMediaBlob(activeProject.id, demoWav, false);
-        return;
+      if (proj.sourceType === 'demo') {
+        const demoWav = await generateDemoAmbientWav(proj.durationSec || 42);
+        if (seq !== mediaLoadSeqRef.current) return false;
+        return attachMediaBlob(proj.id, demoWav, false, 'audio/wav', 'demo.wav');
       }
 
-      const stored = await loadLocalMediaBlob(activeProject.id);
-      if (cancelled) return;
+      const stored = await loadLocalMediaBlob(proj.id, proj.mediaId);
+      if (seq !== mediaLoadSeqRef.current) return false;
       if (stored?.blob) {
-        await attachMediaBlob(
-          activeProject.id,
+        const attached = await attachMediaBlob(
+          proj.id,
           stored.blob,
-          activeProject.sourceType === 'video' && styleUsesVideoBackdrop(activeProject.style)
+          proj.sourceType === 'video' && styleUsesVideoBackdrop(proj.style),
+          stored.mimeType || proj.mediaMimeType,
+          proj.sourceFileName
         );
-      } else {
-        setHasLocalMedia(false);
-        playbackModeRef.current = 'clock';
-        loadedMediaProjectRef.current = activeProject.id;
-        if (audioElRef.current) {
-          audioElRef.current.pause();
-          audioElRef.current.removeAttribute('src');
+        void healServerMediaIfMissing(proj, stored.blob, stored.mimeType);
+        return attached;
+      }
+
+      // Cross-device / public song fallback: fetch shared media file and cache into IndexedDB
+      if (proj.mediaId) {
+        try {
+          const fetched = await fetchPublicMediaBlob(proj.mediaId);
+          if (seq !== mediaLoadSeqRef.current) return false;
+          await saveLocalMediaBlob(proj.id, fetched.blob, fetched.mimeType, proj.mediaId);
+          setStoredMediaIds((prev) => new Set(prev).add(proj.id));
+          return attachMediaBlob(
+            proj.id,
+            fetched.blob,
+            proj.sourceType === 'video' && styleUsesVideoBackdrop(proj.style),
+            fetched.mimeType,
+            proj.sourceFileName
+          );
+        } catch (err) {
+          if (seq !== mediaLoadSeqRef.current) return false;
+          const isMissing =
+            (err && typeof err === 'object' && 'status' in err && Number((err as { status?: number }).status) === 404) ||
+            /not found|404/i.test(err instanceof Error ? err.message : '');
+          setHasLocalMedia(false);
+          setMediaStatus(isMissing ? 'missing' : 'error');
+          setMediaErrorMsg(
+            isMissing
+              ? 'This older audio file is no longer on the server. Re-attach the file once to play and save it safely.'
+              : err instanceof Error
+                ? err.message
+                : 'Unable to load audio for this song.'
+          );
+          playbackModeRef.current = 'clock';
+          loadedMediaProjectRef.current = null;
+          activeMediaBlobRef.current = null;
+          if (audioElRef.current) {
+            audioElRef.current.pause();
+            audioElRef.current.removeAttribute('src');
+            audioElRef.current.load();
+          }
+          return false;
         }
       }
-    };
 
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeProject, attachMediaBlob, notifyTime]);
+      if (seq !== mediaLoadSeqRef.current) return false;
+      setHasLocalMedia(false);
+      setMediaStatus('missing');
+      setMediaErrorMsg('No audio file is attached to this project yet. Re-attach the audio to hear playback.');
+      playbackModeRef.current = 'clock';
+      loadedMediaProjectRef.current = null;
+      activeMediaBlobRef.current = null;
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+        audioElRef.current.removeAttribute('src');
+        audioElRef.current.load();
+      }
+      return false;
+    },
+    [attachMediaBlob, healServerMediaIfMissing, notifyTime, user]
+  );
+
+  useEffect(() => {
+    if (!user || !activeProject) return;
+    if (mediaAttemptedProjectRef.current === activeProject.id) {
+      return;
+    }
+    void loadProjectMedia(activeProject, false);
+  }, [activeProject?.id, user, loadProjectMedia, activeProject]);
 
   // Switching an already-loaded video project to a style that draws the video (e.g. ilham v1)
   // attaches the stored video to the hidden backdrop element without reloading the audio.
@@ -690,7 +1320,7 @@ export default function App() {
     const vid = backdropVideoRef.current;
     if (!vid || vid.getAttribute('src')) return;
     let cancelled = false;
-    void loadLocalMediaBlob(activeProject.id).then((stored) => {
+    void loadLocalMediaBlob(activeProject.id, activeProject.mediaId).then((stored) => {
       if (cancelled || !stored?.blob || !backdropVideoRef.current) return;
       if (activeVideoUrlRef.current) URL.revokeObjectURL(activeVideoUrlRef.current);
       const vUrl = URL.createObjectURL(stored.blob);
@@ -736,10 +1366,10 @@ export default function App() {
                 notifyTime(t);
                 lastNotifyMs = now;
               }
-            } else if (audio.readyState >= 3 && !audio.seeking) {
-              // Only fall back to clock if audio clock truly cannot advance for >1000ms despite buffered data
+            } else if (audio.readyState >= 4 && !audio.seeking) {
+              // Only fall back to clock if fully buffered audio genuinely refuses to advance
               if (audioStallStartMsRef.current === 0) audioStallStartMsRef.current = now;
-              else if (now - audioStallStartMsRef.current > 1000) {
+              else if (now - audioStallStartMsRef.current > 2500) {
                 playbackModeRef.current = 'clock';
                 lastClockMsRef.current = now;
               }
@@ -748,7 +1378,12 @@ export default function App() {
             if (vid && usesVideoBackdrop && Math.abs(vid.currentTime - t) > 0.3) {
               vid.currentTime = t;
             }
-          } else if (lastClockMsRef.current > 0 && now - lastClockMsRef.current > 900) {
+          } else if (
+            audio.readyState >= 3 &&
+            audio.networkState !== HTMLMediaElement.NETWORK_LOADING &&
+            lastClockMsRef.current > 0 &&
+            now - lastClockMsRef.current > 2200
+          ) {
             playbackModeRef.current = 'clock';
             lastClockMsRef.current = now;
           }
@@ -790,6 +1425,101 @@ export default function App() {
     }
   }, [volume, isMuted, playbackRate]);
 
+  const handleAudioDecodeError = useCallback(async () => {
+    const proj = activeProject;
+    const rawBlob = activeMediaBlobRef.current;
+    if (proj && rawBlob && !audioTranscodeAttemptedRef.current.has(proj.id)) {
+      audioTranscodeAttemptedRef.current.add(proj.id);
+      try {
+        setMediaStatus('loading');
+        setMediaErrorMsg('Optimizing audio format for playback…');
+        const wavBlob = await decodeBlobToPlayableWav(rawBlob);
+        await saveLocalMediaBlob(proj.id, wavBlob, 'audio/wav', proj.mediaId);
+        const ok = await attachMediaBlob(
+          proj.id,
+          wavBlob,
+          false,
+          'audio/wav',
+          proj.sourceFileName ? proj.sourceFileName.replace(/\.[^.]+$/, '.wav') : 'track.wav'
+        );
+        if (ok) {
+          showToast('Converted audio for smooth playback');
+          return;
+        }
+      } catch {
+        // fall through to visible error state
+      }
+    }
+    playbackModeRef.current = 'clock';
+    lastClockMsRef.current = performance.now();
+    setMediaStatus('error');
+    setMediaErrorMsg('Could not decode this audio format in your browser. Please re-attach an MP3, WAV, or M4A file.');
+    showToast('Audio could not be decoded — try re-attaching the file', 'error');
+  }, [activeProject, attachMediaBlob, showToast]);
+
+  const handleReattachAudioFile = useCallback(
+    async (file: File) => {
+      if (!user || !activeProject) return;
+      setReattachingAudio(true);
+      try {
+        const { blob: playableBlob, mimeType } = ensurePlayableBlob(file, file.type, file.name);
+        let finalBlob = playableBlob;
+        let finalMime = mimeType;
+
+        if (file.type.startsWith('video/')) {
+          const decoded = await extractAudioAndWaveform(file);
+          finalBlob = decoded.playbackWavBlob;
+          finalMime = 'audio/wav';
+        }
+
+        const savedLocal = await saveLocalMediaBlob(activeProject.id, finalBlob, finalMime, activeProject.mediaId);
+        if (!savedLocal) {
+          showToast('Warning: browser storage is full; audio may not persist offline.', 'error');
+        }
+        setStoredMediaIds((prev) => new Set(prev).add(activeProject.id));
+
+        let nextProject: LyricProject = {
+          ...activeProject,
+          sourceFileName: file.name,
+          hasLocalAudio: true,
+          mediaMimeType: finalMime,
+          updatedAt: Date.now(),
+        };
+
+        try {
+          const linked = await shareProjectAsPublicSong(
+            nextProject,
+            finalBlob,
+            user.uid,
+            user.displayName || 'Creator'
+          );
+          nextProject = { ...nextProject, ...linked };
+          await saveLocalMediaBlob(nextProject.id, finalBlob, linked.mediaMimeType, linked.mediaId);
+        } catch (uploadErr) {
+          console.warn('Re-attach server upload failed:', uploadErr);
+          showToast('Audio restored on this device (server upload will retry automatically).', 'error');
+        }
+
+        setProjects((curr) => curr.map((p) => (p.id === nextProject.id ? nextProject : p)));
+        await saveCloudProject(user.uid, nextProject).catch(() => undefined);
+        audioTranscodeAttemptedRef.current.delete(nextProject.id);
+        await attachMediaBlob(
+          nextProject.id,
+          finalBlob,
+          nextProject.sourceType === 'video' && styleUsesVideoBackdrop(nextProject.style),
+          nextProject.mediaMimeType,
+          file.name
+        );
+        showToast(`Audio re-attached and saved for "${nextProject.title}"`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not read that audio file.', 'error');
+      } finally {
+        setReattachingAudio(false);
+      }
+    },
+    [activeProject, attachMediaBlob, shareProjectAsPublicSong, showToast, user]
+  );
+
   const handleTogglePlay = useCallback(async () => {
     if (isPlayingRef.current) {
       audioElRef.current?.pause();
@@ -804,12 +1534,21 @@ export default function App() {
       notifyTime(0);
     }
 
+    // Attempt recovery reload if active project has no usable audio element src yet
+    if (
+      activeProject &&
+      (!audioElRef.current?.src || audioElRef.current.error) &&
+      (activeProject.sourceType === 'demo' || hasLocalMedia || activeProject.mediaId)
+    ) {
+      await loadProjectMedia(activeProject, true);
+    }
+
     const audio = audioElRef.current;
     const canTryAudio = Boolean(audio && audio.src && !audio.error);
 
     if (canTryAudio && audio) {
       audio.muted = isMutedRef.current;
-      audio.volume = isMutedRef.current ? 0 : volumeRef.current;
+      audio.volume = isMutedRef.current ? 0 : Math.max(0.01, volumeRef.current || 0.85);
       audio.playbackRate = playbackRateRef.current;
 
       try {
@@ -827,24 +1566,48 @@ export default function App() {
       isPlayingRef.current = true;
       setIsPlaying(true);
 
-      try {
-        await audio.play();
-        if (usesVideoBackdrop && backdropVideoRef.current?.src) {
-          backdropVideoRef.current.currentTime = audio.currentTime;
-          void backdropVideoRef.current.play().catch(() => undefined);
+      const attemptPlay = async (retried = false): Promise<void> => {
+        try {
+          await audio.play();
+          if (usesVideoBackdrop && backdropVideoRef.current?.src) {
+            backdropVideoRef.current.currentTime = audio.currentTime;
+            void backdropVideoRef.current.play().catch(() => undefined);
+          }
+        } catch (playErr) {
+          const errName = (playErr as Error)?.name || '';
+          if (errName === 'AbortError' && !retried) {
+            await new Promise((r) => setTimeout(r, 80));
+            return attemptPlay(true);
+          }
+          if (errName === 'NotAllowedError') {
+            isPlayingRef.current = false;
+            setIsPlaying(false);
+            showToast('Click Play again to allow audio playback.', 'error');
+            return;
+          }
+          if (errName === 'NotSupportedError') {
+            await handleAudioDecodeError();
+            return;
+          }
+          playbackModeRef.current = 'clock';
+          lastClockMsRef.current = performance.now();
+          showToast('Audio playback paused unexpectedly. Try pressing Play again or re-attach audio.', 'error');
         }
-      } catch {
-        playbackModeRef.current = 'clock';
-        lastClockMsRef.current = performance.now();
-      }
+      };
+
+      await attemptPlay(false);
       return;
+    }
+
+    if (activeProject && activeProject.sourceType !== 'demo' && !hasLocalMedia) {
+      showToast('No audio attached to this track — use Re-attach audio to hear sound.', 'error');
     }
 
     playbackModeRef.current = 'clock';
     lastClockMsRef.current = performance.now();
     isPlayingRef.current = true;
     setIsPlaying(true);
-  }, [usesVideoBackdrop, notifyTime]);
+  }, [activeProject, handleAudioDecodeError, hasLocalMedia, loadProjectMedia, notifyTime, showToast, usesVideoBackdrop]);
 
   const handleSeek = useCallback((timeSec: number, commitAudio = true) => {
     const safe = clamp(timeSec, 0, Math.max(0.5, durationSecRef.current || 1));
@@ -876,19 +1639,33 @@ export default function App() {
     setIsPlaying(false);
   }, []);
 
-  // Mutators with timestamp updates
+  // Mutators with timestamp updates + automatic per-project cloud save (never cancelled on project switch)
   const updateActiveProject = useCallback(
     (updater: (prev: LyricProject) => LyricProject) => {
+      const targetId = activeProjectIdRef.current;
+      if (!targetId) return;
+      dirtyProjectIdsRef.current.add(targetId);
       setProjects((list) =>
         list.map((p) => {
-          if (p.id !== activeProjectId) return p;
+          if (p.id !== targetId) return p;
           const next = updater(p);
           return { ...next, updatedAt: Date.now() };
         })
       );
     },
-    [activeProjectId]
+    []
   );
+
+  // Flush dirty project ids into per-project debounced cloud saves after React commits state
+  useEffect(() => {
+    if (!authReady || !user || dirtyProjectIdsRef.current.size === 0) return;
+    const ids = Array.from(dirtyProjectIdsRef.current);
+    dirtyProjectIdsRef.current.clear();
+    for (const id of ids) {
+      const proj = projects.find((p) => p.id === id);
+      if (proj) scheduleCloudProjectSave(proj);
+    }
+  }, [projects, authReady, user, scheduleCloudProjectSave]);
 
   const pushHistory = useCallback((snapshot?: LyricLine[]) => {
     const base = snapshot || activeProject?.lyrics;
@@ -980,6 +1757,7 @@ export default function App() {
 
   const handleClearAllLines = useCallback(() => {
     if (!activeProject || activeProject.lyrics.length === 0) return;
+    clearedProjectIdsRef.current.add(activeProject.id);
     pushHistory();
     updateActiveProject((p) => ({ ...p, lyrics: [] }));
     setSelectedLineId(null);
@@ -1204,91 +1982,471 @@ export default function App() {
 
   const handleProjectCreated = useCallback(
     async (newProject: LyricProject, mediaBlob: Blob, rawVideoFile?: File) => {
-      const normalizedProject = normalizeProjectStyles({
-        ...newProject,
-        ownerId: user?.uid || newProject.ownerId || 'local',
-        styleSettings: newProject.styleSettings ?? {},
-      }) as LyricProject;
-      await saveLocalMediaBlob(normalizedProject.id, rawVideoFile || mediaBlob, (rawVideoFile || mediaBlob).type);
-      setStoredMediaIds((prev) => new Set(prev).add(normalizedProject.id));
-      loadedMediaProjectRef.current = normalizedProject.id;
+      if (!user) {
+        throw new Error('Sign in with Google first to save and publish songs.');
+      }
+      clearedProjectIdsRef.current.delete(newProject.id);
+      const normalizedProject = normalizeLocalLoadedProject(
+        {
+          ...newProject,
+          ownerId: user.uid,
+          styleSettings: newProject.styleSettings ?? {},
+        },
+        user.uid
+      );
+      const rawBlob = rawVideoFile || mediaBlob;
+      const normalizedMedia = ensurePlayableBlob(
+        rawBlob,
+        rawBlob.type || normalizedProject.mediaMimeType,
+        normalizedProject.sourceFileName
+      );
+      const storedBlob = normalizedMedia.blob;
+      const savedLocally = await saveLocalMediaBlob(
+        normalizedProject.id,
+        storedBlob,
+        normalizedMedia.mimeType
+      ).catch(() => false);
+      if (!savedLocally) {
+        showToast('Browser storage is full — keeping audio in memory for this session.', 'error');
+      } else {
+        setStoredMediaIds((prev) => new Set(prev).add(normalizedProject.id));
+      }
+
+      const initialProject: LyricProject = {
+        ...normalizedProject,
+        hasLocalAudio: savedLocally,
+        mediaMimeType: normalizedMedia.mimeType,
+      };
+
+      // Open the Studio IMMEDIATELY so the user sees the video & synced lyrics right away
       isPlayingRef.current = false;
       setIsPlaying(false);
-      notifyTime(0);
-
+      const firstLine = initialProject.lyrics[0];
+      const initialPreviewTime = firstLine
+        ? firstLine.start > 0.4 && firstLine.start < Math.max(1, initialProject.durationSec - 0.5)
+          ? Math.min(firstLine.end, firstLine.start + 0.08)
+          : firstLine.start
+        : 0;
       const nextList = [
-        normalizedProject,
+        initialProject,
         ...projectsRef.current.filter(
           (p) => !(p.id === 'project_untitled' && p.sourceType === 'demo' && p.lyrics.length === 0)
         ),
       ];
       setProjects(nextList);
-      setActiveProjectId(normalizedProject.id);
-      setSelectedLineId(normalizedProject.lyrics[0]?.id || null);
+      setActiveProjectId(initialProject.id);
+      setSelectedLineId(firstLine?.id || null);
+      activeLyricsRef.current = initialProject.lyrics;
+      activeOffsetMsRef.current = initialProject.timingOffsetMs;
+      durationSecRef.current = computeEffectiveDurationSec(initialProject.durationSec, initialProject.lyrics) || 42;
       setHistory([]);
       setRedoStack([]);
       setSection('studio');
       setInspectorTab('lyrics');
-      writeLocalProjectsSnapshot(nextList, normalizedProject.id);
+      notifyTime(initialPreviewTime);
+      writeLocalProjectsSnapshot(nextList, initialProject.id, user.uid);
 
-      await attachMediaBlob(normalizedProject.id, rawVideoFile || mediaBlob, Boolean(rawVideoFile));
+      mediaAttemptedProjectRef.current = initialProject.id;
+      await attachMediaBlob(
+        initialProject.id,
+        storedBlob,
+        Boolean(rawVideoFile),
+        initialProject.mediaMimeType,
+        initialProject.sourceFileName
+      );
 
-      if (user) {
-        setSyncState('saving');
+      showToast(
+        initialProject.lyrics.length > 0
+          ? `"${initialProject.title}" ready — ${initialProject.lyrics.length} synced lines`
+          : `"${initialProject.title}" opened in Studio`
+      );
+
+      // Persist project & permanent cloud audio in the background (never blocks Studio view)
+      setSyncState('saving');
+      void (async () => {
+        let projectForCloud = initialProject;
         try {
-          await saveCloudProject(user.uid, normalizedProject);
-          lastSavedStampRef.current = `${normalizedProject.id}:${normalizedProject.updatedAt}`;
+          const linked = await shareProjectAsPublicSong(
+            projectForCloud,
+            storedBlob,
+            user.uid,
+            user.displayName || 'Creator'
+          );
+          const live = projectsRef.current.find((p) => p.id === initialProject.id) || projectForCloud;
+          projectForCloud = { ...live, ...linked };
+          await saveLocalMediaBlob(projectForCloud.id, storedBlob, linked.mediaMimeType, linked.mediaId).catch(() => undefined);
+          setProjects((curr) =>
+            curr.map((item) => (item.id === projectForCloud.id ? { ...item, ...linked } : item))
+          );
+        } catch (err) {
+          console.warn('Background public song upload skipped:', err);
+        }
+        try {
+          const live = projectsRef.current.find((p) => p.id === initialProject.id) || projectForCloud;
+          await saveCloudProject(user.uid, live);
+          lastSavedStampRef.current = `${live.id}:${live.updatedAt}`;
           setSyncState('saved');
+          if (live.publicSongId) {
+            showToast(`"${live.title}" saved permanently to cloud`);
+          }
         } catch {
           setSyncState('error');
         }
-      }
-
-      showToast(`"${normalizedProject.title}" ready with ${normalizedProject.lyrics.length} synced lines`);
+      })();
     },
-    [attachMediaBlob, notifyTime, showToast, user, writeLocalProjectsSnapshot]
+    [attachMediaBlob, notifyTime, shareProjectAsPublicSong, showToast, user, writeLocalProjectsSnapshot]
   );
 
   const handleSaveProjectNow = useCallback(async () => {
-    if (!activeProject) return;
+    if (!activeProject || !user) return;
     const now = Date.now();
     const updatedProj: LyricProject = {
       ...activeProject,
-      ownerId: user?.uid || activeProject.ownerId || 'local',
+      ownerId: user.uid,
       updatedAt: now,
     };
+    const pendingTimer = projectSaveTimersRef.current.get(updatedProj.id);
+    if (pendingTimer) {
+      window.clearTimeout(pendingTimer);
+      projectSaveTimersRef.current.delete(updatedProj.id);
+    }
+    pendingProjectSavesRef.current.delete(updatedProj.id);
     const nextList = projectsRef.current.map((p) => (p.id === updatedProj.id ? updatedProj : p));
     setProjects(nextList);
-    writeLocalProjectsSnapshot(nextList, updatedProj.id);
+    writeLocalProjectsSnapshot(nextList, updatedProj.id, user.uid);
 
-    if (user) {
-      setSyncState('saving');
-      try {
-        await saveCloudProject(user.uid, updatedProj);
-        lastSavedStampRef.current = `${updatedProj.id}:${updatedProj.updatedAt}`;
-        setSyncState('saved');
-        setJustSavedFlash(true);
-        window.setTimeout(() => setJustSavedFlash(false), 1800);
-        showToast('Project saved & synced to cloud');
-      } catch {
-        setSyncState('error');
-        showToast('Saved locally — cloud sync paused', 'error');
+    setSyncState('saving');
+    try {
+      let projectToSave = updatedProj;
+      // Ensure non-demo project audio is permanently backed up in Firestore Cloud Media when saving
+      if (projectToSave.sourceType !== 'demo') {
+        const localStored = await loadLocalMediaBlob(projectToSave.id, projectToSave.mediaId);
+        const alreadyInCloud = projectToSave.mediaId
+          ? await checkCloudMediaReady(projectToSave.mediaId)
+          : false;
+        if (localStored?.blob && !alreadyInCloud) {
+          const backed = await uploadCloudMediaBlob(
+            localStored.blob,
+            projectToSave.sourceFileName || `${projectToSave.title || 'track'}.mp3`,
+            localStored.mimeType || projectToSave.mediaMimeType,
+            projectToSave.mediaId
+          );
+          projectToSave = {
+            ...projectToSave,
+            mediaId: backed.mediaId,
+            mediaMimeType: backed.mimeType,
+            hasLocalAudio: true,
+          };
+          await saveLocalMediaBlob(projectToSave.id, localStored.blob, backed.mimeType, backed.mediaId);
+          setProjects((curr) => curr.map((p) => (p.id === projectToSave.id ? projectToSave : p)));
+        }
       }
-    } else {
+
+      await saveCloudProject(user.uid, projectToSave);
+      // If current user owns the linked PublicSong, sync lyrics/metadata edits without touching visual settings
+      if (projectToSave.publicSongId && projectToSave.mediaId && projectToSave.sourceType !== 'demo') {
+        const ownedPublic = publicSongsRef.current.find(
+          (s) => s.id === projectToSave.publicSongId && s.createdBy === user.uid
+        );
+        if (ownedPublic) {
+          const safePublicLyrics =
+            projectToSave.lyrics.length > 0
+              ? projectToSave.lyrics
+              : ownedPublic.lyrics;
+          await publishPublicSong(user.uid, {
+            ...ownedPublic,
+            title: projectToSave.title,
+            artist: projectToSave.artist,
+            album: projectToSave.album,
+            genre: projectToSave.genre,
+            language: projectToSave.language,
+            mood: projectToSave.mood,
+            bpm: projectToSave.bpm,
+            mediaId: projectToSave.mediaId,
+            mediaMimeType: projectToSave.mediaMimeType || ownedPublic.mediaMimeType,
+            lyrics: safePublicLyrics,
+            waveformPeaks: projectToSave.waveformPeaks?.length ? projectToSave.waveformPeaks : ownedPublic.waveformPeaks,
+          }).catch(() => undefined);
+        }
+      }
+      lastSavedStampRef.current = `${projectToSave.id}:${projectToSave.updatedAt}`;
+      setSyncState('saved');
       setJustSavedFlash(true);
       window.setTimeout(() => setJustSavedFlash(false), 1800);
-      showToast('Project saved locally — sign in with Google to sync across devices');
+      showToast('Project & audio saved permanently to cloud');
+    } catch (err) {
+      setSyncState('error');
+      const msg = err instanceof Error ? err.message : '';
+      showToast(
+        msg && !/permission|insufficient/i.test(msg)
+          ? `Saved locally — ${msg.slice(0, 80)}`
+          : 'Saved locally — cloud sync paused',
+        'error'
+      );
     }
   }, [activeProject, showToast, user, writeLocalProjectsSnapshot]);
+
+  // Saved Style Presets CRUD (all styles, permanent per logged-in Google account)
+  const handleSaveNewStylePreset = useCallback(
+    async (name: string): Promise<boolean> => {
+      if (!user || !activeProject) return false;
+      const trimmed = name.trim().slice(0, 80);
+      if (!trimmed) return false;
+      const now = Date.now();
+      const styleId = activeProject.style.animationStyle || 'kinetic-flip';
+      const newPreset: SavedStylePreset = {
+        id: createSafeId('preset'),
+        ownerId: user.uid,
+        name: trimmed,
+        styleId,
+        aspectRatio: activeProject.aspectRatio,
+        style: cleanStyleForCloudMap({
+          ...presetDefaults(styleId),
+          ...activeProject.style,
+          animationStyle: styleId,
+        }),
+        createdAt: now,
+        updatedAt: now,
+      };
+      setPresetBusyId('new');
+      try {
+        await saveCloudStylePreset(user.uid, newPreset);
+        const nextList = [newPreset, ...stylePresetsRef.current.filter((p) => p.id !== newPreset.id)];
+        setStylePresets(nextList);
+        writeLocalPresetsSnapshot(nextList, user.uid);
+        setActivePresetId(newPreset.id);
+        showToast(`Saved preset "${newPreset.name}" to your account`);
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not save preset to cloud.', 'error');
+        return false;
+      } finally {
+        setPresetBusyId(null);
+      }
+    },
+    [activeProject, showToast, user, writeLocalPresetsSnapshot]
+  );
+
+  const handleUpdateStylePreset = useCallback(
+    async (presetId: string, newName?: string): Promise<boolean> => {
+      if (!user || !activeProject) return false;
+      const existing = stylePresetsRef.current.find((p) => p.id === presetId);
+      if (!existing) return false;
+      const isRenameOnly = typeof newName === 'string';
+      const styleId = isRenameOnly ? existing.styleId : activeProject.style.animationStyle || 'kinetic-flip';
+      const updatedPreset: SavedStylePreset = {
+        ...existing,
+        name: (isRenameOnly ? newName : existing.name).trim().slice(0, 80) || existing.name,
+        styleId,
+        aspectRatio: isRenameOnly ? existing.aspectRatio : activeProject.aspectRatio,
+        style: isRenameOnly
+          ? existing.style
+          : cleanStyleForCloudMap({
+              ...presetDefaults(styleId),
+              ...activeProject.style,
+              animationStyle: styleId,
+            }),
+        updatedAt: Date.now(),
+      };
+      setPresetBusyId(presetId);
+      try {
+        await saveCloudStylePreset(user.uid, updatedPreset);
+        const nextList = stylePresetsRef.current
+          .map((p) => (p.id === presetId ? updatedPreset : p))
+          .sort((a, b) => b.updatedAt - a.updatedAt);
+        setStylePresets(nextList);
+        writeLocalPresetsSnapshot(nextList, user.uid);
+        setActivePresetId(presetId);
+        showToast(
+          isRenameOnly
+            ? `Renamed preset to "${updatedPreset.name}"`
+            : `Updated preset "${updatedPreset.name}"`
+        );
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not update preset.', 'error');
+        return false;
+      } finally {
+        setPresetBusyId(null);
+      }
+    },
+    [activeProject, showToast, user, writeLocalPresetsSnapshot]
+  );
+
+  const handleLoadStylePreset = useCallback(
+    (preset: SavedStylePreset) => {
+      if (!activeProject) return;
+      const loadedStyle: LyricStyleConfig = {
+        ...presetDefaults(preset.styleId),
+        ...preset.style,
+        animationStyle: preset.styleId,
+        aspectRatio: preset.aspectRatio,
+      };
+      updateActiveProject((p) => {
+        const switched = switchProjectStyle(p, preset.styleId);
+        return {
+          ...switched,
+          aspectRatio: preset.aspectRatio || switched.aspectRatio,
+          style: loadedStyle,
+        };
+      });
+      queueDefaultStyleSync();
+      setActivePresetId(preset.id);
+      showToast(`Loaded preset "${preset.name}"`);
+    },
+    [activeProject, queueDefaultStyleSync, showToast, updateActiveProject]
+  );
+
+  const handleDeleteStylePreset = useCallback(
+    async (presetId: string) => {
+      if (!user) return;
+      setPresetBusyId(presetId);
+      try {
+        await deleteCloudStylePreset(user.uid, presetId);
+        const nextList = stylePresetsRef.current.filter((p) => p.id !== presetId);
+        setStylePresets(nextList);
+        writeLocalPresetsSnapshot(nextList, user.uid);
+        if (activePresetId === presetId) setActivePresetId(null);
+        showToast('Preset deleted');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not delete preset.', 'error');
+      } finally {
+        setPresetBusyId(null);
+      }
+    },
+    [activePresetId, showToast, user, writeLocalPresetsSnapshot]
+  );
+
+  // Open any Public Song with the logged-in user's own private settings
+  const handleOpenPublicSong = useCallback(
+    async (song: PublicSong) => {
+      if (!user) return;
+      setLoadingPublicSongId(song.id);
+      try {
+        const existingUserProject = projectsRef.current.find((p) => p.publicSongId === song.id);
+        let targetProject = existingUserProject
+          ? normalizeLocalLoadedProject(existingUserProject)
+          : createProjectFromPublicSong(song, user.uid, prefsRef.current);
+
+        let restoredLyrics = false;
+        if (existingUserProject && !clearedProjectIdsRef.current.has(targetProject.id)) {
+          const { project: recovered, restored } = restoreProjectLyricsIfMissing(targetProject, [song]);
+          if (restored) {
+            targetProject = recovered;
+            restoredLyrics = true;
+          }
+        }
+
+        // Ensure song audio is downloaded & cached locally on this device
+        const existingMedia = await loadLocalMediaBlob(targetProject.id, song.mediaId);
+        let mediaBlob = existingMedia?.blob || null;
+        let mediaMime = existingMedia?.mimeType || song.mediaMimeType;
+        if (!mediaBlob && song.mediaId) {
+          const downloaded = await fetchPublicMediaBlob(song.mediaId);
+          mediaBlob = downloaded.blob;
+          mediaMime = downloaded.mimeType;
+          await saveLocalMediaBlob(targetProject.id, mediaBlob, mediaMime, song.mediaId);
+          setStoredMediaIds((prev) => new Set(prev).add(targetProject.id));
+        }
+
+        if (!existingUserProject) {
+          targetProject = { ...targetProject, hasLocalAudio: Boolean(mediaBlob), mediaMimeType: mediaMime };
+          await saveCloudProject(user.uid, targetProject);
+          const nextList = [targetProject, ...projectsRef.current];
+          setProjects(nextList);
+          writeLocalProjectsSnapshot(nextList, targetProject.id, user.uid);
+        } else if (restoredLyrics) {
+          targetProject = { ...targetProject, hasLocalAudio: Boolean(mediaBlob) || targetProject.hasLocalAudio };
+          const nextList = projectsRef.current.map((p) => (p.id === targetProject.id ? targetProject : p));
+          setProjects(nextList);
+          writeLocalProjectsSnapshot(nextList, targetProject.id, user.uid);
+          void saveCloudProject(user.uid, targetProject).catch(() => undefined);
+        }
+
+        loadedMediaProjectRef.current = null;
+        mediaAttemptedProjectRef.current = mediaBlob ? targetProject.id : null;
+        setActiveProjectId(targetProject.id);
+        setSelectedLineId(targetProject.lyrics[0]?.id || null);
+        setHistory([]);
+        setRedoStack([]);
+        setSection('studio');
+
+        if (mediaBlob) {
+          await attachMediaBlob(
+            targetProject.id,
+            mediaBlob,
+            targetProject.sourceType === 'video' && styleUsesVideoBackdrop(targetProject.style),
+            mediaMime,
+            song.sourceFileName
+          );
+        }
+
+        showToast(
+          existingUserProject
+            ? `Opened your edit for "${song.title}"`
+            : `Opened "${song.title}" with your own settings`
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Unable to open public song audio.', 'error');
+      } finally {
+        setLoadingPublicSongId(null);
+      }
+    },
+    [attachMediaBlob, showToast, user, writeLocalProjectsSnapshot]
+  );
+
+  const handlePublishProjectToPublic = useCallback(
+    async (projectId: string) => {
+      if (!user) return;
+      const target = projectsRef.current.find((p) => p.id === projectId);
+      if (!target || target.sourceType === 'demo') return;
+      setPublishingProjectId(projectId);
+      try {
+        const stored = await loadLocalMediaBlob(target.id, target.mediaId);
+        if (!stored?.blob) {
+          throw new Error('Local audio is not on this device yet.');
+        }
+        const linked = await shareProjectAsPublicSong(target, stored.blob, user.uid, user.displayName || 'Creator');
+        const updated: LyricProject = { ...target, ...linked, updatedAt: Date.now() };
+        await saveCloudProject(user.uid, updated);
+        setProjects((curr) => curr.map((p) => (p.id === updated.id ? updated : p)));
+        showToast(`Published "${target.title}" to Public Songs`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Unable to share song publicly.', 'error');
+      } finally {
+        setPublishingProjectId(null);
+      }
+    },
+    [shareProjectAsPublicSong, showToast, user]
+  );
+
+  const handleDeletePublicSong = useCallback(
+    async (songId: string) => {
+      if (!user) return;
+      try {
+        await deletePublicSong(songId);
+        setPublicSongs((prev) => prev.filter((s) => s.id !== songId));
+        showToast('Removed from Public Songs');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not remove public song.', 'error');
+      }
+    },
+    [showToast, user]
+  );
 
   const handleRefineWithAi = useCallback(async () => {
     if (!activeProject || activeProject.lyrics.length === 0) return;
     setIsRefining(true);
     try {
-      const stored = await loadLocalMediaBlob(activeProject.id);
+      const stored = await loadLocalMediaBlob(activeProject.id, activeProject.mediaId);
       let audioBlob: Blob | null = stored?.blob || null;
       if (!audioBlob && activeProject.sourceType === 'demo') {
         audioBlob = await generateDemoAmbientWav(activeProject.durationSec);
+      }
+      if (!audioBlob && activeProject.mediaId) {
+        const downloaded = await fetchPublicMediaBlob(activeProject.mediaId);
+        audioBlob = downloaded.blob;
+        await saveLocalMediaBlob(activeProject.id, audioBlob, downloaded.mimeType);
       }
       if (!audioBlob) {
         throw new Error('Original audio is not stored locally in this browser.');
@@ -1365,7 +2523,9 @@ export default function App() {
       }
 
       pushHistory();
-      const aligned = normalizeLyricLines(payload.result.lines, activeProject.durationSec);
+      const effectiveDur = computeEffectiveDurationSec(activeProject.durationSec, activeProject.lyrics);
+      const aligned = normalizeLyricLines(payload.result.lines, effectiveDur);
+      if (aligned.length > 0) clearedProjectIdsRef.current.delete(activeProject.id);
       updateActiveProject((p) => ({ ...p, lyrics: aligned }));
       showToast('Re-synced lyrics with AI precision');
     } catch (err) {
@@ -1404,35 +2564,42 @@ export default function App() {
 
   const handleDeleteProject = useCallback(
     async (id: string) => {
+      if (!user) return;
       const remaining = projects.filter((p) => p.id !== id);
       if (remaining.length === 0) {
-        const fresh = createDemoProject(user?.uid || 'local');
+        const fresh = createDemoProject(user.uid);
         setProjects([fresh]);
         setActiveProjectId(fresh.id);
+        writeLocalProjectsSnapshot([fresh], fresh.id, user.uid);
       } else {
         setProjects(remaining);
+        const nextActive = activeProjectId === id ? remaining[0].id : activeProjectId;
         if (activeProjectId === id) {
           setActiveProjectId(remaining[0].id);
         }
+        writeLocalProjectsSnapshot(remaining, nextActive, user.uid);
       }
       await deleteLocalMediaBlob(id);
-      if (user) {
-        await deleteCloudProject(user.uid, id).catch(() => undefined);
-      }
+      await deleteCloudProject(user.uid, id).catch(() => undefined);
       showToast('Project deleted');
     },
-    [activeProjectId, projects, showToast, user]
+    [activeProjectId, projects, showToast, user, writeLocalProjectsSnapshot]
   );
 
   const handleSignIn = useCallback(async () => {
+    setSigningIn(true);
+    setAuthError(null);
     try {
       await signInWithGoogle();
-      showToast('Signed in with Google — cloud auto-save active');
+      showToast('Signed in with Google — studio unlocked');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Sign-in cancelled.';
       if (!/popup-closed-by-user/i.test(msg)) {
+        setAuthError(msg);
         showToast(msg, 'error');
       }
+    } finally {
+      setSigningIn(false);
     }
   }, [showToast]);
 
@@ -1464,6 +2631,7 @@ export default function App() {
 
   // Global keyboard shortcuts
   useEffect(() => {
+    if (!user) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isEditingText =
@@ -1516,15 +2684,16 @@ export default function App() {
     section,
     selectedLineId,
     showToast,
+    user,
   ]);
 
   const syncLabel = !user
     ? 'Local save'
     : syncState === 'saving'
-      ? 'Saving…'
+      ? 'Auto-saving…'
       : syncState === 'error'
         ? 'Sync paused'
-        : 'Saved to cloud';
+        : 'Auto-saved';
 
   const isDesktopLayout = useIsDesktopLayout();
   const currentThemeMeta = THEMES.find((t) => t.id === preferences.theme) || THEMES[0];
@@ -1564,13 +2733,42 @@ export default function App() {
         onOpenImport={handleOpenImport}
         onRefineWithAi={handleTriggerRefine}
         onCommitHistory={handleCommitHistory}
+        stylePresets={stylePresets}
+        activePresetId={activePresetId}
+        presetBusyId={presetBusyId}
+        onSaveNewStylePreset={handleSaveNewStylePreset}
+        onUpdateStylePreset={handleUpdateStylePreset}
+        onLoadStylePreset={handleLoadStylePreset}
+        onDeleteStylePreset={handleDeleteStylePreset}
         className={className}
       />
     ) : null;
 
   const renderTransport = () =>
     activeProject ? (
-      <div className="h-12 px-3 lg:px-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 lg:gap-4 shrink-0">
+      <div className="shrink-0">
+        {(mediaStatus === 'missing' || mediaStatus === 'error') && (
+          <div
+            role="alert"
+            className="px-3 lg:px-5 py-2 border-t border-[var(--danger)]/40 bg-[var(--bg-surface-raised)] flex items-center justify-between gap-3 text-xs"
+          >
+            <div className="flex items-center gap-2 min-w-0 text-[var(--text-primary)]">
+              <AlertTriangle className="w-3.5 h-3.5 text-[var(--danger)] shrink-0" />
+              <span className="truncate">
+                {mediaErrorMsg || 'Audio file is missing for this project.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={reattachingAudio}
+              onClick={() => reattachInputRef.current?.click()}
+              className="px-2.5 py-1 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] font-medium whitespace-nowrap shrink-0 hover:opacity-90 disabled:opacity-60"
+            >
+              {reattachingAudio ? 'Saving…' : 'Re-attach audio'}
+            </button>
+          </div>
+        )}
+        <div className="h-12 px-3 lg:px-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 lg:gap-4 shrink-0">
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
@@ -1641,6 +2839,7 @@ export default function App() {
             />
           </div>
         </div>
+        </div>
       </div>
     ) : null;
 
@@ -1661,116 +2860,211 @@ export default function App() {
 
   return (
     <div className="app-shell w-full flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Hidden native media elements (zero AudioContext hijacking for rock-solid sound) */}
-      <audio
-        ref={audioElRef}
-        preload="auto"
-        onPlaying={() => {
-          if (isPlayingRef.current) {
-            playbackModeRef.current = 'audio';
-            audioStallStartMsRef.current = 0;
-          }
-        }}
-        onTimeUpdate={(e) => {
-          const el = e.currentTarget;
-          if (isPlayingRef.current && !el.paused && playbackModeRef.current !== 'audio') {
-            playbackModeRef.current = 'audio';
-            audioStallStartMsRef.current = 0;
-          }
-        }}
-        onEnded={() => {
-          isPlayingRef.current = false;
-          setIsPlaying(false);
-          backdropVideoRef.current?.pause();
-        }}
-        onError={() => {
-          playbackModeRef.current = 'clock';
-          lastClockMsRef.current = performance.now();
-        }}
-        className="hidden"
-      />
-      <video ref={backdropVideoRef} muted playsInline loop className="hidden" />
-
-      {/* Top Bar Contract: 3 clean zones separated by gap-8 */}
-      <header className="h-12 lg:h-14 px-3 sm:px-5 max-lg:pt-[env(safe-area-inset-top)] max-lg:box-content border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3 sm:gap-8 shrink-0">
-        {/* Zone 1: Single-line brand wordmark */}
-        <a
-          href="#studio"
-          onClick={(e) => {
-            e.preventDefault();
-            setSection('studio');
-          }}
-          className="text-base sm:text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0"
-        >
-          Cadence
-        </a>
-
-        {/* Zone 2: 4 concise single-line nav links */}
-        <nav aria-label="Primary navigation" className="flex items-center gap-1 sm:gap-6 h-full min-w-0 overflow-x-auto no-scrollbar">
-          {NAV_ITEMS.map((item) => {
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-current={active ? 'page' : undefined}
-                aria-label={item.label}
-                title={item.label}
-                onClick={() => setSection(item.id)}
-                className={`h-full relative px-2 sm:px-0 text-sm font-medium transition-colors whitespace-nowrap shrink-0 inline-flex items-center ${
-                  active
-                    ? 'text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-                }`}
-              >
-                <item.Icon className="w-[18px] h-[18px] sm:hidden" aria-hidden="true" />
-                <span className="hidden sm:inline">{item.label}</span>
-                {active && (
-                  <span className="absolute bottom-0 inset-x-0 h-[2px] bg-[var(--accent)]" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Zone 3: 1 primary action (Google sign-in or avatar trigger) */}
-        <div className="flex items-center shrink-0">
-          {user ? (
-            <button
-              type="button"
-              onClick={() => setSection('settings')}
-              className="flex items-center gap-2 py-1 px-2 rounded-md hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
-              aria-label="Open account and theme settings"
-            >
-              {user.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName || 'Account'}
-                  referrerPolicy="no-referrer"
-                  className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)]"
-                />
-              ) : (
-                <span className="w-6 h-6 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold flex items-center justify-center">
-                  {(user.displayName || user.email || 'U')[0].toUpperCase()}
+      {!authReady ? (
+        <main className="flex-1 flex flex-col items-center justify-center px-6 py-12">
+          <div className="flex flex-col items-center gap-3 text-center">
+            <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
+            <p className="text-sm font-medium text-[var(--text-primary)]">Checking your account…</p>
+          </div>
+        </main>
+      ) : !user ? (
+        <main className="flex-1 overflow-y-auto flex items-center justify-center px-4 py-8 bg-[radial-gradient(ellipse_at_top,var(--bg-surface)_0%,var(--bg-canvas)_75%)]">
+          <section
+            aria-label="Sign in required"
+            className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-2xl space-y-6"
+          >
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                  Cadence
                 </span>
-              )}
-              <span className="text-xs font-medium text-[var(--text-primary)] hidden sm:inline">
-                {user.displayName?.split(' ')[0] || 'Account'}
-              </span>
-            </button>
-          ) : (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                  <Lock className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Account required
+                </span>
+              </div>
+              <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+                Sign in to open the studio
+              </h1>
+              <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                Your projects, custom style presets, and audio edits sync permanently to your Google account across every device.
+              </p>
+            </div>
+
+            <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)] p-4">
+              <div className="flex items-start gap-3">
+                <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-semibold text-[var(--text-primary)]">Saved style presets for all 5 styles</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Create, update, rename, load, and delete your own presets permanently on your account.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <Globe className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-semibold text-[var(--text-primary)]">Public song library, your own settings</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Browse uploaded songs from any device and edit each track with your own private styling.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {authError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-[var(--danger)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs text-[var(--danger)]"
+              >
+                {authError}
+              </div>
+            )}
+
             <button
               type="button"
-              onClick={handleSignIn}
-              aria-label="Sign in with Google"
-              className="px-3 sm:px-4 py-1.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+              disabled={signingIn}
+              onClick={() => void handleSignIn()}
+              aria-label="Continue with Google"
+              className="w-full h-11 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-sm font-semibold hover:opacity-90 disabled:opacity-60 transition-opacity flex items-center justify-center gap-2"
             >
-              <span className="sm:hidden">Sign in</span>
-              <span className="hidden sm:inline">Sign in with Google</span>
+              {signingIn ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Signing in…
+                </>
+              ) : (
+                <>
+                  <LogIn className="w-4 h-4" />
+                  Continue with Google
+                </>
+              )}
             </button>
-          )}
-        </div>
-      </header>
+          </section>
+        </main>
+      ) : (
+        <>
+          {/* Hidden native media elements (zero AudioContext hijacking for rock-solid sound) */}
+          <audio
+            ref={audioElRef}
+            preload="auto"
+            onLoadedMetadata={(e) => {
+              const realDur = e.currentTarget.duration;
+              const projId = loadedMediaProjectRef.current;
+              if (!projId || !Number.isFinite(realDur) || realDur <= 1) return;
+              const current = projectsRef.current.find((p) => p.id === projId);
+              if (!current) return;
+              if (current.durationSec <= 1 || (realDur > current.durationSec + 2 && current.durationSec < 10)) {
+                setProjects((list) =>
+                  list.map((item) => (item.id === projId ? { ...item, durationSec: realDur } : item))
+                );
+              }
+            }}
+            onPlaying={() => {
+              if (isPlayingRef.current) {
+                playbackModeRef.current = 'audio';
+                audioStallStartMsRef.current = 0;
+              }
+            }}
+            onTimeUpdate={(e) => {
+              const el = e.currentTarget;
+              if (isPlayingRef.current && !el.paused && playbackModeRef.current !== 'audio') {
+                playbackModeRef.current = 'audio';
+                audioStallStartMsRef.current = 0;
+              }
+            }}
+            onEnded={() => {
+              isPlayingRef.current = false;
+              setIsPlaying(false);
+              backdropVideoRef.current?.pause();
+            }}
+            onError={() => {
+              void handleAudioDecodeError();
+            }}
+            className="hidden"
+          />
+          <input
+            ref={reattachInputRef}
+            type="file"
+            accept="audio/*,video/*"
+            aria-label="Re-attach audio file"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void handleReattachAudioFile(file);
+            }}
+          />
+          <video ref={backdropVideoRef} muted playsInline loop className="hidden" />
+
+          {/* Top Bar Contract: 3 clean zones separated by gap-8 */}
+          <header className="h-12 lg:h-14 px-3 sm:px-5 max-lg:pt-[env(safe-area-inset-top)] max-lg:box-content border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3 sm:gap-8 shrink-0">
+            {/* Zone 1: Single-line brand wordmark */}
+            <a
+              href="#studio"
+              onClick={(e) => {
+                e.preventDefault();
+                setSection('studio');
+              }}
+              className="text-base sm:text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0"
+            >
+              Cadence
+            </a>
+
+            {/* Zone 2: 4 concise single-line nav links */}
+            <nav aria-label="Primary navigation" className="flex items-center gap-1 sm:gap-6 h-full min-w-0 overflow-x-auto no-scrollbar">
+              {NAV_ITEMS.map((item) => {
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    aria-label={item.label}
+                    title={item.label}
+                    onClick={() => setSection(item.id)}
+                    className={`h-full relative px-2 sm:px-0 text-sm font-medium transition-colors whitespace-nowrap shrink-0 inline-flex items-center ${
+                      active
+                        ? 'text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <item.Icon className="w-[18px] h-[18px] sm:hidden" aria-hidden="true" />
+                    <span className="hidden sm:inline">{item.label}</span>
+                    {active && (
+                      <span className="absolute bottom-0 inset-x-0 h-[2px] bg-[var(--accent)]" />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Zone 3: Signed-in account trigger */}
+            <div className="flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={() => setSection('settings')}
+                className="flex items-center gap-2 py-1 px-2 rounded-md hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                aria-label="Open account and theme settings"
+              >
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'Account'}
+                    referrerPolicy="no-referrer"
+                    className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)]"
+                  />
+                ) : (
+                  <span className="w-6 h-6 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold flex items-center justify-center">
+                    {(user.displayName || user.email || 'U')[0].toUpperCase()}
+                  </span>
+                )}
+                <span className="text-xs font-medium text-[var(--text-primary)] hidden sm:inline">
+                  {user.displayName?.split(' ')[0] || 'Account'}
+                </span>
+              </button>
+            </div>
+          </header>
 
       {/* Main content area */}
       {section === 'studio' && activeProject && (
@@ -1961,12 +3255,15 @@ export default function App() {
         </div>
       )}
 
-      {section === 'projects' && (
+      {section === 'projects' && user && (
         <ProjectsView
           projects={projects}
+          publicSongs={publicSongs}
           activeProjectId={activeProjectId}
           storedMediaIds={storedMediaIds}
-          isSignedIn={Boolean(user)}
+          currentUserId={user.uid}
+          loadingPublicSongId={loadingPublicSongId}
+          publishingProjectId={publishingProjectId}
           onOpenProject={(id) => {
             setActiveProjectId(id);
             const proj = projects.find((p) => p.id === id);
@@ -1975,6 +3272,9 @@ export default function App() {
           }}
           onDuplicateProject={handleDuplicateProject}
           onDeleteProject={(id) => void handleDeleteProject(id)}
+          onOpenPublicSong={(song) => void handleOpenPublicSong(song)}
+          onPublishProjectToPublic={(id) => void handlePublishProjectToPublic(id)}
+          onDeletePublicSong={(songId) => void handleDeletePublicSong(songId)}
           onNewImport={() => setImportOpen(true)}
         />
       )}
@@ -2021,9 +3321,11 @@ export default function App() {
         defaultStyle={preferences.defaultStyle}
         defaultAspectRatio={preferences.defaultAspectRatio}
         defaultTimingOffsetMs={preferences.defaultTimingOffsetMs}
-        ownerId={user?.uid || 'local'}
+        ownerId={user.uid}
         onProjectCreated={handleProjectCreated}
       />
+        </>
+      )}
 
       {/* Quiet status toast */}
       {toast && (

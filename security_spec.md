@@ -1,24 +1,26 @@
 # Cadence Security Specification
 
 ## Data Invariants
-1. Every document under `/users/{userId}/private/profile`, `/users/{userId}/preferences/default`, and `/users/{userId}/projects/{projectId}` is strictly scoped to `request.auth.uid == userId`.
-2. Write operations require a verified email token (`request.auth.token.email_verified == true`).
-3. All document IDs (`userId`, `projectId`, `profileDoc`, `prefId`) match `^[a-zA-Z0-9_\-]+$` with length <= 128.
-4. No arbitrary shadow fields are accepted (`hasAll` + `hasOnly` on create, `affectedKeys().hasOnly()` on update).
-5. `ownerId`, `uid`, `id`, and `createdAt` are immutable after creation; `createdAt`/`updatedAt` must match `request.time`.
-6. Unbounded media/binary blobs are excluded from Firestore; `lyrics` is capped at 350 entries and `waveformPeaks` at 260 numbers.
-7. List queries on `/users/{userId}/projects` enforce `existing().ownerId == request.auth.uid`.
+1. Every document under `/users/{userId}/private/profile`, `/users/{userId}/preferences/default`, `/users/{userId}/projects/{projectId}`, and `/users/{userId}/stylePresets/{presetId}` is strictly scoped to `request.auth.uid == userId`.
+2. `/publicSongs/{songId}` is readable only by authenticated users (`isSignedIn()`), contains zero PII (`email`, `photoURL`) and zero visual `style`/`styleSettings` fields, and can only be created, modified, or deleted by its creator (`createdBy == request.auth.uid`).
+3. Write operations require a verified email token (`request.auth.token.email_verified == true`).
+4. All document IDs (`userId`, `projectId`, `presetId`, `songId`, `profileDoc`, `prefId`, `mediaId`) match `^[a-zA-Z0-9_\-]+$` with length <= 128.
+5. No arbitrary shadow fields are accepted (`hasAll` + `hasOnly` on create, `affectedKeys().hasOnly()` on update).
+6. `ownerId`, `createdBy`, `visibility`, `uid`, `id`, and `createdAt` are immutable after creation; `createdAt`/`updatedAt` must match `request.time`.
+7. Unbounded media/binary blobs are excluded from Firestore; `lyrics` is capped at 350 entries and `waveformPeaks` at 260 numbers; `style` maps are capped at 80 keys.
+8. List queries on `/users/{userId}/projects` and `/users/{userId}/stylePresets` enforce `existing().ownerId == request.auth.uid`; list queries on `/publicSongs` enforce `existing().visibility == 'public'`.
+9. `/mediaFiles/{mediaId}` manifests and `/mediaFiles/{mediaId}/chunks/{chunkId}` binary chunks (`payload` bytes <= 524,288 B, `chunkCount` <= 80, `sizeBytes` <= 32 MiB) can only be created/updated by the verified uploader (`ownerId == request.auth.uid`), can be read by signed-in users when `visibility == 'public'`, and cannot be deleted (`allow delete: if false`).
 
 ## Dirty Dozen Rejection Scenarios
-1. Cross-user read on `/users/victim/private/profile` -> DENIED.
-2. Cross-user write on `/users/victim/projects/proj1` -> DENIED.
-3. Unverified email write to `/users/uid/preferences/default` -> DENIED.
-4. Shadow field injection (`isAdmin: true`) on project create -> DENIED.
-5. ID poisoning (`projectId` > 128 chars or containing spaces/symbols) -> DENIED.
-6. Client-spoofed `createdAt` timestamp not equal to `request.time` -> DENIED.
-7. Owner reassignment (`ownerId` mutated on project update) -> DENIED.
-8. Invalid theme enum (`theme: "neon-slop"`) in preferences -> DENIED.
-9. Unbounded `lyrics` array (`size() > 350`) -> DENIED.
-10. Unbounded `waveformPeaks` array (`size() > 260`) -> DENIED.
-11. Unauthenticated access to any document -> DENIED by default-deny catch-all.
-12. `title` missing or exceeding 160 chars -> DENIED.
+1. Cross-user read on `/users/victim/private/profile` or `/users/victim/stylePresets/p1` -> DENIED.
+2. Cross-user write on `/users/victim/projects/proj1` or `/users/victim/stylePresets/p1` -> DENIED.
+3. Cross-user update or delete on `/publicSongs/song1` where `existing().createdBy != request.auth.uid` -> DENIED.
+4. Unverified email write to `/users/uid/preferences/default`, `/users/uid/stylePresets/p1`, or `/publicSongs/song1` -> DENIED.
+5. Shadow field injection (`isAdmin: true`, `style: {...}` inside `/publicSongs/song1`, or extra keys on preset) -> DENIED.
+6. ID poisoning (`projectId`, `presetId`, `songId`, or `mediaId` > 128 chars or containing spaces/symbols) -> DENIED.
+7. Client-spoofed `createdAt` timestamp not equal to `request.time` -> DENIED.
+8. Owner/creator reassignment (`ownerId` or `createdBy` mutated on update) -> DENIED.
+9. Invalid style/theme enum (`styleId: "invalid"` in `stylePresets`, `theme: "neon-slop"` in preferences) -> DENIED.
+10. Unbounded `lyrics` array (`size() > 350`) or `waveformPeaks` array (`size() > 260`) -> DENIED.
+11. Unauthenticated access to any Firestore document or `/api/public-media` endpoint -> DENIED.
+12. `title` or preset `name` missing or exceeding length caps (`160` / `80` chars) -> DENIED.

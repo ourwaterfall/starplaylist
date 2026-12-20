@@ -23,10 +23,22 @@ import {
   onSnapshot,
   serverTimestamp,
   Timestamp,
+  Bytes,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import type { LyricProject, UserPreferences } from './types/studio';
-import { sanitizePreferencesForCloud, sanitizeProjectForCloud } from './utils/lyrics';
+import type { LyricProject, PublicSong, SavedStylePreset, UserPreferences } from './types/studio';
+import {
+  computeEffectiveDurationSec,
+  createSafeId,
+  sanitizeLoadedLyricLines,
+  sanitizePreferencesForCloud,
+  sanitizeProjectForCloud,
+  sanitizePublicSongForCloud,
+  sanitizeStylePresetForCloud,
+} from './utils/lyrics';
+import { ensurePlayableBlob, normalizePlaybackMime } from './utils/audioMime';
+import { MAX_CLOUD_MEDIA_BYTES, reassembleChunks, sliceBytesIntoChunks } from './utils/mediaChunks';
+import { decodeBlobToPlayableWav } from './utils/audioExtract';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -116,6 +128,50 @@ function toMillis(val: unknown): number {
   return Date.now();
 }
 
+function normalizeWaveformPeaks(raw: unknown): number[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const clean = raw
+    .map((v) => Number(v))
+    .filter((v) => Number.isFinite(v) && v >= 0);
+  return clean.length > 0 ? clean : undefined;
+}
+
+function normalizeLoadedProject(id: string, data: Record<string, unknown>): LyricProject {
+  const rawDur = Number(data.durationSec);
+  const lyrics = sanitizeLoadedLyricLines(data.lyrics, Number.isFinite(rawDur) && rawDur > 0 ? rawDur : undefined);
+  const durationSec = computeEffectiveDurationSec(rawDur, lyrics);
+  const waveformPeaks = normalizeWaveformPeaks(data.waveformPeaks);
+  return {
+    ...data,
+    id,
+    title: typeof data.title === 'string' && data.title.trim() ? data.title : 'Untitled Track',
+    artist: typeof data.artist === 'string' ? data.artist : '',
+    durationSec,
+    lyrics,
+    ...(waveformPeaks ? { waveformPeaks } : {}),
+    createdAt: toMillis(data.createdAt),
+    updatedAt: toMillis(data.updatedAt),
+  } as LyricProject;
+}
+
+function normalizeLoadedPublicSong(id: string, data: Record<string, unknown>): PublicSong {
+  const rawDur = Number(data.durationSec);
+  const lyrics = sanitizeLoadedLyricLines(data.lyrics, Number.isFinite(rawDur) && rawDur > 0 ? rawDur : undefined);
+  const durationSec = computeEffectiveDurationSec(rawDur, lyrics);
+  const waveformPeaks = normalizeWaveformPeaks(data.waveformPeaks);
+  return {
+    ...data,
+    id,
+    title: typeof data.title === 'string' && data.title.trim() ? data.title : 'Untitled Track',
+    artist: typeof data.artist === 'string' ? data.artist : '',
+    durationSec,
+    lyrics,
+    ...(waveformPeaks ? { waveformPeaks } : {}),
+    createdAt: toMillis(data.createdAt),
+    updatedAt: toMillis(data.updatedAt),
+  } as PublicSong;
+}
+
 export async function upsertUserProfile(user: User): Promise<void> {
   const path = `users/${user.uid}/private/profile`;
   const ref = doc(db, 'users', user.uid, 'private', 'profile');
@@ -203,15 +259,7 @@ export async function listCloudProjects(uid: string): Promise<LyricProject[]> {
       limit(50)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        ...data,
-        id: d.id,
-        createdAt: toMillis(data.createdAt),
-        updatedAt: toMillis(data.updatedAt),
-      } as LyricProject;
-    });
+    return snap.docs.map((d) => normalizeLoadedProject(d.id, d.data()));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -232,15 +280,7 @@ export function listenCloudProjects(
   return onSnapshot(
     q,
     (snap) => {
-      const list = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          ...data,
-          id: d.id,
-          createdAt: toMillis(data.createdAt),
-          updatedAt: toMillis(data.updatedAt),
-        } as LyricProject;
-      });
+      const list = snap.docs.map((d) => normalizeLoadedProject(d.id, d.data()));
       onUpdate(list);
     },
     (error) => {
@@ -282,6 +322,499 @@ export async function deleteCloudProject(uid: string, projectId: string): Promis
   const path = `users/${uid}/projects/${safeId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'projects', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function getFirebaseIdToken(): Promise<string> {
+  const current = auth.currentUser;
+  if (!current) {
+    throw new Error('Sign in with Google first.');
+  }
+  return current.getIdToken();
+}
+
+export async function checkCloudMediaReady(mediaId: string): Promise<boolean> {
+  const safeId = mediaId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeId || !auth.currentUser) return false;
+  try {
+    const snap = await getDoc(doc(db, 'mediaFiles', safeId));
+    if (!snap.exists()) return false;
+    const data = snap.data();
+    return Boolean(data?.ready === true && Number(data?.chunkCount) > 0);
+  } catch {
+    return false;
+  }
+}
+
+export async function checkPublicMediaExists(mediaId: string): Promise<boolean> {
+  return checkCloudMediaReady(mediaId);
+}
+
+/**
+ * Permanently uploads an audio Blob in chunks to Firestore (`mediaFiles/{mediaId}/chunks/{i}`)
+ * so it survives server restarts, works on every device, and is never deleted.
+ */
+export async function uploadCloudMediaBlob(
+  blob: Blob,
+  fileName: string,
+  mimeType?: string,
+  preferredMediaId?: string
+): Promise<{ mediaId: string; mimeType: string; sizeBytes: number }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Sign in with Google first to save audio to the cloud.');
+  }
+  if (!blob || blob.size === 0) {
+    throw new Error('Audio file is empty and cannot be saved.');
+  }
+
+  const resolvedName = (fileName || 'track.mp3').trim().slice(0, 240) || 'track.mp3';
+  let normalized = ensurePlayableBlob(blob, mimeType || blob.type || undefined, resolvedName);
+
+  // Shrink oversize uncompressed audio cleanly so every track fits permanently in cloud chunks
+  if (normalized.blob.size > MAX_CLOUD_MEDIA_BYTES) {
+    const shrunkWav = await decodeBlobToPlayableWav(normalized.blob, 20 * 1024 * 1024);
+    normalized = ensurePlayableBlob(
+      shrunkWav,
+      'audio/wav',
+      resolvedName.replace(/\.[^.]+$/, '.wav')
+    );
+  }
+
+  const bytes = new Uint8Array(await normalized.blob.arrayBuffer());
+  const chunks = sliceBytesIntoChunks(bytes);
+
+  let candidateId = (preferredMediaId || '')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 128);
+  if (!candidateId) {
+    candidateId = createSafeId('med');
+  }
+
+  // If candidateId already exists in cloud: reuse if ready, or mint fresh ID if incomplete/foreign
+  const existingRef = doc(db, 'mediaFiles', candidateId);
+  try {
+    const existingSnap = await getDoc(existingRef);
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data();
+      if (existingData?.ready === true) {
+        return {
+          mediaId: candidateId,
+          mimeType: normalizePlaybackMime(String(existingData.mimeType || normalized.mimeType), resolvedName),
+          sizeBytes: Number(existingData.sizeBytes) || bytes.byteLength,
+        };
+      }
+      candidateId = createSafeId('med');
+    }
+  } catch {
+    candidateId = createSafeId('med');
+  }
+
+  const manifestPath = `mediaFiles/${candidateId}`;
+  const manifestRef = doc(db, 'mediaFiles', candidateId);
+  try {
+    await setDoc(manifestRef, {
+      id: candidateId,
+      ownerId: currentUser.uid,
+      visibility: 'public',
+      mimeType: normalized.mimeType,
+      fileName: resolvedName,
+      sizeBytes: bytes.byteLength,
+      chunkCount: chunks.length,
+      ready: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, manifestPath);
+  }
+
+  // Upload binary chunks with bounded concurrency
+  const concurrency = 6;
+  let nextIdx = 0;
+  const runWorker = async () => {
+    while (nextIdx < chunks.length) {
+      const idx = nextIdx++;
+      const chunkPath = `mediaFiles/${candidateId}/chunks/${idx}`;
+      try {
+        await setDoc(doc(db, 'mediaFiles', candidateId, 'chunks', String(idx)), {
+          index: idx,
+          mediaId: candidateId,
+          ownerId: currentUser.uid,
+          payload: Bytes.fromUint8Array(chunks[idx]),
+          createdAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, chunkPath);
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, chunks.length) }, () => runWorker()));
+
+  try {
+    await updateDoc(manifestRef, {
+      ready: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, manifestPath);
+  }
+
+  return {
+    mediaId: candidateId,
+    mimeType: normalized.mimeType,
+    sizeBytes: bytes.byteLength,
+  };
+}
+
+/**
+ * Downloads permanent chunked audio from Firestore (`mediaFiles/{mediaId}/chunks`).
+ * Returns null if the mediaId has not been persisted to Firestore yet.
+ */
+export async function downloadCloudMediaBlob(
+  mediaId: string
+): Promise<{ blob: Blob; mimeType: string } | null> {
+  const safeId = mediaId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeId || !auth.currentUser) return null;
+
+  const manifestPath = `mediaFiles/${safeId}`;
+  let manifestSnap;
+  try {
+    manifestSnap = await getDoc(doc(db, 'mediaFiles', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, manifestPath);
+  }
+
+  if (!manifestSnap.exists()) return null;
+  const meta = manifestSnap.data();
+  if (meta?.ready !== true) return null;
+
+  const chunksPath = `mediaFiles/${safeId}/chunks`;
+  let chunkSnap;
+  try {
+    const q = query(
+      collection(db, 'mediaFiles', safeId, 'chunks'),
+      where('mediaId', '==', safeId),
+      limit(100)
+    );
+    chunkSnap = await getDocs(q);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, chunksPath);
+  }
+
+  const parts = chunkSnap.docs.map((d) => {
+    const data = d.data();
+    const raw = data.payload as Bytes | Uint8Array | undefined;
+    const bytes =
+      raw && typeof (raw as Bytes).toUint8Array === 'function'
+        ? (raw as Bytes).toUint8Array()
+        : raw instanceof Uint8Array
+          ? raw
+          : new Uint8Array(0);
+    return {
+      index: Number(data.index),
+      bytes,
+    };
+  });
+
+  const combined = reassembleChunks(parts, Number(meta.chunkCount));
+  const mimeType = normalizePlaybackMime(
+    String(meta.mimeType || ''),
+    typeof meta.fileName === 'string' ? meta.fileName : undefined
+  );
+  const exactBytes = combined.slice();
+  return {
+    blob: new Blob([exactBytes], { type: mimeType }),
+    mimeType,
+  };
+}
+
+export async function uploadPublicMediaFile(
+  blob: Blob,
+  fileName: string,
+  mimeType?: string,
+  preferredMediaId?: string
+): Promise<{ mediaId: string; mimeType: string; sizeBytes: number }> {
+  if (!blob || blob.size === 0) {
+    throw new Error('Audio file is empty and cannot be saved.');
+  }
+  const resolvedName = fileName || 'track.mp3';
+  const normalized = ensurePlayableBlob(blob, mimeType || blob.type || undefined, resolvedName);
+  let serverMediaId = preferredMediaId;
+
+  // Best-effort fast server cache upload
+  try {
+    const token = await getFirebaseIdToken();
+    const form = new FormData();
+    form.append('media', normalized.blob, resolvedName);
+    form.append('mimeType', normalized.mimeType);
+
+    const resp = await fetch('/api/public-media', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: form,
+    });
+
+    const payload = (await resp.json().catch(() => ({}))) as {
+      mediaId?: string;
+    };
+    if (resp.ok && payload.mediaId && !serverMediaId) {
+      serverMediaId = payload.mediaId;
+    }
+  } catch {
+    // Server disk cache is optional — Firestore permanent cloud storage below is authoritative
+  }
+
+  // Permanent Firestore cloud storage across restarts & all devices
+  return uploadCloudMediaBlob(normalized.blob, resolvedName, normalized.mimeType, serverMediaId);
+}
+
+export async function fetchPublicMediaBlob(
+  mediaId: string
+): Promise<{ blob: Blob; mimeType: string; status: number }> {
+  const safeId = mediaId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeId) {
+    throw new Error('Invalid media identifier.');
+  }
+
+  // 1. Always prefer permanent Firestore Cloud Media (available on all devices & after restarts)
+  try {
+    const cloudMedia = await downloadCloudMediaBlob(safeId);
+    if (cloudMedia && cloudMedia.blob.size > 0) {
+      return { blob: cloudMedia.blob, mimeType: cloudMedia.mimeType, status: 200 };
+    }
+  } catch (cloudErr) {
+    console.warn('[fetchPublicMediaBlob] Cloud download fallback to server cache:', cloudErr);
+  }
+
+  // 2. Legacy fallback: warm server disk cache if cloud manifest wasn't uploaded yet
+  const token = await getFirebaseIdToken();
+  let lastErr: Error | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const resp = await fetch(`/api/public-media/${encodeURIComponent(safeId)}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (!resp.ok) {
+        const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
+        const err = new Error(
+          errPayload.error || `Could not download public song file (HTTP ${resp.status}).`
+        ) as Error & { status?: number };
+        err.status = resp.status;
+        if (resp.status >= 500 && attempt === 0) {
+          lastErr = err;
+          await new Promise((r) => setTimeout(r, 350));
+          continue;
+        }
+        throw err;
+      }
+      const rawBlob = await resp.blob();
+      if (!rawBlob || rawBlob.size === 0) {
+        throw new Error('Downloaded audio file is empty.');
+      }
+      const headerMime = resp.headers.get('content-type') || rawBlob.type || 'audio/mpeg';
+      const normalized = ensurePlayableBlob(rawBlob, headerMime);
+      return { blob: normalized.blob, mimeType: normalized.mimeType, status: resp.status };
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error('Could not download public song file.');
+      if (attempt === 0 && /Failed to fetch|network/i.test(lastErr.message)) {
+        await new Promise((r) => setTimeout(r, 350));
+        continue;
+      }
+      throw lastErr;
+    }
+  }
+  throw lastErr || new Error('Could not download public song file.');
+}
+
+export async function listCloudStylePresets(uid: string): Promise<SavedStylePreset[]> {
+  const path = `users/${uid}/stylePresets`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'stylePresets'),
+      where('ownerId', '==', uid),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          ...data,
+          id: d.id,
+          createdAt: toMillis(data.createdAt),
+          updatedAt: toMillis(data.updatedAt),
+        } as SavedStylePreset;
+      })
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export function listenCloudStylePresets(
+  uid: string,
+  onUpdate: (presets: SavedStylePreset[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = `users/${uid}/stylePresets`;
+  const q = query(
+    collection(db, 'users', uid, 'stylePresets'),
+    where('ownerId', '==', uid),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            ...data,
+            id: d.id,
+            createdAt: toMillis(data.createdAt),
+            updatedAt: toMillis(data.updatedAt),
+          } as SavedStylePreset;
+        })
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      onUpdate(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function saveCloudStylePreset(
+  uid: string,
+  preset: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'>
+): Promise<void> {
+  const payload = sanitizeStylePresetForCloud(preset, uid);
+  const path = `users/${uid}/stylePresets/${payload.id}`;
+  const ref = doc(db, 'users', uid, 'stylePresets', payload.id);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const { id: _id, ownerId: _ownerId, ...mutableFields } = payload;
+      await updateDoc(ref, {
+        ...mutableFields,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCloudStylePreset(uid: string, presetId: string): Promise<void> {
+  const safeId = presetId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `users/${uid}/stylePresets/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'stylePresets', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function listPublicSongs(): Promise<PublicSong[]> {
+  const path = 'publicSongs';
+  try {
+    const q = query(
+      collection(db, 'publicSongs'),
+      where('visibility', '==', 'public'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => normalizeLoadedPublicSong(d.id, d.data()))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export function listenPublicSongs(
+  onUpdate: (songs: PublicSong[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'publicSongs';
+  const q = query(
+    collection(db, 'publicSongs'),
+    where('visibility', '==', 'public'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => normalizeLoadedPublicSong(d.id, d.data()))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      onUpdate(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function publishPublicSong(
+  createdBy: string,
+  song: Omit<PublicSong, 'createdAt' | 'updatedAt'> & Partial<Pick<PublicSong, 'createdAt' | 'updatedAt'>>
+): Promise<void> {
+  const payload = sanitizePublicSongForCloud(song, createdBy);
+  const path = `publicSongs/${payload.id}`;
+  const ref = doc(db, 'publicSongs', payload.id);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existingData = snap.data();
+      if (existingData?.createdBy && existingData.createdBy !== createdBy) {
+        throw new Error('This public song is managed by its original uploader.');
+      }
+      const { id: _id, visibility: _vis, createdBy: _creator, ...mutableFields } = payload;
+      await updateDoc(ref, {
+        ...mutableFields,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deletePublicSong(songId: string): Promise<void> {
+  const safeId = songId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `publicSongs/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'publicSongs', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

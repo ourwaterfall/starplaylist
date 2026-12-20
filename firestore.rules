@@ -80,7 +80,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'artist', 'album', 'genre', 'language',
           'mood', 'bpm', 'durationSec', 'sourceFileName', 'sourceType',
-          'hasLocalAudio', 'aspectRatio', 'timingOffsetMs', 'lyrics',
+          'hasLocalAudio', 'publicSongId', 'mediaId', 'mediaMimeType',
+          'aspectRatio', 'timingOffsetMs', 'lyrics',
           'waveformPeaks', 'style', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == projectId && isValidId(data.id)
@@ -96,6 +97,9 @@ service cloud.firestore {
         && (!('sourceFileName' in data) || (data.sourceFileName is string && data.sourceFileName.size() <= 240))
         && data.sourceType is string && data.sourceType in ['demo', 'audio', 'video']
         && (!('hasLocalAudio' in data) || data.hasLocalAudio is bool)
+        && (!('publicSongId' in data) || (data.publicSongId is string && isValidId(data.publicSongId)))
+        && (!('mediaId' in data) || (data.mediaId is string && isValidId(data.mediaId)))
+        && (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 100))
         && data.aspectRatio is string && data.aspectRatio in ['16:9', '4:3', '9:16', '1:1']
         && data.timingOffsetMs is number && data.timingOffsetMs >= -10000 && data.timingOffsetMs <= 10000
         && data.lyrics is list && data.lyrics.size() <= 350
@@ -105,6 +109,89 @@ service cloud.firestore {
         && data.style is map && data.style.size() <= 80
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidStylePreset(data, userId, presetId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'styleId', 'aspectRatio', 'style', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'styleId', 'aspectRatio', 'style', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == presetId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.styleId is string && data.styleId in ['kinetic-flip', 'editorial', 'boxed-narrow', 'ilham-v1', 'riri-v1']
+        && data.aspectRatio is string && data.aspectRatio in ['16:9', '4:3', '9:16', '1:1']
+        && data.style is map && data.style.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicSong(data, songId) {
+      return data.keys().hasAll([
+          'id', 'visibility', 'createdBy', 'creatorName', 'title', 'artist', 'language',
+          'durationSec', 'sourceType', 'mediaId', 'mediaMimeType', 'lyrics',
+          'waveformPeaks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'visibility', 'createdBy', 'creatorName', 'title', 'artist', 'album',
+          'genre', 'language', 'mood', 'bpm', 'durationSec', 'sourceFileName',
+          'sourceType', 'mediaId', 'mediaMimeType', 'mediaSizeBytes', 'lyrics',
+          'waveformPeaks', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == songId && isValidId(data.id)
+        && data.visibility is string && data.visibility == 'public'
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.artist is string && data.artist.size() <= 160
+        && (!('album' in data) || (data.album is string && data.album.size() <= 160))
+        && (!('genre' in data) || (data.genre is string && data.genre.size() <= 80))
+        && data.language is string && data.language.size() <= 64
+        && (!('mood' in data) || (data.mood is string && data.mood.size() <= 80))
+        && (!('bpm' in data) || (data.bpm is number && data.bpm >= 0 && data.bpm <= 320))
+        && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 7200
+        && (!('sourceFileName' in data) || (data.sourceFileName is string && data.sourceFileName.size() <= 240))
+        && data.sourceType is string && data.sourceType in ['audio', 'video']
+        && data.mediaId is string && isValidId(data.mediaId)
+        && data.mediaMimeType is string && data.mediaMimeType.size() >= 3 && data.mediaMimeType.size() <= 100
+        && (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is number && data.mediaSizeBytes >= 0 && data.mediaSizeBytes <= 104857600))
+        && data.lyrics is list && data.lyrics.size() <= 350
+        && (data.lyrics.size() == 0 || data.lyrics[0] is map)
+        && data.waveformPeaks is list && data.waveformPeaks.size() <= 260
+        && (data.waveformPeaks.size() == 0 || data.waveformPeaks[0] is number)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMediaFile(data, mediaId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'visibility', 'mimeType', 'sizeBytes', 'chunkCount', 'ready', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'visibility', 'mimeType', 'fileName', 'sizeBytes', 'chunkCount', 'ready', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == mediaId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.visibility is string && data.visibility == 'public'
+        && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 100
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 240))
+        && data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 33554432
+        && data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 80
+        && data.ready is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMediaChunk(data, mediaId) {
+      return data.keys().hasAll(['index', 'mediaId', 'ownerId', 'payload', 'createdAt'])
+        && data.keys().hasOnly(['index', 'mediaId', 'ownerId', 'payload', 'createdAt'])
+        && data.index is number && data.index >= 0 && data.index < 80
+        && data.mediaId is string && data.mediaId == mediaId && isValidId(data.mediaId)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.payload is bytes && data.payload.size() >= 1 && data.payload.size() <= 524288
+        && data.createdAt is timestamp;
     }
 
     // Isolated private user profile (PII)
@@ -162,10 +249,108 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'artist', 'album', 'genre', 'language', 'mood', 'bpm',
           'durationSec', 'sourceFileName', 'sourceType', 'hasLocalAudio',
+          'publicSongId', 'mediaId', 'mediaMimeType',
           'aspectRatio', 'timingOffsetMs', 'lyrics', 'waveformPeaks',
           'style', 'updatedAt'
         ]);
       allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(projectId);
+    }
+
+    // Permanent user-saved style presets (all styles)
+    match /users/{userId}/stylePresets/{presetId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(presetId);
+      allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(presetId)
+        && isValidStylePreset(incoming(), userId, presetId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(presetId)
+        && isValidStylePreset(incoming(), userId, presetId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'styleId', 'aspectRatio', 'style', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(presetId);
+    }
+
+    // Shared public songs catalog (audio & lyrics only; zero user visual settings)
+    match /publicSongs/{songId} {
+      allow get: if isSignedIn() && isValidId(songId) && (resource == null || existing().visibility == 'public');
+      allow list: if isSignedIn() && existing().visibility == 'public';
+      allow create: if isVerified() && isValidId(songId)
+        && isValidPublicSong(incoming(), songId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(songId)
+        && existing().createdBy == request.auth.uid
+        && isValidPublicSong(incoming(), songId)
+        && incoming().id == existing().id
+        && incoming().visibility == existing().visibility
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'creatorName', 'title', 'artist', 'album', 'genre', 'language',
+          'mood', 'bpm', 'durationSec', 'sourceFileName', 'sourceType',
+          'mediaId', 'mediaMimeType', 'mediaSizeBytes', 'lyrics',
+          'waveformPeaks', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(songId) && existing().createdBy == request.auth.uid;
+    }
+
+    // Permanent chunked cloud audio storage (never lost across container restarts or devices)
+    match /mediaFiles/{mediaId} {
+      allow get: if isSignedIn() && isValidId(mediaId)
+        && (resource == null || existing().visibility == 'public' || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (existing().visibility == 'public' || existing().ownerId == request.auth.uid);
+      allow create: if isVerified() && isValidId(mediaId)
+        && isValidMediaFile(incoming(), mediaId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(mediaId)
+        && existing().ownerId == request.auth.uid
+        && isValidMediaFile(incoming(), mediaId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ready', 'visibility', 'mimeType', 'fileName', 'sizeBytes', 'chunkCount', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /chunks/{chunkId} {
+        allow get: if isSignedIn() && isValidId(mediaId) && isValidId(chunkId)
+          && (
+            get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.visibility == 'public'
+            || get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.ownerId == request.auth.uid
+          );
+        allow list: if isSignedIn() && isValidId(mediaId)
+          && existing().mediaId == mediaId
+          && (
+            get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.visibility == 'public'
+            || get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.ownerId == request.auth.uid
+          );
+        allow create: if isVerified() && isValidId(mediaId) && isValidId(chunkId)
+          && isValidMediaChunk(incoming(), mediaId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/mediaFiles/$(mediaId))
+          && get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.ownerId == request.auth.uid;
+        allow update: if isVerified() && isValidId(mediaId) && isValidId(chunkId)
+          && existing().ownerId == request.auth.uid
+          && isValidMediaChunk(incoming(), mediaId)
+          && incoming().mediaId == existing().mediaId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['index', 'payload'])
+          && get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.ownerId == request.auth.uid;
+        allow delete: if false;
+      }
     }
   }
 }

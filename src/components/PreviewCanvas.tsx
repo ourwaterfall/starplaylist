@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import type { LyricProject } from '../types/studio';
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { computeAdaptivePreviewBudget } from '../utils/playbackClock';
+import { computeEffectiveDurationSec } from '../utils/lyrics';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
 
 interface PreviewCanvasProps {
@@ -119,10 +120,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
         const mediaTime = currentTimeRef.current;
         const timeChanged = Math.abs(mediaTime - lastRenderedMediaTime) > 0.002;
         const warpActive = Boolean(p.style.fractalWarpEnabled && (p.style.fractalWarpMagnitude ?? 0) > 0);
+        const deepGlowActive = Boolean(p.style.deepGlow?.enabled && (p.style.deepGlow.exposure ?? 1) > 0 && (p.style.deepGlow.radius ?? 0) > 0);
         const budget = computeAdaptivePreviewBudget(
           lastFrameCostMsRef.current,
           previewScaleRef.current,
-          warpActive
+          warpActive || deepGlowActive
         );
         previewScaleRef.current = budget.scale;
 
@@ -166,16 +168,16 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
             width: canvas.width,
             height: canvas.height,
             currentTimeSec: mediaTime,
-            durationSec: p.durationSec,
+            durationSec: computeEffectiveDurationSec(p.durationSec, p.lyrics) || p.durationSec || 1,
             title: p.title,
             artist: p.artist,
             bpm: p.bpm,
-            lyrics: p.lyrics,
+            lyrics: Array.isArray(p.lyrics) ? p.lyrics : [],
             style: p.style,
             timingOffsetMs: p.timingOffsetMs,
             waveformPeaks: p.waveformPeaks,
             previewScale: warpActive ? budget.scale : 1,
-            fastSample: warpActive ? budget.fastSample : false,
+            fastSample: playing && warpActive ? budget.fastSample : false,
             backdropVideo: bgVideo,
             backdropPhotos: backdropPhotosRef?.current ?? null,
             isPlaying: playing,

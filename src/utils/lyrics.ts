@@ -1,8 +1,13 @@
-import { packStyleSettingsForCloud } from './styleSettings';
+import { knownStyleId, packStyleSettingsForCloud, presetDefaults } from './styleSettings';
 import type {
+  AspectRatio,
+  LyricAnimationStyle,
   LyricLine,
   LyricProject,
+  LyricStyleConfig,
   LyricWord,
+  PublicSong,
+  SavedStylePreset,
   TextCaseMode,
   UserPreferences,
   WatermarkMotionBlurDirection,
@@ -273,38 +278,74 @@ export function normalizeWordTimings(
   return normalized;
 }
 
+function parseFiniteTime(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+export interface RawLyricLineInput {
+  id?: string;
+  text?: string;
+  section?: string;
+  start?: number | string;
+  end?: number | string;
+  startSec?: number | string;
+  endSec?: number | string;
+  words?: Array<{ text?: string; start?: number | string; end?: number | string; startSec?: number | string; endSec?: number | string }>;
+}
+
 export function normalizeLyricLines(
-  rawLines: Array<{
-    id?: string;
-    text?: string;
-    section?: string;
-    start?: number;
-    end?: number;
-    words?: Array<{ text?: string; start?: number; end?: number }>;
-  }>,
+  rawLines: RawLyricLineInput[],
   durationSec: number
 ): LyricLine[] {
-  const safeDuration = Math.max(1, Number.isFinite(durationSec) ? durationSec : 180);
-  const cleaned = rawLines
+  if (!Array.isArray(rawLines) || rawLines.length === 0) return [];
+
+  const parsedLines = rawLines
     .slice(0, MAX_LYRIC_LINES)
-    .map((line, index) => ({
-      id: line.id && /^[a-zA-Z0-9_-]{1,128}$/.test(line.id) ? line.id : createSafeId(`ln${index}`),
-      text: String(line.text ?? '').trim().slice(0, MAX_LINE_TEXT_LENGTH),
-      section: line.section ? String(line.section).trim().slice(0, 48) : undefined,
-      start: Number.isFinite(Number(line.start)) ? Number(line.start) : index * 3,
-      end: Number.isFinite(Number(line.end)) ? Number(line.end) : index * 3 + 2.8,
-      words: line.words,
-    }))
+    .map((line, index) => {
+      const startVal = parseFiniteTime(line?.start) ?? parseFiniteTime(line?.startSec);
+      const endVal = parseFiniteTime(line?.end) ?? parseFiniteTime(line?.endSec);
+      const start = Math.max(0, startVal ?? index * 3);
+      const end = endVal !== null && endVal > start ? endVal : start + 2.8;
+      const rawWords = Array.isArray(line?.words)
+        ? line.words.map((w) => ({
+            text: w?.text,
+            start: parseFiniteTime(w?.start) ?? parseFiniteTime(w?.startSec) ?? NaN,
+            end: parseFiniteTime(w?.end) ?? parseFiniteTime(w?.endSec) ?? NaN,
+          }))
+        : undefined;
+      return {
+        id: line?.id && /^[a-zA-Z0-9_-]{1,128}$/.test(String(line.id)) ? String(line.id) : createSafeId(`ln${index}`),
+        text: String(line?.text ?? '').trim().slice(0, MAX_LINE_TEXT_LENGTH),
+        section: line?.section ? String(line.section).trim().slice(0, 48) : undefined,
+        start,
+        end,
+        words: rawWords,
+      };
+    })
     .filter((line) => line.text.length > 0)
     .sort((a, b) => a.start - b.start);
 
+  if (parsedLines.length === 0) return [];
+
+  // Never crush real lyrics into 0..1s when a caller passes durationSec = 0 / missing / NaN
+  const maxRawEnd = parsedLines.reduce((acc, l) => Math.max(acc, l.end), 0);
+  const inputDuration = Number.isFinite(durationSec) && durationSec > 1 ? durationSec : 0;
+  const safeDuration = inputDuration > 0
+    ? Math.max(1, inputDuration)
+    : Math.max(180, maxRawEnd + 0.5);
+
   let prevEnd = 0;
-  return cleaned.map((line, idx) => {
+  return parsedLines.map((line, idx) => {
     const start = Number(clamp(Math.max(prevEnd, line.start), 0, Math.max(0, safeDuration - 0.15)).toFixed(3));
-    const nextRawStart = idx < cleaned.length - 1 ? cleaned[idx + 1].start : safeDuration;
+    const nextRawStart = idx < parsedLines.length - 1 ? parsedLines[idx + 1].start : safeDuration;
     const minEnd = start + 0.25;
     let end = clamp(line.end, minEnd, safeDuration);
-    if (idx < cleaned.length - 1 && nextRawStart > minEnd && end > nextRawStart) {
+    if (idx < parsedLines.length - 1 && nextRawStart > minEnd && end > nextRawStart) {
       end = nextRawStart;
     }
     end = Number(Math.max(start + 0.15, end).toFixed(3));
@@ -321,8 +362,167 @@ export function normalizeLyricLines(
   });
 }
 
+/**
+ * Defensive load-time sanitizer for lyrics coming from Firestore, localStorage, or public songs.
+ * Preserves every valid line's real span even when the saved durationSec is 0 or shorter than the lyrics.
+ */
+export function sanitizeLoadedLyricLines(rawLyrics: unknown, durationSecHint?: number): LyricLine[] {
+  if (!Array.isArray(rawLyrics) || rawLyrics.length === 0) return [];
+  const entries = rawLyrics.filter((item): item is RawLyricLineInput => Boolean(item && typeof item === 'object'));
+  if (entries.length === 0) return [];
+
+  let maxRawEnd = 0;
+  for (const item of entries) {
+    const s = parseFiniteTime(item.start) ?? parseFiniteTime(item.startSec) ?? 0;
+    const e = parseFiniteTime(item.end) ?? parseFiniteTime(item.endSec) ?? (s + 2.8);
+    if (Number.isFinite(e) && e <= 7200) maxRawEnd = Math.max(maxRawEnd, e);
+  }
+  const hint = typeof durationSecHint === 'number' && Number.isFinite(durationSecHint) && durationSecHint > 1
+    ? durationSecHint
+    : 0;
+  const effectiveDuration = Math.max(hint, maxRawEnd, 1);
+  return normalizeLyricLines(entries, effectiveDuration);
+}
+
+/** Effective track duration that never truncates valid lyric lines. */
+export function computeEffectiveDurationSec(durationSec: number | undefined, lyrics: LyricLine[] | undefined): number {
+  const safeBase = typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0;
+  let maxLyricEnd = 0;
+  if (Array.isArray(lyrics)) {
+    for (const line of lyrics) {
+      if (line && Number.isFinite(line.end) && line.end <= 7200) {
+        maxLyricEnd = Math.max(maxLyricEnd, line.end);
+      }
+    }
+  }
+  return Math.max(safeBase, maxLyricEnd, 0);
+}
+
+function normalizeMatchKey(val: string | undefined): string {
+  return (val || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/** Finds a matching public song with valid lyrics by publicSongId, mediaId, sourceFileName, or title+artist. */
+export function findMatchingPublicSongWithLyrics(
+  project: Pick<LyricProject, 'publicSongId' | 'mediaId'> & Partial<Pick<LyricProject, 'sourceFileName' | 'title' | 'artist'>>,
+  publicSongs: PublicSong[]
+): PublicSong | null {
+  if (!Array.isArray(publicSongs) || publicSongs.length === 0) return null;
+  if (project.publicSongId) {
+    const byId = publicSongs.find(
+      (s) => s.id === project.publicSongId && Array.isArray(s.lyrics) && s.lyrics.length > 0
+    );
+    if (byId) return byId;
+  }
+  if (project.mediaId) {
+    const byMedia = publicSongs.find(
+      (s) => s.mediaId === project.mediaId && Array.isArray(s.lyrics) && s.lyrics.length > 0
+    );
+    if (byMedia) return byMedia;
+  }
+  const projFile = normalizeMatchKey(project.sourceFileName);
+  if (projFile.length >= 4) {
+    const byFile = publicSongs.find(
+      (s) => Array.isArray(s.lyrics) && s.lyrics.length > 0 && normalizeMatchKey(s.sourceFileName) === projFile
+    );
+    if (byFile) return byFile;
+  }
+  const projTitle = normalizeMatchKey(project.title);
+  if (projTitle && projTitle !== 'untitled track' && projTitle.length >= 2) {
+    const projArtist = normalizeMatchKey(project.artist);
+    const byTitleArtist = publicSongs.find((s) => {
+      if (!Array.isArray(s.lyrics) || s.lyrics.length === 0) return false;
+      if (normalizeMatchKey(s.title) !== projTitle) return false;
+      const songArtist = normalizeMatchKey(s.artist);
+      if (!projArtist || projArtist === 'unknown artist' || !songArtist || songArtist === 'unknown artist') {
+        return true;
+      }
+      return songArtist === projArtist;
+    });
+    if (byTitleArtist) return byTitleArtist;
+  }
+  return null;
+}
+
+/**
+ * Automatically recovers missing lyrics (and missing duration/waveform) for a project
+ * from its linked or matching-media public song while keeping the user's own private settings untouched.
+ */
+export function restoreProjectLyricsIfMissing<T extends LyricProject>(
+  project: T,
+  publicSongs: PublicSong[]
+): { project: T; restored: boolean } {
+  if (Array.isArray(project.lyrics) && project.lyrics.length > 0) {
+    return { project, restored: false };
+  }
+  const match = findMatchingPublicSongWithLyrics(project, publicSongs);
+  if (!match) {
+    return { project, restored: false };
+  }
+  const safeLyrics = sanitizeLoadedLyricLines(match.lyrics, Math.max(project.durationSec || 0, match.durationSec || 0));
+  if (safeLyrics.length === 0) {
+    return { project, restored: false };
+  }
+  const nextDuration = computeEffectiveDurationSec(
+    Math.max(project.durationSec || 0, match.durationSec || 0),
+    safeLyrics
+  );
+  const nextPeaks =
+    Array.isArray(project.waveformPeaks) && project.waveformPeaks.length > 0
+      ? project.waveformPeaks
+      : Array.isArray(match.waveformPeaks)
+        ? [...match.waveformPeaks]
+        : [];
+
+  return {
+    project: {
+      ...project,
+      lyrics: safeLyrics,
+      durationSec: nextDuration || project.durationSec,
+      waveformPeaks: nextPeaks,
+      ...(!project.publicSongId ? { publicSongId: match.id } : {}),
+    },
+    restored: true,
+  };
+}
+
+/**
+ * Merges incoming project data over a fallback snapshot without accidentally replacing
+ * populated lyrics with an empty array (e.g., from a stale cloud write or partial reload).
+ */
+export function mergeProjectPreservingLyrics(
+  incoming: LyricProject,
+  fallback: LyricProject | undefined,
+  options?: { allowEmptyIncoming?: boolean }
+): LyricProject {
+  if (!fallback) return incoming;
+  const incomingLyrics = Array.isArray(incoming.lyrics) ? incoming.lyrics : [];
+  const fallbackLyrics = Array.isArray(fallback.lyrics) ? fallback.lyrics : [];
+  const preserveFallback =
+    !options?.allowEmptyIncoming && incomingLyrics.length === 0 && fallbackLyrics.length > 0;
+  const resolvedLyrics = preserveFallback ? fallbackLyrics : incomingLyrics;
+  const resolvedDuration = computeEffectiveDurationSec(
+    Math.max(incoming.durationSec || 0, preserveFallback ? fallback.durationSec || 0 : 0),
+    resolvedLyrics
+  );
+  const resolvedPeaks =
+    Array.isArray(incoming.waveformPeaks) && incoming.waveformPeaks.length > 0
+      ? incoming.waveformPeaks
+      : Array.isArray(fallback.waveformPeaks)
+        ? fallback.waveformPeaks
+        : [];
+  return {
+    ...incoming,
+    lyrics: resolvedLyrics,
+    durationSec: resolvedDuration || incoming.durationSec || fallback.durationSec || 0,
+    waveformPeaks: resolvedPeaks,
+  };
+}
+
 export function applyTimingOffset(timeSec: number, offsetMs: number): number {
-  return Math.max(0, timeSec - offsetMs / 1000);
+  const safeTime = Number.isFinite(timeSec) ? timeSec : 0;
+  const safeOffset = Number.isFinite(offsetMs) ? offsetMs : 0;
+  return Math.max(0, safeTime - safeOffset / 1000);
 }
 
 export interface ActiveLyricMatch {
@@ -339,22 +539,26 @@ export function findActiveLyric(
   currentTimeSec: number,
   offsetMs = 0
 ): ActiveLyricMatch {
-  if (lines.length === 0) {
+  if (!Array.isArray(lines) || lines.length === 0) {
     return { lineIndex: -1, line: null, wordIndex: -1, wordProgress: 0, lineProgress: 0, isInGap: true };
   }
 
   const adjusted = applyTimingOffset(currentTimeSec, offsetMs);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (adjusted >= line.start && adjusted <= line.end) {
-      const span = Math.max(0.05, line.end - line.start);
-      const lineProgress = clamp((adjusted - line.start) / span, 0, 1);
+    if (!line || !Number.isFinite(line.start) || !Number.isFinite(line.end)) continue;
+    const lineStart = line.start;
+    const lineEnd = Math.max(lineStart, line.end);
+    if (adjusted >= lineStart && adjusted <= lineEnd) {
+      const span = Math.max(0.05, lineEnd - lineStart);
+      const lineProgress = clamp((adjusted - lineStart) / span, 0, 1);
 
       let wordIndex = -1;
       let wordProgress = 0;
-      const words = line.words || [];
+      const words = Array.isArray(line.words) ? line.words : [];
       for (let w = 0; w < words.length; w++) {
         const word = words[w];
+        if (!word || !Number.isFinite(word.start) || !Number.isFinite(word.end)) continue;
         if (adjusted >= word.start && adjusted <= word.end) {
           wordIndex = w;
           wordProgress = clamp((adjusted - word.start) / Math.max(0.02, word.end - word.start), 0, 1);
@@ -372,10 +576,12 @@ export function findActiveLyric(
 
   // Return nearest previous line index for quiet context while marking gap
   let prevIdx = -1;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (lines[i].end < adjusted) {
+  let prevEnd = -Infinity;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line && Number.isFinite(line.end) && line.end < adjusted && line.end >= prevEnd) {
+      prevEnd = line.end;
       prevIdx = i;
-      break;
     }
   }
   return { lineIndex: prevIdx, line: null, wordIndex: -1, wordProgress: 0, lineProgress: 0, isInGap: true };
@@ -417,16 +623,18 @@ export function computeBlackFlashAlpha(
   if (!enabled || intensityPct <= 0 || elapsedSec < 0) return 0;
   const clampedSpeed = clamp(speedPct, 10, 100);
   const clampedIntensity = clamp(intensityPct, 0, 100);
-  // Crisp dark shutter flash: fast decay at high speed, dramatic dip at low speed
-  const decaySec = 0.06 + (1 - clampedSpeed / 100) * 0.28;
+  // Punchy shutter flash: razor-fast at high speed (0.03s), dramatic dip at low speed (0.24s)
+  const decaySec = 0.03 + (1 - clampedSpeed / 100) * 0.21;
   if (elapsedSec >= decaySec) return 0;
   const progress = Math.max(0, 1 - elapsedSec / decaySec);
-  return (clampedIntensity / 100) * Math.pow(progress, 1.35);
+  return Math.min(0.98, (clampedIntensity / 100) * Math.pow(progress, 1.25));
 }
 
 /**
- * Independent continuous dark black flash (strobe or beat-synced).
- * Returns opacity in [0, 1] for a solid #000000 overlay frame.
+ * Punchy continuous dark flash pulse (strobe or beat-synced).
+ * Scales from gentle breathing (0.6 Hz) up to rapid high-energy strobe (8.0 Hz)
+ * with a tight cosine attack and smooth release so it hits hard without frame tearing.
+ * Returns opacity in [0, 0.98] for a solid #000000 overlay frame.
  */
 export function computeContinuousFlashAlpha(
   timeSec: number,
@@ -444,22 +652,35 @@ export function computeContinuousFlashAlpha(
   if (mode === 'beat') {
     const safeBpm = bpm >= 55 && bpm <= 220 ? bpm : 112;
     const baseBeat = 60 / safeBpm;
-    // Speed scales beat subdivision from every 2 beats down to half-beats
-    const mult = clampedSpeed >= 75 ? 0.5 : clampedSpeed >= 40 ? 1 : 2;
+    // Speed scales beat subdivision from every 2 beats down to quarter-beats
+    const mult = clampedSpeed >= 85 ? 0.25 : clampedSpeed >= 60 ? 0.5 : clampedSpeed >= 35 ? 1 : 2;
     periodSec = baseBeat * mult;
   } else {
-    // Strobe rate: ~1.2 flashes/sec at 10% up to ~10 flashes/sec at 100%
-    const flashesPerSec = 1.2 + (clampedSpeed / 100) * 8.8;
+    // Wide high-energy strobe range: 0.6 pulses/sec at 10% up to 8.0 pulses/sec at 100%
+    const flashesPerSec = 0.6 + ((clampedSpeed - 10) / 90) * 7.4;
     periodSec = 1 / flashesPerSec;
   }
 
-  const phase = (timeSec % periodSec) / periodSec;
-  const duty = mode === 'strobe' ? 0.36 : 0.28;
+  // Wrap smoothly inside [0, 1)
+  const rawPhase = ((timeSec % periodSec) + periodSec) % periodSec;
+  const phase = rawPhase / periodSec;
+
+  const duty = mode === 'strobe' ? 0.68 : 0.58;
   if (phase >= duty) return 0;
-  // Steep shutter drop to real dark black, then crisp lift back to canvas
-  const localT = phase / duty;
-  const envelope = localT < 0.22 ? 1 : Math.pow(1 - (localT - 0.22) / 0.78, 1.4);
-  return clampedIntensity * envelope;
+
+  const u = phase / duty; // 0..1 inside pulse
+  const peakPos = mode === 'strobe' ? 0.24 : 0.28; // Tight fast attack, silky eased release
+  let envelope: number;
+  if (u <= peakPos) {
+    const t = u / peakPos;
+    envelope = 0.5 - 0.5 * Math.cos(Math.PI * t);
+  } else {
+    const t = (u - peakPos) / (1 - peakPos);
+    const cosDown = 0.5 + 0.5 * Math.cos(Math.PI * t);
+    envelope = Math.pow(cosDown, 1.25);
+  }
+
+  return Math.min(0.98, clampedIntensity * (mode === 'strobe' ? 1.0 : 0.96) * envelope);
 }
 
 function seededInt(seed: number): number {
@@ -1102,17 +1323,66 @@ export function exportToJSON(project: LyricProject): string {
 // Sanitize payloads to match firebase-blueprint.json & firestore.rules verbatim
 export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) {
   const safeId = project.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, MAX_ID_LENGTH) || createSafeId('proj');
-  const cleanStyle = (style: Record<string, unknown>) => {
+  const PROTECTED_STYLE_KEYS = new Set([
+    'animationStyle',
+    'riri',
+    'deepGlow',
+    'activeColor',
+    'solidColor',
+    'fontFamily',
+    'customFontFamily',
+    'fontWeight',
+    'normalTextSize',
+    'bigWordSize',
+    'aspectRatio',
+    'fractalWarpEnabled',
+    'fractalWarpOctaves',
+    'fractalWarpMagnitude',
+    'fractalWarpDetail',
+    'fractalWarpLacunarity',
+    'blackFlashEnabled',
+    'blackFlashIntensity',
+    'blackFlashSpeed',
+    'blurProfanity',
+    'watermarkText',
+    'watermarkMode',
+  ]);
+
+  const trimToMaxKeys = (obj: Record<string, unknown>, maxKeys: number) => {
+    const keys = Object.keys(obj);
+    if (keys.length <= maxKeys) return;
+    const droppable = keys.filter((k) => !PROTECTED_STYLE_KEYS.has(k));
+    let excess = keys.length - maxKeys;
+    for (let i = droppable.length - 1; i >= 0 && excess > 0; i--) {
+      delete obj[droppable[i]];
+      excess--;
+    }
+    if (excess > 0) {
+      for (const k of Object.keys(obj).slice(maxKeys)) {
+        delete obj[k];
+      }
+    }
+  };
+
+  const cleanStyle = (style: Record<string, unknown>, maxKeys = 79) => {
     const safe: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(style || {})) {
-      if (v !== undefined && k !== 'filmGrain' && k !== 'styleSettings') safe[k] = v;
-    }
-    // Never store large base64 images inside Firestore documents
-    if (typeof safe.customBackdropDataUrl === 'string' && safe.customBackdropDataUrl.length > 500) {
-      delete safe.customBackdropDataUrl;
-      if (safe.backdropMode === 'image' && !safe.backdropPresetId) {
-        safe.backdropPresetId = 'midnight-rain';
+      if (v !== undefined && k !== 'filmGrain' && k !== 'styleSettings' && k !== 'customBackdropDataUrl') {
+        safe[k] = v;
       }
+    }
+    if (typeof safe.fractalWarpOctaves === 'number' && Number.isFinite(safe.fractalWarpOctaves)) {
+      safe.fractalWarpOctaves = Math.max(1, Math.min(9, Math.round(safe.fractalWarpOctaves)));
+    }
+    // Never store large base64 images inside Firestore documents; keep short non-data URLs if space permits
+    if (
+      typeof style?.customBackdropDataUrl === 'string' &&
+      style.customBackdropDataUrl.length > 0 &&
+      style.customBackdropDataUrl.length <= 500
+    ) {
+      safe.customBackdropDataUrl = style.customBackdropDataUrl;
+    } else if (safe.backdropMode === 'image' && !safe.backdropPresetId) {
+      safe.backdropPresetId = 'midnight-rain';
     }
     if (safe.backdropMode === 'video') {
       safe.backdropMode = 'image';
@@ -1120,33 +1390,69 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     if (Array.isArray(safe.backgroundPhotoIds)) {
       safe.backgroundPhotoIds = (safe.backgroundPhotoIds as unknown[]).filter((x) => typeof x === 'string').slice(0, 24);
     }
+    trimToMaxKeys(safe, maxKeys);
     return safe;
   };
-  const safeStyle = cleanStyle((project.style || {}) as unknown as Record<string, unknown>);
-  // Each style's own settings ride inside the style map (Firestore rules accept any style map value).
-  safeStyle.styleSettings = packStyleSettingsForCloud(project.styleSettings, project.style.animationStyle, cleanStyle);
+  const safeStyle = cleanStyle((project.style || {}) as unknown as Record<string, unknown>, 79);
+  // Each style's own settings ride inside the style map (Firestore rules cap style map size at <= 80 keys).
+  safeStyle.styleSettings = packStyleSettingsForCloud(
+    project.styleSettings,
+    project.style.animationStyle,
+    (s) => cleanStyle(s, 79)
+  );
 
-  const boundedLyrics = project.lyrics.slice(0, CLOUD_MAX_LYRIC_LINES).map((line) => ({
-    id: line.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'ln',
-    text: line.text.slice(0, CLOUD_MAX_LINE_TEXT_LENGTH),
-    ...(line.section ? { section: line.section.slice(0, 48) } : {}),
-    start: Number(clamp(line.start, 0, 7200).toFixed(3)),
-    end: Number(clamp(line.end, 0, 7200).toFixed(3)),
-    words: (line.words || []).slice(0, CLOUD_MAX_WORDS_PER_LINE).map((w) => ({
-      text: String(w.text || '').slice(0, 64),
-      start: Number(clamp(w.start, 0, 7200).toFixed(3)),
-      end: Number(clamp(w.end, 0, 7200).toFixed(3)),
-    })),
-  }));
+  const boundedLyrics = (Array.isArray(project.lyrics) ? project.lyrics : [])
+    .filter((line) => line && typeof line.text === 'string' && line.text.trim().length > 0)
+    .slice(0, CLOUD_MAX_LYRIC_LINES)
+    .map((line, idx) => {
+      const startNum = parseFiniteTime(line.start) ?? idx * 3;
+      const rawEnd = parseFiniteTime(line.end);
+      const endNum = rawEnd !== null && rawEnd > startNum ? rawEnd : startNum + 2.8;
+      const start = Number(clamp(startNum, 0, 7200).toFixed(3));
+      const end = Number(clamp(Math.max(start + 0.12, endNum), 0, 7200).toFixed(3));
+      const safeWords = (Array.isArray(line.words) ? line.words : [])
+        .slice(0, CLOUD_MAX_WORDS_PER_LINE)
+        .map((w) => {
+          const ws = parseFiniteTime(w?.start) ?? start;
+          const we = parseFiniteTime(w?.end) ?? Math.max(ws + 0.02, end);
+          return {
+            text: String(w?.text || '').slice(0, 64),
+            start: Number(clamp(ws, 0, 7200).toFixed(3)),
+            end: Number(clamp(Math.max(ws + 0.02, we), 0, 7200).toFixed(3)),
+          };
+        })
+        .filter((w) => w.text.length > 0);
+      return {
+        id: String(line.id || `ln${idx}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `ln${idx}`,
+        text: line.text.slice(0, CLOUD_MAX_LINE_TEXT_LENGTH),
+        ...(line.section ? { section: String(line.section).slice(0, 48) } : {}),
+        start,
+        end,
+        words: safeWords,
+      };
+    });
 
-  const boundedPeaks = (project.waveformPeaks || [])
+  const boundedPeaks = (Array.isArray(project.waveformPeaks) ? project.waveformPeaks : [])
     .slice(0, MAX_WAVEFORM_PEAKS)
     .map((p) => Number(clamp(Number(p), 0, 1).toFixed(3)));
+
+  const safePublicSongId =
+    typeof project.publicSongId === 'string'
+      ? project.publicSongId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, MAX_ID_LENGTH)
+      : '';
+  const safeMediaId =
+    typeof project.mediaId === 'string'
+      ? project.mediaId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, MAX_ID_LENGTH)
+      : '';
+  const safeMediaMimeType =
+    typeof project.mediaMimeType === 'string'
+      ? project.mediaMimeType.trim().slice(0, 100)
+      : '';
 
   return {
     id: safeId,
     ownerId,
-    title: (project.title || 'Untitled Track').trim().slice(0, MAX_TITLE_LENGTH),
+    title: (project.title || 'Untitled Track').trim().slice(0, MAX_TITLE_LENGTH) || 'Untitled Track',
     artist: (project.artist || 'Unknown Artist').trim().slice(0, MAX_ARTIST_LENGTH),
     album: (project.album || '').trim().slice(0, MAX_TITLE_LENGTH),
     genre: (project.genre || '').trim().slice(0, 80),
@@ -1157,11 +1463,193 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     sourceFileName: (project.sourceFileName || '').trim().slice(0, MAX_FILENAME_LENGTH),
     sourceType: project.sourceType,
     hasLocalAudio: Boolean(project.hasLocalAudio),
+    ...(safePublicSongId ? { publicSongId: safePublicSongId } : {}),
+    ...(safeMediaId ? { mediaId: safeMediaId } : {}),
+    ...(safeMediaMimeType ? { mediaMimeType: safeMediaMimeType } : {}),
     aspectRatio: project.aspectRatio,
     timingOffsetMs: Math.round(clamp(project.timingOffsetMs || 0, -10000, 10000)),
     lyrics: boundedLyrics,
     waveformPeaks: boundedPeaks,
     style: safeStyle,
+  };
+}
+
+export function cleanStyleForCloudMap(rawStyle: LyricStyleConfig | Record<string, unknown>): LyricStyleConfig {
+  const safe: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rawStyle || {})) {
+    if (v !== undefined && k !== 'filmGrain' && k !== 'styleSettings') {
+      safe[k] = v;
+    }
+  }
+  if (typeof safe.fractalWarpOctaves === 'number' && Number.isFinite(safe.fractalWarpOctaves)) {
+    safe.fractalWarpOctaves = Math.max(1, Math.min(9, Math.round(safe.fractalWarpOctaves)));
+  }
+  if (typeof safe.customBackdropDataUrl === 'string' && safe.customBackdropDataUrl.length > 500) {
+    delete safe.customBackdropDataUrl;
+    if (safe.backdropMode === 'image' && !safe.backdropPresetId) {
+      safe.backdropPresetId = 'midnight-rain';
+    }
+  }
+  if (safe.backdropMode === 'video') {
+    safe.backdropMode = 'image';
+  }
+  if (Array.isArray(safe.backgroundPhotoIds)) {
+    safe.backgroundPhotoIds = (safe.backgroundPhotoIds as unknown[]).filter((x) => typeof x === 'string').slice(0, 24);
+  }
+  const keys = Object.keys(safe);
+  if (keys.length > 79) {
+    const keep = new Set(['animationStyle', 'riri', 'deepGlow', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity']);
+    const droppable = keys.filter((k) => !keep.has(k));
+    let excess = keys.length - 79;
+    for (let i = droppable.length - 1; i >= 0 && excess > 0; i--) {
+      delete safe[droppable[i]];
+      excess--;
+    }
+    if (excess > 0) {
+      for (const extraKey of Object.keys(safe).slice(79)) {
+        delete safe[extraKey];
+      }
+    }
+  }
+  return safe as unknown as LyricStyleConfig;
+}
+
+export function sanitizeStylePresetForCloud(
+  preset: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'>,
+  ownerId: string
+) {
+  const safeId = preset.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, MAX_ID_LENGTH) || createSafeId('preset');
+  const safeStyleId: LyricAnimationStyle = knownStyleId(preset.styleId) ? preset.styleId : 'kinetic-flip';
+  const validRatios: AspectRatio[] = ['16:9', '4:3', '9:16', '1:1'];
+  const safeRatio: AspectRatio = validRatios.includes(preset.aspectRatio) ? preset.aspectRatio : '16:9';
+  const cleanedStyle = cleanStyleForCloudMap({
+    ...presetDefaults(safeStyleId),
+    ...(preset.style || {}),
+    animationStyle: safeStyleId,
+  });
+
+  return {
+    id: safeId,
+    ownerId,
+    name: (preset.name || 'Custom preset').trim().slice(0, 80) || 'Custom preset',
+    styleId: safeStyleId,
+    aspectRatio: safeRatio,
+    style: cleanedStyle,
+  };
+}
+
+export function sanitizePublicSongForCloud(
+  song: Omit<PublicSong, 'createdAt' | 'updatedAt'> & Partial<Pick<PublicSong, 'createdAt' | 'updatedAt'>>,
+  createdBy: string
+) {
+  const safeId = song.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, MAX_ID_LENGTH) || createSafeId('song');
+  const safeMediaId = song.mediaId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, MAX_ID_LENGTH);
+  const boundedLyrics = (Array.isArray(song.lyrics) ? song.lyrics : [])
+    .filter((line) => line && typeof line.text === 'string' && line.text.trim().length > 0)
+    .slice(0, CLOUD_MAX_LYRIC_LINES)
+    .map((line, idx) => {
+      const startNum = parseFiniteTime(line.start) ?? idx * 3;
+      const rawEnd = parseFiniteTime(line.end);
+      const endNum = rawEnd !== null && rawEnd > startNum ? rawEnd : startNum + 2.8;
+      const start = Number(clamp(startNum, 0, 7200).toFixed(3));
+      const end = Number(clamp(Math.max(start + 0.12, endNum), 0, 7200).toFixed(3));
+      const safeWords = (Array.isArray(line.words) ? line.words : [])
+        .slice(0, CLOUD_MAX_WORDS_PER_LINE)
+        .map((w) => {
+          const ws = parseFiniteTime(w?.start) ?? start;
+          const we = parseFiniteTime(w?.end) ?? Math.max(ws + 0.02, end);
+          return {
+            text: String(w?.text || '').slice(0, 64),
+            start: Number(clamp(ws, 0, 7200).toFixed(3)),
+            end: Number(clamp(Math.max(ws + 0.02, we), 0, 7200).toFixed(3)),
+          };
+        })
+        .filter((w) => w.text.length > 0);
+      return {
+        id: String(line.id || `ln${idx}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `ln${idx}`,
+        text: line.text.slice(0, CLOUD_MAX_LINE_TEXT_LENGTH),
+        ...(line.section ? { section: String(line.section).slice(0, 48) } : {}),
+        start,
+        end,
+        words: safeWords,
+      };
+    });
+  const boundedPeaks = (Array.isArray(song.waveformPeaks) ? song.waveformPeaks : [])
+    .slice(0, MAX_WAVEFORM_PEAKS)
+    .map((p) => Number(clamp(Number(p), 0, 1).toFixed(3)));
+
+  return {
+    id: safeId,
+    visibility: 'public' as const,
+    createdBy,
+    creatorName: (song.creatorName || 'Creator').trim().slice(0, 80) || 'Creator',
+    title: (song.title || 'Untitled Track').trim().slice(0, MAX_TITLE_LENGTH) || 'Untitled Track',
+    artist: (song.artist || 'Unknown Artist').trim().slice(0, MAX_ARTIST_LENGTH),
+    album: (song.album || '').trim().slice(0, MAX_TITLE_LENGTH),
+    genre: (song.genre || '').trim().slice(0, 80),
+    language: (song.language || 'English').trim().slice(0, MAX_LANGUAGE_LENGTH),
+    mood: (song.mood || '').trim().slice(0, 80),
+    bpm: Math.round(clamp(Number(song.bpm) || 0, 0, 320)),
+    durationSec: Number(clamp(song.durationSec || 0, 0, 7200).toFixed(3)),
+    sourceFileName: (song.sourceFileName || '').trim().slice(0, MAX_FILENAME_LENGTH),
+    sourceType: (song.sourceType === 'video' ? 'video' : 'audio') as 'audio' | 'video',
+    mediaId: safeMediaId,
+    mediaMimeType: (song.mediaMimeType || 'audio/mpeg').trim().slice(0, 100) || 'audio/mpeg',
+    ...(typeof song.mediaSizeBytes === 'number' && Number.isFinite(song.mediaSizeBytes)
+      ? { mediaSizeBytes: Math.round(clamp(song.mediaSizeBytes, 0, 104857600)) }
+      : {}),
+    lyrics: boundedLyrics,
+    waveformPeaks: boundedPeaks,
+  };
+}
+
+/**
+ * Instantiates a private, user-owned LyricProject from a PublicSong.
+ * Strictly initializes visual styling from the current user's own preferences/defaults
+ * so another creator's settings are never copied or shared.
+ */
+export function createProjectFromPublicSong(
+  song: PublicSong,
+  ownerId: string,
+  preferences: Pick<UserPreferences, 'defaultStyle' | 'defaultAspectRatio' | 'defaultTimingOffsetMs'>
+): LyricProject {
+  const now = Date.now();
+  const preferredStyleId: LyricAnimationStyle = knownStyleId(preferences.defaultStyle?.animationStyle)
+    ? preferences.defaultStyle.animationStyle
+    : 'kinetic-flip';
+  const freshBase = presetDefaults(preferredStyleId);
+  const userOwnStyle = cleanStyleForCloudMap({
+    ...freshBase,
+    ...(preferences.defaultStyle || {}),
+    animationStyle: preferredStyleId,
+    backgroundPhotoIds: [],
+  });
+
+  return {
+    id: createSafeId('proj'),
+    ownerId,
+    publicSongId: song.id,
+    mediaId: song.mediaId,
+    mediaMimeType: song.mediaMimeType,
+    title: song.title,
+    artist: song.artist,
+    ...(song.album ? { album: song.album } : {}),
+    ...(song.genre ? { genre: song.genre } : {}),
+    language: song.language || 'English',
+    ...(song.mood ? { mood: song.mood } : {}),
+    bpm: song.bpm || 0,
+    durationSec: song.durationSec,
+    ...(song.sourceFileName ? { sourceFileName: song.sourceFileName } : {}),
+    sourceType: song.sourceType,
+    hasLocalAudio: false,
+    aspectRatio: userOwnStyle.aspectRatio || preferences.defaultAspectRatio || '16:9',
+    timingOffsetMs: Number.isFinite(preferences.defaultTimingOffsetMs) ? preferences.defaultTimingOffsetMs : 0,
+    lyrics: structuredClone(song.lyrics || []),
+    waveformPeaks: [...(song.waveformPeaks || [])],
+    style: userOwnStyle,
+    styleSettings: {},
+    createdAt: now,
+    updatedAt: now,
   };
 }
 

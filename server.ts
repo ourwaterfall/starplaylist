@@ -3,7 +3,10 @@ import multer from 'multer';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import { GoogleGenAI } from '@google/genai';
 import {
   applyIndexedWordTimes,
@@ -15,6 +18,12 @@ import {
   type IndexedWordTime,
 } from './src/utils/syncCore.ts';
 import { parseWavHeader, sliceWav } from './src/utils/wavSlice.ts';
+import {
+  buildLyricsSyncSnippet,
+  extractStreamedLyricLines,
+  parseSongHintFromFileName,
+  type StreamedLyricLine,
+} from './src/utils/songSearch.ts';
 
 dotenv.config();
 
@@ -23,6 +32,28 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
+
+// Initialize Firebase Admin solely for stateless ID token verification (requires no IAM role)
+let firebaseProjectId = '';
+try {
+  const cfgRaw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
+  const cfg = JSON.parse(cfgRaw) as { projectId?: string };
+  if (cfg.projectId && cfg.projectId !== 'remixed-project-id') {
+    firebaseProjectId = cfg.projectId;
+  }
+} catch {
+  // Handled cleanly if config missing
+}
+
+const adminApp = firebaseProjectId
+  ? getApps().length
+    ? getApp()
+    : initializeApp({ projectId: firebaseProjectId })
+  : null;
+
+const PUBLIC_MEDIA_DIR = path.resolve(__dirname, '.cadence-media');
+fs.mkdirSync(PUBLIC_MEDIA_DIR, { recursive: true });
+const MEDIA_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 // Shared Gemini client for structured alignment & song identification
 const ai = new GoogleGenAI({
@@ -52,6 +83,13 @@ const upload = multer({
   },
 });
 
+const publicMediaUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 80 * 1024 * 1024, // 80 MB max shared song file
+  },
+});
+
 const ALLOWED_AUDIO_MIMES = new Set([
   'audio/wav',
   'audio/x-wav',
@@ -66,6 +104,13 @@ const ALLOWED_AUDIO_MIMES = new Set([
   'audio/flac',
   'audio/webm',
   'audio/x-flac',
+]);
+
+const ALLOWED_PUBLIC_MEDIA_MIMES = new Set([
+  ...ALLOWED_AUDIO_MIMES,
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
 ]);
 
 function normalizeMimeType(rawMime: string | undefined, fileName: string | undefined): string {
@@ -95,6 +140,77 @@ function normalizeMimeType(rawMime: string | undefined, fileName: string | undef
       return 'audio/webm';
     default:
       return 'audio/mp3';
+  }
+}
+
+function normalizePublicMediaMime(rawMime: string | undefined, fileName: string | undefined): string | null {
+  const clean = (rawMime || '').split(';')[0].trim().toLowerCase();
+  if (clean === 'audio/x-wav' || clean === 'audio/wave') return 'audio/wav';
+  if (clean === 'audio/x-m4a' || clean === 'audio/m4a') return 'audio/mp4';
+  if (clean === 'audio/x-flac') return 'audio/flac';
+  if (
+    clean === 'audio/mp3' ||
+    clean === 'audio/x-mp3' ||
+    clean === 'audio/x-mpeg' ||
+    clean === 'audio/mpeg3' ||
+    clean === 'audio/x-mpeg-3' ||
+    clean === 'audio/mpeg'
+  ) {
+    return 'audio/mpeg';
+  }
+  if (clean && ALLOWED_PUBLIC_MEDIA_MIMES.has(clean)) return clean;
+
+  const ext = (fileName || '').split('.').pop()?.toLowerCase();
+  switch (ext) {
+    case 'wav':
+    case 'wave':
+      return 'audio/wav';
+    case 'mp3':
+      return 'audio/mpeg';
+    case 'm4a':
+      return 'audio/mp4';
+    case 'mp4':
+      return clean.startsWith('video/') ? 'video/mp4' : 'audio/mp4';
+    case 'mov':
+      return 'video/quicktime';
+    case 'ogg':
+    case 'oga':
+      return 'audio/ogg';
+    case 'flac':
+      return 'audio/flac';
+    case 'aac':
+      return 'audio/aac';
+    case 'webm':
+      return clean.startsWith('video/') ? 'video/webm' : 'audio/webm';
+    default:
+      return null;
+  }
+}
+
+async function verifyBearerUser(req: express.Request, requireVerifiedEmail: boolean) {
+  if (!adminApp) {
+    throw new Error('Firebase authentication is not configured on the server.');
+  }
+  const authHeader = String(req.headers.authorization || '');
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  if (!match || !match[1]) {
+    const err = new Error('Authentication required.') as Error & { status?: number };
+    err.status = 401;
+    throw err;
+  }
+  try {
+    const decoded = await getAuth(adminApp).verifyIdToken(match[1]);
+    if (requireVerifiedEmail && decoded.email_verified !== true) {
+      const err = new Error('Verified account email required.') as Error & { status?: number };
+      err.status = 403;
+      throw err;
+    }
+    return decoded;
+  } catch (e) {
+    if (e && typeof e === 'object' && 'status' in e) throw e;
+    const err = new Error('Invalid or expired session token.') as Error & { status?: number };
+    err.status = 401;
+    throw err;
   }
 }
 
@@ -299,25 +415,104 @@ function simpleNorm(s: string): string {
   return s.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
+interface ItunesTrackMeta {
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  durationSec?: number;
+  url?: string;
+}
+
+async function runTimed<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
- * Human-made synced lyrics from LRCLIB (free, no key). Returns the best match that has
- * syncedLyrics, or one with plain lyrics only, or null. Never throws.
+ * Fast canonical song metadata lookup via iTunes Search API (free, no key, ~150-400ms).
+ * Never throws.
+ */
+async function fetchItunesMetadata(title: string, artist: string): Promise<ItunesTrackMeta | null> {
+  const term = [artist && !/^unknown artist$/i.test(artist) ? artist : '', title].filter(Boolean).join(' ').trim();
+  if (!term || term.length < 2) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const params = new URLSearchParams({
+      term,
+      media: 'music',
+      entity: 'song',
+      limit: '5',
+    });
+    const resp = await fetch(`https://itunes.apple.com/search?${params.toString()}`, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      results?: Array<{
+        trackName?: string;
+        artistName?: string;
+        collectionName?: string;
+        primaryGenreName?: string;
+        trackTimeMillis?: number;
+        trackViewUrl?: string;
+      }>;
+    };
+    const results = Array.isArray(data.results) ? data.results : [];
+    if (results.length === 0) return null;
+    const nt = simpleNorm(title);
+    const na = simpleNorm(artist);
+    const scored = results
+      .map((r) => {
+        const rt = simpleNorm(r.trackName || '');
+        const ra = simpleNorm(r.artistName || '');
+        let score = 0;
+        if (nt && rt === nt) score += 3;
+        else if (nt && (rt.includes(nt) || nt.includes(rt))) score += 1.5;
+        if (na && (ra === na || ra.includes(na) || na.includes(ra))) score += 2;
+        return { r, score };
+      })
+      .sort((p, q) => q.score - p.score);
+    const best = scored[0];
+    if (!best || (nt && best.score < 1.5)) return null;
+    const r = best.r;
+    if (!r.trackName) return null;
+    return {
+      title: r.trackName,
+      artist: r.artistName || '',
+      album: r.collectionName || '',
+      genre: r.primaryGenreName || '',
+      durationSec: r.trackTimeMillis ? Math.round(r.trackTimeMillis / 1000) : undefined,
+      url: r.trackViewUrl && /^https?:\/\//i.test(r.trackViewUrl) ? r.trackViewUrl : undefined,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Human-made synced lyrics from LRCLIB (free, no key). Fast 3.5s cap with automatic
+ * free-text `q=` fallback when strict `track_name` + `artist_name` returns no hits.
  */
 async function fetchLrclib(title: string, artist: string): Promise<LrclibTrack | null> {
   const t = title.trim();
   const a = artist.trim();
   if (!t) return null;
-  const params = new URLSearchParams({ track_name: t });
-  if (a && !/^unknown artist$/i.test(a)) params.set('artist_name', a);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
-  try {
-    const resp = await fetch(`https://lrclib.net/api/search?${params.toString()}`, {
-      headers: { 'User-Agent': LRCLIB_UA, Accept: 'application/json' },
-      signal: controller.signal,
-    });
-    if (!resp.ok) return null;
-    const list = (await resp.json()) as LrclibTrack[];
+
+  const pickBest = (list: LrclibTrack[]): LrclibTrack | null => {
     if (!Array.isArray(list) || list.length === 0) return null;
     const nt = simpleNorm(t);
     const na = simpleNorm(a);
@@ -335,7 +530,7 @@ async function fetchLrclib(title: string, artist: string): Promise<LrclibTrack |
       })
       .sort((p, q) => q.score - p.score);
     const best = scored[0];
-    if (!best || best.score < 3) return null;
+    if (!best || best.score < (na ? 3 : 2.5)) return null;
     const x = best.x;
     return {
       id: x.id,
@@ -346,12 +541,59 @@ async function fetchLrclib(title: string, artist: string): Promise<LrclibTrack |
       syncedLyrics: typeof x.syncedLyrics === 'string' ? x.syncedLyrics.slice(0, 60000) : null,
       plainLyrics: typeof x.plainLyrics === 'string' ? x.plainLyrics.slice(0, 30000) : null,
     };
-  } catch (err) {
-    console.warn('LRCLIB lookup skipped:', err instanceof Error ? err.message : String(err));
-    return null;
-  } finally {
-    clearTimeout(timer);
+  };
+
+  const queryOnce = async (params: URLSearchParams): Promise<LrclibTrack | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const resp = await fetch(`https://lrclib.net/api/search?${params.toString()}`, {
+        headers: { 'User-Agent': LRCLIB_UA, Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!resp.ok) return null;
+      const list = (await resp.json()) as LrclibTrack[];
+      return pickBest(list);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const strictParams = new URLSearchParams({ track_name: t });
+  if (a && !/^unknown artist$/i.test(a)) strictParams.set('artist_name', a);
+  const directHit = await queryOnce(strictParams);
+  if (directHit) return directHit;
+
+  // Free-text fallback catches slight spelling/feat differences
+  const fallbackQ = [t, a && !/^unknown artist$/i.test(a) ? a : ''].filter(Boolean).join(' ').trim();
+  if (fallbackQ.length >= 3) {
+    return await queryOnce(new URLSearchParams({ q: fallbackQ }));
   }
+  return null;
+}
+
+/**
+ * Extracts a likely `"Title / Artist"` pair from Gemini's concise verification text so we
+ * can trigger an instant follow-up LRCLIB/iTunes lookup right after Stage 2.
+ */
+function parseIdentifiedFromNotes(notes: string): { title: string; artist: string } {
+  if (!notes) return { title: '', artist: '' };
+  const titleMatch = /(?:^|\n)\s*(?:1\.\s*)?(?:\*{0,2})?(?:identified\s+)?(?:song\s+)?title(?:\*{0,2})?\s*[:\-]\s*["'\u201C]?([^\n/"'\u201D(]{2,80})/i.exec(notes);
+  const artistMatch = /(?:^|\n)\s*(?:[12]\.\s*)?(?:\*{0,2})?(?:performing\s+)?artist(?:\*{0,2})?\s*[:\-]\s*["'\u201C]?([^\n/"'\u201D(]{2,80})/i.exec(notes);
+  let title = titleMatch?.[1]?.trim() || '';
+  let artist = artistMatch?.[1]?.trim() || '';
+  if (!title) {
+    const slashMatch = /(?:^|\n)\s*1\.\s*([^\n/]{2,70})\s*\/\s*([^\n/]{2,70})/.exec(notes);
+    if (slashMatch) {
+      title = slashMatch[1].replace(/\*/g, '').trim();
+      artist = slashMatch[2].replace(/\*/g, '').trim();
+    }
+  }
+  if (/unconfirmed|unknown|original|not found|n\/a|none/i.test(title)) title = '';
+  if (/unconfirmed|unknown|original|not found|n\/a|none/i.test(artist)) artist = '';
+  return { title, artist };
 }
 
 /* ------------------------- Indexed, chunked word-level sync (Gemini) ------------------------ */
@@ -412,7 +654,15 @@ async function geminiWordSync(params: {
   lines: Array<{ text: string; section?: string; start?: number; end?: number }>;
   durationSec: number;
   quality: 'fast' | 'precise';
-  onProgress?: (done: number, total: number) => void;
+  onProgress?: (info: {
+    done: number;
+    total: number;
+    wordsTimed: number;
+    totalWords: number;
+    linesDone: number;
+    totalLines: number;
+    recentLines: StreamedLyricLine[];
+  }) => void;
 }) {
   const { audio, mimeType, lines, durationSec, quality } = params;
   const tokens: string[] = [];
@@ -438,7 +688,7 @@ async function geminiWordSync(params: {
       ? Buffer.from(sliceWav(new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength), plan.startSec, plan.endSec)).toString('base64')
       : audio.toString('base64');
     const interaction = await runWithRetry(() =>
-      withSamplingFallback(quality === 'precise' ? 'high' : 'low', (generation_config) =>
+      withSamplingFallback(quality === 'precise' ? 'medium' : 'low', (generation_config) =>
         ai.interactions.create({
           model: 'gemini-helium',
           system_instruction:
@@ -463,15 +713,15 @@ async function geminiWordSync(params: {
     }
   };
 
-  // Two chunks at a time keeps latency down without tripping free-tier rate limits.
+  // Three chunks in flight cuts fine-timing latency dramatically while staying gentle on rate limits.
   const results: Array<{ plan: ChunkPlan; words: IndexedWordTime[] }> = [];
   let done = 0;
-  for (let k = 0; k < plans.length; k += 2) {
-    const batch = plans.slice(k, k + 2);
+  for (let k = 0; k < plans.length; k += 3) {
+    const batch = plans.slice(k, k + 3);
     const out = await Promise.all(
       batch.map(async (plan) => {
         try {
-          return { plan, words: await runChunk(plan) };
+          return { plan, words: await runTimed(runChunk(plan), 22000, [] as IndexedWordTime[]) };
         } catch (err) {
           console.warn(`Word sync chunk ${plan.index} failed:`, err instanceof Error ? err.message : String(err));
           return { plan, words: [] as IndexedWordTime[] };
@@ -480,7 +730,34 @@ async function geminiWordSync(params: {
     );
     results.push(...out);
     done += batch.length;
-    params.onProgress?.(done, plans.length);
+    const partialTimes = stitchIndexedChunks(results, tokens.length, durationSec);
+    const partialFound = partialTimes.filter(Boolean).length;
+    const partialFallback = lines.map((l) => ({ text: l.text, section: l.section, start: Number(l.start) || 0, end: Number(l.end) || 0 }));
+    const { lines: partialRepaired } = applyIndexedWordTimes(partialFallback, partialTimes, durationSec);
+    const linesDoneSet = new Set<number>();
+    partialTimes.forEach((wt, wi) => {
+      if (wt) linesDoneSet.add(lineOfWord[wi]);
+    });
+    const recentIdxs = Array.from(linesDoneSet).sort((a, b) => a - b).slice(-6);
+    const recentLines: StreamedLyricLine[] = recentIdxs
+      .map((li) => partialRepaired[li])
+      .filter(Boolean)
+      .map((l) => ({
+        text: l.text,
+        ...(l.section ? { section: l.section } : {}),
+        start: l.start,
+        end: l.end,
+        words: l.words,
+      }));
+    params.onProgress?.({
+      done,
+      total: plans.length,
+      wordsTimed: partialFound,
+      totalWords: tokens.length,
+      linesDone: linesDoneSet.size,
+      totalLines: lines.length,
+      recentLines,
+    });
   }
   const times = stitchIndexedChunks(results, tokens.length, durationSec);
   const found = times.filter(Boolean).length;
@@ -687,6 +964,15 @@ async function finishWithLrclibAndWordSync(params: {
   quality: 'fast' | 'precise';
   knownLrclib?: LrclibTrack | null;
   onStage?: (label: string, progress: number) => void;
+  onWordProgress?: (info: {
+    done: number;
+    total: number;
+    wordsTimed: number;
+    totalWords: number;
+    linesDone: number;
+    totalLines: number;
+    recentLines: StreamedLyricLine[];
+  }) => void;
 }): Promise<{ result: unknown; lrclib: LrclibTrack | null }> {
   const data = (params.parsed && typeof params.parsed === 'object' ? params.parsed : {}) as {
     title?: string;
@@ -700,12 +986,12 @@ async function finishWithLrclibAndWordSync(params: {
   const lrclibPromise = params.knownLrclib !== undefined && params.knownLrclib !== null
     ? Promise.resolve(params.knownLrclib)
     : title
-      ? fetchLrclib(title, artist)
+      ? runTimed(fetchLrclib(title, artist), 3000, null)
       : Promise.resolve(null);
 
   let result: unknown = data;
   if (params.quality === 'precise' && Array.isArray(data.lines) && data.lines.length > 0) {
-    params.onStage?.('Fine-timing every word against the vocals', 90);
+    params.onStage?.('Fine-timing every word against the vocals', 88);
     try {
       const synced = await geminiWordSync({
         audio: params.audio,
@@ -713,6 +999,7 @@ async function finishWithLrclibAndWordSync(params: {
         lines: data.lines,
         durationSec: params.durationSec,
         quality: 'precise',
+        onProgress: params.onWordProgress,
       });
       if (synced) result = { ...data, lines: synced.lines, syncMeta: { ...(data.syncMeta as object), wordSync: synced.syncMeta } };
     } catch (err) {
@@ -747,14 +1034,19 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
 
     const durationSec = Math.max(1, Math.min(7200, Number(req.body.durationSec) || 180));
     const fileName = String(req.body.fileName || file.originalname || 'track').slice(0, 200);
+    const fileHints = parseSongHintFromFileName(fileName);
     const languageHint = String(req.body.languageHint || '').trim().slice(0, 64);
-    const titleHint = String(req.body.titleHint || '').trim().slice(0, 120);
-    const artistHint = String(req.body.artistHint || '').trim().slice(0, 120);
+    const titleHint = String(req.body.titleHint || '').trim().slice(0, 120) || fileHints.title;
+    const artistHint = String(req.body.artistHint || '').trim().slice(0, 120) || fileHints.artist;
     const existingLyrics = String(req.body.existingLyrics || '').trim().slice(0, 15000);
     const rawEnergyHints = String(req.body.energyHints || '').trim().slice(0, 4800);
     const energySummaryText = buildEnergySummaryText(rawEnergyHints, durationSec);
     const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
     const base64Audio = file.buffer.toString('base64');
+
+    // Fire instant LRCLIB + iTunes lookups in parallel with Stage 1 transcription
+    const lrclibLookupPromise = titleHint ? runTimed(fetchLrclib(titleHint, artistHint), 3500, null) : Promise.resolve(null);
+    const itunesLookupPromise = titleHint ? runTimed(fetchItunesMetadata(titleHint, artistHint), 3500, null) : Promise.resolve(null);
 
     // Stage 1: High-accuracy verbatim transcript pass with gemini-3.5-transcribe (v1beta)
     let verbatimTranscript = existingLyrics;
@@ -791,19 +1083,22 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       }
     }
 
-    // Stage 2: Song recognition + precision musical timestamp alignment with gemini-helium (high thinking)
+    const [earlyLrclib, earlyItunes] = await Promise.all([lrclibLookupPromise, itunesLookupPromise]);
+
+    // Stage 2: Song recognition + precision musical timestamp alignment with gemini-helium
     const promptLines = buildAlignmentPromptLines({
       durationSec,
       fileName,
-      titleHint,
-      artistHint,
+      titleHint: earlyItunes?.title || earlyLrclib?.trackName || titleHint,
+      artistHint: earlyItunes?.artist || earlyLrclib?.artistName || artistHint,
       languageHint,
       energySummaryText,
       verbatimTranscript,
+      officialLyrics: earlyLrclib?.plainLyrics || undefined,
     });
 
     const alignmentInteraction = await runWithRetry(() =>
-      withSamplingFallback('high', (generation_config) =>
+      withSamplingFallback('medium', (generation_config) =>
         ai.interactions.create({
           model: 'gemini-helium',
           system_instruction:
@@ -849,12 +1144,13 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     const quality = readQuality(req.body.quality);
     const finished = await finishWithLrclibAndWordSync({
       parsed,
-      titleHint,
-      artistHint,
+      titleHint: earlyItunes?.title || earlyLrclib?.trackName || titleHint,
+      artistHint: earlyItunes?.artist || earlyLrclib?.artistName || artistHint,
       audio: file.buffer,
       mimeType,
       durationSec,
       quality,
+      knownLrclib: earlyLrclib,
     });
 
     res.json({
@@ -887,9 +1183,10 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
 
   const durationSec = Math.max(1, Math.min(7200, Number(req.body.durationSec) || 180));
   const fileName = String(req.body.fileName || file.originalname || 'track').slice(0, 200);
+  const fileHints = parseSongHintFromFileName(fileName);
   const languageHint = String(req.body.languageHint || '').trim().slice(0, 64);
-  const titleHint = String(req.body.titleHint || '').trim().slice(0, 120);
-  const artistHint = String(req.body.artistHint || '').trim().slice(0, 120);
+  const titleHint = String(req.body.titleHint || '').trim().slice(0, 120) || fileHints.title;
+  const artistHint = String(req.body.artistHint || '').trim().slice(0, 120) || fileHints.artist;
   const existingLyrics = String(req.body.existingLyrics || '').trim().slice(0, 15000);
   const rawEnergyHints = String(req.body.energyHints || '').trim().slice(0, 4800);
   const energySummaryText = buildEnergySummaryText(rawEnergyHints, durationSec);
@@ -932,6 +1229,40 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
   const allThoughts: string[] = [];
 
   try {
+    // Start instant parallel LRCLIB + iTunes lookup right away while Stage 1 listens
+    const fastLrclibPromise = titleHint
+      ? runTimed(fetchLrclib(titleHint, artistHint), 3500, null).then((hit) => {
+          if (hit?.trackName) {
+            const label = hit.syncedLyrics ? `LRCLIB Synced · ${hit.trackName}` : `LRCLIB Lyrics · ${hit.trackName}`;
+            const url = hit.id ? `https://lrclib.net/api/get/${hit.id}` : 'https://lrclib.net';
+            if (!seenUrls.has(url)) {
+              const src: SearchSource = { url, title: label };
+              seenUrls.set(url, src);
+              sendEvent('search_source', { source: src });
+            }
+          }
+          return hit;
+        })
+      : Promise.resolve(null);
+
+    const fastItunesPromise = titleHint
+      ? runTimed(fetchItunesMetadata(titleHint, artistHint), 3500, null).then((meta) => {
+          if (meta?.title) {
+            const queryText = `${meta.artist ? `${meta.artist} - ` : ''}${meta.title}`;
+            if (!seenQueries.has(queryText)) {
+              seenQueries.add(queryText);
+              sendEvent('search_query', { query: queryText });
+            }
+            if (meta.url && !seenUrls.has(meta.url)) {
+              const src: SearchSource = { url: meta.url, title: `${meta.title} · ${meta.artist || 'Apple Music'}` };
+              seenUrls.set(meta.url, src);
+              sendEvent('search_source', { source: src });
+            }
+          }
+          return meta;
+        })
+      : Promise.resolve(null);
+
     // Stage 1: Verbatim vocal transcription with free-tier gemini-3.5-transcribe (v1beta)
     let verbatimTranscript = existingLyrics;
     let stageUsed = existingLyrics ? 'user_lyrics_agent_alignment' : 'helium_agent_direct';
@@ -941,18 +1272,19 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         step: 'transcribe',
         status: 'done',
         label: 'Using your provided lyrics as reference',
-        progress: 48,
+        progress: 40,
       });
     } else {
       sendEvent('stage', {
         step: 'transcribe',
         status: 'active',
         label: 'Listening closely and transcribing vocals',
-        progress: 26,
+        progress: 24,
       });
 
       try {
-        const transcribeInteraction = await audioAi.interactions.create({
+        const transcribeInteraction = await runTimed(
+          audioAi.interactions.create({
           model: 'gemini-3.5-transcribe',
           input: [
             {
@@ -969,8 +1301,11 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
             },
           ],
           store: false,
-        });
-        const text = transcribeInteraction.output_text?.trim();
+          }),
+          24000,
+          null
+        );
+        const text = transcribeInteraction?.output_text?.trim();
         if (text && text.length > 0) {
           verbatimTranscript = text;
           stageUsed = 'agent_transcribe_search_align';
@@ -1005,140 +1340,221 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
 
     if (clientClosed) return;
 
-    // Stage 2: Web search & official lyrics verification using free-tier gemini-helium + google_search grounding
+    // Stage 2: Instant LRCLIB + iTunes match + fast bounded Gemini google_search verification
     sendEvent('stage', {
       step: 'search',
       status: 'active',
-      label: 'Searching the web to verify song name and official lyrics',
-      progress: 54,
+      label: 'Instantly matching song name & official lyrics',
+      progress: 48,
     });
 
+    let earlyLrclib = await fastLrclibPromise;
+    let earlyItunes = await fastItunesPromise;
+    let resolvedTitle = earlyItunes?.title || earlyLrclib?.trackName || titleHint;
+    let resolvedArtist = earlyItunes?.artist || earlyLrclib?.artistName || artistHint;
+
     let webVerifiedNotes = '';
-    try {
-      const searchPromptLines = [
-        'You are a music metadata and lyrics verification specialist.',
-        'Search the web using Google Search to identify the exact song title, performing artist, album, and BPM, and verify accurate official lyrics (fixing slang, homophones, contractions, and hooks).',
-        `File name hint: "${fileName}"`,
-        titleHint ? `Title hint: "${titleHint}"` : '',
-        artistHint ? `Artist hint: "${artistHint}"` : '',
-        languageHint ? `Language hint: "${languageHint}"` : '',
-        verbatimTranscript
-          ? `Draft lyrics heard from audio:\n"""\n${verbatimTranscript.slice(0, 3200)}\n"""`
-          : 'No draft text yet — listen to the attached audio snippet to find distinctive lyric lines and search the web.',
-        'Reply concisely in plain text with:',
-        '1. Identified Song Title / Artist / Album / Approximate BPM (state "Unconfirmed" if original or not found).',
-        '2. Verified lyric lines matching the draft/audio (clean corrections only).',
+    if (earlyItunes || earlyLrclib) {
+      const bits = [
+        resolvedTitle ? `Title: ${resolvedTitle}` : '',
+        resolvedArtist ? `Artist: ${resolvedArtist}` : '',
+        earlyItunes?.album || earlyLrclib?.albumName ? `Album: ${earlyItunes?.album || earlyLrclib?.albumName}` : '',
+        earlyItunes?.genre ? `Genre: ${earlyItunes.genre}` : '',
       ].filter(Boolean);
+      webVerifiedNotes = bits.join('\n');
+    }
 
-      const searchInput: Array<Record<string, unknown>> = [];
-      if (!verbatimTranscript) {
-        searchInput.push({ type: 'audio', data: base64Audio, mime_type: mimeType });
-      }
-      searchInput.push({ type: 'text', text: searchPromptLines.join('\n') });
-
-      const searchStream = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: searchInput as never,
-        tools: [{ type: 'google_search' }],
-        generation_config: {
-          thinking_level: 'medium',
-        },
-        stream: true,
-        store: false,
+    // If we ALREADY got human-synced or plain official lyrics from LRCLIB, skip slow web search!
+    const hasOfficialLyricsAlready = Boolean(earlyLrclib?.syncedLyrics || earlyLrclib?.plainLyrics || existingLyrics);
+    if (hasOfficialLyricsAlready && resolvedTitle) {
+      sendEvent('stage', {
+        step: 'search',
+        status: 'done',
+        label: `Instant match: ${resolvedTitle}${resolvedArtist ? ` — ${resolvedArtist}` : ''}`,
+        progress: 62,
       });
+    } else {
+      sendEvent('stage', {
+        step: 'search',
+        status: 'active',
+        label: 'Fast web search for song name & official lyrics',
+        progress: 52,
+      });
+      const snippet = buildLyricsSyncSnippet(verbatimTranscript, 1200);
+      const runFastWebSearch = async () => {
+        const searchPromptLines = [
+          'Identify this song FAST and verify key lyric corrections.',
+          resolvedTitle ? `Title hint: "${resolvedTitle}"` : '',
+          resolvedArtist ? `Artist hint: "${resolvedArtist}"` : '',
+          !resolvedTitle && fileHints.title ? `File hint: "${fileHints.title}"` : '',
+          languageHint ? `Language: "${languageHint}"` : '',
+          snippet
+            ? `Distinctive sung lines:\n"""\n${snippet}\n"""`
+            : 'Listen to the audio snippet to identify the song title and artist.',
+          'Reply VERY concisely (under 180 words):',
+          'Title: <exact title or Unconfirmed>',
+          'Artist: <exact artist or Unconfirmed>',
+          'Album: <album or empty>',
+          'BPM: <number or 0>',
+          'Corrections: <only misheard lyric lines corrected>',
+        ].filter(Boolean);
 
-      const searchTextParts: string[] = [];
-      for await (const event of searchStream) {
-        if (clientClosed) break;
-        const ev = event as unknown as Record<string, unknown>;
-        const evType = ev.event_type;
+        const searchInput: Array<Record<string, unknown>> = [];
+        if (!snippet) {
+          searchInput.push({ type: 'audio', data: base64Audio, mime_type: mimeType });
+        }
+        searchInput.push({ type: 'text', text: searchPromptLines.join('\n') });
 
-        if (evType === 'step.delta') {
-          const delta = ev.delta as Record<string, unknown> | undefined;
-          if (!delta) continue;
-          if (delta.type === 'thought_summary' || delta.type === 'thought') {
-            const chunk = extractTextFromBlocks(delta.content ?? delta.text);
-            if (chunk) {
-              allThoughts.push(chunk);
-              sendEvent('thought', { step: 'search', text: chunk });
+        const searchStream = await ai.interactions.create({
+          model: 'gemini-helium',
+          input: searchInput as never,
+          tools: [{ type: 'google_search' }],
+          generation_config: {
+            thinking_level: 'low',
+          },
+          stream: true,
+          store: false,
+        });
+
+        const searchTextParts: string[] = [];
+        for await (const event of searchStream) {
+          if (clientClosed) break;
+          const ev = event as unknown as Record<string, unknown>;
+          const evType = ev.event_type;
+
+          if (evType === 'step.delta') {
+            const delta = ev.delta as Record<string, unknown> | undefined;
+            if (!delta) continue;
+            if (delta.type === 'thought_summary' || delta.type === 'thought') {
+              const chunk = extractTextFromBlocks(delta.content ?? delta.text);
+              if (chunk) {
+                allThoughts.push(chunk);
+                sendEvent('thought', { step: 'search', text: chunk });
+              }
+            } else if (delta.type === 'text') {
+              const chunk = extractTextFromBlocks(delta.text ?? delta.content);
+              if (chunk) {
+                searchTextParts.push(chunk);
+              }
             }
-          } else if (delta.type === 'text') {
-            const chunk = extractTextFromBlocks(delta.text ?? delta.content);
-            if (chunk) {
-              searchTextParts.push(chunk);
-            }
-          }
-        } else if (evType === 'step.start' || evType === 'step.stop') {
-          const step = ev.step;
-          extractSourcesAndQueriesFromStep(
-            step,
-            seenUrls,
-            seenQueries,
-            (src) => sendEvent('search_source', { source: src }),
-            (q) => sendEvent('search_query', { query: q })
-          );
-          if (evType === 'step.stop' && step && typeof step === 'object' && (step as { type?: unknown }).type === 'thought') {
-            const summaryText = extractTextFromBlocks((step as { summary?: unknown }).summary);
-            if (summaryText && !allThoughts.join('').includes(summaryText.slice(0, 40))) {
-              allThoughts.push(summaryText);
-              sendEvent('thought', { step: 'search', text: `${summaryText}\n` });
-            }
-          }
-        } else if (evType === 'interaction.completed') {
-          const interaction = ev.interaction as { steps?: unknown[] } | undefined;
-          for (const st of interaction?.steps ?? []) {
+          } else if (evType === 'step.start' || evType === 'step.stop') {
+            const step = ev.step;
             extractSourcesAndQueriesFromStep(
-              st,
+              step,
               seenUrls,
               seenQueries,
               (src) => sendEvent('search_source', { source: src }),
               (q) => sendEvent('search_query', { query: q })
             );
+            if (evType === 'step.stop' && step && typeof step === 'object' && (step as { type?: unknown }).type === 'thought') {
+              const summaryText = extractTextFromBlocks((step as { summary?: unknown }).summary);
+              if (summaryText && !allThoughts.join('').includes(summaryText.slice(0, 40))) {
+                allThoughts.push(summaryText);
+                sendEvent('thought', { step: 'search', text: `${summaryText}\n` });
+              }
+            }
+          } else if (evType === 'interaction.completed') {
+            const interaction = ev.interaction as { steps?: unknown[] } | undefined;
+            for (const st of interaction?.steps ?? []) {
+              extractSourcesAndQueriesFromStep(
+                st,
+                seenUrls,
+                seenQueries,
+                (src) => sendEvent('search_source', { source: src }),
+                (q) => sendEvent('search_query', { query: q })
+              );
+            }
           }
         }
-      }
+        return searchTextParts.join('').trim();
+      };
 
-      webVerifiedNotes = searchTextParts.join('').trim();
-      sendEvent('stage', {
-        step: 'search',
-        status: seenUrls.size > 0 || webVerifiedNotes.length > 0 ? 'done' : 'skipped',
-        label:
-          seenUrls.size > 0
-            ? `Verified lyrics against ${seenUrls.size} web ${seenUrls.size === 1 ? 'source' : 'sources'}`
-            : webVerifiedNotes
-              ? 'Song metadata checked'
-              : 'No external match needed — continuing with audio',
-        progress: 70,
-      });
-    } catch (searchErr) {
-      console.warn('Stream Stage 2 google_search fallback:', searchErr instanceof Error ? searchErr.message : String(searchErr));
-      sendEvent('stage', {
-        step: 'search',
-        status: 'skipped',
-        label: 'Web search unavailable — continuing with direct audio timing',
-        progress: 70,
-      });
+      try {
+        // Hard 12s cap ensures web search NEVER stalls for >1 minute
+        const fastNotes = await runTimed(runFastWebSearch(), 12000, '');
+        if (fastNotes) {
+          webVerifiedNotes = [webVerifiedNotes, fastNotes].filter(Boolean).join('\n');
+          const discovered = parseIdentifiedFromNotes(fastNotes);
+          if (discovered.title && !resolvedTitle) resolvedTitle = discovered.title;
+          if (discovered.artist && !resolvedArtist) resolvedArtist = discovered.artist;
+          if (discovered.title && !earlyLrclib) {
+            const [newLrclib, newItunes] = await Promise.all([
+              runTimed(fetchLrclib(discovered.title, discovered.artist || resolvedArtist), 2500, null),
+              !earlyItunes ? runTimed(fetchItunesMetadata(discovered.title, discovered.artist || resolvedArtist), 2500, null) : Promise.resolve(earlyItunes),
+            ]);
+            if (newLrclib) {
+              earlyLrclib = newLrclib;
+              const url = newLrclib.id ? `https://lrclib.net/api/get/${newLrclib.id}` : 'https://lrclib.net';
+              if (!seenUrls.has(url)) {
+                const src: SearchSource = { url, title: `LRCLIB · ${newLrclib.trackName || discovered.title}` };
+                seenUrls.set(url, src);
+                sendEvent('search_source', { source: src });
+              }
+            }
+            if (newItunes) {
+              earlyItunes = newItunes;
+              resolvedTitle = newItunes.title || resolvedTitle;
+              resolvedArtist = newItunes.artist || resolvedArtist;
+            }
+          }
+        }
+        sendEvent('stage', {
+          step: 'search',
+          status: seenUrls.size > 0 || webVerifiedNotes.length > 0 ? 'done' : 'skipped',
+          label:
+            seenUrls.size > 0
+              ? `Verified via ${seenUrls.size} ${seenUrls.size === 1 ? 'source' : 'sources'}${resolvedTitle ? ` · ${resolvedTitle}` : ''}`
+              : resolvedTitle
+                ? `Identified: ${resolvedTitle}${resolvedArtist ? ` — ${resolvedArtist}` : ''}`
+                : 'Continuing directly from vocal audio',
+          progress: 62,
+        });
+      } catch (searchErr) {
+        console.warn('Stream Stage 2 google_search fallback:', searchErr instanceof Error ? searchErr.message : String(searchErr));
+        sendEvent('stage', {
+          step: 'search',
+          status: earlyItunes || earlyLrclib ? 'done' : 'skipped',
+          label:
+            earlyItunes || earlyLrclib
+              ? `Matched ${resolvedTitle}`
+              : 'Continuing directly from vocal audio',
+          progress: 62,
+        });
+      }
     }
 
     if (clientClosed) return;
 
-    // Stage 3: Precision syllable/word alignment with free-tier gemini-helium (high thinking, streamed)
+    // Stage 3: Fast, karaoke-grade word alignment with live streamed word_progress events
+    const estimatedTotalLines = Math.max(
+      4,
+      (verbatimTranscript || existingLyrics || earlyLrclib?.plainLyrics || '')
+        .split(/\r?\n/)
+        .filter((l) => l.trim().length > 0).length || 12
+    );
+
     sendEvent('stage', {
       step: 'align',
       status: 'active',
-      label: 'Timing every line and word to vocal onsets',
-      progress: 74,
+      label: 'Syncing lyrics word-by-word to vocal onsets',
+      progress: 66,
+    });
+    sendEvent('word_progress', {
+      phase: 'aligning',
+      linesDone: 0,
+      wordsDone: 0,
+      estimatedTotalLines,
+      progressPct: 4,
+      recentLines: [],
     });
 
-    // Human-made lyrics from LRCLIB when the user told us the song (anchors are applied later).
     const quality = readQuality(req.body.quality);
-    const earlyLrclib = titleHint ? await fetchLrclib(titleHint, artistHint) : null;
 
     const alignPromptLines = buildAlignmentPromptLines({
       durationSec,
       fileName,
-      titleHint,
-      artistHint,
+      titleHint: resolvedTitle,
+      artistHint: resolvedArtist,
       languageHint,
       energySummaryText,
       verbatimTranscript,
@@ -1147,7 +1563,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     });
 
     const alignStream = await runWithRetry(() =>
-      withSamplingFallback('high', (generation_config) => ai.interactions.create({
+      withSamplingFallback('medium', (generation_config) => ai.interactions.create({
         model: 'gemini-helium',
         system_instruction:
           'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
@@ -1177,7 +1593,9 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
 
     const outputParts: string[] = [];
     let streamedChars = 0;
-    let lastProgressTick = 74;
+    let lastProgressTick = 66;
+    let lastEmitMs = 0;
+    let lastEmittedLineCount = 0;
 
     for await (const event of alignStream) {
       if (clientClosed) break;
@@ -1192,7 +1610,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
           if (chunk) {
             allThoughts.push(chunk);
             sendEvent('thought', { step: 'align', text: chunk });
-            if (lastProgressTick < 86) {
+            if (lastProgressTick < 74) {
               lastProgressTick += 1;
               sendEvent('progress', { progress: lastProgressTick });
             }
@@ -1202,10 +1620,33 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
           if (chunk) {
             outputParts.push(chunk);
             streamedChars += chunk.length;
-            const est = Math.min(95, 86 + Math.floor(streamedChars / 450));
-            if (est > lastProgressTick) {
-              lastProgressTick = est;
-              sendEvent('progress', { progress: est });
+            const nowMs = Date.now();
+            if (nowMs - lastEmitMs >= 160 || chunk.includes('}')) {
+              const preview = extractStreamedLyricLines(outputParts.join(''));
+              if (preview.lines.length > lastEmittedLineCount || nowMs - lastEmitMs >= 320) {
+                lastEmitMs = nowMs;
+                lastEmittedLineCount = preview.lines.length;
+                const lastLine = preview.lines[preview.lines.length - 1];
+                const timePct = lastLine && durationSec > 1 ? Math.min(1, lastLine.end / durationSec) : 0;
+                const countPct = Math.min(1, preview.lines.length / estimatedTotalLines);
+                const wordPct = Math.max(countPct, timePct);
+                const pct = preview.lines.length === 0 ? 5 : Math.max(8, Math.min(86, Math.round(wordPct * 86)));
+                sendEvent('word_progress', {
+                  phase: 'aligning',
+                  linesDone: preview.lines.length,
+                  wordsDone: preview.wordsCount,
+                  estimatedTotalLines: Math.max(estimatedTotalLines, preview.lines.length),
+                  progressPct: pct,
+                  recentLines: preview.lines.slice(-6),
+                  title: preview.title || resolvedTitle || undefined,
+                  artist: preview.artist || resolvedArtist || undefined,
+                });
+                const overallEst = Math.max(lastProgressTick, Math.min(86, 66 + Math.round(wordPct * 20)));
+                if (overallEst > lastProgressTick) {
+                  lastProgressTick = overallEst;
+                  sendEvent('progress', { progress: overallEst });
+                }
+              }
             }
           }
         }
@@ -1243,18 +1684,53 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       return;
     }
 
+    // Backfill canonical title/artist from iTunes/LRCLIB if Gemini didn't identify it
+    if (parsed && typeof parsed === 'object') {
+      const pObj = parsed as { title?: string; artist?: string; album?: string; genre?: string; isIdentified?: boolean };
+      if (!pObj.title && resolvedTitle) pObj.title = resolvedTitle;
+      if ((!pObj.artist || /^unknown artist$/i.test(pObj.artist)) && resolvedArtist) pObj.artist = resolvedArtist;
+      if (!pObj.album && (earlyItunes?.album || earlyLrclib?.albumName)) pObj.album = earlyItunes?.album || earlyLrclib?.albumName;
+      if (!pObj.genre && earlyItunes?.genre) pObj.genre = earlyItunes.genre;
+      if ((earlyItunes || earlyLrclib) && pObj.isIdentified === false) pObj.isIdentified = true;
+    }
+
     const finished = await finishWithLrclibAndWordSync({
       parsed,
-      titleHint,
-      artistHint,
+      titleHint: resolvedTitle,
+      artistHint: resolvedArtist,
       audio: file.buffer,
       mimeType,
       durationSec,
       quality,
       knownLrclib: earlyLrclib,
       onStage: (label, progress) => sendEvent('stage', { step: 'align', status: 'active', label, progress }),
+      onWordProgress: (info) => {
+        const pct = Math.min(99, 86 + Math.round((info.done / Math.max(1, info.total)) * 13));
+        sendEvent('word_progress', {
+          phase: 'refining',
+          linesDone: info.linesDone,
+          wordsDone: info.wordsTimed,
+          estimatedTotalLines: Math.max(info.totalLines, info.linesDone),
+          chunkDone: info.done,
+          chunkTotal: info.total,
+          progressPct: pct,
+          recentLines: info.recentLines,
+        });
+        sendEvent('progress', { progress: Math.max(88, Math.min(97, pct)) });
+      },
     });
     if (clientClosed) return;
+
+    const finalLines = ((finished.result as { lines?: StreamedLyricLine[] } | undefined)?.lines || []);
+    const finalWordCount = finalLines.reduce((sum, l) => sum + (Array.isArray(l.words) ? l.words.length : 0), 0);
+    sendEvent('word_progress', {
+      phase: 'done',
+      linesDone: finalLines.length,
+      wordsDone: finalWordCount,
+      estimatedTotalLines: finalLines.length,
+      progressPct: 100,
+      recentLines: finalLines.slice(-6),
+    });
 
     sendEvent('stage', {
       step: 'align',
@@ -1390,17 +1866,206 @@ app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
   }
 });
 
+// Upload shared public song media (authenticated & verified users only)
+app.post('/api/public-media', async (req, res, next) => {
+  try {
+    const decoded = await verifyBearerUser(req, true);
+    publicMediaUpload.single('media')(req, res, async (uploadErr) => {
+      if (uploadErr) {
+        next(uploadErr);
+        return;
+      }
+      try {
+        const file = req.file;
+        if (!file || !file.buffer || file.buffer.length === 0) {
+          res.status(400).json({ error: 'Attach an audio or video file to upload.' });
+          return;
+        }
+        const safeName = String(file.originalname || 'track.mp3').slice(0, 240);
+        const mimeType = normalizePublicMediaMime(String(req.body?.mimeType || file.mimetype), safeName);
+        if (!mimeType) {
+          res.status(400).json({ error: 'Unsupported media format.' });
+          return;
+        }
+
+        const mediaId = `med_${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}`;
+        const binPath = path.resolve(PUBLIC_MEDIA_DIR, `${mediaId}.bin`);
+        const metaPath = path.resolve(PUBLIC_MEDIA_DIR, `${mediaId}.json`);
+        const tmpBinPath = path.resolve(PUBLIC_MEDIA_DIR, `${mediaId}.bin.tmp`);
+        const tmpMetaPath = path.resolve(PUBLIC_MEDIA_DIR, `${mediaId}.json.tmp`);
+        if (
+          !binPath.startsWith(PUBLIC_MEDIA_DIR + path.sep) ||
+          !metaPath.startsWith(PUBLIC_MEDIA_DIR + path.sep)
+        ) {
+          res.status(400).json({ error: 'Invalid media storage path.' });
+          return;
+        }
+
+        await fs.promises.mkdir(PUBLIC_MEDIA_DIR, { recursive: true });
+        await fs.promises.writeFile(tmpBinPath, file.buffer);
+        const writtenStat = await fs.promises.stat(tmpBinPath);
+        if (writtenStat.size !== file.buffer.length || writtenStat.size === 0) {
+          await fs.promises.unlink(tmpBinPath).catch(() => undefined);
+          res.status(500).json({ error: 'Media write verification failed. Please try again.' });
+          return;
+        }
+        await fs.promises.rename(tmpBinPath, binPath);
+
+        await fs.promises.writeFile(
+          tmpMetaPath,
+          JSON.stringify({
+            mediaId,
+            mimeType,
+            sizeBytes: writtenStat.size,
+            uploadedBy: decoded.uid,
+            createdAt: Date.now(),
+          })
+        );
+        await fs.promises.rename(tmpMetaPath, metaPath);
+
+        res.status(201).json({
+          mediaId,
+          mimeType,
+          sizeBytes: writtenStat.size,
+        });
+      } catch (innerErr) {
+        const msg = innerErr instanceof Error ? innerErr.message : 'Unable to store public song file.';
+        res.status(500).json({ error: msg });
+      }
+    });
+  } catch (authErr) {
+    const status = authErr && typeof authErr === 'object' && 'status' in authErr ? Number((authErr as { status: number }).status) : 401;
+    const message = authErr instanceof Error ? authErr.message : 'Authentication required.';
+    res.status(status).json({ error: message });
+  }
+});
+
+// Fast existence check for shared public song media (authenticated users only)
+app.head('/api/public-media/:mediaId', async (req, res) => {
+  try {
+    await verifyBearerUser(req, false);
+  } catch (authErr) {
+    const status = authErr && typeof authErr === 'object' && 'status' in authErr ? Number((authErr as { status: number }).status) : 401;
+    res.status(status).end();
+    return;
+  }
+
+  const rawId = String(req.params.mediaId || '').trim();
+  if (!MEDIA_ID_RE.test(rawId)) {
+    res.status(400).end();
+    return;
+  }
+
+  const binPath = path.resolve(PUBLIC_MEDIA_DIR, `${rawId}.bin`);
+  const metaPath = path.resolve(PUBLIC_MEDIA_DIR, `${rawId}.json`);
+  if (!binPath.startsWith(PUBLIC_MEDIA_DIR + path.sep) || !metaPath.startsWith(PUBLIC_MEDIA_DIR + path.sep)) {
+    res.status(400).end();
+    return;
+  }
+
+  try {
+    const [stat, metaRaw] = await Promise.all([
+      fs.promises.stat(binPath),
+      fs.promises.readFile(metaPath, 'utf8'),
+    ]);
+    if (stat.size <= 0) {
+      res.status(404).end();
+      return;
+    }
+    const meta = JSON.parse(metaRaw) as { mimeType?: string };
+    const normalized = normalizePublicMediaMime(meta.mimeType, undefined) || 'audio/mpeg';
+    res.setHeader('Content-Type', normalized);
+    res.setHeader('Content-Length', String(stat.size));
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.status(200).end();
+  } catch {
+    res.status(404).end();
+  }
+});
+
+// Download or range-stream shared public song media (authenticated users only)
+app.get('/api/public-media/:mediaId', async (req, res) => {
+  try {
+    await verifyBearerUser(req, false);
+  } catch (authErr) {
+    const status = authErr && typeof authErr === 'object' && 'status' in authErr ? Number((authErr as { status: number }).status) : 401;
+    const message = authErr instanceof Error ? authErr.message : 'Authentication required.';
+    res.status(status).json({ error: message });
+    return;
+  }
+
+  const rawId = String(req.params.mediaId || '').trim();
+  if (!MEDIA_ID_RE.test(rawId)) {
+    res.status(400).json({ error: 'Invalid media identifier.' });
+    return;
+  }
+
+  const binPath = path.resolve(PUBLIC_MEDIA_DIR, `${rawId}.bin`);
+  const metaPath = path.resolve(PUBLIC_MEDIA_DIR, `${rawId}.json`);
+  if (!binPath.startsWith(PUBLIC_MEDIA_DIR + path.sep) || !metaPath.startsWith(PUBLIC_MEDIA_DIR + path.sep)) {
+    res.status(400).json({ error: 'Invalid media path.' });
+    return;
+  }
+
+  try {
+    const [stat, metaRaw] = await Promise.all([
+      fs.promises.stat(binPath),
+      fs.promises.readFile(metaPath, 'utf8'),
+    ]);
+    if (stat.size <= 0) {
+      res.status(404).json({ error: 'Public song file is empty or corrupted.' });
+      return;
+    }
+    const meta = JSON.parse(metaRaw) as { mimeType?: string };
+    const contentType = normalizePublicMediaMime(meta.mimeType, undefined) || 'audio/mpeg';
+    const fileSize = stat.size;
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+
+    const range = req.headers.range;
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+      if (!m) {
+        res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
+        return;
+      }
+      const start = m[1] ? Number(m[1]) : 0;
+      const end = m[2] ? Math.min(fileSize - 1, Number(m[2])) : fileSize - 1;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= fileSize) {
+        res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
+        return;
+      }
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+      res.setHeader('Content-Length', String(end - start + 1));
+      fs.createReadStream(binPath, { start, end }).pipe(res);
+      return;
+    }
+
+    res.setHeader('Content-Length', String(fileSize));
+    fs.createReadStream(binPath).pipe(res);
+  } catch {
+    res.status(404).json({ error: 'Public song file not found.' });
+  }
+});
+
 // Prevent unmatched /api/* routes from falling through to SPA HTML
 app.all('/api/*', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });
 });
 
 // Express error handler (handles multer & middleware errors cleanly as JSON)
-app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
   if (res.headersSent) return;
   if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'LIMIT_FILE_SIZE') {
+    const isMediaRoute = req.path.startsWith('/api/public-media');
     res.status(413).json({
-      error: 'Audio payload exceeds 28 MB. Please trim the track or upload a compressed MP3/M4A file.',
+      error: isMediaRoute
+        ? 'Song media file exceeds 80 MB limit.'
+        : 'Audio payload exceeds 28 MB. Please trim the track or upload a compressed MP3/M4A file.',
     });
     return;
   }

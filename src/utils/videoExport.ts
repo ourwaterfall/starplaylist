@@ -18,10 +18,12 @@ import type { LyricProject } from '../types/studio';
 import type { PreparedPhoto } from './photoBackdrop';
 import {
   buildExportPlan,
+  clampVideoBitrate,
   encoderCandidates,
   exportProgress,
   frameTimeSec,
   frameTimestampUs,
+  videoBitrate,
   type EncoderCandidate,
   type ExportFps,
   type ExportPlan,
@@ -50,6 +52,10 @@ export interface VideoExportOptions {
   height: number;
   resolution: ExportResolution;
   fps: ExportFps;
+  /** Optional export quality percentage (10–100, default 75). */
+  qualityPct?: number;
+  /** Optional explicit target video bitrate in bits per second. */
+  videoBitrate?: number;
   /** The project's media file (audio, or the video whose sound is the track). */
   mediaBlob: Blob | null;
   /** Video drawn as the background (ilham v1 / video backdrop styles). */
@@ -425,6 +431,8 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
     width: opts.width,
     height: opts.height,
     resolution: opts.resolution,
+    qualityPct: opts.qualityPct,
+    videoBitrateBps: opts.videoBitrate,
   });
 
   // 2) Video encoder: hardware H.264 → any H.264 → VP9 → VP8.
@@ -741,9 +749,13 @@ async function exportRealtime(opts: VideoExportOptions, startMs: number): Promis
 
   const { mimeType, ext } = pickRecorderMime();
   const chunks: Blob[] = [];
+  const recorderBitrate =
+    opts.videoBitrate !== undefined && Number.isFinite(opts.videoBitrate) && opts.videoBitrate > 0
+      ? clampVideoBitrate(opts.videoBitrate)
+      : videoBitrate(opts.resolution, fps, opts.qualityPct);
   const recorder = new MediaRecorder(stream, {
     ...(mimeType ? { mimeType } : {}),
-    videoBitsPerSecond: opts.resolution === '1080p' ? 8_000_000 : 4_000_000,
+    videoBitsPerSecond: recorderBitrate,
     audioBitsPerSecond: 160_000,
   });
   recorder.ondataavailable = (ev) => {

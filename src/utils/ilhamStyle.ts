@@ -80,18 +80,34 @@ export function isHeldWord(text: string, durationSec: number): boolean {
 
 /** Splits a lyric line into timed tokens, tagging [bracketed] backing vocals, shouted and held words. */
 export function buildIlhamTokens(line: LyricLine): IlhamToken[] {
+  const safeStart = Number.isFinite(line.start) ? line.start : 0;
+  const safeEnd = Number.isFinite(line.end) && line.end > safeStart ? line.end : safeStart + 0.5;
   const fromWords =
-    line.words && line.words.length > 0
+    Array.isArray(line.words) && line.words.length > 0
       ? line.words
-          .filter((w) => String(w.text || '').trim().length > 0)
-          .map((w) => ({ text: String(w.text).trim(), start: w.start, end: w.end }))
+          .filter(
+            (w) =>
+              w &&
+              String(w.text || '').trim().length > 0 &&
+              Number.isFinite(w.start) &&
+              Number.isFinite(w.end)
+          )
+          .map((w) => ({
+            text: String(w.text).trim(),
+            start: w.start,
+            end: Math.max(w.start, w.end),
+          }))
       : [];
 
   let raw = fromWords;
   if (raw.length === 0) {
-    const parts = line.text.split(/\s+/).filter(Boolean);
-    const span = Math.max(0.05, line.end - line.start) / Math.max(1, parts.length);
-    raw = parts.map((text, i) => ({ text, start: line.start + i * span, end: line.start + (i + 1) * span }));
+    const parts = String(line.text || '').split(/\s+/).filter(Boolean);
+    const span = Math.max(0.05, safeEnd - safeStart) / Math.max(1, parts.length);
+    raw = parts.map((text, i) => ({
+      text,
+      start: safeStart + i * span,
+      end: safeStart + (i + 1) * span,
+    }));
   }
 
   let inBracket = false;
@@ -194,18 +210,32 @@ export interface IlhamPhraseWindow {
  * starts (or a short hold after its end), and blurs out over the final ILHAM_BLOCK_EXIT_SEC.
  */
 export function findIlhamPhrase(lines: LyricLine[], t: number): IlhamPhraseWindow {
+  if (!Array.isArray(lines) || lines.length === 0 || !Number.isFinite(t)) {
+    return { lineIndex: -1, exitT: 1, visible: false };
+  }
   let idx = -1;
+  let bestStart = -Infinity;
+  let nextStart = Infinity;
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i].start <= t) idx = i;
-    else break;
+    const ls = lines[i]?.start;
+    if (!Number.isFinite(ls)) continue;
+    if (ls <= t) {
+      if (ls >= bestStart) {
+        bestStart = ls;
+        idx = i;
+      }
+    } else if (ls < nextStart) {
+      nextStart = ls;
+    }
   }
   if (idx < 0) return { lineIndex: -1, exitT: 1, visible: false };
   const line = lines[idx];
-  const next = lines[idx + 1];
-  const holdEnd = line.end + ILHAM_HOLD_AFTER_END_SEC;
-  const goneAt = next ? Math.min(next.start, holdEnd) : holdEnd;
+  const lineStart = Number.isFinite(line.start) ? line.start : 0;
+  const lineEnd = Number.isFinite(line.end) && line.end >= lineStart ? line.end : lineStart + 0.5;
+  const holdEnd = lineEnd + ILHAM_HOLD_AFTER_END_SEC;
+  const goneAt = Number.isFinite(nextStart) ? Math.min(nextStart, holdEnd) : holdEnd;
   if (t >= goneAt) return { lineIndex: idx, exitT: 1, visible: false };
-  const exitDur = Math.min(ILHAM_BLOCK_EXIT_SEC, Math.max(0.06, (goneAt - line.start) * 0.3));
+  const exitDur = Math.min(ILHAM_BLOCK_EXIT_SEC, Math.max(0.06, (goneAt - lineStart) * 0.3));
   const exitT = Math.max(0, Math.min(1, (t - (goneAt - exitDur)) / exitDur));
   return { lineIndex: idx, exitT, visible: true };
 }

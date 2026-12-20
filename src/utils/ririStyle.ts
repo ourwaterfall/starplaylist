@@ -456,11 +456,29 @@ export const RIRI_DOTS_MIN_GAP = 1.2;
 export const RIRI_DOTS_STEP_SEC = 1.07;
 
 export function ririWords(line: LyricLine): RiriWord[] {
-  const ws = (line.words ?? []).filter((w) => String(w.text || '').trim().length > 0);
-  if (ws.length > 0) return ws.map((w) => ({ text: String(w.text).trim(), start: w.start, end: w.end }));
-  const parts = line.text.split(/\s+/).filter(Boolean);
-  const span = Math.max(0.05, line.end - line.start) / Math.max(1, parts.length);
-  return parts.map((text, i) => ({ text, start: line.start + i * span, end: line.start + (i + 1) * span }));
+  const safeStart = Number.isFinite(line?.start) ? line.start : 0;
+  const safeEnd = Number.isFinite(line?.end) && line.end > safeStart ? line.end : safeStart + 0.5;
+  const ws = (Array.isArray(line?.words) ? line.words : []).filter(
+    (w) =>
+      w &&
+      String(w.text || '').trim().length > 0 &&
+      Number.isFinite(w.start) &&
+      Number.isFinite(w.end)
+  );
+  if (ws.length > 0) {
+    return ws.map((w) => ({
+      text: String(w.text).trim(),
+      start: w.start,
+      end: Math.max(w.start, w.end),
+    }));
+  }
+  const parts = String(line?.text || '').split(/\s+/).filter(Boolean);
+  const span = Math.max(0.05, safeEnd - safeStart) / Math.max(1, parts.length);
+  return parts.map((text, i) => ({
+    text,
+    start: safeStart + i * span,
+    end: safeStart + (i + 1) * span,
+  }));
 }
 
 const VOWEL = /[aeiouyAEIOUY]/;
@@ -573,16 +591,48 @@ export interface RiriPhraseWindow {
 /** Which phrase is on screen at time t (pure). */
 export function findRiriPhrase(lines: LyricLine[], t: number, introEnd = RIRI_INTRO_END - 0.07): RiriPhraseWindow {
   const out: RiriPhraseWindow = { lineIndex: -1, prevIndex: -1, prevExit: 0, dots: 0, fadeOut: 0 };
+  if (!Array.isArray(lines) || lines.length === 0 || !Number.isFinite(t)) return out;
+
+  const safeLineEnd = (l: LyricLine) => {
+    const base = Number.isFinite(l?.end) ? l.end : Number.isFinite(l?.start) ? l.start + 0.5 : 0.5;
+    const ends = ririWords(l).map((w) => w.end).filter(Number.isFinite);
+    return ends.length > 0 ? Math.max(base, ...ends) : base;
+  };
+
   const starts = lines.map((l) => {
-    const ws = ririWords(l);
-    return ws.length ? Math.min(l.start, ws[0].start) : l.start;
+    const base = Number.isFinite(l?.start) ? l.start : Infinity;
+    const ws = ririWords(l).map((w) => w.start).filter(Number.isFinite);
+    if (ws.length > 0 && Number.isFinite(base)) return Math.min(base, ...ws);
+    if (ws.length > 0) return Math.min(...ws);
+    return base;
   });
+
   let cur = -1;
-  for (let i = 0; i < lines.length; i++) if (starts[i] <= t) cur = i;
+  let curStart = -Infinity;
+  let nextStart = Infinity;
+  let prevIdx = -1;
+  let prevStart = -Infinity;
+  for (let i = 0; i < lines.length; i++) {
+    const s = starts[i];
+    if (!Number.isFinite(s)) continue;
+    if (s <= t) {
+      if (s >= curStart) {
+        prevIdx = cur;
+        prevStart = curStart;
+        curStart = s;
+        cur = i;
+      } else if (s >= prevStart) {
+        prevStart = s;
+        prevIdx = i;
+      }
+    } else if (s < nextStart) {
+      nextStart = s;
+    }
+  }
+
   if (cur >= 0) {
     const l = lines[cur];
-    const nextStart = cur + 1 < lines.length ? starts[cur + 1] : Infinity;
-    const lastEnd = Math.max(l.end, ...ririWords(l).map((w) => w.end));
+    const lastEnd = safeLineEnd(l);
     const holdUntil = Math.min(nextStart, lastEnd + RIRI_HOLD_SEC);
     if (t < holdUntil) {
       out.lineIndex = cur;
@@ -592,23 +642,18 @@ export function findRiriPhrase(lines: LyricLine[], t: number, introEnd = RIRI_IN
       out.fadeOut = (t - holdUntil) / RIRI_SWAP_SEC;
     }
     // swap smear: previous phrase overlapping the start of this one
-    if (out.lineIndex === cur && cur > 0 && t - starts[cur] < RIRI_SWAP_SEC) {
-      const p = lines[cur - 1];
-      const pEnd = Math.max(p.end, ...ririWords(p).map((w) => w.end));
-      if (pEnd + RIRI_HOLD_SEC >= starts[cur] - 0.001) {
-        out.prevIndex = cur - 1;
-        out.prevExit = (t - starts[cur]) / RIRI_SWAP_SEC;
+    if (out.lineIndex === cur && prevIdx >= 0 && t - curStart < RIRI_SWAP_SEC) {
+      const pEnd = safeLineEnd(lines[prevIdx]);
+      if (pEnd + RIRI_HOLD_SEC >= curStart - 0.001) {
+        out.prevIndex = prevIdx;
+        out.prevExit = (t - curStart) / RIRI_SWAP_SEC;
       }
     }
   }
   if (out.lineIndex < 0) {
     // instrumental gap: dots when it is long enough
-    const prevEnd =
-      cur >= 0
-        ? Math.max(lines[cur].end, ...ririWords(lines[cur]).map((w) => w.end)) + RIRI_HOLD_SEC + RIRI_SWAP_SEC
-        : introEnd;
+    const prevEnd = cur >= 0 ? safeLineEnd(lines[cur]) + RIRI_HOLD_SEC + RIRI_SWAP_SEC : introEnd;
     const gapStart = Math.max(prevEnd, introEnd);
-    const nextStart = cur + 1 < lines.length ? starts[cur + 1] : Infinity;
     if (t >= gapStart && nextStart - gapStart >= RIRI_DOTS_MIN_GAP) {
       const k = Math.floor((t - gapStart) / RIRI_DOTS_STEP_SEC);
       out.dots = k <= 0 ? 0 : ((k - 1) % 3) + 1;

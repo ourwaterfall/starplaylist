@@ -136,6 +136,22 @@
         "hasLocalAudio": {
           "type": "boolean"
         },
+        "publicSongId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mediaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mediaMimeType": {
+          "type": "string",
+          "maxLength": 100
+        },
         "aspectRatio": {
           "type": "string",
           "enum": ["16:9", "4:3", "9:16", "1:1"]
@@ -162,6 +178,227 @@
         }
       },
       "required": ["id", "ownerId", "title", "artist", "language", "durationSec", "sourceType", "aspectRatio", "timingOffsetMs", "lyrics", "waveformPeaks", "style", "createdAt", "updatedAt"]
+    },
+    "StylePreset": {
+      "title": "StylePreset",
+      "description": "User-saved permanent video style preset (any style) tied to the signed-in account.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "styleId": {
+          "type": "string",
+          "enum": ["kinetic-flip", "editorial", "boxed-narrow", "ilham-v1", "riri-v1"]
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["16:9", "4:3", "9:16", "1:1"]
+        },
+        "style": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "name", "styleId", "aspectRatio", "style", "createdAt", "updatedAt"]
+    },
+    "PublicSong": {
+      "title": "PublicSong",
+      "description": "Publicly visible uploaded song metadata, hosted audio reference, waveform peaks, and synced lyrics (never shares user visual settings).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "artist": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "album": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "genre": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "mood": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "bpm": {
+          "type": "number"
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "sourceFileName": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["audio", "video"]
+        },
+        "mediaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mediaMimeType": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 100
+        },
+        "mediaSizeBytes": {
+          "type": "number"
+        },
+        "lyrics": {
+          "type": "array"
+        },
+        "waveformPeaks": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "visibility", "createdBy", "creatorName", "title", "artist", "language", "durationSec", "sourceType", "mediaId", "mediaMimeType", "lyrics", "waveformPeaks", "createdAt", "updatedAt"]
+    },
+    "MediaFile": {
+      "title": "MediaFile",
+      "description": "Permanent cloud audio manifest linking chunked binary payloads stored in Firestore across all devices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 100
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "chunkCount": {
+          "type": "number"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "visibility", "mimeType", "sizeBytes", "chunkCount", "ready", "createdAt", "updatedAt"]
+    },
+    "MediaChunk": {
+      "title": "MediaChunk",
+      "description": "Binary audio chunk stored safely under Firestore's 1 MiB document ceiling.",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "number"
+        },
+        "mediaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "payload": {
+          "type": "string",
+          "description": "Native Firestore binary Bytes slice (<= 512 KiB)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["index", "mediaId", "ownerId", "payload", "createdAt"]
     }
   },
   "firestore": {
@@ -175,7 +412,23 @@
     },
     "/users/{userId}/projects/{projectId}": {
       "schema": { "$ref": "#/entities/LyricProject" },
-      "description": "User-owned AI lyrics video projects synced across sessions."
+      "description": "User-owned AI lyrics video projects synced across sessions with independent per-user settings."
+    },
+    "/users/{userId}/stylePresets/{presetId}": {
+      "schema": { "$ref": "#/entities/StylePreset" },
+      "description": "User-owned permanent style presets across all lyric animation styles."
+    },
+    "/publicSongs/{songId}": {
+      "schema": { "$ref": "#/entities/PublicSong" },
+      "description": "Shared public catalog of song audio references and lyrics visible to all signed-in users without sharing style settings."
+    },
+    "/mediaFiles/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaFile" },
+      "description": "Permanent cloud audio manifest stored persistently across restarts and devices."
+    },
+    "/mediaFiles/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MediaChunk" },
+      "description": "Ordered binary audio chunks belonging to a MediaFile manifest."
     }
   }
 }

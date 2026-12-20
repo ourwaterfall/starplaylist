@@ -1,5 +1,8 @@
 import { clamp } from './lyrics';
 
+export const FRACTAL_WARP_MIN_OCTAVES = 1;
+export const FRACTAL_WARP_MAX_OCTAVES = 9;
+
 export interface FractalWarpParams {
   enabled: boolean;
   posXEnabled?: boolean;
@@ -17,7 +20,7 @@ export interface FractalWarpParams {
   magnitude: number; // 0..100
   detail: number; // 10..400 (displayed as 0.10..4.00)
   lacunarity: number; // 100..400 (displayed as 1.00..4.00)
-  octaves: number; // 1..4
+  octaves: number; // 1..9
   screenSpace: boolean;
 }
 
@@ -36,6 +39,10 @@ export type RenderQuality = 'preview' | 'export';
 const GRAD_X = new Float32Array([1, -1, 1, -1, 1, -1, 0, 0]);
 const GRAD_Y = new Float32Array([1, 1, -1, -1, 0, 0, 1, -1]);
 const GRAD_INV_SQRT2 = Math.SQRT1_2;
+
+// Golden-ish non-axis-aligned rotation (cos 37 deg, sin 37 deg) so waves stay organic across 9 octaves
+const OCT_COS = 0.7986355;
+const OCT_SIN = 0.601815;
 
 const PERM = new Uint8Array(512);
 (function initPermutation() {
@@ -95,38 +102,41 @@ export function gradientNoise2D(x: number, y: number): number {
 
 /**
  * Normalized multi-octave fractional Brownian motion (fBm) noise matching
- * Alight Motion's Fractal Warp Detail / Lacunarity / Octaves controls.
- * Uses Pythagorean 3-4-5 per-octave rotation (0.8, -0.6; 0.6, 0.8) so wave
- * fronts never align artificially along horizontal or vertical axes.
+ * Alight Motion's Fractal Warp Detail / Lacunarity / Octaves (1..9) controls.
+ * Per-octave rotation prevents horizontal/vertical grid banding even at 9 octaves.
  */
 export function sampleFractalNoise2D(
   x: number,
   y: number,
   octaves: number,
-  lacunarity: number
+  lacunarity: number,
+  basePixelStep = 0.003
 ): number {
-  const safeOctaves = Math.round(clamp(octaves, 1, 4));
+  const safeOctaves = Math.round(clamp(octaves, FRACTAL_WARP_MIN_OCTAVES, FRACTAL_WARP_MAX_OCTAVES));
   const safeLacunarity = clamp(lacunarity, 1, 4);
-  const gain = clamp(0.41 + (safeLacunarity - 1) * 0.055, 0.41, 0.58);
+  const gain = clamp(0.45 - Math.max(0, safeLacunarity - 1.8) * 0.06, 0.28, 0.48);
 
   let sum = 0;
   let amp = 1;
   let norm = 0;
   let px = x;
   let py = y;
+  let pixelStep = Math.max(0, basePixelStep);
 
   for (let i = 0; i < safeOctaves; i++) {
-    sum += gradientNoise2D(px + i * 17.31, py - i * 11.47) * amp;
-    norm += amp;
-    // Rotate + scale coordinates for organic fluid swirling across octaves
-    const rx = (0.8 * px - 0.6 * py) * safeLacunarity;
-    const ry = (0.6 * px + 0.8 * py) * safeLacunarity;
+    const slopeDamper = 1 / (1 + pixelStep * 14);
+    const effAmp = amp * slopeDamper;
+    sum += gradientNoise2D(px + i * 19.19, py - i * 13.73) * effAmp;
+    norm += effAmp;
+    const rx = (OCT_COS * px - OCT_SIN * py) * safeLacunarity;
+    const ry = (OCT_SIN * px + OCT_COS * py) * safeLacunarity;
     px = rx;
     py = ry;
+    pixelStep *= safeLacunarity;
     amp *= gain;
   }
 
-  return norm > 0 ? clamp((sum / norm) * 1.48, -1, 1) : 0;
+  return norm > 0 ? clamp((sum / norm) * 1.38, -1, 1) : 0;
 }
 
 export interface ComputedWarpUniforms {
@@ -162,11 +172,12 @@ export function computeWarpUniforms(
   }
 
   const refDim = Math.max(1, Math.min(ctx.width, ctx.height));
-  const maxDispPx = (clamp(params.magnitude, 0, 100) / 100) * refDim * 0.135;
+  // Alight Motion–calibrated displacement amplitude & fluid spatial scale
+  const maxDispPx = (clamp(params.magnitude, 0, 100) / 100) * refDim * 0.145;
   const detailFreq = clamp(params.detail, 10, 400) / 100;
-  const baseFreq = (3.1 * detailFreq) / refDim;
+  const baseFreq = (2.15 * detailFreq) / refDim;
   const lacunarity = clamp(params.lacunarity, 100, 400) / 100;
-  const octaves = Math.round(clamp(params.octaves, 1, 4));
+  const octaves = Math.round(clamp(params.octaves, FRACTAL_WARP_MIN_OCTAVES, FRACTAL_WARP_MAX_OCTAVES));
 
   const time = Math.max(0, ctx.currentTimeSec);
 
@@ -175,10 +186,10 @@ export function computeWarpUniforms(
   const posXSpeed = clamp(params.posXSpeed ?? 0, -300, 300) / 100;
   const posYSpeed = clamp(params.posYSpeed ?? 0, -300, 300) / 100;
   const posShiftX = posXActive
-    ? (clamp(params.posX, -200, 200) / 100) * 1.8 + posXSpeed * (0.25 + time) * 1.25
+    ? (clamp(params.posX, -200, 200) / 100) * 1.85 + posXSpeed * (0.25 + time) * 1.3
     : 0;
   const posShiftY = posYActive
-    ? (clamp(params.posY, -200, 200) / 100) * 1.8 + posYSpeed * (0.25 + time) * 1.25
+    ? (clamp(params.posY, -200, 200) / 100) * 1.85 + posYSpeed * (0.25 + time) * 1.3
     : 0;
 
   const parXActive = params.parallaxXEnabled !== false;
@@ -187,8 +198,8 @@ export function computeWarpUniforms(
   const parYSpeed = clamp(params.parallaxYSpeed ?? 100, 0, 300) / 100;
   const parX = parXActive ? clamp(params.parallaxX, -200, 200) / 100 : 0;
   const parY = parYActive ? clamp(params.parallaxY, -200, 200) / 100 : 0;
-  const parallaxShiftX = parX * (1.0 + time * 0.9 * parXSpeed);
-  const parallaxShiftY = parY * (1.0 + time * 0.9 * parYSpeed);
+  const parallaxShiftX = parX * (1.0 + time * 0.95 * parXSpeed);
+  const parallaxShiftY = parY * (1.0 + time * 0.95 * parYSpeed);
 
   const originX = params.screenSpace ? ctx.width * 0.5 : ctx.layerCenterX;
   const originY = params.screenSpace ? ctx.height * 0.5 : ctx.layerCenterY;
@@ -224,13 +235,14 @@ export function computeFractalWarpDisplacement(
   const nx = (px - u.originX) * u.invScale * u.baseFreq - u.shiftX;
   const ny = (py - u.originY) * u.invScale * u.baseFreq - u.shiftY;
 
-  const dx = sampleFractalNoise2D(nx, ny, u.octaves, u.lacunarity) * u.maxDispPx;
-  const dy = sampleFractalNoise2D(nx + 43.17, ny + 29.83, u.octaves, u.lacunarity) * u.maxDispPx;
+  const step = u.baseFreq * u.invScale;
+  const dx = sampleFractalNoise2D(nx, ny, u.octaves, u.lacunarity, step) * u.maxDispPx;
+  const dy = sampleFractalNoise2D(nx + 43.17, ny + 29.83, u.octaves, u.lacunarity, step) * u.maxDispPx;
   return { dx, dy };
 }
 
 // ============================================================================
-// GPU WebGL1 Per-Pixel Fractal Warp Compositor (Alight Motion–grade quality)
+// GPU WebGL1 Per-Pixel Fractal Warp Compositor (Alight Motion–grade, 9 octaves)
 // ============================================================================
 
 const VERTEX_SHADER_SRC = `
@@ -238,13 +250,12 @@ attribute vec2 a_pos;
 varying vec2 v_uv;
 void main() {
   gl_Position = vec4(a_pos, 0.0, 1.0);
-  // Map NDC (-1..1, +1 top) -> Canvas UV (0..1, 0 top)
   v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5);
 }
 `;
 
-// Smooth Ashima-style 2D Perlin gradient noise + rotated fBm + 4-bilinear-tap
-// cubic reconstruction so typography, watermarks, symbols, and backgrounds stay razor sharp.
+// Isotropic 2D circular-gradient Perlin noise + 9-octave rotated fBm + seamless mirror wrap +
+// anti-ringing 16-tap Catmull-Rom bicubic reconstruction for Alight Motion-grade sharpness.
 const FRAGMENT_SHADER_SRC = `
 precision highp float;
 
@@ -262,124 +273,130 @@ uniform float u_blackFlash;
 
 varying vec2 v_uv;
 
-vec4 mod289(vec4 x) {
-  return x - floor(x * (1.0 / 289.0)) * 289.0;
-}
-
-vec4 permute(vec4 x) {
-  return mod289(((x * 34.0) + 1.0) * x);
-}
-
-vec4 taylorInvSqrt(vec4 r) {
-  return 1.79284291400159 - 0.85373472095314 * r;
-}
-
 vec2 fade2(vec2 t) {
   return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 }
 
+// High-entropy precision-safe 2D gradient hash returning exact unit-circle vectors (zero diamond bias)
+vec2 grad2(vec2 cell) {
+  vec2 wrapped = mod(cell, 512.0);
+  vec3 p3 = fract(vec3(wrapped.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  float angle = fract((p3.x + p3.y) * p3.z) * 6.28318530718;
+  return vec2(cos(angle), sin(angle));
+}
+
 float perlinNoise(vec2 P) {
-  vec4 Pi = floor(P.xyxy) + vec4(0.0, 0.0, 1.0, 1.0);
-  vec4 Pf = fract(P.xyxy) - vec4(0.0, 0.0, 1.0, 1.0);
-  Pi = mod289(Pi);
-  vec4 ix = Pi.xzxz;
-  vec4 iy = Pi.yyww;
-  vec4 fx = Pf.xzxz;
-  vec4 fy = Pf.yyww;
+  vec2 Pi = floor(P);
+  vec2 Pf = P - Pi;
 
-  vec4 i = permute(permute(ix) + iy);
-  vec4 gx = fract(i * (1.0 / 41.0)) * 2.0 - 1.0;
-  vec4 gy = abs(gx) - 0.5;
-  vec4 tx = floor(gx + 0.5);
-  gx = gx - tx;
+  vec2 g00 = grad2(Pi);
+  vec2 g10 = grad2(Pi + vec2(1.0, 0.0));
+  vec2 g01 = grad2(Pi + vec2(0.0, 1.0));
+  vec2 g11 = grad2(Pi + vec2(1.0, 1.0));
 
-  vec2 g00 = vec2(gx.x, gy.x);
-  vec2 g10 = vec2(gx.y, gy.y);
-  vec2 g01 = vec2(gx.z, gy.z);
-  vec2 g11 = vec2(gx.w, gy.w);
+  float n00 = dot(g00, Pf);
+  float n10 = dot(g10, Pf - vec2(1.0, 0.0));
+  float n01 = dot(g01, Pf - vec2(0.0, 1.0));
+  float n11 = dot(g11, Pf - vec2(1.0, 1.0));
 
-  vec4 norm = taylorInvSqrt(vec4(dot(g00, g00), dot(g01, g01), dot(g10, g10), dot(g11, g11)));
-  g00 *= norm.x;
-  g01 *= norm.y;
-  g10 *= norm.z;
-  g11 *= norm.w;
-
-  float n00 = dot(g00, vec2(fx.x, fy.x));
-  float n10 = dot(g10, vec2(fx.y, fy.y));
-  float n01 = dot(g01, vec2(fx.z, fy.z));
-  float n11 = dot(g11, vec2(fx.w, fy.w));
-
-  vec2 fade_xy = fade2(Pf.xy);
-  vec2 n_x = mix(vec2(n00, n01), vec2(n10, n11), fade_xy.x);
-  float n_xy = mix(n_x.x, n_x.y, fade_xy.y);
-  return 2.15 * n_xy;
+  vec2 u = fade2(Pf);
+  float nx0 = mix(n00, n10, u.x);
+  float nx1 = mix(n01, n11, u.x);
+  // 1.414 scales [-0.707, 0.707] gradient dot products to natural [-1, 1]
+  return 1.41421356 * mix(nx0, nx1, u.y);
 }
 
 float fbm(vec2 p, float lac, int octs, float basePixelStep) {
-  float gain = clamp(0.41 + (lac - 1.0) * 0.055, 0.41, 0.58);
+  float gain = clamp(0.45 - max(0.0, lac - 1.8) * 0.06, 0.28, 0.48);
   float sum = 0.0;
   float amp = 1.0;
   float norm = 0.0;
   vec2 pos = p;
   float pixelStep = basePixelStep;
 
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 9; i++) {
     if (i < octs) {
-      // Smooth Nyquist anti-aliasing: fade out octaves smaller than ~2px so extreme Detail+Lacunarity stays liquid
-      float nyquistFade = 1.0 - smoothstep(0.18, 0.48, pixelStep);
-      float effAmp = amp * nyquistFade;
-      if (effAmp > 0.001) {
+      // Slope-damped Nyquist rolloff: octaves 1..9 add buttery organic texture without folding/tearing strokes
+      float slopeDamper = 1.0 / (1.0 + pixelStep * 14.0);
+      float nyquistFade = 1.0 - smoothstep(0.35, 0.85, pixelStep);
+      float effAmp = amp * slopeDamper * nyquistFade;
+      if (effAmp > 0.0005) {
         float fi = float(i);
-        sum += perlinNoise(pos + vec2(fi * 17.31, -fi * 11.47)) * effAmp;
+        sum += perlinNoise(pos + vec2(fi * 19.19, -fi * 13.73)) * effAmp;
         norm += effAmp;
+      } else {
+        break;
       }
-      pos = vec2(0.8 * pos.x - 0.6 * pos.y, 0.6 * pos.x + 0.8 * pos.y) * lac;
+      pos = vec2(0.7986355 * pos.x - 0.601815 * pos.y, 0.601815 * pos.x + 0.7986355 * pos.y) * lac;
       pixelStep *= lac;
       amp *= gain;
     }
   }
-  return norm > 0.0 ? clamp((sum / norm) * 1.15, -1.0, 1.0) : 0.0;
+  return norm > 0.0 ? clamp((sum / norm) * 1.24, -1.0, 1.0) : 0.0;
 }
 
-// Crisp GPU-Gems 4-bilinear-tap cubic filter prevents blur/jaggies on curved text
-vec4 cubicWeights(float v) {
-  vec4 n = vec4(1.0, 2.0, 3.0, 4.0) - v;
-  vec4 s = n * n * n;
-  float x = s.x;
-  float y = s.y - 4.0 * s.x;
-  float z = s.z - 4.0 * s.y + 6.0 * s.x;
-  float w = 6.0 - x - y - z;
-  return vec4(x, y, z, w) * (1.0 / 6.0);
+// Seamless mirrored UV wrap so large warps near edges never streak flat border lines (Alight Motion style)
+vec2 mirrorUV(vec2 uv) {
+  vec2 m = abs(mod(uv + 2.0, 2.0) - 1.0);
+  return 1.0 - m;
 }
 
+vec4 catmullRomWeights(float t) {
+  float t2 = t * t;
+  float t3 = t2 * t;
+  return vec4(
+    -0.5 * t + t2 - 0.5 * t3,
+    1.0 - 2.5 * t2 + 1.5 * t3,
+    0.5 * t + 2.0 * t2 - 1.5 * t3,
+    -0.5 * t2 + 0.5 * t3
+  );
+}
+
+// Crisp anti-ringing 16-tap Catmull-Rom bicubic filter (zero blur on sharp typography edges, zero halos)
 vec4 sampleSmooth(sampler2D tex, vec2 texCoord, vec2 texSize) {
-  vec2 invTexSize = 1.0 / texSize;
-  vec2 tc = texCoord * texSize - 0.5;
-  vec2 fxy = fract(tc);
-  tc -= fxy;
+  vec2 invTex = 1.0 / texSize;
+  vec2 halfTex = invTex * 0.5;
+  vec2 pos = texCoord * texSize - 0.5;
+  vec2 f = fract(pos);
+  vec2 base = floor(pos);
 
-  vec4 xcubic = cubicWeights(fxy.x);
-  vec4 ycubic = cubicWeights(fxy.y);
+  vec4 wx = catmullRomWeights(f.x);
+  vec4 wy = catmullRomWeights(f.y);
 
-  vec4 c = tc.xxyy + vec2(-0.5, 1.5).xyxy;
-  vec4 s = vec4(xcubic.xz + xcubic.yw, ycubic.xz + ycubic.yw);
-  vec4 offset = c + vec4(xcubic.yw, ycubic.yw) / s;
-  offset *= invTexSize.xxyy;
+  float x0 = clamp((base.x - 0.5) * invTex.x, halfTex.x, 1.0 - halfTex.x);
+  float x1 = clamp((base.x + 0.5) * invTex.x, halfTex.x, 1.0 - halfTex.x);
+  float x2 = clamp((base.x + 1.5) * invTex.x, halfTex.x, 1.0 - halfTex.x);
+  float x3 = clamp((base.x + 2.5) * invTex.x, halfTex.x, 1.0 - halfTex.x);
 
-  vec2 uv00 = clamp(offset.xz, invTexSize * 0.5, 1.0 - invTexSize * 0.5);
-  vec2 uv10 = clamp(offset.yz, invTexSize * 0.5, 1.0 - invTexSize * 0.5);
-  vec2 uv01 = clamp(offset.xw, invTexSize * 0.5, 1.0 - invTexSize * 0.5);
-  vec2 uv11 = clamp(offset.yw, invTexSize * 0.5, 1.0 - invTexSize * 0.5);
+  vec4 sum = vec4(0.0);
+  vec4 c11 = vec4(0.0);
+  vec4 c21 = vec4(0.0);
+  vec4 c12 = vec4(0.0);
+  vec4 c22 = vec4(0.0);
 
-  vec4 sample0 = texture2D(tex, uv00);
-  vec4 sample1 = texture2D(tex, uv10);
-  vec4 sample2 = texture2D(tex, uv01);
-  vec4 sample3 = texture2D(tex, uv11);
+  for (int j = 0; j < 4; j++) {
+    float fj = float(j) - 1.0;
+    float y = clamp((base.y + fj + 0.5) * invTex.y, halfTex.y, 1.0 - halfTex.y);
+    vec4 s0 = texture2D(tex, vec2(x0, y));
+    vec4 s1 = texture2D(tex, vec2(x1, y));
+    vec4 s2 = texture2D(tex, vec2(x2, y));
+    vec4 s3 = texture2D(tex, vec2(x3, y));
+    if (j == 1) {
+      c11 = s1;
+      c21 = s2;
+    }
+    if (j == 2) {
+      c12 = s1;
+      c22 = s2;
+    }
+    float wj = (j == 0) ? wy.x : (j == 1) ? wy.y : (j == 2) ? wy.z : wy.w;
+    sum += (s0 * wx.x + s1 * wx.y + s2 * wx.z + s3 * wx.w) * wj;
+  }
 
-  float sx = s.x / (s.x + s.y);
-  float sy = s.z / (s.z + s.w);
-
-  return mix(mix(sample3, sample2, sx), mix(sample1, sample0, sx), sy);
+  vec4 lo = min(min(c11, c21), min(c12, c22));
+  vec4 hi = max(max(c11, c21), max(c12, c22));
+  return clamp(sum, lo, hi);
 }
 
 void main() {
@@ -387,14 +404,14 @@ void main() {
   vec2 coord = (px - u_origin) * u_invScale * u_baseFreq - u_shift;
   float basePixelStep = u_baseFreq * u_invScale;
 
-  float dx = fbm(coord, u_lacunarity, u_octaves, basePixelStep) * u_maxDispPx;
-  float dy = fbm(coord + vec2(43.17, 29.83), u_lacunarity, u_octaves, basePixelStep) * u_maxDispPx;
+  float nx = fbm(coord, u_lacunarity, u_octaves, basePixelStep);
+  float ny = fbm(coord + vec2(43.17, 29.83), u_lacunarity, u_octaves, basePixelStep);
+  vec2 disp = vec2(nx, ny) * u_maxDispPx;
 
-  vec2 warpedUV = (px + vec2(dx, dy)) / u_resolution;
+  vec2 warpedUV = mirrorUV((px + disp) / u_resolution);
   vec2 halfTexel = 0.5 / u_resolution;
   vec2 safeUV = clamp(warpedUV, halfTexel, 1.0 - halfTexel);
 
-  // Adaptive crisp sampling: fast bilinear during stressed live preview, 4-tap cubic otherwise
   vec4 sampled = (u_fastSample == 1)
     ? texture2D(u_image, safeUV)
     : sampleSmooth(u_image, safeUV, u_resolution);
@@ -426,6 +443,10 @@ interface GlWarpState {
 
 let cachedGlState: GlWarpState | null = null;
 let glDisabled = false;
+
+export function isWebGLWarpAvailable(): boolean {
+  return !glDisabled && Boolean(getGlWarpState());
+}
 
 function compileShader(gl: WebGLRenderingContext, type: number, src: string): WebGLShader | null {
   const shader = gl.createShader(type);
@@ -495,11 +516,7 @@ function getGlWarpState(): GlWarpState | null {
 
     const quadBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
-      gl.STATIC_DRAW
-    );
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 
     const aPos = gl.getAttribLocation(program, 'a_pos');
     gl.enableVertexAttribArray(aPos);
@@ -585,6 +602,12 @@ export function getCpuFallbackDimensions(
     width: Math.max(64, Math.floor(width * scaleRatio)),
     height: Math.max(64, Math.floor(height * scaleRatio)),
   };
+}
+
+function mirrorCoord(v: number, maxVal: number): number {
+  const period = maxVal * 2;
+  const m = ((v % period) + period) % period;
+  return m > maxVal ? period - m : m;
 }
 
 function renderWarpedFrameCPUFallback(
@@ -673,8 +696,8 @@ function renderWarpedFrameCPUFallback(
       const dyBot = fallbackGridDY[i01] + (fallbackGridDY[i11] - fallbackGridDY[i01]) * tx;
       const dy = dyTop + (dyBot - dyTop) * ty;
 
-      const sx = clamp(x + dx, 0, maxX - 0.001);
-      const sy = clamp(y + dy, 0, maxY - 0.001);
+      const sx = clamp(mirrorCoord(x + dx, maxX - 0.001), 0, maxX - 0.001);
+      const sy = clamp(mirrorCoord(y + dy, maxY - 0.001), 0, maxY - 0.001);
       const sx0 = sx | 0;
       const sy0 = sy | 0;
       const fx = sx - sx0;
@@ -723,8 +746,7 @@ function applyFallbackFlash(targetCtx: CanvasRenderingContext2D, width: number, 
 
 /**
  * Warps the entire composited video frame (background + lyrics + watermark + symbol)
- * through one unified Alight Motion–style Fractal Warp field on the GPU via WebGL,
- * guaranteeing 100% synced distortion across all elements with zero-alloc texture streaming.
+ * through one unified Alight Motion–style 9-octave Fractal Warp field on the GPU via WebGL.
  */
 export function renderWarpedFullFrame(
   targetCtx: CanvasRenderingContext2D,

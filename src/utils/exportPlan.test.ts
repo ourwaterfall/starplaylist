@@ -4,13 +4,20 @@ import {
   avcCodecString,
   avcLevel,
   buildExportPlan,
+  clampVideoBitrate,
+  DEFAULT_EXPORT_QUALITY_PCT,
   encoderCandidates,
+  estimateExportSizeMb,
   exportDurationSec,
   exportProgress,
+  exportQualityLabel,
   frameCount,
   frameTimestampUs,
   isKeyframe,
   keyframeEvery,
+  MAX_VIDEO_BITRATE_BPS,
+  MIN_VIDEO_BITRATE_BPS,
+  qualityPctFromBitrate,
   videoBitrate,
 } from './exportPlan';
 
@@ -57,11 +64,43 @@ test('keyframe every 2 seconds', () => {
 test('bitrates: ~10 Mbps at 1080p30, ~5 Mbps at 720p30', () => {
   assert.equal(videoBitrate('1080p', 30), 10_000_000);
   assert.equal(videoBitrate('720p', 30), 5_000_000);
+  assert.equal(videoBitrate('1080p', 30, DEFAULT_EXPORT_QUALITY_PCT), 10_000_000);
   assert.ok(videoBitrate('1080p', 60) > videoBitrate('1080p', 30));
   assert.ok(videoBitrate('720p', 24) < videoBitrate('720p', 30));
 });
 
-test('plan ties it together', () => {
+test('quality slider scales bitrate monotonically and clamps cleanly', () => {
+  const low = videoBitrate('1080p', 30, 10);
+  const mid = videoBitrate('1080p', 30, 50);
+  const def = videoBitrate('1080p', 30, 75);
+  const max = videoBitrate('1080p', 30, 100);
+  assert.equal(low, 2_000_000);
+  assert.equal(def, 10_000_000);
+  assert.equal(max, 25_000_000);
+  assert.ok(low < mid && mid < def && def < max);
+  assert.equal(clampVideoBitrate(100), MIN_VIDEO_BITRATE_BPS);
+  assert.equal(clampVideoBitrate(999_000_000), MAX_VIDEO_BITRATE_BPS);
+});
+
+test('qualityPctFromBitrate inverts videoBitrate and labels match tiers', () => {
+  for (const q of [10, 25, 50, 75, 90, 100]) {
+    const bps = videoBitrate('1080p', 30, q);
+    assert.equal(qualityPctFromBitrate('1080p', 30, bps), q);
+  }
+  assert.equal(exportQualityLabel(15), 'Compact');
+  assert.equal(exportQualityLabel(45), 'Balanced');
+  assert.equal(exportQualityLabel(75), 'High');
+  assert.equal(exportQualityLabel(85), 'Ultra');
+  assert.equal(exportQualityLabel(100), 'Master');
+});
+
+test('estimateExportSizeMb combines video and audio bitrate over duration', () => {
+  const mb = estimateExportSizeMb(60, 8_000_000, 160_000);
+  const expected = ((8_160_000 * 60) / 8) / 1_048_576;
+  assert.ok(Math.abs(mb - expected) < 0.0001);
+});
+
+test('plan ties it together and honors custom bitrate or quality', () => {
   const plan = buildExportPlan({ audioDurationSec: 63.2, projectDurationSec: 42, fps: 30, width: 1440, height: 1080, resolution: '1080p' });
   assert.equal(plan.durationSec, 63.2);
   assert.equal(plan.totalFrames, 1896);
@@ -69,6 +108,29 @@ test('plan ties it together', () => {
   assert.equal(plan.frameDurationUs, 33_333);
   assert.equal(plan.videoBitrate, 10_000_000);
   assert.equal(plan.audioSampleRate, 48_000);
+
+  const highQualityPlan = buildExportPlan({
+    audioDurationSec: 30,
+    projectDurationSec: 30,
+    fps: 30,
+    width: 1920,
+    height: 1080,
+    resolution: '1080p',
+    qualityPct: 100,
+  });
+  assert.equal(highQualityPlan.videoBitrate, 25_000_000);
+
+  const customBitratePlan = buildExportPlan({
+    audioDurationSec: 30,
+    projectDurationSec: 30,
+    fps: 30,
+    width: 1920,
+    height: 1080,
+    resolution: '1080p',
+    qualityPct: 20,
+    videoBitrateBps: 18_500_000,
+  });
+  assert.equal(customBitratePlan.videoBitrate, 18_500_000);
 });
 
 test('H.264 levels fit the frame size and rate', () => {

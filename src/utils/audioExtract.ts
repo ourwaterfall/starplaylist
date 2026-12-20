@@ -80,6 +80,91 @@ export async function encodeAudioSliceToWav(
   return encodeMonoWav(rendered.getChannelData(0), safeRate);
 }
 
+function encodeStereoOrMonoWav(buffer: AudioBuffer): Blob {
+  const channels = Math.min(2, Math.max(1, buffer.numberOfChannels));
+  const sampleRate = buffer.sampleRate;
+  const frameCount = buffer.length;
+  const bytesPerSample = 2;
+  const blockAlign = channels * bytesPerSample;
+  const dataLength = frameCount * blockAlign;
+  const out = new ArrayBuffer(44 + dataLength);
+  const view = new DataView(out);
+
+  writeString(view, 0, 'RIFF');
+  view.setUint32(4, 36 + dataLength, true);
+  writeString(view, 8, 'WAVE');
+  writeString(view, 12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true);
+  writeString(view, 36, 'data');
+  view.setUint32(40, dataLength, true);
+
+  const chData: Float32Array[] = [];
+  for (let c = 0; c < channels; c++) chData.push(buffer.getChannelData(c));
+
+  let offset = 44;
+  for (let i = 0; i < frameCount; i++) {
+    for (let c = 0; c < channels; c++) {
+      const s = Math.max(-1, Math.min(1, chData[c][i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+  }
+  return new Blob([out], { type: 'audio/wav' });
+}
+
+/**
+ * Fallback decoder for stored blobs that HTMLAudioElement refuses to play directly
+ * (for example rare codecs or mismatched container headers). Re-renders to PCM WAV
+ * bounded safely under ~24 MB.
+ */
+export async function decodeBlobToPlayableWav(
+  blob: Blob,
+  maxBytesLimit = 24 * 1024 * 1024
+): Promise<Blob> {
+  const bytes = await blob.arrayBuffer();
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ctx = new AudioCtx();
+  try {
+    const decoded = await ctx.decodeAudioData(bytes.slice(0));
+    const durationSec = Math.max(0.1, decoded.duration);
+    const maxBytes = Math.max(512 * 1024, maxBytesLimit - 44);
+    const stereoMaxRate = Math.floor(maxBytes / (durationSec * 4));
+    const monoMaxRate = Math.floor(maxBytes / (durationSec * 2));
+    const desiredRate = Math.min(44100, Math.max(16000, decoded.sampleRate || 44100));
+    const channels = decoded.numberOfChannels > 1 && stereoMaxRate >= 22050 ? 2 : 1;
+    const targetRate =
+      channels === 2
+        ? Math.max(16000, Math.min(desiredRate, stereoMaxRate))
+        : Math.max(8000, Math.min(desiredRate, monoMaxRate));
+
+    if (
+      decoded.numberOfChannels === channels &&
+      Math.abs(decoded.sampleRate - targetRate) < 100
+    ) {
+      return encodeStereoOrMonoWav(decoded);
+    }
+
+    const frameCount = Math.max(1, Math.ceil(durationSec * targetRate));
+    const offline = new OfflineAudioContext(channels, frameCount, targetRate);
+    const src = offline.createBufferSource();
+    src.buffer = decoded;
+    src.connect(offline.destination);
+    src.start(0);
+    const rendered = await offline.startRendering();
+    return encodeStereoOrMonoWav(rendered);
+  } finally {
+    await ctx.close().catch(() => undefined);
+  }
+}
+
 export function extractWaveformPeaks(buffer: AudioBuffer, peakCount = 180): number[] {
   const safeCount = Math.min(MAX_WAVEFORM_PEAKS, Math.max(40, peakCount));
   const channel0 = buffer.getChannelData(0);

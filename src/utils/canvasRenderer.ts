@@ -12,6 +12,7 @@ import {
 } from './lyrics';
 import { drawBottomSymbol } from './canvasSymbols';
 import {
+  isWebGLWarpAvailable,
   renderWarpedFullFrame,
   type FractalWarpFieldContext,
   type FractalWarpParams,
@@ -22,6 +23,8 @@ import { renderIlhamFrame } from './ilhamRenderer';
 import { renderRiriFrame } from './ririRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
+import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
+import { applyDeepGlowToCanvas, getDeepGlowFromStyle, isDeepGlowActive } from './deepGlow';
 import type { PreparedPhoto } from './photoBackdrop';
 
 export interface RenderFrameOptions {
@@ -84,6 +87,7 @@ function setBoundedCache<K, V>(cache: Map<K, V>, key: K, val: V, max = 160) {
 }
 
 let cachedSceneCanvas: HTMLCanvasElement | null = null;
+let cachedPostWarpCanvas: HTMLCanvasElement | null = null;
 let cachedTextLayerCanvas: HTMLCanvasElement | null = null;
 
 function getSceneCanvas(width: number, height: number): HTMLCanvasElement | null {
@@ -94,6 +98,16 @@ function getSceneCanvas(width: number, height: number): HTMLCanvasElement | null
     cachedSceneCanvas.height = height;
   }
   return cachedSceneCanvas;
+}
+
+function getPostWarpCanvas(width: number, height: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!cachedPostWarpCanvas) cachedPostWarpCanvas = document.createElement('canvas');
+  if (cachedPostWarpCanvas.width !== width || cachedPostWarpCanvas.height !== height) {
+    cachedPostWarpCanvas.width = width;
+    cachedPostWarpCanvas.height = height;
+  }
+  return cachedPostWarpCanvas;
 }
 
 function getTextLayerCanvas(width: number, height: number): HTMLCanvasElement | null {
@@ -200,6 +214,50 @@ function buildBalancedWordRows(
   return rows;
 }
 
+function safeLineWords(
+  line: LyricLine,
+  parts: string[]
+): Array<{ text: string; start: number; end: number }> {
+  const safeStart = Number.isFinite(line.start) ? line.start : 0;
+  const safeEnd = Number.isFinite(line.end) && line.end > safeStart ? line.end : safeStart + 0.5;
+  const evenWords = () => {
+    const span = Math.max(0.05, safeEnd - safeStart) / Math.max(1, parts.length);
+    return parts.map((w, idx) => ({
+      text: w,
+      start: safeStart + idx * span,
+      end: safeStart + (idx + 1) * span,
+    }));
+  };
+  if (!Array.isArray(line.words) || line.words.length === 0) return evenWords();
+  const minOk = safeStart - 1.5;
+  const maxOk = safeEnd + 1.5;
+  const allValid = line.words.every(
+    (w) =>
+      w &&
+      Number.isFinite(w.start) &&
+      Number.isFinite(w.end) &&
+      w.start >= minOk &&
+      w.start <= maxOk
+  );
+  if (!allValid) return evenWords();
+  return parts.map((p, idx) => {
+    const rw = line.words[idx];
+    if (!rw || !Number.isFinite(rw.start) || !Number.isFinite(rw.end)) {
+      const span = Math.max(0.05, safeEnd - safeStart) / Math.max(1, parts.length);
+      return {
+        text: p,
+        start: safeStart + idx * span,
+        end: safeStart + (idx + 1) * span,
+      };
+    }
+    return {
+      text: p,
+      start: rw.start,
+      end: Math.max(rw.start, rw.end),
+    };
+  });
+}
+
 export function renderLyricFrame(opts: RenderFrameOptions) {
   const {
     ctx,
@@ -208,23 +266,67 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     currentTimeSec,
     durationSec,
     bpm = 0,
-    lyrics,
     style,
     timingOffsetMs,
     frequencyData,
     waveformPeaks,
   } = opts;
+  const lyrics = Array.isArray(opts.lyrics) ? opts.lyrics : [];
 
   ctx.save();
   ctx.clearRect(0, 0, width, height);
 
+  const deepGlowSettings = getDeepGlowFromStyle(style);
+  const deepGlowActive = isDeepGlowActive(deepGlowSettings);
+  const computeFrameFlash = () =>
+    style.blackFlashEnabled
+      ? computeContinuousFlashAlpha(
+          currentTimeSec,
+          true,
+          style.blackFlashIntensity ?? 72,
+          style.blackFlashSpeed ?? 65,
+          'strobe',
+          bpm
+        )
+      : 0;
+
+  const warpParams: FractalWarpParams = {
+    enabled: Boolean(style.fractalWarpEnabled),
+    posXEnabled: Boolean(style.fractalWarpPosXEnabled),
+    posYEnabled: Boolean(style.fractalWarpPosYEnabled),
+    parallaxXEnabled: Boolean(style.fractalWarpParallaxXEnabled),
+    parallaxYEnabled: style.fractalWarpParallaxYEnabled !== false,
+    posX: style.fractalWarpPosX ?? 0,
+    posY: style.fractalWarpPosY ?? 0,
+    posXSpeed: style.fractalWarpPosXSpeed ?? 0,
+    posYSpeed: style.fractalWarpPosYSpeed ?? 0,
+    parallaxX: style.fractalWarpParallaxX ?? 0,
+    parallaxY: style.fractalWarpParallaxY ?? 22,
+    parallaxXSpeed: style.fractalWarpParallaxXSpeed ?? 100,
+    parallaxYSpeed: style.fractalWarpParallaxYSpeed ?? 100,
+    magnitude: style.fractalWarpMagnitude ?? 24,
+    detail: style.fractalWarpDetail ?? 100,
+    lacunarity: style.fractalWarpLacunarity ?? 200,
+    octaves: style.fractalWarpOctaves ?? 3,
+    screenSpace: Boolean(style.fractalWarpScreenSpace),
+  };
+  const shouldWarp = warpParams.enabled && warpParams.magnitude > 0;
+
   if (style.animationStyle === 'ilham-v1') {
+    const flashAlpha = computeFrameFlash();
+    const offscreen = shouldWarp || deepGlowActive ? getSceneCanvas(width, height) : null;
+    const targetCtx = offscreen ? offscreen.getContext('2d') || ctx : ctx;
+    if (offscreen && targetCtx !== ctx) {
+      targetCtx.save();
+      targetCtx.clearRect(0, 0, width, height);
+    }
+    const adjustedIlhamTime = Math.max(0, currentTimeSec - timingOffsetMs / 1000);
     // ilham v1 is a self-contained cinematic style (video backdrop, per-word smears, glitch, typewriter watermark)
     renderIlhamFrame({
-      ctx,
+      ctx: targetCtx,
       width,
       height,
-      timeSec: Math.max(0, currentTimeSec - timingOffsetMs / 1000),
+      timeSec: adjustedIlhamTime,
       lyrics,
       style,
       backdropVideo: opts.backdropVideo ?? null,
@@ -235,14 +337,60 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       // must never sit on a black frame.
       clipFades: opts.renderQuality === 'export',
     });
+    if (offscreen && targetCtx !== ctx) {
+      targetCtx.restore();
+      const ilhamWarpCtx: FractalWarpFieldContext = {
+        width,
+        height,
+        layerCenterX: width / 2,
+        layerCenterY: height / 2,
+        layerScale: 1,
+        currentTimeSec: adjustedIlhamTime,
+      };
+      if (shouldWarp && deepGlowActive) {
+        const postWarpCanvas = getPostWarpCanvas(width, height);
+        const pwCtx = postWarpCanvas?.getContext('2d');
+        if (postWarpCanvas && pwCtx) {
+          pwCtx.clearRect(0, 0, width, height);
+          renderWarpedFullFrame(pwCtx, width, height, offscreen, ilhamWarpCtx, warpParams, {
+            fastSample: opts.fastSample,
+            blackFlashAlpha: 0,
+            quality: opts.renderQuality ?? 'preview',
+          });
+          applyDeepGlowToCanvas(ctx, width, height, postWarpCanvas, deepGlowSettings, { blackFlashAlpha: flashAlpha });
+        } else {
+          applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: flashAlpha });
+        }
+      } else if (shouldWarp) {
+        renderWarpedFullFrame(ctx, width, height, offscreen, ilhamWarpCtx, warpParams, {
+          fastSample: opts.fastSample,
+          blackFlashAlpha: flashAlpha,
+          quality: opts.renderQuality ?? 'preview',
+        });
+      } else {
+        applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: flashAlpha });
+      }
+    } else if (flashAlpha > 0.004) {
+      ctx.save();
+      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.98, flashAlpha).toFixed(4)})`;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
     ctx.restore();
     return;
   }
 
   if (style.animationStyle === 'riri-v1') {
+    const flashAlpha = computeFrameFlash();
+    const offscreen = deepGlowActive ? getSceneCanvas(width, height) : null;
+    const targetCtx = offscreen ? offscreen.getContext('2d') || ctx : ctx;
+    if (offscreen && targetCtx !== ctx) {
+      targetCtx.save();
+      targetCtx.clearRect(0, 0, width, height);
+    }
     // riri v1: clear CD player with the user's photo on a spinning disc (first background photo)
     renderRiriFrame({
-      ctx,
+      ctx: targetCtx,
       width,
       height,
       timeSec: Math.max(0, currentTimeSec - timingOffsetMs / 1000),
@@ -255,12 +403,22 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       introOutro: opts.renderQuality === 'export' || Boolean(opts.isPlaying),
       quality: opts.renderQuality === 'export' ? 'export' : 'preview',
     });
+    if (offscreen && targetCtx !== ctx) {
+      targetCtx.restore();
+      applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: flashAlpha });
+    } else if (flashAlpha > 0.004) {
+      ctx.save();
+      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.98, flashAlpha).toFixed(4)})`;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
     ctx.restore();
     return;
   }
 
   const active = findActiveLyric(lyrics, currentTimeSec, timingOffsetMs);
   const adjustedTime = Math.max(0, currentTimeSec - timingOffsetMs / 1000);
+  const blurProfanity = style.blurProfanity !== false;
 
   const colorA = style.solidColor && style.solidColor.startsWith('#') ? style.solidColor : '#330704';
   const colorB = style.activeColor && style.activeColor.startsWith('#') ? style.activeColor : '#F8DB9B';
@@ -288,36 +446,18 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   const fgColor = isInverted ? colorA : colorB;
   const symbolOutlined = animStyle === 'editorial' && isLightHexColor(bgColor);
 
-  const warpParams: FractalWarpParams = {
-    enabled: Boolean(style.fractalWarpEnabled),
-    posXEnabled: Boolean(style.fractalWarpPosXEnabled),
-    posYEnabled: Boolean(style.fractalWarpPosYEnabled),
-    parallaxXEnabled: Boolean(style.fractalWarpParallaxXEnabled),
-    parallaxYEnabled: style.fractalWarpParallaxYEnabled !== false,
-    posX: style.fractalWarpPosX ?? 0,
-    posY: style.fractalWarpPosY ?? 0,
-    posXSpeed: style.fractalWarpPosXSpeed ?? 0,
-    posYSpeed: style.fractalWarpPosYSpeed ?? 0,
-    parallaxX: style.fractalWarpParallaxX ?? 0,
-    parallaxY: style.fractalWarpParallaxY ?? 22,
-    parallaxXSpeed: style.fractalWarpParallaxXSpeed ?? 100,
-    parallaxYSpeed: style.fractalWarpParallaxYSpeed ?? 100,
-    magnitude: style.fractalWarpMagnitude ?? 24,
-    detail: style.fractalWarpDetail ?? 100,
-    lacunarity: style.fractalWarpLacunarity ?? 200,
-    octaves: style.fractalWarpOctaves ?? 3,
-    screenSpace: Boolean(style.fractalWarpScreenSpace),
-  };
-  const shouldWarp = warpParams.enabled && warpParams.magnitude > 0;
-  const previewScale = shouldWarp ? clamp(opts.previewScale ?? 1, 0.82, 1) : 1;
+  const previewScale =
+    shouldWarp && !deepGlowActive && !isWebGLWarpAvailable()
+      ? clamp(opts.previewScale ?? 1, 0.82, 1)
+      : 1;
   const sceneW = previewScale < 0.99 ? Math.max(160, Math.round(width * previewScale)) : width;
   const sceneH = previewScale < 0.99 ? Math.max(160, Math.round(height * previewScale)) : height;
   const sceneRatioX = sceneW / Math.max(1, width);
   const sceneRatioY = sceneH / Math.max(1, height);
 
-  // When Fractal Warp is active, render background + lyrics + watermark + symbol
-  // into a single unified scene buffer so the ENTIRE video warps together in 100% sync.
-  const sceneCanvas = shouldWarp ? getSceneCanvas(sceneW, sceneH) : null;
+  // When Fractal Warp or Deep Glow is active, render background + lyrics + watermark + symbol
+  // into a single unified scene buffer so the ENTIRE video processes together in 100% sync.
+  const sceneCanvas = shouldWarp || deepGlowActive ? getSceneCanvas(sceneW, sceneH) : null;
   const drawCtx = sceneCanvas ? sceneCanvas.getContext('2d') || ctx : ctx;
   const isCompositingOffscreen = drawCtx !== ctx;
 
@@ -405,7 +545,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
             ? style.fontWeight || 400
             : Math.max(500, style.fontWeight || 600);
       const fontStack = formatCanvasFontStack(fontFamily, style.customFontFamily);
-      const centerFrameY = height * (Math.max(22, Math.min(78, style.verticalPosition)) / 100);
+      const safeVertPos = Number.isFinite(style.verticalPosition) ? style.verticalPosition : 50;
+      const centerFrameY = height * (Math.max(22, Math.min(78, safeVertPos)) / 100);
       let inkBox: TextInkBox = {
         centerX: width / 2,
         centerY: centerFrameY,
@@ -422,13 +563,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         // Narrow Box: Arial Narrow centered square box with live auto-resizing & edge-justified organizing motion
         const safeTextCase = style.textCase === 'none' ? 'lower' : style.textCase;
         const casedFull = applyTextCase(line.text, safeTextCase);
-        const parts = casedFull.split(/\s+/).filter(Boolean);
-        const rawWords = line.words?.length
-          ? line.words
-          : parts.map((w, idx) => {
-              const span = (line.end - line.start) / Math.max(1, parts.length);
-              return { text: w, start: line.start + idx * span, end: line.start + (idx + 1) * span };
-            });
+        const rawParts = casedFull.split(/\s+/).filter(Boolean);
+        const parts = blurProfanity ? rawParts.map((p) => maskCurseWord(p)) : rawParts;
+        const rawWords = safeLineWords(line, parts);
 
         const currIdx = Math.max(0, Math.min(parts.length - 1, active.wordIndex >= 0 ? active.wordIndex : 0));
         const visibleWords = parts.slice(0, currIdx + 1);
@@ -503,7 +640,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           }
 
           drawCtx.save();
-          drawCtx.font = `${fontWeight} ${Math.round(drawFontPx * 10) / 10}px ${fontStack}`;
+          const tokenFontPx = Math.round(drawFontPx * 10) / 10;
+          const tokenFont = `${fontWeight} ${tokenFontPx}px ${fontStack}`;
+          drawCtx.font = tokenFont;
           setLetterSpacing(drawCtx, '-0.025em');
           if (style.boxedNarrowMotionBlurEnabled && morphT < 0.999) {
             const trail = computeMotionBlurTrail({
@@ -548,19 +687,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
             ? 'lower'
             : style.textCase;
         const casedFull = applyTextCase(line.text, safeTextCase);
-        const parts = casedFull.split(/\s+/).filter(Boolean);
-        const rawWords = line.words?.length
-          ? line.words
-          : parts.map((w, idx) => {
-              const span = (line.end - line.start) / Math.max(1, parts.length);
-              return { text: w, start: line.start + idx * span, end: line.start + (idx + 1) * span };
-            });
-
-        const wordTokens = parts.map((p, idx) => ({
-          text: p,
-          start: rawWords[idx]?.start ?? line.start,
-          end: rawWords[idx]?.end ?? line.end,
-        }));
+        const rawParts = casedFull.split(/\s+/).filter(Boolean);
+        const parts = blurProfanity ? rawParts.map((p) => maskCurseWord(p)) : rawParts;
+        const wordTokens = safeLineWords(line, parts);
 
         const maxBlockW =
           animStyle === 'editorial'
@@ -662,8 +791,12 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
               yLift = (1 - revT) * (lineFontPx * 0.06);
             } else if (sinceStart >= -0.22 || i === activeWordIdx + 1) {
               const preT = clamp(1 + sinceStart / 0.28, 0, 1);
-              wordAlpha = 0.26 * preT;
+              wordAlpha = Math.max(0.22, 0.26 * preT);
               yLift = lineFontPx * 0.05;
+            } else if (i === 0 && adjustedTime < positioned[0].start) {
+              // Ensure active line never disappears completely if seek landed slightly before word 0
+              wordAlpha = 0.36;
+              yLift = lineFontPx * 0.04;
             } else {
               continue;
             }
@@ -702,26 +835,35 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         }
         targetTextCtx.restore();
 
-        // Clipped diagonal metallic sheen sweep across freshly revealed letters
+        // Soft feathered diagonal pearl gleam gliding smoothly once per line
         if (layerCtx && layerCanvas && useSheen) {
-          const activeTok = positioned[Math.min(positioned.length - 1, activeWordIdx)];
-          const sheenAnchorSec = activeTok ? activeTok.start : line.start;
-          const sheenElapsed = adjustedTime - sheenAnchorSec;
-          const sheenWindow = 0.34;
-          if (sheenElapsed >= 0 && sheenElapsed <= sheenWindow) {
-            const sweepP = sheenElapsed / sheenWindow;
-            const bandCenterX = (inkBox.left - 80) + (inkBox.right - inkBox.left + 160) * sweepP;
-            const bandHalfW = Math.max(36, lineFontPx * 0.9);
+          const sheenDuration = clamp(Math.max(0.95, lineDur * 0.72), 0.95, 2.2);
+          const sheenElapsed = adjustedTime - line.start;
+          if (sheenElapsed >= 0 && sheenElapsed <= sheenDuration) {
+            const rawP = clamp(sheenElapsed / sheenDuration, 0, 1);
+            // Smooth easeInOutSine travel across the entire text block
+            const sweepP = 0.5 - 0.5 * Math.cos(Math.PI * rawP);
+            // Envelope fades the gleam in and out softly so edges never pop
+            const envelope = Math.pow(Math.sin(Math.PI * rawP), 1.15);
+            const blockW = Math.max(80, inkBox.right - inkBox.left);
+            const bandHalfW = Math.max(120, blockW * 0.58);
+            const startX = inkBox.left - bandHalfW * 0.9;
+            const endX = inkBox.right + bandHalfW * 0.9;
+            const bandCenterX = startX + (endX - startX) * sweepP;
+            const peakAlpha = (isLightHexColor(bgColor) ? 0.26 : 0.34) * envelope;
+
             const grad = layerCtx.createLinearGradient(
               bandCenterX - bandHalfW,
-              inkBox.top - 20,
+              inkBox.top - 40,
               bandCenterX + bandHalfW,
-              inkBox.bottom + 20
+              inkBox.bottom + 40
             );
             grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-            grad.addColorStop(0.42, 'rgba(255, 255, 255, 0.22)');
-            grad.addColorStop(0.5, 'rgba(255, 255, 255, 0.85)');
-            grad.addColorStop(0.58, 'rgba(255, 255, 255, 0.22)');
+            grad.addColorStop(0.2, `rgba(255, 255, 255, ${(peakAlpha * 0.16).toFixed(4)})`);
+            grad.addColorStop(0.38, `rgba(255, 255, 255, ${(peakAlpha * 0.62).toFixed(4)})`);
+            grad.addColorStop(0.5, `rgba(255, 255, 255, ${peakAlpha.toFixed(4)})`);
+            grad.addColorStop(0.62, `rgba(255, 255, 255, ${(peakAlpha * 0.62).toFixed(4)})`);
+            grad.addColorStop(0.8, `rgba(255, 255, 255, ${(peakAlpha * 0.16).toFixed(4)})`);
             grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
 
             layerCtx.save();
@@ -757,13 +899,14 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           Math.round((normalSize / 1080) * (height > width ? width * 1.48 : Math.min(width * 0.85, height * 1.32)))
         );
 
-        const fullText = applyTextCase(line.text, style.textCase === 'none' ? 'lower' : style.textCase);
-        const words = line.words?.length ? line.words : [];
+        const rawFullText = applyTextCase(line.text, style.textCase === 'none' ? 'lower' : style.textCase);
+        const fullText = blurProfanity ? maskProfanityInText(rawFullText, true) : rawFullText;
+        const parts = fullText.split(/\s+/).filter(Boolean);
+        const words = safeLineWords(line, parts);
 
         let visibleText = fullText;
         if (words.length > 0) {
           const builtParts: string[] = [];
-          const parts = fullText.split(/\s+/).filter(Boolean);
           for (let i = 0; i < parts.length; i++) {
             const wTiming = words[i];
             const word = parts[i];
@@ -847,7 +990,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         drawCtx.textAlign = 'center';
         drawCtx.textBaseline = 'alphabetic';
         drawCtx.fillStyle = fgColor;
-        drawCtx.font = `${fontWeight} ${lineFontPx}px ${fontStack}`;
+        const verseFont = `${fontWeight} ${lineFontPx}px ${fontStack}`;
+        drawCtx.font = verseFont;
         setLetterSpacing(drawCtx, '-0.02em');
         drawCtx.translate(width / 2, centerFrameY);
         drawCtx.scale(enterScale, enterScale);
@@ -867,25 +1011,21 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         };
       } else {
         // Big punch word line: UPPERCASE Coolvetica Rg, natural proportions, mathematically dead-centered
-        const words = line.words?.length
-          ? line.words
-          : line.text
-              .trim()
-              .split(/\s+/)
-              .filter(Boolean)
-              .map((w, idx, arr) => {
-                const span = (line.end - line.start) / Math.max(1, arr.length);
-                return { text: w, start: line.start + idx * span, end: line.start + (idx + 1) * span };
-              });
+        const bigParts = String(line.text || '').trim().split(/\s+/).filter(Boolean);
+        const words = safeLineWords(line, bigParts.length > 0 ? bigParts : [line.text || '']);
 
         const wordIdx = Math.max(0, Math.min(words.length - 1, active.wordIndex >= 0 ? active.wordIndex : 0));
         const activeWord = words[wordIdx];
-        const rawWord =
+        const rawCleanWord =
           (activeWord?.text || line.text)
             .replace(/[^a-zA-Z0-9'\u00C0-\u024F-]/g, '')
             .toUpperCase() ||
           activeWord?.text?.toUpperCase() ||
           '';
+        const isBigWordProfane =
+          shouldBlurLyricWord(activeWord?.text || '', blurProfanity) ||
+          shouldBlurLyricWord(rawCleanWord, blurProfanity);
+        const rawWord = isBigWordProfane ? maskCurseWord(rawCleanWord) : rawCleanWord;
 
         // Punchy scale settle on each word onset
         const wordSpan = Math.max(0.06, (activeWord?.end ?? line.end) - (activeWord?.start ?? line.start));
@@ -971,8 +1111,10 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           bottom: bigWordY + scaledHalfH,
         };
 
+        const bigFont = `${fontWeight} ${drawFontPx}px ${fontStack}`;
+
         drawCtx.save();
-        drawCtx.font = `${fontWeight} ${drawFontPx}px ${fontStack}`;
+        drawCtx.font = bigFont;
         setLetterSpacing(drawCtx, '0px');
         drawCtx.textAlign = 'left';
         drawCtx.textBaseline = 'alphabetic';
@@ -1022,7 +1164,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       }
     } else if (animStyle === 'boxed-narrow') {
       // Instrumental / pre-vocal pause indicator ("...") matching Narrow Box aesthetic
-      const centerFrameY = height * (Math.max(22, Math.min(78, style.verticalPosition)) / 100);
+      const safeVertPos = Number.isFinite(style.verticalPosition) ? style.verticalPosition : 50;
+      const centerFrameY = height * (Math.max(22, Math.min(78, safeVertPos)) / 100);
       const boxFactor = 0.34 + clamp(((style.normalTextSize ?? 110) - 24) / 86, 0, 1) * 0.22;
       const boxSize = Math.round(Math.min(width, height) * boxFactor);
       const dotPx = Math.max(26, Math.round(boxSize * 0.22));
@@ -1039,36 +1182,55 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   }
 
   // Continuous dark strobe Flash (cleanly named "Flash" in studio)
-  let flashAlpha = 0;
-  if (style.blackFlashEnabled) {
-    const flashIntensity = style.blackFlashIntensity ?? 72;
-    const flashSpeed = style.blackFlashSpeed ?? 65;
-    flashAlpha = computeContinuousFlashAlpha(
-      currentTimeSec,
-      true,
-      flashIntensity,
-      flashSpeed,
-      'strobe',
-      bpm
-    );
-  }
+  const flashAlpha = computeFrameFlash();
 
   if (isCompositingOffscreen && sceneCanvas) {
     drawCtx.restore();
-    // Apply unified GPU Fractal Warp + Black Flash in a single pass across the composited frame
-    const scaledFieldCtx: FractalWarpFieldContext = {
-      width: sceneW,
-      height: sceneH,
-      layerCenterX: warpFieldCtx.layerCenterX * sceneRatioX,
-      layerCenterY: warpFieldCtx.layerCenterY * sceneRatioY,
-      layerScale: warpFieldCtx.layerScale,
-      currentTimeSec: warpFieldCtx.currentTimeSec,
-    };
-    renderWarpedFullFrame(ctx, width, height, sceneCanvas, scaledFieldCtx, warpParams, {
-      fastSample: opts.fastSample,
-      blackFlashAlpha: flashAlpha,
-      quality: opts.renderQuality ?? 'preview',
-    });
+    if (shouldWarp && deepGlowActive) {
+      const postWarpCanvas = getPostWarpCanvas(width, height);
+      const pwCtx = postWarpCanvas?.getContext('2d');
+      if (postWarpCanvas && pwCtx) {
+        const scaledFieldCtx: FractalWarpFieldContext = {
+          width: sceneW,
+          height: sceneH,
+          layerCenterX: warpFieldCtx.layerCenterX * sceneRatioX,
+          layerCenterY: warpFieldCtx.layerCenterY * sceneRatioY,
+          layerScale: warpFieldCtx.layerScale,
+          currentTimeSec: warpFieldCtx.currentTimeSec,
+        };
+        pwCtx.clearRect(0, 0, width, height);
+        renderWarpedFullFrame(pwCtx, width, height, sceneCanvas, scaledFieldCtx, warpParams, {
+          fastSample: opts.fastSample,
+          blackFlashAlpha: 0,
+          quality: opts.renderQuality ?? 'preview',
+        });
+        applyDeepGlowToCanvas(ctx, width, height, postWarpCanvas, deepGlowSettings, {
+          blackFlashAlpha: flashAlpha,
+        });
+      } else {
+        applyDeepGlowToCanvas(ctx, width, height, sceneCanvas, deepGlowSettings, {
+          blackFlashAlpha: flashAlpha,
+        });
+      }
+    } else if (shouldWarp) {
+      const scaledFieldCtx: FractalWarpFieldContext = {
+        width: sceneW,
+        height: sceneH,
+        layerCenterX: warpFieldCtx.layerCenterX * sceneRatioX,
+        layerCenterY: warpFieldCtx.layerCenterY * sceneRatioY,
+        layerScale: warpFieldCtx.layerScale,
+        currentTimeSec: warpFieldCtx.currentTimeSec,
+      };
+      renderWarpedFullFrame(ctx, width, height, sceneCanvas, scaledFieldCtx, warpParams, {
+        fastSample: opts.fastSample,
+        blackFlashAlpha: flashAlpha,
+        quality: opts.renderQuality ?? 'preview',
+      });
+    } else if (deepGlowActive) {
+      applyDeepGlowToCanvas(ctx, width, height, sceneCanvas, deepGlowSettings, {
+        blackFlashAlpha: flashAlpha,
+      });
+    }
   } else if (flashAlpha > 0.004) {
     ctx.save();
     ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.98, flashAlpha).toFixed(4)})`;

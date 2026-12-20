@@ -155,6 +155,30 @@ export interface RiriSettings {
 
 export type RiriWatermarkPlace = 'player' | 'lyrics' | 'both';
 
+export type DeepGlowColorMode = 'original' | 'custom';
+
+/**
+ * Deep Glow settings, kept NESTED in one field (`style.deepGlow`) so Firestore's
+ * 80-key style map limit is strictly respected across all 5 styles.
+ */
+export interface DeepGlowSettings {
+  enabled: boolean;
+  /** 0 - 2000: tight clean halo at low values, full-frame soft bloom at high values. */
+  radius: number;
+  /** 0 - 10: multiplies brightness of pixels past the threshold without lighting dark pixels. */
+  exposure: number;
+  /** 0 - 200: brightness cutoff (>100 acts as HDR highlight-only glow). */
+  threshold: number;
+  /** 0 - 100: feathers the cutoff smoothly so edges fade in gently without popping. */
+  thresholdSmooth: number;
+  /** Prevents light near canvas borders from cutting off into a dark edge (default true). */
+  repeatEdgePixels: boolean;
+  /** 'original' preserves source pixel colors; 'custom' tints the glow using glowColor. */
+  colorMode: DeepGlowColorMode;
+  /** Hex tint color (#RRGGBB) when colorMode is 'custom'. */
+  glowColor: string;
+}
+
 export interface LyricStyleConfig {
   animationStyle: LyricAnimationStyle;
   fontFamily: LyricFontFamily;
@@ -221,6 +245,8 @@ export interface LyricStyleConfig {
   boxedNarrowMotionBlurDirection?: WatermarkMotionBlurDirection;
   boxedNarrowMotionBlurSamples?: 1 | 2 | 4 | 6;
   textSheen?: boolean;
+  /** Automatically visually blur out curse words across all lyric styles (default true). */
+  blurProfanity?: boolean;
   fractalWarpEnabled?: boolean;
   fractalWarpPosXEnabled?: boolean;
   fractalWarpPosYEnabled?: boolean;
@@ -237,10 +263,12 @@ export interface LyricStyleConfig {
   fractalWarpMagnitude?: number; // 0 - 100
   fractalWarpDetail?: number; // 10 - 400 (displayed 0.10 - 4.00)
   fractalWarpLacunarity?: number; // 100 - 400 (displayed 1.00 - 4.00)
-  fractalWarpOctaves?: number; // 1 - 4
+  fractalWarpOctaves?: number; // 1 - 9
   fractalWarpScreenSpace?: boolean;
   /** riri v1 settings (nested on purpose, see RiriSettings). Missing fields use the defaults. */
   riri?: Partial<RiriSettings>;
+  /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */
+  deepGlow?: Partial<DeepGlowSettings>;
 }
 
 export interface LyricProject {
@@ -257,6 +285,9 @@ export interface LyricProject {
   sourceFileName?: string;
   sourceType: 'demo' | 'audio' | 'video';
   hasLocalAudio?: boolean;
+  publicSongId?: string;
+  mediaId?: string;
+  mediaMimeType?: string;
   aspectRatio: AspectRatio;
   timingOffsetMs: number;
   lyrics: LyricLine[];
@@ -267,6 +298,41 @@ export interface LyricProject {
    * style's settings; switching styles stores `style` here and loads the target's own entry.
    */
   styleSettings?: Partial<Record<LyricAnimationStyle, LyricStyleConfig>>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SavedStylePreset {
+  id: string;
+  ownerId: string;
+  name: string;
+  styleId: LyricAnimationStyle;
+  aspectRatio: AspectRatio;
+  style: LyricStyleConfig;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PublicSong {
+  id: string;
+  visibility: 'public';
+  createdBy: string;
+  creatorName: string;
+  title: string;
+  artist: string;
+  album?: string;
+  genre?: string;
+  language: string;
+  mood?: string;
+  bpm?: number;
+  durationSec: number;
+  sourceFileName?: string;
+  sourceType: 'audio' | 'video';
+  mediaId: string;
+  mediaMimeType: string;
+  mediaSizeBytes?: number;
+  lyrics: LyricLine[];
+  waveformPeaks: number[];
   createdAt: number;
   updatedAt: number;
 }

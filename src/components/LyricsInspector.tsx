@@ -1,15 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
+  BookmarkPlus,
+  Check,
   Merge,
   Minus,
+  Pencil,
   Plus,
   RefreshCw,
+  Save,
   Scissors,
   Shuffle,
   Sparkles,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
 import type { UserFont } from '../utils/fontStore';
@@ -26,12 +31,28 @@ import type {
   LyricProject,
   LyricStyleConfig,
   RiriSettings,
+  SavedStylePreset,
   WatermarkMode,
   WatermarkMotionBlurDirection,
   WatermarkPosition,
 } from '../types/studio';
 import { ANIMATION_STYLES, COLOR_COMBINATIONS, FONT_OPTIONS, SYMBOL_OPTIONS } from '../data/presets';
 import { clamp, distributeWordsProportionally, formatTimecode } from '../utils/lyrics';
+import {
+  QUICK_FRACTAL_WARP_PRESETS,
+  findMatchingFractalWarpPresetId,
+} from '../utils/fractalWarpPresets';
+import {
+  DEEP_GLOW_DEFAULTS,
+  DEEP_GLOW_MAX_EXPOSURE,
+  DEEP_GLOW_MAX_RADIUS,
+  DEEP_GLOW_MAX_SMOOTH,
+  DEEP_GLOW_MAX_THRESHOLD,
+  DEEP_GLOW_SWATCHES,
+  getDeepGlowFromStyle,
+  normalizeDeepGlow,
+} from '../utils/deepGlow';
+import { FRACTAL_WARP_MAX_OCTAVES, FRACTAL_WARP_MIN_OCTAVES } from '../utils/fractalWarp';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
@@ -213,6 +234,13 @@ interface LyricsInspectorProps {
   /** Sync preferences changed (quality, reveal lead, audio snap). */
   onSyncSettingsChange?: (next: SyncSettings, prev: SyncSettings) => void;
   onCommitHistory: () => void;
+  stylePresets: SavedStylePreset[];
+  activePresetId: string | null;
+  presetBusyId: string | null;
+  onSaveNewStylePreset: (name: string) => Promise<boolean> | boolean;
+  onUpdateStylePreset: (presetId: string, newName?: string) => Promise<boolean> | boolean;
+  onLoadStylePreset: (preset: SavedStylePreset) => void;
+  onDeleteStylePreset: (presetId: string) => Promise<void> | void;
   /** Extra classes for the panel root (phone layout lets the page scroll instead of the panel). */
   className?: string;
 }
@@ -256,9 +284,22 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onRefineWithAi,
   onSyncSettingsChange,
   onCommitHistory,
+  stylePresets,
+  activePresetId,
+  presetBusyId,
+  onSaveNewStylePreset,
+  onUpdateStylePreset,
+  onLoadStylePreset,
+  onDeleteStylePreset,
   className = '',
 }) => {
   const [paletteCategory, setPaletteCategory] = useState<ColorPaletteCategory>('All');
+  const [presetNameDraft, setPresetNameDraft] = useState('');
+  const [presetFilter, setPresetFilter] = useState<'all' | 'current'>('all');
+  const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
+  const [editingPresetName, setEditingPresetName] = useState('');
+  const [confirmDeletePresetId, setConfirmDeletePresetId] = useState<string | null>(null);
+  const [confirmResetStyle, setConfirmResetStyle] = useState(false);
   const [syncSettings, setSyncSettings] = useState<SyncSettings>(() => loadSyncSettings());
   const updateSyncSettings = (patch: Partial<SyncSettings>) => {
     const next = { ...syncSettings, ...patch };
@@ -328,8 +369,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const warpMagnitude = style.fractalWarpMagnitude ?? 24;
   const warpDetail = style.fractalWarpDetail ?? 100;
   const warpLacunarity = style.fractalWarpLacunarity ?? 200;
-  const warpOctaves = Math.round(clamp(style.fractalWarpOctaves ?? 3, 1, 4));
+  const warpOctaves = Math.round(
+    clamp(style.fractalWarpOctaves ?? 3, FRACTAL_WARP_MIN_OCTAVES, FRACTAL_WARP_MAX_OCTAVES)
+  );
   const warpScreenSpace = Boolean(style.fractalWarpScreenSpace);
+  const deepGlow = getDeepGlowFromStyle(style);
+  const updateDeepGlow = (patch: Partial<typeof deepGlow>) => {
+    onUpdateStyle({ deepGlow: normalizeDeepGlow({ ...deepGlow, ...patch }) });
+  };
 
   return (
     <aside
@@ -639,15 +686,271 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   );
                 })}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.confirm('Reset this style to its default settings? Other styles keep theirs.')) onResetStyle();
+              {confirmResetStyle ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmResetStyle(false);
+                      onResetStyle();
+                    }}
+                    className="flex-1 h-8 rounded-md bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-[11px] font-medium text-[var(--danger)]"
+                  >
+                    Confirm reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetStyle(false)}
+                    className="h-8 px-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetStyle(true)}
+                  className="w-full h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] flex items-center justify-center gap-1.5"
+                >
+                  <RefreshCw className="w-3 h-3" /> Reset this style
+                </button>
+              )}
+            </div>
+
+            {/* 0b. Account-Synced Saved Style Presets (all styles) */}
+            <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]" data-testid="saved-presets-section">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-medium text-[var(--text-secondary)]">Saved style presets</h3>
+                <span className="text-[10.5px] text-[var(--text-muted)]">Saved to account</span>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const trimmed = presetNameDraft.trim();
+                  if (!trimmed) return;
+                  const ok = await onSaveNewStylePreset(trimmed);
+                  if (ok) setPresetNameDraft('');
                 }}
-                className="w-full h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] flex items-center justify-center gap-1.5"
+                className="flex items-center gap-1.5"
               >
-                <RefreshCw className="w-3 h-3" /> Reset this style
-              </button>
+                <input
+                  type="text"
+                  aria-label="New preset name"
+                  value={presetNameDraft}
+                  maxLength={80}
+                  onChange={(e) => setPresetNameDraft(e.target.value)}
+                  placeholder={`Name ${ANIMATION_STYLES.find((s) => s.id === (style.animationStyle || 'kinetic-flip'))?.label || 'style'} preset…`}
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+                <button
+                  type="submit"
+                  disabled={!presetNameDraft.trim() || presetBusyId === 'new'}
+                  className="h-8 px-2.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-medium inline-flex items-center gap-1 hover:opacity-90 disabled:opacity-40 whitespace-nowrap shrink-0"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" />
+                  Save new
+                </button>
+              </form>
+
+              {stylePresets.length > 0 && (
+                <div role="tablist" aria-label="Filter saved presets" className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={presetFilter === 'all'}
+                    onClick={() => setPresetFilter('all')}
+                    className={`h-7 text-[11px] font-medium rounded transition-colors ${
+                      presetFilter === 'all'
+                        ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    All styles ({stylePresets.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={presetFilter === 'current'}
+                    onClick={() => setPresetFilter('current')}
+                    className={`h-7 text-[11px] font-medium rounded transition-colors ${
+                      presetFilter === 'current'
+                        ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    This style ({stylePresets.filter((p) => p.styleId === (style.animationStyle || 'kinetic-flip')).length})
+                  </button>
+                </div>
+              )}
+
+              {(() => {
+                const currentStyleId = style.animationStyle || 'kinetic-flip';
+                const visiblePresets =
+                  presetFilter === 'current'
+                    ? stylePresets.filter((p) => p.styleId === currentStyleId)
+                    : stylePresets;
+                if (visiblePresets.length === 0) {
+                  return (
+                    <p className="text-[11px] text-[var(--text-muted)] py-2 px-2.5 rounded-md border border-dashed border-[var(--border-subtle)] bg-[var(--bg-input)]/50">
+                      {stylePresets.length === 0
+                        ? 'No saved presets yet. Customize any style and save it permanently to your account.'
+                        : 'No presets saved for this style yet.'}
+                    </p>
+                  );
+                }
+                return (
+                  <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5 studio-scroll">
+                    {visiblePresets.map((preset) => {
+                      const styleMeta = ANIMATION_STYLES.find((s) => s.id === preset.styleId);
+                      const isActivePreset = activePresetId === preset.id;
+                      const isBusy = presetBusyId === preset.id;
+                      const isEditing = editingPresetId === preset.id;
+                      const isConfirmingDelete = confirmDeletePresetId === preset.id;
+
+                      return (
+                        <div
+                          key={preset.id}
+                          className={`rounded-lg border p-2 transition-colors ${
+                            isActivePreset
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-input)]'
+                          }`}
+                        >
+                          {isEditing ? (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                const trimmed = editingPresetName.trim();
+                                if (!trimmed) return;
+                                const ok = await onUpdateStylePreset(preset.id, trimmed);
+                                if (ok) setEditingPresetId(null);
+                              }}
+                              className="flex items-center gap-1"
+                            >
+                              <input
+                                type="text"
+                                aria-label="Rename preset"
+                                value={editingPresetName}
+                                maxLength={80}
+                                onChange={(e) => setEditingPresetName(e.target.value)}
+                                className="flex-1 min-w-0 h-7 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
+                              />
+                              <button
+                                type="submit"
+                                aria-label="Save preset name"
+                                disabled={!editingPresetName.trim() || isBusy}
+                                className="p-1.5 rounded bg-[var(--accent)] text-[var(--accent-ink)] disabled:opacity-40"
+                              >
+                                <Check className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Cancel rename"
+                                onClick={() => setEditingPresetId(null)}
+                                className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </form>
+                          ) : (
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onLoadStylePreset(preset)}
+                                className="min-w-0 flex-1 text-left group"
+                                title={`Load "${preset.name}" (${styleMeta?.label || preset.styleId})`}
+                              >
+                                <div className="text-xs font-medium text-[var(--text-primary)] truncate group-hover:text-[var(--accent)]">
+                                  {preset.name}
+                                </div>
+                                <div className="text-[10px] text-[var(--text-muted)] flex items-center gap-1.5 mt-0.5 truncate">
+                                  <span>{styleMeta?.label || preset.styleId}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono-time">{preset.aspectRatio}</span>
+                                  {isActivePreset && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="text-[var(--accent)] font-medium">Loaded</span>
+                                    </>
+                                  )}
+                                </div>
+                              </button>
+
+                              {isConfirmingDelete ? (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={async () => {
+                                      await onDeleteStylePreset(preset.id);
+                                      setConfirmDeletePresetId(null);
+                                    }}
+                                    className="px-2 py-1 rounded bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-[10.5px] font-medium text-[var(--danger)]"
+                                  >
+                                    Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeletePresetId(null)}
+                                    className="px-1.5 py-1 rounded text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-0.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => onLoadStylePreset(preset)}
+                                    className="px-2 py-1 rounded text-[10.5px] font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                                  >
+                                    Load
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="Update this preset with current style settings"
+                                    aria-label={`Update preset ${preset.name}`}
+                                    disabled={isBusy}
+                                    onClick={() => void onUpdateStylePreset(preset.id)}
+                                    className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface)] disabled:opacity-40"
+                                  >
+                                    <Save className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="Rename preset"
+                                    aria-label={`Rename preset ${preset.name}`}
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setEditingPresetId(preset.id);
+                                      setEditingPresetName(preset.name);
+                                      setConfirmDeletePresetId(null);
+                                    }}
+                                    className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] disabled:opacity-40"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="Delete preset"
+                                    aria-label={`Delete preset ${preset.name}`}
+                                    disabled={isBusy}
+                                    onClick={() => setConfirmDeletePresetId(preset.id)}
+                                    className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface)] disabled:opacity-40"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
 
             {isRiri && (
@@ -1091,7 +1394,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     type="range"
                     aria-label="Normal text size"
                     min={24}
-                    max={110}
+                    max={300}
                     value={normalSize}
                     onChange={(e) => {
                       const val = Number(e.target.value);
@@ -1175,7 +1478,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
 
               <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
-                <span>Metallic light sheen</span>
+                <span>Soft pearl sheen</span>
                 <input
                   type="checkbox"
                   checked={textSheen}
@@ -1185,6 +1488,17 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </label>
               </>
               )}
+
+              <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
+                <span>Censor curse words (b-)</span>
+                <input
+                  type="checkbox"
+                  aria-label="Censor curse words with dashed shorthand"
+                  checked={style.blurProfanity !== false}
+                  onChange={(e) => onUpdateStyle({ blurProfanity: e.target.checked })}
+                  className="accent-[var(--accent)] w-4 h-4 rounded"
+                />
+              </label>
             </div>
 
             {/* 3. Color Combinations (56) */}
@@ -1368,7 +1682,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     type="range"
                     aria-label="Bottom symbol size"
                     min={16}
-                    max={64}
+                    max={300}
                     value={style.symbolSize ?? 30}
                     onChange={(e) => onUpdateStyle({ symbolSize: Number(e.target.value) })}
                     className="w-full studio-slider"
@@ -1626,7 +1940,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         type="range"
                         aria-label="Watermark size"
                         min={12}
-                        max={42}
+                        max={300}
                         value={wmSize}
                         onChange={(e) => onUpdateStyle({ watermarkSize: Number(e.target.value) })}
                         className="w-full studio-slider"
@@ -1745,26 +2059,64 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {!isRiri && (
             <>
 {/* 6. Fractal Warp (Alight Motion–style distortion) */}
-            <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
+            <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="fractal-warp-section">
               <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
                 <span>Fractal warp</span>
                 <input
                   type="checkbox"
+                  aria-label="Enable fractal warp"
                   checked={warpEnabled}
-                  onChange={(e) => onUpdateStyle({ fractalWarpEnabled: e.target.checked })}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    if (checked && warpMagnitude <= 0) {
+                      onUpdateStyle({
+                        fractalWarpEnabled: true,
+                        fractalWarpMagnitude: 24,
+                        ...(!warpPosXEnabled && !warpPosYEnabled && !warpParallaxXEnabled && !warpParallaxYEnabled
+                          ? { fractalWarpParallaxYEnabled: true, fractalWarpParallaxY: 22 }
+                          : warpParallaxYEnabled && warpParallaxY === 0
+                            ? { fractalWarpParallaxY: 22 }
+                            : {}),
+                      });
+                    } else {
+                      onUpdateStyle({ fractalWarpEnabled: checked });
+                    }
+                  }}
                   className="accent-[var(--accent)] w-4 h-4 rounded"
                 />
               </label>
 
-              {warpEnabled && (
-                <div className="space-y-3">
-                  {/* Quick warp presets */}
-                  <div className="flex items-center gap-1">
-                    <div className="flex-1 grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-                      {[
-                        {
-                          label: 'Heat',
-                          patch: {
+              {/* Quick Fractal Warp presets */}
+              {warpEnabled &&
+                (() => {
+                  const activeWarpPresetId = findMatchingFractalWarpPresetId(style);
+                  return (
+                    <div className="flex items-center gap-1">
+                      <div className="flex-1 grid grid-cols-4 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                        {QUICK_FRACTAL_WARP_PRESETS.map((preset) => {
+                          const isSelected = activeWarpPresetId === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() => onUpdateStyle(preset.patch)}
+                              className={`h-7 text-[11px] font-medium rounded transition-colors ${
+                                isSelected
+                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60'
+                                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] border border-transparent'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        title="Reset Fractal Warp settings"
+                        onClick={() =>
+                          onUpdateStyle({
                             fractalWarpPosXEnabled: false,
                             fractalWarpPosYEnabled: false,
                             fractalWarpParallaxXEnabled: false,
@@ -1774,100 +2126,26 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             fractalWarpPosXSpeed: 0,
                             fractalWarpPosYSpeed: 0,
                             fractalWarpParallaxX: 0,
-                            fractalWarpParallaxY: 42,
+                            fractalWarpParallaxY: 22,
                             fractalWarpParallaxXSpeed: 100,
-                            fractalWarpParallaxYSpeed: 140,
+                            fractalWarpParallaxYSpeed: 100,
                             fractalWarpMagnitude: 24,
-                            fractalWarpDetail: 145,
-                            fractalWarpLacunarity: 210,
+                            fractalWarpDetail: 100,
+                            fractalWarpLacunarity: 200,
                             fractalWarpOctaves: 3,
                             fractalWarpScreenSpace: false,
-                          },
-                        },
-                        {
-                          label: 'Water',
-                          patch: {
-                            fractalWarpPosXEnabled: false,
-                            fractalWarpPosYEnabled: false,
-                            fractalWarpParallaxXEnabled: true,
-                            fractalWarpParallaxYEnabled: true,
-                            fractalWarpPosX: 0,
-                            fractalWarpPosY: 0,
-                            fractalWarpPosXSpeed: 0,
-                            fractalWarpPosYSpeed: 0,
-                            fractalWarpParallaxX: 28,
-                            fractalWarpParallaxY: 14,
-                            fractalWarpParallaxXSpeed: 110,
-                            fractalWarpParallaxYSpeed: 80,
-                            fractalWarpMagnitude: 34,
-                            fractalWarpDetail: 78,
-                            fractalWarpLacunarity: 175,
-                            fractalWarpOctaves: 2,
-                            fractalWarpScreenSpace: false,
-                          },
-                        },
-                        {
-                          label: 'Wobble',
-                          patch: {
-                            fractalWarpPosXEnabled: true,
-                            fractalWarpPosYEnabled: true,
-                            fractalWarpParallaxXEnabled: true,
-                            fractalWarpParallaxYEnabled: true,
-                            fractalWarpPosX: 0,
-                            fractalWarpPosY: 0,
-                            fractalWarpPosXSpeed: 30,
-                            fractalWarpPosYSpeed: 20,
-                            fractalWarpParallaxX: 10,
-                            fractalWarpParallaxY: 10,
-                            fractalWarpParallaxXSpeed: 80,
-                            fractalWarpParallaxYSpeed: 80,
-                            fractalWarpMagnitude: 16,
-                            fractalWarpDetail: 62,
-                            fractalWarpLacunarity: 155,
-                            fractalWarpOctaves: 2,
-                            fractalWarpScreenSpace: false,
-                          },
-                        },
-                      ].map((preset) => (
-                        <button
-                          key={preset.label}
-                          type="button"
-                          onClick={() => onUpdateStyle(preset.patch)}
-                          className="h-7 text-[11px] font-medium rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
+                          })
+                        }
+                        className="h-8 px-2 text-[10.5px] rounded-md border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                      >
+                        Reset
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      title="Reset Fractal Warp settings"
-                      onClick={() =>
-                        onUpdateStyle({
-                          fractalWarpPosXEnabled: false,
-                          fractalWarpPosYEnabled: false,
-                          fractalWarpParallaxXEnabled: false,
-                          fractalWarpParallaxYEnabled: true,
-                          fractalWarpPosX: 0,
-                          fractalWarpPosY: 0,
-                          fractalWarpPosXSpeed: 0,
-                          fractalWarpPosYSpeed: 0,
-                          fractalWarpParallaxX: 0,
-                          fractalWarpParallaxY: 22,
-                          fractalWarpParallaxXSpeed: 100,
-                          fractalWarpParallaxYSpeed: 100,
-                          fractalWarpMagnitude: 24,
-                          fractalWarpDetail: 100,
-                          fractalWarpLacunarity: 200,
-                          fractalWarpOctaves: 3,
-                          fractalWarpScreenSpace: false,
-                        })
-                      }
-                      className="h-8 px-2 text-[10.5px] rounded-md border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-                    >
-                      Reset
-                    </button>
-                  </div>
+                  );
+                })()}
+
+              {warpEnabled && (
+                <div className="space-y-3">
 
                   {/* Independent Position X/Y & Parallax X/Y channels with enable toggle + speed */}
                   <div className="space-y-2">
@@ -2032,8 +2310,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </div>
                   </div>
 
-                  {/* Lacunarity & Octaves */}
-                  <div className="grid grid-cols-2 gap-3 items-end">
+                  {/* Lacunarity & Octaves (1–9) */}
+                  <div className="space-y-2.5">
                     <div className="space-y-1">
                       <div className="flex justify-between text-[11px]">
                         <span className="text-[var(--text-muted)]">Lacunarity</span>
@@ -2052,9 +2330,16 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       />
                     </div>
                     <div className="space-y-1">
-                      <span className="text-[11px] text-[var(--text-muted)] block">Octaves</span>
-                      <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-                        {[1, 2, 3, 4].map((oct) => {
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Octaves</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">{warpOctaves}</span>
+                      </div>
+                      <div
+                        className="grid grid-cols-9 gap-0.5 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]"
+                        role="group"
+                        aria-label="Fractal warp octaves"
+                      >
+                        {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((oct) => {
                           const active = warpOctaves === oct;
                           return (
                             <button
@@ -2092,6 +2377,203 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             </div>
             </>
             )}
+
+            {/* Deep Glow (After Effects–style GPU bloom for ALL styles) */}
+            <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="deep-glow-section">
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex-1 flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
+                  <span>Deep glow</span>
+                  <input
+                    type="checkbox"
+                    aria-label="Enable deep glow"
+                    checked={deepGlow.enabled}
+                    onChange={(e) => updateDeepGlow({ enabled: e.target.checked })}
+                    className="accent-[var(--accent)] w-4 h-4 rounded"
+                  />
+                </label>
+              </div>
+
+              {deepGlow.enabled && (
+                <div className="space-y-3">
+                  {/* Radius (0 - 2000) */}
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--text-muted)]">Radius</span>
+                      <span className="font-mono-time text-[var(--text-secondary)]">{Math.round(deepGlow.radius)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Deep glow radius"
+                      min={0}
+                      max={DEEP_GLOW_MAX_RADIUS}
+                      step={5}
+                      value={deepGlow.radius}
+                      onChange={(e) => updateDeepGlow({ radius: Number(e.target.value) })}
+                      className="w-full studio-slider"
+                    />
+                  </div>
+
+                  {/* Exposure (0 - 10) */}
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--text-muted)]">Exposure</span>
+                      <span className="font-mono-time text-[var(--text-secondary)]">{deepGlow.exposure.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Deep glow exposure"
+                      min={0}
+                      max={DEEP_GLOW_MAX_EXPOSURE}
+                      step={0.05}
+                      value={deepGlow.exposure}
+                      onChange={(e) => updateDeepGlow({ exposure: Number(e.target.value) })}
+                      className="w-full studio-slider"
+                    />
+                  </div>
+
+                  {/* Threshold (0 - 200 HDR) & Threshold Smooth (0 - 100) */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Threshold</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">
+                          {Math.round(deepGlow.threshold)}%{deepGlow.threshold > 100 ? ' HDR' : ''}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Deep glow threshold"
+                        min={0}
+                        max={DEEP_GLOW_MAX_THRESHOLD}
+                        step={1}
+                        value={deepGlow.threshold}
+                        onChange={(e) => updateDeepGlow({ threshold: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Smooth</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">
+                          {Math.round(deepGlow.thresholdSmooth)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Deep glow threshold smooth"
+                        min={0}
+                        max={DEEP_GLOW_MAX_SMOOTH}
+                        step={1}
+                        value={deepGlow.thresholdSmooth}
+                        onChange={(e) => updateDeepGlow({ thresholdSmooth: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Repeat edge pixels */}
+                  <label className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-secondary)] cursor-pointer">
+                    <span>Repeat edge pixels</span>
+                    <input
+                      type="checkbox"
+                      aria-label="Deep glow repeat edge pixels"
+                      checked={deepGlow.repeatEdgePixels}
+                      onChange={(e) => updateDeepGlow({ repeatEdgePixels: e.target.checked })}
+                      className="accent-[var(--accent)] w-4 h-4 rounded"
+                    />
+                  </label>
+
+                  {/* Color mode: Original or Custom tint */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[var(--text-muted)]">Glow color</span>
+                      <div className="flex p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                        {(['original', 'custom'] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            aria-pressed={deepGlow.colorMode === mode}
+                            onClick={() => updateDeepGlow({ colorMode: mode })}
+                            className={`px-2 py-0.5 text-[10.5px] font-medium rounded capitalize transition-colors ${
+                              deepGlow.colorMode === mode
+                                ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent'
+                            }`}
+                          >
+                            {mode}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {deepGlow.colorMode === 'custom' && (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            aria-label="Deep glow custom color"
+                            value={deepGlow.glowColor}
+                            onChange={(e) => updateDeepGlow({ glowColor: e.target.value.toUpperCase() })}
+                            className="w-8 h-7 rounded border border-[var(--border-subtle)] bg-transparent cursor-pointer"
+                          />
+                          <input
+                            type="text"
+                            aria-label="Deep glow hex color"
+                            value={deepGlow.glowColor}
+                            onChange={(e) => {
+                              const raw = e.target.value.trim();
+                              if (/^#[0-9a-fA-F]{0,6}$/.test(raw)) {
+                                updateDeepGlow({ glowColor: raw.toUpperCase() });
+                              }
+                            }}
+                            className="w-24 h-7 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] font-mono-time text-[11px] text-[var(--text-primary)]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => updateDeepGlow({ ...DEEP_GLOW_DEFAULTS, enabled: true })}
+                            className="ml-auto h-7 px-2 text-[10.5px] rounded border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                          >
+                            Reset
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-8 gap-1">
+                          {DEEP_GLOW_SWATCHES.map((swatch) => {
+                            const selected = deepGlow.glowColor.toUpperCase() === swatch.color.toUpperCase();
+                            return (
+                              <button
+                                key={swatch.color}
+                                type="button"
+                                title={swatch.label}
+                                aria-label={`Deep glow color ${swatch.label}`}
+                                aria-pressed={selected}
+                                onClick={() => updateDeepGlow({ glowColor: swatch.color })}
+                                className={`h-5 rounded border transition-transform ${
+                                  selected
+                                    ? 'border-white scale-110 ring-1 ring-[var(--accent)]'
+                                    : 'border-white/20 hover:scale-105'
+                                }`}
+                                style={{ backgroundColor: swatch.color }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {deepGlow.colorMode === 'original' && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => updateDeepGlow({ ...DEEP_GLOW_DEFAULTS, enabled: true })}
+                          className="h-6 px-2 text-[10.5px] rounded border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                        >
+                          Reset glow
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
 
           </div>
         )}

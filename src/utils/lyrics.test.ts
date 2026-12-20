@@ -15,6 +15,9 @@ import {
   exportToLRC,
   exportToEnhancedLRC,
   sanitizeProjectForCloud,
+  sanitizeStylePresetForCloud,
+  sanitizePublicSongForCloud,
+  createProjectFromPublicSong,
   countSyllables,
   snapLinesToAudioOnsets,
   computeGlobalWordIndex,
@@ -30,7 +33,9 @@ import {
   MAX_LYRIC_LINES,
   MAX_WAVEFORM_PEAKS,
 } from './lyrics';
-import type { LyricProject, LyricStyleConfig } from '../types/studio';
+import { ANIMATION_STYLES } from '../data/presets';
+import { presetDefaults } from './styleSettings';
+import type { LyricProject, LyricStyleConfig, PublicSong } from '../types/studio';
 
 const baseStyle: LyricStyleConfig = {
   animationStyle: 'karaoke',
@@ -316,30 +321,41 @@ test('computes directional motion-blur samples with blend and intensity controls
   }).length, 0);
 });
 
-test('computes independent continuous black flash alpha for strobe and beat modes', () => {
+test('computes punchy continuous black flash alpha for strobe and beat modes', () => {
   assert.equal(computeContinuousFlashAlpha(0.1, false, 80, 60, 'strobe'), 0);
   assert.equal(computeContinuousFlashAlpha(0.1, true, 0, 60, 'strobe'), 0);
 
-  // Strobe peaks at full requested intensity at phase 0 and returns to 0 between pulses
-  const strobePeak = computeContinuousFlashAlpha(0, true, 85, 50, 'strobe');
-  assert.ok(Math.abs(strobePeak - 0.85) < 0.001);
-  // At 50% speed, flashesPerSec = 5.6 => period ~ 0.1785s; at 0.12s (phase ~ 0.67 > 0.36 duty) flash is off
-  assert.equal(computeContinuousFlashAlpha(0.12, true, 85, 50, 'strobe'), 0);
+  // Smooth attack starts at 0, rises sharply to peak, and eases back to 0 between pulses
+  assert.equal(computeContinuousFlashAlpha(0, true, 85, 50, 'strobe'), 0);
+  let maxAlpha = 0;
+  let prev = computeContinuousFlashAlpha(0, true, 85, 50, 'strobe');
+  const dt = 1 / 60;
+  for (let i = 1; i <= 120; i++) {
+    const val = computeContinuousFlashAlpha(i * dt, true, 85, 50, 'strobe');
+    maxAlpha = Math.max(maxAlpha, val);
+    assert.ok(Number.isFinite(val) && val >= 0 && val <= 0.98);
+    prev = val;
+  }
+  void prev;
+  assert.ok(maxAlpha > 0.8 && maxAlpha <= 0.851, `Expected strong peak near 0.85, got ${maxAlpha}`);
 
-  // Faster speed produces shorter period (more frequent flashes)
-  const slowOn = computeContinuousFlashAlpha(0.05, true, 100, 10, 'strobe');
-  const slowOff = computeContinuousFlashAlpha(0.35, true, 100, 10, 'strobe');
-  const fastRetrigger = computeContinuousFlashAlpha(0.105, true, 100, 100, 'strobe');
-  assert.ok(slowOn > 0.5);
-  assert.equal(slowOff, 0);
-  assert.ok(fastRetrigger > 0.5);
+  // Faster speed produces shorter period (much faster high-energy strobe up to 8 Hz)
+  const sampleAt = (speed: number, t: number) => computeContinuousFlashAlpha(t, true, 100, speed, 'strobe');
+  // At speed 10 (0.6 Hz, period ~1.667s, duty 0.68 -> ~1.133s) => t=1.4s is in the gap (0)
+  assert.equal(sampleAt(10, 1.4), 0);
+  assert.ok(sampleAt(10, 0.27) > 0.9);
+  // At speed 100 (8.0 Hz, period 0.125s) => hits peak repeatedly every 0.125s
+  const peakT = 0.125 * 0.68 * 0.24;
+  const peaksFast = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => sampleAt(100, i * 0.125 + peakT));
+  assert.ok(peaksFast.every((v) => v > 0.95), `Expected rapid 8 Hz strobe peaks: ${peaksFast.join(', ')}`);
 
-  // Beat mode respects BPM: at 120 BPM (0.5s beat) and speed 50 (1x beat), flash fires at 0.0s and 0.5s
-  const beat0 = computeContinuousFlashAlpha(0, true, 90, 50, 'beat', 120);
-  const beatHalf = computeContinuousFlashAlpha(0.5, true, 90, 50, 'beat', 120);
-  const beatGap = computeContinuousFlashAlpha(0.3, true, 90, 50, 'beat', 120);
-  assert.ok(Math.abs(beat0 - 0.9) < 0.001);
-  assert.ok(Math.abs(beatHalf - 0.9) < 0.001);
+  // Beat mode respects BPM: at 120 BPM (0.5s beat) and speed 50 (1x beat), pulse repeats every 0.5s
+  const peakOffset = 0.5 * 0.58 * 0.28;
+  const beat1 = computeContinuousFlashAlpha(peakOffset, true, 90, 50, 'beat', 120);
+  const beat2 = computeContinuousFlashAlpha(0.5 + peakOffset, true, 90, 50, 'beat', 120);
+  const beatGap = computeContinuousFlashAlpha(0.42, true, 90, 50, 'beat', 120);
+  assert.ok(Math.abs(beat1 - 0.9 * 0.96) < 0.015);
+  assert.ok(Math.abs(beat2 - 0.9 * 0.96) < 0.015);
   assert.equal(beatGap, 0);
 });
 
@@ -549,5 +565,89 @@ test('computeBoxedNarrowLayout auto-resizes and justifies multi-word rows inside
     assert.ok(Math.abs((last.x + last.width) - 720) < 2, 'justified row should span to box right edge');
   }
   assert.ok(stacked.inkBox.bottom - stacked.inkBox.top <= 280 * 1.05);
+});
+
+test('sanitizes saved style presets across all 5 styles within Firestore limits', () => {
+  for (const meta of ANIMATION_STYLES) {
+    const rawStyle = {
+      ...presetDefaults(meta.id),
+      customBackdropDataUrl: `data:image/png;base64,${'z'.repeat(1200)}`,
+      backdropMode: 'video' as const,
+      fractalWarpEnabled: true,
+      fractalWarpMagnitude: 42,
+    };
+    const preset = sanitizeStylePresetForCloud(
+      {
+        id: `preset_${meta.id}!`,
+        name: `  My ${meta.label} Look  `,
+        styleId: meta.id,
+        aspectRatio: meta.id === 'ilham-v1' ? '4:3' : '16:9',
+        style: rawStyle,
+      },
+      'user_abc'
+    );
+    assert.equal(preset.ownerId, 'user_abc');
+    assert.equal(preset.styleId, meta.id);
+    assert.equal(preset.name, `My ${meta.label} Look`);
+    assert.ok(Object.keys(preset.style).length <= 80, `${meta.id} preset exceeded 80 keys`);
+    assert.equal(preset.style.customBackdropDataUrl, undefined);
+    assert.equal(preset.style.fractalWarpEnabled, true);
+    assert.equal(preset.style.fractalWarpMagnitude, 42);
+    assert.match(preset.id, /^[a-zA-Z0-9_-]+$/);
+  }
+});
+
+test('sanitizes public songs without visual settings and creates isolated per-user copies', () => {
+  const dirtySong = {
+    id: 'song_123',
+    visibility: 'public' as const,
+    createdBy: 'creator_1',
+    creatorName: 'Creator A',
+    title: 'Midnight Drive',
+    artist: 'Luna',
+    language: 'English',
+    durationSec: 185,
+    sourceType: 'audio' as const,
+    mediaId: 'med_xyz',
+    mediaMimeType: 'audio/mpeg',
+    lyrics: normalizeLyricLines([{ text: 'driving through the neon lights', start: 2, end: 6 }], 185),
+    waveformPeaks: [0.2, 0.7, 0.4],
+    style: { ...baseStyle, activeColor: '#FF00FF' },
+    email: 'private@example.com',
+  } as unknown as PublicSong;
+
+  const cleanSong = sanitizePublicSongForCloud(dirtySong, 'creator_1');
+  assert.equal(cleanSong.visibility, 'public');
+  assert.equal(cleanSong.mediaId, 'med_xyz');
+  assert.equal((cleanSong as unknown as Record<string, unknown>).style, undefined);
+  assert.equal((cleanSong as unknown as Record<string, unknown>).email, undefined);
+
+  const viewerPrefs = {
+    defaultAspectRatio: '9:16' as const,
+    defaultTimingOffsetMs: -40,
+    defaultStyle: {
+      ...presetDefaults('riri-v1'),
+      activeColor: '#11FF88',
+      watermarkText: '@viewer_handle',
+    },
+  };
+
+  const viewerProject = createProjectFromPublicSong(
+    { ...cleanSong, createdAt: 1000, updatedAt: 1000 },
+    'viewer_2',
+    viewerPrefs
+  );
+  assert.equal(viewerProject.ownerId, 'viewer_2');
+  assert.equal(viewerProject.publicSongId, 'song_123');
+  assert.equal(viewerProject.mediaId, 'med_xyz');
+  assert.equal(viewerProject.style.animationStyle, 'riri-v1');
+  assert.equal(viewerProject.style.activeColor, '#11FF88');
+  assert.equal(viewerProject.style.watermarkText, '@viewer_handle');
+  assert.equal(viewerProject.timingOffsetMs, -40);
+  assert.equal(viewerProject.lyrics.length, 1);
+
+  const syncedViewerCloud = sanitizeProjectForCloud(viewerProject, 'viewer_2');
+  assert.equal(syncedViewerCloud.publicSongId, 'song_123');
+  assert.equal(syncedViewerCloud.mediaId, 'med_xyz');
 });
 

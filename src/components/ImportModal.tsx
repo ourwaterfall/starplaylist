@@ -32,6 +32,7 @@ import {
   type RawAlignedLine,
 } from '../utils/transcriptionPlan';
 import type { LyricProject, LyricStyleConfig } from '../types/studio';
+import type { StreamedLyricLine } from '../utils/songSearch';
 
 interface ImportModalProps {
   open: boolean;
@@ -65,6 +66,28 @@ interface PendingCompletedProject {
   wordCount: number;
 }
 
+interface WordProgressState {
+  phase: 'idle' | 'aligning' | 'refining' | 'done';
+  linesDone: number;
+  wordsDone: number;
+  estimatedTotalLines: number;
+  chunkDone?: number;
+  chunkTotal?: number;
+  progressPct: number;
+  recentLines: StreamedLyricLine[];
+  title?: string;
+  artist?: string;
+}
+
+const INITIAL_WORD_PROGRESS: WordProgressState = {
+  phase: 'idle',
+  linesDone: 0,
+  wordsDone: 0,
+  estimatedTotalLines: 0,
+  progressPct: 0,
+  recentLines: [],
+};
+
 const SUPPORTED_HINT = 'MP3, WAV, M4A, OGG, FLAC, MP4, MOV, or WEBM';
 
 const INITIAL_STEPS: AgentStepState[] = [
@@ -94,6 +117,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const thoughtsEndRef = useRef<HTMLDivElement>(null);
+  const wordSyncEndRef = useRef<HTMLDivElement>(null);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -112,6 +136,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [searchSources, setSearchSources] = useState<SearchSource[]>([]);
   const [draftSnippet, setDraftSnippet] = useState('');
   const [draftLineCount, setDraftLineCount] = useState(0);
+  const [wordProgress, setWordProgress] = useState<WordProgressState>(INITIAL_WORD_PROGRESS);
   const [pendingResult, setPendingResult] = useState<PendingCompletedProject | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -120,6 +145,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       thoughtsEndRef.current.scrollIntoView({ block: 'end' });
     }
   }, [thoughtText]);
+
+  useEffect(() => {
+    if (wordProgress.recentLines.length > 0 && wordSyncEndRef.current) {
+      wordSyncEndRef.current.scrollIntoView({ block: 'end' });
+    }
+  }, [wordProgress.recentLines.length, wordProgress.wordsDone]);
 
   useEffect(() => {
     return () => {
@@ -161,6 +192,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setSearchSources([]);
     setDraftSnippet('');
     setDraftLineCount(0);
+    setWordProgress(INITIAL_WORD_PROGRESS);
     setPendingResult(null);
     setError(null);
   };
@@ -230,6 +262,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setSearchSources([]);
     setDraftSnippet('');
     setDraftLineCount(0);
+    setWordProgress(INITIAL_WORD_PROGRESS);
 
     try {
       const extracted = await extractAudioAndWaveform(selectedFile, (pct, label) => {
@@ -361,6 +394,36 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           const src = data.source as SearchSource | undefined;
           if (src && typeof src.url === 'string' && /^https?:\/\//i.test(src.url)) {
             setSearchSources((prev) => (prev.some((p) => p.url === src.url) ? prev : [...prev, src]));
+          }
+        } else if (eventName === 'word_progress') {
+          const phase = (data.phase as WordProgressState['phase']) || 'aligning';
+          const linesDone = Number(data.linesDone) || 0;
+          const wordsDone = Number(data.wordsDone) || 0;
+          const estTotal = Number(data.estimatedTotalLines) || 0;
+          const pct = Math.max(0, Math.min(100, Number(data.progressPct) || 0));
+          const recent = Array.isArray(data.recentLines) ? (data.recentLines as StreamedLyricLine[]) : [];
+          const chunkDone = typeof data.chunkDone === 'number' ? data.chunkDone : undefined;
+          const chunkTotal = typeof data.chunkTotal === 'number' ? data.chunkTotal : undefined;
+          setWordProgress((prev) => ({
+            phase,
+            linesDone: Math.max(phase === 'refining' ? 0 : prev.linesDone, linesDone),
+            wordsDone: Math.max(phase === 'refining' ? 0 : prev.wordsDone, wordsDone),
+            estimatedTotalLines: Math.max(prev.estimatedTotalLines, estTotal, linesDone),
+            chunkDone,
+            chunkTotal,
+            progressPct: Math.max(prev.progressPct, pct),
+            recentLines: recent.length > 0 ? recent : prev.recentLines,
+            title: typeof data.title === 'string' ? data.title : prev.title,
+            artist: typeof data.artist === 'string' ? data.artist : prev.artist,
+          }));
+          if (linesDone > 0) {
+            updateStep(
+              'align',
+              phase === 'done' ? 'done' : 'active',
+              chunkTotal && chunkDone !== undefined
+                ? `${partPrefix}Refining chunk ${chunkDone}/${chunkTotal} · ${wordsDone} words`
+                : `${partPrefix}${linesDone}${estTotal ? `/${estTotal}` : ''} lines · ${wordsDone} words timed`
+            );
           }
         } else if (eventName === 'result') {
           if (Array.isArray(data.sources)) {
@@ -505,7 +568,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         let uploadMime: string;
         if (useOriginalCompressed) {
           uploadBlob = selectedFile;
-          uploadMime = selectedFile.type || 'audio/mp3';
+          uploadMime =
+            selectedFile.type === 'audio/mp3' || !selectedFile.type
+              ? 'audio/mpeg'
+              : selectedFile.type;
         } else if (chunks.length === 1 && extracted.extractedWavBlob.size <= MAX_TRANSCRIBE_CHUNK_BYTES) {
           uploadBlob = extracted.extractedWavBlob;
           uploadMime = 'audio/wav';
@@ -596,17 +662,48 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         updatedAt: now,
       };
 
+      setWordProgress((prev) => ({
+        phase: 'done',
+        linesDone: cleanedLines.length,
+        wordsDone: wordCount,
+        estimatedTotalLines: cleanedLines.length,
+        progressPct: 100,
+        recentLines: cleanedLines.slice(-6).map((l) => ({
+          text: l.text,
+          section: l.section,
+          start: l.start,
+          end: l.end,
+          words: l.words,
+        })),
+        title: newProject.title,
+        artist: newProject.artist,
+      }));
       updateStep('align', 'done', `${cleanedLines.length} lines · ${wordCount} words synced`);
       setProgress(100);
-      setStageLabel('Ready to open in Studio');
+      setStageLabel('Opening in Studio…');
       setIsProcessing(false);
       abortRef.current = null;
-      setPendingResult({
+
+      const mediaForStudio = isVideo ? extracted.playbackWavBlob : selectedFile;
+      const completed: PendingCompletedProject = {
         project: newProject,
-        mediaBlob: isVideo ? extracted.playbackWavBlob : selectedFile,
+        mediaBlob: mediaForStudio,
         lineCount: cleanedLines.length,
         wordCount,
-      });
+      };
+      setPendingResult(completed);
+
+      // Automatically open straight into the Studio so video + lyrics appear immediately
+      setIsOpening(true);
+      try {
+        await onProjectCreated(newProject, mediaForStudio, undefined);
+        resetAllState();
+        onClose();
+      } catch (openErr) {
+        setIsOpening(false);
+        setStageLabel('Ready to open in Studio');
+        setError(openErr instanceof Error ? openErr.message : 'Unable to open project automatically.');
+      }
     } catch (err) {
       if (controller.signal.aborted) return;
       setIsProcessing(false);
@@ -732,6 +829,79 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               </div>
             )}
 
+            {/* Live Precision Word-by-Word Timing Progress & Preview */}
+            {(wordProgress.phase !== 'idle' || steps.some((s) => s.id === 'align' && s.status === 'active')) && (
+              <div className="space-y-2 rounded-lg border border-[var(--accent)]/35 bg-[var(--bg-input)] p-3">
+                <div className="flex items-center justify-between gap-3 text-[11px]">
+                  <span className="font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                    {wordProgress.phase === 'done' ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[var(--success)] shrink-0" />
+                    ) : (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)] shrink-0" />
+                    )}
+                    {wordProgress.phase === 'done'
+                      ? 'Precision word timing complete'
+                      : wordProgress.phase === 'refining' && wordProgress.chunkTotal
+                        ? `Fine-timing chunk ${wordProgress.chunkDone ?? 0}/${wordProgress.chunkTotal}`
+                        : 'Live word-by-word lyric sync'}
+                  </span>
+                  <span className="font-mono-time text-[var(--text-secondary)] tabular-nums shrink-0">
+                    {wordProgress.linesDone}
+                    {wordProgress.estimatedTotalLines > 0 ? `/${wordProgress.estimatedTotalLines}` : ''} lines ·{' '}
+                    {wordProgress.wordsDone} words · {wordProgress.progressPct}%
+                  </span>
+                </div>
+
+                <div className="h-2 w-full rounded-full bg-[var(--bg-surface-raised)] overflow-hidden">
+                  <div
+                    className="h-full bg-[var(--accent)] transition-all duration-200"
+                    style={{ width: `${Math.max(wordProgress.progressPct, 3)}%` }}
+                  />
+                </div>
+
+                <div
+                  aria-live="polite"
+                  className="max-h-36 overflow-y-auto studio-scroll space-y-1.5 pt-1"
+                >
+                  {wordProgress.recentLines.length > 0 ? (
+                    <>
+                      {wordProgress.recentLines.map((ln, idx) => (
+                        <div
+                          key={`${ln.start}-${idx}-${ln.text.slice(0, 12)}`}
+                          className="rounded-md bg-[var(--bg-surface)] px-2.5 py-1.5 border border-[var(--border-subtle)]"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-muted)] font-mono-time mb-1">
+                            <span className="truncate">{ln.section || `Line ${Math.max(1, wordProgress.linesDone - wordProgress.recentLines.length + idx + 1)}`}</span>
+                            <span>
+                              {formatTimecode(ln.start)} → {formatTimecode(ln.end)}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {ln.words.map((w, wi) => (
+                              <span
+                                key={`${wi}-${w.text}`}
+                                className="inline-flex items-baseline gap-1 px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[11px] text-[var(--text-primary)]"
+                              >
+                                <span>{w.text}</span>
+                                <span className="text-[9px] font-mono-time text-[var(--text-muted)]">
+                                  {w.start.toFixed(2)}s
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                      <div ref={wordSyncEndRef} />
+                    </>
+                  ) : (
+                    <div className="text-[11px] text-[var(--text-muted)] py-1">
+                      Aligning first words to the vocal track…
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Live Agent Thinking Stream */}
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
@@ -740,7 +910,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               </div>
               <div
                 aria-live="polite"
-                className="h-32 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3 text-[11px] leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap font-mono-time"
+                className="h-24 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3 text-[11px] leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap font-mono-time"
               >
                 {thoughtText ? (
                   <>

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Download, Film, FileText, Loader2, Share2 } from 'lucide-react';
+import { Check, Copy, Download, Film, FileText, Loader2, RotateCcw, Share2 } from 'lucide-react';
 import type { ExportFormat, LyricProject, UserPreferences } from '../types/studio';
 import {
   exportToEnhancedLRC,
@@ -13,8 +13,52 @@ import {
 import { getExportDimensions } from '../utils/canvasRenderer';
 import { styleUsesVideoBackdrop } from '../utils/ilhamStyle';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
-import { videoBitrate } from '../utils/exportPlan';
+import {
+  clampExportQualityPct,
+  clampVideoBitrate,
+  DEFAULT_EXPORT_QUALITY_PCT,
+  estimateExportSizeMb,
+  exportQualityLabel,
+  MAX_EXPORT_QUALITY_PCT,
+  MAX_VIDEO_BITRATE_BPS,
+  MIN_EXPORT_QUALITY_PCT,
+  qualityPctFromBitrate,
+  videoBitrate,
+} from '../utils/exportPlan';
 import type { ExportProgressInfo, VideoExportResult } from '../utils/videoExport';
+import { loadLocalMediaBlob, saveLocalMediaBlob } from '../utils/audioStore';
+import { fetchPublicMediaBlob } from '../firebase';
+
+const EXPORT_BITRATE_STORAGE_KEY = 'cadence_export_bitrate_v1';
+
+interface SavedBitratePrefs {
+  qualityPct: number;
+  customBitrateBps: number | null;
+}
+
+function loadSavedBitratePrefs(): SavedBitratePrefs {
+  try {
+    const raw = window.localStorage.getItem(EXPORT_BITRATE_STORAGE_KEY);
+    if (!raw) return { qualityPct: DEFAULT_EXPORT_QUALITY_PCT, customBitrateBps: null };
+    const parsed = JSON.parse(raw) as Partial<SavedBitratePrefs>;
+    const qualityPct = clampExportQualityPct(parsed.qualityPct);
+    const customBitrateBps =
+      typeof parsed.customBitrateBps === 'number' && Number.isFinite(parsed.customBitrateBps) && parsed.customBitrateBps > 0
+        ? clampVideoBitrate(parsed.customBitrateBps)
+        : null;
+    return { qualityPct, customBitrateBps };
+  } catch {
+    return { qualityPct: DEFAULT_EXPORT_QUALITY_PCT, customBitrateBps: null };
+  }
+}
+
+function saveBitratePrefs(prefs: SavedBitratePrefs): void {
+  try {
+    window.localStorage.setItem(EXPORT_BITRATE_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage quota / private mode issues
+  }
+}
 
 interface ExportViewProps {
   project: LyricProject;
@@ -121,6 +165,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
   const [format, setFormat] = useState<ExportFormat>('webm');
   const [resolution, setResolution] = useState<'720p' | '1080p'>(preferences.defaultExportResolution);
   const [fps, setFps] = useState<24 | 30 | 60>(preferences.defaultExportFps);
+  const [bitratePrefs, setBitratePrefs] = useState<SavedBitratePrefs>(() => loadSavedBitratePrefs());
   const [isRendering, setIsRendering] = useState(false);
   const [progress, setProgress] = useState<ExportProgressInfo | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -130,6 +175,20 @@ export const ExportView: React.FC<ExportViewProps> = ({
   const abortRef = useRef<AbortController | null>(null);
   const finishedUrlRef = useRef<string | null>(null);
   const wakeLock = useScreenWakeLock();
+
+  const updateBitratePrefs = (next: SavedBitratePrefs) => {
+    setBitratePrefs(next);
+    saveBitratePrefs(next);
+  };
+
+  const effectiveBitrateBps =
+    bitratePrefs.customBitrateBps !== null
+      ? clampVideoBitrate(bitratePrefs.customBitrateBps)
+      : videoBitrate(resolution, fps, bitratePrefs.qualityPct);
+  const displayQualityPct =
+    bitratePrefs.customBitrateBps !== null
+      ? qualityPctFromBitrate(resolution, fps, effectiveBitrateBps)
+      : bitratePrefs.qualityPct;
 
   // The finished video's blob URL stays alive (for Download again / Share) until the next export
   // or until this view goes away.
@@ -237,7 +296,18 @@ export const ExportView: React.FC<ExportViewProps> = ({
     try {
       const { exportLyricVideo } = await import('../utils/videoExport');
       const mediaUrl = audioElementRef.current?.getAttribute('src') || audioElementRef.current?.src || null;
-      const mediaBlob = await blobFromUrl(mediaUrl);
+      let mediaBlob = await blobFromUrl(mediaUrl);
+      if (!mediaBlob) {
+        const cached = await loadLocalMediaBlob(project.id, project.mediaId);
+        if (cached?.blob) mediaBlob = cached.blob;
+      }
+      if (!mediaBlob && project.mediaId) {
+        const fetched = await fetchPublicMediaBlob(project.mediaId).catch(() => null);
+        if (fetched?.blob) {
+          mediaBlob = fetched.blob;
+          void saveLocalMediaBlob(project.id, fetched.blob, fetched.mimeType, project.mediaId);
+        }
+      }
       const videoUrl = backdropVideoRef.current?.getAttribute('src') || null;
       const backdropVideoBlob = styleUsesVideoBackdrop(project.style)
         ? videoUrl && videoUrl === mediaUrl
@@ -251,6 +321,8 @@ export const ExportView: React.FC<ExportViewProps> = ({
         height,
         resolution,
         fps,
+        qualityPct: displayQualityPct,
+        videoBitrate: effectiveBitrateBps,
         mediaBlob,
         backdropVideoBlob,
         backdropPhotos: backdropPhotosRef?.current ?? null,
@@ -282,7 +354,12 @@ export const ExportView: React.FC<ExportViewProps> = ({
   };
 
   const dims = getExportDimensions(project.aspectRatio, resolution);
-  const mbps = (videoBitrate(resolution, fps) / 1_000_000).toFixed(1);
+  const bitrateMbps = effectiveBitrateBps / 1_000_000;
+  const mbps = bitrateMbps.toFixed(1);
+  const qualityLabel = exportQualityLabel(displayQualityPct);
+  const estSizeMb = estimateExportSizeMb(project.durationSec, effectiveBitrateBps);
+  const isDefaultQuality =
+    bitratePrefs.customBitrateBps === null && bitratePrefs.qualityPct === DEFAULT_EXPORT_QUALITY_PCT;
   const pct = progress?.pct ?? 0;
 
   return (
@@ -370,9 +447,93 @@ export const ExportView: React.FC<ExportViewProps> = ({
                   </div>
                 </div>
 
+                <div className="space-y-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4">
+                  <div className="flex items-center justify-between gap-3 min-h-[20px]">
+                    <span className="text-xs font-medium text-[var(--text-primary)]">Quality &amp; Bitrate</span>
+                    {!isDefaultQuality && (
+                      <button
+                        type="button"
+                        disabled={isRendering}
+                        onClick={() =>
+                          updateBitratePrefs({ qualityPct: DEFAULT_EXPORT_QUALITY_PCT, customBitrateBps: null })
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Reset
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <label htmlFor="export-quality" className="text-[var(--text-secondary)]">
+                        Export quality
+                      </label>
+                      <span className="font-mono-time text-[var(--text-primary)]">
+                        {displayQualityPct}% · {qualityLabel}
+                      </span>
+                    </div>
+                    <input
+                      id="export-quality"
+                      type="range"
+                      min={MIN_EXPORT_QUALITY_PCT}
+                      max={MAX_EXPORT_QUALITY_PCT}
+                      step={1}
+                      disabled={isRendering}
+                      value={displayQualityPct}
+                      onChange={(e) => {
+                        const q = clampExportQualityPct(Number(e.target.value));
+                        updateBitratePrefs({ qualityPct: q, customBitrateBps: null });
+                      }}
+                      className="w-full studio-slider disabled:opacity-50"
+                    />
+                    <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
+                      <span>Smaller file (10%)</span>
+                      <span>Balanced (55%)</span>
+                      <span>Master (100%)</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)]">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <label htmlFor="export-bitrate" className="text-[var(--text-secondary)]">
+                        Video bitrate
+                      </label>
+                      <span className="font-mono-time text-[var(--text-primary)]">
+                        {mbps} Mbps{bitratePrefs.customBitrateBps !== null ? ' (custom)' : ''}
+                      </span>
+                    </div>
+                    <input
+                      id="export-bitrate"
+                      type="range"
+                      min={1}
+                      max={MAX_VIDEO_BITRATE_BPS / 1_000_000}
+                      step={0.5}
+                      disabled={isRendering}
+                      value={Number(bitrateMbps.toFixed(1))}
+                      onChange={(e) => {
+                        const bps = clampVideoBitrate(Number(e.target.value) * 1_000_000);
+                        updateBitratePrefs({
+                          qualityPct: qualityPctFromBitrate(resolution, fps, bps),
+                          customBitrateBps: bps,
+                        });
+                      }}
+                      className="w-full studio-slider disabled:opacity-50"
+                    />
+                    <div className="flex justify-between text-[10px] text-[var(--text-muted)] tabular-nums">
+                      <span>1.0 Mbps</span>
+                      <span>25.0 Mbps</span>
+                      <span>50.0 Mbps</span>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="p-3.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-muted)] space-y-1 tabular-nums">
                   <div>Output: {dims.width} × {dims.height} · {fps} fps · MP4 (H.264, hardware when available)</div>
-                  <div>Video ~{mbps} Mbps · Audio AAC 160 kbps · full song length</div>
+                  <div>
+                    Video {mbps} Mbps ({qualityLabel}) · Audio AAC 160 kbps · Est. ~{estSizeMb.toFixed(1)} MB
+                  </div>
                 </div>
 
                 {exportError && (

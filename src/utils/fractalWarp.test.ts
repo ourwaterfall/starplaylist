@@ -53,8 +53,8 @@ test('produces smooth, deterministic, bounded 2D gradient and fBm noise', () => 
   const nearby = gradientNoise2D(1.255, 2.505);
   assert.ok(Math.abs(a - nearby) < 0.05);
 
-  // Normalized fBm stays strictly bounded across octave counts
-  for (const oct of [1, 2, 3, 4]) {
+  // Normalized fBm stays strictly bounded across octave counts 1..9
+  for (const oct of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
     const val = sampleFractalNoise2D(3.14, -1.72, oct, 2.5);
     assert.ok(val >= -1 && val <= 1, `octave ${oct} escaped [-1, 1]: ${val}`);
   }
@@ -228,11 +228,11 @@ test('supports independent enable toggles and speeds for Position X/Y and Parall
       magnitude: 100,
       detail: 400,
       lacunarity: 400,
-      octaves: 4,
+      octaves: 9,
     },
     { ...baseCtx, width: 1920, height: 1080, currentTimeSec: 120 }
   );
   assert.ok(Number.isFinite(extreme.dx) && Number.isFinite(extreme.dy));
-  assert.ok(Math.abs(extreme.dx) <= 1080 * 0.135 + 1);
-  assert.ok(Math.abs(extreme.dy) <= 1080 * 0.135 + 1);
+  assert.ok(Math.abs(extreme.dx) <= 1080 * 0.145 + 1);
+  assert.ok(Math.abs(extreme.dy) <= 1080 * 0.145 + 1);
 });

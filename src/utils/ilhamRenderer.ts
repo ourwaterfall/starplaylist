@@ -38,6 +38,7 @@ import { ARIAL_STACK, formatCanvasFontStack } from './fonts';
 import { canvasFilterSupported, type PreparedPhoto } from './photoBackdrop';
 import { constrainCover } from './coverFit';
 import { drawStyleWatermark } from './watermark';
+import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import type { WatermarkInkBounds } from './lyrics';
 
 /** Regular Arial (device Arial, else the bundled metric-identical Liberation Sans). */
@@ -117,7 +118,13 @@ function blurredCopy(src: HTMLCanvasElement, radius: number): HTMLCanvasElement 
   return out;
 }
 
-function getSprite(ctx: CanvasRenderingContext2D, text: string, font: string, fontPx: number, color: string): WordSprite | null {
+function getSprite(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  font: string,
+  fontPx: number,
+  color: string
+): WordSprite | null {
   const key = `${font}\u0000${color}\u0000${text}`;
   const hit = SPRITES.get(key);
   if (hit) {
@@ -129,10 +136,10 @@ function getSprite(ctx: CanvasRenderingContext2D, text: string, font: string, fo
   const textW = ctx.measureText(text).width;
   const pad = Math.ceil(fontPx * 0.45);
   const w = Math.ceil(textW + pad * 2);
-  const h = Math.ceil(fontPx * 1.5 + pad * 2);
-  const sharp = makeCanvas(w, h);
-  if (!sharp) return null;
-  const sctx = sharp.getContext('2d')!;
+  const h = Math.ceil(fontPx * 1.65 + pad * 2);
+  const raw = makeCanvas(w, h);
+  if (!raw) return null;
+  const sctx = raw.getContext('2d')!;
   sctx.font = font;
   setSpacing(sctx, '0px');
   sctx.textAlign = 'left';
@@ -143,9 +150,9 @@ function getSprite(ctx: CanvasRenderingContext2D, text: string, font: string, fo
   sctx.shadowOffsetY = fontPx * 0.03;
   sctx.fillText(text, pad, h / 2);
   const sprite: WordSprite = {
-    sharp,
-    soft: blurredCopy(sharp, Math.max(0.8, fontPx * 0.045)),
-    blur: blurredCopy(sharp, Math.max(1.6, fontPx * 0.13)),
+    sharp: raw,
+    soft: blurredCopy(raw, Math.max(0.8, fontPx * 0.045)),
+    blur: blurredCopy(raw, Math.max(1.6, fontPx * 0.13)),
     ox: pad,
     oy: h / 2,
     w,
@@ -564,8 +571,16 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
     visRows.forEach((row, rIdx) => {
       const visIdx = row.tokenIdx.filter((i) => tokens[i].start <= t);
       if (visIdx.length === 0) return;
+      const blurProfanity = style.blurProfanity !== false;
+      const tokenDisplay = (i: number) => {
+        const raw = ilhamDisplayText(tokens[i], t);
+        if (blurProfanity && (shouldBlurLyricWord(tokens[i].text, true) || shouldBlurLyricWord(raw, true))) {
+          return maskCurseWord(raw);
+        }
+        return raw;
+      };
       const widthOf = (ids: number[]) =>
-        ids.reduce((acc, i) => acc + measure(ilhamDisplayText(tokens[i], t)), 0) + Math.max(0, ids.length - 1) * spaceW;
+        ids.reduce((acc, i) => acc + measure(tokenDisplay(i)), 0) + Math.max(0, ids.length - 1) * spaceW;
       const lastAge = t - tokens[visIdx[visIdx.length - 1]].start;
       const wNow = widthOf(visIdx);
       const wPrev = visIdx.length > 1 ? widthOf(visIdx.slice(0, -1)) : wNow;
@@ -578,7 +593,7 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
       }
       for (const i of visIdx) {
         const tok = tokens[i];
-        const text = ilhamDisplayText(tok, t);
+        const text = tokenDisplay(i);
         const w = measure(text);
         const rev = computeWordReveal(tok.start, newestStart, t);
         const alpha = rev.alpha * (1 - exitE);

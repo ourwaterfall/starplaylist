@@ -23,6 +23,12 @@ export const KEYFRAME_INTERVAL_SEC = 2;
 export const AUDIO_SAMPLE_RATE = 48_000;
 export const AUDIO_BITRATE = 160_000;
 
+export const MIN_EXPORT_QUALITY_PCT = 10;
+export const MAX_EXPORT_QUALITY_PCT = 100;
+export const DEFAULT_EXPORT_QUALITY_PCT = 75;
+export const MIN_VIDEO_BITRATE_BPS = 500_000;
+export const MAX_VIDEO_BITRATE_BPS = 50_000_000;
+
 export interface ExportPlanInput {
   /** Decoded audio length in seconds (null/0 when the project has no audio). */
   audioDurationSec?: number | null;
@@ -32,6 +38,10 @@ export interface ExportPlanInput {
   width: number;
   height: number;
   resolution: ExportResolution;
+  /** Optional slider quality from 10 to 100 (default 75 = standard studio bitrate). */
+  qualityPct?: number;
+  /** Optional explicit video bitrate override in bits per second. */
+  videoBitrateBps?: number;
 }
 
 export interface ExportPlan {
@@ -80,19 +90,81 @@ export function isKeyframe(i: number, fps: number, intervalSec = KEYFRAME_INTERV
   return i % keyframeEvery(fps, intervalSec) === 0;
 }
 
+export function clampExportQualityPct(qualityPct: number | undefined): number {
+  const q = Number(qualityPct);
+  if (!Number.isFinite(q)) return DEFAULT_EXPORT_QUALITY_PCT;
+  return Math.max(MIN_EXPORT_QUALITY_PCT, Math.min(MAX_EXPORT_QUALITY_PCT, Math.round(q)));
+}
+
+export function clampVideoBitrate(bitrateBps: number): number {
+  const bps = Number(bitrateBps);
+  if (!Number.isFinite(bps) || bps <= 0) return 10_000_000;
+  return Math.max(MIN_VIDEO_BITRATE_BPS, Math.min(MAX_VIDEO_BITRATE_BPS, Math.round(bps)));
+}
+
+function qualityMultiplier(qualityPct: number): number {
+  const q = clampExportQualityPct(qualityPct);
+  if (q === DEFAULT_EXPORT_QUALITY_PCT) return 1;
+  if (q < DEFAULT_EXPORT_QUALITY_PCT) {
+    const t = (q - MIN_EXPORT_QUALITY_PCT) / (DEFAULT_EXPORT_QUALITY_PCT - MIN_EXPORT_QUALITY_PCT);
+    return 0.2 + 0.8 * t;
+  }
+  const t = (q - DEFAULT_EXPORT_QUALITY_PCT) / (MAX_EXPORT_QUALITY_PCT - DEFAULT_EXPORT_QUALITY_PCT);
+  return 1 + 1.5 * t;
+}
+
 /**
- * Target video bitrate: ~10 Mbps for 1080p30, ~5 Mbps for 720p30, scaled by fps
- * (24 fps a bit less, 60 fps 1.5x — doubling fps costs far less than double the bits).
+ * Target video bitrate: ~10 Mbps for 1080p30, ~5 Mbps for 720p30 at the default quality (75%),
+ * scaled by fps (24 fps a bit less, 60 fps 1.5x) and by the user's quality slider (10%–100%).
  */
-export function videoBitrate(resolution: ExportResolution, fps: number): number {
+export function videoBitrate(
+  resolution: ExportResolution,
+  fps: number,
+  qualityPct: number = DEFAULT_EXPORT_QUALITY_PCT
+): number {
   const base = resolution === '1080p' ? 10_000_000 : 5_000_000;
   const fpsFactor = fps >= 50 ? 1.5 : fps <= 25 ? 0.85 : 1;
-  return Math.round(base * fpsFactor);
+  return clampVideoBitrate(base * fpsFactor * qualityMultiplier(qualityPct));
+}
+
+/** Maps a chosen bitrate (bps) back to an intuitive 10–100% quality slider position. */
+export function qualityPctFromBitrate(resolution: ExportResolution, fps: number, bitrateBps: number): number {
+  const ref = videoBitrate(resolution, fps, DEFAULT_EXPORT_QUALITY_PCT);
+  const mult = Math.max(0.2, Math.min(2.5, clampVideoBitrate(bitrateBps) / ref));
+  if (mult <= 1) {
+    const t = (mult - 0.2) / 0.8;
+    return clampExportQualityPct(MIN_EXPORT_QUALITY_PCT + t * (DEFAULT_EXPORT_QUALITY_PCT - MIN_EXPORT_QUALITY_PCT));
+  }
+  const t = (mult - 1) / 1.5;
+  return clampExportQualityPct(DEFAULT_EXPORT_QUALITY_PCT + t * (MAX_EXPORT_QUALITY_PCT - DEFAULT_EXPORT_QUALITY_PCT));
+}
+
+export function exportQualityLabel(qualityPct: number): string {
+  const q = clampExportQualityPct(qualityPct);
+  if (q < 30) return 'Compact';
+  if (q < 55) return 'Balanced';
+  if (q < 80) return 'High';
+  if (q < 95) return 'Ultra';
+  return 'Master';
+}
+
+export function estimateExportSizeMb(
+  durationSec: number,
+  videoBitrateBps: number,
+  audioBitrateBps = AUDIO_BITRATE
+): number {
+  const dur = Math.max(0, Number.isFinite(durationSec) ? durationSec : 0);
+  const totalBps = Math.max(0, videoBitrateBps) + Math.max(0, audioBitrateBps);
+  return (totalBps * dur) / 8 / 1_048_576;
 }
 
 export function buildExportPlan(input: ExportPlanInput): ExportPlan {
   const fps = Math.max(1, Math.round(input.fps));
   const durationSec = exportDurationSec(input.audioDurationSec, input.projectDurationSec);
+  const targetVideoBitrate =
+    input.videoBitrateBps !== undefined && Number.isFinite(input.videoBitrateBps) && input.videoBitrateBps > 0
+      ? clampVideoBitrate(input.videoBitrateBps)
+      : videoBitrate(input.resolution, fps, input.qualityPct);
   return {
     durationSec,
     fps,
@@ -101,7 +173,7 @@ export function buildExportPlan(input: ExportPlanInput): ExportPlan {
     totalFrames: frameCount(durationSec, fps),
     frameDurationUs: Math.round(1_000_000 / fps),
     keyframeEvery: keyframeEvery(fps),
-    videoBitrate: videoBitrate(input.resolution, fps),
+    videoBitrate: targetVideoBitrate,
     audioBitrate: AUDIO_BITRATE,
     audioSampleRate: AUDIO_SAMPLE_RATE,
   };

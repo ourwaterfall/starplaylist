@@ -52,6 +52,7 @@ import {
 } from './ririPlayer';
 import { ARIAL_STACK, formatCanvasFontStack } from './fonts';
 import { computeTypingState, drawStyleWatermark } from './watermark';
+import { drawBlurredTextToken, shouldBlurLyricWord } from './profanity';
 import type { PreparedPhoto } from './photoBackdrop';
 
 export interface RiriFrameOptions {
@@ -92,6 +93,7 @@ interface PlacedUnit extends RiriUnit {
   row: number;
   /** Design x of the unit's left edge. */
   x: number;
+  isProfane: boolean;
 }
 
 interface PhraseLayout {
@@ -105,9 +107,16 @@ interface PhraseLayout {
 
 const phraseCache = new Map<string, PhraseLayout>();
 
-function phraseLayout(ctx: CanvasRenderingContext2D, line: LyricLine, font: string, em: number, widthK: number): PhraseLayout {
+function phraseLayout(
+  ctx: CanvasRenderingContext2D,
+  line: LyricLine,
+  font: string,
+  em: number,
+  widthK: number,
+  blurProfanity: boolean
+): PhraseLayout {
   const words = ririWords(line);
-  const key = `${line.id}|${font}|${widthK}|${words.map((w) => `${w.text}@${w.start.toFixed(3)}`).join(' ')}`;
+  const key = `${line.id}|${font}|${widthK}|${blurProfanity ? 1 : 0}|${words.map((w) => `${w.text}@${w.start.toFixed(3)}`).join(' ')}`;
   const hit = phraseCache.get(key);
   if (hit) return hit;
   ctx.save();
@@ -140,7 +149,15 @@ function phraseLayout(ctx: CanvasRenderingContext2D, line: LyricLine, font: stri
   const placed: PlacedUnit[] = units.map((u) => {
     const off = chunkOffset.get(u.word) ?? 0;
     chunkOffset.set(u.word, off + m(u.text));
-    return { ...u, row: wordRow[u.word] ?? 0, x: RIRI_TEXT.left + (wordX[u.word] + off) * fit };
+    const fullWordText = words[u.word]?.text ?? u.text;
+    const isProfane =
+      shouldBlurLyricWord(fullWordText, blurProfanity) || shouldBlurLyricWord(u.text, blurProfanity);
+    return {
+      ...u,
+      row: wordRow[u.word] ?? 0,
+      x: RIRI_TEXT.left + (wordX[u.word] + off) * fit,
+      isProfane,
+    };
   });
   const rowStart = rows.map((_, r) => Math.min(...placed.filter((u) => u.row === r).map((u) => u.start)));
   ctx.restore();
@@ -166,9 +183,29 @@ interface TextCtx {
   camGlow: number;
 }
 
-function drawUnitText(tc: TextCtx, text: string, x: number, y: number, fit: number, strokeW = 0) {
+function drawUnitText(
+  tc: TextCtx,
+  text: string,
+  x: number,
+  y: number,
+  fit: number,
+  strokeW = 0,
+  isProfane = false
+) {
   const { ctx } = tc;
   const sx = tc.widthK * fit;
+  if (isProfane) {
+    drawBlurredTextToken(ctx, text, x, y, {
+      font: tc.font,
+      fontPx: tc.em,
+      color: String(ctx.fillStyle),
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      scaleX: sx,
+      strokeWidth: strokeW,
+    });
+    return;
+  }
   ctx.save();
   ctx.translate(x, y);
   if (sx !== 1) ctx.scale(sx, 1);
@@ -217,7 +254,7 @@ function drawBlock(
       for (let i = n; i >= 1; i--) {
         const f = i / n;
         ctx.globalAlpha = a * 0.34 * st.smear * (1 - f) ** 1.4;
-        drawUnitText(tc, u.text, x + f * 0.42 * em * st.smear, y, L.fit);
+        drawUnitText(tc, u.text, x + f * 0.42 * em * st.smear, y, L.fit, 0, u.isProfane);
       }
     }
     // fresh text glows a little brighter, relaxing over ~0.35 s; the camera glow adds to it
@@ -229,7 +266,7 @@ function drawBlock(
       ctx.shadowBlur = 0;
     }
     ctx.globalAlpha = a;
-    drawUnitText(tc, u.text, x, y, L.fit, st.bloom > 0.02 && !opts.ghost ? em * 0.035 * st.bloom : 0);
+    drawUnitText(tc, u.text, x, y, L.fit, st.bloom > 0.02 && !opts.ghost ? em * 0.035 * st.bloom : 0, u.isProfane);
     ctx.shadowBlur = 0;
     // vertical smear while the block re-centres or swaps
     const vs = opts.vSmear + Math.abs(shiftV) / (em * 0.6);
@@ -237,7 +274,7 @@ function drawBlock(
       const dir = opts.vSmear > 0 ? 1 : -1;
       for (let i = 1; i <= 4; i++) {
         ctx.globalAlpha = a * 0.24 * Math.min(1, vs) * (1 - i / 5);
-        drawUnitText(tc, u.text, x, y + dir * (i / 4) * 0.3 * em * Math.min(1, vs), L.fit);
+        drawUnitText(tc, u.text, x, y + dir * (i / 4) * 0.3 * em * Math.min(1, vs), L.fit, 0, u.isProfane);
       }
     }
   }
@@ -510,10 +547,15 @@ export function renderRiriFrame(o: RiriFrameOptions) {
       ctx.textBaseline = 'alphabetic';
       ctx.textAlign = 'left';
       const contentA = intro.content * alphaMul;
-      const phraseStart = (L: PhraseLayout, line: LyricLine) => Math.min(...L.units.map((u) => u.start), line.start);
+      const phraseStart = (L: PhraseLayout, line: LyricLine) => {
+        const starts = L.units.map((u) => u.start).filter(Number.isFinite);
+        if (Number.isFinite(line.start)) starts.push(line.start);
+        return starts.length > 0 ? Math.min(...starts) : 0;
+      };
+      const blurProfanity = style.blurProfanity !== false;
       if (win.prevIndex >= 0) {
         const line = o.lyrics[win.prevIndex];
-        const L = phraseLayout(ctx, line, font, em, widthK);
+        const L = phraseLayout(ctx, line, font, em, widthK, blurProfanity);
         const k = clamp01(win.prevExit);
         const a = contentA * (1 - k);
         const bottom = drawBlock(tc, L, t, { alpha: a, dy: k * 0.35 * em, vSmear: 1 - k, forceFull: true, ghost });
@@ -523,7 +565,7 @@ export function renderRiriFrame(o: RiriFrameOptions) {
       }
       if (win.lineIndex >= 0) {
         const line = o.lyrics[win.lineIndex];
-        const L = phraseLayout(ctx, line, font, em, widthK);
+        const L = phraseLayout(ctx, line, font, em, widthK, blurProfanity);
         const since = t - phraseStart(L, line);
         const drop = win.prevIndex >= 0 ? 1 - clamp01(since / RIRI_SWAP_SEC) : 0;
         const a = contentA * (1 - clamp01(win.fadeOut));
