@@ -67,8 +67,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   useEffect(() => {
     const el = canvasRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const dprCap = Math.min(window.devicePixelRatio || 1, 1.35);
     const updateSize = () => {
+      // kenn v1 / natlusmd v1 are pure type on flat colour: render them at a higher device pixel
+      // ratio (up to 1.6x, still capped at the native export size) so edges stay crisp on HiDPI screens.
+      const crispStyle = ['kenn-v1', 'natlusmd-v1'].includes(String(projectRef.current?.style?.animationStyle));
+      const dprCap = Math.min(window.devicePixelRatio || 1, crispStyle ? 1.6 : 1.35);
       const rect = el.getBoundingClientRect();
       if (rect.width > 40 && rect.height > 40) {
         displayBoxRef.current = {
@@ -82,7 +85,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [project.style?.animationStyle]);
 
   useEffect(() => {
     if (typeof document === 'undefined' || !document.fonts?.load) return;
@@ -99,6 +102,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       document.fonts.load('700 48px "Onest"'),
       document.fonts.load('400 48px "Onest"'),
       document.fonts.load('400 96px "League Gothic"'),
+      document.fonts.load('400 96px "Allison"'),
     ]).then(() => {
       if (active) dirtyRef.current = true;
     });

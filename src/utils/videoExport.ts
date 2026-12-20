@@ -104,6 +104,16 @@ function yieldToEventLoop(): Promise<void> {
   });
 }
 
+/**
+ * kenn v1 / natlusmd v1 are flat two-colour frames with hard full-frame cuts every word or phrase,
+ * fine rain specks / blurred echoes and a light grain: at the default rate the encoder smears the
+ * cuts and bands the flats, so they get 40 % more bits (still within the clamp).
+ */
+function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
+  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1') return undefined;
+  return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
+}
+
 async function loadExportFonts(project: LyricProject) {
   if (typeof document === 'undefined' || !document.fonts?.load) return;
   // Same condensed face as the live preview, so the export matches it frame for frame.
@@ -118,6 +128,7 @@ async function loadExportFonts(project: LyricProject) {
     document.fonts.load('700 48px "Onest"'),
     document.fonts.load('400 48px "Onest"'),
     document.fonts.load('400 96px "League Gothic"'),
+    document.fonts.load('400 96px "Allison"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
     // riri v1: the chosen CD player's photo layers must be decoded before the first frame
     ...(project.style.animationStyle === 'riri-v1' ? [preloadRiriPlayer(ririSettings(project.style).player)] : []),
@@ -488,7 +499,7 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
     height: opts.height,
     resolution: opts.resolution,
     qualityPct: opts.qualityPct,
-    videoBitrateBps: opts.videoBitrate,
+    videoBitrateBps: opts.videoBitrate ?? styleBoostedBitrate(project.style.animationStyle, opts.resolution, opts.fps, opts.qualityPct),
   });
 
   // 2) Video encoder: hardware H.264 → any H.264 → VP9 → VP8.
@@ -812,7 +823,7 @@ async function exportRealtime(opts: VideoExportOptions, startMs: number): Promis
   const recorderBitrate =
     opts.videoBitrate !== undefined && Number.isFinite(opts.videoBitrate) && opts.videoBitrate > 0
       ? clampVideoBitrate(opts.videoBitrate)
-      : videoBitrate(opts.resolution, fps, opts.qualityPct);
+      : (styleBoostedBitrate(project.style.animationStyle, opts.resolution, fps, opts.qualityPct) ?? videoBitrate(opts.resolution, fps, opts.qualityPct));
   const recorder = new MediaRecorder(stream, {
     ...(mimeType ? { mimeType } : {}),
     videoBitsPerSecond: recorderBitrate,

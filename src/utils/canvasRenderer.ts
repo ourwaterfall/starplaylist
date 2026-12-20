@@ -438,8 +438,27 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       durationSec,
       exporting: opts.renderQuality === 'export',
     };
-    if (style.animationStyle === 'kenn-v1') renderKennFrame(input);
-    else renderNatlusFrame(input);
+    if (style.animationStyle === 'kenn-v1') {
+      // kenn v1 takes the app's Fractal Warp (its watery look): draw the frame offscreen, then warp it
+      const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
+      const sceneCtx = offscreen ? offscreen.getContext('2d') : null;
+      if (offscreen && sceneCtx) {
+        sceneCtx.save();
+        sceneCtx.setTransform(1, 0, 0, 1, 0, 0);
+        sceneCtx.clearRect(0, 0, width, height);
+        renderKennFrame({ ...input, ctx: sceneCtx });
+        sceneCtx.restore();
+        renderWarpedFullFrame(
+          ctx,
+          width,
+          height,
+          offscreen,
+          { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: input.timeSec },
+          warpParams,
+          { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
+        );
+      } else renderKennFrame(input);
+    } else renderNatlusFrame(input);
     ctx.restore();
     return;
   }

@@ -18,6 +18,12 @@ import {
   phraseAlpha,
   planeMotion,
   wordIn,
+  natWordMotions,
+  glideDistance,
+  entryOffset,
+  entryAlpha,
+  syllableSplit,
+  syllableDelay,
   type NatlusSettings,
 } from './natlusStyle';
 
@@ -51,9 +57,9 @@ test('preset: exact name, 16:9, Arial Narrow, settings nested in one field, own 
   assert.equal(s.echo, true);
 });
 
-test('palettes: the four measured ones, plus custom colours', () => {
+test('palettes: the four measured ones first, plus custom colours', () => {
   assert.deepEqual(
-    NATLUS_PALETTES.map((p) => [p.id, p.bgDark, p.bgLight]),
+    NATLUS_PALETTES.slice(0, 4).map((p) => [p.id, p.bgDark, p.bgLight]),
     [
       ['navy', '#191467', '#E6E5DC'],
       ['purple', '#100A30', '#948FBA'],
@@ -65,6 +71,25 @@ test('palettes: the four measured ones, plus custom colours', () => {
   const c = natlusColors(S({ palette: 'custom', bgDark: '#111111', bgLight: '#eeeeee', textOnDark: '#ffffff', textOnLight: '#000000' }));
   assert.deepEqual(c, { bgDark: '#111111', bgLight: '#EEEEEE', textOnDark: '#FFFFFF', textOnLight: '#000000' });
   assert.equal(natlusSettings({ natlus: { palette: 'neon' as never } }).palette, NATLUS_DEFAULTS.palette);
+});
+
+function lum(hex: string): number {
+  const c = [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+const contrast = (a: string, b: string) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+
+test('palettes: 35 named muted-dark / soft-light pairs, readable text both ways, selectable by id', () => {
+  assert.ok(NATLUS_PALETTES.length >= 35, `${NATLUS_PALETTES.length}`);
+  assert.equal(new Set(NATLUS_PALETTES.map((p) => p.id)).size, NATLUS_PALETTES.length);
+  assert.equal(new Set(NATLUS_PALETTES.map((p) => p.label)).size, NATLUS_PALETTES.length);
+  for (const p of NATLUS_PALETTES) {
+    assert.ok(contrast(p.textOnDark, p.bgDark) >= 4.5, `${p.label} text on dark ${contrast(p.textOnDark, p.bgDark).toFixed(1)}`);
+    assert.ok(contrast(p.textOnLight, p.bgLight) >= 4.5, `${p.label} text on light ${contrast(p.textOnLight, p.bgLight).toFixed(1)}`);
+    assert.ok(lum(p.bgDark) < lum(p.bgLight));
+  }
+  assert.equal(natlusColors(S({ palette: 'forest-sage' })).bgDark, '#1B2A1F');
+  assert.equal(natlusSettings({ natlus: { palette: 'nope' } }).palette, NATLUS_DEFAULTS.palette);
 });
 
 test('timeline: "..." in the intro gap, phrases until the next one, background alternates every phrase', () => {
@@ -133,19 +158,76 @@ test('cluster layout: deterministic, no two words on top of each other, fits the
   assert.equal(layoutCluster(['we', 'could'], { ...opts, s: S({ wmText: '' }) }).wmWith, -1);
 });
 
-test('plane motion: still at the start, drifts / tightens / leans over a long phrase; none when off', () => {
+test('plane motion: only a lean, on some phrases, building over a long phrase; none when off', () => {
   const s = S();
-  const m0 = planeMotion(s, 0, 0);
-  assert.ok(Math.abs(m0.dx) < 1e-9);
-  assert.equal(m0.scale, 1);
-  assert.ok(Math.abs(m0.shear) < 1e-9);
-  const m5 = planeMotion(s, 0, 5);
-  assert.ok(Math.hypot(m5.dx, m5.dy) > 10);
-  assert.ok(m5.scale < 1);
-  assert.ok(Math.abs(m5.shear) > 0.05);
-  const still = planeMotion(S({ drift: 0, lean: 0 }), 0, 5);
-  assert.ok(Math.abs(still.dx) < 1e-9);
-  assert.ok(Math.abs(still.shear) < 1e-9);
+  let leaning = 0;
+  for (let line = 0; line < 60; line++) {
+    const m0 = planeMotion(s, line, 0);
+    assert.ok(Math.abs(m0.shear) < 1e-9 && m0.dx === 0 && m0.scale === 1);
+    if (Math.abs(planeMotion(s, line, 5).shear) > 0.05) leaning++;
+  }
+  assert.ok(leaning > 8 && leaning < 35, `about a third of the phrases lean (${leaning}/60)`);
+  for (let line = 0; line < 20; line++) assert.ok(Math.abs(planeMotion(S({ lean: 0 }), line, 5).shear) < 1e-9);
+});
+
+test('word motion (tracked on the references): every word keeps gliding ~11 px/s, sideways mostly, rows pull apart', () => {
+  let sideways = 0;
+  let total = 0;
+  let mixed = 0;
+  for (let line = 0; line < 80; line++) {
+    const m = natWordMotions(1, line, [2, 2], 100);
+    assert.equal(m.length, 4);
+    for (const w of m) {
+      assert.equal(Math.abs(w.ux) + Math.abs(w.uy), 1, 'unit axis direction');
+      assert.ok(w.speed > 6 && w.speed < 30, `speed ${w.speed}`);
+      total++;
+      if (w.ux !== 0) sideways++;
+    }
+    if (new Set(m.map((w) => `${w.ux},${w.uy}`)).size > 1) mixed++;
+  }
+  assert.ok(sideways / total > 0.6 && sideways / total < 0.9, `sideways ${sideways}/${total}`);
+  assert.ok(mixed > 20 && mixed < 70, `some phrases glide as one block, others pull apart (${mixed}/80)`);
+  const speeds = natWordMotions(1, 3, [3], 100).map((w) => w.speed);
+  assert.deepEqual(natWordMotions(1, 3, [3], 100), natWordMotions(1, 3, [3], 100), 'deterministic');
+  assert.deepEqual(natWordMotions(1, 3, [3], 200).map((w) => w.speed), speeds.map((v) => v * 2), 'Movement scales the speed');
+  assert.ok(natWordMotions(1, 3, [3], 0).every((w) => w.speed === 0), 'Movement 0 = still');
+  // linear glide (constant speed) for the first seconds, never running away on a very long phrase
+  assert.equal(glideDistance(10, 2), 20);
+  assert.ok(glideDistance(10, 60) < 10 * 9.01);
+  assert.ok(glideDistance(10, 6) > glideDistance(10, 5));
+});
+
+test('word entry: a strobing slide out from behind an edge (measured 30 fps patterns), or a smooth one', () => {
+  // slide: starts 14 px + 10 % of the word behind, ~0.07 s time constant
+  assert.ok(Math.abs(entryOffset(100, 0, 1) + 24) < 1e-9);
+  assert.ok(entryOffset(100, 0.07, 1) > -9 && entryOffset(100, 0.07, 1) < -8);
+  assert.ok(Math.abs(entryOffset(100, 0.5, 1)) < 0.02);
+  assert.equal(entryOffset(100, -0.1, 1), 0);
+  // strobe: half / full / off / half / full for pattern 0, then solid
+  const pat = [0.01, 0.045, 0.08, 0.11, 0.15, 0.5].map((a) => entryAlpha('strobe', 0, a, 180));
+  assert.deepEqual(pat, [0.55, 1, 0, 0.55, 1, 1]);
+  assert.equal(entryAlpha('strobe', 0, -0.01, 180), 0);
+  assert.ok(entryAlpha('fade', 0, 0.05, 180) > 0.3 && entryAlpha('fade', 0, 0.05, 180) < 1);
+  assert.equal(entryAlpha('slide', 0, 0.2, 180), 1);
+  // long words by syllables
+  assert.equal(syllableSplit('courtney', 1), 4);
+  assert.equal(syllableSplit('sensitive', 1), 5);
+  assert.equal(syllableSplit('mind', 1), 0);
+  assert.equal(syllableSplit('courtney', 0.3), 0, 'too quick to split');
+  assert.ok(syllableDelay(1) >= 0.2 && syllableDelay(1) <= 0.6);
+});
+
+test('v1 saves move to the measured motion; flips land just before a phrase', () => {
+  const v1 = natlusSettings({ natlus: { v: 1, fadeMs: 220, outMs: 250, lean: 70, palette: 'navy' } });
+  assert.equal(v1.fadeMs, NATLUS_DEFAULTS.fadeMs);
+  assert.equal(v1.outMs, 0, 'hard cut between phrases like the reference');
+  assert.equal(v1.entry, 'strobe');
+  assert.equal(v1.palette, 'navy');
+  const custom = natlusSettings({ natlus: { v: 1, fadeMs: 600 } });
+  assert.equal(custom.fadeMs, 600, 'a value the user changed is kept');
+  const plan = buildNatPlan(REF, S(), 30);
+  assert.equal(natBgLight(plan, 10.52 - 0.03), false, 'flipped 50 ms ahead of "I don\'t mind"');
+  assert.equal(natBgLight(plan, 10.52 - 0.06), true);
 });
 
 test('Firestore: the style map stays within 80 keys with the nested natlus field kept; switching / reset keep settings apart', () => {

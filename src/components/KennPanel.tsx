@@ -3,26 +3,35 @@
  * uses the shared top-level key.
  */
 import React from 'react';
-import { Shuffle, RotateCcw } from 'lucide-react';
+import { Shuffle, Upload } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { KENN_DEFAULTS, kennSettings, type KennFlipMode, type KennGiantMode, type KennSettings, type KennWatermarkMode } from '../utils/kennStyle';
-import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+import { KENN_PALETTES, kennSettings, type KennFlipMode, type KennGiantMode, type KennSettings, type KennWatermarkMode } from '../utils/kennStyle';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
 
 interface Props {
   style: LyricStyleConfig;
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
+  /** Registers an uploaded font file (the app's shared font upload). */
+  onUploadFont?: (file: File) => void;
 }
 
-export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
+export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont }) => {
   const s = kennSettings(style);
   const set = (patch: Partial<KennSettings>) => onUpdateStyle({ kenn: { ...s, ...patch } });
   return (
     <div data-testid="kenn-section">
       <div className={panelBox}>
         <h3 className={panelH3}>Colours</h3>
+        <PaletteGrid
+          label="kenn palette"
+          items={[...KENN_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.dark, b: p.light })), { id: 'custom', label: 'Custom', a: s.dark, b: s.light }]}
+          value={s.palette}
+          onPick={(id) => set({ palette: id })}
+        />
         <div className="grid grid-cols-2 gap-3">
-          <PColor label="Dark" value={s.dark} onChange={(v) => set({ dark: v })} />
-          <PColor label="Light" value={s.light} onChange={(v) => set({ light: v })} />
+          {/* editing a colour turns the palette into a custom one that starts from the current colours */}
+          <PColor label="Dark" value={s.dark} onChange={(v) => set({ palette: 'custom', dark: v })} />
+          <PColor label="Light" value={s.light} onChange={(v) => set({ palette: 'custom', light: v })} />
         </div>
         <div className="space-y-1">
           <span className="text-[11px] text-[var(--text-muted)]">Background flips</span>
@@ -38,15 +47,32 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           />
         </div>
         <PToggle label="First word on the light colour" checked={s.startLight} onChange={(v) => set({ startLight: v })} />
-        <div className="flex gap-2">
-          <button type="button" className={panelBtn} onClick={() => set({ dark: KENN_DEFAULTS.dark, light: KENN_DEFAULTS.light })}>
-            <RotateCcw className="w-3 h-3" /> Navy / ice blue
-          </button>
-        </div>
       </div>
 
       <div className={panelBox}>
         <h3 className={panelH3}>Text</h3>
+        <div className="flex items-start justify-between gap-2">
+          <p className={panelHint}>
+            Lines are set in Coolvetica Rg (Typodermic) when this device has it installed or you upload your copy; otherwise in the free
+            look-alike Onest. Coolvetica's licence does not allow bundling it in a web app, so it is not included.
+          </p>
+          {onUploadFont && (
+            <label className={`${panelBtn} shrink-0 cursor-pointer`}>
+              <Upload className="w-3 h-3" /> Upload
+              <input
+                type="file"
+                accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+                aria-label="Upload Coolvetica Rg"
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) onUploadFont(f);
+                }}
+              />
+            </label>
+          )}
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Line size" value={s.textSize} min={40} max={200} unit="%" onChange={(v) => set({ textSize: v })} />
           <PSlider label="Giant size" value={s.giantSize} min={40} max={130} unit="%" onChange={(v) => set({ giantSize: v })} />
@@ -121,18 +147,37 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
 
       <div className={panelBox}>
         <h3 className={panelH3}>Cuts</h3>
-        <PToggle label="Smear out (motion blur)" checked={s.smear} onChange={(v) => set({ smear: v })} />
-        {s.smear && <PSlider label="Smear length" value={s.smearMs} min={60} max={800} unit=" ms" onChange={(v) => set({ smearMs: v })} />}
         <PToggle label="Circle wipe" checked={s.circle} onChange={(v) => set({ circle: v })} />
         {s.circle && <PSlider label="Circle chance" value={s.circleChance} min={0} max={100} unit="%" onChange={(v) => set({ circleChance: v })} />}
       </div>
 
       <div className={panelBox}>
-        <h3 className={panelH3}>Rain on glass</h3>
+        <h3 className={panelH3}>Texture & glitches</h3>
         <div className="grid grid-cols-2 gap-3">
-          <PSlider label="Rain" value={s.rain} min={0} max={100} unit="%" onChange={(v) => set({ rain: v })} />
           <PSlider label="Wobble" value={s.wobble} min={0} max={100} unit="%" onChange={(v) => set({ wobble: v })} />
+          <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
         </div>
+        <PToggle label="Squeeze flash on some cuts" checked={s.squeeze} onChange={(v) => set({ squeeze: v })} />
+        {s.squeeze && <PSlider label="Squeeze chance" value={s.squeezeChance} min={0} max={100} unit="%" onChange={(v) => set({ squeezeChance: v })} />}
+        <PToggle label="Red script over giant words" checked={s.script} onChange={(v) => set({ script: v })} />
+        {s.script && (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <PSlider label="Script chance" value={s.scriptChance} min={0} max={100} unit="%" onChange={(v) => set({ scriptChance: v })} />
+              <PColor label="Script colour" value={s.scriptColor} onChange={(v) => set({ scriptColor: v })} />
+            </div>
+            <input
+              type="text"
+              aria-label="Words that get the script"
+              maxLength={400}
+              value={s.scriptWords}
+              onChange={(e) => set({ scriptWords: e.target.value })}
+              placeholder="Only these giant words (comma separated)"
+              className={panelInput}
+            />
+          </>
+        )}
+        <p className={panelHint}>For a watery distortion, use Fractal warp below.</p>
       </div>
 
       <div className={panelBox}>
@@ -161,7 +206,7 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
 
       <div className={panelBox}>
         <div className="flex items-center justify-between gap-2">
-          <span className={panelH3}>Random picks (layouts, giant words, rain)</span>
+          <span className={panelH3}>Random picks (layouts, giant words, flashes)</span>
           <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
             <Shuffle className="w-3 h-3" /> Shuffle
           </button>

@@ -69,4 +69,5 @@ export function isFontFamilyAvailable(family: string, generation: number | strin
  * ultra-condensed caps of the giant words (League Gothic, SIL OFL, squeezed by the renderer). See public/fonts/README-fonts.md.
  */
 export const KENN_TEXT_STACK = '"Onest", "Gilroy", "Poppins", "Montserrat", "Arial Black", sans-serif';
+export const KENN_SCRIPT_STACK = '"Allison", "Mrs Saint Delafield", "Great Vibes", "Brush Script MT", cursive';
 export const KENN_GIANT_STACK = '"League Gothic", "Bebas Neue", "Oswald", Impact, "Arial Narrow", sans-serif';

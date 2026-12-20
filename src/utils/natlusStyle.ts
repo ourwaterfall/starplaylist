@@ -12,8 +12,18 @@
  *    "lost" ~145 px, "my" / "the" / "in" ~75 px), words packed next to / under / over each other
  *    around a point near the centre. Words appear one at a time at their final place: a 0.2 s
  *    fade with a little blur and scale settling.
- *  - The cluster lives on a slowly moving plane: it drifts a few px per second, tightens a little
- *    and leans (shears) over a long phrase.
+ *  - Motion (v2, tracked word by word with OpenCV on all four clips): every word keeps gliding in a
+ *    straight line for as long as it is on screen, at a constant ~9-11 px/s at 720 p (median; 7-28
+ *    px/s across the clips), mostly sideways (left or right, ~75 %), sometimes up or down. Words of
+ *    one row usually share a direction while other rows go the other way, so the cluster slowly
+ *    pulls apart. No zoom, no rotation (width change < 0.3 px/s).
+ *  - Entry: a word does not fade, it snaps in. It slides out from behind an invisible edge along
+ *    its direction (offset ~15-35 px at 720 p, decaying with a ~0.07 s time constant, the part
+ *    still behind the edge clipped away) and strobes over the first 4-5 frames at 30 fps
+ *    (half / full / off / half / full, a few patterns). Long words come in by syllables ("cour" ->
+ *    "courtney").
+ *  - Phrase change: a hard cut (old cluster gone, new words in the same frame). The background flips
+ *    ~0.05 s before a phrase's first word, with a hard cut, and the text always takes the other colour.
  *  - Echo: two blurred copies of the cluster sit at (+25.8 % W, +50.7 % H) and (-35.5 % W, -44 % H),
  *    so a piece of the phrase peeks in blurred at the top and bottom edges (depth of field).
  *  - At the end of a phrase it fades out over ~0.25 s, then the next phrase cuts in on the other
@@ -28,10 +38,10 @@ import { hash01 } from './kennStyle';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
-export type NatlusPaletteId = 'navy' | 'purple' | 'lilac' | 'plum' | 'custom';
+export type NatlusPaletteId = string;
 
 export interface NatlusPalette {
-  id: Exclude<NatlusPaletteId, 'custom'>;
+  id: string;
   label: string;
   bgDark: string;
   bgLight: string;
@@ -44,6 +54,39 @@ export const NATLUS_PALETTES: NatlusPalette[] = [
   { id: 'purple', label: 'Purple / lavender', bgDark: '#100A30', bgLight: '#948FBA', textOnDark: '#A39DC4', textOnLight: '#070229' },
   { id: 'lilac', label: 'Dusk / lilac', bgDark: '#1B122E', bgLight: '#9D92A6', textOnDark: '#A79DB0', textOnLight: '#05011F' },
   { id: 'plum', label: 'Plum / tan', bgDark: '#2F082F', bgLight: '#D0B37E', textOnDark: '#DCBE99', textOnLight: '#240110' },
+  // v2: muted dark + soft light pairs in the same spirit; the text is the opposite background nudged
+  // brighter on dark (+14 % white) and deeper on light (-40 %), as measured on the four originals
+  { id: 'wine-rose', label: 'Wine / Rosé', bgDark: '#3B0D1E', bgLight: '#D9A9A6', textOnDark: '#DEB5B2', textOnLight: '#230812' },
+  { id: 'forest-sage', label: 'Forest / Sage', bgDark: '#1B2A1F', bgLight: '#B8C3A5', textOnDark: '#C2CBB2', textOnLight: '#101913' },
+  { id: 'teal-seafoam', label: 'Teal / Seafoam', bgDark: '#0E2E33', bgLight: '#A9CFC6', textOnDark: '#B5D6CE', textOnLight: '#081C1F' },
+  { id: 'brown-oat', label: 'Brown / Oat', bgDark: '#2E1F17', bgLight: '#D6C6AA', textOnDark: '#DCCEB6', textOnLight: '#1C130E' },
+  { id: 'slate-mist', label: 'Slate / Mist', bgDark: '#1F2733', bgLight: '#B9C3CF', textOnDark: '#C3CBD6', textOnLight: '#13171F' },
+  { id: 'burgundy-blush', label: 'Burgundy / Blush', bgDark: '#420E1E', bgLight: '#E3B8B5', textOnDark: '#E7C2BF', textOnLight: '#280812' },
+  { id: 'olive-wheat', label: 'Olive / Wheat', bgDark: '#2B2A12', bgLight: '#D7CB9A', textOnDark: '#DDD2A8', textOnLight: '#1A190B' },
+  { id: 'indigo-periwinkle', label: 'Indigo / Periwinkle', bgDark: '#1C1A4D', bgLight: '#A9AEDB', textOnDark: '#B5B9E0', textOnLight: '#11102E' },
+  { id: 'charcoal-stone', label: 'Charcoal / Stone', bgDark: '#222222', bgLight: '#C9C4B8', textOnDark: '#D1CCC2', textOnLight: '#141414' },
+  { id: 'rust-apricot', label: 'Rust / Apricot', bgDark: '#3D1A0E', bgLight: '#E9B98F', textOnDark: '#ECC39F', textOnLight: '#251008' },
+  { id: 'midnight-powder', label: 'Midnight / Powder blue', bgDark: '#0F1A2E', bgLight: '#B7CBE0', textOnDark: '#C1D2E4', textOnLight: '#09101C' },
+  { id: 'aubergine-rose', label: 'Aubergine / Dusty rose', bgDark: '#2A1328', bgLight: '#C99AA8', textOnDark: '#D1A8B4', textOnLight: '#190B18' },
+  { id: 'moss-lichen', label: 'Moss / Lichen', bgDark: '#223020', bgLight: '#C3CBA0', textOnDark: '#CBD2AD', textOnLight: '#141D13' },
+  { id: 'mahogany-peach', label: 'Mahogany / Peach', bgDark: '#3A1712', bgLight: '#EBC2A4', textOnDark: '#EECBB1', textOnLight: '#230E0B' },
+  { id: 'petrol-fog', label: 'Petrol / Fog', bgDark: '#102830', bgLight: '#BACBCF', textOnDark: '#C4D2D6', textOnLight: '#0A181D' },
+  { id: 'grape-lilac', label: 'Grape / Lilac mist', bgDark: '#2B1640', bgLight: '#C4B3DA', textOnDark: '#CCBEDF', textOnLight: '#1A0D26' },
+  { id: 'cocoa-latte', label: 'Cocoa / Latte', bgDark: '#33221B', bgLight: '#CFB49A', textOnDark: '#D6BEA8', textOnLight: '#1F1410' },
+  { id: 'ink-bone', label: 'Ink / Bone', bgDark: '#151826', bgLight: '#DDD6C6', textOnDark: '#E2DCCE', textOnLight: '#0D0E17' },
+  { id: 'pine-mint', label: 'Pine / Mint cream', bgDark: '#12261E', bgLight: '#BFD8C7', textOnDark: '#C8DDCF', textOnLight: '#0B1712' },
+  { id: 'maroon-sand', label: 'Maroon / Sand', bgDark: '#3A1015', bgLight: '#DBC4A0', textOnDark: '#E0CCAD', textOnLight: '#230A0D' },
+  { id: 'teal-gold', label: 'Deep teal / Pale gold', bgDark: '#0F2A2A', bgLight: '#D8C98E', textOnDark: '#DDD19E', textOnLight: '#091919' },
+  { id: 'navy-butter', label: 'Navy / Butter', bgDark: '#162042', bgLight: '#E6DCA8', textOnDark: '#EAE1B4', textOnLight: '#0D1328' },
+  { id: 'eggplant-champagne', label: 'Eggplant / Champagne', bgDark: '#2C1630', bgLight: '#E0CDAE', textOnDark: '#E4D4B9', textOnLight: '#1A0D1D' },
+  { id: 'smoke-quartz', label: 'Smoke / Rose quartz', bgDark: '#2A2530', bgLight: '#D8B9BF', textOnDark: '#DDC3C8', textOnLight: '#19161D' },
+  { id: 'espresso-sky', label: 'Espresso / Sky', bgDark: '#25180F', bgLight: '#B5CAD6', textOnDark: '#BFD1DC', textOnLight: '#160E09' },
+  { id: 'hunter-cream', label: 'Hunter / Cream', bgDark: '#1A2E20', bgLight: '#E4DDC6', textOnDark: '#E8E2CE', textOnLight: '#101C13' },
+  { id: 'plum-mauve', label: 'Plum / Mauve', bgDark: '#3A1A33', bgLight: '#C9A6BE', textOnDark: '#D1B2C7', textOnLight: '#23101F' },
+  { id: 'storm-ice', label: 'Storm / Ice', bgDark: '#232B3A', bgLight: '#C7D2E0', textOnDark: '#CFD8E4', textOnLight: '#151A23' },
+  { id: 'dusk-coral', label: 'Dusk blue / Coral', bgDark: '#1E2340', bgLight: '#E3A58F', textOnDark: '#E7B29F', textOnLight: '#121526' },
+  { id: 'bordeaux-linen', label: 'Bordeaux / Linen', bgDark: '#3D0F1C', bgLight: '#E8DCCB', textOnDark: '#EBE1D2', textOnLight: '#250911' },
+  { id: 'olive-pistachio', label: 'Black olive / Pistachio', bgDark: '#25281C', bgLight: '#C6CFA4', textOnDark: '#CED6B1', textOnLight: '#161811' },
 ];
 
 export interface NatlusSettings {
@@ -66,11 +109,17 @@ export interface NatlusSettings {
   echoBlur: number;
   /** Echo strength 0-100. */
   echoStrength: number;
-  /** Slow drift / tighten of the cluster (0 = still). */
+  /** Movement: how fast the words glide (100 = the reference, ~11 px/s at 720 p; 0 = still). */
   drift: number;
-  /** Lean (shear) building up over long phrases (0 = upright). */
+  /** Lean (shear) building up over some long phrases (0 = always upright). */
   lean: number;
-  /** Word fade-in, ms. */
+  /** How a word comes in: strobing slide (reference), smooth slide, or a plain fade. */
+  entry: NatEntryMode;
+  /** Long words come in by syllables ("cour" -> "courtney"). */
+  syllables: boolean;
+  /** The background flips this many ms before a phrase's first word. */
+  flipLeadMs: number;
+  /** Word fade-in, ms (smooth slide / fade entries). */
   fadeMs: number;
   /** Phrase fade-out, ms. */
   outMs: number;
@@ -84,6 +133,8 @@ export interface NatlusSettings {
   softness: number;
   /** Brightness flicker (0 = steady). */
   flicker: number;
+  /** Film grain / dither (0 = off). */
+  grain: number;
   /** Watermark (blank = none). */
   wmText: string;
   /** Chance (0-100) that a phrase carries the watermark. */
@@ -92,7 +143,10 @@ export interface NatlusSettings {
   seed: number;
 }
 
-export const NATLUS_VERSION = 1;
+export type NatEntryMode = 'strobe' | 'slide' | 'fade';
+
+/** v2: per-word motion; v1 saves with the old fade defaults (220 / 250 ms) move to the new ones. */
+export const NATLUS_VERSION = 2;
 
 export const NATLUS_DEFAULTS: NatlusSettings = {
   v: NATLUS_VERSION,
@@ -109,13 +163,17 @@ export const NATLUS_DEFAULTS: NatlusSettings = {
   echoStrength: 75,
   drift: 100,
   lean: 70,
-  fadeMs: 220,
-  outMs: 250,
+  entry: 'strobe',
+  syllables: true,
+  flipLeadMs: 50,
+  fadeMs: 180,
+  outMs: 0,
   dots: true,
   gapMin: 1.5,
   gapFlipSec: 1.25,
   softness: 30,
   flicker: 25,
+  grain: 10,
   wmText: '@natlusmd',
   wmChance: 50,
   wmSize: 100,
@@ -137,7 +195,10 @@ function bool(v: unknown, d: boolean): boolean {
 export function natlusSettings(style: Pick<LyricStyleConfig, 'natlus'> | null | undefined): NatlusSettings {
   const r = (style?.natlus && typeof style.natlus === 'object' ? style.natlus : {}) as Record<string, unknown>;
   const D = NATLUS_DEFAULTS;
-  const palette = (['navy', 'purple', 'lilac', 'plum', 'custom'] as const).includes(r.palette as NatlusPaletteId) ? (r.palette as NatlusPaletteId) : D.palette;
+  const old = typeof r.v === 'number' && r.v < 2;
+  // a v1 save that still holds the v1 defaults gets the measured v2 motion
+  const v1Default = (key: string, oldDefault: number) => old && (r[key] === undefined || r[key] === oldDefault);
+  const palette = typeof r.palette === 'string' && (r.palette === 'custom' || NATLUS_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
   return {
     v: NATLUS_VERSION,
     palette,
@@ -153,13 +214,17 @@ export function natlusSettings(style: Pick<LyricStyleConfig, 'natlus'> | null | 
     echoStrength: num(r.echoStrength, 0, 100, D.echoStrength),
     drift: num(r.drift, 0, 300, D.drift),
     lean: num(r.lean, 0, 100, D.lean),
-    fadeMs: num(r.fadeMs, 0, 1500, D.fadeMs),
-    outMs: num(r.outMs, 0, 1500, D.outMs),
+    entry: (['strobe', 'slide', 'fade'] as const).includes(r.entry as NatEntryMode) ? (r.entry as NatEntryMode) : D.entry,
+    syllables: bool(r.syllables, D.syllables),
+    flipLeadMs: num(r.flipLeadMs, 0, 500, D.flipLeadMs),
+    fadeMs: v1Default('fadeMs', 220) ? D.fadeMs : num(r.fadeMs, 0, 1500, D.fadeMs),
+    outMs: v1Default('outMs', 250) ? D.outMs : num(r.outMs, 0, 1500, D.outMs),
     dots: bool(r.dots, D.dots),
     gapMin: num(r.gapMin, 0.3, 10, D.gapMin),
     gapFlipSec: num(r.gapFlipSec, 0, 10, D.gapFlipSec),
     softness: num(r.softness, 0, 100, D.softness),
     flicker: num(r.flicker, 0, 100, D.flicker),
+    grain: num(r.grain, 0, 100, D.grain),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
     wmChance: num(r.wmChance, 0, 100, D.wmChance),
     wmSize: num(r.wmSize, 40, 250, D.wmSize),
@@ -239,6 +304,7 @@ export interface NatPlan {
 }
 
 export function buildNatPlan(lines: LyricLine[], s: NatlusSettings, durationSec = 0): NatPlan {
+  const leadSec = (Number.isFinite(s.flipLeadMs) ? s.flipLeadMs : 0) / 1000;
   const items: NatPhrase[] = [];
   lines.forEach((line, li) => {
     if (!line || !Number.isFinite(line.start) || !Number.isFinite(line.end) || typeof line.text !== 'string') return;
@@ -261,13 +327,15 @@ export function buildNatPlan(lines: LyricLine[], s: NatlusSettings, durationSec 
     const lastEnd = p.words[p.words.length - 1].end;
     p.end = next ? Math.max(p.start + 0.1, Math.min(next.start, lastEnd + NAT_HOLD_SEC)) : lastEnd + NAT_HOLD_SEC;
     phrases.push(p);
-    flips.push(p.start);
+    const prev = phrases.length > 1 ? phrases[phrases.length - 2] : null;
+    const lead = Math.min(leadSec, prev ? Math.max(0, (p.start - prev.start) * 0.5) : leadSec);
+    flips.push(Math.max(0, p.start - lead));
     const gapTo = next ? next.start : Math.max(p.end, durationSec);
     addDots(p.end, gapTo);
   }
   phrases.sort((a, b) => a.start - b.start);
   // the dots before the first phrase start the alternation one step early
-  if (phrases[0]?.kind === 'dots') flips.push(phrases[0].start);
+  if (phrases[0]?.kind === 'dots') flips.push(phrases[0].start - 1e-3);
   flips.sort((a, b) => a - b);
   return { phrases, flips, startLight: s.startLight };
 }
@@ -327,18 +395,123 @@ export function phraseAlpha(p: Pick<NatPhrase, 'start' | 'end'>, t: number, outM
   return clamp01((p.end - t) / len);
 }
 
-/** Plane motion of a phrase at age `a` (s): drift (px at 720 p), tighten scale, shear. */
+/** Share of the phrases that lean (1000032785's first phrase slants ~0.14 over 4 s; most phrases stay upright). */
+export const NAT_LEAN_SHARE = 0.35;
+
+/** Plane motion of a phrase at age `a` (s): a lean (shear) building over some long phrases.
+ * (v1 also drifted / tightened the whole plane; the reference moves word by word instead, see natWordMotions.) */
 export function planeMotion(s: Pick<NatlusSettings, 'drift' | 'lean' | 'seed'>, line: number, a: number): { dx: number; dy: number; scale: number; shear: number } {
-  const ang = hash01(s.seed, line, 601) * Math.PI * 2;
-  const speed = 7 * (s.drift / 100);
   const age = Math.max(0, a);
+  if (hash01(s.seed, line, 603) >= NAT_LEAN_SHARE) return { dx: 0, dy: 0, scale: 1, shear: 0 };
   const sign = hash01(s.seed, line, 602) < 0.7 ? -1 : 1;
-  return {
-    dx: Math.cos(ang) * speed * age,
-    dy: Math.sin(ang) * speed * age * 0.6,
-    scale: 1 - 0.05 * (s.drift / 100) * easeInOut(age / 4),
-    shear: sign * 0.2 * (s.lean / 100) * easeInOut((age - 1) / 4),
-  };
+  return { dx: 0, dy: 0, scale: 1, shear: sign * 0.2 * (s.lean / 100) * easeInOut((age - 1) / 4) };
+}
+
+// ---- Word motion (measured: constant glide per word + strobing slide-in) ----------------------------
+
+/** Glide speed at movement 100, px/s at 720 p (median of the tracked words). */
+export const NAT_GLIDE = 11;
+/** Entry slide: offset = (NAT_SLIDE_PX + NAT_SLIDE_EXT x the word's extent) px at 720 p, decaying with NAT_SLIDE_TAU. */
+export const NAT_SLIDE_PX = 14;
+export const NAT_SLIDE_EXT = 0.1;
+export const NAT_SLIDE_TAU = 0.07;
+/** The glide eases off very slowly on very long phrases so words never leave the frame. */
+export const NAT_GLIDE_SOFT_SEC = 9;
+/** Strobe patterns (opacity per 1/30 s step) seen on the reference entries. */
+export const NAT_STROBES: number[][] = [
+  [0.55, 1, 0, 0.55, 1],
+  [0.55, 0, 1, 1, 0.5, 1],
+  [1, 0, 0.55, 1],
+];
+const STROBE_STEP = 1 / 30;
+
+export interface NatWordMotion {
+  /** Unit direction of the glide (x right, y down). */
+  ux: number;
+  uy: number;
+  /** Glide speed, px/s at 720 p. */
+  speed: number;
+  /** Strobe pattern index. */
+  strobe: number;
+}
+
+/**
+ * Direction / speed of every word of a phrase (seeded). The phrase picks an axis (sideways ~75 %),
+ * each row a sign; ~20 % of the words go their own way (opposite, or across).
+ */
+export function natWordMotions(seed: number, line: number, rows: number[], drift: number): NatWordMotion[] {
+  const out: NatWordMotion[] = [];
+  const horiz = hash01(seed, line, 611) < 0.75;
+  // speed factor per phrase: mostly ~1, sometimes a fast phrase (the 20-28 px/s clips)
+  const pr = hash01(seed, line, 612);
+  const phraseK = pr < 0.15 ? 0.75 : pr < 0.85 ? 0.9 + 0.25 * ((pr - 0.15) / 0.7) : 1.6 + 0.6 * ((pr - 0.85) / 0.15);
+  let wi = 0;
+  // ~45 % of the phrases glide as one block (1000032785), the rest pull apart row by row (1000032782)
+  const together = hash01(seed, line, 618) < 0.45;
+  const firstSign = hash01(seed, line * 31, 613) < 0.5 ? -1 : 1;
+  rows.forEach((count, ri) => {
+    const rowSign = together ? firstSign : hash01(seed, line * 31 + ri, 613) < 0.5 ? -1 : 1;
+    // alternate rows lean towards opposite signs (rows pull apart)
+    const sign = together || ri % 2 === 0 ? rowSign : hash01(seed, line * 31 + ri, 614) < 0.7 ? -rowSign : rowSign;
+    for (let k = 0; k < count; k++, wi++) {
+      const r = hash01(seed, line * 97 + wi, 615);
+      let ax = horiz;
+      let sg = sign;
+      if (!together && r < 0.1) sg = -sg;
+      else if (!together && r < 0.2) ax = !ax;
+      const speed = NAT_GLIDE * (drift / 100) * phraseK * (0.9 + 0.2 * hash01(seed, line * 97 + wi, 616));
+      out.push({ ux: ax ? sg : 0, uy: ax ? 0 : sg, speed, strobe: Math.floor(hash01(seed, line * 97 + wi, 617) * NAT_STROBES.length) });
+    }
+  });
+  return out;
+}
+
+/** Glide distance (px at 720 p) after `age` s at `speed` px/s: linear, easing off only after ~9 s. */
+export function glideDistance(speed: number, age: number): number {
+  const a = Math.max(0, age);
+  const T = NAT_GLIDE_SOFT_SEC;
+  return a <= T * 0.5 ? speed * a : speed * (T * 0.5 + T * 0.5 * Math.tanh((a - T * 0.5) / (T * 0.5)));
+}
+
+/** Entry slide offset (px at 720 p, along the word's direction, negative = still behind) at `age` s. */
+export function entryOffset(extent720: number, age: number, amount: number): number {
+  if (age < 0) return 0;
+  const e = (NAT_SLIDE_PX + NAT_SLIDE_EXT * extent720) * amount;
+  return -e * Math.exp(-age / NAT_SLIDE_TAU);
+}
+
+/** Entry opacity at `age` s for an entry mode (strobe uses the word's pattern). */
+export function entryAlpha(mode: NatEntryMode, strobe: number, age: number, fadeMs: number): number {
+  if (age < 0) return 0;
+  if (mode === 'strobe') {
+    const pat = NAT_STROBES[((strobe % NAT_STROBES.length) + NAT_STROBES.length) % NAT_STROBES.length];
+    const step = Math.floor(age / STROBE_STEP + 1e-6);
+    return step < pat.length ? pat[step] : 1;
+  }
+  if (fadeMs <= 0) return 1;
+  return easeOutCubic(age / (fadeMs / 1000));
+}
+
+/** Where a long word breaks into its two syllable chunks ("cour|tney"), or 0 to show it whole. */
+export function syllableSplit(text: string, durSec: number): number {
+  const ch = Array.from(text);
+  const letters = ch.filter((c) => /\p{L}/u.test(c)).length;
+  if (letters < 7 || durSec < 0.45) return 0;
+  const vowel = (c: string) => /[aeiouyàáâäãåèéêëìíîïòóôöõùúûüAEIOUY]/.test(c);
+  const mid = Math.round(ch.length * 0.45);
+  // first consonant after a vowel near the middle (cour|tney, sen|sitive)
+  for (let d = 0; d <= 2; d++) {
+    for (const k of [mid + d, mid - d]) {
+      if (k >= 2 && k <= ch.length - 2 && vowel(ch[k - 1]) === false && vowel(ch[k - 2]) && !vowel(ch[k])) return k;
+      if (k >= 2 && k <= ch.length - 2 && !vowel(ch[k]) && vowel(ch[k - 1])) return k;
+    }
+  }
+  return Math.max(2, Math.min(ch.length - 2, mid));
+}
+
+/** When the second syllable chunk of a word comes in (s after the word's start). */
+export function syllableDelay(durSec: number): number {
+  return Math.min(0.6, Math.max(0.2, durSec * 0.45));
 }
 
 // ---- Cluster layout (pure: the text measurer is passed in) ---------------------------------------
@@ -354,6 +527,8 @@ export interface NatBox {
   w: number;
   asc: number;
   desc: number;
+  /** Row of the cluster the word sits in (the watermark: its anchor's row). */
+  row: number;
 }
 
 export interface NatLayout {
@@ -368,6 +543,8 @@ export interface NatLayout {
   by: number;
   /** Word index the watermark appears with (or -1). */
   wmWith: number;
+  /** Rows (word counts) the cluster was laid out in. */
+  rows: number[];
 }
 
 const SMALL = new Set(
@@ -437,8 +614,9 @@ export function layoutCluster(
   const big = NAT_BIG * u * (s.textSize / 100);
   const sp = s.spread / 100;
   const boxes: NatBox[] = [];
-  const mk = (i: number, text: string, px: number): NatBox => ({
+  const mk = (i: number, text: string, px: number, row = 0): NatBox => ({
     word: i,
+    row,
     text,
     px,
     x: 0,
@@ -470,7 +648,7 @@ export function layoutCluster(
   let prevCx = 0;
   rows.forEach((count, ri) => {
     const row: NatBox[] = [];
-    for (let k = 0; k < count; k++, wi++) row.push(mk(wi, words[wi], sizes[wi]));
+    for (let k = 0; k < count; k++, wi++) row.push(mk(wi, words[wi], sizes[wi], ri));
     const rowBig = Math.max(...row.map((b) => b.px));
     const rowAsc = Math.max(...row.map((b) => b.asc));
     // words side by side; small words ride higher (or a little lower) than the big ones
@@ -510,6 +688,8 @@ export function layoutCluster(
   if (wm && boxes.length && hash01(s.seed, line, 721) * 100 < s.wmChance) {
     const px = NAT_WM * u * (s.wmSize / 100);
     const b = mk(-1, wm, px);
+    const anchorRow = boxes[Math.min(boxes.length - 1, Math.floor(hash01(s.seed, line, 722) * boxes.length))].row;
+    b.row = anchorRow;
     b.asc = px * NAT_ASC;
     b.desc = px * NAT_DESC;
     const anchor = boxes[Math.min(boxes.length - 1, Math.floor(hash01(s.seed, line, 722) * boxes.length))];
@@ -540,6 +720,7 @@ export function layoutCluster(
     bx: (bb.x0 + bb.x1) / 2,
     by: (bb.y0 + bb.y1) / 2,
     wmWith,
+    rows,
   };
 }
 

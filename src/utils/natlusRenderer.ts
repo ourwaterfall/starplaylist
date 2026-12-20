@@ -8,7 +8,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { formatCanvasFontStack } from './fonts';
-import { scratchCanvas, type ScratchCtx } from './scratchCanvas';
+import { drawGrain, scratchCanvas, type ScratchCtx } from './scratchCanvas';
 import {
   NAT_DOT_GAP,
   NAT_DOT_R,
@@ -26,8 +26,15 @@ import {
   phraseAlpha,
   planeMotion,
   wordIn,
+  entryAlpha,
+  entryOffset,
+  glideDistance,
+  natWordMotions,
+  syllableDelay,
+  syllableSplit,
   type NatLayout,
   type NatPhrase,
+  type NatWordMotion,
   type NatPlan,
   type NatlusSettings,
 } from './natlusStyle';
@@ -55,11 +62,16 @@ function linesSig(lines: LyricLine[]): string {
   return sig;
 }
 
+let lastPlan: { key: string; plan: NatPlan } | null = null;
+
 export function natlusPlan(lines: LyricLine[], s: NatlusSettings, durationSec: number): NatPlan {
-  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, Math.round(durationSec * 10)].join('/');
+  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, Math.round(durationSec * 10)].join('/');
   const hit = planCache.get(lines);
   if (hit && hit.key === key) return hit.plan;
-  const plan = buildNatPlan(lines, s, durationSec);
+  // the renderer gets a new display-lines array every frame: reuse the last plan when its content
+  // matches, so the plan (and the cluster layouts cached on it) are built once, not every frame
+  const plan = lastPlan && lastPlan.key === key ? lastPlan.plan : buildNatPlan(lines, s, durationSec);
+  lastPlan = { key, plan };
   planCache.set(lines, { key, plan });
   return plan;
 }
@@ -93,10 +105,23 @@ function getLayout(plan: NatPlan, pi: number, p: NatPhrase, c: ScratchCtx, W: nu
 
 // ---- drawing ------------------------------------------------------------------------------------------
 
+const motionCache = new WeakMap<NatLayout, { key: string; m: NatWordMotion[] }>();
+
+function motionsFor(lay: NatLayout, s: NatlusSettings, line: number): NatWordMotion[] {
+  const key = `${s.seed}|${s.drift}|${line}`;
+  const hit = motionCache.get(lay);
+  if (hit && hit.key === key) return hit.m;
+  const m = natWordMotions(s.seed, line, lay.rows, s.drift);
+  motionCache.set(lay, { key, m });
+  return m;
+}
+
 function drawCluster(c: ScratchCtx, lay: NatLayout, p: NatPhrase, t: number, u: number, s: NatlusSettings, style: LyricStyleConfig, color: string, alpha: number): void {
   const mo = planeMotion(s, p.line, t - p.start);
   const k = u / 720;
   const stack = fontStack(style);
+  const motions = motionsFor(lay, s, p.line);
+  const slideAmt = s.entry === 'fade' ? 0 : Math.min(2, Math.max(0.35, s.drift / 100));
   c.save();
   c.translate(lay.cx + mo.dx * k, lay.cy + mo.dy * k);
   c.transform(1, 0, mo.shear, 1, 0, 0);
@@ -105,26 +130,62 @@ function drawCluster(c: ScratchCtx, lay: NatLayout, p: NatPhrase, t: number, u: 
   c.fillStyle = color;
   c.textAlign = 'left';
   c.textBaseline = 'alphabetic';
+  // layout px -> 720 p px (motion is specified at 720 p, the cluster is drawn scaled by fit)
+  const toLay = k / Math.max(1e-6, lay.fit);
   for (const b of lay.boxes) {
-    const w = b.word >= 0 ? p.words[b.word] : lay.wmWith >= 0 ? p.words[lay.wmWith] : null;
+    const wi = b.word >= 0 ? b.word : lay.wmWith;
+    const w = wi >= 0 ? p.words[wi] : null;
     if (!w) continue;
-    const a = wordIn(w, t, s.fadeMs) * alpha;
+    const m = motions[Math.min(motions.length - 1, Math.max(0, wi))];
+    const age = t - w.start;
+    if (age < 0) continue;
+    const a = entryAlpha(s.entry, m ? m.strobe : 0, age, s.fadeMs) * alpha;
     if (a <= 0.003) continue;
-    c.globalAlpha = a;
+    // glide since the word came in + the slide out from behind its edge
+    const extent = (m && m.ux !== 0 ? b.w : b.asc + b.desc) * lay.fit / k;
+    const along = m ? glideDistance(m.speed, age) + entryOffset(extent, age, slideAmt) : 0;
+    const ox = m ? m.ux * along * toLay : 0;
+    const oy = m ? m.uy * along * toLay : 0;
     c.font = `400 ${b.px.toFixed(2)}px ${stack}`;
-    const blur = (1 - a / Math.max(0.001, alpha)) * 6 * k;
-    const settle = 1 + 0.06 * (1 - a / Math.max(0.001, alpha));
-    if (blur > 0.25) c.filter = `blur(${blur.toFixed(2)}px)`;
-    if (settle !== 1) {
-      const cx = b.x + b.w / 2;
-      const cy = b.y - b.asc / 2;
+    // the edge the word slides out from (fixed where the glide alone would put its trailing side)
+    const behind = m ? -entryOffset(extent, age, slideAmt) * toLay : 0;
+    const clip = behind > 0.25 && m;
+    if (clip) {
+      const gx = m.ux * glideDistance(m.speed, age) * toLay;
+      const gy = m.uy * glideDistance(m.speed, age) * toLay;
+      const pad = b.px * 2;
+      let x0 = b.x + gx - pad;
+      let x1 = b.x + b.w + gx + pad;
+      let y0 = b.y - b.asc + gy - pad;
+      let y1 = b.y + b.desc + gy + pad;
+      if (m.ux > 0) x0 = b.x + gx;
+      else if (m.ux < 0) x1 = b.x + b.w + gx;
+      else if (m.uy > 0) y0 = b.y - b.asc + gy;
+      else y1 = b.y + b.desc + gy;
       c.save();
-      c.translate(cx, cy);
-      c.scale(settle, settle);
-      c.fillText(b.text, -b.w / 2, b.asc / 2);
-      c.restore();
-    } else c.fillText(b.text, b.x, b.y);
-    if (blur > 0.25) c.filter = 'none';
+      c.beginPath();
+      c.rect(x0, y0, x1 - x0, y1 - y0);
+      c.clip();
+    }
+    const split = b.word >= 0 && s.syllables ? syllableSplit(b.text, w.end - w.start) : 0;
+    const age2 = age - syllableDelay(w.end - w.start);
+    if (split > 0 && age2 < 0.2) {
+      const chars = Array.from(b.text);
+      const head = chars.slice(0, split).join('');
+      c.globalAlpha = a;
+      c.fillText(head, b.x + ox, b.y + oy);
+      if (age2 >= 0) {
+        const a2 = entryAlpha(s.entry === 'strobe' ? 'strobe' : s.entry, 0, age2, s.fadeMs) * alpha;
+        if (a2 > 0.003) {
+          c.globalAlpha = a2;
+          c.fillText(chars.slice(split).join(''), b.x + ox + c.measureText(head).width, b.y + oy);
+        }
+      }
+    } else {
+      c.globalAlpha = a;
+      c.fillText(b.text, b.x + ox, b.y + oy);
+    }
+    if (clip) c.restore();
   }
   c.restore();
   c.globalAlpha = 1;
@@ -198,7 +259,8 @@ export function renderNatlusFrame(i: NatlusFrameInput): void {
           ctx.globalAlpha = 1;
         }
       }
-      const soft = (s.softness / 100) * 0.9 * (u / 720);
+      // a full-frame blur filter is costly on phones: the softness is an export finish only
+      const soft = i.exporting ? (s.softness / 100) * 0.9 * (u / 720) : 0;
       if (soft > 0.2) ctx.filter = `blur(${soft.toFixed(2)}px)`;
       ctx.drawImage(layer.canvas, 0, 0);
       ctx.filter = 'none';
@@ -212,5 +274,6 @@ export function renderNatlusFrame(i: NatlusFrameInput): void {
     ctx.fillRect(0, 0, W, H);
     ctx.globalAlpha = 1;
   }
+  drawGrain(ctx, W, H, u, t, s.grain, s.seed);
   ctx.restore();
 }

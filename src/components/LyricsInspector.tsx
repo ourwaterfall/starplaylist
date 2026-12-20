@@ -1462,7 +1462,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               />
             )}
             {isOurplaylist && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
-            {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} />}
+            {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
             {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} />}
 
             {isRiri && (
@@ -2872,9 +2872,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {!isRiri && !isFx && !isOwnPanel && (
+            {((!isRiri && !isFx && !isOwnPanel) || isKenn) && (
             <>
-{/* 6. Fractal Warp (Alight Motion–style distortion) */}
+{/* 6. Fractal Warp (Alight Motion–style distortion; also on kenn v1 for its watery look) */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="fractal-warp-section">
               <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
                 <span>Fractal warp</span>

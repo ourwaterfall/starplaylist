@@ -21,13 +21,24 @@
  *    outline (the first 40 % of the letters solid, the rest outlined, IMMATURITY), plain, and the
  *    split: the giant word is cut through the middle by a band 11.7 % of the height opening over
  *    0.2 s, and the next line sits in the gap (SENSITIVE / "And Delicate Kinda Like a Tuberose").
- *  - Exits: a horizontal motion-blur smear over the last ~0.24 s of a scene (hard cut after), or a
- *    solid circle in the next background colour growing from the centre over ~0.17 s (ease-in).
- *  - Overlay: water on glass. Drops and drips only show where they cross the letters (refraction of
- *    a flat colour is invisible): they cut background-coloured holes and runs into the text. A few
- *    faint drips and scratch lines show on the background (the two-colour swap P + N - x), and the
- *    text has a slight refraction wobble.
+ *  - Exits: a hard cut, or a solid circle in the next background colour growing from the centre
+ *    over ~0.17 s (ease-in). (v1's motion-blur smear and rain-on-glass overlay were removed in v2 at
+ *    the user's request; the app's Fractal Warp now gives the watery distortion.)
  *  - Watermark "@Ken lyrics" (Onest bold, cap height ~18 px, baseline at 92.8 %) under plain giant words.
+ *
+ * v2 (re-measured on 30 fps bursts):
+ *  - Squeeze flash: on some cuts the first frame shows the new word in the giant face blown up past
+ *    the frame and squeezed to a narrow column of tall strokes ("IM" before "i'm", "scared" before
+ *    "scared my own ceiling"), then the scene proper.
+ *  - Script overlay: a red (#A60A05) monoline signature script copy of the word written across a
+ *    giant word, tilted up ~6 deg ("Scared" over SCARED), for the whole scene.
+ *  - Outline giant words fill by syllable like karaoke: all outlined for ~0.1 s, then the first part
+ *    solid, then only the last part solid (IMMA|TURITY).
+ *  - Circle wipes measured at 4 frames (~0.13-0.17 s).
+ *  - Lines are set in Coolvetica Rg (the user's font; Onest when it is not installed / uploaded).
+ *  - 35 two-colour palettes (deep dark + pale tint) plus custom colours.
+ *  - Long lines prefer the stacked / outline-caps karaoke / thin layouts (7-word lines in the
+ *    reference), short ones type on or scatter; the same layout rarely repeats back to back.
  *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
@@ -41,6 +52,8 @@ export type KennWatermarkMode = 'giant' | 'always' | 'off';
 
 export interface KennSettings {
   v: number;
+  /** Palette preset (or 'custom' = the two colours below). */
+  palette: KennPaletteId;
   /** The two colours: the background flips between them, the text is always the other one. */
   dark: string;
   light: string;
@@ -70,16 +83,23 @@ export interface KennSettings {
   stackChance: number;
   karaokeChance: number;
   thinChance: number;
-  /** Exit smear (horizontal motion blur). */
-  smear: boolean;
-  smearMs: number;
   /** Circle wipe between scenes. */
   circle: boolean;
   circleChance: number;
-  /** Rain / drips / scratches overlay amount (0 = off). */
-  rain: number;
   /** Refraction wobble of the text (0 = off). */
   wobble: number;
+  /** Squeeze flash on some cuts (the new word blown up into a narrow column for a frame). */
+  squeeze: boolean;
+  squeezeChance: number;
+  /** Red script copy written over giant words. */
+  script: boolean;
+  /** Auto: chance (0-100) that a giant word gets the script copy. */
+  scriptChance: number;
+  /** Comma separated words that always get the script copy. */
+  scriptWords: string;
+  scriptColor: string;
+  /** Film grain / dither (0 = off). */
+  grain: number;
   /** Watermark (blank = none). */
   wmText: string;
   wmMode: KennWatermarkMode;
@@ -88,10 +108,60 @@ export interface KennSettings {
   seed: number;
 }
 
-export const KENN_VERSION = 1;
+export const KENN_VERSION = 2;
+
+export interface KennPalette {
+  id: string;
+  label: string;
+  dark: string;
+  light: string;
+}
+
+/** Deep dark + pale tint pairs in the spirit of the reference's navy / ice blue (first = the reference). */
+export const KENN_PALETTES: KennPalette[] = [
+  { id: 'navy-ice', label: 'Navy / Ice', dark: '#000127', light: '#D3DDF2' },
+  { id: 'midnight-frost', label: 'Midnight / Frost', dark: '#0A0F2C', light: '#E4ECF7' },
+  { id: 'ink-paper', label: 'Ink / Paper', dark: '#0B0B0F', light: '#EDEBE4' },
+  { id: 'oxblood-blush', label: 'Oxblood / Blush', dark: '#2A0306', light: '#F3D9D6' },
+  { id: 'forest-mint', label: 'Forest / Mint', dark: '#03200F', light: '#D8F0E0' },
+  { id: 'aubergine-lilac', label: 'Aubergine / Lilac', dark: '#1E0A2E', light: '#E6DAF3' },
+  { id: 'cobalt-sky', label: 'Cobalt / Sky', dark: '#001A4D', light: '#CFE6FA' },
+  { id: 'espresso-cream', label: 'Espresso / Cream', dark: '#1F120A', light: '#F2E8D8' },
+  { id: 'abyss-seafoam', label: 'Abyss / Seafoam', dark: '#012A2C', light: '#D2F1EC' },
+  { id: 'charcoal-bone', label: 'Charcoal / Bone', dark: '#1A1A1A', light: '#E9E4DA' },
+  { id: 'plum-pink', label: 'Plum / Pink haze', dark: '#2B0A24', light: '#F6DCEB' },
+  { id: 'petrol-aqua', label: 'Petrol / Pale aqua', dark: '#06232F', light: '#D6EEF3' },
+  { id: 'moss-pistachio', label: 'Moss / Pistachio', dark: '#1C2410', light: '#E5EFCF' },
+  { id: 'burgundy-rose', label: 'Burgundy / Rose milk', dark: '#3A0814', light: '#F7E1E5' },
+  { id: 'indigo-periwinkle', label: 'Indigo / Periwinkle', dark: '#160B4A', light: '#DCDDFB' },
+  { id: 'slate-fog', label: 'Slate / Fog', dark: '#151C24', light: '#DDE3EA' },
+  { id: 'rust-peach', label: 'Rust night / Peach', dark: '#2C0E05', light: '#F9E2D2' },
+  { id: 'ocean-mist', label: 'Ocean / Mist', dark: '#002236', light: '#D9ECF5' },
+  { id: 'graphite-lemon', label: 'Graphite / Lemon', dark: '#141414', light: '#F4F1C9' },
+  { id: 'violet-lavender', label: 'Violet black / Lavender', dark: '#140726', light: '#E8E0FA' },
+  { id: 'pine-frost', label: 'Pine / Frost green', dark: '#0B1F17', light: '#E1F2EA' },
+  { id: 'navy-butter', label: 'Navy / Butter', dark: '#0A1433', light: '#F7EFCB' },
+  { id: 'cocoa-sand', label: 'Cocoa / Sand', dark: '#2A1A12', light: '#EEE1CC' },
+  { id: 'cherry-petal', label: 'Black cherry / Petal', dark: '#24030F', light: '#F5D6DF' },
+  { id: 'deepsea-icemint', label: 'Deep sea / Ice mint', dark: '#001C24', light: '#D5F5EE' },
+  { id: 'inkblue-bone', label: 'Ink blue / Bone', dark: '#0E1530', light: '#EEE8DC' },
+  { id: 'eggplant-mauve', label: 'Eggplant / Mauve mist', dark: '#2A1030', light: '#EDDDEB' },
+  { id: 'bottle-ivory', label: 'Bottle green / Ivory', dark: '#0D2A1C', light: '#F4F0E1' },
+  { id: 'storm-silver', label: 'Storm / Silver', dark: '#1B2130', light: '#E3E6EE' },
+  { id: 'garnet-shell', label: 'Garnet / Shell', dark: '#330A0A', light: '#F8E6DE' },
+  { id: 'electric-cyan', label: 'Electric navy / Pale cyan', dark: '#020B3A', light: '#D0F4FB' },
+  { id: 'obsidian-opal', label: 'Obsidian / Opal', dark: '#0C0C14', light: '#E4E9F2' },
+  { id: 'smoke-cream', label: 'Smoke purple / Cream', dark: '#1D1524', light: '#F1EADB' },
+  { id: 'olive-linen', label: 'Night olive / Linen', dark: '#1B1D0E', light: '#EFEBDD' },
+  { id: 'royal-cloud', label: 'Royal / Cloud', dark: '#0C1A6B', light: '#E8EEFB' },
+  { id: 'teal-sand', label: 'Deep teal / Sand', dark: '#062B2B', light: '#F1E6D2' },
+];
+
+export type KennPaletteId = string;
 
 export const KENN_DEFAULTS: KennSettings = {
   v: KENN_VERSION,
+  palette: 'navy-ice',
   dark: '#000127',
   light: '#D3DDF2',
   startLight: true,
@@ -108,14 +178,18 @@ export const KENN_DEFAULTS: KennSettings = {
   splitChance: 55,
   scatterChance: 22,
   stackChance: 22,
-  karaokeChance: 12,
-  thinChance: 8,
-  smear: true,
-  smearMs: 240,
+  karaokeChance: 18,
+  thinChance: 12,
   circle: true,
   circleChance: 25,
-  rain: 60,
-  wobble: 35,
+  wobble: 0,
+  squeeze: true,
+  squeezeChance: 16,
+  script: true,
+  scriptChance: 30,
+  scriptWords: '',
+  scriptColor: '#A60A05',
+  grain: 12,
   wmText: '@Ken lyrics',
   wmMode: 'giant',
   wmSize: 100,
@@ -141,10 +215,16 @@ function bool(v: unknown, d: boolean): boolean {
 export function kennSettings(style: Pick<LyricStyleConfig, 'kenn'> | null | undefined): KennSettings {
   const r = (style?.kenn && typeof style.kenn === 'object' ? style.kenn : {}) as Record<string, unknown>;
   const D = KENN_DEFAULTS;
+  // palette: a known preset id; an older save with its own colours becomes 'custom'
+  const known = typeof r.palette === 'string' && (r.palette === 'custom' || KENN_PALETTES.some((p) => p.id === r.palette));
+  const ownColours = (typeof r.dark === 'string' && hex(r.dark, D.dark) !== D.dark) || (typeof r.light === 'string' && hex(r.light, D.light) !== D.light);
+  const palette = known ? (r.palette as string) : ownColours ? 'custom' : D.palette;
+  const preset = KENN_PALETTES.find((p) => p.id === palette);
   return {
     v: KENN_VERSION,
-    dark: hex(r.dark, D.dark),
-    light: hex(r.light, D.light),
+    palette,
+    dark: preset ? preset.dark : hex(r.dark, D.dark),
+    light: preset ? preset.light : hex(r.light, D.light),
     startLight: bool(r.startLight, D.startLight),
     flip: pick(r.flip, ['word', 'scene', 'off'] as const, D.flip),
     textSize: num(r.textSize, 40, 200, D.textSize),
@@ -161,12 +241,16 @@ export function kennSettings(style: Pick<LyricStyleConfig, 'kenn'> | null | unde
     stackChance: num(r.stackChance, 0, 100, D.stackChance),
     karaokeChance: num(r.karaokeChance, 0, 100, D.karaokeChance),
     thinChance: num(r.thinChance, 0, 100, D.thinChance),
-    smear: bool(r.smear, D.smear),
-    smearMs: num(r.smearMs, 60, 800, D.smearMs),
     circle: bool(r.circle, D.circle),
     circleChance: num(r.circleChance, 0, 100, D.circleChance),
-    rain: num(r.rain, 0, 100, D.rain),
     wobble: num(r.wobble, 0, 100, D.wobble),
+    squeeze: bool(r.squeeze, D.squeeze),
+    squeezeChance: num(r.squeezeChance, 0, 100, D.squeezeChance),
+    script: bool(r.script, D.script),
+    scriptChance: num(r.scriptChance, 0, 100, D.scriptChance),
+    scriptWords: typeof r.scriptWords === 'string' ? r.scriptWords.slice(0, 400) : D.scriptWords,
+    scriptColor: hex(r.scriptColor, D.scriptColor),
+    grain: num(r.grain, 0, 100, D.grain),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
     wmMode: pick(r.wmMode, ['giant', 'always', 'off'] as const, D.wmMode),
     wmSize: num(r.wmSize, 40, 250, D.wmSize),
@@ -311,7 +395,7 @@ function isAllCaps(text: string): boolean {
 
 export type KennKind = 'giant' | 'build' | 'scatter' | 'stack' | 'karaoke' | 'thin';
 export type KennGiantFx = 'plain' | 'echo' | 'build' | 'outline';
-export type KennExit = 'smear' | 'circle' | 'cut';
+export type KennExit = 'circle' | 'cut';
 
 export interface KennScene {
   kind: KennKind;
@@ -330,6 +414,10 @@ export interface KennScene {
   rows: number[];
   /** Index of the source lyric line. */
   line: number;
+  /** Squeeze flash on the first frame. */
+  squeeze: boolean;
+  /** Red script copy over a giant word. */
+  script: boolean;
 }
 
 export interface KennPlan {
@@ -467,17 +555,33 @@ function giantFxFor(seg: Segment, idx: number, prev: KennGiantFx | null, s: Kenn
   return weighted[Math.floor(hash01(s.seed, idx, 23) * weighted.length)] ?? 'plain';
 }
 
-function smallKind(seg: Segment, idx: number, s: KennSettings): KennKind {
+/**
+ * Small-line layout: the chances are weights, tilted by the line length the way the reference uses
+ * them (7-word lines stack / karaoke / thin; 2-5 word lines type on or scatter), never the same
+ * layout twice in a row when another one fits.
+ */
+function smallKind(seg: Segment, idx: number, s: KennSettings, prev: KennKind | null): KennKind {
   const n = seg.words.length;
   if (n <= 1) return 'build';
-  const r = hash01(s.seed, idx, 31) * 100;
-  let acc = 0;
   const longest = Math.max(...seg.words.map((w) => letters(w.text)));
-  if (n <= 7 && longest <= 8 && r < (acc += s.scatterChance)) return 'scatter';
-  if (n >= 4 && r < (acc += s.stackChance)) return 'stack';
-  if (n >= 3 && r < (acc += s.karaokeChance)) return 'karaoke';
-  if (r < (acc += s.thinChance)) return 'thin';
-  return 'build';
+  const long = n >= 6;
+  const opts: Array<[KennKind, number]> = [];
+  if (n <= 7 && longest <= 8) opts.push(['scatter', s.scatterChance * (long ? 0.35 : 1.3)]);
+  if (n >= 4) opts.push(['stack', s.stackChance * (long ? 1.6 : 0.6)]);
+  if (n >= 3) opts.push(['karaoke', s.karaokeChance * (long ? 1.7 : n >= 4 ? 0.8 : 0.4)]);
+  opts.push(['thin', s.thinChance * (long ? 1.3 : 0.8)]);
+  const fx = opts.reduce((a, [, w]) => a + w, 0);
+  // plain type-on keeps the rest of the share (less of it on long lines)
+  opts.push(['build', Math.max(0, 100 - fx) * (long ? 0.45 : 1)]);
+  const pool = prev ? opts.filter(([k, w]) => k !== prev && w > 0) : opts.filter(([, w]) => w > 0);
+  const use = pool.length ? pool : opts;
+  const total = use.reduce((a, [, w]) => a + w, 0);
+  if (total <= 0) return 'build';
+  let r = hash01(s.seed, idx, 31) * total;
+  for (const [k, w] of use) {
+    if ((r -= w) < 0) return k;
+  }
+  return use[use.length - 1][0];
 }
 
 /** Builds the scene plan (pure). Lines are the on-screen lines (already split to at most ~6 words). */
@@ -522,10 +626,13 @@ export function buildKennPlan(lines: LyricLine[], s: KennSettings): KennPlan {
         exit: 'cut',
         rows: [],
         line: seg.line,
+        squeeze: false,
+        script: false,
       });
       if (canSplit) i++;
     } else {
-      const kind = smallKind(seg, i, s);
+      const prevKind = scenes.length ? scenes[scenes.length - 1].kind : null;
+      const kind = smallKind(seg, i, s, prevKind === 'giant' ? null : prevKind);
       scenes.push({
         kind,
         words: seg.words,
@@ -537,6 +644,8 @@ export function buildKennPlan(lines: LyricLine[], s: KennSettings): KennPlan {
         exit: 'cut',
         rows: kind === 'stack' ? stackRowsBalanced(seg.words.map((w) => w.text)) : [seg.words.length],
         line: seg.line,
+        squeeze: false,
+        script: false,
       });
     }
   }
@@ -559,7 +668,14 @@ export function buildKennPlan(lines: LyricLine[], s: KennSettings): KennPlan {
     sc.end = next ? Math.max(sc.start + 0.05, Math.min(next.start, hold)) : hold;
     const adjoining = next && next.start - sc.end < 0.05;
     if (s.circle && s.flip !== 'off' && adjoining && i > 0 && hash01(s.seed, i, 53) * 100 < s.circleChance) sc.exit = 'circle';
-    else sc.exit = s.smear ? 'smear' : 'cut';
+    else sc.exit = 'cut';
+    // squeeze flash on some cuts into a new scene
+    sc.squeeze = s.squeeze && i > 0 && hash01(s.seed, i, 61) * 100 < s.squeezeChance;
+    // script copy over giant words (listed, else a seeded share)
+    if (s.script && sc.kind === 'giant' && sc.fx !== 'echo' && !sc.companion) {
+      const listed = scriptListed(sc.words, s.scriptWords);
+      sc.script = listed || (!s.scriptWords.trim() && hash01(s.seed, i, 67) * 100 < s.scriptChance);
+    }
   }
 
   // background flips
@@ -613,6 +729,49 @@ export function kennSceneIndexAt(plan: KennPlan, t: number): number {
   return t < sc[found].end ? found : -1;
 }
 
+function scriptListed(words: KennWord[], raw: string): boolean {
+  const list = giantList(raw);
+  if (!list.length) return false;
+  const b = words.map((w) => bare(w.text));
+  return list.some((p) => p.length <= b.length && p.every((x, k) => b[k] === x));
+}
+
+/** Squeeze flash: how long it shows at a scene's start (one frame at 30 fps). */
+export const KENN_SQUEEZE_SEC = 1.15 / 30;
+/** Squeeze flash: cap height (fraction of the height, past the frame) and horizontal squeeze. */
+export const KENN_SQUEEZE_CAP = 1.32;
+export const KENN_SQUEEZE_SX = 0.3;
+
+/** Squeeze flash on at t for this scene? */
+export function squeezeOn(sc: Pick<KennScene, 'squeeze' | 'start' | 'end'>, t: number): boolean {
+  return sc.squeeze && t >= sc.start && t < Math.min(sc.end, sc.start + KENN_SQUEEZE_SEC);
+}
+
+/** Script overlay geometry (fractions of the frame), measured on "Scared" over SCARED. */
+export const KENN_SCRIPT = { cx: 0.515, cy: 0.47, width: 0.42, tiltDeg: -6 };
+
+/**
+ * Outline giant words fill like karaoke: everything outlined for the first 0.1 s, then one chunk solid
+ * at a time (a multi-word giant: the word being sung; one word: its first ~40 % of the letters, then the rest).
+ * Returns [from, to) letter indexes of the solid chunk, or null while all are outlined.
+ */
+export function outlineChunk(sc: Pick<KennScene, 'words' | 'start'>, t: number, text: string): [number, number] | null {
+  const n = Array.from(text).length;
+  if (t < sc.start + 0.1) return null;
+  if (sc.words.length > 1) {
+    const cur = Math.max(0, currentWord(sc, t));
+    const parts = text.split(' ');
+    let from = 0;
+    for (let k = 0; k < Math.min(cur, parts.length - 1); k++) from += Array.from(parts[k]).length + 1;
+    const len = Array.from(parts[Math.min(cur, parts.length - 1)] ?? '').length;
+    return [from, Math.min(n, from + len)];
+  }
+  const w = sc.words[0];
+  const solid = Math.max(1, Math.round(n * KENN_OUTLINE_SOLID));
+  const half = w.start + Math.max(0.3, (w.end - w.start) * 0.5);
+  return t < half ? [0, solid] : [solid, n];
+}
+
 // ---- Timing curves ------------------------------------------------------------------------------
 
 export function clamp01(x: number): number {
@@ -624,14 +783,6 @@ export function easeOutCubic(x: number): number {
 export function easeInQuad(x: number): number {
   const c = clamp01(x);
   return c * c;
-}
-
-/** Smear progress 0..1 over the scene's last smearMs (0 = not smearing). */
-export function smearProgress(sc: Pick<KennScene, 'start' | 'end' | 'exit'>, t: number, smearMs: number): number {
-  if (sc.exit !== 'smear' && sc.exit !== 'circle') return 0;
-  const len = Math.min(smearMs / 1000, Math.max(0, (sc.end - sc.start) * 0.45));
-  if (len <= 0) return 0;
-  return clamp01((t - (sc.end - len)) / len);
 }
 
 /** Circle wipe radius as a fraction of the half-diagonal (0 = none, 1 = covers the frame). */
@@ -700,86 +851,4 @@ export function kennWatermarkOn(s: Pick<KennSettings, 'wmText' | 'wmMode'>, sc: 
   if (!s.wmText.trim() || s.wmMode === 'off') return false;
   if (s.wmMode === 'always') return true;
   return Boolean(sc && sc.kind === 'giant' && sc.fx === 'plain' && !sc.companion);
-}
-
-/** The two-colour swap used by the rain overlay: difference with `diff`, then add `add` (per channel P + N - x). */
-export function swapOps(dark: string, light: string): { diff: [number, number, number]; add: [number, number, number] } {
-  const p = [1, 3, 5].map((k) => parseInt(dark.slice(k, k + 2), 16));
-  const q = [1, 3, 5].map((k) => parseInt(light.slice(k, k + 2), 16));
-  const sum = p.map((v, i) => v + q[i]);
-  return {
-    diff: sum.map((v) => Math.min(255, v)) as [number, number, number],
-    add: sum.map((v) => Math.max(0, v - 255)) as [number, number, number],
-  };
-}
-
-// ---- Rain overlay (deterministic particles) ------------------------------------------------------
-
-export interface KennDrop {
-  x: number; // fraction of width
-  y: number; // fraction of height
-  r: number; // px at 720 p
-  a: number; // 0..1 strength
-}
-export interface KennDrip {
-  x: number;
-  y0: number;
-  len: number; // fraction of height
-  w: number; // px at 720 p
-  phase: number;
-  a: number;
-}
-
-const DROP_SLOT = 0.1;
-const DRIP_SLOT = 0.35;
-
-/** Drops on screen at t (fractions of the frame). `amount` 0-100. */
-export function kennDrops(seed: number, t: number, amount: number): KennDrop[] {
-  if (amount <= 0) return [];
-  const out: KennDrop[] = [];
-  const per = (amount / 100) * 9;
-  const now = Math.floor(t / DROP_SLOT);
-  for (let slot = now - 32; slot <= now; slot++) {
-    const k = Math.floor(per + hash01(seed, slot, 101));
-    for (let j = 0; j < k; j++) {
-      const birth = (slot + hash01(seed, slot, 200 + j)) * DROP_SLOT;
-      const life = 1.2 + 2.0 * hash01(seed, slot, 300 + j);
-      const age = t - birth;
-      if (age < 0 || age > life) continue;
-      const slide = hash01(seed, slot, 400 + j) < 0.35 ? 0.05 * age * hash01(seed, slot, 450 + j) : 0;
-      out.push({
-        x: hash01(seed, slot, 500 + j),
-        y: hash01(seed, slot, 600 + j) + slide,
-        r: 1.8 + 4.2 * hash01(seed, slot, 700 + j) ** 2,
-        a: 0.55 + 0.45 * hash01(seed, slot, 800 + j),
-      });
-    }
-  }
-  return out;
-}
-
-/** Thin wiggly drips at t. */
-export function kennDrips(seed: number, t: number, amount: number): KennDrip[] {
-  if (amount <= 0) return [];
-  const out: KennDrip[] = [];
-  const per = (amount / 100) * 1.1;
-  const now = Math.floor(t / DRIP_SLOT);
-  for (let slot = now - 6; slot <= now; slot++) {
-    const k = Math.floor(per + hash01(seed, slot, 901));
-    for (let j = 0; j < k; j++) {
-      const birth = (slot + hash01(seed, slot, 910 + j)) * DRIP_SLOT;
-      const life = 0.5 + 1.3 * hash01(seed, slot, 920 + j);
-      const age = t - birth;
-      if (age < 0 || age > life) continue;
-      out.push({
-        x: hash01(seed, slot, 930 + j),
-        y0: -0.05 + 0.8 * hash01(seed, slot, 940 + j) + 0.08 * age,
-        len: 0.06 + 0.22 * hash01(seed, slot, 950 + j),
-        w: 0.8 + 1.1 * hash01(seed, slot, 960 + j),
-        phase: hash01(seed, slot, 970 + j) * 6.283,
-        a: 0.5 + 0.5 * hash01(seed, slot, 980 + j),
-      });
-    }
-  }
-  return out;
 }
