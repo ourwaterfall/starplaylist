@@ -3,8 +3,18 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
-createRoot(document.getElementById('root')!).render(
-  <ErrorBoundary>
-    <App />
-  </ErrorBoundary>
-);
+const root = createRoot(document.getElementById('root')!);
+
+// Dev-only style library harness: `import.meta.env.MODE` is fixed at build time, so a normal
+// (production) build drops this branch and the harness entirely.
+if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'style-library') {
+  document.documentElement.setAttribute('data-theme', new URLSearchParams(location.search).get('theme') || 'amber');
+  document.documentElement.classList.add('dark');
+  void import('./harness/StyleLibraryHarness').then(({ StyleLibraryHarness }) => root.render(<StyleLibraryHarness />));
+} else {
+  root.render(
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  );
+}

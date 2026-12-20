@@ -1,0 +1,375 @@
+/**
+ * Style library: every video style, grouped into families of similar looks.
+ *
+ * This is the ONE place that says which family a style belongs to, in which order the families
+ * and their versions are shown, and which example lyrics show the style off. The Style tab's
+ * grouped picker and the full Style library both read it.
+ *
+ * Adding a new style: add its preset to ANIMATION_STYLES (data/presets.ts) and add one entry to
+ * the matching family's `styles` below (or a new family). The registry test fails until every
+ * preset sits in exactly one family.
+ *
+ * Pure data + pure helpers (no DOM), so it can be unit tested.
+ */
+import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
+import { ANIMATION_STYLES, type StylePreset } from './presets';
+
+export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'ourplaylist' | 'ilham' | 'riri';
+
+export interface StyleLibraryEntry {
+  id: LyricAnimationStyle;
+  /** Short version tag shown on the card ("v1", "v2", "Box"). */
+  version: string;
+  /** One or two plain sentences: what the style does on screen. */
+  description: string;
+  /** A few look words, also used by the library search. */
+  tags: string[];
+}
+
+export interface StyleFamily {
+  id: StyleFamilyId;
+  name: string;
+  /** One line under the family heading: the look these styles share. */
+  tagline: string;
+  /** Example lyrics used for this family's previews (see STYLE_EXAMPLES). */
+  exampleId: StyleExampleId;
+  /** Versions in the order they are shown (oldest first). */
+  styles: StyleLibraryEntry[];
+}
+
+/**
+ * Families in display order. Neighbouring families look alike too (bold type -> poster type ->
+ * floating words -> clips -> photo / glow -> CD player / glow), so similar looks stay close.
+ */
+export const STYLE_FAMILIES: StyleFamily[] = [
+  {
+    id: 'primo',
+    name: 'Primo',
+    tagline: 'Bold kinetic type, punch words and black / white invert',
+    exampleId: 'neon',
+    styles: [
+      {
+        id: 'editorial',
+        version: 'v1',
+        description: 'Big stacked Fraunces serif words with a metallic sheen; the whole line inverts on the beat.',
+        tags: ['serif', 'editorial', 'invert', 'solid colour'],
+      },
+      {
+        id: 'kinetic-flip',
+        version: 'v2',
+        description: 'Small Coolvetica verse lines that flip into huge uppercase punch words, word by word.',
+        tags: ['kinetic', 'uppercase', 'punch words', 'solid colour'],
+      },
+      {
+        id: 'boxed-narrow',
+        version: 'Box',
+        description: 'Brat-style Arial Narrow sized to fill a box, with motion blur and black / white flips.',
+        tags: ['narrow', 'brat', 'motion blur', 'invert'],
+      },
+    ],
+  },
+  {
+    id: 'kenn',
+    name: 'kenn',
+    tagline: 'Giant poster words over lines that type on',
+    exampleId: 'poster',
+    styles: [
+      {
+        id: 'kenn-v1',
+        version: 'v1',
+        description:
+          'Navy / ice-blue colours flipping every word, grotesk lines typing on, giant League Gothic words with echo, build, outline and split, smear cuts and rain on glass.',
+        tags: ['poster', 'giant words', 'two colour', 'rain'],
+      },
+    ],
+  },
+  {
+    id: 'natlusmd',
+    name: 'natlusmd',
+    tagline: 'Floating word clusters on a two-colour plane',
+    exampleId: 'drift',
+    styles: [
+      {
+        id: 'natlusmd-v1',
+        version: 'v1',
+        description:
+          'Arial Narrow words fade in one by one in loose clusters; the background flips colour every phrase on a slowly drifting plane with blurred echoes at the edges.',
+        tags: ['floating', 'clusters', 'two colour', 'minimal'],
+      },
+    ],
+  },
+  {
+    id: 'ourplaylist',
+    name: 'ourplaylist',
+    tagline: 'Black & white clips, white flashes and word type',
+    exampleId: 'flash',
+    styles: [
+      {
+        id: 'ourplaylist-v1',
+        version: 'v1',
+        description:
+          'Your black & white clips switch on every line, a white flash with a huge first word opens each line, then white Arial Narrow words type on.',
+        tags: ['clips', 'black & white', 'flash', 'video'],
+      },
+    ],
+  },
+  {
+    id: 'ilham',
+    name: 'ilham',
+    tagline: 'Night photos and glowing serif lyrics with fractal light',
+    exampleId: 'night',
+    styles: [
+      {
+        id: 'ilham-v1',
+        version: 'v1',
+        description: 'Night-city photos or video with zoom-bounce cuts; small Arial words blur in. 4:3.',
+        tags: ['photos', 'video', 'night', 'zoom cuts'],
+      },
+      {
+        id: 'ilham-v1-glow',
+        version: 'v1 glow',
+        description: 'Serif capitals that slowly spread apart, a glowing colour second row and fractal ridges.',
+        tags: ['glow', 'serif', 'fractal', 'cinematic'],
+      },
+      {
+        id: 'ilham-v2',
+        version: 'v2',
+        description: 'Colour-cycling glowing lyrics over a huge copy, with HUD, particles, zoom and wave warp. 1:1.',
+        tags: ['glow', 'colour cycle', 'particles', 'square'],
+      },
+    ],
+  },
+  {
+    id: 'riri',
+    name: 'riri',
+    tagline: 'CD player with your photo, and navy serif with ridges',
+    exampleId: 'disc',
+    styles: [
+      {
+        id: 'riri-v1',
+        version: 'v1',
+        description: 'A clear CD player with your photo on the spinning disc, a moving camera and Arial Narrow lyrics.',
+        tags: ['cd player', 'photo', 'disc', 'camera'],
+      },
+      {
+        id: 'riri-v2',
+        version: 'v2',
+        description: 'Navy gradient with white serif lyrics over a huge expanding copy and fractal ridges. 1:1.',
+        tags: ['serif', 'navy', 'fractal', 'square'],
+      },
+    ],
+  },
+];
+
+// ---------------------------------------------------------------------------------------------
+// Lookups
+
+export interface StyleLibraryItem extends StyleLibraryEntry {
+  family: StyleFamily;
+  preset: StylePreset;
+  /** Card title, e.g. "Primo v2" (the preset's own label). */
+  label: string;
+  aspectRatio: AspectRatio;
+}
+
+function presetFor(id: LyricAnimationStyle): StylePreset | undefined {
+  return ANIMATION_STYLES.find((p) => p.id === id);
+}
+
+/** Every library style in display order (families in order, versions in order). */
+export function libraryItems(): StyleLibraryItem[] {
+  const out: StyleLibraryItem[] = [];
+  for (const family of STYLE_FAMILIES) {
+    for (const entry of family.styles) {
+      const preset = presetFor(entry.id);
+      if (!preset) continue;
+      out.push({
+        ...entry,
+        family,
+        preset,
+        label: preset.label,
+        aspectRatio: (preset.patch.aspectRatio as AspectRatio | undefined) ?? '16:9',
+      });
+    }
+  }
+  return out;
+}
+
+export function familyOf(id: LyricAnimationStyle): StyleFamily | undefined {
+  return STYLE_FAMILIES.find((f) => f.styles.some((s) => s.id === id));
+}
+
+export function libraryItem(id: LyricAnimationStyle): StyleLibraryItem | undefined {
+  return libraryItems().find((i) => i.id === id);
+}
+
+/**
+ * Presets no family lists yet (a style just added to ANIMATION_STYLES). The pickers show them in
+ * an "Other" group so a new style is never hidden; the registry test keeps this list empty.
+ */
+export function ungroupedPresets(): StylePreset[] {
+  const listed = new Set(STYLE_FAMILIES.flatMap((f) => f.styles.map((s) => s.id)));
+  return ANIMATION_STYLES.filter((p) => !listed.has(p.id));
+}
+
+/** Case-insensitive search over name, family, version, description and tags. */
+export function matchesLibraryQuery(item: StyleLibraryItem, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const hay = [item.label, item.family.name, item.family.tagline, item.version, item.description, ...item.tags]
+    .join(' ')
+    .toLowerCase();
+  return q.split(/\s+/).every((part) => hay.includes(part));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Example lyrics (original lines written for the library, not from any song)
+
+export type StyleExampleId = 'neon' | 'poster' | 'drift' | 'flash' | 'night' | 'disc';
+
+export interface StyleExample {
+  title: string;
+  artist: string;
+  /** Lines in order. A word ending in "~" is held (sung longer); the "~" is not shown. */
+  lines: string[];
+}
+
+export const STYLE_EXAMPLES: Record<StyleExampleId, StyleExample> = {
+  neon: {
+    title: 'Neon Heartbeat',
+    artist: 'Example',
+    lines: [
+      'we light it up tonight',
+      'turn the city GOLD~',
+      'every heartbeat louder now',
+      'never letting GO~',
+      'hands up to the neon sky',
+      'we were born to SHINE~',
+    ],
+  },
+  poster: {
+    title: 'Paper Planes',
+    artist: 'Example',
+    lines: [
+      'i wrote your name in capitals',
+      'on every wall in TOWN~',
+      'you said the sky was overrated',
+      'so we never came DOWN~',
+      'paper planes and borrowed time',
+      'we fly until it BREAKS~',
+    ],
+  },
+  drift: {
+    title: 'Slow Orbit',
+    artist: 'Example',
+    lines: [
+      'quiet rooms and open windows',
+      'drifting where the light~ goes',
+      'say it soft and say it slow',
+      'every word a falling star~',
+      'we stay here in the afterglow',
+      'floating where we are~',
+    ],
+  },
+  flash: {
+    title: 'Polaroid Summer',
+    artist: 'Example',
+    lines: [
+      'flash goes off and we are frozen',
+      'black and white and seventeen',
+      'running down the empty highway',
+      'louder than we have ever been~',
+      'keep this moment, keep it golden',
+      'nothing ever felt so real~',
+    ],
+  },
+  night: {
+    title: 'City Lights',
+    artist: 'Example',
+    lines: [
+      'midnight on the boulevard',
+      'CITY LIGHTS~',
+      'your shadow dancing next to mine',
+      'we were made for this~',
+      'stay until the morning breaks',
+      'FOREVER~',
+    ],
+  },
+  disc: {
+    title: 'Spin It Back',
+    artist: 'Example',
+    lines: [
+      'press play on the memory',
+      'spin it back again~',
+      'every song i ever loved',
+      'sounds like you somehow~',
+      'round and round the silver ring',
+      'never let it end~',
+    ],
+  },
+};
+
+export interface ExampleTiming {
+  /** Seconds before the first word. */
+  leadIn?: number;
+  /** Seconds per normal word. */
+  wordSec?: number;
+  /** Extra seconds a held ("~") word lasts. */
+  holdSec?: number;
+  /** Silence between lines. */
+  gapSec?: number;
+  /** Use only the first N lines. */
+  maxLines?: number;
+}
+
+/**
+ * Turns an example into timed lyric lines (fake but musical timings: steady words, held words
+ * longer, a short breath between lines). Deterministic, so a card always loops the same way.
+ */
+export function buildExampleLyrics(
+  example: StyleExample,
+  timing: ExampleTiming = {}
+): { lyrics: LyricLine[]; durationSec: number } {
+  const leadIn = timing.leadIn ?? 0.4;
+  const wordSec = timing.wordSec ?? 0.34;
+  const holdSec = timing.holdSec ?? 0.7;
+  const gapSec = timing.gapSec ?? 0.45;
+  const lines = example.lines.slice(0, timing.maxLines ?? example.lines.length);
+  let t = leadIn;
+  const lyrics: LyricLine[] = lines.map((raw, li) => {
+    const tokens = raw.split(/\s+/).filter(Boolean);
+    const lineStart = t;
+    const words = tokens.map((tok) => {
+      const held = tok.endsWith('~');
+      const text = held ? tok.slice(0, -1) : tok;
+      const start = t;
+      const end = start + wordSec * (text.length > 7 ? 1.25 : 1) + (held ? holdSec : 0);
+      t = end;
+      return { text, start: round3(start), end: round3(end) };
+    });
+    const line: LyricLine = {
+      id: `example_${li}`,
+      text: words.map((w) => w.text).join(' '),
+      start: round3(lineStart),
+      end: round3(t),
+      words,
+    };
+    t += gapSec;
+    return line;
+  });
+  return { lyrics, durationSec: round3(t + 0.6) };
+}
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+/** Short loop for a library card (the first lines) and the longer full example (every line). */
+export function exampleForStyle(id: LyricAnimationStyle, length: 'card' | 'full') {
+  const family = familyOf(id);
+  const example = STYLE_EXAMPLES[family?.exampleId ?? 'neon'];
+  return {
+    example,
+    ...buildExampleLyrics(example, length === 'card' ? { maxLines: 2, leadIn: 0.15, gapSec: 0.25 } : { leadIn: 0.6, wordSec: 0.4, holdSec: 0.85, gapSec: 0.6 }),
+  };
+}
