@@ -35,9 +35,9 @@ import {
   v1Particles,
   v1TopWordLook,
   v1Tracking,
+  ilhamV2TextMotion,
   ilhamV2Tracking,
   projectBounce,
-  v2BouncePose,
   type V2BouncePose,
   v2Homography,
   v2Pose,
@@ -65,7 +65,6 @@ import {
   ilhamV2FlashMix,
   ilhamV2Inverted,
   ilhamV2WordLand,
-  ilhamV2Zoom,
 } from './ilhamV2';
 import {
   RIRI_V2_BIG_SCALE,
@@ -912,7 +911,10 @@ function renderStacked(
   const bigFont = `${ownWeight || custom ? 400 : 600} ${bigPx}px ${fontStack}`;
   const age = t - phraseStart;
   // ilham v2: hold ~0.3 s, then an eased expand (~1.1 s) that stops; riri v2 keeps its linear creep
-  const ls = (il2 ? ilhamV2Tracking(age, s.expand) : ririV2Tracking(age, s.expand)) * px;
+  const flashPhrase = il2 && ilhamV2Inverted(phraseIndex, s.invertEvery);
+  // ilham v2: every transform of the lyrics comes from one place (identity at the defaults)
+  const mot = il2 ? ilhamV2TextMotion(s, t, age, flashPhrase) : null;
+  const ls = (mot ? mot.tracking : ririV2Tracking(age, s.expand)) * px;
   // wrap once per phrase (stable rows, never re-wraps mid-phrase)
   const life = Number.isFinite(timeLeft) ? age + Math.max(0, timeLeft) : age + 3;
   const lsEnd = (il2 ? ilhamV2Tracking(life, s.expand) : ririV2Tracking(Math.min(life, 1.5), s.expand)) * px;
@@ -929,9 +931,10 @@ function renderStacked(
   const vPos = (style.verticalPosition ?? 50) / 50;
   const cy = H * 0.5 * vPos;
   const cx = W / 2;
-  // ilham v2: the big copy (~2.6x) creeps bigger through the phrase, faster than the front zoom
-  const SC = il2 ? 2.55 * (1 + 0.05 * Math.min(Math.max(0, age), 4)) : RIRI_V2_BIG_SCALE;
-  const flashPhrase = il2 && ilhamV2Inverted(phraseIndex, s.invertEvery);
+  // ilham v2: the big copy (~2.6x) creeps bigger through the phrase, faster than the front zoom.
+  // The creep belongs to the Zoom slider (50 = the reference creep), so Zoom 0 (the default) keeps
+  // the big letters as still as the front ones.
+  const SC = mot ? 2.55 * mot.bigCreep : RIRI_V2_BIG_SCALE;
   // 0..1 eased white flash (was a hard cut at ILHAM_V2_FLASH_AT)
   const fm = il2 ? ilhamV2FlashMix(age, timeLeft, flashPhrase) : 0;
   const phraseAccent = rgb(il2 ? ilhamV2Accent(phraseIndex, s.palette, s.accentColor, s.textColors, s.colorOrder) : s.accentColor);
@@ -941,7 +944,7 @@ function renderStacked(
   const grey = mixRgb(textC, BLACK, 0.45);
   const accent = phraseAccent;
   const exitAlpha = fxFadeOutAlpha(timeLeft, s.fadeOut);
-  const zoom = il2 ? ilhamV2Zoom(age, phraseIndex, s.zoom, flashPhrase) : 1;
+  const zoom = mot ? mot.zoom : 1;
   const box: Box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
   const bigBox: Box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
 
@@ -1075,8 +1078,8 @@ function renderStacked(
 
   // ilham v2 seam tears: along a jagged seam the letters on one side slip by a couple of pixels
   // (the references' broken "ÉTERNEL" / "LUNGS" strokes). Driven by the Warp slider.
-  if (il2 && s.warp > 0 && fbox.right > fbox.left) {
-    const k = clamp01(s.warp / 100) * 2;
+  if (mot && mot.warp > 0 && fbox.right > fbox.left) {
+    const k = clamp01(mot.warp / 100) * 2;
     const zpx = px * zoom;
     const x0 = Math.max(0, Math.floor(fbox.left - zpx * 0.5));
     const y0 = Math.max(0, Math.floor(fbox.top - zpx * 0.5));
@@ -1123,8 +1126,8 @@ function renderStacked(
   // ilham v2 bounce: the front lyrics (text + glow) bob, sway side to side, tilt and roll together
   // around the block centre (v2BouncePose; eased in from rest, smooth on the media clock).
   let outBox = fbox;
-  if (il2 && s.bounce > 0 && fbox.right > fbox.left) {
-    const pose = v2BouncePose(t, s.bounce, s.speed);
+  if (mot && s.bounce > 0 && fbox.right > fbox.left) {
+    const pose = mot.pose;
     if (pose.tx || pose.ty || pose.rotX || pose.rotY || pose.rotZ || pose.scale !== 1) {
       const pcx = (fbox.left + fbox.right) / 2;
       const pcy = (fbox.top + fbox.bottom) / 2;

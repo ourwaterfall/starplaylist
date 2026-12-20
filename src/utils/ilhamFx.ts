@@ -15,7 +15,8 @@
  *  - Words land with the colour fade (measured frame by frame): a top-row word lands in the accent
  *    colour and turns white in ~0.2 s; a bottom-row word lands deep and saturated, is full colour
  *    after ~0.1 s and keeps warming for ~0.4 s.
- *  - The block floats: a vertical bob (period 0.835 s, ±9.7 px at 720p), a sideways drift
+ *  - The block can float (Float / sway slider, 0 = still is the default since 2026-12-20; 50 =
+ *    the reference): a vertical bob (period 0.835 s, ±9.7 px at 720p), a sideways drift
  *    (1.001 s, ±4.7 px) and a pendulum sway (2.002 s, ±0.68°), measured by tracking the white row
  *    frame by frame on the media clock (see V1_FLOAT).
  *  - Phrase exit: the text and its glow fade over `fadeOut` seconds (reference ≈ 0.3 s, 0 = cut).
@@ -25,16 +26,16 @@
  *    off by default (they read as flashes).
  *  - A phrase leaves ~0.2 s before the next one starts. Frame fades in from black at the start.
  *
- * ilham v2 (stacked style, see ilhamV2.ts): no flower. The lyrics bounce smoothly with a
- *    side-to-side sway, tilt and roll (v2BouncePose, the motion ilham v2 had before the measured
- *    two-beat rework), eased in from rest so nothing jumps.
+ * ilham v2 (stacked style, see ilhamV2.ts): no flower. The lyrics stand completely still by default
+ *    (2026-12-20); the Bounce slider adds a smooth bob with side-to-side sway, tilt and roll
+ *    (v2BouncePose), and Text expand / Zoom / Warp add their own motion, all 0 by default.
  *
  * Everything is a deterministic function of the media time so preview and export match.
  */
 import type { IlhamFxSettings, LyricLine, LyricStyleConfig } from '../types/studio';
 
 import { wordFadeAlpha, wordFadeIn } from './wordFade';
-import { ILHAM_V2_PALETTE } from './ilhamV2';
+import { ILHAM_V2_PALETTE, ilhamV2Zoom, ilhamV2ZoomK } from './ilhamV2';
 import { FRACTAL_RIDGES_DEFAULTS, isLegacyFractalRidges, normalizeFractalRidges, type FractalRidgesSettings } from './fractalRidges';
 
 export type { IlhamFxSettings } from '../types/studio';
@@ -92,7 +93,8 @@ export const ILHAM_V1_GLOW_DEFAULTS: IlhamFxSettings = {
   speed: 100,
   ridges: 0,
   particles: 35,
-  float: 50,
+  // still lyrics by default (2026-12-20): the measured float / sway stays on the slider (50 = ref)
+  float: 0,
   fadeOut: V1_FADE_OUT_DEFAULT,
   bgDim: 30,
   bgDesat: 0,
@@ -110,6 +112,7 @@ export const ILHAM_V1_GLOW_DEFAULTS: IlhamFxSettings = {
   colorOrder: 'order',
   bgColor: '',
   bgMotion: 50,
+  motionRev: 2,
 };
 
 export const ILHAM_V2_DEFAULTS: IlhamFxSettings = {
@@ -175,17 +178,19 @@ export const ILHAM_V2_NEW_DEFAULTS: IlhamFxSettings = {
   accentColor: '#FF2B2B',
   glow: 75,
   glowSize: 50,
-  expand: 50,
+  // the lyrics stand completely still by default (2026-12-20 request): no letter-spacing expand,
+  // bounce / sway / tilt / roll, zoom, seam tears or wave warp. Every control stays on its slider.
+  expand: 0,
   ridges: 0,
   particles: 0,
   float: 0,
   fadeOut: V1_FADE_OUT_DEFAULT,
-  bounce: 60,
+  bounce: 0,
   bgDim: 0,
   palette: true,
   invertEvery: 6,
-  warp: 50,
-  zoom: 50,
+  warp: 0,
+  zoom: 0,
   hud: 60,
   fractal: ILHAM_V2_RIDGES,
 };
@@ -258,6 +263,7 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     const fr = r.fractal as Partial<FractalRidgesSettings> | undefined;
     if (fr && fr.enabled === false && fr.blend !== 'difference' && fr.blend !== 'contrast') r = { ...r, fractal: undefined };
   }
+  r = migrateStillMotion(r, style?.animationStyle);
   const hex = (v: unknown, def: string) => (typeof v === 'string' && HEX6.test(v.trim()) ? v.trim().toUpperCase() : def);
   return {
     textColor: hex(r.textColor, d.textColor),
@@ -290,7 +296,34 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     colorOrder: r.colorOrder === 'random' ? 'random' : r.colorOrder === 'order' ? 'order' : d.colorOrder,
     bgColor: typeof r.bgColor === 'string' && HEX6.test(r.bgColor.trim()) ? r.bgColor.trim().toUpperCase() : d.bgColor,
     bgMotion: clampN(r.bgMotion, 0, 100, d.bgMotion),
+    motionRev: FX_MOTION_REV,
   };
+}
+
+/**
+ * Settings revision written by every save. Rev 2 (2026-12-20): ilham v2's lyrics and ilham v1
+ * glow's float are still by default.
+ */
+export const FX_MOTION_REV = 2;
+
+/**
+ * The motion defaults before rev 2: a set saved earlier that still holds one of these values never
+ * moved that slider (the inspector saves the whole set on any edit), so it takes the new still
+ * default. A value the user picked is kept; sets saved from rev 2 on are never touched.
+ */
+export const FX_OLD_MOTION_DEFAULTS = {
+  'ilham-v2': { expand: 50, bounce: 60, zoom: 50, warp: 50 },
+  'ilham-v1-glow': { float: 50 },
+} as const;
+
+export function migrateStillMotion(r: Partial<IlhamFxSettings>, styleId: unknown): Partial<IlhamFxSettings> {
+  if (!r || typeof r !== 'object') return r;
+  if (typeof r.motionRev === 'number' && r.motionRev >= FX_MOTION_REV) return r;
+  const old = styleId === 'ilham-v2' || styleId === 'ilham-v1-glow' ? FX_OLD_MOTION_DEFAULTS[styleId] : null;
+  if (!old) return r;
+  const out: Record<string, unknown> = { ...r };
+  for (const [k, v] of Object.entries(old)) if (out[k] === v) delete out[k];
+  return out as Partial<IlhamFxSettings>;
 }
 
 /** Most colours the ilham v2 text cycle can hold. */
@@ -1011,4 +1044,29 @@ export { finisherSlotGlyphs as fxSlotGlyphs } from './wordFinisher';
 /** Fade in from black over the first `dur` seconds (reference: ~0.3 s). */
 export function fxIntroFade(t: number, dur = 0.3): number {
   return smooth(t / dur);
+}
+
+/**
+ * Everything that moves ilham v2's lyrics at media time `t`, `age` s into the phrase: the zoom of
+ * the whole composition, the big copy's extra creep, the letter spacing (em), the bounce pose, and
+ * the Warp amount (seam tears through the letters + the whole-frame wave). The renderer takes its
+ * transforms from here, so with the default settings (all motion 0) every value is the identity
+ * and the letters stand still; only the Fractal Ridges texture flows inside them.
+ */
+export interface IlhamV2TextMotion {
+  zoom: number;
+  bigCreep: number;
+  tracking: number;
+  pose: V2BouncePose;
+  warp: number;
+}
+
+export function ilhamV2TextMotion(s: Pick<IlhamFxSettings, 'zoom' | 'expand' | 'bounce' | 'speed' | 'warp'>, t: number, age: number, flash = false): IlhamV2TextMotion {
+  return {
+    zoom: ilhamV2Zoom(age, 0, s.zoom, flash),
+    bigCreep: 1 + 0.05 * ilhamV2ZoomK(s.zoom) * Math.min(Math.max(0, Number.isFinite(age) ? age : 0), 4),
+    tracking: ilhamV2Tracking(age, s.expand),
+    pose: v2BouncePose(t, s.bounce, s.speed),
+    warp: Math.max(0, Math.min(100, Number.isFinite(s.warp) ? s.warp : 0)),
+  };
 }
