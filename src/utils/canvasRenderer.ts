@@ -1030,7 +1030,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         const shownCount = visibleText ? visibleText.split(' ').filter(Boolean).length : 0;
         const newestIdx = Math.max(0, shownCount - 1);
         const newestStart = Math.max(line.start, words[newestIdx]?.start ?? line.start);
-        const enter = wordFadeIn(adjustedTime - (newestIdx === 0 ? Math.min(newestStart, line.start) : newestStart));
+        // Primo v2: no fade-in at all - the newest word appears at full ink instantly.
+        void newestStart;
+        const enter = { alpha: 1, rise: 0 };
         for (const s of cachedVerse.drawSpecs) {
           if (enter.alpha >= 0.999 || shownCount === 0) {
             drawCtx.fillText(s.wl, s.drawX, s.drawY);
@@ -1181,7 +1183,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         drawCtx.fillStyle = fgColor;
         // Smooth word changes (wordFade.ts): the new big word fades in while the one before it
         // dissolves out quickly, instead of an instant swap.
-        const bigIn = wordFadeIn(wordElapsed, 0.2).alpha;
+        // Primo v2: big words swap instantly, no fade or dissolve.
+        const bigIn = 1;
         const prevBig = wordIdx > 0 && bigIn < 0.999 ? cleanBigWord(words[wordIdx - 1]) : '';
         const prevOut = prevBig ? 1 - Math.min(1, Math.max(0, wordElapsed / 0.07)) : 0;
         if (prevBig && prevOut > 0.003 && prevBig !== rawWord) {
