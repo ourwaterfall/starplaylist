@@ -8,6 +8,7 @@ import {
   GENERATION_MAX_LINES,
   isNetworkFetchError,
   isRetryableHttpStatus,
+  isSeamDuplicate,
   MAX_TRANSCRIBE_CHUNK_BYTES,
   mergeChunkTranscriptionLines,
   shouldUseOriginalFileForUpload,
@@ -169,4 +170,33 @@ test('network fetch error helpers recognize browser fetch drops and format clear
   const friendly = formatFetchErrorMessage(new TypeError('Failed to fetch'));
   assert.ok(!/^\s*failed to fetch\s*$/i.test(friendly));
   assert.ok(friendly.toLowerCase().includes('connection'));
+});
+
+test('isSeamDuplicate: same line, a line cut by the chunk edge, or a near-identical hearing', () => {
+  const a = { text: 'I got all I need when I got you', start: 118, end: 121 };
+  assert.equal(isSeamDuplicate(a, { text: 'i got all i need when i got you!', start: 118.4, end: 121 }), true);
+  assert.equal(isSeamDuplicate(a, { text: 'when I got you', start: 119.6, end: 121 }), true);
+  assert.equal(isSeamDuplicate(a, { text: 'I got all I need when I got ya', start: 118.2, end: 121 }), true);
+  assert.equal(isSeamDuplicate(a, { text: 'A different line entirely now', start: 118.2, end: 121 }), false);
+  assert.equal(isSeamDuplicate(a, { text: 'I got all I need when I got you', start: 140, end: 143 }), false);
+});
+
+test('mergeChunkTranscriptionLines: keeps the complete copy of a line cut by a chunk edge', () => {
+  const chunks = buildAudioChunks({
+    durationSec: 300,
+    estimatedWavBytes: 9.6 * 1024 * 1024,
+    maxChunkBytes: 6 * 1024 * 1024,
+    maxChunkDurationSec: 150,
+    overlapSec: 4,
+  });
+  const merged = mergeChunkTranscriptionLines(
+    [
+      // Chunk 0 ends at 150 s and only heard the start of the seam line.
+      { chunk: chunks[0], lines: [{ text: 'Opening line', start: 2, end: 5 }, { text: 'Hold me close tonight', start: 148.6, end: 150 }] },
+      // Chunk 1 (starts at 148 s) heard all of it.
+      { chunk: chunks[1], lines: [{ text: 'Hold me close tonight and never let go', start: 0.6, end: 4 }, { text: 'Final line', start: 140, end: 145 }] },
+    ],
+    300
+  );
+  assert.deepEqual(merged.map((l) => l.text), ['Opening line', 'Hold me close tonight and never let go', 'Final line']);
 });
