@@ -10,6 +10,7 @@ import {
   V1_FADE_OUT_DEFAULT,
   V1_TRACK,
   v1ExpandIn,
+  v1Open,
   v1FloatPose,
   V1_FLOAT,
   fxRidgesAt,
@@ -96,35 +97,40 @@ test('v2 wraps like the reference: row count from length, even and bottom-heavy 
   assert.deepEqual(wrapRows(['a', 'b', 'c'], (s) => s.length * 10, 35), [[0, 1], [2]]);
 });
 
-test('letter spacing: smooth eased start, then a still hold, then the exit spread (no constant creep)', () => {
-  const at = (a: number) => v1Tracking(a, 60);
+test('letter spacing: eased start, decaying open fitted to the reference, near-still pause, exit spread', () => {
+  const D = 4.8; // a phrase on screen 4.8 s (like "STILL IT WOULDN'T BE ENOUGH")
+  const at = (a: number) => v1Tracking(a, 60, D - a);
   assert.ok(Math.abs(at(0) + 0.07) < 1e-9);
-  // monotonic, no jumps, smooth start (tiny first-frame step)
+  // monotonic, no jumps
   let prev = at(0);
-  for (let a = 0.01; a < 6; a += 0.01) {
+  for (let a = 0.01; a < D - FX_EXIT_SEC; a += 0.01) {
     const v = at(a);
     assert.ok(v >= prev - 1e-12, `tracking shrank at ${a}`);
-    assert.ok(v - prev < 0.006, `tracking jumped at ${a}`);
+    assert.ok(v - prev < 0.004, `tracking jumped at ${a}`);
     prev = v;
   }
   assert.ok(at(1 / 30) - at(0) < 0.002, 'eases in: the first frame barely moves');
-  // mid-way it is opening fast, then it settles
-  assert.ok(at(0.4) - at(0.3) > 0.012, 'opening in the first half second');
-  assert.ok(Math.abs(at(V1_TRACK.inSec) - (V1_TRACK.base + V1_TRACK.amount)) < 1e-9, 'reaches the plateau');
-  // hold: perfectly still between the opening and the exit window
-  assert.equal(at(1.5), at(3));
-  assert.equal(at(V1_TRACK.inSec + 0.01), at(5));
-  // slope ~0 entering the hold (no kink)
-  assert.ok(at(V1_TRACK.inSec) - at(V1_TRACK.inSec - 1 / 30) < 0.001);
+  // fast early, slow late: the last second before the exit window moves far less than the first
+  const early = at(1.2) - at(0.2);
+  const late = at(D - FX_EXIT_SEC) - at(D - FX_EXIT_SEC - 1);
+  assert.ok(late < early * 0.25, `pauses before the exit (${late} vs ${early})`);
+  // reaches the full spread where the exit window starts, for any phrase length
+  for (const d of [1.5, 2.1, 3, 4.8, 7]) {
+    assert.ok(Math.abs(v1Open(d - FX_EXIT_SEC, d) - 1) < 1e-9);
+    assert.equal(v1Open(d, d), 1);
+  }
+  // time constant scales with the phrase (reference: 0.75 s on 2.1 s, 1.55 s on 4.8 s)
+  assert.ok(v1Open(0.75, 2.1) > v1Open(0.75, 4.8));
+  assert.equal(v1Open(-1), 0);
   assert.equal(v1ExpandIn(-1), 0);
   assert.equal(v1ExpandIn(10), 1);
   // exit: spreads again, accelerating into the cut
-  assert.equal(v1Tracking(3, 60, FX_EXIT_SEC + 0.01), at(3), 'no spread before the exit window');
-  const e1 = v1Tracking(3, 60, 0.3) - at(3);
-  const e2 = v1Tracking(3, 60, 0.15) - at(3);
-  const e3 = v1Tracking(3, 60, 0.0) - at(3);
-  assert.ok(e1 >= 0 && e2 > e1 && e3 > e2 && e3 - e2 > e2 - e1, 'exit spread accelerates');
-  assert.ok(Math.abs(e3 - 0.1) < 1e-9);
+  const base = v1Tracking(3, 60, FX_EXIT_SEC + 0.01);
+  const e1 = v1Tracking(3, 60, 0.3) - base;
+  const e2 = v1Tracking(3, 60, 0.15) - base;
+  const e3 = v1Tracking(3, 60, 0.0) - base;
+  assert.ok(e2 > e1 && e3 > e2 && e3 - e2 > e2 - e1, 'exit spread accelerates');
+  assert.ok(Math.abs(v1Tracking(8, 60, 0) - (V1_TRACK.base + V1_TRACK.amount + 0.1)) < 1e-9);
   assert.equal(v1Tracking(1, 0), 0, 'expand 0 = no tracking change');
 });
 

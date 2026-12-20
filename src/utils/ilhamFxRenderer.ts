@@ -619,6 +619,15 @@ function renderV1Text(
         r2.globalCompositeOperation = fr.blend === 'add' ? 'lighter' : fr.blend === 'normal' ? 'source-atop' : fr.blend;
         r2.globalAlpha = clamp01(fr.opacity / 100);
         r2.drawImage(M, bx, by);
+        // Crest bloom: a soft copy of the masked crests added on top so the white streaks shine
+        // (they stay readable even on thin strokes and small text). Same field, so it moves with them.
+        if (fr.blend === 'add' || fr.blend === 'screen') {
+          r2.filter = `blur(${Math.max(1, px * 0.045).toFixed(2)}px)`;
+          r2.globalAlpha = clamp01(fr.opacity / 100) * 0.65;
+          r2.globalCompositeOperation = 'lighter';
+          r2.drawImage(M, bx, by);
+          r2.filter = 'none';
+        }
         r2.restore();
       }
     }

@@ -394,8 +394,27 @@ export function v1ExpandOut(timeLeft: number): number {
 export function v1Tracking(age: number, expand: number, timeLeft = Infinity): number {
   const k = Math.max(0, Math.min(100, expand)) / 60;
   const T = V1_TRACK;
-  const base = T.base + T.amount * v1ExpandIn(age);
+  const base = T.base + T.amount * v1Open(age, Number.isFinite(timeLeft) ? age + timeLeft : Infinity);
   return base * k + V1_EXIT_TRACK.amount * v1ExpandOut(timeLeft) * Math.max(0.3, k);
+}
+
+/**
+ * Opening curve 0..1 for a phrase on screen for `dur` seconds, fitted to the reference's row widths
+ * frame by frame (4 phrases, rms < 5 px): the letters spread on a decaying curve whose time constant
+ * is ~0.34 × the phrase length (0.75 s on a 2.1 s phrase, 1.55 s on a 4.8 s one), so they open
+ * quickly, slow down and are all but still (a short pause) before the exit spread. A smoothstep
+ * ramp over the first 0.3 s makes the start ease in from rest. Normalised to reach 1 where the exit
+ * window begins, so the final spacing matches the reference for every phrase length.
+ */
+export function v1Open(age: number, dur = Infinity): number {
+  if (!(age > 0)) return 0;
+  const D = Number.isFinite(dur) && dur > 0 ? dur : 3.5;
+  const openEnd = Math.max(0.5, D - FX_EXIT_SEC);
+  const tau = Math.max(0.45, Math.min(2.0, 0.34 * D));
+  const a = Math.min(age, openEnd);
+  const norm = 1 - Math.exp(-openEnd / tau);
+  const p = (1 - Math.exp(-a / tau)) / norm;
+  return clamp01(p * smooth(a / 0.3));
 }
 
 /**
