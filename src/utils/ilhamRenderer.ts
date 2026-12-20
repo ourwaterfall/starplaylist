@@ -223,13 +223,14 @@ function drawWord(
  * the blurred sprite stretched a little horizontally under a fading sharp copy. A soft smear, not
  * offset copies, so it never reads as an echo.
  */
-function drawSmearedWord(ctx: CanvasRenderingContext2D, sp: WordSprite, x: number, y: number, smear: number, sx: number) {
+function drawSmearedWord(ctx: CanvasRenderingContext2D, sp: WordSprite, x: number, y: number, smear: number, sx: number, alpha = 1) {
   const k = clamp01(smear);
   const stretch = 1 + 0.16 * k;
-  ctx.globalAlpha = 1 - 0.6 * k;
+  const a = clamp01(alpha);
+  ctx.globalAlpha = (1 - 0.6 * k) * a;
   const dw = sp.w * sx;
   ctx.drawImage(sp.sharp, Math.round(x - sp.ox * sx), Math.round(y - sp.oy), dw, sp.h);
-  ctx.globalAlpha = Math.min(1, 1.1 * k);
+  ctx.globalAlpha = Math.min(1, 1.1 * k) * a;
   const bw = sp.w * sx * stretch;
   const cx = x - sp.ox * sx + dw / 2;
   ctx.drawImage(sp.blur, Math.round(cx - bw / 2), Math.round(y - sp.oy), bw, sp.h);
@@ -381,7 +382,10 @@ function drawBackground(
     const segs = zoomTimeline(lyrics, Math.max(1, photos.length), duration, layoutKey, rowStarts);
     const idx = findZoomSegment(segs, t);
     const seg = segs[Math.max(0, idx)];
-    const cam = computeZoomCam(seg, t, duration, aspect, opts.clipFades ?? false);
+    // "Background motion intensity" (0-100, 50 = default) lives with the other style settings in ilhamFx
+    const bm = Number(style.ilhamFx?.bgMotion);
+    const motion = Number.isFinite(bm) ? Math.max(0, Math.min(100, bm)) / 50 : 1;
+    const cam = computeZoomCam(seg, t, duration, aspect, opts.clipFades ?? false, motion);
     try {
       ctx.globalAlpha = cam.fade;
       if (photos.length) {
@@ -601,7 +605,7 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
         const sp = getSprite(target, text, font, fontPx, textColor);
         if (sp) {
           if (rev.smear && rev.smear > 0.02 && exitE === 0) {
-            drawSmearedWord(target, sp, x, y, rev.smear, sx);
+            drawSmearedWord(target, sp, x, y, rev.smear, sx, alpha);
           } else {
             // The landing word arrives stretched vertically (about its own middle) and blurred.
             drawWord(target, sp, x, y, alpha, blur, sx, 1 + (rev.stretch ?? 0));

@@ -683,6 +683,35 @@ export function computeContinuousFlashAlpha(
   return Math.min(0.98, clampedIntensity * (mode === 'strobe' ? 1.0 : 0.96) * envelope);
 }
 
+/** Shutter the dark flash is averaged over (s): 1/60 s = a 180° shutter at 30 fps. */
+export const FLASH_SHUTTER_SEC = 1 / 60;
+
+/**
+ * Dark flash strength at `timeSec`, averaged over FLASH_SHUTTER_SEC centred on it (same arguments
+ * as computeContinuousFlashAlpha), like a camera's motion blur: fast strobes ramp smoothly from
+ * frame to frame instead of stepping. Continuous in time, never above the un-averaged peak.
+ */
+export function shutteredFlashAlpha(
+  timeSec: number,
+  enabled: boolean,
+  intensityPct: number,
+  speedPct: number,
+  mode: 'strobe' | 'beat',
+  bpm = 0
+): number {
+  if (!enabled || !(intensityPct > 0) || !Number.isFinite(timeSec)) return 0;
+  const n = 7;
+  let sum = 0;
+  let wsum = 0;
+  for (let i = 0; i < n; i++) {
+    const u = i / (n - 1) - 0.5;
+    const w = 1 - Math.abs(u) * 1.2;
+    sum += w * computeContinuousFlashAlpha(Math.max(0, timeSec + u * FLASH_SHUTTER_SEC), enabled, intensityPct, speedPct, mode, bpm);
+    wsum += w;
+  }
+  return Math.min(0.98, sum / wsum);
+}
+
 function seededInt(seed: number): number {
   let x = (seed ^ 0x9e3779b9) >>> 0;
   x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0;

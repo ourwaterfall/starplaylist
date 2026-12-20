@@ -38,6 +38,8 @@
  */
 import type { IlhamFxSettings, LyricLine, LyricStyleConfig } from '../types/studio';
 
+import { wordFadeAlpha, wordFadeIn } from './wordFade';
+import { ILHAM_V2_PALETTE } from './ilhamV2';
 import { FRACTAL_RIDGES_DEFAULTS, isLegacyFractalRidges, normalizeFractalRidges, type FractalRidgesSettings } from './fractalRidges';
 
 export type { IlhamFxSettings, IlhamFxFlowerKind } from '../types/studio';
@@ -74,6 +76,10 @@ export const ILHAM_V1_GLOW_DEFAULTS: IlhamFxSettings = {
   bgMediaId: '',
   bgMediaKind: '',
   bgMediaName: '',
+  textColors: [...ILHAM_V2_PALETTE],
+  colorOrder: 'order',
+  bgColor: '',
+  bgMotion: 50,
 };
 
 export const ILHAM_V2_DEFAULTS: IlhamFxSettings = {
@@ -256,7 +262,44 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     bgMediaId: typeof r.bgMediaId === 'string' ? r.bgMediaId.slice(0, 80) : '',
     bgMediaKind: r.bgMediaKind === 'video' || r.bgMediaKind === 'gif' ? r.bgMediaKind : '',
     bgMediaName: typeof r.bgMediaName === 'string' ? r.bgMediaName.slice(0, 120) : '',
+    textColors: normalizeColorList(r.textColors, d.textColors),
+    colorOrder: r.colorOrder === 'random' ? 'random' : r.colorOrder === 'order' ? 'order' : d.colorOrder,
+    bgColor: typeof r.bgColor === 'string' && HEX6.test(r.bgColor.trim()) ? r.bgColor.trim().toUpperCase() : d.bgColor,
+    bgMotion: clampN(r.bgMotion, 0, 100, d.bgMotion),
   };
+}
+
+/** Most colours the ilham v2 text cycle can hold. */
+export const FX_MAX_TEXT_COLORS = 12;
+
+/** A clean colour list: valid #RRGGBB only, upper case, at most FX_MAX_TEXT_COLORS; empty → `d`. */
+export function normalizeColorList(v: unknown, d: ReadonlyArray<string>): string[] {
+  if (!Array.isArray(v)) return [...d];
+  const out = v
+    .filter((c): c is string => typeof c === 'string' && HEX6.test(c.trim()))
+    .map((c) => c.trim().toUpperCase())
+    .slice(0, FX_MAX_TEXT_COLORS);
+  return out.length ? out : [...d];
+}
+
+function mixHex(a: string, b: string, k: number): string {
+  const p = (h: string, i: number) => parseInt(h.slice(i, i + 2), 16);
+  const c = [1, 3, 5].map((i) => Math.round(p(a, i) + (p(b, i) - p(a, i)) * k));
+  return `#${c.map((x) => Math.max(0, Math.min(255, x)).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+}
+
+/**
+ * What a colour combo (background + text colour, as on the classic styles) sets on an fx style:
+ * the text colour, the style's background colour, and for riri v2 a big-copy colour between the two
+ * so the huge background words sit in the same family.
+ */
+export function fxColorComboPatch(styleId: unknown, bg: string, fg: string): Partial<IlhamFxSettings> {
+  const B = HEX6.test(bg) ? bg.toUpperCase() : '#000000';
+  const F = HEX6.test(fg) ? fg.toUpperCase() : '#FFFFFF';
+  const patch: Partial<IlhamFxSettings> = { textColor: F, bgColor: B };
+  if (styleId === 'riri-v2') patch.accentColor = mixHex(B, F, 0.45);
+  if (styleId === 'ilham-v1-glow') patch.accentColor = mixHex(F, B, 0.25);
+  return patch;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -589,9 +632,10 @@ export interface FxWordLook {
  */
 export function v1TopWordLook(age: number): FxWordLook {
   if (age < 0) return { alpha: 0, color: 0, blur: 1, glow: 0 };
-  const alpha = rise(age + 0.004, 0.022);
+  // smooth eased fade-in (2026-12-20 request; the reference's near-instant 0.02 s landing read as a pop)
+  const alpha = wordFadeAlpha(age);
   const color = rise(age - 0.012, 0.07);
-  return { alpha, color, blur: 0.35 * (1 - rise(age, 0.03)), glow: 1 - 0.55 * color };
+  return { alpha, color, blur: 0.35 * wordFadeIn(age).blur, glow: (1 - 0.55 * color) * alpha };
 }
 
 /**
@@ -600,15 +644,15 @@ export function v1TopWordLook(age: number): FxWordLook {
  */
 export function v1BottomWordLook(age: number): FxWordLook {
   if (age < 0) return { alpha: 0, color: 0, blur: 1, glow: 0 };
-  const alpha = rise(age + 0.004, 0.032);
-  return { alpha, color: rise(age - 0.03, 0.16), blur: 0.3 * (1 - rise(age, 0.035)), glow: rise(age, 0.06) };
+  const alpha = wordFadeAlpha(age);
+  return { alpha, color: rise(age - 0.03, 0.16), blur: 0.3 * wordFadeIn(age).blur, glow: rise(age, 0.06) * alpha };
 }
 
 /** v2 word: grey at ~45 % then white after ~0.25 s. */
 export function v2WordLook(age: number): FxWordLook {
   if (age < 0) return { alpha: 0, color: 0, blur: 1, glow: 0 };
   const p = 1 - Math.pow(1 - clamp01(age / 0.26), 3);
-  return { alpha: 0.5 + 0.5 * p, color: p, blur: 0.35 * (1 - p), glow: p };
+  return { alpha: wordFadeAlpha(age), color: p, blur: 0.35 * (1 - p), glow: p };
 }
 
 /**

@@ -3,7 +3,7 @@ import {
   applyTextCase,
   clamp,
   computeBoxedNarrowLayout,
-  computeContinuousFlashAlpha,
+  shutteredFlashAlpha,
   computeGlobalWordIndex,
   computeMotionBlurTrail,
   computeUniformBigWordPx,
@@ -29,6 +29,9 @@ import { drawStyleWatermark } from './watermark';
 import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
 import { applyDeepGlowToCanvas, getDeepGlowFromStyle, isDeepGlowActive } from './deepGlow';
 import type { PreparedPhoto } from './photoBackdrop';
+import { drawDarkFlash } from './darkFlash';
+import { displayChunkMeta, splitDisplayLyrics } from './displayLines';
+import { wordFadeIn } from './wordFade';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -257,7 +260,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     frequencyData,
     waveformPeaks,
   } = opts;
-  const lyrics = Array.isArray(opts.lyrics) ? opts.lyrics : [];
+  // Every style shows at most 6 words per on-screen line: long lines are cut into balanced chunks
+  // that follow the words' own timing (display only; the lyric data is untouched).
+  const lyrics = splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []);
 
   ctx.save();
   ctx.clearRect(0, 0, width, height);
@@ -266,7 +271,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   const deepGlowActive = isDeepGlowActive(deepGlowSettings);
   const computeFrameFlash = () =>
     style.blackFlashEnabled
-      ? computeContinuousFlashAlpha(
+      ? shutteredFlashAlpha(
           currentTimeSec,
           true,
           style.blackFlashIntensity ?? 72,
@@ -357,10 +362,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: flashAlpha });
       }
     } else if (flashAlpha > 0.004) {
-      ctx.save();
-      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.98, flashAlpha).toFixed(4)})`;
-      ctx.fillRect(0, 0, width, height);
-      ctx.restore();
+      drawDarkFlash(ctx, width, height, flashAlpha);
     }
     ctx.restore();
     return;
@@ -397,10 +399,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       targetCtx.restore();
       applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: flashAlpha });
     } else if (flashAlpha > 0.004) {
-      ctx.save();
-      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.98, flashAlpha).toFixed(4)})`;
-      ctx.fillRect(0, 0, width, height);
-      ctx.restore();
+      drawDarkFlash(ctx, width, height, flashAlpha);
     }
     ctx.restore();
     return;
@@ -433,10 +432,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       targetCtx.restore();
       applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: flashAlpha });
     } else if (flashAlpha > 0.004) {
-      ctx.save();
-      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.98, flashAlpha).toFixed(4)})`;
-      ctx.fillRect(0, 0, width, height);
-      ctx.restore();
+      drawDarkFlash(ctx, width, height, flashAlpha);
     }
     ctx.restore();
     return;
@@ -458,7 +454,15 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   const animStyle = style.animationStyle || 'kinetic-flip';
   const lineIdx = active.lineIndex >= 0 ? active.lineIndex : 0;
   const isKinetic = animStyle === 'kinetic-flip';
-  const isBigWordLine = isKinetic && Boolean(active.line) && (kineticSplit ? kineticSplit.big : lineIdx % 2 === 1);
+  // Big-word lines alternate with verse lines by source line; a line cut into display chunks shows
+  // its chunks small, big, small, ... (the old kinetic half split, generalised).
+  const chunkMeta = displayChunkMeta(active.line);
+  const bigByIndex = chunkMeta
+    ? chunkMeta.chunks > 1
+      ? chunkMeta.chunk % 2 === 1
+      : chunkMeta.sourceIndex % 2 === 1
+    : lineIdx % 2 === 1;
+  const isBigWordLine = isKinetic && Boolean(active.line) && (kineticSplit ? kineticSplit.big : bigByIndex);
 
   // Separate Auto-Invert: flips Color A <-> Color B on each word or line when enabled
   let isInverted = false;
@@ -663,9 +667,10 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
             drawX = from.x + (target.x - from.x) * morphT;
             drawY = from.y + (target.y - from.y) * morphT;
           } else if (i === currIdx) {
-            const enterAlpha = easeOutCubic(clamp(wordElapsed / 0.085, 0, 1));
-            alpha = enterAlpha;
-            drawY = target.y + (1 - enterAlpha) * (currLayout.fontPx * 0.1);
+            // smooth eased fade-in with a small rise (wordFade.ts), never an instant pop
+            const enter = wordFadeIn(wordElapsed);
+            alpha = enter.alpha;
+            drawY = target.y + enter.rise * (currLayout.fontPx * 0.1);
             motionFromY = target.y + currLayout.fontPx * 0.1;
           }
 
@@ -813,20 +818,22 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           let wScale = 1;
 
           if (animStyle === 'editorial') {
-            // Reference video style: spoken words full ink, emerging word fades up smoothly, immediate next word peeks softly
+            // Reference video style: spoken words full ink, emerging word fades up smoothly, immediate
+            // next word peeks softly. Every step is eased (wordFade.ts): the peek fades in from
+            // nothing and the sung word rises from the peek to full ink, so nothing pops.
+            const PEEK = 0.26;
             const sinceStart = adjustedTime - tok.start;
+            const prevStart = i > 0 ? positioned[i - 1].start : line.start;
+            // the peek starts when the word before it is sung (or 0.28 s ahead of this word)
+            const peekAge = Math.max(adjustedTime - prevStart, 0.28 + sinceStart);
+            const peek = PEEK * wordFadeIn(peekAge, 0.28).alpha;
             if (sinceStart >= 0) {
-              const revT = easeOutCubic(clamp(sinceStart / 0.16, 0, 1));
-              wordAlpha = 0.3 + 0.7 * revT;
-              yLift = (1 - revT) * (lineFontPx * 0.06);
-            } else if (sinceStart >= -0.22 || i === activeWordIdx + 1) {
-              const preT = clamp(1 + sinceStart / 0.28, 0, 1);
-              wordAlpha = Math.max(0.22, 0.26 * preT);
+              const rev = wordFadeIn(sinceStart);
+              wordAlpha = peek + (1 - peek) * rev.alpha;
+              yLift = rev.rise * (lineFontPx * 0.06);
+            } else if (peek > 0.004 && (sinceStart >= -0.28 || i === activeWordIdx + 1)) {
+              wordAlpha = peek;
               yLift = lineFontPx * 0.05;
-            } else if (i === 0 && adjustedTime < positioned[0].start) {
-              // Ensure active line never disappears completely if seek landed slightly before word 0
-              wordAlpha = 0.36;
-              yLift = lineFontPx * 0.04;
             } else {
               continue;
             }
@@ -1032,8 +1039,39 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         drawCtx.translate(width / 2, centerFrameY);
         drawCtx.scale(enterScale, enterScale);
         drawCtx.translate(-width / 2, -centerFrameY);
+        // The newest word fades in smoothly (wordFade.ts) instead of popping onto the row: the row
+        // is drawn in two clipped parts, the words already sung at full ink and the newest word
+        // eased in with a small rise.
+        const shownCount = visibleText ? visibleText.split(' ').filter(Boolean).length : 0;
+        const newestIdx = Math.max(0, shownCount - 1);
+        const newestStart = Math.max(line.start, words[newestIdx]?.start ?? line.start);
+        const enter = wordFadeIn(adjustedTime - (newestIdx === 0 ? Math.min(newestStart, line.start) : newestStart));
         for (const s of cachedVerse.drawSpecs) {
-          drawCtx.fillText(s.wl, s.drawX, s.drawY);
+          if (enter.alpha >= 0.999 || shownCount === 0) {
+            drawCtx.fillText(s.wl, s.drawX, s.drawY);
+            continue;
+          }
+          const fullW = drawCtx.measureText(s.wl).width;
+          const prefix = newestIdx > 0 ? `${parts.slice(0, newestIdx).join(' ')} ` : '';
+          const splitX = s.drawX - fullW / 2 + (prefix ? drawCtx.measureText(prefix).width : 0);
+          const big = width * 4;
+          if (prefix) {
+            drawCtx.save();
+            drawCtx.beginPath();
+            drawCtx.rect(splitX - big, -big, big, big * 3);
+            drawCtx.clip();
+            drawCtx.fillText(s.wl, s.drawX, s.drawY);
+            drawCtx.restore();
+          }
+          if (enter.alpha > 0.003) {
+            drawCtx.save();
+            drawCtx.beginPath();
+            drawCtx.rect(splitX, -big, big, big * 3);
+            drawCtx.clip();
+            drawCtx.globalAlpha = enter.alpha;
+            drawCtx.fillText(s.wl, s.drawX, s.drawY + enter.rise * rowFontPx * 0.08);
+            drawCtx.restore();
+          }
         }
         drawCtx.restore();
 
@@ -1052,17 +1090,13 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
 
         const wordIdx = Math.max(0, Math.min(words.length - 1, active.wordIndex >= 0 ? active.wordIndex : 0));
         const activeWord = words[wordIdx];
-        const rawCleanWord =
-          (activeWord?.text || line.text)
-            .replace(/[^a-zA-Z0-9'\u00C0-\u024F-]/g, '')
-            .toUpperCase() ||
-          activeWord?.text?.toUpperCase() ||
-          '';
-        const isBigWordProfane =
-          shouldBlurLyricWord(activeWord?.text || '', blurProfanity) ||
-          shouldBlurLyricWord(rawCleanWord, blurProfanity);
-        const rawWord = isBigWordProfane ? maskCurseWord(rawCleanWord) : rawCleanWord;
-
+        const cleanBigWord = (w: { text?: string } | undefined): string => {
+          const raw =
+            (w?.text || line.text).replace(/[^a-zA-Z0-9'\u00C0-\u024F-]/g, '').toUpperCase() || w?.text?.toUpperCase() || '';
+          const profane = shouldBlurLyricWord(w?.text || '', blurProfanity) || shouldBlurLyricWord(raw, blurProfanity);
+          return profane ? maskCurseWord(raw) : raw;
+        };
+        const rawWord = cleanBigWord(activeWord);
         // Punchy scale settle on each word onset
         const wordSpan = Math.max(0.06, (activeWord?.end ?? line.end) - (activeWord?.start ?? line.start));
         const wordElapsed = Math.max(0, adjustedTime - (activeWord?.start ?? line.start));
@@ -1075,11 +1109,12 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
 
         // Single uniform font size for ALL big words — never shrink long words or inflate short ones
         const drawFontPx = computeUniformBigWordPx(width, height, style.bigWordSize ?? 74, hasSymbol);
-        const bigWordCacheKey = `${fontFamily}|${fontWeight}|${drawFontPx}|${rawWord}`;
+        const layoutBigWord = (wordText: string) => {
+        const bigWordCacheKey = `${fontFamily}|${fontWeight}|${drawFontPx}|${wordText}`;
         let finalLayout = BIG_WORD_LAYOUT_CACHE.get(bigWordCacheKey);
 
         if (!finalLayout) {
-          const chars = Array.from(rawWord);
+          const chars = Array.from(wordText);
           const trackingEm = -0.01;
 
           drawCtx.save();
@@ -1131,6 +1166,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           };
           setBoundedCache(BIG_WORD_LAYOUT_CACHE, bigWordCacheKey, finalLayout);
         }
+        return finalLayout;
+        };
+        const finalLayout = layoutBigWord(rawWord);
 
         const offsetX = -(finalLayout.minLeft + finalLayout.maxRight) / 2;
         const offsetY = (finalLayout.maxAscent - finalLayout.maxDescent) / 2;
@@ -1155,8 +1193,21 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         drawCtx.textAlign = 'left';
         drawCtx.textBaseline = 'alphabetic';
         drawCtx.translate(width / 2, bigWordY);
-        drawCtx.scale(popScale, popScale);
         drawCtx.fillStyle = fgColor;
+        // Smooth word changes (wordFade.ts): the new big word fades in while the one before it
+        // dissolves out quickly, instead of an instant swap.
+        const bigIn = wordFadeIn(wordElapsed, 0.24).alpha;
+        const prevBig = wordIdx > 0 && bigIn < 0.999 ? cleanBigWord(words[wordIdx - 1]) : '';
+        const prevOut = prevBig ? 1 - Math.min(1, Math.max(0, wordElapsed / 0.16)) : 0;
+        if (prevBig && prevOut > 0.003 && prevBig !== rawWord) {
+          const pl = layoutBigWord(prevBig);
+          const pox = -(pl.minLeft + pl.maxRight) / 2;
+          const poy = (pl.maxAscent - pl.maxDescent) / 2;
+          drawCtx.globalAlpha = prevOut * prevOut * (3 - 2 * prevOut);
+          for (const g of pl.placed) drawCtx.fillText(g.ch, pox + g.x, poy);
+        }
+        drawCtx.globalAlpha = prevBig === rawWord ? 1 : bigIn;
+        drawCtx.scale(popScale, popScale);
         for (const g of finalLayout.placed) {
           drawCtx.fillText(g.ch, offsetX + g.x, offsetY);
         }
@@ -1268,10 +1319,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       });
     }
   } else if (flashAlpha > 0.004) {
-    ctx.save();
-    ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.98, flashAlpha).toFixed(4)})`;
-    ctx.fillRect(0, 0, width, height);
-    ctx.restore();
+    drawDarkFlash(ctx, width, height, flashAlpha);
   }
 
   ctx.restore();

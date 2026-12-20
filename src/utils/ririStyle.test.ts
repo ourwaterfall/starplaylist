@@ -122,12 +122,13 @@ test('balanced wrapping: as few rows as fit, then the most even split', () => {
   assert.equal(rowBaseline(0, 3) + rowBaseline(2, 3), 2 * 622);
 });
 
-test('word reveal fades grey to white in ~100 ms with a short smear, glow relaxes', () => {
+test('word reveal eases in over ~0.32 s with a short ~100 ms smear, glow relaxes', () => {
   assert.equal(unitReveal(-0.01), null);
   const s0 = unitReveal(0)!;
-  assert.ok(s0.alpha < 0.3 && s0.smear > 0.9);
+  assert.ok(s0.alpha < 0.01 && s0.smear > 0.9, 'fades in from nothing');
   const s1 = unitReveal(0.1)!;
-  assert.ok(s1.alpha > 0.99 && s1.smear < 0.01 && s1.bloom > 0.5);
+  assert.ok(s1.alpha > 0.1 && s1.alpha < 0.6 && s1.smear < 0.01 && s1.bloom > 0.5, 'smear done, opacity still easing');
+  assert.ok(unitReveal(0.33)!.alpha > 0.99);
   assert.equal(unitReveal(0.5)!.bloom, 0);
 });
 

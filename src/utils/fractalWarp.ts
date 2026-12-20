@@ -1,4 +1,5 @@
 import { clamp } from './lyrics';
+import { drawDarkFlash } from './darkFlash';
 
 export const FRACTAL_WARP_MIN_OCTAVES = 1;
 export const FRACTAL_WARP_MAX_OCTAVES = 9;
@@ -415,8 +416,17 @@ void main() {
   vec4 sampled = (u_fastSample == 1)
     ? texture2D(u_image, safeUV)
     : sampleSmooth(u_image, safeUV, u_resolution);
-  float flashDim = 1.0 - clamp(u_blackFlash, 0.0, 0.98);
-  gl_FragColor = vec4(sampled.rgb * flashDim, sampled.a);
+  // dark flash: soft vignette shape while light, uniform when deep (darkFlash.ts flashShape), dithered
+  float fa = clamp(u_blackFlash, 0.0, 0.98);
+  float fe = smoothstep(0.1, 0.85, length(v_uv - 0.5) * 1.41421356);
+  float flashDim = 1.0 - fa * (1.0 - 0.16 * (1.0 - fa) * (1.0 - fe));
+  vec3 rgb = sampled.rgb * flashDim;
+  if (fa > 0.004) {
+    float d1 = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    float d2 = fract(sin(dot(gl_FragCoord.yx + 17.0, vec2(12.9898, 78.233))) * 43758.5453);
+    rgb += (d1 + d2 - 1.0) / 255.0 * sampled.a;
+  }
+  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), sampled.a);
 }
 `;
 
@@ -736,12 +746,7 @@ export interface RenderWarpedFrameOptions {
 }
 
 function applyFallbackFlash(targetCtx: CanvasRenderingContext2D, width: number, height: number, blackFlashAlpha: number) {
-  if (blackFlashAlpha > 0.004) {
-    targetCtx.save();
-    targetCtx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.98, blackFlashAlpha).toFixed(4)})`;
-    targetCtx.fillRect(0, 0, width, height);
-    targetCtx.restore();
-  }
+  drawDarkFlash(targetCtx, width, height, Math.min(0.98, blackFlashAlpha));
 }
 
 /**

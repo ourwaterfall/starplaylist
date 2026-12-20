@@ -18,6 +18,8 @@
  *    translucent.
  */
 
+import { shuffledIndex } from './shuffleOrder';
+
 export const ILHAM_V2_PALETTE: ReadonlyArray<string> = ['#FF2B2B', '#B44BFF', '#22D3FF', '#3BFF5A', '#FFE53B'];
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -26,15 +28,39 @@ const smooth = (v: number) => {
   return x * x * (3 - 2 * x);
 };
 const easeOutCubic = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
+const smoother = (v: number) => {
+  const x = clamp01(v);
+  return x * x * x * (x * (x * 6 - 15) + 10);
+};
 
 /**
  * The phrase's colour. In the references the colour holds for a couple of phrases and then moves on
  * (red, red, purple, ...), so phrases are grouped in pairs. Palette off = `accent` always.
  */
-export function ilhamV2Accent(phraseIndex: number, palette: boolean, accent: string): string {
+export function ilhamV2Accent(
+  phraseIndex: number,
+  palette: boolean,
+  accent: string,
+  colors: ReadonlyArray<string> = ILHAM_V2_PALETTE,
+  order: 'order' | 'random' = 'order'
+): string {
   if (!palette) return accent;
+  const list = colors && colors.length ? colors : ILHAM_V2_PALETTE;
   const i = Math.max(0, Math.floor(Number.isFinite(phraseIndex) ? phraseIndex : 0));
-  return ILHAM_V2_PALETTE[Math.floor(i / 2) % ILHAM_V2_PALETTE.length];
+  const g = Math.floor(i / 2);
+  return list[ilhamV2ColorIndex(g, list.length, order)];
+}
+
+/**
+ * Which colour of an `n`-colour list the phrase group `g` takes. 'order' walks the list; 'random'
+ * picks deterministically (same picture in preview and export), never the same colour twice in a
+ * row, and uses every colour once before repeating any (a fresh shuffle per round).
+ */
+export function ilhamV2ColorIndex(g: number, n: number, order: 'order' | 'random' = 'order'): number {
+  const N = Math.max(1, Math.floor(n));
+  const G = Math.max(0, Math.floor(g));
+  if (order !== 'random') return G % N;
+  return shuffledIndex(G, N, 7);
 }
 
 /** True when this phrase flashes white (every `every`-th phrase, 0 = never). */
@@ -46,6 +72,22 @@ export function ilhamV2Inverted(phraseIndex: number, every: number): boolean {
 
 /** A flash phrase lands in colour on black, then cuts to white this many seconds in (reference ~0.25 s). */
 export const ILHAM_V2_FLASH_AT = 0.25;
+/** The white flash eases in over this long (was a hard 1-frame cut, which read as low quality). */
+export const ILHAM_V2_FLASH_IN = 0.12;
+/** ...and eases back out over this long as its phrase leaves. */
+export const ILHAM_V2_FLASH_OUT = 0.16;
+
+/**
+ * 0..1 how far a flash phrase has turned white `age` s in with `timeLeft` s to go: eased in from
+ * ILHAM_V2_FLASH_AT over ILHAM_V2_FLASH_IN, eased out over the last ILHAM_V2_FLASH_OUT (never
+ * lingers into the gap). 0 for a normal phrase.
+ */
+export function ilhamV2FlashMix(age: number, timeLeft: number, flashPhrase: boolean): number {
+  if (!flashPhrase || !(age >= ILHAM_V2_FLASH_AT)) return 0;
+  const inK = smooth((age - ILHAM_V2_FLASH_AT) / ILHAM_V2_FLASH_IN);
+  const outK = Number.isFinite(timeLeft) ? smooth(Math.max(0, timeLeft) / ILHAM_V2_FLASH_OUT) : 1;
+  return inK * outK;
+}
 
 /**
  * Which rows take the phrase colour: two-row phrases colour the second row (the reference's
@@ -92,18 +134,20 @@ export function ilhamV2WaveDx(y: number, t: number, wordAge: number, amount: num
  */
 export function ilhamV2WordLand(age: number): { alpha: number; tint: number; settle: number; glow: number } {
   if (!(age > -1e-9)) return { alpha: 0, tint: 0, settle: 0, glow: 0 };
+  // smoother fade-in (2026-12-20 request): opacity eases in over ~0.36 s (smootherstep, no
+  // visible first frame), the tint and settle follow on the same longer curve
   return {
-    alpha: smooth(age / 0.1),
-    tint: smooth(age / 0.15),
-    settle: smooth((age - 0.12) / 0.33),
-    glow: 0.4 + 0.6 * Math.exp(-age / 0.4),
+    alpha: smoother(age / 0.36),
+    tint: smooth(age / 0.24),
+    settle: smooth((age - 0.14) / 0.4),
+    glow: (0.4 + 0.6 * Math.exp(-age / 0.45)) * smooth(age / 0.3),
   };
 }
 
-/** Big copy: alpha (ramps in, slightly after the front word). */
+/** Big copy: alpha (eases in, slightly behind the front word). */
 export function ilhamV2BigLand(age: number): { alpha: number; grey: number } {
   if (!(age > -1e-9)) return { alpha: 0, grey: 0 };
-  return { alpha: smooth(age / 0.2), grey: smooth(age / 0.6) };
+  return { alpha: smoother(age / 0.42), grey: smooth(age / 0.6) };
 }
 
 /**
