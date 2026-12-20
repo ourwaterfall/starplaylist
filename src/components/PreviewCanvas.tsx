@@ -135,7 +135,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
         const budget = computeAdaptivePreviewBudget(
           lastFrameCostMsRef.current,
           previewScaleRef.current,
-          warpActive || deepGlowActive || p.style.animationStyle === 'ilham-v1-glow' || p.style.animationStyle === 'ilham-v2'
+          warpActive || deepGlowActive || p.style.animationStyle === 'ilham-v1-glow' || p.style.animationStyle === 'ilham-v2' || p.style.animationStyle === 'riri-v2'
         );
         previewScaleRef.current = budget.scale;
 

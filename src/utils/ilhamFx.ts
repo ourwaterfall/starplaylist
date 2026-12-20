@@ -38,7 +38,7 @@
  */
 import type { IlhamFxSettings, LyricLine, LyricStyleConfig } from '../types/studio';
 
-import { FRACTAL_RIDGES_DEFAULTS, isLegacyFractalRidges, normalizeFractalRidges } from './fractalRidges';
+import { FRACTAL_RIDGES_DEFAULTS, isLegacyFractalRidges, normalizeFractalRidges, type FractalRidgesSettings } from './fractalRidges';
 
 export type { IlhamFxSettings, IlhamFxFlowerKind } from '../types/studio';
 
@@ -60,6 +60,11 @@ export const ILHAM_V1_GLOW_DEFAULTS: IlhamFxSettings = {
   fadeOut: V1_FADE_OUT_DEFAULT,
   bgDim: 30,
   bgDesat: 0,
+  palette: false,
+  invertEvery: 0,
+  warp: 0,
+  zoom: 0,
+  hud: 0,
   flower: 'lily',
   flowerSize: 50,
   flowerCount: 1,
@@ -86,6 +91,77 @@ export const ILHAM_V2_DEFAULTS: IlhamFxSettings = {
   fractal: { ...FRACTAL_RIDGES_DEFAULTS, enabled: false },
 };
 
+/**
+ * riri v2 (see ririV2.ts): white front text, accent = the big background copy's steel blue, Fractal
+ * Ridges flow through the big letters, own navy light-pool background (bgDim darkens it).
+ */
+export const RIRI_V2_RIDGES: FractalRidgesSettings = {
+  ...FRACTAL_RIDGES_DEFAULTS,
+  blend: 'add',
+  opacity: 60,
+  color1: '#000000',
+  color2: '#8FB2CC',
+  scale: 0.55,
+  stretchX: 0.5,
+  stretchY: 1.2,
+  intensity: 1.4,
+  octaves: 3,
+  contrast: 58,
+  driftX: 5,
+  driftY: -1.5,
+  evolutionSpeed: 0.5,
+  angle: 58,
+};
+
+export const RIRI_V2_DEFAULTS: IlhamFxSettings = {
+  ...ILHAM_V1_GLOW_DEFAULTS,
+  textColor: '#FFFFFF',
+  accentColor: '#4E7396',
+  glow: 40,
+  glowSize: 40,
+  expand: 50,
+  ridges: 0,
+  particles: 0,
+  float: 0,
+  fadeOut: 0.25,
+  bgDim: 0,
+  fractal: RIRI_V2_RIDGES,
+};
+
+/**
+ * ilham v2 (rebuilt from the 2026-12-20 reference clips, see ilhamV2.ts): the riri v2 stack (white
+ * front text over a huge copy) with a per-phrase colour palette, HUD + particles background, zoom,
+ * wave warp and white flash phrases. accentColor is used when the palette is off.
+ */
+export const ILHAM_V2_NEW_DEFAULTS: IlhamFxSettings = {
+  ...ILHAM_V1_GLOW_DEFAULTS,
+  textColor: '#FFFFFF',
+  accentColor: '#FF2B2B',
+  glow: 75,
+  glowSize: 50,
+  expand: 50,
+  ridges: 0,
+  particles: 0,
+  float: 0,
+  fadeOut: 0.2,
+  bgDim: 0,
+  palette: true,
+  invertEvery: 6,
+  warp: 50,
+  zoom: 50,
+  hud: 55,
+  fractal: { ...FRACTAL_RIDGES_DEFAULTS, enabled: false },
+};
+
+export const RIRI_V2_BIG_SWATCHES: ReadonlyArray<{ label: string; color: string }> = [
+  { label: 'Steel blue', color: '#4E7396' },
+  { label: 'Ice', color: '#7F9FB8' },
+  { label: 'Deep blue', color: '#2F5C9E' },
+  { label: 'Violet', color: '#6E5A9E' },
+  { label: 'Rose', color: '#9E5A78' },
+  { label: 'Silver', color: '#8A8F99' },
+];
+
 export const ILHAM_FX_ACCENT_SWATCHES: ReadonlyArray<{ label: string; color: string }> = [
   { label: 'Blue', color: '#2F7BFF' },
   { label: 'Purple', color: '#A64DFF' },
@@ -108,12 +184,14 @@ export function clampFadeOut(v: unknown, d: number = V1_FADE_OUT_DEFAULT): numbe
   return Math.round(clampN(v, 0, FX_FADE_OUT_MAX, d) * 100) / 100;
 }
 
-export function isIlhamFxStyle(id: unknown): id is 'ilham-v1-glow' | 'ilham-v2' {
-  return id === 'ilham-v1-glow' || id === 'ilham-v2';
+/** Styles drawn by ilhamFxRenderer. */
+export function isIlhamFxStyle(id: unknown): id is 'ilham-v1-glow' | 'ilham-v2' | 'riri-v2' {
+  return id === 'ilham-v1-glow' || id === 'ilham-v2' || id === 'riri-v2';
 }
 
 export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' | 'ilhamFx'> | null | undefined): IlhamFxSettings {
-  const d = style?.animationStyle === 'ilham-v2' ? ILHAM_V2_DEFAULTS : ILHAM_V1_GLOW_DEFAULTS;
+  const d =
+    style?.animationStyle === 'riri-v2' ? RIRI_V2_DEFAULTS : style?.animationStyle === 'ilham-v2' ? ILHAM_V2_NEW_DEFAULTS : ILHAM_V1_GLOW_DEFAULTS;
   const r = (style?.ilhamFx ?? {}) as Partial<IlhamFxSettings>;
   const hex = (v: unknown, def: string) => (typeof v === 'string' && HEX6.test(v.trim()) ? v.trim().toUpperCase() : def);
   return {
@@ -129,6 +207,11 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     fadeOut: clampFadeOut(r.fadeOut, d.fadeOut),
     bgDim: clampN(r.bgDim, 0, 100, d.bgDim),
     bgDesat: clampN(r.bgDesat, 0, 100, d.bgDesat),
+    palette: typeof r.palette === 'boolean' ? r.palette : d.palette,
+    invertEvery: Math.round(clampN(r.invertEvery, 0, 12, d.invertEvery)),
+    warp: clampN(r.warp, 0, 100, d.warp),
+    zoom: clampN(r.zoom, 0, 100, d.zoom),
+    hud: clampN(r.hud, 0, 100, d.hud),
     flower: r.flower === 'lotus' ? 'lotus' : r.flower === 'lily' ? 'lily' : d.flower,
     flowerSize: clampN(r.flowerSize, 0, 100, d.flowerSize),
     flowerCount: Math.round(clampN(r.flowerCount, 1, 5, d.flowerCount)),
@@ -394,8 +477,27 @@ export function v1ExpandOut(timeLeft: number): number {
 export function v1Tracking(age: number, expand: number, timeLeft = Infinity): number {
   const k = Math.max(0, Math.min(100, expand)) / 60;
   const T = V1_TRACK;
-  const base = T.base + T.amount * v1ExpandIn(age);
+  const base = T.base + T.amount * v1Open(age, Number.isFinite(timeLeft) ? age + timeLeft : Infinity);
   return base * k + V1_EXIT_TRACK.amount * v1ExpandOut(timeLeft) * Math.max(0.3, k);
+}
+
+/**
+ * Opening curve 0..1 for a phrase on screen for `dur` seconds, fitted to the reference's row widths
+ * frame by frame (4 phrases, rms < 5 px): the letters spread on a decaying curve whose time constant
+ * is ~0.34 × the phrase length (0.75 s on a 2.1 s phrase, 1.55 s on a 4.8 s one), so they open
+ * quickly, slow down and are all but still (a short pause) before the exit spread. A smoothstep
+ * ramp over the first 0.3 s makes the start ease in from rest. Normalised to reach 1 where the exit
+ * window begins, so the final spacing matches the reference for every phrase length.
+ */
+export function v1Open(age: number, dur = Infinity): number {
+  if (!(age > 0)) return 0;
+  const D = Number.isFinite(dur) && dur > 0 ? dur : 3.5;
+  const openEnd = Math.max(0.5, D - FX_EXIT_SEC);
+  const tau = Math.max(0.45, Math.min(2.0, 0.34 * D));
+  const a = Math.min(age, openEnd);
+  const norm = 1 - Math.exp(-openEnd / tau);
+  const p = (1 - Math.exp(-a / tau)) / norm;
+  return clamp01(p * smooth(a / 0.3));
 }
 
 /**

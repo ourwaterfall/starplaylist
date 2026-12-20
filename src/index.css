@@ -278,6 +278,17 @@ input[type="range"].studio-slider::-moz-range-thumb {
   font-display: swap;
 }
 
+/* Vogue (riri v2) is a commercial font and is NOT bundled: picked up from the device, from
+   public/fonts/Vogue.woff2 once a licensed copy is added, or from an upload in the Style tab
+   (registered under the name "Vogue"). Playfair Display draws until then. */
+@font-face {
+  font-family: 'Vogue';
+  src: local('Vogue'), local('Vogue Regular'), local('Vogue-Regular'), url('/fonts/Vogue.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Mickten (Sronstudio) is a commercial font and is NOT bundled. It is picked up from the device, or
    from public/fonts/Mickten.woff2 once a licensed web-font copy is added there; uploading the
    file in the Style tab also works (it is registered under the name "Mickten"). */

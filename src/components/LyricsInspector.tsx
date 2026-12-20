@@ -1,3 +1,4 @@
+import { isFontFamilyAvailable } from '../utils/fonts';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -20,11 +21,10 @@ import type { PreparedPhoto } from '../utils/photoBackdrop';
 import type { UserFont } from '../utils/fontStore';
 import { isLegacySpawnPosition } from '../utils/watermark';
 import { RIRI_GLOW_DEFAULT, RIRI_MEASURED_RPM, ririSettings } from '../utils/ririStyle';
-import { isFontFamilyAvailable } from '../utils/fonts';
 import { FRACTAL_RIDGES_DEFAULTS, type FractalRidgesSettings } from '../utils/fractalRidges';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import { createAssetId, saveAsset } from '../utils/assetStore';
-import { FX_FADE_OUT_MAX, ILHAM_FX_ACCENT_SWATCHES, clampFadeOut, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
+import { FX_FADE_OUT_MAX, ILHAM_FX_ACCENT_SWATCHES, RIRI_V2_BIG_SWATCHES, RIRI_V2_RIDGES, clampFadeOut, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
 import type {
   BottomSymbolId,
   LyricAnimationStyle,
@@ -378,11 +378,20 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isIlham = style.animationStyle === 'ilham-v1';
   const isRiri = style.animationStyle === 'riri-v1';
   const isFx = isIlhamFxStyle(style.animationStyle);
-  const isFxV2 = style.animationStyle === 'ilham-v2';
+  const isRiriV2 = style.animationStyle === 'riri-v2';
+  const isIlhamV2 = style.animationStyle === 'ilham-v2';
+  const isStacked = isRiriV2 || isIlhamV2;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
-  const micktenReady = isFxV2 && isFontFamilyAvailable('Mickten', userFonts.length);
   const setFractal = (patch: Partial<FractalRidgesSettings>) => setFx({ fractal: { ...fx.fractal, ...patch } });
+  const ridgeDefaults: FractalRidgesSettings = isRiriV2 ? RIRI_V2_RIDGES : FRACTAL_RIDGES_DEFAULTS;
+  // "Flow speed" drives drift and evolution together, as a multiple of the style's default motion.
+  const ridgeFlowBase = Math.hypot(ridgeDefaults.driftX, ridgeDefaults.driftY) || 1;
+  const ridgeFlow = Math.round((Math.hypot(fx.fractal.driftX, fx.fractal.driftY) / ridgeFlowBase) * 100);
+  const setRidgeFlow = (pct: number) => {
+    const k = Math.max(0, pct) / 100;
+    setFractal({ driftX: ridgeDefaults.driftX * k, driftY: ridgeDefaults.driftY * k, evolutionSpeed: ridgeDefaults.evolutionSpeed * k });
+  };
   const [bgPickError, setBgPickError] = useState<string | null>(null);
   const pickMovingBackground = async (file: File) => {
     const kind = movingBackdropKind(file);
@@ -1316,13 +1325,13 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isFx && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="ilham-fx-section">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">
-                  {isFxV2 ? 'Glow & fade' : 'Glow, motion, expand & ridges'}
+                  {isRiriV2 ? 'riri v2: colours, expand, glow & ridges' : isIlhamV2 ? 'ilham v2: colours, motion, warp & glow' : 'Glow, motion, expand & ridges'}
                 </h3>
-                {!isFxV2 && (
+                {(
                 <div className="space-y-1.5">
-                  <span className="text-[11px] text-[var(--text-muted)] block">Second row colour</span>
-                  <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Second row colour">
-                    {ILHAM_FX_ACCENT_SWATCHES.map((sw) => (
+                  <span className="text-[11px] text-[var(--text-muted)] block">{isRiriV2 ? 'Big background text colour' : isIlhamV2 ? (fx.palette ? 'Accent colour (palette is on: each phrase gets the next colour)' : 'Accent colour') : 'Second row colour'}</span>
+                  <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={isRiriV2 ? 'Big background text colour' : 'Second row colour'}>
+                    {(isRiriV2 ? RIRI_V2_BIG_SWATCHES : ILHAM_FX_ACCENT_SWATCHES).map((sw) => (
                       <button
                         key={sw.color}
                         type="button"
@@ -1345,21 +1354,52 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 </div>
                 )}
-                {isFxV2 && (
-                  <>
-                    {style.fontFamily === 'Mickten' && !style.customFontFamily && !micktenReady && (
-                      <p className="text-[10.5px] leading-snug text-[var(--text-muted)]" data-testid="mickten-hint">
-                        Mickten is a paid font, so it isn&apos;t bundled. Upload your licensed copy with &quot;Upload font&quot; below and
-                        ilham v2 uses it straight away; Berkshire Swash stands in until then.
-                      </p>
-                    )}
-                  </>
+                {isRiriV2 && style.fontFamily === 'Vogue' && !style.customFontFamily && !isFontFamilyAvailable('Vogue', userFonts.length) && (
+                  <p className="text-[10.5px] leading-snug text-[var(--text-muted)]" data-testid="vogue-hint">
+                    Vogue is a paid font, so it isn&apos;t bundled. Upload your licensed copy with &quot;Upload font&quot; below and riri v2
+                    uses it straight away; Playfair Display stands in until then.
+                  </p>
                 )}
-                {!isFxV2 && (
+                {!isRiriV2 ? (
                   <>
                     {fxSlider('Float / sway', 'float', 0, 100)}
                     {fxSlider('Text expand', 'expand', 0, 100)}
                     {fxSlider('Particles in colour row', 'particles', 0, 100)}
+                  </>
+                ) : isRiriV2 ? (
+                  fxSlider('Text expand speed', 'expand', 0, 100)
+                ) : (
+                  <>
+                    <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                      <span>Colour palette (new colour every phrase)</span>
+                      <input
+                        type="checkbox"
+                        aria-label="Cycle colour palette"
+                        checked={fx.palette}
+                        onChange={(e) => setFx({ palette: e.target.checked })}
+                        className="accent-[var(--accent)] w-4 h-4 rounded"
+                      />
+                    </label>
+                    {fxSlider('Text expand speed', 'expand', 0, 100)}
+                    {fxSlider('Zoom in / out', 'zoom', 0, 100)}
+                    {fxSlider('Wave warp', 'warp', 0, 100)}
+                    {fxSlider('HUD & particles', 'hud', 0, 100)}
+                    <div className="space-y-1" key="invertEvery">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">White flash phrase</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">{fx.invertEvery ? `every ${fx.invertEvery}` : 'off'}</span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="White flash every N phrases"
+                        min={0}
+                        max={12}
+                        step={1}
+                        value={fx.invertEvery}
+                        onChange={(e) => setFx({ invertEvery: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
                   </>
                 )}
                 <div className="space-y-1" key="fadeOut">
@@ -1378,14 +1418,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     className="w-full studio-slider"
                   />
                 </div>
-                {fxSlider('Glass seams', 'ridges', 0, 100)}
+                {!isStacked && fxSlider('Glass seams', 'ridges', 0, 100)}
                 {fxSlider('Lyric glow', 'glow', 0, 100)}
                 {fxSlider('Glow size', 'glowSize', 0, 100)}
-                {fxSlider('Background dim', 'bgDim', 0, 100)}
-                {!isFxV2 && (
+                {fxSlider(isStacked ? 'Background darken' : 'Background dim', 'bgDim', 0, 100)}
+                {(
                   <div className="space-y-2 pt-3 border-t border-[var(--border-subtle)]" data-testid="fractal-ridges-section">
                     <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-                      <span>Fractal ridges (colour row)</span>
+                      <span>{isStacked ? 'Fractal ridges (big text)' : 'Fractal ridges (colour row)'}</span>
                       <input
                         type="checkbox"
                         aria-label="Fractal ridges on the colour row"
@@ -1396,7 +1436,29 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </label>
                     {fx.fractal.enabled && (
                       <>
-                        {frSlider('Opacity', 'opacity', 0, 100, 1)}
+                        {frSlider('Visibility', 'opacity', 0, 100, 1)}
+                        {frSlider('Brightness', 'intensity', 0.1, 1.5, 0.01)}
+                        {frSlider('Sharpness (thinner crests)', 'contrast', 0, 100, 1)}
+                        {frSlider('Size (higher = smaller ridges)', 'scale', 0.1, 4, 0.05)}
+                        <div className="space-y-1" key="fr-flow">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="text-[var(--text-muted)]">Flow speed</span>
+                            <span className="font-mono-time text-[var(--text-secondary)]">{ridgeFlow}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label="Fractal ridges flow speed"
+                            min={0}
+                            max={300}
+                            step={5}
+                            value={Math.min(300, ridgeFlow)}
+                            onChange={(e) => setRidgeFlow(Number(e.target.value))}
+                            className="w-full studio-slider"
+                          />
+                        </div>
+                        <details className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)]/40" data-testid="fractal-ridges-advanced">
+                          <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] text-[var(--text-secondary)]">More ridge settings</summary>
+                          <div className="space-y-2 p-2 pt-1">
                         <div className="grid grid-cols-5 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Ridges blend">
                           {(['overlay', 'screen', 'add', 'soft-light', 'normal'] as const).map((b) => (
                             <button
@@ -1413,13 +1475,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         </div>
                         {frSlider('Evolution', 'evolution', -50, 50, 0.1)}
                         {frSlider('Evolution speed', 'evolutionSpeed', -5, 5, 0.05)}
-                        {frSlider('Scale', 'scale', 0.01, 50, 0.01)}
+                        {frSlider('Scale (fine)', 'scale', 0.01, 50, 0.01)}
                         {frSlider('Stretch X', 'stretchX', 0.01, 10, 0.01)}
                         {frSlider('Stretch Y', 'stretchY', 0.01, 10, 0.01)}
-                        {frSlider('Intensity', 'intensity', 0.1, 1.5, 0.01)}
                         {frSlider('Seed', 'seed', 0, 5, 0.01)}
                         {frSlider('Octaves', 'octaves', 1, 9, 1)}
-                        {frSlider('Contrast', 'contrast', 0, 100, 1)}
                         {frSlider('Angle', 'angle', -180, 180, 1)}
                         {frSlider('Offset drift X (per s)', 'driftX', -50, 50, 0.5)}
                         {frSlider('Offset drift Y (per s)', 'driftY', -50, 50, 0.5)}
@@ -1427,6 +1487,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         {frSlider('Offset Y', 'offsetY', -100, 100, 0.5)}
                         {frSlider('Parallax X', 'parallaxX', -10, 10, 0.05)}
                         {frSlider('Parallax Y', 'parallaxY', -10, 10, 0.05)}
+                          </div>
+                        </details>
                         <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
                           <label className="flex items-center gap-1.5">
                             Colour 1
@@ -1436,7 +1498,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             Colour 2
                             <input type="color" aria-label="Ridges colour 2 (ridges)" value={fx.fractal.color2} onChange={(e) => setFractal({ color2: e.target.value.toUpperCase() })} className="w-7 h-7 rounded border border-[var(--border-subtle)] bg-transparent" />
                           </label>
-                          <button type="button" className="ml-auto underline" onClick={() => setFx({ fractal: FRACTAL_RIDGES_DEFAULTS })}>
+                          <button type="button" className="ml-auto underline" onClick={() => setFx({ fractal: ridgeDefaults })}>
                             Reset
                           </button>
                         </div>
@@ -2474,6 +2536,50 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               {warpEnabled && (
                 <div className="space-y-3">
 
+                  {/* Magnitude & Detail */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Strength</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">
+                          {(warpMagnitude / 100).toFixed(2)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Fractal warp magnitude"
+                        min={0}
+                        max={100}
+                        value={warpMagnitude}
+                        onChange={(e) => onUpdateStyle({ fractalWarpMagnitude: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Size</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">
+                          {(warpDetail / 100).toFixed(2)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Fractal warp detail"
+                        min={10}
+                        max={400}
+                        value={warpDetail}
+                        onChange={(e) => onUpdateStyle({ fractalWarpDetail: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                  </div>
+
+                  <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                    Pick a preset above, then fine-tune Strength and Size. The rest is optional.
+                  </p>
+                  <details className="group rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)]/40" data-testid="fractal-warp-advanced">
+                    <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] text-[var(--text-secondary)]">More warp settings (motion channels, lacunarity, octaves)</summary>
+                    <div className="space-y-3 p-2 pt-1">
                   {/* Independent Position X/Y & Parallax X/Y channels with enable toggle + speed */}
                   <div className="space-y-2">
                     {[
@@ -2599,44 +2705,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     ))}
                   </div>
 
-                  {/* Magnitude & Detail */}
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px]">
-                        <span className="text-[var(--text-muted)]">Magnitude</span>
-                        <span className="font-mono-time text-[var(--text-secondary)]">
-                          {(warpMagnitude / 100).toFixed(2)}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        aria-label="Fractal warp magnitude"
-                        min={0}
-                        max={100}
-                        value={warpMagnitude}
-                        onChange={(e) => onUpdateStyle({ fractalWarpMagnitude: Number(e.target.value) })}
-                        className="w-full studio-slider"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px]">
-                        <span className="text-[var(--text-muted)]">Detail</span>
-                        <span className="font-mono-time text-[var(--text-secondary)]">
-                          {(warpDetail / 100).toFixed(2)}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        aria-label="Fractal warp detail"
-                        min={10}
-                        max={400}
-                        value={warpDetail}
-                        onChange={(e) => onUpdateStyle({ fractalWarpDetail: Number(e.target.value) })}
-                        className="w-full studio-slider"
-                      />
-                    </div>
-                  </div>
-
                   {/* Lacunarity & Octaves (1–9) */}
                   <div className="space-y-2.5">
                     <div className="space-y-1">
@@ -2699,6 +2767,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       className="accent-[var(--accent)] w-4 h-4 rounded"
                     />
                   </label>
+                    </div>
+                  </details>
                 </div>
               )}
             </div>

@@ -51,7 +51,7 @@ export interface FractalRidgesSettings {
 /**
  * Fitted to the reference's colour row and tuned so the ridges read clearly in the preview: bright
  * white crests, diagonal like the letter strokes, that flow steadily through the blue letters
- * (drift sideways ~8 % of the frame height per second and evolve slowly; nothing reseeds or steps
+ * (drift sideways ~12 % of the frame height per second and evolve slowly; nothing reseeds or steps
  * between frames, so they never flash). Added on top of the glyph colour with a high contrast cut,
  * so the valleys stay blue and only the crests light up white.
  */
@@ -64,8 +64,8 @@ export const FRACTAL_RIDGES_DEFAULTS: FractalRidgesSettings = {
   offsetX: 0,
   offsetY: 0,
   evolution: 0,
-  evolutionSpeed: 0.6,
-  scale: 1.15,
+  evolutionSpeed: 0.8,
+  scale: 1.3,
   stretchX: 0.4,
   stretchY: 1.3,
   intensity: 1.5,
@@ -73,10 +73,10 @@ export const FRACTAL_RIDGES_DEFAULTS: FractalRidgesSettings = {
   color1: '#000000',
   color2: '#FFFFFF',
   octaves: 2,
-  driftX: 8,
-  driftY: -2,
+  driftX: 12,
+  driftY: -3,
   angle: 62,
-  contrast: 76,
+  contrast: 72,
 };
 
 /**

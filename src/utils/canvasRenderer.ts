@@ -365,7 +365,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     return;
   }
 
-  if (style.animationStyle === 'ilham-v1-glow' || style.animationStyle === 'ilham-v2') {
+  if (style.animationStyle === 'ilham-v1-glow' || style.animationStyle === 'ilham-v2' || style.animationStyle === 'riri-v2') {
     const flashAlpha = computeFrameFlash();
     const offscreen = deepGlowActive ? getSceneCanvas(width, height) : null;
     const targetCtx = offscreen ? offscreen.getContext('2d') || ctx : ctx;

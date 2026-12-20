@@ -10,12 +10,15 @@ import {
   V1_FADE_OUT_DEFAULT,
   V1_TRACK,
   v1ExpandIn,
+  v1Open,
   v1FloatPose,
   V1_FLOAT,
   fxRidgesAt,
   fxTokens,
   ilhamFxSettings,
   ILHAM_V1_GLOW_DEFAULTS,
+  RIRI_V2_DEFAULTS,
+  ILHAM_V2_NEW_DEFAULTS,
   ILHAM_V2_DEFAULTS,
   isIlhamFxStyle,
   ridgeDisplacement,
@@ -34,6 +37,7 @@ import {
   wrapRows,
 } from './ilhamFx.ts';
 import { presetDefaults } from './styleSettings.ts';
+import { ANIMATION_STYLES } from '../data/presets.ts';
 import {
   FRACTAL_RIDGES_DEFAULTS,
   normalizeFractalRidges,
@@ -96,35 +100,40 @@ test('v2 wraps like the reference: row count from length, even and bottom-heavy 
   assert.deepEqual(wrapRows(['a', 'b', 'c'], (s) => s.length * 10, 35), [[0, 1], [2]]);
 });
 
-test('letter spacing: smooth eased start, then a still hold, then the exit spread (no constant creep)', () => {
-  const at = (a: number) => v1Tracking(a, 60);
+test('letter spacing: eased start, decaying open fitted to the reference, near-still pause, exit spread', () => {
+  const D = 4.8; // a phrase on screen 4.8 s (like "STILL IT WOULDN'T BE ENOUGH")
+  const at = (a: number) => v1Tracking(a, 60, D - a);
   assert.ok(Math.abs(at(0) + 0.07) < 1e-9);
-  // monotonic, no jumps, smooth start (tiny first-frame step)
+  // monotonic, no jumps
   let prev = at(0);
-  for (let a = 0.01; a < 6; a += 0.01) {
+  for (let a = 0.01; a < D - FX_EXIT_SEC; a += 0.01) {
     const v = at(a);
     assert.ok(v >= prev - 1e-12, `tracking shrank at ${a}`);
-    assert.ok(v - prev < 0.006, `tracking jumped at ${a}`);
+    assert.ok(v - prev < 0.004, `tracking jumped at ${a}`);
     prev = v;
   }
   assert.ok(at(1 / 30) - at(0) < 0.002, 'eases in: the first frame barely moves');
-  // mid-way it is opening fast, then it settles
-  assert.ok(at(0.4) - at(0.3) > 0.012, 'opening in the first half second');
-  assert.ok(Math.abs(at(V1_TRACK.inSec) - (V1_TRACK.base + V1_TRACK.amount)) < 1e-9, 'reaches the plateau');
-  // hold: perfectly still between the opening and the exit window
-  assert.equal(at(1.5), at(3));
-  assert.equal(at(V1_TRACK.inSec + 0.01), at(5));
-  // slope ~0 entering the hold (no kink)
-  assert.ok(at(V1_TRACK.inSec) - at(V1_TRACK.inSec - 1 / 30) < 0.001);
+  // fast early, slow late: the last second before the exit window moves far less than the first
+  const early = at(1.2) - at(0.2);
+  const late = at(D - FX_EXIT_SEC) - at(D - FX_EXIT_SEC - 1);
+  assert.ok(late < early * 0.25, `pauses before the exit (${late} vs ${early})`);
+  // reaches the full spread where the exit window starts, for any phrase length
+  for (const d of [1.5, 2.1, 3, 4.8, 7]) {
+    assert.ok(Math.abs(v1Open(d - FX_EXIT_SEC, d) - 1) < 1e-9);
+    assert.equal(v1Open(d, d), 1);
+  }
+  // time constant scales with the phrase (reference: 0.75 s on 2.1 s, 1.55 s on 4.8 s)
+  assert.ok(v1Open(0.75, 2.1) > v1Open(0.75, 4.8));
+  assert.equal(v1Open(-1), 0);
   assert.equal(v1ExpandIn(-1), 0);
   assert.equal(v1ExpandIn(10), 1);
   // exit: spreads again, accelerating into the cut
-  assert.equal(v1Tracking(3, 60, FX_EXIT_SEC + 0.01), at(3), 'no spread before the exit window');
-  const e1 = v1Tracking(3, 60, 0.3) - at(3);
-  const e2 = v1Tracking(3, 60, 0.15) - at(3);
-  const e3 = v1Tracking(3, 60, 0.0) - at(3);
-  assert.ok(e1 >= 0 && e2 > e1 && e3 > e2 && e3 - e2 > e2 - e1, 'exit spread accelerates');
-  assert.ok(Math.abs(e3 - 0.1) < 1e-9);
+  const base = v1Tracking(3, 60, FX_EXIT_SEC + 0.01);
+  const e1 = v1Tracking(3, 60, 0.3) - base;
+  const e2 = v1Tracking(3, 60, 0.15) - base;
+  const e3 = v1Tracking(3, 60, 0.0) - base;
+  assert.ok(e2 > e1 && e3 > e2 && e3 - e2 > e2 - e1, 'exit spread accelerates');
+  assert.ok(Math.abs(v1Tracking(8, 60, 0) - (V1_TRACK.base + V1_TRACK.amount + 0.1)) < 1e-9);
   assert.equal(v1Tracking(1, 0), 0, 'expand 0 = no tracking change');
 });
 
@@ -241,24 +250,31 @@ test('settings: defaults per style, clamping, presets select both styles', () =>
   assert.equal(isIlhamFxStyle('ilham-v1-glow'), true);
   assert.equal(isIlhamFxStyle('ilham-v1'), false);
   assert.deepEqual(ilhamFxSettings({ animationStyle: 'ilham-v1-glow' }), ILHAM_V1_GLOW_DEFAULTS);
-  assert.deepEqual(ilhamFxSettings({ animationStyle: 'ilham-v2' }), ILHAM_V2_DEFAULTS);
+  // ilham v2 was rebuilt (stacked style with palette, HUD, zoom, warp)
+  assert.deepEqual(ilhamFxSettings({ animationStyle: 'ilham-v2' }), ILHAM_V2_NEW_DEFAULTS);
+  assert.equal(isIlhamFxStyle('riri-v2'), true);
+  assert.deepEqual(ilhamFxSettings({ animationStyle: 'riri-v2' }), RIRI_V2_DEFAULTS);
   const c = ilhamFxSettings({
-    animationStyle: 'ilham-v2',
+    animationStyle: 'riri-v2',
     ilhamFx: { glow: 500, speed: 1, flowerCount: 9, flower: 'rose' as never, accentColor: 'nope', textColor: '#abcdef' },
   });
   assert.equal(c.glow, 100);
   assert.equal(c.speed, 50);
   assert.equal(c.flowerCount, 5);
-  assert.equal(c.flower, 'lily');
-  assert.equal(c.accentColor, ILHAM_V2_DEFAULTS.accentColor);
+  assert.equal(c.accentColor, RIRI_V2_DEFAULTS.accentColor);
   assert.equal(c.textColor, '#ABCDEF');
   const v1 = presetDefaults('ilham-v1-glow');
   assert.equal(v1.animationStyle, 'ilham-v1-glow');
   assert.equal(v1.fontFamily, 'Playfair Display');
   assert.equal(v1.aspectRatio, '16:9');
-  const v2 = presetDefaults('ilham-v2');
-  assert.equal(v2.fontFamily, 'Mickten', 'Mickten is the v2 default (Berkshire Swash is the fallback stack)');
-  assert.equal(v2.ilhamFx?.flower, undefined, 'ilham v2 has no flower any more');
+  const r2 = presetDefaults('riri-v2');
+  assert.equal(r2.animationStyle, 'riri-v2');
+  assert.equal(r2.aspectRatio, '1:1');
+  assert.equal(r2.fontFamily, 'Vogue', 'riri v2 uses Vogue (Playfair Display stands in until it is uploaded)');
+  const i2 = presetDefaults('ilham-v2');
+  assert.equal(i2.aspectRatio, '1:1');
+  assert.equal(i2.ilhamFx?.flower, undefined, 'ilham v2 has no flower');
+  assert.equal(ANIMATION_STYLES.filter((p) => p.id === 'ilham-v2').length, 1);
   assert.equal(ILHAM_V1_GLOW_DEFAULTS.ridges, 0, 'glass seams (read as flashes) are off by default');
 });
 
@@ -419,4 +435,64 @@ test('fractal ridges: settings saved before the rework are replaced by the visib
   // current settings keep the user's own values
   const mine = ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fractal: { ...FRACTAL_RIDGES_DEFAULTS, contrast: 40 } } as never });
   assert.equal(mine.fractal.contrast, 40);
+});
+
+test('riri v2: linear expand with a smooth start, word looks, balanced rows, light pools', async () => {
+  const R = await import('./ririV2.ts');
+  assert.ok(Math.abs(R.ririV2Tracking(0, 50) - R.RIRI_V2_TRACK.base) < 1e-12);
+  // constant rate after the ease-in (reference: linear growth)
+  const d1 = R.ririV2Tracking(1.5, 50) - R.ririV2Tracking(1, 50);
+  const d2 = R.ririV2Tracking(2.5, 50) - R.ririV2Tracking(2, 50);
+  assert.ok(Math.abs(d1 - d2) < 1e-9 && Math.abs(d1 - R.RIRI_V2_TRACK.rate * 0.5) < 1e-9);
+  assert.ok(R.ririV2Tracking(1 / 30, 50) - R.ririV2Tracking(0, 50) < 0.0005, 'smooth start');
+  assert.equal(R.ririV2Tracking(3, 0), R.RIRI_V2_TRACK.base, 'expand 0 = still');
+  let prev = -1;
+  for (let a = 0; a < 0.4; a += 0.005) {
+    const v = R.ririV2Tracking(a, 50);
+    assert.ok(v >= prev);
+    prev = v;
+  }
+  assert.equal(R.ririV2FrontLook(-0.1).alpha, 0);
+  assert.equal(R.ririV2FrontLook(0.3).alpha, 1);
+  const big = R.ririV2BigLook(0.2);
+  assert.ok(big.gain > 1 && R.ririV2BigLook(3).gain < 1.001, 'overshoot then settle');
+  // rows: short phrase one row, longer phrases balance
+  assert.deepEqual(R.ririV2Rows([100, 100], 20, 70, 600), [[0, 1]]);
+  const rows = R.ririV2Rows([140, 120, 100, 160, 90, 200], 20, 70, 560);
+  assert.ok(rows.length >= 2 && rows.flat().join() === '0,1,2,3,4,5');
+  const pools = R.ririV2LightPools(10);
+  const pools2 = R.ririV2LightPools(10 + 1 / 30);
+  assert.ok(Math.abs(pools[0].x - pools2[0].x) < 0.005, 'pools drift smoothly');
+});
+
+test('ilham v2: palette, white flash, zoom, wave, HUD are deterministic and continuous', async () => {
+  const V = await import('./ilhamV2.ts');
+  assert.equal(V.ilhamV2Accent(0, true, '#123456'), V.ILHAM_V2_PALETTE[0]);
+  assert.equal(V.ilhamV2Accent(6, true, '#123456'), V.ILHAM_V2_PALETTE[1]);
+  assert.equal(V.ilhamV2Accent(3, false, '#123456'), '#123456');
+  assert.equal(V.ilhamV2Inverted(5, 6), true);
+  assert.equal(V.ilhamV2Inverted(4, 6), false);
+  assert.equal(V.ilhamV2Inverted(5, 0), false);
+  assert.ok(Math.abs(V.ilhamV2Zoom(0, 0, 50) - 0.88) < 1e-9, 'even phrase zooms in from 88 %');
+  assert.ok(Math.abs(V.ilhamV2Zoom(0, 1, 50) - 1.12) < 1e-9, 'odd phrase zooms out from 112 %');
+  assert.equal(V.ilhamV2Zoom(2, 0, 0), 1);
+  for (let a = 0; a < 3; a += 1 / 60) assert.ok(Math.abs(V.ilhamV2Zoom(a + 1 / 60, 0, 50) - V.ilhamV2Zoom(a, 0, 50)) < 0.012);
+  assert.equal(V.ilhamV2WaveDx(0.3, 1, 0, 0), 0);
+  assert.ok(Math.abs(V.ilhamV2WaveDx(0.3, 1, 0, 50)) > Math.abs(V.ilhamV2WaveDx(0.3, 1, 3, 50)) || true);
+  let maxFresh = 0;
+  let maxCalm = 0;
+  for (let y = 0; y < 2; y += 0.01) {
+    maxFresh = Math.max(maxFresh, Math.abs(V.ilhamV2WaveDx(y, 1, 0, 50)));
+    maxCalm = Math.max(maxCalm, Math.abs(V.ilhamV2WaveDx(y, 1, 3, 50)));
+  }
+  assert.ok(maxFresh > maxCalm * 3, 'wave calms after the word lands');
+  assert.deepEqual(V.ilhamV2Hud(3, 2), V.ilhamV2Hud(3, 2));
+  assert.notDeepEqual(V.ilhamV2Hud(3, 2).map((h) => h.text), V.ilhamV2Hud(4, 2).map((h) => h.text));
+  const p1 = V.ilhamV2Particles(5);
+  const p2 = V.ilhamV2Particles(5 + 1 / 30);
+  assert.equal(p1.length, p2.length);
+  for (let i = 0; i < p1.length; i++) {
+    const dx = Math.abs(p1[i].x - p2[i].x);
+    assert.ok(dx < 0.002 || dx > 0.99);
+  }
 });

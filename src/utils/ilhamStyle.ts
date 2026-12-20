@@ -13,8 +13,7 @@ export function styleUsesVideoBackdrop(style: Pick<LyricStyleConfig, 'backdropMo
   return (
     style.backdropMode === 'video' ||
     style.animationStyle === 'ilham-v1' ||
-    style.animationStyle === 'ilham-v1-glow' ||
-    style.animationStyle === 'ilham-v2'
+    style.animationStyle === 'ilham-v1-glow'
   );
 }
 

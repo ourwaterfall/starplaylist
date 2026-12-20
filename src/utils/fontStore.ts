@@ -38,6 +38,7 @@ export function aliasFamilyFor(label: string): string | null {
     .trim();
   if (!clean || clean.length > 40) return null;
   if (/mickten/i.test(clean)) return 'Mickten';
+  if (/^vogue/i.test(clean)) return 'Vogue';
   return clean;
 }
 

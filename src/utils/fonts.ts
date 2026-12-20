@@ -18,6 +18,9 @@ export const ARIAL_NARROW_STACK =
 
 export const MICKTEN_STACK = '"Mickten", "Berkshire Swash", "Lobster Two", Georgia, cursive';
 
+/** Vogue (the riri v2 face) is commercial and not bundled; Playfair Display (also a Didone) draws until it is uploaded. */
+export const VOGUE_STACK = '"Vogue", "Playfair Display", "Bodoni Moda", Georgia, serif';
+
 export function formatCanvasFontStack(fontFamily: string, customFamily?: string): string {
   let stack: string;
   if (fontFamily === 'Arial') stack = ARIAL_STACK;
@@ -29,6 +32,7 @@ export function formatCanvasFontStack(fontFamily: string, customFamily?: string)
   // Mickten (Sronstudio) is a commercial font and is not bundled: it is used when the device has it
   // or the user uploads their licensed copy; until then the closest free face (Berkshire Swash) draws.
   else if (fontFamily === 'Mickten') stack = MICKTEN_STACK;
+  else if (fontFamily === 'Vogue') stack = VOGUE_STACK;
   else stack = `"${fontFamily}", "Coolvetica", "Plus Jakarta Sans", sans-serif`;
   const custom = (customFamily || '').replace(/"/g, '').trim();
   return custom ? `"${custom}", ${stack}` : stack;
