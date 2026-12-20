@@ -1,3 +1,5 @@
+import { lineSimilarity } from './syncCore';
+
 export interface AudioEnergyHintsLike {
   firstActiveSec: number;
   lastActiveSec: number;
@@ -179,6 +181,36 @@ function normalizeComparableText(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
+function comparableTokens(text: string): string[] {
+  return normalizeComparableText(text).split(' ').filter(Boolean);
+}
+
+/**
+ * True when two lines from neighbouring chunks are the same sung line: they start within 2.5 s
+ * (or mostly overlap in time) and their words are equal, one is the start or end of the other
+ * (a line cut by a chunk edge), or they are near-identical (minor mishearing).
+ */
+export function isSeamDuplicate(
+  a: { text: string; start: number; end: number },
+  b: { text: string; start: number; end: number }
+): boolean {
+  const overlap = Math.min(a.end, b.end) - Math.max(a.start, b.start);
+  const shorter = Math.max(0.01, Math.min(a.end - a.start, b.end - b.start));
+  const closeInTime = Math.abs(a.start - b.start) < 2.5 || overlap >= shorter * 0.5;
+  if (!closeInTime) return false;
+  const ta = comparableTokens(a.text);
+  const tb = comparableTokens(b.text);
+  if (ta.length === 0 || tb.length === 0) return false;
+  if (ta.join(' ') === tb.join(' ')) return true;
+  const [short, long] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  if (short.length >= 2) {
+    const head = long.slice(0, short.length).join(' ');
+    const tail = long.slice(long.length - short.length).join(' ');
+    if (head === short.join(' ') || tail === short.join(' ')) return true;
+  }
+  return lineSimilarity(a.text, b.text) >= 0.75;
+}
+
 /**
  * Merges chunked transcription results onto the global timeline, keeping lines
  * inside each chunk's core window and removing duplicate overlap lines.
@@ -214,15 +246,17 @@ export function mergeChunkTranscriptionLines(
       if (chunk.index > 0 && midpoint < chunk.coreStartSec - 0.25) continue;
       if (chunk.coreEndSec < safeDuration - 0.1 && midpoint > chunk.coreEndSec + 0.25) continue;
 
-      const comparable = normalizeComparableText(text);
-      const prev = merged[merged.length - 1];
-      if (
-        prev &&
-        Math.abs(prev.start - globalStart) < 2.2 &&
-        normalizeComparableText(prev.text) === comparable
-      ) {
-        continue;
+      // The same sung line heard by both chunks at a seam (often cut short by one chunk's edge):
+      // keep one copy, preferring the more complete wording.
+      let dupIdx = -1;
+      for (let m = merged.length - 1; m >= 0 && m >= merged.length - 4; m--) {
+        if (isSeamDuplicate(merged[m], { text, start: globalStart, end: globalEnd })) {
+          dupIdx = m;
+          break;
+        }
       }
+      const isLongerThanDup = dupIdx >= 0 && comparableTokens(text).length > comparableTokens(merged[dupIdx].text).length;
+      if (dupIdx >= 0 && !isLongerThanDup) continue;
 
       const words = Array.isArray(raw.words)
         ? raw.words
@@ -238,13 +272,15 @@ export function mergeChunkTranscriptionLines(
             .filter((w) => w.text.length > 0)
         : undefined;
 
-      merged.push({
+      const entry = {
         text,
         ...(raw.section ? { section: String(raw.section).trim() } : {}),
         start: Number(globalStart.toFixed(3)),
         end: Number(globalEnd.toFixed(3)),
         words: words && words.length > 0 ? words : undefined,
-      });
+      };
+      if (dupIdx >= 0) merged[dupIdx] = entry;
+      else merged.push(entry);
     }
   }
 

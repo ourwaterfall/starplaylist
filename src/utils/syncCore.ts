@@ -352,6 +352,10 @@ export interface RepairReport {
   wordsInterpolated: number;
   wordsReordered: number;
   evenlySpacedLines: number;
+  /** Lines the model placed after the audio ends (hallucinated tail), dropped instead of crushed. */
+  linesDroppedPastEnd: number;
+  /** Exact duplicate lines (same words at the same moment) the model emitted twice. */
+  duplicateLinesDropped: number;
 }
 
 function toNum(v: unknown): number {
@@ -387,6 +391,43 @@ export function looksEvenlySpaced(starts: number[]): boolean {
 }
 
 /**
+ * In place: remove lines that start after the audio has ended and exact duplicates (same text
+ * starting within 0.05 s of an identical line). A tail of lines past the end is a model
+ * hallucinating (or looping a chorus); clamping them would crush them, and the real last lines,
+ * into the final second. Only dropped when they are a minority, otherwise the whole timeline is
+ * suspect and the normal clamp-and-repair path keeps every line.
+ */
+function dropHallucinatedAndDuplicateLines(
+  pre: Array<{ text: string; start: number }>,
+  dur: number,
+  report: RepairReport
+): void {
+  const timed = pre.filter((p) => Number.isFinite(p.start)).length;
+  const pastEnd = pre.filter((p) => Number.isFinite(p.start) && p.start >= dur + 0.25).length;
+  if (pastEnd > 0 && pastEnd <= Math.floor(timed * 0.35)) {
+    for (let i = pre.length - 1; i >= 0; i--) {
+      if (Number.isFinite(pre[i].start) && pre[i].start >= dur + 0.25) {
+        pre.splice(i, 1);
+        report.linesDroppedPastEnd++;
+      }
+    }
+  }
+  const key = (t: string) => tokenizeLine(t).map(normToken).join(' ');
+  for (let i = pre.length - 1; i >= 1; i--) {
+    const a = pre[i];
+    if (!Number.isFinite(a.start)) continue;
+    for (let j = i - 1; j >= 0 && j >= i - 3; j--) {
+      const b = pre[j];
+      if (Number.isFinite(b.start) && Math.abs(b.start - a.start) < 0.05 && key(a.text) === key(b.text)) {
+        pre.splice(i, 1);
+        report.duplicateLinesDropped++;
+        break;
+      }
+    }
+  }
+}
+
+/**
  * Turn whatever the model returned into clean, monotonic lines whose words are exactly the
  * line's tokens. Handles: ms instead of s, strings, missing/extra/misspelt words, out-of-order
  * words, words outside their line, overlapping lines, negative durations.
@@ -394,7 +435,7 @@ export function looksEvenlySpaced(starts: number[]): boolean {
 export function repairAlignedLines(
   rawLines: unknown,
   durationSec: number,
-  opts: { minWordSec?: number } = {}
+  opts: { minWordSec?: number; keepAllLines?: boolean } = {}
 ): { lines: RepairedLine[]; report: RepairReport } {
   const list: RawLineIn[] = Array.isArray(rawLines) ? (rawLines as RawLineIn[]) : [];
   const dur = Math.max(1, Number.isFinite(durationSec) ? durationSec : 180);
@@ -404,7 +445,16 @@ export function repairAlignedLines(
     if (Array.isArray(l?.words)) for (const w of l.words as RawWordIn[]) allVals.push(toNum(w?.start), toNum(w?.end));
   }
   const scale = detectTimeUnitScale(allVals, dur);
-  const report: RepairReport = { unitScale: scale, linesIn: list.length, linesOut: 0, wordsInterpolated: 0, wordsReordered: 0, evenlySpacedLines: 0 };
+  const report: RepairReport = {
+    unitScale: scale,
+    linesIn: list.length,
+    linesOut: 0,
+    wordsInterpolated: 0,
+    wordsReordered: 0,
+    evenlySpacedLines: 0,
+    linesDroppedPastEnd: 0,
+    duplicateLinesDropped: 0,
+  };
 
   type Pre = { text: string; section?: string; start: number; end: number; raw: Array<{ text: string; start: number; end: number }> };
   const pre: Pre[] = [];
@@ -424,6 +474,8 @@ export function repairAlignedLines(
     const section = l?.section ? String(l.section).trim().slice(0, 48) : undefined;
     pre.push({ text, section: section || undefined, start, end, raw });
   }
+  // The model's own line list may hallucinate a tail or repeat itself; a known lyric list never does.
+  if (!opts.keepAllLines) dropHallucinatedAndDuplicateLines(pre, dur, report);
   // Lines without any time: interpolate between neighbours by index.
   for (let i = 0; i < pre.length; i++) {
     if (!Number.isFinite(pre[i].start)) {
@@ -608,6 +660,79 @@ export function stitchIndexedChunks(
 }
 
 /**
+ * Keep the largest set of word times whose starts never go backwards (longest non-decreasing
+ * subsequence over the whole song) and null the rest so they are interpolated. A word the
+ * model placed in the wrong chorus would otherwise drag every later word with it, or reorder
+ * whole lines. Returns a new array; `dropped` counts the nulled words.
+ */
+export function keepMonotonicWordTimes(
+  times: Array<{ start: number; end: number } | null>
+): { times: Array<{ start: number; end: number } | null>; dropped: number } {
+  const idx: number[] = [];
+  times.forEach((t, i) => {
+    if (t && Number.isFinite(t.start)) idx.push(i);
+  });
+  if (idx.length < 2) return { times: times.slice(), dropped: 0 };
+  // Patience sorting, O(n log n), non-decreasing: ties may stay.
+  const tailIdx: number[] = []; // position in idx of the last element of a run of length k+1
+  const prev = new Array<number>(idx.length).fill(-1);
+  for (let p = 0; p < idx.length; p++) {
+    const v = (times[idx[p]] as { start: number }).start;
+    let lo = 0;
+    let hi = tailIdx.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((times[idx[tailIdx[mid]]] as { start: number }).start <= v) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) prev[p] = tailIdx[lo - 1];
+    tailIdx[lo] = p;
+  }
+  const keep = new Set<number>();
+  for (let p = tailIdx[tailIdx.length - 1]; p >= 0; p = prev[p]) keep.add(idx[p]);
+  let dropped = 0;
+  const out = times.map((t, i) => {
+    if (!t || !Number.isFinite(t.start)) return t ? null : t;
+    if (keep.has(i)) return t;
+    dropped++;
+    return null;
+  });
+  return { times: out, dropped };
+}
+
+/**
+ * Which flattened word indices to ask the model about for one audio chunk, from the line-level
+ * timing already known: words of lines that overlap the chunk (plus `marginSec` either side).
+ * A shorter list means the model cannot pin a word onto the wrong repeat of a chorus in another
+ * part of the song. Returns null (ask about every word) when the line timing is not usable or
+ * nothing falls inside the window.
+ */
+export function selectChunkWordIndices(
+  lines: Array<{ start?: number; end?: number }>,
+  lineOfWord: number[],
+  chunk: ChunkPlan,
+  marginSec = 8
+): number[] | null {
+  if (lines.length === 0 || lineOfWord.length === 0) return null;
+  const starts = lines.map((l) => Number(l.start));
+  const ends = lines.map((l) => Number(l.end));
+  if (!starts.every(Number.isFinite) || !ends.every(Number.isFinite)) return null;
+  if (starts.every((s) => s <= 0)) return null;
+  // Line timing must broadly move forward to be trusted as a window.
+  let backwards = 0;
+  for (let i = 1; i < starts.length; i++) if (starts[i] < starts[i - 1] - 1) backwards++;
+  if (backwards > Math.max(1, lines.length * 0.1)) return null;
+  const lo = chunk.startSec - marginSec;
+  const hi = chunk.endSec + marginSec;
+  const inWindow = lines.map((_, li) => Math.max(starts[li], ends[li]) >= lo && Math.min(starts[li], ends[li]) <= hi);
+  const out: number[] = [];
+  lineOfWord.forEach((li, wi) => {
+    if (inWindow[li]) out.push(wi);
+  });
+  return out.length > 0 ? out : null;
+}
+
+/**
  * Apply stitched indexed times onto known lyric lines. Missing or out-of-order words are
  * interpolated by syllables; line-level timing from `fallbackLines` is used where a whole
  * line is missing.
@@ -617,23 +742,29 @@ export function applyIndexedWordTimes(
   times: Array<{ start: number; end: number } | null>,
   durationSec: number
 ): { lines: RepairedLine[]; report: RepairReport } {
+  const mono = keepMonotonicWordTimes(times).times;
   let k = 0;
   const raw = lines.map((ln) => {
     const tokens = tokenizeLine(ln.text);
     const words = tokens.map((t) => {
-      const tm = times[k++] || null;
+      const tm = mono[k++] || null;
       return { text: t, start: tm ? tm.start : undefined, end: tm ? tm.end : undefined };
     });
     const known = words.filter((w) => Number.isFinite(w.start));
+    let start = known.length ? Math.min(...known.map((w) => w.start as number)) : ln.start;
+    // Leading words the model missed: start them at the line-level estimate when it is close,
+    // instead of crushing them in front of the first timed word.
+    const lead = Number(ln.start);
+    if (known.length && !Number.isFinite(words[0].start) && lead > 0 && lead < start && start - lead <= 4) start = lead;
     return {
       text: ln.text,
       section: ln.section,
-      start: known.length ? Math.min(...known.map((w) => w.start as number)) : ln.start,
+      start,
       end: known.length ? Math.max(...known.map((w) => (w.end as number) ?? (w.start as number))) : ln.end,
       words: words.filter((w) => Number.isFinite(w.start)),
     };
   });
-  const res = repairAlignedLines(raw, durationSec);
+  const res = repairAlignedLines(raw, durationSec, { keepAllLines: true });
   // Keep ids of the input lines (repair sorts, but times are monotonic so the order holds).
   res.lines.forEach((l, i) => {
     if (lines[i]?.id && lines[i].text === l.text) l.id = lines[i].id;
