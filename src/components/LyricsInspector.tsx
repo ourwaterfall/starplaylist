@@ -63,6 +63,7 @@ import { FRACTAL_WARP_MAX_OCTAVES, FRACTAL_WARP_MIN_OCTAVES } from '../utils/fra
 import { canEditStylePreset, isStylePresetDirty } from '../utils/presetMerge';
 import type { SongMatchInfo } from '../utils/songAgentClient';
 import { SongAgentPanel } from './SongAgentPanel';
+import { OurplaylistPanel } from './OurplaylistPanel';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
 
@@ -391,7 +392,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isStacked = isRiriV2 || isIlhamV2;
   // the classic styles drawn by canvasRenderer (kinetic flip, boxed narrow, ...): they alone use
   // auto-invert, big-word size, text sheen, the bottom symbol and colour pairs as text colours
-  const isStandard = !isIlham && !isRiri && !isFx;
+  const isOurplaylist = style.animationStyle === 'ourplaylist-v1';
+  const isStandard = !isIlham && !isRiri && !isFx && !isOurplaylist;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
   const setFractal = (patch: Partial<FractalRidgesSettings>) => setFx({ fractal: { ...fx.fractal, ...patch } });
@@ -1159,6 +1161,16 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               })()}
             </div>
 
+            {isOurplaylist && (
+              <OurplaylistPanel
+                style={style}
+                onUpdateStyle={onUpdateStyle}
+                getCurrentTime={getCurrentTime}
+                userFonts={userFonts}
+                onUploadFont={onUploadFont}
+              />
+            )}
+
             {isRiri && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">CD player</h3>
@@ -1778,7 +1790,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {!isRiri && (
+            {!isRiri && !isOurplaylist && (
             <>
 {/* 1. Separate Auto-Invert */}
 {isStandard && (
@@ -1879,7 +1891,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             </>
             )}
 
-            {/* 2. Typography & Separate Sizes */}
+            {/* 2. Typography & Separate Sizes (ourplaylist v1 has its own text controls) */}
+            {!isOurplaylist && (
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Typography & sizing</h3>
               <div className="space-y-1.5">
@@ -2140,8 +2153,10 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             </div>
 
+            )}
+
             {/* 3. Color Combinations: every style (fx styles map them onto their own text / background colours) */}
-            {(
+            {!isOurplaylist && (
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">
@@ -2708,7 +2723,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {!isRiri && !isFx && (
+            {!isRiri && !isFx && !isOurplaylist && (
             <>
 {/* 6. Fractal Warp (Alight Motion–style distortion) */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="fractal-warp-section">

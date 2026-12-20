@@ -106,6 +106,10 @@ export function onMovingBackdropUpdate(cb: () => void): () => void {
   listeners.add(cb);
   return () => listeners.delete(cb);
 }
+/** Ask the preview to redraw (a background frame became ready). */
+export function notifyMovingBackdropUpdate() {
+  notify();
+}
 function notify() {
   for (const cb of listeners) {
     try {

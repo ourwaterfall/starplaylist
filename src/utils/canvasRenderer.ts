@@ -33,6 +33,10 @@ import type { PreparedPhoto } from './photoBackdrop';
 import { drawDarkFlash } from './darkFlash';
 import { displayChunkMeta, splitDisplayLyrics } from './displayLines';
 import { wordFadeIn } from './wordFade';
+import { renderOurplaylistFrame } from './ourplaylistRenderer';
+import { ourDisplayLines, ourplaylistSettings } from './ourplaylistStyle';
+import { registry as ourClipRegistry } from './ourplaylistMedia';
+import type { Drawable } from './ourplaylistMedia';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -58,6 +62,11 @@ export interface RenderFrameOptions {
   renderQuality?: RenderQuality;
   /** The live preview is playing (styles may show their intro while playing, never on a paused frame). */
   isPlaying?: boolean;
+  /**
+   * ourplaylist v1 export: the decoded frame of the background video clip on screen at this time
+   * (undefined in the preview, which draws its clips itself).
+   */
+  ourClipFrame?: Drawable | null;
 }
 
 interface TextInkBox {
@@ -309,6 +318,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   };
   const shouldWarp = warpParams.enabled && warpParams.magnitude > 0;
 
+  if (style.animationStyle !== 'ourplaylist-v1') ourClipRegistry.pauseAll();
+
   if (style.animationStyle === 'ilham-v1') {
     const flashAlpha = computeFrameFlash();
     const offscreen = shouldWarp || deepGlowActive ? getSceneCanvas(width, height) : null;
@@ -406,6 +417,38 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: flashAlpha });
     } else if (flashAlpha > 0.004) {
       drawDarkFlash(ctx, width, height, flashAlpha);
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'ourplaylist-v1') {
+    const offscreen = deepGlowActive ? getSceneCanvas(width, height) : null;
+    const targetCtx = offscreen ? offscreen.getContext('2d') || ctx : ctx;
+    if (offscreen && targetCtx !== ctx) {
+      targetCtx.save();
+      targetCtx.clearRect(0, 0, width, height);
+    }
+    // ourplaylist v1: switching black & white clips, white first-word flash, word pop, glow.
+    // Its own words-per-line limit (reference lines are 7 words), so it splits the raw lyrics itself.
+    renderOurplaylistFrame({
+      ctx: targetCtx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - timingOffsetMs / 1000),
+      lyrics: ourDisplayLines(opts.lyrics, ourplaylistSettings(style)),
+      style,
+      durationSec,
+      bpm: bpm || undefined,
+      isPlaying: Boolean(opts.isPlaying),
+      exporting: opts.renderQuality === 'export',
+      clipFrame: opts.ourClipFrame,
+      fallbackVideo: opts.backdropVideo ?? null,
+      fallbackImage: opts.backdropImage ?? null,
+    });
+    if (offscreen && targetCtx !== ctx) {
+      targetCtx.restore();
+      applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: 0 });
     }
     ctx.restore();
     return;

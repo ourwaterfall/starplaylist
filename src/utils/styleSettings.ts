@@ -37,6 +37,14 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (style.deepGlow) copy.deepGlow = { ...style.deepGlow };
   if (style.riri) copy.riri = { ...style.riri };
   if (style.finisher) copy.finisher = { ...style.finisher };
+  if (style.ourplaylist) {
+    const o = style.ourplaylist;
+    copy.ourplaylist = {
+      ...o,
+      ...(Array.isArray(o.clips) ? { clips: o.clips.map((c) => ({ ...c })) } : {}),
+      ...(Array.isArray(o.cutPoints) ? { cutPoints: [...o.cutPoints] } : {}),
+    };
+  }
   return copy;
 }
 
