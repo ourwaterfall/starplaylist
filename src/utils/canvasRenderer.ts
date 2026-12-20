@@ -1196,9 +1196,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         drawCtx.fillStyle = fgColor;
         // Smooth word changes (wordFade.ts): the new big word fades in while the one before it
         // dissolves out quickly, instead of an instant swap.
-        const bigIn = wordFadeIn(wordElapsed, 0.24).alpha;
+        const bigIn = wordFadeIn(wordElapsed, 0.2).alpha;
         const prevBig = wordIdx > 0 && bigIn < 0.999 ? cleanBigWord(words[wordIdx - 1]) : '';
-        const prevOut = prevBig ? 1 - Math.min(1, Math.max(0, wordElapsed / 0.16)) : 0;
+        const prevOut = prevBig ? 1 - Math.min(1, Math.max(0, wordElapsed / 0.07)) : 0;
         if (prevBig && prevOut > 0.003 && prevBig !== rawWord) {
           const pl = layoutBigWord(prevBig);
           const pox = -(pl.minLeft + pl.maxRight) / 2;
