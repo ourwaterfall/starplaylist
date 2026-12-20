@@ -14,7 +14,9 @@ export function styleUsesVideoBackdrop(style: Pick<LyricStyleConfig, 'backdropMo
   return (
     style.backdropMode === 'video' ||
     style.animationStyle === 'ilham-v1' ||
-    style.animationStyle === 'ilham-v1-glow'
+    style.animationStyle === 'ilham-v1-glow' ||
+    // ourplaylist v1: the imported video is the background until clips are added
+    style.animationStyle === 'ourplaylist-v1'
   );
 }
 

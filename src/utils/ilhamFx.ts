@@ -20,8 +20,8 @@
  *    frame by frame on the media clock (see V1_FLOAT).
  *  - Phrase exit: the text and its glow fade over `fadeOut` seconds (reference ≈ 0.3 s, 0 = cut).
  *  - Soft light blobs and fine specks drift inside the letters of the colour row.
- *  - Fractal Ridges (fractalRidges.ts): bright white ridge streaks that flow continuously inside
- *    the colour row (evolution + offset drift every frame). The old transient "glass seams" are
+ *  - Fractal Ridges (fractalRidges.ts): the same flowing hairlines as ilham v2 (and plain ilham
+ *    v1), ILHAM_RIDGES, through all the lyrics, auto-contrast coloured, adjustable line width. The old transient "glass seams" are
  *    off by default (they read as flashes).
  *  - A phrase leaves ~0.2 s before the next one starts. Frame fades in from black at the start.
  *
@@ -44,6 +44,45 @@ export const V1_FADE_OUT_DEFAULT = 0.3;
 /** Fade-out control range (seconds). */
 export const FX_FADE_OUT_MAX = 0.8;
 
+/**
+ * The ilham Fractal Ridges (ilham v1, ilham v1 glow and ilham v2 all use exactly these): thin, mostly
+ * vertical hairlines flowing through the lyrics (the v2 references' "cracks"). Auto-contrast blend:
+ * each line is a dark shade of its letter's colour on light / bright letters and a near-white tint
+ * on dark ones, so they stay visible on white, coloured and black text alike. Line width 1 = the
+ * original hairline.
+ */
+export const ILHAM_RIDGES: FractalRidgesSettings = {
+  ...FRACTAL_RIDGES_DEFAULTS,
+  enabled: true,
+  blend: 'contrast',
+  opacity: 100,
+  color1: '#000000',
+  color2: '#FFFFFF',
+  // denser (scale 2.6, was 1.2) single-octave lines: every crest reaches full strength, so the
+  // lines read as crisp hairlines across each word instead of a faint grey shading
+  scale: 2.6,
+  stretchX: 0.35,
+  stretchY: 1.8,
+  intensity: 0.12,
+  octaves: 1,
+  contrast: 38,
+  driftX: 3,
+  driftY: -6,
+  evolutionSpeed: 1.1,
+  angle: 84,
+  width: 1,
+};
+/** Kept name: ilham v2's ridges are the shared ilham ridges. */
+export const ILHAM_V2_RIDGES = ILHAM_RIDGES;
+
+/** ilham v2's ridges as shipped before 2026-12-20 (difference blend, no width): migrated when untouched. */
+const OLD_ILHAM_V2_RIDGES: Omit<FractalRidgesSettings, 'width'> = (() => {
+  const { width: _w, ...rest } = { ...ILHAM_RIDGES, blend: 'difference' as const, scale: 1.2, octaves: 2 };
+  void _w;
+  return rest;
+})();
+
+
 export const ILHAM_V1_GLOW_DEFAULTS: IlhamFxSettings = {
   textColor: '#FFFFFF',
   accentColor: '#2F7BFF',
@@ -63,7 +102,7 @@ export const ILHAM_V1_GLOW_DEFAULTS: IlhamFxSettings = {
   zoom: 0,
   hud: 0,
   bounce: 0,
-  fractal: FRACTAL_RIDGES_DEFAULTS,
+  fractal: ILHAM_RIDGES,
   bgMediaId: '',
   bgMediaKind: '',
   bgMediaName: '',
@@ -130,29 +169,6 @@ export const RIRI_V2_DEFAULTS: IlhamFxSettings = {
  * front text over a huge copy) with a per-phrase colour palette, HUD + particles background, zoom,
  * wave warp and white flash phrases. accentColor is used when the palette is off.
  */
-/**
- * ilham v2 Fractal Ridges: thin, mostly vertical hairlines flowing through the lyrics (the
- * references' "cracks"), drawn in difference so they read on white, coloured and black letters.
- */
-export const ILHAM_V2_RIDGES: FractalRidgesSettings = {
-  ...FRACTAL_RIDGES_DEFAULTS,
-  enabled: true,
-  blend: 'difference',
-  opacity: 100,
-  color1: '#000000',
-  color2: '#FFFFFF',
-  scale: 1.2,
-  stretchX: 0.35,
-  stretchY: 1.8,
-  intensity: 0.12,
-  octaves: 2,
-  contrast: 38,
-  driftX: 3,
-  driftY: -6,
-  evolutionSpeed: 1.1,
-  angle: 84,
-};
-
 export const ILHAM_V2_NEW_DEFAULTS: IlhamFxSettings = {
   ...ILHAM_V1_GLOW_DEFAULTS,
   textColor: '#FFFFFF',
@@ -205,6 +221,26 @@ export function clampFadeOut(v: unknown, d: number = V1_FADE_OUT_DEFAULT): numbe
   return Math.round(clampN(v, 0, FX_FADE_OUT_MAX, d) * 100) / 100;
 }
 
+/**
+ * Before the ridges were unified (2026-12-20), ilham v1 glow (and plain ilham v1's unused copy, and
+ * ilham v2 after its ridge Reset) stored the old diagonal "add" streaks (FRACTAL_RIDGES_DEFAULTS), and
+ * ilham v2 its difference-blend hairlines. A saved set that still equals either was never tuned by the
+ * user, so it moves to the shared ilham ridges (keeping only on/off and a line width). Any other saved
+ * values are the user's own and are kept.
+ */
+export function isOldV1RidgeDefaults(raw: unknown, styleId: unknown): boolean {
+  if (styleId !== 'ilham-v1' && styleId !== 'ilham-v1-glow' && styleId !== 'ilham-v2') return false;
+  if (!raw || typeof raw !== 'object') return false;
+  const r = raw as Record<string, unknown>;
+  const same = (d: Record<string, unknown>) => Object.keys(d).every((k) => k === 'enabled' || k === 'width' || r[k] === undefined || r[k] === d[k]);
+  return same(FRACTAL_RIDGES_DEFAULTS as unknown as Record<string, unknown>) || same(OLD_ILHAM_V2_RIDGES as unknown as Record<string, unknown>);
+}
+
+/** The Fractal Ridges defaults of a style (ilham v1, ilham v1 glow and ilham v2 share one set). */
+export function ridgeDefaultsFor(styleId: unknown): FractalRidgesSettings {
+  return styleId === 'riri-v2' ? RIRI_V2_RIDGES : styleId === 'ilham-v1' || styleId === 'ilham-v1-glow' || styleId === 'ilham-v2' ? ILHAM_RIDGES : FRACTAL_RIDGES_DEFAULTS;
+}
+
 /** Styles drawn by ilhamFxRenderer. */
 export function isIlhamFxStyle(id: unknown): id is 'ilham-v1-glow' | 'ilham-v2' | 'riri-v2' {
   return id === 'ilham-v1-glow' || id === 'ilham-v2' || id === 'riri-v2';
@@ -220,7 +256,7 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     if (r.hud === undefined) r = { bgMediaId: r.bgMediaId, bgMediaKind: r.bgMediaKind, bgMediaName: r.bgMediaName };
     // The first rebuild saved its ridges switched off; the ridges are part of the look now.
     const fr = r.fractal as Partial<FractalRidgesSettings> | undefined;
-    if (fr && fr.enabled === false && fr.blend !== 'difference') r = { ...r, fractal: undefined };
+    if (fr && fr.enabled === false && fr.blend !== 'difference' && fr.blend !== 'contrast') r = { ...r, fractal: undefined };
   }
   const hex = (v: unknown, def: string) => (typeof v === 'string' && HEX6.test(v.trim()) ? v.trim().toUpperCase() : def);
   return {
@@ -244,8 +280,8 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     bounce: clampN(r.bounce, 0, 100, d.bounce),
     fractal: !r.fractal
       ? d.fractal
-      : isLegacyFractalRidges(r.fractal)
-        ? { ...d.fractal, enabled: typeof r.fractal.enabled === 'boolean' ? r.fractal.enabled : d.fractal.enabled }
+      : isLegacyFractalRidges(r.fractal) || isOldV1RidgeDefaults(r.fractal, style?.animationStyle)
+        ? normalizeFractalRidges({ ...d.fractal, enabled: typeof r.fractal.enabled === 'boolean' ? r.fractal.enabled : d.fractal.enabled, width: (r.fractal as Partial<FractalRidgesSettings>).width ?? d.fractal.width })
         : normalizeFractalRidges({ ...d.fractal, ...r.fractal }),
     bgMediaId: typeof r.bgMediaId === 'string' ? r.bgMediaId.slice(0, 80) : '',
     bgMediaKind: r.bgMediaKind === 'video' || r.bgMediaKind === 'gif' ? r.bgMediaKind : '',

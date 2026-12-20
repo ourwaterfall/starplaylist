@@ -22,10 +22,10 @@ import type { UserFont } from '../utils/fontStore';
 import { isLegacySpawnPosition } from '../utils/watermark';
 import { WORD_FINISHER_SYMBOLS, finisherText, wordFinisherSettings } from '../utils/wordFinisher';
 import { RIRI_GLOW_DEFAULT, RIRI_MEASURED_RPM, RIRI_PLAYERS, ririSettings } from '../utils/ririStyle';
-import { FRACTAL_RIDGES_DEFAULTS, type FractalRidgesSettings } from '../utils/fractalRidges';
+import { RIDGE_WIDTH_MAX, RIDGE_WIDTH_MIN, type FractalRidgesSettings } from '../utils/fractalRidges';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import { createAssetId, saveAsset } from '../utils/assetStore';
-import { FX_FADE_OUT_MAX, FX_MAX_TEXT_COLORS, ILHAM_FX_ACCENT_SWATCHES, RIRI_V2_BIG_SWATCHES, RIRI_V2_RIDGES, clampFadeOut, fxColorComboPatch, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
+import { FX_FADE_OUT_MAX, FX_MAX_TEXT_COLORS, ILHAM_FX_ACCENT_SWATCHES, RIRI_V2_BIG_SWATCHES, clampFadeOut, ridgeDefaultsFor, fxColorComboPatch, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
 import { ILHAM_V2_PALETTE } from '../utils/ilhamV2';
 import type {
   BottomSymbolId,
@@ -63,6 +63,7 @@ import { FRACTAL_WARP_MAX_OCTAVES, FRACTAL_WARP_MIN_OCTAVES } from '../utils/fra
 import { canEditStylePreset, isStylePresetDirty } from '../utils/presetMerge';
 import type { SongMatchInfo } from '../utils/songAgentClient';
 import { SongAgentPanel } from './SongAgentPanel';
+import { OurplaylistPanel } from './OurplaylistPanel';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
 
@@ -391,7 +392,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isStacked = isRiriV2 || isIlhamV2;
   // the classic styles drawn by canvasRenderer (kinetic flip, boxed narrow, ...): they alone use
   // auto-invert, big-word size, text sheen, the bottom symbol and colour pairs as text colours
-  const isStandard = !isIlham && !isRiri && !isFx;
+  const isOurplaylist = style.animationStyle === 'ourplaylist-v1';
+  const isStandard = !isIlham && !isRiri && !isFx && !isOurplaylist;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
   const setFractal = (patch: Partial<FractalRidgesSettings>) => setFx({ fractal: { ...fx.fractal, ...patch } });
@@ -404,7 +406,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const setComboFg = (c: string) => (isFx ? setFx({ textColor: c.toUpperCase() }) : onUpdateStyle({ activeColor: c, accentColor: c }));
   const textColors = fx.textColors;
   const setTextColors = (list: string[]) => setFx({ textColors: list.slice(0, FX_MAX_TEXT_COLORS) });
-  const ridgeDefaults: FractalRidgesSettings = isRiriV2 ? RIRI_V2_RIDGES : FRACTAL_RIDGES_DEFAULTS;
+  // ilham v1, ilham v1 glow and ilham v2 share one set of ridges; riri v2 has its own.
+  const ridgeDefaults: FractalRidgesSettings = ridgeDefaultsFor(style.animationStyle);
   // "Flow speed" drives drift and evolution together, as a multiple of the style's default motion.
   const ridgeFlowBase = Math.hypot(ridgeDefaults.driftX, ridgeDefaults.driftY) || 1;
   const ridgeFlow = Math.round((Math.hypot(fx.fractal.driftX, fx.fractal.driftY) / ridgeFlowBase) * 100);
@@ -449,6 +452,132 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
     setBgPickError(null);
     setFx({ bgMediaId: id, bgMediaKind: kind, bgMediaName: file.name.slice(0, 120) });
   };
+  const renderRidgesSection = () => (
+                  <div className="space-y-2 pt-3 border-t border-[var(--border-subtle)]" data-testid="fractal-ridges-section">
+                    <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                      <span>{isIlhamV2 ? 'Fractal ridges (lyrics + big text)' : isRiriV2 ? 'Fractal ridges (big text)' : 'Fractal ridges (lyrics)'}</span>
+                      <input
+                        type="checkbox"
+                        aria-label="Fractal ridges on/off"
+                        checked={fx.fractal.enabled}
+                        onChange={(e) => setFractal({ enabled: e.target.checked })}
+                        className="accent-[var(--accent)] w-4 h-4 rounded"
+                      />
+                    </label>
+                    {fx.fractal.enabled && (
+                      <>
+                        {frSlider('Visibility', 'opacity', 0, 100, 1)}
+                        {frSlider('Highlight', 'intensity', 0.1, 1.5, 0.01)}
+                        {frSlider('Sharpness (thinner crests)', 'contrast', 0, 100, 1)}
+                        <div className="space-y-1" key="fr-width">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="text-[var(--text-muted)]">Line width</span>
+                            <span className="font-mono-time text-[var(--text-secondary)]">{(fx.fractal.width ?? 1).toFixed(2)}×</span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label="Fractal ridges line width"
+                            min={RIDGE_WIDTH_MIN}
+                            max={RIDGE_WIDTH_MAX}
+                            step={0.05}
+                            value={fx.fractal.width ?? 1}
+                            onChange={(e) => setFractal({ width: Number(e.target.value) })}
+                            className="w-full studio-slider"
+                          />
+                        </div>
+                        <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                          <span>Auto contrast (lines stay visible on any text colour)</span>
+                          <input
+                            type="checkbox"
+                            aria-label="Fractal ridges auto contrast"
+                            checked={fx.fractal.blend === 'contrast'}
+                            onChange={(e) => setFractal({ blend: e.target.checked ? 'contrast' : ridgeDefaults.blend === 'contrast' ? 'difference' : ridgeDefaults.blend })}
+                            className="accent-[var(--accent)] w-4 h-4 rounded"
+                          />
+                        </label>
+                        {frSlider('Size (higher = smaller ridges)', 'scale', 0.1, 4, 0.05)}
+                        <div className="space-y-1" key="fr-flow">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="text-[var(--text-muted)]">Flow speed</span>
+                            <span className="font-mono-time text-[var(--text-secondary)]">{ridgeFlow}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label="Fractal ridges flow speed"
+                            min={0}
+                            max={300}
+                            step={5}
+                            value={Math.min(300, ridgeFlow)}
+                            onChange={(e) => setRidgeFlow(Number(e.target.value))}
+                            className="w-full studio-slider"
+                          />
+                        </div>
+                        <div className="space-y-1" key="fr-dir">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="text-[var(--text-muted)]">Flow direction</span>
+                            <span className="font-mono-time text-[var(--text-secondary)]">{ridgeDir}°</span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label="Fractal ridges flow direction"
+                            min={-180}
+                            max={180}
+                            step={5}
+                            value={ridgeDir}
+                            onChange={(e) => setRidgeDir(Number(e.target.value))}
+                            className="w-full studio-slider"
+                          />
+                        </div>
+                        <details className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)]/40" data-testid="fractal-ridges-advanced">
+                          <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] text-[var(--text-secondary)]">More ridge settings</summary>
+                          <div className="space-y-2 p-2 pt-1">
+                        <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Ridges blend">
+                          {(['contrast', 'overlay', 'screen', 'add', 'soft-light', 'normal', 'difference'] as const).map((b) => (
+                            <button
+                              key={b}
+                              type="button"
+                              role="radio"
+                              aria-checked={fx.fractal.blend === b}
+                              onClick={() => setFractal({ blend: b })}
+                              className={`h-7 text-[11px] rounded capitalize ${fx.fractal.blend === b ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                            >
+                              {b === 'contrast' ? 'auto' : b}
+                            </button>
+                          ))}
+                        </div>
+                        {frSlider('Evolution', 'evolution', -50, 50, 0.1)}
+                        {frSlider('Evolution speed', 'evolutionSpeed', -5, 5, 0.05)}
+                        {frSlider('Scale (fine)', 'scale', 0.01, 50, 0.01)}
+                        {frSlider('Stretch X', 'stretchX', 0.01, 10, 0.01)}
+                        {frSlider('Stretch Y', 'stretchY', 0.01, 10, 0.01)}
+                        {frSlider('Seed', 'seed', 0, 5, 0.01)}
+                        {frSlider('Octaves', 'octaves', 1, 9, 1)}
+                        {frSlider('Angle', 'angle', -180, 180, 1)}
+                        {frSlider('Offset drift X (per s)', 'driftX', -50, 50, 0.5)}
+                        {frSlider('Offset drift Y (per s)', 'driftY', -50, 50, 0.5)}
+                        {frSlider('Offset X', 'offsetX', -100, 100, 0.5)}
+                        {frSlider('Offset Y', 'offsetY', -100, 100, 0.5)}
+                        {frSlider('Parallax X', 'parallaxX', -10, 10, 0.05)}
+                        {frSlider('Parallax Y', 'parallaxY', -10, 10, 0.05)}
+                          </div>
+                        </details>
+                        <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
+                          <label className="flex items-center gap-1.5">
+                            Colour 1
+                            <input type="color" aria-label="Ridges colour 1 (valleys)" value={fx.fractal.color1} onChange={(e) => setFractal({ color1: e.target.value.toUpperCase() })} className="w-7 h-7 rounded border border-[var(--border-subtle)] bg-transparent" />
+                          </label>
+                          <label className="flex items-center gap-1.5">
+                            Colour 2
+                            <input type="color" aria-label="Ridges colour 2 (ridges)" value={fx.fractal.color2} onChange={(e) => setFractal({ color2: e.target.value.toUpperCase() })} className="w-7 h-7 rounded border border-[var(--border-subtle)] bg-transparent" />
+                          </label>
+                          <button type="button" className="ml-auto underline" onClick={() => setFx({ fractal: ridgeDefaults })}>
+                            Reset
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+  );
   const frSlider = (label: string, key: keyof FractalRidgesSettings, min: number, max: number, step: number) => {
     const v = Number(fx.fractal[key]);
     return (
@@ -527,6 +656,78 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const updateDeepGlow = (patch: Partial<typeof deepGlow>) => {
     onUpdateStyle({ deepGlow: normalizeDeepGlow({ ...deepGlow, ...patch }) });
   };
+
+  // Word finisher picker (shared: typography section, and the ourplaylist v1 panel which hides that section)
+  const finisherControls = (
+              <div className="space-y-1" data-testid="word-finisher">
+                <span className="text-[11px] text-[var(--text-muted)] block">Word finisher</span>
+                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Word finisher">
+                  {([
+                    { id: 'none' as const, label: 'None' },
+                    { id: 'typing' as const, label: 'By syllable' },
+                    { id: 'line-end' as const, label: 'End of line' },
+                  ]).map((o) => (
+                    <button
+                      key={o.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={finisher.mode === o.id}
+                      onClick={() => onUpdateStyle({ finisher: { ...finisher, mode: o.id } })}
+                      className={`h-9 text-[11px] font-medium rounded ${finisher.mode === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+                {finisher.mode !== 'none' && (
+                  <div className="flex flex-wrap items-center gap-1 pt-1" role="radiogroup" aria-label="Finisher symbol">
+                    {WORD_FINISHER_SYMBOLS.map((sym) => (
+                      <button
+                        key={sym}
+                        type="button"
+                        role="radio"
+                        aria-label={sym === 'custom' ? 'Custom finisher' : `Finisher ${sym}`}
+                        aria-checked={finisher.symbol === sym}
+                        onClick={() => onUpdateStyle({ finisher: { ...finisher, symbol: sym } })}
+                        className={`h-8 min-w-9 px-2 rounded-md border text-xs ${finisher.symbol === sym ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
+                      >
+                        {sym === 'custom' ? 'Custom' : sym}
+                      </button>
+                    ))}
+                    {finisher.symbol === 'custom' && (
+                      <input
+                        type="text"
+                        aria-label="Custom finisher text"
+                        maxLength={4}
+                        value={finisher.custom}
+                        placeholder="e.g. ..."
+                        onChange={(e) => onUpdateStyle({ finisher: { ...finisher, custom: e.target.value.slice(0, 4) } })}
+                        className="w-20 h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                      />
+                    )}
+                  </div>
+                )}
+                {finisher.mode === 'typing' && (
+                  <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
+                    <span>Keep mark on finished word</span>
+                    <input
+                      type="checkbox"
+                      aria-label="Keep mark on finished word"
+                      checked={finisher.keepMark === true}
+                      onChange={(e) => onUpdateStyle({ finisher: { ...finisher, keepMark: e.target.checked } })}
+                      className="accent-[var(--accent)] w-4 h-4 rounded"
+                    />
+                  </label>
+                )}
+                <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                  {finisher.mode === 'typing'
+                    ? `Long words finish in 1-4 steps by syllable as they are sung, e.g. "per${finisherText(finisher) || '-'}" → "perfect${finisherText(finisher) || '-'}" → "perfection${finisher.keepMark ? finisherText(finisher) || '-' : ''}". One-syllable words appear whole.`
+                    : finisher.mode === 'line-end'
+                      ? `The mark follows the last word of every line, e.g. "nothing${finisherText(finisher) || '~'}".`
+                      : 'Add a mark to words as they appear (off keeps the style as it is).'}
+                </p>
+              </div>
+  );
 
   return (
     <aside
@@ -1159,6 +1360,17 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               })()}
             </div>
 
+            {isOurplaylist && (
+              <OurplaylistPanel
+                style={style}
+                onUpdateStyle={onUpdateStyle}
+                getCurrentTime={getCurrentTime}
+                userFonts={userFonts}
+                onUploadFont={onUploadFont}
+              />
+            )}
+            {isOurplaylist && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
+
             {isRiri && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">CD player</h3>
@@ -1548,106 +1760,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 {fxSlider('Lyric glow', 'glow', 0, 100)}
                 {fxSlider('Glow size', 'glowSize', 0, 100)}
                 {fxSlider(isStacked ? 'Background darken' : 'Background dim', 'bgDim', 0, 100)}
-                {(
-                  <div className="space-y-2 pt-3 border-t border-[var(--border-subtle)]" data-testid="fractal-ridges-section">
-                    <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-                      <span>{isIlhamV2 ? 'Fractal ridges (lyrics + big text)' : isRiriV2 ? 'Fractal ridges (big text)' : 'Fractal ridges (colour row)'}</span>
-                      <input
-                        type="checkbox"
-                        aria-label="Fractal ridges on the colour row"
-                        checked={fx.fractal.enabled}
-                        onChange={(e) => setFractal({ enabled: e.target.checked })}
-                        className="accent-[var(--accent)] w-4 h-4 rounded"
-                      />
-                    </label>
-                    {fx.fractal.enabled && (
-                      <>
-                        {frSlider('Visibility', 'opacity', 0, 100, 1)}
-                        {frSlider('Highlight', 'intensity', 0.1, 1.5, 0.01)}
-                        {frSlider('Sharpness (thinner crests)', 'contrast', 0, 100, 1)}
-                        {frSlider('Size (higher = smaller ridges)', 'scale', 0.1, 4, 0.05)}
-                        <div className="space-y-1" key="fr-flow">
-                          <div className="flex justify-between text-[11px]">
-                            <span className="text-[var(--text-muted)]">Flow speed</span>
-                            <span className="font-mono-time text-[var(--text-secondary)]">{ridgeFlow}%</span>
-                          </div>
-                          <input
-                            type="range"
-                            aria-label="Fractal ridges flow speed"
-                            min={0}
-                            max={300}
-                            step={5}
-                            value={Math.min(300, ridgeFlow)}
-                            onChange={(e) => setRidgeFlow(Number(e.target.value))}
-                            className="w-full studio-slider"
-                          />
-                        </div>
-                        <div className="space-y-1" key="fr-dir">
-                          <div className="flex justify-between text-[11px]">
-                            <span className="text-[var(--text-muted)]">Flow direction</span>
-                            <span className="font-mono-time text-[var(--text-secondary)]">{ridgeDir}°</span>
-                          </div>
-                          <input
-                            type="range"
-                            aria-label="Fractal ridges flow direction"
-                            min={-180}
-                            max={180}
-                            step={5}
-                            value={ridgeDir}
-                            onChange={(e) => setRidgeDir(Number(e.target.value))}
-                            className="w-full studio-slider"
-                          />
-                        </div>
-                        <details className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)]/40" data-testid="fractal-ridges-advanced">
-                          <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] text-[var(--text-secondary)]">More ridge settings</summary>
-                          <div className="space-y-2 p-2 pt-1">
-                        <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Ridges blend">
-                          {(['overlay', 'screen', 'add', 'soft-light', 'normal', 'difference'] as const).map((b) => (
-                            <button
-                              key={b}
-                              type="button"
-                              role="radio"
-                              aria-checked={fx.fractal.blend === b}
-                              onClick={() => setFractal({ blend: b })}
-                              className={`h-7 text-[11px] rounded capitalize ${fx.fractal.blend === b ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
-                            >
-                              {b}
-                            </button>
-                          ))}
-                        </div>
-                        {frSlider('Evolution', 'evolution', -50, 50, 0.1)}
-                        {frSlider('Evolution speed', 'evolutionSpeed', -5, 5, 0.05)}
-                        {frSlider('Scale (fine)', 'scale', 0.01, 50, 0.01)}
-                        {frSlider('Stretch X', 'stretchX', 0.01, 10, 0.01)}
-                        {frSlider('Stretch Y', 'stretchY', 0.01, 10, 0.01)}
-                        {frSlider('Seed', 'seed', 0, 5, 0.01)}
-                        {frSlider('Octaves', 'octaves', 1, 9, 1)}
-                        {frSlider('Angle', 'angle', -180, 180, 1)}
-                        {frSlider('Offset drift X (per s)', 'driftX', -50, 50, 0.5)}
-                        {frSlider('Offset drift Y (per s)', 'driftY', -50, 50, 0.5)}
-                        {frSlider('Offset X', 'offsetX', -100, 100, 0.5)}
-                        {frSlider('Offset Y', 'offsetY', -100, 100, 0.5)}
-                        {frSlider('Parallax X', 'parallaxX', -10, 10, 0.05)}
-                        {frSlider('Parallax Y', 'parallaxY', -10, 10, 0.05)}
-                          </div>
-                        </details>
-                        <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
-                          <label className="flex items-center gap-1.5">
-                            Colour 1
-                            <input type="color" aria-label="Ridges colour 1 (valleys)" value={fx.fractal.color1} onChange={(e) => setFractal({ color1: e.target.value.toUpperCase() })} className="w-7 h-7 rounded border border-[var(--border-subtle)] bg-transparent" />
-                          </label>
-                          <label className="flex items-center gap-1.5">
-                            Colour 2
-                            <input type="color" aria-label="Ridges colour 2 (ridges)" value={fx.fractal.color2} onChange={(e) => setFractal({ color2: e.target.value.toUpperCase() })} className="w-7 h-7 rounded border border-[var(--border-subtle)] bg-transparent" />
-                          </label>
-                          <button type="button" className="ml-auto underline" onClick={() => setFx({ fractal: ridgeDefaults })}>
-                            Reset
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
+                {renderRidgesSection()}
                 <div className="space-y-1.5 pt-3 border-t border-[var(--border-subtle)]" data-testid="moving-background-section">
                   <span className="text-[11px] text-[var(--text-secondary)] block">Moving background (video or GIF)</span>
                   <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
@@ -1682,6 +1795,10 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   {bgPickError && <p className="text-[10.5px] text-red-400">{bgPickError}</p>}
                 </div>
               </div>
+            )}
+
+            {isIlham && (
+              <div className="pt-1" data-testid="ilham-v1-ridges">{renderRidgesSection()}</div>
             )}
 
             {(isIlham || isFx) && (
@@ -1778,7 +1895,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {!isRiri && (
+            {!isRiri && !isOurplaylist && (
             <>
 {/* 1. Separate Auto-Invert */}
 {isStandard && (
@@ -1879,7 +1996,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             </>
             )}
 
-            {/* 2. Typography & Separate Sizes */}
+            {/* 2. Typography & Separate Sizes (ourplaylist v1 has its own text controls) */}
+            {!isOurplaylist && (
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Typography & sizing</h3>
               <div className="space-y-1.5">
@@ -2082,78 +2200,13 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               )}
 
-              <div className="space-y-1" data-testid="word-finisher">
-                <span className="text-[11px] text-[var(--text-muted)] block">Word finisher</span>
-                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Word finisher">
-                  {([
-                    { id: 'none' as const, label: 'None' },
-                    { id: 'typing' as const, label: 'By syllable' },
-                    { id: 'line-end' as const, label: 'End of line' },
-                  ]).map((o) => (
-                    <button
-                      key={o.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={finisher.mode === o.id}
-                      onClick={() => onUpdateStyle({ finisher: { ...finisher, mode: o.id } })}
-                      className={`h-9 text-[11px] font-medium rounded ${finisher.mode === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
-                    >
-                      {o.label}
-                    </button>
-                  ))}
-                </div>
-                {finisher.mode !== 'none' && (
-                  <div className="flex flex-wrap items-center gap-1 pt-1" role="radiogroup" aria-label="Finisher symbol">
-                    {WORD_FINISHER_SYMBOLS.map((sym) => (
-                      <button
-                        key={sym}
-                        type="button"
-                        role="radio"
-                        aria-label={sym === 'custom' ? 'Custom finisher' : `Finisher ${sym}`}
-                        aria-checked={finisher.symbol === sym}
-                        onClick={() => onUpdateStyle({ finisher: { ...finisher, symbol: sym } })}
-                        className={`h-8 min-w-9 px-2 rounded-md border text-xs ${finisher.symbol === sym ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
-                      >
-                        {sym === 'custom' ? 'Custom' : sym}
-                      </button>
-                    ))}
-                    {finisher.symbol === 'custom' && (
-                      <input
-                        type="text"
-                        aria-label="Custom finisher text"
-                        maxLength={4}
-                        value={finisher.custom}
-                        placeholder="e.g. ..."
-                        onChange={(e) => onUpdateStyle({ finisher: { ...finisher, custom: e.target.value.slice(0, 4) } })}
-                        className="w-20 h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                      />
-                    )}
-                  </div>
-                )}
-                {finisher.mode === 'typing' && (
-                  <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
-                    <span>Keep mark on finished word</span>
-                    <input
-                      type="checkbox"
-                      aria-label="Keep mark on finished word"
-                      checked={finisher.keepMark === true}
-                      onChange={(e) => onUpdateStyle({ finisher: { ...finisher, keepMark: e.target.checked } })}
-                      className="accent-[var(--accent)] w-4 h-4 rounded"
-                    />
-                  </label>
-                )}
-                <p className="text-[10px] leading-snug text-[var(--text-muted)]">
-                  {finisher.mode === 'typing'
-                    ? `Long words finish in 1-4 steps by syllable as they are sung, e.g. "per${finisherText(finisher) || '-'}" → "perfect${finisherText(finisher) || '-'}" → "perfection${finisher.keepMark ? finisherText(finisher) || '-' : ''}". One-syllable words appear whole.`
-                    : finisher.mode === 'line-end'
-                      ? `The mark follows the last word of every line, e.g. "nothing${finisherText(finisher) || '~'}".`
-                      : 'Add a mark to words as they appear (off keeps the style as it is).'}
-                </p>
-              </div>
+              {finisherControls}
             </div>
 
+            )}
+
             {/* 3. Color Combinations: every style (fx styles map them onto their own text / background colours) */}
-            {(
+            {!isOurplaylist && (
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">
@@ -2720,7 +2773,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {!isRiri && !isFx && (
+            {!isRiri && !isFx && !isOurplaylist && (
             <>
 {/* 6. Fractal Warp (Alight Motion–style distortion) */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="fractal-warp-section">

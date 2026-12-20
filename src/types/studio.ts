@@ -1,4 +1,5 @@
 import type { FractalRidgesSettings } from '../utils/fractalRidges';
+import type { OurplaylistSettings } from '../utils/ourplaylistStyle';
 export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
@@ -45,7 +46,8 @@ export type LyricAnimationStyle =
   /** removed style: old projects draw as ilham v1 glow */
   | 'ilham-v2'
   | 'riri-v1'
-  | 'riri-v2';
+  | 'riri-v2'
+  | 'ourplaylist-v1';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -381,6 +383,8 @@ export interface LyricStyleConfig {
   deepGlow?: Partial<DeepGlowSettings>;
   /** ilham v1 glow / ilham v2 settings (nested on purpose, see IlhamFxSettings). */
   ilhamFx?: Partial<IlhamFxSettings>;
+  /** ourplaylist v1 settings (nested in ONE field for the Firestore 80-key cap; see ourplaylistStyle.ts). */
+  ourplaylist?: Partial<OurplaylistSettings>;
 }
 
 export interface LyricProject {

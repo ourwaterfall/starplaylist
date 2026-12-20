@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ILHAM_RIDGES,
   balanceRows,
   findFxPhrase,
   clampFadeOut,
@@ -476,11 +477,11 @@ test('moving backdrop: timeline time loops onto the clip and picks the right GIF
 test('fractal ridges: settings saved before the rework are replaced by the visible defaults', () => {
   const legacy = { enabled: true, opacity: 85, blend: 'screen', evolutionSpeed: 1.4, scale: 0.7, intensity: 0.55, octaves: 6 };
   const fx = ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fractal: legacy } as never });
-  assert.deepEqual(fx.fractal, FRACTAL_RIDGES_DEFAULTS);
+  assert.deepEqual(fx.fractal, ILHAM_RIDGES, 'ilham v1 glow now shares the ilham v2 ridges');
   const off = ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fractal: { ...legacy, enabled: false } } as never });
   assert.equal(off.fractal.enabled, false);
   // current settings keep the user's own values
-  const mine = ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fractal: { ...FRACTAL_RIDGES_DEFAULTS, contrast: 40 } } as never });
+  const mine = ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fractal: { ...ILHAM_RIDGES, contrast: 40 } } as never });
   assert.equal(mine.fractal.contrast, 40);
 });
 

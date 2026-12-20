@@ -203,7 +203,7 @@
         },
         "styleId": {
           "type": "string",
-          "enum": ["kinetic-flip", "editorial", "boxed-narrow", "ilham-v1", "riri-v1"]
+          "enum": ["kinetic-flip", "editorial", "boxed-narrow", "ilham-v1", "riri-v1", "ourplaylist-v1"]
         },
         "aspectRatio": {
           "type": "string",
@@ -251,7 +251,7 @@
         },
         "styleId": {
           "type": "string",
-          "enum": ["kinetic-flip", "editorial", "boxed-narrow", "ilham-v1", "riri-v1"]
+          "enum": ["kinetic-flip", "editorial", "boxed-narrow", "ilham-v1", "riri-v1", "ourplaylist-v1"]
         },
         "aspectRatio": {
           "type": "string",
