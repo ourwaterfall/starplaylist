@@ -320,8 +320,8 @@ test('fractal ridges: deterministic, octaves add detail, masked by the text alph
   const sample = (oct: number, z = 0.37) => {
     const vals: number[] = [];
     for (let j = 0; j < 12; j++) for (let i = 0; i < 24; i++) {
-      const [nx, ny] = ridgeCoords(100 + i * 7, 300 + j * 5, 720, s);
-      vals.push(ridgedValue(nx, ny, z, oct, 2 / s.intensity));
+      const [nx, ny] = ridgeCoords(100 + i * 7, 300 + j * 5, 720, { ...s, scale: 0.6, stretchX: 0.45 });
+      vals.push(ridgedValue(nx, ny, z, oct, 2)); // classic squared ridge: octave detail is a property of the maths
     }
     return vals;
   };
@@ -408,4 +408,15 @@ test('moving backdrop: timeline time loops onto the clip and picks the right GIF
   assert.equal(movingBackdropKind({ type: 'video/mp4' }), 'video');
   assert.equal(movingBackdropKind({ type: 'image/gif' }), 'gif');
   assert.equal(movingBackdropKind({ type: 'image/png', name: 'x.png' }), null);
+});
+
+test('fractal ridges: settings saved before the rework are replaced by the visible defaults', () => {
+  const legacy = { enabled: true, opacity: 85, blend: 'screen', evolutionSpeed: 1.4, scale: 0.7, intensity: 0.55, octaves: 6 };
+  const fx = ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fractal: legacy } as never });
+  assert.deepEqual(fx.fractal, FRACTAL_RIDGES_DEFAULTS);
+  const off = ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fractal: { ...legacy, enabled: false } } as never });
+  assert.equal(off.fractal.enabled, false);
+  // current settings keep the user's own values
+  const mine = ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fractal: { ...FRACTAL_RIDGES_DEFAULTS, contrast: 40 } } as never });
+  assert.equal(mine.fractal.contrast, 40);
 });

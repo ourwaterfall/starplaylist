@@ -38,7 +38,7 @@
  */
 import type { IlhamFxSettings, LyricLine, LyricStyleConfig } from '../types/studio';
 
-import { FRACTAL_RIDGES_DEFAULTS, normalizeFractalRidges } from './fractalRidges';
+import { FRACTAL_RIDGES_DEFAULTS, isLegacyFractalRidges, normalizeFractalRidges } from './fractalRidges';
 
 export type { IlhamFxSettings, IlhamFxFlowerKind } from '../types/studio';
 
@@ -134,7 +134,11 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     flowerCount: Math.round(clampN(r.flowerCount, 1, 5, d.flowerCount)),
     flowerWarp: clampN(r.flowerWarp, 0, 100, d.flowerWarp),
     flowerSide: r.flowerSide === 'left' ? 'left' : r.flowerSide === 'right' ? 'right' : d.flowerSide,
-    fractal: r.fractal ? normalizeFractalRidges({ ...d.fractal, ...r.fractal }) : d.fractal,
+    fractal: !r.fractal
+      ? d.fractal
+      : isLegacyFractalRidges(r.fractal)
+        ? { ...d.fractal, enabled: typeof r.fractal.enabled === 'boolean' ? r.fractal.enabled : d.fractal.enabled }
+        : normalizeFractalRidges({ ...d.fractal, ...r.fractal }),
     bgMediaId: typeof r.bgMediaId === 'string' ? r.bgMediaId.slice(0, 80) : '',
     bgMediaKind: r.bgMediaKind === 'video' || r.bgMediaKind === 'gif' ? r.bgMediaKind : '',
     bgMediaName: typeof r.bgMediaName === 'string' ? r.bgMediaName.slice(0, 120) : '',

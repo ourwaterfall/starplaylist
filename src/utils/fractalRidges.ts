@@ -49,34 +49,44 @@ export interface FractalRidgesSettings {
 }
 
 /**
- * Fitted to the reference's colour row: white light streaks, diagonal like the letter strokes,
- * that flow steadily through the blue letters (they drift sideways ~6 % of the frame height per
- * second and evolve slowly; nothing reseeds or steps between frames). Screen blend at full
- * opacity with a contrast cut so the white reads clearly on the blue.
+ * Fitted to the reference's colour row and tuned so the ridges read clearly in the preview: bright
+ * white crests, diagonal like the letter strokes, that flow steadily through the blue letters
+ * (drift sideways ~8 % of the frame height per second and evolve slowly; nothing reseeds or steps
+ * between frames, so they never flash). Added on top of the glyph colour with a high contrast cut,
+ * so the valleys stay blue and only the crests light up white.
  */
 export const FRACTAL_RIDGES_DEFAULTS: FractalRidgesSettings = {
   enabled: true,
   opacity: 100,
-  blend: 'screen',
+  blend: 'add',
   parallaxX: 0,
   parallaxY: 0,
   offsetX: 0,
   offsetY: 0,
   evolution: 0,
-  evolutionSpeed: 0.45,
-  scale: 0.6,
-  stretchX: 0.45,
+  evolutionSpeed: 0.6,
+  scale: 1.15,
+  stretchX: 0.4,
   stretchY: 1.3,
-  intensity: 1.3,
+  intensity: 1.5,
   seed: 0,
   color1: '#000000',
   color2: '#FFFFFF',
-  octaves: 3,
-  driftX: 6,
-  driftY: -1.5,
+  octaves: 2,
+  driftX: 8,
+  driftY: -2,
   angle: 62,
-  contrast: 62,
+  contrast: 76,
 };
+
+/**
+ * Settings saved before the flowing-ridges rework (no `contrast` / `angle` keys) carried the old
+ * faint, fast-reseeding look (intensity 0.55, evolution 1.4 / s) that read as flashing. Those are
+ * replaced by the current defaults, keeping only whether the effect is on.
+ */
+export function isLegacyFractalRidges(raw: unknown): boolean {
+  return !!raw && typeof raw === 'object' && !('contrast' in (raw as object)) && !('angle' in (raw as object));
+}
 
 const HEX6 = /^#[0-9a-fA-F]{6}$/;
 const num = (v: unknown, lo: number, hi: number, d: number) => {
