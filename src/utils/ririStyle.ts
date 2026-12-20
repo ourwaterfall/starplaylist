@@ -19,7 +19,7 @@
  *    the outro is the same played backwards
  *  - instrumental gaps: "." ".." "..." stepping every ~1.07 s in the lyric font
  */
-import type { LyricLine, LyricStyleConfig, RiriCaseDesign, RiriOrnament, RiriPlayerStyle, RiriSettings } from '../types/studio';
+import type { LyricLine, LyricStyleConfig, RiriOrnament, RiriPlayerStyle, RiriSettings } from '../types/studio';
 import { wordFadeAlpha } from './wordFade';
 import {
   RIRI_CAM_DX,
@@ -48,18 +48,7 @@ export const RIRI_WM = { cx: 1695, cy: 527, em: 84, defaultSize: 28 };
 /** Default lyric size setting that maps to the measured 160 px em. */
 export const RIRI_DEFAULT_TEXT_SIZE = 70;
 
-// ---- CD case designs --------------------------------------------------------------------------
-
-export interface RiriCaseDesignInfo {
-  id: RiriCaseDesign;
-  label: string;
-  /** One line for the picker. */
-  hint: string;
-  /** The design's own accent colour (lights, neon, print), used when caseColor is ''. */
-  accent: string;
-  /** Extent of the drawn case / frame in design px (camera at rest), glow excluded. */
-  bounds: Box;
-}
+// ---- CD players ---------------------------------------------------------------------------------
 
 export interface Box {
   x: number;
@@ -68,49 +57,95 @@ export interface Box {
   h: number;
 }
 
-/** Square clear case centred on the disc (the slim "square" jewel case of several references). */
-const SQUARE_CASE: Box = { x: 1008, y: 212, w: 650, h: 650 };
+/** Player picker order. 'classic' is the original drawn player of the first riri version. */
+export const RIRI_PLAYERS: ReadonlyArray<{ id: RiriPlayerStyle; label: string; hint: string }> = [
+  { id: 'discman', label: 'Discman', hint: 'Brushed silver portable player, clear lid, chrome spindle' },
+  { id: 'crystal', label: 'Crystal', hint: 'See-through clear plastic player, circuit board inside' },
+  { id: 'jewel', label: 'CD case', hint: 'Clear jewel case, smoky tray, rosette hub' },
+  { id: 'deck', label: 'Hi-fi deck', hint: 'Black brushed-metal top loader, chrome puck' },
+  { id: 'classic', label: 'Classic', hint: 'The original drawn riri player' },
+];
+export const RIRI_PLAYER_IDS: readonly RiriPlayerStyle[] = RIRI_PLAYERS.map((p) => p.id);
+
+/** Saved settings from the removed CD case designs open on the nearest realistic player. */
+const LEGACY_PLAYER: Record<string, RiriPlayerStyle> = {
+  'chrome-mech': 'deck',
+  hud: 'deck',
+  midnight: 'deck',
+  minidisc: 'crystal',
+  ember: 'jewel',
+  gothic: 'jewel',
+  sticker: 'jewel',
+  holo: 'jewel',
+  sakura: 'jewel',
+  glitter: 'jewel',
+};
 
 /**
- * The CD case designs, every one drawn procedurally around the same disc (centre 1333, 537; r 292)
- * so the camera, spin and lyric layout work unchanged. Order = order in the picker.
+ * The photo-real players: each is one photographic layer (body, keyed to transparency, with a baked
+ * soft contact shadow) measured in its own pixels: size, `pad` (shadow margin), the spindle centre
+ * (cx, cy), the disc radius that fits its well (r) and, for players whose clamp sits on top of the
+ * disc, the clamp's radius and crop box. `designH` is the body height in design px; every body is
+ * centred on RIRI_PLAYER_CENTRE so the camera pivot, the lyric zone and the watermark work unchanged.
  */
-export const RIRI_CASE_DESIGNS: readonly RiriCaseDesignInfo[] = [
-  { id: 'chrome-mech', label: 'Chrome mech', hint: 'Machined gunmetal chassis, amber LED vent', accent: '#FFB21A', bounds: { x: 972, y: 210, w: 734, h: 656 } },
-  { id: 'ember', label: 'Ember acrylic', hint: 'Red acrylic frame, chrome flame ring, light bar', accent: '#FF4A1C', bounds: { x: 958, y: 214, w: 748, h: 652 } },
-  { id: 'gothic', label: 'Gothic clear', hint: 'Clear case, carved silver cross on black', accent: '#D9D9D9', bounds: SQUARE_CASE },
-  { id: 'sticker', label: 'Sticker bomb', hint: 'Marble disc, warning labels, tape, handwriting', accent: '#FFFFFF', bounds: { x: 990, y: 182, w: 706, h: 694 } },
-  { id: 'holo', label: 'Holo press', hint: 'Holographic silver disc, white insert, shrink wrap', accent: '#F4E04D', bounds: { x: 994, y: 222, w: 668, h: 630 } },
-  { id: 'hud', label: 'Neon HUD', hint: 'Blue sci-fi panel, etched disc, glowing arcs', accent: '#3FA9FF', bounds: { x: 984, y: 196, w: 726, h: 690 } },
-  { id: 'midnight', label: 'Midnight metal', hint: 'Brushed blue metal disc, bolted clear case', accent: '#4A7CC8', bounds: SQUARE_CASE },
-  { id: 'sakura', label: 'Sakura print', hint: 'Pink blossom print, crisp clear case, ribbon', accent: '#E88FB2', bounds: { x: 1008, y: 196, w: 666, h: 666 } },
-  { id: 'minidisc', label: 'MiniDisc', hint: 'Smoky MiniDisc shell, metal shutter, glow label', accent: '#9B6BFF', bounds: { x: 1010, y: 212, w: 646, h: 650 } },
-  { id: 'glitter', label: 'Black glitter', hint: 'Glitter disc, clear case, sparkle charms', accent: '#FFFFFF', bounds: SQUARE_CASE },
-];
+export const RIRI_REAL_PLAYERS = {
+  discman: { w: 689, h: 719, pad: 40, cx: 343.7, cy: 345.5, r: 278, hub: 58, hubBox: [268, 270, 152, 152], designH: 672, glass: 'lid', led: [582, 658] },
+  crystal: { w: 688, h: 722, pad: 40, cx: 340, cy: 347.5, r: 258, hub: 0, hubBox: null, designH: 672, glass: 'lid', led: null },
+  jewel: { w: 893, h: 792, pad: 40, cx: 474.4, cy: 394, r: 356, hub: 0, hubBox: null, designH: 612, glass: 'case', led: null },
+  deck: { w: 708, h: 720, pad: 40, cx: 353.75, cy: 360.75, r: 226, hub: 64, hubBox: [272, 279, 164, 164], designH: 660, glass: 'none', led: null },
+} as const;
+export type RiriRealPlayer = keyof typeof RIRI_REAL_PLAYERS;
+export const RIRI_PLAYER_CENTRE = { x: 1322, y: 540 };
 
-export const RIRI_CASE_IDS = RIRI_CASE_DESIGNS.map((d) => d.id) as readonly RiriCaseDesign[];
-export const RIRI_PLAYER_IDS: readonly RiriPlayerStyle[] = ['discman', 'jewel', ...RIRI_CASE_IDS];
-
-export function isRiriCaseDesign(p: unknown): p is RiriCaseDesign {
-  return RIRI_CASE_IDS.includes(p as RiriCaseDesign);
+export interface RiriPlayerGeometry {
+  /** Body (no shadow) in design px: the art extent used for the lyric zone. */
+  body: Box;
+  /** Where the body bitmap (shadow margin included) is drawn. */
+  image: Box;
+  /** Disc centre + radius (design px). */
+  disc: { cx: number; cy: number; r: number };
+  /** Clamp / puck bitmap box (design px), if the player has one on top of the disc. */
+  hub: Box | null;
+  /** Design px per source pixel. */
+  s: number;
 }
 
-export function ririCaseDesign(id: RiriCaseDesign): RiriCaseDesignInfo {
-  return RIRI_CASE_DESIGNS.find((d) => d.id === id) ?? RIRI_CASE_DESIGNS[0];
+/** Geometry of a player in design px (camera at rest). */
+export function ririPlayerGeometry(player: RiriPlayerStyle): RiriPlayerGeometry {
+  if (player === 'classic' || !(player in RIRI_REAL_PLAYERS)) {
+    return {
+      body: { x: 1001, y: 230, w: 636, h: 625 },
+      image: { x: 950, y: 200, w: 720, h: 690 },
+      disc: { ...RIRI_DISC },
+      hub: null,
+      s: 1,
+    };
+  }
+  const p = RIRI_REAL_PLAYERS[player as RiriRealPlayer];
+  const s = p.designH / p.h;
+  const body = { x: RIRI_PLAYER_CENTRE.x - (p.w * s) / 2, y: RIRI_PLAYER_CENTRE.y - (p.h * s) / 2, w: p.w * s, h: p.h * s };
+  return {
+    body,
+    image: { x: body.x - p.pad * s, y: body.y - p.pad * s, w: (p.w + 2 * p.pad) * s, h: (p.h + 2 * p.pad) * s },
+    disc: { cx: body.x + p.cx * s, cy: body.y + p.cy * s, r: p.r * s },
+    hub: p.hubBox ? { x: body.x + p.hubBox[0] * s, y: body.y + p.hubBox[1] * s, w: p.hubBox[2] * s, h: p.hubBox[3] * s } : null,
+    s,
+  };
 }
 
-/** Accent colour a case design draws with: the user's caseColor, else the design's own. */
-export function ririCaseAccent(s: Pick<RiriSettings, 'player' | 'caseColor'>): string {
-  if (/^#[0-9a-fA-F]{6}$/.test(s.caseColor)) return s.caseColor.toUpperCase();
-  return isRiriCaseDesign(s.player) ? ririCaseDesign(s.player).accent : '#FFFFFF';
+const CLASSIC_CENTRE = { x: 1319, y: 542.5 };
+/**
+ * The ornaments were drawn around the classic player (636 x 625). A taller player gets them scaled
+ * up about its own centre so the rules clear its hinge / edges: returns the centre and the scale.
+ */
+export function ririOrnamentFit(player: RiriPlayerStyle): { cx: number; cy: number; s: number } {
+  if (player === 'classic' || !(player in RIRI_REAL_PLAYERS)) return { cx: CLASSIC_CENTRE.x, cy: CLASSIC_CENTRE.y, s: 1 };
+  const b = ririPlayerGeometry(player).body;
+  return { cx: b.x + b.w / 2, cy: b.y + b.h / 2, s: Math.max(1, (b.h + 56) / 655) };
 }
+export const RIRI_CLASSIC_CENTRE = CLASSIC_CENTRE;
 
-/** Player artwork extents (design px), measured on the drawn art. */
-const PLAYER_BOUNDS: Record<'discman' | 'jewel', Box> = {
-  discman: { x: 1001, y: 230, w: 636, h: 625 },
-  jewel: { x: 996, y: 238, w: 650, h: 600 },
-};
-/** Ornament extents (design px). */
+/** Ornament extents (design px, around the classic player). */
 const ORNAMENT_BOUNDS: Record<Exclude<RiriOrnament, 'none'>, Box> = {
   ornate: { x: 990, y: 170, w: 640, h: 800 },
   sleigh: { x: 985, y: 70, w: 670, h: 160 },
@@ -125,8 +160,12 @@ function unionBox(a: Box, b: Box): Box {
 
 /** Everything the group draws around the disc (player or case + ornament), design px at rest. */
 export function ririArtBounds(s: Pick<RiriSettings, 'player' | 'ornament'>): Box {
-  const base = isRiriCaseDesign(s.player) ? ririCaseDesign(s.player).bounds : PLAYER_BOUNDS[s.player === 'jewel' ? 'jewel' : 'discman'];
-  return s.ornament && s.ornament !== 'none' ? unionBox(base, ORNAMENT_BOUNDS[s.ornament]) : { ...base };
+  const base = ririPlayerGeometry(s.player).body;
+  if (!s.ornament || s.ornament === 'none') return { ...base };
+  const o = ORNAMENT_BOUNDS[s.ornament];
+  const f = ririOrnamentFit(s.player);
+  const ob = { x: f.cx + (o.x - CLASSIC_CENTRE.x) * f.s, y: f.cy + (o.y - CLASSIC_CENTRE.y) * f.s, w: o.w * f.s, h: o.h * f.s };
+  return unionBox(base, ob);
 }
 
 /** Clear space kept between the lyrics and the CD art (design px). */
@@ -219,7 +258,7 @@ export const RIRI_DEFAULTS: RiriSettings = {
   wmEvery: 2,
   wmStart: 0,
   wmAnim: 'type',
-  caseColor: '',
+  reveal: 'fade',
 };
 
 /** Every riri setting key (all nested in the style's single `riri` field). */
@@ -238,7 +277,7 @@ export function ririSettings(style: Pick<LyricStyleConfig, 'riri'> | null | unde
   const legacy = r.camV !== RIRI_CAM_VERSION;
   return {
     camV: RIRI_CAM_VERSION,
-    player: pick(r.player, RIRI_PLAYER_IDS, D.player),
+    player: pick(LEGACY_PLAYER[String(r.player)] ?? r.player, RIRI_PLAYER_IDS, D.player),
     tint: pick(r.tint, ['none', 'purple', 'mono-red', 'gold', 'custom'] as const, D.tint),
     tintColor: typeof r.tintColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.tintColor) ? r.tintColor : D.tintColor,
     spinRpm: clampNum(r.spinRpm, 0, 40, D.spinRpm),
@@ -259,7 +298,7 @@ export function ririSettings(style: Pick<LyricStyleConfig, 'riri'> | null | unde
     wmEvery: Math.round(clampNum(r.wmEvery, 1, 6, D.wmEvery)),
     wmStart: Math.round(clampNum(r.wmStart, 0, 5, D.wmStart)),
     wmAnim: pick(r.wmAnim, ['type', 'fade'] as const, D.wmAnim),
-    caseColor: typeof r.caseColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.caseColor) ? r.caseColor.toUpperCase() : '',
+    reveal: pick(r.reveal, ['fade', 'type'] as const, D.reveal),
   };
 }
 
@@ -583,6 +622,8 @@ export interface RiriWord {
   text: string;
   start: number;
   end: number;
+  /** Full word to lay out with while a word finisher shows part of it. */
+  layout?: string;
 }
 
 /** Word reveal: lands from the right with a short horizontal smear and a grey-to-white fade. */
@@ -617,6 +658,7 @@ export function ririWords(line: LyricLine): RiriWord[] {
       text: String(w.text).trim(),
       start: w.start,
       end: Math.max(w.start, w.end),
+      ...(w.layoutText ? { layout: String(w.layoutText).trim() } : {}),
     }));
   }
   const parts = String(line?.text || '').split(/\s+/).filter(Boolean);
@@ -823,8 +865,10 @@ export interface RiriUnitState {
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
 /** Reveal of one unit `age` seconds after its start (null = not yet shown). */
-export function unitReveal(age: number): RiriUnitState | null {
+export function unitReveal(age: number, reveal: 'fade' | 'type' = 'fade'): RiriUnitState | null {
   if (age < 0) return null;
+  // "Word type": the word is simply there, at full ink, the moment it is sung
+  if (reveal === 'type') return { alpha: 1, offsetEm: 0, smear: 0, bloom: 0 };
   const k = clamp01(age / RIRI_WORD_IN_SEC);
   const ease = 1 - Math.pow(1 - k, 3);
   return {

@@ -23,6 +23,7 @@ import {
 import { sampleWaveformEnergy } from './playbackClock';
 import { renderIlhamFrame } from './ilhamRenderer';
 import { renderRiriFrame } from './ririRenderer';
+import { applyWordFinisher } from './wordFinisher';
 import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
@@ -262,7 +263,12 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   } = opts;
   // Every style shows at most 6 words per on-screen line: long lines are cut into balanced chunks
   // that follow the words' own timing (display only; the lyric data is untouched).
-  const lyrics = splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []);
+  // Word finisher (every style): "per-" while a word types, or a mark after each line's last word.
+  const lyrics = applyWordFinisher(
+    splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+    Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+    style
+  );
 
   ctx.save();
   ctx.clearRect(0, 0, width, height);

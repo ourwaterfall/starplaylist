@@ -1355,6 +1355,7 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
   const PROTECTED_STYLE_KEYS = new Set([
     'animationStyle',
     'riri',
+    'finisher',
     'deepGlow',
     'activeColor',
     'solidColor',

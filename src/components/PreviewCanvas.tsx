@@ -122,6 +122,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     };
     canvas.addEventListener('contextrestored', onRestored);
     canvas.addEventListener('contextlost', onRestored);
+    // a lazily loaded player image (riri CD players) arrived: redraw even while paused
+    window.addEventListener('cadence-art-ready', onRestored);
     let failures = 0;
 
     const draw = (now: number) => {
@@ -210,6 +212,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     rafId = requestAnimationFrame(draw);
     return () => {
       disposed = true;
+      window.removeEventListener('cadence-art-ready', onRestored);
       cancelAnimationFrame(rafId);
       canvas.removeEventListener('contextrestored', onRestored);
       canvas.removeEventListener('contextlost', onRestored);
