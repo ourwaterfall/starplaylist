@@ -5,11 +5,10 @@
  *   2. LRCLIB anchors       – human-made line starts (located inside the clip, handles sped-up edits)
  *   3. audio snap (opt-in)  – vocal-band onset snapping (experimental)
  *   4. reveal lead          – show words a touch early
- *   5. hold                 – a line stays up until the next starts (gaps <= 2.5 s)
  */
 import type { LyricLine } from '../types/studio';
 import { normalizeLyricLines } from './lyrics';
-import { applyLrcAnchors, fitLrcToClip, holdLinesUntilNext, parseSyncedLrc, repairAlignedLines, type RepairReport } from './syncCore';
+import { applyLrcAnchors, fitLrcToClip, parseSyncedLrc, repairAlignedLines, type RepairReport } from './syncCore';
 import { applyRevealLead, refineLinesWithAudio, type VocalAnalysis } from './audioRefine';
 
 export interface LrclibPayload {
@@ -17,19 +16,6 @@ export interface LrclibPayload {
   plainLyrics?: string | null;
   trackName?: string;
   artistName?: string;
-  /** Track length in seconds (LRCLIB `duration`). */
-  duration?: number;
-}
-
-/**
- * True when the upload is the whole LRCLIB track at normal speed (lengths within 2 s / 1.5 %).
- * Then its LRC timestamps are the real times: no tempo fit from the AI's (possibly drifting)
- * line times.
- */
-export function isFullSongAtNormalSpeed(lrcDurationSec: unknown, audioDurationSec: number): boolean {
-  const lrc = Number(lrcDurationSec);
-  if (!(lrc > 20) || !(audioDurationSec > 20)) return false;
-  return Math.abs(lrc - audioDurationSec) <= Math.max(2, audioDurationSec * 0.015);
 }
 
 export interface FinalizeResult {
@@ -63,8 +49,7 @@ export function finalizeSyncedLines(params: {
   const synced = params.lrclib?.syncedLyrics;
   if (synced && lines.length > 0) {
     const entries = parseSyncedLrc(synced);
-    const fullSong = isFullSongAtNormalSpeed(params.lrclib?.duration, dur);
-    const fit = (fullSong ? fitLrcToClip(lines, entries, { fullSongNormalSpeed: true }) : null) || fitLrcToClip(lines, entries);
+    const fit = fitLrcToClip(lines, entries);
     if (fit) {
       lines = applyLrcAnchors(lines, entries, fit, dur);
       anchoredFlags = lines.map((_, i) => fit.lineToEntry[i] >= 0);
@@ -93,8 +78,7 @@ export function finalizeSyncedLines(params: {
     ...l,
     id: prev[i] && prev[i].text === l.text ? prev[i].id : undefined,
   }));
-  // Lines stay on screen until the next one starts (short gaps), so nothing blinks off mid-song.
-  const normalized = normalizeLyricLines(holdLinesUntilNext(withIds, { durationSec: dur }), dur);
+  const normalized = normalizeLyricLines(withIds, dur);
   const speed = lrcScale ? (Math.abs(1 / lrcScale - 1) < 0.025 ? 1 : 1 / lrcScale) : undefined;
   return { lines: normalized, report: { ...repaired.report, lrcAnchoredLines, lrcScale, speed, audioSnapped } };
 }

@@ -35,7 +35,6 @@ import type { LyricProject, LyricStyleConfig } from '../types/studio';
 import type { StreamedLyricLine } from '../utils/songSearch';
 import { identifySong, saveSongMatch, type IdentifiedSong, type SongMatchInfo } from '../utils/songAgentClient';
 import { finalizeSyncedLines, type LrclibPayload } from '../utils/syncPipeline';
-import { holdLinesUntilNext } from '../utils/syncCore';
 import { loadSyncSettings, setAppliedRevealLead } from '../utils/syncSettings';
 import { describeSongMatch } from '../utils/lyricsAgent';
 import { extractVideoContactSheets } from '../utils/videoFrameExtract';
@@ -758,22 +757,15 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       const normalizedLines = normalizeLyricLines(mergedLines, extracted.durationSec);
       const cleanedLines = anchored
         ? finalized.lines
-        : normalizeLyricLines(
-            // Lines stay on screen until the next one starts (short gaps), like the anchored path.
-            holdLinesUntilNext(
-              extracted.energyHints?.energyOnsets?.length || extracted.energyHints?.vocalPhrases?.length
-                ? snapLinesToAudioOnsets(
-                    normalizedLines,
-                    extracted.energyHints.energyOnsets || [],
-                    extracted.durationSec,
-                    0.12,
-                    extracted.energyHints.vocalPhrases
-                  )
-                : normalizedLines,
-              { durationSec: extracted.durationSec }
-            ),
-            extracted.durationSec
-          );
+        : extracted.energyHints?.energyOnsets?.length || extracted.energyHints?.vocalPhrases?.length
+          ? snapLinesToAudioOnsets(
+              normalizedLines,
+              extracted.energyHints.energyOnsets || [],
+              extracted.durationSec,
+              0.12,
+              extracted.energyHints.vocalPhrases
+            )
+          : normalizedLines;
 
       const wordCount = cleanedLines.reduce(
         (sum, ln) => sum + (ln.words?.length || ln.text.trim().split(/\s+/).filter(Boolean).length),

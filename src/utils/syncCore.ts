@@ -356,82 +356,27 @@ export interface RepairReport {
   linesDroppedPastEnd: number;
   /** Exact duplicate lines (same words at the same moment) the model emitted twice. */
   duplicateLinesDropped: number;
-  /** How the model wrote its times (seconds, ms, or minutes.seconds decimals). */
-  timeFormat?: TimeFormat;
-  /** < 1 when a timeline that ran past the end of the audio was compressed to fit. */
-  timelineScale?: number;
-  /** Lines whose time went backwards, re-placed between their neighbours (order kept). */
-  linesRetimed: number;
 }
 
-/**
- * Parse one timestamp the way a model might write it: a number, or a string such as "65.3",
- * "65,3", "65.3s", "650ms", "1:05.3", "01:05.300", "0:01:05.3" (h:m:s) or "1m05.3s".
- * Returns NaN for anything else.
- */
-export function parseTimeValue(v: unknown): number {
-  if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
-  if (typeof v !== 'string') return NaN;
-  let t = v.trim().toLowerCase().replace(/^[[(<]|[\])>]$/g, '').trim();
-  if (!t) return NaN;
-  if (/^-?\d+,\d+$/.test(t)) t = t.replace(',', '.');
-  let m: RegExpMatchArray | null;
-  if ((m = t.match(/^(-?\d+(?:\.\d+)?)\s*ms$/))) return Number(m[1]) / 1000;
-  if ((m = t.match(/^(-?\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds?)$/))) return Number(m[1]);
-  if ((m = t.match(/^(\d+)\s*m(?:in)?\s*(\d+(?:[.,]\d+)?)\s*s?$/))) return Number(m[1]) * 60 + Number(m[2].replace(',', '.'));
-  if ((m = t.match(/^(\d+):(\d{1,2}):(\d{1,2}(?:[.,]\d+)?)$/))) {
-    // "0:01:05.3" is h:m:s; "1:05:30" (no hour) is the LRC-ish m:s:centiseconds.
-    if (Number(m[1]) === 0) return Number(m[2]) * 60 + Number(m[3].replace(',', '.'));
-    return Number(m[1]) * 60 + Number(m[2]) + Number(m[3].replace(',', '.')) / 100;
+function toNum(v: unknown): number {
+  if (typeof v === 'number') return v;
+  if (typeof v === 'string') {
+    const t = v.trim();
+    const mmss = t.match(/^(\d+):(\d+(?:\.\d+)?)$/);
+    if (mmss) return Number(mmss[1]) * 60 + Number(mmss[2]);
+    return Number(t);
   }
-  if ((m = t.match(/^(\d+):(\d{1,2}(?:[.,]\d+)?)$/))) return Number(m[1]) * 60 + Number(m[2].replace(',', '.'));
-  return Number(t);
-}
-
-const toNum = parseTimeValue;
-
-export type TimeFormat = 'seconds' | 'ms' | 'minsec';
-
-/**
- * How a model wrote its numbers, judged from the values against the audio length:
- *  - 'ms'      milliseconds (values far beyond the audio length, but fit once divided by 1000)
- *  - 'minsec'  minutes.seconds written as a decimal (1.05 = 1 min 5 s): every value is below
- *              about duration/60 and no fractional part reaches .60
- *  - 'seconds' everything else.
- * Robust to a few outliers (uses the 90th percentile).
- */
-export function detectTimeFormat(values: number[], durationSec: number): TimeFormat {
-  const finite = values.filter((v) => Number.isFinite(v) && v >= 0);
-  if (finite.length === 0 || !(durationSec > 0)) return 'seconds';
-  const sorted = [...finite].sort((a, b) => a - b);
-  const p90 = sorted[Math.floor(sorted.length * 0.9)];
-  const max = sorted[sorted.length - 1];
-  if (p90 > durationSec * 1.5 + 2 && p90 / 1000 <= durationSec * 1.25 + 1) return 'ms';
-  if (
-    durationSec >= 45 &&
-    finite.length >= 4 &&
-    max > 0.3 &&
-    max <= durationSec / 60 + 1 &&
-    finite.every((v) => Math.round((v - Math.floor(v)) * 100) < 60)
-  ) {
-    return 'minsec';
-  }
-  return 'seconds';
-}
-
-export function convertTime(v: number, format: TimeFormat): number {
-  if (!Number.isFinite(v)) return NaN;
-  if (format === 'ms') return v / 1000;
-  if (format === 'minsec') {
-    const whole = Math.floor(v);
-    return whole * 60 + (v - whole) * 100;
-  }
-  return v;
+  return NaN;
 }
 
 /** Seconds (1) or milliseconds (0.001), judged from the values against the audio length. */
 export function detectTimeUnitScale(values: number[], durationSec: number): number {
-  return detectTimeFormat(values, durationSec) === 'ms' ? 0.001 : 1;
+  const finite = values.filter((v) => Number.isFinite(v) && v >= 0);
+  if (finite.length === 0) return 1;
+  const sorted = [...finite].sort((a, b) => a - b);
+  const p90 = sorted[Math.floor(sorted.length * 0.9)];
+  if (p90 > durationSec * 1.5 + 2 && p90 / 1000 <= durationSec * 1.25 + 1) return 0.001;
+  return 1;
 }
 
 /** True when consecutive word starts are nearly equally spaced (a model guessing). */
@@ -446,11 +391,27 @@ export function looksEvenlySpaced(starts: number[]): boolean {
 }
 
 /**
- * In place: exact duplicates (same text starting within 0.05 s of an identical line, i.e. the
- * model wrote the same line twice) are removed. Repeated choruses sung at different moments
- * are never touched.
+ * In place: remove lines that start after the audio has ended and exact duplicates (same text
+ * starting within 0.05 s of an identical line). A tail of lines past the end is a model
+ * hallucinating (or looping a chorus); clamping them would crush them, and the real last lines,
+ * into the final second. Only dropped when they are a minority, otherwise the whole timeline is
+ * suspect and the normal clamp-and-repair path keeps every line.
  */
-function dropExactDuplicateLines(pre: Array<{ text: string; start: number }>, report: RepairReport): void {
+function dropHallucinatedAndDuplicateLines(
+  pre: Array<{ text: string; start: number }>,
+  dur: number,
+  report: RepairReport
+): void {
+  const timed = pre.filter((p) => Number.isFinite(p.start)).length;
+  const pastEnd = pre.filter((p) => Number.isFinite(p.start) && p.start >= dur + 0.25).length;
+  if (pastEnd > 0 && pastEnd <= Math.floor(timed * 0.35)) {
+    for (let i = pre.length - 1; i >= 0; i--) {
+      if (Number.isFinite(pre[i].start) && pre[i].start >= dur + 0.25) {
+        pre.splice(i, 1);
+        report.linesDroppedPastEnd++;
+      }
+    }
+  }
   const key = (t: string) => tokenizeLine(t).map(normToken).join(' ');
   for (let i = pre.length - 1; i >= 1; i--) {
     const a = pre[i];
@@ -466,76 +427,10 @@ function dropExactDuplicateLines(pre: Array<{ text: string; start: number }>, re
   }
 }
 
-type PreLine = { text: string; section?: string; start: number; end: number; raw: Array<{ text: string; start: number; end: number }> };
-
-/**
- * In place: lines that start after the audio ends. A model's timestamps often drift a few
- * percent long over a whole song, so the last lines land past the end. Those lines are real:
- * the whole timeline is compressed to fit instead of dropping them. Only a minority of lines far
- * past the end (> 20 % + 2 s, a model looping a chorus into silence) is treated as garbage.
- */
-function fitLinesInsideAudio(pre: PreLine[], dur: number, report: RepairReport): void {
-  const timed = pre.filter((p) => Number.isFinite(p.start)).length;
-  const farLimit = dur * 1.2 + 2;
-  const far = pre.filter((p) => Number.isFinite(p.start) && p.start > farLimit).length;
-  if (far > 0 && far <= Math.floor(timed * 0.2)) {
-    for (let i = pre.length - 1; i >= 0; i--) {
-      if (Number.isFinite(pre[i].start) && pre[i].start > farLimit) {
-        pre.splice(i, 1);
-        report.linesDroppedPastEnd++;
-      }
-    }
-  }
-  let maxStart = -Infinity;
-  let maxReach = 0;
-  for (const p of pre) {
-    if (!Number.isFinite(p.start)) continue;
-    maxStart = Math.max(maxStart, p.start);
-    const len = Number.isFinite(p.end) ? clampN(p.end - p.start, 0.6, 6) : 0.6;
-    maxReach = Math.max(maxReach, p.start + len);
-  }
-  if (!(maxStart >= dur - 0.3)) return;
-  // Proportional drift: scale so the last line (with its own length, capped) ends at the end.
-  const k = Math.max(0.05, (dur - 0.1) / Math.max(maxReach, 0.001));
-  if (k >= 1) return;
-  report.timelineScale = r3(k);
-  for (const p of pre) {
-    p.start *= k;
-    p.end *= k;
-    for (const w of p.raw) {
-      w.start *= k;
-      w.end *= k;
-    }
-  }
-}
-
-/**
- * Lines keep the order they were written in. A line whose time goes backwards (or jumps far
- * ahead of the lines after it) is a timestamp error, not a reordering of the song: the largest
- * set of lines whose starts never decrease is kept, and the others lose their times so they are
- * placed between their neighbours.
- */
-function nullOutOfOrderLines(pre: PreLine[], report: RepairReport): void {
-  const times = pre.map((p) => (Number.isFinite(p.start) ? { start: p.start, end: p.end } : null));
-  const { times: mono, dropped } = keepMonotonicWordTimes(times);
-  if (dropped === 0) return;
-  report.linesRetimed += dropped;
-  pre.forEach((p, i) => {
-    if (times[i] && !mono[i]) {
-      p.start = NaN;
-      p.end = NaN;
-      p.raw = p.raw.map((w) => ({ ...w, start: NaN, end: NaN }));
-    }
-  });
-}
-
 /**
  * Turn whatever the model returned into clean, monotonic lines whose words are exactly the
- * line's tokens. Handles: ms / m.ss / "mm:ss" instead of s, strings, missing/extra/misspelt
- * words, out-of-order words and lines, words outside their line, overlapping lines, negative
- * durations, a timeline that drifts past the end. Every line with text is kept (only exact
- * duplicates and a far-past-the-end loop are removed). `durationSec` <= 1 or not finite means
- * the length is unknown: nothing is clamped to a guessed length.
+ * line's tokens. Handles: ms instead of s, strings, missing/extra/misspelt words, out-of-order
+ * words, words outside their line, overlapping lines, negative durations.
  */
 export function repairAlignedLines(
   rawLines: unknown,
@@ -543,26 +438,15 @@ export function repairAlignedLines(
   opts: { minWordSec?: number; keepAllLines?: boolean } = {}
 ): { lines: RepairedLine[]; report: RepairReport } {
   const list: RawLineIn[] = Array.isArray(rawLines) ? (rawLines as RawLineIn[]) : [];
-  const knownDuration = Number.isFinite(durationSec) && durationSec > 1;
+  const dur = Math.max(1, Number.isFinite(durationSec) ? durationSec : 180);
   const allVals: number[] = [];
   for (const l of list) {
     allVals.push(toNum(l?.start), toNum(l?.end));
     if (Array.isArray(l?.words)) for (const w of l.words as RawWordIn[]) allVals.push(toNum(w?.start), toNum(w?.end));
   }
-  let format: TimeFormat;
-  if (knownDuration) format = detectTimeFormat(allVals, durationSec);
-  else {
-    // Unknown length: only an obviously-ms timeline (beyond 20 minutes) is rescaled.
-    const finite = allVals.filter((v) => Number.isFinite(v) && v >= 0).sort((x, y) => x - y);
-    const p90 = finite.length ? finite[Math.floor(finite.length * 0.9)] : 0;
-    format = p90 > 1200 ? 'ms' : 'seconds';
-  }
-  const conv = (v: unknown) => convertTime(toNum(v), format);
-  const maxSeen = allVals.reduce((m, v) => (Number.isFinite(v) ? Math.max(m, convertTime(v, format)) : m), 0);
-  const dur = knownDuration ? durationSec : Math.max(1, maxSeen + 1);
+  const scale = detectTimeUnitScale(allVals, dur);
   const report: RepairReport = {
-    unitScale: format === 'ms' ? 0.001 : 1,
-    timeFormat: format,
+    unitScale: scale,
     linesIn: list.length,
     linesOut: 0,
     wordsInterpolated: 0,
@@ -570,41 +454,37 @@ export function repairAlignedLines(
     evenlySpacedLines: 0,
     linesDroppedPastEnd: 0,
     duplicateLinesDropped: 0,
-    linesRetimed: 0,
   };
 
-  const pre: PreLine[] = [];
+  type Pre = { text: string; section?: string; start: number; end: number; raw: Array<{ text: string; start: number; end: number }> };
+  const pre: Pre[] = [];
   for (const l of list) {
     const text = String(l?.text ?? '').replace(/\s+/g, ' ').trim();
     if (!text) continue;
     const raw = (Array.isArray(l?.words) ? (l.words as RawWordIn[]) : [])
-      .map((w) => ({ text: String(w?.text ?? '').trim(), start: conv(w?.start), end: conv(w?.end) }))
+      .map((w) => ({ text: String(w?.text ?? '').trim(), start: toNum(w?.start) * scale, end: toNum(w?.end) * scale }))
       .filter((w) => w.text.length > 0);
-    let start = conv(l?.start);
-    let end = conv(l?.end);
+    let start = toNum(l?.start) * scale;
+    let end = toNum(l?.end) * scale;
     const finiteWordStarts = raw.map((w) => w.start).filter(Number.isFinite);
     const finiteWordEnds = raw.map((w) => w.end).filter(Number.isFinite);
     if (!Number.isFinite(start)) start = finiteWordStarts.length ? Math.min(...finiteWordStarts) : NaN;
     if (!Number.isFinite(end)) end = finiteWordEnds.length ? Math.max(...finiteWordEnds) : NaN;
     if (Number.isFinite(start) && Number.isFinite(end) && end < start) [start, end] = [end, start];
-    if (Number.isFinite(start) && start < 0) start = 0;
     const section = l?.section ? String(l.section).trim().slice(0, 48) : undefined;
     pre.push({ text, section: section || undefined, start, end, raw });
   }
-  // The model's own line list may repeat a line at the same instant; a known lyric list never does.
-  if (!opts.keepAllLines) dropExactDuplicateLines(pre, report);
-  if (knownDuration) fitLinesInsideAudio(pre, dur, report);
-  nullOutOfOrderLines(pre, report);
-  // Lines without any time: spread between the neighbours that have one, by index.
+  // The model's own line list may hallucinate a tail or repeat itself; a known lyric list never does.
+  if (!opts.keepAllLines) dropHallucinatedAndDuplicateLines(pre, dur, report);
+  // Lines without any time: interpolate between neighbours by index.
   for (let i = 0; i < pre.length; i++) {
     if (!Number.isFinite(pre[i].start)) {
       let a = i - 1;
       while (a >= 0 && !Number.isFinite(pre[a].start)) a--;
       let b = i + 1;
       while (b < pre.length && !Number.isFinite(pre[b].start)) b++;
-      const ta = a >= 0 ? (Number.isFinite(pre[a].end) ? pre[a].end : pre[a].start) : 0;
-      let tb = b < pre.length ? pre[b].start : dur;
-      if (!(tb > ta)) tb = ta + 0.6 * (b - a);
+      const ta = a >= 0 ? pre[a].end : 0;
+      const tb = b < pre.length ? pre[b].start : dur;
       const nA = i - a;
       const nTot = b - a;
       pre[i].start = ta + ((tb - ta) * (nA - 1)) / Math.max(1, nTot - 1);
@@ -612,7 +492,8 @@ export function repairAlignedLines(
     }
     if (!Number.isFinite(pre[i].end) || pre[i].end <= pre[i].start) pre[i].end = pre[i].start + Math.max(0.6, tokenizeLine(pre[i].text).length * 0.3);
   }
-  const sorted = pre;
+  // Stable sort by start (models sometimes emit choruses out of order).
+  const sorted = pre.map((p, i) => ({ p, i })).sort((x, y) => x.p.start - y.p.start || x.i - y.i).map((x) => x.p);
 
   const out: RepairedLine[] = sorted.map((p) => {
     const tokens = tokenizeLine(p.text);
@@ -737,9 +618,9 @@ export function planAudioChunks(durationSec: number, chunkSec = 60, overlapSec =
 export interface IndexedWordTime {
   /** Global word index into the flattened lyric word list. */
   i: number;
-  /** Start / end relative to the chunk audio: seconds (asked for), or ms / "m:ss" strings (tolerated). */
-  s: number | string;
-  e: number | string;
+  /** Start / end in ms relative to the chunk audio. */
+  s: number;
+  e: number;
 }
 
 /**
@@ -754,30 +635,15 @@ export function stitchIndexedChunks(
   const best: Array<{ start: number; end: number; margin: number } | null> = new Array(totalWords).fill(null);
   for (const { plan, words } of chunks) {
     const len = plan.endSec - plan.startSec;
-    const vals = words.flatMap((w) => [parseTimeValue(w.s), parseTimeValue(w.e)]).filter(Number.isFinite);
-    // Times are relative to this chunk. Asked in seconds, but a model may answer in ms or in
-    // minutes.seconds decimals; judged on the bulk of the values so one outlier cannot rescale
-    // the whole chunk.
-    // A model that answered in song time (absolute seconds) instead of chunk time: most values
-    // fall inside [chunk start, chunk end] and beyond the chunk's own length. Shift them back
-    // (checked first: such values would otherwise look like milliseconds).
-    let shiftBack = 0;
-    let format: TimeFormat;
-    const sortedVals = [...vals].sort((a, b) => a - b);
-    const median = sortedVals.length ? sortedVals[Math.floor(sortedVals.length / 2)] : 0;
-    const inAbs = vals.filter((t) => t >= plan.startSec - 1 && t <= plan.endSec + 1).length;
-    if (plan.startSec > 1 && vals.length > 0 && median > len + 0.25 && inAbs >= vals.length * 0.6) {
-      format = 'seconds';
-      shiftBack = plan.startSec;
-    } else {
-      format = detectTimeFormat(vals, len);
-    }
+    const vals = words.flatMap((w) => [Number(w.s), Number(w.e)]).filter(Number.isFinite);
+    // Fields are ms; a model that answered in seconds gives values no larger than the chunk.
+    const scale = vals.length > 0 && Math.max(...vals) <= len + 1 ? 1 : 0.001;
     const leftIsEdge = plan.startSec > 0;
     const rightIsEdge = plan.endSec < totalSec - 0.01;
     for (const w of words) {
       const i = Math.round(Number(w.i));
-      const s = convertTime(parseTimeValue(w.s), format) - shiftBack;
-      const e = convertTime(parseTimeValue(w.e), format) - shiftBack;
+      const s = Number(w.s) * scale;
+      const e = Number(w.e) * scale;
       if (!Number.isInteger(i) || i < 0 || i >= totalWords || !Number.isFinite(s)) continue;
       if (s < -0.25 || s > len + 0.25) continue;
       const margin = Math.min(leftIsEdge ? s : 1e6, rightIsEdge ? len - s : 1e6);
@@ -845,7 +711,7 @@ export function selectChunkWordIndices(
   lines: Array<{ start?: number; end?: number }>,
   lineOfWord: number[],
   chunk: ChunkPlan,
-  marginSec = 20
+  marginSec = 8
 ): number[] | null {
   if (lines.length === 0 || lineOfWord.length === 0) return null;
   const starts = lines.map((l) => Number(l.start));
@@ -878,7 +744,7 @@ export function applyIndexedWordTimes(
 ): { lines: RepairedLine[]; report: RepairReport } {
   const mono = keepMonotonicWordTimes(times).times;
   let k = 0;
-  const raw: Array<{ text: string; section?: string; start: number; end: number; words: Array<{ text: string; start?: number; end?: number }>; timed: boolean }> = lines.map((ln) => {
+  const raw = lines.map((ln) => {
     const tokens = tokenizeLine(ln.text);
     const words = tokens.map((t) => {
       const tm = mono[k++] || null;
@@ -896,32 +762,9 @@ export function applyIndexedWordTimes(
       start,
       end: known.length ? Math.max(...known.map((w) => (w.end as number) ?? (w.start as number))) : ln.end,
       words: words.filter((w) => Number.isFinite(w.start)),
-      timed: known.length > 0,
     };
   });
-  // A line the word pass could not time keeps its line-level estimate only when that estimate
-  // sits between the word-timed lines around it. Otherwise (the line-level pass drifted) it is
-  // re-placed between them, instead of being sorted out of order or crushed against a neighbour.
-  for (let i = 0; i < raw.length; i++) {
-    if (raw[i].timed) continue;
-    let a = i - 1;
-    while (a >= 0 && !raw[a].timed) a--;
-    let b = i + 1;
-    while (b < raw.length && !raw[b].timed) b++;
-    const lo = a >= 0 ? raw[a].end : -Infinity;
-    const hi = b < raw.length ? raw[b].start : Infinity;
-    const s0 = Number(raw[i].start);
-    const e0 = Number(raw[i].end);
-    if (!Number.isFinite(s0) || s0 < lo - 0.3 || s0 > hi + 0.3 || (Number.isFinite(e0) && e0 > hi + 1.5)) {
-      raw[i].start = NaN;
-      raw[i].end = NaN;
-    }
-  }
-  const res = repairAlignedLines(
-    raw.map(({ timed: _timed, ...rest }) => rest),
-    durationSec,
-    { keepAllLines: true }
-  );
+  const res = repairAlignedLines(raw, durationSec, { keepAllLines: true });
   // Keep ids of the input lines (repair sorts, but times are monotonic so the order holds).
   res.lines.forEach((l, i) => {
     if (lines[i]?.id && lines[i].text === l.text) l.id = lines[i].id;
@@ -977,29 +820,13 @@ export interface LrcFit {
 export function fitLrcToClip(
   clipLines: Array<{ text: string; start: number }>,
   entries: LrcEntry[],
-  opts: {
-    minSimilarity?: number;
-    maxResidualSec?: number;
-    maxRmsSec?: number;
-    minScale?: number;
-    maxScale?: number;
-    /**
-     * The clip is known to be the whole song at normal speed (its length matches the LRCLIB
-     * track): scale is fixed to 1 and the offset kept within +-maxOffsetSec. The AI's own times
-     * may then be off by a few seconds (drift) and still be matched, which is exactly what the
-     * anchors are there to correct.
-     */
-    fullSongNormalSpeed?: boolean;
-    maxOffsetSec?: number;
-  } = {}
+  opts: { minSimilarity?: number; maxResidualSec?: number; maxRmsSec?: number; minScale?: number; maxScale?: number } = {}
 ): LrcFit | null {
   const minSim = opts.minSimilarity ?? 0.6;
-  const fixed = Boolean(opts.fullSongNormalSpeed);
   // clip = scale * lrc: scale 0.6 is a 1.67x sped-up / nightcore edit, 1.45 a 0.69x slowed edit.
-  const minScale = fixed ? 1 : opts.minScale ?? 0.6;
-  const maxScale = fixed ? 1 : opts.maxScale ?? 1.45;
-  const maxRes = opts.maxResidualSec ?? (fixed ? 4 : 0.45);
-  const maxOffset = opts.maxOffsetSec ?? (fixed ? 3 : Infinity);
+  const minScale = opts.minScale ?? 0.6;
+  const maxScale = opts.maxScale ?? 1.45;
+  const maxRes = opts.maxResidualSec ?? 0.45;
   const textual = entries.map((e, i) => ({ ...e, i })).filter((e) => e.text.length > 0);
   if (clipLines.length === 0 || textual.length === 0) return null;
   // Candidate pairs (clip line, lrc entry) with good text similarity. Repeated choruses give many.
@@ -1041,14 +868,12 @@ export function fitLrcToClip(
 
   let best: { scale: number; offset: number; chosen: number[]; inl: number; rms: number } | null = null;
   const consider = (scale: number, offset: number) => {
-    if (!(scale >= minScale && scale <= maxScale) || !Number.isFinite(offset) || Math.abs(offset) > maxOffset) return;
+    if (!(scale >= minScale && scale <= maxScale) || !Number.isFinite(offset)) return;
     const ev = evaluate(scale, offset);
     if (!best || ev.inl > best.inl || (ev.inl === best.inl && ev.rms < best.rms)) best = { scale, offset, ...ev };
   };
   for (const p of pairs) consider(1, clipLines[p.c].start - entries[p.e].time);
-  if (fixed) consider(1, 0);
   for (const p of pairs) {
-    if (fixed) break;
     for (const q of pairs) {
       if (q.c <= p.c || q.e <= p.e) continue;
       const dl = entries[q.e].time - entries[p.e].time;
@@ -1085,31 +910,10 @@ export function fitLrcToClip(
     scale = 1;
     offset = ys.reduce((s, y, i) => s + (y - xs[i]), 0) / xs.length;
   }
-  let res: number[];
-  if (fixed) {
-    // Normal-speed full song: LRC times are the audio's times up to a small offset. The AI's
-    // times usually drift in proportion to the time (a slope), so the offset is the intercept
-    // of a straight-line fit of AI time on LRC time, not the average difference.
-    scale = 1;
-    if (xs.length >= 3) {
-      const mx = xs.reduce((a, x) => a + x, 0) / xs.length;
-      const my = ys.reduce((a, y) => a + y, 0) / ys.length;
-      const sxx = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
-      const slope = sxx > 0 ? xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0) / sxx : 1;
-      offset = my - slope * mx;
-      const fitted = xs.map((x) => slope * x + offset);
-      res = fitted.map((f, i) => Math.abs(f - ys[i]));
-    } else {
-      offset = xs.length ? ys[0] - xs[0] : 0;
-      res = xs.map((x, i) => Math.abs(x + offset - ys[i]));
-    }
-    offset = clampN(offset, -maxOffset, maxOffset);
-  } else {
-    res = xs.map((x, i) => Math.abs(scale * x + offset - ys[i]));
-  }
+  const res = xs.map((x, i) => Math.abs(scale * x + offset - ys[i]));
   const rmsResidual = Math.sqrt(res.reduce((s, r) => s + r * r, 0) / Math.max(1, res.length));
   // A loose fit means the clip is an edit that does not follow the song: don't anchor.
-  if (rmsResidual > (opts.maxRmsSec ?? (fixed ? 3 : 0.3))) return null;
+  if (rmsResidual > (opts.maxRmsSec ?? 0.3)) return null;
   return { scale, offset, lineToEntry: b.chosen, inliers: xs.length, rmsResidual };
 }
 
@@ -1119,7 +923,7 @@ export function fitLrcToClip(
  */
 export function applyLrcAnchors<T extends SyncLine>(lines: T[], entries: LrcEntry[], fit: LrcFit, durationSec: number): T[] {
   const toClip = (t: number) => fit.scale * t + fit.offset;
-  const placed = lines.map((ln, c) => {
+  const anchored = lines.map((ln, c) => {
     const e = fit.lineToEntry[c];
     if (e === undefined || e < 0 || ln.words.length === 0) return ln;
     const anchorStart = toClip(entries[e].time);
@@ -1137,60 +941,5 @@ export function applyLrcAnchors<T extends SyncLine>(lines: T[], entries: LrcEntr
     }));
     return { ...ln, words, start: words[0].start, end: words[words.length - 1].end };
   });
-  // Lines that did not match an LRC line (ad-libs, phrase pieces) move with their anchored
-  // neighbours: the AI's error around them is the same error the anchors just corrected, so they
-  // get the interpolated shift instead of being left behind (out of order, then crushed).
-  const shift = placed.map((ln, c) => (placed[c] !== lines[c] && lines[c].words.length ? ln.words[0].start - lines[c].words[0].start : NaN));
-  const anchoredIdx = shift.map((d, c) => (Number.isFinite(d) ? c : -1)).filter((c) => c >= 0);
-  const anchored = anchoredIdx.length === 0
-    ? placed
-    : placed.map((ln, c) => {
-        if (Number.isFinite(shift[c]) || ln.words.length === 0) return ln;
-        let a = -1;
-        let b = -1;
-        for (const idx of anchoredIdx) {
-          if (idx < c) a = idx;
-          else if (b < 0) b = idx;
-        }
-        let d: number;
-        if (a >= 0 && b >= 0) {
-          const ta = lines[a].words[0].start;
-          const tb = lines[b].words[0].start;
-          const f = tb > ta ? clampN((ln.words[0].start - ta) / (tb - ta), 0, 1) : 0.5;
-          d = shift[a] + (shift[b] - shift[a]) * f;
-        } else d = shift[a >= 0 ? a : b];
-        const words = ln.words.map((w) => ({ ...w, start: r3(w.start + d), end: r3(w.end + d) }));
-        return { ...ln, words, start: words[0].start, end: words[words.length - 1].end };
-      });
   return enforceTimingConstraints(anchored, { durationSec });
-}
-
-/**
- * Keep each line on screen until the next line starts when the gap between them is short
- * (<= maxGapSec, default 2.5 s): a sung line's last syllable often ends a moment before the next
- * line, and ending the line there made the lyrics blink off between lines. Longer gaps are real
- * instrumental breaks: the line is held a little (tailHoldSec, at most half the gap) and then
- * clears. Only line `end` changes; words keep their times.
- */
-export function holdLinesUntilNext<T extends { start: number; end: number }>(
-  lines: T[],
-  opts: { maxGapSec?: number; tailHoldSec?: number; durationSec?: number } = {}
-): T[] {
-  const maxGap = opts.maxGapSec ?? 2.5;
-  const tail = opts.tailHoldSec ?? 0.6;
-  const dur = Number.isFinite(opts.durationSec) && (opts.durationSec as number) > 0 ? (opts.durationSec as number) : Infinity;
-  return lines.map((ln, i) => {
-    if (!Number.isFinite(ln.start) || !Number.isFinite(ln.end)) return ln;
-    const next = lines[i + 1];
-    let end = ln.end;
-    if (next && Number.isFinite(next.start)) {
-      const gap = next.start - ln.end;
-      if (gap > 0 && gap <= maxGap) end = next.start;
-      else if (gap > maxGap) end = ln.end + Math.min(tail, gap * 0.5);
-    } else if (!next) {
-      end = Math.min(dur, ln.end + tail);
-    }
-    end = r3(Math.max(ln.end, end));
-    return end === ln.end ? ln : { ...ln, end };
-  });
 }

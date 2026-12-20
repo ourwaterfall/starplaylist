@@ -127,16 +127,12 @@ test('repairAlignedLines: words always equal the line tokens; misspelt/missing/e
     ],
     10
   );
-  // Lines keep the order the model wrote them in (a backwards time is a timestamp error and is
-  // re-placed), so the song's text order can never be scrambled by one bad timestamp.
-  assert.deepEqual(lines.map((l) => l.text), ['second line here', "I can't wake up"]);
-  assert.deepEqual(lines[1].words.map((w) => w.text), ['I', "can't", 'wake', 'up']);
-  assert.deepEqual(lines[0].words.map((w) => w.text), ['second', 'line', 'here']);
+  assert.deepEqual(lines.map((l) => l.text), ["I can't wake up", 'second line here']);
+  assert.deepEqual(lines[0].words.map((w) => w.text), ['I', "can't", 'wake', 'up']);
+  assert.deepEqual(lines[1].words.map((w) => w.text), ['second', 'line', 'here']);
   assert.ok(report.wordsInterpolated >= 1);
   assert.ok(report.wordsReordered >= 1);
-  assert.equal(report.linesRetimed, 1);
-  assert.ok(lines[0].confidence[2] < 1, 'interpolated word has lower confidence');
-  assert.ok(lines[0].end <= lines[1].start + 1e-9, 'still monotonic');
+  assert.ok(lines[1].confidence[2] < 1, 'interpolated word has lower confidence');
   assertValidTiming(lines, 10);
 });
 
@@ -318,9 +314,9 @@ test('selectChunkWordIndices: only words of lines near the chunk; unusable timin
     { start: 130, end: 135 },
   ];
   const lineOf = [0, 0, 1, 1, 2, 2, 3, 3];
-  assert.deepEqual(selectChunkWordIndices(lines, lineOf, { index: 0, startSec: 0, endSec: 60 }, 8), [0, 1, 2, 3]);
-  assert.deepEqual(selectChunkWordIndices(lines, lineOf, { index: 1, startSec: 54, endSec: 114 }, 8), [4, 5]);
-  assert.deepEqual(selectChunkWordIndices(lines, lineOf, { index: 2, startSec: 108, endSec: 168 }, 8), [6, 7]);
+  assert.deepEqual(selectChunkWordIndices(lines, lineOf, { index: 0, startSec: 0, endSec: 60 }), [0, 1, 2, 3]);
+  assert.deepEqual(selectChunkWordIndices(lines, lineOf, { index: 1, startSec: 54, endSec: 114 }), [4, 5]);
+  assert.deepEqual(selectChunkWordIndices(lines, lineOf, { index: 2, startSec: 108, endSec: 168 }), [6, 7]);
   assert.equal(selectChunkWordIndices(lines.map(() => ({ start: 0, end: 0 })), lineOf, { index: 0, startSec: 0, endSec: 60 }), null);
   assert.equal(selectChunkWordIndices([{ start: NaN, end: 1 }], [0], { index: 0, startSec: 0, endSec: 60 }), null);
   assert.equal(selectChunkWordIndices(lines, lineOf, { index: 5, startSec: 300, endSec: 360 }), null);
