@@ -38,6 +38,8 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (style.deepGlow) copy.deepGlow = { ...style.deepGlow };
   if (style.riri) copy.riri = { ...style.riri };
   if (style.finisher) copy.finisher = { ...style.finisher };
+  if (style.kenn) copy.kenn = { ...style.kenn };
+  if (style.natlus) copy.natlus = { ...style.natlus };
   if (style.ourplaylist) {
     const o = style.ourplaylist;
     copy.ourplaylist = {

@@ -1,0 +1,138 @@
+/**
+ * natlusmd v1 settings (Style tab). Every knob lives in `style.natlus` (one Firestore field); text
+ * case uses the shared top-level key, the font the shared custom font (Arial Narrow otherwise).
+ */
+import React from 'react';
+import { Shuffle } from 'lucide-react';
+import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
+import { NATLUS_PALETTES, natlusColors, natlusSettings, type NatlusPaletteId, type NatlusSettings } from '../utils/natlusStyle';
+import { PColor, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+
+interface Props {
+  style: LyricStyleConfig;
+  onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
+}
+
+export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
+  const s = natlusSettings(style);
+  const set = (patch: Partial<NatlusSettings>) => onUpdateStyle({ natlus: { ...s, ...patch } });
+  const cur = natlusColors(s);
+  // editing a colour turns the palette into a custom one that starts from the current colours
+  const setColour = (patch: Partial<NatlusSettings>) => set({ ...cur, ...patch, palette: 'custom' });
+  return (
+    <div data-testid="natlus-section">
+      <div className={panelBox}>
+        <h3 className={panelH3}>Palette</h3>
+        <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="natlusmd palette">
+          {[...NATLUS_PALETTES, { id: 'custom' as const, label: 'Custom', ...cur }].map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="radio"
+              aria-checked={s.palette === p.id}
+              onClick={() => set({ palette: p.id as NatlusPaletteId })}
+              className={`h-9 px-2 rounded-md border text-[11px] flex items-center gap-2 min-w-0 ${
+                s.palette === p.id ? 'border-[var(--accent)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              <span className="flex shrink-0 rounded overflow-hidden border border-white/10" aria-hidden="true">
+                <span className="w-3.5 h-5" style={{ background: p.bgDark }} />
+                <span className="w-3.5 h-5" style={{ background: p.bgLight }} />
+              </span>
+              <span className="truncate">{p.label}</span>
+            </button>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <PColor label="Dark background" value={cur.bgDark} onChange={(v) => setColour({ bgDark: v })} />
+          <PColor label="Light background" value={cur.bgLight} onChange={(v) => setColour({ bgLight: v })} />
+          <PColor label="Text on dark" value={cur.textOnDark} onChange={(v) => setColour({ textOnDark: v })} />
+          <PColor label="Text on light" value={cur.textOnLight} onChange={(v) => setColour({ textOnLight: v })} />
+        </div>
+        <PToggle label="First phrase on the light colour" checked={s.startLight} onChange={(v) => set({ startLight: v })} />
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Words</h3>
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Size" value={s.textSize} min={40} max={200} unit="%" onChange={(v) => set({ textSize: v })} />
+          <PSlider label="Spread" value={s.spread} min={40} max={200} unit="%" onChange={(v) => set({ spread: v })} />
+          <PSlider label="Fade in" value={s.fadeMs} min={0} max={1500} unit=" ms" onChange={(v) => set({ fadeMs: v })} />
+          <PSlider label="Fade out" value={s.outMs} min={0} max={1500} unit=" ms" onChange={(v) => set({ outMs: v })} />
+          <PSlider label="Softness" value={s.softness} min={0} max={100} unit="%" onChange={(v) => set({ softness: v })} />
+          <PSlider label="Flicker" value={s.flicker} min={0} max={100} unit="%" onChange={(v) => set({ flicker: v })} />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="natlus-case" className="text-[11px] text-[var(--text-muted)]">
+            Letter case
+          </label>
+          <select
+            id="natlus-case"
+            value={style.textCase ?? 'none'}
+            onChange={(e) => onUpdateStyle({ textCase: e.target.value as TextCaseMode })}
+            className="w-full h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+          >
+            <option value="none">As written</option>
+            <option value="lower">lower case</option>
+            <option value="upper">UPPER CASE</option>
+            <option value="title">Title Case</option>
+          </select>
+        </div>
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Camera</h3>
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Drift" value={s.drift} min={0} max={300} unit="%" onChange={(v) => set({ drift: v })} />
+          <PSlider label="Lean" value={s.lean} min={0} max={100} unit="%" onChange={(v) => set({ lean: v })} />
+        </div>
+        <PToggle label="Blurred echoes at the edges" checked={s.echo} onChange={(v) => set({ echo: v })} />
+        {s.echo && (
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Echo blur" value={s.echoBlur} min={0} max={300} unit="%" onChange={(v) => set({ echoBlur: v })} />
+            <PSlider label="Echo strength" value={s.echoStrength} min={0} max={100} unit="%" onChange={(v) => set({ echoStrength: v })} />
+          </div>
+        )}
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Gaps</h3>
+        <PToggle label='"..." in instrumental gaps' checked={s.dots} onChange={(v) => set({ dots: v })} />
+        {s.dots && (
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Shortest gap" value={s.gapMin} min={0.3} max={10} step={0.1} digits={1} unit=" s" onChange={(v) => set({ gapMin: v })} />
+            <PSlider label="Flip every" value={s.gapFlipSec} min={0} max={10} step={0.05} digits={2} unit=" s" onChange={(v) => set({ gapFlipSec: v })} />
+          </div>
+        )}
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Watermark</h3>
+        <input
+          type="text"
+          aria-label="natlusmd watermark text"
+          maxLength={64}
+          value={s.wmText}
+          onChange={(e) => set({ wmText: e.target.value })}
+          placeholder="@yourhandle"
+          className={panelInput}
+        />
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="On phrases" value={s.wmChance} min={0} max={100} unit="%" onChange={(v) => set({ wmChance: v })} />
+          <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
+        </div>
+        <p className={panelHint}>The handle sits next to the words at a random spot and fades with them.</p>
+      </div>
+
+      <div className={panelBox}>
+        <div className="flex items-center justify-between gap-2">
+          <span className={panelH3}>Random layout</span>
+          <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
+            <Shuffle className="w-3 h-3" /> Shuffle
+          </button>
+        </div>
+        <p className={panelHint}>Word sizes and places are random but fixed: the preview and the export match. Shuffle for new clusters.</p>
+      </div>
+    </div>
+  );
+};

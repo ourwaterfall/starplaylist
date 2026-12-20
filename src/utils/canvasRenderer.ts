@@ -37,6 +37,8 @@ import { renderOurplaylistFrame } from './ourplaylistRenderer';
 import { ourDisplayLines, ourplaylistSettings } from './ourplaylistStyle';
 import { registry as ourClipRegistry } from './ourplaylistMedia';
 import type { Drawable } from './ourplaylistMedia';
+import { renderKennFrame } from './kennRenderer';
+import { renderNatlusFrame } from './natlusRenderer';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -418,6 +420,26 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     } else if (flashAlpha > 0.004) {
       drawDarkFlash(ctx, width, height, flashAlpha);
     }
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'kenn-v1' || style.animationStyle === 'natlusmd-v1') {
+    // kenn v1 / natlusmd v1: self-contained two-colour styles (own background, type, overlays).
+    // They lay out whole phrases ahead of time, so they read the display lines as they are (no
+    // word finisher: a word growing letter by letter would shift the planned layouts).
+    const input = {
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+    };
+    if (style.animationStyle === 'kenn-v1') renderKennFrame(input);
+    else renderNatlusFrame(input);
     ctx.restore();
     return;
   }

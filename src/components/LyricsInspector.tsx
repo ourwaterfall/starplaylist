@@ -64,6 +64,8 @@ import { canEditStylePreset, isStylePresetDirty } from '../utils/presetMerge';
 import type { SongMatchInfo } from '../utils/songAgentClient';
 import { SongAgentPanel } from './SongAgentPanel';
 import { OurplaylistPanel } from './OurplaylistPanel';
+import { KennPanel } from './KennPanel';
+import { NatlusPanel } from './NatlusPanel';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
 
@@ -400,7 +402,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   // the classic styles drawn by canvasRenderer (kinetic flip, boxed narrow, ...): they alone use
   // auto-invert, big-word size, text sheen, the bottom symbol and colour pairs as text colours
   const isOurplaylist = style.animationStyle === 'ourplaylist-v1';
-  const isStandard = !isIlham && !isRiri && !isFx && !isOurplaylist;
+  // kenn v1 / natlusmd v1: self-contained two-colour styles with their own panels (colours, type, watermark)
+  const isKenn = style.animationStyle === 'kenn-v1';
+  const isNatlus = style.animationStyle === 'natlusmd-v1';
+  const isOwnPanel = isOurplaylist || isKenn || isNatlus;
+  const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
   const setFractal = (patch: Partial<FractalRidgesSettings>) => setFx({ fractal: { ...fx.fractal, ...patch } });
@@ -1456,6 +1462,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               />
             )}
             {isOurplaylist && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
+            {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} />}
+            {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} />}
 
             {isRiri && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
@@ -1984,7 +1992,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {!isRiri && !isOurplaylist && (
+            {!isRiri && !isOwnPanel && (
             <>
 {/* 1. Separate Auto-Invert */}
 {isStandard && (
@@ -2085,8 +2093,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             </>
             )}
 
-            {/* 2. Typography & Separate Sizes (ourplaylist v1 has its own text controls) */}
-            {!isOurplaylist && (
+            {/* 2. Typography & Separate Sizes (ourplaylist v1 / kenn v1 / natlusmd v1 have their own text controls) */}
+            {!isOwnPanel && (
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Typography & sizing</h3>
               <div className="space-y-1.5">
@@ -2295,7 +2303,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {/* 3. Color Combinations: every style (fx styles map them onto their own text / background colours) */}
-            {!isOurplaylist && (
+            {!isOwnPanel && (
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">
@@ -2499,7 +2507,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             </>
             )}
 
-            {/* 5. Watermark Controls */}
+            {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
+            {!isKenn && !isNatlus && (
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Watermark</h3>
               <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
@@ -2771,6 +2780,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               )}
             </div>
+            )}
 
             {style.animationStyle === 'boxed-narrow' && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
@@ -2862,7 +2872,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {!isRiri && !isFx && !isOurplaylist && (
+            {!isRiri && !isFx && !isOwnPanel && (
             <>
 {/* 6. Fractal Warp (Alight Motion–style distortion) */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="fractal-warp-section">

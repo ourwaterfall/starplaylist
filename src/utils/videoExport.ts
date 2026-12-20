@@ -113,6 +113,11 @@ async function loadExportFonts(project: LyricProject) {
     // ilham v1 glow / ilham v2 faces
     document.fonts.load('700 48px "Playfair Display"'),
     document.fonts.load('400 48px "Berkshire Swash"'),
+    // kenn v1: Onest (small lines, watermark) + League Gothic (giant words)
+    document.fonts.load('800 48px "Onest"'),
+    document.fonts.load('700 48px "Onest"'),
+    document.fonts.load('400 48px "Onest"'),
+    document.fonts.load('400 96px "League Gothic"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
     // riri v1: the chosen CD player's photo layers must be decoded before the first frame
     ...(project.style.animationStyle === 'riri-v1' ? [preloadRiriPlayer(ririSettings(project.style).player)] : []),

@@ -62,3 +62,11 @@ export function isFontFamilyAvailable(family: string, generation: number | strin
   AVAILABLE.set(key, ok);
   return ok;
 }
+
+/**
+ * kenn v1: the heavy geometric grotesk of the small lines (Onest, SIL OFL, bundled as a variable
+ * font 100-900; u-shaped "y", single-storey "g", double-storey "a" like the reference) and the
+ * ultra-condensed caps of the giant words (League Gothic, SIL OFL, squeezed by the renderer). See public/fonts/README-fonts.md.
+ */
+export const KENN_TEXT_STACK = '"Onest", "Gilroy", "Poppins", "Montserrat", "Arial Black", sans-serif';
+export const KENN_GIANT_STACK = '"League Gothic", "Bebas Neue", "Oswald", Impact, "Arial Narrow", sans-serif';
