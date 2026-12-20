@@ -62,12 +62,13 @@ test('phrase holds until the next one and blurs out just before it', () => {
 test('word reveal: lands blurred + stretched, sharp in ~4 frames; neighbours smear briefly', () => {
   assert.ok(ILHAM_WORD_ENTER_SEC >= 0.1 && ILHAM_WORD_ENTER_SEC <= 0.16);
   const start = computeWordReveal(1, 1, 1.0);
-  assert.ok(start.alpha > 0 && start.alpha < 0.5, 'visible from its first frame, like the reference');
+  assert.ok(start.alpha >= 0 && start.alpha < 0.05, 'fades in from nothing (smooth, no pop)');
   assert.equal(start.blur, 1);
   assert.ok((start.stretch ?? 0) > 0.3, 'starts vertically stretched');
   const mid = computeWordReveal(1, 1, 1.05);
-  assert.ok(mid.alpha > 0.5 && mid.alpha < 1 && mid.blur > 0 && mid.blur < 0.6);
-  assert.deepEqual(computeWordReveal(1, 1, 1.3), { alpha: 1, blur: 0 });
+  assert.ok(mid.alpha > 0.01 && mid.alpha < 0.5 && mid.blur > 0 && mid.blur < 0.6, 'still easing in');
+  assert.ok(computeWordReveal(1, 1, 1.2).alpha > 0.7 && computeWordReveal(1, 1, 1.2).blur === 0, 'sharp before fully opaque');
+  assert.deepEqual(computeWordReveal(1, 1, 1.35), { alpha: 1, blur: 0 });
   // an older word while a newer word lands: softly smeared, never hidden, sharp again afterwards
   const soft = computeWordReveal(0.5, 1, 1.07);
   assert.equal(soft.alpha, 1);

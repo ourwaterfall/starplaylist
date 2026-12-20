@@ -30,6 +30,7 @@
  */
 import type { LyricLine } from '../types/studio';
 import { fbm } from './cameraMotion';
+import { shuffledIndex } from './shuffleOrder';
 
 export type ZoomKind = 'in' | 'out' | 'hold';
 
@@ -45,6 +46,13 @@ export interface ZoomSegment {
   roll: number;
   /** True when the photo changes at the start of this segment. */
   cut: boolean;
+  /**
+   * Log-zoom at the start and end of the segment (randomised per segment, continuous with the
+   * segment before it). Missing on segments built by older code: zoomRange() falls back to the
+   * fixed 1.0x ↔ ZOOM_HIGH range.
+   */
+  z0?: number;
+  z1?: number;
 }
 
 export interface ZoomCam {
@@ -165,9 +173,13 @@ export function computeZoomTimeline(
 
   const n = Math.max(1, photoCount);
   const segs: ZoomSegment[] = [];
-  let photo = 0;
+  // photos in a shuffled order: every photo once per round, a fresh order each round, never the
+  // same photo twice in a row (2026-12-20 request; was a fixed 1, 2, 3, ... cycle)
+  let photoStep = 0;
+  let photo = shuffledIndex(0, n, 11);
   let photoSince = 0;
   let prevKind: ZoomKind = 'in';
+  let prevEnd = 0;
   for (let i = 0; i < all.length - 1; i++) {
     const start = all[i];
     const end = all[i + 1];
@@ -180,14 +192,31 @@ export function computeZoomTimeline(
     if (held.some((h) => h.start >= start - 0.05 && h.start < start + (end - start) * 0.34 && h.end - start > 0.6)) kind = 'hold';
     let cut = false;
     if (i > 0 && n > 1 && start - photoSince >= PHOTO_MIN_HOLD_SEC) {
-      photo = (photo + 1) % n;
+      photoStep += 1;
+      photo = shuffledIndex(photoStep, n, 11);
       photoSince = start;
       cut = true;
     }
     const rr = hash01(i, 29);
     const rollDeg = rr < 0.5 ? (rr - 0.25) * 4 * 2.6 : (hash01(i, 31) - 0.5) * 0.8;
-    segs.push({ start, end, kind, photo, shot: i, roll: (rollDeg * Math.PI) / 180, cut });
+    // each push / pull reaches its own depth (ZOOM_HIGH^0.8 … ZOOM_HIGH), so no two moves look alike;
+    // a move starts where the one before it ended unless the cut itself is a jump
+    const high = Math.log(ZOOM_HIGH) * (0.8 + 0.2 * hash01(i, 37));
+    let z0: number;
+    let z1: number;
+    if (kind === 'in') {
+      z0 = prevKind === 'out' || prevKind === 'hold' ? Math.min(prevEnd, Math.log(ZOOM_HOLD)) : 0;
+      z1 = high;
+    } else if (kind === 'out') {
+      z0 = prevKind === 'in' && i > 0 ? prevEnd : high;
+      z1 = 0;
+    } else {
+      z0 = 0;
+      z1 = Math.log(ZOOM_HOLD);
+    }
+    segs.push({ start, end, kind, photo, shot: i, roll: (rollDeg * Math.PI) / 180, cut, z0, z1 });
     prevKind = kind;
+    prevEnd = z1;
   }
   return segs;
 }
@@ -204,7 +233,9 @@ export function findZoomSegment(segs: ZoomSegment[], t: number): number {
   return lo;
 }
 
-function zoomRange(kind: ZoomKind): [number, number] {
+function zoomRange(seg: Pick<ZoomSegment, 'kind' | 'z0' | 'z1'>): [number, number] {
+  if (Number.isFinite(seg.z0) && Number.isFinite(seg.z1)) return [seg.z0 as number, seg.z1 as number];
+  const kind = seg.kind;
   if (kind === 'in') return [Math.log(ZOOM_LOW), Math.log(ZOOM_HIGH)];
   if (kind === 'out') return [Math.log(ZOOM_HIGH), Math.log(ZOOM_LOW)];
   return [Math.log(ZOOM_LOW), Math.log(ZOOM_HOLD)];
@@ -214,10 +245,14 @@ function zoomRange(kind: ZoomKind): [number, number] {
  * Camera for segment `seg` at time t. `durationSec` drives the fade-in / outro.
  * Held-note segments push in slowly and ease out (no end spike), always full-frame.
  */
-export function computeZoomCam(seg: ZoomSegment, t: number, durationSec: number, aspect = 4 / 3, clipFades = true): ZoomCam {
+export function computeZoomCam(seg: ZoomSegment, t: number, durationSec: number, aspect = 4 / 3, clipFades = true, motion = 1): ZoomCam {
   const len = Math.max(0.05, seg.end - seg.start);
   const u = clamp01((t - seg.start) / len);
-  const [l0, l1] = zoomRange(seg.kind);
+  // Background motion intensity: 0 = still, 1 = the default look, 2 = double
+  const m = Math.max(0, Math.min(2, Number.isFinite(motion) ? motion : 1));
+  const [r0, r1] = zoomRange(seg);
+  const l0 = r0 * m;
+  const l1 = r1 * m;
   let g: number;
   let gs: number;
   if (seg.kind === 'hold') {
@@ -230,17 +265,21 @@ export function computeZoomCam(seg: ZoomSegment, t: number, durationSec: number,
   }
   let lz = l0 + (l1 - l0) * g;
   let speed = ((l1 - l0) * gs) / len;
-  const rot = seg.roll * u;
-  // Handheld residual: slow wander + a little high-frequency shake (fractions of min dim).
+  // Organic camera (2026-12-20 request: "more random, not repetitive"): on top of the per-segment
+  // move, a continuous drift built from several noise octaves at unrelated rates (pan, tilt, roll
+  // and a breathing zoom), so the camera never retraces a path; plus the handheld residual.
+  const o = organicDrift(t);
+  const rot = (seg.roll * u + o.rot) * m;
   const s = seg.shot * 13 + 7;
-  const dx = fbm(t * 1.1, s) * 0.012 + fbm(t * 6.5, s + 3) * 0.0035;
-  const dy = fbm(t * 0.95, s + 1) * 0.01 + fbm(t * 7.3, s + 4) * 0.0035;
+  const dx = (fbm(t * 1.1, s) * 0.012 + fbm(t * 6.5, s + 3) * 0.0035 + o.dx) * m;
+  const dy = (fbm(t * 0.95, s + 1) * 0.01 + fbm(t * 7.3, s + 4) * 0.0035 + o.dy) * m;
+  lz += o.lz * m;
   // Radial blur: speed spikes + an explicit bump right around the boundary.
   const toStart = t - seg.start;
   const toEnd = seg.end - t;
   const near = Math.min(toStart, toEnd);
   const bump = seg.shot > 0 || toEnd < toStart ? clamp01(1 - near / BOUNDARY_BLUR_SEC) : 0;
-  let blur = Math.max(clamp01((Math.abs(speed) - 1.2) / 3.2), bump * bump * 0.9);
+  let blur = Math.max(clamp01((Math.abs(speed) - 1.2) / 3.2), bump * bump * 0.9 * Math.min(1, m));
   if (seg.kind === 'hold' && toEnd >= toStart) blur = Math.max(blur * 0.6, 0);
   let fade = 1;
   if (clipFades && t < FADE_IN_SEC) fade = clamp01(t / FADE_IN_SEC);
@@ -257,4 +296,19 @@ export function computeZoomCam(seg: ZoomSegment, t: number, durationSec: number,
   void aspect;
   const zoom = Math.max(ZOOM_FLOOR, Math.exp(lz));
   return { zoom, dx, dy, rot, speed, blur: clamp01(blur), fade };
+}
+
+/**
+ * Slow organic camera drift at media time t: pan / tilt (fractions of the frame's short side),
+ * roll (radians) and log-zoom, each the sum of three noise octaves at unrelated, non-harmonic rates
+ * (periods from ~0.6 s to ~11 s), so the motion wanders and never loops.
+ */
+export function organicDrift(t: number): { dx: number; dy: number; rot: number; lz: number } {
+  const T = Number.isFinite(t) ? t : 0;
+  return {
+    dx: fbm(T * 0.13, 901) * 0.03 + fbm(T * 0.41, 902) * 0.011 + fbm(T * 1.63, 903) * 0.0025,
+    dy: fbm(T * 0.11, 911) * 0.024 + fbm(T * 0.47, 912) * 0.009 + fbm(T * 1.79, 913) * 0.002,
+    rot: fbm(T * 0.09, 921) * 0.006 + fbm(T * 0.33, 922) * 0.0025,
+    lz: fbm(T * 0.083, 931) * 0.045 + fbm(T * 0.29, 932) * 0.015,
+  };
 }

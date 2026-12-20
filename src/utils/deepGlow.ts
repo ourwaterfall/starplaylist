@@ -24,6 +24,7 @@
  * threshold + several blurred octaves added together).
  */
 import type { DeepGlowSettings, LyricStyleConfig } from '../types/studio';
+import { drawDarkFlash } from './darkFlash';
 
 export const DEEP_GLOW_MIN_RADIUS = 0;
 export const DEEP_GLOW_MAX_RADIUS = 2000;
@@ -410,7 +411,10 @@ void main() {
   }
   vec3 lin = toLin(base.rgb) + bl * u_exposure;
   lin = vec3(shoulder(lin.r), shoulder(lin.g), shoulder(lin.b));
-  lin *= 1.0 - clamp(u_flash, 0.0, 0.98);
+  // dark flash: soft vignette shape while light, uniform when deep (same curve as darkFlash.ts flashShape)
+  float fa = clamp(u_flash, 0.0, 0.98);
+  float fe = smoothstep(0.1, 0.85, length(v_uv - 0.5) * 1.41421356);
+  lin *= 1.0 - fa * (1.0 - 0.16 * (1.0 - fa) * (1.0 - fe));
   vec3 s = toSrgb(lin);
   // Triangular-PDF dither (+-1 LSB) kills banding in the soft tail.
   float n = hash(gl_FragCoord.xy) + hash(gl_FragCoord.yx + 17.0) - 1.0;
@@ -826,12 +830,8 @@ function fallbackGlowLayer(src: HTMLCanvasElement, s: DeepGlowSettings, frameH: 
 }
 
 function drawFlash(ctx: CanvasRenderingContext2D, width: number, height: number, flash: number) {
-  if (flash <= 0.004) return;
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = `rgba(0, 0, 0, ${flash.toFixed(4)})`;
-  ctx.fillRect(0, 0, width, height);
-  ctx.restore();
+  // full-res, soft-edged, dithered dark flash (darkFlash.ts)
+  drawDarkFlash(ctx, width, height, flash);
 }
 
 function applyFallback(

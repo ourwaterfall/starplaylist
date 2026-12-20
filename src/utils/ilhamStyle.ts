@@ -7,6 +7,7 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { softPulse } from './cameraMotion';
+import { WORD_FADE_IN_SEC, wordFadeAlpha } from './wordFade';
 
 /** Styles that draw the imported video behind the lyrics (classic video backdrop, or ilham v1). */
 export function styleUsesVideoBackdrop(style: Pick<LyricStyleConfig, 'backdropMode' | 'animationStyle'>): boolean {
@@ -289,7 +290,18 @@ export function computeWordReveal(tokStart: number, newestStart: number, t: numb
   if (age < 0) return { alpha: 0, blur: 1 };
   if (age < ILHAM_WORD_ENTER_SEC) {
     const p = easeOutCubic(age / ILHAM_WORD_ENTER_SEC);
-    return { alpha: Math.min(1, 0.25 + 0.75 * p), blur: 1 - p, stretch: ILHAM_WORD_STRETCH * (1 - p) };
+    // opacity eases in from nothing over WORD_FADE_IN_SEC (smooth, never a pop); blur + stretch
+    // still resolve on the reference's quick ~4-frame landing
+    return { alpha: wordFadeAlpha(age), blur: 1 - p, stretch: ILHAM_WORD_STRETCH * (1 - p) };
+  }
+  if (age < WORD_FADE_IN_SEC) {
+    const fade = wordFadeAlpha(age);
+    const sinceNewest = t - newestStart;
+    if (newestStart > tokStart && sinceNewest >= 0 && sinceNewest < ILHAM_NEIGHBOUR_SOFTEN_SEC) {
+      const bump = Math.sin(Math.PI * (sinceNewest / ILHAM_NEIGHBOUR_SOFTEN_SEC));
+      return { alpha: fade, blur: 0.3 * bump, smear: bump };
+    }
+    return { alpha: fade, blur: 0 };
   }
   const sinceNewest = t - newestStart;
   if (newestStart > tokStart && sinceNewest >= 0 && sinceNewest < ILHAM_NEIGHBOUR_SOFTEN_SEC) {

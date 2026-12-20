@@ -39,6 +39,10 @@ const smooth = (v: number) => {
   const x = clamp01(v);
   return x * x * (3 - 2 * x);
 };
+const smoother = (v: number) => {
+  const x = clamp01(v);
+  return x * x * x * (x * (x * 6 - 15) + 10);
+};
 
 /**
  * Letter spacing (em) `age` seconds into a phrase for Text expand 0..100 (50 = the reference rate,
@@ -60,17 +64,17 @@ export interface RiriV2WordLook {
   color: number;
 }
 
-/** Front word: fades in from grey to white over ~0.15 s (measured frames 144-149). */
+/** Front word: eases in from grey to white over 0.3 s (smootherstep; was 0.15 s, read as a pop). */
 export function ririV2FrontLook(age: number): RiriV2WordLook {
   if (!(age > -1e-9)) return { alpha: 0, color: 0 };
-  return { alpha: smooth(age / 0.15), color: smooth(age / 0.2) };
+  return { alpha: smoother(age / 0.3), color: smooth(age / 0.34) };
 }
 
-/** Big copy: fades in over ~0.17 s, overshoots ~12 % and settles with τ ≈ 0.3 s. */
+/** Big copy: eases in over ~0.34 s, overshoots ~12 % and settles with τ ≈ 0.3 s. */
 export function ririV2BigLook(age: number): { alpha: number; gain: number } {
   if (!(age > -1e-9)) return { alpha: 0, gain: 1 };
-  const alpha = smooth(age / 0.17);
-  const gain = 1 + 0.12 * smooth(age / 0.17) * Math.exp(-Math.max(0, age - 0.17) / 0.3);
+  const alpha = smoother(age / 0.34);
+  const gain = 1 + 0.12 * smooth(age / 0.2) * Math.exp(-Math.max(0, age - 0.2) / 0.3);
   return { alpha, gain };
 }
 
@@ -152,25 +156,71 @@ export interface RiriV2LightPool {
   color: [number, number, number];
 }
 
+/** How much faster the 2026-12-20 moving gradient runs than the first version (user asked for 5x). */
+export const RIRI_V2_GRADIENT_SPEED = 5;
+
+function lattice(i: number, seed: number): number {
+  let h = Math.imul((i | 0) ^ 0x27d4eb2d, 0x9e3779b1);
+  h = Math.imul(h ^ ((seed | 0) + 0x165667b1), 0x85ebca77);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0xc2b2ae3d);
+  h ^= h >>> 13;
+  return ((h >>> 0) / 0xffffffff) * 2 - 1;
+}
+/** C2-smooth value noise in [-1, 1]. */
+function vnoise(x: number, seed: number): number {
+  const i = Math.floor(x);
+  const f = x - i;
+  const u = f * f * f * (f * (f * 6 - 15) + 10);
+  const a = lattice(i, seed);
+  return a + (lattice(i + 1, seed) - a) * u;
+}
+/** Three octaves at non-harmonic ratios, roughly [-1, 1]. */
+function fbm3(x: number, seed: number): number {
+  return 0.7 * vnoise(x, seed) + 0.24 * vnoise(x * 2.17 + 31.7, seed + 17) + 0.06 * vnoise(x * 4.61 + 7.3, seed + 41);
+}
+
+interface PoolSpec {
+  cx: number;
+  cy: number;
+  ax: number;
+  ay: number;
+  r: number;
+  a: number;
+  color: [number, number, number];
+  /** Base travel rate (noise units / s) and how much that rate itself wanders. */
+  rate: number;
+  rateVar: number;
+  seed: number;
+}
+
+const POOLS: PoolSpec[] = [
+  { cx: 0.7, cy: 0.74, ax: 0.5, ay: 0.42, r: 0.58, a: 1, color: [22, 40, 66], rate: 0.27, rateVar: 0.55, seed: 101 },
+  { cx: 0.28, cy: 0.68, ax: 0.48, ay: 0.44, r: 0.52, a: 0.9, color: [12, 28, 54], rate: 0.21, rateVar: 0.6, seed: 202 },
+  { cx: 0.5, cy: 0.22, ax: 0.55, ay: 0.36, r: 0.5, a: 0.75, color: [18, 32, 58], rate: 0.29, rateVar: 0.5, seed: 303 },
+  { cx: 0.82, cy: 0.3, ax: 0.42, ay: 0.46, r: 0.45, a: 0.6, color: [10, 22, 46], rate: 0.25, rateVar: 0.65, seed: 404 },
+];
+
 /**
- * The background's light pools at media time `t`: two large soft blue pools that drift along
- * slow Lissajous paths (periods 17-31 s) and breathe, so the frame wanders between near black and a
- * lit navy like the reference. Continuous in t.
+ * The background's light pools at media time `t`: four large soft blue pools that wander and
+ * breathe so the navy field keeps shifting like the reference (corners light up to about
+ * rgb(25,38,56) and fall back to near-black).
+ *
+ * 2026-12-20 rework: 5x faster than the first version and noise-driven instead of sines. Each pool
+ * follows its own fractal-noise path (non-periodic: it never retraces a loop), travels at its own
+ * speed, and that speed itself drifts (a slow noise warps each pool's clock, so it surges and
+ * lingers). Radius and brightness breathe on their own noise too. Continuous (C2) in t.
  */
 export function ririV2LightPools(t: number): RiriV2LightPool[] {
-  // A real moving gradient (2026-12-20 request): four soft blue light pools wander on smooth,
-  // random-looking paths (three incommensurate sines per axis, periods 6-17 s) and breathe in and
-  // out, so the navy field keeps shifting like the reference, where corners light up to about
-  // rgb(25,38,56) and fall back to near-black.
-  const tt = Number.isFinite(t) ? t : 0;
-  const w = (p: number, ph = 0) => Math.sin((2 * Math.PI * tt) / p + ph);
-  const path = (c: number, amp: number, p1: number, p2: number, p3: number, ph: number) =>
-    c + amp * (0.55 * w(p1, ph) + 0.3 * w(p2, ph * 1.7 + 1.1) + 0.15 * w(p3, ph * 2.3 + 2.4));
-  const breathe = (p1: number, p2: number, ph: number) => 0.2 + 0.8 * smooth(0.5 + 0.35 * w(p1, ph) + 0.15 * w(p2, ph + 2));
-  return [
-    { x: path(0.72, 0.38, 13.1, 7.3, 4.9, 0.4), y: path(0.78, 0.3, 11.7, 6.1, 3.7, 1.3), r: 0.58, a: breathe(9.7, 5.3, -1.2), color: [22, 40, 66] },
-    { x: path(0.25, 0.36, 15.3, 8.9, 5.7, 2.1), y: path(0.7, 0.32, 9.1, 6.7, 4.3, 0.2), r: 0.52, a: 0.9 * breathe(11.3, 6.1, 1.9), color: [12, 28, 54] },
-    { x: path(0.5, 0.45, 17.1, 9.7, 6.3, 4.2), y: path(0.18, 0.25, 12.9, 7.9, 5.1, 3.3), r: 0.5, a: 0.75 * breathe(8.3, 4.7, 3.1), color: [18, 32, 58] },
-    { x: path(0.85, 0.3, 10.3, 6.9, 4.1, 5.5), y: path(0.3, 0.35, 14.7, 8.3, 5.9, 2.6), r: 0.45, a: 0.6 * breathe(12.1, 7.1, 0.7), color: [10, 22, 46] },
-  ];
+  const tt = (Number.isFinite(t) ? t : 0) * RIRI_V2_GRADIENT_SPEED;
+  return POOLS.map((p) => {
+    // a wandering clock: rate × (1 + rateVar·noise) integrated in closed form is not available, so
+    // the warp is added as a slowly varying phase (its slope stays well below the base rate)
+    const clock = p.rate * tt + 1.6 * p.rateVar * vnoise(tt * 0.035, p.seed + 7);
+    const x = p.cx + p.ax * fbm3(clock, p.seed);
+    const y = p.cy + p.ay * fbm3(clock * 0.93 + 13.1, p.seed + 1);
+    const r = p.r * (1 + 0.16 * fbm3(clock * 0.7 + 5.5, p.seed + 2));
+    const a = p.a * (0.2 + 0.8 * smooth(0.55 + 0.75 * fbm3(clock * 0.8 + 2.2, p.seed + 3)));
+    return { x, y, r, a, color: p.color };
+  });
 }

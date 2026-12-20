@@ -24,7 +24,8 @@ import { RIRI_GLOW_DEFAULT, RIRI_MEASURED_RPM, ririSettings } from '../utils/rir
 import { FRACTAL_RIDGES_DEFAULTS, type FractalRidgesSettings } from '../utils/fractalRidges';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import { createAssetId, saveAsset } from '../utils/assetStore';
-import { FX_FADE_OUT_MAX, ILHAM_FX_ACCENT_SWATCHES, RIRI_V2_BIG_SWATCHES, RIRI_V2_RIDGES, clampFadeOut, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
+import { FX_FADE_OUT_MAX, FX_MAX_TEXT_COLORS, ILHAM_FX_ACCENT_SWATCHES, RIRI_V2_BIG_SWATCHES, RIRI_V2_RIDGES, clampFadeOut, fxColorComboPatch, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
+import { ILHAM_V2_PALETTE } from '../utils/ilhamV2';
 import type {
   BottomSymbolId,
   LyricAnimationStyle,
@@ -355,6 +356,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   }, [paletteCategory, paletteQuery]);
 
   const applyColorPair = (bg: string, fg: string) => {
+    if (isIlhamFxStyle(style.animationStyle)) {
+      // fx styles keep their colours in ilhamFx: text colour + background colour (+ a matching big-copy colour)
+      const cur = ilhamFxSettings(style);
+      onUpdateStyle({ ilhamFx: { ...cur, ...fxColorComboPatch(style.animationStyle, bg, fg) } });
+      return;
+    }
     onUpdateStyle({
       solidColor: bg,
       gradientFrom: bg,
@@ -387,6 +394,15 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
   const setFractal = (patch: Partial<FractalRidgesSettings>) => setFx({ fractal: { ...fx.fractal, ...patch } });
+  // Colour combos work on every style: classic styles keep them in solidColor / activeColor, the fx
+  // styles (ilham v1 glow, riri v2, ilham v2) in their own ilhamFx text / background colours.
+  const FX_BG_FALLBACK = isRiriV2 ? '#010307' : isIlhamV2 ? '#010101' : '#141922';
+  const comboBg = isFx ? fx.bgColor || FX_BG_FALLBACK : style.solidColor.startsWith('#') ? style.solidColor : '#330704';
+  const comboFg = isFx ? fx.textColor : style.activeColor.startsWith('#') ? style.activeColor : '#F8DB9B';
+  const setComboBg = (c: string) => (isFx ? setFx({ bgColor: c.toUpperCase() }) : onUpdateStyle({ solidColor: c, gradientFrom: c }));
+  const setComboFg = (c: string) => (isFx ? setFx({ textColor: c.toUpperCase() }) : onUpdateStyle({ activeColor: c, accentColor: c }));
+  const textColors = fx.textColors;
+  const setTextColors = (list: string[]) => setFx({ textColors: list.slice(0, FX_MAX_TEXT_COLORS) });
   const ridgeDefaults: FractalRidgesSettings = isRiriV2 ? RIRI_V2_RIDGES : FRACTAL_RIDGES_DEFAULTS;
   // "Flow speed" drives drift and evolution together, as a multiple of the style's default motion.
   const ridgeFlowBase = Math.hypot(ridgeDefaults.driftX, ridgeDefaults.driftY) || 1;
@@ -1383,6 +1399,93 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         className="accent-[var(--accent)] w-4 h-4 rounded"
                       />
                     </label>
+                    {fx.palette && (
+                      <div className="space-y-1.5" data-testid="text-colors-editor">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-[var(--text-muted)]">Text colours (cycle through)</span>
+                          <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Colour order">
+                            {(['order', 'random'] as const).map((m) => (
+                              <button
+                                key={m}
+                                type="button"
+                                role="radio"
+                                aria-checked={fx.colorOrder === m}
+                                onClick={() => setFx({ colorOrder: m })}
+                                className={`h-6 px-2 text-[10.5px] rounded ${fx.colorOrder === m ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                              >
+                                {m === 'order' ? 'In order' : 'Random'}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {textColors.map((c, i) => (
+                            <div key={`${i}-${c}`} className="flex flex-col items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] p-1">
+                              <input
+                                type="color"
+                                aria-label={`Text colour ${i + 1}`}
+                                value={c}
+                                onChange={(e) => setTextColors(textColors.map((x, j) => (j === i ? e.target.value.toUpperCase() : x)))}
+                                className="w-7 h-7 rounded border border-[var(--border-subtle)] bg-transparent"
+                              />
+                              <div className="flex items-center gap-0.5 text-[10px] text-[var(--text-muted)]">
+                                <button
+                                  type="button"
+                                  aria-label={`Move colour ${i + 1} earlier`}
+                                  disabled={i === 0}
+                                  onClick={() => {
+                                    const next = [...textColors];
+                                    [next[i - 1], next[i]] = [next[i], next[i - 1]];
+                                    setTextColors(next);
+                                  }}
+                                  className="px-0.5 disabled:opacity-30"
+                                >
+                                  ‹
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Remove colour ${i + 1}`}
+                                  disabled={textColors.length <= 1}
+                                  onClick={() => setTextColors(textColors.filter((_, j) => j !== i))}
+                                  className="px-0.5 disabled:opacity-30"
+                                >
+                                  ×
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Move colour ${i + 1} later`}
+                                  disabled={i === textColors.length - 1}
+                                  onClick={() => {
+                                    const next = [...textColors];
+                                    [next[i + 1], next[i]] = [next[i], next[i + 1]];
+                                    setTextColors(next);
+                                  }}
+                                  className="px-0.5 disabled:opacity-30"
+                                >
+                                  ›
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                          {textColors.length < FX_MAX_TEXT_COLORS && (
+                            <button
+                              type="button"
+                              aria-label="Add a text colour"
+                              onClick={() => setTextColors([...textColors, ILHAM_V2_PALETTE[textColors.length % ILHAM_V2_PALETTE.length]])}
+                              className="h-8 px-2 rounded-md border border-dashed border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]"
+                            >
+                              + Add
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
+                          <span>Each colour holds for two phrases{fx.colorOrder === 'random' ? ', shuffled, never the same twice in a row' : ''}.</span>
+                          <button type="button" className="underline" onClick={() => setFx({ textColors: [...ILHAM_V2_PALETTE], colorOrder: 'order' })}>
+                            Reset
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {fxSlider('Text expand speed', 'expand', 0, 100)}
                     {fxSlider('Zoom in / out', 'zoom', 0, 100)}
                     {fxSlider('Whole-video wave warp', 'warp', 0, 100)}
@@ -1553,9 +1656,27 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
                 <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
                   {isFx
-                    ? 'Add one or more photos. They slowly push in and change on each lyric phrase with a short cross-fade. Without photos, the imported video is used.'
-                    : 'Add one or more photos. They move like a handheld camera and change on each lyric phrase with a soft blur cross-fade. Without photos, the imported video is used.'}
+                    ? 'Add one or more photos. They slowly push in and change on each lyric phrase with a short cross-fade, in a shuffled order. Without photos, the imported video is used.'
+                    : 'Add one or more photos. They move like a drifting handheld camera and change in a shuffled order (never the same photo twice in a row). Without photos, the imported video is used.'}
                 </p>
+                {isIlham && (
+                  <div className="space-y-1" key="bgMotion">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--text-muted)]">Background motion intensity</span>
+                      <span className="font-mono-time text-[var(--text-secondary)]">{Math.round(fx.bgMotion)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Background motion intensity"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={fx.bgMotion}
+                      onChange={(e) => setFx({ bgMotion: Number(e.target.value) })}
+                      className="w-full studio-slider"
+                    />
+                  </div>
+                )}
                 {photosPreparing > 0 && (
                   <div className="flex items-center gap-2 text-[10.5px] text-[var(--text-secondary)]" role="status" aria-live="polite" data-testid="photos-preparing">
                     <span className="inline-block w-3 h-3 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" aria-hidden="true" />
@@ -1900,8 +2021,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </label>
             </div>
 
-            {/* 3. Color Combinations (56): the fx styles (ilham v1 glow, riri v2, ilham v2) draw their own colours */}
-            {!isFx && (
+            {/* 3. Color Combinations: every style (fx styles map them onto their own text / background colours) */}
+            {(
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">
@@ -1915,7 +2036,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     type="button"
                     title="Swap Color A and Color B"
                     aria-label="Swap foreground and background colors"
-                    onClick={() => applyColorPair(style.activeColor || '#F8DB9B', style.solidColor || '#330704')}
+                    onClick={() => applyColorPair(comboFg, comboBg)}
                     className="p-1 rounded border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                   >
                     <ArrowLeftRight className="w-3 h-3" />
@@ -1961,8 +2082,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               <div className="grid grid-cols-4 gap-1.5 max-h-[188px] overflow-y-auto studio-scroll pr-1">
                 {filteredPalettes.map((pair) => {
                   const selected =
-                    style.solidColor.toLowerCase() === pair.bg.toLowerCase() &&
-                    style.activeColor.toLowerCase() === pair.fg.toLowerCase();
+                    comboBg.toLowerCase() === pair.bg.toLowerCase() &&
+                    comboFg.toLowerCase() === pair.fg.toLowerCase();
                   return (
                     <button
                       key={pair.id}
@@ -1994,12 +2115,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     <input
                       type="color"
                       aria-label="Color A background"
-                      value={style.solidColor.startsWith('#') ? style.solidColor : '#330704'}
-                      onChange={(e) => onUpdateStyle({ solidColor: e.target.value, gradientFrom: e.target.value })}
+                      value={comboBg.slice(0, 7)}
+                      onChange={(e) => setComboBg(e.target.value)}
                       className="w-5 h-5 rounded border-0 bg-transparent p-0"
                     />
                     <span className="text-[10.5px] font-mono-time text-[var(--text-secondary)]">
-                      {style.solidColor.slice(0, 7).toUpperCase()}
+                      {comboBg.slice(0, 7).toUpperCase()}
                     </span>
                   </div>
                 </label>
@@ -2009,16 +2130,26 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     <input
                       type="color"
                       aria-label="Color B foreground"
-                      value={style.activeColor.startsWith('#') ? style.activeColor : '#F8DB9B'}
-                      onChange={(e) => onUpdateStyle({ activeColor: e.target.value, accentColor: e.target.value })}
+                      value={comboFg.slice(0, 7)}
+                      onChange={(e) => setComboFg(e.target.value)}
                       className="w-5 h-5 rounded border-0 bg-transparent p-0"
                     />
                     <span className="text-[10.5px] font-mono-time text-[var(--text-secondary)]">
-                      {style.activeColor.slice(0, 7).toUpperCase()}
+                      {comboFg.slice(0, 7).toUpperCase()}
                     </span>
                   </div>
                 </label>
               </div>
+              {isFx && (
+                <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                  Color A tints this style&apos;s background{isRiriV2 ? ' light' : ''}, Color B is the lyric colour.{' '}
+                  {fx.bgColor && (
+                    <button type="button" className="underline" onClick={() => setFx({ bgColor: '' })}>
+                      Use the style&apos;s own background
+                    </button>
+                  )}
+                </p>
+              )}
             </div>
 
             )}

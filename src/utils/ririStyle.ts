@@ -20,6 +20,7 @@
  *  - instrumental gaps: "." ".." "..." stepping every ~1.07 s in the lyric font
  */
 import type { LyricLine, LyricStyleConfig, RiriSettings } from '../types/studio';
+import { wordFadeAlpha } from './wordFade';
 import {
   RIRI_CAM_DX,
   RIRI_CAM_DY,
@@ -681,7 +682,8 @@ export function unitReveal(age: number): RiriUnitState | null {
   const k = clamp01(age / RIRI_WORD_IN_SEC);
   const ease = 1 - Math.pow(1 - k, 3);
   return {
-    alpha: 0.15 + 0.85 * ease,
+    // eased fade-in from nothing (wordFade.ts) instead of landing at 15 %
+    alpha: wordFadeAlpha(age),
     offsetEm: 0.12 * (1 - ease),
     smear: 1 - ease,
     bloom: Math.max(0, 1 - age / RIRI_BLOOM_SEC),

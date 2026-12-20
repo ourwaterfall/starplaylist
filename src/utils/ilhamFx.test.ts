@@ -188,12 +188,14 @@ test('float / sway: measured bob, drift and tilt, smooth, 0 = still', () => {
 
 test('word looks: top row lands tinted and turns white fast, colour row brightens slower, v2 grey → white', () => {
   assert.equal(v1TopWordLook(-0.1).alpha, 0);
-  assert.ok(v1TopWordLook(0).alpha > 0.1 && v1TopWordLook(0).color < 0.05, 'lands faint and tinted');
-  assert.ok(v1TopWordLook(0.05).alpha > 0.85, 'fully in within a couple of frames');
+  assert.ok(v1TopWordLook(0).alpha < 0.01 && v1TopWordLook(0).color < 0.05, 'starts invisible and tinted (smooth fade-in, no pop)');
+  assert.ok(v1TopWordLook(0.16).alpha > 0.35 && v1TopWordLook(0.16).alpha < 0.75, 'still easing in mid-way');
+  assert.ok(v1TopWordLook(0.35).alpha > 0.99, 'fully in after ~0.32 s');
+  for (let a = 0; a < 0.4; a += 1 / 60) assert.ok(v1TopWordLook(a + 1 / 60).alpha - v1TopWordLook(a).alpha < 0.12, 'no jumps at 60 fps');
   assert.ok(v1TopWordLook(0.16).color > 0.85 && v1TopWordLook(0.45).color > 0.99);
   assert.ok(v1BottomWordLook(0.16).color < 0.6, 'colour row still brightening');
   assert.ok(v1BottomWordLook(0.93).color > 0.99);
-  assert.ok(v2WordLook(0).alpha >= 0.5 && v2WordLook(0.3).color > 0.99);
+  assert.ok(v2WordLook(0).alpha < 0.01 && v2WordLook(0.35).alpha > 0.99 && v2WordLook(0.3).color > 0.99);
 });
 
 test('phrases: last started line is shown, exits quickly before the next, holds briefly after the end', () => {
@@ -461,9 +463,32 @@ test('riri v2: linear expand with a smooth start, word looks, balanced rows, lig
   assert.deepEqual(R.ririV2Rows([100, 100], 20, 70, 600), [[0, 1]]);
   const rows = R.ririV2Rows([140, 120, 100, 160, 90, 200], 20, 70, 560);
   assert.ok(rows.length >= 2 && rows.flat().join() === '0,1,2,3,4,5');
-  const pools = R.ririV2LightPools(10);
-  const pools2 = R.ririV2LightPools(10 + 1 / 30);
-  assert.ok(Math.abs(pools[0].x - pools2[0].x) < 0.005, 'pools drift smoothly');
+  // moving gradient: ~5x the first version's mean speed (0.125 frame/s), smooth frame to frame,
+  // each pool at its own speed, and not periodic
+  const dt = 1 / 30;
+  const speeds = [0, 0, 0, 0];
+  let maxStep = 0;
+  let frames = 0;
+  for (let t = 0; t < 120; t += dt) {
+    const a = R.ririV2LightPools(t);
+    const b = R.ririV2LightPools(t + dt);
+    a.forEach((p, i) => {
+      const step = Math.hypot(b[i].x - p.x, b[i].y - p.y);
+      speeds[i] += step / dt;
+      maxStep = Math.max(maxStep, step);
+    });
+    frames++;
+  }
+  const mean = speeds.reduce((x, y) => x + y, 0) / (4 * frames);
+  assert.ok(mean > 0.5 && mean < 0.8, `mean pool speed ${mean}`);
+  assert.ok(maxStep < 0.12, `no jumps between frames (${maxStep})`);
+  const per = speeds.map((v) => v / frames);
+  assert.ok(Math.max(...per) / Math.min(...per) > 1.05, 'pools move at different speeds');
+  for (const P of [4, 7.3, 13.1, 17]) {
+    const a = R.ririV2LightPools(20);
+    const b = R.ririV2LightPools(20 + P);
+    assert.ok(Math.hypot(a[0].x - b[0].x, a[0].y - b[0].y) > 1e-3, 'no repeat after an old period');
+  }
 });
 
 test('ilham v2: palette, white flash, zoom, wave, HUD are deterministic and continuous', async () => {

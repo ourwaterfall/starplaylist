@@ -203,6 +203,14 @@ export interface IlhamFxSettings {
   bgDesat: number;
   /** ilham v2: cycle the accent through a colour palette, one colour per phrase (off = accentColor). */
   palette: boolean;
+  /** ilham v2: the colours the text cycles through (one per phrase pair), editable, in order. */
+  textColors: string[];
+  /** ilham v2: walk `textColors` in order, or pick randomly (never the same colour twice in a row). */
+  colorOrder: 'order' | 'random';
+  /** Background colour from a colour combo ('' = the style's own background). */
+  bgColor: string;
+  /** ilham v1: 0-100 background camera motion intensity (50 = default look, 0 = still). */
+  bgMotion: number;
   /** ilham v2: every Nth phrase flashes white (white frame, dark text); 0 = never. */
   invertEvery: number;
   /** ilham v2: 0-100 wave warp of the text. */

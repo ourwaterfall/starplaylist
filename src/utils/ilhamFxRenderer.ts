@@ -43,6 +43,7 @@ import {
   type IlhamFxSettings,
 } from './ilhamFx';
 import { applyDeepGlowToCanvas } from './deepGlow';
+import { shuffledIndex } from './shuffleOrder';
 import { drawStyleWatermark } from './watermark';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { applyTextCase } from './lyrics';
@@ -53,10 +54,10 @@ import {
   ilhamV2Accent,
   ilhamV2AccentRow,
   ilhamV2Cracks,
-  ILHAM_V2_FLASH_AT,
   ILHAM_V2_SEGMENTS,
   ilhamV2BigLand,
   ilhamV2Hud,
+  ilhamV2FlashMix,
   ilhamV2Inverted,
   ilhamV2WordLand,
   ilhamV2Zoom,
@@ -231,8 +232,9 @@ function drawBackground(
       // moving background drawn
     } else if (photos.length) {
       const idx = Math.max(0, phraseIndex);
-      const cur = photos[idx % photos.length];
-      const prev = photos[(idx - 1 + photos.length) % photos.length];
+      // photos in a shuffled order (every photo once per round, never the same one twice in a row)
+      const cur = photos[shuffledIndex(idx, photos.length, 3)];
+      const prev = photos[shuffledIndex(Math.max(0, idx - 1), photos.length, 3)];
       const k = phraseIndex > 0 && photos.length > 1 ? clamp01((t - phraseStart) / 0.3) : 1;
       const kb = 1.05 + 0.04 * clamp01((t - phraseStart) / 6);
       if (k < 1) drawCover(ctx, prev.sharp, prev.width, prev.height, W, H, kb + 0.04);
@@ -256,13 +258,14 @@ function drawBackground(
     drew = false;
   }
   if (!drew && kind === 'riri') {
-    drawRiriV2Background(ctx, W, H, t);
+    drawRiriV2Background(ctx, W, H, t, s.bgColor);
   } else if (!drew && kind === 'ilham2') {
     drawIlhamV2Background(ctx, W, H, t, s, phraseIndex, phraseStart, timeLeft);
   } else if (!drew) {
     const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#141922');
-    g.addColorStop(1, '#040507');
+    const bg = s.bgColor ? rgb(s.bgColor) : null;
+    g.addColorStop(0, bg ? css(bg) : '#141922');
+    g.addColorStop(1, bg ? css(mixRgb(bg, BLACK, 0.75)) : '#040507');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
   }
@@ -343,14 +346,25 @@ function drawIlhamV2Background(
   phraseStart: number,
   timeLeft = Infinity
 ) {
-  // the white flash lasts only while its phrase is on screen (it never lingers in a gap)
-  const inverted =
-    ilhamV2Inverted(phraseIndex, s.invertEvery) && t - phraseStart >= ILHAM_V2_FLASH_AT && timeLeft > 0;
-  ctx.fillStyle = inverted ? '#F2F2F2' : '#010101';
+  // The white flash eases in and out (ilhamV2FlashMix) instead of a 1-frame cut, and lasts only
+  // while its phrase is on screen (it never lingers in a gap).
+  const fm = timeLeft > 0 ? ilhamV2FlashMix(t - phraseStart, timeLeft, ilhamV2Inverted(phraseIndex, s.invertEvery)) : 0;
+  ctx.fillStyle = s.bgColor || '#010101';
   ctx.fillRect(0, 0, W, H);
-  if (inverted) return;
+  if (fm < 0.999) drawIlhamV2Hud(ctx, W, H, t, s, phraseIndex);
+  if (fm > 0.001) {
+    ctx.save();
+    ctx.globalAlpha = fm;
+    ctx.fillStyle = '#F2F2F2';
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+}
+
+/** ilham v2's colour haze + "matrix glitch" HUD (drawn under the white flash while it eases in). */
+function drawIlhamV2Hud(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, s: IlhamFxSettings, phraseIndex: number) {
   const k = clamp01(s.hud / 100);
-  const acc = rgb(ilhamV2Accent(Math.max(0, phraseIndex), s.palette, s.accentColor));
+  const acc = rgb(ilhamV2Accent(Math.max(0, phraseIndex), s.palette, s.accentColor, s.textColors, s.colorOrder));
   // colour haze around the text
   const g = ctx.createRadialGradient(W / 2, H * 0.48, 0, W / 2, H * 0.48, Math.max(W, H) * 0.55);
   g.addColorStop(0, css(acc, 0.16));
@@ -426,8 +440,11 @@ function drawIlhamV2Background(
 }
 
 /** riri v2 background: near-black navy with a moving gradient of four wandering, breathing blue light pools (ririV2LightPools). */
-function drawRiriV2Background(ctx: CanvasRenderingContext2D, W: number, H: number, t: number) {
-  ctx.fillStyle = '#010307';
+function drawRiriV2Background(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, bgColor = '') {
+  // a colour combo's background tints the field: the pools take that colour, the floor a deep shade of it
+  const tint = bgColor ? rgb(bgColor) : null;
+  const tintMax = tint ? Math.max(1, tint.r, tint.g, tint.b) : 1;
+  ctx.fillStyle = tint ? css(mixRgb(BLACK, tint, 0.12)) : '#010307';
   ctx.fillRect(0, 0, W, H);
   const diag = Math.hypot(W, H);
   ctx.globalCompositeOperation = 'lighter';
@@ -436,7 +453,11 @@ function drawRiriV2Background(ctx: CanvasRenderingContext2D, W: number, H: numbe
     const y = p.y * H;
     const r = p.r * diag;
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    const [cr, cg, cb] = p.color;
+    // default pools peak at ~66/255 in blue; a tint keeps its hue at the same relative strength
+    const pk = Math.max(...p.color) / 66;
+    const [cr, cg, cb] = tint
+      ? [tint.r, tint.g, tint.b].map((v) => Math.round(Math.min(255, (v / tintMax) * Math.max(66, tintMax) * pk)))
+      : p.color;
     // soft, wide falloff (gaussian-like stops) so no ring or banding shows
     for (const [k, a] of [[0, 1], [0.2, 0.82], [0.4, 0.52], [0.6, 0.25], [0.8, 0.08], [1, 0]] as const) {
       g.addColorStop(k, `rgba(${cr},${cg},${cb},${(a * p.a).toFixed(4)})`);
@@ -931,9 +952,12 @@ function renderStacked(
   // ilham v2: the big copy (~2.6x) creeps bigger through the phrase, faster than the front zoom
   const SC = il2 ? 2.55 * (1 + 0.05 * Math.min(Math.max(0, age), 4)) : RIRI_V2_BIG_SCALE;
   const flashPhrase = il2 && ilhamV2Inverted(phraseIndex, s.invertEvery);
-  const inverted = flashPhrase && age >= ILHAM_V2_FLASH_AT;
-  const phraseAccent = rgb(il2 ? ilhamV2Accent(phraseIndex, s.palette, s.accentColor) : s.accentColor);
-  const textC = inverted ? rgb('#141414') : rgb(s.textColor);
+  // 0..1 eased white flash (was a hard cut at ILHAM_V2_FLASH_AT)
+  const fm = il2 ? ilhamV2FlashMix(age, timeLeft, flashPhrase) : 0;
+  const phraseAccent = rgb(il2 ? ilhamV2Accent(phraseIndex, s.palette, s.accentColor, s.textColors, s.colorOrder) : s.accentColor);
+  const DARK = rgb('#141414');
+  const textNormal = rgb(s.textColor);
+  const textC = mixRgb(textNormal, DARK, fm);
   const grey = mixRgb(textC, BLACK, 0.45);
   const accent = phraseAccent;
   const exitAlpha = fxFadeOutAlpha(timeLeft, s.fadeOut);
@@ -993,12 +1017,12 @@ function renderStacked(
         if (il2) {
           const wl = ilhamV2WordLand(wAge);
           a = wl.alpha * exitAlpha;
-          const final = accentRow && !inverted ? mixRgb(accent, WHITE, 0.08) : textC;
+          const final = accentRow ? mixRgb(accent, WHITE, 0.08) : textNormal;
           const landing = mixRgb(mixRgb(accent, BLACK, 0.45), mixRgb(accent, WHITE, 0.6), wl.tint);
-          col = inverted ? textC : mixRgb(landing, final, wl.settle);
-          glowCol = inverted ? rgb('#000000') : accentRow ? accent : mixRgb(accent, WHITE, 0.3 + 0.7 * wl.settle);
+          col = mixRgb(mixRgb(landing, final, wl.settle), DARK, fm);
+          glowCol = mixRgb(accentRow ? accent : mixRgb(accent, WHITE, 0.3 + 0.7 * wl.settle), BLACK, fm);
           // white flash: a soft dark haze around the black letters (reference), not a light glow
-          glowA = a * (accentRow ? 1 : 0.12 + 0.4 * wl.glow) * (inverted ? 0.03 : 1);
+          glowA = a * (accentRow ? 1 : 0.12 + 0.4 * wl.glow) * (1 - 0.97 * fm);
         } else {
           const fl = ririV2FrontLook(wAge);
           a = fl.alpha * exitAlpha;
@@ -1019,8 +1043,8 @@ function renderStacked(
         if (il2) {
           const bl = ilhamV2BigLand(wAge);
           // big copy of a white row is translucent grey, of the colour row a dim deep colour
-          ba = bl.alpha * exitAlpha * (inverted ? 0.75 : accentRow ? 0.8 : 0.6);
-          bcol = inverted ? rgb('#8C8C8C') : accentRow ? mixRgb(accent, BLACK, 0.5) : rgb('#8A8A8E');
+          ba = bl.alpha * exitAlpha * ((accentRow ? 0.8 : 0.6) * (1 - fm) + 0.75 * fm);
+          bcol = mixRgb(accentRow ? mixRgb(accent, BLACK, 0.5) : rgb('#8A8A8E'), rgb('#8C8C8C'), fm);
         } else {
           const bl = ririV2BigLook(wAge);
           ba = bl.alpha * exitAlpha;
@@ -1139,10 +1163,10 @@ function renderStacked(
   }
 
   // white flash: the black letters sit in a soft dark haze (reference)
-  if (il2 && inverted) {
+  if (il2 && fm > 0.01) {
     S.save();
     S.filter = `blur(${Math.max(1, px * zoom * 0.14).toFixed(2)}px)`;
-    S.globalAlpha = 0.55;
+    S.globalAlpha = 0.55 * fm;
     S.drawImage(T.canvas, 0, 0);
     S.filter = 'none';
     S.restore();
@@ -1189,7 +1213,7 @@ function renderStacked(
     S.globalAlpha = 1;
     if (il2) {
       // depth: a little blur on black, a heavy one on the white flash (reference)
-      S.filter = `blur(${(inverted ? zbig * 0.012 : zbig * 0.005).toFixed(2)}px)`;
+      S.filter = `blur(${(zbig * (0.005 + 0.007 * fm)).toFixed(2)}px)`;
       S.drawImage(B, 0, 0);
     } else {
       S.filter = `blur(${Math.max(0.5, zbig * 0.004).toFixed(2)}px)`;
@@ -1197,9 +1221,9 @@ function renderStacked(
     }
     S.filter = 'none';
     S.restore();
-    if (!inverted) {
+    if (fm < 0.999) {
       G.save();
-      G.globalAlpha = il2 ? 0.1 : 0.14;
+      G.globalAlpha = (il2 ? 0.1 : 0.14) * (1 - fm);
       G.drawImage(B, 0, 0);
       G.restore();
     }
