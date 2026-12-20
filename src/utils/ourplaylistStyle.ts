@@ -2,19 +2,30 @@
  * "ourplaylist v1": pure (DOM-free, unit-tested) logic.
  *
  * Measured frame by frame on the reference clip (1000032695, 1280x720, 30 fps, 14.3 s):
- *  - Lyrics: Arial / Liberation Sans regular, lower case, centred, squeezed horizontally (the glyphs
- *    are ~59 % of their normal width: horizontal em 61 px, vertical em 103 px at 720 p). The centre
- *    of a tall letter ("l") sits on the frame's vertical middle.
- *  - Word type reveal: each word appears on the frame its sound starts, no fade. The line re-centres
- *    on every word, and the switch is a ONE-frame 50/50 dissolve of the old and new layout (the
- *    "ghost" frame). Resting text is ~80 % white with a soft white glow.
- *  - Last word of a line: the whole line jumps to 1.37x taller and 1.045x wider (scaled about the
- *    frame centre), crisp pure white.
- *  - First word of every line: for 2 frames (67 ms) the frame is washed with white at ~60 % and the
- *    first word is drawn huge (Arial, vertical em = 1.259 x frame height, horizontal em = 0.256 x
- *    frame height, i.e. 4.9x stretched) in dark grey (black at ~44 %), baseline at 96.7 % of the
- *    height (raised for words with descenders). The very first line of the clip shows the big word
- *    in plain white with no wash. The flash starts on the word's sound; the small line follows.
+ *  - Lyrics: Arial Narrow (Liberation Sans Narrow fallback), lower case, centred, at 71 % of the
+ *    narrow face's width (best glyph fit to the reference: IoU 0.61 vs 0.52 for squeezed Arial),
+ *    vertical em 106 px at 720 p. The centre of a tall letter ("l") sits on the frame's middle.
+ *  - Blend (re-measured 2026-12-20, review13): ALL text is a DIFFERENCE blend of white: over dark
+ *    footage it reads white, over bright footage it darkens (text ≈ 245 - 0.6..1 x background), and
+ *    where a small word overlaps the huge white word it turns almost black (5-30 / 255).
+ *  - Word type reveal: each word appears on the frame its sound starts, no fade, no scale. The line
+ *    re-centres on every word; the reference shows one overlap frame (old + new layout, difference),
+ *    which reads as a jiggle, so it is OFF by default (slider "Overlap frame").
+ *  - Text brightness is the same before and after the last word (no resting dim, measured equal).
+ *  - No glow: the 1-40 px ring around the letters is the plain background (measured), so glow is
+ *    off by default (still available).
+ *  - Invert default 100 %: small text over the huge white word measures 5-30 / 255, i.e. a full
+ *    difference blend; over the dark night footage it still reads as white.
+ *  - Last word of a line: the whole line switches instantly to 1.37x taller and 1.045x wider (scaled
+ *    about the frame centre). Hard switch, no easing.
+ *  - First word of every line: for 2 frames (67 ms) the NEW clip is washed with light grey #D7D7D7 at
+ *    ~72 % (wash = 0.28 x clip + 155) and the first word is drawn huge in white with a difference
+ *    blend, so it reads dark grey (~90/255 = 255 - wash) - measured on all 9 line flashes. Huge word:
+ *    vertical em 1.27 x frame height, horizontal em 0.285 x height (Arial Narrow), baseline at
+ *    96.7 % of the height (raised for words with descenders). On about half the lines a third frame
+ *    shows the huge word (white, difference, no wash) over the new clip together with the small line
+ *    ("tail", 33 ms). The very first line shows the huge word over the clip with no wash and no tail.
+ *    The flash starts on the word's sound; the small line follows.
  *  - Background: a different black & white clip on every line, hard cut on the flash frame. Each
  *    clip keeps playing where it left off.
  *  - End: ~0.3 s after the last line the whole frame (text and picture) fades to black over ~0.55 s.
@@ -70,19 +81,23 @@ export interface OurplaylistSettings {
   textColor: string;
   /** Resting text brightness 40-100 % (reference ~80; the line goes to 100 % on its last word). */
   restOpacity: number;
-  /** 0-100: the whole line grows taller on its last word (37 = reference, 0 = off). */
+  /** 0-100: the whole line grows taller on its last word (37 = reference, 0 = off). Instant switch. */
   lastWordGrow: number;
+  /** 0-100 %: how much the text inverts the picture behind it (difference blend mixed with plain text). */
+  invert: number;
 
   /** First-word overlay (white wash + huge first word). */
   flashOn: boolean;
   flashColor: string;
-  /** 0-100 opacity of the wash (reference ~62). */
+  /** 0-100 opacity of the wash (reference ~72). */
   flashOpacity: number;
   flashWordColor: string;
-  /** 0-100 opacity of the huge word over the wash (reference ~44). */
+  /** 0-100 opacity of the huge word (difference-blended, so white reads dark over the wash). */
   flashWordOpacity: number;
-  /** Duration in ms (reference: 2 frames at 30 fps; 60 so the third frame is already the small line). */
+  /** Duration of the wash in ms (reference: 2 frames at 30 fps; 65 so a 30 fps export shows exactly 2). */
   flashMs: number;
+  /** After the wash, the huge word stays this long over the new clip with the small line (0 = off). */
+  flashTailMs: number;
   /** Huge word size, 100 = the reference (fills the frame height). */
   flashWordSize: number;
   /** The first line of the song shows the huge word in plain white, no wash (as the reference). */
@@ -94,7 +109,7 @@ export interface OurplaylistSettings {
   popAmount: number;
   /** Pop settle time in ms (30-600). */
   popMs: number;
-  /** One-frame dissolve between layouts (reference ghost frame), ms (0 = hard cut). */
+  /** Overlap frame: the old layout stays drawn with the new one this long (0 = hard cut, default). */
   ghostMs: number;
 
   /** Black flash. */
@@ -123,7 +138,7 @@ export interface OurplaylistSettings {
   glowColor: string;
 }
 
-export const OURPLAYLIST_VERSION = 1;
+export const OURPLAYLIST_VERSION = 2;
 
 export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   v: OURPLAYLIST_VERSION,
@@ -137,25 +152,27 @@ export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   clipOrder: 'order',
   maxWords: 7,
   textSize: 100,
-  letterWidth: 59,
+  letterWidth: 71,
   maxLineWidth: 90,
   textColor: '#FFFFFF',
-  restOpacity: 82,
+  restOpacity: 100,
   lastWordGrow: 37,
+  invert: 100,
   flashOn: true,
-  flashColor: '#FFFFFF',
-  flashOpacity: 62,
-  flashWordColor: '#000000',
-  flashWordOpacity: 44,
-  flashMs: 60,
+  flashColor: '#D7D7D7',
+  flashOpacity: 72,
+  flashWordColor: '#FFFFFF',
+  flashWordOpacity: 100,
+  flashMs: 65,
+  flashTailMs: 33,
   flashWordSize: 100,
   firstLinePlain: true,
   reveal: 'type',
-  popAmount: 8,
+  popAmount: 0,
   popMs: 110,
-  ghostMs: 33,
+  ghostMs: 0,
   blackOn: true,
-  blackWhere: 'both',
+  blackWhere: 'end',
   blackMs: 40,
   blackIntensity: 90,
   endFadeSec: 0.55,
@@ -164,7 +181,7 @@ export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   brightness: 100,
   bgBlur: 0,
   vignette: 0,
-  glowOn: true,
+  glowOn: false,
   glowRadius: 10,
   glowIntensity: 50,
   glowColor: '#FFFFFF',
@@ -204,9 +221,48 @@ export function sanitizeClips(raw: unknown): OurClip[] {
   return out;
 }
 
+/**
+ * Version-1 defaults (PR #36). Saves from v1 that still hold one of these untouched values move to
+ * the re-measured v2 look; anything the user changed is kept.
+ */
+export const OURPLAYLIST_V1_DEFAULTS: Partial<OurplaylistSettings> = {
+  letterWidth: 59,
+  restOpacity: 82,
+  flashColor: '#FFFFFF',
+  flashOpacity: 62,
+  flashWordColor: '#000000',
+  flashWordOpacity: 44,
+  flashMs: 60,
+  popAmount: 8,
+  ghostMs: 33,
+  blackWhere: 'both',
+  glowOn: true,
+};
+
+/** v1 save -> v2: replace untouched old defaults (pop, ghost, dim, flash look, black dips, letter width). */
+export function migrateOurplaylist(raw: Partial<OurplaylistSettings> | null | undefined): Partial<OurplaylistSettings> {
+  const r = { ...(raw ?? {}) } as Record<string, unknown>;
+  const v = typeof r.v === 'number' ? r.v : 1;
+  if (v >= 2) return r as Partial<OurplaylistSettings>;
+  for (const [k, old] of Object.entries(OURPLAYLIST_V1_DEFAULTS)) {
+    const cur = r[k];
+    const same = typeof old === 'string' && typeof cur === 'string' ? old.toUpperCase() === cur.toUpperCase() : cur === old;
+    if (same || cur === undefined) r[k] = (OURPLAYLIST_DEFAULTS as unknown as Record<string, unknown>)[k];
+  }
+  r.v = OURPLAYLIST_VERSION;
+  return r as Partial<OurplaylistSettings>;
+}
+
+/** True when a saved ourplaylist block predates v2 (used to move the old default font Arial -> Arial Narrow). */
+export function isLegacyOurplaylist(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const v = (raw as { v?: unknown }).v;
+  return !(typeof v === 'number' && v >= 2);
+}
+
 /** The style's settings with every field validated; missing fields use the defaults. */
 export function ourplaylistSettings(style: Pick<LyricStyleConfig, 'ourplaylist'> | null | undefined): OurplaylistSettings {
-  const r = (style?.ourplaylist ?? {}) as Partial<OurplaylistSettings>;
+  const r = migrateOurplaylist(style?.ourplaylist as Partial<OurplaylistSettings> | undefined);
   const D = OURPLAYLIST_DEFAULTS;
   return {
     v: OURPLAYLIST_VERSION,
@@ -229,12 +285,14 @@ export function ourplaylistSettings(style: Pick<LyricStyleConfig, 'ourplaylist'>
     textColor: hex(r.textColor, D.textColor),
     restOpacity: num(r.restOpacity, 40, 100, D.restOpacity),
     lastWordGrow: num(r.lastWordGrow, 0, 100, D.lastWordGrow),
+    invert: num(r.invert, 0, 100, D.invert),
     flashOn: r.flashOn !== false,
     flashColor: hex(r.flashColor, D.flashColor),
     flashOpacity: num(r.flashOpacity, 0, 100, D.flashOpacity),
     flashWordColor: hex(r.flashWordColor, D.flashWordColor),
     flashWordOpacity: num(r.flashWordOpacity, 0, 100, D.flashWordOpacity),
     flashMs: num(r.flashMs, 17, 600, D.flashMs),
+    flashTailMs: num(r.flashTailMs, 0, 300, D.flashTailMs),
     flashWordSize: num(r.flashWordSize, 30, 150, D.flashWordSize),
     firstLinePlain: r.firstLinePlain !== false,
     reveal: pick(r.reveal, ['type', 'fade'] as const, D.reveal),
@@ -251,7 +309,7 @@ export function ourplaylistSettings(style: Pick<LyricStyleConfig, 'ourplaylist'>
     brightness: num(r.brightness, 30, 150, D.brightness),
     bgBlur: num(r.bgBlur, 0, 10, D.bgBlur),
     vignette: num(r.vignette, 0, 100, D.vignette),
-    glowOn: r.glowOn !== false,
+    glowOn: typeof r.glowOn === 'boolean' ? r.glowOn : D.glowOn,
     glowRadius: num(r.glowRadius, 0, 80, D.glowRadius),
     glowIntensity: num(r.glowIntensity, 0, 100, D.glowIntensity),
     glowColor: hex(r.glowColor, D.glowColor),
@@ -268,16 +326,17 @@ export function ourDisplayLines(rawLyrics: LyricLine[] | null | undefined, s: Pi
 
 // ---- Measured geometry (fractions of the frame height at 16:9) -----------------------------------
 
-/** Resting line: vertical em / frame height, and the horizontal em at 100 % letter width. */
-export const OUR_TEXT_VEM = 0.143;
+/** Resting line: vertical em / frame height (106 px at 720 p, fitted with Arial Narrow at 71 %). */
+export const OUR_TEXT_VEM = 0.147;
 /** The line's tall-letter centre ("l" from ascender to baseline) sits here (fraction of height). */
 export const OUR_ASCENDER_EM = 0.725;
 /** Last-word grow: vertical and horizontal factor at grow = 37 (the reference). */
 export const OUR_GROW_REF = 37;
 export const OUR_GROW_X_PER_Y = 0.045 / 0.37;
-/** Huge first word: vertical em = 1.259 x height, horizontal em = 0.256 x unit. */
-export const OUR_FLASH_VEM = 1.259;
-export const OUR_FLASH_HEM = 0.256;
+/** Huge first word (Arial Narrow): vertical em = 1.27 x height, horizontal em = 0.285 x unit
+ * (ink widths of let/get/you/break/then/shake/sho -> 193-211 px at 720 p, median 205). */
+export const OUR_FLASH_VEM = 1.272;
+export const OUR_FLASH_HEM = 0.285;
 export const OUR_FLASH_BASELINE = 0.967;
 /** Descender words are raised by this fraction of their descent (measured "you", "get"). */
 export const OUR_FLASH_DESC_LIFT = 0.68;
@@ -326,15 +385,17 @@ export interface OurTextState {
   visible: number;
   /** Line grown (its last word is shown). */
   grown: boolean;
-  /** Huge word drawn plain white without the wash (first line). */
+  /** Huge word drawn without the wash (first line). */
   plain: boolean;
+  /** Text phase right after the wash: the huge word is still drawn (no wash) with the small line. */
+  tail: boolean;
   /** When this exact state began (seconds). */
   since: number;
   /** Line opacity (end-of-line fade). */
   alpha: number;
 }
 
-const NONE: OurTextState = { lineIndex: -1, phase: 'none', visible: 0, grown: false, plain: false, since: 0, alpha: 0 };
+const NONE: OurTextState = { lineIndex: -1, phase: 'none', visible: 0, grown: false, plain: false, tail: false, since: 0, alpha: 0 };
 
 /** Index of the line on screen at t: from its start until the next line starts (or its end + hold + fade). */
 export function ourLineAt(lines: LyricLine[], t: number): number {
@@ -359,7 +420,8 @@ function firstValidIndex(lines: LyricLine[]): number {
 }
 
 /** What the lyric layer shows at time t. */
-export function ourTextState(lines: LyricLine[], t: number, s: Pick<OurplaylistSettings, 'flashOn' | 'flashMs' | 'firstLinePlain' | 'lastWordGrow'>): OurTextState {
+export type OurTimingSettings = Pick<OurplaylistSettings, 'flashOn' | 'flashMs' | 'firstLinePlain' | 'lastWordGrow'> & Partial<Pick<OurplaylistSettings, 'flashTailMs'>>;
+export function ourTextState(lines: LyricLine[], t: number, s: OurTimingSettings): OurTextState {
   const idx = ourLineAt(lines, t);
   if (idx < 0) return NONE;
   const line = lines[idx];
@@ -373,7 +435,7 @@ export function ourTextState(lines: LyricLine[], t: number, s: Pick<OurplaylistS
   if (next && next.start > fadeStart && t > fadeStart) alpha = Math.max(0, 1 - (t - fadeStart) / OUR_LINE_FADE_SEC);
   const plain = s.firstLinePlain && idx === firstValidIndex(lines);
   if (s.flashOn && t < flashEnd) {
-    return { lineIndex: idx, phase: 'flash', visible: 0, grown: false, plain, since: line.start, alpha: 1 };
+    return { lineIndex: idx, phase: 'flash', visible: 0, grown: false, plain, tail: false, since: line.start, alpha: 1 };
   }
   let visible = 0;
   for (let i = 0; i < words.length; i++) {
@@ -385,10 +447,38 @@ export function ourTextState(lines: LyricLine[], t: number, s: Pick<OurplaylistS
   const wordStart = visible === 1 ? flashEnd : words[visible - 1].start;
   const since = Math.max(flashEnd, wordStart);
   const grown = s.lastWordGrow > 0 && visible === words.length && words.length > 1;
-  return { lineIndex: idx, phase: 'text', visible, grown, plain, since, alpha };
+  const tail = s.flashOn && !plain && (s.flashTailMs ?? 0) > 0 && t < flashEnd + (s.flashTailMs ?? 0) / 1000;
+  return { lineIndex: idx, phase: 'text', visible, grown, plain, tail, since, alpha };
 }
 
-/** The state right before the current one (for the one-frame ghost dissolve), or null. */
+/**
+ * Preview only. A phone preview can draw at 10-20 fps, so a 65 ms flash can fall between two drawn
+ * frames and never show. While playing forward, a line whose flash window was skipped gets its flash
+ * on the first frame drawn after it. (Export renders every frame at its fps, where 65 ms >= 1 frame.)
+ */
+export interface OurFlashMemo {
+  lastT: number;
+  shownStart: number;
+}
+export function flashCatchUp(lines: LyricLine[], st: OurTextState, t: number, s: Pick<OurplaylistSettings, 'flashOn' | 'flashMs'>, playing: boolean, memo: OurFlashMemo): OurTextState {
+  const prevT = memo.lastT;
+  memo.lastT = t;
+  if (!s.flashOn || st.lineIndex < 0) return st;
+  const line = lines[st.lineIndex];
+  if (!line) return st;
+  if (st.phase === 'flash') {
+    memo.shownStart = line.start;
+    return st;
+  }
+  const flashEnd = line.start + s.flashMs / 1000;
+  if (playing && st.phase === 'text' && memo.shownStart !== line.start && prevT < flashEnd && prevT >= line.start - 0.5 && t - line.start < 0.25) {
+    memo.shownStart = line.start;
+    return { ...st, phase: 'flash', visible: 0, grown: false, tail: false, since: line.start, alpha: 1 };
+  }
+  return st;
+}
+
+/** The state right before the current one (for the optional overlap frame), or null. */
 export function ourGhostState(lines: LyricLine[], t: number, s: Parameters<typeof ourTextState>[2], ghostSec: number): { prev: OurTextState; k: number } | null {
   if (!(ghostSec > 0)) return null;
   const cur = ourTextState(lines, t, s);

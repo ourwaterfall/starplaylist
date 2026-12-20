@@ -353,9 +353,11 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           <Slider label="Words per line" value={s.maxWords} min={2} max={12} onChange={(v) => set({ maxWords: v })} />
           <Slider label="Max line width" value={s.maxLineWidth} min={40} max={98} unit="%" onChange={(v) => set({ maxLineWidth: v })} />
           <Slider label="Position" value={style.verticalPosition ?? 50} min={15} max={88} unit="%" onChange={(v) => onUpdateStyle({ verticalPosition: v })} />
-          <Slider label="Resting brightness" value={s.restOpacity} min={40} max={100} unit="%" onChange={(v) => set({ restOpacity: v })} />
+          <Slider label="Brightness" value={s.restOpacity} min={40} max={100} unit="%" onChange={(v) => set({ restOpacity: v })} />
           <Slider label="Last-word grow" value={s.lastWordGrow} min={0} max={100} unit="%" onChange={(v) => set({ lastWordGrow: v })} />
+          <Slider label="Invert vs background" value={s.invert} min={0} max={100} unit="%" onChange={(v) => set({ invert: v })} />
         </div>
+        <p className={hint}>Invert: the text flips the brightness of the picture behind it (darker over bright spots), as in the reference. 0 = plain white. Last-word grow is an instant switch; 0 = every word stays the same size.</p>
         <Color label="Text colour" value={s.textColor} onChange={(v) => set({ textColor: v })} />
       </div>
 
@@ -365,9 +367,10 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
         <Seg<OurRevealMode> label="Reveal type" value={s.reveal} options={[['type', 'Word type'], ['fade', 'Fade in']]} onChange={(v) => set({ reveal: v })} />
         <div className="grid grid-cols-2 gap-2.5">
           <Slider label="Pop size" value={s.popAmount} min={0} max={40} unit="%" onChange={(v) => set({ popAmount: v })} />
-          <Slider label="Pop settle" value={s.popMs} min={30} max={600} step={10} unit="ms" onChange={(v) => set({ popMs: v })} />
-          {s.reveal === 'type' && <Slider label="Ghost frame" value={s.ghostMs} min={0} max={150} unit="ms" onChange={(v) => set({ ghostMs: v })} />}
+          {s.popAmount > 0 && <Slider label="Pop settle" value={s.popMs} min={30} max={600} step={10} unit="ms" onChange={(v) => set({ popMs: v })} />}
+          {s.reveal === 'type' && <Slider label="Overlap frame" value={s.ghostMs} min={0} max={150} unit="ms" onChange={(v) => set({ ghostMs: v })} />}
         </div>
+        <p className={hint}>Pop 0 = no bounce (reference). Overlap frame 0 = clean switch between words.</p>
       </div>
 
       {/* First-word overlay */}
@@ -379,6 +382,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
               <Slider label="Flash opacity" value={s.flashOpacity} min={0} max={100} unit="%" onChange={(v) => set({ flashOpacity: v })} />
               <Slider label="Word opacity" value={s.flashWordOpacity} min={0} max={100} unit="%" onChange={(v) => set({ flashWordOpacity: v })} />
               <Slider label="Length" value={s.flashMs} min={17} max={600} unit="ms" onChange={(v) => set({ flashMs: v })} />
+              <Slider label="Big word after" value={s.flashTailMs} min={0} max={300} unit="ms" onChange={(v) => set({ flashTailMs: v })} />
               <Slider label="Big word size" value={s.flashWordSize} min={30} max={150} unit="%" onChange={(v) => set({ flashWordSize: v })} />
             </div>
             <div className="grid grid-cols-2 gap-2.5">
@@ -389,6 +393,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
               <input type="checkbox" checked={s.firstLinePlain} onChange={(e) => set({ firstLinePlain: e.target.checked })} />
               First line: plain white big word (no flash)
             </label>
+            <p className={hint}>Reference: 2-frame (65 ms) light-grey wash with the big word inverted (dark grey), then the big word stays 33 ms over the new clip.</p>
           </>
         )}
       </div>
