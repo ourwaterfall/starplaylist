@@ -12,6 +12,7 @@ import {
   shouldShowWatermark,
 } from './lyrics';
 import { drawBottomSymbol } from './canvasSymbols';
+import { BIG_WORD_AUTO_MARGIN, BIG_WORD_POP_MAX, cachedBigWordFit, fitBigWordPx } from './bigWordFit';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import {
   isWebGLWarpAvailable,
@@ -1094,12 +1095,20 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         spawnStartSec = activeWord?.start ?? line.start;
         spawnEndSec = activeWord?.end ?? line.end;
 
-        // Single uniform font size for ALL big words — never shrink long words or inflate short ones
-        const drawFontPx = computeUniformBigWordPx(width, height, style.bigWordSize ?? 74, hasSymbol);
-        const layoutBigWord = (wordText: string) => {
-        const bigWordCacheKey = `${fontFamily}|${fontWeight}|${drawFontPx}|${wordText}`;
+        // Big word size: "manual" is one uniform size for every big word (the slider);
+        // "auto" fits each word as large as it can be inside the frame's safe margins.
+        const manualFontPx = computeUniformBigWordPx(width, height, style.bigWordSize ?? 74, hasSymbol);
+        const autoBigSize = style.bigWordSizeMode === 'auto';
+        // Measurements taken before the web font loads are keyed apart, so they are redone once it has.
+        let bigFontReady = 'r';
+        try {
+          bigFontReady = typeof document !== 'undefined' && document.fonts?.check?.(`${fontWeight} 48px ${fontStack}`) ? 'r' : 'p';
+        } catch {
+          bigFontReady = 'r';
+        }
+        const layoutBigWord = (wordText: string, drawFontPx: number): CachedBigWordLayout => {
+        const bigWordCacheKey = `${fontFamily}|${fontWeight}|${bigFontReady}|${drawFontPx}|${wordText}`;
         let finalLayout = BIG_WORD_LAYOUT_CACHE.get(bigWordCacheKey);
-
         if (!finalLayout) {
           const chars = Array.from(wordText);
           const trackingEm = -0.01;
@@ -1151,15 +1160,35 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
             maxAscent,
             maxDescent,
           };
-          setBoundedCache(BIG_WORD_LAYOUT_CACHE, bigWordCacheKey, finalLayout);
+          setBoundedCache(BIG_WORD_LAYOUT_CACHE, bigWordCacheKey, finalLayout, 400);
         }
         return finalLayout;
         };
-        const finalLayout = layoutBigWord(rawWord);
+        const bigWordY = !hasSymbol ? centerFrameY : Math.min(centerFrameY, height * 0.47);
+        // Automatic size keeps the ink above the bottom symbol (incl. its beat bounce).
+        const symbolTop = hasSymbol
+          ? height * 0.91 - Math.max(6, ((style.symbolSize ?? 30) * (Math.min(width, height) / 720)) * 0.5) * 1.45 - height * 0.02
+          : undefined;
+        const bigWordPxFor = (wordText: string): number => {
+          if (!autoBigSize || !wordText) return manualFontPx;
+          const fitKey = `${fontFamily}|${fontWeight}|${bigFontReady}|${wordText}|${width}x${height}|${Math.round(bigWordY)}|${symbolTop ? Math.round(symbolTop) : '-'}`;
+          return cachedBigWordFit(fitKey, () =>
+            fitBigWordPx((px) => layoutBigWord(wordText, px), {
+              frameW: width,
+              frameH: height,
+              centerY: bigWordY,
+              bottomLimit: symbolTop,
+              margin: BIG_WORD_AUTO_MARGIN,
+              popMax: BIG_WORD_POP_MAX,
+              minPx: 12,
+            })
+          );
+        };
+        const drawFontPx = bigWordPxFor(rawWord);
+        const finalLayout = layoutBigWord(rawWord, drawFontPx);
 
         const offsetX = -(finalLayout.minLeft + finalLayout.maxRight) / 2;
         const offsetY = (finalLayout.maxAscent - finalLayout.maxDescent) / 2;
-        const bigWordY = !hasSymbol ? centerFrameY : Math.min(centerFrameY, height * 0.47);
 
         const scaledHalfW = (finalLayout.inkW / 2) * popScale;
         const scaledHalfH = (finalLayout.inkH / 2) * popScale;
@@ -1188,13 +1217,16 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         const prevBig = wordIdx > 0 && bigIn < 0.999 ? cleanBigWord(words[wordIdx - 1]) : '';
         const prevOut = prevBig ? 1 - Math.min(1, Math.max(0, wordElapsed / 0.07)) : 0;
         if (prevBig && prevOut > 0.003 && prevBig !== rawWord) {
-          const pl = layoutBigWord(prevBig);
+          const prevPx = bigWordPxFor(prevBig);
+          const pl = layoutBigWord(prevBig, prevPx);
           const pox = -(pl.minLeft + pl.maxRight) / 2;
           const poy = (pl.maxAscent - pl.maxDescent) / 2;
           drawCtx.globalAlpha = prevOut * prevOut * (3 - 2 * prevOut);
+          drawCtx.font = `${fontWeight} ${prevPx}px ${fontStack}`;
           for (const g of pl.placed) drawCtx.fillText(g.ch, pox + g.x, poy);
         }
         drawCtx.globalAlpha = prevBig === rawWord ? 1 : bigIn;
+        drawCtx.font = bigFont;
         drawCtx.scale(popScale, popScale);
         for (const g of finalLayout.placed) {
           drawCtx.fillText(g.ch, offsetX + g.x, offsetY);

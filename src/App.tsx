@@ -108,7 +108,17 @@ import {
   signOutUser,
   uploadPublicMediaFile,
 } from './firebase';
-import { canEditStylePreset, legacyPresetsToMigrate, mergeStylePresetLists } from './utils/presetMerge';
+import {
+  applyPendingPresetOps,
+  canEditStylePreset,
+  isOfflineError,
+  legacyPresetsToMigrate,
+  mergeStylePresetLists,
+  parsePendingPresetOps,
+  planPendingPresetSync,
+  queuePresetOp,
+  type PendingPresetOp,
+} from './utils/presetMerge';
 import { finalizeSyncedLines, type LrclibPayload } from './utils/syncPipeline';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
 import { loadSyncSettings, setAppliedRevealLead } from './utils/syncSettings';
@@ -137,6 +147,30 @@ const lsPrefsKey = (uid: string) => `cadence_preferences_v3_${uid}`;
 const LEGACY_LS_PRESETS_PREFIX = 'cadence_style_presets_v1_';
 /** One preset cache for the whole device, the same on every account (presets are shared). */
 const LS_SHARED_PRESETS_KEY = 'cadence_style_presets_shared_v2';
+/** Preset saves/updates/deletes made offline on this account, replayed on sign-in or reconnect. */
+const lsPendingPresetsKey = (uid: string) => `cadence_style_presets_pending_v1_${uid}`;
+/** A cloud preset write that has not answered by then is treated as offline and queued. */
+const PRESET_CLOUD_TIMEOUT_MS = 15000;
+
+function withPresetTimeout<T>(p: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error('Preset sync timed out (network)')), PRESET_CLOUD_TIMEOUT_MS);
+    p.then(
+      (v) => {
+        window.clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        window.clearTimeout(t);
+        reject(e);
+      }
+    );
+  });
+}
+
+function isBrowserOnline(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
 
 function normalizeLocalLoadedProject(raw: LyricProject, uidOverride?: string): LyricProject {
   const styled = normalizeProjectStyles(uidOverride ? { ...raw, ownerId: uidOverride } : raw) as LyricProject;
@@ -520,12 +554,99 @@ export default function App() {
     }
   }, []);
 
+  // Changes made while offline (per account), shown on top of the cloud list until they sync.
+  const pendingPresetOpsRef = useRef<PendingPresetOp[]>([]);
+  const presetFlushInFlightRef = useRef(false);
+
+  const writePendingPresetOps = useCallback((uid: string, ops: PendingPresetOp[]) => {
+    pendingPresetOpsRef.current = ops;
+    try {
+      if (ops.length > 0) localStorage.setItem(lsPendingPresetsKey(uid), JSON.stringify(ops));
+      else localStorage.removeItem(lsPendingPresetsKey(uid));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
   const publishMergedPresets = useCallback(() => {
     const merged = mergeStylePresetLists(sharedPresetsRef.current, legacyPresetsRef.current);
-    setStylePresets(merged);
+    // The device cache keeps what the cloud holds; queued offline changes are stored separately.
     writeLocalPresetsSnapshot(merged);
+    setStylePresets(applyPendingPresetOps(merged, pendingPresetOpsRef.current));
     return merged;
   }, [writeLocalPresetsSnapshot]);
+
+  /**
+   * Replay preset changes queued while offline against the cloud. Saves that are already in the
+   * cloud (same id with an equal or newer copy, or the same name + settings) are skipped, so
+   * nothing is duplicated. Ops that still cannot reach the cloud stay queued for next time.
+   */
+  const flushPendingPresetOps = useCallback(
+    async (uid: string) => {
+      if (presetFlushInFlightRef.current || pendingPresetOpsRef.current.length === 0 || !isBrowserOnline()) return;
+      presetFlushInFlightRef.current = true;
+      try {
+        const cloud = mergeStylePresetLists(sharedPresetsRef.current, legacyPresetsRef.current);
+        const plan = planPendingPresetSync(pendingPresetOpsRef.current, cloud, uid);
+        const done = new Set<string>(plan.dropped.map((op) => (op.kind === 'upsert' ? op.preset.id : op.id)));
+        let synced = 0;
+        let failed = 0;
+        for (const preset of plan.upload) {
+          try {
+            const savedTo = await withPresetTimeout(saveCloudStylePreset(uid, preset));
+            const tagged: SavedStylePreset = { ...preset, source: savedTo };
+            if (savedTo === 'shared') {
+              sharedPresetsRef.current = [tagged, ...sharedPresetsRef.current.filter((p) => p.id !== preset.id)];
+            } else {
+              legacyPresetsRef.current = [tagged, ...legacyPresetsRef.current.filter((p) => p.id !== preset.id)];
+            }
+            done.add(preset.id);
+            synced++;
+          } catch (err) {
+            if (!isOfflineError(err, isBrowserOnline())) done.add(preset.id);
+            failed++;
+          }
+        }
+        for (const id of plan.remove) {
+          try {
+            await withPresetTimeout(deleteCloudStylePreset(uid, id));
+            sharedPresetsRef.current = sharedPresetsRef.current.filter((p) => p.id !== id);
+            legacyPresetsRef.current = legacyPresetsRef.current.filter((p) => p.id !== id);
+            done.add(id);
+            synced++;
+          } catch (err) {
+            if (!isOfflineError(err, isBrowserOnline())) done.add(id);
+            failed++;
+          }
+        }
+        if (userRef.current?.uid !== uid) return;
+        writePendingPresetOps(
+          uid,
+          pendingPresetOpsRef.current.filter((op) => !done.has(op.kind === 'upsert' ? op.preset.id : op.id))
+        );
+        publishMergedPresets();
+        if (synced > 0) showToast(`Synced ${synced} preset change${synced === 1 ? '' : 's'} made offline`);
+        else if (failed > 0 && pendingPresetOpsRef.current.length === 0) {
+          showToast('Some preset changes made offline could not be synced.', 'error');
+        }
+      } finally {
+        presetFlushInFlightRef.current = false;
+      }
+    },
+    [publishMergedPresets, showToast, writePendingPresetOps]
+  );
+  const flushPendingPresetOpsRef = useRef(flushPendingPresetOps);
+  flushPendingPresetOpsRef.current = flushPendingPresetOps;
+
+  // Back online: push preset changes made while offline.
+  useEffect(() => {
+    const onOnline = () => {
+      const uid = userRef.current?.uid;
+      if (uid) void flushPendingPresetOpsRef.current(uid);
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
 
   const flushPendingCloudProjects = useCallback(() => {
     const uid = userRef.current?.uid;
@@ -763,6 +884,7 @@ export default function App() {
         setSelectedLineId(null);
         sharedPresetsRef.current = [];
         legacyPresetsRef.current = [];
+        pendingPresetOpsRef.current = [];
         setStylePresets([]);
         setActivePresetId(null);
         setPublicSongs([]);
@@ -787,7 +909,12 @@ export default function App() {
       const localPrefs = loadUserLocalPrefs(nextUser.uid);
       const localPresets = loadLocalPresetCache();
       setPreferences(localPrefs);
-      if (localPresets.length > 0) setStylePresets(localPresets);
+      // Show the device's cached presets (plus any changes made offline) right away; the cloud
+      // list replaces the cache as soon as it loads.
+      pendingPresetOpsRef.current = parsePendingPresetOps(localStorage.getItem(lsPendingPresetsKey(nextUser.uid)));
+      sharedPresetsRef.current = localPresets;
+      legacyPresetsRef.current = [];
+      publishMergedPresets();
       if (localProjects.length > 0) {
         const savedActive = localStorage.getItem(lsActiveIdKey(nextUser.uid));
         const activeId = localProjects.find((p) => p.id === savedActive)?.id || localProjects[0].id;
@@ -834,6 +961,8 @@ export default function App() {
         sharedPresetsRef.current = sharedPresets;
         legacyPresetsRef.current = cloudPresets;
         publishMergedPresets();
+        // Presets saved, updated or deleted on this device while offline go up now (no duplicates).
+        void flushPendingPresetOpsRef.current(nextUser.uid);
         // Copy this account's older presets into the shared collection so other accounts see them.
         // The old copies are kept, so nothing is lost if a copy fails.
         const toMigrate = legacyPresetsToMigrate(sharedPresets, cloudPresets, nextUser.uid);
@@ -2251,8 +2380,31 @@ export default function App() {
 
   // Saved Style Presets CRUD (all styles). Saved to the shared collection, so every signed-in
   // account sees them; only the account that saved a preset can update, rename or delete it.
+  /** Keep a preset change on this device until it can reach the cloud. */
+  const queueOfflinePresetOp = useCallback(
+    (op: PendingPresetOp, existsInCloud = true) => {
+      const uid = userRef.current?.uid;
+      if (!uid) return;
+      writePendingPresetOps(uid, queuePresetOp(pendingPresetOpsRef.current, op, existsInCloud));
+      publishMergedPresets();
+    },
+    [publishMergedPresets, writePendingPresetOps]
+  );
+
+  /** A change for this preset reached the cloud, so any older queued change for it is obsolete. */
+  const clearQueuedPresetOp = useCallback(
+    (presetId: string) => {
+      const uid = userRef.current?.uid;
+      if (!uid) return;
+      const next = pendingPresetOpsRef.current.filter((op) => (op.kind === 'upsert' ? op.preset.id : op.id) !== presetId);
+      if (next.length !== pendingPresetOpsRef.current.length) writePendingPresetOps(uid, next);
+    },
+    [writePendingPresetOps]
+  );
+
   const applyLocalPresetChange = useCallback(
     (preset: SavedStylePreset, savedTo: 'shared' | 'legacy') => {
+      clearQueuedPresetOp(preset.id);
       const tagged: SavedStylePreset = { ...preset, source: savedTo };
       if (savedTo === 'shared') {
         sharedPresetsRef.current = [tagged, ...sharedPresetsRef.current.filter((p) => p.id !== preset.id)];
@@ -2261,7 +2413,7 @@ export default function App() {
       }
       publishMergedPresets();
     },
-    [publishMergedPresets]
+    [clearQueuedPresetOp, publishMergedPresets]
   );
 
   const handleSaveNewStylePreset = useCallback(
@@ -2288,7 +2440,8 @@ export default function App() {
       };
       setPresetBusyId('new');
       try {
-        const savedTo = await saveCloudStylePreset(user.uid, newPreset);
+        if (!isBrowserOnline()) throw new Error('offline');
+        const savedTo = await withPresetTimeout(saveCloudStylePreset(user.uid, newPreset));
         applyLocalPresetChange(newPreset, savedTo);
         setActivePresetId(newPreset.id);
         showToast(
@@ -2298,13 +2451,19 @@ export default function App() {
         );
         return true;
       } catch (err) {
+        if (isOfflineError(err, isBrowserOnline())) {
+          queueOfflinePresetOp({ kind: 'upsert', preset: newPreset, queuedAt: Date.now() }, false);
+          setActivePresetId(newPreset.id);
+          showToast(`Saved preset "${newPreset.name}" on this device. It syncs to your account when you're back online.`);
+          return true;
+        }
         showToast(err instanceof Error ? err.message : 'Could not save preset to cloud.', 'error');
         return false;
       } finally {
         setPresetBusyId(null);
       }
     },
-    [activeProject, applyLocalPresetChange, showToast, user]
+    [activeProject, applyLocalPresetChange, queueOfflinePresetOp, showToast, user]
   );
 
   /**
@@ -2339,7 +2498,8 @@ export default function App() {
       };
       setPresetBusyId(presetId);
       try {
-        const savedTo = await saveCloudStylePreset(user.uid, updatedPreset);
+        if (!isBrowserOnline()) throw new Error('offline');
+        const savedTo = await withPresetTimeout(saveCloudStylePreset(user.uid, updatedPreset));
         applyLocalPresetChange(updatedPreset, savedTo);
         setActivePresetId(presetId);
         showToast(
@@ -2349,13 +2509,19 @@ export default function App() {
         );
         return true;
       } catch (err) {
+        if (isOfflineError(err, isBrowserOnline())) {
+          queueOfflinePresetOp({ kind: 'upsert', preset: updatedPreset, queuedAt: Date.now() });
+          setActivePresetId(presetId);
+          showToast(`Updated "${updatedPreset.name}" on this device. It syncs to your account when you're back online.`);
+          return true;
+        }
         showToast(err instanceof Error ? err.message : 'Could not update preset.', 'error');
         return false;
       } finally {
         setPresetBusyId(null);
       }
     },
-    [activeProject, applyLocalPresetChange, showToast, user]
+    [activeProject, applyLocalPresetChange, queueOfflinePresetOp, showToast, user]
   );
 
   const handleLoadStylePreset = useCallback(
@@ -2392,19 +2558,30 @@ export default function App() {
       }
       setPresetBusyId(presetId);
       try {
-        await deleteCloudStylePreset(user.uid, presetId);
+        const onlyOnDevice = existing?.source === 'local';
+        if (!onlyOnDevice) {
+          if (!isBrowserOnline()) throw new Error('offline');
+          await withPresetTimeout(deleteCloudStylePreset(user.uid, presetId));
+        }
+        clearQueuedPresetOp(presetId);
         sharedPresetsRef.current = sharedPresetsRef.current.filter((p) => p.id !== presetId);
         legacyPresetsRef.current = legacyPresetsRef.current.filter((p) => p.id !== presetId);
         publishMergedPresets();
         if (activePresetId === presetId) setActivePresetId(null);
         showToast('Preset deleted');
       } catch (err) {
+        if (isOfflineError(err, isBrowserOnline())) {
+          queueOfflinePresetOp({ kind: 'delete', id: presetId, queuedAt: Date.now() });
+          if (activePresetId === presetId) setActivePresetId(null);
+          showToast('Preset deleted on this device. It is removed from your account when you are back online.');
+          return;
+        }
         showToast(err instanceof Error ? err.message : 'Could not delete preset.', 'error');
       } finally {
         setPresetBusyId(null);
       }
     },
-    [activePresetId, publishMergedPresets, showToast, user]
+    [activePresetId, clearQueuedPresetOp, publishMergedPresets, queueOfflinePresetOp, showToast, user]
   );
 
   // Open any Public Song with the logged-in user's own private settings

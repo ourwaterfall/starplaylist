@@ -71,3 +71,114 @@ export function isStylePresetDirty(
   }
   return false;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Offline queue: preset saves, updates and deletes that could not reach the cloud (offline, or
+// the request failed) are kept on the device and replayed on the next sign-in or when the
+// connection comes back. Until then they are shown on top of the cloud list.
+// ---------------------------------------------------------------------------------------------
+
+export type PendingPresetOp =
+  | { kind: 'upsert'; preset: SavedStylePreset; queuedAt: number }
+  | { kind: 'delete'; id: string; queuedAt: number };
+
+/**
+ * Add an op to the queue. The newest op for a preset id replaces older ones. Deleting a preset
+ * that only ever existed on this device (never reached the cloud) drops it from the queue entirely.
+ */
+export function queuePresetOp(queue: PendingPresetOp[], op: PendingPresetOp, existsInCloud = true): PendingPresetOp[] {
+  const id = op.kind === 'upsert' ? op.preset.id : op.id;
+  const rest = queue.filter((q) => (q.kind === 'upsert' ? q.preset.id : q.id) !== id);
+  if (op.kind === 'delete' && !existsInCloud) return rest;
+  return [...rest, op];
+}
+
+/** Same name, style, aspect ratio and settings: saving it again would only make a duplicate. */
+export function isSamePresetContent(a: SavedStylePreset, b: SavedStylePreset): boolean {
+  return (
+    a.name.trim().toLowerCase() === b.name.trim().toLowerCase() &&
+    a.styleId === b.styleId &&
+    (a.aspectRatio || '16:9') === (b.aspectRatio || '16:9') &&
+    stableStringify(a.style || {}) === stableStringify(b.style || {})
+  );
+}
+
+export interface PendingPresetPlan {
+  /** Presets to write to the cloud (create or overwrite). */
+  upload: SavedStylePreset[];
+  /** Preset ids to delete from the cloud. */
+  remove: string[];
+  /** Ops that need no work (already in the cloud, newer in the cloud, or not ours). */
+  dropped: PendingPresetOp[];
+}
+
+/**
+ * Decide what to replay against the cloud list after sign-in. No duplicates: an upsert whose id
+ * is already in the cloud with an equal or newer copy is dropped, and so is a new preset whose
+ * content matches one this account already has in the cloud. Only the owner's presets are written.
+ */
+export function planPendingPresetSync(queue: PendingPresetOp[], cloud: SavedStylePreset[], uid: string): PendingPresetPlan {
+  const byId = new Map(cloud.map((p) => [p.id, p]));
+  const plan: PendingPresetPlan = { upload: [], remove: [], dropped: [] };
+  for (const op of queue) {
+    if (op.kind === 'delete') {
+      const remote = byId.get(op.id);
+      if (remote && remote.ownerId === uid) plan.remove.push(op.id);
+      else plan.dropped.push(op);
+      continue;
+    }
+    const p = op.preset;
+    if (p.ownerId !== uid) {
+      plan.dropped.push(op);
+      continue;
+    }
+    const remote = byId.get(p.id);
+    if (remote) {
+      if (remote.ownerId !== uid || (remote.updatedAt || 0) >= (p.updatedAt || 0) || isSamePresetContent(remote, p)) {
+        plan.dropped.push(op);
+      } else {
+        plan.upload.push(p);
+      }
+      continue;
+    }
+    const dup = cloud.some((c) => c.ownerId === uid && isSamePresetContent(c, p));
+    const dupInBatch = plan.upload.some((u) => isSamePresetContent(u, p));
+    if (dup || dupInBatch) plan.dropped.push(op);
+    else plan.upload.push(p);
+  }
+  return plan;
+}
+
+/** The list the user sees: the cloud list with queued (not yet synced) changes applied on top. */
+export function applyPendingPresetOps(list: SavedStylePreset[], queue: PendingPresetOp[]): SavedStylePreset[] {
+  const byId = new Map(list.map((p) => [p.id, p]));
+  for (const op of queue) {
+    if (op.kind === 'delete') byId.delete(op.id);
+    else byId.set(op.preset.id, { ...op.preset, source: 'local' });
+  }
+  return Array.from(byId.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
+/** True when a save failed because the device is offline or the network dropped (worth queueing). */
+export function isOfflineError(error: unknown, online = true): boolean {
+  if (!online) return true;
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  const code = (error as { code?: string } | null)?.code || '';
+  return /offline|network|unavailable|timed out|timeout|failed to fetch|deadline/i.test(msg) || /unavailable|deadline-exceeded/.test(code);
+}
+
+export function parsePendingPresetOps(raw: string | null): PendingPresetOp[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (o): o is PendingPresetOp =>
+        o &&
+        ((o.kind === 'upsert' && o.preset && typeof o.preset.id === 'string') ||
+          (o.kind === 'delete' && typeof o.id === 'string'))
+    );
+  } catch {
+    return [];
+  }
+}
