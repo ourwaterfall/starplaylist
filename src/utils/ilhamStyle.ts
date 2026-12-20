@@ -45,6 +45,8 @@ export const ILHAM_MAX_CAPS_ROW_EM = 9.0;
 
 export interface IlhamToken {
   text: string;
+  /** The word as it finally reads while a word finisher shows part of it (layout only). */
+  layout?: string;
   start: number;
   end: number;
   /** Part of a [backing vocal] group: always placed on its own row(s) under the main words. */
@@ -99,12 +101,13 @@ export function buildIlhamTokens(line: LyricLine): IlhamToken[] {
           )
           .map((w) => ({
             text: String(w.text).trim(),
+            layout: w.layoutText ? String(w.layoutText).trim() : undefined,
             start: w.start,
             end: Math.max(w.start, w.end),
           }))
       : [];
 
-  let raw = fromWords;
+  let raw: Array<{ text: string; layout?: string; start: number; end: number }> = fromWords;
   if (raw.length === 0) {
     const parts = String(line.text || '').split(/\s+/).filter(Boolean);
     const span = Math.max(0.05, safeEnd - safeStart) / Math.max(1, parts.length);
@@ -117,19 +120,22 @@ export function buildIlhamTokens(line: LyricLine): IlhamToken[] {
 
   let inBracket = false;
   return raw.map((w) => {
-    const opens = w.text.includes('[');
-    const closes = w.text.includes(']');
+    // the finished word decides the token's kind, so it never changes while the word finishes
+    const full = w.layout || w.text;
+    const opens = full.includes('[');
+    const closes = full.includes(']');
     const bracket = inBracket || opens;
     if (opens) inBracket = true;
     if (closes) inBracket = false;
     const dur = Math.max(0, w.end - w.start);
     return {
       text: w.text,
+      ...(w.layout && w.layout !== w.text ? { layout: w.layout } : {}),
       start: w.start,
       end: w.end,
       bracket,
-      caps: isCapsWord(w.text),
-      held: isHeldWord(w.text, dur),
+      caps: isCapsWord(full),
+      held: isHeldWord(full, dur),
     };
   });
 }
@@ -156,12 +162,12 @@ export function layoutIlhamRows(
   const open: Record<'main' | 'bracket', { row: IlhamRowLayout; w: number } | null> = { main: null, bracket: null };
 
   tokens.forEach((tok, idx) => {
-    const w = measure(tok.text);
+    const w = measure(tok.layout ?? tok.text);
     const kind = tok.bracket ? 'bracket' : 'main';
     const limitEm = tok.bracket || tok.caps ? ILHAM_MAX_CAPS_ROW_EM : ILHAM_MAX_ROW_EM;
     const limit = limitEm * fontPx;
     const cur = open[kind];
-    const startsNewGroup = tok.bracket && tok.text.includes('[');
+    const startsNewGroup = tok.bracket && (tok.layout ?? tok.text).includes('[');
     if (!cur || startsNewGroup || cur.w + spaceW + w > limit) {
       const row = { tokenIdx: [idx], bracket: tok.bracket };
       rows.push(row);
@@ -180,7 +186,7 @@ export function layoutIlhamRows(
     const lastTok = tokens[last.tokenIdx[0]];
     if (last.tokenIdx.length === 1 && !lastTok.caps) {
       const rowW = (r: IlhamRowLayout) =>
-        r.tokenIdx.reduce((acc, i) => acc + measure(tokens[i].text), 0) + Math.max(0, r.tokenIdx.length - 1) * spaceW;
+        r.tokenIdx.reduce((acc, i) => acc + measure(tokens[i].layout ?? tokens[i].text), 0) + Math.max(0, r.tokenIdx.length - 1) * spaceW;
       if (rowW(prev) + spaceW + rowW(last) <= ILHAM_MAX_ROW_EM * fontPx * 1.1) {
         prev.tokenIdx.push(...last.tokenIdx);
         rows.splice(rows.indexOf(last), 1);

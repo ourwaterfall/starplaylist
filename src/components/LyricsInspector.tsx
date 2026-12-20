@@ -2087,7 +2087,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Word finisher">
                   {([
                     { id: 'none' as const, label: 'None' },
-                    { id: 'typing' as const, label: 'While typing' },
+                    { id: 'typing' as const, label: 'By syllable' },
                     { id: 'line-end' as const, label: 'End of line' },
                   ]).map((o) => (
                     <button
@@ -2130,9 +2130,21 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     )}
                   </div>
                 )}
+                {finisher.mode === 'typing' && (
+                  <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
+                    <span>Keep mark on finished word</span>
+                    <input
+                      type="checkbox"
+                      aria-label="Keep mark on finished word"
+                      checked={finisher.keepMark === true}
+                      onChange={(e) => onUpdateStyle({ finisher: { ...finisher, keepMark: e.target.checked } })}
+                      className="accent-[var(--accent)] w-4 h-4 rounded"
+                    />
+                  </label>
+                )}
                 <p className="text-[10px] leading-snug text-[var(--text-muted)]">
                   {finisher.mode === 'typing'
-                    ? `A word being sung shows its first letters with the mark, e.g. "per${finisherText(finisher) || '-'}" then "perfect".`
+                    ? `Long words finish in 1-4 steps by syllable as they are sung, e.g. "per${finisherText(finisher) || '-'}" → "perfect${finisherText(finisher) || '-'}" → "perfection${finisher.keepMark ? finisherText(finisher) || '-' : ''}". One-syllable words appear whole.`
                     : finisher.mode === 'line-end'
                       ? `The mark follows the last word of every line, e.g. "nothing${finisherText(finisher) || '~'}".`
                       : 'Add a mark to words as they appear (off keeps the style as it is).'}

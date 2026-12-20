@@ -583,8 +583,15 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
         }
         return raw;
       };
+      // A word a finisher shows in part ("per-") keeps the slot of the finished word, so the row
+      // never re-centres or jumps while it finishes; the part is drawn at the slot's left edge.
+      const slotText = (i: number) => {
+        const lay = tokens[i].layout;
+        if (!lay) return tokenDisplay(i);
+        return blurProfanity && shouldBlurLyricWord(lay, true) ? maskCurseWord(lay) : lay;
+      };
       const widthOf = (ids: number[]) =>
-        ids.reduce((acc, i) => acc + measure(tokenDisplay(i)), 0) + Math.max(0, ids.length - 1) * spaceW;
+        ids.reduce((acc, i) => acc + measure(slotText(i)), 0) + Math.max(0, ids.length - 1) * spaceW;
       const lastAge = t - tokens[visIdx[visIdx.length - 1]].start;
       const wNow = widthOf(visIdx);
       const wPrev = visIdx.length > 1 ? widthOf(visIdx.slice(0, -1)) : wNow;
@@ -598,7 +605,7 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
       for (const i of visIdx) {
         const tok = tokens[i];
         const text = tokenDisplay(i);
-        const w = measure(text);
+        const w = measure(slotText(i));
         const rev = computeWordReveal(tok.start, newestStart, t);
         const alpha = rev.alpha * (1 - exitE);
         const blur = Math.max(rev.blur, exitE);
@@ -671,7 +678,7 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
       if (!lay.rows.length) return null;
       let maxW = 0;
       for (const r of lay.rows) {
-        const w = r.tokenIdx.reduce((acc, i) => acc + measure(lay.tokens[i].text), 0) + Math.max(0, r.tokenIdx.length - 1) * spaceW;
+        const w = r.tokenIdx.reduce((acc, i) => acc + measure(lay.tokens[i].layout ?? lay.tokens[i].text), 0) + Math.max(0, r.tokenIdx.length - 1) * spaceW;
         maxW = Math.max(maxW, w);
       }
       const half = ((lay.rows.length - 1) * pitch) / 2 + fontPx * 0.6;

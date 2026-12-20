@@ -296,6 +296,8 @@ export function fxColorComboPatch(styleId: unknown, bg: string, fg: string): Par
 
 export interface FxToken {
   text: string;
+  /** The word as it finally reads while a word finisher shows part of it (layout only). */
+  layout?: string;
   start: number;
   end: number;
 }
@@ -310,6 +312,7 @@ export function fxTokens(line: LyricLine): FxToken[] {
   if (words.length) {
     return words.map((w) => ({
       text: String(w.text).trim(),
+      ...(w.layoutText && String(w.layoutText).trim() !== String(w.text).trim() ? { layout: String(w.layoutText).trim() } : {}),
       start: w.start,
       end: Number.isFinite(w.end) && w.end >= w.start ? w.end : w.start + 0.3,
     }));
@@ -966,6 +969,8 @@ export function capitalizeRowStarts(words: string[], rows: number[][]): string[]
   for (const r of rows) if (r.length && r[0] >= 0 && r[0] < out.length) out[r[0]] = capitalizeFirst(out[r[0]]);
   return out;
 }
+
+export { finisherSlotGlyphs as fxSlotGlyphs } from './wordFinisher';
 
 /** Fade in from black over the first `dur` seconds (reference: ~0.3 s). */
 export function fxIntroFade(t: number, dur = 0.3): number {
