@@ -1,4 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { isIlhamFxStyle, ilhamFxSettings } from '../utils/ilhamFx';
+import { loadAsset } from '../utils/assetStore';
+import { ensureGifFrames } from '../utils/movingBackdrop';
 import { Check, Copy, Download, Film, FileText, Loader2, RotateCcw, Share2 } from 'lucide-react';
 import type { ExportFormat, LyricProject, UserPreferences } from '../types/studio';
 import {
@@ -309,11 +312,18 @@ export const ExportView: React.FC<ExportViewProps> = ({
         }
       }
       const videoUrl = backdropVideoRef.current?.getAttribute('src') || null;
-      const backdropVideoBlob = styleUsesVideoBackdrop(project.style)
-        ? videoUrl && videoUrl === mediaUrl
-          ? mediaBlob
-          : await blobFromUrl(videoUrl)
-        : null;
+      // A moving background picked for the ilham glow / flower styles wins over the source video.
+      const fxBg = isIlhamFxStyle(project.style.animationStyle) ? ilhamFxSettings(project.style) : null;
+      let movingBgBlob: Blob | null = null;
+      if (fxBg?.bgMediaId && fxBg.bgMediaKind === 'video') movingBgBlob = (await loadAsset(fxBg.bgMediaId))?.blob ?? null;
+      if (fxBg?.bgMediaId && fxBg.bgMediaKind === 'gif') await ensureGifFrames(fxBg.bgMediaId);
+      const backdropVideoBlob = movingBgBlob
+        ? movingBgBlob
+        : styleUsesVideoBackdrop(project.style)
+          ? videoUrl && videoUrl === mediaUrl
+            ? mediaBlob
+            : await blobFromUrl(videoUrl)
+          : null;
 
       const result = await exportLyricVideo({
         project,

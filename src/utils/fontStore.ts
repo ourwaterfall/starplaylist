@@ -25,13 +25,40 @@ function familyFor(label: string, id: string): string {
   return `${clean} (${id.slice(-4)})`;
 }
 
+/**
+ * The plain family name an uploaded file stands for ("Mickten-Regular.otf" → "Mickten"), so a style
+ * whose default font is that family (ilham v2 uses Mickten, which cannot be bundled) picks the
+ * upload up automatically.
+ */
+export function aliasFamilyFor(label: string): string | null {
+  const clean = label
+    .replace(/[^A-Za-z0-9 _-]/g, '')
+    .replace(/[-_ ]+(regular|demo|personal(use)?|free|font|v\d[\w]*)$/i, '')
+    .replace(/[-_ ]+(regular|demo)$/i, '')
+    .trim();
+  if (!clean || clean.length > 40) return null;
+  if (/mickten/i.test(clean)) return 'Mickten';
+  return clean;
+}
+
 async function register(id: string, label: string, blob: Blob): Promise<UserFont | null> {
   if (typeof FontFace === 'undefined' || typeof document === 'undefined') return null;
   const family = familyFor(label, id);
   try {
-    const face = new FontFace(family, await blob.arrayBuffer(), { weight: '100 900', style: 'normal' });
+    const data = await blob.arrayBuffer();
+    const face = new FontFace(family, data, { weight: '100 900', style: 'normal' });
     await face.load();
     document.fonts.add(face);
+    const alias = aliasFamilyFor(label);
+    if (alias) {
+      try {
+        const aliasFace = new FontFace(alias, data, { weight: '100 900', style: 'normal' });
+        await aliasFace.load();
+        document.fonts.add(aliasFace);
+      } catch {
+        // the alias is a convenience only
+      }
+    }
     const f = { id, family, label };
     registered.set(id, f);
     return f;

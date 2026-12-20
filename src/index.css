@@ -278,6 +278,17 @@ input[type="range"].studio-slider::-moz-range-thumb {
   font-display: swap;
 }
 
+/* Mickten (Sronstudio) is a commercial font and is NOT bundled. It is picked up from the device, or
+   from public/fonts/Mickten.woff2 once a licensed web-font copy is added there; uploading the
+   file in the Style tab also works (it is registered under the name "Mickten"). */
+@font-face {
+  font-family: 'Mickten';
+  src: local('Mickten'), local('Mickten Regular'), local('Mickten-Regular'), url('/fonts/Mickten.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 @font-face {
   font-family: 'Berkshire Swash';
   src: local('Berkshire Swash'), local('BerkshireSwash-Regular'), url('/fonts/BerkshireSwash-Regular.woff2') format('woff2');

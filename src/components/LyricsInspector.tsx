@@ -20,6 +20,10 @@ import type { PreparedPhoto } from '../utils/photoBackdrop';
 import type { UserFont } from '../utils/fontStore';
 import { isLegacySpawnPosition } from '../utils/watermark';
 import { RIRI_GLOW_DEFAULT, RIRI_MEASURED_RPM, ririSettings } from '../utils/ririStyle';
+import { isFontFamilyAvailable } from '../utils/fonts';
+import { FRACTAL_RIDGES_DEFAULTS, type FractalRidgesSettings } from '../utils/fractalRidges';
+import { movingBackdropKind } from '../utils/movingBackdrop';
+import { createAssetId, saveAsset } from '../utils/assetStore';
 import { ILHAM_FX_ACCENT_SWATCHES, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
 import type {
   BottomSymbolId,
@@ -377,6 +381,49 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isFxV2 = style.animationStyle === 'ilham-v2';
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
+  const micktenReady = isFxV2 && isFontFamilyAvailable('Mickten', userFonts.length);
+  const setFractal = (patch: Partial<FractalRidgesSettings>) => setFx({ fractal: { ...fx.fractal, ...patch } });
+  const [bgPickError, setBgPickError] = useState<string | null>(null);
+  const pickMovingBackground = async (file: File) => {
+    const kind = movingBackdropKind(file);
+    if (!kind) {
+      setBgPickError('Choose a video (MP4, MOV, WebM) or a GIF.');
+      return;
+    }
+    if (file.size > 400 * 1024 * 1024) {
+      setBgPickError('That file is over 400 MB.');
+      return;
+    }
+    const id = createAssetId('bgmedia');
+    const ok = await saveAsset({ id, kind: 'bgmedia', blob: file, name: file.name, mimeType: file.type || (kind === 'gif' ? 'image/gif' : 'video/mp4'), savedAt: Date.now() });
+    if (!ok) {
+      setBgPickError('Could not store the file on this device.');
+      return;
+    }
+    setBgPickError(null);
+    setFx({ bgMediaId: id, bgMediaKind: kind, bgMediaName: file.name.slice(0, 120) });
+  };
+  const frSlider = (label: string, key: keyof FractalRidgesSettings, min: number, max: number, step: number) => {
+    const v = Number(fx.fractal[key]);
+    return (
+      <div className="space-y-1" key={`fr-${key}`}>
+        <div className="flex justify-between text-[11px]">
+          <span className="text-[var(--text-muted)]">{label}</span>
+          <span className="font-mono-time text-[var(--text-secondary)]">{step >= 1 ? Math.round(v) : v.toFixed(2)}</span>
+        </div>
+        <input
+          type="range"
+          aria-label={`Fractal ridges ${label}`}
+          min={min}
+          max={max}
+          step={step}
+          value={v}
+          onChange={(e) => setFractal({ [key]: Number(e.target.value) } as Partial<FractalRidgesSettings>)}
+          className="w-full accent-[var(--accent)]"
+        />
+      </div>
+    );
+  };
   const fxSlider = (label: string, key: keyof IlhamFxSettings, min: number, max: number, unit = '') => (
     <div className="space-y-1" key={key}>
       <div className="flex justify-between text-[11px]">
@@ -1310,7 +1357,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           type="button"
                           role="radio"
                           aria-checked={fx.flower === o.id}
-                          onClick={() => setFx({ flower: o.id, accentColor: o.color, bgDesat: o.id === 'lotus' ? 95 : 70 })}
+                          onClick={() => setFx({ flower: o.id, accentColor: o.color })}
                           className={`h-9 text-xs font-medium rounded ${fx.flower === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
                         >
                           {o.label}
@@ -1334,21 +1381,116 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     {fxSlider('Flower size', 'flowerSize', 0, 100)}
                     {fxSlider('Flowers (density)', 'flowerCount', 1, 5)}
                     {fxSlider('Petal warp', 'flowerWarp', 0, 100)}
-                    {fxSlider('Text bend & move', 'motion', 0, 100)}
+                    {fxSlider('Flower motion speed', 'speed', 50, 200, '%')}
+                    {style.fontFamily === 'Mickten' && !style.customFontFamily && !micktenReady && (
+                      <p className="text-[10.5px] leading-snug text-[var(--text-muted)]" data-testid="mickten-hint">
+                        Mickten is a paid font, so it isn&apos;t bundled. Upload your licensed copy with &quot;Upload font&quot; below and
+                        ilham v2 uses it straight away; Berkshire Swash stands in until then.
+                      </p>
+                    )}
                   </>
                 )}
                 {!isFxV2 && (
                   <>
                     {fxSlider('Text expand', 'expand', 0, 100)}
-                    {fxSlider('Float', 'motion', 0, 100)}
+                    {fxSlider('Particles in colour row', 'particles', 0, 100)}
                   </>
                 )}
-                {fxSlider('Motion speed', 'speed', 50, 200, '%')}
-                {fxSlider('Fractal ridges', 'ridges', 0, 100)}
+                {fxSlider('Glass seams', 'ridges', 0, 100)}
                 {fxSlider('Lyric glow', 'glow', 0, 100)}
                 {fxSlider('Glow size', 'glowSize', 0, 100)}
                 {fxSlider('Background dim', 'bgDim', 0, 100)}
-                {fxSlider('Background colour removed', 'bgDesat', 0, 100, '%')}
+                {!isFxV2 && (
+                  <div className="space-y-2 pt-3 border-t border-[var(--border-subtle)]" data-testid="fractal-ridges-section">
+                    <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                      <span>Fractal ridges (colour row)</span>
+                      <input
+                        type="checkbox"
+                        aria-label="Fractal ridges on the colour row"
+                        checked={fx.fractal.enabled}
+                        onChange={(e) => setFractal({ enabled: e.target.checked })}
+                        className="accent-[var(--accent)] w-4 h-4 rounded"
+                      />
+                    </label>
+                    {fx.fractal.enabled && (
+                      <>
+                        {frSlider('Opacity', 'opacity', 0, 100, 1)}
+                        <div className="grid grid-cols-5 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Ridges blend">
+                          {(['overlay', 'screen', 'add', 'soft-light', 'normal'] as const).map((b) => (
+                            <button
+                              key={b}
+                              type="button"
+                              role="radio"
+                              aria-checked={fx.fractal.blend === b}
+                              onClick={() => setFractal({ blend: b })}
+                              className={`h-7 text-[11px] rounded capitalize ${fx.fractal.blend === b ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                            >
+                              {b}
+                            </button>
+                          ))}
+                        </div>
+                        {frSlider('Evolution', 'evolution', -50, 50, 0.1)}
+                        {frSlider('Evolution speed', 'evolutionSpeed', -5, 5, 0.05)}
+                        {frSlider('Scale', 'scale', 0.01, 50, 0.01)}
+                        {frSlider('Stretch X', 'stretchX', 0.01, 10, 0.01)}
+                        {frSlider('Stretch Y', 'stretchY', 0.01, 10, 0.01)}
+                        {frSlider('Intensity', 'intensity', 0.1, 1.5, 0.01)}
+                        {frSlider('Seed', 'seed', 0, 5, 0.01)}
+                        {frSlider('Octaves', 'octaves', 1, 9, 1)}
+                        {frSlider('Offset X', 'offsetX', -100, 100, 0.5)}
+                        {frSlider('Offset Y', 'offsetY', -100, 100, 0.5)}
+                        {frSlider('Parallax X', 'parallaxX', -10, 10, 0.05)}
+                        {frSlider('Parallax Y', 'parallaxY', -10, 10, 0.05)}
+                        <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
+                          <label className="flex items-center gap-1.5">
+                            Colour 1
+                            <input type="color" aria-label="Ridges colour 1 (valleys)" value={fx.fractal.color1} onChange={(e) => setFractal({ color1: e.target.value.toUpperCase() })} className="w-7 h-7 rounded border border-[var(--border-subtle)] bg-transparent" />
+                          </label>
+                          <label className="flex items-center gap-1.5">
+                            Colour 2
+                            <input type="color" aria-label="Ridges colour 2 (ridges)" value={fx.fractal.color2} onChange={(e) => setFractal({ color2: e.target.value.toUpperCase() })} className="w-7 h-7 rounded border border-[var(--border-subtle)] bg-transparent" />
+                          </label>
+                          <button type="button" className="ml-auto underline" onClick={() => setFx({ fractal: FRACTAL_RIDGES_DEFAULTS })}>
+                            Reset
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+                <div className="space-y-1.5 pt-3 border-t border-[var(--border-subtle)]" data-testid="moving-background-section">
+                  <span className="text-[11px] text-[var(--text-secondary)] block">Moving background (video or GIF)</span>
+                  <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
+                    Loops behind the lyrics in sync with the timeline, in the preview and the export. Its own colours are kept.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <label className="h-8 px-3 inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] cursor-pointer">
+                      {fx.bgMediaId ? 'Replace' : 'Add video / GIF'}
+                      <input
+                        type="file"
+                        accept="video/*,image/gif,.gif,.mp4,.mov,.webm,.m4v"
+                        aria-label="Moving background file"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (f) void pickMovingBackground(f);
+                        }}
+                      />
+                    </label>
+                    {fx.bgMediaId && (
+                      <>
+                        <span className="text-[11px] text-[var(--text-muted)] truncate flex-1" title={fx.bgMediaName}>
+                          {fx.bgMediaKind === 'gif' ? 'GIF' : 'Video'}: {fx.bgMediaName || 'background'}
+                        </span>
+                        <button type="button" className="text-[11px] underline text-[var(--text-muted)]" onClick={() => setFx({ bgMediaId: '', bgMediaKind: '', bgMediaName: '' })}>
+                          Remove
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {bgPickError && <p className="text-[10.5px] text-red-400">{bgPickError}</p>}
+                </div>
               </div>
             )}
 

@@ -388,6 +388,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       bpm: bpm || undefined,
       // Open-from-black / close-to-black only in the export (a paused preview never sits on black).
       clipFades: opts.renderQuality === 'export',
+      mediaTimeSec: currentTimeSec,
+      isPlaying: Boolean(opts.isPlaying),
+      exporting: opts.renderQuality === 'export',
     });
     if (offscreen && targetCtx !== ctx) {
       targetCtx.restore();

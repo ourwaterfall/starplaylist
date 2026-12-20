@@ -14,14 +14,27 @@ import {
   ridgedFbm,
   splitV1Rows,
   v1BottomWordLook,
-  v1Bob,
   v1TopWordLook,
   v1Tracking,
-  v2CardPose,
+  v2Pose,
+  v2Homography,
+  applyHomography,
+  V2_MOTION,
+  capitalizeFirst,
+  capitalizeRowStarts,
   v2WordLook,
   wrapRows,
 } from './ilhamFx.ts';
 import { presetDefaults } from './styleSettings.ts';
+import {
+  FRACTAL_RIDGES_DEFAULTS,
+  normalizeFractalRidges,
+  ridgeCoords,
+  ridgedValue,
+  ridgesEvolution,
+  ridgesPixel,
+} from './fractalRidges.ts';
+import { loopFrameIndex, loopTime, movingBackdropKind } from './movingBackdrop.ts';
 import type { LyricLine } from '../types/studio';
 
 const line = (text: string, start: number, end: number, words?: Array<[string, number, number]>): LyricLine =>
@@ -74,7 +87,7 @@ test('v2 wraps like the reference: row count from length, even and bottom-heavy 
 
 test('letter spacing expands smoothly, fast then creeping, and bursts on exit (fitted to the reference)', () => {
   const at = (a: number) => v1Tracking(a, 60);
-  assert.ok(Math.abs(at(0) + 0.06) < 1e-9);
+  assert.ok(Math.abs(at(0) + 0.07) < 1e-9);
   // monotonic, no jumps
   let prev = at(0);
   for (let a = 0.02; a < 6; a += 0.02) {
@@ -83,19 +96,21 @@ test('letter spacing expands smoothly, fast then creeping, and bursts on exit (f
     assert.ok(v - prev < 0.01, `tracking jumped at ${a}`);
     prev = v;
   }
-  // fitted points ("IGNORE ALL" in the reference): ~0.08 em at 0.93 s, ~0.14 em at 1.93 s
-  assert.ok(Math.abs(at(0.93) - 0.083) < 0.012);
-  assert.ok(Math.abs(at(1.93) - 0.143) < 0.012);
-  assert.ok(v1Tracking(1, 60, 1) > at(1) + 0.05, 'exit spreads the letters');
+  // fitted points (row widths frame by frame in the reference): ~0.07 em at 0.93 s, ~0.14 em at 1.93 s
+  assert.ok(Math.abs(at(0.93) - 0.07) < 0.012);
+  assert.ok(Math.abs(at(1.93) - 0.14) < 0.012);
+  assert.ok(v1Tracking(1, 60, 0.03) > at(1) + 0.05, 'exit spreads the letters');
+  assert.equal(v1Tracking(1, 60, 1), at(1), 'no spread before the exit window');
   assert.equal(v1Tracking(1, 0), 0, 'expand 0 = no tracking change');
 });
 
 test('word looks: top row lands tinted and turns white fast, colour row brightens slower, v2 grey → white', () => {
   assert.equal(v1TopWordLook(-0.1).alpha, 0);
-  assert.ok(v1TopWordLook(0).alpha > 0.3 && v1TopWordLook(0).color < 0.05);
-  assert.ok(v1TopWordLook(0.16).color > 0.99);
+  assert.ok(v1TopWordLook(0).alpha > 0.1 && v1TopWordLook(0).color < 0.05, 'lands faint and tinted');
+  assert.ok(v1TopWordLook(0.05).alpha > 0.85, 'fully in within a couple of frames');
+  assert.ok(v1TopWordLook(0.16).color > 0.85 && v1TopWordLook(0.45).color > 0.99);
   assert.ok(v1BottomWordLook(0.16).color < 0.6, 'colour row still brightening');
-  assert.ok(v1BottomWordLook(0.45).color > 0.99);
+  assert.ok(v1BottomWordLook(0.93).color > 0.99);
   assert.ok(v2WordLook(0).alpha >= 0.5 && v2WordLook(0.3).color > 0.99);
 });
 
@@ -117,23 +132,7 @@ test('phrases: last started line is shown, exits quickly before the next, holds 
   assert.ok(Math.abs(toks[2].start - 1) < 1e-9);
 });
 
-test('motion is smooth and deterministic (bob, card pose, flower pose)', () => {
-  for (let t = 0; t < 10; t += 1 / 30) {
-    const a = v1Bob(t, 50, 100);
-    const b = v1Bob(t + 1 / 30, 50, 100);
-    assert.ok(Math.abs(a) <= 0.0171);
-    assert.ok(Math.abs(a - b) < 0.0045, 'bob moves smoothly between frames');
-    const p = v2CardPose(t, 60, 100);
-    const q = v2CardPose(t + 1 / 30, 60, 100);
-    assert.ok(Math.abs(p.rotY) <= (11 * Math.PI) / 180 + 1e-9);
-    assert.ok(Math.abs(p.rotY - q.rotY) < 0.03);
-    assert.ok(Math.abs(p.ty) <= 0.0301);
-  }
-  assert.deepEqual(v2CardPose(3.21, 60, 100), v2CardPose(3.21, 60, 100));
-  assert.ok(Math.abs(v2CardPose(2, 0, 100).rotY) < 1e-12);
-  // bob follows the song tempo when known (2 beats)
-  const period = 120 / 120;
-  assert.ok(Math.abs(v1Bob(0.25, 50, 100, 120) - 0.017) < 1e-9 && Math.abs(v1Bob(0.25 + period, 50, 100, 120) - 0.017) < 1e-9);
+test('flower pose (v2) sits right of centre, fades in, mirrors left', () => {
   const s = ilhamFxSettings({ animationStyle: 'ilham-v2', ilhamFx: {} });
   const f = flowerPose(0, 5, s, 16 / 9, 1);
   assert.ok(Math.abs(f.cx - 0.705) < 0.01 && Math.abs(f.cy - 0.5) < 0.02);
@@ -185,6 +184,117 @@ test('settings: defaults per style, clamping, presets select both styles', () =>
   assert.equal(v1.fontFamily, 'Playfair Display');
   assert.equal(v1.aspectRatio, '16:9');
   const v2 = presetDefaults('ilham-v2');
-  assert.equal(v2.fontFamily, 'Berkshire Swash');
+  assert.equal(v2.fontFamily, 'Mickten', 'Mickten is the v2 default (Berkshire Swash is the fallback stack)');
   assert.equal(v2.ilhamFx?.flower, 'lily');
+});
+
+test('v2 motion: continuous, bounded, deterministic, two measured beats', () => {
+  assert.deepEqual([...V2_MOTION.periods], [0.7411, 1.1323]);
+  const dt = 1 / 60;
+  const keys = ['tx', 'ty', 'sx', 'sy', 'rz', 'k', 'gx', 'gy'] as const;
+  // Lipschitz bound per parameter from its own coefficients: |dv/dt| <= Σ |c| · 2πh / period
+  const maxStep = Object.fromEntries(
+    keys.map((k) => {
+      const c = V2_MOTION[k];
+      let b = 0;
+      for (let i = 0; i < 8; i++) b += (Math.abs(c[i]) * 2 * Math.PI * (Math.floor((i % 4) / 2) + 1)) / V2_MOTION.periods[i < 4 ? 0 : 1];
+      return [k, b * dt + 1e-12];
+    })
+  ) as Record<(typeof keys)[number], number>;
+  let prev = v2Pose(0);
+  for (let t = dt; t < 20; t += dt) {
+    const p = v2Pose(t);
+    for (const k of keys) {
+      assert.ok(Number.isFinite(p[k]));
+      assert.ok(Math.abs(p[k] - prev[k]) <= maxStep[k], `${k} jumped at ${t.toFixed(3)}`);
+    }
+    assert.ok(Math.abs(p.ty) < 0.04 && Math.abs(p.tx) < 0.03, 'bob/sway stay small (frame heights)');
+    assert.ok(Math.abs(p.sx - 1) < 0.1 && Math.abs(p.sy - 1) < 0.1);
+    prev = p;
+  }
+  assert.deepEqual(v2Pose(7.77), v2Pose(7.77));
+  assert.deepEqual(v2Pose(NaN), v2Pose(0));
+  // the vertical bob repeats on the 0.741 s beat (its B-beat part is the only difference)
+  const tyA = (t: number) => {
+    const c = V2_MOTION.ty;
+    const w = (2 * Math.PI * t) / V2_MOTION.periods[0];
+    return c[0] * Math.sin(w) + c[1] * Math.cos(w) + c[2] * Math.sin(2 * w) + c[3] * Math.cos(2 * w);
+  };
+  assert.ok(Math.abs(tyA(1.3) - tyA(1.3 + V2_MOTION.periods[0])) < 1e-12);
+  // the homography keeps the block centre near the centre and maps smoothly
+  const h = v2Homography(v2Pose(2.5));
+  const [cx, cy] = applyHomography(h, 0, 0);
+  assert.ok(Math.abs(cx) < 0.03 && Math.abs(cy) < 0.04);
+  const ident = v2Homography({ tx: 0, ty: 0, sx: 1, sy: 1, rz: 0, k: 0, gx: 0, gy: 0 });
+  assert.deepEqual(applyHomography(ident, 0.3, -0.2), [0.3, -0.2]);
+});
+
+test('per-row capitalisation: only the first letter of each displayed row', () => {
+  assert.equal(capitalizeFirst("i'll"), "I'll");
+  assert.equal(capitalizeFirst('"oh,'), '"Oh,');
+  assert.equal(capitalizeFirst('123'), '123');
+  assert.equal(capitalizeFirst('éclat'), 'Éclat');
+  const w = ['for', 'you,', "i'll", 'risk', 'it', 'all'];
+  assert.deepEqual(capitalizeRowStarts(w, [[0, 1], [2, 3, 4, 5]]), ['For', 'you,', "I'll", 'risk', 'it', 'all']);
+  assert.deepEqual(w, ['for', 'you,', "i'll", 'risk', 'it', 'all'], 'input untouched');
+  assert.deepEqual(capitalizeRowStarts(['somebody'], [[0]]), ['Somebody']);
+  assert.deepEqual(capitalizeRowStarts(['a', 'b'], [[], [1]]), ['a', 'B']);
+});
+
+test('fractal ridges: deterministic, octaves add detail, masked by the text alpha', () => {
+  const s = FRACTAL_RIDGES_DEFAULTS;
+  const sample = (oct: number, z = 0.37) => {
+    const vals: number[] = [];
+    for (let j = 0; j < 12; j++) for (let i = 0; i < 24; i++) {
+      const [nx, ny] = ridgeCoords(100 + i * 7, 300 + j * 5, 720, s);
+      vals.push(ridgedValue(nx, ny, z, oct, 2 / s.intensity));
+    }
+    return vals;
+  };
+  const a = sample(6);
+  assert.deepEqual(a, sample(6), 'same inputs, same pixels');
+  for (const v of a) assert.ok(v >= 0 && v <= 1);
+  assert.notDeepEqual(a, sample(6, 2.1), 'evolution changes the field');
+  // more octaves = more high-frequency detail (larger neighbour differences)
+  const rough = (v: number[]) => v.reduce((acc, x, i) => (i % 24 ? acc + Math.abs(x - v[i - 1]) : acc), 0);
+  assert.ok(rough(sample(6)) > rough(sample(1)), 'octaves add detail');
+  assert.notDeepEqual(sample(1), sample(2));
+  // octave count clamps to 1..9
+  assert.deepEqual(sample(0), sample(1));
+  assert.deepEqual(sample(40), sample(9));
+  // evolution advances with media time and seed
+  assert.ok(ridgesEvolution({ ...s, evolutionSpeed: 1.4 }, 2) - ridgesEvolution({ ...s, evolutionSpeed: 1.4 }, 1) - 1.4 < 1e-9);
+  assert.notEqual(ridgesEvolution({ ...s, seed: 1 }, 0), ridgesEvolution(s, 0));
+  // alpha mask: outside the glyph nothing shows, inside it is the colour mix
+  assert.equal(ridgesPixel(0.8, 0, [0, 0, 0], [1, 1, 1])[3], 0);
+  assert.deepEqual(ridgesPixel(1, 1, [0, 0, 0], [1, 1, 1]), [255, 255, 255, 255]);
+  assert.deepEqual(ridgesPixel(0, 0.5, [0, 0, 0], [1, 1, 1]), [0, 0, 0, 128]);
+  // settings clamp
+  const n = normalizeFractalRidges({ octaves: 12.6, scale: -1, intensity: 9, blend: 'bogus', color1: '#abcdef' });
+  assert.equal(n.octaves, 9);
+  assert.equal(n.scale, 0.01);
+  assert.equal(n.intensity, 1.5);
+  assert.equal(n.blend, s.blend);
+  assert.equal(n.color1, '#ABCDEF');
+});
+
+test('moving backdrop: timeline time loops onto the clip and picks the right GIF frame', () => {
+  assert.equal(loopTime(0, 4), 0);
+  assert.ok(Math.abs(loopTime(9.5, 4) - 1.5) < 1e-9);
+  assert.ok(Math.abs(loopTime(-0.5, 4) - 3.5) < 1e-9);
+  assert.equal(loopTime(3, 0), 0);
+  assert.equal(loopTime(NaN, 4), 0);
+  const starts = [0, 0.1, 0.25, 0.5];
+  const total = 0.8;
+  assert.equal(loopFrameIndex(starts, total, 0), 0);
+  assert.equal(loopFrameIndex(starts, total, 0.099), 0);
+  assert.equal(loopFrameIndex(starts, total, 0.1), 1);
+  assert.equal(loopFrameIndex(starts, total, 0.3), 2);
+  assert.equal(loopFrameIndex(starts, total, 0.79), 3);
+  assert.equal(loopFrameIndex(starts, total, 0.8), 0, 'wraps');
+  assert.equal(loopFrameIndex(starts, total, 1.9), 2);
+  assert.equal(loopFrameIndex([], 1, 3), 0);
+  assert.equal(movingBackdropKind({ type: 'video/mp4' }), 'video');
+  assert.equal(movingBackdropKind({ type: 'image/gif' }), 'gif');
+  assert.equal(movingBackdropKind({ type: 'image/png', name: 'x.png' }), null);
 });

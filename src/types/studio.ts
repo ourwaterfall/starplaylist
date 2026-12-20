@@ -1,3 +1,4 @@
+import type { FractalRidgesSettings } from '../utils/fractalRidges';
 export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
@@ -92,7 +93,8 @@ export type LyricFontFamily =
   | 'Oswald'
   | 'JetBrains Mono'
   | 'Playfair Display'
-  | 'Berkshire Swash';
+  | 'Berkshire Swash'
+  | 'Mickten';
 
 export interface LyricWord {
   text: string;
@@ -175,12 +177,19 @@ export interface IlhamFxSettings {
   glowSize: number;
   /** 0-100: v1 letter-spacing expansion amount. */
   expand: number;
-  /** 0-100: v1 vertical float / v2 card motion amount. */
-  motion: number;
-  /** 50-200 %: motion speed. */
+  /** 50-200 %: v2 flower motion speed (the lyric motion follows the reference exactly). */
   speed: number;
   /** 0-100: v1 fractal ridges (seams through the text); also used lightly on v2. */
   ridges: number;
+  /** 0-100: v1 light particles drifting inside the letters of the colour (second) row. */
+  particles: number;
+  /** v1: Alight Motion style "Fractal Ridges" (ridges2) inside the colour row's letters. */
+  fractal: FractalRidgesSettings;
+  /** Moving background (video or GIF) chosen for these styles: local asset id, '' = none. */
+  bgMediaId: string;
+  bgMediaKind: 'video' | 'gif' | '';
+  /** Name of the moving background file (shown in the inspector). */
+  bgMediaName: string;
   /** 0-100: how much the background video / photo is darkened. */
   bgDim: number;
   /** 0-100: how much colour is taken out of the background. */
