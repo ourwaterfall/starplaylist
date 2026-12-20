@@ -24,7 +24,7 @@ import { isFontFamilyAvailable } from '../utils/fonts';
 import { FRACTAL_RIDGES_DEFAULTS, type FractalRidgesSettings } from '../utils/fractalRidges';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import { createAssetId, saveAsset } from '../utils/assetStore';
-import { ILHAM_FX_ACCENT_SWATCHES, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
+import { FX_FADE_OUT_MAX_SEC, FX_FADE_OUT_STEP_SEC, ILHAM_FX_ACCENT_SWATCHES, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
 import type {
   BottomSymbolId,
   LyricAnimationStyle,
@@ -1396,6 +1396,22 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     {fxSlider('Particles in colour row', 'particles', 0, 100)}
                   </>
                 )}
+                <div className="space-y-1" data-testid="ilham-fade-out">
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-[var(--text-muted)]">Text fade-out</span>
+                    <span className="font-mono-time text-[var(--text-secondary)]">{fx.fadeOut === 0 ? 'Cut' : `${fx.fadeOut.toFixed(2)} s`}</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Text fade-out duration"
+                    min={0}
+                    max={FX_FADE_OUT_MAX_SEC}
+                    step={FX_FADE_OUT_STEP_SEC}
+                    value={fx.fadeOut}
+                    onChange={(e) => setFx({ fadeOut: Math.round(Number(e.target.value) * 100) / 100 })}
+                    className="w-full studio-slider"
+                  />
+                </div>
                 {fxSlider('Glass seams', 'ridges', 0, 100)}
                 {fxSlider('Lyric glow', 'glow', 0, 100)}
                 {fxSlider('Glow size', 'glowSize', 0, 100)}
@@ -1429,6 +1445,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             </button>
                           ))}
                         </div>
+                        {frSlider('Highlight', 'highlight', 0, 100, 1)}
+                        {frSlider('Flow speed', 'flowSpeed', 0, 3, 0.05)}
+                        {frSlider('Flow direction', 'flowAngle', -180, 180, 1)}
                         {frSlider('Evolution', 'evolution', -50, 50, 0.1)}
                         {frSlider('Evolution speed', 'evolutionSpeed', -5, 5, 0.05)}
                         {frSlider('Scale', 'scale', 0.01, 50, 0.01)}

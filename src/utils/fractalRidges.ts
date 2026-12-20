@@ -5,8 +5,11 @@
  * Per pixel: p = (screen position + offset + parallax) × scale × stretch, a ridged multifractal
  * of smooth 3D gradient noise in [-1, 1] over (p, evolution + seed):
  *   ridge_o = (1 − |noise(p · 2^o)|)^sharp,  value = Σ ridge_o · 0.5^o / Σ 0.5^o  (octaves 1..9)
- * then colour = mix(color1 (valley), color2 (ridge), value), multiplied by the text layer's alpha
- * so it only shows inside the glyphs. WebGL2 when available, Canvas 2D (CPU, reduced resolution,
+ * then shaped into crisp highlight crests (ridgeHighlight) and coloured mix(color1 (valley),
+ * color2 (ridge), shaped), multiplied by the text layer's alpha so it only shows inside the glyphs.
+ * The field FLOWS: the noise domain drifts at `flowSpeed` along `flowAngle` and is gently
+ * domain-warped, while `evolution` morphs it slowly, so the ridges glide through the letters
+ * instead of the whole row brightening and dimming at once (the old "flashing"). WebGL2 when available, Canvas 2D (CPU, reduced resolution,
  * same maths) otherwise. Deterministic in its inputs, so preview and export match.
  */
 
@@ -37,32 +40,50 @@ export interface FractalRidgesSettings {
   color2: string;
   /** 1..9 */
   octaves: number;
+  /** 0..3: how fast the ridges flow through the letters (noise units per second). */
+  flowSpeed: number;
+  /** -180..180 degrees: flow direction (0 = to the right, -90 = up). */
+  flowAngle: number;
+  /** 0..100: crest contrast; higher = thinner, brighter white ridges over a clean dark valley. */
+  highlight: number;
 }
 
 /**
- * Alight Motion's defaults are scale 1, intensity 1, colours black → white, 6 octaves; these are
- * fitted to the reference's colour row (large soft light patches drifting through deep blue
- * letters): screen at 85 %, scale 0.7, intensity 0.55, evolution +1.4 per second (matches how fast the reference's texture decorrelates).
+ * Defaults: bright white crests flowing through the colour row. Several ridges per letter
+ * (scale 2.8), screen at 100 %, a slow morph (evolution +0.25 / s) and a steady flow
+ * (0.55 noise units / s, slightly upwards), so the texture moves smoothly and never pulses.
+ * The earlier defaults (scale 0.7, intensity 0.55, evolution +1.4 / s, opacity 85) made one
+ * patch bigger than the row that brightened and dimmed as a whole: barely visible and flashing.
  */
 export const FRACTAL_RIDGES_DEFAULTS: FractalRidgesSettings = {
   enabled: true,
-  opacity: 85,
+  opacity: 100,
   blend: 'screen',
   parallaxX: 0,
   parallaxY: 0,
   offsetX: 0,
   offsetY: 0,
   evolution: 0,
-  evolutionSpeed: 1.4,
-  scale: 0.7,
+  evolutionSpeed: 0.25,
+  scale: 2.8,
   stretchX: 1.0,
   stretchY: 1.0,
-  intensity: 0.55,
+  intensity: 0.8,
   seed: 0,
   color1: '#000000',
   color2: '#FFFFFF',
-  octaves: 6,
+  octaves: 5,
+  flowSpeed: 0.55,
+  flowAngle: -20,
+  highlight: 70,
 };
+
+/**
+ * The defaults saved before flow existed. A saved setting still sitting on one of these exact
+ * values is upgraded to the new default (it was never chosen, it was the invisible default);
+ * anything the user moved is kept.
+ */
+const LEGACY_DEFAULTS: Partial<FractalRidgesSettings> = { opacity: 85, evolutionSpeed: 1.4, scale: 0.7, intensity: 0.55, octaves: 6 };
 
 const HEX6 = /^#[0-9a-fA-F]{6}$/;
 const num = (v: unknown, lo: number, hi: number, d: number) => {
@@ -70,9 +91,16 @@ const num = (v: unknown, lo: number, hi: number, d: number) => {
   return Math.max(lo, Math.min(hi, n));
 };
 
-export function normalizeFractalRidges(raw: unknown): FractalRidgesSettings {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<FractalRidgesSettings>;
-  const d = FRACTAL_RIDGES_DEFAULTS;
+export function normalizeFractalRidges(raw: unknown, base: FractalRidgesSettings = FRACTAL_RIDGES_DEFAULTS): FractalRidgesSettings {
+  const r0 = (raw && typeof raw === 'object' ? raw : {}) as Partial<FractalRidgesSettings>;
+  const d = base;
+  const r: Partial<FractalRidgesSettings> = { ...r0 };
+  if (!('flowSpeed' in r0)) {
+    // saved before the flowing ridges: untouched legacy defaults take the new ones
+    for (const k of Object.keys(LEGACY_DEFAULTS) as Array<keyof FractalRidgesSettings>) {
+      if (r0[k] === LEGACY_DEFAULTS[k]) delete r[k];
+    }
+  }
   const hex = (v: unknown, def: string) => (typeof v === 'string' && HEX6.test(v.trim()) ? v.trim().toUpperCase() : def);
   return {
     enabled: typeof r.enabled === 'boolean' ? r.enabled : d.enabled,
@@ -92,6 +120,9 @@ export function normalizeFractalRidges(raw: unknown): FractalRidgesSettings {
     color1: hex(r.color1, d.color1),
     color2: hex(r.color2, d.color2),
     octaves: Math.round(num(r.octaves, 1, 9, d.octaves)),
+    flowSpeed: num(r.flowSpeed, 0, 3, d.flowSpeed),
+    flowAngle: num(r.flowAngle, -180, 180, d.flowAngle),
+    highlight: num(r.highlight, 0, 100, d.highlight),
   };
 }
 
@@ -161,11 +192,42 @@ export function ridgedValue(px: number, py: number, z: number, octaves: number, 
   return sum / norm;
 }
 
-/** Noise-space coordinates of a frame pixel (frame-height units, then offset / scale / stretch). */
-export function ridgeCoords(x: number, y: number, frameH: number, s: FractalRidgesSettings): [number, number] {
-  const nx = (x / frameH + s.offsetX * 0.01 + s.parallaxX * 0.01) * RIDGES_BASE_FREQ * s.scale * s.stretchX;
-  const ny = (y / frameH + s.offsetY * 0.01 + s.parallaxY * 0.01) * RIDGES_BASE_FREQ * s.scale * s.stretchY;
-  return [nx, ny];
+/** Flow offset in noise space at media time `t`: a steady drift along `flowAngle`. */
+export function ridgesFlow(s: Pick<FractalRidgesSettings, 'flowSpeed' | 'flowAngle'>, t: number): [number, number] {
+  const tt = Number.isFinite(t) ? t : 0;
+  const a = ((s.flowAngle ?? 0) * Math.PI) / 180;
+  const v = s.flowSpeed ?? 0;
+  return [-Math.cos(a) * v * tt, -Math.sin(a) * v * tt];
+}
+
+/** Strength of the gentle domain warp that makes the flow look liquid (noise units). */
+export const RIDGES_WARP = 0.35;
+
+/**
+ * Noise-space coordinates of a frame pixel (frame-height units, then offset / scale / stretch),
+ * moved by the flow at media time `t` and gently domain-warped (smooth in space and time).
+ */
+export function ridgeCoords(x: number, y: number, frameH: number, s: FractalRidgesSettings, t = 0): [number, number] {
+  const [fx, fy] = ridgesFlow(s, t);
+  const px = (x / frameH + s.offsetX * 0.01 + s.parallaxX * 0.01) * RIDGES_BASE_FREQ * s.scale * s.stretchX + fx;
+  const py = (y / frameH + s.offsetY * 0.01 + s.parallaxY * 0.01) * RIDGES_BASE_FREQ * s.scale * s.stretchY + fy;
+  const wz = 0.15 * (Number.isFinite(t) ? t : 0) + s.seed * 5.0;
+  const wx = perlin3(px * 0.35 + 5.2, py * 0.35 + 1.3, wz);
+  const wy = perlin3(px * 0.35 - 8.1, py * 0.35 + 7.7, wz + 19.1);
+  return [px + RIDGES_WARP * wx, py + RIDGES_WARP * wy];
+}
+
+/**
+ * Shapes the raw ridged value (0..1) into crisp highlight crests: valleys go to 0 (nothing added
+ * under screen / add), crests to 1. `highlight` 0..100 sets how high the cut sits (thinner,
+ * brighter lines as it rises). Smooth (smoothstep), identical on CPU and GPU.
+ */
+export function ridgeHighlight(value: number, highlight: number): number {
+  const h = Math.max(0, Math.min(100, Number.isFinite(highlight) ? highlight : 70)) / 100;
+  const lo = 0.45 + 0.2 * h;
+  const hi = lo + 0.28 - 0.1 * h;
+  const x = Math.max(0, Math.min(1, (value - lo) / (hi - lo)));
+  return x * x * (3 - 2 * x);
 }
 
 export function ridgesEvolution(s: FractalRidgesSettings, t: number): number {
@@ -207,6 +269,11 @@ uniform int uOct;
 uniform vec3 uC1;
 uniform vec3 uC2;
 uniform float uH;
+uniform vec2 uFlow;     // flow offset in noise space
+uniform float uWarpZ;
+uniform float uWarp;
+uniform float uHiLo;
+uniform float uHiHi;
 out vec4 outColor;
 
 uint hash3(ivec3 p){
@@ -240,7 +307,10 @@ float perlin3(vec3 p){
 }
 void main(){
   vec2 pix = uOrigin + vec2(gl_FragCoord.x, uH - gl_FragCoord.y);
-  vec2 p = (pix / uFrameH + uOffset) * uFreq;
+  vec2 p = (pix / uFrameH + uOffset) * uFreq + uFlow;
+  float wx = perlin3(vec3(p.x*0.35 + 5.2, p.y*0.35 + 1.3, uWarpZ));
+  float wy = perlin3(vec3(p.x*0.35 - 8.1, p.y*0.35 + 7.7, uWarpZ + 19.1));
+  p += uWarp * vec2(wx, wy);
   float sum = 0.0, norm = 0.0, amp = 1.0, f = 1.0;
   for (int o = 0; o < 9; o++) {
     if (o >= uOct) break;
@@ -248,7 +318,7 @@ void main(){
     float r = pow(1.0 - abs(perlin3(vec3(p.x*f + fo*17.13, p.y*f - fo*9.71, uZ*(1.0+fo*0.15) + fo*3.7))), uSharp);
     sum += r*amp; norm += amp; amp *= 0.5; f *= 2.0;
   }
-  float v = sum / norm;
+  float v = smoothstep(uHiLo, uHiHi, sum / norm);
   outColor = vec4(mix(uC1, uC2, v), 1.0);
 }`;
 
@@ -290,7 +360,7 @@ function initGl(): GlState | null {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     const loc: GlState['loc'] = {};
-    for (const n of ['uOrigin', 'uFrameH', 'uOffset', 'uFreq', 'uZ', 'uSharp', 'uOct', 'uC1', 'uC2', 'uH']) loc[n] = gl.getUniformLocation(prog, n);
+    for (const n of ['uOrigin', 'uFrameH', 'uOffset', 'uFreq', 'uZ', 'uSharp', 'uOct', 'uC1', 'uC2', 'uH', 'uFlow', 'uWarpZ', 'uWarp', 'uHiLo', 'uHiHi']) loc[n] = gl.getUniformLocation(prog, n);
     glState = { canvas, gl, prog, loc };
   } catch {
     glState = null;
@@ -344,6 +414,13 @@ export function renderFractalRidges(
     gl.uniform3fv(loc.uC1, rgb01(s.color1));
     gl.uniform3fv(loc.uC2, rgb01(s.color2));
     gl.uniform1f(loc.uH, H);
+    const [flx, fly] = ridgesFlow(s, t);
+    gl.uniform2f(loc.uFlow, flx, fly);
+    gl.uniform1f(loc.uWarpZ, 0.15 * (Number.isFinite(t) ? t : 0) + s.seed * 5.0);
+    gl.uniform1f(loc.uWarp, RIDGES_WARP);
+    const hk = Math.max(0, Math.min(100, s.highlight)) / 100;
+    gl.uniform1f(loc.uHiLo, 0.45 + 0.2 * hk);
+    gl.uniform1f(loc.uHiHi, 0.45 + 0.2 * hk + 0.28 - 0.1 * hk);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     return canvas;
   }
@@ -362,8 +439,8 @@ export function renderFractalRidges(
   const c2 = rgb01(s.color2);
   for (let j = 0; j < shh; j++) {
     for (let i = 0; i < sw; i++) {
-      const [nx, ny] = ridgeCoords(x + (i + 0.5) * q, y + (j + 0.5) * q, frameH, s);
-      const v = ridgedValue(nx, ny, z, s.octaves, sharp);
+      const [nx, ny] = ridgeCoords(x + (i + 0.5) * q, y + (j + 0.5) * q, frameH, s, t);
+      const v = ridgeHighlight(ridgedValue(nx, ny, z, s.octaves, sharp), s.highlight);
       const o = (j * sw + i) * 4;
       img.data.set(ridgesPixel(v, 1, c1, c2), o);
     }

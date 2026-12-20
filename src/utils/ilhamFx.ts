@@ -8,8 +8,9 @@
  *  - A phrase is split into two rows of balanced length: the top row white, the bottom row in the
  *    accent colour (blue #2F7BFF / purple #A64DFF) with a strong colour glow that tints the frame.
  *    Short phrases ("SO WEAK") stay on one row.
- *  - Smooth text expand: letter spacing grows the whole time the phrase is up, fast at first then
- *    creeping, then spreads out quickly (accelerating, ~0.4 s) just before the phrase cuts away.
+ *  - Text expand: the phrase lands and holds for a moment, then the words expand out on a smooth
+ *    ease-in / ease-out and settle (no continuous growth), then spread out (accelerating, ~0.35 s)
+ *    just before the phrase leaves, fading out over the user's Fade-out time (0–0.8 s).
  *    Layout is a closed-form function of time (no per-frame re-layout), drawn at sub-pixel positions.
  *  - Words land with the colour fade (measured frame by frame): a top-row word lands in the accent
  *    colour and turns white in ~0.2 s; a bottom-row word lands deep and saturated, is full colour
@@ -54,6 +55,7 @@ export const ILHAM_V1_GLOW_DEFAULTS: IlhamFxSettings = {
   flowerWarp: 45,
   flowerSide: 'right',
   fractal: FRACTAL_RIDGES_DEFAULTS,
+  fadeOut: 0.3,
   bgMediaId: '',
   bgMediaKind: '',
   bgMediaName: '',
@@ -113,7 +115,8 @@ export function ilhamFxSettings(style: Pick<LyricStyleConfig, 'animationStyle' |
     flowerCount: Math.round(clampN(r.flowerCount, 1, 5, d.flowerCount)),
     flowerWarp: clampN(r.flowerWarp, 0, 100, d.flowerWarp),
     flowerSide: r.flowerSide === 'left' ? 'left' : r.flowerSide === 'right' ? 'right' : d.flowerSide,
-    fractal: r.fractal ? normalizeFractalRidges({ ...d.fractal, ...r.fractal }) : d.fractal,
+    fractal: r.fractal ? normalizeFractalRidges(r.fractal, d.fractal) : d.fractal,
+    fadeOut: Math.round(clampN(r.fadeOut, 0, FX_FADE_OUT_MAX_SEC, d.fadeOut) * 100) / 100,
     bgMediaId: typeof r.bgMediaId === 'string' ? r.bgMediaId.slice(0, 80) : '',
     bgMediaKind: r.bgMediaKind === 'video' || r.bgMediaKind === 'gif' ? r.bgMediaKind : '',
     bgMediaName: typeof r.bgMediaName === 'string' ? r.bgMediaName.slice(0, 120) : '',
@@ -284,6 +287,22 @@ export const FX_EXIT_SEC = 0.35;
 export const FX_HOLD_SEC = 0.6;
 /** The reference leaves the frame empty for ~0.2 s (6–7 frames) between phrases. */
 export const FX_PHRASE_GAP_SEC = 0.2;
+/** Lyric text fade-out control: 0 (cut) to 0.8 s, in 0.05 s steps; 0.3 s by default. */
+export const FX_FADE_OUT_MAX_SEC = 0.8;
+export const FX_FADE_OUT_STEP_SEC = 0.05;
+
+/**
+ * Opacity of a phrase's text as it leaves: 1 until `fadeSec` before it is gone, then a smooth
+ * (ease-in-out) fade to 0 exactly when it is gone. `fadeSec` 0 = a clean cut. On short phrases the
+ * fade is capped at half the phrase so the words are fully up before they start to fade.
+ */
+export function fxFadeOutAlpha(timeLeft: number, fadeSec: number, phraseLen = Infinity): number {
+  if (!Number.isFinite(timeLeft)) return 1;
+  const f = Math.min(Math.max(0, Math.min(FX_FADE_OUT_MAX_SEC, Number.isFinite(fadeSec) ? fadeSec : 0)), Math.max(0, phraseLen) * 0.5);
+  if (f <= 1e-6) return timeLeft > 0 ? 1 : 0;
+  const x = clamp01(timeLeft / f);
+  return x * x * (3 - 2 * x);
+}
 
 /** The phrase on screen at `t` (the last line that has started), with its exit progress. */
 export function findFxPhrase(lines: LyricLine[], t: number): FxPhrase {
@@ -334,35 +353,44 @@ const smooth = (v: number) => {
 const easeOutCubic = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
 const rise = (x: number, tau: number) => (x <= 0 ? 0 : 1 - Math.exp(-x / tau));
 
-/** Letter-spacing curve constants (em), fitted to the reference's row widths frame by frame. */
-export const V1_TRACK = { base: -0.07, fast: 0.03, fastTau: 0.25, slow: 0.2855, slowTau: 1.96 } as const;
-/** Exit spread: up to +0.1 em, growing exponentially (τ 0.11 s) into the cut. */
-export const V1_EXIT_TRACK = { amount: 0.1, tau: 0.11 } as const;
+/**
+ * Letter-spacing curve (em). The text no longer expands the whole time it is up: it lands and
+ * holds still for `hold` seconds, then the words expand out by `amount` over `dur` seconds on a
+ * smootherstep ease (zero speed and zero acceleration at the start and at the end, so it eases in
+ * without a pop and settles without a stop), then stays put.
+ */
+export const V1_TRACK = { base: -0.07, hold: 0.3, dur: 1.1, amount: 0.2 } as const;
+/** Exit spread: up to +0.1 em over the last FX_EXIT_SEC, easing in (cubic) and accelerating into the cut. */
+export const V1_EXIT_TRACK = { amount: 0.1 } as const;
+
+/** Smootherstep 0..1 (C2: no jump in speed or acceleration at either end). */
+export function smootherStep(v: number): number {
+  const x = clamp01(v);
+  return x * x * x * (x * (x * 6 - 15) + 10);
+}
 
 /**
  * Letter spacing (em) of a v1 phrase `age` seconds after it starts, at expand 0..100 (60 = the
- * reference). `timeLeft` is the time until the phrase cuts away: over the last FX_EXIT_SEC the
- * letters spread out faster and faster (measured: +0.8 %, 2 %, 5 %, 8 %, 13 %, 16 % of the row
- * width at 0.4, 0.33, 0.2, 0.13, 0.067, 0.033 s before the cut). Smooth (C1) everywhere.
+ * reference amount). Hold → eased expand → settle (see V1_TRACK). `timeLeft` is the time until the
+ * phrase cuts away: over the last FX_EXIT_SEC the letters spread out, starting at zero speed and
+ * accelerating into the cut. Smooth everywhere.
  */
 export function v1Tracking(age: number, expand: number, timeLeft = Infinity): number {
   const a = Math.max(0, age);
   const k = Math.max(0, Math.min(100, expand)) / 60;
   const T = V1_TRACK;
-  const base = T.base + T.fast * rise(a, T.fastTau) + T.slow * rise(a, T.slowTau);
+  const base = T.base + T.amount * smootherStep((a - T.hold) / T.dur);
   let exit = 0;
   if (Number.isFinite(timeLeft) && timeLeft < FX_EXIT_SEC) {
-    const E = V1_EXIT_TRACK;
-    const z = Math.exp(-FX_EXIT_SEC / E.tau);
-    exit = (E.amount * (Math.exp(-Math.max(0, timeLeft) / E.tau) - z)) / (1 - z);
+    const x = clamp01(1 - Math.max(0, timeLeft) / FX_EXIT_SEC);
+    exit = V1_EXIT_TRACK.amount * x * x * x;
   }
   return base * k + exit * Math.max(0.3, k);
 }
 
-/** v1 exit opacity: the block dims to ~70 % over the final 0.15 s, then cuts. */
-export function v1ExitAlpha(timeLeft: number): number {
-  if (!Number.isFinite(timeLeft)) return 1;
-  return 1 - 0.3 * smooth(1 - timeLeft / 0.15);
+/** v1 exit opacity: the user's fade-out (0–0.8 s, smooth) into the moment the phrase is gone. */
+export function v1ExitAlpha(timeLeft: number, fadeSec = ILHAM_V1_GLOW_DEFAULTS.fadeOut, phraseLen = Infinity): number {
+  return fxFadeOutAlpha(timeLeft, fadeSec, phraseLen);
 }
 
 export interface FxWordLook {

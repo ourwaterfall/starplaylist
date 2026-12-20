@@ -12,6 +12,10 @@ import {
   isIlhamFxStyle,
   ridgeDisplacement,
   ridgedFbm,
+  fxFadeOutAlpha,
+  FX_EXIT_SEC,
+  FX_FADE_OUT_MAX_SEC,
+  V1_TRACK,
   splitV1Rows,
   v1BottomWordLook,
   v1TopWordLook,
@@ -30,6 +34,8 @@ import {
   FRACTAL_RIDGES_DEFAULTS,
   normalizeFractalRidges,
   ridgeCoords,
+  ridgeHighlight,
+  ridgesFlow,
   ridgedValue,
   ridgesEvolution,
   ridgesPixel,
@@ -85,21 +91,29 @@ test('v2 wraps like the reference: row count from length, even and bottom-heavy 
   assert.deepEqual(wrapRows(['a', 'b', 'c'], (s) => s.length * 10, 35), [[0, 1], [2]]);
 });
 
-test('letter spacing expands smoothly, fast then creeping, and bursts on exit (fitted to the reference)', () => {
+test('letter spacing: holds, then eases into the expand and settles (not continuous), spreads on exit', () => {
   const at = (a: number) => v1Tracking(a, 60);
+  const T = V1_TRACK;
   assert.ok(Math.abs(at(0) + 0.07) < 1e-9);
-  // monotonic, no jumps
+  // short hold: no expansion at all at the start
+  assert.equal(at(T.hold * 0.5), at(0));
+  assert.equal(at(T.hold), at(0));
+  // monotonic, no jumps, and the expansion eases in (tiny first steps, no pop)
   let prev = at(0);
-  for (let a = 0.02; a < 6; a += 0.02) {
+  for (let a = 0.01; a < 6; a += 0.01) {
     const v = at(a);
     assert.ok(v >= prev - 1e-12, `tracking shrank at ${a}`);
-    assert.ok(v - prev < 0.01, `tracking jumped at ${a}`);
+    assert.ok(v - prev < 0.004, `tracking jumped at ${a}`);
     prev = v;
   }
-  // fitted points (row widths frame by frame in the reference): ~0.07 em at 0.93 s, ~0.14 em at 1.93 s
-  assert.ok(Math.abs(at(0.93) - 0.07) < 0.012);
-  assert.ok(Math.abs(at(1.93) - 0.14) < 0.012);
+  assert.ok(at(T.hold + 0.05) - at(T.hold) < 0.0005, 'expansion starts at zero speed');
+  // settles: no growth once the expand has finished
+  const done = T.hold + T.dur;
+  assert.ok(Math.abs(at(done) - (T.base + T.amount)) < 1e-9);
+  assert.equal(at(done + 0.5), at(done));
+  assert.equal(at(8), at(done));
   assert.ok(v1Tracking(1, 60, 0.03) > at(1) + 0.05, 'exit spreads the letters');
+  assert.ok(v1Tracking(1, 60, FX_EXIT_SEC * 0.95) - at(1) < 0.001, 'exit spread eases in');
   assert.equal(v1Tracking(1, 60, 1), at(1), 'no spread before the exit window');
   assert.equal(v1Tracking(1, 0), 0, 'expand 0 = no tracking change');
 });
@@ -242,7 +256,8 @@ test('per-row capitalisation: only the first letter of each displayed row', () =
 });
 
 test('fractal ridges: deterministic, octaves add detail, masked by the text alpha', () => {
-  const s = FRACTAL_RIDGES_DEFAULTS;
+  // the classic field (large features), so octaves are clearly resolved at this sample spacing
+  const s = { ...FRACTAL_RIDGES_DEFAULTS, scale: 0.7, intensity: 0.55 };
   const sample = (oct: number, z = 0.37) => {
     const vals: number[] = [];
     for (let j = 0; j < 12; j++) for (let i = 0; i < 24; i++) {
@@ -297,4 +312,82 @@ test('moving backdrop: timeline time loops onto the clip and picks the right GIF
   assert.equal(movingBackdropKind({ type: 'video/mp4' }), 'video');
   assert.equal(movingBackdropKind({ type: 'image/gif' }), 'gif');
   assert.equal(movingBackdropKind({ type: 'image/png', name: 'x.png' }), null);
+});
+
+test('text fade-out: 0–0.8 s control, smooth fade into the moment the phrase is gone', () => {
+  assert.equal(ILHAM_V1_GLOW_DEFAULTS.fadeOut, 0.3);
+  assert.equal(ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fadeOut: 5 } }).fadeOut, FX_FADE_OUT_MAX_SEC);
+  assert.equal(ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fadeOut: -1 } }).fadeOut, 0);
+  assert.equal(ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { fadeOut: 0.45 } }).fadeOut, 0.45);
+  assert.equal(ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: {} }).fadeOut, 0.3, 'old saves get the default');
+  // full before the fade window, 0 when gone, smooth and monotonic in between
+  assert.equal(fxFadeOutAlpha(0.31, 0.3), 1);
+  assert.equal(fxFadeOutAlpha(0, 0.3), 0);
+  let prev = 0;
+  for (let tl = 0; tl <= 0.3; tl += 0.005) {
+    const a = fxFadeOutAlpha(tl, 0.3);
+    assert.ok(a >= prev - 1e-12 && a - prev < 0.04, `fade stepped at ${tl}`);
+    prev = a;
+  }
+  // 0 = clean cut
+  assert.equal(fxFadeOutAlpha(0.01, 0), 1);
+  assert.equal(fxFadeOutAlpha(0, 0), 0);
+  // the longest fade is capped to half of a short phrase
+  assert.equal(fxFadeOutAlpha(0.3, 0.8, 0.6), 1);
+  assert.ok(fxFadeOutAlpha(0.2, 0.8, 0.6) < 1);
+});
+
+test('fractal ridges flow: visible white crests that glide smoothly (no pulsing), old saves upgraded', () => {
+  const s = FRACTAL_RIDGES_DEFAULTS;
+  assert.equal(s.color2, '#FFFFFF');
+  assert.ok(s.opacity >= 95 && s.flowSpeed > 0 && Math.abs(s.evolutionSpeed) < 0.5);
+  // the flow drifts steadily with time
+  const [fx1, fy1] = ridgesFlow(s, 1);
+  const [fx2, fy2] = ridgesFlow(s, 2);
+  assert.ok(Math.hypot(fx2 - fx1, fy2 - fy1) - s.flowSpeed < 1e-9);
+  // highlight shaping: valleys clear, crests bright, smooth in between
+  assert.equal(ridgeHighlight(0.2, 70), 0);
+  assert.equal(ridgeHighlight(0.99, 70), 1);
+  for (let v = 0; v < 1; v += 0.01) assert.ok(ridgeHighlight(v + 0.01, 70) - ridgeHighlight(v, 70) < 0.12);
+  // sample a colour-row sized band (1080p, ~70 px tall) over time
+  const frameH = 1080;
+  const field = (t: number) => {
+    const vals: number[] = [];
+    for (let j = 0; j < 10; j++) for (let i = 0; i < 60; i++) {
+      const [nx, ny] = ridgeCoords(400 + i * 18, 520 + j * 7, frameH, s, t);
+      vals.push(ridgeHighlight(ridgedValue(nx, ny, ridgesEvolution(s, t), s.octaves, 2 / s.intensity), s.highlight));
+    }
+    return vals;
+  };
+  const f0 = field(1);
+  const bright = f0.filter((v) => v > 0.6).length / f0.length;
+  const dark = f0.filter((v) => v < 0.05).length / f0.length;
+  assert.ok(bright > 0.04, `visible bright crests inside the row (${bright})`);
+  assert.ok(dark > 0.2, `clean valleys between crests (${dark})`);
+  // it moves inside the text: the pattern changes over a second
+  const f1 = field(2);
+  const moved = f0.reduce((a, v, i) => a + Math.abs(v - f1[i]), 0) / f0.length;
+  assert.ok(moved > 0.05, `ridges move (${moved})`);
+  // ...smoothly: frame to frame at 30 fps the per-pixel change is small, and the row's mean
+  // brightness never pulses (the old flashing came from the whole row brightening at once)
+  let prev = field(0);
+  const means: number[] = [];
+  for (let k = 1; k <= 60; k++) {
+    const cur = field(k / 30);
+    const step = cur.reduce((a, v, i) => a + Math.abs(v - prev[i]), 0) / cur.length;
+    assert.ok(step < 0.08, `frame ${k} jumped (${step})`);
+    means.push(cur.reduce((a, b) => a + b, 0) / cur.length);
+    prev = cur;
+  }
+  for (let k = 1; k < means.length; k++) assert.ok(Math.abs(means[k] - means[k - 1]) < 0.03, `mean brightness popped at frame ${k}`);
+  // saved before flow existed: untouched old defaults take the new look, user changes are kept
+  const old = normalizeFractalRidges({ enabled: true, opacity: 85, scale: 0.7, intensity: 0.55, evolutionSpeed: 1.4, octaves: 6, seed: 2 });
+  assert.equal(old.scale, s.scale);
+  assert.equal(old.opacity, s.opacity);
+  assert.equal(old.evolutionSpeed, s.evolutionSpeed);
+  assert.equal(old.seed, 2);
+  const tweaked = normalizeFractalRidges({ scale: 1.3, intensity: 0.55 });
+  assert.equal(tweaked.scale, 1.3);
+  const v2Off = ilhamFxSettings({ animationStyle: 'ilham-v2', ilhamFx: { fractal: { opacity: 50 } as never } });
+  assert.equal(v2Off.fractal.enabled, false, 'style defaults are the base');
 });

@@ -185,6 +185,8 @@ export interface IlhamFxSettings {
   particles: number;
   /** v1: Alight Motion style "Fractal Ridges" (ridges2) inside the colour row's letters. */
   fractal: FractalRidgesSettings;
+  /** 0–0.8 s: how long the lyric text takes to fade out when a phrase leaves (0 = cut). */
+  fadeOut: number;
   /** Moving background (video or GIF) chosen for these styles: local asset id, '' = none. */
   bgMediaId: string;
   bgMediaKind: 'video' | 'gif' | '';

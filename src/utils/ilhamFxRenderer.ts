@@ -22,6 +22,7 @@ import {
   findFxPhrase,
   flowerPose,
   fxIntroFade,
+  fxFadeOutAlpha,
   fxRidgesAt,
   fxTokens,
   ilhamFxSettings,
@@ -498,7 +499,7 @@ function renderV1Text(
   const accent = rgb(s.accentColor);
   const deep = deepen(accent);
   const textC = rgb(s.textColor);
-  const exitAlpha = v1ExitAlpha(timeLeft);
+  const exitAlpha = v1ExitAlpha(timeLeft, s.fadeOut, Math.max(0, age) + Math.max(0, timeLeft));
   const box: Box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
   const R2 = layer('fx-row2', W, H);
   const r2 = R2?.getContext('2d') ?? null;
@@ -681,7 +682,8 @@ function renderV2Card(
   line: LyricLine,
   lineIndex: number,
   phraseStart: number,
-  exitT: number
+  exitT: number,
+  timeLeft: number
 ): CardLayout | null {
   const { width: W, height: H, timeSec: t, style } = o;
   const toks = fxTokens(line);
@@ -722,7 +724,7 @@ function renderV2Card(
   if (!c || !g) return null;
   const textC = rgb(s.textColor);
   const grey = mixRgb(textC, { r: 128, g: 128, b: 132 }, 0.55);
-  const exitAlpha = 1 - clamp01(exitT);
+  const exitAlpha = fxFadeOutAlpha(timeLeft, s.fadeOut, Math.max(0, t - phraseStart) + Math.max(0, timeLeft));
   for (const k of [c, g]) {
     k.setTransform(1, 0, 0, 1, 0, 0);
     k.clearRect(0, 0, cw, ch);
@@ -742,7 +744,7 @@ function renderV2Card(
       if (look.alpha > 0.003) {
         const a = look.alpha * exitAlpha;
         const col = css(mixRgb(grey, textC, look.color));
-        const blur = (look.blur + exitT) * px * 0.05;
+        const blur = (look.blur + (1 - exitAlpha)) * px * 0.05;
         for (const [k, isGlow] of [[c, false], [g, true]] as const) {
           k.save();
           k.translate(pad, 0);
@@ -949,7 +951,7 @@ export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
       s
     );
     if (line) {
-      const card = renderV2Card(o, s, line, phrase.lineIndex, phrase.start, phrase.exitT);
+      const card = renderV2Card(o, s, line, phrase.lineIndex, phrase.start, phrase.exitT, phrase.timeLeft);
       if (card) {
         // The reference's own motion on the media clock (see V2_MOTION), in frame-height units.
         const hm = v2Homography(v2Pose(t));
