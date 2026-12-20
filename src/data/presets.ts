@@ -393,26 +393,24 @@ export const SYMBOL_OPTIONS: Array<{ id: BottomSymbolId; label: string }> = [
 ];
 
 export const COLOR_COMBINATIONS: ColorPair[] = [
-  // Editorial (10)
+  // Editorial (6)
   { id: 'oxblood-cream', label: 'Oxblood', category: 'Editorial', bg: '#330704', fg: '#F8DB9B' },
-  { id: 'cherry-butter', label: 'Cherry', category: 'Editorial', bg: '#5C0B16', fg: '#FCE8B3' },
-  { id: 'espresso-oat', label: 'Espresso', category: 'Editorial', bg: '#2B1B12', fg: '#F3E3CE' },
+
   { id: 'burgundy-blush', label: 'Burgundy', category: 'Editorial', bg: '#4A0E23', fg: '#FAD4D8' },
   { id: 'navy-ivory', label: 'Navy', category: 'Editorial', bg: '#0E1C36', fg: '#F7EFE0' },
-  { id: 'ink-newsprint', label: 'Newsprint', category: 'Editorial', bg: '#161920', fg: '#EFEBE0' },
-  { id: 'plum-parchment', label: 'Plum', category: 'Editorial', bg: '#2E112D', fg: '#F7DEC3' },
+
   { id: 'crimson-linen', label: 'Crimson', category: 'Editorial', bg: '#8C1D18', fg: '#FAF1DC' },
   { id: 'mahogany-gold', label: 'Mahogany', category: 'Editorial', bg: '#3E140B', fg: '#F4CE79' },
   { id: 'cobalt-cream', label: 'Cobalt', category: 'Editorial', bg: '#133185', fg: '#FFF2CC' },
 
-  // Cinema (10)
+  // Cinema (8)
   { id: 'midnight-amber', label: 'Midnight', category: 'Cinema', bg: '#0A1324', fg: '#F5C97B' },
   { id: 'teal-coral', label: 'Teal', category: 'Cinema', bg: '#0B3538', fg: '#FFB69E' },
   { id: 'noir-scarlet', label: 'Scarlet', category: 'Cinema', bg: '#12080A', fg: '#F45D5D' },
-  { id: 'slate-peach', label: 'Slate', category: 'Cinema', bg: '#1E2530', fg: '#FFD4B2' },
+
   { id: 'indigo-lemon', label: 'Indigo', category: 'Cinema', bg: '#1A1347', fg: '#FDE879' },
   { id: 'velvet-rose', label: 'Velvet', category: 'Cinema', bg: '#2A0F24', fg: '#F7B7C8' },
-  { id: 'abyss-ice', label: 'Abyss', category: 'Cinema', bg: '#071B2B', fg: '#BCEBFF' },
+
   { id: 'merlot-champagne', label: 'Merlot', category: 'Cinema', bg: '#45121B', fg: '#F6E2C3' },
   { id: 'carbon-copper', label: 'Copper', category: 'Cinema', bg: '#161312', fg: '#F09D67' },
   { id: 'storm-silver', label: 'Storm', category: 'Cinema', bg: '#1D222B', fg: '#D8E1EC' },
@@ -441,18 +439,18 @@ export const COLOR_COMBINATIONS: ColorPair[] = [
   { id: 'butter-umber', label: 'Butter', category: 'Pastel', bg: '#43331C', fg: '#FFF0B8' },
   { id: 'apricot-fig', label: 'Apricot', category: 'Pastel', bg: '#4E241E', fg: '#FFE0BA' },
 
-  // Earth (8)
-  { id: 'forest-sand', label: 'Forest', category: 'Earth', bg: '#0E241B', fg: '#F4E3B2' },
+  // Earth (5)
+
   { id: 'terracotta-bone', label: 'Terracotta', category: 'Earth', bg: '#6E2B1A', fg: '#F9E8CE' },
   { id: 'olive-wheat', label: 'Olive', category: 'Earth', bg: '#2F361C', fg: '#F1E8C0' },
   { id: 'rust-cream', label: 'Rust', category: 'Earth', bg: '#5E2012', fg: '#FBE6CB' },
   { id: 'pine-gold', label: 'Pine', category: 'Earth', bg: '#112E25', fg: '#EFC97A' },
-  { id: 'clay-obsidian', label: 'Clay', category: 'Earth', bg: '#231614', fg: '#E5A98E' },
-  { id: 'moss-linen', label: 'Moss', category: 'Earth', bg: '#1D2D1E', fg: '#ECE7D5' },
+
+
   { id: 'walnut-honey', label: 'Walnut', category: 'Earth', bg: '#301F14', fg: '#F2C777' },
 
-  // Mono (8)
-  { id: 'obsidian-chalk', label: 'Obsidian', category: 'Mono', bg: '#0D0E12', fg: '#F2F0E8' },
+  // Mono (7)
+
   { id: 'jet-white', label: 'Pure', category: 'Mono', bg: '#08080A', fg: '#FFFFFF' },
   { id: 'charcoal-paper', label: 'Charcoal', category: 'Mono', bg: '#1E2024', fg: '#F4F1EA' },
   { id: 'graphite-frost', label: 'Graphite', category: 'Mono', bg: '#2C2F36', fg: '#EEF2F7' },

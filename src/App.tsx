@@ -28,6 +28,7 @@ import type {
   LyricStyleConfig,
   ThemeId,
   UserPreferences,
+  UserPreset,
 } from './types/studio';
 import { DEFAULT_PREFERENCES, DEFAULT_STYLE_CONFIG, THEMES, createDemoProject } from './data/presets';
 import {
@@ -63,11 +64,15 @@ import { advanceClockTime } from './utils/playbackClock';
 import { styleUsesVideoBackdrop } from './utils/ilhamStyle';
 import {
   auth,
+  deleteCloudPreset,
   deleteCloudProject,
-  listCloudProjects,
+  listenCloudPresets,
   listenCloudProjects,
+  listCloudProjects,
+  loadCloudPresets,
   loadCloudPreferences,
   saveCloudPreferences,
+  saveCloudPreset,
   saveCloudProject,
   signInWithGoogle,
   signOutUser,
@@ -181,6 +186,7 @@ export default function App() {
   const [projects, setProjects] = useState<LyricProject[]>(initialData.list);
   const [activeProjectId, setActiveProjectId] = useState<string>(initialData.active);
   const [preferences, setPreferences] = useState<UserPreferences>(initialData.prefs);
+  const [presets, setPresets] = useState<UserPreset[]>([]);
   const [selectedLineId, setSelectedLineId] = useState<string | null>(initialData.list[0]?.lyrics[0]?.id || null);
   const [importOpen, setImportOpen] = useState(false);
 
@@ -458,15 +464,18 @@ export default function App() {
       setAuthReady(true);
       if (!nextUser) {
         setSyncState('local');
+        setPresets([]);
         return;
       }
 
       setSyncState('saving');
       try {
-        const [cloudPrefs, cloudProjects] = await Promise.all([
+        const [cloudPrefs, cloudProjects, cloudPresets] = await Promise.all([
           loadCloudPreferences(nextUser.uid),
           listCloudProjects(nextUser.uid),
+          loadCloudPresets(nextUser.uid),
         ]);
+        setPresets(cloudPresets);
 
         if (cloudPrefs) {
           lastSavedPrefStampRef.current = String(cloudPrefs.updatedAt || '');
@@ -564,6 +573,21 @@ export default function App() {
     );
     return () => unsub();
   }, [authReady, user, preferences.autoSaveEnabled]);
+
+  // Real-time cloud preset listener while signed in
+  useEffect(() => {
+    if (!authReady || !user) return;
+    const unsub = listenCloudPresets(
+      user.uid,
+      (remotePresets) => {
+        setPresets(remotePresets);
+      },
+      () => {
+        // presets listener errors are non-fatal
+      }
+    );
+    return () => unsub();
+  }, [authReady, user]);
 
   // Debounced cloud auto-save for active project
   const cloudSaveTimerRef = useRef<number | null>(null);
@@ -889,6 +913,111 @@ export default function App() {
     },
     [activeProjectId]
   );
+
+  // ---- Cloud-synced style presets --------------------------------------------------------
+  const presetSaveTimerRef = useRef<number | null>(null);
+  const presetsRef = useRef<UserPreset[]>([]);
+  presetsRef.current = presets;
+
+  const handleSavePreset = useCallback(
+    async (name: string, style: LyricStyleConfig, aspectRatio?: AspectRatio) => {
+      if (!user) {
+        showToast('Sign in with Google to save presets to the cloud.', 'error');
+        return;
+      }
+      const now = Date.now();
+      const next: UserPreset = {
+        id: createSafeId('preset'),
+        ownerId: user.uid,
+        name,
+        style,
+        aspectRatio,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setPresets((prev) => [next, ...prev]);
+      try {
+        const saved = await saveCloudPreset(user.uid, next);
+        setPresets((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+        showToast(`Preset "${saved.name}" saved to cloud`);
+      } catch {
+        showToast('Preset saved locally — sign in to sync to cloud.', 'error');
+      }
+    },
+    [user, showToast]
+  );
+
+  const handleUpdatePreset = useCallback(
+    async (presetId: string, name: string, style: LyricStyleConfig, aspectRatio?: AspectRatio) => {
+      if (!user) {
+        showToast('Sign in with Google to update presets in the cloud.', 'error');
+        return;
+      }
+      const now = Date.now();
+      const existing = presetsRef.current.find((p) => p.id === presetId);
+      const next: UserPreset = {
+        id: presetId,
+        ownerId: user.uid,
+        name,
+        style,
+        aspectRatio,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      setPresets((prev) => prev.map((p) => (p.id === presetId ? next : p)));
+      try {
+        const saved = await saveCloudPreset(user.uid, next);
+        setPresets((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+        showToast(`Preset "${saved.name}" updated`);
+      } catch {
+        showToast('Preset updated locally — sign in to sync to cloud.', 'error');
+      }
+    },
+    [user, showToast]
+  );
+
+  const handleDeletePreset = useCallback(
+    async (presetId: string) => {
+      if (!user) return;
+      setPresets((prev) => prev.filter((p) => p.id !== presetId));
+      try {
+        await deleteCloudPreset(user.uid, presetId);
+        showToast('Preset deleted');
+      } catch {
+        showToast('Preset deleted locally — sync may lag.', 'error');
+      }
+    },
+    [user, showToast]
+  );
+
+  const handleApplyPreset = useCallback(
+    (preset: UserPreset) => {
+      if (!activeProject) return;
+      const nextStyle = { ...preset.style, animationStyle: preset.style.animationStyle || 'kinetic-flip' };
+      updateActiveProject((p) => ({
+        ...p,
+        style: nextStyle,
+        styleSettings: p.styleSettings ?? {},
+        ...(preset.aspectRatio ? { aspectRatio: preset.aspectRatio } : {}),
+        updatedAt: Date.now(),
+      }));
+      showToast(`Applied preset "${preset.name}"`);
+    },
+    [activeProject, updateActiveProject, showToast]
+  );
+
+  // Debounced cloud auto-save for presets (when the local list changes via save/update/delete)
+  useEffect(() => {
+    if (!authReady || !user) return;
+    if (presetSaveTimerRef.current) window.clearTimeout(presetSaveTimerRef.current);
+    presetSaveTimerRef.current = window.setTimeout(async () => {
+      // Presets are saved individually via saveCloudPreset; this effect ensures
+      // the local list is the source of truth. No bulk write needed.
+    }, 500);
+    return () => {
+      if (presetSaveTimerRef.current) window.clearTimeout(presetSaveTimerRef.current);
+    };
+  }, [presets, authReady, user]);
 
   const pushHistory = useCallback((snapshot?: LyricLine[]) => {
     const base = snapshot || activeProject?.lyrics;
@@ -1282,7 +1411,7 @@ export default function App() {
   }, [activeProject, showToast, user, writeLocalProjectsSnapshot]);
 
   const handleRefineWithAi = useCallback(async () => {
-    if (!activeProject || activeProject.lyrics.length === 0) return;
+    if (!activeProject) return;
     setIsRefining(true);
     try {
       const stored = await loadLocalMediaBlob(activeProject.id);
@@ -1312,35 +1441,62 @@ export default function App() {
         }
       }
 
-      const buildRefineForm = () => {
+      const buildTranscribeForm = () => {
         const form = new FormData();
-        form.append('audio', uploadBlob, 'track.wav');
+        const baseName = activeProject.sourceFileName || 'track';
+        const ext = uploadBlob.type.includes('mp3') || uploadBlob.type.includes('mpeg')
+          ? 'mp3'
+          : uploadBlob.type.includes('mp4') || uploadBlob.type.includes('m4a')
+            ? 'm4a'
+            : uploadBlob.type.includes('ogg')
+              ? 'ogg'
+              : uploadBlob.type.includes('webm')
+                ? 'webm'
+                : 'wav';
+        form.append('audio', uploadBlob, `${baseName}.${ext}`);
         form.append('mimeType', uploadBlob.type || 'audio/wav');
         form.append('durationSec', String(activeProject.durationSec));
-        form.append('lyricsText', activeProject.lyrics.map((l) => l.text).join('\n'));
+        form.append('fileName', activeProject.sourceFileName || 'track');
+        if (activeProject.title.trim()) form.append('titleHint', activeProject.title.trim());
+        if (activeProject.artist.trim()) form.append('artistHint', activeProject.artist.trim());
+        if (activeProject.language.trim()) form.append('languageHint', activeProject.language.trim());
+        const existingLyrics = activeProject.lyrics.map((l) => l.text).join('\n');
+        if (existingLyrics.trim()) form.append('existingLyrics', existingLyrics.trim());
         if (energyHintsPayload) form.append('energyHints', energyHintsPayload);
         return form;
       };
 
       let payload: {
         error?: string;
-        result?: { lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> };
+        result?: {
+          title?: string;
+          artist?: string;
+          album?: string;
+          genre?: string;
+          language?: string;
+          mood?: string;
+          bpm?: number;
+          isIdentified?: boolean;
+          lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }>;
+        };
+        lrclib?: unknown;
+        stageUsed?: string;
       } = {};
       let lastErr: unknown;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const resp = await fetch('/api/refine-timing', {
+          const resp = await fetch('/api/transcribe', {
             method: 'POST',
             headers: { Accept: 'application/json' },
-            body: buildRefineForm(),
+            body: buildTranscribeForm(),
           });
           const respCt = (resp.headers.get('content-type') || '').toLowerCase();
           if (respCt.includes('text/html')) {
-            throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
+            throw new Error('Your session returned a web page instead of the transcription API. Please refresh and try again.');
           }
           payload = (await resp.json().catch(() => ({}))) as typeof payload;
-          if (!resp.ok || !payload.result?.lines) {
-            const err = new Error(payload.error || 'Failed to re-sync lyrics.');
+          if (!resp.ok || !payload.result) {
+            const err = new Error(payload.error || 'AI transcription failed.');
             if (isRetryableHttpStatus(resp.status) && attempt < 2) {
               lastErr = err;
               await new Promise((r) => window.setTimeout(r, 900 * (attempt + 1)));
@@ -1361,15 +1517,27 @@ export default function App() {
       }
       if (lastErr) throw lastErr;
       if (!payload.result?.lines) {
-        throw new Error('Failed to re-sync lyrics.');
+        throw new Error('The AI returned no synced lyric lines.');
       }
+      const result = payload.result;
 
       pushHistory();
-      const aligned = normalizeLyricLines(payload.result.lines, activeProject.durationSec);
-      updateActiveProject((p) => ({ ...p, lyrics: aligned }));
-      showToast('Re-synced lyrics with AI precision');
+      const aligned = normalizeLyricLines(result.lines!, activeProject.durationSec);
+      updateActiveProject((p) => {
+        const next = { ...p, lyrics: aligned, updatedAt: Date.now() };
+        // Apply song identity discovered by the AI agent (title / artist / metadata from web search)
+        if (result.title) next.title = result.title;
+        if (result.artist) next.artist = result.artist;
+        if (result.album) next.album = result.album;
+        if (result.genre) next.genre = result.genre;
+        if (result.language) next.language = result.language;
+        if (result.mood) next.mood = result.mood;
+        if (typeof result.bpm === 'number' && result.bpm > 0) next.bpm = result.bpm;
+        return next;
+      });
+      showToast(`AI agent transcribed & synced ${aligned.length} lines${result.isIdentified ? ` · identified: "${result.title}"` : ''}`);
     } catch (err) {
-      showToast(formatFetchErrorMessage(err, 'timing sync service'), 'error');
+      showToast(formatFetchErrorMessage(err, 'AI lyrics agent'), 'error');
     } finally {
       setIsRefining(false);
     }
@@ -1982,6 +2150,7 @@ export default function App() {
       {section === 'settings' && activeProject && (
         <SettingsView
           preferences={preferences}
+          presets={presets}
           currentProjectStyle={activeProject.style}
           user={user}
           onUpdatePreferences={handleUpdatePreferences}
@@ -1997,6 +2166,12 @@ export default function App() {
             setTimeout(() => setDefaultSavedFlash(false), 2000);
             showToast('Saved current lyric styling as default');
           }}
+          onSavePreset={(name, style, aspectRatio) => void handleSavePreset(name, style, aspectRatio)}
+          onUpdatePreset={(presetId, name, style, aspectRatio) =>
+            void handleUpdatePreset(presetId, name, style, aspectRatio)
+          }
+          onDeletePreset={(presetId) => void handleDeletePreset(presetId)}
+          onApplyPreset={(preset) => void handleApplyPreset(preset)}
           onSignIn={() => void handleSignIn()}
           onSignOut={() => void handleSignOut()}
           defaultSavedFlash={defaultSavedFlash}

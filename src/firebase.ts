@@ -25,8 +25,8 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import type { LyricProject, UserPreferences } from './types/studio';
-import { sanitizePreferencesForCloud, sanitizeProjectForCloud } from './utils/lyrics';
+import type { LyricProject, UserPreferences, UserPreset } from './types/studio';
+import { createSafeId, sanitizePreferencesForCloud, sanitizeProjectForCloud } from './utils/lyrics';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -282,6 +282,105 @@ export async function deleteCloudProject(uid: string, projectId: string): Promis
   const path = `users/${uid}/projects/${safeId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'projects', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/* ----------------------------------- Cloud style presets ----------------------------------- */
+
+export async function loadCloudPresets(uid: string): Promise<UserPreset[]> {
+  const path = `users/${uid}/presets`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'presets'),
+      orderBy('updatedAt', 'desc'),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        ...data,
+        id: d.id,
+        createdAt: toMillis(data.createdAt),
+        updatedAt: toMillis(data.updatedAt),
+      } as UserPreset;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export function listenCloudPresets(
+  uid: string,
+  onUpdate: (presets: UserPreset[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = `users/${uid}/presets`;
+  const q = query(
+    collection(db, 'users', uid, 'presets'),
+    orderBy('updatedAt', 'desc'),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          ...data,
+          id: d.id,
+          createdAt: toMillis(data.createdAt),
+          updatedAt: toMillis(data.updatedAt),
+        } as UserPreset;
+      });
+      onUpdate(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) onError(wrapped);
+      }
+    }
+  );
+}
+
+export async function saveCloudPreset(uid: string, preset: Omit<UserPreset, 'id' | 'ownerId' | 'updatedAt'> & { id?: string; createdAt?: number }): Promise<UserPreset> {
+  const now = Date.now();
+  const presetId = preset.id || createSafeId('preset');
+  const path = `users/${uid}/presets/${presetId}`;
+  const ref = doc(db, 'users', uid, 'presets', presetId);
+  const payload: UserPreset = {
+    id: presetId,
+    ownerId: uid,
+    name: String(preset.name || 'Untitled Preset').slice(0, 120),
+    style: preset.style,
+    aspectRatio: preset.aspectRatio,
+    createdAt: preset.createdAt ?? now,
+    updatedAt: now,
+  };
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, { ...payload, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    } else {
+      await updateDoc(ref, { ...payload, updatedAt: serverTimestamp() });
+    }
+    return payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function deleteCloudPreset(uid: string, presetId: string): Promise<void> {
+  const safeId = presetId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `users/${uid}/presets/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'presets', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

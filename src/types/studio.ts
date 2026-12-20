@@ -283,6 +283,16 @@ export interface UserPreferences {
   updatedAt: number;
 }
 
+export interface UserPreset {
+  id: string;
+  ownerId: string;
+  name: string;
+  style: LyricStyleConfig;
+  aspectRatio?: AspectRatio;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export type AppSection = 'studio' | 'projects' | 'settings' | 'export';
 
 export type LeftInspectorTab = 'lyrics' | 'style' | 'track';

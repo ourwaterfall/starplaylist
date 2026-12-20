@@ -270,7 +270,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   const animStyle = style.animationStyle || 'kinetic-flip';
   const lineIdx = active.lineIndex >= 0 ? active.lineIndex : 0;
   const isKinetic = animStyle === 'kinetic-flip';
-  const isBigWordLine = isKinetic && Boolean(active.line) && lineIdx % 2 === 1;
+  // Primo v2 shows one line at a time: always a verse line, no alternating big-word punch lines.
+  const isBigWordLine = false;
 
   // Separate Auto-Invert: flips Color A <-> Color B on each word or line when enabled
   let isInverted = false;
