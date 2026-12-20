@@ -99,6 +99,11 @@ export function ilhamV2AccentRow(rowCount: number, row: number, wordsInRow: numb
   return wordsInRow <= 2;
 }
 
+/** Zoom slider 0..100 as a multiple of the reference amount (50 = 1, 0 = still). */
+export function ilhamV2ZoomK(amount: number): number {
+  return Math.max(0, Math.min(100, Number.isFinite(amount) ? amount : 0)) / 50;
+}
+
 /**
  * Zoom of the whole composition `age` s into the phrase for Zoom 0..100 (50 = reference): an
  * eased push-in of ~22 % over ~1.2 s, then a slow creep; on a flash phrase, the cut to white comes

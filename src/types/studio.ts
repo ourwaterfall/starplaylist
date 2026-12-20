@@ -254,6 +254,11 @@ export interface IlhamFxSettings {
    * flowerCount, flowerWarp, flowerSide) are ignored when they load.
    */
   bounce: number;
+  /**
+   * Settings revision (2 = lyrics still by default). Saves without it come from before
+   * 2026-12-20; their untouched motion sliders migrate to the still defaults.
+   */
+  motionRev?: number;
 }
 
 /**

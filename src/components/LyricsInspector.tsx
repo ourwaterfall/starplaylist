@@ -1719,8 +1719,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     {fxSlider('Text expand', 'expand', 0, 100)}
                     {fxSlider('Bounce, sway & tilt', 'bounce', 0, 100)}
                     {fxSlider('Bounce speed', 'speed', 50, 200, '%')}
-                    {fxSlider('Zoom in / out', 'zoom', 0, 100)}
+                    {fxSlider('Zoom in / out (text grows each line)', 'zoom', 0, 100)}
                     {fxSlider('Whole-video wave warp', 'warp', 0, 100)}
+                    <p className="text-[10.5px] leading-snug text-[var(--text-muted)]" data-testid="il2-still-hint">
+                      At 0 (the default) the lyrics stay completely still and the same size; raise these to add motion.
+                    </p>
                     {fxSlider('Matrix glitch HUD', 'hud', 0, 100)}
                     <div className="space-y-1" key="invertEvery">
                       <div className="flex justify-between text-[11px]">

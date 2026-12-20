@@ -26,6 +26,9 @@ import {
   RIRI_V2_DEFAULTS,
   ILHAM_V2_NEW_DEFAULTS,
   ILHAM_V2_DEFAULTS,
+  ilhamV2TextMotion,
+  migrateStillMotion,
+  FX_MOTION_REV,
   isIlhamFxStyle,
   ridgeDisplacement,
   ridgedFbm,
@@ -223,7 +226,7 @@ test('float / sway: measured bob, drift and tilt, smooth, 0 = still', () => {
   assert.ok(Math.abs(V1_FLOAT.x.period - V1_FLOAT.y.period) > 0.1 && V1_FLOAT.rot.period > V1_FLOAT.y.period * 2);
   // amount scales linearly
   assert.ok(Math.abs(v1FloatPose(1.3, 100).dy - 2 * v1FloatPose(1.3, 50).dy) < 1e-12);
-  assert.equal(ILHAM_V1_GLOW_DEFAULTS.float, 50);
+  assert.equal(ILHAM_V1_GLOW_DEFAULTS.float, 0, 'ilham v1 glow is still by default (slider 50 = reference)');
   assert.equal(ILHAM_V2_DEFAULTS.float, 0);
 });
 
@@ -264,8 +267,8 @@ test('old projects saved with flower settings still load (flower keys ignored)',
   });
   assert.equal(s.hud, 40);
   for (const k of ['flower', 'flowerSize', 'flowerCount', 'flowerWarp', 'flowerSide']) assert.equal(k in s, false, k);
-  assert.equal(s.bounce, ILHAM_V2_NEW_DEFAULTS.bounce, 'old saves get the bounce back');
-  assert.equal(ILHAM_V2_NEW_DEFAULTS.bounce, 60);
+  assert.equal(s.bounce, ILHAM_V2_NEW_DEFAULTS.bounce, 'old saves get the default bounce');
+  assert.equal(ILHAM_V2_NEW_DEFAULTS.bounce, 0, 'ilham v2 lyrics are still by default');
   assert.equal(ILHAM_V2_NEW_DEFAULTS.fadeOut, 0.3, 'text fade-out default 0.3 s');
 });
 
@@ -580,4 +583,55 @@ test('ilham v2: leftover settings from the old flower style or the first rebuild
   assert.equal(first.fractal.enabled, true, 'ridges back on');
   const off = ilhamFxSettings({ animationStyle: 'ilham-v2', ilhamFx: { hud: 40, fractal: { ...ILHAM_V2_NEW_DEFAULTS.fractal, enabled: false } } as never });
   assert.equal(off.fractal.enabled, false, 'a deliberate off stays off');
+});
+
+test('ilham v2 still by default: every text transform is the identity at all times', () => {
+  const d = ilhamFxSettings({ animationStyle: 'ilham-v2' });
+  assert.equal(d.bounce, 0);
+  assert.equal(d.zoom, 0);
+  assert.equal(d.warp, 0);
+  assert.equal(d.expand, 0);
+  const still = { tx: 0, ty: 0, rotX: 0, rotY: 0, rotZ: 0, scale: 1 };
+  for (let t = 0; t < 30; t += 1 / 30) {
+    for (const age of [0, 0.1, 0.35, 1, 2.5, 6]) {
+      for (const flash of [false, true]) {
+        const m = ilhamV2TextMotion(d, t, age, flash);
+        assert.equal(m.zoom, 1, `zoom at t=${t} age=${age}`);
+        assert.equal(m.bigCreep, 1, `big copy creep at t=${t} age=${age}`);
+        assert.equal(m.tracking, ILHAM_V2_TRACK.base, `letter spacing at t=${t} age=${age}`);
+        assert.deepEqual(m.pose, still, `bounce pose at t=${t}`);
+        assert.equal(m.warp, 0);
+      }
+    }
+  }
+  // the motion is still there on the sliders
+  const moving = ilhamV2TextMotion({ ...d, bounce: 60, zoom: 50, expand: 50, warp: 50 }, 3, 1.5);
+  assert.ok(moving.zoom > 1 && moving.bigCreep > 1 && moving.tracking > ILHAM_V2_TRACK.base && moving.pose.ty !== 0 && moving.warp === 50);
+});
+
+test('ilham v1 glow still by default: float pose is the identity', () => {
+  const d = ilhamFxSettings({ animationStyle: 'ilham-v1-glow' });
+  for (let t = 0; t < 30; t += 1 / 30) assert.deepEqual(v1FloatPose(t, d.float), { dx: 0, dy: 0, rot: 0 });
+});
+
+test('still-motion migration: untouched old motion moves to still, picked values and new saves are kept', () => {
+  // saved before rev 2 with the old defaults (the inspector saves the whole set on any edit)
+  const old = ilhamFxSettings({ animationStyle: 'ilham-v2', ilhamFx: { hud: 60, glow: 80, bounce: 60, zoom: 50, warp: 50, expand: 50, speed: 100 } as never });
+  assert.deepEqual([old.bounce, old.zoom, old.warp, old.expand, old.glow], [0, 0, 0, 0, 80]);
+  assert.equal(old.motionRev, FX_MOTION_REV);
+  // values the user picked before rev 2 are theirs
+  const picked = ilhamFxSettings({ animationStyle: 'ilham-v2', ilhamFx: { hud: 60, bounce: 85, zoom: 20, warp: 50 } as never });
+  assert.deepEqual([picked.bounce, picked.zoom, picked.warp], [85, 20, 0]);
+  // from rev 2 on, even the old default values are a choice
+  const chosen = ilhamFxSettings({ animationStyle: 'ilham-v2', ilhamFx: { hud: 60, bounce: 60, zoom: 50, motionRev: FX_MOTION_REV } as never });
+  assert.deepEqual([chosen.bounce, chosen.zoom], [60, 50]);
+  // ilham v1 glow float
+  assert.equal(ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { float: 50, glow: 70 } as never }).float, 0);
+  assert.equal(ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { float: 70 } as never }).float, 70);
+  assert.equal(ilhamFxSettings({ animationStyle: 'ilham-v1-glow', ilhamFx: { float: 50, motionRev: 2 } as never }).float, 50);
+  // other styles untouched
+  assert.deepEqual(migrateStillMotion({ expand: 50 } as never, 'riri-v2'), { expand: 50 });
+  // Reset this style (the preset's ilhamFx) is still
+  const reset = ilhamFxSettings({ animationStyle: 'ilham-v2', ilhamFx: { accentColor: '#FF2B2B' } });
+  assert.deepEqual([reset.bounce, reset.zoom, reset.warp, reset.expand], [0, 0, 0, 0]);
 });
