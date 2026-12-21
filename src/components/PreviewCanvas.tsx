@@ -108,6 +108,10 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       document.fonts.load('900 96px "Dhan Soft"'),
       document.fonts.load('600 48px "Dhan Sans"'),
       document.fonts.load('700 48px "Dhan Sans"'),
+      document.fonts.load('500 48px "Dhan Sans"'),
+      document.fonts.load('400 96px "Dhan Flare Alt"'),
+      document.fonts.load('600 48px "Dhan Inter"'),
+      document.fonts.load('700 48px "Dhan Inter"'),
     ]).then(() => {
       if (active) dirtyRef.current = true;
     });
