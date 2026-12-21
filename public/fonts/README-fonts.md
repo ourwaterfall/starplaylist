@@ -68,3 +68,9 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
   the red handwritten word in the kenn reference ("Scared" over SCARED).
 - Licence: SIL Open Font License 1.1 (see `Allison-OFL.txt`).
 - Source: https://github.com/google/fonts/tree/main/ofl/allison
+
+## dhan lyrics v1 faces
+
+- `Chonburi-Regular.woff` (family `Dhan Flare`): Latin subset of Chonburi from google/fonts, drawn squeezed to ~56 % width for the reference's condensed flared serif. SIL OFL 1.1 (`Chonburi-OFL.txt`).
+- `Fraunces-SoftBlack.woff` (family `Dhan Soft`): a static instance of Fraunces (wght 900, SOFT 100, WONK 0, opsz 72), Latin subset. SIL OFL 1.1 (`Fraunces-OFL.txt`).
+- `Inter-SemiBold.woff` / `Inter-Bold.woff` (family `Dhan Sans`, 600 / 700): static instances of Inter, Latin subset. SIL OFL 1.1 (`Inter-OFL.txt`).

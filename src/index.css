@@ -327,6 +327,41 @@ input[type="range"].studio-slider::-moz-range-thumb {
 }
 
 @font-face {
+  /* dhan lyrics v1 giant words: Chonburi (SIL OFL), drawn condensed */
+  font-family: 'Dhan Flare';
+  src: url('/fonts/Chonburi-Regular.woff') format('woff');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* dhan lyrics v1 stack: Fraunces 900, soft (SIL OFL) */
+  font-family: 'Dhan Soft';
+  src: url('/fonts/Fraunces-SoftBlack.woff') format('woff');
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* dhan lyrics v1 lines: Inter (SIL OFL) */
+  font-family: 'Dhan Sans';
+  src: url('/fonts/Inter-SemiBold.woff') format('woff');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Dhan Sans';
+  src: url('/fonts/Inter-Bold.woff') format('woff');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   /* kenn v1 giant words (SIL OFL) */
   font-family: 'League Gothic';
   src: local('League Gothic'), local('LeagueGothic-Regular'), url('/fonts/LeagueGothic-Regular.woff2') format('woff2');
