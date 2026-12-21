@@ -145,8 +145,11 @@ export interface NatlusSettings {
 
 export type NatEntryMode = 'strobe' | 'slide' | 'fade';
 
-/** v2: per-word motion; v1 saves with the old fade defaults (220 / 250 ms) move to the new ones. */
-export const NATLUS_VERSION = 2;
+/** v2: per-word motion; v1 saves with the old fade defaults (220 / 250 ms) move to the new ones.
+ * v3 (re-matched to 1000032784 / 1000032785): no strobe flash (words ease in with a short fade and a
+ * smooth slide), tighter clusters that never touch, more size contrast, a little faster glide, no
+ * flicker; untouched v2 saves move to these defaults. */
+export const NATLUS_VERSION = 3;
 
 export const NATLUS_DEFAULTS: NatlusSettings = {
   v: NATLUS_VERSION,
@@ -161,19 +164,19 @@ export const NATLUS_DEFAULTS: NatlusSettings = {
   echo: true,
   echoBlur: 100,
   echoStrength: 75,
-  drift: 100,
-  lean: 70,
-  entry: 'strobe',
+  drift: 120,
+  lean: 60,
+  entry: 'slide',
   syllables: true,
   flipLeadMs: 50,
-  fadeMs: 180,
+  fadeMs: 160,
   outMs: 0,
   dots: true,
   gapMin: 1.5,
   gapFlipSec: 1.25,
-  softness: 30,
-  flicker: 25,
-  grain: 10,
+  softness: 20,
+  flicker: 0,
+  grain: 6,
   wmText: '@natlusmd',
   wmChance: 50,
   wmSize: 100,
@@ -198,6 +201,9 @@ export function natlusSettings(style: Pick<LyricStyleConfig, 'natlus'> | null | 
   const old = typeof r.v === 'number' && r.v < 2;
   // a v1 save that still holds the v1 defaults gets the measured v2 motion
   const v1Default = (key: string, oldDefault: number) => old && (r[key] === undefined || r[key] === oldDefault);
+  // a v1 / v2 save that still holds the v2 defaults gets the v3 look (no strobe flash, no flicker)
+  const preV3 = typeof r.v !== 'number' || r.v < 3;
+  const v2Default = (key: string, oldDefault: unknown) => preV3 && (r[key] === undefined || r[key] === oldDefault);
   const palette = typeof r.palette === 'string' && (r.palette === 'custom' || NATLUS_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
   return {
     v: NATLUS_VERSION,
@@ -212,19 +218,19 @@ export function natlusSettings(style: Pick<LyricStyleConfig, 'natlus'> | null | 
     echo: bool(r.echo, D.echo),
     echoBlur: num(r.echoBlur, 0, 300, D.echoBlur),
     echoStrength: num(r.echoStrength, 0, 100, D.echoStrength),
-    drift: num(r.drift, 0, 300, D.drift),
-    lean: num(r.lean, 0, 100, D.lean),
-    entry: (['strobe', 'slide', 'fade'] as const).includes(r.entry as NatEntryMode) ? (r.entry as NatEntryMode) : D.entry,
+    drift: v2Default('drift', 100) ? D.drift : num(r.drift, 0, 300, D.drift),
+    lean: v2Default('lean', 70) ? D.lean : num(r.lean, 0, 100, D.lean),
+    entry: v2Default('entry', 'strobe') ? D.entry : (['strobe', 'slide', 'fade'] as const).includes(r.entry as NatEntryMode) ? (r.entry as NatEntryMode) : D.entry,
     syllables: bool(r.syllables, D.syllables),
     flipLeadMs: num(r.flipLeadMs, 0, 500, D.flipLeadMs),
-    fadeMs: v1Default('fadeMs', 220) ? D.fadeMs : num(r.fadeMs, 0, 1500, D.fadeMs),
+    fadeMs: v1Default('fadeMs', 220) || v2Default('fadeMs', 180) ? D.fadeMs : num(r.fadeMs, 0, 1500, D.fadeMs),
     outMs: v1Default('outMs', 250) ? D.outMs : num(r.outMs, 0, 1500, D.outMs),
     dots: bool(r.dots, D.dots),
     gapMin: num(r.gapMin, 0.3, 10, D.gapMin),
     gapFlipSec: num(r.gapFlipSec, 0, 10, D.gapFlipSec),
-    softness: num(r.softness, 0, 100, D.softness),
-    flicker: num(r.flicker, 0, 100, D.flicker),
-    grain: num(r.grain, 0, 100, D.grain),
+    softness: v2Default('softness', 30) ? D.softness : num(r.softness, 0, 100, D.softness),
+    flicker: v2Default('flicker', 25) ? D.flicker : num(r.flicker, 0, 100, D.flicker),
+    grain: v2Default('grain', 10) ? D.grain : num(r.grain, 0, 100, D.grain),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
     wmChance: num(r.wmChance, 0, 100, D.wmChance),
     wmSize: num(r.wmSize, 40, 250, D.wmSize),
@@ -450,17 +456,16 @@ export function natWordMotions(seed: number, line: number, rows: number[], drift
   const together = hash01(seed, line, 618) < 0.45;
   const firstSign = hash01(seed, line * 31, 613) < 0.5 ? -1 : 1;
   rows.forEach((count, ri) => {
-    const rowSign = together ? firstSign : hash01(seed, line * 31 + ri, 613) < 0.5 ? -1 : 1;
-    // alternate rows lean towards opposite signs (rows pull apart)
-    const sign = together || ri % 2 === 0 ? rowSign : hash01(seed, line * 31 + ri, 614) < 0.7 ? -rowSign : rowSign;
+    // v3: a row always moves as one piece (a word running into its neighbour read as text touching);
+    // sideways rows alternate direction so the cluster pulls apart, vertical ones split up / down
+    let sign: number;
+    if (together) sign = firstSign;
+    else if (horiz) sign = ri % 2 === 0 ? firstSign : -firstSign;
+    else sign = rows.length === 1 ? firstSign : ri < rows.length / 2 ? -1 : 1;
+    const rowK = 0.9 + 0.2 * hash01(seed, line * 31 + ri, 616);
     for (let k = 0; k < count; k++, wi++) {
-      const r = hash01(seed, line * 97 + wi, 615);
-      let ax = horiz;
-      let sg = sign;
-      if (!together && r < 0.1) sg = -sg;
-      else if (!together && r < 0.2) ax = !ax;
-      const speed = NAT_GLIDE * (drift / 100) * phraseK * (0.9 + 0.2 * hash01(seed, line * 97 + wi, 616));
-      out.push({ ux: ax ? sg : 0, uy: ax ? 0 : sg, speed, strobe: Math.floor(hash01(seed, line * 97 + wi, 617) * NAT_STROBES.length) });
+      const speed = NAT_GLIDE * (drift / 100) * phraseK * rowK;
+      out.push({ ux: horiz ? sign : 0, uy: horiz ? 0 : sign, speed, strobe: Math.floor(hash01(seed, line * 97 + wi, 617) * NAT_STROBES.length) });
     }
   });
   return out;
@@ -478,6 +483,18 @@ export function entryOffset(extent720: number, age: number, amount: number): num
   if (age < 0) return 0;
   const e = (NAT_SLIDE_PX + NAT_SLIDE_EXT * extent720) * amount;
   return -e * Math.exp(-age / NAT_SLIDE_TAU);
+}
+
+/** Smooth entry (v3): the word slides this far (px at 720 p at Movement 100) with an ease-out over NAT_SMOOTH_SEC. */
+export const NAT_SMOOTH_PX = 22;
+export const NAT_SMOOTH_SEC = 0.34;
+
+/** Smooth entry slide offset (px at 720 p along the word's direction, negative = still behind). */
+export function smoothEntryOffset(age: number, amount: number): number {
+  if (age < 0) return 0;
+  const k = clamp01(age / NAT_SMOOTH_SEC);
+  // quintic ease-out: fast start, long soft landing (no visible stop)
+  return -NAT_SMOOTH_PX * amount * (1 - k) ** 4;
 }
 
 /** Entry opacity at `age` s for an entry mode (strobe uses the word's pattern). */
@@ -543,6 +560,8 @@ export interface NatLayout {
   by: number;
   /** Word index the watermark appears with (or -1). */
   wmWith: number;
+  /** Word whose motion the watermark follows (or -1). */
+  wmAnchor: number;
   /** Rows (word counts) the cluster was laid out in. */
   rows: number[];
 }
@@ -557,13 +576,14 @@ export function natWordScale(text: string, seed: number, line: number, i: number
   const bare = text.toLowerCase().replace(/[’`]/g, "'").replace(/[^\p{L}\p{N}']/gu, '');
   const letters = Array.from(bare.replace(/'/g, '')).length;
   const j = hash01(seed, line * 37 + i, 701);
-  if (bare === 'i') return 0.62 + 0.1 * j;
-  if (SMALL.has(bare)) return 0.36 + 0.14 * j;
-  let f = 0.98 - 0.06 * Math.max(0, letters - 4);
-  f = Math.min(1, Math.max(0.55, f));
-  f *= 0.8 + 0.22 * j;
-  if (isLast) f *= 1.06;
-  return Math.min(1.05, Math.max(0.5, f));
+  // v3: stronger contrast (1000032784: "from" / "trust" ~2.5x "away" / "no" / "the")
+  if (bare === 'i') return 0.5 + 0.12 * j;
+  if (SMALL.has(bare)) return 0.3 + 0.16 * j;
+  let f = 1.0 - 0.05 * Math.max(0, letters - 4);
+  f = Math.min(1, Math.max(0.58, f));
+  f *= 0.7 + 0.42 * j;
+  if (isLast) f *= 1.12;
+  return Math.min(1.12, Math.max(0.48, f));
 }
 
 /** How the words of a phrase break into rows (seeded): 2 words per row mostly, tight blocks. */
@@ -594,11 +614,13 @@ function hasDesc(text: string): boolean {
   return /[gjpqy,;]/.test(text);
 }
 
-function overlap(a: NatBox, b: NatBox, inset: number): boolean {
-  const ax0 = a.x + inset * a.px;
-  const ax1 = a.x + a.w - inset * a.px;
-  const ay0 = a.y - a.asc + inset * a.px;
-  const ay1 = a.y + a.desc - inset * a.px;
+/** Boxes closer than `inset` x the smaller size (negative inset = required clearance) overlap. */
+export function overlap(a: NatBox, b: NatBox, inset: number): boolean {
+  const pxs = Math.min(a.px, b.px);
+  const ax0 = a.x + inset * pxs;
+  const ax1 = a.x + a.w - inset * pxs;
+  const ay0 = a.y - a.asc + inset * pxs;
+  const ay1 = a.y + a.desc - inset * pxs;
   const bx0 = b.x;
   const bx1 = b.x + b.w;
   const by0 = b.y - b.asc;
@@ -639,74 +661,74 @@ export function layoutCluster(
     return { x0, x1, y0, y1 };
   };
   // short phrases are set bigger ("didn't we?" ~1.3x, a lone word ~1.4x)
-  const boost = words.length <= 1 ? 1.4 : words.length === 2 ? 1.3 : words.length === 3 ? 1.1 : 1;
+  const boost = words.length <= 1 ? 1.4 : words.length === 2 ? 1.3 : words.length === 3 ? 1.12 : 1;
   const sizes = words.map((text, i) => big * boost * natWordScale(text, s.seed, line, i, i === words.length - 1 && words.length > 1));
   const rows = natRows(words.length, s.seed, line);
+  const spK = Math.max(0.6, Math.min(1.6, sp));
   let wi = 0;
-  let prevBase = 0;
-  let prevDesc = 0;
+  let prevBottom = 0;
   let prevCx = 0;
   rows.forEach((count, ri) => {
     const row: NatBox[] = [];
     for (let k = 0; k < count; k++, wi++) row.push(mk(wi, words[wi], sizes[wi], ri));
     const rowBig = Math.max(...row.map((b) => b.px));
     const rowAsc = Math.max(...row.map((b) => b.asc));
-    // words side by side; small words ride higher (or a little lower) than the big ones
+    // words side by side, tight (v3: the reference sets them about a thin space apart); small words
+    // ride up like a superscript (or sit a touch low), tucked against their big neighbour
     let x = 0;
     row.forEach((b, k) => {
       const h = hash01(s.seed, line * 53 + b.word, 712);
-      if (k > 0) x += (0.06 + 0.22 * h) * Math.min(b.px, row[k - 1].px) * sp;
+      if (k > 0) {
+        const pair = Math.min(b.px, row[k - 1].px);
+        const tucked = pair < rowBig * 0.7;
+        x += (tucked ? 0.1 + 0.06 * h : 0.14 + 0.1 * h) * pair * spK;
+      }
       b.x = x;
       x += b.w;
       if (b.px < rowBig * 0.7) {
         const up = hash01(s.seed, line * 53 + b.word, 713);
-        b.y = up < 0.7 ? -(0.12 + 0.3 * up) * rowAsc : (0.04 + 0.1 * up) * rowAsc;
+        b.y = up < 0.68 ? -(0.2 + 0.32 * up) * rowAsc : (0.02 + 0.08 * up) * rowAsc;
       } else b.y = 0;
     });
     const rowW = x;
-    const base = ri === 0 ? 0 : prevBase + prevDesc + rowAsc * (0.86 + 0.1 * hash01(s.seed, line * 53 + ri, 714)) * Math.max(0.7, Math.min(1.3, sp));
-    const cx = ri === 0 ? 0 : prevCx + (hash01(s.seed, line * 53 + ri, 715) - 0.5) * 0.5 * rowW * sp;
+    // the row's own height band (relative to its baseline)
+    const top = Math.min(...row.map((b) => b.y - b.asc));
+    const bottom = Math.max(...row.map((b) => b.y + b.desc));
+    // rows sit right under each other but never touch: a clear gap of 5-9 % of the row's big size
+    const base = ri === 0 ? 0 : prevBottom - top + (0.05 + 0.04 * hash01(s.seed, line * 53 + ri, 714)) * rowBig * spK;
+    const cx = ri === 0 ? 0 : prevCx + (hash01(s.seed, line * 53 + ri, 715) - 0.5) * 0.45 * rowW * spK;
     for (const b of row) {
       b.x += cx - rowW / 2;
       b.y += base;
-    }
-    // never on top of an earlier word: slide right, then down
-    for (const b of row) {
-      for (let k = 0; k < 14 && boxes.some((o) => overlap(b, o, 0.05)); k++) {
-        if (k < 8) b.x += Math.max(3, 0.12 * b.px);
-        else b.y += Math.max(3, 0.15 * b.asc);
-      }
       boxes.push(b);
     }
-    prevBase = base;
-    prevDesc = Math.max(...row.map((b) => b.y - base + b.desc));
+    prevBottom = base + bottom;
     prevCx = cx;
   });
-  // watermark: a small handle next to the cluster on some phrases
+  // watermark: a small handle at the end of one row (it moves with that row, so it never runs into a word)
   let wmWith = -1;
+  let wmAnchor = -1;
   const wm = s.wmText.trim();
   if (wm && boxes.length && hash01(s.seed, line, 721) * 100 < s.wmChance) {
     const px = NAT_WM * u * (s.wmSize / 100);
-    const b = mk(-1, wm, px);
-    const anchorRow = boxes[Math.min(boxes.length - 1, Math.floor(hash01(s.seed, line, 722) * boxes.length))].row;
-    b.row = anchorRow;
+    const ends: NatBox[] = [];
+    let acc = 0;
+    for (const r of rows) {
+      acc += r;
+      ends.push(boxes[acc - 1]);
+    }
+    const anchor = ends[Math.min(ends.length - 1, Math.floor(hash01(s.seed, line, 722) * ends.length))];
+    const b = mk(-1, wm, px, anchor.row);
     b.asc = px * NAT_ASC;
     b.desc = px * NAT_DESC;
-    const anchor = boxes[Math.min(boxes.length - 1, Math.floor(hash01(s.seed, line, 722) * boxes.length))];
-    const where = hash01(s.seed, line, 723);
-    if (where < 0.5) {
-      b.x = anchor.x + anchor.w + 0.15 * anchor.px;
-      b.y = anchor.y - anchor.asc * 0.25;
-    } else if (where < 0.8) {
-      b.x = anchor.x + anchor.w * 0.2;
-      b.y = anchor.y + anchor.desc + b.asc + 0.1 * anchor.px;
-    } else {
-      b.x = anchor.x - b.w - 0.2 * anchor.px;
-      b.y = anchor.y;
-    }
-    for (let k = 0; k < 10 && boxes.some((o) => overlap(b, o, 0)); k++) b.y += b.asc;
+    const right = hash01(s.seed, line, 723) < 0.75;
+    b.x = right ? anchor.x + anchor.w + 0.22 * anchor.px : boxes.filter((o) => o.row === anchor.row)[0].x - b.w - 0.22 * anchor.px;
+    b.y = anchor.y - anchor.asc * (0.15 + 0.3 * hash01(s.seed, line, 724));
+    for (let k = 0; k < 12 && boxes.some((o) => overlap(b, o, -0.08)); k++) b.x += right ? 0.2 * anchor.px : -0.2 * anchor.px;
     boxes.push(b);
-    wmWith = Math.min(1, words.length - 1);
+    // it shows up with its anchor word (or the phrase's second word, whichever comes later)
+    wmWith = Math.max(Math.min(1, words.length - 1), anchor.word);
+    wmAnchor = anchor.word;
   }
   const bb = bbox();
   const bw = bb.x1 - bb.x0;
@@ -720,6 +742,7 @@ export function layoutCluster(
     bx: (bb.x0 + bb.x1) / 2,
     by: (bb.y0 + bb.y1) / 2,
     wmWith,
+    wmAnchor,
     rows,
   };
 }

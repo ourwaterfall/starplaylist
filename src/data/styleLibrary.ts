@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'ourplaylist' | 'ilham' | 'riri';
 
 export interface StyleLibraryEntry {
   id: LyricAnimationStyle;
@@ -78,8 +78,8 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         id: 'kenn-v1',
         version: 'v1',
         description:
-          'Navy / ice-blue colours flipping every word, grotesk lines typing on, giant League Gothic words with echo, build, outline and split, smear cuts and rain on glass.',
-        tags: ['poster', 'giant words', 'two colour', 'rain'],
+          'Navy / ice-blue colours flipping every word, lines typing on or one word at a time, giant League Gothic words with echo, build, outline fill and split, red script and faint giant ghost words behind.',
+        tags: ['poster', 'giant words', 'two colour', 'outline'],
       },
     ],
   },
@@ -95,6 +95,21 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Arial Narrow words fade in one by one in loose clusters; the background flips colour every phrase on a slowly drifting plane with blurred echoes at the edges.',
         tags: ['floating', 'clusters', 'two colour', 'minimal'],
+      },
+    ],
+  },
+  {
+    id: 'evxlyrics',
+    name: 'evxlyrics',
+    tagline: 'Tight bold word clusters on a turned 3D plane',
+    exampleId: 'drift',
+    styles: [
+      {
+        id: 'evxlyrics-v1',
+        version: 'v1',
+        description:
+          'Bold condensed words pack into a tight block word by word (big and small, tucked together, never touching); the block glides to stay centred on a slowly turning 3D plane, with blurred echoes and a vignette.',
+        tags: ['clusters', '3d tilt', 'two colour', 'bold'],
       },
     ],
   },

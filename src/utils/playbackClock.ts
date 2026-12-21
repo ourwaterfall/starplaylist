@@ -87,3 +87,47 @@ export function sampleWaveformEnergy(
   const v1 = clamp(Number(peaks[i1]) || 0, 0, 1);
   return v0 + (v1 - v0) * frac;
 }
+
+/**
+ * Smooth playhead for the live preview. `audio.currentTime` only advances in coarse steps on many
+ * phones (Android Chrome: every ~20-60 ms, irregularly), so motion that reads it directly stutters:
+ * a word gliding at a constant speed jumps, stops, jumps. This keeps a wall-clock anchor and predicts
+ * the time between audio samples; small disagreements with the audio are folded in gently (no visible
+ * jump), big ones (a seek, a stall) re-anchor at once. Pure: the caller keeps the returned clock.
+ */
+export interface SmoothClock {
+  anchorT: number;
+  anchorMs: number;
+  lastOut: number;
+}
+
+export function smoothAudioTime(
+  clock: SmoothClock | null,
+  sampleT: number,
+  sampleChanged: boolean,
+  nowMs: number,
+  rate = 1
+): { clock: SmoothClock; t: number } {
+  const r = Number.isFinite(rate) && rate > 0 ? rate : 1;
+  if (!clock || !Number.isFinite(clock.anchorT)) {
+    const c = { anchorT: sampleT, anchorMs: nowMs, lastOut: sampleT };
+    return { clock: c, t: sampleT };
+  }
+  let { anchorT, anchorMs } = clock;
+  let predicted = anchorT + ((nowMs - anchorMs) / 1000) * r;
+  if (sampleChanged) {
+    const err = sampleT - predicted;
+    if (Math.abs(err) > 0.15) {
+      // seek / long stall: jump straight to the audio
+      return { clock: { anchorT: sampleT, anchorMs: nowMs, lastOut: sampleT }, t: sampleT };
+    }
+    // fold a tenth of the error in per sample: drift is corrected within ~1 s, invisibly
+    anchorT += err * 0.1;
+    predicted += err * 0.1;
+  }
+  // never run far ahead of an audio clock that stopped advancing (buffering)
+  let t = Math.min(predicted, sampleT + 0.12);
+  // never step backwards while playing (that reads as a twitch)
+  t = Math.max(clock.lastOut, t);
+  return { clock: { anchorT, anchorMs, lastOut: t }, t };
+}

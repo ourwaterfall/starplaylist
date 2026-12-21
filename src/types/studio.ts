@@ -2,6 +2,7 @@ import type { FractalRidgesSettings } from '../utils/fractalRidges';
 import type { OurplaylistSettings } from '../utils/ourplaylistStyle';
 import type { KennSettings } from '../utils/kennStyle';
 import type { NatlusSettings } from '../utils/natlusStyle';
+import type { EvxSettings } from '../utils/evxStyle';
 export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
@@ -51,7 +52,8 @@ export type LyricAnimationStyle =
   | 'riri-v2'
   | 'ourplaylist-v1'
   | 'kenn-v1'
-  | 'natlusmd-v1';
+  | 'natlusmd-v1'
+  | 'evxlyrics-v1';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -398,6 +400,8 @@ export interface LyricStyleConfig {
   kenn?: Partial<KennSettings>;
   /** natlusmd v1 settings (nested in ONE field for the Firestore 80-key cap; see natlusStyle.ts). */
   natlus?: Partial<NatlusSettings>;
+  /** evxlyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see evxStyle.ts). */
+  evx?: Partial<EvxSettings>;
 }
 
 export interface LyricProject {
@@ -446,6 +450,23 @@ export interface SavedStylePreset {
   styleId: LyricAnimationStyle;
   aspectRatio: AspectRatio;
   style: LyricStyleConfig;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A preset someone uploaded to the community library (top-level `communityPresets`, read by every account). */
+export interface CommunityPreset {
+  id: string;
+  ownerId: string;
+  ownerName?: string;
+  name: string;
+  /** Optional note from the uploader (at most 140 characters). */
+  description?: string;
+  styleId: LyricAnimationStyle;
+  aspectRatio: AspectRatio;
+  style: LyricStyleConfig;
+  /** The uploader's own saved preset this came from (re-uploading it updates this entry). */
+  sourcePresetId?: string;
   createdAt: number;
   updatedAt: number;
 }

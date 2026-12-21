@@ -83,9 +83,9 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
             onChange={(e) => set({ entry: e.target.value as NatEntryMode })}
             className="w-full h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
           >
-            <option value="strobe">Strobe + slide (reference)</option>
-            <option value="slide">Smooth slide</option>
+            <option value="slide">Smooth slide (reference)</option>
             <option value="fade">Fade</option>
+            <option value="strobe">Strobe + slide (old v2)</option>
           </select>
         </div>
         {s.entry !== 'strobe' && (

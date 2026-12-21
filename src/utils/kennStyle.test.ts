@@ -274,3 +274,26 @@ test('Firestore: the style map stays within 80 keys with the nested kenn field k
   a.kenn = { ...a.kenn, grain: 1 };
   assert.notEqual(kennSettings(presetDefaults('kenn-v1')).grain, 1, 'independent copies');
 });
+
+test('v3: words that share a start are spaced out (none skipped), solo lines, lower-case starts', async () => {
+  const { spaceOutWords, lowerFirstWord, kennLineWords, KENN_MIN_WORD_SEC, buildKennPlan, kennSettings, visibleWords } = await import('./kennStyle');
+  const ws = [{ start: 1 }, { start: 1 }, { start: 1.02 }, { start: 1.02 }, { start: 2 }];
+  spaceOutWords(ws, 3);
+  for (let i = 1; i < ws.length; i++) assert.ok(ws[i].start - ws[i - 1].start >= KENN_MIN_WORD_SEC - 1e-9, `word ${i} too close`);
+  // every word of a bunched 4-word line gets frames of its own
+  const line = { id: 'x', text: 'i am good without', start: 5, end: 5.6, words: ['i', 'am', 'good', 'without'].map((text) => ({ text, start: 5, end: 5.1 })) };
+  const words = kennLineWords(line as never);
+  const seen = new Set<number>();
+  for (let t = 5; t < 5.6; t += 1 / 30) seen.add(visibleWords({ words }, t));
+  assert.deepEqual([...seen].filter((n) => n > 0).sort(), [1, 2, 3, 4]);
+  assert.equal(lowerFirstWord('Scared'), 'scared');
+  assert.equal(lowerFirstWord("Don't"), "don't");
+  assert.equal(lowerFirstWord('I'), 'I');
+  assert.equal(lowerFirstWord("I'm"), "I'm");
+  assert.equal(lowerFirstWord('IMMATURITY'), 'IMMATURITY');
+  const s = kennSettings({ kenn: { v: 3, soloChance: 100, giantMode: 'off' } });
+  const plan = buildKennPlan([{ id: 'a', text: "i'm good without you", start: 1, end: 3 } as never], s);
+  assert.equal(plan.scenes[0].kind, 'solo');
+  const old = kennSettings({ kenn: { v: 2, scriptChance: 30 } });
+  assert.equal(old.scriptChance, 60, 'untouched v2 default moves to the v3 one');
+});

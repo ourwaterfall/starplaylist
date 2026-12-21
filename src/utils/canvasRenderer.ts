@@ -39,6 +39,7 @@ import { registry as ourClipRegistry } from './ourplaylistMedia';
 import type { Drawable } from './ourplaylistMedia';
 import { renderKennFrame } from './kennRenderer';
 import { renderNatlusFrame } from './natlusRenderer';
+import { renderEvxFrame } from './evxRenderer';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -424,7 +425,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     return;
   }
 
-  if (style.animationStyle === 'kenn-v1' || style.animationStyle === 'natlusmd-v1') {
+  if (style.animationStyle === 'kenn-v1' || style.animationStyle === 'natlusmd-v1' || style.animationStyle === 'evxlyrics-v1') {
     // kenn v1 / natlusmd v1: self-contained two-colour styles (own background, type, overlays).
     // They lay out whole phrases ahead of time, so they read the display lines as they are (no
     // word finisher: a word growing letter by letter would shift the planned layouts).
@@ -458,7 +459,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
         );
       } else renderKennFrame(input);
-    } else renderNatlusFrame(input);
+    } else if (style.animationStyle === 'evxlyrics-v1') renderEvxFrame(input);
+    else renderNatlusFrame(input);
     ctx.restore();
     return;
   }

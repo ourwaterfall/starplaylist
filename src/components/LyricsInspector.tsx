@@ -40,6 +40,7 @@ import type {
   LyricStyleConfig,
   RiriSettings,
   SavedStylePreset,
+  CommunityPreset,
   WatermarkMode,
   WatermarkMotionBlurDirection,
   WatermarkPosition,
@@ -67,6 +68,8 @@ import { SongAgentPanel } from './SongAgentPanel';
 import { OurplaylistPanel } from './OurplaylistPanel';
 import { KennPanel } from './KennPanel';
 import { NatlusPanel } from './NatlusPanel';
+import { EvxPanel } from './EvxPanel';
+import { CommunityPresetsSection } from './CommunityPresetsSection';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
 
@@ -270,6 +273,14 @@ interface LyricsInspectorProps {
   onUpdateStylePreset: (presetId: string, newName?: string) => Promise<boolean> | boolean;
   onLoadStylePreset: (preset: SavedStylePreset) => void;
   onDeleteStylePreset: (presetId: string) => Promise<void> | void;
+  /** Community preset library (everyone's uploads). */
+  communityPresets?: CommunityPreset[];
+  communityError?: string | null;
+  communityBusyId?: string | null;
+  onUploadCommunityPreset?: (preset: SavedStylePreset, note: string) => Promise<boolean> | boolean;
+  onUseCommunityPreset?: (preset: CommunityPreset) => void;
+  onCopyCommunityPreset?: (preset: CommunityPreset) => Promise<boolean> | boolean;
+  onRemoveCommunityPreset?: (communityId: string) => Promise<void> | void;
   /** Extra classes for the panel root (phone layout lets the page scroll instead of the panel). */
   className?: string;
 }
@@ -325,6 +336,13 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onUpdateStylePreset,
   onLoadStylePreset,
   onDeleteStylePreset,
+  communityPresets = [],
+  communityError = null,
+  communityBusyId = null,
+  onUploadCommunityPreset,
+  onUseCommunityPreset,
+  onCopyCommunityPreset,
+  onRemoveCommunityPreset,
   className = '',
 }) => {
   const [paletteCategory, setPaletteCategory] = useState<ColorPaletteCategory>('All');
@@ -406,7 +424,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   // kenn v1 / natlusmd v1: self-contained two-colour styles with their own panels (colours, type, watermark)
   const isKenn = style.animationStyle === 'kenn-v1';
   const isNatlus = style.animationStyle === 'natlusmd-v1';
-  const isOwnPanel = isOurplaylist || isKenn || isNatlus;
+  const isEvx = style.animationStyle === 'evxlyrics-v1';
+  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx;
   const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
@@ -1420,6 +1439,21 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               })()}
             </div>
 
+            {onUploadCommunityPreset && onUseCommunityPreset && onCopyCommunityPreset && onRemoveCommunityPreset && (
+              <CommunityPresetsSection
+                communityPresets={communityPresets}
+                myPresets={stylePresets.filter((p) => canEditStylePreset(p, currentUid))}
+                currentUid={currentUid}
+                currentStyleId={style.animationStyle || 'kinetic-flip'}
+                busyId={communityBusyId}
+                loadError={communityError}
+                onUse={onUseCommunityPreset}
+                onSaveCopy={onCopyCommunityPreset}
+                onUpload={onUploadCommunityPreset}
+                onRemove={onRemoveCommunityPreset}
+              />
+            )}
+
             {isOurplaylist && (
               <OurplaylistPanel
                 style={style}
@@ -1432,6 +1466,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isOurplaylist && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
             {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
             {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} />}
+            {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} />}
 
             {isRiri && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
@@ -2476,7 +2511,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
-            {!isKenn && !isNatlus && (
+            {!isKenn && !isNatlus && !isEvx && (
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Watermark</h3>
               <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">

@@ -46,6 +46,7 @@ import {
   squeezeOn,
   hash01,
   KENN_SCRIPT,
+  lowerFirstWord,
   KENN_SQUEEZE_CAP,
   KENN_SQUEEZE_SX,
   splitOpen,
@@ -256,6 +257,12 @@ function smallWord(text: string, style: LyricStyleConfig): string {
   return shouldBlurLyricWord(cased, style.blurProfanity !== false) ? maskCurseWord(cased) : cased;
 }
 
+/** A small scene's words as shown: cased, masked, and (v3) the first one in lower case. */
+function sceneWords(sc: Scene, scene: KennScene): string[] {
+  const lower = sc.s.lowerFirst && (sc.style.textCase ?? 'none') === 'none';
+  return scene.words.map((w, i) => smallWord(i === 0 && lower ? lowerFirstWord(w.text) : w.text, sc.style));
+}
+
 // ---- scene drawing -------------------------------------------------------------------------------------
 
 interface Scene {
@@ -290,7 +297,7 @@ function lineFont(sc: Scene, words: string[], xh: number, weight: number, maxW: 
 }
 
 function drawBuild(sc: Scene, scene: KennScene, thin: boolean, xhFrac: number): void {
-  const all = scene.words.map((w) => smallWord(w.text, sc.style));
+  const all = sceneWords(sc, scene);
   const n = Math.max(1, visibleWords(scene, sc.t));
   const xh = xhFrac * sc.u * (sc.s.textSize / 100);
   const { ink, px, track } = lineFont(sc, all, xh, thin ? sc.face.thin : sc.face.heavy, sc.W * 0.97, thin);
@@ -302,7 +309,7 @@ function drawBuild(sc: Scene, scene: KennScene, thin: boolean, xhFrac: number): 
 }
 
 function drawScatter(sc: Scene, scene: KennScene): void {
-  const all = scene.words.map((w) => smallWord(w.text, sc.style));
+  const all = sceneWords(sc, scene);
   const i = Math.max(0, currentWord(scene, sc.t));
   const xh = KENN_XH * sc.u * (sc.s.textSize / 100);
   const L = sc.W * KENN_SCATTER_L;
@@ -320,8 +327,65 @@ function drawScatter(sc: Scene, scene: KennScene): void {
   drawText(ink, all[i], x, base, track);
 }
 
+/** v3 solo: one word at a time, centred, at a steady size for the whole line. */
+function drawSolo(sc: Scene, scene: KennScene): void {
+  const all = sceneWords(sc, scene);
+  const i = Math.max(0, currentWord(scene, sc.t));
+  const xh = KENN_XH * 1.12 * sc.u * (sc.s.textSize / 100);
+  // one size for every word of the line (sized so the longest word fits), so words do not jump in size
+  const longest = all.reduce((a, b) => (b.length > a.length ? b : a), '');
+  const { ink, px, track } = lineFont(sc, [longest], xh, sc.face.heavy, sc.W * 0.9);
+  const word = all[i] ?? '';
+  const w = textWidth(ink, word, track);
+  const base = sc.H * KENN_TEXT_CY + (px * sc.face.xh) / 2;
+  sc.c.fillStyle = sc.fg;
+  drawText(ink, word, sc.W / 2 - w / 2, base, track);
+}
+
+let ghostKey = '';
+let ghostCanvas: unknown = null;
+
+/** v3 ghost: the line's key word in the giant face, huge and faint, behind the small text. */
+function drawGhost(sc: Scene, scene: KennScene): void {
+  if (scene.ghost < 0 || !sc.s.ghost || sc.s.ghostAlpha <= 0) return;
+  const text = giantText(smallWord(scene.words[scene.ghost]?.text ?? '', sc.style));
+  if (!text) return;
+  const key = [text, sc.W, sc.H, sc.fg, sc.s.giantSize].join('|');
+  const cache = scratchCanvas('kenn-ghost', sc.W, sc.H);
+  const paint = (c: ScratchCtx) => {
+    const cap = Math.min(KENN_GIANT_CAP * sc.H, 0.62 * sc.W) * (sc.s.giantSize / 100) * 1.08;
+    const px = cap / LG_CAP;
+    const ink = setFont(c, KENN_GIANT_STACK, 400, px, 0);
+    const natural = textWidth(ink, text, 0);
+    const sx = Math.min(KENN_GIANT_SQUEEZE, (sc.W * 1.02) / Math.max(1, natural));
+    c.save();
+    c.fillStyle = sc.fg;
+    c.translate(sc.W / 2 - (natural * sx) / 2, sc.H * KENN_GIANT_CY + cap / 2);
+    c.scale(sx, 1);
+    c.fillText(text, 0, 0);
+    c.restore();
+  };
+  const a = sc.s.ghostAlpha / 100;
+  const c = sc.c;
+  c.save();
+  c.globalAlpha = a;
+  if (cache) {
+    if (ghostKey !== key || ghostCanvas !== cache.canvas) {
+      const g = cache.ctx;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.globalAlpha = 1;
+      g.clearRect(0, 0, sc.W, sc.H);
+      paint(g);
+      ghostKey = key;
+      ghostCanvas = cache.canvas;
+    }
+    c.drawImage(cache.canvas as CanvasImageSource, 0, 0);
+  } else paint(c);
+  c.restore();
+}
+
 function drawStack(sc: Scene, scene: KennScene): void {
-  const all = scene.words.map((w) => smallWord(w.text, sc.style));
+  const all = sceneWords(sc, scene);
   const n = Math.max(1, visibleWords(scene, sc.t));
   const xh = KENN_STACK_XH * sc.u * (sc.s.textSize / 100);
   const pitch = KENN_STACK_PITCH * sc.u * (sc.s.textSize / 100);
@@ -513,7 +577,8 @@ function drawGiant(sc: Scene, scene: KennScene): void {
   c.restore();
   if (scene.script) drawScript(sc, scene);
   if (scene.companion && open > 0) {
-    const words = scene.companion.map((w) => smallWord(w.text, sc.style));
+    const lower = sc.s.lowerFirst && (sc.style.textCase ?? 'none') === 'none';
+    const words = scene.companion.map((w, i) => smallWord(i === 0 && lower ? lowerFirstWord(w.text) : w.text, sc.style));
     const k = sc.u * (sc.s.textSize / 100);
     const probe = lineFont(sc, words, KENN_SPLIT_XH * k, sc.face.heavy, sc.W * 0.78);
     const grow = Math.min(KENN_SPLIT_XH_MAX / KENN_SPLIT_XH, (KENN_SPLIT_FILL * sc.W) / Math.max(1, textWidth(probe.ink, words.join(' '), probe.track)));
@@ -574,7 +639,11 @@ function drawScene(sc: Scene, scene: KennScene): void {
     drawSqueeze(sc, scene, scene.line * 131 + Math.round(scene.start * 30));
     return;
   }
+  if (scene.kind !== 'giant') drawGhost(sc, scene);
   switch (scene.kind) {
+    case 'solo':
+      drawSolo(sc, scene);
+      break;
     case 'giant':
       drawGiant(sc, scene);
       break;

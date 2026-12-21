@@ -40,6 +40,15 @@
  *  - Long lines prefer the stacked / outline-caps karaoke / thin layouts (7-word lines in the
  *    reference), short ones type on or scatter; the same layout rarely repeats back to back.
  *
+ * v3 (re-checked on 1000032781):
+ *  - Solo: short lines show ONE word at a time, centred ("i'm" / "good" / "without" / "no"), every
+ *    word of the line in turn. Words that share a start time (or come within a frame of each other)
+ *    are spaced out first, so no word of a 3-5 word line is ever skipped.
+ *  - Small lines start in lower case ("scared my own ceiling"), the pronoun I kept.
+ *  - Ghost: a huge, faint copy of the line's key word in the giant face sits behind some small
+ *    lines (~13 % of the text colour), like the outlined IMMATURITY fading behind "of".
+ *  - The outline (IMMA|TURITY) and the red script show far more often (shorter words qualify).
+ *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
@@ -104,11 +113,20 @@ export interface KennSettings {
   wmText: string;
   wmMode: KennWatermarkMode;
   wmSize: number;
+  /** v3: one word at a time, centred (short lines): chance 0-100. */
+  soloChance: number;
+  /** v3: small lines start in lower case (the pronoun I stays). */
+  lowerFirst: boolean;
+  /** v3: faint giant copy of the key word behind small lines. */
+  ghost: boolean;
+  ghostChance: number;
+  /** Ghost strength, % of the text colour. */
+  ghostAlpha: number;
   /** Seed for every random pick (layouts, giant words, positions, rain). */
   seed: number;
 }
 
-export const KENN_VERSION = 2;
+export const KENN_VERSION = 3;
 
 export interface KennPalette {
   id: string;
@@ -169,30 +187,35 @@ export const KENN_DEFAULTS: KennSettings = {
   textSize: 100,
   giantSize: 100,
   giantMode: 'auto',
-  giantChance: 45,
+  giantChance: 55,
   giantWords: '',
   echo: true,
   build: true,
   outline: true,
   split: true,
   splitChance: 55,
-  scatterChance: 22,
-  stackChance: 22,
-  karaokeChance: 18,
-  thinChance: 12,
+  scatterChance: 14,
+  stackChance: 18,
+  karaokeChance: 16,
+  thinChance: 10,
   circle: true,
   circleChance: 25,
   wobble: 0,
   squeeze: true,
   squeezeChance: 16,
   script: true,
-  scriptChance: 30,
+  scriptChance: 60,
   scriptWords: '',
   scriptColor: '#A60A05',
   grain: 12,
   wmText: '@Ken lyrics',
   wmMode: 'giant',
   wmSize: 100,
+  soloChance: 40,
+  lowerFirst: true,
+  ghost: true,
+  ghostChance: 45,
+  ghostAlpha: 11,
   seed: 1,
 };
 
@@ -220,6 +243,9 @@ export function kennSettings(style: Pick<LyricStyleConfig, 'kenn'> | null | unde
   const ownColours = (typeof r.dark === 'string' && hex(r.dark, D.dark) !== D.dark) || (typeof r.light === 'string' && hex(r.light, D.light) !== D.light);
   const palette = known ? (r.palette as string) : ownColours ? 'custom' : D.palette;
   const preset = KENN_PALETTES.find((p) => p.id === palette);
+  // a save from before v3 that still holds the v2 defaults gets the v3 mix
+  const preV3 = typeof r.v !== 'number' || r.v < 3;
+  const was = (key: string, v2: number) => preV3 && (r[key] === undefined || r[key] === v2);
   return {
     v: KENN_VERSION,
     palette,
@@ -230,30 +256,35 @@ export function kennSettings(style: Pick<LyricStyleConfig, 'kenn'> | null | unde
     textSize: num(r.textSize, 40, 200, D.textSize),
     giantSize: num(r.giantSize, 40, 130, D.giantSize),
     giantMode: pick(r.giantMode, ['auto', 'list', 'off'] as const, D.giantMode),
-    giantChance: num(r.giantChance, 0, 100, D.giantChance),
+    giantChance: was('giantChance', 45) ? D.giantChance : num(r.giantChance, 0, 100, D.giantChance),
     giantWords: typeof r.giantWords === 'string' ? r.giantWords.slice(0, 400) : D.giantWords,
     echo: bool(r.echo, D.echo),
     build: bool(r.build, D.build),
     outline: bool(r.outline, D.outline),
     split: bool(r.split, D.split),
     splitChance: num(r.splitChance, 0, 100, D.splitChance),
-    scatterChance: num(r.scatterChance, 0, 100, D.scatterChance),
-    stackChance: num(r.stackChance, 0, 100, D.stackChance),
-    karaokeChance: num(r.karaokeChance, 0, 100, D.karaokeChance),
-    thinChance: num(r.thinChance, 0, 100, D.thinChance),
+    scatterChance: was('scatterChance', 22) ? D.scatterChance : num(r.scatterChance, 0, 100, D.scatterChance),
+    stackChance: was('stackChance', 22) ? D.stackChance : num(r.stackChance, 0, 100, D.stackChance),
+    karaokeChance: was('karaokeChance', 18) ? D.karaokeChance : num(r.karaokeChance, 0, 100, D.karaokeChance),
+    thinChance: was('thinChance', 12) ? D.thinChance : num(r.thinChance, 0, 100, D.thinChance),
     circle: bool(r.circle, D.circle),
     circleChance: num(r.circleChance, 0, 100, D.circleChance),
     wobble: num(r.wobble, 0, 100, D.wobble),
     squeeze: bool(r.squeeze, D.squeeze),
     squeezeChance: num(r.squeezeChance, 0, 100, D.squeezeChance),
     script: bool(r.script, D.script),
-    scriptChance: num(r.scriptChance, 0, 100, D.scriptChance),
+    scriptChance: was('scriptChance', 30) ? D.scriptChance : num(r.scriptChance, 0, 100, D.scriptChance),
     scriptWords: typeof r.scriptWords === 'string' ? r.scriptWords.slice(0, 400) : D.scriptWords,
     scriptColor: hex(r.scriptColor, D.scriptColor),
     grain: num(r.grain, 0, 100, D.grain),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
     wmMode: pick(r.wmMode, ['giant', 'always', 'off'] as const, D.wmMode),
     wmSize: num(r.wmSize, 40, 250, D.wmSize),
+    soloChance: num(r.soloChance, 0, 100, D.soloChance),
+    lowerFirst: bool(r.lowerFirst, D.lowerFirst),
+    ghost: bool(r.ghost, D.ghost),
+    ghostChance: num(r.ghostChance, 0, 100, D.ghostChance),
+    ghostAlpha: num(r.ghostAlpha, 0, 60, D.ghostAlpha),
     seed: Math.round(num(r.seed, 0, 99999, D.seed)),
   };
 }
@@ -349,11 +380,50 @@ export function kennLineWords(line: LyricLine): KennWord[] {
     out = parts.map((text, i) => ({ text, start: line.start + (span * i) / Math.max(1, parts.length), end: Number.NaN }));
   }
   out.sort((a, b) => a.start - b.start);
+  spaceOutWords(out, line.end);
   for (let i = 0; i < out.length; i++) {
     const next = out[i + 1]?.start ?? Math.max(line.end, out[i].start + 0.2);
     if (!Number.isFinite(out[i].end) || out[i].end <= out[i].start) out[i].end = Math.max(out[i].start + 0.05, next);
+    // a word never outlasts the next one's start (one word at a time)
+    if (out[i + 1] && out[i].end > out[i + 1].start) out[i].end = out[i + 1].start;
   }
   return out;
+}
+
+/** Shortest time a word is shown on its own (s): a bit over 3 frames at 30 fps. */
+export const KENN_MIN_WORD_SEC = 0.11;
+
+/**
+ * Words that start together (or within a frame of each other) are spaced out so each one gets its
+ * own moment: otherwise a solo / scatter / type-on scene jumps straight past them (the "skipped" words
+ * on 3-5 word lines). Keeps the first start; stays inside the line when it can.
+ */
+export function spaceOutWords(words: Array<{ start: number }>, lineEnd: number): void {
+  const n = words.length;
+  if (n < 2) return;
+  const first = words[0].start;
+  const limit = Math.max(first + 0.05 * n, Number.isFinite(lineEnd) ? lineEnd - 0.05 : first + n * KENN_MIN_WORD_SEC);
+  const gap = Math.min(KENN_MIN_WORD_SEC, (limit - first) / n);
+  for (let i = 1; i < n; i++) if (words[i].start < words[i - 1].start + gap) words[i].start = words[i - 1].start + gap;
+  const last = words[n - 1].start;
+  if (last > limit) {
+    // squeezed past the line end: spread the run evenly instead
+    for (let i = 1; i < n; i++) words[i].start = first + ((limit - first) * i) / n;
+  }
+}
+
+/** v3: a small line starts in lower case ("Scared my own" -> "scared my own"); "I", "I'm" ... stay. */
+export function lowerFirstWord(text: string): string {
+  const ch = Array.from(text);
+  if (!ch.length) return text;
+  const letters = text.replace(/[^\p{L}]/gu, '');
+  if (/^I(['’][a-z]+)?$/u.test(text.replace(/[^\p{L}'’]/gu, ''))) return text;
+  // ALL CAPS words are giant candidates and keep their caps
+  if (letters.length >= 2 && letters === letters.toUpperCase()) return text;
+  const i = ch.findIndex((c) => /\p{L}/u.test(c));
+  if (i < 0) return text;
+  ch[i] = ch[i].toLowerCase();
+  return ch.join('');
 }
 
 const STOP = new Set(
@@ -393,7 +463,7 @@ function isAllCaps(text: string): boolean {
 
 // ---- Scene plan ---------------------------------------------------------------------------------
 
-export type KennKind = 'giant' | 'build' | 'scatter' | 'stack' | 'karaoke' | 'thin';
+export type KennKind = 'giant' | 'build' | 'scatter' | 'stack' | 'karaoke' | 'thin' | 'solo';
 export type KennGiantFx = 'plain' | 'echo' | 'build' | 'outline';
 export type KennExit = 'circle' | 'cut';
 
@@ -418,6 +488,8 @@ export interface KennScene {
   squeeze: boolean;
   /** Red script copy over a giant word. */
   script: boolean;
+  /** v3: faint giant copy of this word (index into words) behind a small scene, -1 = none. */
+  ghost: number;
 }
 
 export interface KennPlan {
@@ -542,7 +614,7 @@ function giantFxFor(seg: Segment, idx: number, prev: KennGiantFx | null, s: Kenn
   const opts: KennGiantFx[] = [];
   const single = seg.words.length === 1;
   if (s.build && single && len >= 6) opts.push('build');
-  if (s.outline && len >= 7) opts.push('outline');
+  if (s.outline && len >= 5) opts.push('outline', 'outline');
   if (s.echo && !splitting && len <= 6) opts.push('echo');
   opts.push('plain');
   const pool = opts.length > 1 && prev ? opts.filter((o) => o !== prev) : opts;
@@ -562,7 +634,9 @@ function giantFxFor(seg: Segment, idx: number, prev: KennGiantFx | null, s: Kenn
  */
 function smallKind(seg: Segment, idx: number, s: KennSettings, prev: KennKind | null): KennKind {
   const n = seg.words.length;
-  if (n <= 1) return 'build';
+  if (n <= 1) return s.soloChance > 0 ? 'solo' : 'build';
+  // v3: short lines often go one word at a time, centred (the reference's "i'm" / "good" / "without")
+  if (n <= 6 && prev !== 'solo' && hash01(s.seed, idx, 29) * 100 < s.soloChance * (n <= 4 ? 1.2 : 0.8)) return 'solo';
   const longest = Math.max(...seg.words.map((w) => letters(w.text)));
   const long = n >= 6;
   const opts: Array<[KennKind, number]> = [];
@@ -628,6 +702,7 @@ export function buildKennPlan(lines: LyricLine[], s: KennSettings): KennPlan {
         line: seg.line,
         squeeze: false,
         script: false,
+        ghost: -1,
       });
       if (canSplit) i++;
     } else {
@@ -646,6 +721,7 @@ export function buildKennPlan(lines: LyricLine[], s: KennSettings): KennPlan {
         line: seg.line,
         squeeze: false,
         script: false,
+        ghost: -1,
       });
     }
   }
@@ -675,6 +751,19 @@ export function buildKennPlan(lines: LyricLine[], s: KennSettings): KennPlan {
     if (s.script && sc.kind === 'giant' && sc.fx !== 'echo' && !sc.companion) {
       const listed = scriptListed(sc.words, s.scriptWords);
       sc.script = listed || (!s.scriptWords.trim() && hash01(s.seed, i, 67) * 100 < s.scriptChance);
+    }
+    // ghost: the line's longest word, huge and faint, behind some small scenes
+    if (s.ghost && sc.kind !== 'giant' && sc.kind !== 'karaoke' && hash01(s.seed, i, 79) * 100 < s.ghostChance) {
+      let best = -1;
+      let bestLen = 3;
+      sc.words.forEach((w, k) => {
+        const l = letters(w.text);
+        if (l > bestLen && !STOP.has(bare(w.text))) {
+          best = k;
+          bestLen = l;
+        }
+      });
+      sc.ghost = best;
     }
   }
 
