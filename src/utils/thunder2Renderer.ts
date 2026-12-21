@@ -28,6 +28,7 @@ import {
   t2ClipTime,
   t2FontStack,
   t2SlamScale,
+  t2Drift,
   t2Sway,
   t2Unit,
   t2WmVisible,
@@ -266,8 +267,9 @@ export function renderThunder2Frame(i: Thunder2FrameInput): void {
     const text = st.step.text;
     const sw = t2Sway(t, s);
     const slam = st.index === 0 ? t2SlamScale(t - st.step.t, s) : 1;
-    const cx = W / 2 + sw.dx * u;
-    const cy = H * (s.posY / 100) + sw.dy * u;
+    const dr = t2Drift(t - L.start, L.idx, s);
+    const cx = W / 2 + (sw.dx + dr.dx) * u;
+    const cy = H * (s.posY / 100) + (sw.dy + dr.dy) * u;
     const tw = measure(ctx, font, text) * wx;
 
     // text colour
@@ -290,7 +292,7 @@ export function renderThunder2Frame(i: Thunder2FrameInput): void {
     ctx.globalCompositeOperation = blend;
     ctx.fillStyle = color;
     ctx.translate(cx, cy);
-    const k = sw.zoom * slam;
+    const k = sw.zoom * dr.zoom * slam;
     ctx.scale(k, k);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';

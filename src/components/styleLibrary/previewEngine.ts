@@ -62,6 +62,10 @@ const FONT_LOADS = [
   '700 48px "Onest"',
   '400 48px "Onest"',
   '400 96px "League Gothic"',
+  // thunderclouds v2 (Italianno line + serif handle) and v1 (handwritten handle)
+  '400 96px "Thunder Script"',
+  '700 32px "Thunder Serif"',
+  '400 64px "Thunder1 Hand"',
 ];
 
 export function loadLibraryMedia(): Promise<LibraryMedia> {

@@ -11,6 +11,7 @@ import {
   t2LightLevel,
   t2Pieces,
   t2SlamScale,
+  t2Drift,
   t2Sway,
   t2Unit,
   t2WmVisible,
@@ -83,13 +84,35 @@ test('pieces: syllables with a hyphen, re-centred whole-line text, last piece = 
   assert.equal(t2Pieces(LYRICS[0], 'line').length, 1);
 });
 
-test('slam: linear shrink from 2.85x to 1x over 135 ms (measured 2.86 / 2.37 / 1.95 / 1.47 / 1.0)', () => {
+test('slam: eased (expo-out in log scale) from 2.85x, lands like the reference (~5 frames), no steps', () => {
   const s = S();
   assert.ok(Math.abs(t2SlamScale(0, s) - 2.85) < 1e-9);
-  assert.ok(Math.abs(t2SlamScale(1 / 30, s) - 2.39) < 0.02);
-  assert.ok(Math.abs(t2SlamScale(2 / 30, s) - 1.94) < 0.02);
-  assert.equal(t2SlamScale(0.2, s), 1);
+  // monotonic, every frame-to-frame ratio smaller than the one before (a smooth deceleration)
+  let prev = t2SlamScale(0, s);
+  let prevRatio = Infinity;
+  for (let f = 1; f <= 7; f++) {
+    const v = t2SlamScale(f / 30, s);
+    assert.ok(v <= prev + 1e-12);
+    const ratio = prev / v;
+    assert.ok(ratio <= prevRatio + 1e-9);
+    prevRatio = ratio;
+    prev = v;
+  }
+  assert.ok(t2SlamScale(4 / 30, s) < 1.1, 'within 10 % by frame 4 (the reference lands at frame 4)');
+  assert.ok(t2SlamScale(5 / 30, s) < 1.035);
+  assert.equal(t2SlamScale(0.25, s), 1);
   assert.equal(t2SlamScale(0, S({ slam: false })), 1);
+});
+
+test('drift: a held line floats slowly and continuously, alternating sides per line', () => {
+  const s = S();
+  assert.deepEqual(t2Drift(0, 0, s), { dx: 0, dy: 0, zoom: 1 });
+  const a = t2Drift(1, 0, s);
+  const b = t2Drift(1, 1, s);
+  assert.ok(a.dx > 0 && b.dx < 0 && a.zoom > 1);
+  const c = t2Drift(1 + 1 / 30, 0, s);
+  assert.ok(Math.abs(c.dx - a.dx) < 0.001 && c.zoom >= a.zoom);
+  assert.deepEqual(t2Drift(1, 0, S({ drift: 0 })), { dx: 0, dy: 0, zoom: 1 });
 });
 
 test('sway: measured loop (+-26 px x, +-14.6 px y at 720 p, +-2.8 % zoom), periodic and seeded-free', () => {
