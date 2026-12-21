@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
 
 export interface StyleLibraryEntry {
   id: LyricAnimationStyle;
@@ -121,12 +121,18 @@ export const STYLE_FAMILIES: StyleFamily[] = [
     ],
   },
   {
-
     id: 'thunderclouds',
     name: 'thunderclouds',
-    tagline: 'Black & white script lines on flipping white / black and dark night video',
+    tagline: 'Night-drive lyric edits: glowing type and CD cases, or black & white script flips over dark video',
     exampleId: 'night',
     styles: [
+      {
+        id: 'thunderclouds-v1',
+        version: 'v1',
+        description:
+          'Your video graded to a dark navy night drive; white glowing lyrics fade in word by word on the left; your photo spins on a CD in a case on the right (smoke, frost, gold, amethyst, chrome or outline) with a handwritten handle under it. The case breathes in and out, everything sways a little by hand. Ring and flash intro.',
+        tags: ['cd case', 'night drive', 'glow', 'video', 'photo', 'disc'],
+      },
       {
         id: 'thunderclouds-v2',
         version: 'v2',

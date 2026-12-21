@@ -8,6 +8,7 @@ import type { PrimoSettings } from '../utils/primoStyle';
 import type { Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import type { Thunder2Settings } from '../utils/thunder2Style';
 import type { Riri3Settings } from '../utils/riri3Style';
+import type { Thunder1Settings } from '../utils/thunder1Style';
 export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
@@ -62,7 +63,8 @@ export type LyricAnimationStyle =
   | 'evxlyrics-v1'
   | 'primo-v1'
   | 'ourplaylist-v2'
-  | 'thunderclouds-v2';
+  | 'thunderclouds-v2'
+  | 'thunderclouds-v1';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -422,6 +424,8 @@ export interface LyricStyleConfig {
   ourplaylist2?: Partial<Ourplaylist2Settings>;
   /** thunderclouds v2 settings (nested in ONE field for the Firestore 80-key cap; see thunder2Style.ts). */
   thunder2?: Partial<Thunder2Settings>;
+  /** thunderclouds v1 (night drive + CD case) settings (nested in ONE field for the Firestore 80-key cap; see thunder1Style.ts). */
+  thunder1?: Partial<Thunder1Settings>;
 }
 
 export interface LyricProject {

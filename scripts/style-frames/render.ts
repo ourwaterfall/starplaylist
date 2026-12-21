@@ -29,6 +29,11 @@ GlobalFonts.registerFromPath(F + 'Anton-Regular.woff', 'Op2 Big');
 // thunderclouds v2
 GlobalFonts.registerFromPath(F + 'Italianno-Regular.woff2', 'Thunder Script');
 GlobalFonts.registerFromPath(F + 'CormorantGaramond-Bold.woff2', 'Thunder Serif');
+// thunderclouds v1
+GlobalFonts.registerFromPath(F + 'Thunder1Cond-Italic.woff2', 'Thunder1 Cond');
+GlobalFonts.registerFromPath(F + 'Thunder1Brush-Bold.woff2', 'Thunder1 Brush');
+GlobalFonts.registerFromPath(F + 'Thunder1Round-Bold.woff2', 'Thunder1 Round');
+GlobalFonts.registerFromPath(F + 'Sacramento-Regular.ttf', 'Thunder1 Hand');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
 for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {
   const [path, family] = pair.split('=');
@@ -49,7 +54,18 @@ const lyrics: LyricLine[] = lyricSet(process.env.LYRICS_SET);
 const extra = process.env.STYLE_PATCH ? JSON.parse(process.env.STYLE_PATCH) : {};
 const st = { ...presetDefaults(style), ...extra };
 
-const { renderLyricFrame } = await import('../../src/utils/canvasRenderer');
+const { renderLyricFrame: renderRaw } = await import('../../src/utils/canvasRenderer');
+// lazily loaded renderers (thunderclouds v1) are loaded up front
+await (await import('../../src/utils/thunder1Lazy')).preloadThunder1();
+// DISC_IMAGE=/path.jpg: the first background photo (CD styles); BG_IMAGE=/path.jpg: stands in for the imported video
+const { loadImage } = napi;
+const discImg = process.env.DISC_IMAGE ? await loadImage(process.env.DISC_IMAGE) : null;
+const bgImg = process.env.BG_IMAGE ? await loadImage(process.env.BG_IMAGE) : null;
+const media = {
+  backdropPhotos: discImg ? [{ id: 'harness_photo', sharp: discImg, soft: discImg, width: discImg.width, height: discImg.height }] : null,
+  backdropVideo: bgImg,
+};
+const renderLyricFrame = (o: Record<string, unknown>) => renderRaw({ ...media, ...o } as never);
 if (process.env.RAW_OUT) {
   // raw RGBA frames at 1280x720 for ffmpeg (RAW_OUT=/tmp/x.rgba ... then ffmpeg -f rawvideo -pix_fmt rgba -s 1280x720)
   const { openSync, writeSync, closeSync } = await import('node:fs');

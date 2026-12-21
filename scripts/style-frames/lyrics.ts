@@ -73,6 +73,21 @@ export const DEFAULT_LYRICS: LyricLine[] = [
   line("Don't know what's inside of me", 19.4, 0.3),
 ];
 
+// thunderclouds v1: the first lines of reference clip 1000032840, timed from its frames
+export const THUNDER1_LYRICS: LyricLine[] = [
+  timed('Ten- ten- ten- tengo su criptonita', [5.47, 5.73, 6.03, 6.4, 6.6, 6.87], 7.5),
+  timed("Y para sus mujere'", [7.8, 8.07, 8.37, 8.6], 9.0),
+  timed('les tengo una vitamina', [9.07, 9.33, 9.8, 10.2], 10.9),
+  timed("Cuando les meto se guilla'", [11.17, 11.4, 11.8, 12.07, 12.3], 13.2),
+];
+
+// single lines of reference clips 1000032843 (gold look) and 1000032844 (amethyst look), complete at 10 s
+export const THUNDER1_GOLD_LYRICS: LyricLine[] = [timed('I let you get too close', [8.6, 8.8, 9.0, 9.2, 9.6], 10.6)];
+export const THUNDER1_AMETHYST_LYRICS: LyricLine[] = [timed('var, var, var,', [9.2, 9.5, 9.8], 10.6)];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'thunder1') return THUNDER1_LYRICS;
+  if (name === 'thunder1-gold') return THUNDER1_GOLD_LYRICS;
+  if (name === 'thunder1-amethyst') return THUNDER1_AMETHYST_LYRICS;
   return name === 'op2' ? OP2_LYRICS : name === 'thunder' ? THUNDER_LYRICS : name === 'vibey' ? VIBEY_LYRICS : name === 'dhan' ? DHAN_LYRICS : DEFAULT_LYRICS;
 }

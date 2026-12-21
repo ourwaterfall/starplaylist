@@ -14,6 +14,7 @@
  */
 import { prepareThunder2Export } from './thunder2Export';
 import { renderLyricFrame } from './canvasRenderer';
+import { preloadThunder1 } from './thunder1Lazy';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
 import { styleUsesVideoBackdrop } from './ilhamStyle';
@@ -111,7 +112,7 @@ function yieldToEventLoop(): Promise<void> {
  * cuts and bands the flats, so they get 40 % more bits (still within the clamp).
  */
 function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
-  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2') return undefined;
+  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2' && animationStyle !== 'thunderclouds-v1') return undefined;
   return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
 }
 
@@ -124,6 +125,16 @@ async function loadExportFonts(project: LyricProject) {
     // thunderclouds v2
     document.fonts.load('400 96px "Thunder Script"'),
     document.fonts.load('700 32px "Thunder Serif"'),
+    // thunderclouds v1: lyric faces + handwritten handle, and its lazily loaded renderer
+    ...(project.style.animationStyle === 'thunderclouds-v1'
+      ? [
+          document.fonts.load('italic 400 64px "Thunder1 Cond"'),
+          document.fonts.load('700 64px "Thunder1 Brush"'),
+          document.fonts.load('700 64px "Thunder1 Round"'),
+          document.fonts.load('400 64px "Thunder1 Hand"'),
+          preloadThunder1(),
+        ]
+      : []),
     // ilham v1 glow / ilham v2 faces
     document.fonts.load('700 48px "Playfair Display"'),
     document.fonts.load('400 48px "Berkshire Swash"'),

@@ -85,3 +85,11 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
 
 - `Italianno-Regular.woff2` (family `Thunder Script`): Italianno by TypeSETit from google/fonts, Latin subset, re-wrapped as WOFF2 (no glyph changes). Closest free match to the reference's elegant script line (normalised correlation 0.80 against the reference line; the next best of ~55 script faces tested scored 0.45). Drawn at ~97 % width. SIL OFL 1.1 (`Italianno-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/italianno
 - `CormorantGaramond-Bold.woff2` (family `Thunder Serif`, 700): a static wght 700 instance of Cormorant Garamond, Latin subset, for the small watermark handle. SIL OFL 1.1 (`CormorantGaramond-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/cormorantgaramond
+
+## thunderclouds v1 (lyrics + handle)
+
+Picked by rendering ~120 free fonts against frames of the six reference clips (best visual match).
+- `Thunder1Cond-Italic.woff2` (family `Thunder1 Cond`, italic 400): Roboto Condensed Italic, wght 400 instance of the google/fonts variable font, Latin + Latin Extended subset. The reference's lyric face in 4 of 6 clips. SIL OFL 1.1 (`RobotoCondensed-OFL.txt`).
+- `Thunder1Brush-Bold.woff2` (family `Thunder1 Brush`, 700): Merienda, wght 700 instance, same subset. Closest free match to the brush-style face of clip 1000032842. Merienda carries a Reserved Font Name, so this modified (instanced + subset) copy is renamed "Thunder1 Brush" inside the font. SIL OFL 1.1 (`Merienda-OFL.txt`).
+- `Thunder1Round-Bold.woff2` (family `Thunder1 Round`, 700): Plus Jakarta Sans, wght 700 instance, same subset. Closest free match to the rounded geometric face of clip 1000032843. SIL OFL 1.1 (`PlusJakartaSans-OFL.txt`).
+- `Sacramento-Regular.ttf` (family `Thunder1 Hand`): Sacramento from google/fonts, unmodified. Closest free match to the thin handwritten "@handle" under the case. SIL OFL 1.1 (`Sacramento-OFL.txt`).
