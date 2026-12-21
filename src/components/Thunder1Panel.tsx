@@ -21,6 +21,7 @@ import {
   type Thunder1Sticker,
 } from '../utils/thunder1Style';
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
+import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
 
 interface Props {
@@ -225,7 +226,7 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
 
       {/* ---- CD case ---- */}
       <div className={panelBox}>
-        <Head title="CD case" keys={['caseLook', 'caseColor', 'caseSize', 'caseX', 'caseY', 'sticker', 'stickerText', 'spinRpm', 'spinDir']} />
+        <Head title="CD case" keys={['caseLook', 'caseColor', 'cdSize', 'caseX', 'caseY', 'sticker', 'stickerText', 'spinRpm', 'spinDir']} />
         <div className="space-y-1">
           <Label>Case</Label>
           <ChoiceGrid<Thunder1Case>
@@ -254,7 +255,7 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
           )}
         </div>
         <Row>
-          <PSlider label="Case size" value={s.caseSize} min={50} max={150} unit="%" onChange={(v) => set({ caseSize: v })} />
+          <PSlider label="CD size" value={s.cdSize} min={CD_SIZE_MIN} max={CD_SIZE_MAX} step={0.5} digits={1} unit="%" onChange={(v) => set({ cdSize: v })} />
           <PSlider label="Disc spin" value={s.spinRpm} min={0} max={60} step={0.1} digits={1} unit=" rpm" onChange={(v) => set({ spinRpm: v })} />
         </Row>
         <Row>

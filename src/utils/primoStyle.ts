@@ -30,6 +30,7 @@ import {
   PRIMO_CAM_SCALE,
   PRIMO_CAM_T0,
 } from '../data/primoCamera';
+import { CD_SIZE_MAX, CD_SIZE_MIN, cdFrameLayout, type CdDesign } from './cdLayout';
 
 // ---- Settings ------------------------------------------------------------------------------------
 
@@ -80,8 +81,15 @@ export interface PrimoSettings {
   picZoom: number;
   // case
   caseLook: PrimoCaseLook;
-  /** Case size, percent; case position offset, design px. */
+  /**
+   * CD size: the case's height as a percent of the frame height (51.7 = the reference, in every
+   * aspect ratio). Replaces the old `caseSize` (a percent of a design scale that shrank with the
+   * frame, and that saved projects could hold at its 50 % floor), which is no longer read.
+   */
+  cdSize: number;
+  /** Legacy (pre-cdSize) case size; kept only so old saves round-trip. Not used for layout. */
   caseSize: number;
+  /** Case position offset, design px. */
   caseX: number;
   caseY: number;
   /** Case body brightness, percent. */
@@ -137,6 +145,7 @@ export const PRIMO_DEFAULTS: PrimoSettings = {
   brightness: 100,
   picZoom: 100,
   caseLook: 'dark',
+  cdSize: 51.7,
   caseSize: 100,
   caseX: 0,
   caseY: 0,
@@ -200,6 +209,7 @@ export function normalizePrimo(raw: unknown): PrimoSettings {
     brightness: num(r.brightness, d.brightness, 40, 180),
     picZoom: num(r.picZoom, d.picZoom, 100, 250),
     caseLook: pick(r.caseLook, ['dark', 'clear'] as const, d.caseLook),
+    cdSize: num(r.cdSize, d.cdSize, CD_SIZE_MIN, CD_SIZE_MAX),
     caseSize: num(r.caseSize, d.caseSize, 50, 150),
     caseX: num(r.caseX, d.caseX, -600, 600),
     caseY: num(r.caseY, d.caseY, -400, 400),
@@ -279,52 +289,53 @@ export interface PrimoLayout {
 export const PRIMO_CASE_CX = PRIMO_CASE.x + PRIMO_CASE.w / 2;
 export const PRIMO_CASE_CY = PRIMO_CASE.y + PRIMO_CASE.h / 2;
 
+/** primo's measured geometry for the shared CD layout (cdLayout.ts). */
+export const PRIMO_CD_DESIGN: CdDesign = {
+  caseW: PRIMO_CASE.w,
+  caseH: PRIMO_CASE.h,
+  caseCy: PRIMO_CASE_CY,
+  caseRight: PRIMO_CASE.x + PRIMO_CASE.w,
+  textLeft: PRIMO_DEFAULTS.textX,
+  textCy: PRIMO_TEXT_CENTRE_Y,
+  gap: 60,
+  // the handwritten watermark hangs ~75 px under the case
+  wmBelow: 80,
+  // three rows: two pitches + one em
+  textBlockH: 2 * 175 + 155,
+};
+
 /**
- * Maps the measured 16:9 design onto any frame. 16:9 is the reference exactly; 4:3 / 1:1 fit the
- * content (lyrics + case, x 180..1660) to the width; 9:16 stacks the case above the lyrics.
+ * Maps the measured design onto any frame. The case is sized from the frame (`cdSize` = its height
+ * as a percent of the frame height; 51.7 = the reference), so it is the same share of the frame in
+ * 16:9, 4:3, 1:1, 4:5 and 9:16; 16:9 at the default is the reference exactly. Square and wider
+ * frames keep the lyrics on the left (smaller where the frame is narrower); portrait stacks the
+ * case above the lyrics (cdLayout.ts).
  */
 export function primoLayout(width: number, height: number, ps: PrimoSettings = PRIMO_DEFAULTS): PrimoLayout {
-  const aspect = width / Math.max(1, height);
-  const k = ps.caseSize / 100;
-  if (aspect >= 0.9) {
-    const wide = aspect >= 1.7;
-    const s = wide ? height / PRIMO_DESIGN_H : Math.min(height / PRIMO_DESIGN_H, width / 1560);
-    const ox = wide ? (width - PRIMO_DESIGN_W * s) / 2 : width / 2 - 920 * s;
-    return {
-      s,
-      ox,
-      oy: (height - PRIMO_DESIGN_H * s) / 2,
-      caseDX: ps.caseX,
-      caseDY: ps.caseY,
-      caseK: k,
-      textDX: 0,
-      textDY: ps.textY,
-      maxRowW: Math.max(300, PRIMO_CASE.x + ps.caseX - (PRIMO_CASE.w * (k - 1)) / 2 - 60 - ps.textX),
-      pivotX: PRIMO_CAM_PIVOT.x,
-      pivotY: PRIMO_CAM_PIVOT.y,
-      portrait: false,
-    };
-  }
-  // portrait: a 1080 x 1920 design; case centred in the upper part, lyrics underneath
-  const s = Math.min(width / 1080, height / 1920);
-  const ox = (width - 1080 * s) / 2;
-  const oy = (height - 1920 * s) / 2;
-  const caseK = 1.32 * k;
-  const caseCx = 540;
-  const caseCy = 560;
+  const f = cdFrameLayout(width, height, PRIMO_CD_DESIGN, ps.cdSize / 100, ps.wmText.trim().length > 0);
+  const s = f.s;
+  // design (0, 0) sits at the frame's top-left; everything below is in design px (frame px / s)
+  const caseK = f.caseH / (PRIMO_CASE.h * s);
+  const caseDX = f.caseCx / s - PRIMO_CASE_CX + ps.caseX;
+  const caseDY = f.caseCy / s - PRIMO_CASE_CY + ps.caseY;
+  const textDX = f.textLeft / s - PRIMO_DEFAULTS.textX;
+  const textDY = f.textCy / s - PRIMO_TEXT_CENTRE_Y + ps.textY;
+  const left = ps.textX + textDX;
+  const caseLeft = PRIMO_CASE_CX + caseDX - (PRIMO_CASE.w * caseK) / 2;
+  const right = f.portrait ? f.textRight / s : Math.min(f.textRight / s, caseLeft - PRIMO_CD_DESIGN.gap);
   return {
     s,
-    ox,
-    oy,
-    caseDX: caseCx - PRIMO_CASE_CX + ps.caseX,
-    caseDY: caseCy - PRIMO_CASE_CY + ps.caseY,
+    ox: 0,
+    oy: 0,
+    caseDX,
+    caseDY,
     caseK,
-    textDX: 100 - PRIMO_DEFAULTS.textX,
-    textDY: 1450 - PRIMO_TEXT_CENTRE_Y + ps.textY,
-    maxRowW: Math.max(300, 880 - (ps.textX - PRIMO_DEFAULTS.textX)),
-    pivotX: 540,
-    pivotY: 960,
-    portrait: true,
+    textDX,
+    textDY,
+    maxRowW: Math.max(200, right - left),
+    pivotX: (width * (PRIMO_CAM_PIVOT.x / PRIMO_DESIGN_W)) / s,
+    pivotY: (height * (PRIMO_CAM_PIVOT.y / PRIMO_DESIGN_H)) / s,
+    portrait: f.portrait,
   };
 }
 

@@ -25,6 +25,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { THUNDER1_SHAKE_FPS, THUNDER1_SHAKE_X, THUNDER1_SHAKE_Y } from '../data/thunder1Camera';
 import { ARIAL_NARROW_STACK } from './fonts';
 import { sanitizeClips, type OurClip } from './ourplaylistStyle';
+import { CD_SIZE_MAX, CD_SIZE_MIN, cdFrameLayout, type CdDesign } from './cdLayout';
 
 // ---- Settings ------------------------------------------------------------------------------------
 
@@ -76,6 +77,12 @@ export interface Thunder1Settings {
   caseLook: Thunder1Case;
   /** Case accent colour; '' = the look's own colour. */
   caseColor: string;
+  /**
+   * CD size: the case's height as a percent of the frame height at the zoom's 1.0 pose (53.9 = the
+   * references, in every aspect ratio). Replaces `caseSize`, which is no longer read.
+   */
+  cdSize: number;
+  /** Legacy (pre-cdSize) case size; kept only so old saves round-trip. Not used for layout. */
   caseSize: number;
   caseX: number;
   caseY: number;
@@ -141,6 +148,7 @@ export const THUNDER1_DEFAULTS: Thunder1Settings = {
   picZoom: 100,
   caseLook: 'smoke',
   caseColor: '',
+  cdSize: 53.9,
   caseSize: 100,
   caseX: 0,
   caseY: 0,
@@ -249,6 +257,7 @@ export function normalizeThunder1(raw: unknown): Thunder1Settings {
     picZoom: num(r.picZoom, d.picZoom, 100, 250),
     caseLook: pick(r.caseLook, THUNDER1_CASES, d.caseLook),
     caseColor: hexOrBlank(r.caseColor, d.caseColor),
+    cdSize: num(r.cdSize, d.cdSize, CD_SIZE_MIN, CD_SIZE_MAX),
     caseSize: num(r.caseSize, d.caseSize, 50, 150),
     caseX: num(r.caseX, d.caseX, -900, 600),
     caseY: num(r.caseY, d.caseY, -400, 400),
@@ -350,36 +359,56 @@ export interface Thunder1Layout {
   portrait: boolean;
 }
 
+/** thunderclouds v1's measured geometry for the shared CD layout (cdLayout.ts). */
+export const THUNDER1_CD_DESIGN: CdDesign = {
+  caseW: THUNDER1_CASE.w,
+  caseH: THUNDER1_CASE.h,
+  caseCy: THUNDER1_CASE_CY,
+  caseRight: THUNDER1_CASE.x + THUNDER1_CASE.w,
+  textLeft: 300,
+  textCy: 601,
+  gap: 50,
+  // the glowing handle hangs ~160 px under the case
+  wmBelow: 165,
+  // three rows: two pitches + one em (v2 look)
+  textBlockH: 2 * 171 + 147,
+};
+
 /**
- * Maps the measured 16:9 design onto any frame. 16:9 is the reference exactly; 4:3 / 1:1 fit the
- * content (x 180..1780) to the width; 9:16 stacks the case above the lyrics.
+ * Maps the measured design onto any frame. The case is sized from the frame (`cdSize` = its height
+ * as a percent of the frame height at the zoom's 1.0 pose; 53.9 = the references), so it is the same
+ * share of the frame in 16:9, 4:3, 1:1, 4:5 and 9:16; 16:9 at the default is the reference exactly.
+ * Square and wider frames keep the lyrics on the left; portrait stacks the case above the lyrics.
  */
 export function thunder1Layout(width: number, height: number, ps: Thunder1Settings = THUNDER1_DEFAULTS): Thunder1Layout {
-  const aspect = width / Math.max(1, height);
-  const k = ps.caseSize / 100;
-  if (aspect >= 0.9) {
-    const wide = aspect >= 1.7;
-    const s = wide ? height / THUNDER1_DESIGN_H : Math.min(height / THUNDER1_DESIGN_H, width / 1640);
-    const ox = wide ? (width - THUNDER1_DESIGN_W * s) / 2 : width / 2 - 990 * s;
-    const caseLeft = THUNDER1_CASE.x + ps.caseX - (THUNDER1_CASE.w * (k - 1)) / 2;
-    const maxRowW =
-      ps.align === 'center' ? Math.min(ps.maxWidth, Math.max(240, 2 * Math.min(ps.textX - 40, caseLeft - 40 - ps.textX))) : Math.min(ps.maxWidth, Math.max(240, caseLeft - 50 - ps.textX));
-    return { s, ox, oy: (height - THUNDER1_DESIGN_H * s) / 2, caseDX: ps.caseX, caseDY: ps.caseY, caseK: k, textX: ps.textX, textY: ps.textY, maxRowW, align: ps.align, portrait: false };
-  }
-  // portrait: a 1080 x 1920 design; case centred in the upper part, lyrics underneath
-  const s = Math.min(width / 1080, height / 1920);
-  const caseK = 1.3 * k;
+  const f = cdFrameLayout(width, height, THUNDER1_CD_DESIGN, ps.cdSize / 100, ps.wmText.trim().length > 0);
+  const s = f.s;
+  const caseK = f.caseH / (THUNDER1_CASE.h * s);
+  const caseDX = f.caseCx / s - THUNDER1_CASE_CX + ps.caseX;
+  const caseDY = f.caseCy / s - THUNDER1_CASE_CY + ps.caseY;
   const centred = ps.align === 'center';
+  if (!f.portrait) {
+    const left0 = f.textLeft / s;
+    const textX = left0 + (ps.textX - THUNDER1_CD_DESIGN.textLeft);
+    const textY = f.textCy / s + (ps.textY - THUNDER1_CD_DESIGN.textCy);
+    const caseLeft = THUNDER1_CASE_CX + caseDX - (THUNDER1_CASE.w * caseK) / 2;
+    const room = Math.min(f.textRight / s, caseLeft - THUNDER1_CD_DESIGN.gap);
+    const maxRowW = centred
+      ? Math.min(ps.maxWidth, Math.max(240, 2 * Math.min(textX - left0 * 0.5, room - textX)))
+      : Math.min(ps.maxWidth, Math.max(240, room - textX));
+    return { s, ox: 0, oy: 0, caseDX, caseDY, caseK, textX, textY, maxRowW, align: ps.align, portrait: false };
+  }
+  const W = width / s;
   return {
     s,
-    ox: (width - 1080 * s) / 2,
-    oy: (height - 1920 * s) / 2,
-    caseDX: 540 - THUNDER1_CASE_CX + ps.caseX,
-    caseDY: 600 - THUNDER1_CASE_CY + ps.caseY,
+    ox: 0,
+    oy: 0,
+    caseDX,
+    caseDY,
     caseK,
-    textX: centred ? 540 : 110 + (ps.textX - THUNDER1_LOOKS.v2.patch.textX!) * 0.5,
-    textY: 1440 + (ps.textY - 582) * 0.5,
-    maxRowW: Math.min(ps.maxWidth * 1.15, 860),
+    textX: centred ? W / 2 : f.textLeft / s + (ps.textX - THUNDER1_LOOKS.v2.patch.textX!) * 0.5,
+    textY: f.textCy / s + (ps.textY - THUNDER1_CD_DESIGN.textCy) * 0.5,
+    maxRowW: Math.min(ps.maxWidth * 1.15, (f.textRight - f.textLeft) / s),
     align: ps.align,
     portrait: true,
   };

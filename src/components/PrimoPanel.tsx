@@ -6,6 +6,7 @@ import React from 'react';
 import { RefreshCw, Trash2, Upload } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
 import { PRIMO_DEFAULTS, primoSettings, type PrimoCaseLook, type PrimoReveal, type PrimoSettings, type PrimoSpinDir, type PrimoWmFont } from '../utils/primoStyle';
+import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
 
 interface Props {
@@ -144,7 +145,7 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
 
       {/* ---- CD + case ---- */}
       <div className={panelBox}>
-        <Head title="CD case" keys={['caseLook', 'caseSize', 'caseX', 'caseY', 'caseTone', 'screws', 'spinRpm', 'spinDir', 'sticker', 'stickerTop', 'stickerMid', 'stickerBottom']} />
+        <Head title="CD case" keys={['caseLook', 'cdSize', 'caseX', 'caseY', 'caseTone', 'screws', 'spinRpm', 'spinDir', 'sticker', 'stickerTop', 'stickerMid', 'stickerBottom']} />
         <div className="space-y-1">
           <Label>Case</Label>
           <PSeg<PrimoCaseLook>
@@ -158,7 +159,7 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
           />
         </div>
         <Row>
-          <PSlider label="Case size" value={s.caseSize} min={50} max={150} unit="%" onChange={(v) => set({ caseSize: v })} />
+          <PSlider label="CD size" value={s.cdSize} min={CD_SIZE_MIN} max={CD_SIZE_MAX} step={0.5} digits={1} unit="%" onChange={(v) => set({ cdSize: v })} />
           <PSlider label="Case shade" value={s.caseTone} min={30} max={300} unit="%" onChange={(v) => set({ caseTone: v })} />
         </Row>
         <Row>
