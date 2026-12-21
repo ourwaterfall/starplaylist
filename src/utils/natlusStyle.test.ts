@@ -278,3 +278,31 @@ test('v3: words of a cluster never touch, rows never collide while they glide, v
   const kept = natlusSettings({ natlus: { v: 3, entry: 'strobe' } });
   assert.equal(kept.entry, 'strobe', 'a v3 choice is kept');
 });
+
+test('v4 converge: every word its own direction, mostly inward, settling smoothly while the phrase is up', async () => {
+  const { natConverge, natConvergeLeft, natlusSettings } = await import('./natlusStyle');
+  assert.equal(natlusSettings(null).motion, 'converge');
+  assert.equal(natlusSettings({ natlus: { v: 3, drift: 250 } } as never).motion, 'converge', 'old saves move to v4');
+  assert.equal(natlusSettings({ natlus: { v: 4, motion: 'glide' } } as never).motion, 'glide');
+  const angles = new Set<number>();
+  let inward = 0;
+  const pts: Array<[number, number]> = [[-100, 0], [100, 0], [0, -60], [0, 60], [80, 50], [-80, -50], [-60, 40], [60, -40]];
+  for (let line = 0; line < 20; line++)
+    pts.forEach(([rx, ry], i) => {
+      const c = natConverge(1, line, i, rx, ry, 100);
+      angles.add(Math.round((Math.atan2(c.uy, c.ux) * 180) / Math.PI / 45));
+      if (c.ux * -rx + c.uy * -ry > 0) inward++;
+      assert.ok(c.dist > 0 && c.dist < 60);
+    });
+  assert.ok(angles.size >= 6, 'many directions, not one');
+  assert.ok(inward / 160 > 0.65, 'mostly towards the middle');
+  let prev = natConvergeLeft(0, 3);
+  assert.equal(prev, 1);
+  for (let t = 1 / 60; t < 3; t += 1 / 60) {
+    const v = natConvergeLeft(t, 3);
+    assert.ok(v <= prev && prev - v < 0.03, 'smooth, never jumps');
+    assert.ok(t > 2.9 || v > 0, 'still moving while the phrase is up');
+    prev = v;
+  }
+  assert.ok(natConvergeLeft(3, 3) === 0);
+});
