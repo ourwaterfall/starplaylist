@@ -5,6 +5,8 @@ import { computeAdaptivePreviewBudget } from '../utils/playbackClock';
 import { computeEffectiveDurationSec } from '../utils/lyrics';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
 import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
+import { isPreviewSuspended, onPreviewResume } from '../utils/previewSuspend';
+import { governorAfterFrame, governorOnStyle, governorWantsSharperStill, initialGovernor } from '../utils/previewGovernor';
 
 interface PreviewCanvasProps {
   project: LyricProject;
@@ -50,11 +52,21 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       }),
     []
   );
+  // covered by the style library: skip drawing, redraw when it closes
+  useEffect(
+    () =>
+      onPreviewResume(() => {
+        dirtyRef.current = true;
+      }),
+    []
+  );
   const previewScaleRef = useRef<number>(1);
   const lastFrameCostMsRef = useRef<number>(0);
   const lastDrawTimestampRef = useRef<number>(0);
   const displayBoxRef = useRef<{ w: number; h: number }>({ w: 1280, h: 720 });
   const lastBgReadyRef = useRef<boolean>(false);
+  // slow-phone resolution governor (utils/previewGovernor.ts): smaller frames while they are slow
+  const governorRef = useRef(initialGovernor());
 
   projectRef.current = project;
   isPlayingRef.current = isPlaying;
@@ -164,10 +176,13 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
           dirtyRef.current = true;
         }
 
+        if (!playing && governorWantsSharperStill(governorRef.current, now)) dirtyRef.current = true;
+
         const shouldRenderNow =
-          dirtyRef.current ||
+          !isPreviewSuspended() &&
+          (dirtyRef.current ||
           (playing && frameIntervalElapsed) ||
-          (timeChanged && frameIntervalElapsed);
+          (timeChanged && frameIntervalElapsed));
 
         if (shouldRenderNow) {
           lastRenderedMediaTime = mediaTime;
@@ -178,8 +193,10 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
           const box = displayBoxRef.current;
           // Fit buffer resolution neatly to on-screen size (min 640px wide/tall, max native base)
           const fitRatio = Math.min(1, Math.max(0.58, Math.max(box.w / base.w, box.h / base.h)));
-          const targetW = Math.round((base.w * fitRatio) / 2) * 2;
-          const targetH = Math.round((base.h * fitRatio) / 2) * 2;
+          governorRef.current = governorOnStyle(governorRef.current, String(p.style.animationStyle), now);
+          const govScale = governorRef.current.scale;
+          const targetW = Math.round((base.w * fitRatio * govScale) / 2) * 2;
+          const targetH = Math.round((base.h * fitRatio * govScale) / 2) * 2;
 
           if (canvas.width !== targetW || canvas.height !== targetH) {
             canvas.width = targetW;
@@ -207,6 +224,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
             isPlaying: playing,
           });
           lastFrameCostMsRef.current = performance.now() - t0;
+          governorRef.current = governorAfterFrame(governorRef.current, lastFrameCostMsRef.current, performance.now(), playing);
+          // paused: redraw once more when the governor allows a sharper frame
+          if (!playing && governorRef.current.scale !== govScale) dirtyRef.current = true;
         }
         failures = 0;
       } catch (err) {

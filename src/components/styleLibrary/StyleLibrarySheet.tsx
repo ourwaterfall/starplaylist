@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronLeft, Library, Pause, Play, Search, Sparkles, X } from 'lucide-react';
 import type { LyricAnimationStyle } from '../../types/studio';
@@ -12,6 +12,8 @@ import {
 } from '../../data/styleLibrary';
 import { StylePreview } from './StylePreview';
 import { scheduler } from './previewEngine';
+import { StyleThumb } from './StyleThumb';
+import { suspendPreview } from '../../utils/previewSuspend';
 
 interface StyleLibrarySheetProps {
   open: boolean;
@@ -23,21 +25,44 @@ interface StyleLibrarySheetProps {
   initialFullId?: LyricAnimationStyle | null;
 }
 
-function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+const LIVE_KEY = 'cadence.styleLibrary.live';
+
+/**
+ * "Live" plays ONE card (the one in the middle of the screen once scrolling stops) over its
+ * thumbnail. Off by default: every card is a still thumbnail, so scrolling never waits on a renderer.
+ */
+function initialLive(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+  try {
+    return window.localStorage.getItem(LIVE_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
-/** Full-screen library of every style, grouped by family, with live examples. */
+/** Cards in the first screen load their thumbnails eagerly; the rest lazily as they come near. */
+const EAGER_CARDS = 3;
+
+/**
+ * Full-screen library of every style, grouped by family. Cards are pre-rendered thumbnails (no
+ * canvas per card); "Full example" plays one style with the real renderer; "Live" optionally plays
+ * the centred card.
+ */
 export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, activeId, onClose, onUseStyle, initialFullId = null }) => {
   const [query, setQuery] = useState('');
   const [family, setFamily] = useState<StyleFamilyId | 'all'>('all');
-  const [live, setLive] = useState(() => !prefersReducedMotion());
+  const [live, setLive] = useState(initialLive);
+  const [focusId, setFocusId] = useState<LyricAnimationStyle | null>(null);
   const [fullId, setFullId] = useState<LyricAnimationStyle | null>(initialFullId);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) setFullId(initialFullId);
   }, [open, initialFullId]);
+
+  // The sheet covers the editor: pause its live preview so it never competes with scrolling here.
+  useEffect(() => (open ? suspendPreview() : undefined), [open]);
 
   // Back button / Escape closes the top layer first.
   useEffect(() => {
@@ -52,6 +77,52 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
   }, [open, fullId, onClose]);
 
   const items = useMemo(() => libraryItems(), []);
+  const eagerIds = useMemo(() => new Set(items.slice(0, EAGER_CARDS).map((i) => i.id)), [items]);
+
+  // Live mode: pick the card nearest the middle of the list once scrolling settles.
+  const settleRef = useRef(0);
+  const pickFocus = useCallback(() => {
+    const root = scrollRef.current;
+    if (!root) return;
+    const mid = root.getBoundingClientRect().top + root.clientHeight / 2;
+    let best: string | null = null;
+    let bestDist = Infinity;
+    root.querySelectorAll<HTMLElement>('[data-card-id]').forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > window.innerHeight) return;
+      const d = Math.abs((r.top + r.bottom) / 2 - mid);
+      if (d < bestDist) {
+        bestDist = d;
+        best = el.dataset.cardId ?? null;
+      }
+    });
+    setFocusId(best as LyricAnimationStyle | null);
+  }, []);
+  const onScroll = useCallback(() => {
+    if (!live) return;
+    scheduler.hold(300);
+    window.clearTimeout(settleRef.current);
+    settleRef.current = window.setTimeout(pickFocus, 260);
+  }, [live, pickFocus]);
+  useEffect(() => {
+    if (!open || !live) {
+      setFocusId(null);
+      return;
+    }
+    const t = window.setTimeout(pickFocus, 350);
+    return () => window.clearTimeout(t);
+  }, [open, live, pickFocus]);
+  useEffect(() => () => window.clearTimeout(settleRef.current), []);
+  const toggleLive = useCallback(() => {
+    setLive((v) => {
+      try {
+        window.localStorage.setItem(LIVE_KEY, v ? '0' : '1');
+      } catch {
+        // private mode: the choice just isn't remembered
+      }
+      return !v;
+    });
+  }, []);
   const visible = useMemo(
     () => items.filter((i) => (family === 'all' || i.family.id === family) && matchesLibraryQuery(i, query)),
     [items, family, query]
@@ -64,14 +135,21 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
     [visible]
   );
 
+  const onFull = useCallback((id: LyricAnimationStyle) => setFullId(id), []);
+  // Close first (that paints at once), then switch the editor's style as a transition so the
+  // heavy editor update never blocks the tap.
+  const use = useCallback(
+    (id: LyricAnimationStyle) => {
+      setFullId(null);
+      onClose();
+      requestAnimationFrame(() => startTransition(() => onUseStyle(id)));
+    },
+    [onClose, onUseStyle]
+  );
+
   if (!open || typeof document === 'undefined') return null;
 
   const fullItem = fullId ? items.find((i) => i.id === fullId) ?? null : null;
-  const use = (id: LyricAnimationStyle) => {
-    onUseStyle(id);
-    setFullId(null);
-    onClose();
-  };
 
   return createPortal(
     <div
@@ -98,13 +176,14 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
                 <Library className="w-4 h-4 text-[var(--accent)]" /> Style library
               </h2>
               <p className="text-[11px] text-[var(--text-muted)] leading-tight mt-0.5">
-                {items.length} styles in {STYLE_FAMILIES.length} families · example lyrics
+                {items.length} styles in {STYLE_FAMILIES.length} families · tap a card to play it
               </p>
             </div>
             <button
               type="button"
-              onClick={() => setLive((v) => !v)}
+              onClick={toggleLive}
               aria-pressed={live}
+              title={live ? 'The card in the middle plays' : 'Still thumbnails (fastest)'}
               className={`h-8 px-2.5 shrink-0 rounded-full border text-[11px] font-medium flex items-center gap-1.5 ${
                 live
                   ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-soft)]'
@@ -146,12 +225,24 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
         </div>
 
         {/* Families */}
-        <div ref={scrollRef} onScroll={() => scheduler.hold()} className="flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scroll px-3 pt-3 pb-[max(env(safe-area-inset-bottom),16px)]">
+        <div
+          ref={scrollRef}
+          onScroll={live ? onScroll : undefined}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scroll px-3 pt-3 pb-[max(env(safe-area-inset-bottom),16px)]"
+          style={{ contain: 'strict', WebkitOverflowScrolling: 'touch' }}
+        >
           {sections.length === 0 && (
             <div className="py-16 text-center text-[13px] text-[var(--text-muted)]">No style matches “{query}”.</div>
           )}
           {sections.map(({ family: f, items: famItems }) => (
-            <section key={f.id} className="mb-6" aria-labelledby={`family-${f.id}`} data-testid={`library-family-${f.id}`}>
+            <section
+              key={f.id}
+              className="mb-6"
+              aria-labelledby={`family-${f.id}`}
+              data-testid={`library-family-${f.id}`}
+              // off-screen families skip layout and paint until they scroll near
+              style={{ contentVisibility: 'auto', containIntrinsicSize: `auto ${famItems.length * 400 + 60}px` }}
+            >
               <div className="mb-2.5 px-0.5">
                 <div className="flex items-baseline gap-2">
                   <h3 id={`family-${f.id}`} className="text-[13px] font-semibold uppercase tracking-[0.12em] text-[var(--accent)]">
@@ -170,9 +261,10 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
                     key={item.id}
                     item={item}
                     active={item.id === activeId}
-                    live={live && !fullId}
-                    onFull={() => setFullId(item.id)}
-                    onUse={() => use(item.id)}
+                    playing={live && !fullId && focusId === item.id}
+                    eager={eagerIds.has(item.id)}
+                    onFull={onFull}
+                    onUse={use}
                   />
                 ))}
               </div>
@@ -212,32 +304,48 @@ const FamilyChip: React.FC<{ label: string; count: number; active: boolean; onCl
 const StyleCard: React.FC<{
   item: StyleLibraryItem;
   active: boolean;
-  live: boolean;
-  onFull: () => void;
-  onUse: () => void;
-}> = ({ item, active, live, onFull, onUse }) => {
-  const example = useMemo(() => exampleForStyle(item.id, 'card'), [item.id]);
+  /** Live mode: this card is the one playing (a canvas over the thumbnail). */
+  playing: boolean;
+  eager: boolean;
+  onFull: (id: LyricAnimationStyle) => void;
+  onUse: (id: LyricAnimationStyle) => void;
+}> = React.memo(({ item, active, playing, eager, onFull, onUse }) => {
+  const example = useMemo(() => (playing ? exampleForStyle(item.id, 'card') : null), [item.id, playing]);
+  const full = () => onFull(item.id);
   return (
     <article
       className={`rounded-xl border overflow-hidden bg-[var(--bg-surface)] flex flex-col ${
         active ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40' : 'border-[var(--border-subtle)]'
       }`}
       data-testid={`library-card-${item.id}`}
+      data-card-id={item.id}
     >
       <button
         type="button"
-        onClick={onFull}
+        onClick={full}
         aria-label={`Play the full example of ${item.label}`}
-        className="relative block w-full aspect-video bg-black group"
+        className="relative block w-full aspect-video bg-black group overflow-hidden"
       >
-        <StylePreview
+        <StyleThumb
           styleId={item.id}
           aspectRatio={item.aspectRatio}
-          lyrics={example.lyrics}
-          durationSec={example.durationSec}
-          kind="card"
-          live={live}
+          label={item.label}
+          swatchBg={item.preset.swatchBg}
+          swatchFg={item.preset.swatchFg}
+          eager={eager}
         />
+        {playing && example && (
+          <span className="absolute inset-0">
+            <StylePreview
+              styleId={item.id}
+              aspectRatio={item.aspectRatio}
+              lyrics={example.lyrics}
+              durationSec={example.durationSec}
+              kind="card"
+              live
+            />
+          </span>
+        )}
         <span className="absolute left-2 top-2 h-5 px-1.5 rounded bg-black/60 text-white/85 text-[10px] font-medium flex items-center">
           {item.aspectRatio}
         </span>
@@ -273,14 +381,14 @@ const StyleCard: React.FC<{
         <div className="flex gap-2 pt-1.5 mt-auto">
           <button
             type="button"
-            onClick={onFull}
+            onClick={full}
             className="flex-1 h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-input)] text-[12px] font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 hover:border-[var(--accent)]"
           >
             <Play className="w-3.5 h-3.5" /> Full example
           </button>
           <button
             type="button"
-            onClick={onUse}
+            onClick={() => onUse(item.id)}
             disabled={active}
             data-testid={`library-use-${item.id}`}
             className={`flex-1 h-9 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1.5 ${
@@ -296,7 +404,8 @@ const StyleCard: React.FC<{
       </div>
     </article>
   );
-};
+});
+StyleCard.displayName = 'StyleCard';
 
 function fmt(t: number): string {
   const s = Math.max(0, Math.floor(t));
