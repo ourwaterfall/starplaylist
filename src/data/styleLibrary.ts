@@ -61,6 +61,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         tags: ['kinetic', 'uppercase', 'punch words', 'solid colour'],
       },
       {
+        id: 'primo-v1',
+        version: 'v1 CD',
+        description:
+          'Black frame, white Arial Narrow lyrics landing word by word on the left (rows slide up with a motion smear), your photo on a spinning CD in a dark case on the right, a handwritten watermark under it and a gentle moving camera. Ring and flash intro.',
+        tags: ['cd case', 'photo', 'disc', 'camera', 'black'],
+      },
+      {
         id: 'boxed-narrow',
         version: 'Box',
         description: 'Brat-style Arial Narrow sized to fill a box, with motion blur and black / white flips.',

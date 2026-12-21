@@ -44,7 +44,7 @@ test('versions of one style stay together in version order', () => {
   assert.equal(familyOf('ilham-v1-glow')?.id, 'ilham');
   assert.equal(familyOf('ilham-v2')?.id, 'ilham');
   assert.deepEqual(familyOf('riri-v1')?.styles.map((s) => s.id), ['riri-v1', 'riri-v2']);
-  assert.deepEqual(familyOf('kinetic-flip')?.styles.map((s) => s.id), ['editorial', 'kinetic-flip', 'boxed-narrow']);
+  assert.deepEqual(familyOf('kinetic-flip')?.styles.map((s) => s.id), ['editorial', 'kinetic-flip', 'primo-v1', 'boxed-narrow']);
 });
 
 test('example lyrics get ordered, non-overlapping word timings', () => {
@@ -78,7 +78,7 @@ test('library search matches names, families and look words', () => {
   const items = libraryItems();
   const find = (q: string) => items.filter((i) => matchesLibraryQuery(i, q)).map((i) => i.id);
   assert.ok(find('glow').includes('ilham-v1-glow'));
-  assert.deepEqual(find('primo'), ['editorial', 'kinetic-flip', 'boxed-narrow']);
+  assert.deepEqual(find('primo'), ['editorial', 'kinetic-flip', 'primo-v1', 'boxed-narrow']);
   assert.ok(find('').length === items.length);
   assert.deepEqual(find('zzzz-nothing'), []);
 });

@@ -68,3 +68,10 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
   the red handwritten word in the kenn reference ("Scared" over SCARED).
 - Licence: SIL Open Font License 1.1 (see `Allison-OFL.txt`).
 - Source: https://github.com/google/fonts/tree/main/ofl/allison
+
+
+## Cedarville Cursive (primo v1 CD watermark)
+
+- File: `CedarvilleCursive-Regular.ttf` (upstream google/fonts `ofl/cedarvillecursive`, unmodified).
+- Closest free match to the reference's handwritten "@handle" under the CD case. Loaded as `Primo Hand`.
+- Licence: SIL Open Font License 1.1 (see `CedarvilleCursive-OFL.txt`). Copyright (c) 2010 Kimberly Geswein.

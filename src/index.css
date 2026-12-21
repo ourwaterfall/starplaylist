@@ -318,6 +318,15 @@ input[type="range"].studio-slider::-moz-range-thumb {
 }
 
 @font-face {
+  /* primo v1 (CD case) handwritten watermark: Cedarville Cursive (SIL OFL, unmodified; see public/fonts/README-fonts.md) */
+  font-family: 'Primo Hand';
+  src: local('Cedarville Cursive'), url('/fonts/CedarvilleCursive-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   /* kenn v1 red script overlay word (SIL OFL; see public/fonts/README-fonts.md) */
   font-family: 'Allison';
   src: local('Allison'), local('Allison-Regular'), url('/fonts/Allison-Regular.woff2') format('woff2');

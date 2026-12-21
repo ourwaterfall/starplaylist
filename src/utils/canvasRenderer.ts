@@ -38,6 +38,7 @@ import { ourDisplayLines, ourplaylistSettings } from './ourplaylistStyle';
 import { registry as ourClipRegistry } from './ourplaylistMedia';
 import type { Drawable } from './ourplaylistMedia';
 import { renderKennFrame } from './kennRenderer';
+import { renderPrimoFrame } from './primoRenderer';
 import { renderNatlusFrame } from './natlusRenderer';
 import { renderEvxFrame } from './evxRenderer';
 
@@ -497,6 +498,25 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       targetCtx.restore();
       applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: 0 });
     }
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'primo-v1') {
+    // primo v1 (CD case): self-contained (black frame, CD case with the first background photo on the
+    // disc, Arial Narrow lyrics, measured camera loop). Intro / outro in the export and while playing.
+    renderPrimoFrame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+      style,
+      backdropPhotos: opts.backdropPhotos ?? null,
+      durationSec,
+      introOutro: opts.renderQuality === 'export' || Boolean(opts.isPlaying),
+      quality: opts.renderQuality === 'export' ? 'export' : 'preview',
+    });
     ctx.restore();
     return;
   }
