@@ -78,6 +78,12 @@ export interface EvxSettings {
   tilt: number;
   /** How the camera follows the growing cluster: 0 = still, 100 = reference glide. */
   camera: number;
+  /** Camera move when a word lands: 'smooth' glides (reference), 'instant' cuts, 'still' never moves. */
+  cameraMode: EvxCameraMode;
+  /** Word entry flicker (reference: on 2 frames, off 4, then on). The first word of a phrase always flickers. */
+  flicker: boolean;
+  /** Chance (0-100) that a later word in the phrase flickers too. */
+  flickerChance: number;
   /** Slow push-in while a phrase holds (0 = none). */
   pushIn: number;
   /** Word fade-in, ms (the reference is ~2-3 frames). */
@@ -101,7 +107,10 @@ export interface EvxSettings {
   seed: number;
 }
 
-export const EVX_VERSION = 2;
+export type EvxCameraMode = 'smooth' | 'instant' | 'still';
+export const EVX_CAMERA_MODES: EvxCameraMode[] = ['smooth', 'instant', 'still'];
+
+export const EVX_VERSION = 3;
 
 export const EVX_DEFAULTS: EvxSettings = {
   v: EVX_VERSION,
@@ -115,9 +124,12 @@ export const EVX_DEFAULTS: EvxSettings = {
   spacing: 100,
   sizeMix: 100,
   tilt: 100,
-  camera: 0,
+  camera: 100,
+  cameraMode: 'smooth',
+  flicker: true,
+  flickerChance: 35,
   pushIn: 0,
-  fadeMs: 110,
+  fadeMs: 0,
   echo: true,
   echoBlur: 100,
   echoStrength: 70,
@@ -150,6 +162,8 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
   const D = EVX_DEFAULTS;
   // v1 saves had the camera following the words and a push-in: the reference keeps the camera still
   const old = !(typeof r.v === 'number' && r.v >= 2);
+  // v2 saves had a still camera, no flicker and a fade that read as sliding
+  const pre3 = !(typeof r.v === 'number' && r.v >= 3);
   const palette = typeof r.palette === 'string' && (r.palette === 'custom' || EVX_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
   return {
     v: EVX_VERSION,
@@ -163,9 +177,12 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
     spacing: num(r.spacing, 40, 250, D.spacing),
     sizeMix: num(r.sizeMix, 0, 200, D.sizeMix),
     tilt: num(r.tilt, 0, 250, D.tilt),
-    camera: old ? D.camera : num(r.camera, 0, 200, D.camera),
+    camera: pre3 ? D.camera : num(r.camera, 0, 200, D.camera),
+    cameraMode: !pre3 && typeof r.cameraMode === 'string' && (EVX_CAMERA_MODES as string[]).includes(r.cameraMode) ? (r.cameraMode as EvxCameraMode) : D.cameraMode,
+    flicker: pre3 ? D.flicker : bool(r.flicker, D.flicker),
+    flickerChance: num(r.flickerChance, 0, 100, D.flickerChance),
     pushIn: old ? D.pushIn : num(r.pushIn, 0, 100, D.pushIn),
-    fadeMs: num(r.fadeMs, 0, 1000, D.fadeMs),
+    fadeMs: pre3 ? D.fadeMs : num(r.fadeMs, 0, 1000, D.fadeMs),
     echo: bool(r.echo, D.echo),
     echoBlur: num(r.echoBlur, 0, 300, D.echoBlur),
     echoStrength: num(r.echoStrength, 0, 100, D.echoStrength),
@@ -450,27 +467,74 @@ function easeInOut(x: number): number {
   return c * c * (3 - 2 * c);
 }
 
-/**
- * Camera at time t: glides from the fit of k-1 words to the fit of k words each time a word comes in
- * (ease-out over EVX_CAM_SEC), so the block always re-centres smoothly instead of jumping.
- */
-export function evxCamera(lay: Pick<EvxLayout, 'steps'>, starts: number[], t: number, camera: number): EvxFrameFit {
+/** Camera glide after a word lands (s): the reference eases out over about a second. */
+export const EVX_GLIDE_SEC = 1.1;
+/** How far the framing leans toward the words already sung (0 = framed on the whole phrase). */
+export const EVX_FOLLOW = 0.3;
+
+export interface EvxCam extends EvxFrameFit {
+  /** Extra turn of the plane (rad) that the camera adds as words land. */
+  yaw: number;
+  pitch: number;
+}
+
+function easeOutQuart(x: number): number {
+  return 1 - (1 - clamp01(x)) ** 4;
+}
+
+/** Camera framing once k+1 words are up (pure, seeded). */
+export function evxCamTarget(lay: Pick<EvxLayout, 'steps'>, k: number, seed: number, line: number, amount: number): EvxCam {
   const st = lay.steps;
-  if (!st.length) return { cx: 0, cy: 0, fit: 1 };
-  if (camera <= 0) return st[st.length - 1];
-  const dur = EVX_CAM_SEC * (100 / Math.max(25, camera));
-  let cx = st[0].cx;
-  let cy = st[0].cy;
-  let fit = st[0].fit;
+  const last = st[st.length - 1];
+  const cur = st[Math.max(0, Math.min(k, st.length - 1))];
+  const a = amount / 100;
+  const f = EVX_FOLLOW * a;
+  const deg = Math.PI / 180;
+  // each landing word nudges the plane a few degrees (seeded), adding up over the phrase
+  let yaw = 0;
+  let pitch = 0;
+  for (let j = 1; j <= k; j++) {
+    yaw += (hash01(seed, line * 97 + j, 941) * 2 - 1) * 3.2 * deg * a;
+    pitch += (hash01(seed, line * 97 + j, 942) * 2 - 1) * 1.4 * deg * a;
+  }
+  return { cx: last.cx + (cur.cx - last.cx) * f, cy: last.cy + (cur.cy - last.cy) * f, fit: last.fit, yaw, pitch };
+}
+
+/**
+ * Camera at time t. 'smooth': each time a word lands the framing glides to its new target with a
+ * long ease-out (no jump, no bounce); 'instant': it cuts to the new target on the word's frame;
+ * 'still': framed on the whole phrase from the first word.
+ */
+export function evxCamera(
+  lay: Pick<EvxLayout, 'steps'>,
+  starts: number[],
+  t: number,
+  camera: number,
+  mode: EvxCameraMode = 'smooth',
+  seed = 1,
+  line = 0
+): EvxCam {
+  const st = lay.steps;
+  if (!st.length) return { cx: 0, cy: 0, fit: 1, yaw: 0, pitch: 0 };
+  if (mode === 'still' || camera <= 0) {
+    const l = st[st.length - 1];
+    return { cx: l.cx, cy: l.cy, fit: l.fit, yaw: 0, pitch: 0 };
+  }
+  let cam = evxCamTarget(lay, 0, seed, line, camera);
   for (let k = 1; k < st.length; k++) {
     const a = t - (starts[k] ?? Infinity);
-    if (a <= 0) break;
-    const e = easeOutCubic(a / dur);
-    cx += (st[k].cx - st[k - 1].cx) * e;
-    cy += (st[k].cy - st[k - 1].cy) * e;
-    fit += (st[k].fit - st[k - 1].fit) * e;
+    if (a < 0) break;
+    const next = evxCamTarget(lay, k, seed, line, camera);
+    const e = mode === 'instant' ? 1 : easeOutQuart(a / EVX_GLIDE_SEC);
+    cam = {
+      cx: cam.cx + (next.cx - cam.cx) * e,
+      cy: cam.cy + (next.cy - cam.cy) * e,
+      fit: cam.fit + (next.fit - cam.fit) * e,
+      yaw: cam.yaw + (next.yaw - cam.yaw) * e,
+      pitch: cam.pitch + (next.pitch - cam.pitch) * e,
+    };
   }
-  return { cx, cy, fit };
+  return cam;
 }
 
 export interface EvxTilt {
@@ -535,7 +599,26 @@ export function evxTiltMatrix(t: EvxTilt): [number, number, number, number] {
   return [cr * sx, sr * sx, -sr * sy, cr * sy];
 }
 
-/** Word fade-in 0..1 (no flashing: one smooth ramp). */
+/** Entry flicker as in the reference (30 fps): on 2 frames, off 4 frames, then on for good. */
+export const EVX_FLICKER_ON = 2 / 30;
+export const EVX_FLICKER_OFF = 4 / 30;
+
+/** Does word i of a phrase flicker when it lands? The first word always does (when flicker is on). */
+export function evxFlickers(s: Pick<EvxSettings, 'flicker' | 'flickerChance' | 'seed'>, line: number, i: number): boolean {
+  if (!s.flicker) return false;
+  if (i === 0) return true;
+  return hash01(s.seed, line * 131 + i, 951) * 100 < s.flickerChance;
+}
+
+/** Word visibility 0..1 at time t: lands at full strength in place (no slide), with the optional flicker. */
+export function evxWordVis(start: number, t: number, fadeMs: number, flicker: boolean): number {
+  if (t < start) return 0;
+  const a = t - start;
+  if (flicker && a >= EVX_FLICKER_ON && a < EVX_FLICKER_ON + EVX_FLICKER_OFF) return 0;
+  return evxWordIn(start, t, fadeMs);
+}
+
+/** Word fade-in 0..1 (one smooth ramp; 0 ms = on at once). */
 export function evxWordIn(start: number, t: number, fadeMs: number): number {
   if (t < start) return 0;
   if (fadeMs <= 0) return 1;
