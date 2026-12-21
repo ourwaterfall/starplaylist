@@ -14,9 +14,16 @@
  *  - Words come in with a short fade (2-3 frames: grey, then full), no flashing.
  *  - The camera stays still: the block is placed where the full phrase will sit, so each word lands
  *    in its final spot and nothing slides.
- *  - 3D tilt: each phrase sits on a plane turned 7-18 degrees in real perspective (the near side
- *    bigger), held still.
- *  - Depth of field: big blurred copies of the cluster at the top and bottom edges, a dark vignette. "..." in instrumental gaps. Watermark "@evxlyrics" tiny near the cluster on some phrases.
+ *  - 3D tilt (v4, matched on reference 1000032853): most phrases sit flat; every Nth lyric line (you
+ *    choose 1-6) the whole cluster turns slowly in real perspective while it holds: flat when the
+ *    line starts, then one smooth ease to about 24 degrees of yaw (the near side bigger) with a few
+ *    degrees of roll so the rows rise toward the near side. The side alternates from one tilted line
+ *    to the next. No random angles, no per-word jolts.
+ *  - Words pack tight: almost no air between neighbours ("gotyou", "isfame", "andi"), rows nearly
+ *    touching.
+ *  - Depth of field: two big blurred copies of the WHOLE phrase (all its words, even before they are
+ *    sung) cut by the frame edges: a ~1x copy whose bottom row sits at the top-left edge and a ~1.65x
+ *    copy whose top row rises from the bottom edge. A dark vignette. "..." in instrumental gaps. Watermark "@evxlyrics" tiny near the cluster on some phrases.
  *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
@@ -76,6 +83,12 @@ export interface EvxSettings {
   sizeMix: number;
   /** 3D tilt of the phrase plane (100 = reference, 0 = flat). */
   tilt: number;
+  /** Tilt every Nth lyric line (1 = every line, 6 = every sixth). */
+  tiltEvery: number;
+  /** Seconds the turn takes to ease in (it starts a moment after the line's first word). */
+  tiltSec: number;
+  /** Which side turns towards the camera: alternate between tilted lines, or always one side. */
+  tiltSide: EvxTiltSide;
   /** How the camera follows the growing cluster: 0 = still, 100 = reference glide. */
   camera: number;
   /** Camera move when a word lands: 'smooth' glides (reference), 'instant' cuts, 'still' never moves. */
@@ -108,9 +121,11 @@ export interface EvxSettings {
 }
 
 export type EvxCameraMode = 'smooth' | 'instant' | 'still';
+export type EvxTiltSide = 'alternate' | 'right' | 'left';
+export const EVX_TILT_SIDES: EvxTiltSide[] = ['alternate', 'right', 'left'];
 export const EVX_CAMERA_MODES: EvxCameraMode[] = ['smooth', 'instant', 'still'];
 
-export const EVX_VERSION = 3;
+export const EVX_VERSION = 4;
 
 export const EVX_DEFAULTS: EvxSettings = {
   v: EVX_VERSION,
@@ -124,6 +139,9 @@ export const EVX_DEFAULTS: EvxSettings = {
   spacing: 100,
   sizeMix: 100,
   tilt: 100,
+  tiltEvery: 3,
+  tiltSec: 2.2,
+  tiltSide: 'alternate',
   camera: 100,
   cameraMode: 'smooth',
   flicker: true,
@@ -132,7 +150,7 @@ export const EVX_DEFAULTS: EvxSettings = {
   fadeMs: 0,
   echo: true,
   echoBlur: 100,
-  echoStrength: 70,
+  echoStrength: 75,
   vignette: 45,
   flipLeadMs: 40,
   midFlipSec: 1.4,
@@ -164,6 +182,8 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
   const old = !(typeof r.v === 'number' && r.v >= 2);
   // v2 saves had a still camera, no flicker and a fade that read as sliding
   const pre3 = !(typeof r.v === 'number' && r.v >= 3);
+  // v3 saves had a random tilt on every phrase, loose spacing and weak echoes: v4 is the reference look
+  const pre4 = !(typeof r.v === 'number' && r.v >= 4);
   const palette = typeof r.palette === 'string' && (r.palette === 'custom' || EVX_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
   return {
     v: EVX_VERSION,
@@ -174,9 +194,12 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
     textOnLight: hex(r.textOnLight, D.textOnLight),
     startLight: bool(r.startLight, D.startLight),
     textSize: num(r.textSize, 40, 200, D.textSize),
-    spacing: num(r.spacing, 40, 250, D.spacing),
+    spacing: pre4 ? D.spacing : num(r.spacing, 40, 250, D.spacing),
     sizeMix: num(r.sizeMix, 0, 200, D.sizeMix),
-    tilt: num(r.tilt, 0, 250, D.tilt),
+    tilt: pre4 ? D.tilt : num(r.tilt, 0, 250, D.tilt),
+    tiltEvery: Math.round(num(r.tiltEvery, 1, 6, D.tiltEvery)),
+    tiltSec: num(r.tiltSec, 0.3, 6, D.tiltSec),
+    tiltSide: typeof r.tiltSide === 'string' && (EVX_TILT_SIDES as string[]).includes(r.tiltSide) ? (r.tiltSide as EvxTiltSide) : D.tiltSide,
     camera: pre3 ? D.camera : num(r.camera, 0, 200, D.camera),
     cameraMode: !pre3 && typeof r.cameraMode === 'string' && (EVX_CAMERA_MODES as string[]).includes(r.cameraMode) ? (r.cameraMode as EvxCameraMode) : D.cameraMode,
     flicker: pre3 ? D.flicker : bool(r.flicker, D.flicker),
@@ -185,7 +208,7 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
     fadeMs: pre3 ? D.fadeMs : num(r.fadeMs, 0, 1000, D.fadeMs),
     echo: bool(r.echo, D.echo),
     echoBlur: num(r.echoBlur, 0, 300, D.echoBlur),
-    echoStrength: num(r.echoStrength, 0, 100, D.echoStrength),
+    echoStrength: pre4 ? D.echoStrength : num(r.echoStrength, 0, 100, D.echoStrength),
     vignette: num(r.vignette, 0, 100, D.vignette),
     flipLeadMs: num(r.flipLeadMs, 0, 500, D.flipLeadMs),
     midFlipSec: num(r.midFlipSec, 0, 10, D.midFlipSec),
@@ -237,18 +260,24 @@ export const evxPhraseAt = natPhraseAt;
 // ---- Measured geometry -------------------------------------------------------------------------
 
 /** Font size of a big word / unit ("deserve" ~108 px at 576 p). */
-export const EVX_BIG = 0.25;
+export const EVX_BIG = 0.3;
 /** Ascent / x-height / descent of the bold narrow face per em. */
 export const EVX_ASC = 0.73;
 export const EVX_XH = 0.53;
 export const EVX_DESC = 0.21;
 /** Clear space kept between any two words (em of the smaller word). Words never touch. */
-export const EVX_CLEAR = 0.045;
-/** Echo copies: scale and offsets (fractions of the frame). */
-export const EVX_ECHO_SCALE = 1.5;
-export const EVX_ECHO_A = { x: 0.06, y: -0.42 };
-export const EVX_ECHO_B = { x: 0.05, y: 0.47 };
-export const EVX_ECHO_BLUR = 9;
+export const EVX_CLEAR = 0.012;
+/**
+ * Echo copies of the whole phrase, measured on reference 1000032853 (1280x720): `scale` about the
+ * cluster's centre, `dx` its sideways shift (fraction of the width), and the edge it is pinned to:
+ * the top copy's BOTTOM row sits at `bottomAt` of the height (cut by the top edge), the bottom copy's
+ * TOP row starts at `topAt` (cut by the bottom edge). Blur in px at 720 p.
+ */
+export const EVX_ECHO_TOP = { scale: 1.05, dx: -0.2, bottomAt: 0.19, blur: 9 };
+export const EVX_ECHO_BOT = { scale: 1.65, dx: 0.06, topAt: 0.8, blur: 12 };
+/** Echo opacity at Echo strength 100. */
+export const EVX_ECHO_ALPHA = 0.85;
+export const EVX_ECHO_BLUR = 11;
 /** Camera glide to a new centre (s). */
 export const EVX_CAM_SEC = 0.42;
 export const EVX_WM = 0.024;
@@ -351,7 +380,8 @@ export function layoutEvx(
 ): EvxLayout {
   const { W, H, u, s, line, measure } = opts;
   const big = EVX_BIG * u * (s.textSize / 100);
-  const gapK = 0.11 * (s.spacing / 100);
+  // the reference packs words almost touching (a hair of air beside, rows nearly kissing)
+  const gapK = 0.035 * (s.spacing / 100);
   const boost = words.length <= 1 ? 1.5 : words.length === 2 ? 1.25 : 1;
   const boxes: EvxBox[] = [];
   const steps: EvxFrameFit[] = [];
@@ -369,7 +399,7 @@ export function layoutEvx(
     const b = bounds(list);
     const bw = Math.max(1, b.x1 - b.x0);
     const bh = Math.max(1, b.y1 - b.y0);
-    return { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, fit: Math.min(1, (W * 0.78) / bw, (H * 0.6) / bh) };
+    return { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, fit: Math.min(1, (W * 0.8) / bw, (H * 0.64) / bh) };
   };
   words.forEach((text, i) => {
     const px = big * boost * evxWordScale(text, s.seed, line, i, s.sizeMix);
@@ -386,15 +416,17 @@ export function layoutEvx(
       // next to the word just sung reads best; landing left of / over it reads backwards, so it is
       // rare (the reference does it now and then: "hell" left of "and what the")
       const recent = b === prev ? -0.4 : 0;
-      // beside, on the same baseline
-      cands.push({ x: b.x + b.w + g, y: b.y, bias: recent - 0.1 });
-      cands.push({ x: b.x - g - nb.w, y: b.y, bias: 0.75 });
+      // beside, on the same baseline: a narrow word space so "row seat" never reads as one word
+      const gs = Math.max(g, 0.12 * (s.spacing / 100) * Math.min(b.px, nb.px));
+      cands.push({ x: b.x + b.w + gs, y: b.y, bias: recent - 0.1 });
+      cands.push({ x: b.x - gs - nb.w, y: b.y, bias: 0.75 });
       // under / over, aligned left, right or centred, rows almost touching
-      const under = b.y + b.desc + g * 0.6 + nb.asc;
-      const over = b.y - b.asc - g * 0.6 - nb.desc;
+      const under = b.y + b.desc + g * 0.4 + nb.asc;
+      const over = b.y - b.asc - g * 0.4 - nb.desc;
       for (const ax of [b.x, b.x + b.w - nb.w, b.x + (b.w - nb.w) / 2]) {
-        cands.push({ x: ax, y: under, bias: recent + 0.05 });
-        cands.push({ x: ax, y: over, bias: 0.7 });
+        // the reference stacks rows both ways ("more" over "me", "of the" under "glamorous")
+        cands.push({ x: ax, y: under, bias: recent + 0.0 });
+        cands.push({ x: ax, y: over, bias: recent * 0.5 + 0.15 });
       }
       // small words tuck in as a superscript / subscript against a bigger word
       if (nb.px < b.px * 0.72) {
@@ -418,8 +450,16 @@ export function layoutEvx(
       const bw = bb.x1 - bb.x0;
       const bh = bb.y1 - bb.y0;
       const area = (bw * bh) / (big * big);
-      const aspect = Math.abs(Math.log(bw / Math.max(1, bh) / 2.1));
-      const score = area * 0.12 + aspect * 1.1 + c.bias + 0.55 * hash01(s.seed, line * 131 + i * 17 + ci, 911);
+      const aspect = Math.abs(Math.log(bw / Math.max(1, bh) / 1.55));
+      // how snugly it sits: distance to the nearest word, so it nestles in instead of floating off
+      let near = Infinity;
+      for (const o of boxes) {
+        const gx = Math.max(0, o.x - (t.x + t.w), t.x - (o.x + o.w));
+        const gy = Math.max(0, o.y - o.asc - (t.y + t.desc), t.y - t.asc - (o.y + o.desc));
+        near = Math.min(near, Math.hypot(gx, gy));
+      }
+      const snug = near / Math.max(1, nb.px);
+      const score = area * 0.16 + aspect * 1.6 + snug * 2.5 + c.bias + 0.45 * hash01(s.seed, line * 131 + i * 17 + ci, 911);
       if (score < bestScore) {
         bestScore = score;
         best = { x: c.x, y: c.y };
@@ -490,13 +530,12 @@ export function evxCamTarget(lay: Pick<EvxLayout, 'steps'>, k: number, seed: num
   const a = amount / 100;
   const f = EVX_FOLLOW * a;
   const deg = Math.PI / 180;
-  // each landing word nudges the plane a few degrees (seeded), adding up over the phrase
-  let yaw = 0;
-  let pitch = 0;
-  for (let j = 1; j <= k; j++) {
-    yaw += (hash01(seed, line * 97 + j, 941) * 2 - 1) * 3.2 * deg * a;
-    pitch += (hash01(seed, line * 97 + j, 942) * 2 - 1) * 1.4 * deg * a;
-  }
+  // v4: no random per-word turns (they read as jolts); the 3D turn is the smooth per-line tilt
+  void seed;
+  void line;
+  void deg;
+  const yaw = 0;
+  const pitch = 0;
   return { cx: last.cx + (cur.cx - last.cx) * f, cy: last.cy + (cur.cy - last.cy) * f, fit: last.fit, yaw, pitch };
 }
 
@@ -546,18 +585,44 @@ export interface EvxTilt {
   roll: number;
 }
 
-/** The phrase plane's 3D tilt (seeded per phrase and held still: the reference never moves the camera). */
-export function evxTilt(seed: number, line: number, _a: number, amount: number): EvxTilt {
-  const k = amount / 100;
-  if (k <= 0) return { yaw: 0, pitch: 0, roll: 0 };
-  const deg = Math.PI / 180;
-  const r = (salt: number) => hash01(seed, line, salt) * 2 - 1;
-  // never quite flat: a turn of 7-18 degrees either way, a little pitch, a touch of roll
-  const yawMag = 7 + 11 * hash01(seed, line, 937);
-  const yaw = Math.sign(r(931) || 1) * yawMag * deg * k;
-  const pitch = r(932) * 9 * deg * k;
-  const roll = r(933) * 2.5 * deg * k;
-  return { yaw, pitch, roll };
+/** Reference tilt at 100 %: yaw (near side bigger), roll (rows rise toward the near side), pitch. */
+export const EVX_TILT_YAW = 24;
+export const EVX_TILT_ROLL = 4.5;
+export const EVX_TILT_PITCH = 3;
+/** The turn starts this share of Tilt time after the line's first word (the reference holds flat first). */
+export const EVX_TILT_DELAY = 0.3;
+
+/** Does lyric line `line` tilt? Every Nth line, starting with the first. */
+export function evxLineTilts(line: number, every: number): boolean {
+  const n = Math.max(1, Math.round(every));
+  return ((Math.max(0, line) % n) + n) % n === 0;
+}
+
+function smoother(x: number): number {
+  const c = clamp01(x);
+  return c * c * c * (c * (c * 6 - 15) + 10);
+}
+
+/**
+ * The phrase plane's 3D tilt at phrase age `age` (s). Flat on lines that do not tilt. On a tilted
+ * line it holds flat for a moment, then eases (smootherstep: zero speed at both ends, no jolt) to the
+ * reference pose and holds there. Deterministic: the same line always turns the same way.
+ */
+export function evxTilt(
+  s: Pick<EvxSettings, 'tilt' | 'tiltEvery' | 'tiltSec' | 'tiltSide'>,
+  line: number,
+  age: number
+): EvxTilt {
+  const k = s.tilt / 100;
+  if (k <= 0 || !evxLineTilts(line, s.tiltEvery)) return { yaw: 0, pitch: 0, roll: 0 };
+  const n = Math.max(1, Math.round(s.tiltEvery));
+  const nth = Math.floor(Math.max(0, line) / n);
+  // + = the right side comes towards the camera
+  const side = s.tiltSide === 'right' ? 1 : s.tiltSide === 'left' ? -1 : nth % 2 === 0 ? 1 : -1;
+  const sec = Math.max(0.3, s.tiltSec);
+  const e = smoother((age - sec * EVX_TILT_DELAY) / sec);
+  const deg = (Math.PI / 180) * k * e;
+  return { yaw: -side * EVX_TILT_YAW * deg, pitch: EVX_TILT_PITCH * deg, roll: -side * EVX_TILT_ROLL * deg };
 }
 
 /** Focal length of the virtual camera, as a multiple of the frame's longer side. */
