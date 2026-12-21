@@ -1,8 +1,9 @@
 /**
  * ourplaylist v2 renderer: flat two-colour background swapping on every word / syllable (and on the
- * beat while a line holds), the text in the other colour, normal lines in a heavy condensed grotesk,
- * big lines one huge ultra-condensed word at a time, a small spinning 7-point star under the text,
- * a grunge print texture eating into the letters and a jumping "- handle -" watermark.
+ * beat while a line holds), the text in the other colour, normal lines and big words (one huge word
+ * at a time) in Coolvetica Rg by default, a small spinning 7-point star under the text, a grunge
+ * print texture eating into the normal lines (big words clean unless bigGrunge is up) and a jumping
+ * "- handle -" watermark.
  * Timing and geometry come from ourplaylist2Style.ts (pure).
  *
  * Cheap on phones: one fillRect for the background, a handful of fillText calls into a scratch layer
@@ -11,12 +12,13 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
-import { ARIAL_STACK } from './fonts';
+import { ARIAL_STACK, canvasFontReady } from './fonts';
 import { drawGrain, newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import {
   OP2_BIG_CAP,
   OP2_LINE_CAP,
   OP2_MAX_W,
+  op2BigFitScale,
   OP2_STAR_DY,
   OP2_STAR_INNER,
   OP2_STAR_R,
@@ -55,15 +57,27 @@ export interface Ourplaylist2FrameInput {
   exporting?: boolean;
 }
 
-/** Bundled faces (SIL OFL): Archivo ExtraCondensed ExtraBold (lines) and Anton (big words). */
+/** Bundled faces (SIL OFL): Archivo ExtraCondensed ExtraBold (lines) and Anton (big words): the "Condensed" option. */
 export const OP2_LINE_FAMILY = 'Op2 Lines';
 export const OP2_BIG_FAMILY = 'Op2 Big';
 const LINE_STACK = `"${OP2_LINE_FAMILY}", "Arial Narrow", "Liberation Sans Narrow", "Roboto Condensed", sans-serif`;
 const BIG_STACK = `"${OP2_BIG_FAMILY}", "League Gothic", "Oswald", Impact, "Arial Narrow", sans-serif`;
-const LINE_WEIGHT = 800;
-/** Cap height / em of the bundled faces (from their OS/2 tables). */
-const LINE_CAP_EM = 0.686;
-const BIG_CAP_EM = 0.859;
+/**
+ * Default face (v2): Coolvetica Rg, regular weight. "Coolvetica Rg" is the family an installed copy
+ * or an upload registers under (fontStore aliases "coolvetica rg.otf"), "Coolvetica" the web font
+ * linked in index.html (cdnfonts, weight 400). Onest (bundled) draws until either is there.
+ */
+export const OP2_COOLVETICA_STACK = '"Coolvetica Rg", "Coolvetica", "Onest", "Plus Jakarta Sans", sans-serif';
+
+interface Face {
+  stack: string;
+  weight: number;
+  /** Cap height / em (from the OS/2 tables). */
+  capEm: number;
+}
+const COOLVETICA_FACE: Face = { stack: OP2_COOLVETICA_STACK, weight: 400, capEm: 0.615 };
+const CONDENSED_LINE_FACE: Face = { stack: LINE_STACK, weight: 800, capEm: 0.686 };
+const CONDENSED_BIG_FACE: Face = { stack: BIG_STACK, weight: 400, capEm: 0.859 };
 
 // ---- caches ----------------------------------------------------------------------------------------
 
@@ -86,9 +100,21 @@ export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, du
   return plan;
 }
 
-function lineStack(style: LyricStyleConfig): string {
+/** The lines' face: an uploaded font first (when the user picked one), then the chosen face. */
+export function op2LineFace(style: LyricStyleConfig, s: Ourplaylist2Settings): Face {
+  const base = s.font === 'condensed' ? CONDENSED_LINE_FACE : COOLVETICA_FACE;
   const custom = (style.customFontFamily || '').replace(/"/g, '').trim();
-  return custom ? `"${custom}", ${LINE_STACK}` : LINE_STACK;
+  return custom ? { ...base, stack: `"${custom}", ${base.stack}` } : base;
+}
+
+/** The big words' face: the lines' face, or the bundled ultra-condensed Anton. */
+export function op2BigFace(style: LyricStyleConfig, s: Ourplaylist2Settings): Face {
+  return s.bigFont === 'condensed' ? CONDENSED_BIG_FACE : op2LineFace(style, s);
+}
+
+/** Canvas font string of a face at `px`. */
+export function op2Font(face: Face, px: number): string {
+  return `${face.weight} ${px.toFixed(2)}px ${face.stack}`;
 }
 
 function shown(text: string, mode: Parameters<typeof applyTextCase>[1], style: LyricStyleConfig): string {
@@ -242,7 +268,8 @@ function measure(ctx: CanvasRenderingContext2D, font: string, text: string): num
   if (measureCache.size > 2000) measureCache.clear();
   ctx.font = font;
   const w = ctx.measureText(text).width;
-  measureCache.set(key, w);
+  // widths taken while a web font is still loading are the fallback's: never keep them
+  if (canvasFontReady(font)) measureCache.set(key, w);
   return w;
 }
 
@@ -301,32 +328,34 @@ function drawLine(
     const mode = s.bigCaps ? 'upper' : style.textCase ?? 'none';
     const full = shown(line.words[vis.word] ?? vis.text, mode, style);
     const part = shown(vis.part, mode, style);
+    const face = op2BigFace(style, s);
     let cap = OP2_BIG_CAP * u * (s.bigSize / 100);
-    let px = cap / BIG_CAP_EM;
+    let px = cap / face.capEm;
     const sq = s.bigSqueeze / 100;
-    let font = `400 ${px.toFixed(2)}px ${BIG_STACK}`;
+    let font = op2Font(face, px);
     const fw = measure(ctx, font, full) * sq;
-    if (fw > maxW) {
-      const f = maxW / fw;
+    const f = op2BigFitScale(fw, cap, W, H, s.bigFit, s.bigMaxWidth);
+    if (f < 1) {
       px *= f;
       cap *= f;
-      font = `400 ${px.toFixed(2)}px ${BIG_STACK}`;
+      font = op2Font(face, px);
     }
     const pw = measure(ctx, font, part) * sq;
     const x = W / 2 - pw / 2;
     const baseline = H / 2 + cap / 2;
-    drawTextLayer(ctx, W, H, [{ text: part, x }], font, sq, baseline, { x0: x - px * 0.1, x1: x + pw + px * 0.1, top: baseline - cap * 1.12, bottom: baseline + px * 0.08 }, ink, s.grunge, k, s.seed, line.index);
+    // big words are drawn clean unless the user turns their own worn-print texture up (bigGrunge)
+    drawTextLayer(ctx, W, H, [{ text: part, x }], font, sq, baseline, { x0: x - px * 0.1, x1: x + pw + px * 0.1, top: baseline - cap * 1.12 - px * 0.1, bottom: baseline + px * 0.3 }, ink, s.bigGrunge, k, s.seed, line.index);
     return;
   }
 
   // normal line: words so far, centred (re-centred as it grows), size fixed by the whole line
-  const stack = lineStack(style);
+  const face = op2LineFace(style, s);
   const mode = style.textCase ?? 'none';
   const words = line.words.map((w) => shown(w, mode, style));
   let cap = OP2_LINE_CAP * u * (s.lineSize / 100);
-  let px = cap / LINE_CAP_EM;
+  let px = cap / face.capEm;
   const sq = s.lineSqueeze / 100;
-  let font = `${LINE_WEIGHT} ${px.toFixed(2)}px ${stack}`;
+  let font = op2Font(face, px);
   const spaceOf = (f: string) => measure(ctx, f, ' ') * (s.wordSpace / 100);
   const widthOf = (f: string, ws: string[]) => {
     let w = 0;
@@ -340,7 +369,7 @@ function drawLine(
     const f = maxW / fullW;
     px *= f;
     cap *= f;
-    font = `${LINE_WEIGHT} ${px.toFixed(2)}px ${stack}`;
+    font = op2Font(face, px);
   }
   const shownWords = words.slice(0, vis.word);
   shownWords.push(shown(vis.part, mode, style));

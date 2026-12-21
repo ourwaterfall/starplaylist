@@ -23,7 +23,7 @@ GlobalFonts.registerFromPath(F + 'Onest-VF.woff2', 'Onest');
 GlobalFonts.registerFromPath(F + 'Allison-Regular.woff2', 'Allison');
 GlobalFonts.registerFromPath(F + 'BerkshireSwash-Regular.woff2', 'Berkshire Swash');
 GlobalFonts.registerFromPath(F + 'PlayfairDisplay-VF.woff2', 'Playfair Display');
-// ourplaylist v2
+// ourplaylist v2 (Coolvetica Rg, its default face, is not bundled: pass your copy with EXTRA_FONTS="/path/coolvetica.ttf=Coolvetica"; Onest draws otherwise)
 GlobalFonts.registerFromPath(F + 'Archivo-ExtraCondensedExtraBold.woff', 'Op2 Lines');
 GlobalFonts.registerFromPath(F + 'Anton-Regular.woff', 'Op2 Big');
 // thunderclouds v2
