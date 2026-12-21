@@ -13,7 +13,7 @@
 import type { LyricAnimationStyle, LyricLine } from '../types/studio';
 
 /** Bump when every thumbnail is regenerated, so phones do not keep showing cached old ones. */
-export const STYLE_THUMB_VERSION = 1;
+export const STYLE_THUMB_VERSION = 2;
 
 /** Public URL of a style's thumbnail (served as a static file, never bundled). */
 export function styleThumbUrl(id: LyricAnimationStyle | string): string {
