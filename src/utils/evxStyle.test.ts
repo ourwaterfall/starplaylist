@@ -10,6 +10,7 @@ import {
   buildEvxPlan,
   evxCamera,
   evxSettings,
+  evxProject,
   evxTilt,
   evxTiltMatrix,
   evxTouch,
@@ -46,7 +47,7 @@ test('words of a cluster never touch and every word is placed', () => {
   }
 });
 
-test('the camera glides (no jump) when a word comes in, and settles on the full fit', () => {
+test('with camera follow turned up it glides (no jump) and settles on the full fit', () => {
   const s = evxSettings(null);
   const lay = layoutEvx('and what the hell were we?'.split(' '), { W: 1280, H: 720, u: 720, s, line: 0, measure });
   const starts = [0, 0.3, 0.6, 0.9, 1.2, 1.5];
@@ -82,4 +83,49 @@ test('the plan flips the background every phrase', () => {
   const plan = buildEvxPlan([L('i feel', 1), L('like you deserve', 3), L('me', 5)], evxSettings(null), 8);
   assert.ok(plan.phrases.filter((p) => p.kind === 'words').length === 3);
   assert.ok(plan.flips.length >= 3);
+});
+
+test('the camera stays still by default and old saves lose the follow, push-in and grain', () => {
+  const s = evxSettings(null);
+  assert.equal(s.camera, 0);
+  assert.equal(s.pushIn, 0);
+  assert.ok(!('grain' in s));
+  const old = evxSettings({ evx: { v: 1, camera: 100, pushIn: 35, grain: 10 } } as never);
+  assert.equal(old.camera, 0);
+  assert.equal(old.pushIn, 0);
+  const lay = layoutEvx('and what the hell were we?'.split(' '), { W: 1280, H: 720, u: 720, s, line: 0, measure });
+  const a = evxCamera(lay, [0, 0.3, 0.6, 0.9, 1.2, 1.5], 0.1, s.camera);
+  const b = evxCamera(lay, [0, 0.3, 0.6, 0.9, 1.2, 1.5], 2, s.camera);
+  assert.deepEqual(a, b, 'no camera move while words come in');
+});
+
+test('the tilt is real perspective: the side turned towards you is bigger, and it holds still', () => {
+  const tl = { yaw: 0.25, pitch: 0, roll: 0 };
+  const f = 1.35 * 1280;
+  const hL = evxProject(tl, f, -300, 50)[1] - evxProject(tl, f, -300, -50)[1];
+  const hR = evxProject(tl, f, 300, 50)[1] - evxProject(tl, f, 300, -50)[1];
+  assert.ok(hL > hR * 1.05, 'left (near) edge taller than right (far) edge');
+  assert.deepEqual(evxTilt(3, 2, 0, 100), evxTilt(3, 2, 6, 100));
+  for (let line = 0; line < 40; line++) assert.ok(Math.abs(evxTilt(3, line, 0, 100).yaw) >= (6.9 * Math.PI) / 180);
+});
+
+test('long phrases also flip the background on a word, short ones only at the start', () => {
+  const W = (text: string, start: number, per: number, gapAt = -1) => {
+    let t = start;
+    const words = text.split(' ').map((w, i) => {
+      if (i === gapAt) t += 0.3;
+      const o = { text: w, start: t, end: t + per * 0.9 };
+      t += per;
+      return o;
+    });
+    return { id: text, text, start, end: t + 0.3, words } as unknown as LyricLine;
+  };
+  const s = evxSettings(null);
+  const short = buildEvxPlan([W('i feel', 1, 0.3)], s, 4);
+  const long = buildEvxPlan([W('i feel like you deserve me', 1, 0.3, 3), W('whatever you want i will give you right now', 5, 0.35)], s, 12);
+  const inside = (pl: typeof long, a: number, b: number) => pl.flips.filter((f) => f > a + 0.05 && f < b).length;
+  assert.equal(inside(short, 1, 4), 0);
+  assert.ok(inside(long, 1, 4.9) >= 1, 'flip on the word after the breath');
+  assert.ok(inside(long, 5, 12) >= 1);
+  assert.equal(buildEvxPlan([W('i feel like you deserve me', 1, 0.3, 3)], { ...s, midFlipSec: 0 }, 6).flips.filter((f) => f > 1.05).length, 0);
 });

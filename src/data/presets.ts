@@ -686,7 +686,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       activeColor: '#E8CDDD',
       accentColor: '#E8CDDD',
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      evx: { v: 1 },
+      evx: { v: 2 },
     },
   },
 ];
