@@ -112,6 +112,8 @@ export interface PrimoSettings {
   textGlow: number;
   // watermark
   wmText: string;
+  /** Draw the watermark at all (blank text draws the creator handle; switch this off to hide it). */
+  wmShow: boolean;
   wmFont: PrimoWmFont;
   wmSize: number;
   wmOpacity: number;
@@ -164,6 +166,7 @@ export const PRIMO_DEFAULTS: PrimoSettings = {
   camGlow: 50,
   textGlow: 60,
   wmText: '',
+  wmShow: true,
   wmFont: 'hand',
   wmSize: 100,
   wmOpacity: 100,
@@ -229,6 +232,7 @@ export function normalizePrimo(raw: unknown): PrimoSettings {
     camGlow: num(r.camGlow, d.camGlow, 0, 100),
     textGlow: num(r.textGlow, d.textGlow, 0, 100),
     wmText: str(r.wmText, d.wmText, 40),
+    wmShow: bool(r.wmShow, d.wmShow),
     wmFont: pick(r.wmFont, ['hand', 'narrow'] as const, d.wmFont),
     wmSize: num(r.wmSize, d.wmSize, 40, 250),
     wmOpacity: num(r.wmOpacity, d.wmOpacity, 10, 100),

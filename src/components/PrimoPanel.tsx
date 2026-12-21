@@ -9,7 +9,8 @@ import type { LyricStyleConfig } from '../types/studio';
 import { PRIMO_DEFAULTS, primoSettings, type PrimoCaseLook, type PrimoReveal, type PrimoSettings, type PrimoSpinDir, type PrimoWmFont } from '../utils/primoStyle';
 import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { CdImagePicker } from './CdImagePicker';
-import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
   style: LyricStyleConfig;
@@ -189,15 +190,9 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
       {/* ---- Watermark ---- */}
       <div className={panelBox}>
         <Head title="Watermark" keys={['wmFont', 'wmSize', 'wmOpacity', 'wmColor']} />
-        <p className={panelHint}>Your handle, handwritten under the CD case. Empty = no watermark.</p>
-        <input
-          className={panelInput}
-          aria-label="primo watermark text"
-          value={s.wmText}
-          maxLength={40}
-          placeholder="@yourname"
-          onChange={(e) => set({ wmText: e.target.value })}
-        />
+        <p className={panelHint}>Your handle, handwritten under the CD case.</p>
+        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
+        <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="primo watermark text" maxLength={40} onChange={(v) => set({ wmText: v })} />
         <div className="space-y-1">
           <Label>Lettering</Label>
           <PSeg<PrimoWmFont>

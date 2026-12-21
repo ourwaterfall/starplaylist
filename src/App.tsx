@@ -116,7 +116,7 @@ import {
   uploadPublicMediaFile,
 } from './firebase';
 import { canEditStylePreset, legacyPresetsToMigrate, mergeStylePresetLists } from './utils/presetMerge';
-import { communityToSavedPreset } from './utils/communityPresets';
+import { communityStyleWithCreator, communityToSavedPreset } from './utils/communityPresets';
 import { finalizeSyncedLines, type LrclibPayload } from './utils/syncPipeline';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
 import { loadSyncSettings, setAppliedRevealLead } from './utils/syncSettings';
@@ -2557,7 +2557,8 @@ export default function App() {
 
   const handleUseCommunityPreset = useCallback(
     (preset: CommunityPreset) => {
-      handleLoadStylePreset({ ...preset, ownerId: preset.ownerId, source: 'shared' } as SavedStylePreset);
+      // a blank watermark on this style draws the uploader's handle (watermarkCreator.ts)
+      handleLoadStylePreset({ ...preset, style: communityStyleWithCreator(preset), ownerId: preset.ownerId, source: 'shared' } as SavedStylePreset);
     },
     [handleLoadStylePreset]
   );

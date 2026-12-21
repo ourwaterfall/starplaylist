@@ -36,6 +36,7 @@ import {
   type Riri3Plan,
   type Riri3Settings,
 } from './riri3Style';
+import { withResolvedWatermark } from './watermarkCreator';
 
 export interface Riri3FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -321,7 +322,7 @@ function drawWords(ctx: CanvasRenderingContext2D, lay: Layout, count: number, s:
 export function renderRiri3Frame(o: Riri3FrameInput): void {
   const { ctx, width: W, height: H, style } = o;
   const t = Number.isFinite(o.timeSec) ? o.timeSec : 0;
-  const s = riri3Settings(style);
+  const s = withResolvedWatermark(riri3Settings(style), style);
   const col = riri3Colors(s);
   const plan = planFor(o.lyrics, s, o.durationSec || 0);
   ctx.save();

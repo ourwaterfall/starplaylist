@@ -19,7 +19,8 @@ import {
 import { createAssetId, saveAsset } from '../utils/assetStore';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import type { UserFont } from '../utils/fontStore';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
   style: LyricStyleConfig;
@@ -254,21 +255,14 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
 
       {/* ---------------- watermark ---------------- */}
       <Box title="Watermark" testId="riri3-watermark">
-        <input
-          type="text"
-          value={s.wmText}
-          maxLength={64}
-          placeholder="@yourhandle"
-          aria-label="riri v3 watermark text"
-          className={panelInput}
-          onChange={(e) => set({ wmText: e.target.value })}
-        />
+        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
+        <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="riri v3 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <Grid>
           {sl('wmEvery', 'Every N lines')}
           {sl('wmSec', 'Stays for', ' s', 1)}
           {sl('wmSize', 'Size', '%')}
         </Grid>
-        <p className={panelHint}>Small, under the lyric, in the lyric colour. Blank = no watermark.</p>
+        <p className={panelHint}>Small, under the lyric, in the lyric colour.</p>
       </Box>
     </div>
   );

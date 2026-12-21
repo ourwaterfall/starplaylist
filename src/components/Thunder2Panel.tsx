@@ -20,7 +20,8 @@ import {
   type T2WmWhen,
   type Thunder2Settings,
 } from '../utils/thunder2Style';
-import { PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+import { PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
   style: LyricStyleConfig;
@@ -306,15 +307,8 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
 
       <div className={panelBox}>
         <h3 className={panelH3}>Watermark</h3>
-        <input
-          type="text"
-          aria-label="thunderclouds v2 watermark text"
-          maxLength={64}
-          value={s.wmText}
-          onChange={(e) => set({ wmText: e.target.value })}
-          placeholder="@yourhandle"
-          className={panelInput}
-        />
+        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
+        <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="thunderclouds v2 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <div className="space-y-1">
           <span className="text-[11px] text-[var(--text-muted)] block">Where by the words</span>
           <PSeg<T2WmSpot>

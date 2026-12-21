@@ -115,6 +115,8 @@ export interface EvxSettings {
   gapMin: number;
   gapFlipSec: number;
   wmText: string;
+  /** Draw the watermark at all (blank text draws the creator handle; switch this off to hide it). */
+  wmShow: boolean;
   wmChance: number;
   /** The watermark flickers in like a word and blinks now and then while it shows. */
   wmFlicker: boolean;
@@ -159,7 +161,8 @@ export const EVX_DEFAULTS: EvxSettings = {
   dots: true,
   gapMin: 1.5,
   gapFlipSec: 0,
-  wmText: '@evxlyrics',
+  wmText: '',
+  wmShow: true,
   wmChance: 45,
   wmFlicker: true,
   wmSize: 100,
@@ -220,7 +223,8 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
     dots: bool(r.dots, D.dots),
     gapMin: num(r.gapMin, 0.3, 10, D.gapMin),
     gapFlipSec: old ? D.gapFlipSec : num(r.gapFlipSec, 0, 10, D.gapFlipSec),
-    wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
+    wmText: typeof r.wmText === 'string' && r.wmText.trim() !== '@evxlyrics' ? r.wmText.slice(0, 64) : D.wmText,
+    wmShow: bool(r.wmShow, D.wmShow),
     wmChance: num(r.wmChance, 0, 100, D.wmChance),
     wmFlicker: bool(r.wmFlicker, D.wmFlicker),
     wmSize: num(r.wmSize, 40, 250, D.wmSize),

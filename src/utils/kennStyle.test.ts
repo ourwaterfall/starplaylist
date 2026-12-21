@@ -4,6 +4,7 @@ import type { LyricLine, LyricProject } from '../types/studio';
 import { ANIMATION_STYLES, createDemoProject } from '../data/presets';
 import { normalizeProjectStyles, presetDefaults, resetActiveStyle, switchProjectStyle } from './styleSettings';
 import { sanitizeProjectForCloud } from './lyrics';
+import { withResolvedWatermark } from './watermarkCreator';
 import {
   KENN_DEFAULTS,
   KENN_ECHO_LIFE,
@@ -54,7 +55,10 @@ test('preset: exact name, 16:9, settings nested in one field, shared watermark b
   assert.equal(s.dark, '#000127');
   assert.equal(s.light, '#D3DDF2');
   assert.equal(s.flip, 'word');
-  assert.equal(s.wmText, '@Ken lyrics');
+  assert.equal(s.wmText, '', 'the box is blank: the creator handle is drawn instead');
+  assert.equal(withResolvedWatermark(s, d).wmText, '@Ken lyrics');
+  // old saves that stored the previous default read as blank (same handle drawn)
+  assert.equal(kennSettings({ kenn: { wmText: '@Ken lyrics' } }).wmText, '');
   assert.equal(s.wmMode, 'giant');
 });
 
@@ -170,12 +174,14 @@ test('stack rows are balanced by length ("it\'s pure perfection / when we kiss a
   assert.deepEqual(stackRowsBalanced(['a']), [1]);
 });
 
-test('watermark: under plain giant words by default (BABY), never when blank', () => {
-  const s = S();
+test('watermark: under plain giant words by default (BABY), never when the resolved text is empty', () => {
+  const R = (patch: Partial<KennSettings> = {}) => withResolvedWatermark(S(patch), { animationStyle: 'kenn-v1' });
+  const s = R();
   assert.equal(kennWatermarkOn(s, { kind: 'giant', fx: 'plain', companion: null }), true);
   assert.equal(kennWatermarkOn(s, { kind: 'giant', fx: 'echo', companion: null }), false);
   assert.equal(kennWatermarkOn(s, { kind: 'build', fx: 'plain', companion: null }), false);
-  assert.equal(kennWatermarkOn(S({ wmMode: 'always' }), null), true);
+  assert.equal(kennWatermarkOn(R({ wmMode: 'always' }), null), true);
+  assert.equal(kennWatermarkOn(R({ wmMode: 'off' }), null), false);
   assert.equal(kennWatermarkOn(S({ wmText: '  ' }), { kind: 'giant', fx: 'plain', companion: null }), false);
 });
 

@@ -56,6 +56,7 @@ import { drawBgHint } from './bgHint';
 import { cdDefaultSource } from './cdImage';
 import { getDiscSpecular } from './cdMaterial';
 import type { PreparedPhoto } from './photoBackdrop';
+import { withResolvedWatermark } from './watermarkCreator';
 
 export interface Thunder1FrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -462,7 +463,7 @@ function drawIntroOverlay(ctx: CanvasRenderingContext2D, width: number, height: 
 export function renderThunder1Frame(o: Thunder1FrameOptions): void {
   const { ctx, width, height } = o;
   const t = Number.isFinite(o.timeSec) ? o.timeSec : 0;
-  const ps = thunder1Settings(o.style);
+  const ps = withResolvedWatermark(thunder1Settings(o.style), o.style);
   const lay = thunder1Layout(width, height, ps);
   const intro = thunder1Intro(t, o.durationSec, ps, Boolean(o.introOutro));
   ctx.save();

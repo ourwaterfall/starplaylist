@@ -44,6 +44,7 @@ import { smallBlur } from './ririDraw';
 import { getDiscSpecular } from './cdMaterial';
 import { cdDefaultSource } from './cdImage';
 import { RIRI_GLOW_BLOOM, RIRI_GLOW_LIFT } from './ririRenderer';
+import { withResolvedWatermark } from './watermarkCreator';
 
 export const PRIMO_HAND_STACK = '"Primo Hand", "Cedarville Cursive", "Segoe Script", "Bradley Hand", cursive';
 
@@ -459,7 +460,7 @@ function drawIntroOverlay(ctx: CanvasRenderingContext2D, width: number, height: 
 export function renderPrimoFrame(o: PrimoFrameOptions): void {
   const { ctx, width, height } = o;
   const t = Number.isFinite(o.timeSec) ? o.timeSec : 0;
-  const ps = primoSettings(o.style);
+  const ps = withResolvedWatermark(primoSettings(o.style), o.style);
   const lay = primoLayout(width, height, ps);
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);

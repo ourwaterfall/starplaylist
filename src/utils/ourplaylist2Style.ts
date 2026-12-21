@@ -110,6 +110,8 @@ export interface Ourplaylist2Settings {
   grain: number;
   endFade: boolean;
   wmText: string;
+  /** Draw the watermark at all (blank text draws the creator handle; switch this off to hide it). */
+  wmShow: boolean;
   /** Watermark on every Nth normal line (1 = every line, 0 = never). */
   wmEvery: number;
   wmDashes: boolean;
@@ -150,6 +152,7 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   grain: 0,
   endFade: true,
   wmText: '',
+  wmShow: true,
   wmEvery: 3,
   wmDashes: true,
   wmPlace: 'jump',
@@ -204,6 +207,7 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     grain: num(r.grain, 0, 100, D.grain),
     endFade: bool(r.endFade, D.endFade),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
+    wmShow: bool(r.wmShow, D.wmShow),
     wmEvery: Math.round(num(r.wmEvery, 0, 8, D.wmEvery)),
     wmDashes: bool(r.wmDashes, D.wmDashes),
     wmPlace: pick(r.wmPlace, OP2_WM_PLACES, D.wmPlace),

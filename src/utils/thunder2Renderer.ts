@@ -37,6 +37,7 @@ import {
   type T2Section,
   type Thunder2Settings,
 } from './thunder2Style';
+import { withResolvedWatermark } from './watermarkCreator';
 
 export interface Thunder2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -218,7 +219,7 @@ function videoSourceFor(i: Thunder2FrameInput, s: Thunder2Settings, sec: T2Secti
 export function renderThunder2Frame(i: Thunder2FrameInput): void {
   const { ctx, width: W, height: H } = i;
   const t = i.timeSec;
-  const s = thunder2Settings(i.style);
+  const s = withResolvedWatermark(thunder2Settings(i.style), i.style);
   kickFonts();
   const u = t2Unit(W, H);
   const plan = planFor(i.lyrics, s, i.style.textCase);
@@ -351,7 +352,7 @@ export function thunder2ClipAt(
   style: LyricStyleConfig,
   t: number
 ): { section: number; clipIndex: number; clipTime: number } | null {
-  const s = thunder2Settings(style);
+  const s = withResolvedWatermark(thunder2Settings(style), style);
   if (!s.clips.length) return null;
   const plan = planFor(lyrics, s, style.textCase);
   const bg = t2BackgroundAt(plan, t, s);

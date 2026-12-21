@@ -357,7 +357,14 @@ export interface LyricStyleConfig {
   blackFlashSpeed?: number; // 10 - 100
   normalTextSize?: number; // 24 - 110
   bigWordSize?: number; // 35 - 100 (% max frame fit)
+  /** The user's own watermark text. Blank / unset = the style's creator handle (see watermarkCreator.ts). */
   watermarkText?: string;
+  /**
+   * Handle of whoever made this style's settings (set when the style is loaded from a community
+   * preset: '@' + the uploader's name). Blank watermarks draw it instead of the family creator.
+   * Optional and absent by default, so it only adds a Firestore key to styles that came from someone.
+   */
+  watermarkCreator?: string;
   watermarkMode?: WatermarkMode;
   watermarkPosition?: WatermarkPosition;
   watermarkMotion?: boolean;

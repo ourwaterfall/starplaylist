@@ -4,6 +4,7 @@ import type { LyricLine, LyricProject } from '../types/studio';
 import { ANIMATION_STYLES, createDemoProject } from '../data/presets';
 import { normalizeProjectStyles, presetDefaults, resetActiveStyle, switchProjectStyle } from './styleSettings';
 import { sanitizeProjectForCloud } from './lyrics';
+import { withResolvedWatermark } from './watermarkCreator';
 import {
   NATLUS_DEFAULTS,
   NATLUS_PALETTES,
@@ -52,7 +53,9 @@ test('preset: exact name, 16:9, Arial Narrow, settings nested in one field, own 
   assert.equal(d.textCase, 'none', 'words as written');
   assert.equal(d.watermarkText, '', 'the shared watermark stays blank');
   const s = natlusSettings(d);
-  assert.equal(s.wmText, '@natlusmd');
+  assert.equal(s.wmText, '', 'the box is blank: the creator handle is drawn instead');
+  assert.equal(withResolvedWatermark(s, d).wmText, '@natlusmd');
+  assert.equal(natlusSettings({ natlus: { wmText: '@natlusmd' } }).wmText, '', 'old saved default reads as blank');
   assert.equal(s.palette, 'plum');
   assert.equal(s.echo, true);
 });
@@ -134,7 +137,7 @@ test('word sizes: function words small, "I" mid, content words big', () => {
 });
 
 test('cluster layout: deterministic, no two words on top of each other, fits the frame, handle on some phrases', () => {
-  const s = S();
+  const s = withResolvedWatermark(S(), { animationStyle: 'natlusmd-v1' });
   const opts = { W: 1280, H: 720, u: 720, s, line: 0, measure };
   const a = layoutCluster(['I', 'lost', 'my', 'mind'], opts);
   const b = layoutCluster(['I', 'lost', 'my', 'mind'], opts);

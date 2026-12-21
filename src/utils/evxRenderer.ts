@@ -35,6 +35,7 @@ import {
   type EvxLayout,
   type EvxSettings,
 } from './evxStyle';
+import { withResolvedWatermark } from './watermarkCreator';
 
 export interface EvxFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -336,7 +337,7 @@ function drawEchoes(ctx: CanvasRenderingContext2D, c: ScratchCtx, src: CanvasIma
 export function renderEvxFrame(i: EvxFrameInput): void {
   const { ctx, width: W, height: H, style } = i;
   const t = i.timeSec;
-  const s = evxSettings(style);
+  const s = withResolvedWatermark(evxSettings(style), style);
   const col = evxColors(s);
   const lines = Array.isArray(i.lyrics) ? i.lyrics : [];
   const plan = evxPlan(lines, s, i.durationSec ?? 0);

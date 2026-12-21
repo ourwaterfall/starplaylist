@@ -77,6 +77,7 @@ import {
   ririV2Rows,
   ririV2Tracking,
 } from './ririV2';
+import { sharedWatermarkText } from './watermarkCreator';
 
 export const ILHAM_V1_FONT_STACK = '"Playfair Display", "Bodoni Moda", "Didot", Georgia, serif';
 export const ILHAM_V2_FONT_STACK = '"Mickten", "Berkshire Swash", "Lobster Two", Georgia, cursive';
@@ -1655,7 +1656,7 @@ export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
     }
   }
 
-  if ((style.watermarkText ?? '').trim()) {
+  if (sharedWatermarkText(style)) {
     ctx.save();
     ctx.globalAlpha = fade;
     drawStyleWatermark({

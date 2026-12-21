@@ -83,6 +83,8 @@ const Thunder1Panel = React.lazy(() => import('./Thunder1Panel'));
 import { CommunityPresetsSection } from './CommunityPresetsSection';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
+import { WatermarkTextField } from './styleControls';
+import { creatorHandle } from '../utils/watermarkCreator';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
 
@@ -2556,20 +2558,26 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && (
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Watermark</h3>
-              <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
-                Blank by default — nothing shows until you type your own text.
-              </p>
+              <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
+                <span>Show watermark</span>
+                <input
+                  type="checkbox"
+                  aria-label="Show watermark"
+                  checked={wmMode !== 'off'}
+                  onChange={(e) => onUpdateStyle({ watermarkMode: e.target.checked ? 'always' : 'off' })}
+                  className="accent-[var(--accent)] w-4 h-4 rounded"
+                />
+              </label>
               <div className="space-y-1.5">
                 <label htmlFor="watermark-text-input" className="text-[11px] text-[var(--text-muted)]">
                   Handle or credit
                 </label>
-                <input
+                <WatermarkTextField
                   id="watermark-text-input"
-                  type="text"
-                  maxLength={64}
+                  ariaLabel="Watermark handle or credit"
                   value={style.watermarkText || ''}
-                  onChange={(e) => onUpdateStyle({ watermarkText: e.target.value })}
-                  placeholder="@yourhandle"
+                  creator={creatorHandle(style)}
+                  onChange={(v) => onUpdateStyle({ watermarkText: v })}
                   className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                 />
               </div>
