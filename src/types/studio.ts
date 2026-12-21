@@ -161,6 +161,8 @@ export interface RiriSettings {
   cameraSpeed: number;
   /** 0-100: the player and the text brighten and bloom on every camera move (50 = the reference). */
   cameraGlow: number;
+  /** Glow on the lyrics (0-100): a soft steady halo that swells with the CD camera glow. */
+  textGlow: number;
   /** 0-100: blur along the camera's motion (directional + zoom), proportional to its velocity. */
   motionBlur: number;
   /** 0-100: small zoom pulse on every beat (0 = off). */

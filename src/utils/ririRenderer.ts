@@ -192,6 +192,8 @@ interface TextCtx {
   glow: number;
   /** 0..1 camera glow (bloom that follows the camera's motion). */
   camGlow: number;
+  /** 0..1 glow on the lyrics (riri textGlow). */
+  textGlow: number;
   /** Left edge of the lyric block (design px, text-local). */
   left: number;
   /** Lyric reveal: 'fade' (eased fade + smear in) or 'type' (each word appears at once). */
@@ -272,9 +274,20 @@ function drawBlock(
         drawUnitText(tc, u.text, x + f * 0.42 * em * st.smear, y, L.fit, 0, u.isProfane);
       }
     }
-    // no glow on the lyrics: words land crisp (no bloom halo, no bold flash while they type in)
-    ctx.shadowBlur = 0;
+    // the lyrics glow with the CD: a soft steady halo that swells with every camera glow burst
     ctx.globalAlpha = a;
+    if (tc.textGlow > 0 && !opts.ghost) {
+      const g = tc.textGlow * (0.45 + 0.9 * tc.camGlow);
+      ctx.shadowColor = tc.active;
+      ctx.shadowBlur = em * 0.5 * g * (tc.px || 1);
+      drawUnitText(tc, u.text, x, y, L.fit, 0, u.isProfane);
+      // a second, wider and fainter pass for the bloom
+      ctx.globalAlpha = a * 0.5 * g;
+      ctx.shadowBlur = em * 1.2 * g * (tc.px || 1);
+      drawUnitText(tc, u.text, x, y, L.fit, 0, u.isProfane);
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = a;
+    }
     drawUnitText(tc, u.text, x, y, L.fit, 0, u.isProfane);
     // vertical smear while the block re-centres or swaps
     const vs = opts.vSmear + Math.abs(shiftV) / (em * 0.6);
@@ -583,6 +596,7 @@ export function renderRiriFrame(o: RiriFrameOptions) {
       inactive: style.inactiveColor || '#8A8A8A',
       glow: clamp01((style.glowIntensity ?? 30) / 100),
       camGlow: Math.min(1, glowAmt),
+      textGlow: clamp01(rs.textGlow / 100),
       left: RIRI_TEXT.left,
       reveal: rs.reveal,
     };

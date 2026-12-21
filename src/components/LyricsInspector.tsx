@@ -1648,6 +1648,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     <MiniSlider label="Speed" aria="Camera speed" value={riri.cameraSpeed} min={25} max={200} unit="%" onChange={(v) => setRiri({ cameraSpeed: v })} />
                     <MiniSlider label="Intensity" aria="Camera intensity" value={riri.cameraMotion} min={0} max={200} unit="%" onChange={(v) => setRiri({ cameraMotion: v })} />
                     <MiniSlider label="Glow" aria="Camera glow amount" value={riri.cameraGlow} min={0} max={100} unit="%" onChange={(v) => setRiri({ cameraGlow: v })} />
+                    <MiniSlider label="Text glow" aria="Lyrics glow amount" value={riri.textGlow} min={0} max={100} unit="%" onChange={(v) => setRiri({ textGlow: v })} />
                     <MiniSlider label="Motion blur" aria="Camera motion blur" value={riri.motionBlur} min={0} max={100} unit="%" onChange={(v) => setRiri({ motionBlur: v })} />
                     <MiniSlider label="Beat pulse" aria="Beat pulse" value={riri.beatPulse} min={0} max={100} unit="%" onChange={(v) => setRiri({ beatPulse: v })} />
                     {riri.beatPulse > 0 && (
