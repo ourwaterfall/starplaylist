@@ -6,23 +6,26 @@ import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { EVX_PALETTES, evxColors, evxSettings, type EvxCameraMode, type EvxInvertBy, type EvxSettings, type EvxTiltSide } from '../utils/evxStyle';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
   style: LyricStyleConfig;
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
+  /** Fonts uploaded on this device (font override). */
+  userFonts?: UserFont[];
+  onUploadFont?: (file: File) => void;
 }
 
-export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
+export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, onUploadFont }) => {
   const s = evxSettings(style);
   const set = (patch: Partial<EvxSettings>) => onUpdateStyle({ evx: { ...s, ...patch } });
   const cur = evxColors(s);
   const setColour = (patch: Partial<EvxSettings>) => set({ ...cur, ...patch, palette: 'custom' });
   return (
-    <div data-testid="evx-section">
-      <div className={panelBox}>
-        <h3 className={panelH3}>Palette</h3>
+    <div data-testid="evx-section" className="contents">
+      <PSection group="colours" testId="evx-colours">
         <PaletteGrid
           label="evxlyrics palette"
           items={[...EVX_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.bgDark, b: p.bgLight })), { id: 'custom', label: 'Custom', a: cur.bgDark, b: cur.bgLight }]}
@@ -52,10 +55,11 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
             />
           </>
         )}
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Words</h3>
+      <PSection group="text" testId="evx-text">
+        <StyleFontPicker id="evx-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel="Arial Narrow" />
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Size" value={s.textSize} min={40} max={200} unit="%" onChange={(v) => set({ textSize: v })} />
           <PSlider label="Spacing" value={s.spacing} min={40} max={250} unit="%" onChange={(v) => set({ spacing: v })} />
@@ -84,10 +88,9 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           </select>
         </div>
         <p className={panelHint}>Words pack tight like the reference but never overlap: Spacing only changes how much air sits between them.</p>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Motion</h3>
+      <PSection group="motion" testId="evx-motion">
         <span className="text-[11px] text-[var(--text-muted)]">Camera when a word lands</span>
         <PSeg<EvxCameraMode>
           label="Camera when a word lands"
@@ -142,10 +145,9 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
             {s.echo && <PSlider label="Echo strength" value={s.echoStrength} min={0} max={100} unit="%" onChange={(v) => set({ echoStrength: v })} />}
           </div>
         </PAdvanced>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Gaps</h3>
+      <PSection group="motion" title="Instrumental gaps" order={60} testId="evx-gaps">
         <PToggle label='"..." in instrumental gaps' checked={s.dots} onChange={(v) => set({ dots: v })} />
         {s.dots && (
           <PAdvanced>
@@ -155,10 +157,9 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
             </div>
           </PAdvanced>
         )}
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Watermark</h3>
+      <PSection group="watermark" testId="evx-watermark">
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="evxlyrics watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <PToggle label="Watermark flickers" checked={s.wmFlicker} onChange={(v) => set({ wmFlicker: v })} />
@@ -166,17 +167,16 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           <PSlider label="On phrases" value={s.wmChance} min={0} max={100} unit="%" onChange={(v) => set({ wmChance: v })} />
           <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
         </div>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <div className="flex items-center justify-between gap-2">
-          <span className={panelH3}>Random layout</span>
+      <PSection group="advanced" title="Random layout" testId="evx-random" action={
           <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
             <Shuffle className="w-3 h-3" /> Shuffle
           </button>
-        </div>
+        }
+      >
         <p className={panelHint}>Where each word lands, its size and which words flicker are random but fixed (the tilt is not random: it follows Tilt every / Tilt side), so the preview and the export match.</p>
-      </div>
+      </PSection>
     </div>
   );
 };

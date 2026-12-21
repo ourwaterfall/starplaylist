@@ -2,7 +2,10 @@
  * Small form controls shared by the kenn v1 / natlusmd v1 settings panels (Style tab). Laid out for
  * a 360 px phone: two sliders per row at most, no fixed widths.
  */
-import React, { useEffect, useId, useState } from 'react';
+import React, { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown, Search, Upload, X } from 'lucide-react';
+import type { LyricStyleConfig } from '../types/studio';
+import type { UserFont } from '../utils/fontStore';
 
 export const panelBox = 'space-y-3 pt-4 border-t border-[var(--border-subtle)]';
 export const panelH3 = 'text-xs font-medium text-[var(--text-secondary)]';
@@ -246,6 +249,293 @@ export function WatermarkTextField(p: {
         className={p.className ?? panelInput}
       />
       {p.creator && <p className={panelHint}>Leave blank to use {p.creator}.</p>}
+    </div>
+  );
+}
+
+
+// ---- Organised settings: titled, collapsible sections in one fixed order for every style --------
+
+/**
+ * Every style's settings are grouped into these sections, always in this order (the Style tab is a
+ * flex column and each section sets its CSS `order`, so sections from a style's own panel and the
+ * shared ones from the inspector interleave correctly). A group can hold several sections (e.g.
+ * Effects: the style's own effects, then Deep glow, Fractal warp, ...).
+ */
+export const SETTINGS_GROUPS = {
+  presets: { order: 1, label: 'Presets' },
+  text: { order: 10, label: 'Text & font' },
+  layout: { order: 20, label: 'Layout & size' },
+  motion: { order: 30, label: 'Motion & timing' },
+  colours: { order: 40, label: 'Colours & palette' },
+  background: { order: 50, label: 'Background' },
+  effects: { order: 60, label: 'Effects' },
+  watermark: { order: 70, label: 'Watermark' },
+  advanced: { order: 80, label: 'Advanced' },
+} as const;
+export type SettingsGroup = keyof typeof SETTINGS_GROUPS;
+
+interface SettingsCtx {
+  query: string;
+  /** Bumped by Expand all / Collapse all; `openAll` says which. */
+  stamp: number;
+  openAll: boolean;
+  /** Sections report whether they match the search (for the "no matches" line). */
+  report: (id: string, matches: boolean | null) => void;
+}
+const SettingsContext = createContext<SettingsCtx | null>(null);
+
+const OPEN_KEY = 'starplaylist.settingsSections.v1';
+function readOpenMap(): Record<string, boolean> {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(OPEN_KEY) : null;
+    const v = raw ? JSON.parse(raw) : {};
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+function writeOpen(id: string, open: boolean) {
+  try {
+    const m = readOpenMap();
+    m[id] = open;
+    localStorage.setItem(OPEN_KEY, JSON.stringify(m));
+  } catch {
+    /* private mode: just not remembered */
+  }
+}
+
+/**
+ * Host for the organised Style tab: a search box that filters the sections below it (by title and
+ * by every label inside), Expand all / Collapse all, and the flex column the sections sort into.
+ */
+export function SettingsHost(p: { children: React.ReactNode; header?: React.ReactNode; testId?: string }) {
+  const [query, setQuery] = useState('');
+  const [stamp, setStamp] = useState(0);
+  const [openAll, setOpenAll] = useState(true);
+  const matchesRef = useRef(new Map<string, boolean>());
+  const [anyMatch, setAnyMatch] = useState(true);
+  const report = React.useCallback((id: string, m: boolean | null) => {
+    if (m === null) matchesRef.current.delete(id);
+    else matchesRef.current.set(id, m);
+  }, []);
+  useLayoutEffect(() => {
+    if (!query.trim()) {
+      setAnyMatch(true);
+      return;
+    }
+    // sections report in their own layout effects, which run before this parent one
+    const any = [...matchesRef.current.values()].some(Boolean);
+    setAnyMatch(any);
+  });
+  const ctx = React.useMemo<SettingsCtx>(() => ({ query: query.trim().toLowerCase(), stamp, openAll, report }), [query, stamp, openAll, report]);
+  return (
+    <SettingsContext.Provider value={ctx}>
+      <div className="flex flex-col gap-4" data-testid={p.testId ?? 'style-settings'}>
+        {p.header}
+        <div className="order-[5] sticky top-0 z-10 -mx-4 px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] space-y-1.5" data-testid="settings-search">
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex-1 min-w-0">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search settings"
+                placeholder="Search settings (glow, size, watermark…)"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className={`${panelInput} pl-8 pr-8 h-10`}
+              />
+              {query && (
+                <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-[var(--text-muted)]">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenAll(!openAll);
+                setStamp((n) => n + 1);
+              }}
+              className="shrink-0 h-10 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)]"
+            >
+              {openAll ? 'Collapse all' : 'Expand all'}
+            </button>
+          </div>
+          {query.trim() && !anyMatch && <p className={panelHint}>No setting matches “{query.trim()}”.</p>}
+        </div>
+        {p.children}
+      </div>
+    </SettingsContext.Provider>
+  );
+}
+
+/**
+ * One titled, collapsible settings section. Its open / closed state is remembered on this device.
+ * While a search is typed it shows only if its title, group or any label inside matches, and opens.
+ * Children stay mounted while collapsed (hidden), so nothing typed is lost and search can see them.
+ */
+export function PSection(p: {
+  group: SettingsGroup;
+  /** Section title; defaults to the group's name. */
+  title?: string;
+  /** Position inside its group (0-99, default 50). */
+  order?: number;
+  /** Extra words search should find this section by. */
+  keywords?: string;
+  testId?: string;
+  /** Small control at the right of the header (e.g. Shuffle, Reset). */
+  action?: React.ReactNode;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  const ctx = useContext(SettingsContext);
+  const g = SETTINGS_GROUPS[p.group];
+  const title = p.title ?? g.label;
+  const id = `${p.group}:${title}`;
+  const [open, setOpen] = useState(() => {
+    const m = readOpenMap();
+    return typeof m[id] === 'boolean' ? m[id] : p.defaultOpen ?? true;
+  });
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [matches, setMatches] = useState(true);
+  const q = ctx?.query ?? '';
+  const stamp = ctx?.stamp ?? 0;
+  useEffect(() => {
+    if (stamp > 0 && ctx) setOpen(ctx.openAll);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stamp]);
+  useLayoutEffect(() => {
+    if (!q) {
+      if (!matches) setMatches(true);
+      ctx?.report(id, true);
+      return;
+    }
+    const hay = `${title} ${g.label} ${p.keywords ?? ''} ${bodyRef.current?.textContent ?? ''} ${[...(bodyRef.current?.querySelectorAll('[aria-label]') ?? [])].map((el) => el.getAttribute('aria-label')).join(' ')}`.toLowerCase();
+    const m = q.split(/\s+/).every((w) => hay.includes(w));
+    if (m !== matches) setMatches(m);
+    ctx?.report(id, m);
+  });
+  const reportRef = useRef(ctx?.report);
+  reportRef.current = ctx?.report;
+  useEffect(() => () => reportRef.current?.(id, null), [id]);
+  const shown = q ? matches : true;
+  const isOpen = q ? true : open;
+  const bodyId = useId();
+  const showGroup = title !== g.label;
+  return (
+    <section
+      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)]/40"
+      style={{ order: g.order * 100 + (p.order ?? 50) }}
+      hidden={!shown}
+      data-testid={p.testId}
+      data-section={id}
+      data-group={p.group}
+    >
+      <div className="flex items-center gap-2 pr-2">
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          aria-controls={bodyId}
+          onClick={() => {
+            const next = !open;
+            setOpen(next);
+            writeOpen(id, next);
+          }}
+          className="flex-1 min-w-0 min-h-11 px-3 py-2 flex items-center gap-2 text-left"
+        >
+          <ChevronDown className={`w-4 h-4 shrink-0 text-[var(--text-muted)] transition-transform ${isOpen ? '' : '-rotate-90'}`} aria-hidden="true" />
+          <span className="min-w-0">
+            {showGroup && <span className="block text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">{g.label}</span>}
+            <span className="block text-[12.5px] font-semibold text-[var(--text-primary)] truncate">{title}</span>
+          </span>
+        </button>
+        {p.action}
+      </div>
+      <div id={bodyId} ref={bodyRef} hidden={!isOpen} className="px-3 pb-3 space-y-3">
+        {p.children}
+      </div>
+    </section>
+  );
+}
+
+/** A labelled group of settings inside a section (small sub-heading). */
+export function PGroup(p: { label: string; children: React.ReactNode; hint?: string }) {
+  return (
+    <div className="space-y-2 pt-1">
+      <span className="block text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">{p.label}</span>
+      {p.hint && <p className={panelHint}>{p.hint}</p>}
+      {p.children}
+    </div>
+  );
+}
+
+/** "Censor curse words" (top-level `blurProfanity`, default on), read by every renderer that draws words. */
+export function CensorToggle(p: { style: LyricStyleConfig; onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void }) {
+  return (
+    <SwitchRow
+      small
+      label="Censor curse words"
+      hint="Writes curse words as dashed shorthand (f***)."
+      checked={p.style.blurProfanity ?? true}
+      onChange={(v) => p.onUpdateStyle({ blurProfanity: v })}
+    />
+  );
+}
+
+/**
+ * Font override for styles that draw in their own font (top-level `customFontFamily`): pick one of
+ * the fonts uploaded on this device or upload one; "Style font" clears it.
+ */
+export function StyleFontPicker(p: {
+  style: LyricStyleConfig;
+  onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
+  userFonts?: UserFont[];
+  onUploadFont?: (file: File) => void;
+  /** Name of the style's own font, shown as the first option. */
+  defaultLabel: string;
+  id?: string;
+}) {
+  const fonts = p.userFonts ?? [];
+  const cur = p.style.customFontFamily || '';
+  return (
+    <div className="space-y-1 min-w-0">
+      <label htmlFor={p.id} className="text-[11px] text-[var(--text-muted)]">
+        Font
+      </label>
+      <div className="flex gap-1.5">
+        <select
+          id={p.id}
+          aria-label="Font"
+          value={cur}
+          onChange={(e) => p.onUpdateStyle({ customFontFamily: e.target.value })}
+          className="flex-1 min-w-0 h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+        >
+          <option value="">{p.defaultLabel} (style font)</option>
+          {fonts.map((f) => (
+            <option key={f.id} value={f.family}>
+              {f.label} (uploaded)
+            </option>
+          ))}
+          {cur && !fonts.some((f) => f.family === cur) && <option value={cur}>Uploaded font (not on this device)</option>}
+        </select>
+        {p.onUploadFont && (
+          <label className={`${panelBtn} h-9 shrink-0 cursor-pointer`}>
+            <Upload className="w-3 h-3" /> Upload
+            <input
+              type="file"
+              accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+              aria-label="Upload a font file"
+              className="sr-only"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) p.onUploadFont?.(f);
+              }}
+            />
+          </label>
+        )}
+      </div>
     </div>
   );
 }

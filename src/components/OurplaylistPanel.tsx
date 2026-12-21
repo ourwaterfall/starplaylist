@@ -24,7 +24,7 @@ import {
 } from '../utils/ourplaylistStyle';
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
-import { PAdvanced, ToggleSection } from './styleControls';
+import { PAdvanced, ToggleSection, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 
 interface Props {
   style: LyricStyleConfig;
@@ -171,15 +171,14 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
   const now = () => Math.round(getCurrentTime() * 100) / 100;
 
   return (
-    <div data-testid="ourplaylist-section">
+    <div data-testid="ourplaylist-section" className="contents">
       {/* Backgrounds */}
-      <div className={box}>
-        <div className="flex items-center justify-between gap-2">
-          <h3 className={h3}>Background videos & photos</h3>
+      <PSection group="background" title="Background videos & photos" testId="op1-background" action={
           <span className="text-[10.5px] text-[var(--text-muted)]">
             {s.clips.length}/{OUR_MAX_CLIPS}
           </span>
-        </div>
+        }
+      >
         <p className={hint}>
           Add several clips: they cut from one to the next automatically. Stored on this device only; big videos are shrunk to 1280 px so phones play them smoothly.
           {s.clips.length === 0 ? ' Without clips, the imported video is used.' : ''}
@@ -284,11 +283,11 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           <Slider label="Vignette" value={s.vignette} min={0} max={100} onChange={(v) => set({ vignette: v })} />
         </div>
         <p className={hint}>Saturation 0 = black & white (the reference look).</p>
-      </div>
+      </PSection>
 
       {/* Text */}
-      <div className={box}>
-        <h3 className={h3}>Lyrics text</h3>
+      <PSection group="text" testId="op1-text">
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
         <div className="flex gap-1.5 min-w-0">
           <select
             aria-label="Font"
@@ -365,11 +364,10 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
         </PAdvanced>
         <p className={hint}>Lyrics use the same font as the watermark. Letter width 100 % = the font as it is; Invert 0 = fully white text (raise it to flip the picture behind the letters). Last-word grow is an instant switch; 0 = every word stays the same size.</p>
         <Color label="Text colour" value={s.textColor} onChange={(v) => set({ textColor: v })} />
-      </div>
+      </PSection>
 
       {/* Reveal */}
-      <div className={box}>
-        <h3 className={h3}>Word reveal</h3>
+      <PSection group="motion" title="Word reveal" testId="op1-reveal">
         <Seg<OurRevealMode> label="Reveal type" value={s.reveal} options={[['type', 'Word type'], ['fade', 'Fade in']]} onChange={(v) => set({ reveal: v })} />
         <Seg<OurLineLayout> label="Line layout" value={s.lineLayout} options={[['recentre', 'Centre each word'], ['fixed', 'Words stay put']]} onChange={(v) => set({ lineLayout: v })} />
         <div className="grid grid-cols-2 gap-2.5">
@@ -378,10 +376,11 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           {s.reveal === 'type' && <Slider label="Overlap frame" value={s.ghostMs} min={0} max={150} unit="ms" onChange={(v) => set({ ghostMs: v })} />}
         </div>
         <p className={hint}>Pop 0 = no bounce: each word appears instantly at its final size. Centre each word = the line re-centres as words come in (reference); Words stay put = every word lands where the full line puts it, nothing slides.</p>
-      </div>
+      </PSection>
 
+      <PSection group="effects" testId="op1-effects">
       {/* First-word overlay */}
-      <div className={box}>
+      <div className="space-y-3">
         <ToggleSection label="White flash on the first word" checked={s.flashOn} onChange={(v) => set({ flashOn: v })}>
           <>
             <PAdvanced label="Flash fine-tuning">
@@ -441,6 +440,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           Reset effects (keeps your clips)
         </button>
       </div>
+      </PSection>
     </div>
   );
 };

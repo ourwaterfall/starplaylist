@@ -19,7 +19,7 @@ import {
 import { createAssetId, saveAsset } from '../utils/assetStore';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import type { UserFont } from '../utils/fontStore';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -78,9 +78,9 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
   };
 
   return (
-    <div data-testid="riri3-section">
+    <div data-testid="riri3-section" className="contents">
       {/* ---------------- background ---------------- */}
-      <Box title="Background video" open testId="riri3-video">
+      <PSection group="background" title="Background video" testId="riri3-video">
         <div className="flex items-center gap-2 min-w-0">
           <label className={`${panelBtn} shrink-0 cursor-pointer`}>
             <Upload className="w-3 h-3" /> {s.bgMediaId ? 'Replace' : 'Add video / GIF'}
@@ -129,10 +129,10 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
           {s.videoMode === 'alternate' && sl('videoLines', 'Lines on video')}
           {sl('videoDim', 'Darken video', '%')}
         </Grid>
-      </Box>
+      </PSection>
 
       {/* ---------------- colours ---------------- */}
-      <Box title={`Colours (${RIRI3_PALETTES.length} combos)`} open testId="riri3-colours">
+      <PSection group="colours" title={`Colours & palette (${RIRI3_PALETTES.length} combos)`} testId="riri3-colours">
         <PaletteGrid
           label="riri v3 colours"
           items={[...RIRI3_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.dark, b: p.light })), { id: 'custom', label: 'Custom', a: cur.dark, b: cur.light }]}
@@ -150,10 +150,10 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
         {tg('flicker', 'Light colour flicker')}
         {tg('startLight', 'First word on the light colour')}
         {sl('idleFlipSec', 'Swap every (no lyric on screen)', ' s', 2)}
-      </Box>
+      </PSection>
 
       {/* ---------------- lyrics ---------------- */}
-      <Box title="Lyrics" open testId="riri3-lyrics">
+      <PSection group="text" testId="riri3-lyrics">
         <div className="space-y-1 min-w-0">
           <label htmlFor="riri3-font" className="text-[11px] text-[var(--text-muted)]">
             Font
@@ -197,15 +197,6 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
           {sl('italicChance', 'Italic words', '%')}
           {sl('outline', 'Dark outline', '%')}
         </Grid>
-        <PAdvanced label="Layout (advanced)">
-          <Grid>
-            {sl('rowEm', 'Row width', ' em', 1)}
-            {sl('lineGap', 'Row spacing', '%')}
-            {sl('textY', 'Height on screen', '%')}
-            {sl('textX', 'Across', '%', 1)}
-            {sl('maxWords', 'Most words on screen')}
-          </Grid>
-        </PAdvanced>
         <div className="space-y-1">
           <label htmlFor="riri3-case" className="text-[11px] text-[var(--text-muted)]">
             Letter case
@@ -221,11 +212,23 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
         <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
           <Shuffle className="w-3 h-3" /> New italic words
         </button>
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
         <p className={panelHint}>Words pop in one at a time and stay still; each row stays centred.</p>
-      </Box>
+      </PSection>
+
+      {/* ---------------- layout ---------------- */}
+      <PSection group="layout" testId="riri3-layout">
+        <Grid>
+          {sl('rowEm', 'Row width', ' em', 1)}
+          {sl('lineGap', 'Row spacing', '%')}
+          {sl('textY', 'Height on screen', '%')}
+          {sl('textX', 'Across', '%', 1)}
+          {sl('maxWords', 'Most words on screen')}
+        </Grid>
+      </PSection>
 
       {/* ---------------- glitch ---------------- */}
-      <Box title="Stretch glitch" open testId="riri3-glitch">
+      <PSection group="effects" title="Stretch glitch" order={20} testId="riri3-glitch">
         <PSeg<Riri3GlitchMode>
           label="When the glitch fires"
           value={s.glitch}
@@ -246,10 +249,10 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
           </Grid>
         </PAdvanced>
         <p className={panelHint}>The old line blows up tall for a few frames, then the new line lands stretched and settles (the first lyric and when the video starts).</p>
-      </Box>
+      </PSection>
 
       {/* ---------------- symbol ---------------- */}
-      <Box title="Spinning symbol" testId="riri3-symbol">
+      <PSection group="effects" title="Spinning symbol" order={30} testId="riri3-symbol">
         <PToggle label="Show the planet" checked={s.symbol} onChange={(v) => set({ symbol: v })}>
           <PColor label="Line colour" value={s.symbolColor} onChange={(v) => set({ symbolColor: v })} />
           <Grid>
@@ -260,10 +263,10 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
           {tg('symbolClockwise', 'Spin clockwise')}
           {tg('symbolRise', 'Rise in at the start')}
         </PToggle>
-      </Box>
+      </PSection>
 
       {/* ---------------- watermark ---------------- */}
-      <Box title="Watermark" testId="riri3-watermark">
+      <PSection group="watermark" testId="riri3-watermark">
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
           <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="riri v3 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
           <Grid>
@@ -273,7 +276,7 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
           </Grid>
           <p className={panelHint}>Small, under the lyric, in the lyric colour.</p>
         </PToggle>
-      </Box>
+      </PSection>
     </div>
   );
 };

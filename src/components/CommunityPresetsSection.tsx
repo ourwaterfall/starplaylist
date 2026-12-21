@@ -4,6 +4,7 @@
  * presets. Uploading takes one of your saved presets (with an optional note); only the uploader can
  * update or remove their upload. Starts empty: it only ever holds what people upload.
  */
+import { PSection } from './styleControls';
 import React, { useMemo, useState } from 'react';
 import { CloudUpload, Copy, LayoutGrid, Search, Trash2, Users } from 'lucide-react';
 import { PresetLibrary } from './PresetLibrary';
@@ -65,13 +66,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
   }, [scope, visible, currentStyleId]);
 
   return (
-    <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]" data-testid="community-presets-section">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs font-medium text-[var(--text-secondary)] inline-flex items-center gap-1.5">
-          <Users className="w-3.5 h-3.5" /> Community presets
-        </h3>
-        <span className="text-[10px] text-[var(--text-muted)]">{communityPresets.length} uploaded</span>
-      </div>
+    <PSection group="presets" title="Community presets" order={30} testId="community-presets-section" action={<span className="text-[10px] text-[var(--text-muted)]">{communityPresets.length} uploaded</span>}>
 
       <button
         type="button"
@@ -273,6 +268,6 @@ export const CommunityPresetsSection: React.FC<Props> = ({
           ))}
         </div>
       )}
-    </div>
+    </PSection>
   );
 };

@@ -7,23 +7,26 @@ import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { OP2_PALETTES, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
   style: LyricStyleConfig;
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
+  /** Fonts uploaded on this device (font override). */
+  userFonts?: UserFont[];
+  onUploadFont?: (file: File) => void;
 }
 
-export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => {
+export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, onUploadFont }) => {
   const s = ourplaylist2Settings(style);
   const set = (patch: Partial<Ourplaylist2Settings>) => onUpdateStyle({ ourplaylist2: { ...s, ...patch } });
   const cur = op2Colors(s);
   const setColour = (patch: Partial<Ourplaylist2Settings>) => set({ ...cur, ...patch, palette: 'custom' });
   return (
-    <div data-testid="ourplaylist2-section">
-      <div className={panelBox}>
-        <h3 className={panelH3}>Colours</h3>
+    <div data-testid="ourplaylist2-section" className="contents">
+      <PSection group="colours" testId="op2-colours">
         <PaletteGrid
           label="ourplaylist v2 palette"
           items={[...OP2_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.bgDark, b: p.bgLight })), { id: 'custom', label: 'Custom', a: cur.bgDark, b: cur.bgLight }]}
@@ -45,10 +48,11 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
         </PAdvanced>
         <PToggle label="First word on the dark colour" checked={s.startDark} onChange={(v) => set({ startDark: v })} />
         <p className={panelHint}>The reference swaps on every word and on the beat (~0.55 s) while a line holds. 0 s = no swaps between words.</p>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Words</h3>
+      <PSection group="text" testId="op2-text">
+        <StyleFontPicker id="op2-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel="Style font" />
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
         <span className="text-[11px] text-[var(--text-muted)]">Words come in</span>
         <PSeg<Op2Reveal>
           label="Words come in"
@@ -85,10 +89,9 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
             <option value="title">Title Case</option>
           </select>
         </div>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Big words</h3>
+      <PSection group="effects" title="Big words" order={20} testId="op2-big">
         <span className="text-[11px] text-[var(--text-muted)]">Which lines go big (one huge word at a time)</span>
         <PSeg<Op2BigRule>
           label="Which lines go big"
@@ -108,10 +111,9 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
         </div>
         <PToggle label="Big words in CAPITALS" checked={s.bigCaps} onChange={(v) => set({ bigCaps: v })} />
         <p className={panelHint}>The reference alternates: a normal line, then a short line as big words. Big words always fit the frame width.</p>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Spinning star</h3>
+      <PSection group="effects" title="Spinning star" order={30} testId="op2-star">
         <PToggle label="Show the star" checked={s.symbol} onChange={(v) => set({ symbol: v })}>
           <div className="grid grid-cols-2 gap-3">
             <PSlider label="Size" value={s.symbolSize} min={30} max={300} unit="%" onChange={(v) => set({ symbolSize: v })} />
@@ -123,10 +125,9 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
           </div>
           <p className={panelHint}>Reference: 7 points, 73°/s clockwise (negative spins the other way).</p>
         </PToggle>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Texture</h3>
+      <PSection group="effects" title="Texture & ending" order={40} testId="op2-texture">
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Worn print" value={s.grunge} min={0} max={200} unit="%" onChange={(v) => set({ grunge: v })} />
           <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
@@ -138,10 +139,9 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
             <Shuffle className="w-3 h-3" /> Shuffle
           </button>
         </div>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Watermark</h3>
+      <PSection group="watermark" testId="op2-watermark">
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="ourplaylist v2 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <span className="text-[11px] text-[var(--text-muted)]">Where it sits under the line</span>
@@ -163,7 +163,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
         <PToggle label='Dashes around it ("- handle -")' checked={s.wmDashes} onChange={(v) => set({ wmDashes: v })} />
         <p className={panelHint}>Shows under a finished normal line. "Jumps" = the reference: under the end of the line on the dark colour, further in on the light one. 0 = never.</p>
         </PToggle>
-      </div>
+      </PSection>
     </div>
   );
 };

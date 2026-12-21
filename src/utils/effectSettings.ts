@@ -420,6 +420,12 @@ const NATLUS: Record<string, EffectSetting[]> = {
   grain: [pct('natlus.grain', 'Amount', 1, 100)],
   dots: [sl('natlus.gapMin', 'Shortest gap', 0.3, 10, ' s', 0.1, 1), sl('natlus.gapFlipSec', 'Flip every', 0, 10, ' s', 0.05, 2)],
   watermark: [pct('natlus.wmChance', 'On phrases'), pct('natlus.wmSize', 'Size', 40, 250)],
+  invert: [
+    seg('natlus.invertBy', 'Invert by', [
+      ['line', 'Line'],
+      ['word', 'Word'],
+    ]),
+  ],
 };
 
 const EVX: Record<string, EffectSetting[]> = {
@@ -456,6 +462,13 @@ const EVX: Record<string, EffectSetting[]> = {
   midFlip: [sl('evx.midFlipSec', 'Flip every', 0.05, 10, ' s', 0.05, 2)],
   dots: [sl('evx.gapMin', 'Shortest gap', 0.3, 10, ' s', 0.1, 1), sl('evx.gapFlipSec', 'Flip every', 0, 10, ' s', 0.05, 2)],
   watermark: [pct('evx.wmChance', 'On phrases'), pct('evx.wmSize', 'Size', 40, 250)],
+  invert: [
+    seg('evx.invertBy', 'Invert by', [
+      ['auto', 'Line + breaths'],
+      ['line', 'Line'],
+      ['word', 'Word'],
+    ]),
+  ],
 };
 
 const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSetting[]>>> = {
