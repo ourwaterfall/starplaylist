@@ -1,9 +1,14 @@
+/**
+ * Dev check for thunderclouds v2 (node, @napi-rs/canvas): renders frames with a background photo
+ * standing in for the night video, at any size, into one PNG strip.
+ *   CANVAS_MOD=/path/@napi-rs/canvas npx tsx scripts/style-frames/thunder2-check.mts <photo in src/assets/images> <out.png> '[{"w":640,"h":360,"t":6}]'
+ */
 import { createRequire } from 'node:module';
 import { writeFileSync, readFileSync } from 'node:fs';
 const req = createRequire(import.meta.url);
-const napi = req('/workspace/work/render/node_modules/@napi-rs/canvas');
+const napi = req(process.env.CANVAS_MOD || '@napi-rs/canvas');
 const { createCanvas, GlobalFonts, loadImage } = napi;
-const root = '/workspace/projects/93471397-4b77-4f85-9976-e1f9c1307dd7/work/starplaylist-thunder2/';
+const root = new URL('../../', import.meta.url).pathname;
 GlobalFonts.registerFromPath(root + 'public/fonts/Italianno-Regular.woff2', 'Thunder Script');
 GlobalFonts.registerFromPath(root + 'public/fonts/CormorantGaramond-Bold.woff2', 'Thunder Serif');
 const { setScratchCanvasFactory } = await import(root + 'src/utils/scratchCanvas.ts');
