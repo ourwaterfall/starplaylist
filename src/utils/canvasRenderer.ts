@@ -40,8 +40,6 @@ import type { Drawable } from './ourplaylistMedia';
 import { renderKennFrame } from './kennRenderer';
 import { renderNatlusFrame } from './natlusRenderer';
 import { renderEvxFrame } from './evxRenderer';
-import { renderDhanFrame } from './dhanRenderer';
-import { renderVibeyFrame } from './vibeyRenderer';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -427,46 +425,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     return;
   }
 
-  if (style.animationStyle === 'vibeylyrics-v1') {
-    // vibey lyrics v1: self-contained (aura backdrop, bloom, grain). It takes the app's Fractal Warp
-    // through a hook, so it can warp just its backdrop (the default) or the whole frame.
-    const vibeyTime = Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000);
-    renderVibeyFrame({
-      ctx,
-      width,
-      height,
-      timeSec: vibeyTime,
-      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
-      style,
-      durationSec,
-      exporting: opts.renderQuality === 'export',
-      warp: shouldWarp
-        ? (target, source, w, h) => {
-            try {
-              // the field is relative to the target's size, so warping the small backdrop looks the same
-              renderWarpedFullFrame(
-                target,
-                w,
-                h,
-                source as HTMLCanvasElement,
-                { width: w, height: h, layerCenterX: w / 2, layerCenterY: h / 2, layerScale: 1, currentTimeSec: vibeyTime },
-                warpParams,
-                // never the fast (nearest) sampling: the backdrop it warps is a third of the frame and
-                // gets scaled up, so fast sampling showed as blocky light; smooth sampling costs little here
-                { fastSample: false, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
-              );
-              return true;
-            } catch {
-              return false;
-            }
-          }
-        : undefined,
-    });
-    ctx.restore();
-    return;
-  }
-
-  if (style.animationStyle === 'kenn-v1' || style.animationStyle === 'natlusmd-v1' || style.animationStyle === 'evxlyrics-v1' || style.animationStyle === 'dhanlyrics-v1') {
+  if (style.animationStyle === 'kenn-v1' || style.animationStyle === 'natlusmd-v1' || style.animationStyle === 'evxlyrics-v1') {
     // kenn v1 / natlusmd v1: self-contained two-colour styles (own background, type, overlays).
     // They lay out whole phrases ahead of time, so they read the display lines as they are (no
     // word finisher: a word growing letter by letter would shift the planned layouts).
@@ -501,7 +460,6 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         );
       } else renderKennFrame(input);
     } else if (style.animationStyle === 'evxlyrics-v1') renderEvxFrame(input);
-    else if (style.animationStyle === 'dhanlyrics-v1') renderDhanFrame(input);
     else renderNatlusFrame(input);
     ctx.restore();
     return;

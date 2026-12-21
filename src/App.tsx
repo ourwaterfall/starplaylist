@@ -76,6 +76,7 @@ import {
   referencedPhotoIds,
   resetActiveStyle,
   switchProjectStyle,
+  knownStyleId,
 } from './utils/styleSettings';
 import { createAssetId, deleteAsset, loadAsset, saveAsset } from './utils/assetStore';
 import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore';
@@ -2418,6 +2419,11 @@ export default function App() {
   const handleLoadStylePreset = useCallback(
     (preset: SavedStylePreset) => {
       if (!activeProject) return;
+      if (!knownStyleId(preset.styleId)) {
+        // a preset saved on a style that was removed from the app (it would load a broken look)
+        showToast(`"${preset.name}" uses a style that is no longer available`, 'error');
+        return;
+      }
       const loadedStyle: LyricStyleConfig = {
         ...presetDefaults(preset.styleId),
         ...preset.style,

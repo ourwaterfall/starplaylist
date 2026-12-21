@@ -4,7 +4,7 @@
  * (PreviewCanvas) and the export (videoExport) call the renderer, so a style can be checked in a
  * browser against the node renders of scripts/style-frames/render.ts. Never in production builds.
  *
- *   await window.styleFrames.render({ style: 'dhanlyrics-v1', t: 1.2, w: 720, h: 1280, mode: 'preview', lyrics: 'dhan' })
+ *   await window.styleFrames.render({ style: 'kenn-v1', t: 1.2, w: 720, h: 1280, mode: 'preview' })
  *   -> PNG data URL
  */
 import { renderLyricFrame } from '../utils/canvasRenderer';

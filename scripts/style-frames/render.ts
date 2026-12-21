@@ -22,21 +22,6 @@ GlobalFonts.registerFromPath(F + 'LeagueGothic-Regular.woff2', 'League Gothic');
 GlobalFonts.registerFromPath(F + 'Onest-VF.woff2', 'Onest');
 GlobalFonts.registerFromPath(F + 'Allison-Regular.woff2', 'Allison');
 GlobalFonts.registerFromPath(F + 'BerkshireSwash-Regular.woff2', 'Berkshire Swash');
-GlobalFonts.registerFromPath(F + 'Elsie-Black.ttf', 'Dhan Flare');
-GlobalFonts.registerFromPath(F + 'Chonburi-Regular.woff', 'Dhan Flare Alt');
-GlobalFonts.registerFromPath(F + 'Fraunces-SoftBlack.woff', 'Dhan Soft');
-GlobalFonts.registerFromPath(F + 'SpaceGrotesk-500.woff2', 'Dhan Sans');
-GlobalFonts.registerFromPath(F + 'SpaceGrotesk-600.woff2', 'Dhan Sans');
-GlobalFonts.registerFromPath(F + 'SpaceGrotesk-700.woff2', 'Dhan Sans');
-GlobalFonts.registerFromPath(F + 'Inter-SemiBold.woff', 'Dhan Inter');
-GlobalFonts.registerFromPath(F + 'Inter-Bold.woff', 'Dhan Inter');
-// node canvas draws the LAST registered weight of a family for every weight: register vibey's
-// default (300) last, or pick one with VIBEY_WEIGHT=500 / 700
-for (const w of [700, 500, 300].filter((x) => x !== Number(process.env.VIBEY_WEIGHT ?? 300)).concat(Number(process.env.VIBEY_WEIGHT ?? 300))) {
-  GlobalFonts.registerFromPath(F + `Outfit-${w}.woff2`, 'Vibey Sans');
-}
-GlobalFonts.registerFromPath(F + 'InstrumentSerif-Regular.woff2', 'Vibey Serif');
-GlobalFonts.registerFromPath(F + 'InstrumentSerif-Italic.woff2', 'Vibey Serif');
 GlobalFonts.registerFromPath(F + 'PlayfairDisplay-VF.woff2', 'Playfair Display');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
 for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {

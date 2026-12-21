@@ -16,6 +16,18 @@ export type StyleSettingsMap = Partial<Record<LyricAnimationStyle, LyricStyleCon
 /** Old preset default handle that earlier builds wrote into projects without the user typing it. */
 const LEGACY_PRESET_WATERMARK = '@ilhmzhm';
 
+/**
+ * Styles that were removed from the app. A saved project (or a style saved inside one) on one of
+ * these opens on the default style with that style's own clean defaults; only what the user added
+ * themselves (their photos, a handle they typed) is kept. Their nested settings are dropped.
+ */
+export const REMOVED_STYLE_IDS: readonly string[] = ['rainlyrics-v1', 'dhanlyrics-v1', 'vibeylyrics-v1'];
+const REMOVED_STYLE_KEYS = ['rain', 'dhan', 'vibey'] as const;
+
+export function isRemovedStyleId(id: unknown): boolean {
+  return typeof id === 'string' && REMOVED_STYLE_IDS.includes(id);
+}
+
 export function knownStyleId(id: unknown): id is LyricAnimationStyle {
   return typeof id === 'string' && ANIMATION_STYLES.some((p) => p.id === id);
 }
@@ -41,8 +53,6 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (style.kenn) copy.kenn = { ...style.kenn };
   if (style.natlus) copy.natlus = { ...style.natlus };
   if (style.evx) copy.evx = { ...style.evx };
-  if (style.dhan) copy.dhan = { ...style.dhan };
-  if (style.vibey) copy.vibey = { ...style.vibey };
   if (style.ourplaylist) {
     const o = style.ourplaylist;
     copy.ourplaylist = {
@@ -123,7 +133,17 @@ export function referencedPhotoIds(project: Pick<LyricProject, 'style' | 'styleS
 }
 
 function normalizeStyleObject(raw: unknown, legacy: boolean): LyricStyleConfig {
-  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const obj = { ...((raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>) };
+  for (const k of REMOVED_STYLE_KEYS) delete obj[k];
+  if (isRemovedStyleId(obj.animationStyle)) {
+    // A removed style: its top-level look (fonts, colours, frame) belonged to that style, so the
+    // project gets the default style as a new project would, keeping only the user's own content.
+    const fallback = presetDefaults(DEFAULT_STYLE_CONFIG.animationStyle as LyricAnimationStyle);
+    if (Array.isArray(obj.backgroundPhotoIds)) fallback.backgroundPhotoIds = (obj.backgroundPhotoIds as unknown[]).filter((x): x is string => typeof x === 'string');
+    if (typeof obj.watermarkText === 'string' && obj.watermarkText && obj.watermarkText !== LEGACY_PRESET_WATERMARK) fallback.watermarkText = obj.watermarkText;
+    if (!Array.isArray(fallback.backgroundPhotoIds)) fallback.backgroundPhotoIds = [];
+    return fallback;
+  }
   const id = knownStyleId(obj.animationStyle) ? obj.animationStyle : (DEFAULT_STYLE_CONFIG.animationStyle as LyricAnimationStyle);
   const merged = { ...presetDefaults(id), ...obj, animationStyle: id } as LyricStyleConfig & { styleSettings?: unknown };
   delete merged.styleSettings;
