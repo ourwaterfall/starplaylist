@@ -86,4 +86,4 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
 ## thunderclouds v2 faces
 
 - `Italianno-Regular.woff2` (family `Thunder Script`): Italianno by TypeSETit from google/fonts, Latin subset, re-wrapped as WOFF2 (no glyph changes). Closest free match to the reference's elegant script line (normalised correlation 0.80 against the reference line; the next best of ~55 script faces tested scored 0.45). Drawn at ~97 % width. SIL OFL 1.1 (`Italianno-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/italianno
-- `CormorantGaramond-SemiBold.woff2` (family `Thunder Serif`, 600): a static wght 600 instance of Cormorant Garamond, Latin subset, for the small watermark handle. SIL OFL 1.1 (`CormorantGaramond-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/cormorantgaramond
+- `CormorantGaramond-Bold.woff2` (family `Thunder Serif`, 700): a static wght 700 instance of Cormorant Garamond, Latin subset, for the small watermark handle. SIL OFL 1.1 (`CormorantGaramond-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/cormorantgaramond

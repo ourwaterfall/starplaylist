@@ -41,6 +41,17 @@ export const DHAN_LYRICS: LyricLine[] = [
   timed('man', [19.467], 23.0),
 ];
 
+// thunderclouds v2: reference clip 1000032847's flip section, word starts = the frame the word shows
+export const THUNDER_LYRICS: LyricLine[] = [
+  timed('Right now, right now', [0.033, 0.367, 1.333, 1.733], 2.45),
+  timed("'Cause when the sun goes down", [2.467, 2.667, 2.9, 3.133, 3.533, 3.967], 4.35),
+  timed('The beast comes out', [4.367, 4.833, 5.267, 5.8], 7.05),
+  timed('Comes out, comes out', [7.067, 7.5, 7.967, 8.4], 9.9),
+  timed("'Cause when the stars align", [9.933, 10.6, 10.9, 11.3, 11.8], 13.4),
+  timed('You might bring the beast out', [13.5, 13.9, 14.3, 14.7, 15.1, 15.6], 17.0),
+  timed("One look and you're mine", [17.1, 17.5, 17.9, 18.3, 18.8], 20.5),
+]
+
 export const DEFAULT_LYRICS: LyricLine[] = [
   line('In the sun all you took away from me', 1.0),
   line('These days I think are so strange', 4.6),
@@ -53,5 +64,5 @@ export const DEFAULT_LYRICS: LyricLine[] = [
 ];
 
 export function lyricSet(name: string | undefined): LyricLine[] {
-  return name === 'vibey' ? VIBEY_LYRICS : name === 'dhan' ? DHAN_LYRICS : DEFAULT_LYRICS;
+  return name === 'thunder' ? THUNDER_LYRICS : name === 'vibey' ? VIBEY_LYRICS : name === 'dhan' ? DHAN_LYRICS : DEFAULT_LYRICS;
 }

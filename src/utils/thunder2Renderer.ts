@@ -61,7 +61,7 @@ function kickFonts(): void {
   fontsKicked = true;
   const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
   if (!fonts?.load) return;
-  void Promise.allSettled([fonts.load('400 96px "Thunder Script"'), fonts.load('600 32px "Thunder Serif"')]).then(() => {
+  void Promise.allSettled([fonts.load('400 96px "Thunder Script"'), fonts.load('700 32px "Thunder Serif"')]).then(() => {
     // repaint a paused preview with the real faces
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('cadence-art-ready'));
   });
@@ -161,7 +161,7 @@ function drawNightRoad(ctx: CanvasRenderingContext2D, W: number, H: number, t: n
   ctx.closePath();
   ctx.fill();
   // edge lines
-  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
   ctx.lineWidth = Math.max(1, u * 0.004);
   ctx.beginPath();
   ctx.moveTo(vx - W * 0.012, vy);
@@ -170,7 +170,7 @@ function drawNightRoad(ctx: CanvasRenderingContext2D, W: number, H: number, t: n
   ctx.lineTo(W * 0.94, H);
   ctx.stroke();
   // lane dashes rushing towards the camera
-  ctx.fillStyle = 'rgba(255,255,255,0.3)';
+  ctx.fillStyle = 'rgba(255,255,255,0.2)';
   const speed = 0.55;
   for (let k = 0; k < 7; k++) {
     const z0 = ((k / 7 + t * speed) % 1 + 1) % 1;
@@ -195,14 +195,14 @@ function drawNightRoad(ctx: CanvasRenderingContext2D, W: number, H: number, t: n
   for (let k = 0; k < 4; k++) {
     const z = ((k / 4 + t * 0.32) % 1 + 1) % 1;
     const e = z * z * z;
-    const r = u * (0.004 + 0.05 * e);
-    const a = Math.min(1, z * 2.2) * (1 - Math.max(0, (z - 0.85) / 0.15));
+    const r = u * (0.002 + 0.022 * e);
+    const a = 0.55 * Math.min(1, z * 2.2) * (1 - Math.max(0, (z - 0.85) / 0.15));
     for (const side of [-1, 1]) {
       const x = vx + side * (W * 0.03 + W * 0.9 * e);
       const y = vy - H * 0.06 - H * 0.55 * e;
       const gl = ctx.createRadialGradient(x, y, 0, x, y, r * 3);
       gl.addColorStop(0, `rgba(255,255,255,${(0.9 * a).toFixed(3)})`);
-      gl.addColorStop(0.18, `rgba(255,255,255,${(0.35 * a).toFixed(3)})`);
+      gl.addColorStop(0.25, `rgba(255,255,255,${(0.18 * a).toFixed(3)})`);
       gl.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = gl;
       ctx.fillRect(x - r * 3, y - r * 3, r * 6, r * 6);
@@ -373,7 +373,7 @@ export function renderThunder2Frame(i: Thunder2FrameInput): void {
     const onDark = bg.kind === 'dark';
     if (t2WmVisible(L, t, s, onDark) && L.wm.spot !== 'bg') {
       const wpx = u * T2_WM_PER_UNIT * (s.wmSize / 100);
-      ctx.font = `600 ${Math.round(wpx * 10) / 10}px ${T2_WM_STACK}`;
+      ctx.font = `700 ${Math.round(wpx * 10) / 10}px ${T2_WM_STACK}`;
       const fullTw = measure(ctx, font, L.full) * wx;
       const y = base + px * T2_WM_DROP_EM;
       if (L.wm.spot === 'right') {
@@ -392,7 +392,7 @@ export function renderThunder2Frame(i: Thunder2FrameInput): void {
       ctx.save();
       ctx.globalCompositeOperation = blend;
       ctx.fillStyle = bg.kind === 'video' ? (s.colorMode === 'black' ? '#000000' : '#FFFFFF') : color;
-      ctx.font = `600 ${Math.round(wpx * 10) / 10}px ${T2_WM_STACK}`;
+      ctx.font = `700 ${Math.round(wpx * 10) / 10}px ${T2_WM_STACK}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(s.wmText, L.wm.bx * W + sw.dx * u * 0.5, L.wm.by * H + sw.dy * u * 0.5);

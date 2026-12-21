@@ -405,10 +405,10 @@ input[type="range"].studio-slider::-moz-range-thumb {
 }
 
 @font-face {
-  /* thunderclouds v2 watermark: Cormorant Garamond SemiBold (SIL OFL), static 600, Latin subset */
+  /* thunderclouds v2 watermark: Cormorant Garamond Bold (SIL OFL), static 700, Latin subset */
   font-family: 'Thunder Serif';
-  src: url('/fonts/CormorantGaramond-SemiBold.woff2') format('woff2');
-  font-weight: 600;
+  src: url('/fonts/CormorantGaramond-Bold.woff2') format('woff2');
+  font-weight: 700;
   font-style: normal;
   font-display: swap;
 }

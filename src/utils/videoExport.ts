@@ -125,7 +125,7 @@ async function loadExportFonts(project: LyricProject) {
     document.fonts.load('700 48px "Liberation Sans Narrow"'),
     // thunderclouds v2
     document.fonts.load('400 96px "Thunder Script"'),
-    document.fonts.load('600 32px "Thunder Serif"'),
+    document.fonts.load('700 32px "Thunder Serif"'),
     // ilham v1 glow / ilham v2 faces
     document.fonts.load('700 48px "Playfair Display"'),
     document.fonts.load('400 48px "Berkshire Swash"'),

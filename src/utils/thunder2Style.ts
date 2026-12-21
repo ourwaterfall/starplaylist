@@ -5,7 +5,7 @@
  * analysis scripts and numbers in work/review16/thunder2/):
  *  - Look: black & white only. One centred line of an elegant script (Italianno is the closest free
  *    face: normalised correlation 0.80 against the reference line, the next best 0.45). 100 px at
- *    720 p (13.9 % of the short side), ~97 % of Italianno's natural width, never wrapped.
+ *    720 p (13.9 % of the short side), Italianno at its natural width (measured ink width 0.965x of the reference at 97 %, so 100 %), never wrapped.
  *  - Reveal: the line builds by syllables / words, always re-centred ("I-" -> "Ima-" -> "Imagi-" ->
  *    "Imagina-" -> "Imagination"); a part word carries a hyphen.
  *  - The first piece of every line slams in big and shrinks LINEARLY to its size in 4-5 frames:
@@ -22,7 +22,7 @@
  *    45.8 frames (1.527 s; residual 0.10 px/frame), x +-26 px / 1280, y +-14.6 px / 720 in phase
  *    (right+down, then left+up), and a zoom of +-2.8 % a quarter period later (largest while it
  *    passes the centre going right) - a little 3D orbit. Table below, phase-locked to the clip.
- *  - Watermark: a small semibold old-style serif (Cormorant Garamond is the free match), ~26 px at
+ *  - Watermark: a small bold old-style serif (Cormorant Garamond is the free match), ~26 px at
  *    720 p, right-aligned under the end of the line (or under its start), baseline 0.28 em below the
  *    lyric baseline, overlapping the descenders; the text colour; it shows once the line is complete,
  *    on the light / video background (not on the black flips). It sways with the line.
@@ -73,6 +73,8 @@ export interface Thunder2Settings {
   swayPeriod: number;
   /** Depth zoom of the sway, % (100 = reference +-2.8 %). */
   swayZoom: number;
+  /** Where in its loop the sway is at 0 s (s). */
+  swayPhase: number;
   // backgrounds
   sections: T2Sections;
   /** alternate: lines per flip section / per video section. */
@@ -127,7 +129,7 @@ export const THUNDER2_DEFAULTS: Thunder2Settings = {
   customFont: '',
   textSize: 100,
   maxWidth: 92,
-  widthPct: 97,
+  widthPct: 100,
   posY: 50,
   reveal: 'syllable',
   slam: true,
@@ -136,13 +138,14 @@ export const THUNDER2_DEFAULTS: Thunder2Settings = {
   sway: 100,
   swayPeriod: 1.53,
   swayZoom: 100,
+  swayPhase: 0,
   sections: 'alternate',
   flipLines: 2,
   videoLines: 4,
   startWithFlip: true,
   flipChance: 40,
   flipOnText: true,
-  holdFlipSec: 0.45,
+  holdFlipSec: 0.55,
   minFlipSec: 0.15,
   lightLevel: 240,
   shimmer: 100,
@@ -201,6 +204,7 @@ export function thunder2Settings(style: Pick<LyricStyleConfig, 'thunder2'> | nul
     sway: num(r.sway, 0, 300, D.sway),
     swayPeriod: num(r.swayPeriod, 0.4, 6, D.swayPeriod),
     swayZoom: num(r.swayZoom, 0, 300, D.swayZoom),
+    swayPhase: num(r.swayPhase, -60, 60, D.swayPhase),
     sections: pick(r.sections, ['alternate', 'random', 'flip', 'video'] as const, D.sections),
     flipLines: Math.round(num(r.flipLines, 1, 16, D.flipLines)),
     videoLines: Math.round(num(r.videoLines, 1, 16, D.videoLines)),
@@ -229,7 +233,7 @@ export function thunder2Settings(style: Pick<LyricStyleConfig, 'thunder2'> | nul
 
 // ---- Fonts -------------------------------------------------------------------------------------
 
-/** Bundled faces (public/fonts, SIL OFL): Italianno as "Thunder Script", Cormorant Garamond 600 as "Thunder Serif". */
+/** Bundled faces (public/fonts, SIL OFL): Italianno as "Thunder Script", Cormorant Garamond 700 as "Thunder Serif". */
 export const T2_SCRIPT_STACK = '"Thunder Script", "Italianno", "Great Vibes", "Snell Roundhand", "Apple Chancery", cursive';
 export const T2_WM_STACK = '"Thunder Serif", "Cormorant Garamond", "EB Garamond", Garamond, "Palatino Linotype", Georgia, serif';
 
@@ -242,16 +246,21 @@ export function t2FontStack(s: Pick<Thunder2Settings, 'font' | 'customFont'>): {
 
 // ---- Layout units ------------------------------------------------------------------------------
 
-/** 720 at 1280x720; tall / narrow frames scale down so the 16:9 layout still fits. */
+/**
+ * 720 at 1280x720 (wide frames: the height, capped by the width for very wide ones). Tall frames
+ * (9:16) use 75 % of the width so the one-line lyric stays readable on a phone; long lines still
+ * shrink to the max width.
+ */
 export function t2Unit(width: number, height: number): number {
+  if (height > width) return width * 0.75;
   return Math.min(height, width * 0.5625);
 }
 /** Lyric font px per unit (100 px at 720 p). */
 export const T2_FONT_PER_UNIT = 100 / 720;
-/** Watermark font px per unit (~26 px at 720 p). */
+/** Watermark font px per unit (26 px at 720 p: "@thunderclouds"-length handle 167 px wide, reference 168). */
 export const T2_WM_PER_UNIT = 26 / 720;
-/** Lyric baseline below the line's centre, in em (x-height centred on the anchor). */
-export const T2_BASELINE_EM = 0.12;
+/** Lyric baseline below the line's centre, in em (matched to the reference ink centre: 0.52 H at 720 p). */
+export const T2_BASELINE_EM = 0.25;
 /** Watermark baseline below the lyric baseline, em of the lyric font. */
 export const T2_WM_DROP_EM = 0.28;
 /** Watermark right edge past the lyric's right edge (units). */
@@ -281,9 +290,10 @@ function catmull(arr: number[], u: number): number {
 }
 
 /** Sway offset at song time t: dx / dy in units (multiply by t2Unit) and the zoom factor. */
-export function t2Sway(t: number, s: Pick<Thunder2Settings, 'sway' | 'swayPeriod' | 'swayZoom' | 'seed'>): { dx: number; dy: number; zoom: number } {
+export function t2Sway(t: number, s: Pick<Thunder2Settings, 'sway' | 'swayPeriod' | 'swayZoom' | 'swayPhase'>): { dx: number; dy: number; zoom: number } {
   if (s.sway <= 0 && s.swayZoom <= 0) return { dx: 0, dy: 0, zoom: 1 };
-  const u = t / Math.max(0.1, s.swayPeriod);
+  // sample k of the table is the position at the END of bin k (phase (k + 1) / 24)
+  const u = (t - s.swayPhase) / Math.max(0.1, s.swayPeriod) - 1 / 24;
   const a = s.sway / 100;
   return {
     dx: (catmull(SWAY_X, u) / 720) * a,
