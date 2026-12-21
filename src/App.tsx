@@ -3690,22 +3690,25 @@ export default function App() {
           </div>
         </main>
       ) : !user ? (
-        <main className="flex-1 overflow-y-auto flex items-center justify-center px-4 py-8 bg-[radial-gradient(ellipse_at_top,var(--bg-surface)_0%,var(--bg-canvas)_75%)]">
+        <main className="flex-1 overflow-y-auto flex items-center justify-center px-4 py-8 bg-[radial-gradient(90%_60%_at_50%_0%,color-mix(in_srgb,var(--accent)_16%,transparent)_0%,transparent_70%),var(--bg-canvas)]">
           <section
             aria-label="Sign in required"
-            className="ui-card ui-sheet w-full max-w-md !rounded-2xl p-6 sm:p-8 !shadow-[var(--shadow-lg)] space-y-6"
+            className="ui-card ui-sheet w-full max-w-md !rounded-[28px] p-6 sm:p-8 !shadow-[var(--shadow-lg)] space-y-6"
           >
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                  Cadence
+                <span className="flex items-center gap-2.5">
+                  <span className="brand-mark !w-10 !h-10 !rounded-xl" aria-hidden="true">
+                    <AudioLines className="w-5 h-5" strokeWidth={2.4} />
+                  </span>
+                  <span className="brand-word !text-xl">Cadence</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
                   <Lock className="w-3.5 h-3.5 text-[var(--accent)]" />
                   Account required
                 </span>
               </div>
-              <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+              <h1 className="pt-3 text-[28px] leading-tight font-extrabold tracking-[-0.025em] text-[var(--text-primary)]">
                 Sign in to open the studio
               </h1>
               <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
@@ -3713,9 +3716,9 @@ export default function App() {
               </p>
             </div>
 
-            <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)] p-4">
+            <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4">
               <div className="flex items-start gap-3">
-                <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                <span className="sec-icon" aria-hidden="true"><Sparkles /></span>
                 <div>
                   <p className="text-sm font-semibold text-[var(--text-primary)]">Saved style presets for all 5 styles</p>
                   <p className="text-xs leading-relaxed text-[var(--text-secondary)] mt-0.5">
@@ -3724,7 +3727,7 @@ export default function App() {
                 </div>
               </div>
               <div className="flex items-start gap-3">
-                <Globe className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                <span className="sec-icon" aria-hidden="true"><Globe /></span>
                 <div>
                   <p className="text-sm font-semibold text-[var(--text-primary)]">Public song library, your own settings</p>
                   <p className="text-xs leading-relaxed text-[var(--text-secondary)] mt-0.5">
@@ -3748,7 +3751,7 @@ export default function App() {
               disabled={signingIn}
               onClick={() => void handleSignIn()}
               aria-label="Continue with Google"
-              className="ui-btn ui-btn-primary ui-btn-lg w-full !h-12 !rounded-xl !text-[15px]"
+              className="ui-btn ui-btn-primary ui-btn-lg w-full !h-[52px] !rounded-2xl !text-[15px] !font-bold shadow-[var(--glow-accent)]"
             >
               {signingIn ? (
                 <>

@@ -938,7 +938,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     onClick={() => onShiftAll(-0.2)}
                     title="Shift all lines 0.2s earlier"
                     aria-label="Shift all lines 0.2s earlier"
-                    className="lyr-tool h-[34px] pointer-coarse:h-10 px-2.5 font-mono-time text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] press"
+                    className="lyr-tool h-[34px] pointer-coarse:h-10 !px-2 font-mono-time text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] press"
                   >
                     -0.2s
                   </button>
@@ -948,7 +948,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     onClick={() => onShiftAll(0.2)}
                     title="Shift all lines 0.2s later"
                     aria-label="Shift all lines 0.2s later"
-                    className="lyr-tool h-[34px] pointer-coarse:h-10 px-2.5 font-mono-time text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] press"
+                    className="lyr-tool h-[34px] pointer-coarse:h-10 !px-2 font-mono-time text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] press"
                   >
                     +0.2s
                   </button>
@@ -965,17 +965,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   <RefreshCw className={`w-4 h-4 ${isRefining ? 'animate-spin' : ''}`} />
                   {isRefining ? 'Syncing…' : 'Re-sync'}
                 </button>
-                {project.lyrics.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={onClearAllLines}
-                    title="Remove all lyrics"
-                    aria-label="Clear all lyric lines"
-                    className="lyr-tool timing-btn icon !bg-transparent !text-[var(--text-muted)] hover:!text-[var(--danger)] shrink-0"
-                  >
-                    <Eraser className="w-4 h-4" />
-                  </button>
-                )}
               </div>
             </div>
 
@@ -1009,7 +998,18 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               <div className="space-y-2.5" role="list" aria-label="Lyric lines">
                 <div className="flex items-center justify-between px-1">
                   <span className="ui-eyebrow">{project.lyrics.length} {project.lyrics.length === 1 ? 'line' : 'lines'}</span>
-                  <span className="text-[11.5px] text-[var(--text-muted)]">Tap a line to time it</span>
+                  <span className="flex items-center gap-2">
+                    <span className="text-[11.5px] text-[var(--text-muted)] hidden min-[360px]:inline">Tap a line to time it</span>
+                    <button
+                      type="button"
+                      onClick={onClearAllLines}
+                      title="Remove all lyrics"
+                      aria-label="Clear all lyric lines"
+                      className="h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)] press"
+                    >
+                      <Eraser className="w-3.5 h-3.5" /> Clear
+                    </button>
+                  </span>
                 </div>
                 {project.lyrics.map((line, idx) => {
                   const isSelected = line.id === selectedLineId;

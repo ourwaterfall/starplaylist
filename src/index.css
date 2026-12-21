@@ -885,6 +885,10 @@ input[type="search"]::-webkit-search-cancel-button {
   .phone-scroll .inspector-tabs {
     top: var(--stage-h, 0px);
   }
+  /* anything scrolled into view (focus, find, links) lands below the pinned player + tabs */
+  .phone-scroll {
+    scroll-padding-top: calc(var(--stage-h, 0px) + 72px);
+  }
 }
 /* Lyrics tab quick tools: comfortable on a phone. */
 .lyr-tool {
