@@ -34,12 +34,13 @@ import {
   type PrimoLayout,
   type PrimoSettings,
 } from './primoStyle';
-import { PRIMO_STICKER_PAD, getPrimoCaseBody, getPrimoDisc, getPrimoSticker, primoArtRes, type PrimoDiscSource } from './primoCase';
+import { PRIMO_STICKER_PAD, getPrimoCaseBody, getPrimoCaseLid, getPrimoDisc, getPrimoSticker, primoArtRes, type PrimoDiscSource } from './primoCase';
 import { ARIAL_NARROW_STACK, canvasFontReady } from './fonts';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import type { PreparedPhoto } from './photoBackdrop';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
 import { smallBlur } from './ririDraw';
+import { getDiscSpecular } from './cdMaterial';
 import { RIRI_GLOW_BLOOM, RIRI_GLOW_LIFT } from './ririRenderer';
 
 export const PRIMO_HAND_STACK = '"Primo Hand", "Cedarville Cursive", "Segoe Script", "Bradley Hand", cursive';
@@ -254,7 +255,18 @@ function drawCase(ctx: CanvasRenderingContext2D, ps: PrimoSettings, lay: PrimoLa
     ctx.rotate(primoDiscAngle(t, ps));
     ctx.drawImage(disc as CanvasImageSource, -PRIMO_DISC.r, -PRIMO_DISC.r, PRIMO_DISC.r * 2, PRIMO_DISC.r * 2);
     ctx.restore();
+    // fixed light on the spinning disc (cached, screened)
+    const spec = getDiscSpecular(Math.round(PRIMO_DISC.r * res));
+    if (spec) {
+      const gco = ctx.globalCompositeOperation;
+      ctx.globalCompositeOperation = keepComposite ? gco : 'screen';
+      ctx.drawImage(spec as CanvasImageSource, PRIMO_DISC.cx - PRIMO_DISC.r, PRIMO_DISC.cy - PRIMO_DISC.r, PRIMO_DISC.r * 2, PRIMO_DISC.r * 2);
+      ctx.globalCompositeOperation = gco;
+    }
   }
+  // the clear lid over the disc (reflections, scratches, prints, dust, bevel)
+  const lid = getPrimoCaseLid(ps, res);
+  if (lid) ctx.drawImage(lid as CanvasImageSource, PRIMO_CASE.x, PRIMO_CASE.y, PRIMO_CASE.w, PRIMO_CASE.h);
   if (ps.sticker) {
     const st = getPrimoSticker(ps, res);
     const pad = PRIMO_STICKER_PAD;

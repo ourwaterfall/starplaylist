@@ -15,6 +15,7 @@
 import { THUNDER1_CASE, THUNDER1_DISC, THUNDER1_STICKER, type Thunder1Case, type Thunder1Settings } from './thunder1Style';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
 import { ARIAL_NARROW_STACK } from './fonts';
+import { caseShapePath, chromeEmboss, drawCaseBevel, drawCaseWear, drawClearLid, drawDiscSurface, drawOrnateCrest } from './cdMaterial';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -309,16 +310,6 @@ function cutRect(ctx: Ctx, i: number, cut: number) {
   ctx.closePath();
 }
 
-function chromeStroke(ctx: Ctx, c: Rgb, width: number) {
-  const g = ctx.createLinearGradient(0, 0, W, H);
-  const hi = mix(c, WHITE, 0.6);
-  const lo = mix(c, BLACK, 0.75);
-  for (let k = 0; k <= 8; k++) g.addColorStop(k / 8, rgba(k % 2 ? lo : hi, 1, 1));
-  ctx.strokeStyle = g;
-  ctx.lineWidth = width;
-  ctx.stroke();
-}
-
 function barcode(ctx: Ctx, x: number, y: number, w: number, h: number, seed = 7) {
   let s = seed;
   let xx = x;
@@ -429,21 +420,29 @@ export function getThunder1CaseFront(ps: Thunder1Settings, res: number): Scratch
       case 'gold':
         trayFront(ctx, c, true);
         break;
-      case 'amethyst':
+      case 'amethyst': {
         trayFront(ctx, c, false);
         amethystCrest(ctx, c);
+        // purple-chrome 3D bevel around the tray and an ornate crest over the horns
+        const tint: [number, number, number] = [Math.min(255, c.r * 1.9 + 60), Math.min(255, c.g * 1.6 + 40), Math.min(255, c.b * 1.3 + 40)];
+        caseShapePath(ctx, 3, 3, W - 6, H - 6, THUNDER1_CASE.r);
+        chromeEmboss(ctx, 7, { w: W, h: H }, tint);
+        drawOrnateCrest(ctx, W / 2, 6, W * 0.5, 40, -1, tint);
         break;
+      }
       case 'chrome': {
-        // thick bevelled chrome frame with cut corners, an inner rim and a side spine
+        // thick bevelled chrome frame with cut corners (embossed 3D chrome), an inner rim, the ring
+        // around the disc, ornate crests on the top and bottom edges and a side spine
+        const box = { w: W, h: H };
         cutRect(ctx, 6, 46);
-        chromeStroke(ctx, c, 12);
+        chromeEmboss(ctx, 13, box);
         cutRect(ctx, 22, 36);
-        chromeStroke(ctx, c, 4);
-        ctx.save();
+        chromeEmboss(ctx, 4.5, box);
         ctx.beginPath();
         ctx.arc(T1_DISC_LX, T1_DISC_LY, THUNDER1_DISC.r + 6, 0, Math.PI * 2);
-        chromeStroke(ctx, c, 6);
-        ctx.restore();
+        chromeEmboss(ctx, 6, box);
+        drawOrnateCrest(ctx, W / 2, 2, W * 0.62, 44, -1);
+        drawOrnateCrest(ctx, W * 0.62, H - 2, W * 0.42, 30, 1);
         // side tabs
         ctx.fillStyle = rgba(mix(c, BLACK, 0.3), 1, 1);
         for (const y of [150, 330]) {
@@ -499,8 +498,27 @@ export function getThunder1CaseFront(ps: Thunder1Settings, res: number): Scratch
         break;
       }
     }
+    // real material: clear lid reflections, wear (scratches, scuffs, prints, dust, seams), bevel
+    const look = ps.caseLook;
+    const light = look === 'frost' || look === 'gold' || look === 'outline';
+    const wear = {
+      w: W,
+      h: H,
+      r: look === 'chrome' ? 46 : look === 'outline' ? 16 : THUNDER1_CASE.r,
+      shape: (look === 'chrome' ? 'cut' : 'round') as 'cut' | 'round',
+      seed: 0x7c1 + THUNDER1_LOOK_SEED[look],
+      light: light && look !== 'outline',
+      amount: look === 'outline' ? 0.7 : 1,
+      disc: { x: T1_DISC_LX, y: T1_DISC_LY, r: THUNDER1_DISC.r },
+      hinge: look !== 'chrome',
+    };
+    drawClearLid(ctx, wear);
+    drawCaseWear(ctx, wear);
+    if (look !== 'chrome') drawCaseBevel(ctx, wear);
   });
 }
+
+const THUNDER1_LOOK_SEED: Record<Thunder1Case, number> = { smoke: 1, frost: 2, gold: 3, amethyst: 4, chrome: 5, outline: 6 };
 
 // ---- Disc ----------------------------------------------------------------------------------------
 
@@ -685,6 +703,8 @@ export function getThunder1Disc(src: Thunder1DiscSource | null, ps: Thunder1Sett
         break;
       }
     }
+    // pressed-disc detail: data tracks, rainbow sheen (turns with the spin), edge, ring text
+    drawDiscSurface(ctx, { c, r, printIn: ring * 1.06, hubOut: ring, hasPicture: Boolean(src && src.image.width > 0), seed: 0xd15c });
   });
 }
 

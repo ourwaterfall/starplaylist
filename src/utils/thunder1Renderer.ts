@@ -53,6 +53,7 @@ import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
 import { drawableSize, registry, type Drawable } from './ourplaylistMedia';
 import { drawBgHint } from './bgHint';
+import { getDiscSpecular } from './cdMaterial';
 import type { PreparedPhoto } from './photoBackdrop';
 
 export interface Thunder1FrameOptions {
@@ -335,6 +336,14 @@ function drawCase(ctx: CanvasRenderingContext2D, ps: Thunder1Settings, src: Thun
     ctx.rotate(thunder1DiscAngle(t, ps));
     ctx.drawImage(disc as CanvasImageSource, -R, -R, R * 2, R * 2);
     ctx.restore();
+    // fixed light on the spinning disc (cached bitmap, screened)
+    const spec = getDiscSpecular(Math.round(THUNDER1_DISC.r * res));
+    if (spec) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.drawImage(spec as CanvasImageSource, THUNDER1_DISC.cx - THUNDER1_DISC.r, THUNDER1_DISC.cy - THUNDER1_DISC.r, THUNDER1_DISC.r * 2, THUNDER1_DISC.r * 2);
+      ctx.restore();
+    }
   }
   const front = getThunder1CaseFront(ps, res);
   if (front) ctx.drawImage(front as CanvasImageSource, THUNDER1_CASE.x - P, THUNDER1_CASE.y - P, bw, bh);

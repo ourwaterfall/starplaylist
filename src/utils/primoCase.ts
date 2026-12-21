@@ -8,6 +8,7 @@
 import { PRIMO_CASE, PRIMO_DISC, PRIMO_SCREWS, PRIMO_STICKER, type PrimoSettings } from './primoStyle';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
 import { ARIAL_NARROW_STACK } from './fonts';
+import { drawCaseBevel, drawCaseWear, drawClearLid, drawDiscSurface } from './cdMaterial';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -279,6 +280,26 @@ export function getPrimoDisc(src: PrimoDiscSource | null, ps: PrimoSettings, res
     ctx.arc(c, c, PRIMO_DISC.hole * res, 0, Math.PI * 2);
     ctx.fillStyle = '#000';
     ctx.fill();
+    // pressed-disc detail: data tracks, rainbow sheen (turns with the spin), edge, ring text
+    drawDiscSurface(ctx, { c, r, printIn: rIn, hubOut: rRing, hasPicture: Boolean(src && src.image.width > 0), seed: 0x9e1 });
+  });
+}
+
+/**
+ * The clear lid over the disc (drawn after it): reflections, refracted edge, wear (micro
+ * scratches, scuffs, fingerprints, dust, seams, sprue / ejector marks, hinge) and the bevel.
+ * Case-local design px at `res`, the case's own size (no margin).
+ */
+export function getPrimoCaseLid(ps: PrimoSettings, res: number): ScratchCanvas | null {
+  const W = PRIMO_CASE.w;
+  const H = PRIMO_CASE.h;
+  const key = `lid|${ps.caseLook}|${res}`;
+  return cached(key, Math.round(W * res), Math.round(H * res), (ctx) => {
+    ctx.scale(res, res);
+    const o = { w: W, h: H, r: PRIMO_CASE.r, seed: 0x5a1, light: false, amount: ps.caseLook === 'clear' ? 0.85 : 1, disc: { x: DISC_LX, y: DISC_LY, r: PRIMO_DISC.r }, hinge: true };
+    drawClearLid(ctx, o);
+    drawCaseWear(ctx, o);
+    drawCaseBevel(ctx, o);
   });
 }
 
