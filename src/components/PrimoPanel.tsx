@@ -1,11 +1,14 @@
 /**
  * primo v1 (CD case) settings (Style tab). Every knob lives in `style.primo` (one Firestore field);
- * the disc picture is the style's first background photo. Laid out for a 360 px phone.
+ * the disc picture is its own CD image (else the first background photo, else a built-in print).
+ * Laid out for a 360 px phone.
  */
 import React from 'react';
-import { RefreshCw, Trash2, Upload } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
 import { PRIMO_DEFAULTS, primoSettings, type PrimoCaseLook, type PrimoReveal, type PrimoSettings, type PrimoSpinDir, type PrimoWmFont } from '../utils/primoStyle';
+import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
+import { CdImagePicker } from './CdImagePicker';
 import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
 
 interface Props {
@@ -17,12 +20,15 @@ interface Props {
   photosPreparing?: number;
   onAddPhotos: (files: File[]) => void;
   onRemovePhoto: (id: string) => void;
+  /** The style's own CD image (printed on the disc): set from a file / clear. */
+  onSetCdImage: (file: File) => void;
+  onClearCdImage: () => void;
 }
 
 const Row: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="grid grid-cols-2 gap-3">{children}</div>;
 const Label: React.FC<{ children: React.ReactNode }> = ({ children }) => <span className="text-[11px] text-[var(--text-muted)] block">{children}</span>;
 
-export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thumb, photosPreparing = 0, onAddPhotos, onRemovePhoto }) => {
+export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thumb, photosPreparing = 0, onRemovePhoto, onSetCdImage, onClearCdImage }) => {
   const s = primoSettings(style);
   const set = (patch: Partial<PrimoSettings>) => onUpdateStyle({ primo: { ...s, ...patch } });
   const resetGroup = (keys: Array<keyof PrimoSettings>) => {
@@ -46,48 +52,16 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
     <div data-testid="primo-section">
       {/* ---- Disc picture ---- */}
       <div className={panelBox}>
-        <h3 className={panelH3}>CD picture</h3>
-        <div className="flex items-center gap-2.5" data-testid="primo-disc-picture">
-          <div className="relative w-16 h-16 shrink-0 rounded-full overflow-hidden border border-[var(--border-subtle)] bg-black">
-            {photoId ? thumb : <span className="absolute inset-0 flex items-center justify-center text-[9px] text-[var(--text-muted)]">plain</span>}
-            <span className="absolute left-1/2 top-1/2 w-5 h-5 -ml-2.5 -mt-2.5 rounded-full bg-black border-2 border-white/70" aria-hidden="true" />
-          </div>
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <p className={panelHint}>Your picture is printed on the CD and spins in the case. A new one replaces the old one.</p>
-            <div className="flex gap-1.5">
-              <label className="flex-1 h-9 rounded-md border border-dashed border-[var(--accent)]/70 bg-[var(--accent-soft)] text-xs font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                {photoId ? 'Replace picture' : 'Add CD picture'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  aria-label="Upload CD picture"
-                  className="sr-only"
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files || []);
-                    e.target.value = '';
-                    if (files.length) onAddPhotos(files.slice(0, 1));
-                  }}
-                />
-              </label>
-              {photoId && (
-                <button
-                  type="button"
-                  aria-label="Remove CD picture"
-                  onClick={() => onRemovePhoto(photoId)}
-                  className="w-9 h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] flex items-center justify-center"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-            {photosPreparing > 0 && (
-              <div className="text-[10.5px] text-[var(--text-secondary)]" role="status" aria-live="polite">
-                Preparing picture…
-              </div>
-            )}
-          </div>
-        </div>
+        <h3 className={panelH3}>CD image</h3>
+        <CdImagePicker
+          testId="primo-disc-picture"
+          source={s.cdImageId ? 'own' : photoId ? 'photo' : 'default'}
+          thumb={thumb}
+          preparing={photosPreparing > 0}
+          onPick={onSetCdImage}
+          onClear={onClearCdImage}
+          onRemoveFallback={!s.cdImageId && photoId ? () => onRemovePhoto(photoId) : undefined}
+        />
         <PToggle label="Black and white picture" checked={s.mono} onChange={(v) => set({ mono: v })} />
         <Row>
           <PSlider label="Contrast" value={s.contrast} min={50} max={250} unit="%" onChange={(v) => set({ contrast: v })} />
@@ -144,7 +118,7 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
 
       {/* ---- CD + case ---- */}
       <div className={panelBox}>
-        <Head title="CD case" keys={['caseLook', 'caseSize', 'caseX', 'caseY', 'caseTone', 'screws', 'spinRpm', 'spinDir', 'sticker', 'stickerTop', 'stickerMid', 'stickerBottom']} />
+        <Head title="CD case" keys={['caseLook', 'cdSize', 'caseX', 'caseY', 'caseTone', 'screws', 'spinRpm', 'spinDir', 'sticker', 'stickerTop', 'stickerMid', 'stickerBottom']} />
         <div className="space-y-1">
           <Label>Case</Label>
           <PSeg<PrimoCaseLook>
@@ -158,7 +132,7 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
           />
         </div>
         <Row>
-          <PSlider label="Case size" value={s.caseSize} min={50} max={150} unit="%" onChange={(v) => set({ caseSize: v })} />
+          <PSlider label="CD size" value={s.cdSize} min={CD_SIZE_MIN} max={CD_SIZE_MAX} step={0.5} digits={1} unit="%" onChange={(v) => set({ cdSize: v })} />
           <PSlider label="Case shade" value={s.caseTone} min={30} max={300} unit="%" onChange={(v) => set({ caseTone: v })} />
         </Row>
         <Row>

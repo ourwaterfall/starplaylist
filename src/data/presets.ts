@@ -43,32 +43,34 @@ export const THEMES: ThemeMeta[] = [
   },
 ];
 
+// Bundled through Vite (new URL(..., import.meta.url)): a '/src/...' path only exists on the dev
+// server, so the built app 404'd these and the style library / thumbnails got no example photo.
 export const BACKDROP_PRESETS: BackdropPreset[] = [
   {
     id: 'midnight-rain',
     name: 'Midnight Rain',
-    url: '/src/assets/images/backdrop_midnight_rain_1797643012035.jpg',
+    url: new URL('../assets/images/backdrop_midnight_rain_1797643012035.jpg', import.meta.url).href,
     mood: 'Nocturnal',
     defaultAccent: '#E87040',
   },
   {
     id: 'vinyl-dusk',
     name: 'Studio Dusk',
-    url: '/src/assets/images/backdrop_vinyl_dusk_1797643012195.jpg',
+    url: new URL('../assets/images/backdrop_vinyl_dusk_1797643012195.jpg', import.meta.url).href,
     mood: 'Warm Acoustic',
     defaultAccent: '#E0A33D',
   },
   {
     id: 'mist-horizon',
     name: 'Mist Horizon',
-    url: '/src/assets/images/backdrop_mist_horizon_1797643012997.jpg',
+    url: new URL('../assets/images/backdrop_mist_horizon_1797643012997.jpg', import.meta.url).href,
     mood: 'Calm Slate',
     defaultAccent: '#60A5FA',
   },
   {
     id: 'ember-silk',
     name: 'Ember Silk',
-    url: '/src/assets/images/backdrop_ember_silk_1797643013485.jpg',
+    url: new URL('../assets/images/backdrop_ember_silk_1797643013485.jpg', import.meta.url).href,
     mood: 'Liquid Copper',
     defaultAccent: '#F09255',
   },

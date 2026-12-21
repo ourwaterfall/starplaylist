@@ -192,6 +192,8 @@ export interface RiriSettings {
   wmAnim: 'type' | 'fade';
   /** Lyric reveal: words fade in, or each word appears at once when sung ("Word type"). */
   reveal: 'fade' | 'type';
+  /** Dedicated CD image (asset id of a photo stored on this device), printed on the spinning disc. '' = none (falls back, see cdImage.ts). */
+  cdImageId: string;
 }
 
 export type RiriWatermarkPlace = 'player' | 'lyrics' | 'both';

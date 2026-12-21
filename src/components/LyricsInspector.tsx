@@ -67,6 +67,8 @@ import type { SongMatchInfo } from '../utils/songAgentClient';
 import { SongAgentPanel } from './SongAgentPanel';
 import { OurplaylistPanel } from './OurplaylistPanel';
 import { KennPanel } from './KennPanel';
+import { CdImagePicker } from './CdImagePicker';
+import { cdImageIdOf } from '../utils/cdImage';
 import { PrimoPanel } from './PrimoPanel';
 import { NatlusPanel } from './NatlusPanel';
 import { Thunder2Panel } from './Thunder2Panel';
@@ -256,6 +258,9 @@ interface LyricsInspectorProps {
   /** Photos still being decoded / scaled (shows a small loading line). */
   photosPreparing?: number;
   onAddPhotos: (files: File[]) => void;
+  /** CD styles: their own CD image (printed on the spinning disc). */
+  onSetCdImage?: (file: File) => void;
+  onClearCdImage?: () => void;
   onRemovePhoto: (id: string) => void;
   onMovePhoto: (id: string, delta: -1 | 1) => void;
   userFonts: UserFont[];
@@ -322,6 +327,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   backgroundPhotosVersion,
   photosPreparing = 0,
   onAddPhotos,
+  onSetCdImage = () => undefined,
+  onClearCdImage = () => undefined,
   onRemovePhoto,
   onMovePhoto,
   userFonts,
@@ -751,6 +758,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const finisher = wordFinisherSettings(style);
   const photoIds = style.backgroundPhotoIds ?? [];
   const photoById = new Map(backgroundPhotos.map((p) => [p.id, p]));
+  // CD styles: the photo the disc shows (own CD image, else the first background photo)
+  const cdImageId = cdImageIdOf(style);
+  const discThumb = <PhotoThumb photo={photoById.get(cdImageId || photoIds[0])} />;
   void backgroundPhotosVersion;
   const wmMotion = style.watermarkMotion !== false;
   const wmMotionIntensity = style.watermarkMotionIntensity ?? 100;
@@ -1489,10 +1499,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 style={style}
                 onUpdateStyle={onUpdateStyle}
                 photoId={photoIds[0]}
-                thumb={<PhotoThumb photo={photoById.get(photoIds[0])} />}
+                thumb={discThumb}
                 photosPreparing={photosPreparing}
                 onAddPhotos={onAddPhotos}
                 onRemovePhoto={onRemovePhoto}
+                onSetCdImage={onSetCdImage}
+                onClearCdImage={onClearCdImage}
               />
             )}
             {isRiri3 && <Riri3Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
@@ -1502,10 +1514,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   style={style}
                   onUpdateStyle={onUpdateStyle}
                   photoId={photoIds[0]}
-                  thumb={<PhotoThumb photo={photoById.get(photoIds[0])} />}
+                  thumb={discThumb}
                   photosPreparing={photosPreparing}
                   onAddPhotos={onAddPhotos}
                   onRemovePhoto={onRemovePhoto}
+                  onSetCdImage={onSetCdImage}
+                  onClearCdImage={onClearCdImage}
                 />
               </React.Suspense>
             )}
@@ -1513,51 +1527,15 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isRiri && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">CD player</h3>
-                <div className="flex items-center gap-2.5" data-testid="riri-disc-picture">
-                  <div className="relative w-16 h-16 shrink-0 rounded-full overflow-hidden border border-[var(--border-subtle)] bg-black">
-                    {photoIds[0] ? (
-                      <PhotoThumb photo={photoById.get(photoIds[0])} />
-                    ) : (
-                      <span className="absolute inset-0 flex items-center justify-center text-[9px] text-[var(--text-muted)]">plain</span>
-                    )}
-                    <span className="absolute left-1/2 top-1/2 w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-black border border-white/60" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
-                      Your picture spins on the disc. A new one replaces the old one.
-                    </p>
-                    <div className="flex gap-1.5">
-                      <label className="flex-1 h-9 rounded-md border border-dashed border-[var(--accent)]/70 bg-[var(--accent-soft)] text-xs font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer">
-                        <Upload className="w-3.5 h-3.5" />
-                        {photoIds[0] ? 'Replace picture' : 'Add disc picture'}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          aria-label="Upload disc picture"
-                          className="sr-only"
-                          onChange={(e) => {
-                            const files = Array.from(e.target.files || []);
-                            e.target.value = '';
-                            if (files.length) onAddPhotos(files.slice(0, 1));
-                          }}
-                        />
-                      </label>
-                      {photoIds[0] && (
-                        <button
-                          type="button"
-                          aria-label="Remove disc picture"
-                          onClick={() => onRemovePhoto(photoIds[0])}
-                          className="w-9 h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] flex items-center justify-center"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                    {photosPreparing > 0 && (
-                      <div className="text-[10.5px] text-[var(--text-secondary)]" role="status" aria-live="polite">Preparing picture…</div>
-                    )}
-                  </div>
-                </div>
+                <CdImagePicker
+                  testId="riri-disc-picture"
+                  source={cdImageId ? 'own' : photoIds[0] ? 'photo' : 'default'}
+                  thumb={discThumb}
+                  preparing={photosPreparing > 0}
+                  onPick={onSetCdImage}
+                  onClear={onClearCdImage}
+                  onRemoveFallback={!cdImageId && photoIds[0] ? () => onRemovePhoto(photoIds[0]) : undefined}
+                />
 
                 <div className="space-y-1" data-testid="riri-players">
                   <span className="text-[11px] text-[var(--text-muted)] block">Player</span>
