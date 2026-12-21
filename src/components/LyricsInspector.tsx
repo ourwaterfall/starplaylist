@@ -2232,7 +2232,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </select>
                 </div>
                 )}
-              {isStandard && (
+              {/* the sheen is drawn by the editorial layout only (Primo v2 / Brat Lyrics v1 never read it) */}
+              {style.animationStyle === 'editorial' && (
               <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
                 <span>Soft pearl sheen</span>
                 <input
@@ -2320,7 +2321,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     className="w-full studio-slider"
                   />
                 </div>
-                {isStandard && (
+                {/* only Primo v2 (kinetic flip) has big-word lines */}
+                {style.animationStyle === 'kinetic-flip' && (
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px]">
                     <span className="text-[var(--text-muted)]">Big words</span>
