@@ -7,37 +7,77 @@
 import React, { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
-import { effectIsOn, effectPatch, effectsFor, resetStyleLookPatch } from '../utils/styleEffects';
+import { effectIsOn, effectPatch, effectsFor, resetStyleLookPatch, type StyleEffect } from '../utils/styleEffects';
+import { settingPatch, settingValue, sliderBounds, visibleEffectSettings } from '../utils/effectSettings';
+import { PColor, PSlider, SwitchRow, ToggleSection } from './styleControls';
 
 interface Props {
   style: LyricStyleConfig;
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
 }
 
-/** A large, thumb-friendly on / off switch row. */
+/** A large, thumb-friendly on / off switch row (kept for callers; the shared one is SwitchRow). */
 export function EffectSwitch(p: { label: string; hint: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return <SwitchRow label={p.label} hint={p.hint} checked={p.checked} onChange={p.onChange} />;
+}
+
+function SegGrid(p: { label: string; value: unknown; options: Array<[string | number, string]>; onChange: (v: string | number) => void }) {
+  const cols = Math.min(p.options.length, 4);
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={p.checked}
-      aria-label={p.label}
-      onClick={() => p.onChange(!p.checked)}
-      className="w-full min-h-11 py-1.5 flex items-center justify-between gap-3 text-left rounded-md"
-    >
-      <span className="min-w-0">
-        <span className="block text-xs font-medium text-[var(--text-secondary)]">{p.label}</span>
-        <span className="block text-[10.5px] leading-snug text-[var(--text-muted)]">{p.hint}</span>
-      </span>
-      <span
-        aria-hidden="true"
-        className={`relative shrink-0 w-10 h-6 rounded-full border transition-colors ${
-          p.checked ? 'bg-[var(--accent)] border-[var(--accent)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)]'
-        }`}
+    <div className="space-y-1 min-w-0">
+      <span className="block text-[11px] text-[var(--text-muted)]">{p.label}</span>
+      <div
+        className="grid gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]"
+        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+        role="radiogroup"
+        aria-label={p.label}
       >
-        <span className={`absolute top-0.5 w-[18px] h-[18px] rounded-full bg-white shadow transition-all ${p.checked ? 'left-[18px]' : 'left-0.5'}`} />
-      </span>
-    </button>
+        {p.options.map(([v, l]) => (
+          <button
+            key={String(v)}
+            type="button"
+            role="radio"
+            aria-checked={p.value === v}
+            onClick={() => p.onChange(v)}
+            className={`min-h-8 px-1 rounded text-[10.5px] truncate ${p.value === v ? 'bg-[var(--accent)] text-black font-semibold' : 'text-[var(--text-secondary)]'}`}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Every setting of one effect, shown under its switch while it is on. */
+export function EffectSettingsBody(p: { style: LyricStyleConfig; effect: StyleEffect; onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void }) {
+  const { style, effect, onUpdateStyle } = p;
+  const items = visibleEffectSettings(style, effect);
+  if (items.length === 0) return null;
+  const set = (path: string, v: unknown) => onUpdateStyle(settingPatch(style, path, v));
+  const sliders = items.filter((i) => i.kind === 'slider');
+  const rest = items.filter((i) => i.kind !== 'slider');
+  return (
+    <div className="space-y-3" data-testid={`effect-settings-${effect.id}`}>
+      {sliders.length > 0 && (
+        <div className="grid grid-cols-2 gap-x-3 gap-y-3">
+          {sliders.map((it) => {
+            if (it.kind !== 'slider') return null;
+            const b = sliderBounds(effect, it);
+            const raw = Number(settingValue(style, it));
+            const v = Number.isFinite(raw) ? Math.min(b.max, Math.max(b.min, raw)) : b.min;
+            return <PSlider key={it.path} label={it.label} value={v} min={b.min} max={b.max} step={it.step} unit={it.unit} digits={it.digits} onChange={(n) => set(it.path, n)} />;
+          })}
+        </div>
+      )}
+      {rest.map((it) => {
+        const v = settingValue(style, it);
+        if (it.kind === 'seg') return <SegGrid key={it.path} label={it.label} value={v} options={it.options} onChange={(n) => set(it.path, n)} />;
+        if (it.kind === 'color') return <PColor key={it.path} label={it.label} value={typeof v === 'string' && v ? v : '#FFFFFF'} onChange={(c) => set(it.path, c)} />;
+        if (it.kind === 'toggle') return <SwitchRow key={it.path} small label={it.label} checked={Boolean(v)} onChange={(n) => set(it.path, n)} />;
+        return null;
+      })}
+    </div>
   );
 }
 
@@ -57,10 +97,12 @@ export const StyleEffectsCard: React.FC<Props> = ({ style, onUpdateStyle }) => {
       </button>
       {open && (
         <>
-          <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">Switch effects on or off. Turning one back on brings back its last setting.</p>
+          <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">Switch an effect on to see all of its settings right under it. Turning one back on brings back its last setting.</p>
           <div className="divide-y divide-[var(--border-subtle)]">
             {effects.map((e) => (
-              <EffectSwitch key={e.id} label={e.label} hint={e.hint} checked={effectIsOn(style, e)} onChange={(v) => onUpdateStyle(effectPatch(style, e, v))} />
+              <ToggleSection key={e.id} testId={`effect-${e.id}`} label={e.label} hint={e.hint} checked={effectIsOn(style, e)} onChange={(v) => onUpdateStyle(effectPatch(style, e, v))}>
+                {visibleEffectSettings(style, e).length > 0 ? <EffectSettingsBody style={style} effect={e} onUpdateStyle={onUpdateStyle} /> : null}
+              </ToggleSection>
             ))}
           </div>
           {confirm ? (

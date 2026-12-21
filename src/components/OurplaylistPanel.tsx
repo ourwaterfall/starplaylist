@@ -24,7 +24,7 @@ import {
 } from '../utils/ourplaylistStyle';
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
-import { PAdvanced } from './styleControls';
+import { PAdvanced, ToggleSection } from './styleControls';
 
 interface Props {
   style: LyricStyleConfig;
@@ -382,8 +382,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
 
       {/* First-word overlay */}
       <div className={box}>
-        <Toggle label="White flash on the first word" checked={s.flashOn} onChange={(v) => set({ flashOn: v })} />
-        {s.flashOn && (
+        <ToggleSection label="White flash on the first word" checked={s.flashOn} onChange={(v) => set({ flashOn: v })}>
           <>
             <PAdvanced label="Flash fine-tuning">
             <div className="grid grid-cols-2 gap-2.5">
@@ -405,13 +404,12 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
             </label>
             <p className={hint}>Reference: 66 ms (2 frames) near-white wash at 63 % with the big spaced-out word inverted (dark grey); the big word stays 17 ms longer, so at 30 fps it shows a third frame over the new clip only when the word starts in the first half of a frame (about half the lines, as the reference).</p>
           </>
-        )}
+        </ToggleSection>
       </div>
 
       {/* Black flash */}
       <div className={box}>
-        <Toggle label="Black flash" checked={s.blackOn} onChange={(v) => set({ blackOn: v })} />
-        {s.blackOn && (
+        <ToggleSection label="Black flash" checked={s.blackOn} onChange={(v) => set({ blackOn: v })}>
           <>
             <Seg<OurBlackFlashWhere> label="Where" value={s.blackWhere} options={[['lines', 'Line changes'], ['end', 'End fade'], ['both', 'Both']]} onChange={(v) => set({ blackWhere: v })} />
             <p className={hint}>Reference: no black between lines; only the end fade (0.52 s to full black, text and picture together).</p>
@@ -421,13 +419,12 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
               {s.blackWhere !== 'lines' && <Slider label="End fade" value={s.endFadeSec} min={0} max={3} step={0.05} digits={2} unit="s" onChange={(v) => set({ endFadeSec: v })} />}
             </div>
           </>
-        )}
+        </ToggleSection>
       </div>
 
       {/* Glow */}
       <div className={box}>
-        <Toggle label="Text glow" checked={s.glowOn} onChange={(v) => set({ glowOn: v })} />
-        {s.glowOn && (
+        <ToggleSection label="Text glow" checked={s.glowOn} onChange={(v) => set({ glowOn: v })}>
           <>
             <div className="grid grid-cols-2 gap-2.5">
               <Slider label="Radius" value={s.glowRadius} min={0} max={80} onChange={(v) => set({ glowRadius: v })} />
@@ -435,7 +432,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
             </div>
             <Color label="Glow colour" value={s.glowColor} onChange={(v) => set({ glowColor: v })} />
           </>
-        )}
+        </ToggleSection>
         <button
           type="button"
           className={`${smallBtn} w-full`}

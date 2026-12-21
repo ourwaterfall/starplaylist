@@ -112,22 +112,17 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
 
       <div className={panelBox}>
         <h3 className={panelH3}>Spinning star</h3>
-        <PToggle label="Show the star" checked={s.symbol} onChange={(v) => set({ symbol: v })} />
-        {s.symbol && (
+        <PToggle label="Show the star" checked={s.symbol} onChange={(v) => set({ symbol: v })}>
           <div className="grid grid-cols-2 gap-3">
             <PSlider label="Size" value={s.symbolSize} min={30} max={300} unit="%" onChange={(v) => set({ symbolSize: v })} />
             <PSlider label="Spin" value={s.symbolSpin} min={-360} max={360} unit="°/s" onChange={(v) => set({ symbolSpin: v })} />
           </div>
-        )}
-        {s.symbol && (
-          <PAdvanced>
-            <div className="grid grid-cols-2 gap-3">
-              <PSlider label="Points" value={s.symbolPoints} min={4} max={12} onChange={(v) => set({ symbolPoints: v })} />
-              <PSlider label="Distance below" value={s.symbolDistance} min={30} max={150} unit="%" onChange={(v) => set({ symbolDistance: v })} />
-            </div>
-          </PAdvanced>
-        )}
-        <p className={panelHint}>Reference: 7 points, 73°/s clockwise (negative spins the other way).</p>
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Points" value={s.symbolPoints} min={4} max={12} onChange={(v) => set({ symbolPoints: v })} />
+            <PSlider label="Distance below" value={s.symbolDistance} min={30} max={150} unit="%" onChange={(v) => set({ symbolDistance: v })} />
+          </div>
+          <p className={panelHint}>Reference: 7 points, 73°/s clockwise (negative spins the other way).</p>
+        </PToggle>
       </div>
 
       <div className={panelBox}>
@@ -147,7 +142,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
 
       <div className={panelBox}>
         <h3 className={panelH3}>Watermark</h3>
-        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
+        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="ourplaylist v2 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <span className="text-[11px] text-[var(--text-muted)]">Where it sits under the line</span>
         <PSeg<Op2WmPlace>
@@ -167,6 +162,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
         </div>
         <PToggle label='Dashes around it ("- handle -")' checked={s.wmDashes} onChange={(v) => set({ wmDashes: v })} />
         <p className={panelHint}>Shows under a finished normal line. "Jumps" = the reference: under the end of the line on the dark colour, further in on the light one. 0 = never.</p>
+        </PToggle>
       </div>
     </div>
   );

@@ -84,7 +84,7 @@ const Thunder1Panel = React.lazy(() => import('./Thunder1Panel'));
 import { CommunityPresetsSection } from './CommunityPresetsSection';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
-import { PAdvanced, WatermarkTextField } from './styleControls';
+import { PAdvanced, Reveal, ToggleSection, WatermarkTextField } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
@@ -577,18 +577,13 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   };
   const renderRidgesSection = () => (
                   <div className="space-y-2 pt-3 border-t border-[var(--border-subtle)]" data-testid="fractal-ridges-section">
-                    <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-                      <span>{isIlhamV2 ? 'Fractal ridges (lyrics + big text)' : isRiriV2 ? 'Fractal ridges (big text)' : 'Fractal ridges (lyrics)'}</span>
-                      <input
-                        type="checkbox"
-                        aria-label="Fractal ridges on/off"
-                        checked={fx.fractal.enabled}
-                        onChange={(e) => setFractal({ enabled: e.target.checked })}
-                        className="accent-[var(--accent)] w-4 h-4 rounded"
-                      />
-                    </label>
-                    {fx.fractal.enabled && (
-                      <>
+                    <ToggleSection
+                      small
+                      label={isIlhamV2 ? 'Fractal ridges (lyrics + big text)' : isRiriV2 ? 'Fractal ridges (big text)' : 'Fractal ridges (lyrics)'}
+                      ariaLabel="Fractal ridges on/off"
+                      checked={fx.fractal.enabled}
+                      onChange={(v) => setFractal({ enabled: v })}
+                    >
                         {frSlider('Visibility', 'opacity', 0, 100, 1)}
                         {frSlider('Highlight', 'intensity', 0.1, 1.5, 0.01)}
                         {frSlider('Sharpness (thinner crests)', 'contrast', 0, 100, 1)}
@@ -655,9 +650,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             className="w-full studio-slider"
                           />
                         </div>
-                        <details className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)]/40" data-testid="fractal-ridges-advanced">
-                          <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] text-[var(--text-secondary)]">More ridge settings</summary>
-                          <div className="space-y-2 p-2 pt-1">
+                        <div data-testid="fractal-ridges-advanced">
+                          <div className="space-y-2">
                         <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Ridges blend">
                           {(ridgeLinesUi ? (['normal', 'difference', 'screen', 'add', 'overlay', 'soft-light'] as const) : (['contrast', 'overlay', 'screen', 'add', 'soft-light', 'normal', 'difference'] as const)).map((b) => {
                             // the ilham line styles: 'normal' also stands for the saved 'contrast' blend (lines painted as they are)
@@ -694,7 +688,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         {frSlider('Parallax X', 'parallaxX', -10, 10, 0.05)}
                         {frSlider('Parallax Y', 'parallaxY', -10, 10, 0.05)}
                           </div>
-                        </details>
+                        </div>
                         <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
                           {!ridgeLinesUi && (
                           <>
@@ -712,8 +706,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             Reset
                           </button>
                         </div>
-                      </>
-                    )}
+                    </ToggleSection>
                   </div>
   );
   const frSlider = (label: string, key: keyof FractalRidgesSettings, min: number, max: number, step: number) => {
@@ -2052,17 +2045,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 {/* 1. Separate Auto-Invert */}
 {isStandard && (
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
-              <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
-                <span>Auto-invert colors</span>
-                <input
-                  type="checkbox"
-                  checked={autoInvertOn}
-                  onChange={(e) => onUpdateStyle({ autoInvertEnabled: e.target.checked })}
-                  className="accent-[var(--accent)] w-4 h-4 rounded"
-                />
-              </label>
-
-              {autoInvertOn && (
+              <ToggleSection label="Auto-invert colors" checked={autoInvertOn} onChange={(v) => onUpdateStyle({ autoInvertEnabled: v })}>
                 <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
                   {(
                     [
@@ -2088,29 +2071,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     );
                   })}
                 </div>
-              )}
+              </ToggleSection>
             </div>
 
             )}
 
             {/* 2. Strobe Flash */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
-              <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
-                <span>Flash</span>
-                <input
-                  type="checkbox"
-                  checked={flashEnabled}
-                  onChange={(e) =>
-                    onUpdateStyle({
-                      blackFlashEnabled: e.target.checked,
-                      blackFlashPattern: 'strobe',
-                    })
-                  }
-                  className="accent-[var(--accent)] w-4 h-4 rounded"
-                />
-              </label>
-
-              {flashEnabled && (
+              <ToggleSection label="Flash" hint="Black strobe flashes on the beat." checked={flashEnabled} onChange={(v) => onUpdateStyle({ blackFlashEnabled: v, blackFlashPattern: 'strobe' })}>
                 <div className="grid grid-cols-2 gap-3 pt-0.5">
                   <div className="space-y-1">
                     <div className="flex justify-between text-[11px]">
@@ -2143,7 +2111,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     />
                   </div>
                 </div>
-              )}
+              </ToggleSection>
             </div>
             </>
             )}
@@ -2566,16 +2534,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && (
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Watermark</h3>
-              <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
-                <span>Show watermark</span>
-                <input
-                  type="checkbox"
-                  aria-label="Show watermark"
-                  checked={wmMode !== 'off'}
-                  onChange={(e) => onUpdateStyle({ watermarkMode: e.target.checked ? 'always' : 'off' })}
-                  className="accent-[var(--accent)] w-4 h-4 rounded"
-                />
-              </label>
+              <ToggleSection label="Show watermark" hint="Your handle on the video." checked={wmMode !== 'off'} onChange={(v) => onUpdateStyle({ watermarkMode: v ? 'always' : 'off' })} testId="watermark-toggle">
               <div className="space-y-1.5">
                 <label htmlFor="watermark-text-input" className="text-[11px] text-[var(--text-muted)]">
                   Handle or credit
@@ -2763,7 +2722,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               )}
 
-              {wmMode !== 'off' && (
                 <div className="space-y-2.5 pt-0.5">
                   {!(isRiri && riri.wmPlace === 'lyrics') && (
                   <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
@@ -2839,23 +2797,19 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </div>
                   </div>
                 </div>
-              )}
+              </ToggleSection>
             </div>
             )}
 
             {style.animationStyle === 'boxed-narrow' && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
-                <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
-                  <span>Brat Lyrics v1 motion blur</span>
-                  <input
-                    type="checkbox"
-                    aria-label="Enable Brat Lyrics v1 motion blur"
-                    checked={Boolean(style.boxedNarrowMotionBlurEnabled)}
-                    onChange={(e) => onUpdateStyle({ boxedNarrowMotionBlurEnabled: e.target.checked })}
-                    className="accent-[var(--accent)] w-4 h-4 rounded"
-                  />
-                </label>
-                {style.boxedNarrowMotionBlurEnabled && (
+                <ToggleSection
+                  label="Brat Lyrics v1 motion blur"
+                  ariaLabel="Enable Brat Lyrics v1 motion blur"
+                  hint="Words smear as they move in."
+                  checked={Boolean(style.boxedNarrowMotionBlurEnabled)}
+                  onChange={(v) => onUpdateStyle({ boxedNarrowMotionBlurEnabled: v })}
+                >
                   <div className="space-y-3">
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1">
@@ -2929,7 +2883,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       Directional text trails follow the lyric layout animation; this is a lightweight canvas effect, not optical-flow analysis.
                     </p>
                   </div>
-                )}
+                </ToggleSection>
               </div>
             )}
 
@@ -2937,14 +2891,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             <>
 {/* 6. Fractal Warp (Alight Motion–style distortion; also on kenn v1 for its watery look) */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="fractal-warp-section">
-              <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
-                <span>Fractal warp</span>
-                <input
-                  type="checkbox"
-                  aria-label="Enable fractal warp"
-                  checked={warpEnabled}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
+              <ToggleSection
+                label="Fractal warp"
+                hint="Wavy, watery distortion over the whole video."
+                ariaLabel="Enable fractal warp"
+                checked={warpEnabled}
+                onChange={(checked) => {
                     if (checked && warpMagnitude <= 0) {
                       onUpdateStyle({
                         fractalWarpEnabled: true,
@@ -2959,13 +2911,10 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       onUpdateStyle({ fractalWarpEnabled: checked });
                     }
                   }}
-                  className="accent-[var(--accent)] w-4 h-4 rounded"
-                />
-              </label>
+              >
 
               {/* Quick Fractal Warp presets */}
-              {warpEnabled &&
-                (() => {
+              {(() => {
                   const activeWarpPresetId = findMatchingFractalWarpPresetId(style);
                   return (
                     <div className="flex items-center gap-1">
@@ -3021,7 +2970,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   );
                 })()}
 
-              {warpEnabled && (
                 <div className="space-y-3">
 
                   {/* Magnitude & Detail */}
@@ -3065,9 +3013,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
                     Pick a preset above, then fine-tune Strength and Size. The rest is optional.
                   </p>
-                  <details className="group rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)]/40" data-testid="fractal-warp-advanced">
-                    <summary className="cursor-pointer select-none px-2 py-1.5 text-[11px] text-[var(--text-secondary)]">More warp settings (motion channels, lacunarity, octaves)</summary>
-                    <div className="space-y-3 p-2 pt-1">
+                  <div data-testid="fractal-warp-advanced">
+                    <div className="space-y-3">
                   {/* Independent Position X/Y & Parallax X/Y channels with enable toggle + speed */}
                   <div className="space-y-2">
                     {[
@@ -3152,7 +3099,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             className="accent-[var(--accent)] w-3.5 h-3.5 rounded"
                           />
                         </label>
-                        {ch.enabled && (
+                        <Reveal open={ch.enabled} indent={false}>
                           <div className="grid grid-cols-2 gap-2.5 mt-2">
                             <div className="space-y-1">
                               <div className="flex justify-between text-[10.5px]">
@@ -3188,7 +3135,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                               />
                             </div>
                           </div>
-                        )}
+                        </Reveal>
                       </div>
                     ))}
                   </div>
@@ -3256,29 +3203,18 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     />
                   </label>
                     </div>
-                  </details>
+                  </div>
                 </div>
-              )}
+              </ToggleSection>
             </div>
             </>
             )}
 
             {/* Deep Glow (After Effects–style GPU bloom for ALL styles) */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="deep-glow-section">
-              <div className="flex items-center justify-between gap-2">
-                <label className="flex-1 flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
-                  <span>Deep glow</span>
-                  <input
-                    type="checkbox"
-                    aria-label="Enable deep glow"
-                    checked={deepGlow.enabled}
-                    onChange={(e) => updateDeepGlow({ enabled: e.target.checked })}
-                    className="accent-[var(--accent)] w-4 h-4 rounded"
-                  />
-                </label>
-              </div>
+              <ToggleSection label="Deep glow" hint="Soft bloom around the bright parts of the frame." ariaLabel="Enable deep glow" checked={deepGlow.enabled} onChange={(v) => updateDeepGlow({ enabled: v })}>
 
-              {deepGlow.enabled && (
+
                 <div className="space-y-3">
                   {/* Radius (0 - 2000) */}
                   <div className="space-y-1">
@@ -3485,7 +3421,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     )}
                   </div>
                 </div>
-              )}
+              </ToggleSection>
             </div>
 
           </div>

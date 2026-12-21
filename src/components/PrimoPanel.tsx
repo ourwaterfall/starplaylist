@@ -109,14 +109,13 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
             onChange={(v) => set({ reveal: v })}
           />
         </div>
-        <PToggle label="Block slides to stay centred on a new row" checked={s.recentre} onChange={(v) => set({ recentre: v })} />
-        <PAdvanced>
-          <Row>
-            <PSlider label="Word in time" value={s.revealMs} min={0} max={600} unit="ms" onChange={(v) => set({ revealMs: v })} />
-            <PSlider label="Side smear" value={s.hSmear} min={0} max={100} onChange={(v) => set({ hSmear: v })} />
-          </Row>
+        <Row>
+          <PSlider label="Word in time" value={s.revealMs} min={0} max={600} unit="ms" onChange={(v) => set({ revealMs: v })} />
+          <PSlider label="Side smear" value={s.hSmear} min={0} max={100} onChange={(v) => set({ hSmear: v })} />
+        </Row>
+        <PToggle label="Block slides to stay centred on a new row" checked={s.recentre} onChange={(v) => set({ recentre: v })}>
           <PSlider label="Slide motion blur" value={s.vSmear} min={0} max={100} onChange={(v) => set({ vSmear: v })} />
-        </PAdvanced>
+        </PToggle>
       </div>
 
       {/* ---- CD + case ---- */}
@@ -160,21 +159,19 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
             />
           </div>
         </Row>
-        <PToggle label="Warning sticker" checked={s.sticker} onChange={(v) => set({ sticker: v })} />
-        {s.sticker && (
+        <PToggle label="Warning sticker" checked={s.sticker} onChange={(v) => set({ sticker: v })}>
           <div className="grid grid-cols-1 gap-1.5">
             <input className={panelInput} aria-label="Sticker top line" value={s.stickerTop} maxLength={24} onChange={(e) => set({ stickerTop: e.target.value })} placeholder="Top line" />
             <input className={panelInput} aria-label="Sticker big word" value={s.stickerMid} maxLength={16} onChange={(e) => set({ stickerMid: e.target.value })} placeholder="Big word" />
             <input className={panelInput} aria-label="Sticker bottom line" value={s.stickerBottom} maxLength={28} onChange={(e) => set({ stickerBottom: e.target.value })} placeholder="Bottom line" />
           </div>
-        )}
+        </PToggle>
       </div>
 
       {/* ---- Camera ---- */}
       <div className={panelBox}>
         <Head title="Camera" keys={['camera', 'camAmount', 'camSpeed', 'motionBlur', 'camGlow', 'textGlow']} />
-        <PToggle label="Camera movement" checked={s.camera} onChange={(v) => set({ camera: v })} />
-        {s.camera && (
+        <PToggle label="Camera movement" checked={s.camera} onChange={(v) => set({ camera: v })}>
           <>
             <p className={panelHint}>The slow zoom, tilt and drift measured from the reference (one loop every 4.6 s). 100 = reference.</p>
             <Row>
@@ -190,14 +187,14 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
             </PAdvanced>
             <p className={panelHint}>The CD and the lyrics bloom on every camera move, like riri v1 (50 = its reference strength).</p>
           </>
-        )}
+        </PToggle>
       </div>
 
       {/* ---- Watermark ---- */}
       <div className={panelBox}>
         <Head title="Watermark" keys={['wmFont', 'wmSize', 'wmOpacity', 'wmColor']} />
         <p className={panelHint}>Your handle, handwritten under the CD case.</p>
-        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
+        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="primo watermark text" maxLength={40} onChange={(v) => set({ wmText: v })} />
         <div className="space-y-1">
           <Label>Lettering</Label>
@@ -216,6 +213,7 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
           <PSlider label="Opacity" value={s.wmOpacity} min={10} max={100} unit="%" onChange={(v) => set({ wmOpacity: v })} />
         </Row>
         <PColor label="Colour" value={s.wmColor} onChange={(v) => set({ wmColor: v })} />
+        </PToggle>
       </div>
 
       {/* ---- Intro ---- */}
