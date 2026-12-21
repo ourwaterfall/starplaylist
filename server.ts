@@ -1257,6 +1257,96 @@ app.delete('/api/community-presets/:id', async (req, res) => {
   }
 });
 
+// ---- Private style presets (server path) -----------------------------------------------------
+// A preset the user saves for themselves goes to users/{uid}/stylePresets/{id} from the browser.
+// When the deployed Firestore rules refuse that write (rules deployed before the preset's style
+// existed, or before that path existed), the browser sends it here and the Admin SDK writes the
+// same owner-only doc. The caller is identified by their Firebase ID token; a user can only read,
+// write or remove documents under their own uid.
+const PRESET_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const PRESET_STYLE_RE = /^[a-z0-9-]{2,40}$/;
+
+function presetCollection(db: NonNullable<Awaited<ReturnType<typeof adminDb>>>, uid: string) {
+  return db.collection('users').doc(uid).collection('stylePresets');
+}
+
+app.get('/api/presets', async (req, res) => {
+  try {
+    const user = await verifyBearerUser(req, false);
+    const db = await adminDb();
+    if (!db) return res.status(503).json({ error: 'Preset storage is not configured on the server.' });
+    const snap = await presetCollection(db, user.uid).limit(300).get();
+    const presets = snap.docs
+      .map((d) => {
+        const x = d.data();
+        return { ...x, id: d.id, createdAt: tsMillis(x.createdAt), updatedAt: tsMillis(x.updatedAt) };
+      })
+      .filter((p) => (p as { ownerId?: unknown }).ownerId === user.uid);
+    res.json({ presets });
+  } catch (e) {
+    const status = (e as { status?: number })?.status || 500;
+    res.status(status).json({ error: e instanceof Error ? e.message : 'Could not read presets.' });
+  }
+});
+
+app.post('/api/presets', express.json({ limit: '1mb' }), async (req, res) => {
+  try {
+    const user = await verifyBearerUser(req, false);
+    const db = await adminDb();
+    if (!db) return res.status(503).json({ error: 'Preset storage is not configured on the server.' });
+    const b = (req.body || {}) as Record<string, unknown>;
+    const id = String(b.id || '');
+    const name = String(b.name || '').trim().slice(0, 80);
+    const styleId = String(b.styleId || '');
+    const aspectRatio = COMMUNITY_RATIOS.includes(String(b.aspectRatio)) ? String(b.aspectRatio) : '16:9';
+    const style = b.style;
+    if (!PRESET_ID_RE.test(id) || !name || !PRESET_STYLE_RE.test(styleId) || !style || typeof style !== 'object' || Array.isArray(style)) {
+      return res.status(400).json({ error: 'That preset could not be read.' });
+    }
+    if (JSON.stringify(style).length > 900_000) return res.status(413).json({ error: 'This preset is too large to save.' });
+    const ref = presetCollection(db, user.uid).doc(id);
+    const cur = await ref.get();
+    if (cur.exists && cur.data()?.ownerId !== user.uid) {
+      return res.status(403).json({ error: 'Only the account that saved this preset can change it.' });
+    }
+    const doc: Record<string, unknown> = {
+      id,
+      ownerId: user.uid,
+      name,
+      styleId,
+      aspectRatio,
+      style,
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    doc.createdAt = (cur.exists && cur.data()?.createdAt) || FieldValue.serverTimestamp();
+    await ref.set(doc);
+    res.json({ ok: true, id });
+  } catch (e) {
+    const status = (e as { status?: number })?.status || 500;
+    res.status(status).json({ error: e instanceof Error ? e.message : 'Save failed.' });
+  }
+});
+
+app.delete('/api/presets/:id', async (req, res) => {
+  try {
+    const user = await verifyBearerUser(req, false);
+    const db = await adminDb();
+    if (!db) return res.status(503).json({ error: 'Preset storage is not configured on the server.' });
+    const id = String(req.params.id || '');
+    if (!PRESET_ID_RE.test(id)) return res.status(400).json({ error: 'Bad id.' });
+    const ref = presetCollection(db, user.uid).doc(id);
+    const cur = await ref.get();
+    if (cur.exists) {
+      if (cur.data()?.ownerId !== user.uid) return res.status(403).json({ error: 'Only the account that saved this preset can remove it.' });
+      await ref.delete();
+    }
+    res.json({ ok: true });
+  } catch (e) {
+    const status = (e as { status?: number })?.status || 500;
+    res.status(status).json({ error: e instanceof Error ? e.message : 'Remove failed.' });
+  }
+});
+
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY) });
 });

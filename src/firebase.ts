@@ -42,6 +42,13 @@ import { ensurePlayableBlob, normalizePlaybackMime } from './utils/audioMime';
 import { MAX_CLOUD_MEDIA_BYTES, reassembleChunks, sliceBytesIntoChunks } from './utils/mediaChunks';
 import { withRetry, withTimeout } from './stardb/retry';
 import {
+  isRefusalError,
+  resolvePresetStyleId,
+  saveThroughFirstAcceptingPath,
+  toCompatEnvelope,
+  type PresetSaveAttempt,
+} from './utils/presetCloud';
+import {
   COMMUNITY_PRESET_MIME,
   COMMUNITY_REMOVED_MIME,
   communityFileName,
@@ -712,6 +719,8 @@ function mapPresetDoc(id: string, data: Record<string, unknown>, source: SavedSt
   return {
     ...(data as unknown as SavedStylePreset),
     id,
+    // a preset written as a compat envelope keeps its real style in style.animationStyle
+    styleId: (resolvePresetStyleId(data) || data.styleId) as SavedStylePreset['styleId'],
     source,
     createdAt: toMillis(data.createdAt),
     updatedAt: toMillis(data.updatedAt),
@@ -803,9 +812,11 @@ export function listenSharedStylePresets(
 
 async function writeLegacyStylePreset(
   uid: string,
-  preset: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'>
+  preset: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'>,
+  options: { compatEnvelope?: boolean } = {}
 ): Promise<void> {
-  const payload = sanitizeStylePresetForCloud(preset, uid);
+  const clean = sanitizeStylePresetForCloud(preset, uid);
+  const payload = options.compatEnvelope ? toCompatEnvelope(clean) : clean;
   const path = `users/${uid}/stylePresets/${payload.id}`;
   const ref = doc(db, 'users', uid, 'stylePresets', payload.id);
   try {
@@ -828,21 +839,10 @@ async function writeLegacyStylePreset(
   }
 }
 
-/**
- * Save (create or overwrite) a preset in the shared collection so every account sees it.
- * Overwriting keeps the preset's id, owner and createdAt. If the shared collection's rules have not
- * been deployed yet (permission denied), it falls back to the old per-account path so the save
- * still lands. Returns where it was saved.
- */
-export async function saveCloudStylePreset(
+async function writeSharedStylePreset(
   uid: string,
-  preset: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'> & { ownerName?: string },
-  options: { legacyOnly?: boolean } = {}
-): Promise<'shared' | 'legacy'> {
-  if (options.legacyOnly) {
-    await writeLegacyStylePreset(uid, preset);
-    return 'legacy';
-  }
+  preset: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'> & { ownerName?: string }
+): Promise<void> {
   const base = sanitizeStylePresetForCloud(preset, uid);
   const ownerName = String(preset.ownerName || '').trim().slice(0, 80);
   const path = `${SHARED_PRESETS_COLLECTION}/${base.id}`;
@@ -868,19 +868,83 @@ export async function saveCloudStylePreset(
         updatedAt: serverTimestamp(),
       });
     }
-    return 'shared';
   } catch (error) {
-    if (isPermissionError(error)) {
-      // Shared collection rules not deployed yet: keep the preset on the old per-account path.
-      await writeLegacyStylePreset(uid, preset);
-      return 'legacy';
-    }
     if (error instanceof Error && /Only the account/.test(error.message)) throw error;
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-/** Delete a preset everywhere it is stored for this owner (shared copy and legacy copy). */
+/** The app server's owner-only preset store (Admin SDK; no Firestore rules involved). */
+async function presetServerRequest(method: 'GET' | 'POST' | 'DELETE', suffix = '', body?: unknown): Promise<Response> {
+  const token = await getFirebaseIdToken();
+  const resp = await fetch(`/api/presets${suffix}`, {
+    method,
+    cache: 'no-store',
+    signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(15_000) : undefined,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  if (resp.status >= 500 && resp.status !== 503) {
+    throw Object.assign(new Error(`The server could not save presets right now (${resp.status}).`), { code: 'unavailable' });
+  }
+  if (!resp.ok) {
+    const j = (await resp.json().catch(() => ({}))) as { error?: string };
+    // 503 = server has no Firebase credentials: a refusal of this path, not a passing failure
+    throw Object.assign(new Error(`${j.error || 'Server refused the preset.'} (status ${resp.status})`), {
+      code: resp.status === 503 ? 'failed-precondition' : resp.status === 401 ? 'unauthenticated' : 'permission-denied',
+    });
+  }
+  return resp;
+}
+
+async function writeStylePresetViaServer(
+  uid: string,
+  preset: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'>
+): Promise<void> {
+  await presetServerRequest('POST', '', sanitizeStylePresetForCloud(preset, uid));
+}
+
+/** This account's presets saved through the app server (used when the rules refuse reading them). */
+export async function listStylePresetsFromServer(): Promise<SavedStylePreset[]> {
+  const r = await presetServerRequest('GET');
+  const j = (await r.json().catch(() => ({}))) as { presets?: Array<Record<string, unknown>> };
+  const list = Array.isArray(j.presets) ? j.presets : [];
+  return sortPresets(
+    list
+      .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && p.style && typeof p.style === 'object')
+      .map((p) => mapPresetDoc(String(p.id), p, 'legacy'))
+  );
+}
+
+/**
+ * Save (create or overwrite) a preset. Keeps the preset's id, owner and createdAt. Tries every
+ * path in order until one accepts it (see utils/presetCloud.ts for why): the shared collection,
+ * then the owner-only path, then the owner-only path as a compat envelope (for rules deployed
+ * before the preset's style existed), then the app server. Returns where it was saved. Throws a
+ * 'permission-denied' error naming every reason only when all of them refuse.
+ */
+export async function saveCloudStylePreset(
+  uid: string,
+  preset: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'> & { ownerName?: string },
+  options: { legacyOnly?: boolean; sharedOnly?: boolean } = {}
+): Promise<'shared' | 'legacy'> {
+  const attempts: PresetSaveAttempt[] = [];
+  if (!options.legacyOnly) {
+    attempts.push({ name: 'shared', target: 'shared', run: () => writeSharedStylePreset(uid, preset) });
+  }
+  if (options.sharedOnly) return saveThroughFirstAcceptingPath(attempts);
+  attempts.push(
+    { name: 'account', target: 'legacy', run: () => writeLegacyStylePreset(uid, preset) },
+    { name: 'account (compat)', target: 'legacy', run: () => writeLegacyStylePreset(uid, preset, { compatEnvelope: true }) },
+    { name: 'server', target: 'legacy', run: () => writeStylePresetViaServer(uid, preset) }
+  );
+  return saveThroughFirstAcceptingPath(attempts);
+}
+
+/** Delete a preset everywhere it is stored for this owner (shared copy, account copy, server copy). */
 export async function deleteCloudStylePreset(uid: string, presetId: string): Promise<void> {
   const safeId = safePresetId(presetId);
   let sharedErr: unknown = null;
@@ -901,7 +965,13 @@ export async function deleteCloudStylePreset(uid: string, presetId: string): Pro
   try {
     await deleteDoc(doc(db, 'users', uid, 'stylePresets', safeId));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, legacyPath);
+    if (!isPermissionError(error)) handleFirestoreError(error, OperationType.DELETE, legacyPath);
+    // rules that predate this path: the server (Admin SDK) removes the owner's copy instead
+    try {
+      await presetServerRequest('DELETE', `/${encodeURIComponent(safeId)}`);
+    } catch (serverErr) {
+      if (sharedErr || !isRefusalError(serverErr)) handleFirestoreError(error, OperationType.DELETE, legacyPath);
+    }
   }
   if (sharedErr && !isPermissionError(sharedErr)) {
     handleFirestoreError(sharedErr, OperationType.DELETE, `${SHARED_PRESETS_COLLECTION}/${safeId}`);

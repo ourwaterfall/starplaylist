@@ -256,25 +256,7 @@
         },
         "styleId": {
           "type": "string",
-          "enum": [
-            "kinetic-flip",
-            "editorial",
-            "boxed-narrow",
-            "ilham-v1",
-            "ilham-v1-glow",
-            "ilham-v2",
-            "riri-v1",
-            "riri-v2",
-            "ourplaylist-v1",
-            "kenn-v1",
-            "natlusmd-v1",
-            "evxlyrics-v1",
-            "primo-v1",
-            "ourplaylist-v2",
-            "thunderclouds-v2",
-            "riri-v3",
-            "thunderclouds-v1"
-          ]
+          "pattern": "^[a-z0-9-]{2,40}$"
         },
         "aspectRatio": {
           "type": "string",
@@ -336,25 +318,7 @@
         },
         "styleId": {
           "type": "string",
-          "enum": [
-            "kinetic-flip",
-            "editorial",
-            "boxed-narrow",
-            "ilham-v1",
-            "ilham-v1-glow",
-            "ilham-v2",
-            "riri-v1",
-            "riri-v2",
-            "ourplaylist-v1",
-            "kenn-v1",
-            "natlusmd-v1",
-            "evxlyrics-v1",
-            "primo-v1",
-            "ourplaylist-v2",
-            "thunderclouds-v2",
-            "riri-v3",
-            "thunderclouds-v1"
-          ]
+          "pattern": "^[a-z0-9-]{2,40}$"
         },
         "aspectRatio": {
           "type": "string",
@@ -426,25 +390,7 @@
         },
         "styleId": {
           "type": "string",
-          "enum": [
-            "kinetic-flip",
-            "editorial",
-            "boxed-narrow",
-            "ilham-v1",
-            "ilham-v1-glow",
-            "ilham-v2",
-            "riri-v1",
-            "riri-v2",
-            "ourplaylist-v1",
-            "kenn-v1",
-            "natlusmd-v1",
-            "evxlyrics-v1",
-            "primo-v1",
-            "ourplaylist-v2",
-            "thunderclouds-v2",
-            "riri-v3",
-            "thunderclouds-v1"
-          ]
+          "pattern": "^[a-z0-9-]{2,40}$"
         },
         "aspectRatio": {
           "type": "string",

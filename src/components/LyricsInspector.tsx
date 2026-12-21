@@ -1385,6 +1385,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                       <span>by {preset.ownerName || 'another account'}</span>
                                     </>
                                   )}
+                                  {preset.source === 'local' && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span title="Saved on this device. It uploads to the cloud automatically.">
+                                        Uploading
+                                      </span>
+                                    </>
+                                  )}
                                   {isActivePreset && (
                                     <>
                                       <span aria-hidden="true">·</span>

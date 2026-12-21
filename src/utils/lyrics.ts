@@ -1517,9 +1517,82 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
   };
 }
 
+/**
+ * Most top-level keys a style map may carry when written to Firestore. Every version of
+ * firestore.rules that was ever deployed caps style maps at `size() <= 80`, so the client stays at
+ * 79 whatever rules are live (the repo's rules now allow more, but they only apply once deployed).
+ */
+export const CLOUD_STYLE_MAX_KEYS = 79;
+
+/**
+ * A copy Firestore accepts: `undefined` anywhere (top level or nested) is left out, since the web
+ * SDK refuses the whole write with "Unsupported field value: undefined" otherwise; non-finite
+ * numbers are dropped too. Arrays keep their order (undefined items become null).
+ */
+export function stripUndefinedDeep<T>(value: T): T {
+  const walk = (v: unknown, inArray: boolean): unknown => {
+    if (v === undefined) return inArray ? null : undefined;
+    if (typeof v === 'number') return Number.isFinite(v) ? v : inArray ? null : undefined;
+    if (typeof v === 'function' || typeof v === 'symbol') return inArray ? null : undefined;
+    if (Array.isArray(v)) return v.map((x) => walk(x, true));
+    if (v && typeof v === 'object') {
+      const proto = Object.getPrototypeOf(v);
+      if (proto !== Object.prototype && proto !== null) return v; // Timestamp, Bytes, sentinels
+      const out: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+        const c = walk(x, false);
+        if (c !== undefined) out[k] = c;
+      }
+      return out;
+    }
+    return v;
+  };
+  return walk(value, false) as T;
+}
+
+/**
+ * Trim a style map to CLOUD_STYLE_MAX_KEYS top-level keys: first keys that hold exactly the
+ * style's own default (every loader merges the style's defaults back in, so nothing is lost), then
+ * the least important ones. Mutates and returns `safe`.
+ */
+export function capStyleKeysForCloud(safe: Record<string, unknown>, max = CLOUD_STYLE_MAX_KEYS): Record<string, unknown> {
+  if (Object.keys(safe).length > max) {
+    // keep presence markers a loader checks ('textWidthPct', see normalizeStyleObject)
+    const id = knownStyleId(safe.animationStyle) ? safe.animationStyle : null;
+    if (id) {
+      const defaults = presetDefaults(id) as unknown as Record<string, unknown>;
+      const PRESENCE = new Set(['animationStyle', 'textWidthPct']);
+      for (const k of Object.keys(safe)) {
+        if (Object.keys(safe).length <= max) break;
+        if (PRESENCE.has(k) || !(k in defaults)) continue;
+        const d = defaults[k];
+        const v = safe[k];
+        const same = v === d || (typeof v === 'object' && v !== null && JSON.stringify(v) === JSON.stringify(d));
+        if (same) delete safe[k];
+      }
+    }
+  }
+  if (Object.keys(safe).length > max) {
+    const keys = Object.keys(safe);
+    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'riri3', 'thunder1', 'deepGlow', 'finisher', 'ilhamFx', 'textWidthPct', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity']);
+    const droppable = keys.filter((k) => !keep.has(k));
+    let excess = keys.length - max;
+    for (let i = droppable.length - 1; i >= 0 && excess > 0; i--) {
+      delete safe[droppable[i]];
+      excess--;
+    }
+    if (excess > 0) {
+      for (const extraKey of Object.keys(safe).slice(max)) {
+        delete safe[extraKey];
+      }
+    }
+  }
+  return safe;
+}
+
 export function cleanStyleForCloudMap(rawStyle: LyricStyleConfig | Record<string, unknown>): LyricStyleConfig {
   const safe: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rawStyle || {})) {
+  for (const [k, v] of Object.entries(stripUndefinedDeep(rawStyle || {}) as Record<string, unknown>)) {
     if (v !== undefined && k !== 'filmGrain' && k !== 'styleSettings') {
       safe[k] = v;
     }
@@ -1539,40 +1612,7 @@ export function cleanStyleForCloudMap(rawStyle: LyricStyleConfig | Record<string
   if (Array.isArray(safe.backgroundPhotoIds)) {
     safe.backgroundPhotoIds = (safe.backgroundPhotoIds as unknown[]).filter((x) => typeof x === 'string').slice(0, 24);
   }
-  const keys = Object.keys(safe);
-  if (keys.length > 79) {
-    // Over Firestore's cap: first leave out keys that hold exactly the style's own default (every
-    // loader merges the style's defaults back in, so nothing is lost), keeping presence markers
-    // a loader checks ('textWidthPct', see normalizeStyleObject).
-    const id = knownStyleId(safe.animationStyle) ? safe.animationStyle : null;
-    if (id) {
-      const defaults = presetDefaults(id) as unknown as Record<string, unknown>;
-      const PRESENCE = new Set(['animationStyle', 'textWidthPct']);
-      for (const k of Object.keys(safe)) {
-        if (Object.keys(safe).length <= 79) break;
-        if (PRESENCE.has(k) || !(k in defaults)) continue;
-        const d = defaults[k];
-        const v = safe[k];
-        const same = v === d || (typeof v === 'object' && v !== null && JSON.stringify(v) === JSON.stringify(d));
-        if (same) delete safe[k];
-      }
-    }
-  }
-  if (Object.keys(safe).length > 79) {
-    const keys = Object.keys(safe);
-    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'riri3', 'thunder1', 'deepGlow', 'finisher', 'ilhamFx', 'textWidthPct', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity']);
-    const droppable = keys.filter((k) => !keep.has(k));
-    let excess = keys.length - 79;
-    for (let i = droppable.length - 1; i >= 0 && excess > 0; i--) {
-      delete safe[droppable[i]];
-      excess--;
-    }
-    if (excess > 0) {
-      for (const extraKey of Object.keys(safe).slice(79)) {
-        delete safe[extraKey];
-      }
-    }
-  }
+  capStyleKeysForCloud(safe);
   return safe as unknown as LyricStyleConfig;
 }
 
@@ -1717,7 +1757,7 @@ export function createProjectFromPublicSong(
 
 export function sanitizePreferencesForCloud(prefs: UserPreferences, ownerId: string) {
   const safeStyle: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(prefs.defaultStyle || {})) {
+  for (const [k, v] of Object.entries(stripUndefinedDeep((prefs.defaultStyle || {}) as unknown as Record<string, unknown>))) {
     if (
       v !== undefined &&
       k !== 'customBackdropDataUrl' &&
@@ -1728,13 +1768,19 @@ export function sanitizePreferencesForCloud(prefs: UserPreferences, ownerId: str
       safeStyle[k] = v;
     }
   }
+  // firestore.rules caps defaultStyle at 80 keys; a default style merged from several styles
+  // (local + cloud copies, or the union of every style's own keys) can exceed it, which made every
+  // preferences write fail with "Missing or insufficient permissions".
+  capStyleKeysForCloud(safeStyle);
+  const validThemes = ['obsidian', 'paper', 'midnight', 'amber'];
+  const validRatios = ['16:9', '4:3', '9:16', '1:1'];
   return {
     ownerId,
-    theme: prefs.theme,
-    defaultAspectRatio: prefs.defaultAspectRatio,
-    defaultTimingOffsetMs: Math.round(clamp(prefs.defaultTimingOffsetMs, -5000, 5000)),
+    theme: (validThemes.includes(prefs.theme) ? prefs.theme : 'obsidian') as UserPreferences['theme'],
+    defaultAspectRatio: (validRatios.includes(prefs.defaultAspectRatio) ? prefs.defaultAspectRatio : '16:9') as AspectRatio,
+    defaultTimingOffsetMs: Math.round(clamp(Number(prefs.defaultTimingOffsetMs) || 0, -5000, 5000)),
     autoSaveEnabled: Boolean(prefs.autoSaveEnabled),
-    defaultExportResolution: prefs.defaultExportResolution,
+    defaultExportResolution: (prefs.defaultExportResolution === '720p' ? '720p' : '1080p') as '720p' | '1080p',
     defaultExportFps: ([24, 30, 60].includes(prefs.defaultExportFps) ? prefs.defaultExportFps : 30) as 24 | 30 | 60,
     defaultStyle: safeStyle,
   };

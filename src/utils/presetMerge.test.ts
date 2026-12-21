@@ -41,3 +41,15 @@ test('presets: update button only lights up when the style really changed', () =
   assert.equal(isStylePresetDirty(p, { activeColor: '#000000', fontSize: 80 } as LyricStyleConfig, '16:9'), true);
   assert.equal(isStylePresetDirty(p, { activeColor: '#FFFFFF', fontSize: 80 } as LyricStyleConfig, '9:16'), true);
 });
+
+test('presets: a newer copy on the account path wins over an older shared copy (a refused shared update)', () => {
+  const shared = [mk('a', 'u1', 5)];
+  const legacy = [mk('a', 'u1', 9)];
+  const merged = mergeStylePresetLists(shared, legacy);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].source, 'legacy');
+  assert.equal(merged[0].updatedAt, 9);
+  // and it is offered for copying back into the shared collection
+  assert.deepEqual(legacyPresetsToMigrate(shared, legacy, 'u1').map((p) => p.id), ['a']);
+  assert.deepEqual(legacyPresetsToMigrate([mk('a', 'u1', 9)], legacy, 'u1'), []);
+});
