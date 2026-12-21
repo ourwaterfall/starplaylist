@@ -451,7 +451,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
                 source as HTMLCanvasElement,
                 { width: w, height: h, layerCenterX: w / 2, layerCenterY: h / 2, layerScale: 1, currentTimeSec: vibeyTime },
                 warpParams,
-                { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
+                // never the fast (nearest) sampling: the backdrop it warps is a third of the frame and
+                // gets scaled up, so fast sampling showed as blocky light; smooth sampling costs little here
+                { fastSample: false, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
               );
               return true;
             } catch {

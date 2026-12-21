@@ -14,6 +14,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
+import { canvasFontReady } from './fonts';
 import {
   buildVibeyPlan,
   mixHex,
@@ -219,7 +220,9 @@ function layoutFor(ctx: ScratchCtx, line: VibeyLine, W: number, H: number, u: nu
   let l = layoutCache.get(lk);
   if (!l) {
     l = layoutLine(ctx, line, W, H, u, s, style);
-    layoutCache.set(lk, l);
+    // keep it only once its faces have loaded (widths measured on the fallback would space the words
+    // wrong for the rest of the session)
+    if (l.words.every((w) => canvasFontReady(w.font))) layoutCache.set(lk, l);
   }
   return l;
 }
@@ -347,7 +350,8 @@ function cameraAt(t: number, s: VibeySettings, u: number, kickAge: number): Cam 
 
 // ---- backdrop -----------------------------------------------------------------------------------------------
 
-function drawBackdrop(c: ScratchCtx, W: number, H: number, u: number, t: number, s: VibeySettings, col: VibeyColors, cam: Cam) {
+/** `bleed` (frame px) paints the backdrop past the frame edges too, for the warp to pull in. */
+function drawBackdrop(c: ScratchCtx, W: number, H: number, u: number, t: number, s: VibeySettings, col: VibeyColors, cam: Cam, bleed = 0) {
   c.save();
   c.globalCompositeOperation = 'source-over';
   c.globalAlpha = 1;
@@ -360,7 +364,7 @@ function drawBackdrop(c: ScratchCtx, W: number, H: number, u: number, t: number,
     g.addColorStop(1, mixHex(col.base, '#000000', 0.45));
   }
   c.fillStyle = g;
-  c.fillRect(0, 0, W, H);
+  c.fillRect(-bleed, -bleed, W + bleed * 2, H + bleed * 2);
 
   const par = s.parallax / 100;
   const glowOp = col.light ? 'source-over' : 'screen';
@@ -389,7 +393,7 @@ function drawBackdrop(c: ScratchCtx, W: number, H: number, u: number, t: number,
       rg.addColorStop(0.45, rgba(hex, alpha * 0.45));
       rg.addColorStop(1, rgba(hex, 0));
       c.fillStyle = rg;
-      c.fillRect(0, 0, W, H);
+      c.fillRect(-bleed, -bleed, W + bleed * 2, H + bleed * 2);
     });
   }
 
@@ -799,7 +803,7 @@ function drawGrain(ctx: CanvasRenderingContext2D, W: number, H: number, t: numbe
   ctx.restore();
 }
 
-function drawVignette(ctx: ScratchCtx, W: number, H: number, s: VibeySettings, col: VibeyColors) {
+function drawVignette(ctx: ScratchCtx, W: number, H: number, s: VibeySettings, col: VibeyColors, bleed = 0) {
   if (!s.vignetteOn || s.vignette <= 0) return;
   const r = Math.hypot(W, H) / 2;
   const inner = r * (0.15 + 0.5 * (1 - s.vignetteSoft / 100));
@@ -812,7 +816,7 @@ function drawVignette(ctx: ScratchCtx, W: number, H: number, s: VibeySettings, c
   ctx.save();
   ctx.globalCompositeOperation = col.light ? 'multiply' : 'source-over';
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillRect(-bleed, -bleed, W + bleed * 2, H + bleed * 2);
   ctx.restore();
 }
 
@@ -874,6 +878,8 @@ function drawIntroOutro(ctx: CanvasRenderingContext2D, W: number, H: number, t: 
 
 /** Backdrop resolution divisor: the aura, leaks, bokeh and vignette are all soft, so a third is plenty. */
 const BG_K = 3;
+/** Margin (fraction of the small backdrop's long side) painted past each edge for the backdrop warp. */
+const WARP_BLEED = 0.08;
 
 function withCamera(c: ScratchCtx, k: number, W: number, H: number, cam: Cam) {
   c.setTransform(1 / k, 0, 0, 1 / k, 0, 0);
@@ -930,13 +936,31 @@ export function renderVibeyFrame(i: VibeyFrameInput): void {
   }
 
   // 1. backdrop at a third of the size (soft by nature), vignette baked in
-  bg.ctx.setTransform(1 / BG_K, 0, 0, 1 / BG_K, 0, 0);
-  drawBackdrop(bg.ctx, W, H, u, t, s, col, cam);
-  drawVignette(bg.ctx, W, H, s, col);
+  const plainBackdrop = () => {
+    bg.ctx.setTransform(1 / BG_K, 0, 0, 1 / BG_K, 0, 0);
+    drawBackdrop(bg.ctx, W, H, u, t, s, col, cam);
+    drawVignette(bg.ctx, W, H, s, col);
+  };
   let back = bg;
-  if (i.warp && s.warpTarget === 'backdrop') {
+  if (!(i.warp && s.warpTarget === 'backdrop')) plainBackdrop();
+  else {
+    // The warp pulls pixels in from past the edges (it mirrors at the border), which drew thin light
+    // seams down the sides, most visible in portrait. Warp a copy painted with a bleed margin of real
+    // backdrop instead, then keep its centre.
+    const mb = Math.ceil(Math.max(bw, bh) * WARP_BLEED);
+    const big = layer('vibey-bg-bleed', bw + mb * 2, bh + mb * 2);
+    const bigOut = big ? layer('vibey-bg-bleed-warp', bw + mb * 2, bh + mb * 2) : null;
     const bw2 = layer('vibey-bg-warp', bw, bh);
-    if (bw2 && i.warp(bw2.ctx as CanvasRenderingContext2D, bg.canvas, bw, bh)) back = bw2;
+    if (big && bigOut && bw2) {
+      big.ctx.setTransform(1 / BG_K, 0, 0, 1 / BG_K, mb, mb);
+      drawBackdrop(big.ctx, W, H, u, t, s, col, cam, mb * BG_K);
+      drawVignette(big.ctx, W, H, s, col, mb * BG_K);
+      if (i.warp(bigOut.ctx as CanvasRenderingContext2D, big.canvas, bw + mb * 2, bh + mb * 2)) {
+        bw2.ctx.drawImage(bigOut.canvas as CanvasImageSource, mb, mb, bw, bh, 0, 0, bw, bh);
+        back = bw2;
+      }
+    }
+    if (back === bg) plainBackdrop();
   }
 
   // 2. type layers under the camera

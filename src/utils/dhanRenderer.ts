@@ -8,7 +8,8 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
-import { newCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
+import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
+import { canvasFontReady } from './fonts';
 import {
   DHAN_FLARE_FONTS,
   DHAN_SANS_FONTS,
@@ -129,7 +130,9 @@ function capPerEm(ctx: C, font: string): number {
   const m = ctx.measureText('H');
   ctx.restore();
   const v = m.actualBoundingBoxAscent > 1 ? m.actualBoundingBoxAscent / 100 : 0.7;
-  capCache.set(font, v);
+  // only once the face has loaded: a cap height measured on the fallback (the first frames on a slow
+  // network) would size every giant word wrong for the rest of the session
+  if (canvasFontReady(font.replace('{px}', '100'))) capCache.set(font, v);
   return v;
 }
 
@@ -697,9 +700,33 @@ function drawWatermark(f: Frame, color: string) {
 // ---- frame ---------------------------------------------------------------------------------------------
 
 export function renderDhanFrame(i: DhanFrameInput): void {
+  const s0 = dhanSettings(i.style);
+  // Taller than 16:9 (9:16, 1:1, 4:3): like the reference, the 16:9 picture sits centred between black
+  // bars (drawn on its own 16:9 canvas so nothing, not even the side panel, spills into the bars)
+  const band = Math.round(i.width * 0.5625);
+  if (s0.framing === 'letterbox' && i.height > band + 2) {
+    const pic = scratchCanvas('dhan-letterbox', i.width, band);
+    if (pic) {
+      renderDhanFrame({ ...i, ctx: pic.ctx as CanvasRenderingContext2D, height: band });
+      const { ctx } = i;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.filter = 'none';
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, i.width, i.height);
+      ctx.drawImage(pic.canvas as CanvasImageSource, 0, Math.round((i.height - band) / 2));
+      ctx.restore();
+      return;
+    }
+  }
+  renderDhanPicture(i, s0);
+}
+
+function renderDhanPicture(i: DhanFrameInput, s: DhanSettings): void {
   const { ctx, width: W, height: H, style } = i;
   const t = i.timeSec;
-  const s = dhanSettings(style);
   const col = dhanColors(s);
   const dur = i.durationSec ?? 0;
   const plan = planFor(Array.isArray(i.lyrics) ? i.lyrics : [], s, dur);
