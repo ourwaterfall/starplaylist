@@ -69,8 +69,6 @@ import { OurplaylistPanel } from './OurplaylistPanel';
 import { KennPanel } from './KennPanel';
 import { NatlusPanel } from './NatlusPanel';
 import { EvxPanel } from './EvxPanel';
-import { DhanPanel } from './DhanPanel';
-import { VibeyPanel } from './VibeyPanel';
 import { CommunityPresetsSection } from './CommunityPresetsSection';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
@@ -427,9 +425,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isKenn = style.animationStyle === 'kenn-v1';
   const isNatlus = style.animationStyle === 'natlusmd-v1';
   const isEvx = style.animationStyle === 'evxlyrics-v1';
-  const isDhan = style.animationStyle === 'dhanlyrics-v1';
-  const isVibey = style.animationStyle === 'vibeylyrics-v1';
-  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isDhan || isVibey;
+  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx;
   const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
@@ -1471,8 +1467,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
             {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} />}
             {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} />}
-            {isDhan && <DhanPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
-            {isVibey && <VibeyPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
 
             {isRiri && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
@@ -2518,7 +2512,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
-            {!isKenn && !isNatlus && !isEvx && !isDhan && !isVibey && (
+            {!isKenn && !isNatlus && !isEvx && (
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Watermark</h3>
               <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
@@ -2882,7 +2876,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {((!isRiri && !isFx && !isOwnPanel) || isKenn || isVibey) && (
+            {((!isRiri && !isFx && !isOwnPanel) || isKenn) && (
             <>
 {/* 6. Fractal Warp (Alight Motion–style distortion; also on kenn v1 for its watery look) */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="fractal-warp-section">
