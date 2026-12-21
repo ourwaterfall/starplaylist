@@ -12,6 +12,7 @@ import { exampleForStyle, libraryItems } from '../data/styleLibrary';
 import { ANIMATION_STYLES } from '../data/presets';
 import { createPlayer, loadLibraryMedia, previewPixelSize, scheduler } from '../components/styleLibrary/previewEngine';
 import { thumbPosterTime } from '../data/styleThumbs';
+import { preloadThunder1 } from '../utils/thunder1Lazy';
 
 async function loadAllFonts() {
   await Promise.allSettled(Array.from(document.fonts).map((f) => f.load()));
@@ -26,6 +27,8 @@ function aspectOf(id: LyricAnimationStyle): AspectRatio {
 async function render(id: LyricAnimationStyle, longEdge = 560, quality = 0.8) {
   await loadAllFonts();
   await loadLibraryMedia();
+  // lazily loaded renderers (thunderclouds v1) must be in place before the first frame
+  await preloadThunder1();
   const aspect = aspectOf(id);
   const [aw, ah] = aspect.split(':').map(Number);
   const w0 = aw >= ah ? longEdge : (longEdge * aw) / ah;
