@@ -29,6 +29,11 @@ function make(w: number, h: number): ScratchCanvas | null {
   return null;
 }
 
+/** A fresh (unpooled) canvas, e.g. for small cached sprites. Null when no canvas can be made. */
+export function newCanvas(w: number, h: number): ScratchCanvas | null {
+  return make(Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+}
+
 /** A canvas of at least this size for `key` (cleared by the caller). Null when no canvas can be made. */
 export function scratchCanvas(key: string, w: number, h: number): { canvas: ScratchCanvas; ctx: ScratchCtx } | null {
   const W = Math.max(1, Math.round(w));

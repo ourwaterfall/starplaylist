@@ -34,6 +34,7 @@ import type {
   LyricStyleConfig,
   PublicSong,
   SavedStylePreset,
+  CommunityPreset,
   ThemeId,
   UserPreferences,
 } from './types/studio';
@@ -80,7 +81,7 @@ import { createAssetId, deleteAsset, loadAsset, saveAsset } from './utils/assetS
 import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore';
 import { disposePhoto, PHOTO_MAX_EDGE, preparePhoto, type PreparedPhoto } from './utils/photoBackdrop';
 import { deleteLocalMediaBlob, listLocalMediaIds, loadLocalMediaBlob, saveLocalMediaBlob } from './utils/audioStore';
-import { advanceClockTime } from './utils/playbackClock';
+import { advanceClockTime, smoothAudioTime, type SmoothClock } from './utils/playbackClock';
 import { styleUsesVideoBackdrop } from './utils/ilhamStyle';
 import {
   auth,
@@ -104,11 +105,15 @@ import {
   saveCloudPreferences,
   saveCloudProject,
   saveCloudStylePreset,
+  listenCommunityPresets,
+  publishCommunityPreset,
+  deleteCommunityPreset,
   signInWithGoogle,
   signOutUser,
   uploadPublicMediaFile,
 } from './firebase';
 import { canEditStylePreset, legacyPresetsToMigrate, mergeStylePresetLists } from './utils/presetMerge';
+import { communityToSavedPreset } from './utils/communityPresets';
 import { finalizeSyncedLines, type LrclibPayload } from './utils/syncPipeline';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
 import { loadSyncSettings, setAppliedRevealLead } from './utils/syncSettings';
@@ -289,6 +294,9 @@ export default function App() {
   const [stylePresets, setStylePresets] = useState<SavedStylePreset[]>([]);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [presetBusyId, setPresetBusyId] = useState<string | null>(null);
+  const [communityPresets, setCommunityPresets] = useState<CommunityPreset[]>([]);
+  const [communityError, setCommunityError] = useState<string | null>(null);
+  const [communityBusyId, setCommunityBusyId] = useState<string | null>(null);
   const [publicSongs, setPublicSongs] = useState<PublicSong[]>([]);
   const [loadingPublicSongId, setLoadingPublicSongId] = useState<string | null>(null);
   const [publishingProjectId, setPublishingProjectId] = useState<string | null>(null);
@@ -336,6 +344,7 @@ export default function App() {
   const playbackModeRef = useRef<'audio' | 'clock'>('audio');
   const lastClockMsRef = useRef<number>(0);
   const lastAudioSampleRef = useRef<number>(-1);
+  const smoothClockRef = useRef<SmoothClock | null>(null);
   const audioStallStartMsRef = useRef<number>(0);
   const clearedProjectIdsRef = useRef<Set<string>>(new Set());
 
@@ -765,6 +774,7 @@ export default function App() {
         legacyPresetsRef.current = [];
         setStylePresets([]);
         setActivePresetId(null);
+        setCommunityPresets([]);
         setPublicSongs([]);
         setImportOpen(false);
         loadedMediaProjectRef.current = null;
@@ -1043,9 +1053,23 @@ export default function App() {
       },
       () => undefined
     );
+    // Community preset library (everyone's uploads), live
+    const unsubCommunity = listenCommunityPresets(
+      (list) => {
+        setCommunityPresets(list);
+        setCommunityError(null);
+      },
+      (err) =>
+        setCommunityError(
+          /permission|insufficient/i.test(err.message)
+            ? 'The community library is not switched on for this app yet (Firestore rules need deploying).'
+            : 'Could not load community presets right now.'
+        )
+    );
     const unsubPresets = () => {
       unsubLegacyPresets();
       unsubSharedPresets();
+      unsubCommunity();
     };
 
     // Always keep project settings synced in real time across devices
@@ -1421,12 +1445,17 @@ export default function App() {
             backdropVideoRef.current?.pause();
           } else if (!audio.paused) {
             const t = audio.currentTime;
-            if (Math.abs(t - lastAudioSampleRef.current) > 0.001) {
+            const sampleChanged = Math.abs(t - lastAudioSampleRef.current) > 0.001;
+            // smooth playhead: audio.currentTime advances in coarse, uneven steps on phones, which
+            // made gliding words stutter; predict between samples and fold the audio in gently
+            const sm = smoothAudioTime(smoothClockRef.current, t, sampleChanged, now, playbackRateRef.current);
+            smoothClockRef.current = sm.clock;
+            currentTimeRef.current = sm.t;
+            if (sampleChanged) {
               lastAudioSampleRef.current = t;
               audioStallStartMsRef.current = 0;
-              currentTimeRef.current = t;
               if (now - lastNotifyMs > 32) {
-                notifyTime(t);
+                notifyTime(sm.t);
                 lastNotifyMs = now;
               }
             } else if (audio.readyState >= 4 && !audio.seeking) {
@@ -1470,6 +1499,7 @@ export default function App() {
         lastClockMsRef.current = 0;
         audioStallStartMsRef.current = 0;
         lastAudioSampleRef.current = -1;
+        smoothClockRef.current = null;
       }
       raf = requestAnimationFrame(tick);
     };
@@ -1625,6 +1655,7 @@ export default function App() {
       playbackModeRef.current = 'audio';
       audioStallStartMsRef.current = 0;
       lastAudioSampleRef.current = audio.currentTime;
+      smoothClockRef.current = null;
       lastClockMsRef.current = performance.now();
       isPlayingRef.current = true;
       setIsPlaying(true);
@@ -1682,6 +1713,7 @@ export default function App() {
       try {
         audioElRef.current.currentTime = safe;
         lastAudioSampleRef.current = safe;
+        smoothClockRef.current = null;
       } catch {
         // ignore if metadata not yet loaded
       }
@@ -2407,6 +2439,71 @@ export default function App() {
     [activePresetId, publishMergedPresets, showToast, user]
   );
 
+  // Community presets: upload one of your saved presets, use / copy anyone's, remove your own upload.
+  const handleUploadCommunityPreset = useCallback(
+    async (preset: SavedStylePreset, note: string): Promise<boolean> => {
+      if (!user) return false;
+      setCommunityBusyId('upload');
+      try {
+        const saved = await publishCommunityPreset(user.uid, preset, { ownerName: user.displayName || '', description: note });
+        setCommunityPresets((list) => [saved, ...list.filter((p) => p.id !== saved.id)]);
+        showToast(`Uploaded "${saved.name}" to community presets`);
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        showToast(/permission|insufficient/i.test(msg) ? 'Community uploads need the updated Firestore rules deployed.' : msg || 'Could not upload preset.', 'error');
+        return false;
+      } finally {
+        setCommunityBusyId(null);
+      }
+    },
+    [showToast, user]
+  );
+
+  const handleRemoveCommunityPreset = useCallback(
+    async (communityId: string) => {
+      if (!user) return;
+      setCommunityBusyId(communityId);
+      try {
+        await deleteCommunityPreset(user.uid, communityId);
+        setCommunityPresets((list) => list.filter((p) => p.id !== communityId));
+        showToast('Removed from community presets');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not remove preset.', 'error');
+      } finally {
+        setCommunityBusyId(null);
+      }
+    },
+    [showToast, user]
+  );
+
+  const handleUseCommunityPreset = useCallback(
+    (preset: CommunityPreset) => {
+      handleLoadStylePreset({ ...preset, ownerId: preset.ownerId, source: 'shared' } as SavedStylePreset);
+    },
+    [handleLoadStylePreset]
+  );
+
+  const handleCopyCommunityPreset = useCallback(
+    async (preset: CommunityPreset): Promise<boolean> => {
+      if (!user) return false;
+      const copy = communityToSavedPreset(preset, user.uid, user.displayName || '', Date.now());
+      setCommunityBusyId(preset.id);
+      try {
+        const savedTo = await saveCloudStylePreset(user.uid, copy);
+        applyLocalPresetChange(copy, savedTo);
+        showToast(`Saved a copy of "${copy.name}" to your presets`);
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not save a copy.', 'error');
+        return false;
+      } finally {
+        setCommunityBusyId(null);
+      }
+    },
+    [applyLocalPresetChange, showToast, user]
+  );
+
   // Open any Public Song with the logged-in user's own private settings
   const handleOpenPublicSong = useCallback(
     async (song: PublicSong) => {
@@ -3104,6 +3201,13 @@ export default function App() {
         onUpdateStylePreset={handleUpdateStylePreset}
         onLoadStylePreset={handleLoadStylePreset}
         onDeleteStylePreset={handleDeleteStylePreset}
+        communityPresets={communityPresets}
+        communityError={communityError}
+        communityBusyId={communityBusyId}
+        onUploadCommunityPreset={handleUploadCommunityPreset}
+        onUseCommunityPreset={handleUseCommunityPreset}
+        onCopyCommunityPreset={handleCopyCommunityPreset}
+        onRemoveCommunityPreset={handleRemoveCommunityPreset}
         className={className}
       />
     ) : null;

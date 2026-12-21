@@ -46,3 +46,24 @@ test('sampleWaveformEnergy interpolates peak amplitude smoothly across track dur
   assert.ok(Math.abs(sampleWaveformEnergy([0.2, 0.8], 5, 10) - 0.5) < 1e-6);
   assert.equal(sampleWaveformEnergy([0.2, 0.8], 20, 10), 0.8);
 });
+
+test('smooth playhead: steady between coarse audio samples, re-anchors on a seek, never steps back', async () => {
+  const { smoothAudioTime } = await import('./playbackClock');
+  let clock = null as ReturnType<typeof smoothAudioTime>['clock'] | null;
+  let last = -1;
+  let audio = 10;
+  const deltas: number[] = [];
+  for (let f = 0; f < 240; f++) {
+    const now = 1000 + f * (1000 / 60);
+    // the audio clock only moves every 4th frame (~66 ms), like many phones
+    const changed = f % 4 === 0 && f > 0;
+    if (changed) audio = 10 + (now - 1000) / 1000;
+    const r = smoothAudioTime(clock, audio, changed, now, 1);
+    clock = r.clock;
+    if (last >= 0) deltas.push(r.t - last);
+    last = r.t;
+  }
+  for (const d of deltas.slice(10)) assert.ok(d >= 0 && Math.abs(d - 1 / 60) < 0.006, `uneven step ${d}`);
+  const seek = smoothAudioTime(clock, 42, true, 1000 + 241 * (1000 / 60), 1);
+  assert.ok(Math.abs(seek.t - 42) < 1e-9);
+});

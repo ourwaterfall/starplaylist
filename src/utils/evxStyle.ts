@@ -1,0 +1,508 @@
+/**
+ * "evxlyrics v1": pure (DOM-free, unit-tested) logic.
+ *
+ * Matched frame by frame on the reference clips 1000032811 / 1000032812 (1024x576, 30 fps):
+ *  - Font: a bold condensed grotesk (Helvetica Condensed look; Arial Narrow Bold / Liberation Sans
+ *    Narrow Bold here), tight tracking, words as written (lower case mostly).
+ *  - Two colours per song, the background flipping light / dark with a hard cut on every phrase
+ *    (pink #E3C6D8 / plum #1C1220, or paper #E6E3DE / charcoal #1A1A1D), the text the other colour.
+ *  - Each phrase builds a tight PACKED cluster word by word: a new word lands right next to, under,
+ *    over or as a small superscript beside a word already there ("and" tucked over "what", "were"
+ *    under "what", "we?" right after "were", "hell" left of the block). Sizes vary a lot: small
+ *    function words ~35 % of a big word. Nothing overlaps.
+ *  - Words come in with a short fade (2-3 frames: grey, then full), no flashing.
+ *  - The cluster keeps itself centred: every new word moves the whole block (and its zoom) smoothly
+ *    to the new centre over ~0.4 s. A slow push-in while the phrase holds.
+ *  - 3D tilt: each phrase sits on a plane turned a few degrees (yaw / pitch / roll) that eases a
+ *    little while it is on screen.
+ *  - Depth of field: big blurred copies of the cluster at the top and bottom edges, a dark vignette,
+ *    light grain. "..." in instrumental gaps. Watermark "@evxlyrics" tiny near the cluster on some phrases.
+ *
+ * Everything here is a pure function of the lyrics + time, so the preview and the export match.
+ */
+import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { hash01 } from './kennStyle';
+import { buildNatPlan, natBgLight, natPhraseAt, type NatPlan, type NatlusSettings } from './natlusStyle';
+
+// ---- Settings ----------------------------------------------------------------------------------
+
+export interface EvxPalette {
+  id: string;
+  label: string;
+  bgDark: string;
+  bgLight: string;
+  textOnDark: string;
+  textOnLight: string;
+}
+
+export const EVX_PALETTES: EvxPalette[] = [
+  { id: 'rose', label: 'Plum / Pink', bgDark: '#1C1220', bgLight: '#E3C6D8', textOnDark: '#E8CDDD', textOnLight: '#1A0F1E' },
+  { id: 'paper', label: 'Charcoal / Paper', bgDark: '#1A1A1D', bgLight: '#E6E3DE', textOnDark: '#E9E6E1', textOnLight: '#141416' },
+  { id: 'lilac', label: 'Ink / Lilac', bgDark: '#17142A', bgLight: '#CFC8EA', textOnDark: '#D7D1EE', textOnLight: '#120F22' },
+  { id: 'sky', label: 'Navy / Sky', bgDark: '#0E1A2E', bgLight: '#C5D8EC', textOnDark: '#CFE0F0', textOnLight: '#0A1322' },
+  { id: 'sage', label: 'Pine / Sage', bgDark: '#13201A', bgLight: '#C9D6C6', textOnDark: '#D2DDCF', textOnLight: '#0E1813' },
+  { id: 'peach', label: 'Cocoa / Peach', bgDark: '#25160F', bgLight: '#EDCDB8', textOnDark: '#F0D5C3', textOnLight: '#1C100B' },
+  { id: 'butter', label: 'Espresso / Butter', bgDark: '#1F1A12', bgLight: '#EDE3BE', textOnDark: '#F0E8C9', textOnLight: '#17130C' },
+  { id: 'blush', label: 'Wine / Blush', bgDark: '#2A0E18', bgLight: '#EFCFD3', textOnDark: '#F2D7DA', textOnLight: '#200A12' },
+  { id: 'mint', label: 'Deep teal / Mint', bgDark: '#0D2426', bgLight: '#C8E6DC', textOnDark: '#D2EBE2', textOnLight: '#09191B' },
+  { id: 'fog', label: 'Slate / Fog', bgDark: '#1B2028', bgLight: '#D7DCE3', textOnDark: '#DEE2E8', textOnLight: '#13171D' },
+  { id: 'lavender', label: 'Violet / Lavender', bgDark: '#1E1030', bgLight: '#DCCDEE', textOnDark: '#E2D5F1', textOnLight: '#160B24' },
+  { id: 'sand', label: 'Black / Sand', bgDark: '#141210', bgLight: '#E2D4BC', textOnDark: '#E7DBC7', textOnLight: '#100E0C' },
+  { id: 'coral', label: 'Midnight / Coral', bgDark: '#171A33', bgLight: '#F0BFAE', textOnDark: '#F3CABB', textOnLight: '#111326' },
+  { id: 'ice', label: 'Abyss / Ice', bgDark: '#061826', bgLight: '#D3E9F2', textOnDark: '#DCEEF5', textOnLight: '#04111C' },
+  { id: 'mauve', label: 'Aubergine / Mauve', bgDark: '#26132A', bgLight: '#D8B8CF', textOnDark: '#DEC3D6', textOnLight: '#1C0D1F' },
+  { id: 'cream', label: 'Burgundy / Cream', bgDark: '#2E0B12', bgLight: '#F1E6D3', textOnDark: '#F3EBDB', textOnLight: '#22080D' },
+  { id: 'olive', label: 'Olive / Linen', bgDark: '#1E1F12', bgLight: '#E5E1CC', textOnDark: '#EAE6D4', textOnLight: '#16170D' },
+  { id: 'steel', label: 'Gunmetal / Silver', bgDark: '#1D2023', bgLight: '#D9DCDE', textOnDark: '#E0E3E5', textOnLight: '#151719' },
+  { id: 'cherry', label: 'Black cherry / Rose', bgDark: '#22060F', bgLight: '#F1C6D2', textOnDark: '#F4D0DA', textOnLight: '#19040B' },
+  { id: 'denim', label: 'Denim / Powder', bgDark: '#121D33', bgLight: '#BFCDE6', textOnDark: '#CAD6EB', textOnLight: '#0D1526' },
+  { id: 'clay', label: 'Rust / Clay', bgDark: '#2B130B', bgLight: '#E5BFA5', textOnDark: '#EAC9B3', textOnLight: '#200E08' },
+  { id: 'mono', label: 'Black / White', bgDark: '#101010', bgLight: '#EDEDED', textOnDark: '#F0F0F0', textOnLight: '#0E0E0E' },
+];
+
+export interface EvxSettings {
+  v: number;
+  palette: string;
+  bgDark: string;
+  bgLight: string;
+  textOnDark: string;
+  textOnLight: string;
+  startLight: boolean;
+  /** Word size, 100 = the reference (a big word is ~19 % of the height). */
+  textSize: number;
+  /** How tightly the words pack (100 = reference, lower = tighter). */
+  spacing: number;
+  /** How different the word sizes are (100 = reference). */
+  sizeMix: number;
+  /** 3D tilt of the phrase plane (100 = reference, 0 = flat). */
+  tilt: number;
+  /** How the camera follows the growing cluster: 0 = still, 100 = reference glide. */
+  camera: number;
+  /** Slow push-in while a phrase holds (0 = none). */
+  pushIn: number;
+  /** Word fade-in, ms (the reference is ~2-3 frames). */
+  fadeMs: number;
+  /** Blurred echo copies at the edges. */
+  echo: boolean;
+  echoBlur: number;
+  echoStrength: number;
+  /** Dark vignette 0-100. */
+  vignette: number;
+  grain: number;
+  /** The background flips this many ms before a phrase's first word. */
+  flipLeadMs: number;
+  dots: boolean;
+  gapMin: number;
+  gapFlipSec: number;
+  wmText: string;
+  wmChance: number;
+  wmSize: number;
+  seed: number;
+}
+
+export const EVX_VERSION = 1;
+
+export const EVX_DEFAULTS: EvxSettings = {
+  v: EVX_VERSION,
+  palette: 'rose',
+  bgDark: '#1C1220',
+  bgLight: '#E3C6D8',
+  textOnDark: '#E8CDDD',
+  textOnLight: '#1A0F1E',
+  startLight: true,
+  textSize: 100,
+  spacing: 100,
+  sizeMix: 100,
+  tilt: 100,
+  camera: 100,
+  pushIn: 35,
+  fadeMs: 110,
+  echo: true,
+  echoBlur: 100,
+  echoStrength: 70,
+  vignette: 45,
+  grain: 10,
+  flipLeadMs: 40,
+  dots: true,
+  gapMin: 1.5,
+  gapFlipSec: 1.25,
+  wmText: '@evxlyrics',
+  wmChance: 45,
+  wmSize: 100,
+  seed: 1,
+};
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+function num(v: unknown, lo: number, hi: number, d: number): number {
+  const n = typeof v === 'number' ? v : Number.NaN;
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d;
+}
+function hex(v: unknown, d: string): string {
+  return typeof v === 'string' && HEX.test(v) ? v.toUpperCase() : d;
+}
+function bool(v: unknown, d: boolean): boolean {
+  return typeof v === 'boolean' ? v : d;
+}
+
+export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefined): EvxSettings {
+  const r = (style?.evx && typeof style.evx === 'object' ? style.evx : {}) as Record<string, unknown>;
+  const D = EVX_DEFAULTS;
+  const palette = typeof r.palette === 'string' && (r.palette === 'custom' || EVX_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
+  return {
+    v: EVX_VERSION,
+    palette,
+    bgDark: hex(r.bgDark, D.bgDark),
+    bgLight: hex(r.bgLight, D.bgLight),
+    textOnDark: hex(r.textOnDark, D.textOnDark),
+    textOnLight: hex(r.textOnLight, D.textOnLight),
+    startLight: bool(r.startLight, D.startLight),
+    textSize: num(r.textSize, 40, 200, D.textSize),
+    spacing: num(r.spacing, 40, 250, D.spacing),
+    sizeMix: num(r.sizeMix, 0, 200, D.sizeMix),
+    tilt: num(r.tilt, 0, 250, D.tilt),
+    camera: num(r.camera, 0, 200, D.camera),
+    pushIn: num(r.pushIn, 0, 100, D.pushIn),
+    fadeMs: num(r.fadeMs, 0, 1000, D.fadeMs),
+    echo: bool(r.echo, D.echo),
+    echoBlur: num(r.echoBlur, 0, 300, D.echoBlur),
+    echoStrength: num(r.echoStrength, 0, 100, D.echoStrength),
+    vignette: num(r.vignette, 0, 100, D.vignette),
+    grain: num(r.grain, 0, 100, D.grain),
+    flipLeadMs: num(r.flipLeadMs, 0, 500, D.flipLeadMs),
+    dots: bool(r.dots, D.dots),
+    gapMin: num(r.gapMin, 0.3, 10, D.gapMin),
+    gapFlipSec: num(r.gapFlipSec, 0, 10, D.gapFlipSec),
+    wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
+    wmChance: num(r.wmChance, 0, 100, D.wmChance),
+    wmSize: num(r.wmSize, 40, 250, D.wmSize),
+    seed: Math.round(num(r.seed, 0, 99999, D.seed)),
+  };
+}
+
+export function evxColors(s: EvxSettings): Omit<EvxPalette, 'id' | 'label'> {
+  const p = EVX_PALETTES.find((x) => x.id === s.palette);
+  if (p) return { bgDark: p.bgDark, bgLight: p.bgLight, textOnDark: p.textOnDark, textOnLight: p.textOnLight };
+  return { bgDark: s.bgDark, bgLight: s.bgLight, textOnDark: s.textOnDark, textOnLight: s.textOnLight };
+}
+
+// ---- Plan (phrases, flips, dots: the same timeline rules as natlusmd) -----------------------------
+
+export function buildEvxPlan(lines: LyricLine[], s: EvxSettings, durationSec = 0): NatPlan {
+  const like = { startLight: s.startLight, dots: s.dots, gapMin: s.gapMin, gapFlipSec: s.gapFlipSec, flipLeadMs: s.flipLeadMs } as unknown as NatlusSettings;
+  return buildNatPlan(lines, like, durationSec);
+}
+export const evxBgLight = natBgLight;
+export const evxPhraseAt = natPhraseAt;
+
+// ---- Measured geometry -------------------------------------------------------------------------
+
+/** Font size of a big word / unit ("deserve" ~108 px at 576 p). */
+export const EVX_BIG = 0.25;
+/** Ascent / x-height / descent of the bold narrow face per em. */
+export const EVX_ASC = 0.73;
+export const EVX_XH = 0.53;
+export const EVX_DESC = 0.21;
+/** Clear space kept between any two words (em of the smaller word). Words never touch. */
+export const EVX_CLEAR = 0.045;
+/** Echo copies: scale and offsets (fractions of the frame). */
+export const EVX_ECHO_SCALE = 1.5;
+export const EVX_ECHO_A = { x: 0.06, y: -0.42 };
+export const EVX_ECHO_B = { x: 0.05, y: 0.47 };
+export const EVX_ECHO_BLUR = 9;
+/** Camera glide to a new centre (s). */
+export const EVX_CAM_SEC = 0.42;
+export const EVX_WM = 0.024;
+
+export function evxUnit(width: number, height: number): number {
+  return Math.min(height, width * 0.5625);
+}
+
+const SMALL = new Set(
+  "a an the and or but so of to in on at by for with from up is am are was were be i i'm im i'll i'd me my it it's its we you your our us he she his her they them this that as if oh just no not do 'cause cause too".split(' ')
+);
+
+function bareWord(text: string): string {
+  return text.toLowerCase().replace(/[’`]/g, "'").replace(/[^\p{L}\p{N}']/gu, '');
+}
+
+/** Relative size of a word (1 = big): function words small, long content words big. */
+export function evxWordScale(text: string, seed: number, line: number, i: number, mix: number): number {
+  const b = bareWord(text);
+  const j = hash01(seed, line * 41 + i, 901);
+  const m = Math.max(0, mix) / 100;
+  let f: number;
+  if (SMALL.has(b) || b.length <= 2) f = 0.36 + 0.16 * j;
+  else {
+    const len = Array.from(b).length;
+    f = 0.72 + 0.3 * j + (len >= 6 ? 0.08 : 0);
+  }
+  // sizeMix pulls every size towards the middle (0) or pushes them apart (200)
+  return Math.max(0.25, Math.min(1.3, 0.68 + (f - 0.68) * m));
+}
+
+// ---- Packed cluster layout ---------------------------------------------------------------------
+
+export interface EvxBox {
+  word: number;
+  text: string;
+  px: number;
+  /** Left of the text, baseline (layout px). */
+  x: number;
+  y: number;
+  w: number;
+  asc: number;
+  desc: number;
+}
+
+export interface EvxFrameFit {
+  /** Centre of the visible words' box (layout px). */
+  cx: number;
+  cy: number;
+  /** Scale that fits the visible words into the frame. */
+  fit: number;
+}
+
+export interface EvxLayout {
+  boxes: EvxBox[];
+  /** Fit after k words (index k-1), so the camera can glide between them. */
+  steps: EvxFrameFit[];
+  /** Watermark box (or null) and the word it shows with. */
+  wm: EvxBox | null;
+  wmWith: number;
+}
+
+export type EvxMeasure = (text: string, px: number) => number;
+
+function hasAsc(text: string): boolean {
+  return /[A-Zbdfhklt0-9'’?!]/.test(text);
+}
+function hasDesc(text: string): boolean {
+  return /[gjpqy,;]/.test(text);
+}
+
+/** Do two boxes come closer than the clear space? */
+export function evxTouch(a: EvxBox, b: EvxBox, clear = EVX_CLEAR): boolean {
+  const c = clear * Math.min(a.px, b.px);
+  return a.x - c < b.x + b.w && a.x + a.w + c > b.x && a.y - a.asc - c < b.y + b.desc && a.y + a.desc + c > b.y - b.asc;
+}
+
+function bounds(boxes: EvxBox[]): { x0: number; x1: number; y0: number; y1: number } {
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  for (const b of boxes) {
+    x0 = Math.min(x0, b.x);
+    x1 = Math.max(x1, b.x + b.w);
+    y0 = Math.min(y0, b.y - b.asc);
+    y1 = Math.max(y1, b.y + b.desc);
+  }
+  return { x0, x1, y0, y1 };
+}
+
+/**
+ * Places each word against the words already there (right of / left of / under / over / tucked as a
+ * superscript or subscript), choosing the spot that keeps the block most compact (about 2:1) with a
+ * seeded touch of randomness. Pure: the text measurer is passed in.
+ */
+export function layoutEvx(
+  words: string[],
+  opts: { W: number; H: number; u: number; s: Pick<EvxSettings, 'textSize' | 'spacing' | 'sizeMix' | 'seed' | 'wmText' | 'wmChance' | 'wmSize'>; line: number; measure: EvxMeasure }
+): EvxLayout {
+  const { W, H, u, s, line, measure } = opts;
+  const big = EVX_BIG * u * (s.textSize / 100);
+  const gapK = 0.11 * (s.spacing / 100);
+  const boost = words.length <= 1 ? 1.5 : words.length === 2 ? 1.25 : 1;
+  const boxes: EvxBox[] = [];
+  const steps: EvxFrameFit[] = [];
+  const mk = (i: number, text: string, px: number): EvxBox => ({
+    word: i,
+    text,
+    px,
+    x: 0,
+    y: 0,
+    w: measure(text, px),
+    asc: px * (hasAsc(text) ? EVX_ASC : EVX_XH),
+    desc: px * (hasDesc(text) ? EVX_DESC : 0.02),
+  });
+  const fitOf = (list: EvxBox[]): EvxFrameFit => {
+    const b = bounds(list);
+    const bw = Math.max(1, b.x1 - b.x0);
+    const bh = Math.max(1, b.y1 - b.y0);
+    return { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, fit: Math.min(1, (W * 0.78) / bw, (H * 0.6) / bh) };
+  };
+  words.forEach((text, i) => {
+    const px = big * boost * evxWordScale(text, s.seed, line, i, s.sizeMix);
+    const nb = mk(i, text, px);
+    if (!boxes.length) {
+      boxes.push(nb);
+      steps.push(fitOf(boxes));
+      return;
+    }
+    const prev = boxes[boxes.length - 1];
+    const cands: Array<{ x: number; y: number; bias: number }> = [];
+    for (const b of boxes) {
+      const g = gapK * Math.min(b.px, nb.px);
+      // next to the word just sung reads best; landing left of / over it reads backwards, so it is
+      // rare (the reference does it now and then: "hell" left of "and what the")
+      const recent = b === prev ? -0.4 : 0;
+      // beside, on the same baseline
+      cands.push({ x: b.x + b.w + g, y: b.y, bias: recent - 0.1 });
+      cands.push({ x: b.x - g - nb.w, y: b.y, bias: 0.75 });
+      // under / over, aligned left, right or centred, rows almost touching
+      const under = b.y + b.desc + g * 0.6 + nb.asc;
+      const over = b.y - b.asc - g * 0.6 - nb.desc;
+      for (const ax of [b.x, b.x + b.w - nb.w, b.x + (b.w - nb.w) / 2]) {
+        cands.push({ x: ax, y: under, bias: recent + 0.05 });
+        cands.push({ x: ax, y: over, bias: 0.7 });
+      }
+      // small words tuck in as a superscript / subscript against a bigger word
+      if (nb.px < b.px * 0.72) {
+        const sup = b.y - b.asc + nb.asc * 0.95;
+        const sub = b.y;
+        cands.push({ x: b.x + b.w + g * 0.5, y: sup, bias: recent - 0.25 });
+        cands.push({ x: b.x - g * 0.5 - nb.w, y: sup, bias: 0.55 });
+        cands.push({ x: b.x + b.w + g * 0.5, y: sub, bias: recent - 0.1 });
+      }
+      // a small word sung BEFORE a big one tucks in at the big word's top-left ("and" over "what")
+      if (b === prev && nb.px > b.px * 1.35) {
+        cands.push({ x: b.x + b.w + g * 0.4, y: b.y + (nb.asc - b.asc) * 0.35, bias: -0.3 });
+      }
+    }
+    let best: { x: number; y: number } | null = null;
+    let bestScore = Infinity;
+    cands.forEach((c, ci) => {
+      const t: EvxBox = { ...nb, x: c.x, y: c.y };
+      if (boxes.some((o) => evxTouch(t, o))) return;
+      const bb = bounds([...boxes, t]);
+      const bw = bb.x1 - bb.x0;
+      const bh = bb.y1 - bb.y0;
+      const area = (bw * bh) / (big * big);
+      const aspect = Math.abs(Math.log(bw / Math.max(1, bh) / 2.1));
+      const score = area * 0.12 + aspect * 1.1 + c.bias + 0.55 * hash01(s.seed, line * 131 + i * 17 + ci, 911);
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x: c.x, y: c.y };
+      }
+    });
+    if (!best) {
+      // nothing fits snugly: a new row under everything
+      const bb = bounds(boxes);
+      best = { x: bb.x0, y: bb.y1 + gapK * nb.px + nb.asc };
+    }
+    nb.x = (best as { x: number; y: number }).x;
+    nb.y = (best as { x: number; y: number }).y;
+    boxes.push(nb);
+    steps.push(fitOf(boxes));
+  });
+  // watermark: tiny handle beside the block on some phrases
+  let wm: EvxBox | null = null;
+  let wmWith = -1;
+  const handle = s.wmText.trim();
+  if (handle && boxes.length && hash01(s.seed, line, 921) * 100 < s.wmChance) {
+    const px = EVX_WM * u * (s.wmSize / 100);
+    const b = mk(-1, handle, px);
+    b.asc = px * EVX_ASC;
+    b.desc = px * EVX_DESC;
+    const anchor = boxes[Math.min(boxes.length - 1, Math.floor(hash01(s.seed, line, 922) * Math.min(3, boxes.length)))];
+    b.x = anchor.x + anchor.w * (0.05 + 0.4 * hash01(s.seed, line, 923));
+    b.y = anchor.y - anchor.asc - px * 0.4;
+    for (let k = 0; k < 20 && boxes.some((o) => evxTouch(b, o, 0.3)); k++) b.y -= px * 0.6;
+    wm = b;
+    wmWith = Math.max(anchor.word, Math.min(1, boxes.length - 1));
+  }
+  return { boxes, steps, wm, wmWith };
+}
+
+// ---- Motion ------------------------------------------------------------------------------------
+
+export function clamp01(x: number): number {
+  return Math.min(1, Math.max(0, x));
+}
+export function easeOutCubic(x: number): number {
+  return 1 - (1 - clamp01(x)) ** 3;
+}
+function easeInOut(x: number): number {
+  const c = clamp01(x);
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Camera at time t: glides from the fit of k-1 words to the fit of k words each time a word comes in
+ * (ease-out over EVX_CAM_SEC), so the block always re-centres smoothly instead of jumping.
+ */
+export function evxCamera(lay: Pick<EvxLayout, 'steps'>, starts: number[], t: number, camera: number): EvxFrameFit {
+  const st = lay.steps;
+  if (!st.length) return { cx: 0, cy: 0, fit: 1 };
+  if (camera <= 0) return st[st.length - 1];
+  const dur = EVX_CAM_SEC * (100 / Math.max(25, camera));
+  let cx = st[0].cx;
+  let cy = st[0].cy;
+  let fit = st[0].fit;
+  for (let k = 1; k < st.length; k++) {
+    const a = t - (starts[k] ?? Infinity);
+    if (a <= 0) break;
+    const e = easeOutCubic(a / dur);
+    cx += (st[k].cx - st[k - 1].cx) * e;
+    cy += (st[k].cy - st[k - 1].cy) * e;
+    fit += (st[k].fit - st[k - 1].fit) * e;
+  }
+  return { cx, cy, fit };
+}
+
+export interface EvxTilt {
+  /** Turn about the vertical axis (rad, + = right side away). */
+  yaw: number;
+  /** Turn about the horizontal axis (rad, + = top away). */
+  pitch: number;
+  /** In-plane roll (rad). */
+  roll: number;
+}
+
+/** The phrase plane's 3D tilt at age `a` s (seeded per phrase, easing a little over its life). */
+export function evxTilt(seed: number, line: number, a: number, amount: number): EvxTilt {
+  const k = amount / 100;
+  if (k <= 0) return { yaw: 0, pitch: 0, roll: 0 };
+  const deg = Math.PI / 180;
+  const r = (salt: number) => hash01(seed, line, salt) * 2 - 1;
+  const yaw0 = r(931) * 14 * deg;
+  const pitch0 = r(932) * 8 * deg;
+  const roll0 = r(933) * 3 * deg;
+  // a slow turn while the phrase is up (about a third of the starting angle over ~4 s)
+  const e = easeInOut(Math.max(0, a) / 4);
+  const yaw = (yaw0 + r(934) * 6 * deg * e) * k;
+  const pitch = (pitch0 + r(935) * 4 * deg * e) * k;
+  const roll = (roll0 + r(936) * 1.5 * deg * e) * k;
+  return { yaw, pitch, roll };
+}
+
+/**
+ * A 2D affine that reads as the plane turned in 3D: foreshortening along the turned axis plus the
+ * matching shear (the edge that turns away leans in). [a, b, c, d] for ctx.transform(a, b, c, d, 0, 0).
+ */
+export function evxTiltMatrix(t: EvxTilt): [number, number, number, number] {
+  const sx = Math.cos(t.yaw);
+  const sy = Math.cos(t.pitch);
+  const shY = Math.sin(t.yaw) * 0.22;
+  const shX = -Math.sin(t.pitch) * 0.22;
+  const cr = Math.cos(t.roll);
+  const sr = Math.sin(t.roll);
+  // M = R(roll) * [[sx, shX], [shY, sy]]
+  const a = cr * sx - sr * shY;
+  const b = sr * sx + cr * shY;
+  const c = cr * shX - sr * sy;
+  const d = sr * shX + cr * sy;
+  return [a, b, c, d];
+}
+
+/** Word fade-in 0..1 (no flashing: one smooth ramp). */
+export function evxWordIn(start: number, t: number, fadeMs: number): number {
+  if (t < start) return 0;
+  if (fadeMs <= 0) return 1;
+  return easeOutCubic((t - start) / (fadeMs / 1000));
+}
+
+/** Slow push-in multiplier at phrase age a. */
+export function evxPush(a: number, amount: number): number {
+  return 1 + (amount / 100) * 0.06 * (1 - Math.exp(-Math.max(0, a) / 3));
+}

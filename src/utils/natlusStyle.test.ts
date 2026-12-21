@@ -221,7 +221,7 @@ test('v1 saves move to the measured motion; flips land just before a phrase', ()
   const v1 = natlusSettings({ natlus: { v: 1, fadeMs: 220, outMs: 250, lean: 70, palette: 'navy' } });
   assert.equal(v1.fadeMs, NATLUS_DEFAULTS.fadeMs);
   assert.equal(v1.outMs, 0, 'hard cut between phrases like the reference');
-  assert.equal(v1.entry, 'strobe');
+  assert.equal(v1.entry, 'slide', 'v3: the strobe flash is gone from untouched saves');
   assert.equal(v1.palette, 'navy');
   const custom = natlusSettings({ natlus: { v: 1, fadeMs: 600 } });
   assert.equal(custom.fadeMs, 600, 'a value the user changed is kept');
@@ -245,4 +245,36 @@ test('Firestore: the style map stays within 80 keys with the nested natlus field
   assert.equal(natlusSettings(n.style).palette, 'navy', 'kept through a reload');
   p = resetActiveStyle(p);
   assert.equal(natlusSettings(p.style).palette, NATLUS_DEFAULTS.palette);
+});
+
+test('v3: words of a cluster never touch, rows never collide while they glide, v2 saves lose the strobe', () => {
+  const measure = (text: string, px: number) => text.length * px * 0.42;
+  const s = S();
+  for (let line = 0; line < 60; line++) {
+    const words = ['all', 'you', 'took', 'away', 'from', 'me', 'tonight'].slice(0, 2 + (line % 6));
+    const lay = layoutCluster(words, { W: 1280, H: 720, u: 720, s: { ...s, seed: line * 7 + 3 }, line, measure });
+    const boxes = lay.boxes;
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i];
+        const b = boxes[j];
+        const sep = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.desc <= b.y - b.asc || b.y + b.desc <= a.y - a.asc;
+        assert.ok(sep, `"${a.text}" touches "${b.text}" (line ${line})`);
+      }
+    // rows are separate horizontal bands, so rows gliding in opposite directions cannot meet
+    const rows = new Map<number, { top: number; bottom: number }>();
+    for (const b of boxes.filter((x) => x.word >= 0)) {
+      const r = rows.get(b.row) ?? { top: Infinity, bottom: -Infinity };
+      r.top = Math.min(r.top, b.y - b.asc);
+      r.bottom = Math.max(r.bottom, b.y + b.desc);
+      rows.set(b.row, r);
+    }
+    const bands = [...rows.entries()].sort((x, y) => x[0] - y[0]).map(([, v]) => v);
+    for (let i = 1; i < bands.length; i++) assert.ok(bands[i].top > bands[i - 1].bottom, `rows overlap (line ${line})`);
+  }
+  const v2 = natlusSettings({ natlus: { v: 2, entry: 'strobe', flicker: 25 } });
+  assert.equal(v2.entry, 'slide');
+  assert.equal(v2.flicker, 0);
+  const kept = natlusSettings({ natlus: { v: 3, entry: 'strobe' } });
+  assert.equal(kept.entry, 'strobe', 'a v3 choice is kept');
 });

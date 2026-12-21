@@ -8,7 +8,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { formatCanvasFontStack } from './fonts';
-import { drawGrain, scratchCanvas, type ScratchCtx } from './scratchCanvas';
+import { drawGrain, newCanvas, scratchCanvas, type ScratchCtx } from './scratchCanvas';
 import {
   NAT_DOT_GAP,
   NAT_DOT_R,
@@ -28,6 +28,7 @@ import {
   wordIn,
   entryAlpha,
   entryOffset,
+  smoothEntryOffset,
   glideDistance,
   natWordMotions,
   syllableDelay,
@@ -116,12 +117,69 @@ function motionsFor(lay: NatLayout, s: NatlusSettings, line: number): NatWordMot
   return m;
 }
 
+// ---- word sprites -------------------------------------------------------------------------------
+// Each word is drawn once into a small bitmap and then blitted with drawImage at sub-pixel positions.
+// fillText snaps glyphs to whole device pixels on many phones, so a word gliding at ~12 px/s stepped
+// one pixel at a time (the "laggy, low quality" slide); a bitmap blit is filtered, so it moves smoothly.
+
+interface Sprite {
+  canvas: CanvasImageSource;
+  /** Offset of the text origin (left, baseline) inside the sprite, in sprite px. */
+  ox: number;
+  oy: number;
+  w: number;
+  h: number;
+  /** Sprite px per layout px. */
+  k: number;
+}
+
+const spriteCache = new Map<string, Sprite>();
+
+const makeCanvas = newCanvas;
+
+function wordSprite(text: string, px: number, stack: string, color: string, k: number): Sprite | null {
+  const key = `${stack}|${px.toFixed(2)}|${k.toFixed(3)}|${color}|${text}`;
+  const hit = spriteCache.get(key);
+  if (hit) return hit;
+  if (spriteCache.size > 360) spriteCache.clear();
+  const fpx = px * k;
+  const probe = makeCanvas(4, 4);
+  const pc = probe ? (probe.getContext('2d') as ScratchCtx | null) : null;
+  if (!pc) return null;
+  pc.font = `400 ${fpx.toFixed(2)}px ${stack}`;
+  const tw = pc.measureText(text).width;
+  const pad = Math.ceil(fpx * 0.12) + 2;
+  const w = Math.ceil(tw + pad * 2);
+  const h = Math.ceil(fpx * 1.25 + pad * 2);
+  const cv = makeCanvas(w, h);
+  const c = cv ? (cv.getContext('2d') as ScratchCtx | null) : null;
+  if (!cv || !c) return null;
+  const oy = pad + fpx * 0.95;
+  c.font = `400 ${fpx.toFixed(2)}px ${stack}`;
+  c.fillStyle = color;
+  c.textAlign = 'left';
+  c.textBaseline = 'alphabetic';
+  c.fillText(text, pad, oy);
+  const sp: Sprite = { canvas: cv as CanvasImageSource, ox: pad, oy, w, h, k };
+  spriteCache.set(key, sp);
+  return sp;
+}
+
+function blit(c: ScratchCtx, sp: Sprite | null, x: number, y: number, fallback: () => void): void {
+  if (!sp) {
+    fallback();
+    return;
+  }
+  c.drawImage(sp.canvas, x - sp.ox / sp.k, y - sp.oy / sp.k, sp.w / sp.k, sp.h / sp.k);
+}
+
 function drawCluster(c: ScratchCtx, lay: NatLayout, p: NatPhrase, t: number, u: number, s: NatlusSettings, style: LyricStyleConfig, color: string, alpha: number): void {
   const mo = planeMotion(s, p.line, t - p.start);
   const k = u / 720;
   const stack = fontStack(style);
   const motions = motionsFor(lay, s, p.line);
   const slideAmt = s.entry === 'fade' ? 0 : Math.min(2, Math.max(0.35, s.drift / 100));
+  const smooth = s.entry !== 'strobe';
   c.save();
   c.translate(lay.cx + mo.dx * k, lay.cy + mo.dy * k);
   c.transform(1, 0, mo.shear, 1, 0, 0);
@@ -130,29 +188,36 @@ function drawCluster(c: ScratchCtx, lay: NatLayout, p: NatPhrase, t: number, u: 
   c.fillStyle = color;
   c.textAlign = 'left';
   c.textBaseline = 'alphabetic';
+  c.imageSmoothingEnabled = true;
   // layout px -> 720 p px (motion is specified at 720 p, the cluster is drawn scaled by fit)
   const toLay = k / Math.max(1e-6, lay.fit);
+  // sprites are rasterised at the device size of the word (fit applied), so they stay crisp
+  const sk = Math.max(0.05, lay.fit * mo.scale);
   for (const b of lay.boxes) {
     const wi = b.word >= 0 ? b.word : lay.wmWith;
     const w = wi >= 0 ? p.words[wi] : null;
     if (!w) continue;
-    const m = motions[Math.min(motions.length - 1, Math.max(0, wi))];
+    const mi = b.word >= 0 ? b.word : lay.wmAnchor >= 0 ? lay.wmAnchor : wi;
+    const m = motions[Math.min(motions.length - 1, Math.max(0, mi))];
     const age = t - w.start;
     if (age < 0) continue;
     const a = entryAlpha(s.entry, m ? m.strobe : 0, age, s.fadeMs) * alpha;
     if (a <= 0.003) continue;
     // glide since the word came in + the slide out from behind its edge
-    const extent = (m && m.ux !== 0 ? b.w : b.asc + b.desc) * lay.fit / k;
-    const along = m ? glideDistance(m.speed, age) + entryOffset(extent, age, slideAmt) : 0;
+    const extent = ((m && m.ux !== 0 ? b.w : b.asc + b.desc) * lay.fit) / k;
+    const entry = smooth ? smoothEntryOffset(age, slideAmt) : entryOffset(extent, age, slideAmt);
+    const glide = m ? glideDistance(m.speed, age) : 0;
+    const along = m ? glide + entry : 0;
     const ox = m ? m.ux * along * toLay : 0;
     const oy = m ? m.uy * along * toLay : 0;
     c.font = `400 ${b.px.toFixed(2)}px ${stack}`;
-    // the edge the word slides out from (fixed where the glide alone would put its trailing side)
-    const behind = m ? -entryOffset(extent, age, slideAmt) * toLay : 0;
+    // strobe entry: the word slides out from behind an invisible edge (clipped); the smooth entry
+    // just eases in with its fade, nothing is cut off
+    const behind = m && !smooth ? -entry * toLay : 0;
     const clip = behind > 0.25 && m;
     if (clip) {
-      const gx = m.ux * glideDistance(m.speed, age) * toLay;
-      const gy = m.uy * glideDistance(m.speed, age) * toLay;
+      const gx = m.ux * glide * toLay;
+      const gy = m.uy * glide * toLay;
       const pad = b.px * 2;
       let x0 = b.x + gx - pad;
       let x1 = b.x + b.w + gx + pad;
@@ -169,21 +234,23 @@ function drawCluster(c: ScratchCtx, lay: NatLayout, p: NatPhrase, t: number, u: 
     }
     const split = b.word >= 0 && s.syllables ? syllableSplit(b.text, w.end - w.start) : 0;
     const age2 = age - syllableDelay(w.end - w.start);
-    if (split > 0 && age2 < 0.2) {
+    if (split > 0 && age2 < 0.35) {
       const chars = Array.from(b.text);
       const head = chars.slice(0, split).join('');
       c.globalAlpha = a;
-      c.fillText(head, b.x + ox, b.y + oy);
+      blit(c, wordSprite(head, b.px, stack, color, sk), b.x + ox, b.y + oy, () => c.fillText(head, b.x + ox, b.y + oy));
       if (age2 >= 0) {
         const a2 = entryAlpha(s.entry === 'strobe' ? 'strobe' : s.entry, 0, age2, s.fadeMs) * alpha;
         if (a2 > 0.003) {
+          const tail = chars.slice(split).join('');
+          const hx = b.x + ox + c.measureText(head).width;
           c.globalAlpha = a2;
-          c.fillText(chars.slice(split).join(''), b.x + ox + c.measureText(head).width, b.y + oy);
+          blit(c, wordSprite(tail, b.px, stack, color, sk), hx, b.y + oy, () => c.fillText(tail, hx, b.y + oy));
         }
       }
     } else {
       c.globalAlpha = a;
-      c.fillText(b.text, b.x + ox, b.y + oy);
+      blit(c, wordSprite(b.text, b.px, stack, color, sk), b.x + ox, b.y + oy, () => c.fillText(b.text, b.x + ox, b.y + oy));
     }
     if (clip) c.restore();
   }

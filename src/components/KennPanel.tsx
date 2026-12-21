@@ -93,13 +93,22 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont 
             <option value="title">Title Case</option>
           </select>
         </div>
-        <p className={panelHint}>Lines type on word by word; some are spread across the frame, stacked, outlined (sung word filled) or set thin.</p>
+        <p className={panelHint}>Lines type on word by word or show one word at a time (every word, none skipped); some are spread across the frame, stacked, outlined (sung word filled) or set thin.</p>
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Spread lines" value={s.scatterChance} min={0} max={100} unit="%" onChange={(v) => set({ scatterChance: v })} />
           <PSlider label="Stacked lines" value={s.stackChance} min={0} max={100} unit="%" onChange={(v) => set({ stackChance: v })} />
           <PSlider label="Outline caps" value={s.karaokeChance} min={0} max={100} unit="%" onChange={(v) => set({ karaokeChance: v })} />
           <PSlider label="Thin lines" value={s.thinChance} min={0} max={100} unit="%" onChange={(v) => set({ thinChance: v })} />
+          <PSlider label="One word at a time" value={s.soloChance} min={0} max={100} unit="%" onChange={(v) => set({ soloChance: v })} />
         </div>
+        <PToggle label="Lines start in lower case" checked={s.lowerFirst} onChange={(v) => set({ lowerFirst: v })} />
+        <PToggle label="Faint giant word behind lines" checked={s.ghost} onChange={(v) => set({ ghost: v })} />
+        {s.ghost && (
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Ghost lines" value={s.ghostChance} min={0} max={100} unit="%" onChange={(v) => set({ ghostChance: v })} />
+            <PSlider label="Ghost strength" value={s.ghostAlpha} min={0} max={60} unit="%" onChange={(v) => set({ ghostAlpha: v })} />
+          </div>
+        )}
       </div>
 
       <div className={panelBox}>

@@ -121,7 +121,7 @@ service cloud.firestore {
         && data.id is string && data.id == presetId && isValidId(data.id)
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
-        && data.styleId is string && data.styleId in ['kinetic-flip', 'editorial', 'boxed-narrow', 'ilham-v1', 'riri-v1', 'ourplaylist-v1', 'kenn-v1', 'natlusmd-v1']
+        && data.styleId is string && data.styleId in ['kinetic-flip', 'editorial', 'boxed-narrow', 'ilham-v1', 'ilham-v1-glow', 'ilham-v2', 'riri-v1', 'riri-v2', 'ourplaylist-v1', 'kenn-v1', 'natlusmd-v1', 'evxlyrics-v1']
         && data.aspectRatio is string && data.aspectRatio in ['16:9', '4:3', '9:16', '1:1']
         && data.style is map && data.style.size() <= 80
         && data.createdAt is timestamp
@@ -139,7 +139,27 @@ service cloud.firestore {
         && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
         && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 80))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
-        && data.styleId is string && data.styleId in ['kinetic-flip', 'editorial', 'boxed-narrow', 'ilham-v1', 'riri-v1', 'ourplaylist-v1', 'kenn-v1', 'natlusmd-v1']
+        && data.styleId is string && data.styleId in ['kinetic-flip', 'editorial', 'boxed-narrow', 'ilham-v1', 'ilham-v1-glow', 'ilham-v2', 'riri-v1', 'riri-v2', 'ourplaylist-v1', 'kenn-v1', 'natlusmd-v1', 'evxlyrics-v1']
+        && data.aspectRatio is string && data.aspectRatio in ['16:9', '4:3', '9:16', '1:1']
+        && data.style is map && data.style.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityPreset(data, presetId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'styleId', 'aspectRatio', 'style', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ownerName', 'name', 'description', 'sourcePresetId', 'styleId', 'aspectRatio', 'style', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == presetId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 80))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 140))
+        && (!('sourcePresetId' in data) || (data.sourcePresetId is string && isValidId(data.sourcePresetId)))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.styleId is string && data.styleId in ['kinetic-flip', 'editorial', 'boxed-narrow', 'ilham-v1', 'ilham-v1-glow', 'ilham-v2', 'riri-v1', 'riri-v2', 'ourplaylist-v1', 'kenn-v1', 'natlusmd-v1', 'evxlyrics-v1']
         && data.aspectRatio is string && data.aspectRatio in ['16:9', '4:3', '9:16', '1:1']
         && data.style is map && data.style.size() <= 80
         && data.createdAt is timestamp
@@ -313,6 +333,28 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'ownerName', 'name', 'styleId', 'aspectRatio', 'style', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(presetId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Community preset library: every signed-in account can browse it; an account uploads its own
+    // presets, and only the uploader (ownerId) can update or remove an upload.
+    match /communityPresets/{presetId} {
+      allow get: if isSignedIn() && isValidId(presetId);
+      allow list: if isSignedIn();
+      allow create: if isVerified() && isValidId(presetId)
+        && isValidCommunityPreset(incoming(), presetId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(presetId)
+        && existing().ownerId == request.auth.uid
+        && isValidCommunityPreset(incoming(), presetId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerName', 'name', 'description', 'sourcePresetId', 'styleId', 'aspectRatio', 'style', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(presetId) && existing().ownerId == request.auth.uid;
     }

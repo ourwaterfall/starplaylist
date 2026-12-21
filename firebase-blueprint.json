@@ -33,7 +33,13 @@
           "format": "date-time"
         }
       },
-      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "UserPreferences": {
       "title": "UserPreferences",
@@ -48,11 +54,21 @@
         },
         "theme": {
           "type": "string",
-          "enum": ["obsidian", "paper", "midnight", "amber"]
+          "enum": [
+            "obsidian",
+            "paper",
+            "midnight",
+            "amber"
+          ]
         },
         "defaultAspectRatio": {
           "type": "string",
-          "enum": ["16:9", "4:3", "9:16", "1:1"]
+          "enum": [
+            "16:9",
+            "4:3",
+            "9:16",
+            "1:1"
+          ]
         },
         "defaultTimingOffsetMs": {
           "type": "number"
@@ -62,7 +78,10 @@
         },
         "defaultExportResolution": {
           "type": "string",
-          "enum": ["720p", "1080p"]
+          "enum": [
+            "720p",
+            "1080p"
+          ]
         },
         "defaultExportFps": {
           "type": "number"
@@ -75,7 +94,17 @@
           "format": "date-time"
         }
       },
-      "required": ["ownerId", "theme", "defaultAspectRatio", "defaultTimingOffsetMs", "autoSaveEnabled", "defaultExportResolution", "defaultExportFps", "defaultStyle", "updatedAt"]
+      "required": [
+        "ownerId",
+        "theme",
+        "defaultAspectRatio",
+        "defaultTimingOffsetMs",
+        "autoSaveEnabled",
+        "defaultExportResolution",
+        "defaultExportFps",
+        "defaultStyle",
+        "updatedAt"
+      ]
     },
     "LyricProject": {
       "title": "LyricProject",
@@ -131,7 +160,11 @@
         },
         "sourceType": {
           "type": "string",
-          "enum": ["demo", "audio", "video"]
+          "enum": [
+            "demo",
+            "audio",
+            "video"
+          ]
         },
         "hasLocalAudio": {
           "type": "boolean"
@@ -154,7 +187,12 @@
         },
         "aspectRatio": {
           "type": "string",
-          "enum": ["16:9", "4:3", "9:16", "1:1"]
+          "enum": [
+            "16:9",
+            "4:3",
+            "9:16",
+            "1:1"
+          ]
         },
         "timingOffsetMs": {
           "type": "number"
@@ -177,7 +215,22 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "ownerId", "title", "artist", "language", "durationSec", "sourceType", "aspectRatio", "timingOffsetMs", "lyrics", "waveformPeaks", "style", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "artist",
+        "language",
+        "durationSec",
+        "sourceType",
+        "aspectRatio",
+        "timingOffsetMs",
+        "lyrics",
+        "waveformPeaks",
+        "style",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "StylePreset": {
       "title": "StylePreset",
@@ -203,11 +256,29 @@
         },
         "styleId": {
           "type": "string",
-          "enum": ["kinetic-flip", "editorial", "boxed-narrow", "ilham-v1", "riri-v1", "ourplaylist-v1", "kenn-v1", "natlusmd-v1"]
+          "enum": [
+            "kinetic-flip",
+            "editorial",
+            "boxed-narrow",
+            "ilham-v1",
+            "ilham-v1-glow",
+            "ilham-v2",
+            "riri-v1",
+            "riri-v2",
+            "ourplaylist-v1",
+            "kenn-v1",
+            "natlusmd-v1",
+            "evxlyrics-v1"
+          ]
         },
         "aspectRatio": {
           "type": "string",
-          "enum": ["16:9", "4:3", "9:16", "1:1"]
+          "enum": [
+            "16:9",
+            "4:3",
+            "9:16",
+            "1:1"
+          ]
         },
         "style": {
           "type": "object"
@@ -221,7 +292,16 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "ownerId", "name", "styleId", "aspectRatio", "style", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "styleId",
+        "aspectRatio",
+        "style",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "SharedStylePreset": {
       "title": "SharedStylePreset",
@@ -251,11 +331,29 @@
         },
         "styleId": {
           "type": "string",
-          "enum": ["kinetic-flip", "editorial", "boxed-narrow", "ilham-v1", "riri-v1", "ourplaylist-v1", "kenn-v1", "natlusmd-v1"]
+          "enum": [
+            "kinetic-flip",
+            "editorial",
+            "boxed-narrow",
+            "ilham-v1",
+            "ilham-v1-glow",
+            "ilham-v2",
+            "riri-v1",
+            "riri-v2",
+            "ourplaylist-v1",
+            "kenn-v1",
+            "natlusmd-v1",
+            "evxlyrics-v1"
+          ]
         },
         "aspectRatio": {
           "type": "string",
-          "enum": ["16:9", "4:3", "9:16", "1:1"]
+          "enum": [
+            "16:9",
+            "4:3",
+            "9:16",
+            "1:1"
+          ]
         },
         "style": {
           "type": "object"
@@ -269,7 +367,101 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "ownerId", "name", "styleId", "aspectRatio", "style", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "styleId",
+        "aspectRatio",
+        "style",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityPreset": {
+      "title": "CommunityPreset",
+      "description": "A preset uploaded to the community library: every signed-in account can browse and use it; only the uploader (ownerId) can update or remove it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "sourcePresetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "styleId": {
+          "type": "string",
+          "enum": [
+            "kinetic-flip",
+            "editorial",
+            "boxed-narrow",
+            "ilham-v1",
+            "ilham-v1-glow",
+            "ilham-v2",
+            "riri-v1",
+            "riri-v2",
+            "ourplaylist-v1",
+            "kenn-v1",
+            "natlusmd-v1",
+            "evxlyrics-v1"
+          ]
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": [
+            "16:9",
+            "4:3",
+            "9:16",
+            "1:1"
+          ]
+        },
+        "style": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "styleId",
+        "aspectRatio",
+        "style",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "PublicSong": {
       "title": "PublicSong",
@@ -284,7 +476,9 @@
         },
         "visibility": {
           "type": "string",
-          "enum": ["public"]
+          "enum": [
+            "public"
+          ]
         },
         "createdBy": {
           "type": "string",
@@ -334,7 +528,10 @@
         },
         "sourceType": {
           "type": "string",
-          "enum": ["audio", "video"]
+          "enum": [
+            "audio",
+            "video"
+          ]
         },
         "mediaId": {
           "type": "string",
@@ -365,7 +562,23 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "visibility", "createdBy", "creatorName", "title", "artist", "language", "durationSec", "sourceType", "mediaId", "mediaMimeType", "lyrics", "waveformPeaks", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "visibility",
+        "createdBy",
+        "creatorName",
+        "title",
+        "artist",
+        "language",
+        "durationSec",
+        "sourceType",
+        "mediaId",
+        "mediaMimeType",
+        "lyrics",
+        "waveformPeaks",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "MediaFile": {
       "title": "MediaFile",
@@ -386,7 +599,9 @@
         },
         "visibility": {
           "type": "string",
-          "enum": ["public"]
+          "enum": [
+            "public"
+          ]
         },
         "mimeType": {
           "type": "string",
@@ -415,7 +630,17 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "ownerId", "visibility", "mimeType", "sizeBytes", "chunkCount", "ready", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "ownerId",
+        "visibility",
+        "mimeType",
+        "sizeBytes",
+        "chunkCount",
+        "ready",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "MediaChunk": {
       "title": "MediaChunk",
@@ -446,40 +671,68 @@
           "format": "date-time"
         }
       },
-      "required": ["index", "mediaId", "ownerId", "payload", "createdAt"]
+      "required": [
+        "index",
+        "mediaId",
+        "ownerId",
+        "payload",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}/private/{profileDoc}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
       "description": "Isolated private user profile document storing email and display identity."
     },
     "/users/{userId}/preferences/{prefId}": {
-      "schema": { "$ref": "#/entities/UserPreferences" },
+      "schema": {
+        "$ref": "#/entities/UserPreferences"
+      },
       "description": "User saved UI theme, default lyric typography/animation style, and export preferences."
     },
     "/users/{userId}/projects/{projectId}": {
-      "schema": { "$ref": "#/entities/LyricProject" },
+      "schema": {
+        "$ref": "#/entities/LyricProject"
+      },
       "description": "User-owned AI lyrics video projects synced across sessions with independent per-user settings."
     },
     "/users/{userId}/stylePresets/{presetId}": {
-      "schema": { "$ref": "#/entities/StylePreset" },
+      "schema": {
+        "$ref": "#/entities/StylePreset"
+      },
       "description": "Older per-account style presets (legacy). Still read and merged so nothing is lost; copied into /stylePresets on sign-in."
     },
     "/stylePresets/{presetId}": {
-      "schema": { "$ref": "#/entities/SharedStylePreset" },
+      "schema": {
+        "$ref": "#/entities/SharedStylePreset"
+      },
       "description": "Style presets shared across every signed-in account. Readable by any signed-in user; create, update and delete only by the owner (ownerId == auth.uid)."
     },
+    "/communityPresets/{presetId}": {
+      "schema": {
+        "$ref": "#/entities/CommunityPreset"
+      },
+      "description": "Community preset library: anyone signed in can browse; the uploader alone updates or removes an upload."
+    },
     "/publicSongs/{songId}": {
-      "schema": { "$ref": "#/entities/PublicSong" },
+      "schema": {
+        "$ref": "#/entities/PublicSong"
+      },
       "description": "Shared public catalog of song audio references and lyrics visible to all signed-in users without sharing style settings."
     },
     "/mediaFiles/{mediaId}": {
-      "schema": { "$ref": "#/entities/MediaFile" },
+      "schema": {
+        "$ref": "#/entities/MediaFile"
+      },
       "description": "Permanent cloud audio manifest stored persistently across restarts and devices."
     },
     "/mediaFiles/{mediaId}/chunks/{chunkId}": {
-      "schema": { "$ref": "#/entities/MediaChunk" },
+      "schema": {
+        "$ref": "#/entities/MediaChunk"
+      },
       "description": "Ordered binary audio chunks belonging to a MediaFile manifest."
     }
   }

@@ -1,0 +1,127 @@
+/**
+ * evxlyrics v1 settings (Style tab). Every knob lives in `style.evx` (one Firestore field); text case
+ * uses the shared top-level key, the font the shared custom font (Arial Narrow Bold otherwise).
+ */
+import React from 'react';
+import { Shuffle } from 'lucide-react';
+import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
+import { EVX_PALETTES, evxColors, evxSettings, type EvxSettings } from '../utils/evxStyle';
+import { PColor, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+
+interface Props {
+  style: LyricStyleConfig;
+  onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
+}
+
+export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
+  const s = evxSettings(style);
+  const set = (patch: Partial<EvxSettings>) => onUpdateStyle({ evx: { ...s, ...patch } });
+  const cur = evxColors(s);
+  const setColour = (patch: Partial<EvxSettings>) => set({ ...cur, ...patch, palette: 'custom' });
+  return (
+    <div data-testid="evx-section">
+      <div className={panelBox}>
+        <h3 className={panelH3}>Palette</h3>
+        <PaletteGrid
+          label="evxlyrics palette"
+          items={[...EVX_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.bgDark, b: p.bgLight })), { id: 'custom', label: 'Custom', a: cur.bgDark, b: cur.bgLight }]}
+          value={s.palette}
+          onPick={(id) => set({ palette: id })}
+        />
+        <div className="grid grid-cols-2 gap-3">
+          <PColor label="Dark background" value={cur.bgDark} onChange={(v) => setColour({ bgDark: v })} />
+          <PColor label="Light background" value={cur.bgLight} onChange={(v) => setColour({ bgLight: v })} />
+          <PColor label="Text on dark" value={cur.textOnDark} onChange={(v) => setColour({ textOnDark: v })} />
+          <PColor label="Text on light" value={cur.textOnLight} onChange={(v) => setColour({ textOnLight: v })} />
+        </div>
+        <PToggle label="First phrase on the light colour" checked={s.startLight} onChange={(v) => set({ startLight: v })} />
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Words</h3>
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Size" value={s.textSize} min={40} max={200} unit="%" onChange={(v) => set({ textSize: v })} />
+          <PSlider label="Spacing" value={s.spacing} min={40} max={250} unit="%" onChange={(v) => set({ spacing: v })} />
+          <PSlider label="Size mix" value={s.sizeMix} min={0} max={200} unit="%" onChange={(v) => set({ sizeMix: v })} />
+          <PSlider label="Fade in" value={s.fadeMs} min={0} max={1000} unit=" ms" onChange={(v) => set({ fadeMs: v })} />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="evx-case" className="text-[11px] text-[var(--text-muted)]">
+            Letter case
+          </label>
+          <select
+            id="evx-case"
+            value={style.textCase ?? 'none'}
+            onChange={(e) => onUpdateStyle({ textCase: e.target.value as TextCaseMode })}
+            className="w-full h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+          >
+            <option value="none">As written</option>
+            <option value="lower">lower case</option>
+            <option value="upper">UPPER CASE</option>
+            <option value="title">Title Case</option>
+          </select>
+        </div>
+        <p className={panelHint}>Words never touch: Spacing only changes how much air sits between them.</p>
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Motion</h3>
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="3D tilt" value={s.tilt} min={0} max={250} unit="%" onChange={(v) => set({ tilt: v })} />
+          <PSlider label="Camera glide" value={s.camera} min={0} max={200} unit="%" onChange={(v) => set({ camera: v })} />
+          <PSlider label="Push in" value={s.pushIn} min={0} max={100} unit="%" onChange={(v) => set({ pushIn: v })} />
+          <PSlider label="Flip ahead" value={s.flipLeadMs} min={0} max={500} unit=" ms" onChange={(v) => set({ flipLeadMs: v })} />
+        </div>
+        <PToggle label="Blurred echoes at the edges" checked={s.echo} onChange={(v) => set({ echo: v })} />
+        {s.echo && (
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Echo blur" value={s.echoBlur} min={0} max={300} unit="%" onChange={(v) => set({ echoBlur: v })} />
+            <PSlider label="Echo strength" value={s.echoStrength} min={0} max={100} unit="%" onChange={(v) => set({ echoStrength: v })} />
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Vignette" value={s.vignette} min={0} max={100} unit="%" onChange={(v) => set({ vignette: v })} />
+          <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
+        </div>
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Gaps</h3>
+        <PToggle label='"..." in instrumental gaps' checked={s.dots} onChange={(v) => set({ dots: v })} />
+        {s.dots && (
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Shortest gap" value={s.gapMin} min={0.3} max={10} step={0.1} digits={1} unit=" s" onChange={(v) => set({ gapMin: v })} />
+            <PSlider label="Flip every" value={s.gapFlipSec} min={0} max={10} step={0.05} digits={2} unit=" s" onChange={(v) => set({ gapFlipSec: v })} />
+          </div>
+        )}
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Watermark</h3>
+        <input
+          type="text"
+          aria-label="evxlyrics watermark text"
+          maxLength={64}
+          value={s.wmText}
+          onChange={(e) => set({ wmText: e.target.value })}
+          placeholder="@yourhandle"
+          className={panelInput}
+        />
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="On phrases" value={s.wmChance} min={0} max={100} unit="%" onChange={(v) => set({ wmChance: v })} />
+          <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
+        </div>
+      </div>
+
+      <div className={panelBox}>
+        <div className="flex items-center justify-between gap-2">
+          <span className={panelH3}>Random layout</span>
+          <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
+            <Shuffle className="w-3 h-3" /> Shuffle
+          </button>
+        </div>
+        <p className={panelHint}>Where each word lands, its size and the tilt are random but fixed, so the preview and the export match.</p>
+      </div>
+    </div>
+  );
+};
