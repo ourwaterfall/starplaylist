@@ -193,7 +193,7 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
 
       {/* ---- Camera ---- */}
       <div className={panelBox}>
-        <Head title="Camera" keys={['camera', 'camAmount', 'camSpeed', 'motionBlur']} />
+        <Head title="Camera" keys={['camera', 'camAmount', 'camSpeed', 'motionBlur', 'camGlow', 'textGlow']} />
         <PToggle label="Camera movement" checked={s.camera} onChange={(v) => set({ camera: v })} />
         {s.camera && (
           <>
@@ -203,6 +203,11 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
               <PSlider label="Speed" value={s.camSpeed} min={25} max={300} unit="%" onChange={(v) => set({ camSpeed: v })} />
             </Row>
             <PSlider label="Motion blur" value={s.motionBlur} min={0} max={100} onChange={(v) => set({ motionBlur: v })} />
+            <Row>
+              <PSlider label="Move glow" value={s.camGlow} min={0} max={100} onChange={(v) => set({ camGlow: v })} />
+              <PSlider label="Lyric glow" value={s.textGlow} min={0} max={100} onChange={(v) => set({ textGlow: v })} />
+            </Row>
+            <p className={panelHint}>The CD and the lyrics bloom on every camera move, like riri v1 (50 = its reference strength).</p>
           </>
         )}
       </div>

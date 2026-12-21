@@ -81,12 +81,21 @@ export const THUNDER1_LYRICS: LyricLine[] = [
   timed("Cuando les meto se guilla'", [11.17, 11.4, 11.8, 12.07, 12.3], 13.2),
 ];
 
+// primo v1: the first lines of reference clip 1000032839, word starts read off its frames
+export const PRIMO_LYRICS: LyricLine[] = [
+  timed('Forget about your boyfriend', [1.35, 1.9, 2.35, 2.9], 3.9),
+  timed('Y vente para el hotel room', [3.95, 4.3, 4.5, 5.0, 5.4, 5.95], 6.3),
+  timed('Trae a tus amigas wey y vente para', [6.4, 6.6, 6.9, 7.4, 7.8, 8.2, 8.5, 8.9], 10.4),
+  timed('Y lo vamos a matar', [10.45, 10.7, 10.9, 11.4, 11.9], 13.4),
+];
+
 // single lines of reference clips 1000032843 (gold look) and 1000032844 (amethyst look), complete at 10 s
 export const THUNDER1_GOLD_LYRICS: LyricLine[] = [timed('I let you get too close', [8.6, 8.8, 9.0, 9.2, 9.6], 10.6)];
 export const THUNDER1_AMETHYST_LYRICS: LyricLine[] = [timed('var, var, var,', [9.2, 9.5, 9.8], 10.6)];
 
 export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'thunder1') return THUNDER1_LYRICS;
+  if (name === 'primo') return PRIMO_LYRICS;
   if (name === 'thunder1-gold') return THUNDER1_GOLD_LYRICS;
   if (name === 'thunder1-amethyst') return THUNDER1_AMETHYST_LYRICS;
   return name === 'op2' ? OP2_LYRICS : name === 'thunder' ? THUNDER_LYRICS : name === 'vibey' ? VIBEY_LYRICS : name === 'dhan' ? DHAN_LYRICS : DEFAULT_LYRICS;

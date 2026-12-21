@@ -20,6 +20,8 @@ import {
   findPrimoPhrase,
   primoCamera,
   primoDiscAngle,
+  primoGlowAmount,
+  primoGlowEnvelope,
   primoIntro,
   primoLayout,
   primoRowBaseline,
@@ -36,6 +38,9 @@ import { PRIMO_STICKER_PAD, getPrimoCaseBody, getPrimoDisc, getPrimoSticker, pri
 import { ARIAL_NARROW_STACK, canvasFontReady } from './fonts';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import type { PreparedPhoto } from './photoBackdrop';
+import { newCanvas, type ScratchCanvas } from './scratchCanvas';
+import { smallBlur } from './ririDraw';
+import { RIRI_GLOW_BLOOM, RIRI_GLOW_LIFT } from './ririRenderer';
 
 export const PRIMO_HAND_STACK = '"Primo Hand", "Cedarville Cursive", "Segoe Script", "Bradley Hand", cursive';
 
@@ -114,6 +119,10 @@ interface TextCtx {
   left: number;
   pitch: number;
   centre: number;
+  /** Lyric glow this frame (0 = none): riri v1's steady halo swelling with the camera glow. */
+  glow: number;
+  /** Frame px per design px (shadowBlur is in frame px). */
+  px: number;
 }
 
 function drawWord(tc: TextCtx, text: string, x: number, y: number) {
@@ -186,7 +195,22 @@ function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; 
         if (o.hSmearAll > 0.02) drawWord(tc, w.text, x - f * 0.3 * em * hs, y);
       }
     }
-    ctx.globalAlpha = a * (vs > 0.02 ? 1 - 0.7 * vs : 1) * (o.hSmearAll > 0.02 ? 0.55 : 1);
+    const core = a * (vs > 0.02 ? 1 - 0.7 * vs : 1) * (o.hSmearAll > 0.02 ? 0.55 : 1);
+    if (tc.glow > 0.01) {
+      // riri v1's lyric glow: a soft halo, then a wider fainter bloom (shadow only, sharp text on top)
+      ctx.save();
+      ctx.shadowColor = ctx.fillStyle as string;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.globalAlpha = core * Math.min(1, tc.glow);
+      ctx.shadowBlur = em * 0.5 * tc.glow * tc.px;
+      drawWord(tc, w.text, x, y);
+      ctx.globalAlpha = core * 0.5 * Math.min(1, tc.glow);
+      ctx.shadowBlur = em * 1.2 * tc.glow * tc.px;
+      drawWord(tc, w.text, x, y);
+      ctx.restore();
+    }
+    ctx.globalAlpha = core;
     drawWord(tc, w.text, x, y);
   }
   ctx.globalAlpha = 1;
@@ -216,10 +240,11 @@ function applyCaseGroup(ctx: CanvasRenderingContext2D, lay: PrimoLayout) {
   ctx.translate(-PRIMO_CASE_CX, -PRIMO_CASE_CY);
 }
 
-function drawCase(ctx: CanvasRenderingContext2D, ps: PrimoSettings, lay: PrimoLayout, src: PrimoDiscSource | null, t: number, res: number, alpha: number) {
+function drawCase(ctx: CanvasRenderingContext2D, ps: PrimoSettings, lay: PrimoLayout, src: PrimoDiscSource | null, t: number, res: number, alpha: number, keepComposite = false) {
   ctx.save();
   applyCaseGroup(ctx, lay);
   ctx.globalAlpha = alpha;
+  if (!keepComposite) ctx.globalCompositeOperation = 'source-over';
   const body = getPrimoCaseBody(ps, res);
   if (body) ctx.drawImage(body as CanvasImageSource, PRIMO_CASE.x, PRIMO_CASE.y, PRIMO_CASE.w, PRIMO_CASE.h);
   const disc = getPrimoDisc(src, ps, res);
@@ -236,6 +261,55 @@ function drawCase(ctx: CanvasRenderingContext2D, ps: PrimoSettings, lay: PrimoLa
     if (st) ctx.drawImage(st as CanvasImageSource, PRIMO_STICKER.x - pad, PRIMO_STICKER.y - pad, PRIMO_STICKER.w + pad * 2, PRIMO_STICKER.h + pad * 2);
   }
   ctx.restore();
+}
+
+/**
+ * Camera glow on the case, riri v1's effect (ririRenderer drawGlow): the case is added back over
+ * itself ('lighter') for the lift, then small pre-blurred copies of the body and the spinning disc
+ * for the bloom (cached once; no per-frame filters).
+ */
+function drawCaseGlow(ctx: CanvasRenderingContext2D, ps: PrimoSettings, lay: PrimoLayout, src: PrimoDiscSource | null, t: number, res: number, amount: number) {
+  if (amount <= 0.003) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  drawCase(ctx, ps, lay, src, t, res, Math.min(1, amount * RIRI_GLOW_LIFT), true);
+  applyCaseGroup(ctx, lay);
+  ctx.imageSmoothingQuality = 'high';
+  const body = getPrimoCaseBody(ps, res);
+  const bg = body ? paddedBlur(body, 0.12) : null;
+  if (bg) {
+    ctx.globalAlpha = Math.min(1, amount * RIRI_GLOW_BLOOM);
+    const px = PRIMO_CASE.w * 0.12;
+    const py = PRIMO_CASE.h * 0.12;
+    ctx.drawImage(bg as CanvasImageSource, PRIMO_CASE.x - px, PRIMO_CASE.y - py, PRIMO_CASE.w + 2 * px, PRIMO_CASE.h + 2 * py);
+  }
+  const disc = getPrimoDisc(src, ps, res);
+  const dg = disc ? paddedBlur(disc, 0.1) : null;
+  if (dg) {
+    const R = PRIMO_DISC.r * 1.2;
+    ctx.translate(PRIMO_DISC.cx, PRIMO_DISC.cy);
+    ctx.rotate(primoDiscAngle(t, ps));
+    ctx.globalAlpha = Math.min(1, amount * RIRI_GLOW_BLOOM * 0.75);
+    ctx.drawImage(dg as CanvasImageSource, -R, -R, R * 2, R * 2);
+  }
+  ctx.restore();
+}
+
+const blurCache = new WeakMap<object, ScratchCanvas | null>();
+/** A soft copy of `src` with `pad` (fraction of its size) of room on every side for the bloom. */
+function paddedBlur(src: ScratchCanvas, pad: number): ScratchCanvas | null {
+  if (blurCache.has(src)) return blurCache.get(src) ?? null;
+  const w = src.width;
+  const h = src.height;
+  const c = newCanvas(Math.round(w * (1 + 2 * pad)), Math.round(h * (1 + 2 * pad)));
+  const cx = c?.getContext('2d') as CanvasRenderingContext2D | null;
+  let out: ScratchCanvas | null = null;
+  if (c && cx) {
+    cx.drawImage(src as CanvasImageSource, w * pad, h * pad, w, h);
+    out = (smallBlur(c as never, 8) as ScratchCanvas | null) ?? null;
+  }
+  blurCache.set(src, out);
+  return out;
 }
 
 function drawWatermark(ctx: CanvasRenderingContext2D, ps: PrimoSettings, lay: PrimoLayout, alpha: number) {
@@ -384,6 +458,9 @@ export function renderPrimoFrame(o: PrimoFrameOptions): void {
     }
     const cam = primoCamera(t, ps);
     applyCamera(ctx, lay, cam);
+    // glow follows the camera: a burst on every move, back to nothing on each hold (riri v1)
+    const glowAmt = ps.camGlow > 0 ? primoGlowAmount(ps, primoGlowEnvelope(t, ps)) : 0;
+    drawCaseGlow(ctx, ps, lay, src, t, res, glowAmt * content);
     drawWatermark(ctx, ps, lay, content);
 
     // lyrics
@@ -402,6 +479,8 @@ export function renderPrimoFrame(o: PrimoFrameOptions): void {
       left: ps.textX + lay.textDX,
       pitch: em * ps.lineSpacing,
       centre: PRIMO_TEXT_CENTRE_Y + lay.textDY,
+      glow: ps.textGlow > 0 ? (ps.textGlow / 100) * (0.45 + 0.9 * Math.min(1, glowAmt)) : 0,
+      px: lay.s * cam.scale,
     };
     const lines = Array.isArray(o.lyrics) ? o.lyrics : [];
     const win = findPrimoPhrase(lines, t, ps.holdSec);
