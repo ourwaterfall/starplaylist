@@ -5,8 +5,8 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { EVX_PALETTES, evxColors, evxSettings, type EvxSettings } from '../utils/evxStyle';
-import { PColor, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+import { EVX_PALETTES, evxColors, evxSettings, type EvxCameraMode, type EvxSettings } from '../utils/evxStyle';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
 
 interface Props {
   style: LyricStyleConfig;
@@ -66,9 +66,22 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
 
       <div className={panelBox}>
         <h3 className={panelH3}>Motion</h3>
+        <span className="text-[11px] text-[var(--text-muted)]">Camera when a word lands</span>
+        <PSeg<EvxCameraMode>
+          label="Camera when a word lands"
+          value={s.cameraMode}
+          options={[
+            ['smooth', 'Smooth'],
+            ['instant', 'Instant'],
+            ['still', 'Still'],
+          ]}
+          onChange={(v) => set({ cameraMode: v })}
+        />
+        <PToggle label="Words flicker as they land" checked={s.flicker} onChange={(v) => set({ flicker: v })} />
         <div className="grid grid-cols-2 gap-3">
+          {s.flicker && <PSlider label="Flicker on later words" value={s.flickerChance} min={0} max={100} unit="%" onChange={(v) => set({ flickerChance: v })} />}
           <PSlider label="3D tilt" value={s.tilt} min={0} max={250} unit="%" onChange={(v) => set({ tilt: v })} />
-          <PSlider label="Camera follow" value={s.camera} min={0} max={200} unit="%" onChange={(v) => set({ camera: v })} />
+          <PSlider label="Camera move" value={s.camera} min={0} max={200} unit="%" onChange={(v) => set({ camera: v })} />
           <PSlider label="Push in" value={s.pushIn} min={0} max={100} unit="%" onChange={(v) => set({ pushIn: v })} />
           <PSlider label="Flip inside a line every" value={s.midFlipSec} min={0} max={10} step={0.05} digits={2} unit=" s" onChange={(v) => set({ midFlipSec: v })} />
           <PSlider label="Flip ahead" value={s.flipLeadMs} min={0} max={500} unit=" ms" onChange={(v) => set({ flipLeadMs: v })} />
@@ -120,7 +133,7 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
             <Shuffle className="w-3 h-3" /> Shuffle
           </button>
         </div>
-        <p className={panelHint}>Where each word lands, its size and the tilt are random but fixed, so the preview and the export match.</p>
+        <p className={panelHint}>Where each word lands, its size, the tilt, the camera turns and which words flicker are random but fixed, so the preview and the export match.</p>
       </div>
     </div>
   );

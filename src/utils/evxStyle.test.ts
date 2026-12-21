@@ -10,7 +10,9 @@ import {
   buildEvxPlan,
   evxCamera,
   evxSettings,
+  evxFlickers,
   evxProject,
+  evxWordVis,
   evxTilt,
   evxTiltMatrix,
   evxTouch,
@@ -47,21 +49,6 @@ test('words of a cluster never touch and every word is placed', () => {
   }
 });
 
-test('with camera follow turned up it glides (no jump) and settles on the full fit', () => {
-  const s = evxSettings(null);
-  const lay = layoutEvx('and what the hell were we?'.split(' '), { W: 1280, H: 720, u: 720, s, line: 0, measure });
-  const starts = [0, 0.3, 0.6, 0.9, 1.2, 1.5];
-  let prev = evxCamera(lay, starts, 0, 100);
-  for (let t = 1 / 60; t < 3; t += 1 / 60) {
-    const c = evxCamera(lay, starts, t, 100);
-    assert.ok(Math.abs(c.cx - prev.cx) < 30 && Math.abs(c.cy - prev.cy) < 30, `camera jumped at ${t.toFixed(2)}`);
-    prev = c;
-  }
-  const end = evxCamera(lay, starts, 5, 100);
-  const last = lay.steps[lay.steps.length - 1];
-  assert.ok(Math.abs(end.cx - last.cx) < 1e-6 && Math.abs(end.fit - last.fit) < 1e-6);
-});
-
 test('fade in is one smooth ramp (no flashing) and the tilt stays a few degrees', () => {
   let prev = 0;
   for (let t = 0; t < 0.3; t += 1 / 120) {
@@ -85,18 +72,50 @@ test('the plan flips the background every phrase', () => {
   assert.ok(plan.flips.length >= 3);
 });
 
-test('the camera stays still by default and old saves lose the follow, push-in and grain', () => {
+test('camera: smooth glides with no jump, instant cuts on the word, still never moves; old saves get the new look', () => {
   const s = evxSettings(null);
-  assert.equal(s.camera, 0);
-  assert.equal(s.pushIn, 0);
+  assert.equal(s.cameraMode, 'smooth');
+  assert.equal(s.fadeMs, 0, 'words land at once (no slide-in)');
+  assert.ok(s.flicker);
   assert.ok(!('grain' in s));
-  const old = evxSettings({ evx: { v: 1, camera: 100, pushIn: 35, grain: 10 } } as never);
-  assert.equal(old.camera, 0);
-  assert.equal(old.pushIn, 0);
+  const old = evxSettings({ evx: { v: 2, camera: 0, fadeMs: 110, flicker: false } } as never);
+  assert.equal(old.camera, 100);
+  assert.equal(old.fadeMs, 0);
+  assert.ok(old.flicker);
+  assert.equal(evxSettings({ evx: { v: 3, cameraMode: 'instant' } } as never).cameraMode, 'instant');
+  assert.equal(evxSettings({ evx: { v: 3, cameraMode: 'zoom' } } as never).cameraMode, 'smooth');
   const lay = layoutEvx('and what the hell were we?'.split(' '), { W: 1280, H: 720, u: 720, s, line: 0, measure });
-  const a = evxCamera(lay, [0, 0.3, 0.6, 0.9, 1.2, 1.5], 0.1, s.camera);
-  const b = evxCamera(lay, [0, 0.3, 0.6, 0.9, 1.2, 1.5], 2, s.camera);
-  assert.deepEqual(a, b, 'no camera move while words come in');
+  const starts = [0, 0.3, 0.6, 0.9, 1.2, 1.5];
+  let prev = evxCamera(lay, starts, 0, 100, 'smooth', 1, 0);
+  let moved = 0;
+  for (let t = 1 / 60; t < 4; t += 1 / 60) {
+    const c = evxCamera(lay, starts, t, 100, 'smooth', 1, 0);
+    const d = Math.hypot(c.cx - prev.cx, c.cy - prev.cy);
+    assert.ok(d < 4, `smooth camera jumped ${d.toFixed(1)} px at ${t.toFixed(2)}`);
+    assert.ok(Math.abs(c.yaw - prev.yaw) < 0.01);
+    moved += d;
+    prev = c;
+  }
+  assert.ok(moved > 1, 'smooth camera does move');
+  const before = evxCamera(lay, starts, 0.599, 100, 'instant', 1, 0);
+  const at = evxCamera(lay, starts, 0.6, 100, 'instant', 1, 0);
+  const later = evxCamera(lay, starts, 0.9 - 1e-3, 100, 'instant', 1, 0);
+  assert.deepEqual(at, later, 'instant holds between words');
+  assert.ok(Math.hypot(at.cx - before.cx, at.cy - before.cy) > 0 || Math.abs(at.yaw - before.yaw) > 0, 'instant cuts on the word');
+  assert.deepEqual(evxCamera(lay, starts, 0.1, 100, 'still'), evxCamera(lay, starts, 3, 100, 'still'));
+});
+
+test('words land in place with the reference flicker (on 2 frames, off 4, then on)', () => {
+  const s = evxSettings(null);
+  const f = 1 / 30;
+  const seq = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5].map((n) => evxWordVis(10, 10 + n * f, s.fadeMs, true));
+  assert.deepEqual(seq, [1, 1, 0, 0, 0, 0, 1, 1]);
+  assert.equal(evxWordVis(10, 10 + 2.5 * f, 0, false), 1, 'no flicker when off');
+  assert.ok(evxFlickers(s, 3, 0), 'first word of a phrase flickers');
+  assert.ok(!evxFlickers({ ...s, flicker: false }, 3, 0));
+  let n = 0;
+  for (let i = 1; i < 400; i++) if (evxFlickers(s, 5, i)) n++;
+  assert.ok(n > 80 && n < 200, `about a third of later words flicker (${n})`);
 });
 
 test('the tilt is real perspective: the side turned towards you is bigger, and it holds still', () => {
