@@ -13,6 +13,7 @@
  * event, waiting for the final chunk, with the missing WebM Duration patched in afterwards.
  */
 import { prepareThunder2Export } from './thunder2Export';
+import { prepareThunder1Export } from './thunder1Export';
 import { renderLyricFrame } from './canvasRenderer';
 import { preloadThunder1 } from './thunder1Lazy';
 import { preloadRiriPlayer } from './ririPlayer';
@@ -125,12 +126,11 @@ async function loadExportFonts(project: LyricProject) {
     // thunderclouds v2
     document.fonts.load('400 96px "Thunder Script"'),
     document.fonts.load('700 32px "Thunder Serif"'),
-    // thunderclouds v1: lyric faces + handwritten handle, and its lazily loaded renderer
+    // thunderclouds v1: Arial Narrow fallback (Liberation Sans Narrow) + handwritten handle, and its lazily loaded renderer
     ...(project.style.animationStyle === 'thunderclouds-v1'
       ? [
-          document.fonts.load('italic 400 64px "Thunder1 Cond"'),
-          document.fonts.load('700 64px "Thunder1 Brush"'),
-          document.fonts.load('700 64px "Thunder1 Round"'),
+          document.fonts.load('400 64px "Liberation Sans Narrow"'),
+          document.fonts.load('700 64px "Liberation Sans Narrow"'),
           document.fonts.load('400 64px "Thunder1 Hand"'),
           preloadThunder1(),
         ]
@@ -601,7 +601,7 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
 
   // 4) Background video (if this style draws one).
   let backdrop: BackdropFrames | null = null;
-  const ourBg = (await prepareOurplaylistExport(project, plan)) ?? (await prepareThunder2Export(project, plan));
+  const ourBg = (await prepareOurplaylistExport(project, plan)) ?? (await prepareThunder2Export(project, plan)) ?? (await prepareThunder1Export(project, plan));
   if (opts.backdropVideoBlob && styleUsesVideoBackdrop(project.style) && !ourBg) {
     backdrop = (await mediabunnyBackdrop(opts.backdropVideoBlob, plan)) ?? (await seekingBackdrop(opts.backdropVideoBlob));
   }

@@ -76,6 +76,8 @@ export interface RenderFrameOptions {
    * (undefined in the preview, which draws its clips itself).
    */
   ourClipFrame?: Drawable | null;
+  /** Live preview only: styles without a built-in background show an "Upload your background" hint. */
+  bgHint?: boolean;
 }
 
 interface TextInkBox {
@@ -360,6 +362,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       clipFrame: opts.ourClipFrame,
       backdropVideo: opts.backdropVideo ?? null,
       backdropPhotos: opts.backdropPhotos ?? null,
+      bgHint: Boolean(opts.bgHint) && opts.renderQuality !== 'export',
     });
     ctx.restore();
     return;
@@ -482,6 +485,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       durationSec,
       introOutro: opts.renderQuality === 'export' || Boolean(opts.isPlaying),
       quality: opts.renderQuality === 'export' ? 'export' : 'preview',
+      isPlaying: Boolean(opts.isPlaying),
+      clipFrame: opts.ourClipFrame,
+      bgHint: Boolean(opts.bgHint) && opts.renderQuality !== 'export',
     });
     ctx.restore();
     return;

@@ -8,7 +8,8 @@
  *    720 p (13.9 % of the short side), Italianno at its natural width (measured ink width 0.965x of the reference at 97 %, so 100 %), never wrapped.
  *  - Reveal: the line builds by syllables / words, always re-centred ("I-" -> "Ima-" -> "Imagi-" ->
  *    "Imagina-" -> "Imagination"); a part word carries a hyphen.
- *  - The first piece of every line slams in big and shrinks LINEARLY to its size in 4-5 frames:
+ *  - The first piece of every line slams in big and shrinks to its size in 4-5 frames (linear in the
+ *    reference; drawn eased here, see t2SlamScale):
  *    measured scale 2.86 / 2.37 / 1.95 / 1.47 / 1.00 (and 2.76 / 2.34 / 1.88 / 1.43 / 1.03,
  *    2.60 / 2.18 / 1.70 / 1.23 / 1.0) = about -13.5x per second from ~2.85x.
  *  - Flip sections: the background is FLAT and hard-cuts between black (#000) and a light grey that
@@ -67,6 +68,8 @@ export interface Thunder2Settings {
   /** Slam duration, ms (135 = reference: 4-5 frames). */
   slamMs: number;
   // motion
+  /** Slow drift of a held line (push-in + glide), % (100 = reference-like). */
+  drift: number;
   /** Sway amount, % (100 = reference +-2 % of the frame). */
   sway: number;
   /** One sway loop, seconds (1.53 = reference). */
@@ -135,6 +138,7 @@ export const THUNDER2_DEFAULTS: Thunder2Settings = {
   slam: true,
   slamScale: 285,
   slamMs: 135,
+  drift: 100,
   sway: 100,
   swayPeriod: 1.53,
   swayZoom: 100,
@@ -201,6 +205,7 @@ export function thunder2Settings(style: Pick<LyricStyleConfig, 'thunder2'> | nul
     slam: bool(r.slam, D.slam),
     slamScale: num(r.slamScale, 100, 500, D.slamScale),
     slamMs: num(r.slamMs, 0, 800, D.slamMs),
+    drift: num(r.drift, 0, 300, D.drift),
     sway: num(r.sway, 0, 300, D.sway),
     swayPeriod: num(r.swayPeriod, 0.4, 6, D.swayPeriod),
     swayZoom: num(r.swayZoom, 0, 300, D.swayZoom),
@@ -302,12 +307,44 @@ export function t2Sway(t: number, s: Pick<Thunder2Settings, 'sway' | 'swayPeriod
   };
 }
 
-/** Slam scale for a piece shown `dt` seconds ago (linear shrink, measured). */
+/** The eased slam runs this many times `slamMs` (it lands visually, within 3 %, at ~slamMs). */
+export const T2_SLAM_TAIL = 1.5;
+
+/**
+ * Slam scale for a piece shown `dt` seconds ago. The reference shrinks linearly from ~2.85x in 4-5
+ * frames (2.86 / 2.37 / 1.95 / 1.47 / 1.0), which reads as a hard stop. This keeps its start size
+ * and timing but eases the landing: the scale moves in log space (equal ratios per step, so the
+ * shrink looks even to the eye) along an expo-out curve normalised to reach exactly 1 at the end,
+ * so there is no step or jitter when it settles. At 30 fps with the default 135 ms:
+ * 2.85 / 1.78 / 1.37 / 1.18 / 1.08 / 1.03 / 1.0 (the reference: 2.86 / 2.37 / 1.95 / 1.47 / 1.0).
+ */
 export function t2SlamScale(dt: number, s: Pick<Thunder2Settings, 'slam' | 'slamScale' | 'slamMs'>): number {
   if (!s.slam || s.slamMs <= 0 || dt < 0) return 1;
-  const d = s.slamMs / 1000;
+  const d = (s.slamMs / 1000) * T2_SLAM_TAIL;
   if (dt >= d) return 1;
-  return 1 + (s.slamScale / 100 - 1) * (1 - dt / d);
+  const x = dt / d;
+  const K = 3.5;
+  const e = (1 - Math.exp(-K * x)) / (1 - Math.exp(-K));
+  return Math.exp(Math.log(Math.max(1, s.slamScale / 100)) * (1 - e));
+}
+
+/**
+ * Word drift: while a line holds, it floats slowly (on top of the measured sway): a gentle push-in
+ * (+1.6 % over 2 s, easing off) and a small sideways glide whose direction alternates per line, as
+ * in the references' held lines. Continuous within a line, restarts with the next line's slam.
+ * dx / dy in units (multiply by t2Unit), zoom factor.
+ */
+export function t2Drift(age: number, lineIdx: number, s: Pick<Thunder2Settings, 'drift'>): { dx: number; dy: number; zoom: number } {
+  const a = s.drift / 100;
+  if (!(a > 0) || !(age > 0)) return { dx: 0, dy: 0, zoom: 1 };
+  // smooth, never-stopping approach (1 - e^-t/tau), so the drift never halts abruptly
+  const f = 1 - Math.exp(-age / 1.6);
+  const dir = lineIdx % 2 === 0 ? 1 : -1;
+  return {
+    dx: dir * (9 / 720) * f * a,
+    dy: (-4 / 720) * f * a,
+    zoom: 1 + 0.016 * f * a,
+  };
 }
 
 /** Light background grey for this frame (30 fps steps, seeded shimmer 228-253 at the defaults). */

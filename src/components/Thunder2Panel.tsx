@@ -107,10 +107,15 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
         </div>
         <p className={panelHint}>
           Shown dark and black & white in the video parts (one clip per part, in order). Stored on this device only; big videos are shrunk to 1280 px so phones play them smoothly.
-          {s.clips.length === 0 ? ' Without clips: the imported video, then your photos, then a built-in night road.' : ''}
+          
         </p>
+        {s.clips.length === 0 && (
+          <p className="text-[11.5px] font-medium text-[var(--text-primary)]" role="note" data-testid="thunder2-bg-prompt">
+            Upload your background: night videos or photos. There is no built-in one: until you add one, the video parts stay black (a video imported with the song, or your photos, are used if you have them).
+          </p>
+        )}
         <label className={`${panelBtn} w-full h-9 cursor-pointer ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
-          <Upload className="w-3.5 h-3.5" /> Add videos or photos
+          <Upload className="w-3.5 h-3.5" /> {s.clips.length === 0 ? 'Upload your background' : 'Add videos or photos'}
           <input
             type="file"
             multiple
@@ -294,8 +299,9 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
           <PSlider label="Sway" value={s.sway} min={0} max={300} unit="%" onChange={(v) => set({ sway: v })} />
           <PSlider label="Depth zoom" value={s.swayZoom} min={0} max={300} unit="%" onChange={(v) => set({ swayZoom: v })} />
           <PSlider label="One loop" value={s.swayPeriod} min={0.4} max={6} step={0.01} digits={2} unit=" s" onChange={(v) => set({ swayPeriod: v })} />
+          <PSlider label="Word drift" value={s.drift} min={0} max={300} unit="%" onChange={(v) => set({ drift: v })} />
         </div>
-        <p className={panelHint}>The line drifts right-and-down, then left-and-up, growing a little as it passes the middle (measured: 1.53 s a loop).</p>
+        <p className={panelHint}>The line drifts right-and-down, then left-and-up, growing a little as it passes the middle (measured: 1.53 s a loop). Word drift: a held line also floats slowly sideways and in.</p>
       </div>
 
       <div className={panelBox}>

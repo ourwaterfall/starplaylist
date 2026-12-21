@@ -30,10 +30,9 @@ GlobalFonts.registerFromPath(F + 'Anton-Regular.woff', 'Op2 Big');
 GlobalFonts.registerFromPath(F + 'Italianno-Regular.woff2', 'Thunder Script');
 GlobalFonts.registerFromPath(F + 'CormorantGaramond-Bold.woff2', 'Thunder Serif');
 // thunderclouds v1
-GlobalFonts.registerFromPath(F + 'Thunder1Cond-Italic.woff2', 'Thunder1 Cond');
-GlobalFonts.registerFromPath(F + 'Thunder1Brush-Bold.woff2', 'Thunder1 Brush');
-GlobalFonts.registerFromPath(F + 'Thunder1Round-Bold.woff2', 'Thunder1 Round');
 GlobalFonts.registerFromPath(F + 'Sacramento-Regular.ttf', 'Thunder1 Hand');
+// primo v1 handle
+GlobalFonts.registerFromPath(F + 'CedarvilleCursive-Regular.ttf', 'Primo Hand');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
 for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {
   const [path, family] = pair.split('=');

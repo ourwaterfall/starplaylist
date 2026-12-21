@@ -98,6 +98,10 @@ export interface PrimoSettings {
   camSpeed: number;
   /** 0..100 motion blur on the camera move. */
   motionBlur: number;
+  /** Camera glow (0-100, 50 = riri v1's reference strength): the case and lyrics bloom on each camera move. */
+  camGlow: number;
+  /** 0..100 steady halo on the lyrics that swells with the camera glow. */
+  textGlow: number;
   // watermark
   wmText: string;
   wmFont: PrimoWmFont;
@@ -146,6 +150,8 @@ export const PRIMO_DEFAULTS: PrimoSettings = {
   camAmount: 100,
   camSpeed: 100,
   motionBlur: 0,
+  camGlow: 50,
+  textGlow: 60,
   wmText: '',
   wmFont: 'hand',
   wmSize: 100,
@@ -207,6 +213,8 @@ export function normalizePrimo(raw: unknown): PrimoSettings {
     camAmount: num(r.camAmount, d.camAmount, 0, 300),
     camSpeed: num(r.camSpeed, d.camSpeed, 25, 300),
     motionBlur: num(r.motionBlur, d.motionBlur, 0, 100),
+    camGlow: num(r.camGlow, d.camGlow, 0, 100),
+    textGlow: num(r.textGlow, d.textGlow, 0, 100),
     wmText: str(r.wmText, d.wmText, 40),
     wmFont: pick(r.wmFont, ['hand', 'narrow'] as const, d.wmFont),
     wmSize: num(r.wmSize, d.wmSize, 40, 250),
@@ -356,6 +364,53 @@ export function primoCamera(t: number, ps: PrimoSettings = PRIMO_DEFAULTS): Prim
     dx: cr(PRIMO_CAM_DX) * amt,
     dy: cr(PRIMO_CAM_DY) * amt,
   };
+}
+
+// ---- Camera glow (the riri v1 effect, on primo's camera) ------------------------------------------
+
+/** Lever arm (design px) that turns scale / rotation change into edge speed, as riri v1. */
+export const PRIMO_MOTION_RADIUS = 300;
+/** Camera speed below which nothing glows, and at which the glow is full (design px / s). */
+export const PRIMO_GLOW_FLOOR_VEL = 25;
+export const PRIMO_GLOW_FULL_VEL = 160;
+/** Release (s), peak-hold step (s) and taps: the same envelope as riri v1 (ririGlowEnvelope). */
+export const PRIMO_GLOW_RELEASE_SEC = 0.08;
+export const PRIMO_GLOW_STEP_SEC = 0.02;
+export const PRIMO_GLOW_TAPS = 12;
+
+/** Camera speed at t (design px / s at the case's edge). */
+export function primoCameraVelocity(t: number, ps: PrimoSettings = PRIMO_DEFAULTS, h = 0.01): number {
+  const a = primoCamera(Math.max(0, t - h), ps);
+  const b = primoCamera(t + h, ps);
+  const dt = t - h < 0 ? t + h : 2 * h;
+  const drift = Math.hypot(b.dx - a.dx, b.dy - a.dy);
+  const zoom = Math.abs(b.scale - a.scale) * PRIMO_MOTION_RADIUS;
+  const tilt = Math.abs(b.rot - a.rot) * PRIMO_MOTION_RADIUS;
+  return (drift + zoom + tilt) / Math.max(1e-6, dt);
+}
+
+/**
+ * 0..1 glow envelope at t, exactly riri v1's: rises at once with the camera's speed (sqrt response)
+ * and decays over ~0.08 s once it slows; a pure function of t (peak hold over the last frames), so
+ * preview and export agree. primo's loop has a fast move every ~1.1 s, so it pulses with each one.
+ */
+export function primoGlowEnvelope(t: number, ps: PrimoSettings = PRIMO_DEFAULTS): number {
+  if (!ps.camera || ps.camAmount <= 0) return 0;
+  let e = 0;
+  for (let j = 0; j < PRIMO_GLOW_TAPS; j++) {
+    const tj = t - j * PRIMO_GLOW_STEP_SEC;
+    if (tj < 0) break;
+    const decay = Math.exp(-(j * PRIMO_GLOW_STEP_SEC) / PRIMO_GLOW_RELEASE_SEC);
+    if (decay <= e) break;
+    const v = Math.max(0, primoCameraVelocity(tj, ps) - PRIMO_GLOW_FLOOR_VEL) / (PRIMO_GLOW_FULL_VEL - PRIMO_GLOW_FLOOR_VEL);
+    e = Math.max(e, Math.sqrt(Math.min(1, v)) * decay);
+  }
+  return e;
+}
+
+/** Glow strength for the frame: the slider (50 = reference) times the envelope; 0..2. */
+export function primoGlowAmount(ps: Pick<PrimoSettings, 'camGlow'>, envelope: number): number {
+  return (Math.max(0, Math.min(100, ps.camGlow)) / 50) * Math.max(0, Math.min(1, envelope));
 }
 
 /** Disc angle (radians, + = clockwise) at time t. */
