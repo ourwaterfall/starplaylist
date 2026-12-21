@@ -51,7 +51,7 @@ export const CdImagePicker: React.FC<Props> = ({ testId, source, thumb, preparin
             : 'No picture yet: the disc shows a built-in print. Add a CD image to put your own on it.'}
       </p>
       <div className="flex gap-1.5">
-        <label className="flex-1 h-9 rounded-md border border-dashed border-[var(--accent)]/70 bg-[var(--accent-soft)] text-xs font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer">
+        <label className="flex-1 h-10 rounded-full border border-dashed border-[var(--accent)]/70 bg-[var(--accent-soft)] hover:border-solid transition-colors text-xs font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer">
           <Upload className="w-3.5 h-3.5" />
           {source === 'own' ? 'Replace CD image' : 'Add CD image'}
           <input
@@ -71,7 +71,7 @@ export const CdImagePicker: React.FC<Props> = ({ testId, source, thumb, preparin
             type="button"
             aria-label={source === 'own' ? 'Remove CD image' : 'Remove disc photo'}
             onClick={source === 'own' ? onClear : onRemoveFallback}
-            className="w-9 h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] flex items-center justify-center"
+            className="w-10 h-10 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:text-[var(--danger)] transition-colors flex items-center justify-center"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>

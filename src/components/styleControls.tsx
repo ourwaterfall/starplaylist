@@ -8,19 +8,19 @@ import type { LyricStyleConfig } from '../types/studio';
 import type { UserFont } from '../utils/fontStore';
 
 export const panelBox = 'space-y-3 pt-4 border-t border-[var(--border-subtle)]';
-export const panelH3 = 'text-xs font-medium text-[var(--text-secondary)]';
+export const panelH3 = 'text-xs font-semibold text-[var(--text-secondary)]';
 export const panelHint = 'text-xs leading-snug text-[var(--text-muted)]';
 export const panelInput =
-  'w-full min-w-0 h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]';
+  'w-full min-w-0 h-9 px-3 rounded-[10px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] shadow-[inset_0_1px_2px_rgba(0,0,0,0.12)]';
 export const panelBtn =
-  'h-8 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center gap-1';
+  'h-8 px-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)] shadow-[var(--hl)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] active:scale-[0.97] transition-[color,border-color,transform] duration-150 inline-flex items-center justify-center gap-1.5';
 
 export function PSlider(p: { label: string; value: number; min: number; max: number; step?: number; unit?: string; digits?: number; onChange: (v: number) => void }) {
   return (
-    <div className="space-y-1 min-w-0">
-      <div className="flex justify-between gap-1 text-[11px]">
-        <span className="text-[var(--text-muted)] truncate">{p.label}</span>
-        <span className="font-mono-time text-[var(--text-secondary)] shrink-0">
+    <div className="space-y-0.5 min-w-0">
+      <div className="flex items-center justify-between gap-1 text-[11px]">
+        <span className="text-[var(--text-secondary)] font-medium truncate">{p.label}</span>
+        <span className="font-mono-time text-[11px] text-[var(--text-primary)] tabular-nums shrink-0 px-1.5 py-px rounded-md bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)]">
           {p.digits ? p.value.toFixed(p.digits) : Math.round(p.value)}
           {p.unit ?? ''}
         </span>
@@ -59,19 +59,23 @@ export function SwitchRow(p: { label: string; hint?: string; checked: boolean; o
       aria-label={p.ariaLabel ?? p.label}
       aria-controls={p.controls}
       onClick={() => p.onChange(!p.checked)}
-      className={`w-full ${p.small ? 'min-h-10' : 'min-h-11'} py-1.5 flex items-center justify-between gap-3 text-left rounded-md`}
+      className={`group w-full ${p.small ? 'min-h-10' : 'min-h-11'} py-1.5 flex items-center justify-between gap-3 text-left rounded-md`}
     >
       <span className="min-w-0">
-        <span className={`block ${p.small ? 'text-[11.5px]' : 'text-xs'} font-medium text-[var(--text-secondary)]`}>{p.label}</span>
+        <span className={`block ${p.small ? 'text-[12px]' : 'text-[13px]'} font-medium ${p.checked ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'} transition-colors`}>{p.label}</span>
         {p.hint && <span className="block text-xs leading-snug text-[var(--text-muted)]">{p.hint}</span>}
       </span>
       <span
         aria-hidden="true"
-        className={`relative shrink-0 w-10 h-6 rounded-full border transition-colors ${
-          p.checked ? 'bg-[var(--accent)] border-[var(--accent)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)]'
+        className={`relative shrink-0 w-11 h-[26px] rounded-full border transition-[background-color,border-color,box-shadow] duration-200 ${
+          p.checked
+            ? 'bg-[var(--accent)] border-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_0_14px_-4px_var(--accent)]'
+            : 'bg-[color-mix(in_srgb,var(--text-primary)_9%,var(--bg-input))] border-[var(--border-strong)]'
         }`}
       >
-        <span className={`absolute top-0.5 w-[18px] h-[18px] rounded-full bg-white shadow transition-all ${p.checked ? 'left-[18px]' : 'left-0.5'}`} />
+        <span
+          className={`absolute top-[2px] left-[2px] w-5 h-5 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.35)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-active:scale-95 ${p.checked ? 'translate-x-[18px]' : 'translate-x-0'}`}
+        />
       </span>
     </button>
   );
@@ -99,7 +103,7 @@ export function Reveal(p: { open: boolean; children: React.ReactNode; id?: strin
     >
       <div className="overflow-hidden min-h-0">
         {(mounted || p.open) && (
-          <div className={p.indent === false ? 'space-y-3 pt-1 pb-2' : 'ml-1 pl-3 border-l-2 border-[var(--accent)]/35 space-y-3 pt-1 pb-3'}>{p.children}</div>
+          <div className={p.indent === false ? 'space-y-3 pt-1 pb-2' : 'ml-1.5 pl-3.5 border-l-2 border-[color-mix(in_srgb,var(--accent)_30%,transparent)] space-y-3 pt-1 pb-3'}>{p.children}</div>
         )}
       </div>
     </div>
@@ -145,7 +149,7 @@ export function PAdvanced(p: { children: React.ReactNode; label?: string }) {
   const name = p.label?.replace(/\s*\(advanced\)\s*/i, '').trim();
   return (
     <div className="space-y-3" data-testid="settings-group">
-      {name && <span className="block text-xs uppercase tracking-wide text-[var(--text-muted)]">{name}</span>}
+      {name && <span className="ui-eyebrow block pt-1">{name}</span>}
       {p.children}
     </div>
   );
@@ -153,13 +157,13 @@ export function PAdvanced(p: { children: React.ReactNode; label?: string }) {
 
 export function PColor(p: { label: string; value: string; onChange: (v: string) => void }) {
   return (
-    <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] min-w-0">
+    <label className="flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--text-secondary)] min-w-0">
       <span className="truncate">{p.label}</span>
       <input
         type="color"
         value={p.value}
         onChange={(e) => p.onChange(e.target.value.toUpperCase())}
-        className="w-8 h-7 shrink-0 rounded border border-[var(--border-subtle)] bg-transparent"
+        className="w-9 h-8 shrink-0 rounded-[10px] border border-[var(--border-subtle)] bg-transparent"
         aria-label={p.label}
       />
     </label>
@@ -167,13 +171,15 @@ export function PColor(p: { label: string; value: string; onChange: (v: string) 
 }
 
 export function PSeg<T extends string>(p: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string }) {
+  const idx = Math.max(0, p.options.findIndex(([v]) => v === p.value));
   return (
     <div
-      className="grid gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]"
-      style={{ gridTemplateColumns: `repeat(${p.options.length}, minmax(0, 1fr))` }}
+      className="ui-seg ui-seg-ind !flex w-full !rounded-[10px]"
+      style={{ '--seg-n': p.options.length, '--seg-i': idx } as React.CSSProperties}
       role="radiogroup"
       aria-label={p.label}
     >
+      <span className="ui-seg-puck !rounded-[7px]" aria-hidden="true" />
       {p.options.map(([v, l]) => (
         <button
           key={v}
@@ -181,9 +187,9 @@ export function PSeg<T extends string>(p: { value: T; options: Array<[T, string]
           role="radio"
           aria-checked={p.value === v}
           onClick={() => p.onChange(v)}
-          className={`h-7 px-1 rounded text-xs truncate ${p.value === v ? 'bg-[var(--accent)] text-black font-semibold' : 'text-[var(--text-secondary)]'}`}
+          className={`h-8 !px-1 !rounded-[7px] !text-xs truncate ${p.value === v ? '!font-semibold' : ''}`}
         >
-          {l}
+          <span className="truncate">{l}</span>
         </button>
       ))}
     </div>
@@ -209,8 +215,8 @@ export const PaletteGrid: React.FC<{ label: string; items: PaletteChoice[]; valu
         aria-checked={value === p.id}
         title={p.label}
         onClick={() => onPick(p.id)}
-        className={`h-9 px-2 rounded-md border text-[11px] flex items-center gap-2 min-w-0 ${
-          value === p.id ? 'border-[var(--accent)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+        className={`h-9 px-2 rounded-[10px] border text-[11px] flex items-center gap-2 min-w-0 transition-colors ${
+          value === p.id ? 'border-[color-mix(in_srgb,var(--accent)_60%,transparent)] bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
         }`}
       >
         <span className="flex shrink-0 rounded overflow-hidden border border-white/10" aria-hidden="true">
@@ -333,20 +339,20 @@ export function SettingsHost(p: { children: React.ReactNode; header?: React.Reac
     <SettingsContext.Provider value={ctx}>
       <div className="flex flex-col gap-4" data-testid={p.testId ?? 'style-settings'}>
         {p.header}
-        <div className="order-[5] sticky top-0 z-10 -mx-4 px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] space-y-1.5" data-testid="settings-search">
+        <div className="order-[5] sticky top-0 z-10 -mx-4 px-4 py-2.5 bg-[color-mix(in_srgb,var(--bg-surface)_95%,transparent)] border-b border-[var(--border-subtle)] space-y-1.5" data-testid="settings-search">
           <div className="flex items-center gap-1.5">
             <div className="relative flex-1 min-w-0">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
               <input
                 type="search"
                 aria-label="Search settings"
                 placeholder="Search settings (glow, size, watermark…)"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className={`${panelInput} pl-8 pr-8 h-10`}
+                className={`${panelInput} !rounded-full pl-9 pr-8 h-10 text-[13px]`}
               />
               {query && (
-                <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-[var(--text-muted)]">
+                <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[color-mix(in_srgb,var(--text-primary)_8%,transparent)]">
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
@@ -357,12 +363,12 @@ export function SettingsHost(p: { children: React.ReactNode; header?: React.Reac
                 setOpenAll(!openAll);
                 setStamp((n) => n + 1);
               }}
-              className="shrink-0 h-10 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)]"
+              className="shrink-0 h-10 px-3.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)] shadow-[var(--hl)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
             >
               {openAll ? 'Collapse all' : 'Expand all'}
             </button>
           </div>
-          {query.trim() && !anyMatch && <p className={panelHint}>No setting matches “{query.trim()}”.</p>}
+          {query.trim() && !anyMatch && <p className={`${panelHint} ui-fade px-1`}>No setting matches “{query.trim()}”.</p>}
         </div>
         {p.children}
       </div>
@@ -425,14 +431,14 @@ export function PSection(p: {
   const showGroup = title !== g.label;
   return (
     <section
-      className="ui-card !rounded-xl !shadow-none overflow-hidden"
+      className="ui-card !rounded-2xl overflow-hidden"
       style={{ order: g.order * 100 + (p.order ?? 50) }}
       hidden={!shown}
       data-testid={p.testId}
       data-section={id}
       data-group={p.group}
     >
-      <div className={`flex items-center gap-2 pr-2 transition-colors ${isOpen ? 'border-b border-[var(--border-subtle)] bg-[var(--bg-surface-raised)]/50' : ''}`}>
+      <div className={`flex items-center gap-2 pr-2.5 transition-colors duration-200 ${isOpen ? 'border-b border-[var(--border-subtle)]' : ''}`}>
         <button
           type="button"
           aria-expanded={isOpen}
@@ -442,17 +448,19 @@ export function PSection(p: {
             setOpen(next);
             writeOpen(id, next);
           }}
-          className="flex-1 min-w-0 min-h-12 px-3 py-2 flex items-center gap-2.5 text-left rounded-t-xl hover:bg-[var(--bg-surface-hover)]/60 transition-colors"
+          className="group flex-1 min-w-0 min-h-[52px] px-3 py-2 flex items-center gap-3 text-left rounded-t-2xl hover:bg-[color-mix(in_srgb,var(--text-primary)_3%,transparent)] transition-colors"
         >
-          <ChevronDown className={`w-4 h-4 shrink-0 text-[var(--text-muted)] transition-transform duration-200 motion-reduce:transition-none ${isOpen ? '' : '-rotate-90'}`} aria-hidden="true" />
+          <span aria-hidden="true" className={`w-6 h-6 shrink-0 rounded-full flex items-center justify-center transition-colors duration-200 ${isOpen ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] text-[var(--text-muted)] group-hover:text-[var(--text-primary)]'}`}>
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${isOpen ? '' : '-rotate-90'}`} />
+          </span>
           <span className="min-w-0">
             {showGroup && <span className="ui-eyebrow block">{g.label}</span>}
-            <span className="block text-sm font-semibold text-[var(--text-primary)] truncate">{title}</span>
+            <span className="block text-[14px] leading-snug font-semibold tracking-[-0.01em] text-[var(--text-primary)] break-words">{title}</span>
           </span>
         </button>
         {p.action}
       </div>
-      <div id={bodyId} ref={bodyRef} hidden={!isOpen} className="px-3 pt-3 pb-3.5 space-y-3.5">
+      <div id={bodyId} ref={bodyRef} hidden={!isOpen} className="ui-fade px-3.5 pt-3.5 pb-4 space-y-3.5">
         {p.children}
       </div>
     </section>
@@ -475,7 +483,7 @@ function visibleText(root: HTMLElement | null): string {
 export function PGroup(p: { label: string; children: React.ReactNode; hint?: string }) {
   return (
     <div className="space-y-2 pt-1">
-      <span className="block text-xs uppercase tracking-wide text-[var(--text-muted)]">{p.label}</span>
+      <span className="ui-eyebrow block">{p.label}</span>
       {p.hint && <p className={panelHint}>{p.hint}</p>}
       {p.children}
     </div>
@@ -512,7 +520,7 @@ export function StyleFontPicker(p: {
   const cur = p.style.customFontFamily || '';
   return (
     <div className="space-y-1 min-w-0">
-      <label htmlFor={p.id} className="text-[11px] text-[var(--text-muted)]">
+      <label htmlFor={p.id} className="text-[11px] font-medium text-[var(--text-secondary)]">
         Font
       </label>
       <div className="flex gap-1.5">
@@ -521,7 +529,7 @@ export function StyleFontPicker(p: {
           aria-label="Font"
           value={cur}
           onChange={(e) => p.onUpdateStyle({ customFontFamily: e.target.value })}
-          className="flex-1 min-w-0 h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+          className="flex-1 min-w-0 h-9 px-2.5 rounded-[10px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
         >
           <option value="">{p.defaultLabel} (style font)</option>
           {fonts.map((f) => (

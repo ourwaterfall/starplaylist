@@ -71,7 +71,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
       <button
         type="button"
         onClick={() => setLibraryOpen(true)}
-        className="w-full h-9 rounded-md border border-[var(--accent)] text-[var(--accent)] text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--accent)]/10"
+        className="w-full h-10 rounded-full border border-[color-mix(in_srgb,var(--accent)_55%,transparent)] text-[var(--accent)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[var(--accent-soft)] transition-colors"
       >
         <LayoutGrid className="w-3.5 h-3.5" /> Open preset library ({communityPresets.length})
       </button>
@@ -110,7 +110,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
               aria-label="Preset to upload"
               value={uploadId}
               onChange={(e) => setUploadId(e.target.value)}
-              className="w-full h-8 px-2 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+              className="ui-field !h-9 text-xs"
             >
               <option value="">Choose one of your presets…</option>
               {uploadable.map((p) => (
@@ -126,12 +126,12 @@ export const CommunityPresetsSection: React.FC<Props> = ({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="Note (optional): what makes it special"
-              className="w-full h-8 px-2 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+              className="ui-field !h-9 text-xs"
             />
             <button
               type="submit"
               disabled={!chosen || busyId === 'upload'}
-              className="w-full h-8 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
+              className="ui-btn ui-btn-primary ui-btn-pill w-full !h-9 !text-xs"
             >
               <CloudUpload className="w-3.5 h-3.5" />
               {busyId === 'upload' ? 'Uploading…' : alreadyUp ? 'Update my upload' : 'Upload to community'}
@@ -141,7 +141,13 @@ export const CommunityPresetsSection: React.FC<Props> = ({
       </div>
 
       {/* browse */}
-      <div role="tablist" aria-label="Community presets for" className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+      <div
+        role="tablist"
+        aria-label="Community presets for"
+        className="ui-seg ui-seg-ind !flex w-full !rounded-[10px]"
+        style={{ '--seg-n': 2, '--seg-i': scope === 'current' ? 0 : 1 } as React.CSSProperties}
+      >
+        <span className="ui-seg-puck !rounded-[7px]" aria-hidden="true" />
         {(
           [
             ['current', `This style (${countThisStyle})`],
@@ -154,16 +160,14 @@ export const CommunityPresetsSection: React.FC<Props> = ({
             role="tab"
             aria-selected={scope === id}
             onClick={() => setScope(id)}
-            className={`h-7 text-[11px] font-medium rounded transition-colors ${
-              scope === id ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-            }`}
+            className="h-8 !text-[11px] !rounded-[7px]"
           >
             {label}
           </button>
         ))}
       </div>
       {communityPresets.length > 0 && (
-        <label className="flex items-center gap-1.5 h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+        <label className="flex items-center gap-2 h-9 px-3 rounded-full bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] transition-colors">
           <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
           <input
             type="search"
@@ -179,7 +183,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
       {loadError && <p className="text-xs text-[var(--danger)]">{loadError}</p>}
 
       {visible.length === 0 ? (
-        <p className="text-[11px] text-[var(--text-muted)] py-2 px-2.5 rounded-md border border-dashed border-[var(--border-subtle)] bg-[var(--bg-input)]/50">
+        <p className="text-[11px] text-[var(--text-muted)] py-2.5 px-3 rounded-xl border border-dashed border-[var(--border-strong)]">
           {communityPresets.length === 0
             ? 'No community presets yet. Save a preset and upload it to start the library.'
             : queryText.trim()
@@ -217,11 +221,11 @@ export const CommunityPresetsSection: React.FC<Props> = ({
                               await onRemove(p.id);
                               setConfirmRemove(null);
                             }}
-                            className="px-2 py-1 rounded bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-xs font-medium text-[var(--danger)]"
+                            className="ui-btn ui-btn-danger ui-btn-pill !min-h-8 !h-8 !px-3 !text-xs"
                           >
                             Remove
                           </button>
-                          <button type="button" onClick={() => setConfirmRemove(null)} className="px-1.5 py-1 rounded text-xs text-[var(--text-muted)]">
+                          <button type="button" onClick={() => setConfirmRemove(null)} className="ui-btn ui-btn-ghost ui-btn-pill !min-h-8 !h-8 !px-2.5 !text-xs">
                             Cancel
                           </button>
                         </div>
@@ -230,7 +234,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => onUse(p)}
-                            className="px-2 py-1 rounded text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                            className="ui-btn ui-btn-secondary ui-btn-pill !min-h-8 !h-8 !px-3 !text-xs"
                           >
                             Use
                           </button>
@@ -241,7 +245,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
                               aria-label={`Save a copy of ${p.name}`}
                               disabled={busy}
                               onClick={() => void onSaveCopy(p)}
-                              className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface)] disabled:opacity-40"
+                              className="proj-act !w-8 !h-8 text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40"
                             >
                               <Copy className="w-3.5 h-3.5" />
                             </button>
@@ -253,7 +257,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
                               aria-label={`Remove ${p.name} from the community`}
                               disabled={busy}
                               onClick={() => setConfirmRemove(p.id)}
-                              className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface)] disabled:opacity-40"
+                              className="proj-act !w-8 !h-8 text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] disabled:opacity-40"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

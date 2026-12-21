@@ -286,7 +286,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
         className="w-full shrink-0 flex items-center justify-center px-3 pt-2 pb-2 relative"
         style={stageVars}
       >
-        <div className="mobile-preview-box relative rounded-lg overflow-hidden border border-white/10 bg-[#090a0d]">
+        <div className="mobile-preview-box stage-frame stage-frame-compact">
           <canvas
             ref={canvasRef}
             data-testid="lyric-preview-canvas"
@@ -306,14 +306,13 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       {/* Lightweight zero-blur radial ambient glow behind canvas */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute w-[78%] h-[74%] rounded-full opacity-25"
+        className="pointer-events-none absolute w-[82%] h-[78%] rounded-full opacity-30"
         style={{
           background: `radial-gradient(circle, ${glowTint} 0%, transparent 68%)`,
         }}
       />
       <div
-        className={`${aspectClass} relative rounded-xl overflow-hidden border border-white/10 ring-1 ring-black/40 bg-[#090a0d] flex items-center justify-center`}
-        style={{ boxShadow: '0 28px 90px -24px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255,255,255,0.04)' }}
+        className={`${aspectClass} stage-frame flex items-center justify-center`}
       >
         <canvas
           ref={canvasRef}

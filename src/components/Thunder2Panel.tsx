@@ -31,7 +31,7 @@ interface Props {
 }
 
 const T2_MAX_CLIPS = 12;
-const select = 'w-full min-w-0 h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]';
+const select = 'w-full min-w-0 h-9 px-2.5 rounded-[10px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-primary)]';
 
 function ClipThumb({ clip }: { clip: OurClip }) {
   const ref = useRef<HTMLCanvasElement>(null);

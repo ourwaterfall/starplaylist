@@ -23,7 +23,7 @@ export const ExportQueueButton: React.FC = () => {
       onClick={() => exportQueue().togglePanel()}
       aria-label={label}
       title={label}
-      className="relative mr-1 sm:mr-2 w-9 h-9 inline-flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
+      className="ui-icon-btn !rounded-full relative mr-0.5 sm:mr-1.5 shrink-0"
     >
       {s.running && (
         <svg className="absolute inset-0 m-auto -rotate-90" width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
@@ -34,7 +34,7 @@ export const ExportQueueButton: React.FC = () => {
       <ListVideo className={`w-[18px] h-[18px] ${s.running ? 'text-[var(--accent)]' : ''}`} />
       {badge > 0 && (
         <span
-          className={`absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full text-[11px] font-semibold leading-4 text-center ${
+          className={`ui-pop absolute top-0 right-0 min-w-4 h-4 px-1 rounded-full text-[11px] font-semibold leading-4 text-center ring-2 ring-[var(--bg-canvas)] ${
             s.pending ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'bg-[var(--success)] text-black'
           }`}
         >

@@ -891,12 +891,17 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="import-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/65 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
     >
-      <div className="w-full max-w-2xl max-h-full overflow-y-auto overscroll-contain studio-scroll rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]">
-        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4 sticky top-0 z-10 bg-[var(--bg-surface)]">
-          <div>
-            <h2 id="import-modal-title" className="text-base font-semibold">
+      <div className="absolute inset-0 ui-scrim" aria-hidden="true" />
+      <div className="ui-dialog ui-dialog-sheet relative w-full max-w-2xl max-h-[92dvh] sm:max-h-full overflow-y-auto overscroll-contain studio-scroll max-sm:!rounded-b-none max-sm:!rounded-t-[1.75rem] text-[var(--text-primary)] pb-[env(safe-area-inset-bottom)]">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-5 border-b border-[var(--border-subtle)] flex items-start justify-between gap-4 sticky top-0 z-10 bg-[color-mix(in_srgb,var(--bg-surface)_92%,transparent)] backdrop-blur-xl">
+          <div className="flex items-start gap-3 min-w-0">
+            <span className="hidden sm:flex w-10 h-10 rounded-xl bg-[var(--accent-soft)] ring-1 ring-[color-mix(in_srgb,var(--accent)_30%,transparent)] text-[var(--accent)] items-center justify-center shrink-0" aria-hidden="true">
+              {showAgentView ? <Sparkles className="w-[18px] h-[18px]" /> : <Upload className="w-[18px] h-[18px]" />}
+            </span>
+            <div className="min-w-0">
+            <h2 id="import-modal-title" className="text-lg font-semibold tracking-[-0.015em]">
               {showAgentView ? 'AI Lyrics Sync Agent' : 'Import Audio or Video'}
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
@@ -906,6 +911,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   : 'Transcribing vocals, verifying lyrics on the web, and aligning word timings.'
                 : 'Video files are automatically converted to audio for AI song detection and synced lyrics.'}
             </p>
+            </div>
           </div>
           <button
             type="button"
@@ -933,9 +939,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 </span>
                 <span className="font-mono-time text-[var(--text-primary)] shrink-0">{progress}%</span>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-raised)] overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-[color-mix(in_srgb,var(--text-primary)_9%,transparent)] overflow-hidden">
                 <div
-                  className="h-full bg-[var(--accent)] transition-all duration-300"
+                  className="h-full rounded-full bg-[linear-gradient(90deg,color-mix(in_srgb,var(--accent)_55%,transparent),var(--accent))] shadow-[0_0_12px_color-mix(in_srgb,var(--accent)_60%,transparent)] transition-[width] duration-500 ease-out"
                   style={{ width: `${progress}%` }}
                 />
               </div>
@@ -946,10 +952,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               {steps.map((step) => (
                 <div
                   key={step.id}
-                  className={`flex items-start gap-2.5 p-3 rounded-lg border transition-colors ${
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border transition-[background-color,border-color] duration-300 ${
                     step.status === 'active'
-                      ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-input)]'
+                      ? 'border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent-soft)]'
+                      : 'border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--text-primary)_2.5%,var(--bg-input))]'
                   }`}
                 >
                   <div className="mt-0.5">{renderStepIcon(step.status)}</div>
@@ -967,7 +973,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
             {/* Completion Summary Banner */}
             {pendingResult && (
-              <div className="p-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-raised)] flex items-center justify-between gap-4">
+              <div className="ui-pop p-4 rounded-xl border border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_8%,var(--bg-surface-raised))] flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-sm font-semibold truncate">
                     {pendingResult.project.title}
@@ -1011,9 +1017,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   </span>
                 </div>
 
-                <div className="h-2 w-full rounded-full bg-[var(--bg-surface-raised)] overflow-hidden">
+                <div className="h-2 w-full rounded-full bg-[color-mix(in_srgb,var(--text-primary)_9%,transparent)] overflow-hidden">
                   <div
-                    className="h-full bg-[var(--accent)] transition-all duration-200"
+                    className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300 ease-out"
                     style={{ width: `${Math.max(wordProgress.progressPct, 3)}%` }}
                   />
                 </div>
@@ -1169,7 +1175,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     type="button"
                     disabled={isOpening}
                     onClick={handleClose}
-                    className="px-4 py-2 text-xs font-medium rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40"
+                    className="ui-btn ui-btn-ghost ui-btn-lg ui-btn-pill"
                   >
                     Discard
                   </button>
@@ -1177,7 +1183,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     type="button"
                     disabled={isOpening}
                     onClick={handleOpenInStudio}
-                    className="px-4 py-2 text-xs font-medium rounded-md bg-[var(--accent)] text-[var(--accent-ink)] hover:opacity-90 disabled:opacity-40 whitespace-nowrap"
+                    className="ui-btn ui-btn-primary ui-btn-lg ui-btn-pill"
                   >
                     {isOpening ? 'Opening…' : 'Open in Studio'}
                   </button>
@@ -1186,7 +1192,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 <button
                   type="button"
                   onClick={handleCancelProcessing}
-                  className="px-4 py-2 text-xs font-medium rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                  className="ui-btn ui-btn-secondary ui-btn-lg ui-btn-pill"
                 >
                   Cancel
                 </button>
@@ -1208,12 +1214,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 handleFilePick(e.dataTransfer.files?.[0]);
               }}
               onClick={() => inputRef.current?.click()}
-              className={`rounded-lg border border-dashed p-6 text-center transition-colors cursor-pointer ${
+              className={`group rounded-2xl border-[1.5px] border-dashed p-6 sm:p-8 text-center transition-[background-color,border-color,transform] duration-200 cursor-pointer ${
                 isDragging
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] scale-[1.01]'
                   : selectedFile
-                    ? 'border-[var(--border-strong)] bg-[var(--bg-input)]'
-                    : 'border-[var(--border-strong)] bg-[var(--bg-input)] hover:border-[var(--text-muted)]'
+                    ? 'border-[color-mix(in_srgb,var(--accent)_45%,transparent)] border-solid bg-[color-mix(in_srgb,var(--accent)_6%,var(--bg-input))]'
+                    : 'border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--text-primary)_2.5%,var(--bg-input))] hover:border-[color-mix(in_srgb,var(--accent)_55%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent)_5%,var(--bg-input))]'
               }`}
             >
               <input
@@ -1224,12 +1230,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 className="hidden"
               />
               {selectedFile ? (
-                <div className="flex items-center justify-center gap-3">
-                  {isVideoFile ? (
-                    <Film className="w-7 h-7 text-[var(--accent)] shrink-0" />
-                  ) : (
-                    <FileAudio className="w-7 h-7 text-[var(--accent)] shrink-0" />
-                  )}
+                <div className="ui-pop flex items-center justify-center gap-3.5">
+                  <span className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                    {isVideoFile ? <Film className="w-6 h-6" /> : <FileAudio className="w-6 h-6" />}
+                  </span>
                   <div className="text-left min-w-0">
                     <div className="text-sm font-medium truncate max-w-[200px] sm:max-w-[340px]">{selectedFile.name}</div>
                     <div className="text-xs text-[var(--text-muted)] tabular-nums">
@@ -1239,9 +1243,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="space-y-2">
-                  <Upload className="w-6 h-6 mx-auto text-[var(--text-secondary)]" />
-                  <div className="text-sm font-medium">Drop your song or music video here</div>
+                <div className="flex flex-col items-center gap-2">
+                  <span className="ui-empty-icon transition-transform duration-300 group-hover:-translate-y-0.5" aria-hidden="true"><Upload className="w-5 h-5" /></span>
+                  <div className="text-[15px] font-semibold">Drop your song or music video here</div>
                   <div className="text-xs text-[var(--text-muted)]">{SUPPORTED_HINT}</div>
                 </div>
               )}
@@ -1250,7 +1254,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             {/* Optional AI guidance */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label htmlFor="hint-title" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                <label htmlFor="hint-title" className="text-xs font-medium text-[var(--text-secondary)] block mb-1.5">
                   Song hint (optional)
                 </label>
                 <input
@@ -1259,11 +1263,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   value={titleHint}
                   onChange={(e) => setTitleHint(e.target.value)}
                   placeholder="Auto-detect"
-                  className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  className="ui-field !h-10 text-[13px]"
                 />
               </div>
               <div>
-                <label htmlFor="hint-artist" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                <label htmlFor="hint-artist" className="text-xs font-medium text-[var(--text-secondary)] block mb-1.5">
                   Artist hint (optional)
                 </label>
                 <input
@@ -1272,11 +1276,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   value={artistHint}
                   onChange={(e) => setArtistHint(e.target.value)}
                   placeholder="Auto-detect"
-                  className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  className="ui-field !h-10 text-[13px]"
                 />
               </div>
               <div>
-                <label htmlFor="hint-lang" className="text-[11px] text-[var(--text-muted)] block mb-1">
+                <label htmlFor="hint-lang" className="text-xs font-medium text-[var(--text-secondary)] block mb-1.5">
                   Language (optional)
                 </label>
                 <input
@@ -1285,13 +1289,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   value={languageHint}
                   onChange={(e) => setLanguageHint(e.target.value)}
                   placeholder="Auto-detect"
-                  className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  className="ui-field !h-10 text-[13px]"
                 />
               </div>
             </div>
 
             <div>
-              <label htmlFor="hint-lyrics" className="text-[11px] text-[var(--text-muted)] block mb-1">
+              <label htmlFor="hint-lyrics" className="text-xs font-medium text-[var(--text-secondary)] block mb-1.5">
                 Paste known lyrics to align (optional — leave blank for full AI transcription)
               </label>
               <textarea
@@ -1300,7 +1304,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 value={existingLyrics}
                 onChange={(e) => setExistingLyrics(e.target.value)}
                 placeholder="Optional: paste exact lyrics and the AI will snap every line and word to the vocal track."
-                className="w-full p-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] resize-none"
+                className="ui-field !p-3 text-[13px] leading-relaxed resize-none"
               />
             </div>
 
@@ -1317,14 +1321,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               <button
                 type="button"
                 onClick={handleClose}
-                className="ui-btn ui-btn-ghost ui-btn-lg"
+                className="ui-btn ui-btn-ghost ui-btn-lg ui-btn-pill"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={!selectedFile}
-                className="ui-btn ui-btn-primary ui-btn-lg disabled:!opacity-40"
+                className="ui-btn ui-btn-primary ui-btn-lg ui-btn-pill disabled:!opacity-40"
               >
                 Transcribe &amp; sync lyrics
               </button>

@@ -153,16 +153,17 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] bg-black/70 sm:p-4 flex items-stretch justify-center"
+      className="fixed inset-0 z-[80] sm:p-4 flex items-stretch justify-center"
       role="dialog"
       aria-modal="true"
       aria-label="Style library"
       data-testid="style-library"
     >
-      <div className="relative w-full max-w-6xl h-full flex flex-col bg-[var(--bg-canvas)] sm:rounded-2xl sm:border sm:border-[var(--border-subtle)] overflow-hidden text-[var(--text-primary)]">
+      <div className="absolute inset-0 ui-scrim" aria-hidden="true" />
+      <div className="ui-dialog ui-dialog-sheet relative w-full max-w-6xl h-full flex flex-col !bg-[var(--bg-canvas)] !bg-none max-sm:!rounded-none max-sm:!border-0 sm:!rounded-[1.5rem] overflow-hidden text-[var(--text-primary)]">
         {/* Header */}
         <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] pt-[max(env(safe-area-inset-top),0px)]">
-          <div className="flex items-center gap-2 px-3 pt-3 pb-2">
+          <div className="flex items-center gap-2 px-3 sm:px-4 pt-3 pb-2">
             <button
               type="button"
               onClick={onClose}
@@ -172,7 +173,7 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
               <X className="w-5 h-5" />
             </button>
             <div className="min-w-0 flex-1">
-              <h2 className="text-[15px] font-semibold leading-tight flex items-center gap-1.5">
+              <h2 className="text-[17px] font-semibold tracking-[-0.015em] leading-tight flex items-center gap-1.5">
                 <Library className="w-4 h-4 text-[var(--accent)]" /> Style library
               </h2>
               <p className="text-[11px] text-[var(--text-muted)] leading-tight mt-0.5">
@@ -184,7 +185,7 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
               onClick={toggleLive}
               aria-pressed={live}
               title={live ? 'The card in the middle plays' : 'Still thumbnails (fastest)'}
-              className={`h-8 px-2.5 shrink-0 rounded-full border text-[11px] font-medium flex items-center gap-1.5 ${
+              className={`h-9 px-3 shrink-0 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition-colors ${
                 live
                   ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-soft)]'
                   : 'border-[var(--border-subtle)] text-[var(--text-secondary)] bg-[var(--bg-input)]'
@@ -194,20 +195,20 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
               {live ? 'Live' : 'Still'}
             </button>
           </div>
-          <div className="px-3 pb-2">
+          <div className="px-3 sm:px-4 pb-2">
             <label className="relative block">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+              <Search className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
               <input
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search styles (glow, serif, clips, poster…)"
                 aria-label="Search styles"
-                className="w-full h-9 pl-8 pr-3 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] outline-none"
+                className="w-full h-10 pl-9 pr-3 rounded-full bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
               />
             </label>
           </div>
-          <div className="flex gap-1.5 overflow-x-auto px-3 pb-2.5 studio-scroll" role="tablist" aria-label="Style families">
+          <div className="flex gap-1.5 overflow-x-auto px-3 sm:px-4 pb-3 no-scrollbar" role="tablist" aria-label="Style families">
             <FamilyChip label="All" count={items.length} active={family === 'all'} onClick={() => setFamily('all')} />
             {STYLE_FAMILIES.map((f) => (
               <FamilyChip
@@ -290,10 +291,10 @@ const FamilyChip: React.FC<{ label: string; count: number; active: boolean; onCl
     role="tab"
     aria-selected={active}
     onClick={onClick}
-    className={`h-7 px-3 shrink-0 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition-colors ${
+    className={`h-8 px-3.5 shrink-0 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition-[background-color,border-color,color] duration-200 ${
       active
-        ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-ink)]'
-        : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+        ? 'bg-[var(--text-primary)] border-transparent text-[var(--bg-canvas)]'
+        : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
     }`}
   >
     {label}
@@ -314,8 +315,8 @@ const StyleCard: React.FC<{
   const full = () => onFull(item.id);
   return (
     <article
-      className={`rounded-xl border overflow-hidden bg-[var(--bg-surface)] flex flex-col ${
-        active ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40' : 'border-[var(--border-subtle)]'
+      className={`rounded-2xl border overflow-hidden bg-[var(--bg-surface)] shadow-[var(--hl)] flex flex-col transition-[border-color] duration-200 ${
+        active ? 'border-[color-mix(in_srgb,var(--accent)_60%,transparent)] ring-[3px] ring-[var(--accent-soft)]' : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
       }`}
       data-testid={`library-card-${item.id}`}
       data-card-id={item.id}
@@ -346,34 +347,34 @@ const StyleCard: React.FC<{
             />
           </span>
         )}
-        <span className="absolute left-2 top-2 h-5 px-1.5 rounded bg-black/60 text-white/85 text-[11px] font-medium flex items-center">
+        <span className="absolute left-2.5 top-2.5 h-6 px-2 rounded-full bg-black/55 ring-1 ring-white/10 text-white/90 text-[11px] font-medium flex items-center">
           {item.aspectRatio}
         </span>
         {active && (
-          <span className="absolute right-2 top-2 h-5 px-1.5 rounded bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-semibold flex items-center gap-1">
+          <span className="absolute right-2.5 top-2.5 h-6 px-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-semibold flex items-center gap-1 shadow-[var(--accent-glow)]">
             <Check className="w-3 h-3" /> In use
           </span>
         )}
-        <span className="absolute right-2 bottom-2 w-8 h-8 rounded-full bg-black/55 text-white flex items-center justify-center opacity-90 group-hover:bg-black/75">
+        <span className="absolute right-2.5 bottom-2.5 w-10 h-10 rounded-full bg-black/55 ring-1 ring-white/15 text-white flex items-center justify-center opacity-90 transition-transform duration-200 group-hover:scale-110 group-hover:bg-black/75">
           <Play className="w-3.5 h-3.5 ml-0.5" />
         </span>
       </button>
-      <div className="p-3 flex flex-col gap-1.5 flex-1">
+      <div className="p-3.5 flex flex-col gap-1.5 flex-1">
         <div className="flex items-center gap-2 min-w-0">
           <span
-            className="w-5 h-5 rounded shrink-0 border border-black/20"
+            className="w-5 h-5 rounded-md shrink-0 ring-1 ring-inset ring-white/15"
             style={{ background: `linear-gradient(135deg, ${item.preset.swatchBg} 50%, ${item.preset.swatchFg} 50%)` }}
             aria-hidden="true"
           />
           <h4 className="text-[14px] font-semibold truncate">{item.label}</h4>
-          <span className="ml-auto shrink-0 text-[11px] font-medium px-1.5 h-5 rounded-full flex items-center border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+          <span className="ml-auto shrink-0 text-[11px] font-medium px-2 h-5 rounded-full flex items-center bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] text-[var(--text-secondary)]">
             {item.family.name} · {item.version}
           </span>
         </div>
         <p className="text-[12px] leading-snug text-[var(--text-secondary)]">{item.description}</p>
         <div className="flex flex-wrap gap-1 pt-0.5">
           {item.tags.map((t) => (
-            <span key={t} className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-input)] text-[var(--text-muted)]">
+            <span key={t} className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--bg-input)] ring-1 ring-[var(--border-subtle)] text-[var(--text-muted)]">
               {t}
             </span>
           ))}
@@ -382,7 +383,7 @@ const StyleCard: React.FC<{
           <button
             type="button"
             onClick={full}
-            className="flex-1 h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-input)] text-[12px] font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 hover:border-[var(--accent)]"
+            className="ui-btn ui-btn-secondary ui-btn-pill flex-1 !h-10 !text-[12px]"
           >
             <Play className="w-3.5 h-3.5" /> Full example
           </button>
@@ -391,10 +392,10 @@ const StyleCard: React.FC<{
             onClick={() => onUse(item.id)}
             disabled={active}
             data-testid={`library-use-${item.id}`}
-            className={`flex-1 h-9 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1.5 ${
+            className={`ui-btn ui-btn-pill flex-1 !h-10 !text-[12px] ${
               active
-                ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/50 cursor-default'
-                : 'bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-hover)]'
+                ? 'bg-[var(--accent-soft)] !text-[var(--accent)] !border-[color-mix(in_srgb,var(--accent)_45%,transparent)] cursor-default !opacity-100'
+                : 'ui-btn-primary'
             }`}
           >
             {active ? <Check className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
@@ -479,7 +480,7 @@ const FullExample: React.FC<{ item: StyleLibraryItem; active: boolean; onBack: (
             onClick={() => setPaused((p) => !p)}
             aria-label={paused ? 'Play example' : 'Pause example'}
             data-testid="full-example-toggle"
-            className="w-11 h-11 shrink-0 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] flex items-center justify-center"
+            className="play-btn w-12 h-12 shrink-0"
           >
             {paused ? <Play className="w-5 h-5 ml-0.5" /> : <Pause className="w-5 h-5" />}
           </button>
@@ -492,7 +493,7 @@ const FullExample: React.FC<{ item: StyleLibraryItem; active: boolean; onBack: (
               value={Math.min(time, example.durationSec)}
               onChange={(e) => doSeek(Number(e.target.value))}
               aria-label="Example position"
-              className="w-full accent-[var(--accent)]"
+              className="w-full studio-slider"
             />
             <div className="flex justify-between text-xs text-[var(--text-muted)] tabular-nums">
               <span>{fmt(time)}</span>
@@ -504,7 +505,7 @@ const FullExample: React.FC<{ item: StyleLibraryItem; active: boolean; onBack: (
 
       {/* Example lyric sheet */}
       <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-4 py-3">
-        <div className="text-xs uppercase tracking-[0.14em] text-[var(--text-muted)] mb-1">Example lyrics</div>
+        <div className="ui-eyebrow mb-1">Example lyrics</div>
         <div className="text-[13px] font-semibold mb-2">
           “{example.example.title}” <span className="font-normal text-[var(--text-muted)]">· written for this example</span>
         </div>
@@ -534,10 +535,10 @@ const FullExample: React.FC<{ item: StyleLibraryItem; active: boolean; onBack: (
           type="button"
           onClick={onUse}
           disabled={active}
-          className={`w-full h-11 rounded-xl text-[14px] font-semibold flex items-center justify-center gap-2 ${
+          className={`ui-btn ui-btn-lg ui-btn-pill w-full !h-12 !text-[14px] ${
             active
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/50'
-              : 'bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-hover)]'
+              ? 'bg-[var(--accent-soft)] !text-[var(--accent)] !border-[color-mix(in_srgb,var(--accent)_45%,transparent)] !opacity-100'
+              : 'ui-btn-primary'
           }`}
         >
           {active ? <Check className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}

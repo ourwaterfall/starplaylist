@@ -653,7 +653,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         </div>
                         <div data-testid="fractal-ridges-advanced">
                           <div className="space-y-2">
-                        <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Ridges blend">
+                        <div className="grid grid-cols-3 gap-1 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Ridges blend">
                           {(ridgeLinesUi ? (['normal', 'difference', 'screen', 'add', 'overlay', 'soft-light'] as const) : (['contrast', 'overlay', 'screen', 'add', 'soft-light', 'normal', 'difference'] as const)).map((b) => {
                             // the ilham line styles: 'normal' also stands for the saved 'contrast' blend (lines painted as they are)
                             const on = fx.fractal.blend === b || (ridgeLinesUi && b === 'normal' && fx.fractal.blend === 'contrast');
@@ -664,7 +664,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 role="radio"
                                 aria-checked={on}
                                 onClick={() => setFractal({ blend: b })}
-                                className={`h-7 text-[11px] rounded capitalize ${on ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                                className={`h-7 text-[11px] rounded capitalize ${on ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]' : 'text-[var(--text-muted)] border border-transparent'}`}
                               >
                                 {b === 'contrast' ? 'auto' : b}
                               </button>
@@ -797,7 +797,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const finisherControls = (
               <div className="space-y-1" data-testid="word-finisher">
                 <span className="text-[11px] text-[var(--text-muted)] block">Word finisher</span>
-                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Word finisher">
+                <div className="grid grid-cols-3 gap-1 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Word finisher">
                   {([
                     { id: 'none' as const, label: 'None' },
                     { id: 'typing' as const, label: 'By syllable' },
@@ -809,7 +809,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       role="radio"
                       aria-checked={finisher.mode === o.id}
                       onClick={() => onUpdateStyle({ finisher: { ...finisher, mode: o.id } })}
-                      className={`h-9 text-[11px] font-medium rounded ${finisher.mode === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                      className={`h-9 text-[11px] font-medium rounded-[7px] transition-[background-color,color,border-color] duration-200 ${finisher.mode === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]' : 'text-[var(--text-muted)] border border-transparent'}`}
                     >
                       {o.label}
                     </button>
@@ -868,15 +868,19 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   return (
     <aside
       aria-label="Lyrics and video styling inspector"
-      className={`w-full lg:w-[356px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col min-h-0 ${className}`}
+      className={`w-full lg:w-[368px] xl:w-[396px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col min-h-0 ${className}`}
     >
       {/* Tab bar */}
       <div
         role="tablist"
         aria-label="Inspector sections"
-        className="inspector-tabs h-14 px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center shrink-0"
+        className="inspector-tabs h-[60px] px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center shrink-0"
       >
-        <div className="ui-seg w-full h-10">
+        <div
+          className="ui-seg ui-seg-ind w-full h-10"
+          style={{ '--seg-n': TABS.length, '--seg-i': Math.max(0, TABS.findIndex((t) => t.id === activeTab)) } as React.CSSProperties}
+        >
+        <span className="ui-seg-puck" aria-hidden="true" />
         {TABS.map((tab) => {
           const isActive = activeTab === tab.id;
           return (
@@ -893,7 +897,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 const i = TABS.findIndex((t) => t.id === activeTab);
                 const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
                 onTabChange(next.id);
-                (e.currentTarget.parentElement?.children[TABS.indexOf(next)] as HTMLElement | undefined)?.focus();
+                (e.currentTarget.parentElement?.querySelectorAll('button')[TABS.indexOf(next)] as HTMLElement | undefined)?.focus();
               }}
               className="whitespace-nowrap !text-sm"
             >
@@ -914,7 +918,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => onAddLine(getCurrentTime())}
-                  className="lyr-tool inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md bg-[var(--bg-surface-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                  className="lyr-tool inline-flex items-center gap-1.5 pl-2 pr-3 py-1 text-xs font-semibold rounded-full bg-[var(--bg-surface-raised)] border border-[var(--border-strong)] shadow-[var(--hl)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add line
@@ -923,7 +927,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   type="button"
                   onClick={() => onShiftAll(-0.2)}
                   title="Shift all lines 0.2s earlier"
-                  className="lyr-tool px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
+                  className="lyr-tool px-2.5 py-1 text-[11px] font-mono-time rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
                 >
                   -0.2s
                 </button>
@@ -931,7 +935,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   type="button"
                   onClick={() => onShiftAll(0.2)}
                   title="Shift all lines 0.2s later"
-                  className="lyr-tool px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
+                  className="lyr-tool px-2.5 py-1 text-[11px] font-mono-time rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
                 >
                   +0.2s
                 </button>
@@ -942,7 +946,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     type="button"
                     onClick={onClearAllLines}
                     title="Remove all lyrics"
-                    className="lyr-tool px-1.5 py-1 text-xs font-medium rounded-md text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                    className="lyr-tool px-2.5 py-1 text-xs font-medium rounded-full text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] whitespace-nowrap shrink-0"
                   >
                     Clear
                   </button>
@@ -952,7 +956,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   disabled={isRefining || !hasLocalMedia || project.lyrics.length === 0}
                   onClick={onRefineWithAi}
                   title={`Re-time every word with AI against the uploaded audio (${syncSettings.quality === 'precise' ? 'Precise' : 'Fast'} — change in Track › Timing & sync)`}
-                  className="lyr-tool inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium rounded-md text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                  className="lyr-tool inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefining ? 'animate-spin' : ''}`} />
                   {isRefining ? 'Syncing…' : 'Re-sync'}
@@ -975,9 +979,10 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {project.lyrics.length === 0 ? (
-              <div className="py-12 px-4 text-center space-y-3">
-                <p className="text-sm font-medium text-[var(--text-primary)]">No lyrics yet</p>
-                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              <div className="ui-empty ui-fade">
+                <span className="ui-empty-icon" aria-hidden="true"><Upload className="w-5 h-5" /></span>
+                <p className="text-[15px] font-semibold text-[var(--text-primary)]">No lyrics yet</p>
+                <p className="text-xs text-[var(--text-muted)] leading-relaxed max-w-[30ch] mb-2">
                   Upload audio or video to generate word-synced lyrics, or add lines manually.
                 </p>
                 <button
@@ -990,7 +995,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </button>
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2 ui-stagger">
                 {project.lyrics.map((line, idx) => {
                   const isSelected = line.id === selectedLineId;
                   const isBig = idx % 2 === 1;
@@ -1000,15 +1005,18 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     <div
                       key={line.id}
                       onClick={() => onSelectLine(line.id, true)}
-                      className={`p-2.5 rounded-lg border transition-colors ${
+                      className={`lyric-card relative pl-3.5 pr-2 py-2.5 rounded-xl border overflow-hidden ${
                         isSelected
-                          ? 'bg-[var(--bg-surface-raised)] border-[var(--accent)]'
+                          ? 'bg-[var(--bg-surface-raised)] border-[color-mix(in_srgb,var(--accent)_55%,transparent)] shadow-[0_0_0_3px_var(--accent-soft),var(--shadow-sm)]'
                           : isNow
-                            ? 'bg-[var(--accent-soft)] border-[var(--border-strong)]'
-                            : 'bg-[var(--bg-input)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                            ? 'bg-[var(--accent-soft)] border-[color-mix(in_srgb,var(--accent)_25%,transparent)]'
+                            : 'bg-[color-mix(in_srgb,var(--text-primary)_2.5%,var(--bg-surface))] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                      {(isSelected || isNow) && (
+                        <span aria-hidden="true" className={`absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full ${isSelected ? 'bg-[var(--accent)]' : 'bg-[color-mix(in_srgb,var(--accent)_60%,transparent)]'}`} />
+                      )}
+                      <div className="flex items-center justify-between gap-2 mb-1">
                         <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] min-w-0">
                           <span className="font-mono-time text-[var(--text-secondary)] shrink-0">
                             {formatTimecode(line.start, true)}
@@ -1016,7 +1024,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           <span aria-hidden="true">→</span>
                           <span className="font-mono-time shrink-0">{formatTimecode(line.end, true)}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="truncate text-[11px] uppercase tracking-wider">
+                          <span className={`truncate text-[11px] font-semibold uppercase tracking-[0.08em] px-1.5 rounded-full ${isBig ? 'text-[var(--accent)] bg-[var(--accent-soft)]' : 'text-[var(--text-muted)] bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)]'}`}>
                             {isBig ? 'Big' : 'Verse'}
                           </span>
                         </div>
@@ -1026,9 +1034,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             aria-label={`Split line ${idx + 1}`}
                             title="Split line"
                             onClick={() => onSplitLine(line.id)}
-                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                            className="line-act w-8 h-8 inline-flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[color-mix(in_srgb,var(--text-primary)_8%,transparent)] transition-colors"
                           >
-                            <Scissors className="w-3 h-3" />
+                            <Scissors className="w-3.5 h-3.5" />
                           </button>
                           {idx < project.lyrics.length - 1 && (
                             <button
@@ -1036,9 +1044,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                               aria-label={`Merge line ${idx + 1} with next`}
                               title="Merge with next"
                               onClick={() => onMergeWithNext(line.id)}
-                              className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                              className="line-act w-8 h-8 inline-flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[color-mix(in_srgb,var(--text-primary)_8%,transparent)] transition-colors"
                             >
-                              <Merge className="w-3 h-3" />
+                              <Merge className="w-3.5 h-3.5" />
                             </button>
                           )}
                           <button
@@ -1046,9 +1054,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             aria-label={`Delete line ${idx + 1}`}
                             title="Delete line"
                             onClick={() => onDeleteLine(line.id)}
-                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)]"
+                            className="line-act w-8 h-8 inline-flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] transition-colors"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
@@ -1073,7 +1081,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       {isSelected && (
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className="mt-2 pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]"
+                          className="ui-fade mt-2 pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[12px]"
                         >
                           <div className="flex items-center gap-1">
                             <button
@@ -1086,7 +1094,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 });
                                 onCommitHistory();
                               }}
-                              className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              className="line-act h-8 px-3 rounded-full bg-[var(--bg-input)] border border-[var(--border-subtle)] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
                             >
                               Set In
                             </button>
@@ -1100,7 +1108,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 });
                                 onCommitHistory();
                               }}
-                              className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              className="line-act h-8 px-3 rounded-full bg-[var(--bg-input)] border border-[var(--border-subtle)] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
                             >
                               Set Out
                             </button>
@@ -1119,7 +1127,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 });
                                 onCommitHistory();
                               }}
-                              className="p-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              className="line-act w-8 h-8 inline-flex items-center justify-center rounded-full bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
                             >
                               <Minus className="w-3 h-3" />
                             </button>
@@ -1137,7 +1145,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 });
                                 onCommitHistory();
                               }}
-                              className="p-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              className="line-act w-8 h-8 inline-flex items-center justify-center rounded-full bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
                             >
                               <Plus className="w-3 h-3" />
                             </button>
@@ -1158,8 +1166,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {/* 0. Video Style Presets (each switches all style settings) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-medium text-[var(--text-secondary)]">Video style</h3>
-                <span className="text-xs text-[var(--text-muted)]">Each style keeps its own settings</span>
+                <h3 className="ui-eyebrow">Video style</h3>
+                <span className="text-[11px] text-[var(--text-muted)]">Each style keeps its own settings</span>
               </div>
               <GroupedStylePicker activeId={style.animationStyle || 'kinetic-flip'} onSwitchStyle={onSwitchStyle} />
               {confirmResetStyle ? (
@@ -1170,14 +1178,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       setConfirmResetStyle(false);
                       onResetStyle();
                     }}
-                    className="flex-1 h-8 rounded-md bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-[11px] font-medium text-[var(--danger)]"
+                    className="ui-fade flex-1 h-9 rounded-full bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-[12px] font-semibold text-[var(--danger)] hover:bg-[var(--danger)]/22 transition-colors"
                   >
                     Confirm reset
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmResetStyle(false)}
-                    className="h-8 px-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)]"
+                    className="ui-fade h-9 px-4 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)] text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   >
                     Cancel
                   </button>
@@ -1186,7 +1194,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setConfirmResetStyle(true)}
-                  className="w-full h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] flex items-center justify-center gap-1.5"
+                  className="w-full h-9 rounded-full border border-dashed border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-solid hover:bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] transition-colors flex items-center justify-center gap-1.5"
                 >
                   <RefreshCw className="w-3 h-3" /> Reset this style
                 </button>
@@ -1258,17 +1266,19 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               )}
 
               {stylePresets.length > 0 && (
-                <div role="tablist" aria-label="Filter saved presets" className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div
+                  role="tablist"
+                  aria-label="Filter saved presets"
+                  className="ui-seg ui-seg-ind !flex w-full !rounded-[10px]"
+                  style={{ '--seg-n': 2, '--seg-i': presetFilter === 'all' ? 0 : 1 } as React.CSSProperties}
+                >
+                  <span className="ui-seg-puck !rounded-[7px]" aria-hidden="true" />
                   <button
                     type="button"
                     role="tab"
                     aria-selected={presetFilter === 'all'}
                     onClick={() => setPresetFilter('all')}
-                    className={`h-7 text-[11px] font-medium rounded transition-colors ${
-                      presetFilter === 'all'
-                        ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-                    }`}
+                    className="h-8 !text-[11px] !rounded-[7px]"
                   >
                     All styles ({stylePresets.length})
                   </button>
@@ -1277,11 +1287,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     role="tab"
                     aria-selected={presetFilter === 'current'}
                     onClick={() => setPresetFilter('current')}
-                    className={`h-7 text-[11px] font-medium rounded transition-colors ${
-                      presetFilter === 'current'
-                        ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-                    }`}
+                    className="h-8 !text-[11px] !rounded-[7px]"
                   >
                     This style ({stylePresets.filter((p) => p.styleId === (style.animationStyle || 'kinetic-flip')).length})
                   </button>
@@ -1647,7 +1653,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           role="radio"
                           aria-checked={riri.spinDirection === o.id}
                           onClick={() => setRiri({ spinDirection: o.id })}
-                          className={`h-8 text-[11px] font-medium rounded ${riri.spinDirection === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                          className={`h-8 text-[11px] font-medium rounded-[7px] transition-[background-color,color,border-color] duration-200 ${riri.spinDirection === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]' : 'text-[var(--text-muted)] border border-transparent'}`}
                         >
                           {o.label}
                         </button>
@@ -1786,7 +1792,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       <div className="space-y-1.5" data-testid="text-colors-editor">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] text-[var(--text-muted)]">Text colours (cycle through)</span>
-                          <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Colour order">
+                          <div className="grid grid-cols-2 gap-0.5 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Colour order">
                             {(['order', 'random'] as const).map((m) => (
                               <button
                                 key={m}
@@ -1794,7 +1800,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 role="radio"
                                 aria-checked={fx.colorOrder === m}
                                 onClick={() => setFx({ colorOrder: m })}
-                                className={`h-6 px-2 text-xs rounded ${fx.colorOrder === m ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                                className={`h-6 px-2 text-xs rounded ${fx.colorOrder === m ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]' : 'text-[var(--text-muted)] border border-transparent'}`}
                               >
                                 {m === 'order' ? 'In order' : 'Random'}
                               </button>
@@ -2034,7 +2040,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             onClick={() => onRemovePhoto(id)}
                             className="w-6 h-6 text-white flex items-center justify-center"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
@@ -2077,7 +2083,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 {isStandard && (
 <PSection group="effects" title="Auto-invert" order={50} testId="auto-invert-section">
               <ToggleSection label="Auto-invert colors" checked={autoInvertOn} onChange={(v) => onUpdateStyle({ autoInvertEnabled: v })}>
-                <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div className="grid grid-cols-2 gap-1 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]">
                   {(
                     [
                       { id: 'word' as const, label: 'Per Word' },
@@ -2091,9 +2097,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         type="button"
                         aria-pressed={active}
                         onClick={() => onUpdateStyle({ invertMode: mode.id })}
-                        className={`h-8 text-xs font-medium rounded transition-colors ${
+                        className={`h-8 text-xs font-medium rounded-[7px] transition-colors duration-200 ${
                           active
-                            ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60'
+                            ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]'
                             : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent'
                         }`}
                       >
@@ -2264,7 +2270,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               {isRiri && (
                 <div className="space-y-1" data-testid="riri-reveal">
                   <span className="text-[11px] text-[var(--text-muted)] block">Lyric reveal</span>
-                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Lyric reveal">
+                  <div className="grid grid-cols-2 gap-1 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Lyric reveal">
                     {([
                       { id: 'fade' as const, label: 'Fade in' },
                       { id: 'type' as const, label: 'Word type' },
@@ -2275,7 +2281,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         role="radio"
                         aria-checked={riri.reveal === o.id}
                         onClick={() => setRiri({ reveal: o.id })}
-                        className={`h-9 text-xs font-medium rounded ${riri.reveal === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                        className={`h-9 text-xs font-medium rounded-[7px] transition-[background-color,color,border-color] duration-200 ${riri.reveal === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]' : 'text-[var(--text-muted)] border border-transparent'}`}
                       >
                         {o.label}
                       </button>
@@ -2699,7 +2705,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 <div className="space-y-2.5" data-testid="riri-watermark">
                   <div className="space-y-1">
                     <span className="text-[11px] text-[var(--text-muted)] block">Where</span>
-                    <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Watermark placement">
+                    <div className="grid grid-cols-3 gap-1 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Watermark placement">
                       {(
                         [
                           { id: 'player' as const, label: 'By the CD' },
@@ -2716,7 +2722,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             setRiri({ wmPlace: o.id });
                             if (wmPosition !== 'player-right') onUpdateStyle({ watermarkPosition: 'player-right' });
                           }}
-                          className={`h-8 text-[11px] font-medium rounded ${riri.wmPlace === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                          className={`h-8 text-[11px] font-medium rounded-[7px] transition-[background-color,color,border-color] duration-200 ${riri.wmPlace === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]' : 'text-[var(--text-muted)] border border-transparent'}`}
                         >
                           {o.label}
                         </button>
@@ -2760,7 +2766,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         <MiniSlider label="Every" aria="Watermark every N lyric lines" value={riri.wmEvery} min={1} max={6} unit={riri.wmEvery === 1 ? ' line' : ' lines'} onChange={(v) => setRiri({ wmEvery: v })} />
                         <MiniSlider label="From line" aria="Watermark first lyric line" value={riri.wmStart + 1} min={1} max={6} onChange={(v) => setRiri({ wmStart: v - 1 })} />
                       </div>
-                      <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Watermark animation on the lyrics">
+                      <div className="grid grid-cols-2 gap-1 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Watermark animation on the lyrics">
                         {(
                           [
                             { id: 'type' as const, label: 'Typing' },
@@ -2773,7 +2779,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             role="radio"
                             aria-checked={riri.wmAnim === o.id}
                             onClick={() => setRiri({ wmAnim: o.id })}
-                            className={`h-8 text-[11px] font-medium rounded ${riri.wmAnim === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                            className={`h-8 text-[11px] font-medium rounded-[7px] transition-[background-color,color,border-color] duration-200 ${riri.wmAnim === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]' : 'text-[var(--text-muted)] border border-transparent'}`}
                           >
                             {o.label}
                           </button>
@@ -3002,7 +3008,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   const activeWarpPresetId = findMatchingFractalWarpPresetId(style);
                   return (
                     <div className="flex items-center gap-1">
-                      <div className="flex-1 grid grid-cols-4 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                      <div className="flex-1 grid grid-cols-4 gap-1 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]">
                         {QUICK_FRACTAL_WARP_PRESETS.map((preset) => {
                           const isSelected = activeWarpPresetId === preset.id;
                           return (
@@ -3011,9 +3017,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                               type="button"
                               aria-pressed={isSelected}
                               onClick={() => onUpdateStyle(preset.patch)}
-                              className={`h-7 text-[11px] font-medium rounded transition-colors ${
+                              className={`h-7 text-[11px] font-medium rounded-[7px] transition-colors duration-200 ${
                                 isSelected
-                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60'
+                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]'
                                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] border border-transparent'
                               }`}
                             >
@@ -3249,7 +3255,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         <span className="font-mono-time text-[var(--text-secondary)]">{warpOctaves}</span>
                       </div>
                       <div
-                        className="grid grid-cols-9 gap-0.5 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]"
+                        className="grid grid-cols-9 gap-0.5 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]"
                         role="group"
                         aria-label="Fractal warp octaves"
                       >
@@ -3263,7 +3269,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                               onClick={() => onUpdateStyle({ fractalWarpOctaves: oct })}
                               className={`h-6 text-[11px] font-mono-time rounded transition-colors ${
                                 active
-                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60'
+                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]'
                                   : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent'
                               }`}
                             >
@@ -3420,7 +3426,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] text-[var(--text-muted)]">Glow color</span>
-                      <div className="flex p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                      <div className="flex p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]">
                         {(['original', 'custom'] as const).map((mode) => (
                           <button
                             key={mode}
@@ -3429,7 +3435,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             onClick={() => updateDeepGlow({ colorMode: mode })}
                             className={`px-2 py-0.5 text-xs font-medium rounded capitalize transition-colors ${
                               deepGlow.colorMode === mode
-                                ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60'
+                                ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]'
                                 : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent'
                             }`}
                           >
@@ -3648,7 +3654,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   <span className="font-medium text-[var(--text-secondary)]">Sync quality</span>
                   <span className="text-[11px] text-[var(--text-muted)]">used by import & Re-sync</span>
                 </div>
-                <div role="radiogroup" aria-label="Sync quality" className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+                <div role="radiogroup" aria-label="Sync quality" className="grid grid-cols-2 gap-1 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]">
                   {(['fast', 'precise'] as const).map((q) => (
                     <button
                       key={q}
@@ -3656,7 +3662,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       role="radio"
                       aria-checked={syncSettings.quality === q}
                       onClick={() => updateSyncSettings({ quality: q })}
-                      className={`h-7 text-xs font-medium rounded transition-colors ${
+                      className={`h-7 text-xs font-medium rounded-[7px] transition-colors duration-200 ${
                         syncSettings.quality === q
                           ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
                           : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
