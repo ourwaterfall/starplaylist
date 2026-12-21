@@ -199,7 +199,9 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
     if (k <= 0.003) return;
     // the sprite is anchored at the word's left edge (sp.ox), so a shorter finisher text ("per-")
     // sits in the finished word's slot and nothing around it moves
-    const sp = sprite(text, box.px, stack, color, scale, weight);
+    // tilted: the near side is magnified by the perspective, so the word bitmap is rasterised
+    // sharper (up to 1.5x) instead of being stretched soft
+    const sp = sprite(text, box.px, stack, color, flat ? scale : scale * Math.min(1.5, 1 + Math.abs(tilt.yaw) * 1.4), weight);
     if (!sp) return;
     // words land in place at full size (no slide / settle); only the camera moves
     const z = 1;
@@ -213,8 +215,8 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
     const zw = lw * z;
     const zh = lh * z;
     // vertical strips, each with its own affine, so the word follows the perspective (near side bigger)
-    // narrow strips (~8 px on screen) so the perspective reads as one smooth surface, not facets
-    const n = flat ? 1 : Math.min(96, Math.max(4, Math.ceil((zw * scale) / 8)));
+    // narrow strips (~4 px on screen) so the perspective reads as one smooth surface, not facets
+    const n = flat ? 1 : Math.min(160, Math.max(4, Math.ceil((zw * scale) / 4)));
     const strips = (shift: number) => {
       for (let i = 0; i < n; i++) {
         // each strip reaches 1.5 source px past both its edges, so neighbours overlap where their
