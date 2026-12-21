@@ -49,8 +49,10 @@ export interface RainSettings {
   tilde: boolean;
   /** Glitch frames (0-100). */
   glitch: number;
-  /** Chance (0-100) a small-line word lands in a growing circle. */
+  /** Chance (0-100) a small-line word starts a growing circle (it keeps growing over the next words). */
   circles: number;
+  /** Chance (0-100) the last word of a longer line goes giant (always when it is held). */
+  giantTail: number;
   /** Chance (0-100) a giant word fills syllable by syllable (sung part solid, the rest outlined). */
   outline: number;
   /** Held giant words stretch their last letter in a scrolling band. */
@@ -68,7 +70,7 @@ export interface RainSettings {
   seed: number;
 }
 
-export const RAIN_VERSION = 1;
+export const RAIN_VERSION = 2;
 
 export const RAIN_DEFAULTS: RainSettings = {
   v: RAIN_VERSION,
@@ -81,13 +83,14 @@ export const RAIN_DEFAULTS: RainSettings = {
   bigMaxWords: 2,
   tilde: true,
   glitch: 100,
-  circles: 30,
+  circles: 18,
+  giantTail: 55,
   outline: 30,
   stretch: true,
   notes: true,
   ring: true,
   glow: 55,
-  vignette: 40,
+  vignette: 22,
   wmText: '@rainnlyricsss',
   wmChance: 30,
   seed: 11,
@@ -101,6 +104,8 @@ const hex = (v: unknown, d: string) => (typeof v === 'string' && HEX.test(v) ? v
 export function rainSettings(style: Pick<LyricStyleConfig, 'rain'> | null | undefined): RainSettings {
   const r = ((style && (style as { rain?: Partial<RainSettings> }).rain) || {}) as Partial<RainSettings> & Record<string, unknown>;
   const D = RAIN_DEFAULTS;
+  // v1 saves get the reworked look (fewer circles that keep growing, softer vignette)
+  const v1 = !(typeof r.v === 'number' && r.v >= 2);
   const palette = typeof r.palette === 'string' && (r.palette === 'custom' || RAIN_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
   return {
     v: RAIN_VERSION,
@@ -113,13 +118,14 @@ export function rainSettings(style: Pick<LyricStyleConfig, 'rain'> | null | unde
     bigMaxWords: Math.round(num(r.bigMaxWords, 0, 8, D.bigMaxWords)),
     tilde: bool(r.tilde, D.tilde),
     glitch: num(r.glitch, 0, 100, D.glitch),
-    circles: num(r.circles, 0, 100, D.circles),
+    circles: v1 ? D.circles : num(r.circles, 0, 100, D.circles),
+    giantTail: num(r.giantTail, 0, 100, D.giantTail),
     outline: num(r.outline, 0, 100, D.outline),
     stretch: bool(r.stretch, D.stretch),
     notes: bool(r.notes, D.notes),
     ring: bool(r.ring, D.ring),
     glow: num(r.glow, 0, 100, D.glow),
-    vignette: num(r.vignette, 0, 100, D.vignette),
+    vignette: v1 ? D.vignette : num(r.vignette, 0, 100, D.vignette),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
     wmChance: num(r.wmChance, 0, 100, D.wmChance),
     seed: Math.round(num(r.seed, 0, 1e6, D.seed)),
@@ -161,8 +167,10 @@ export interface RainScreen {
   word: number;
   /** Background is the light colour. */
   light: boolean;
-  /** Lands inside a growing circle of this screen's colour over the last screen's colour. */
+  /** Inside a growing circle of this screen's colour over the other colour. */
   circle: boolean;
+  /** When that circle started growing (it carries on across the next words of the line). */
+  circleStart?: number;
   /** Giant word: fill syllable by syllable. */
   outline: boolean;
   /** Giant word: held long enough to stretch its last letter in a band. */
@@ -183,6 +191,10 @@ export const RAIN_RING_MIN = 2.6;
 export const RAIN_GAP_FLIP = 0.9;
 /** A giant word held this long stretches its last letter. */
 export const RAIN_STRETCH_MIN = 1.5;
+/** A circle keeps growing over the words that follow for this long. */
+export const RAIN_CIRCLE_SPAN = 1.9;
+/** A line's last word goes giant when held at least this long. */
+export const RAIN_TAIL_HELD = 0.55;
 
 function isShout(text: string): boolean {
   const letters = text.replace(/[^A-Za-z]/g, '');
@@ -226,22 +238,30 @@ export function buildRainPlan(lines: LyricLine[], s: RainSettings, durationSec =
     const big = rainLineIsBig(words, l.text || '', s);
     const nextStart = valid[n + 1]?.words[0].start ?? Math.max(l.end, words[words.length - 1].end) + 1.2;
     const lineEnd = Math.min(nextStart, Math.max(l.end, words[words.length - 1].end) + 0.5);
+    let circleStart = -1;
     for (let k = 0; k < words.length; k++) {
       const w = words[k];
       const end = k + 1 < words.length ? words[k + 1].start : lineEnd;
       if (end - w.start < 0.02) continue;
       const h = (salt: number) => rainHash(s.seed, i * 53 + k, salt);
-      if (big) {
-        const letters = w.text.replace(/[^A-Za-z0-9]/g, '');
-        const held = w.end - w.start;
+      const letters = w.text.replace(/[^A-Za-z0-9]/g, '');
+      const held = w.end - w.start;
+      // the last word of a longer line lands giant (the reference's "...takes it ALL", "she was a FAIRY")
+      const tail =
+        !big && k === words.length - 1 && words.length >= 3 && letters.length >= 2 && (held >= RAIN_TAIL_HELD || h(9) * 100 < s.giantTail);
+      const shout = !big && letters.length >= 2 && letters === letters.toUpperCase() && /[A-Z]/.test(letters);
+      if (big || tail || shout) {
         const stretch = s.stretch && held >= RAIN_STRETCH_MIN && /[A-Za-z]$/.test(letters);
         const outline = !stretch && letters.length >= 4 && held >= 0.45 && h(3) * 100 < s.outline;
         const wm = s.wmText.trim() && h(4) * 100 < s.wmChance ? (h(5) < 0.5 ? 1 : 2) : 0;
         push({ kind: 'big', start: w.start, end, line: i, words, word: k, circle: false, outline, stretch, wm: wm as 0 | 1 | 2 });
         lastBig = letters.toUpperCase() || lastBig;
+        circleStart = -1;
       } else {
-        const circle = h(1) * 100 < s.circles;
-        push({ kind: 'line', start: w.start, end, line: i, words, word: k, circle, outline: false, stretch: false, wm: 0 });
+        if (circleStart >= 0 && w.start - circleStart > RAIN_CIRCLE_SPAN) circleStart = -1;
+        if (circleStart < 0 && h(1) * 100 < s.circles) circleStart = w.start;
+        const circle = circleStart >= 0;
+        push({ kind: 'line', start: w.start, end, line: i, words, word: k, circle, ...(circle ? { circleStart } : {}), outline: false, stretch: false, wm: 0 });
       }
     }
     prevEnd = lineEnd;
@@ -321,7 +341,8 @@ export function rainGlitch(sc: Pick<RainScreen, 'start' | 'end' | 'line' | 'word
   const a = t - sc.start;
   const amt = s.glitch / 100;
   const h = (salt: number) => rainHash(s.seed, sc.line * 53 + sc.word, salt);
-  if (a >= 0 && a < 2 / 30 && h(7) < (sc.kind === 'big' ? 0.75 : 0.55) * Math.min(1, amt * 1.3)) return amt;
+  const frames = sc.kind === 'big' ? 3 : 1;
+  if (a >= 0 && a < frames / 30 && h(7) < (sc.kind === 'big' ? 0.7 : 0.38) * Math.min(1, amt * 1.3)) return amt;
   if (sc.kind === 'big') {
     // every ~1.1 s on a held giant word: a 2-3 frame burst
     const k = Math.floor((a - 0.4) / 1.1);
@@ -364,8 +385,8 @@ export function rainStretchCount(w: Pick<NatWord, 'start'>, t: number): number {
   return Math.max(0, Math.floor((t - w.start - 0.15) * 9));
 }
 
-/** Circle radius (fraction of the frame's half-diagonal) at age a: grows fast, then keeps creeping. */
+/** Circle radius (fraction of the frame's half-diagonal) at age a: pops in small, grows fast, then keeps growing until it fills the frame. */
 export function rainCircleR(a: number): number {
   if (a < 0) return 0;
-  return 0.2 + 0.55 * easeOutCubic(a / 0.7) + 0.35 * clamp01((a - 0.7) / 1.6);
+  return 0.16 + 0.42 * easeOutCubic(a / 0.6) + 0.55 * clamp01((a - 0.3) / 1.8) ** 1.2;
 }

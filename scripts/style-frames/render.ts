@@ -38,7 +38,14 @@ function line(text: string, start: number, per = 0.32): LyricLine {
   const ws = text.split(' ').map((w, i) => ({ text: w, start: start + i * per, end: start + (i + 1) * per }));
   return { id: `l${start}`, text, start, end: start + ws.length * per + 0.2, words: ws } as unknown as LyricLine;
 }
-const lyrics: LyricLine[] = process.env.LYRICS_SET === 'rain' ? [
+const lyrics: LyricLine[] = process.env.LYRICS_SET === 'rain2' ? [
+  line('I am so cool with my fashion', 0.2, 0.3),
+  line('my knee rolls down', 2.4, 0.35),
+  line('All the boys say wow', 4.0, 0.3),
+  line('wow girls in the back say wow wow', 5.8, 0.28),
+  line('candy cause I\'m high high', 8.4, 0.4),
+  line('I\'m so super duper', 11.0, 0.3),
+] : process.env.LYRICS_SET === 'rain' ? [
   line('the winner takes it', 0.5, 0.35),
   line('ALL', 2.4, 3.2),
   line('so the winner', 6.0, 0.6),
