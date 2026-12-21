@@ -18,28 +18,28 @@ export const THEMES: ThemeMeta[] = [
     label: 'Obsidian',
     description: 'Deep studio charcoal with warm vermilion focus',
     isDark: true,
-    swatches: ['#0B0C0E', '#14171C', '#E87040'],
+    swatches: ['#09090B', '#17171B', '#F2703F'],
   },
   {
     id: 'paper',
     label: 'Paper',
     description: 'Warm daylight editorial canvas with copper ink',
     isDark: false,
-    swatches: ['#F6F5F1', '#FFFFFF', '#C24E22'],
+    swatches: ['#F3F1EC', '#FFFEFB', '#C4511F'],
   },
   {
     id: 'midnight',
     label: 'Midnight',
     description: 'Cool slate studio suite with crisp glacial accent',
     isDark: true,
-    swatches: ['#090E17', '#111827', '#38BDF8'],
+    swatches: ['#070A12', '#111A2B', '#4CC3FA'],
   },
   {
     id: 'amber',
     label: 'Amber Vinyl',
     description: 'Late-night listening room with brushed brass tone',
     isDark: true,
-    swatches: ['#110E0B', '#1C1611', '#E0A33D'],
+    swatches: ['#0D0A08', '#1C1611', '#E6A948'],
   },
 ];
 
