@@ -67,6 +67,7 @@ import type { SongMatchInfo } from '../utils/songAgentClient';
 import { SongAgentPanel } from './SongAgentPanel';
 import { OurplaylistPanel } from './OurplaylistPanel';
 import { KennPanel } from './KennPanel';
+import { KennHarkPanel } from './KennHarkPanel';
 import { NatlusPanel } from './NatlusPanel';
 import { EvxPanel } from './EvxPanel';
 import { DhanPanel } from './DhanPanel';
@@ -425,11 +426,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isOurplaylist = style.animationStyle === 'ourplaylist-v1';
   // kenn v1 / natlusmd v1: self-contained two-colour styles with their own panels (colours, type, watermark)
   const isKenn = style.animationStyle === 'kenn-v1';
+  const isKennHark = style.animationStyle === 'kenn-v1-hark';
   const isNatlus = style.animationStyle === 'natlusmd-v1';
   const isEvx = style.animationStyle === 'evxlyrics-v1';
   const isDhan = style.animationStyle === 'dhanlyrics-v1';
   const isVibey = style.animationStyle === 'vibeylyrics-v1';
-  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isDhan || isVibey;
+  const isOwnPanel = isOurplaylist || isKenn || isKennHark || isNatlus || isEvx || isDhan || isVibey;
   const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
@@ -1469,6 +1471,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
             {isOurplaylist && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
             {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
+            {isKennHark && <KennHarkPanel style={style} onUpdateStyle={onUpdateStyle} />}
             {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} />}
             {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} />}
             {isDhan && <DhanPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}

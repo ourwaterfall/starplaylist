@@ -39,6 +39,7 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (style.riri) copy.riri = { ...style.riri };
   if (style.finisher) copy.finisher = { ...style.finisher };
   if (style.kenn) copy.kenn = { ...style.kenn };
+  if (style.kennHark) copy.kennHark = { ...style.kennHark };
   if (style.natlus) copy.natlus = { ...style.natlus };
   if (style.evx) copy.evx = { ...style.evx };
   if (style.dhan) copy.dhan = { ...style.dhan };

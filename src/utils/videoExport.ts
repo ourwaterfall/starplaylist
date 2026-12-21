@@ -13,6 +13,7 @@
  * event, waiting for the final chunk, with the missing WebM Duration patched in afterwards.
  */
 import { renderLyricFrame } from './canvasRenderer';
+import { ensureKennHarkFonts } from './kennHarkFonts';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
 import { styleUsesVideoBackdrop } from './ilhamStyle';
@@ -112,12 +113,14 @@ function yieldToEventLoop(): Promise<void> {
 function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
   // vibey lyrics v1: soft gradients, bokeh and grain band easily, so it gets the same boost
   if (animationStyle === 'vibeylyrics-v1') return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
-  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'dhanlyrics-v1') return undefined;
+  if (animationStyle !== 'kenn-v1' && animationStyle !== 'kenn-v1-hark' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'dhanlyrics-v1') return undefined;
   return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
 }
 
 async function loadExportFonts(project: LyricProject) {
   if (typeof document === 'undefined' || !document.fonts?.load) return;
+  // kenn v1 (draft) bundles its own faces: wait for them so the first exported frames match the preview
+  if (project.style?.animationStyle === 'kenn-v1-hark') await ensureKennHarkFonts().catch(() => false);
   // Same condensed face as the live preview, so the export matches it frame for frame.
   await Promise.allSettled([
     document.fonts.load('400 48px "Liberation Sans Narrow"'),
