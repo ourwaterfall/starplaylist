@@ -1,0 +1,38 @@
+/**
+ * StarDB retry: runs a cloud write again with growing waits when it fails for a passing reason
+ * (offline, timeout, server busy). Errors that will never pass (no permission, bad data) stop at once.
+ */
+export function isTransientError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  const code = String((err as { code?: string } | null)?.code || '');
+  if (/permission|insufficient|invalid-argument|failed-precondition|Only the account|unauthenticated|Sign in/i.test(msg + ' ' + code)) {
+    // a sign-in that lapsed comes back after the user signs in again; keep those queued
+    return /unauthenticated|Sign in/i.test(msg + ' ' + code);
+  }
+  return true;
+}
+
+export function backoffMs(attempt: number, baseMs = 800, capMs = 10 * 60_000): number {
+  const n = Math.max(0, attempt);
+  return Math.min(capMs, baseMs * 2 ** n);
+}
+
+export async function withRetry<T>(
+  fn: (attempt: number) => Promise<T>,
+  opts: { tries?: number; baseMs?: number; sleep?: (ms: number) => Promise<void>; retryIf?: (err: unknown) => boolean } = {}
+): Promise<T> {
+  const tries = Math.max(1, opts.tries ?? 4);
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const retryIf = opts.retryIf ?? isTransientError;
+  let last: unknown;
+  for (let a = 0; a < tries; a++) {
+    try {
+      return await fn(a);
+    } catch (err) {
+      last = err;
+      if (a === tries - 1 || !retryIf(err)) break;
+      await sleep(backoffMs(a, opts.baseMs ?? 600, 8000));
+    }
+  }
+  throw last;
+}

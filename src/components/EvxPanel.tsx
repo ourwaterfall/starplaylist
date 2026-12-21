@@ -68,8 +68,9 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
         <h3 className={panelH3}>Motion</h3>
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="3D tilt" value={s.tilt} min={0} max={250} unit="%" onChange={(v) => set({ tilt: v })} />
-          <PSlider label="Camera glide" value={s.camera} min={0} max={200} unit="%" onChange={(v) => set({ camera: v })} />
+          <PSlider label="Camera follow" value={s.camera} min={0} max={200} unit="%" onChange={(v) => set({ camera: v })} />
           <PSlider label="Push in" value={s.pushIn} min={0} max={100} unit="%" onChange={(v) => set({ pushIn: v })} />
+          <PSlider label="Flip inside a line every" value={s.midFlipSec} min={0} max={10} step={0.05} digits={2} unit=" s" onChange={(v) => set({ midFlipSec: v })} />
           <PSlider label="Flip ahead" value={s.flipLeadMs} min={0} max={500} unit=" ms" onChange={(v) => set({ flipLeadMs: v })} />
         </div>
         <PToggle label="Blurred echoes at the edges" checked={s.echo} onChange={(v) => set({ echo: v })} />
@@ -81,7 +82,6 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
         )}
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Vignette" value={s.vignette} min={0} max={100} unit="%" onChange={(v) => set({ vignette: v })} />
-          <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
         </div>
       </div>
 

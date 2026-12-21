@@ -1,7 +1,7 @@
 /**
  * evxlyrics v1 renderer: tight packed clusters of bold condensed words that build word by word on a
- * two-colour background flipping every phrase, the block gliding to stay centred, a turned 3D plane,
- * big blurred echoes at the edges, a vignette and grain. Timing and layout come from evxStyle.ts (pure).
+ * two-colour background flipping on phrases (and on a word inside long ones), a still camera, a plane
+ * turned in real perspective, big blurred echoes at the edges and a vignette (no grain). Timing and layout come from evxStyle.ts (pure).
  *
  * Words are drawn as cached bitmaps blitted at sub-pixel positions (smooth motion even where canvas
  * text snaps to whole pixels).
@@ -10,7 +10,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { formatCanvasFontStack } from './fonts';
-import { drawGrain, newCanvas, scratchCanvas, setLetterSpacing, type ScratchCtx } from './scratchCanvas';
+import { newCanvas, scratchCanvas, setLetterSpacing, type ScratchCtx } from './scratchCanvas';
 import { NAT_DOT_GAP, NAT_DOT_R, phraseAlpha, wordIn, type NatPhrase, type NatPlan } from './natlusStyle';
 import {
   EVX_ECHO_A,
@@ -25,7 +25,8 @@ import {
   evxPush,
   evxSettings,
   evxTilt,
-  evxTiltMatrix,
+  evxProject,
+  EVX_FOCAL,
   evxUnit,
   evxWordIn,
   layoutEvx,
@@ -58,7 +59,7 @@ function linesSig(lines: LyricLine[]): string {
 }
 
 export function evxPlan(lines: LyricLine[], s: EvxSettings, durationSec: number): NatPlan {
-  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, Math.round(durationSec * 10)].join('/');
+  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.midFlipSec, Math.round(durationSec * 10)].join('/');
   if (lastPlan && lastPlan.key === key) return lastPlan.plan;
   const plan = buildEvxPlan(lines, s, durationSec);
   lastPlan = { key, plan };
@@ -147,42 +148,58 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
   const cam = evxCamera(lay, starts, t, s.camera);
   const age = t - p.start;
   const scale = cam.fit * evxPush(age, s.pushIn);
-  const [a, b, cc, d] = evxTiltMatrix(evxTilt(s.seed, p.line, age, s.tilt));
-  c.save();
-  c.translate(W / 2, H / 2);
-  c.transform(a, b, cc, d, 0, 0);
-  c.scale(scale, scale);
-  c.translate(-cam.cx, -cam.cy);
+  const tilt = evxTilt(s.seed, p.line, age, s.tilt);
+  const flat = tilt.yaw === 0 && tilt.pitch === 0 && tilt.roll === 0;
+  const focal = EVX_FOCAL * Math.max(W, H);
+  // layout px -> screen px (perspective about the frame centre)
+  const proj = (x: number, y: number): [number, number] => {
+    const px = (x - cam.cx) * scale;
+    const py = (y - cam.cy) * scale;
+    if (flat) return [W / 2 + px, H / 2 + py];
+    const [qx, qy] = evxProject(tilt, focal, px, py);
+    return [W / 2 + qx, H / 2 + qy];
+  };
   c.imageSmoothingEnabled = true;
-  c.fillStyle = color;
-  c.textAlign = 'left';
-  c.textBaseline = 'alphabetic';
   const draw = (box: { text: string; px: number; x: number; y: number; w: number; asc: number }, start: number, weight = WEIGHT) => {
     const k = evxWordIn(start, t, s.fadeMs);
     if (k <= 0.003) return;
-    c.globalAlpha = k * alpha;
+    const sp = sprite(box.text, box.px, stack, color, scale, weight);
+    if (!sp) return;
     // a word settles from 94 % to full size about its centre while it fades in
     const z = 0.94 + 0.06 * k;
     const mx = box.x + box.w / 2;
     const my = box.y - box.asc / 2;
-    const sp = sprite(box.text, box.px, stack, color, scale, weight);
-    c.save();
-    c.translate(mx, my);
-    c.scale(z, z);
-    c.translate(-mx, -my);
-    if (sp) c.drawImage(sp.canvas, box.x - sp.ox / sp.k, box.y - sp.oy / sp.k, sp.w / sp.k, sp.h / sp.k);
-    else {
-      c.font = `${weight} ${box.px.toFixed(2)}px ${stack}`;
-      c.fillText(box.text, box.x, box.y);
+    // sprite rect in layout px
+    const lw = sp.w / sp.k;
+    const lh = sp.h / sp.k;
+    const lx0 = mx + (box.x - sp.ox / sp.k - mx) * z;
+    const ly0 = my + (box.y - sp.oy / sp.k - my) * z;
+    const zw = lw * z;
+    const zh = lh * z;
+    c.globalAlpha = k * alpha;
+    // vertical strips, each with its own affine, so the word follows the perspective (near side bigger)
+    const n = flat ? 1 : Math.min(16, Math.max(2, Math.ceil((zw * scale) / 36)));
+    for (let i = 0; i < n; i++) {
+      const sx0 = (sp.w * i) / n;
+      const sx1 = (sp.w * (i + 1)) / n;
+      const ux0 = lx0 + (zw * i) / n;
+      const ux1 = lx0 + (zw * (i + 1)) / n;
+      const o = proj(ux0, ly0);
+      const ex = proj(ux1, ly0);
+      const ey = proj(ux0, ly0 + zh);
+      const sw = sx1 - sx0;
+      // overlap strips by a hair so no seam shows between them
+      const pad = i < n - 1 ? 0.6 : 0;
+      c.setTransform((ex[0] - o[0]) / sw, (ex[1] - o[1]) / sw, (ey[0] - o[0]) / sp.h, (ey[1] - o[1]) / sp.h, o[0], o[1]);
+      c.drawImage(sp.canvas, sx0, 0, Math.min(sp.w - sx0, sw + pad), sp.h, 0, 0, Math.min(sp.w - sx0, sw + pad), sp.h);
     }
-    c.restore();
+    c.setTransform(1, 0, 0, 1, 0, 0);
   };
   for (const box of lay.boxes) {
     const w = p.words[box.word];
     if (w) draw(box, w.start);
   }
   if (lay.wm && lay.wmWith >= 0 && p.words[lay.wmWith]) draw(lay.wm, p.words[lay.wmWith].start, 400);
-  c.restore();
   c.globalAlpha = 1;
 }
 
@@ -272,6 +289,5 @@ export function renderEvxFrame(i: EvxFrameInput): void {
     }
   }
   drawVignette(ctx, W, H, s.vignette);
-  drawGrain(ctx, W, H, u, t, s.grain, s.seed);
   ctx.restore();
 }
