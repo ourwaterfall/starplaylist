@@ -359,6 +359,7 @@ export function buildNatPlan(lines: LyricLine[], s: NatPlanSettings, durationSec
     if (invertOn && s.gapFlipSec > 0) for (let f = from + s.gapFlipSec; f < to - 0.3; f += s.gapFlipSec) flips.push(f);
   };
   if (items.length) addDots(0, items[0].start);
+  let lastWordStart: number | null = null;
   for (let i = 0; i < items.length; i++) {
     const p = items[i];
     const next = items[i + 1];
@@ -366,7 +367,9 @@ export function buildNatPlan(lines: LyricLine[], s: NatPlanSettings, durationSec
     p.end = next ? Math.max(p.start + 0.1, Math.min(next.start, lastEnd + NAT_HOLD_SEC)) : lastEnd + NAT_HOLD_SEC;
     phrases.push(p);
     const prev = phrases.length > 1 ? phrases[phrases.length - 2] : null;
-    const lead = Math.min(leadSec, prev ? Math.max(0, (p.start - prev.start) * 0.5) : leadSec);
+    let lead = Math.min(leadSec, prev ? Math.max(0, (p.start - prev.start) * 0.5) : leadSec);
+    // per word: the line's flip also stays within half the time since the last word before it
+    if (byWord && lastWordStart !== null) lead = Math.min(lead, Math.max(0, (p.start - lastWordStart) * 0.5));
     if (invertOn) flips.push(Math.max(0, p.start - lead));
     if (invertOn && byWord) {
       // every later word flips too, the same lead ahead of its start (at most half the time since the
@@ -380,6 +383,7 @@ export function buildNatPlan(lines: LyricLine[], s: NatPlanSettings, durationSec
         last = w.start;
       }
     }
+    lastWordStart = p.words[p.words.length - 1].start;
     const gapTo = next ? next.start : Math.max(p.end, durationSec);
     addDots(p.end, gapTo);
   }
