@@ -1,9 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { isIlhamFxStyle, ilhamFxSettings } from '../utils/ilhamFx';
-import { loadAsset } from '../utils/assetStore';
-import { ensureGifFrames } from '../utils/movingBackdrop';
-import { Check, Copy, Download, Film, FileText, Loader2, RotateCcw, Share2 } from 'lucide-react';
-import type { ExportFormat, LyricProject, UserPreferences } from '../types/studio';
+import React, { useMemo, useState } from 'react';
+import { Check, Copy, Download, Film, FileText, Layers, ListPlus, ListVideo, Loader2, RotateCcw, Zap } from 'lucide-react';
+import type { AspectRatio, ExportFormat, LyricAnimationStyle, LyricProject, UserPreferences } from '../types/studio';
 import {
   exportToEnhancedLRC,
   exportToJSON,
@@ -15,7 +12,6 @@ import {
 } from '../utils/lyrics';
 import { getExportDimensions } from '../utils/canvasRenderer';
 import { styleUsesVideoBackdrop } from '../utils/ilhamStyle';
-import { riri3Settings } from '../utils/riri3Style';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
 import {
   clampExportQualityPct,
@@ -28,10 +24,15 @@ import {
   MIN_EXPORT_QUALITY_PCT,
   qualityPctFromBitrate,
   videoBitrate,
+  type ExportFps,
+  type ExportResolution,
 } from '../utils/exportPlan';
-import type { ExportProgressInfo, VideoExportResult } from '../utils/videoExport';
-import { loadLocalMediaBlob, saveLocalMediaBlob } from '../utils/audioStore';
-import { fetchPublicMediaBlob } from '../firebase';
+import { exportQueue, makeThumbnail } from '../utils/exportQueue/browserQueue';
+import { blobsForSnapshot, captureMedia, styleLabelOf, variantSnapshot } from '../utils/exportQueue/jobInputs';
+import { countVariants, expandVariants, MAX_VARIANTS_PER_ADD, sortJobs, type Variant } from '../utils/exportQueue/queueModel';
+import type { EnqueueItem } from '../utils/exportQueue/queueManager';
+import { ExportJobCard } from './exportQueue/ExportJobCard';
+import { useQueueState } from './exportQueue/useExportQueue';
 
 const EXPORT_BITRATE_STORAGE_KEY = 'cadence_export_bitrate_v1';
 
@@ -70,8 +71,33 @@ interface ExportViewProps {
   audioElementRef: React.MutableRefObject<HTMLAudioElement | null>;
   backdropVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
   backdropPhotosRef?: React.MutableRefObject<PreparedPhoto[]>;
-  onPauseMainPlayback: () => void;
+  /** Kept for compatibility: queued exports render in the background, so playback is no longer paused. */
+  onPauseMainPlayback?: () => void;
 }
+
+const ASPECTS: AspectRatio[] = ['16:9', '9:16', '1:1', '4:3'];
+const RESOLUTIONS: ExportResolution[] = ['1080p', '720p'];
+const FPS_OPTIONS: ExportFps[] = [24, 30, 60];
+
+function toggle<T>(list: T[], v: T): T[] {
+  return list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
+}
+
+const Chip: React.FC<{ on: boolean; onClick: () => void; children: React.ReactNode }> = ({ on, onClick, children }) => (
+  <button
+    type="button"
+    aria-pressed={on}
+    onClick={onClick}
+    className={`h-8 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 ${
+      on
+        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]'
+        : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+    }`}
+  >
+    {on && <Check className="w-3 h-3" />}
+    {children}
+  </button>
+);
 
 const FORMAT_OPTIONS: Array<{ id: ExportFormat; label: string; desc: string }> = [
   { id: 'webm', label: 'Video (MP4)', desc: 'Full-length lyric video with audio, rendered faster than realtime' },
@@ -102,107 +128,64 @@ function safeFileSlug(title: string): string {
     .slice(0, 64) || 'cadence-track';
 }
 
-function formatDuration(sec: number | null): string {
-  if (sec === null || !Number.isFinite(sec)) return '…';
-  const s = Math.max(0, Math.round(sec));
-  const m = Math.floor(s / 60);
-  return m > 0 ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
-}
-
-interface FinishedVideo {
-  url: string;
-  blob: Blob;
-  filename: string;
-  result: Omit<VideoExportResult, 'blob'>;
-}
-
-/** Keeps the phone screen on while rendering (a sleeping screen pauses the tab). */
-function useScreenWakeLock() {
-  const lockRef = useRef<{ release: () => Promise<void> } | null>(null);
-  const wantedRef = useRef(false);
-
-  const acquire = async () => {
-    const nav = navigator as Navigator & { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } };
-    if (!nav.wakeLock || lockRef.current) return;
-    try {
-      lockRef.current = await nav.wakeLock.request('screen');
-      (lockRef.current as unknown as EventTarget).addEventListener?.('release', () => {
-        lockRef.current = null;
-      });
-    } catch {
-      // not allowed (battery saver / no user gesture) — export still works
-    }
-  };
-
-  useEffect(() => {
-    const onVis = () => {
-      if (wantedRef.current && document.visibilityState === 'visible') void acquire();
-    };
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      document.removeEventListener('visibilitychange', onVis);
-      void lockRef.current?.release().catch(() => undefined);
-    };
-  }, []);
-
-  return {
-    hold: () => {
-      wantedRef.current = true;
-      void acquire();
-    },
-    release: () => {
-      wantedRef.current = false;
-      void lockRef.current?.release().catch(() => undefined);
-      lockRef.current = null;
-    },
-  };
-}
-
 export const ExportView: React.FC<ExportViewProps> = ({
   project,
   preferences,
   audioElementRef,
   backdropVideoRef,
   backdropPhotosRef,
-  onPauseMainPlayback,
 }) => {
   const [format, setFormat] = useState<ExportFormat>('webm');
-  const [resolution, setResolution] = useState<'720p' | '1080p'>(preferences.defaultExportResolution);
-  const [fps, setFps] = useState<24 | 30 | 60>(preferences.defaultExportFps);
+  const [resolution, setResolution] = useState<ExportResolution>(preferences.defaultExportResolution);
+  const [fps, setFps] = useState<ExportFps>(preferences.defaultExportFps);
   const [bitratePrefs, setBitratePrefs] = useState<SavedBitratePrefs>(() => loadSavedBitratePrefs());
-  const [isRendering, setIsRendering] = useState(false);
-  const [progress, setProgress] = useState<ExportProgressInfo | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [adding, setAdding] = useState<null | 'now' | 'queue' | 'variants'>(null);
   const [copied, setCopied] = useState(false);
-  const [finished, setFinished] = useState<FinishedVideo | null>(null);
-  const [shareError, setShareError] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  const finishedUrlRef = useRef<string | null>(null);
-  const wakeLock = useScreenWakeLock();
+  const [variantsOpen, setVariantsOpen] = useState(false);
+  const [vAspects, setVAspects] = useState<AspectRatio[]>(() => [project.aspectRatio]);
+  const [vResolutions, setVResolutions] = useState<ExportResolution[]>(() => [preferences.defaultExportResolution]);
+  const [vFps, setVFps] = useState<ExportFps[]>(() => [preferences.defaultExportFps]);
+  const [vStyles, setVStyles] = useState<LyricAnimationStyle[]>(() => [project.style.animationStyle]);
+  const queueState = useQueueState();
 
   const updateBitratePrefs = (next: SavedBitratePrefs) => {
     setBitratePrefs(next);
     saveBitratePrefs(next);
   };
 
-  const effectiveBitrateBps =
-    bitratePrefs.customBitrateBps !== null
-      ? clampVideoBitrate(bitratePrefs.customBitrateBps)
-      : videoBitrate(resolution, fps, bitratePrefs.qualityPct);
-  const displayQualityPct =
-    bitratePrefs.customBitrateBps !== null
-      ? qualityPctFromBitrate(resolution, fps, effectiveBitrateBps)
-      : bitratePrefs.qualityPct;
+  const bitrateFor = (res: ExportResolution, f: ExportFps) =>
+    bitratePrefs.customBitrateBps !== null ? clampVideoBitrate(bitratePrefs.customBitrateBps) : videoBitrate(res, f, bitratePrefs.qualityPct);
+  const qualityFor = (res: ExportResolution, f: ExportFps) =>
+    bitratePrefs.customBitrateBps !== null ? qualityPctFromBitrate(res, f, bitrateFor(res, f)) : bitratePrefs.qualityPct;
 
-  // The finished video's blob URL stays alive (for Download again / Share) until the next export
-  // or until this view goes away.
-  useEffect(
-    () => () => {
-      abortRef.current?.abort();
-      if (finishedUrlRef.current) URL.revokeObjectURL(finishedUrlRef.current);
-    },
-    []
+  const effectiveBitrateBps = bitrateFor(resolution, fps);
+  const displayQualityPct = qualityFor(resolution, fps);
+
+  /** The project's styles that have their own saved settings (offered as style variants). */
+  const styleChoices = useMemo(() => {
+    const ids = new Set<LyricAnimationStyle>([project.style.animationStyle]);
+    for (const k of Object.keys(project.styleSettings ?? {})) ids.add(k as LyricAnimationStyle);
+    return Array.from(ids).map((id) => ({ id, label: styleLabelOf(id) }));
+  }, [project.style.animationStyle, project.styleSettings]);
+
+  // Variant picks follow the project when you switch to another one.
+  const [variantProjectId, setVariantProjectId] = useState(project.id);
+  if (variantProjectId !== project.id) {
+    setVariantProjectId(project.id);
+    setVAspects([project.aspectRatio]);
+    setVStyles([project.style.animationStyle]);
+  }
+
+  const projectJobs = useMemo(
+    () => sortJobs(queueState.jobs.filter((j) => j.projectId === project.id)).sort((a, b) => {
+      const rank = (s: string) => (s === 'done' || s === 'failed' || s === 'cancelled' ? 1 : 0);
+      return rank(a.status) - rank(b.status) || (rank(a.status) ? (b.finishedAt ?? 0) - (a.finishedAt ?? 0) : 0);
+    }),
+    [queueState, project.id]
   );
+  const otherPending = queueState.jobs.filter((j) => j.projectId !== project.id && (j.status === 'queued' || j.status === 'preparing' || j.status === 'rendering' || j.status === 'saving')).length;
 
   const textOutput = useMemo(() => {
     switch (format) {
@@ -244,129 +227,75 @@ export const ExportView: React.FC<ExportViewProps> = ({
     setTimeout(() => setCopied(false), 1600);
   };
 
-  const blobFromUrl = async (url: string | null | undefined): Promise<Blob | null> => {
-    if (!url) return null;
-    try {
-      const resp = await fetch(url);
-      return resp.ok ? await resp.blob() : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const saveFinished = (video: FinishedVideo) => {
-    const a = document.createElement('a');
-    a.href = video.url;
-    a.download = video.filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
-
-  const handleShare = async () => {
-    if (!finished) return;
-    setShareError(null);
-    const file = new File([finished.blob], finished.filename, { type: finished.blob.type });
-    const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
-    if (!nav.share || !nav.canShare?.({ files: [file] })) {
-      setShareError('Sharing files is not supported here — use Download, then share from your gallery.');
-      return;
-    }
-    try {
-      await nav.share({ files: [file], title: project.title || 'Lyric video' });
-    } catch (err) {
-      if ((err as Error)?.name !== 'AbortError') setShareError('Could not open the share sheet.');
-    }
-  };
-
-  const handleVideoExport = async () => {
+  /**
+   * Freezes the project as it is right now (one job per variant) and hands it to the background
+   * queue. Song, background video and photos are copied into the queue's own storage, so editing,
+   * switching projects or deleting a photo afterwards changes nothing about these exports.
+   */
+  const enqueue = async (variants: Variant[], mode: 'now' | 'queue' | 'variants') => {
+    if (!variants.length || adding) return;
+    const q = exportQueue();
+    q.primeNotifications(); // must run inside the tap
+    setAdding(mode);
     setExportError(null);
-    setShareError(null);
-    onPauseMainPlayback();
-
-    if (finishedUrlRef.current) {
-      URL.revokeObjectURL(finishedUrlRef.current);
-      finishedUrlRef.current = null;
-    }
-    setFinished(null);
-
-    const { width, height } = getExportDimensions(project.aspectRatio, resolution);
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setIsRendering(true);
-    setProgress(null);
-    wakeLock.hold();
-
+    setNotice(null);
     try {
-      const { exportLyricVideo } = await import('../utils/videoExport');
-      const mediaUrl = audioElementRef.current?.getAttribute('src') || audioElementRef.current?.src || null;
-      let mediaBlob = await blobFromUrl(mediaUrl);
-      if (!mediaBlob) {
-        const cached = await loadLocalMediaBlob(project.id, project.mediaId);
-        if (cached?.blob) mediaBlob = cached.blob;
+      const snaps = variants.map((v) => ({ v, snap: variantSnapshot(project, { style: v.style, aspectRatio: v.aspectRatio }) }));
+      const needVideo = snaps.some(({ snap }) => styleUsesVideoBackdrop(snap.style));
+      const media = await captureMedia(project, audioElementRef.current, backdropVideoRef.current, needVideo);
+      const assetCache = new Map<string, Promise<Blob | null>>();
+      const multiStyle = new Set(snaps.map(({ snap }) => snap.style.animationStyle)).size > 1;
+      const items: EnqueueItem[] = [];
+      for (const { v, snap } of snaps) {
+        const sameStyle = snap.style.animationStyle === project.style.animationStyle;
+        items.push({
+          snapshot: snap,
+          settings: {
+            aspectRatio: v.aspectRatio,
+            resolution: v.resolution,
+            fps: v.fps,
+            qualityPct: qualityFor(v.resolution, v.fps),
+            videoBitrateBps: bitrateFor(v.resolution, v.fps),
+          },
+          styleLabel: styleLabelOf(snap.style.animationStyle),
+          nameWithStyle: multiStyle,
+          thumbnail: makeThumbnail(snap, sameStyle ? backdropPhotosRef?.current ?? null : null),
+          blobs: await blobsForSnapshot(snap, media, assetCache),
+        });
       }
-      if (!mediaBlob && project.mediaId) {
-        const fetched = await fetchPublicMediaBlob(project.mediaId).catch(() => null);
-        if (fetched?.blob) {
-          mediaBlob = fetched.blob;
-          void saveLocalMediaBlob(project.id, fetched.blob, fetched.mimeType, project.mediaId);
-        }
-      }
-      const videoUrl = backdropVideoRef.current?.getAttribute('src') || null;
-      // A moving background picked for the ilham v1 glow / ilham v2 / riri v2 styles wins over the source video.
-      const fxBg = isIlhamFxStyle(project.style.animationStyle) ? ilhamFxSettings(project.style) : null;
-      let movingBgBlob: Blob | null = null;
-      if (fxBg?.bgMediaId && fxBg.bgMediaKind === 'video') movingBgBlob = (await loadAsset(fxBg.bgMediaId))?.blob ?? null;
-      if (fxBg?.bgMediaId && fxBg.bgMediaKind === 'gif') await ensureGifFrames(fxBg.bgMediaId);
-      // riri v3: its own background video / GIF (picked in its panel)
-      const r3Bg = project.style.animationStyle === 'riri-v3' ? riri3Settings(project.style) : null;
-      if (r3Bg?.bgMediaId && r3Bg.bgMediaKind === 'video') movingBgBlob = (await loadAsset(r3Bg.bgMediaId))?.blob ?? null;
-      if (r3Bg?.bgMediaId && r3Bg.bgMediaKind === 'gif') await ensureGifFrames(r3Bg.bgMediaId);
-      const backdropVideoBlob = movingBgBlob
-        ? movingBgBlob
-        : styleUsesVideoBackdrop(project.style)
-          ? videoUrl && videoUrl === mediaUrl
-            ? mediaBlob
-            : await blobFromUrl(videoUrl)
-          : null;
-
-      const result = await exportLyricVideo({
-        project,
-        width,
-        height,
-        resolution,
-        fps,
-        qualityPct: displayQualityPct,
-        videoBitrate: effectiveBitrateBps,
-        mediaBlob,
-        backdropVideoBlob,
-        backdropPhotos: backdropPhotosRef?.current ?? null,
-        signal: controller.signal,
-        onProgress: setProgress,
-      });
-
-      const { blob, ...meta } = result;
-      const url = URL.createObjectURL(blob);
-      finishedUrlRef.current = url;
-      const video: FinishedVideo = {
-        url,
-        blob,
-        filename: `${safeFileSlug(project.title)}-${resolution}-${fps}fps.${result.ext}`,
-        result: meta,
-      };
-      setFinished(video);
-      saveFinished(video);
+      const added = await q.add(items, { front: mode === 'now' });
+      const n = added.length;
+      setNotice(
+        mode === 'now'
+          ? otherPending || projectJobs.some((j) => j.status === 'preparing' || j.status === 'rendering' || j.status === 'saving')
+            ? 'Added as the next export. It starts as soon as the current one finishes.'
+            : 'Exporting in the background. Keep editing or leave this screen; you will get a message when it is ready.'
+          : `${n} ${n === 1 ? 'video' : 'videos'} added to the queue.${media.song ? '' : ' (No song file was found, so they will be silent.)'}`
+      );
     } catch (err) {
-      if ((err as Error)?.name !== 'AbortError') {
-        console.error('[export] failed', err);
-        setExportError(err instanceof Error ? err.message : 'Export failed.');
-      }
+      console.error('[export] could not queue', err);
+      const quota = (err as Error)?.name === 'QuotaExceededError';
+      setExportError(
+        quota
+          ? 'Your device is out of storage for the export queue. Download and clear finished videos, then try again.'
+          : err instanceof Error && err.message
+            ? `Could not add to the queue: ${err.message}`
+            : 'Could not add to the queue.'
+      );
     } finally {
-      wakeLock.release();
-      abortRef.current = null;
-      setIsRendering(false);
+      setAdding(null);
     }
   };
+
+  const single: Variant = { aspectRatio: project.aspectRatio, resolution, fps, style: null };
+  const variantChoice = { aspectRatios: vAspects, resolutions: vResolutions, fps: vFps, styles: vStyles };
+  const variantCount = countVariants(variantChoice);
+  const variantSizeMb = useMemo(() => {
+    let mb = 0;
+    for (const v of expandVariants(variantChoice).variants) mb += estimateExportSizeMb(project.durationSec, bitrateFor(v.resolution, v.fps));
+    return mb;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vAspects, vResolutions, vFps, vStyles, bitratePrefs, project.durationSec]);
 
   const dims = getExportDimensions(project.aspectRatio, resolution);
   const bitrateMbps = effectiveBitrateBps / 1_000_000;
@@ -375,7 +304,6 @@ export const ExportView: React.FC<ExportViewProps> = ({
   const estSizeMb = estimateExportSizeMb(project.durationSec, effectiveBitrateBps);
   const isDefaultQuality =
     bitratePrefs.customBitrateBps === null && bitratePrefs.qualityPct === DEFAULT_EXPORT_QUALITY_PCT;
-  const pct = progress?.pct ?? 0;
 
   return (
     <main className="flex-1 overflow-y-auto studio-scroll">
@@ -387,6 +315,14 @@ export const ExportView: React.FC<ExportViewProps> = ({
               {project.title} · {project.artist} · {formatTimecode(project.durationSec)} · {project.aspectRatio}
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => exportQueue().openPanel()}
+            className="self-start sm:self-auto px-3 py-2 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5"
+          >
+            <ListVideo className="w-3.5 h-3.5" />
+            Export queue{queueState.jobs.length ? ` (${queueState.jobs.length})` : ''}
+          </button>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-6 items-start">
@@ -424,7 +360,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                 <div>
                   <h2 className="text-base font-semibold">High-Bitrate Studio Video Render</h2>
                   <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
-                    Renders every frame of the full song (not in realtime, so it is usually faster than playing it) into an MP4 with the complete audio. Keep this tab open; the screen stays on while it renders.
+                    Renders every frame of the full song into an MP4 with the complete audio, in the background. Queue as many versions as you like; they render one after another while you keep editing, switch projects or leave this screen.
                   </p>
                 </div>
 
@@ -435,9 +371,8 @@ export const ExportView: React.FC<ExportViewProps> = ({
                     </label>
                     <select
                       id="export-res"
-                      disabled={isRendering}
                       value={resolution}
-                      onChange={(e) => setResolution(e.target.value as '720p' | '1080p')}
+                      onChange={(e) => setResolution(e.target.value as ExportResolution)}
                       className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                     >
                       <option value="1080p">1080p Full HD</option>
@@ -450,9 +385,8 @@ export const ExportView: React.FC<ExportViewProps> = ({
                     </label>
                     <select
                       id="export-fps"
-                      disabled={isRendering}
                       value={fps}
-                      onChange={(e) => setFps(Number(e.target.value) as 24 | 30 | 60)}
+                      onChange={(e) => setFps(Number(e.target.value) as ExportFps)}
                       className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                     >
                       <option value={24}>24 fps</option>
@@ -468,11 +402,8 @@ export const ExportView: React.FC<ExportViewProps> = ({
                     {!isDefaultQuality && (
                       <button
                         type="button"
-                        disabled={isRendering}
-                        onClick={() =>
-                          updateBitratePrefs({ qualityPct: DEFAULT_EXPORT_QUALITY_PCT, customBitrateBps: null })
-                        }
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                        onClick={() => updateBitratePrefs({ qualityPct: DEFAULT_EXPORT_QUALITY_PCT, customBitrateBps: null })}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       >
                         <RotateCcw className="w-3 h-3" />
                         Reset
@@ -495,13 +426,12 @@ export const ExportView: React.FC<ExportViewProps> = ({
                       min={MIN_EXPORT_QUALITY_PCT}
                       max={MAX_EXPORT_QUALITY_PCT}
                       step={1}
-                      disabled={isRendering}
                       value={displayQualityPct}
                       onChange={(e) => {
                         const q = clampExportQualityPct(Number(e.target.value));
                         updateBitratePrefs({ qualityPct: q, customBitrateBps: null });
                       }}
-                      className="w-full studio-slider disabled:opacity-50"
+                      className="w-full studio-slider"
                     />
                     <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
                       <span>Smaller file (10%)</span>
@@ -525,7 +455,6 @@ export const ExportView: React.FC<ExportViewProps> = ({
                       min={1}
                       max={MAX_VIDEO_BITRATE_BPS / 1_000_000}
                       step={0.5}
-                      disabled={isRendering}
                       value={Number(bitrateMbps.toFixed(1))}
                       onChange={(e) => {
                         const bps = clampVideoBitrate(Number(e.target.value) * 1_000_000);
@@ -534,7 +463,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                           customBitrateBps: bps,
                         });
                       }}
-                      className="w-full studio-slider disabled:opacity-50"
+                      className="w-full studio-slider"
                     />
                     <div className="flex justify-between text-[10px] text-[var(--text-muted)] tabular-nums">
                       <span>1.0 Mbps</span>
@@ -556,75 +485,142 @@ export const ExportView: React.FC<ExportViewProps> = ({
                     {exportError}
                   </div>
                 )}
-
-                {isRendering ? (
-                  <div className="space-y-3" aria-live="polite">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="inline-flex items-center gap-2 text-[var(--text-secondary)]">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
-                        {!progress || progress.phase === 'preparing'
-                          ? 'Preparing audio and encoder…'
-                          : progress.phase === 'finishing'
-                            ? 'Finishing file…'
-                            : `Rendering ${formatTimecode(progress.mediaSec, true)} / ${formatTimecode(progress.durationSec, true)}`}
-                      </span>
-                      <span className="font-mono-time text-[var(--text-primary)]">{pct}%</span>
-                    </div>
-                    <div className="h-2 rounded-full bg-[var(--bg-surface-raised)] overflow-hidden">
-                      <div className="h-full bg-[var(--accent)] transition-all duration-150" style={{ width: `${pct}%` }} />
-                    </div>
-                    {progress?.phase === 'rendering' && (
-                      <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                        About {formatDuration(progress.etaSec)} left · {progress.speed > 0 ? `${progress.speed.toFixed(1)}× realtime` : 'measuring speed…'}
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => abortRef.current?.abort()}
-                      className="px-3.5 py-1.5 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    >
-                      Cancel render
+                {notice && (
+                  <div role="status" className="p-3 rounded-md border border-[var(--success)]/40 bg-[var(--success)]/10 text-xs text-[var(--text-primary)] flex items-center justify-between gap-3">
+                    <span>{notice}</span>
+                    <button type="button" className="shrink-0 text-[11px] font-semibold text-[var(--accent)]" onClick={() => exportQueue().openPanel()}>
+                      View queue
                     </button>
                   </div>
-                ) : (
-                  <div className="space-y-3">
-                    {finished && (
-                      <div className="p-3.5 rounded-lg border border-[var(--success)]/40 bg-[var(--success)]/10 text-xs space-y-2.5">
-                        <div className="text-[var(--text-primary)] font-medium">
-                          Video ready · {formatTimecode(finished.result.durationSec, true)} · {(finished.blob.size / 1_048_576).toFixed(1)} MB
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={adding !== null}
+                    onClick={() => void enqueue([single], 'now')}
+                    className="px-5 py-2.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold hover:opacity-90 inline-flex items-center gap-2 disabled:opacity-60"
+                  >
+                    {adding === 'now' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
+                    Export now
+                  </button>
+                  <button
+                    type="button"
+                    disabled={adding !== null}
+                    onClick={() => void enqueue([single], 'queue')}
+                    className="px-4 py-2.5 rounded-md border border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] inline-flex items-center gap-2 disabled:opacity-60"
+                  >
+                    {adding === 'queue' ? <Loader2 className="w-4 h-4 animate-spin" /> : <ListPlus className="w-4 h-4" />}
+                    Add to queue
+                  </button>
+                  <button
+                    type="button"
+                    aria-expanded={variantsOpen}
+                    onClick={() => setVariantsOpen((o) => !o)}
+                    className={`px-4 py-2.5 rounded-md border text-xs font-semibold inline-flex items-center gap-2 ${
+                      variantsOpen ? 'border-[var(--accent)] text-[var(--text-primary)]' : 'border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Layers className="w-4 h-4" />
+                    Add variants…
+                  </button>
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)] leading-relaxed -mt-2">
+                  <b className="text-[var(--text-secondary)]">Export now</b> renders next; <b className="text-[var(--text-secondary)]">Add to queue</b> lines it up behind the others. Each job keeps the lyrics, timing, style and audio exactly as they are when you tap, so you can keep editing. Keep Cadence open for fastest exports; unfinished exports resume when you come back.
+                </p>
+
+                {variantsOpen && (
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4 space-y-3.5">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--text-primary)]">Export several versions at once</div>
+                      <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Tick what you want; one video is queued for every combination. Quality and bitrate come from the settings above.</p>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] text-[var(--text-secondary)]">Aspect ratio</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ASPECTS.map((a) => (
+                          <Chip key={a} on={vAspects.includes(a)} onClick={() => setVAspects((l) => toggle(l, a))}>
+                            {a}
+                            {a === project.aspectRatio ? ' (current)' : ''}
+                          </Chip>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] text-[var(--text-secondary)]">Resolution</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {RESOLUTIONS.map((r) => (
+                            <Chip key={r} on={vResolutions.includes(r)} onClick={() => setVResolutions((l) => toggle(l, r))}>
+                              {r}
+                            </Chip>
+                          ))}
                         </div>
-                        <div className="text-[11px] text-[var(--text-muted)]">
-                          Rendered in {formatDuration(finished.result.elapsedSec)} ({finished.result.speed.toFixed(1)}× realtime) · {finished.result.videoEncoder}
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] text-[var(--text-secondary)]">Frame rate</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {FPS_OPTIONS.map((f) => (
+                            <Chip key={f} on={vFps.includes(f)} onClick={() => setVFps((l) => toggle(l, f))}>
+                              {f} fps
+                            </Chip>
+                          ))}
                         </div>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => saveFinished(finished)}
-                            className="px-3 py-2 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            Download again
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleShare}
-                            className="px-3 py-2 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5"
-                          >
-                            <Share2 className="w-3.5 h-3.5" />
-                            Share
-                          </button>
+                      </div>
+                    </div>
+                    {styleChoices.length > 1 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] text-[var(--text-secondary)]">Style (each with this project's own settings for it)</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {styleChoices.map((s) => (
+                            <Chip key={s.id} on={vStyles.includes(s.id)} onClick={() => setVStyles((l) => toggle(l, s.id))}>
+                              {s.label}
+                              {s.id === project.style.animationStyle ? ' (current)' : ''}
+                            </Chip>
+                          ))}
                         </div>
-                        {shareError && <div className="text-[11px] text-[var(--danger)]">{shareError}</div>}
                       </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={handleVideoExport}
-                      className="px-5 py-2.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold hover:opacity-90 inline-flex items-center gap-2"
-                    >
-                      <Download className="w-4 h-4" />
-                      {finished ? 'Render again' : <>Render &amp; download video</>}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        disabled={adding !== null || variantCount === 0}
+                        onClick={() => void enqueue(expandVariants(variantChoice).variants, 'variants')}
+                        className="px-4 py-2.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold hover:opacity-90 inline-flex items-center gap-2 disabled:opacity-50"
+                      >
+                        {adding === 'variants' ? <Loader2 className="w-4 h-4 animate-spin" /> : <ListPlus className="w-4 h-4" />}
+                        Add {Math.min(variantCount, MAX_VARIANTS_PER_ADD)} {Math.min(variantCount, MAX_VARIANTS_PER_ADD) === 1 ? 'video' : 'videos'} to queue
+                      </button>
+                      <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                        {variantCount === 0
+                          ? 'Pick at least one of each.'
+                          : `~${variantSizeMb >= 1024 ? `${(variantSizeMb / 1024).toFixed(1)} GB` : `${Math.round(variantSizeMb)} MB`} in total`}
+                        {variantCount > MAX_VARIANTS_PER_ADD ? ` · only the first ${MAX_VARIANTS_PER_ADD} are added at once` : ''}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {projectJobs.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-semibold text-[var(--text-primary)]">This project's exports</h3>
+                      {otherPending > 0 && (
+                        <button type="button" className="text-[11px] text-[var(--accent)] font-medium" onClick={() => exportQueue().openPanel()}>
+                          +{otherPending} from other projects in the queue
+                        </button>
+                      )}
+                    </div>
+                    <ul className="space-y-2">
+                      {projectJobs.slice(0, 8).map((j) => (
+                        <ExportJobCard key={j.id} job={j} compact />
+                      ))}
+                    </ul>
+                    {projectJobs.length > 8 && (
+                      <button type="button" className="text-[11px] text-[var(--accent)] font-medium" onClick={() => exportQueue().openPanel()}>
+                        Show all {projectJobs.length} in the queue
+                      </button>
+                    )}
                   </div>
                 )}
               </>

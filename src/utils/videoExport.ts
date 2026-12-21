@@ -73,6 +73,11 @@ export interface VideoExportOptions {
   onProgress?: (p: ExportProgressInfo) => void;
   /** Testing / emergency switch: skip WebCodecs and use the realtime MediaRecorder path. */
   forceRealtime?: boolean;
+  /**
+   * Called after every frame (offline path). The export queue uses it to give the editor room while
+   * the user is touching the screen, so a background render never makes the app feel stuck.
+   */
+  pace?: () => Promise<void> | void;
 }
 
 export interface VideoExportResult {
@@ -716,6 +721,7 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
       if (muxPending > 24) await muxChain;
       // Let the UI paint / Cancel register; MessageChannel is not timer-throttled in background.
       await yieldToEventLoop();
+      if (opts.pace) await opts.pace();
 
       const now = performance.now();
       if (opts.onProgress && (now - lastProgressMs > 200 || i === plan.totalFrames - 1)) {
