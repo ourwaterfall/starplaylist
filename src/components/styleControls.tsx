@@ -411,7 +411,7 @@ export function PSection(p: {
       ctx?.report(id, true);
       return;
     }
-    const hay = `${title} ${g.label} ${p.keywords ?? ''} ${bodyRef.current?.textContent ?? ''} ${[...(bodyRef.current?.querySelectorAll('[aria-label]') ?? [])].map((el) => el.getAttribute('aria-label')).join(' ')}`.toLowerCase();
+    const hay = `${title} ${g.label} ${p.keywords ?? ''} ${visibleText(bodyRef.current)} ${[...(bodyRef.current?.querySelectorAll('[aria-label]') ?? [])].map((el) => el.getAttribute('aria-label')).join(' ')}`.toLowerCase();
     const m = q.split(/\s+/).every((w) => hay.includes(w));
     if (m !== matches) setMatches(m);
     ctx?.report(id, m);
@@ -457,6 +457,18 @@ export function PSection(p: {
       </div>
     </section>
   );
+}
+
+/** Text of a section's labels and values, leaving out the long option lists of drop-downs. */
+function visibleText(root: HTMLElement | null): string {
+  if (!root || typeof document === 'undefined') return '';
+  const out: string[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.parentElement?.closest('option, optgroup')) continue;
+    out.push(n.textContent ?? '');
+  }
+  return out.join(' ');
 }
 
 /** A labelled group of settings inside a section (small sub-heading). */

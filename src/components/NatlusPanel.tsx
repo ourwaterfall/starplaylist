@@ -62,7 +62,6 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, 
 
       <PSection group="text" testId="natlus-text">
         <StyleFontPicker id="natlus-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel="Arial Narrow" />
-        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Size" value={s.textSize} min={40} max={200} unit="%" onChange={(v) => set({ textSize: v })} />
           <PSlider label="Spread" value={s.spread} min={40} max={200} unit="%" onChange={(v) => set({ spread: v })} />
@@ -91,6 +90,7 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, 
             <option value="title">Title Case</option>
           </select>
         </div>
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       <PSection group="motion" testId="natlus-motion">

@@ -54,7 +54,6 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont,
 
       <PSection group="text" testId="kenn-text">
         <StyleFontPicker id="kenn-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} defaultLabel="Coolvetica Rg / Onest" />
-        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
         <div className="flex items-start justify-between gap-2">
           <p className={panelHint}>
             Lines are set in Coolvetica Rg (Typodermic) when this device has it installed or you upload your copy; otherwise in the free
@@ -117,6 +116,7 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont,
             </div>
           </PAdvanced>
         )}
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       <PSection group="effects" title="Giant words" order={20} testId="kenn-giant">

@@ -287,7 +287,6 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
 
       {/* Text */}
       <PSection group="text" testId="op1-text">
-        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
         <div className="flex gap-1.5 min-w-0">
           <select
             aria-label="Font"
@@ -364,6 +363,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
         </PAdvanced>
         <p className={hint}>Lyrics use the same font as the watermark. Letter width 100 % = the font as it is; Invert 0 = fully white text (raise it to flip the picture behind the letters). Last-word grow is an instant switch; 0 = every word stays the same size.</p>
         <Color label="Text colour" value={s.textColor} onChange={(v) => set({ textColor: v })} />
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       {/* Reveal */}

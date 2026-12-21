@@ -72,7 +72,6 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
 
       {/* ---- Lyrics ---- */}
       <PSection group="text" title="Lyrics" testId="primo-lyrics" action={<ResetBtn keys={['textColor', 'textSize', 'textWidth', 'weight', 'lineSpacing', 'maxChars', 'maxRows', 'textX', 'textY', 'reveal', 'revealMs', 'recentre', 'vSmear', 'hSmear', 'holdSec']} label="Lyrics" />}>
-        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
         <p className={panelHint}>Arial Narrow (the free Liberation Sans Narrow on phones without it), white, left aligned, word by word.</p>
         <Row>
           <PColor label="Text colour" value={s.textColor} onChange={(v) => set({ textColor: v })} />
@@ -115,6 +114,7 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
         <PToggle label="Block slides to stay centred on a new row" checked={s.recentre} onChange={(v) => set({ recentre: v })}>
           <PSlider label="Slide motion blur" value={s.vSmear} min={0} max={100} onChange={(v) => set({ vSmear: v })} />
         </PToggle>
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       {/* ---- CD + case ---- */}

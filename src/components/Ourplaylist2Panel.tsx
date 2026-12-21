@@ -52,7 +52,6 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
 
       <PSection group="text" testId="op2-text">
         <StyleFontPicker id="op2-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel="Style font" />
-        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
         <span className="text-[11px] text-[var(--text-muted)]">Words come in</span>
         <PSeg<Op2Reveal>
           label="Words come in"
@@ -89,6 +88,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <option value="title">Title Case</option>
           </select>
         </div>
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       <PSection group="effects" title="Big words" order={20} testId="op2-big">

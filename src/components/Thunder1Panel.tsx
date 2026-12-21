@@ -147,7 +147,6 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
 
       {/* ---- Lyrics ---- */}
       <PSection group="text" title="Lyrics" testId="t1-lyrics" action={<ResetBtn keys={['font', 'textColor', 'textSize', 'lineSpacing', 'maxChars', 'maxWidth', 'maxRows', 'align', 'textX', 'textY', 'glow', 'glowColor', 'revealMs', 'holdSec']} label="Lyrics" />}>
-        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
         <div className="space-y-1">
           <Label>Font</Label>
           <PSeg<Thunder1Font>
@@ -198,6 +197,7 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
           <PSlider label="Word fade in" value={s.revealMs} min={0} max={800} unit="ms" onChange={(v) => set({ revealMs: v })} />
           <PSlider label="Hold after line" value={s.holdSec} min={0.2} max={6} step={0.1} digits={1} unit="s" onChange={(v) => set({ holdSec: v })} />
         </Row>
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       {/* ---- CD case ---- */}

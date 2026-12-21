@@ -59,7 +59,6 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, onU
 
       <PSection group="text" testId="evx-text">
         <StyleFontPicker id="evx-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel="Arial Narrow" />
-        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Size" value={s.textSize} min={40} max={200} unit="%" onChange={(v) => set({ textSize: v })} />
           <PSlider label="Spacing" value={s.spacing} min={40} max={250} unit="%" onChange={(v) => set({ spacing: v })} />
@@ -88,6 +87,7 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, onU
           </select>
         </div>
         <p className={panelHint}>Words pack tight like the reference but never overlap: Spacing only changes how much air sits between them.</p>
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       <PSection group="motion" testId="evx-motion">
