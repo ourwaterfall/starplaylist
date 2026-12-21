@@ -43,7 +43,7 @@ test('versions of one style stay together in version order', () => {
   assert.equal(familyOf('ilham-v1')?.id, 'ilham');
   assert.equal(familyOf('ilham-v1-glow')?.id, 'ilham');
   assert.equal(familyOf('ilham-v2')?.id, 'ilham');
-  assert.deepEqual(familyOf('riri-v1')?.styles.map((s) => s.id), ['riri-v1', 'riri-v2']);
+  assert.deepEqual(familyOf('riri-v1')?.styles.map((s) => s.id), ['riri-v1', 'riri-v2', 'riri-v3']);
   assert.deepEqual(familyOf('kinetic-flip')?.styles.map((s) => s.id), ['editorial', 'kinetic-flip', 'boxed-narrow']);
 });
 

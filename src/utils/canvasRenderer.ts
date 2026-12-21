@@ -42,6 +42,7 @@ import { renderNatlusFrame } from './natlusRenderer';
 import { renderEvxFrame } from './evxRenderer';
 import { renderDhanFrame } from './dhanRenderer';
 import { renderVibeyFrame } from './vibeyRenderer';
+import { renderRiri3Frame } from './riri3Renderer';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -461,6 +462,27 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
             }
           }
         : undefined,
+    });
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'riri-v3') {
+    // riri v3: self-contained (colour flips / background video, word pop, stretch glitch, planet symbol)
+    renderRiri3Frame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      mediaTimeSec: currentTimeSec,
+      lyrics: Array.isArray(opts.lyrics) ? opts.lyrics : [],
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+      isPlaying: Boolean(opts.isPlaying),
+      backdropVideo: opts.backdropVideo ?? null,
+      backdropImage: opts.backdropImage ?? null,
+      backdropPhotos: opts.backdropPhotos ?? null,
     });
     ctx.restore();
     return;

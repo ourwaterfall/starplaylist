@@ -259,7 +259,8 @@ export function styleUsesExampleMedia(style: LyricStyleConfig): boolean {
     style.backdropMode === 'video' ||
     style.backdropMode === 'image' ||
     style.animationStyle === 'riri-v1' ||
-    style.animationStyle === 'ourplaylist-v1'
+    style.animationStyle === 'ourplaylist-v1' ||
+    style.animationStyle === 'riri-v3'
   );
 }
 
