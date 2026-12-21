@@ -68,6 +68,7 @@ import { SongAgentPanel } from './SongAgentPanel';
 import { OurplaylistPanel } from './OurplaylistPanel';
 import { KennPanel } from './KennPanel';
 import { NatlusPanel } from './NatlusPanel';
+import { NatlusmdPanel } from './NatlusmdPanel';
 import { EvxPanel } from './EvxPanel';
 import { DhanPanel } from './DhanPanel';
 import { VibeyPanel } from './VibeyPanel';
@@ -426,10 +427,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   // kenn v1 / natlusmd v1: self-contained two-colour styles with their own panels (colours, type, watermark)
   const isKenn = style.animationStyle === 'kenn-v1';
   const isNatlus = style.animationStyle === 'natlusmd-v1';
+  const isNatlusmdDraft = style.animationStyle === 'natlusmd-v1-hark';
   const isEvx = style.animationStyle === 'evxlyrics-v1';
   const isDhan = style.animationStyle === 'dhanlyrics-v1';
   const isVibey = style.animationStyle === 'vibeylyrics-v1';
-  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isDhan || isVibey;
+  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isNatlusmdDraft || isEvx || isDhan || isVibey;
   const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
@@ -1470,6 +1472,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isOurplaylist && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
             {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
             {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} />}
+            {isNatlusmdDraft && <NatlusmdPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} />}
             {isDhan && <DhanPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isVibey && <VibeyPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}

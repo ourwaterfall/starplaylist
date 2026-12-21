@@ -96,6 +96,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
           'Arial Narrow words fade in one by one in loose clusters; the background flips colour every phrase on a slowly drifting plane with blurred echoes at the edges.',
         tags: ['floating', 'clusters', 'two colour', 'minimal'],
       },
+      {
+        id: 'natlusmd-v1-hark',
+        version: 'v1 draft',
+        description:
+          'Draft alternative measured on the reference: Arial Narrow words fade in and slide into a word cloud from outside it, one colour flip per line, "..." flipping on the beat in the intro, blurred echoes at the edges.',
+        tags: ['floating', 'clusters', 'two colour', 'draft'],
+      },
     ],
   },
   {

@@ -39,6 +39,7 @@ import { registry as ourClipRegistry } from './ourplaylistMedia';
 import type { Drawable } from './ourplaylistMedia';
 import { renderKennFrame } from './kennRenderer';
 import { renderNatlusFrame } from './natlusRenderer';
+import { renderNatlusmdFrame } from './natlusmdRenderer';
 import { renderEvxFrame } from './evxRenderer';
 import { renderDhanFrame } from './dhanRenderer';
 import { renderVibeyFrame } from './vibeyRenderer';
@@ -461,6 +462,21 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
             }
           }
         : undefined,
+    });
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'natlusmd-v1-hark') {
+    // natlusmd v1 (draft): self-contained (two-colour flip, word cloud, echoes)
+    renderNatlusmdFrame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: opts.lyrics,
+      style,
+      bpm: bpm || undefined,
     });
     ctx.restore();
     return;
