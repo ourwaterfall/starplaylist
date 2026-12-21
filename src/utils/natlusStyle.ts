@@ -111,6 +111,9 @@ export interface NatlusSettings {
   echoStrength: number;
   /** Movement: how fast the words glide (100 = the reference, ~11 px/s at 720 p; 0 = still). */
   drift: number;
+  /** How words move: 'converge' (v4, reference 1000032909: each word drifts its own way and settles
+   * into the cluster while the next words come in) or 'glide' (v2/v3: rows glide in one direction). */
+  motion: NatMotionMode;
   /** Lean (shear) building up over some long phrases (0 = always upright). */
   lean: number;
   /** How a word comes in: strobing slide (reference), smooth slide, or a plain fade. */
@@ -144,12 +147,13 @@ export interface NatlusSettings {
 }
 
 export type NatEntryMode = 'strobe' | 'slide' | 'fade';
+export type NatMotionMode = 'converge' | 'glide';
 
 /** v2: per-word motion; v1 saves with the old fade defaults (220 / 250 ms) move to the new ones.
  * v3 (re-matched to 1000032784 / 1000032785): no strobe flash (words ease in with a short fade and a
  * smooth slide), tighter clusters that never touch, more size contrast, a little faster glide, no
  * flicker; untouched v2 saves move to these defaults. */
-export const NATLUS_VERSION = 3;
+export const NATLUS_VERSION = 4;
 
 export const NATLUS_DEFAULTS: NatlusSettings = {
   v: NATLUS_VERSION,
@@ -164,7 +168,8 @@ export const NATLUS_DEFAULTS: NatlusSettings = {
   echo: true,
   echoBlur: 100,
   echoStrength: 75,
-  drift: 120,
+  drift: 100,
+  motion: 'converge',
   lean: 60,
   entry: 'slide',
   syllables: true,
@@ -204,6 +209,8 @@ export function natlusSettings(style: Pick<LyricStyleConfig, 'natlus'> | null | 
   // a v1 / v2 save that still holds the v2 defaults gets the v3 look (no strobe flash, no flicker)
   const preV3 = typeof r.v !== 'number' || r.v < 3;
   const v2Default = (key: string, oldDefault: unknown) => preV3 && (r[key] === undefined || r[key] === oldDefault);
+  // v3 and older saves move to the v4 converging motion (the old one-direction glide stays selectable)
+  const preV4 = typeof r.v !== 'number' || r.v < 4;
   const palette = typeof r.palette === 'string' && (r.palette === 'custom' || NATLUS_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
   return {
     v: NATLUS_VERSION,
@@ -218,7 +225,8 @@ export function natlusSettings(style: Pick<LyricStyleConfig, 'natlus'> | null | 
     echo: bool(r.echo, D.echo),
     echoBlur: num(r.echoBlur, 0, 300, D.echoBlur),
     echoStrength: num(r.echoStrength, 0, 100, D.echoStrength),
-    drift: v2Default('drift', 100) ? D.drift : num(r.drift, 0, 300, D.drift),
+    drift: preV4 ? D.drift : num(r.drift, 0, 300, D.drift),
+    motion: !preV4 && (r.motion === 'converge' || r.motion === 'glide') ? r.motion : D.motion,
     lean: v2Default('lean', 70) ? D.lean : num(r.lean, 0, 100, D.lean),
     entry: v2Default('entry', 'strobe') ? D.entry : (['strobe', 'slide', 'fade'] as const).includes(r.entry as NatEntryMode) ? (r.entry as NatEntryMode) : D.entry,
     syllables: bool(r.syllables, D.syllables),
@@ -476,6 +484,49 @@ export function glideDistance(speed: number, age: number): number {
   const a = Math.max(0, age);
   const T = NAT_GLIDE_SOFT_SEC;
   return a <= T * 0.5 ? speed * a : speed * (T * 0.5 + T * 0.5 * Math.tanh((a - T * 0.5) / (T * 0.5)));
+}
+
+// ---- v4 converging motion (reference 1000032909, tracked frame by frame) ------------------------------
+// Every word comes in a little way out from its spot and keeps drifting, each in its own direction
+// (mostly towards the middle of the phrase, so "don't" slides left onto "Why" while "you" rises and
+// "play" drifts in from the right), the whole time the phrase is up: words are still settling while
+// the next ones appear. One long ease (no stop, no bounce), landing on the packed layout at the end.
+
+/** How far out a word starts (px at 720 p at Movement 100), before its own jitter. */
+export const NAT_CONV_PX = 30;
+/** The settle never takes less than this (s), so short phrases still move gently. */
+export const NAT_CONV_MIN_SEC = 1.4;
+
+export interface NatConverge {
+  /** Unit direction the word travels (x right, y down). */
+  ux: number;
+  uy: number;
+  /** Start distance from its spot, px at 720 p. */
+  dist: number;
+}
+
+/**
+ * Direction + distance of one word's settle. (rx, ry) is the word's centre relative to the phrase
+ * centre (any unit). It travels inward (towards the centre) turned by up to +-40 degrees, about one
+ * word in five sideways across the cluster instead, and a word sitting on the centre picks its own way.
+ */
+export function natConverge(seed: number, line: number, word: number, rx: number, ry: number, drift: number): NatConverge {
+  const h = (salt: number) => hash01(seed, line * 131 + word, salt);
+  const len = Math.hypot(rx, ry);
+  let ang = len > 1e-6 ? Math.atan2(-ry, -rx) : h(651) * Math.PI * 2;
+  const across = h(652) < 0.2;
+  ang += across ? (h(653) < 0.5 ? -1 : 1) * (Math.PI / 2) : (h(654) * 2 - 1) * (40 * Math.PI) / 180;
+  const dist = NAT_CONV_PX * (drift / 100) * (0.65 + 0.7 * h(655));
+  return { ux: Math.cos(ang), uy: Math.sin(ang), dist };
+}
+
+/** How much of its start distance a word still has to go at `age` s, settling over `dur` s (1 -> 0, smooth). */
+export function natConvergeLeft(age: number, dur: number): number {
+  if (age <= 0) return 1;
+  const d = Math.max(NAT_CONV_MIN_SEC, dur);
+  const x = clamp01(age / d);
+  // ease-out with a soft tail: fastest when it appears, still moving until the end, no stop
+  return (1 - x) ** 2.2;
 }
 
 /** Entry slide offset (px at 720 p, along the word's direction, negative = still behind) at `age` s. */
