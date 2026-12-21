@@ -166,3 +166,12 @@ test('each style keeps its own settings; Reset this style resets only primo v1',
   p = resetActiveStyle(p);
   assert.deepEqual(primoSettings(p.style), PRIMO_DEFAULTS);
 });
+
+test('lyric size: old saves with a tiny size come back to the reference; a big CD wraps the lyrics instead of shrinking them to a sliver', async () => {
+  const { normalizePrimo, primoLayout, PRIMO_DEFAULTS } = await import('./primoStyle');
+  assert.equal(normalizePrimo({ v: 1, textSize: 70 }).textSize, PRIMO_DEFAULTS.textSize);
+  assert.equal(normalizePrimo({ v: 1, textSize: 200 }).textSize, 200);
+  assert.equal(normalizePrimo({ v: 2, textSize: 70 }).textSize, 70, 'a size picked after the fix is kept');
+  const ref = primoLayout(1280, 720, PRIMO_DEFAULTS).s;
+  for (const cd of [60, 70, 80, 90]) assert.ok(primoLayout(1280, 720, { ...PRIMO_DEFAULTS, cdSize: cd }).s >= ref * 0.749, `CD ${cd}`);
+});

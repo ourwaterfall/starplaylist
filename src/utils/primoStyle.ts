@@ -40,7 +40,7 @@ export type PrimoSpinDir = 'cw' | 'ccw';
 export type PrimoCaseLook = 'dark' | 'clear';
 
 export interface PrimoSettings {
-  v: 1;
+  v: number;
   // lyrics
   textColor: string;
   /** Lyric size in design px (em) at 1080p. */
@@ -124,7 +124,7 @@ export interface PrimoSettings {
 }
 
 export const PRIMO_DEFAULTS: PrimoSettings = {
-  v: 1,
+  v: 2,
   textColor: '#FFFFFF',
   textSize: 155,
   textWidth: 100,
@@ -188,10 +188,14 @@ function pick<T extends string>(v: unknown, opts: readonly T[], d: T): T {
 export function normalizePrimo(raw: unknown): PrimoSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const d = PRIMO_DEFAULTS;
+  // v1 saves could hold a lyric size far under the reference (the text read tiny next to the CD):
+  // they come back up to the reference size once; bigger sizes are kept
+  const pre2 = !(typeof r.v === 'number' && r.v >= 2);
+  const size = num(r.textSize, d.textSize, 60, 260);
   return {
-    v: 1,
+    v: 2,
     textColor: hex(r.textColor, d.textColor),
-    textSize: num(r.textSize, d.textSize, 60, 260),
+    textSize: pre2 ? Math.max(size, d.textSize) : size,
     textWidth: num(r.textWidth, d.textWidth, 60, 140),
     weight: num(r.weight, d.weight, 0, 8),
     lineSpacing: num(r.lineSpacing, d.lineSpacing, 0.85, 1.8),
@@ -306,6 +310,9 @@ export const PRIMO_CD_DESIGN: CdDesign = {
   wmBelow: 80,
   // three rows: two pitches + one em
   textBlockH: 2 * 175 + 155,
+  // the lyrics stay at (nearly) the reference size whatever the CD size: a bigger case makes them
+  // wrap into shorter rows instead of shrinking to a sliver
+  minTextScale: 0.75,
 };
 
 /**

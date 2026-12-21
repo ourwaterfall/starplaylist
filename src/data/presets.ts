@@ -243,7 +243,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       fractalWarpEnabled: false,
       textSheen: false,
       boxedNarrowMotionBlurEnabled: false,
-      primo: { v: 1 },
+      primo: { v: 2 },
     },
   },
   {

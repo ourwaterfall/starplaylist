@@ -29,6 +29,10 @@ export interface CdDesign {
   wmBelow: number;
   /** Height of a three-row lyric block at text scale 1 (design px), for portrait frames. */
   textBlockH: number;
+  /** Smallest lyric scale beside the case at 16:9 and wider, as a share of the reference size (default
+   * 0.35; narrower frames ease back to 0.35 so everything still fits). A style
+   * that sets it keeps its lyrics big and lets them wrap into more rows instead of shrinking. */
+  minTextScale?: number;
 }
 
 export interface CdFrameLayout {
@@ -80,7 +84,7 @@ export function cdFrameLayout(W: number, H: number, d: CdDesign, cd: number, has
     const sMax = H / 1080;
     // (a case within 0.5 % of the room the reference leaves keeps the reference text size: the
     // default CD size is the measured share rounded to 0.1 %)
-    const s = clamp(((W - caseW - rightM - leftM) / need) * 1.005, sMax * 0.35, sMax);
+    const s = clamp(((W - caseW - rightM - leftM) / need) * 1.005, sMax * lerp(0.35, d.minTextScale ?? 0.35, a), sMax);
     const caseCx = W - rightM - caseW / 2;
     return {
       s,
