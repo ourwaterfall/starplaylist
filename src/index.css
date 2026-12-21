@@ -775,13 +775,13 @@ input[type="search"]::-webkit-search-cancel-button {
     font-size: 0.8125rem;
     font-weight: 500;
     color: var(--text-primary);
-    animation: ui-rise var(--dur-slow) var(--ease-out) both;
+    animation: ui-rise var(--dur-slow) var(--ease-out) backwards;
   }
   .ui-sheet {
-    animation: ui-rise var(--dur-slow) var(--ease-out) both;
+    animation: ui-rise var(--dur-slow) var(--ease-out) backwards;
   }
   .ui-fade {
-    animation: ui-fade var(--dur-base) var(--ease-out) both;
+    animation: ui-fade var(--dur-base) var(--ease-out) backwards;
   }
 }
 
@@ -1071,7 +1071,7 @@ input[type="search"]::-webkit-search-cancel-button {
   background: var(--bg-surface-raised);
   box-shadow: var(--shadow-lg);
   transform-origin: top right;
-  animation: ui-pop var(--dur-base) var(--ease-out) both;
+  animation: ui-pop var(--dur-base) var(--ease-out) backwards;
 }
 .ui-menu-item {
   width: 100%;
@@ -1537,7 +1537,7 @@ input[type="search"]::-webkit-search-cancel-button {
   transform: scale(0.97);
 }
 .section-enter {
-  animation: ui-fade var(--dur-base) var(--ease-out) both;
+  animation: ui-fade var(--dur-base) var(--ease-out) backwards;
 }
 
 /* toasts and the saving pill sit above the bottom bar on phones */

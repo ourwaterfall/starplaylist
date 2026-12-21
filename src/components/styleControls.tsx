@@ -468,7 +468,7 @@ export function PSection(p: {
         </button>
         {p.action}
       </div>
-      <div id={bodyId} ref={bodyRef} hidden={!isOpen} className="px-3.5 pt-3.5 pb-4 space-y-4 ui-fade">
+      <div id={bodyId} ref={bodyRef} hidden={!isOpen} className="px-3.5 pt-3.5 pb-4 space-y-4">
         {p.children}
       </div>
     </section>
