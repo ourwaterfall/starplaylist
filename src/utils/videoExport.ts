@@ -110,7 +110,7 @@ function yieldToEventLoop(): Promise<void> {
  * cuts and bands the flats, so they get 40 % more bits (still within the clamp).
  */
 function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
-  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1') return undefined;
+  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'dhanlyrics-v1') return undefined;
   return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
 }
 
@@ -130,6 +130,11 @@ async function loadExportFonts(project: LyricProject) {
     document.fonts.load('400 96px "League Gothic"'),
     document.fonts.load('400 96px "Allison"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
+    // dhan lyrics v1: flared serif (giant), soft serif (stack), sans (lines)
+    document.fonts.load('400 96px "Dhan Flare"'),
+    document.fonts.load('900 96px "Dhan Soft"'),
+    document.fonts.load('600 48px "Dhan Sans"'),
+    document.fonts.load('700 48px "Dhan Sans"'),
     // riri v1: the chosen CD player's photo layers must be decoded before the first frame
     ...(project.style.animationStyle === 'riri-v1' ? [preloadRiriPlayer(ririSettings(project.style).player)] : []),
   ]);

@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'dhanlyrics' | 'ourplaylist' | 'ilham' | 'riri';
 
 export interface StyleLibraryEntry {
   id: LyricAnimationStyle;
@@ -110,6 +110,21 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Bold condensed words pack into a tight block word by word (big and small, tucked together, never touching); the block glides to stay centred on a slowly turning 3D plane, with blurred echoes and a vignette.',
         tags: ['clusters', '3d tilt', 'two colour', 'bold'],
+      },
+    ],
+  },
+  {
+    id: 'dhanlyrics',
+    name: 'dhan lyrics',
+    tagline: 'Deep red and black on hard cuts, giant flared serif words',
+    exampleId: 'poster',
+    styles: [
+      {
+        id: 'dhanlyrics-v1',
+        version: 'v1',
+        description:
+          'Two colours swapping on hard cuts. Giant condensed flared-serif words drop in with a motion blur and held words play with their letters; long lines blur in word by word in a small sans and come back in CAPS when sung again; outlined pairs, a top-left stack with a sliding side panel. 34 colour combos.',
+        tags: ['giant words', 'two colour', 'serif', 'motion blur'],
       },
     ],
   },
