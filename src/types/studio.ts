@@ -4,7 +4,6 @@ import type { KennSettings } from '../utils/kennStyle';
 import type { NatlusSettings } from '../utils/natlusStyle';
 import type { EvxSettings } from '../utils/evxStyle';
 import type { DhanSettings } from '../utils/dhanStyle';
-import type { VibeySettings } from '../utils/vibeyStyle';
 export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
@@ -56,8 +55,7 @@ export type LyricAnimationStyle =
   | 'kenn-v1'
   | 'natlusmd-v1'
   | 'evxlyrics-v1'
-  | 'dhanlyrics-v1'
-  | 'vibeylyrics-v1';
+  | 'dhanlyrics-v1';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -410,8 +408,6 @@ export interface LyricStyleConfig {
   evx?: Partial<EvxSettings>;
   /** dhan lyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see dhanStyle.ts). */
   dhan?: Partial<DhanSettings>;
-  /** vibey lyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see vibeyStyle.ts). */
-  vibey?: Partial<VibeySettings>;
 }
 
 export interface LyricProject {

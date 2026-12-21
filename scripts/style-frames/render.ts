@@ -29,13 +29,6 @@ GlobalFonts.registerFromPath(F + 'SpaceGrotesk-600.woff2', 'Dhan Sans');
 GlobalFonts.registerFromPath(F + 'SpaceGrotesk-700.woff2', 'Dhan Sans');
 GlobalFonts.registerFromPath(F + 'Inter-SemiBold.woff', 'Dhan Inter');
 GlobalFonts.registerFromPath(F + 'Inter-Bold.woff', 'Dhan Inter');
-// node canvas draws the LAST registered weight of a family for every weight: register vibey's
-// default (300) last, or pick one with VIBEY_WEIGHT=500 / 700
-for (const w of [700, 500, 300].filter((x) => x !== Number(process.env.VIBEY_WEIGHT ?? 300)).concat(Number(process.env.VIBEY_WEIGHT ?? 300))) {
-  GlobalFonts.registerFromPath(F + `Outfit-${w}.woff2`, 'Vibey Sans');
-}
-GlobalFonts.registerFromPath(F + 'InstrumentSerif-Regular.woff2', 'Vibey Serif');
-GlobalFonts.registerFromPath(F + 'InstrumentSerif-Italic.woff2', 'Vibey Serif');
 GlobalFonts.registerFromPath(F + 'PlayfairDisplay-VF.woff2', 'Playfair Display');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
 for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {
@@ -50,8 +43,8 @@ const out = process.argv[3];
 const t0 = Number(process.argv[4] ?? 0);
 const t1 = Number(process.argv[5] ?? 12);
 const fps = Number(process.argv[6] ?? 2);
-const W = Number(process.env.FRAME_W ?? 640);
-const H = Number(process.env.FRAME_H ?? 360);
+const W = 640;
+const H = 360;
 
 function line(text: string, start: number, per = 0.32): LyricLine {
   const ws = text.split(' ').map((w, i) => ({ text: w, start: start + i * per, end: start + (i + 1) * per }));
@@ -64,17 +57,7 @@ function timed(text: string, starts: number[], end: number): LyricLine {
   return { id: `l${starts[0]}`, text, start: starts[0], end, words: ws } as unknown as LyricLine;
 }
 // dhan: the reference clip's lyric, timed from its frames (word start = the frame the word lands)
-const vibeySet: LyricLine[] = [
-  line('late night drive with the windows down', 1.0, 0.3),
-  line("you're my favourite kind of dream", 3.6, 0.3),
-  ({ ...line('stay', 5.9, 1.4) }),
-  line('under neon skies we fall', 7.6, 0.32),
-  line('under neon skies we fall', 10.0, 0.32),
-  line('hold me SLOWLY in the glow', 12.4, 0.3),
-  line('floating', 14.8, 1.2),
-  line("and I don't wanna wake up", 16.6, 0.3),
-];
-const lyrics: LyricLine[] = process.env.LYRICS_SET === 'vibey' ? vibeySet : process.env.LYRICS_SET === 'dhan' ? [
+const lyrics: LyricLine[] = process.env.LYRICS_SET === 'dhan' ? [
   timed('dishes breaking', [0.5, 1.167], 2.05),
   timed('dishes breaking', [2.1, 2.933], 3.75),
   timed('dishes', [3.8], 4.12),

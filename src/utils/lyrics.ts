@@ -1362,7 +1362,6 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     'natlus',
     'evx',
     'dhan',
-    'vibey',
     'rain',
     'deepGlow',
     'activeColor',
@@ -1536,7 +1535,7 @@ export function cleanStyleForCloudMap(rawStyle: LyricStyleConfig | Record<string
   }
   const keys = Object.keys(safe);
   if (keys.length > 79) {
-    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'dhan', 'vibey', 'deepGlow', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity']);
+    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'dhan', 'deepGlow', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity']);
     const droppable = keys.filter((k) => !keep.has(k));
     let excess = keys.length - 79;
     for (let i = droppable.length - 1; i >= 0 && excess > 0; i--) {

@@ -41,7 +41,6 @@ import { renderKennFrame } from './kennRenderer';
 import { renderNatlusFrame } from './natlusRenderer';
 import { renderEvxFrame } from './evxRenderer';
 import { renderDhanFrame } from './dhanRenderer';
-import { renderVibeyFrame } from './vibeyRenderer';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -423,43 +422,6 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     } else if (flashAlpha > 0.004) {
       drawDarkFlash(ctx, width, height, flashAlpha);
     }
-    ctx.restore();
-    return;
-  }
-
-  if (style.animationStyle === 'vibeylyrics-v1') {
-    // vibey lyrics v1: self-contained (aura backdrop, bloom, grain). It takes the app's Fractal Warp
-    // through a hook, so it can warp just its backdrop (the default) or the whole frame.
-    const vibeyTime = Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000);
-    renderVibeyFrame({
-      ctx,
-      width,
-      height,
-      timeSec: vibeyTime,
-      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
-      style,
-      durationSec,
-      exporting: opts.renderQuality === 'export',
-      warp: shouldWarp
-        ? (target, source, w, h) => {
-            try {
-              // the field is relative to the target's size, so warping the small backdrop looks the same
-              renderWarpedFullFrame(
-                target,
-                w,
-                h,
-                source as HTMLCanvasElement,
-                { width: w, height: h, layerCenterX: w / 2, layerCenterY: h / 2, layerScale: 1, currentTimeSec: vibeyTime },
-                warpParams,
-                { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
-              );
-              return true;
-            } catch {
-              return false;
-            }
-          }
-        : undefined,
-    });
     ctx.restore();
     return;
   }

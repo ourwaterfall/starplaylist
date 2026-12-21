@@ -103,12 +103,6 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       document.fonts.load('400 48px "Onest"'),
       document.fonts.load('400 96px "League Gothic"'),
       document.fonts.load('400 96px "Allison"'),
-      // vibey lyrics v1
-      document.fonts.load('300 48px "Vibey Sans"'),
-      document.fonts.load('500 48px "Vibey Sans"'),
-      document.fonts.load('700 48px "Vibey Sans"'),
-      document.fonts.load('400 96px "Vibey Serif"'),
-      document.fonts.load('italic 400 96px "Vibey Serif"'),
       // dhan lyrics v1
       document.fonts.load('400 96px "Dhan Flare"'),
       document.fonts.load('900 96px "Dhan Soft"'),
@@ -163,8 +157,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
           previewScaleRef.current,
           warpActive || deepGlowActive || p.style.animationStyle === 'ilham-v1-glow' || p.style.animationStyle === 'ilham-v2' || p.style.animationStyle === 'riri-v2' ||
             // layered styles (offscreen text layer, smear / echo blur passes)
-            p.style.animationStyle === 'kenn-v1' || p.style.animationStyle === 'natlusmd-v1' || p.style.animationStyle === 'evxlyrics-v1' || p.style.animationStyle === 'dhanlyrics-v1' ||
-            p.style.animationStyle === 'vibeylyrics-v1'
+            p.style.animationStyle === 'kenn-v1' || p.style.animationStyle === 'natlusmd-v1' || p.style.animationStyle === 'evxlyrics-v1' || p.style.animationStyle === 'dhanlyrics-v1'
         );
         previewScaleRef.current = budget.scale;
 
