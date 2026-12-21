@@ -40,14 +40,14 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
   const otherCandidates = (match?.candidates || []).filter((c) => c.id !== undefined && c.id !== match?.lrclibId).slice(0, 4);
 
   return (
-    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-2.5 space-y-2" data-testid="song-agent-panel">
+    <div className="relative overflow-hidden rounded-2xl border border-[color-mix(in_srgb,var(--accent)_22%,var(--border-subtle))] bg-[radial-gradient(120%_120%_at_0%_0%,color-mix(in_srgb,var(--accent)_11%,transparent),transparent_55%),var(--bg-surface)] shadow-[var(--hl)] p-2.5 space-y-2" data-testid="song-agent-panel">
       <button
         type="button"
         data-testid="ai-find-song-sync"
         disabled={busy || !hasMedia}
         onClick={() => onRun()}
         title={hasMedia ? 'Identify the song, find its real lyrics, and sync every line and word to the audio' : 'Import the song audio first'}
-        className="w-full h-8 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-40"
+        className="ui-btn ui-btn-primary ui-btn-pill w-full !h-10 !text-[13px]"
       >
         {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
         {busy ? 'Finding song & syncing…' : 'AI: find song + sync'}
@@ -114,7 +114,7 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
               maxLength={160}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Song title"
-              className="flex-1 min-w-0 h-7 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
+              className="ui-field flex-1 min-w-0 !h-9 text-xs"
             />
             <input
               type="text"
@@ -123,21 +123,21 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
               maxLength={160}
               onChange={(e) => setArtist(e.target.value)}
               placeholder="Artist"
-              className="flex-1 min-w-0 h-7 px-2 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
+              className="ui-field flex-1 min-w-0 !h-9 text-xs"
             />
           </div>
           <div className="flex gap-1.5">
             <button
               type="submit"
               disabled={!title.trim()}
-              className="flex-1 h-7 rounded bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-medium disabled:opacity-40"
+              className="ui-btn ui-btn-primary ui-btn-pill flex-1 !h-9 !text-xs"
             >
               Search & sync this song
             </button>
             <button
               type="button"
               onClick={() => setEditing(false)}
-              className="h-7 px-2 rounded border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]"
+              className="ui-btn ui-btn-secondary ui-btn-pill !h-9 !text-xs"
             >
               Cancel
             </button>
@@ -153,7 +153,7 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
                     setEditing(false);
                     onRun({ title: c.trackName, artist: c.artistName, lrclibId: c.id });
                   }}
-                  className="w-full text-left px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)] text-[11px]"
+                  className="w-full text-left px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] hover:border-[color-mix(in_srgb,var(--accent)_55%,transparent)] transition-colors text-[11px]"
                 >
                   <span className="text-[var(--text-primary)]">{c.trackName || 'Untitled'}</span>
                   {c.artistName ? <span className="text-[var(--text-muted)]"> — {c.artistName}</span> : null}
