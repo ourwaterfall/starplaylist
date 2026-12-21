@@ -104,6 +104,8 @@ export function finalizeSyncedLines(params: {
   analysis?: VocalAnalysis | null;
   revealLeadMs?: number;
   audioSnap?: boolean;
+  /** Rescale the AI's in-line rhythm when its times follow another tempo (default on; off = the pre-2026-12 pipeline). */
+  tempoRhythm?: boolean;
   /** Soft LRC anchoring tolerance in seconds (default LRC_TOLERANCE_SEC; 0 = hard anchors). */
   lrcToleranceSec?: number;
   /** Restore missing words / lines from the real lyrics (default on). */
@@ -170,7 +172,7 @@ export function finalizeSyncedLines(params: {
     // at the original song's speed), its word rhythm inside each line is rescaled too, and lines
     // are anchored hard.
     const implied = impliedLrcScale(grouped.lines, entries, fit.lineToEntry);
-    const rhythm = implied && implied > 0 && Math.abs(fit.scale / implied - 1) > 0.06 ? Math.min(1.6, Math.max(0.6, fit.scale / implied)) : 1;
+    const rhythm = params.tempoRhythm !== false && implied && implied > 0 && Math.abs(fit.scale / implied - 1) > 0.06 ? Math.min(1.6, Math.max(0.6, fit.scale / implied)) : 1;
     const tol = rhythm !== 1 ? 0 : params.lrcToleranceSec ?? LRC_TOLERANCE_SEC;
     const anchored = applyLrcAnchors(grouped.lines, entries, fit, dur, rhythm, tol);
     lines = grouped.split(anchored);

@@ -331,7 +331,8 @@ for (const gt of gts) {
         .filter(Boolean);
       const lrcText = entries.map((e) => `[${String(Math.floor(e.time / 60)).padStart(2, '0')}:${(e.time % 60).toFixed(2).padStart(5, '0')}] ${e.text}`).join('\n');
       const raw = repairAlignedLines(noisy, dur).lines;
-      const oldF = finalizeSyncedLines({ rawLines: noisy, durationSec: dur, lrclib: { syncedLyrics: lrcText }, reconcile: false });
+      // the pipeline before this change: repair + hard LRC anchors, no reconcile / speed / rhythm
+      const oldF = finalizeSyncedLines({ rawLines: noisy, durationSec: dur, lrclib: { syncedLyrics: lrcText }, reconcile: false, lrcToleranceSec: 0, tempoRhythm: false });
       const realSpeed = realLrc && gt.song.includes('Diamonds') ? 1.27 : speed === 1 ? 1 : 1.25;
       const newF = finalizeSyncedLines({
         rawLines: noisy,
