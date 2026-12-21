@@ -769,7 +769,7 @@ export default function App() {
 
   // Firebase Auth listener & cloud hydration (mandatory login)
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+    const onAuth = async (nextUser: User | null) => {
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser) {
@@ -1006,7 +1006,15 @@ export default function App() {
       } catch {
         setSyncState('error');
       }
-    });
+    };
+    // DEV-ONLY (`vite --mode harness`, /?harness=app): the whole studio with a local demo project and
+    // no account, for layout screenshots. `import.meta.env.MODE` is fixed at build time, so a normal
+    // build drops this branch.
+    if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'app') {
+      void import('./harness/appHarness').then(({ harnessUser }) => void onAuth(harnessUser()));
+      return undefined;
+    }
+    const unsub = onAuthStateChanged(auth, onAuth);
     return () => unsub();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
