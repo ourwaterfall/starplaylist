@@ -15,6 +15,7 @@ import {
 } from '../utils/lyrics';
 import { getExportDimensions } from '../utils/canvasRenderer';
 import { styleUsesVideoBackdrop } from '../utils/ilhamStyle';
+import { riri3Settings } from '../utils/riri3Style';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
 import {
   clampExportQualityPct,
@@ -317,6 +318,10 @@ export const ExportView: React.FC<ExportViewProps> = ({
       let movingBgBlob: Blob | null = null;
       if (fxBg?.bgMediaId && fxBg.bgMediaKind === 'video') movingBgBlob = (await loadAsset(fxBg.bgMediaId))?.blob ?? null;
       if (fxBg?.bgMediaId && fxBg.bgMediaKind === 'gif') await ensureGifFrames(fxBg.bgMediaId);
+      // riri v3: its own background video / GIF (picked in its panel)
+      const r3Bg = project.style.animationStyle === 'riri-v3' ? riri3Settings(project.style) : null;
+      if (r3Bg?.bgMediaId && r3Bg.bgMediaKind === 'video') movingBgBlob = (await loadAsset(r3Bg.bgMediaId))?.blob ?? null;
+      if (r3Bg?.bgMediaId && r3Bg.bgMediaKind === 'gif') await ensureGifFrames(r3Bg.bgMediaId);
       const backdropVideoBlob = movingBgBlob
         ? movingBgBlob
         : styleUsesVideoBackdrop(project.style)

@@ -7,6 +7,7 @@ import type { EvxSettings } from '../utils/evxStyle';
 import type { PrimoSettings } from '../utils/primoStyle';
 import type { Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import type { Thunder2Settings } from '../utils/thunder2Style';
+import type { Riri3Settings } from '../utils/riri3Style';
 export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
@@ -54,6 +55,7 @@ export type LyricAnimationStyle =
   | 'ilham-v2'
   | 'riri-v1'
   | 'riri-v2'
+  | 'riri-v3'
   | 'ourplaylist-v1'
   | 'kenn-v1'
   | 'natlusmd-v1'
@@ -397,6 +399,8 @@ export interface LyricStyleConfig {
   fractalWarpScreenSpace?: boolean;
   /** riri v1 settings (nested on purpose, see RiriSettings). Missing fields use the defaults. */
   riri?: Partial<RiriSettings>;
+  /** riri v3 settings (nested in ONE field for the Firestore 80-key cap; see riri3Style.ts). */
+  riri3?: Partial<Riri3Settings>;
   /** Word finisher (nested in one field, see WordFinisherSettings). Missing = off. */
   finisher?: Partial<WordFinisherSettings>;
   /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */

@@ -187,7 +187,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
   {
     id: 'riri',
     name: 'riri',
-    tagline: 'CD player with your photo, and navy serif with ridges',
+    tagline: 'CD player with your photo, navy serif with ridges, and colour-flip glitch lyrics',
     exampleId: 'disc',
     styles: [
       {
@@ -201,6 +201,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         version: 'v2',
         description: 'Navy gradient with white serif lyrics over a huge expanding copy and fractal ridges. 1:1.',
         tags: ['serif', 'navy', 'fractal', 'square'],
+      },
+      {
+        id: 'riri-v3',
+        version: 'v3',
+        description:
+          'Navy and flickering mint swap on every word, then your background video takes over. Condensed lyrics pop in word by word, stretch-glitch at each new section, and a little outlined planet spins under them.',
+        tags: ['colour flip', 'video', 'glitch', 'symbol'],
       },
     ],
   },

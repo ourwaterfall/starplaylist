@@ -18,7 +18,9 @@ export function styleUsesVideoBackdrop(style: Pick<LyricStyleConfig, 'backdropMo
     // ourplaylist v1: the imported video is the background until clips are added
     style.animationStyle === 'ourplaylist-v1' ||
     // thunderclouds v2: the imported video is the dark night background until clips are added
-    style.animationStyle === 'thunderclouds-v2'
+    style.animationStyle === 'thunderclouds-v2' ||
+    // riri v3: the imported video is its background video section until one is picked
+    style.animationStyle === 'riri-v3'
   );
 }
 
