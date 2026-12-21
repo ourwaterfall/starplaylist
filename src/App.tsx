@@ -76,6 +76,7 @@ import {
   referencedPhotoIds,
   resetActiveStyle,
   switchProjectStyle,
+  knownStyleId,
 } from './utils/styleSettings';
 import { createAssetId, deleteAsset, loadAsset, saveAsset } from './utils/assetStore';
 import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore';
@@ -373,7 +374,9 @@ export default function App() {
   const [photosPreparing, setPhotosPreparing] = useState(0);
   // riri v1 puts only the FIRST photo on its disc, ungraded (its own tint grades it): prepared under
   // a separate cache key so the night-graded copy of another style is never reused.
-  const discMode = activeProject?.style.animationStyle === 'riri-v1';
+  // primo v1 (CD case) puts its first photo on a disc the same way
+  // thunderclouds v1 puts its first photo on its CD the same way
+  const discMode = activeProject?.style.animationStyle === 'riri-v1' || activeProject?.style.animationStyle === 'primo-v1' || activeProject?.style.animationStyle === 'thunderclouds-v1';
   const discStyleRef = useRef<{ riri: boolean; ids: string[] }>({ riri: false, ids: [] });
   discStyleRef.current = { riri: discMode, ids: activeProject?.style.backgroundPhotoIds ?? [] };
   const photoIdsKey =
@@ -2418,6 +2421,11 @@ export default function App() {
   const handleLoadStylePreset = useCallback(
     (preset: SavedStylePreset) => {
       if (!activeProject) return;
+      if (!knownStyleId(preset.styleId)) {
+        // a preset saved on a style that was removed from the app (it would load a broken look)
+        showToast(`"${preset.name}" uses a style that is no longer available`, 'error');
+        return;
+      }
       const loadedStyle: LyricStyleConfig = {
         ...presetDefaults(preset.styleId),
         ...preset.style,

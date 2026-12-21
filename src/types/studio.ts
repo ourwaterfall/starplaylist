@@ -3,8 +3,12 @@ import type { OurplaylistSettings } from '../utils/ourplaylistStyle';
 import type { KennSettings } from '../utils/kennStyle';
 import type { NatlusSettings } from '../utils/natlusStyle';
 import type { EvxSettings } from '../utils/evxStyle';
-import type { DhanSettings } from '../utils/dhanStyle';
-import type { VibeySettings } from '../utils/vibeyStyle';
+
+import type { PrimoSettings } from '../utils/primoStyle';
+import type { Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import type { Thunder2Settings } from '../utils/thunder2Style';
+import type { Riri3Settings } from '../utils/riri3Style';
+import type { Thunder1Settings } from '../utils/thunder1Style';
 export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
@@ -52,12 +56,15 @@ export type LyricAnimationStyle =
   | 'ilham-v2'
   | 'riri-v1'
   | 'riri-v2'
+  | 'riri-v3'
   | 'ourplaylist-v1'
   | 'kenn-v1'
   | 'natlusmd-v1'
   | 'evxlyrics-v1'
-  | 'dhanlyrics-v1'
-  | 'vibeylyrics-v1';
+  | 'primo-v1'
+  | 'ourplaylist-v2'
+  | 'thunderclouds-v2'
+  | 'thunderclouds-v1';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -394,6 +401,8 @@ export interface LyricStyleConfig {
   fractalWarpScreenSpace?: boolean;
   /** riri v1 settings (nested on purpose, see RiriSettings). Missing fields use the defaults. */
   riri?: Partial<RiriSettings>;
+  /** riri v3 settings (nested in ONE field for the Firestore 80-key cap; see riri3Style.ts). */
+  riri3?: Partial<Riri3Settings>;
   /** Word finisher (nested in one field, see WordFinisherSettings). Missing = off. */
   finisher?: Partial<WordFinisherSettings>;
   /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */
@@ -408,10 +417,15 @@ export interface LyricStyleConfig {
   natlus?: Partial<NatlusSettings>;
   /** evxlyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see evxStyle.ts). */
   evx?: Partial<EvxSettings>;
-  /** dhan lyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see dhanStyle.ts). */
-  dhan?: Partial<DhanSettings>;
-  /** vibey lyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see vibeyStyle.ts). */
-  vibey?: Partial<VibeySettings>;
+
+  /** primo v1 (CD case) settings (nested in ONE field for the Firestore 80-key cap; see primoStyle.ts). */
+  primo?: Partial<PrimoSettings>;
+  /** ourplaylist v2 settings (nested in ONE field for the Firestore 80-key cap; see ourplaylist2Style.ts). */
+  ourplaylist2?: Partial<Ourplaylist2Settings>;
+  /** thunderclouds v2 settings (nested in ONE field for the Firestore 80-key cap; see thunder2Style.ts). */
+  thunder2?: Partial<Thunder2Settings>;
+  /** thunderclouds v1 (night drive + CD case) settings (nested in ONE field for the Firestore 80-key cap; see thunder1Style.ts). */
+  thunder1?: Partial<Thunder1Settings>;
 }
 
 export interface LyricProject {

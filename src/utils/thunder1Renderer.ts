@@ -1,0 +1,573 @@
+/**
+ * "thunderclouds v1" frame renderer: a dark graded night-drive video (the imported video, or a
+ * built-in night road), white glowing lyrics fading in word by word on the left, a CD case with
+ * the user's picture spinning on the disc on the right, a handwritten handle under it; the case
+ * breathes on the measured zoom cycle and everything but the video shakes a little by hand.
+ *
+ * Loaded lazily (thunder1Lazy.ts): nothing here is in the main bundle until the style is used.
+ * Per frame: one video draw + 3 composite ops for the grade, three cached case bitmaps, cached
+ * glow bitmaps per word (the glow is drawn once per word, never per frame). Everything is a
+ * function of media time, so preview and export match frame for frame.
+ */
+import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import {
+  THUNDER1_CASE,
+  THUNDER1_CASE_CX,
+  THUNDER1_CASE_CY,
+  THUNDER1_DISC,
+  THUNDER1_FONT_STACKS,
+  THUNDER1_HAND_STACK,
+  THUNDER1_PIVOT,
+  THUNDER1_STICKER,
+  THUNDER1_WM,
+  findThunder1Phrase,
+  thunder1DiscAngle,
+  thunder1Font,
+  thunder1Intro,
+  thunder1Layout,
+  thunder1RowBaseline,
+  thunder1Rows,
+  thunder1Settings,
+  thunder1Shake,
+  thunder1WordAlpha,
+  thunder1Words,
+  thunder1Zoom,
+  type Thunder1IntroState,
+  type Thunder1Layout,
+  type Thunder1Settings,
+} from './thunder1Style';
+import {
+  THUNDER1_ART_PAD,
+  THUNDER1_STICKER_PAD,
+  getThunder1CaseBack,
+  getThunder1CaseFront,
+  getThunder1Disc,
+  getThunder1Sticker,
+  thunder1ArtRes,
+  type Thunder1DiscSource,
+} from './thunder1Case';
+import { canvasFontReady } from './fonts';
+import { maskCurseWord, shouldBlurLyricWord } from './profanity';
+import { newCanvas, type ScratchCanvas } from './scratchCanvas';
+import type { PreparedPhoto } from './photoBackdrop';
+
+export interface Thunder1FrameOptions {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  /** Media time with the project's timing offset applied. */
+  timeSec: number;
+  lyrics: LyricLine[];
+  style: LyricStyleConfig;
+  backdropPhotos?: PreparedPhoto[] | null;
+  /** The imported video (preview: the playing element; export: the decoded frame). */
+  backdropVideo?: (CanvasImageSource & { videoWidth?: number; videoHeight?: number; readyState?: number; width?: number; height?: number }) | null;
+  durationSec?: number;
+  /** Intro / outro (export, and the preview while playing). */
+  introOutro?: boolean;
+  quality?: 'preview' | 'export';
+}
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+// ---- Glow text bitmaps ---------------------------------------------------------------------------
+
+interface GlowWord {
+  canvas: ScratchCanvas;
+  /** Bitmap origin relative to the text origin (baseline left), in frame px. */
+  dx: number;
+  dy: number;
+  w: number;
+  h: number;
+}
+
+const glowCache = new Map<string, GlowWord>();
+
+/**
+ * A word (or the handle) with its glow, rendered once at frame scale: a tight white core, a halo
+ * of ~4 px and a wide soft bloom of ~25 px at 1080p (measured fall-off: +58 / +15 / +6 grey levels
+ * at 3 / 20 / 30 px from the letters at 720p).
+ */
+function glowWord(text: string, font: string, px: number, color: string, glowColor: string, glow: number, scale: number, sx = 1): GlowWord | null {
+  const key = `${text}|${font}|${color}|${glowColor}|${glow}|${scale.toFixed(3)}|${sx}`;
+  const hit = glowCache.get(key);
+  if (hit) return hit;
+  const probe = newCanvas(8, 8);
+  const pctx = probe?.getContext('2d') as CanvasRenderingContext2D | null;
+  if (!pctx) return null;
+  pctx.font = font;
+  const m = pctx.measureText(text);
+  const k = scale;
+  const g = glow / 100;
+  const margin = Math.ceil(px * k * 0.5 + 90 * k + 4);
+  const asc = Math.ceil((m.actualBoundingBoxAscent || px * 0.8) * k);
+  const desc = Math.ceil((m.actualBoundingBoxDescent || px * 0.25) * k);
+  const left = Math.ceil(Math.max(0, m.actualBoundingBoxLeft || 0) * k);
+  const right = Math.ceil(Math.max(m.width, m.actualBoundingBoxRight || 0) * k * sx);
+  const w = left + right + margin * 2;
+  const h = asc + desc + margin * 2;
+  const c = newCanvas(Math.max(1, w), Math.max(1, h));
+  const ctx = c?.getContext('2d') as CanvasRenderingContext2D | null;
+  if (!c || !ctx) return null;
+  const ox = margin + left;
+  const oy = margin + asc;
+  ctx.translate(ox, oy);
+  ctx.scale(k * sx, k);
+  ctx.font = font;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  if (g > 0) {
+    ctx.fillStyle = glowColor;
+    // wide bloom then the tight halo (shadow only: the text itself is drawn off-canvas)
+    const passes: Array<[number, number]> = [
+      [56, 0.78],
+      [56, 0.42],
+      [22, 0.38],
+    ];
+    for (const [blur, a] of passes) {
+      ctx.save();
+      ctx.shadowColor = glowColor;
+      ctx.shadowBlur = blur * k * 1.5;
+      ctx.shadowOffsetX = 10000;
+      ctx.globalAlpha = Math.min(1, a * g);
+      ctx.fillText(text, -10000 / (k * sx), 0);
+      ctx.restore();
+    }
+  }
+  ctx.fillStyle = color;
+  ctx.fillText(text, 0, 0);
+  const out: GlowWord = { canvas: c, dx: -ox, dy: -oy, w, h };
+  if (canvasFontReady(font)) {
+    if (glowCache.size > 160) glowCache.delete(glowCache.keys().next().value as string);
+    glowCache.set(key, out);
+  }
+  return out;
+}
+
+// ---- Phrase layout -------------------------------------------------------------------------------
+
+interface PlacedWord {
+  text: string;
+  start: number;
+  row: number;
+  x: number;
+}
+interface PhraseLayout {
+  words: PlacedWord[];
+  rows: number;
+  rowW: number[];
+}
+
+const phraseCache = new Map<string, PhraseLayout>();
+
+function phraseLayout(ctx: CanvasRenderingContext2D, line: LyricLine, font: string, ps: Thunder1Settings, maxRowW: number, blur: boolean): PhraseLayout {
+  const words = thunder1Words(line);
+  const key = `${line.id}|${font}|${ps.maxChars}|${maxRowW.toFixed(0)}|${blur ? 1 : 0}|${words.map((w) => `${w.text}@${w.start.toFixed(3)}`).join(' ')}`;
+  const hit = phraseCache.get(key);
+  if (hit) return hit;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.font = font;
+  const texts = words.map((w) => (blur && shouldBlurLyricWord(w.text, true) ? maskCurseWord(w.text) : w.text));
+  const widths = texts.map((s) => ctx.measureText(s).width);
+  const spaceW = ctx.measureText(' ').width;
+  ctx.restore();
+  const rows = thunder1Rows(texts, widths, spaceW, ps.maxChars, maxRowW);
+  const placed: PlacedWord[] = [];
+  const rowW: number[] = [];
+  rows.forEach((idxs, r) => {
+    let x = 0;
+    idxs.forEach((wi, k) => {
+      if (k > 0) x += spaceW;
+      placed[wi] = { text: texts[wi], start: words[wi].start, row: r, x };
+      x += widths[wi];
+    });
+    rowW.push(x);
+  });
+  const out = { words: placed.filter(Boolean), rows: rows.length, rowW };
+  if (canvasFontReady(font)) {
+    if (phraseCache.size > 60) phraseCache.delete(phraseCache.keys().next().value as string);
+    phraseCache.set(key, out);
+  }
+  return out;
+}
+
+// ---- Background ----------------------------------------------------------------------------------
+
+function videoReady(v: Thunder1FrameOptions['backdropVideo']): v is NonNullable<Thunder1FrameOptions['backdropVideo']> {
+  if (!v) return false;
+  const vw = v.videoWidth ?? v.width ?? 0;
+  if (!(vw > 0)) return false;
+  return v.readyState === undefined || v.readyState >= 2;
+}
+
+function drawCover(ctx: CanvasRenderingContext2D, src: CanvasImageSource, iw: number, ih: number, W: number, H: number) {
+  const k = Math.max(W / iw, H / ih);
+  ctx.drawImage(src, (W - iw * k) / 2, (H - ih * k) / 2, iw * k, ih * k);
+}
+
+let roadBase: { key: string; canvas: ScratchCanvas } | null = null;
+
+/** Built-in night road (own drawing): dark navy sky, street lamps, a road in perspective. */
+function getRoadBase(W: number, H: number): ScratchCanvas | null {
+  const key = `${W}x${H}`;
+  if (roadBase?.key === key) return roadBase.canvas;
+  const c = newCanvas(W, H);
+  const ctx = c?.getContext('2d') as CanvasRenderingContext2D | null;
+  if (!c || !ctx) return null;
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#04060b');
+  sky.addColorStop(0.5, '#0a1220');
+  sky.addColorStop(0.62, '#0b1322');
+  sky.addColorStop(1, '#05080e');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+  const hy = H * 0.56;
+  // buildings / tree line silhouettes
+  ctx.fillStyle = '#070b14';
+  let x = 0;
+  let s = 11;
+  while (x < W) {
+    s = (s * 9301 + 49297) % 233280;
+    const bw = W * (0.03 + (s % 100) / 1400);
+    const bh = H * (0.08 + ((s >> 4) % 100) / 450);
+    ctx.fillRect(x, hy - bh, bw, bh + 2);
+    x += bw;
+  }
+  // road
+  ctx.fillStyle = '#070b13';
+  ctx.beginPath();
+  ctx.moveTo(W * 0.47, hy);
+  ctx.lineTo(W * 0.53, hy);
+  ctx.lineTo(W * 1.15, H);
+  ctx.lineTo(-W * 0.15, H);
+  ctx.closePath();
+  ctx.fill();
+  // road edge lines
+  ctx.strokeStyle = 'rgba(120,140,170,0.18)';
+  ctx.lineWidth = Math.max(1, H * 0.004);
+  ctx.beginPath();
+  ctx.moveTo(W * 0.475, hy);
+  ctx.lineTo(W * 0.05, H);
+  ctx.moveTo(W * 0.525, hy);
+  ctx.lineTo(W * 0.95, H);
+  ctx.stroke();
+  // street lamps (soft glows)
+  const lamp = (lx: number, ly: number, r: number, a: number) => {
+    const g = ctx.createRadialGradient(lx, ly, 0, lx, ly, r);
+    g.addColorStop(0, `rgba(200,215,240,${a})`);
+    g.addColorStop(0.15, `rgba(120,140,190,${a * 0.5})`);
+    g.addColorStop(1, 'rgba(40,60,110,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(lx - r, ly - r, r * 2, r * 2);
+  };
+  lamp(W * 0.34, H * 0.12, H * 0.07, 0.55);
+  lamp(W * 0.6, H * 0.3, H * 0.04, 0.4);
+  lamp(W * 0.42, H * 0.4, H * 0.025, 0.4);
+  lamp(W * 0.88, H * 0.16, H * 0.05, 0.35);
+  lamp(W * 0.5, hy - H * 0.02, H * 0.02, 0.5);
+  roadBase = { key, canvas: c };
+  return c;
+}
+
+function drawRoad(ctx: CanvasRenderingContext2D, W: number, H: number, t: number) {
+  const base = getRoadBase(W, H);
+  if (base) ctx.drawImage(base as CanvasImageSource, 0, 0, W, H);
+  // lane dashes rushing towards the camera (one dash every 0.6 s)
+  const hy = H * 0.56;
+  ctx.fillStyle = 'rgba(150,165,190,0.1)';
+  for (let i = 0; i < 6; i++) {
+    const u = ((t / 0.6 + i / 6) % 1 + 1) % 1;
+    const p0 = Math.pow(u, 2.2);
+    const p1 = Math.pow(Math.min(1, u + 0.05), 2.2);
+    const y0 = hy + (H - hy) * p0;
+    const y1 = hy + (H - hy) * p1;
+    const w0 = W * 0.004 + W * 0.02 * p0;
+    const w1 = W * 0.004 + W * 0.02 * p1;
+    ctx.beginPath();
+    ctx.moveTo(W / 2 - w0 / 2, y0);
+    ctx.lineTo(W / 2 + w0 / 2, y0);
+    ctx.lineTo(W / 2 + w1 / 2, y1);
+    ctx.lineTo(W / 2 - w1 / 2, y1);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+/** The video, graded to the reference's dark navy: desaturate, multiply by the tint, darken. */
+function drawBackground(ctx: CanvasRenderingContext2D, o: Thunder1FrameOptions, ps: Thunder1Settings, t: number, alpha: number) {
+  const { width: W, height: H } = o;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  if (alpha <= 0.003) return;
+  if (ps.bgMode === 'solid') {
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = ps.bgColor;
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1;
+    return;
+  }
+  const v = ps.bgMode === 'video' && videoReady(o.backdropVideo) ? o.backdropVideo : null;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  if (v) {
+    const iw = v.videoWidth || v.width || W;
+    const ih = v.videoHeight || v.height || H;
+    drawCover(ctx, v, iw, ih, W, H);
+    ctx.globalAlpha = 1;
+    // grade: saturation, tint (multiply), overall level
+    const sat = ps.bgSaturation / 100;
+    if (sat < 0.999) {
+      ctx.globalCompositeOperation = 'saturation';
+      ctx.globalAlpha = 1 - Math.min(1, sat);
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = ps.bgTint;
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'source-over';
+    // level: the reference sits at ~1/4 of a normal night clip's brightness
+    const keep = Math.min(1, 0.42 * (ps.bgBrightness / 100));
+    ctx.fillStyle = `rgba(0,0,0,${1 - keep})`;
+    ctx.fillRect(0, 0, W, H);
+    if (alpha < 1) {
+      ctx.fillStyle = `rgba(0,0,0,${1 - alpha})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+  } else {
+    drawRoad(ctx, W, H, t);
+    const lvl = ps.bgBrightness / 100;
+    if (lvl < 1) {
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = `rgba(0,0,0,${(1 - lvl) * alpha})`;
+      ctx.fillRect(0, 0, W, H);
+    } else if (lvl > 1) {
+      ctx.globalAlpha = Math.min(1, (lvl - 1) * 0.5) * alpha;
+      ctx.globalCompositeOperation = 'screen';
+      ctx.drawImage((getRoadBase(W, H) ?? ctx.canvas) as CanvasImageSource, 0, 0, W, H);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+  ctx.restore();
+  // a soft vignette
+  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, 'rgba(0,0,0,0.45)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, W, H);
+}
+
+// ---- Case ----------------------------------------------------------------------------------------
+
+function discSource(photos: PreparedPhoto[] | null | undefined): Thunder1DiscSource | null {
+  const p = (photos ?? []).find(Boolean);
+  if (!p || !p.sharp || !p.width) return null;
+  return { id: p.id, image: p.sharp };
+}
+
+/** Frame transform: design -> frame, plus the shake. */
+function baseTransform(ctx: CanvasRenderingContext2D, lay: Thunder1Layout, shake: { dx: number; dy: number }) {
+  ctx.setTransform(lay.s, 0, 0, lay.s, lay.ox + shake.dx * lay.s, lay.oy + shake.dy * lay.s);
+}
+
+/** Case group: the measured zoom about its pivot, then the user's offset / size about the case centre. */
+function caseTransform(ctx: CanvasRenderingContext2D, lay: Thunder1Layout, zoom: number) {
+  const px = THUNDER1_PIVOT.x + lay.caseDX + (THUNDER1_PIVOT.x - THUNDER1_CASE_CX) * (lay.caseK - 1);
+  const py = THUNDER1_PIVOT.y + lay.caseDY + (THUNDER1_PIVOT.y - THUNDER1_CASE_CY) * (lay.caseK - 1);
+  ctx.translate(px, py);
+  ctx.scale(zoom, zoom);
+  ctx.translate(-px, -py);
+  ctx.translate(THUNDER1_CASE_CX + lay.caseDX, THUNDER1_CASE_CY + lay.caseDY);
+  ctx.scale(lay.caseK, lay.caseK);
+  ctx.translate(-THUNDER1_CASE_CX, -THUNDER1_CASE_CY);
+}
+
+function drawCase(ctx: CanvasRenderingContext2D, ps: Thunder1Settings, src: Thunder1DiscSource | null, t: number, res: number) {
+  const P = THUNDER1_ART_PAD;
+  const bw = THUNDER1_CASE.w + P * 2;
+  const bh = THUNDER1_CASE.h + P * 2;
+  const back = getThunder1CaseBack(ps, res);
+  if (back) ctx.drawImage(back as CanvasImageSource, THUNDER1_CASE.x - P, THUNDER1_CASE.y - P, bw, bh);
+  const disc = getThunder1Disc(src, ps, res);
+  if (disc) {
+    const R = THUNDER1_DISC.r + 6;
+    ctx.save();
+    ctx.translate(THUNDER1_DISC.cx, THUNDER1_DISC.cy);
+    ctx.rotate(thunder1DiscAngle(t, ps));
+    ctx.drawImage(disc as CanvasImageSource, -R, -R, R * 2, R * 2);
+    ctx.restore();
+  }
+  const front = getThunder1CaseFront(ps, res);
+  if (front) ctx.drawImage(front as CanvasImageSource, THUNDER1_CASE.x - P, THUNDER1_CASE.y - P, bw, bh);
+  const st = getThunder1Sticker(ps, src, res);
+  if (st) {
+    const S = THUNDER1_STICKER;
+    const pad = THUNDER1_STICKER_PAD;
+    ctx.drawImage(st as CanvasImageSource, S.x - pad, S.y - pad, S.w + pad * 2, S.h + pad * 2);
+  }
+}
+
+function drawWatermark(ctx: CanvasRenderingContext2D, ps: Thunder1Settings, frameScale: number, alpha: number) {
+  const text = ps.wmText.trim();
+  if (!text || alpha <= 0.003) return;
+  const em = THUNDER1_WM.em * (ps.wmSize / 100);
+  const font = `400 ${em}px ${THUNDER1_HAND_STACK}`;
+  // the reference hand is taller and narrower than the font (ascenders 1.2x): drawn 1.21x, squeezed to 0.85
+  const sx = 0.85;
+  const gw = glowWord(text, font, em, ps.wmColor, ps.wmColor, ps.wmGlow * 0.4, frameScale, sx);
+  if (!gw) return;
+  // centre under the case, never wider than the case
+  const inkW = (gw.w + 2 * gw.dx + 0) / frameScale; // approx text width (design px)
+  const maxW = THUNDER1_CASE.w * 1.05;
+  const fit = inkW > maxW ? maxW / inkW : 1;
+  ctx.save();
+  ctx.translate(THUNDER1_WM.cx, THUNDER1_WM.baseline);
+  ctx.scale(fit / frameScale, fit / frameScale);
+  ctx.globalAlpha = alpha * (ps.wmOpacity / 100);
+  const textW = gw.w + 2 * gw.dx;
+  ctx.drawImage(gw.canvas as CanvasImageSource, gw.dx - textW / 2, gw.dy, gw.w, gw.h);
+  ctx.restore();
+}
+
+// ---- Intro overlay (shared look with the CD styles: ring, flash, scan bar) -------------------------
+
+function drawIntroOverlay(ctx: CanvasRenderingContext2D, width: number, height: number, intro: Thunder1IntroState) {
+  if (!(intro.ringR > 0 || intro.white > 0 || intro.bar > 0 || intro.edgeGlow > 0)) return;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  const cx = width / 2;
+  const cy = height / 2;
+  if (intro.ringR > 0) {
+    const r = intro.ringR * height;
+    const lw = Math.max(2, r * 0.12);
+    const r0 = Math.max(0, r - lw * 1.6);
+    const r1 = r + Math.max(r * 2.6, height * 0.05);
+    const at = (rr: number) => clamp01((rr - r0) / Math.max(1e-3, r1 - r0));
+    const gr = ctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
+    gr.addColorStop(0, 'rgba(255,255,255,0)');
+    gr.addColorStop(at(r - lw * 0.5), 'rgba(255,255,255,0.85)');
+    gr.addColorStop(at(r), 'rgba(255,255,255,1)');
+    gr.addColorStop(at(r + lw), 'rgba(255,255,255,0.75)');
+    gr.addColorStop(at(r + r * 0.45), 'rgba(255,255,255,0.22)');
+    gr.addColorStop(at(r + r * 1.2), 'rgba(255,255,255,0.07)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  if (intro.edgeGlow > 0) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(width / height, 1);
+    const R = height * 0.72;
+    const gr = ctx.createRadialGradient(0, 0, R * 0.55, 0, 0, R);
+    gr.addColorStop(0, 'rgba(255,255,255,0)');
+    gr.addColorStop(0.55, `rgba(255,255,255,${0.45 * intro.edgeGlow})`);
+    gr.addColorStop(1, `rgba(255,255,255,${0.95 * intro.edgeGlow})`);
+    ctx.fillStyle = gr;
+    ctx.fillRect(-width, -height, width * 2, height * 2);
+    ctx.restore();
+  }
+  if (intro.white > 0) {
+    if (intro.ringR > 0 && intro.white < 0.999) {
+      const r = intro.ringR * height;
+      const gr = ctx.createRadialGradient(cx, cy, r * 0.75, cx, cy, r * 1.35);
+      gr.addColorStop(0, 'rgba(255,255,255,0)');
+      gr.addColorStop(1, `rgba(255,255,255,${clamp01(intro.white)})`);
+      ctx.fillStyle = gr;
+    } else ctx.fillStyle = `rgba(255,255,255,${clamp01(intro.white)})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+  if (intro.bar > 0) {
+    const bh = intro.barH * height;
+    const by = intro.barY * height;
+    const gr = ctx.createLinearGradient(0, by - bh / 2, 0, by + bh / 2);
+    gr.addColorStop(0, 'rgba(255,255,255,0)');
+    gr.addColorStop(0.35, `rgba(255,255,255,${0.5 * intro.bar})`);
+    gr.addColorStop(0.5, `rgba(255,255,255,${0.95 * intro.bar})`);
+    gr.addColorStop(0.65, `rgba(255,255,255,${0.5 * intro.bar})`);
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, by - bh / 2, width, bh);
+    ctx.fillStyle = `rgba(0,0,0,${0.12 * intro.bar})`;
+    const step = Math.max(3, Math.round(height / 270));
+    for (let y = Math.round(by - bh / 2); y < by + bh / 2; y += step) ctx.fillRect(0, y, width, 1);
+  }
+  ctx.restore();
+}
+
+// ---- Frame -------------------------------------------------------------------------------------
+
+export function renderThunder1Frame(o: Thunder1FrameOptions): void {
+  const { ctx, width, height } = o;
+  const t = Number.isFinite(o.timeSec) ? o.timeSec : 0;
+  const ps = thunder1Settings(o.style);
+  const lay = thunder1Layout(width, height, ps);
+  const intro = thunder1Intro(t, o.durationSec, ps, Boolean(o.introOutro));
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  drawBackground(ctx, o, ps, t, intro.bg);
+
+  const content = intro.content;
+  if (content > 0.003) {
+    const shake = thunder1Shake(t, ps);
+    const zoom = thunder1Zoom(t, ps);
+    const src = discSource(o.backdropPhotos);
+    const res = thunder1ArtRes(lay.s * lay.caseK * zoom * 1.04);
+    baseTransform(ctx, lay, shake);
+    ctx.save();
+    caseTransform(ctx, lay, zoom);
+    ctx.globalAlpha = content;
+    drawCase(ctx, ps, src, t, res);
+    drawWatermark(ctx, ps, lay.s * lay.caseK * zoom, content);
+    ctx.restore();
+
+    // lyrics: cached glow bitmaps at frame scale, placed in design space
+    const em = ps.textSize;
+    const font = thunder1Font(ps.font, em);
+    const lines = Array.isArray(o.lyrics) ? o.lyrics : [];
+    const idx = findThunder1Phrase(lines, t, ps.holdSec);
+    if (idx >= 0 && lines[idx]) {
+      const blur = o.style.blurProfanity !== false;
+      const L = phraseLayout(ctx, lines[idx], font, ps, lay.maxRowW, blur);
+      const per = Math.max(1, ps.maxRows);
+      // the page holding the newest started word; the page is laid out for all its rows at once
+      let lastRow = 0;
+      for (const w of L.words) if (w.start <= t) lastRow = Math.max(lastRow, w.row);
+      const first = Math.floor(lastRow / per) * per;
+      const nRows = Math.min(per, L.rows - first);
+      const pitch = em * ps.lineSpacing;
+      const fs = lay.s;
+      for (const w of L.words) {
+        if (w.row < first || w.row >= first + nRows) continue;
+        const a = thunder1WordAlpha(t - w.start, ps) * content;
+        if (a <= 0.004) continue;
+        const gw = glowWord(w.text, font, em, ps.textColor, ps.glowColor, ps.glow, fs);
+        if (!gw) continue;
+        const rowW = L.rowW[w.row] ?? 0;
+        const x0 = lay.align === 'center' ? lay.textX - rowW / 2 : lay.textX;
+        const x = x0 + w.x;
+        const y = thunder1RowBaseline(w.row - first, nRows, pitch, lay.textY);
+        ctx.globalAlpha = a;
+        ctx.drawImage(gw.canvas as CanvasImageSource, x + gw.dx / fs, y + gw.dy / fs, gw.w / fs, gw.h / fs);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  drawIntroOverlay(ctx, width, height, intro);
+  ctx.restore();
+}
+
+/** Font faces this style draws with (export / preview preload). */
+export const THUNDER1_FONT_LOADS = [
+  ...Object.values(THUNDER1_FONT_STACKS).map((f) => `${f.style === 'italic' ? 'italic ' : ''}${f.weight} 64px ${f.stack.split(',')[0]}`),
+  `400 64px ${THUNDER1_HAND_STACK.split(',')[0]}`,
+];

@@ -67,10 +67,15 @@ import type { SongMatchInfo } from '../utils/songAgentClient';
 import { SongAgentPanel } from './SongAgentPanel';
 import { OurplaylistPanel } from './OurplaylistPanel';
 import { KennPanel } from './KennPanel';
+import { PrimoPanel } from './PrimoPanel';
 import { NatlusPanel } from './NatlusPanel';
+import { Thunder2Panel } from './Thunder2Panel';
 import { EvxPanel } from './EvxPanel';
-import { DhanPanel } from './DhanPanel';
-import { VibeyPanel } from './VibeyPanel';
+
+import { Ourplaylist2Panel } from './Ourplaylist2Panel';
+import { Riri3Panel } from './Riri3Panel';
+// thunderclouds v1: loaded with the style (its renderer is lazy too)
+const Thunder1Panel = React.lazy(() => import('./Thunder1Panel'));
 import { CommunityPresetsSection } from './CommunityPresetsSection';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
@@ -427,9 +432,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isKenn = style.animationStyle === 'kenn-v1';
   const isNatlus = style.animationStyle === 'natlusmd-v1';
   const isEvx = style.animationStyle === 'evxlyrics-v1';
-  const isDhan = style.animationStyle === 'dhanlyrics-v1';
-  const isVibey = style.animationStyle === 'vibeylyrics-v1';
-  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isDhan || isVibey;
+  // primo v1 (CD case): own panel (CD picture, lyrics, case, camera, watermark)
+  const isPrimoCd = style.animationStyle === 'primo-v1';
+  const isOurplaylist2 = style.animationStyle === 'ourplaylist-v2';
+  const isThunder2 = style.animationStyle === 'thunderclouds-v2';
+  const isRiri3 = style.animationStyle === 'riri-v3';
+  // thunderclouds v1: own panel (look, CD picture, lyrics, case, motion, background, watermark)
+  const isThunder1 = style.animationStyle === 'thunderclouds-v1';
+  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isPrimoCd || isOurplaylist2 || isThunder2 || isRiri3 || isThunder1;
   const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
@@ -1470,9 +1480,35 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isOurplaylist && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
             {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
             {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} />}
+            {isThunder2 && <Thunder2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} />}
-            {isDhan && <DhanPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
-            {isVibey && <VibeyPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
+            {isOurplaylist2 && <Ourplaylist2Panel style={style} onUpdateStyle={onUpdateStyle} />}
+
+            {isPrimoCd && (
+              <PrimoPanel
+                style={style}
+                onUpdateStyle={onUpdateStyle}
+                photoId={photoIds[0]}
+                thumb={<PhotoThumb photo={photoById.get(photoIds[0])} />}
+                photosPreparing={photosPreparing}
+                onAddPhotos={onAddPhotos}
+                onRemovePhoto={onRemovePhoto}
+              />
+            )}
+            {isRiri3 && <Riri3Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
+            {isThunder1 && (
+              <React.Suspense fallback={<div className="pt-4 text-[11px] text-[var(--text-muted)]">Loading settings…</div>}>
+                <Thunder1Panel
+                  style={style}
+                  onUpdateStyle={onUpdateStyle}
+                  photoId={photoIds[0]}
+                  thumb={<PhotoThumb photo={photoById.get(photoIds[0])} />}
+                  photosPreparing={photosPreparing}
+                  onAddPhotos={onAddPhotos}
+                  onRemovePhoto={onRemovePhoto}
+                />
+              </React.Suspense>
+            )}
 
             {isRiri && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
@@ -2518,7 +2554,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
-            {!isKenn && !isNatlus && !isEvx && !isDhan && !isVibey && (
+            {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && (
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Watermark</h3>
               <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
@@ -2882,7 +2918,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </div>
             )}
 
-            {((!isRiri && !isFx && !isOwnPanel) || isKenn || isVibey) && (
+            {((!isRiri && !isFx && !isOwnPanel) || isKenn) && (
             <>
 {/* 6. Fractal Warp (Alight Motion–style distortion; also on kenn v1 for its watery look) */}
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="fractal-warp-section">

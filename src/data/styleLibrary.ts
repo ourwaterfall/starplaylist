@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'dhanlyrics' | 'vibeylyrics' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
 
 export interface StyleLibraryEntry {
   id: LyricAnimationStyle;
@@ -59,6 +59,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         version: 'v2',
         description: 'Small Coolvetica verse lines that flip into huge uppercase punch words, word by word.',
         tags: ['kinetic', 'uppercase', 'punch words', 'solid colour'],
+      },
+      {
+        id: 'primo-v1',
+        version: 'v1 CD',
+        description:
+          'Black frame, white Arial Narrow lyrics landing word by word on the left (rows slide up with a motion smear), your photo on a spinning CD in a dark case on the right, a handwritten watermark under it and a gentle moving camera. Ring and flash intro.',
+        tags: ['cd case', 'photo', 'disc', 'camera', 'black'],
       },
       {
         id: 'boxed-narrow',
@@ -114,39 +121,31 @@ export const STYLE_FAMILIES: StyleFamily[] = [
     ],
   },
   {
-    id: 'dhanlyrics',
-    name: 'dhan lyrics',
-    tagline: 'Deep red and black on hard cuts, giant flared serif words',
-    exampleId: 'poster',
+    id: 'thunderclouds',
+    name: 'thunderclouds',
+    tagline: 'Night-drive lyric edits: glowing type and CD cases, or black & white script flips over dark video',
+    exampleId: 'night',
     styles: [
       {
-        id: 'dhanlyrics-v1',
+        id: 'thunderclouds-v1',
         version: 'v1',
         description:
-          'A red star opens, then two colours swap on hard cuts. Giant condensed flared-serif words drop, rise and zoom in with a motion blur, and a held last word plays with its letters; lines build word by word in a small grotesk and come back in CAPS (with one-frame giant flashes) when sung again; outlined pairs with a band, a top-left stack whose side panel wipes the frame, scattered words, fade to black. Every effect has its own settings. 34 colour combos.',
-        tags: ['giant words', 'two colour', 'serif', 'motion blur'],
+          'Your video graded to a dark navy night drive; white glowing lyrics fade in word by word on the left; your photo spins on a CD in a case on the right (smoke, frost, gold, amethyst, chrome or outline) with a handwritten handle under it. The case breathes in and out, everything sways a little by hand. Ring and flash intro.',
+        tags: ['cd case', 'night drive', 'glow', 'video', 'photo', 'disc'],
       },
-    ],
-  },
-  {
-    id: 'vibeylyrics',
-    name: 'vibey lyrics',
-    tagline: 'Dreamy glowing type over soft aura light, bokeh and a gentle warp',
-    exampleId: 'drift',
-    styles: [
       {
-        id: 'vibeylyrics-v1',
-        version: 'v1',
+        id: 'thunderclouds-v2',
+        version: 'v2',
         description:
-          'Soft aura lights drifting through a fractal warp, bokeh and light leaks. Lines build word by word, the sung word glows, a hero word lands big in an italic serif with echoes and a prism edge; lines float away and repeats echo behind. Bloom, grain, camera drift. 39 colour combos.',
-        tags: ['dreamy', 'glow', 'word by word', 'aura', 'serif'],
+          'One elegant script line builds syllable by syllable and sways in a slow loop; the background hard-cuts between white and black on every word with the text always the opposite colour, then a dark black & white night video. A small serif handle sits by the words.',
+        tags: ['black & white', 'script', 'flip', 'video', 'auto invert'],
       },
     ],
   },
   {
     id: 'ourplaylist',
     name: 'ourplaylist',
-    tagline: 'Black & white clips, white flashes and word type',
+    tagline: 'Black & white clips and flashes, or flat colours swapping on every word',
     exampleId: 'flash',
     styles: [
       {
@@ -155,6 +154,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Your black & white clips switch on every line, a white flash with a huge first word opens each line, then white Arial Narrow words type on.',
         tags: ['clips', 'black & white', 'flash', 'video'],
+      },
+      {
+        id: 'ourplaylist-v2',
+        version: 'v2',
+        description:
+          'A flat purple / navy background that swaps on every word and on the beat, condensed lines in the other colour, short lines as one huge word at a time, a small spinning star and a "- handle -" watermark that jumps under the line.',
+        tags: ['colour swap', 'big words', 'word by word', 'star'],
       },
     ],
   },
@@ -187,7 +193,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
   {
     id: 'riri',
     name: 'riri',
-    tagline: 'CD player with your photo, and navy serif with ridges',
+    tagline: 'CD player with your photo, navy serif with ridges, and colour-flip glitch lyrics',
     exampleId: 'disc',
     styles: [
       {
@@ -201,6 +207,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         version: 'v2',
         description: 'Navy gradient with white serif lyrics over a huge expanding copy and fractal ridges. 1:1.',
         tags: ['serif', 'navy', 'fractal', 'square'],
+      },
+      {
+        id: 'riri-v3',
+        version: 'v3',
+        description:
+          'Navy and flickering mint swap on every word, then your background video takes over. Condensed lyrics pop in word by word, stretch-glitch at each new section, and a little outlined planet spins under them.',
+        tags: ['colour flip', 'video', 'glitch', 'symbol'],
       },
     ],
   },

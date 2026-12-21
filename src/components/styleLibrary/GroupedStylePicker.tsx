@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useState } from 'react';
 import { Library, Play } from 'lucide-react';
 import type { LyricAnimationStyle } from '../../types/studio';
 import { STYLE_FAMILIES, libraryItems, ungroupedPresets } from '../../data/styleLibrary';
 import type { StylePreset } from '../../data/presets';
 import { StyleLibrarySheet } from './StyleLibrarySheet';
+import { prefetchStyleThumbs } from './StyleThumb';
 
 interface GroupedStylePickerProps {
   activeId: LyricAnimationStyle;
@@ -13,18 +14,41 @@ interface GroupedStylePickerProps {
 
 /**
  * Style tab picker: styles grouped by family (similar looks together, versions in order), plus
- * the entry point to the full Style library with live examples.
+ * the entry point to the full Style library.
+ *
+ * A tap marks the row at once and switches the editor's style as a React transition, so the
+ * (heavy) editor and preview update never holds up the tap; tapping several rows quickly only
+ * applies the last one.
  */
 export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId, onSwitchStyle }) => {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [fullId, setFullId] = useState<LyricAnimationStyle | null>(null);
+  const [pendingId, setPendingId] = useState<LyricAnimationStyle | null>(null);
   const items = useMemo(() => libraryItems(), []);
   const other = useMemo(() => ungroupedPresets(), []);
+  const groups = useMemo(
+    () => STYLE_FAMILIES.map((family) => ({ family, items: items.filter((i) => i.family.id === family.id) })).filter((g) => g.items.length > 0),
+    [items]
+  );
+  const shownId = pendingId ?? activeId;
 
-  const openLibrary = (full: LyricAnimationStyle | null = null) => {
+  // the editor caught up (or something else switched the style): drop the optimistic mark
+  useEffect(() => setPendingId(null), [activeId]);
+  // warm the cache with the thumbnails the library shows first
+  useEffect(() => prefetchStyleThumbs(items.slice(0, 4).map((i) => i.id)), [items]);
+
+  const select = useCallback(
+    (id: LyricAnimationStyle) => {
+      setPendingId(id);
+      startTransition(() => onSwitchStyle(id));
+    },
+    [onSwitchStyle]
+  );
+  const openLibrary = useCallback((full: LyricAnimationStyle | null = null) => {
     setFullId(full);
     setLibraryOpen(true);
-  };
+  }, []);
+  const closeLibrary = useCallback(() => setLibraryOpen(false), []);
 
   return (
     <div className="space-y-2" data-testid="grouped-style-picker">
@@ -36,14 +60,12 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
       >
         <Library className="w-4 h-4 text-[var(--accent)]" />
         Open style library
-        <span className="text-[10.5px] font-normal text-[var(--text-muted)]">live examples</span>
+        <span className="text-[10.5px] font-normal text-[var(--text-muted)]">examples</span>
       </button>
 
       <div role="radiogroup" aria-label="Video style presets" className="space-y-2.5">
-        {STYLE_FAMILIES.map((family) => {
-          const famItems = items.filter((i) => i.family.id === family.id);
-          if (famItems.length === 0) return null;
-          const hasActive = famItems.some((i) => i.id === activeId);
+        {groups.map(({ family, items: famItems }) => {
+          const hasActive = famItems.some((i) => i.id === shownId);
           return (
             <div
               key={family.id}
@@ -67,11 +89,12 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
                 {famItems.map((item) => (
                   <StyleRow
                     key={item.id}
+                    id={item.id}
                     preset={item.preset}
                     version={item.version}
-                    active={item.id === activeId}
-                    onSelect={() => onSwitchStyle(item.id)}
-                    onPreview={() => openLibrary(item.id)}
+                    active={item.id === shownId}
+                    onSelect={select}
+                    onPreview={openLibrary}
                   />
                 ))}
               </div>
@@ -83,7 +106,7 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
             <div className="px-2.5 pt-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Other</div>
             <div className="px-1.5 pb-1.5 space-y-1">
               {other.map((p) => (
-                <StyleRow key={p.id} preset={p} version="" active={p.id === activeId} onSelect={() => onSwitchStyle(p.id)} />
+                <StyleRow key={p.id} id={p.id} preset={p} version="" active={p.id === shownId} onSelect={select} />
               ))}
             </div>
           </div>
@@ -94,7 +117,7 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
         open={libraryOpen}
         activeId={activeId}
         initialFullId={fullId}
-        onClose={() => setLibraryOpen(false)}
+        onClose={closeLibrary}
         onUseStyle={onSwitchStyle}
       />
     </div>
@@ -102,12 +125,13 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
 };
 
 const StyleRow: React.FC<{
+  id: LyricAnimationStyle;
   preset: StylePreset;
   version: string;
   active: boolean;
-  onSelect: () => void;
-  onPreview?: () => void;
-}> = ({ preset, version, active, onSelect, onPreview }) => (
+  onSelect: (id: LyricAnimationStyle) => void;
+  onPreview?: (id: LyricAnimationStyle) => void;
+}> = React.memo(({ id, preset, version, active, onSelect, onPreview }) => (
   <div
     className={`flex items-center rounded-lg border transition-colors ${
       active
@@ -119,7 +143,7 @@ const StyleRow: React.FC<{
       type="button"
       role="radio"
       aria-checked={active}
-      onClick={onSelect}
+      onClick={() => onSelect(id)}
       className="min-w-0 flex-1 px-2.5 py-2 text-left flex items-center gap-2.5"
     >
       <span
@@ -141,7 +165,7 @@ const StyleRow: React.FC<{
     {onPreview && (
       <button
         type="button"
-        onClick={onPreview}
+        onClick={() => onPreview(id)}
         aria-label={`Watch an example of ${preset.label}`}
         title={version ? `Watch ${preset.label} example` : 'Watch example'}
         className="w-9 h-9 mr-1 shrink-0 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface-hover)]"
@@ -150,4 +174,5 @@ const StyleRow: React.FC<{
       </button>
     )}
   </div>
-);
+));
+StyleRow.displayName = 'StyleRow';

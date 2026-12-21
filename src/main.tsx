@@ -13,6 +13,12 @@ if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).g
   void import('./harness/StyleLibraryHarness').then(({ StyleLibraryHarness }) => root.render(<StyleLibraryHarness />));
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'style-frames') {
   void import('./harness/StyleFramesHarness');
+} else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'library-perf') {
+  document.documentElement.setAttribute('data-theme', 'amber');
+  document.documentElement.classList.add('dark');
+  void import('./harness/LibraryPerfHarness').then(({ LibraryPerfHarness }) => root.render(<LibraryPerfHarness />));
+} else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'style-thumbs') {
+  void import('./harness/StyleThumbsHarness');
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'preview') {
   void import('./harness/PreviewHarness').then(({ PreviewHarness }) => root.render(<PreviewHarness />));
 } else {

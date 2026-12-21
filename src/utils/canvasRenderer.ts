@@ -38,10 +38,14 @@ import { ourDisplayLines, ourplaylistSettings } from './ourplaylistStyle';
 import { registry as ourClipRegistry } from './ourplaylistMedia';
 import type { Drawable } from './ourplaylistMedia';
 import { renderKennFrame } from './kennRenderer';
+import { renderPrimoFrame } from './primoRenderer';
 import { renderNatlusFrame } from './natlusRenderer';
 import { renderEvxFrame } from './evxRenderer';
-import { renderDhanFrame } from './dhanRenderer';
-import { renderVibeyFrame } from './vibeyRenderer';
+
+import { renderOurplaylist2Frame } from './ourplaylist2Renderer';
+import { renderThunder2Frame } from './thunder2Renderer';
+import { renderRiri3Frame } from './riri3Renderer';
+import { renderThunder1Lazy } from './thunder1Lazy';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -323,7 +327,43 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   };
   const shouldWarp = warpParams.enabled && warpParams.magnitude > 0;
 
-  if (style.animationStyle !== 'ourplaylist-v1') ourClipRegistry.pauseAll();
+  if (style.animationStyle !== 'ourplaylist-v1' && style.animationStyle !== 'thunderclouds-v2') ourClipRegistry.pauseAll();
+
+  if (style.animationStyle === 'ourplaylist-v2') {
+    // ourplaylist v2: self-contained flat two-colour style (own background, type, star, watermark)
+    renderOurplaylist2Frame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+    });
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'thunderclouds-v2') {
+    // thunderclouds v2: self-contained (light / black flips, dark night video, swaying script line)
+    renderThunder2Frame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: Array.isArray(opts.lyrics) ? opts.lyrics : [],
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+      isPlaying: Boolean(opts.isPlaying),
+      clipFrame: opts.ourClipFrame,
+      backdropVideo: opts.backdropVideo ?? null,
+      backdropPhotos: opts.backdropPhotos ?? null,
+    });
+    ctx.restore();
+    return;
+  }
 
   if (style.animationStyle === 'ilham-v1') {
     const flashAlpha = computeFrameFlash();
@@ -427,46 +467,48 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     return;
   }
 
-  if (style.animationStyle === 'vibeylyrics-v1') {
-    // vibey lyrics v1: self-contained (aura backdrop, bloom, grain). It takes the app's Fractal Warp
-    // through a hook, so it can warp just its backdrop (the default) or the whole frame.
-    const vibeyTime = Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000);
-    renderVibeyFrame({
+  if (style.animationStyle === 'thunderclouds-v1') {
+    // thunderclouds v1: self-contained and loaded on demand (graded night video, CD case with the
+    // first background photo on the disc, glowing lyrics). Intro / outro in the export and while playing.
+    renderThunder1Lazy({
       ctx,
       width,
       height,
-      timeSec: vibeyTime,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
       lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
       style,
+      backdropPhotos: opts.backdropPhotos ?? null,
+      backdropVideo: opts.backdropVideo ?? null,
       durationSec,
-      exporting: opts.renderQuality === 'export',
-      warp: shouldWarp
-        ? (target, source, w, h) => {
-            try {
-              // the field is relative to the target's size, so warping the small backdrop looks the same
-              renderWarpedFullFrame(
-                target,
-                w,
-                h,
-                source as HTMLCanvasElement,
-                { width: w, height: h, layerCenterX: w / 2, layerCenterY: h / 2, layerScale: 1, currentTimeSec: vibeyTime },
-                warpParams,
-                // never the fast (nearest) sampling: the backdrop it warps is a third of the frame and
-                // gets scaled up, so fast sampling showed as blocky light; smooth sampling costs little here
-                { fastSample: false, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
-              );
-              return true;
-            } catch {
-              return false;
-            }
-          }
-        : undefined,
+      introOutro: opts.renderQuality === 'export' || Boolean(opts.isPlaying),
+      quality: opts.renderQuality === 'export' ? 'export' : 'preview',
     });
     ctx.restore();
     return;
   }
 
-  if (style.animationStyle === 'kenn-v1' || style.animationStyle === 'natlusmd-v1' || style.animationStyle === 'evxlyrics-v1' || style.animationStyle === 'dhanlyrics-v1') {
+  if (style.animationStyle === 'riri-v3') {
+    // riri v3: self-contained (colour flips / background video, word pop, stretch glitch, planet symbol)
+    renderRiri3Frame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      mediaTimeSec: currentTimeSec,
+      lyrics: Array.isArray(opts.lyrics) ? opts.lyrics : [],
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+      isPlaying: Boolean(opts.isPlaying),
+      backdropVideo: opts.backdropVideo ?? null,
+      backdropImage: opts.backdropImage ?? null,
+      backdropPhotos: opts.backdropPhotos ?? null,
+    });
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'kenn-v1' || style.animationStyle === 'natlusmd-v1' || style.animationStyle === 'evxlyrics-v1') {
     // kenn v1 / natlusmd v1: self-contained two-colour styles (own background, type, overlays).
     // They lay out whole phrases ahead of time, so they read the display lines as they are (no
     // word finisher: a word growing letter by letter would shift the planned layouts).
@@ -501,7 +543,6 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         );
       } else renderKennFrame(input);
     } else if (style.animationStyle === 'evxlyrics-v1') renderEvxFrame(input);
-    else if (style.animationStyle === 'dhanlyrics-v1') renderDhanFrame(input);
     else renderNatlusFrame(input);
     ctx.restore();
     return;
@@ -539,6 +580,25 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       targetCtx.restore();
       applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: 0 });
     }
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'primo-v1') {
+    // primo v1 (CD case): self-contained (black frame, CD case with the first background photo on the
+    // disc, Arial Narrow lyrics, measured camera loop). Intro / outro in the export and while playing.
+    renderPrimoFrame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+      style,
+      backdropPhotos: opts.backdropPhotos ?? null,
+      durationSec,
+      introOutro: opts.renderQuality === 'export' || Boolean(opts.isPlaying),
+      quality: opts.renderQuality === 'export' ? 'export' : 'preview',
+    });
     ctx.restore();
     return;
   }

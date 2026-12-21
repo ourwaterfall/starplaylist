@@ -12,7 +12,9 @@
  * Fallback (no WebCodecs encoder): realtime MediaRecorder capture, ended by the audio's own `ended`
  * event, waiting for the final chunk, with the missing WebM Duration patched in afterwards.
  */
+import { prepareThunder2Export } from './thunder2Export';
 import { renderLyricFrame } from './canvasRenderer';
+import { preloadThunder1 } from './thunder1Lazy';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
 import { styleUsesVideoBackdrop } from './ilhamStyle';
@@ -110,9 +112,7 @@ function yieldToEventLoop(): Promise<void> {
  * cuts and bands the flats, so they get 40 % more bits (still within the clamp).
  */
 function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
-  // vibey lyrics v1: soft gradients, bokeh and grain band easily, so it gets the same boost
-  if (animationStyle === 'vibeylyrics-v1') return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
-  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'dhanlyrics-v1') return undefined;
+  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2' && animationStyle !== 'thunderclouds-v1') return undefined;
   return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
 }
 
@@ -122,6 +122,19 @@ async function loadExportFonts(project: LyricProject) {
   await Promise.allSettled([
     document.fonts.load('400 48px "Liberation Sans Narrow"'),
     document.fonts.load('700 48px "Liberation Sans Narrow"'),
+    // thunderclouds v2
+    document.fonts.load('400 96px "Thunder Script"'),
+    document.fonts.load('700 32px "Thunder Serif"'),
+    // thunderclouds v1: lyric faces + handwritten handle, and its lazily loaded renderer
+    ...(project.style.animationStyle === 'thunderclouds-v1'
+      ? [
+          document.fonts.load('italic 400 64px "Thunder1 Cond"'),
+          document.fonts.load('700 64px "Thunder1 Brush"'),
+          document.fonts.load('700 64px "Thunder1 Round"'),
+          document.fonts.load('400 64px "Thunder1 Hand"'),
+          preloadThunder1(),
+        ]
+      : []),
     // ilham v1 glow / ilham v2 faces
     document.fonts.load('700 48px "Playfair Display"'),
     document.fonts.load('400 48px "Berkshire Swash"'),
@@ -131,22 +144,13 @@ async function loadExportFonts(project: LyricProject) {
     document.fonts.load('400 48px "Onest"'),
     document.fonts.load('400 96px "League Gothic"'),
     document.fonts.load('400 96px "Allison"'),
+    // ourplaylist v2: condensed lines and ultra-condensed big words
+    document.fonts.load('800 48px "Op2 Lines"'),
+    document.fonts.load('400 96px "Op2 Big"'),
+    // primo v1 (CD case): handwritten watermark
+    document.fonts.load('400 62px "Primo Hand"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
-    // dhan lyrics v1: flared serif (giant), soft serif (stack), sans (lines)
-    document.fonts.load('400 96px "Dhan Flare"'),
-    document.fonts.load('900 96px "Dhan Soft"'),
-    document.fonts.load('600 48px "Dhan Sans"'),
-    document.fonts.load('700 48px "Dhan Sans"'),
-    document.fonts.load('500 48px "Dhan Sans"'),
-    document.fonts.load('400 96px "Dhan Flare Alt"'),
-    document.fonts.load('600 48px "Dhan Inter"'),
-    document.fonts.load('700 48px "Dhan Inter"'),
-    // vibey lyrics v1: soft sans (lines) and italic display serif (hero words)
-    document.fonts.load('300 48px "Vibey Sans"'),
-    document.fonts.load('500 48px "Vibey Sans"'),
-    document.fonts.load('700 48px "Vibey Sans"'),
-    document.fonts.load('400 96px "Vibey Serif"'),
-    document.fonts.load('italic 400 96px "Vibey Serif"'),
+
     // riri v1: the chosen CD player's photo layers must be decoded before the first frame
     ...(project.style.animationStyle === 'riri-v1' ? [preloadRiriPlayer(ririSettings(project.style).player)] : []),
   ]);
@@ -597,7 +601,7 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
 
   // 4) Background video (if this style draws one).
   let backdrop: BackdropFrames | null = null;
-  const ourBg = await prepareOurplaylistExport(project, plan);
+  const ourBg = (await prepareOurplaylistExport(project, plan)) ?? (await prepareThunder2Export(project, plan));
   if (opts.backdropVideoBlob && styleUsesVideoBackdrop(project.style) && !ourBg) {
     backdrop = (await mediabunnyBackdrop(opts.backdropVideoBlob, plan)) ?? (await seekingBackdrop(opts.backdropVideoBlob));
   }

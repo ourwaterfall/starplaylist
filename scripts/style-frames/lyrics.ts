@@ -26,6 +26,16 @@ export const VIBEY_LYRICS: LyricLine[] = [
   line("and I don't wanna wake up", 16.6, 0.3),
 ];
 
+// ourplaylist v2: reference clip 1000032849's lyric, word starts timed from its colour swaps
+export const OP2_LYRICS: LyricLine[] = [
+  timed("I'll, I'll, I'll show you", [0.0, 0.401, 0.634, 0.801, 1.469], 2.0),
+  timed('What we are', [2.103, 2.704, 3.104], 4.4),
+  timed("I'm, I'm, I'm a star", [4.54, 5.107, 5.775, 6.342, 6.976], 7.4),
+  timed('Haunt you you you', [9.88, 10.715, 11.549, 12.283], 12.8),
+  timed('They call us cuckoo', [12.884, 13.752, 14.253, 14.653], 15.6),
+  timed('Haunt you you you you', [19.026, 19.927, 20.395, 20.962, 21.396], 22.3),
+];
+
 // dhan: the reference clip's lyric, timed from its frames (word start = the frame the word lands)
 export const DHAN_LYRICS: LyricLine[] = [
   timed('dishes breaking', [0.5, 1.167], 2.05),
@@ -41,6 +51,17 @@ export const DHAN_LYRICS: LyricLine[] = [
   timed('man', [19.467], 23.0),
 ];
 
+// thunderclouds v2: reference clip 1000032847's flip section, word starts = the frame the word shows
+export const THUNDER_LYRICS: LyricLine[] = [
+  timed('Right now, right now', [0.033, 0.367, 1.333, 1.733], 2.45),
+  timed("'Cause when the sun goes down", [2.467, 2.667, 2.9, 3.133, 3.533, 3.967], 4.35),
+  timed('The beast comes out', [4.367, 4.833, 5.267, 5.8], 7.05),
+  timed('Comes out, comes out', [7.067, 7.5, 7.967, 8.4], 9.9),
+  timed("'Cause when the stars align", [9.933, 10.6, 10.9, 11.3, 11.8], 13.4),
+  timed('You might bring the beast out', [13.5, 13.9, 14.3, 14.7, 15.1, 15.6], 17.0),
+  timed("One look and you're mine", [17.1, 17.5, 17.9, 18.3, 18.8], 20.5),
+]
+
 export const DEFAULT_LYRICS: LyricLine[] = [
   line('In the sun all you took away from me', 1.0),
   line('These days I think are so strange', 4.6),
@@ -52,6 +73,21 @@ export const DEFAULT_LYRICS: LyricLine[] = [
   line("Don't know what's inside of me", 19.4, 0.3),
 ];
 
+// thunderclouds v1: the first lines of reference clip 1000032840, timed from its frames
+export const THUNDER1_LYRICS: LyricLine[] = [
+  timed('Ten- ten- ten- tengo su criptonita', [5.47, 5.73, 6.03, 6.4, 6.6, 6.87], 7.5),
+  timed("Y para sus mujere'", [7.8, 8.07, 8.37, 8.6], 9.0),
+  timed('les tengo una vitamina', [9.07, 9.33, 9.8, 10.2], 10.9),
+  timed("Cuando les meto se guilla'", [11.17, 11.4, 11.8, 12.07, 12.3], 13.2),
+];
+
+// single lines of reference clips 1000032843 (gold look) and 1000032844 (amethyst look), complete at 10 s
+export const THUNDER1_GOLD_LYRICS: LyricLine[] = [timed('I let you get too close', [8.6, 8.8, 9.0, 9.2, 9.6], 10.6)];
+export const THUNDER1_AMETHYST_LYRICS: LyricLine[] = [timed('var, var, var,', [9.2, 9.5, 9.8], 10.6)];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
-  return name === 'vibey' ? VIBEY_LYRICS : name === 'dhan' ? DHAN_LYRICS : DEFAULT_LYRICS;
+  if (name === 'thunder1') return THUNDER1_LYRICS;
+  if (name === 'thunder1-gold') return THUNDER1_GOLD_LYRICS;
+  if (name === 'thunder1-amethyst') return THUNDER1_AMETHYST_LYRICS;
+  return name === 'op2' ? OP2_LYRICS : name === 'thunder' ? THUNDER_LYRICS : name === 'vibey' ? VIBEY_LYRICS : name === 'dhan' ? DHAN_LYRICS : DEFAULT_LYRICS;
 }

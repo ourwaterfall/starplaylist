@@ -69,16 +69,27 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
 - Licence: SIL Open Font License 1.1 (see `Allison-OFL.txt`).
 - Source: https://github.com/google/fonts/tree/main/ofl/allison
 
-## dhan lyrics v1 faces
 
-- `Elsie-Black.ttf` (family `Dhan Flare`): Elsie Black by Alejandro Inler, shipped unmodified (the font has a Reserved Font Name, so it is not subset or converted). Drawn squeezed to ~50 % width it matches the reference's condensed flared serif (NIGHT, POLICE, MAN). SIL OFL 1.1 (`Elsie-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/elsie
-- `Chonburi-Regular.woff` (family `Dhan Flare Alt`): Latin subset of Chonburi, the alternative giant face. SIL OFL 1.1 (`Chonburi-OFL.txt`).
-- `Fraunces-SoftBlack.woff` (family `Dhan Soft`): a static instance of Fraunces (wght 900, SOFT 100, WONK 0, opsz 72), Latin subset, for the top-left stack. SIL OFL 1.1 (`Fraunces-OFL.txt`).
-- `SpaceGrotesk-500.woff2` / `-600` / `-700` (family `Dhan Sans`): static instances (wght 500 / 600 / 700) of Space Grotesk, Latin subset, for the small lines, "i see" and the turned side-panel word. SIL OFL 1.1 (`SpaceGrotesk-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/spacegrotesk
-- `Inter-SemiBold.woff` / `Inter-Bold.woff` (family `Dhan Inter`, 600 / 700): static instances of Inter, Latin subset, the alternative line face. SIL OFL 1.1 (`Inter-OFL.txt`).
-- dhan lyrics v1's reference fonts, Coolvetica Rg (lines; Typodermic's free licence forbids web embedding) and Veere (giant words; not openly licensed), are not bundled. The user uploads their copy once (it is aliased to `Coolvetica Rg` / `Veere`, see `src/utils/fontStore.ts`); until then Space Grotesk and Elsie Black (at 50 % width) stand in.
+## Cedarville Cursive (primo v1 CD watermark)
 
-## vibey lyrics v1 faces
+- File: `CedarvilleCursive-Regular.ttf` (upstream google/fonts `ofl/cedarvillecursive`, unmodified).
+- Closest free match to the reference's handwritten "@handle" under the CD case. Loaded as `Primo Hand`.
+- Licence: SIL Open Font License 1.1 (see `CedarvilleCursive-OFL.txt`). Copyright (c) 2010 Kimberly Geswein.
 
-- `Outfit-300.woff2` / `Outfit-500.woff2` / `Outfit-700.woff2` (family `Vibey Sans`, 300 / 500 / 700): static instances of the Outfit variable font from google/fonts, Latin subset. SIL OFL 1.1 (`Outfit-OFL.txt`).
-- `InstrumentSerif-Regular.woff2` / `InstrumentSerif-Italic.woff2` (family `Vibey Serif`, normal / italic): Instrument Serif from google/fonts, Latin subset. SIL OFL 1.1 (`InstrumentSerif-OFL.txt`).
+## ourplaylist v2 faces
+
+- `Archivo-ExtraCondensedExtraBold.woff` (family `Op2 Lines`, 800): a static instance of the Archivo variable font (wght 800, wdth 62) from google/fonts, Latin subset, for the normal lines (drawn at 87 % width to match the reference's heavy condensed grotesk). SIL OFL 1.1 (`Archivo-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/archivo
+- `Anton-Regular.woff` (family `Op2 Big`): Anton from google/fonts, Latin subset, for the huge one-word lines (drawn at 52 % width). SIL OFL 1.1 (`Anton-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/anton
+
+## thunderclouds v2 faces
+
+- `Italianno-Regular.woff2` (family `Thunder Script`): Italianno by TypeSETit from google/fonts, Latin subset, re-wrapped as WOFF2 (no glyph changes). Closest free match to the reference's elegant script line (normalised correlation 0.80 against the reference line; the next best of ~55 script faces tested scored 0.45). Drawn at ~97 % width. SIL OFL 1.1 (`Italianno-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/italianno
+- `CormorantGaramond-Bold.woff2` (family `Thunder Serif`, 700): a static wght 700 instance of Cormorant Garamond, Latin subset, for the small watermark handle. SIL OFL 1.1 (`CormorantGaramond-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/cormorantgaramond
+
+## thunderclouds v1 (lyrics + handle)
+
+Picked by rendering ~120 free fonts against frames of the six reference clips (best visual match).
+- `Thunder1Cond-Italic.woff2` (family `Thunder1 Cond`, italic 400): Roboto Condensed Italic, wght 400 instance of the google/fonts variable font, Latin + Latin Extended subset. The reference's lyric face in 4 of 6 clips. SIL OFL 1.1 (`RobotoCondensed-OFL.txt`).
+- `Thunder1Brush-Bold.woff2` (family `Thunder1 Brush`, 700): Merienda, wght 700 instance, same subset. Closest free match to the brush-style face of clip 1000032842. Merienda carries a Reserved Font Name, so this modified (instanced + subset) copy is renamed "Thunder1 Brush" inside the font. SIL OFL 1.1 (`Merienda-OFL.txt`).
+- `Thunder1Round-Bold.woff2` (family `Thunder1 Round`, 700): Plus Jakarta Sans, wght 700 instance, same subset. Closest free match to the rounded geometric face of clip 1000032843. SIL OFL 1.1 (`PlusJakartaSans-OFL.txt`).
+- `Sacramento-Regular.ttf` (family `Thunder1 Hand`): Sacramento from google/fonts, unmodified. Closest free match to the thin handwritten "@handle" under the case. SIL OFL 1.1 (`Sacramento-OFL.txt`).
