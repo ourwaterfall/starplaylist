@@ -39,6 +39,7 @@ import { registry as ourClipRegistry } from './ourplaylistMedia';
 import type { Drawable } from './ourplaylistMedia';
 import { renderKennFrame } from './kennRenderer';
 import { renderNatlusFrame } from './natlusRenderer';
+import { renderKennHarkFrame } from './kennHarkRenderer';
 import { renderEvxFrame } from './evxRenderer';
 import { renderDhanFrame } from './dhanRenderer';
 import { renderVibeyFrame } from './vibeyRenderer';
@@ -461,6 +462,20 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
             }
           }
         : undefined,
+    });
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'kenn-v1-hark') {
+    // kenn v1 (draft): self-contained two-colour style (own background, type, grunge, transitions)
+    renderKennHarkFrame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+      style,
     });
     ctx.restore();
     return;

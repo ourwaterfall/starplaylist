@@ -1,6 +1,7 @@
 import type { FractalRidgesSettings } from '../utils/fractalRidges';
 import type { OurplaylistSettings } from '../utils/ourplaylistStyle';
 import type { KennSettings } from '../utils/kennStyle';
+import type { KennSettings as KennHarkSettings } from '../utils/kennHarkStyle';
 import type { NatlusSettings } from '../utils/natlusStyle';
 import type { EvxSettings } from '../utils/evxStyle';
 import type { DhanSettings } from '../utils/dhanStyle';
@@ -54,6 +55,8 @@ export type LyricAnimationStyle =
   | 'riri-v2'
   | 'ourplaylist-v1'
   | 'kenn-v1'
+  /** kenn v1 (draft): the reference-measured alternative build, side by side with kenn v1 */
+  | 'kenn-v1-hark'
   | 'natlusmd-v1'
   | 'evxlyrics-v1'
   | 'dhanlyrics-v1'
@@ -404,6 +407,8 @@ export interface LyricStyleConfig {
   ourplaylist?: Partial<OurplaylistSettings>;
   /** kenn v1 settings (nested in ONE field for the Firestore 80-key cap; see kennStyle.ts). */
   kenn?: Partial<KennSettings>;
+  /** kenn v1 (draft) settings (nested in ONE field; see kennHarkStyle.ts). */
+  kennHark?: Partial<KennHarkSettings>;
   /** natlusmd v1 settings (nested in ONE field for the Firestore 80-key cap; see natlusStyle.ts). */
   natlus?: Partial<NatlusSettings>;
   /** evxlyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see evxStyle.ts). */

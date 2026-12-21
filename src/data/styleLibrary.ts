@@ -81,6 +81,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
           'Navy / ice-blue colours flipping every word, lines typing on or one word at a time, giant League Gothic words with echo, build, outline fill and split, red script and faint giant ghost words behind.',
         tags: ['poster', 'giant words', 'two colour', 'outline'],
       },
+      {
+        id: 'kenn-v1-hark',
+        version: 'v1 draft',
+        description:
+          'Draft alternative measured on the reference: periwinkle / navy flipping every word, heavy grotesk lines typing on, giant words squeezed to half width with zoom echo, syllable build, outline fill and split, red script, inverted dust and smears.',
+        tags: ['poster', 'giant words', 'two colour', 'draft'],
+      },
     ],
   },
   {
