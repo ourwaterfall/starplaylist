@@ -63,7 +63,7 @@ function linesSig(lines: LyricLine[]): string {
 }
 
 export function evxPlan(lines: LyricLine[], s: EvxSettings, durationSec: number): NatPlan {
-  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.midFlipSec, Math.round(durationSec * 10)].join('/');
+  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.midFlipSec, s.autoInvert, s.invertBy, Math.round(durationSec * 10)].join('/');
   if (lastPlan && lastPlan.key === key) return lastPlan.plan;
   const plan = buildEvxPlan(lines, s, durationSec);
   lastPlan = { key, plan };

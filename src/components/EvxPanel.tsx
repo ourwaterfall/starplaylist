@@ -5,7 +5,7 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { EVX_PALETTES, evxColors, evxSettings, type EvxCameraMode, type EvxSettings, type EvxTiltSide } from '../utils/evxStyle';
+import { EVX_PALETTES, evxColors, evxSettings, type EvxCameraMode, type EvxInvertBy, type EvxSettings, type EvxTiltSide } from '../utils/evxStyle';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
@@ -36,6 +36,22 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           <PColor label="Text on light" value={cur.textOnLight} onChange={(v) => setColour({ textOnLight: v })} />
         </div>
         <PToggle label="First phrase on the light colour" checked={s.startLight} onChange={(v) => set({ startLight: v })} />
+        <PToggle label="Auto invert" checked={s.autoInvert} onChange={(v) => set({ autoInvert: v })} />
+        {s.autoInvert && (
+          <>
+            <span className="text-[11px] text-[var(--text-muted)]">Invert by</span>
+            <PSeg<EvxInvertBy>
+              label="Invert by"
+              value={s.invertBy}
+              options={[
+                ['auto', 'Line + breaths'],
+                ['line', 'Line'],
+                ['word', 'Word'],
+              ]}
+              onChange={(v) => set({ invertBy: v })}
+            />
+          </>
+        )}
       </div>
 
       <div className={panelBox}>
