@@ -21,15 +21,10 @@ GlobalFonts.registerFromPath(F + 'LeagueGothic-Regular.woff2', 'League Gothic');
 GlobalFonts.registerFromPath(F + 'Onest-VF.woff2', 'Onest');
 GlobalFonts.registerFromPath(F + 'Allison-Regular.woff2', 'Allison');
 GlobalFonts.registerFromPath(F + 'BerkshireSwash-Regular.woff2', 'Berkshire Swash');
-GlobalFonts.registerFromPath(F + 'Elsie-Black.ttf', 'Dhan Flare');
-GlobalFonts.registerFromPath(F + 'Chonburi-Regular.woff', 'Dhan Flare Alt');
+GlobalFonts.registerFromPath(F + 'Chonburi-Regular.woff', 'Dhan Flare');
 GlobalFonts.registerFromPath(F + 'Fraunces-SoftBlack.woff', 'Dhan Soft');
-GlobalFonts.registerFromPath(F + 'SpaceGrotesk-500.woff2', 'Dhan Sans');
-GlobalFonts.registerFromPath(F + 'SpaceGrotesk-600.woff2', 'Dhan Sans');
-GlobalFonts.registerFromPath(F + 'SpaceGrotesk-700.woff2', 'Dhan Sans');
-GlobalFonts.registerFromPath(F + 'Inter-SemiBold.woff', 'Dhan Inter');
-GlobalFonts.registerFromPath(F + 'Inter-Bold.woff', 'Dhan Inter');
-GlobalFonts.registerFromPath(F + 'PlayfairDisplay-VF.woff2', 'Playfair Display');
+GlobalFonts.registerFromPath(F + 'Inter-SemiBold.woff', 'Dhan Sans');
+GlobalFonts.registerFromPath(F + 'Inter-Bold.woff', 'Dhan Sans');
 setScratchCanvasFactory((w, h) => createCanvas(w, h));
 (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = undefined;
 
@@ -45,25 +40,18 @@ function line(text: string, start: number, per = 0.32): LyricLine {
   const ws = text.split(' ').map((w, i) => ({ text: w, start: start + i * per, end: start + (i + 1) * per }));
   return { id: `l${start}`, text, start, end: start + ws.length * per + 0.2, words: ws } as unknown as LyricLine;
 }
-/** Words at given start times (the last word ends at `end`). */
-function timed(text: string, starts: number[], end: number): LyricLine {
-  const parts = text.split(' ');
-  const ws = parts.map((w, i) => ({ text: w, start: starts[i], end: i + 1 < parts.length ? starts[i + 1] : end }));
-  return { id: `l${starts[0]}`, text, start: starts[0], end, words: ws } as unknown as LyricLine;
-}
-// dhan: the reference clip's lyric, timed from its frames (word start = the frame the word lands)
 const lyrics: LyricLine[] = process.env.LYRICS_SET === 'dhan' ? [
-  timed('dishes breaking', [0.5, 1.167], 2.05),
-  timed('dishes breaking', [2.1, 2.933], 3.75),
-  timed('dishes', [3.8], 4.12),
-  timed("I'm breaking dishes up in here", [4.167, 4.367, 4.933, 5.5, 5.767, 6.067], 6.62),
-  timed('all night', [6.69, 7.167], 8.45),
-  timed("I ain't gon stop until", [8.62, 8.95, 9.15, 9.37, 9.72], 10.34),
-  timed('i see police lights', [10.467, 10.667, 10.933, 11.533], 12.8),
-  timed("i'mma fight a man tonight", [12.867, 13.4, 13.667, 13.933, 14.633], 15.15),
-  timed("i'mma fight a man tonight", [15.2, 15.633, 16.03, 16.3, 16.867], 17.4),
-  timed("i'mma fight a man", [17.433, 17.967, 18.267, 18.5], 19.4),
-  timed('man', [19.467], 23.0),
+  line('dishes breaking', 0.5, 0.75),
+  line('dishes breaking', 2.0, 1.0),
+  line('dishes up in here', 5.0, 0.4),
+  line('all night', 6.7, 0.55),
+  line("I ain't gon stop until", 8.7, 0.3),
+  line('i see', 10.5, 0.25),
+  line('police lights', 11.0, 0.6),
+  line("i'mma fight a man tonight", 12.8, 0.4),
+  line("i'mma fight a man tonight", 15.2, 0.35),
+  line("i'mma fight a man", 17.4, 0.4),
+  line('man', 19.4, 3.6),
 ] : [
   line('In the sun all you took away from me', 1.0),
   line('These days I think are so strange', 4.6),
@@ -81,8 +69,8 @@ const { renderLyricFrame } = await import('../../src/utils/canvasRenderer');
 if (process.env.RAW_OUT) {
   // raw RGBA frames at 1280x720 for ffmpeg (RAW_OUT=/tmp/x.rgba ... then ffmpeg -f rawvideo -pix_fmt rgba -s 1280x720)
   const { openSync, writeSync, closeSync } = await import('node:fs');
-  const VW = Number(process.env.FRAME_W ?? 1280);
-  const VH = Number(process.env.FRAME_H ?? 720);
+  const VW = 1280;
+  const VH = 720;
   const fd = openSync(process.env.RAW_OUT, 'w');
   const cv = createCanvas(VW, VH);
   const ctx = cv.getContext('2d');
@@ -93,19 +81,6 @@ if (process.env.RAW_OUT) {
   }
   closeSync(fd);
   console.log('wrote', total, 'frames');
-  process.exit(0);
-}
-if (process.env.FRAMES_AT && process.env.FRAMES_DIR) {
-  // single frames at given times (comma separated), FRAME_W x FRAME_H (default 720x404), for side-by-side checks
-  const FW = Number(process.env.FRAME_W ?? 720);
-  const FH = Number(process.env.FRAME_H ?? 404);
-  for (const ts of process.env.FRAMES_AT.split(',')) {
-    const cv = createCanvas(FW, FH);
-    const ctx = cv.getContext('2d');
-    renderLyricFrame({ ctx, width: FW, height: FH, currentTimeSec: Number(ts), durationSec: Number(process.env.DUR ?? 24), title: '', artist: '', lyrics, style: st, timingOffsetMs: 0, renderQuality: 'export' } as never);
-    writeFileSync(`${process.env.FRAMES_DIR}/t${Number(ts).toFixed(3)}.png`, cv.toBuffer('image/png'));
-  }
-  console.log('wrote frames');
   process.exit(0);
 }
 const n = Math.max(1, Math.round((t1 - t0) * fps));

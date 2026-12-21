@@ -692,7 +692,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'dhanlyrics-v1',
     label: 'dhan lyrics v1',
-    summary: 'A red star opens, then deep red and black swap on hard cuts: giant condensed flared-serif words dropping, rising and zooming in with motion blur, small grotesk lines building word by word (CAPS with one-frame giant flashes when sung again), outlined pairs with a band, a top-left stack with a side panel that wipes the frame, scattered words, a held last word playing with its letters, fade to black; every effect has its own settings; 34 colour combos, 16:9',
+    summary: 'Deep red and black swapping on hard cuts: giant condensed flared serif words dropping in with motion blur, small sans lines blurring in word by word (CAPS when sung again), outlined pairs, a top-left stack with a side panel, held words playing with their letters, 34 colour combos, 16:9',
     swatchBg: '#640000',
     swatchFg: '#140000',
     patch: {
@@ -724,7 +724,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       activeColor: '#140000',
       accentColor: '#140000',
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      dhan: { v: 2 },
+      dhan: { v: 1 },
     },
   },
 ];
