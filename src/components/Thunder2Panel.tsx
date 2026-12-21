@@ -20,7 +20,7 @@ import {
   type T2WmWhen,
   type Thunder2Settings,
 } from '../utils/thunder2Style';
-import { PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
+import { PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -98,14 +98,13 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
   const fontValue = s.font === 'custom' ? `custom:${s.customFont}` : s.font;
 
   return (
-    <div data-testid="thunder2-section">
-      <div className={panelBox}>
-        <div className="flex items-center justify-between gap-2">
-          <h3 className={panelH3}>Night video</h3>
+    <div data-testid="thunder2-section" className="contents">
+      <PSection group="background" title="Night video" testId="t2-video" action={
           <span className="text-[10.5px] text-[var(--text-muted)]">
             {s.clips.length}/{T2_MAX_CLIPS}
           </span>
-        </div>
+        }
+      >
         <p className={panelHint}>
           Shown dark and black & white in the video parts (one clip per part, in order). Stored on this device only; big videos are shrunk to 1280 px so phones play them smoothly.
           
@@ -169,10 +168,9 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
           <PSlider label="Fade in" value={s.videoFadeSec} min={0} max={3} step={0.05} digits={2} unit=" s" onChange={(v) => set({ videoFadeSec: v })} />
         </div>
         <PToggle label="Black & white video" checked={s.videoMono} onChange={(v) => set({ videoMono: v })} />
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>White / black flips</h3>
+      <PSection group="colours" title="White / black flips" testId="t2-flips">
         <div className="space-y-1">
           <span className="text-[11px] text-[var(--text-muted)] block">Which lines flip, which show the video</span>
           <select className={select} value={s.sections} onChange={(e) => set({ sections: e.target.value as T2Sections })} aria-label="Flip and video parts">
@@ -203,10 +201,9 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
           </div>
         </PAdvanced>
         <p className={panelHint}>"Flip again after" cuts a held word into more flips (0 = never). The text always takes the opposite colour.</p>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Lyrics</h3>
+      <PSection group="text" testId="t2-text">
         <div className="space-y-1">
           <span className="text-[11px] text-[var(--text-muted)] block">Font</span>
           <select
@@ -293,23 +290,24 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
             <option value="title">Title Case</option>
           </select>
         </div>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Movement</h3>
+      <PSection group="motion" testId="t2-motion">
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Sway" value={s.sway} min={0} max={300} unit="%" onChange={(v) => set({ sway: v })} />
           <PSlider label="Depth zoom" value={s.swayZoom} min={0} max={300} unit="%" onChange={(v) => set({ swayZoom: v })} />
           <PSlider label="Word drift" value={s.drift} min={0} max={300} unit="%" onChange={(v) => set({ drift: v })} />
         </div>
         <PAdvanced>
-          <PSlider label="One loop" value={s.swayPeriod} min={0.4} max={6} step={0.01} digits={2} unit=" s" onChange={(v) => set({ swayPeriod: v })} />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="One loop" value={s.swayPeriod} min={0.4} max={6} step={0.01} digits={2} unit=" s" onChange={(v) => set({ swayPeriod: v })} />
+            <PSlider label="Sway start offset" value={Math.max(-3, Math.min(3, s.swayPhase))} min={-3} max={3} step={0.01} digits={2} unit=" s" onChange={(v) => set({ swayPhase: v })} />
+          </div>
         </PAdvanced>
         <p className={panelHint}>The line drifts right-and-down, then left-and-up, growing a little as it passes the middle (measured: 1.53 s a loop). Word drift: a held line also floats slowly sideways and in.</p>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Watermark</h3>
+      <PSection group="watermark" testId="t2-watermark">
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="thunderclouds v2 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <div className="space-y-1">
@@ -344,20 +342,19 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
         <PToggle label="Also on the black flips" checked={s.wmOnDark} onChange={(v) => set({ wmOnDark: v })} />
         <p className={panelHint}>A random side (or a random spot on the background) for each line; it moves with the words and takes their colour.</p>
         </PToggle>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <div className="flex items-center justify-between gap-2">
-          <span className={panelH3}>Random choices</span>
+      <PSection group="advanced" title="Random choices" testId="t2-random" action={
           <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
             <Dices className="w-3 h-3" /> Re-roll
           </button>
-        </div>
+        }
+      >
         <p className={panelHint}>Watermark spots, random flip lines and the white shimmer are random but fixed: the preview and the export match. Re-roll for new ones.</p>
         <button type="button" className={`${panelBtn} w-full`} onClick={() => onUpdateStyle({ thunder2: { ...THUNDER2_DEFAULTS, clips: s.clips, wmText: s.wmText } })}>
           <RefreshCw className="w-3 h-3" /> Reset thunderclouds v2 settings (keeps clips + handle)
         </button>
-      </div>
+      </PSection>
     </div>
   );
 };

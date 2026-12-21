@@ -6,23 +6,25 @@ import React from 'react';
 import { Shuffle, Upload } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { KENN_PALETTES, kennSettings, type KennFlipMode, type KennGiantMode, type KennSettings, type KennWatermarkMode } from '../utils/kennStyle';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
   style: LyricStyleConfig;
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
+  /** Fonts uploaded on this device (font override). */
+  userFonts?: UserFont[];
   /** Registers an uploaded font file (the app's shared font upload). */
   onUploadFont?: (file: File) => void;
 }
 
-export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont }) => {
+export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont, userFonts }) => {
   const s = kennSettings(style);
   const set = (patch: Partial<KennSettings>) => onUpdateStyle({ kenn: { ...s, ...patch } });
   return (
-    <div data-testid="kenn-section">
-      <div className={panelBox}>
-        <h3 className={panelH3}>Colours</h3>
+    <div data-testid="kenn-section" className="contents">
+      <PSection group="colours" testId="kenn-colours">
         <PaletteGrid
           label="kenn palette"
           items={[...KENN_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.dark, b: p.light })), { id: 'custom', label: 'Custom', a: s.dark, b: s.light }]}
@@ -48,10 +50,10 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont 
           />
         </div>
         <PToggle label="First word on the light colour" checked={s.startLight} onChange={(v) => set({ startLight: v })} />
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Text</h3>
+      <PSection group="text" testId="kenn-text">
+        <StyleFontPicker id="kenn-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} defaultLabel="Coolvetica Rg / Onest" />
         <div className="flex items-start justify-between gap-2">
           <p className={panelHint}>
             Lines are set in Coolvetica Rg (Typodermic) when this device has it installed or you upload your copy; otherwise in the free
@@ -114,10 +116,10 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont 
             </div>
           </PAdvanced>
         )}
-      </div>
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Giant words</h3>
+      <PSection group="effects" title="Giant words" order={20} testId="kenn-giant">
         <PSeg<KennGiantMode>
           label="Giant words"
           value={s.giantMode}
@@ -161,16 +163,14 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont 
             )}
           </>
         )}
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Cuts</h3>
+      <PSection group="motion" title="Cuts" testId="kenn-cuts">
         <PToggle label="Circle wipe" checked={s.circle} onChange={(v) => set({ circle: v })} />
         {s.circle && <PSlider label="Circle chance" value={s.circleChance} min={0} max={100} unit="%" onChange={(v) => set({ circleChance: v })} />}
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Texture & glitches</h3>
+      <PSection group="effects" title="Texture & glitches" order={30} testId="kenn-texture">
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Wobble" value={s.wobble} min={0} max={100} unit="%" onChange={(v) => set({ wobble: v })} />
           <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
@@ -200,10 +200,9 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont 
           </>
         )}
         <p className={panelHint}>For a watery distortion, use Fractal warp below.</p>
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <h3 className={panelH3}>Watermark</h3>
+      <PSection group="watermark" testId="kenn-watermark">
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="kenn watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <PSeg<KennWatermarkMode>
           label="Watermark shows"
@@ -216,17 +215,16 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont 
           onChange={(v) => set({ wmMode: v })}
         />
         <PSlider label="Watermark size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
-      </div>
+      </PSection>
 
-      <div className={panelBox}>
-        <div className="flex items-center justify-between gap-2">
-          <span className={panelH3}>Random picks (layouts, giant words, flashes)</span>
+      <PSection group="advanced" title="Random picks (layouts, giant words, flashes)" testId="kenn-random" action={
           <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
             <Shuffle className="w-3 h-3" /> Shuffle
           </button>
-        </div>
+        }
+      >
         <p className={panelHint}>The same picks show in the preview and the export. Shuffle for a different mix.</p>
-      </div>
+      </PSection>
     </div>
   );
 };

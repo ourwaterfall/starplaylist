@@ -23,7 +23,7 @@ import {
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { CdImagePicker } from './CdImagePicker';
-import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -98,6 +98,11 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
     for (const k of keys) (patch as Record<string, unknown>)[k] = base[k];
     set(patch);
   };
+  const ResetBtn = ({ keys, label }: { keys: Array<keyof Thunder1Settings>; label: string }) => (
+    <button type="button" className={panelBtn} onClick={() => resetGroup(keys)} aria-label={`Reset ${label}`}>
+      <RefreshCw className="w-3 h-3" /> Reset
+    </button>
+  );
   const Head: React.FC<{ title: string; keys: Array<keyof Thunder1Settings> }> = ({ title, keys }) => (
     <div className="flex items-center justify-between gap-2">
       <h3 className={panelH3}>{title}</h3>
@@ -108,10 +113,9 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
   );
 
   return (
-    <div data-testid="thunder1-section">
+    <div data-testid="thunder1-section" className="contents">
       {/* ---- Look presets (one per reference clip) ---- */}
-      <div className={panelBox}>
-        <h3 className={panelH3}>Look</h3>
+      <PSection group="presets" title="Look (reference edits)" order={10} testId="t1-look">
         <p className={panelHint}>Each look copies one of the reference edits: case, lyric font, layout, spin and zoom. Everything below stays editable.</p>
         <ChoiceGrid
           label="Look"
@@ -120,11 +124,10 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
           options={THUNDER1_LOOK_IDS.map((id) => [id, THUNDER1_LOOKS[id].label] as [typeof id, string])}
           onChange={(v) => onUpdateStyle({ thunder1: applyThunder1Look(s, v) })}
         />
-      </div>
+      </PSection>
 
       {/* ---- CD picture ---- */}
-      <div className={panelBox}>
-        <h3 className={panelH3}>CD image</h3>
+      <PSection group="background" title="CD image" testId="t1-cd-image">
         <CdImagePicker
           testId="thunder1-disc-picture"
           source={s.cdImageId ? 'own' : photoId || s.clips[0]?.kind === 'photo' ? 'photo' : 'default'}
@@ -140,11 +143,10 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
           <PSlider label="Brightness" value={s.brightness} min={40} max={180} unit="%" onChange={(v) => set({ brightness: v })} />
         </Row>
         <PSlider label="Picture zoom" value={s.picZoom} min={100} max={250} unit="%" onChange={(v) => set({ picZoom: v })} />
-      </div>
+      </PSection>
 
       {/* ---- Lyrics ---- */}
-      <div className={panelBox}>
-        <Head title="Lyrics" keys={['font', 'textColor', 'textSize', 'lineSpacing', 'maxChars', 'maxWidth', 'maxRows', 'align', 'textX', 'textY', 'glow', 'glowColor', 'revealMs', 'holdSec']} />
+      <PSection group="text" title="Lyrics" testId="t1-lyrics" action={<ResetBtn keys={['font', 'textColor', 'textSize', 'lineSpacing', 'maxChars', 'maxWidth', 'maxRows', 'align', 'textX', 'textY', 'glow', 'glowColor', 'revealMs', 'holdSec']} label="Lyrics" />}>
         <div className="space-y-1">
           <Label>Font</Label>
           <PSeg<Thunder1Font>
@@ -195,11 +197,11 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
           <PSlider label="Word fade in" value={s.revealMs} min={0} max={800} unit="ms" onChange={(v) => set({ revealMs: v })} />
           <PSlider label="Hold after line" value={s.holdSec} min={0.2} max={6} step={0.1} digits={1} unit="s" onChange={(v) => set({ holdSec: v })} />
         </Row>
-      </div>
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
+      </PSection>
 
       {/* ---- CD case ---- */}
-      <div className={panelBox}>
-        <Head title="CD case" keys={['caseLook', 'caseColor', 'cdSize', 'caseX', 'caseY', 'sticker', 'stickerText', 'spinRpm', 'spinDir']} />
+      <PSection group="layout" title="CD case" testId="t1-case" action={<ResetBtn keys={['caseLook', 'caseColor', 'cdSize', 'caseX', 'caseY', 'sticker', 'stickerText', 'spinRpm', 'spinDir']} label="CD case" />}>
         <div className="space-y-1">
           <Label>Case</Label>
           <ChoiceGrid<Thunder1Case>
@@ -270,11 +272,10 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
           placeholder="Label text (sticker, spine, strip)"
           onChange={(e) => set({ stickerText: e.target.value })}
         />
-      </div>
+      </PSection>
 
       {/* ---- Motion ---- */}
-      <div className={panelBox}>
-        <Head title="Motion" keys={['zoom', 'zoomMin', 'zoomMax', 'zoomPeriod', 'zoomSpeedUp', 'shake', 'shakeSpeed', 'textMotion']} />
+      <PSection group="motion" testId="t1-motion" action={<ResetBtn keys={['zoom', 'zoomMin', 'zoomMax', 'zoomPeriod', 'zoomSpeedUp', 'shake', 'shakeSpeed', 'textMotion']} label="Motion" />}>
         <PToggle label="Case zooms in and out" checked={s.zoom} onChange={(v) => set({ zoom: v })}>
           <>
             <p className={panelHint}>Measured: 87.5 % to 103 %, the first cycle about 5 s, each one a bit faster.</p>
@@ -295,11 +296,10 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
           <PSlider label="Hand shake" value={s.shake} min={0} max={300} unit="%" onChange={(v) => set({ shake: v })} />
           <PSlider label="Shake speed" value={s.shakeSpeed} min={25} max={300} unit="%" onChange={(v) => set({ shakeSpeed: v })} />
         </Row>
-      </div>
+      </PSection>
 
       {/* ---- Background (the user's own; there is no built-in one) ---- */}
-      <div className={panelBox}>
-        <Head title="Background" keys={['bgMode', 'bgBrightness', 'bgSaturation', 'bgTint', 'bgColor']} />
+      <PSection group="background" order={60} testId="t1-background" action={<ResetBtn keys={['bgMode', 'bgBrightness', 'bgSaturation', 'bgTint', 'bgColor']} label="Background" />}>
         <div className="space-y-1">
           <Label>Background</Label>
           <PSeg<Thunder1Bg>
@@ -367,11 +367,10 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
             <PColor label="Tint" value={s.bgTint} onChange={(v) => set({ bgTint: v })} />
           </>
         )}
-      </div>
+      </PSection>
 
       {/* ---- Watermark ---- */}
-      <div className={panelBox}>
-        <Head title="Watermark" keys={['wmSize', 'wmOpacity', 'wmColor', 'wmGlow']} />
+      <PSection group="watermark" testId="t1-watermark" action={<ResetBtn keys={['wmSize', 'wmOpacity', 'wmColor', 'wmGlow']} label="Watermark" />}>
         <p className={panelHint}>Your handle, handwritten under the CD case.</p>
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="thunderclouds watermark text" maxLength={40} onChange={(v) => set({ wmText: v })} />
@@ -384,15 +383,14 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
           <PSlider label="Glow" value={s.wmGlow} min={0} max={250} unit="%" onChange={(v) => set({ wmGlow: v })} />
         </Row>
         </PToggle>
-      </div>
+      </PSection>
 
       {/* ---- Intro ---- */}
-      <div className={panelBox}>
-        <h3 className={panelH3}>Intro and ending</h3>
+      <PSection group="motion" title="Intro and ending" order={70} testId="t1-intro">
         <PToggle label="Ring and flash at the start" checked={s.intro} onChange={(v) => set({ intro: v })} />
         <PToggle label="Fade to black at the end" checked={s.outro} onChange={(v) => set({ outro: v })} />
         <p className={panelHint}>Shows in the export and while the preview plays from the start.</p>
-      </div>
+      </PSection>
     </div>
   );
 };

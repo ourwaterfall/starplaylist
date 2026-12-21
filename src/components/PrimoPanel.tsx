@@ -9,7 +9,7 @@ import type { LyricStyleConfig } from '../types/studio';
 import { PRIMO_DEFAULTS, primoSettings, type PrimoCaseLook, type PrimoReveal, type PrimoSettings, type PrimoSpinDir, type PrimoWmFont } from '../utils/primoStyle';
 import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { CdImagePicker } from './CdImagePicker';
-import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -50,10 +50,9 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
   );
 
   return (
-    <div data-testid="primo-section">
+    <div data-testid="primo-section" className="contents">
       {/* ---- Disc picture ---- */}
-      <div className={panelBox}>
-        <h3 className={panelH3}>CD image</h3>
+      <PSection group="background" title="CD image" testId="primo-cd-image">
         <CdImagePicker
           testId="primo-disc-picture"
           source={s.cdImageId ? 'own' : photoId ? 'photo' : 'default'}
@@ -69,11 +68,10 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
           <PSlider label="Brightness" value={s.brightness} min={40} max={180} unit="%" onChange={(v) => set({ brightness: v })} />
         </Row>
         <PSlider label="Picture zoom" value={s.picZoom} min={100} max={250} unit="%" onChange={(v) => set({ picZoom: v })} />
-      </div>
+      </PSection>
 
       {/* ---- Lyrics ---- */}
-      <div className={panelBox}>
-        <Head title="Lyrics" keys={['textColor', 'textSize', 'textWidth', 'weight', 'lineSpacing', 'maxChars', 'maxRows', 'textX', 'textY', 'reveal', 'revealMs', 'recentre', 'vSmear', 'hSmear', 'holdSec']} />
+      <PSection group="text" title="Lyrics" testId="primo-lyrics" action={<ResetBtn keys={['textColor', 'textSize', 'textWidth', 'weight', 'lineSpacing', 'maxChars', 'maxRows', 'textX', 'textY', 'reveal', 'revealMs', 'recentre', 'vSmear', 'hSmear', 'holdSec']} label="Lyrics" />}>
         <p className={panelHint}>Arial Narrow (the free Liberation Sans Narrow on phones without it), white, left aligned, word by word.</p>
         <Row>
           <PColor label="Text colour" value={s.textColor} onChange={(v) => set({ textColor: v })} />
@@ -116,11 +114,11 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
         <PToggle label="Block slides to stay centred on a new row" checked={s.recentre} onChange={(v) => set({ recentre: v })}>
           <PSlider label="Slide motion blur" value={s.vSmear} min={0} max={100} onChange={(v) => set({ vSmear: v })} />
         </PToggle>
-      </div>
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
+      </PSection>
 
       {/* ---- CD + case ---- */}
-      <div className={panelBox}>
-        <Head title="CD case" keys={['caseLook', 'cdSize', 'caseX', 'caseY', 'caseTone', 'screws', 'spinRpm', 'spinDir', 'sticker', 'stickerTop', 'stickerMid', 'stickerBottom']} />
+      <PSection group="layout" title="CD case" testId="primo-case" action={<ResetBtn keys={['caseLook', 'cdSize', 'caseX', 'caseY', 'caseTone', 'screws', 'spinRpm', 'spinDir', 'sticker', 'stickerTop', 'stickerMid', 'stickerBottom']} label="CD case" />}>
         <div className="space-y-1">
           <Label>Case</Label>
           <PSeg<PrimoCaseLook>
@@ -166,11 +164,10 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
             <input className={panelInput} aria-label="Sticker bottom line" value={s.stickerBottom} maxLength={28} onChange={(e) => set({ stickerBottom: e.target.value })} placeholder="Bottom line" />
           </div>
         </PToggle>
-      </div>
+      </PSection>
 
       {/* ---- Camera ---- */}
-      <div className={panelBox}>
-        <Head title="Camera" keys={['camera', 'camAmount', 'camSpeed', 'motionBlur', 'camGlow', 'textGlow']} />
+      <PSection group="motion" title="Camera" testId="primo-camera" action={<ResetBtn keys={['camera', 'camAmount', 'camSpeed', 'motionBlur', 'camGlow', 'textGlow']} label="Camera" />}>
         <PToggle label="Camera movement" checked={s.camera} onChange={(v) => set({ camera: v })}>
           <>
             <p className={panelHint}>The slow zoom, tilt and drift measured from the reference (one loop every 4.6 s). 100 = reference.</p>
@@ -188,11 +185,10 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
             <p className={panelHint}>The CD and the lyrics bloom on every camera move, like riri v1 (50 = its reference strength).</p>
           </>
         </PToggle>
-      </div>
+      </PSection>
 
       {/* ---- Watermark ---- */}
-      <div className={panelBox}>
-        <Head title="Watermark" keys={['wmFont', 'wmSize', 'wmOpacity', 'wmColor']} />
+      <PSection group="watermark" testId="primo-watermark" action={<ResetBtn keys={['wmFont', 'wmSize', 'wmOpacity', 'wmColor']} label="Watermark" />}>
         <p className={panelHint}>Your handle, handwritten under the CD case.</p>
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="primo watermark text" maxLength={40} onChange={(v) => set({ wmText: v })} />
@@ -214,14 +210,13 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
         </Row>
         <PColor label="Colour" value={s.wmColor} onChange={(v) => set({ wmColor: v })} />
         </PToggle>
-      </div>
+      </PSection>
 
       {/* ---- Intro ---- */}
-      <div className={panelBox}>
-        <h3 className={panelH3}>Intro and ending</h3>
+      <PSection group="motion" title="Intro and ending" order={70} testId="primo-intro">
         <PToggle label="Ring and flash at the start, reversed at the end" checked={s.intro} onChange={(v) => set({ intro: v })} />
         <p className={panelHint}>Shows in the export and while the preview plays from the start.</p>
-      </div>
+      </PSection>
     </div>
   );
 };

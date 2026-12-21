@@ -78,13 +78,13 @@ import { EvxPanel } from './EvxPanel';
 
 import { Ourplaylist2Panel } from './Ourplaylist2Panel';
 import { Riri3Panel } from './Riri3Panel';
-import { StyleEffectsCard } from './StyleEffectsCard';
+import { resetStyleLookPatch } from '../utils/styleEffects';
 // thunderclouds v1: loaded with the style (its renderer is lazy too)
 const Thunder1Panel = React.lazy(() => import('./Thunder1Panel'));
 import { CommunityPresetsSection } from './CommunityPresetsSection';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
-import { PAdvanced, Reveal, ToggleSection, WatermarkTextField } from './styleControls';
+import { PAdvanced, PSection, Reveal, SettingsHost, ToggleSection, WatermarkTextField } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
@@ -371,6 +371,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const [editingPresetName, setEditingPresetName] = useState('');
   const [confirmDeletePresetId, setConfirmDeletePresetId] = useState<string | null>(null);
   const [confirmResetStyle, setConfirmResetStyle] = useState(false);
+  const [confirmResetLook, setConfirmResetLook] = useState(false);
   const [syncSettings, setSyncSettings] = useState<SyncSettings>(() => loadSyncSettings());
   const updateSyncSettings = (patch: Partial<SyncSettings>) => {
     const next = { ...syncSettings, ...patch };
@@ -1145,7 +1146,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
         )}
 
         {activeTab === 'style' && (
-          <div className="p-4 space-y-5">
+          <div className="p-4">
+          <SettingsHost>
             {/* 0. Video Style Presets (each switches all style settings) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -1184,15 +1186,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               )}
             </div>
 
-            {/* 0a. Effects: on / off switches + Reset all effects (every style) */}
-            <StyleEffectsCard style={style} onUpdateStyle={onUpdateStyle} />
 
             {/* 0b. Account-Synced Saved Style Presets (all styles) */}
-            <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]" data-testid="saved-presets-section">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-medium text-[var(--text-secondary)]">Saved style presets</h3>
-                <span className="text-[10.5px] text-[var(--text-muted)]">Shared across your accounts</span>
-              </div>
+            <PSection group="presets" title="Saved style presets" order={20} testId="saved-presets-section" action={<span className="text-[10.5px] text-[var(--text-muted)]">Shared across your accounts</span>}>
 
               <form
                 onSubmit={async (e) => {
@@ -1463,7 +1459,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 );
               })()}
-            </div>
+            </PSection>
 
             {onUploadCommunityPreset && onUseCommunityPreset && onCopyCommunityPreset && onRemoveCommunityPreset && (
               <CommunityPresetsSection
@@ -1480,6 +1476,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               />
             )}
 
+            {(!isOwnPanel || isOurplaylist || isKenn || isRiri3) && (
+              <PSection group="effects" title="Word finisher" order={70} testId="finisher-section" keywords="dash hyphen syllable">
+                {finisherControls}
+              </PSection>
+            )}
             {isOurplaylist && (
               <OurplaylistPanel
                 style={style}
@@ -1489,21 +1490,19 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 onUploadFont={onUploadFont}
               />
             )}
-            {isOurplaylist && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
-            {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
-            {isKenn && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
-            {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} />}
+            {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} userFonts={userFonts} />}
+            {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isThunder2 && <Thunder2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
-            {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} />}
+            {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isEvx && (
-              <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">
+              <PSection group="effects" title="Word finisher" order={70} testId="finisher-section" keywords="dash hyphen syllable">
                 {finisherControls}
                 {finisher.mode === 'typing' && evxSettings(style).fadeMs > 0 && (
                   <p className="pt-1 text-[10px] leading-snug text-[var(--text-muted)]">Words fade in (Fade in above 0 ms), so they appear whole: set Fade in to 0 ms for the syllable finisher.</p>
                 )}
-              </div>
+              </PSection>
             )}
-            {isOurplaylist2 && <Ourplaylist2Panel style={style} onUpdateStyle={onUpdateStyle} />}
+            {isOurplaylist2 && <Ourplaylist2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
 
             {isPrimoCd && (
               <PrimoPanel
@@ -1519,17 +1518,16 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               />
             )}
             {isPrimoCd && (
-              <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">
+              <PSection group="effects" title="Word finisher" order={70} testId="finisher-section" keywords="dash hyphen syllable">
                 {finisherControls}
                 {finisher.mode !== 'none' && primoSettings(style).reveal === 'fade' && (
                   <p className="pt-1 text-[10px] leading-snug text-[var(--text-muted)]">"Word appears: Fade in" fades words in, so it takes no finisher: pick Smear in or Instant to use it.</p>
                 )}
-              </div>
+              </PSection>
             )}
             {isRiri3 && <Riri3Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
-            {isRiri3 && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
             {isThunder1 && (
-              <React.Suspense fallback={<div className="pt-4 text-[11px] text-[var(--text-muted)]">Loading settings…</div>}>
+              <React.Suspense fallback={<div className="order-[1000] pt-4 text-[11px] text-[var(--text-muted)]">Loading settings…</div>}>
                 <Thunder1Panel
                   style={style}
                   onUpdateStyle={onUpdateStyle}
@@ -1545,8 +1543,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {isRiri && (
-              <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
-                <h3 className="text-xs font-medium text-[var(--text-secondary)]">CD player</h3>
+              <><PSection group="background" title="CD player" testId="riri-section">
                 <CdImagePicker
                   testId="riri-disc-picture"
                   source={cdImageId ? 'own' : photoIds[0] ? 'photo' : 'default'}
@@ -1614,6 +1611,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
 
 
+              </PSection>
+              <PSection group="motion" title="Disc spin" order={40} testId="riri-spin">
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px]">
                     <span className="text-[var(--text-muted)]">Spin speed</span>
@@ -1657,6 +1656,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 </div>
 
+              </PSection>
+              <PSection group="background" title="Ornament" order={60} testId="riri-ornament">
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="space-y-1">
                     <label htmlFor="riri-ornament-select" className="text-[11px] text-[var(--text-muted)] block">Ornament</label>
@@ -1673,6 +1674,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </select>
                   </div>
                 </div>
+              </PSection>
+              <PSection group="motion" title="Camera" order={50} testId="riri-camera-section">
                 <div className="space-y-2 pt-1" data-testid="riri-camera">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-[var(--text-secondary)]">Camera</span>
@@ -1700,6 +1703,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </div>
                   </PAdvanced>
                 </div>
+              </PSection>
+              <PSection group="motion" title="Intro and ending" order={70} testId="riri-intro">
                 <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                   <span>Ring intro and outro</span>
                   <input
@@ -1710,14 +1715,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     className="accent-[var(--accent)] w-4 h-4 rounded"
                   />
                 </label>
-              </div>
+              </PSection></>
             )}
 
             {isFx && (
-              <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="ilham-fx-section">
-                <h3 className="text-xs font-medium text-[var(--text-secondary)]">
-                  {isRiriV2 ? 'riri v2: colours, expand, glow & ridges' : isIlhamV2 ? 'ilham v2: colours, motion, warp & glow' : 'Glow, motion, expand & ridges'}
-                </h3>
+              <><PSection group="colours" title={isRiriV2 ? 'Big background text colour' : isIlhamV2 ? 'Accent colour' : 'Second row colour'} order={20} testId="ilham-fx-section">
                 {(
                 <div className="space-y-1.5">
                   <span className="text-[11px] text-[var(--text-muted)] block">{isRiriV2 ? 'Big background text colour' : isIlhamV2 ? (fx.palette ? 'Accent colour (palette is on: each phrase gets the next colour)' : 'Accent colour') : 'Second row colour'}</span>
@@ -1745,6 +1747,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 </div>
                 )}
+              </PSection>
+              <PSection group="motion" title={isIlhamV2 ? 'Motion, palette & flashes' : 'Motion & fade'} testId="fx-motion">
                 {isStacked && style.fontFamily === 'Vogue' && !style.customFontFamily && !isFontFamilyAvailable('Vogue', userFonts.length) && (
                   <p className="text-[10.5px] leading-snug text-[var(--text-muted)]" data-testid="vogue-hint">
                     Vogue is a paid font, so it isn&apos;t bundled. Upload your licensed copy with &quot;Upload font&quot; below and
@@ -1901,11 +1905,17 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     className="w-full studio-slider"
                   />
                 </div>
+              </PSection>
+              <PSection group="effects" title={isStacked ? 'Lyric glow' : 'Glow & glass seams'} order={20} testId="fx-glow">
                 {!isStacked && fxSlider('Glass seams', 'ridges', 0, 100)}
                 {fxSlider('Lyric glow', 'glow', 0, 100)}
                 {fxSlider('Glow size', 'glowSize', 0, 100)}
-                {fxSlider(isStacked ? 'Background darken' : 'Background dim', 'bgDim', 0, 100)}
+              </PSection>
+              <PSection group="effects" title="Fractal ridges" order={25} testId="fx-ridges">
                 {renderRidgesSection()}
+              </PSection>
+              <PSection group="background" title="Moving background & dim" order={30} testId="fx-background">
+                {fxSlider(isStacked ? 'Background darken' : 'Background dim', 'bgDim', 0, 100)}
                 <div className="space-y-1.5 pt-3 border-t border-[var(--border-subtle)]" data-testid="moving-background-section">
                   <span className="text-[11px] text-[var(--text-secondary)] block">Moving background (video or GIF)</span>
                   <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
@@ -1939,19 +1949,15 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                   {bgPickError && <p className="text-[10.5px] text-red-400">{bgPickError}</p>}
                 </div>
-              </div>
+              </PSection></>
             )}
 
             {isIlham && (
-              <div className="pt-1" data-testid="ilham-v1-ridges">{renderRidgesSection()}</div>
+              <PSection group="effects" title="Fractal ridges" order={25} testId="ilham-v1-ridges">{renderRidgesSection()}</PSection>
             )}
 
             {(isIlham || isFx) && (
-              <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]" data-testid="photo-background-section">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-medium text-[var(--text-secondary)]">Background photos</h3>
-                  <span className="text-[10.5px] text-[var(--text-muted)]">{photoIds.length}/12</span>
-                </div>
+              <PSection group="background" title="Background photos" order={10} testId="photo-background-section" action={<span className="text-[10.5px] text-[var(--text-muted)]">{photoIds.length}/12</span>}>
                 <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
                   {isFx
                     ? 'Add one or more photos. They slowly push in and change on each lyric phrase with a short cross-fade, in a shuffled order. Without photos, the imported video is used.'
@@ -1971,6 +1977,24 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       step={1}
                       value={fx.bgMotion}
                       onChange={(e) => setFx({ bgMotion: Number(e.target.value) })}
+                      className="w-full studio-slider"
+                    />
+                  </div>
+                )}
+                {isIlham && (
+                  <div className="space-y-1" key="backdropDim">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--text-muted)]">Background dim</span>
+                      <span className="font-mono-time text-[var(--text-secondary)]">{Math.round(style.backdropDim ?? 0)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Background dim"
+                      min={0}
+                      max={90}
+                      step={1}
+                      value={style.backdropDim ?? 0}
+                      onChange={(e) => onUpdateStyle({ backdropDim: Number(e.target.value) })}
                       className="w-full studio-slider"
                     />
                   </div>
@@ -2037,14 +2061,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     }}
                   />
                 </label>
-              </div>
+              </PSection>
             )}
 
             {!isRiri && !isOwnPanel && (
             <>
 {/* 1. Separate Auto-Invert */}
 {isStandard && (
-            <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
+<PSection group="effects" title="Auto-invert" order={50} testId="auto-invert-section">
               <ToggleSection label="Auto-invert colors" checked={autoInvertOn} onChange={(v) => onUpdateStyle({ autoInvertEnabled: v })}>
                 <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
                   {(
@@ -2072,12 +2096,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   })}
                 </div>
               </ToggleSection>
-            </div>
+            </PSection>
 
             )}
 
             {/* 2. Strobe Flash */}
-            <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
+<PSection group="effects" title="Flash" order={55} testId="flash-section">
               <ToggleSection label="Flash" hint="Black strobe flashes on the beat." checked={flashEnabled} onChange={(v) => onUpdateStyle({ blackFlashEnabled: v, blackFlashPattern: 'strobe' })}>
                 <div className="grid grid-cols-2 gap-3 pt-0.5">
                   <div className="space-y-1">
@@ -2112,14 +2136,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 </div>
               </ToggleSection>
-            </div>
+            </PSection>
             </>
             )}
 
             {/* 2. Typography & Separate Sizes (ourplaylist v1 / kenn v1 / natlusmd v1 have their own text controls) */}
             {!isOwnPanel && (
-            <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
-              <h3 className="text-xs font-medium text-[var(--text-secondary)]">Typography & sizing</h3>
+            <>
+            <PSection group="text" testId="typography-section">
               <div className="space-y-1.5">
                 <label htmlFor="lyric-font-select" className="text-[11px] text-[var(--text-muted)]">
                   Font family (big words always uppercase)
@@ -2173,6 +2197,109 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   Upload your own Arial Narrow (.ttf/.otf/.woff) to use the exact font.
                 </p>
               </div>
+
+              {(isStandard || isIlham || isRiri) && (
+                <div className="space-y-1">
+                  <span className="text-[11px] text-[var(--text-muted)] block">Font weight</span>
+                  <select
+                    aria-label="Font weight"
+                    value={style.fontWeight ?? 400}
+                    onChange={(e) => onUpdateStyle({ fontWeight: Number(e.target.value) as LyricStyleConfig['fontWeight'] })}
+                    className="w-full h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                  >
+                    <option value={400}>Regular (400)</option>
+                    <option value={500}>Medium (500)</option>
+                    <option value={600}>Semibold (600)</option>
+                    <option value={700}>Bold (700)</option>
+                    <option value={800}>Extra bold (800)</option>
+                  </select>
+                  <p className="text-[10px] leading-snug text-[var(--text-muted)]">Used when the font has that weight; most bundled fonts have one or two.</p>
+                </div>
+              )}
+                {!isRiri && !isIlham && (
+                <div className="space-y-1">
+                  <span className="text-[11px] text-[var(--text-muted)] block">Verse case</span>
+                  <select
+                    aria-label="Verse text case transform"
+                    value={style.textCase}
+                    onChange={(e) => onUpdateStyle({ textCase: e.target.value as LyricStyleConfig['textCase'] })}
+                    className="w-full h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                  >
+                    <option value="lower">lowercase</option>
+                    <option value="none">Original</option>
+                    <option value="title">Title Case</option>
+                    <option value="upper">UPPERCASE</option>
+                  </select>
+                </div>
+                )}
+              {isStandard && (
+              <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
+                <span>Soft pearl sheen</span>
+                <input
+                  type="checkbox"
+                  checked={textSheen}
+                  onChange={(e) => onUpdateStyle({ textSheen: e.target.checked })}
+                  className="accent-[var(--accent)] w-4 h-4 rounded"
+                />
+              </label>
+              )}
+              <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
+                <span>Censor curse words (b-)</span>
+                <input
+                  type="checkbox"
+                  aria-label="Censor curse words with dashed shorthand"
+                  checked={style.blurProfanity !== false}
+                  onChange={(e) => onUpdateStyle({ blurProfanity: e.target.checked })}
+                  className="accent-[var(--accent)] w-4 h-4 rounded"
+                />
+              </label>
+              {isRiri && (
+                <div className="space-y-1" data-testid="riri-reveal">
+                  <span className="text-[11px] text-[var(--text-muted)] block">Lyric reveal</span>
+                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Lyric reveal">
+                    {([
+                      { id: 'fade' as const, label: 'Fade in' },
+                      { id: 'type' as const, label: 'Word type' },
+                    ]).map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={riri.reveal === o.id}
+                        onClick={() => setRiri({ reveal: o.id })}
+                        className={`h-9 text-xs font-medium rounded ${riri.reveal === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                    {riri.reveal === 'type' ? 'Each word appears at once when it is sung (no fade).' : 'Words fade in as they are sung.'}
+                  </p>
+                </div>
+              )}
+            </PSection>
+
+            <PSection group="layout" testId="layout-section">
+              {(isStandard || isIlham) && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-[var(--text-muted)]">Line spacing</span>
+                    <span className="font-mono-time text-[var(--text-secondary)]">{(style.lineSpacing || (isIlham ? 1.16 : 1.06)).toFixed(2)}×</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Line spacing"
+                    min={0.9}
+                    max={1.8}
+                    step={0.01}
+                    value={style.lineSpacing || (isIlham ? 1.16 : 1.06)}
+                    onChange={(e) => onUpdateStyle({ lineSpacing: Number(e.target.value) })}
+                    className="w-full studio-slider"
+                  />
+                  <p className="text-[10px] leading-snug text-[var(--text-muted)]">Space between stacked rows. Some styles keep it inside their own range (editorial 0.95–1.18×).</p>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
@@ -2251,86 +2378,23 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     className="w-full studio-slider"
                   />
                 </div>
-                {!isIlham && (
-                <div className="space-y-1">
-                  <span className="text-[11px] text-[var(--text-muted)] block">Verse case</span>
-                  <select
-                    aria-label="Verse text case transform"
-                    value={style.textCase}
-                    onChange={(e) => onUpdateStyle({ textCase: e.target.value as LyricStyleConfig['textCase'] })}
-                    className="w-full h-8 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-                  >
-                    <option value="lower">lowercase</option>
-                    <option value="none">Original</option>
-                    <option value="title">Title Case</option>
-                    <option value="upper">UPPERCASE</option>
-                  </select>
-                </div>
-                )}
               </div>
 
-              {isStandard && (
-              <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
-                <span>Soft pearl sheen</span>
-                <input
-                  type="checkbox"
-                  checked={textSheen}
-                  onChange={(e) => onUpdateStyle({ textSheen: e.target.checked })}
-                  className="accent-[var(--accent)] w-4 h-4 rounded"
-                />
-              </label>
-              )}
               </>
               )}
 
-              <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
-                <span>Censor curse words (b-)</span>
-                <input
-                  type="checkbox"
-                  aria-label="Censor curse words with dashed shorthand"
-                  checked={style.blurProfanity !== false}
-                  onChange={(e) => onUpdateStyle({ blurProfanity: e.target.checked })}
-                  className="accent-[var(--accent)] w-4 h-4 rounded"
-                />
-              </label>
 
-              {isRiri && (
-                <div className="space-y-1" data-testid="riri-reveal">
-                  <span className="text-[11px] text-[var(--text-muted)] block">Lyric reveal</span>
-                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]" role="radiogroup" aria-label="Lyric reveal">
-                    {([
-                      { id: 'fade' as const, label: 'Fade in' },
-                      { id: 'type' as const, label: 'Word type' },
-                    ]).map((o) => (
-                      <button
-                        key={o.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={riri.reveal === o.id}
-                        onClick={() => setRiri({ reveal: o.id })}
-                        className={`h-9 text-xs font-medium rounded ${riri.reveal === o.id ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
-                      >
-                        {o.label}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="text-[10px] leading-snug text-[var(--text-muted)]">
-                    {riri.reveal === 'type' ? 'Each word appears at once when it is sung (no fade).' : 'Words fade in as they are sung.'}
-                  </p>
-                </div>
-              )}
 
-              {finisherControls}
-            </div>
-
+            </PSection>
+            </>
             )}
 
             {/* 3. Color Combinations: every style (fx styles map them onto their own text / background colours) */}
             {!isOwnPanel && (
-            <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
+<PSection group="colours" testId="colours-section" keywords="color colour palette combination">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">
-                  Color combinations
+                  Combinations
                   <span className="ml-1.5 font-mono-time text-[10px] text-[var(--text-muted)]">
                     {filteredPalettes.length}
                   </span>
@@ -2444,6 +2508,18 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 </label>
               </div>
+              {isRiri && (
+                <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                  <span>Word fade-in colour (words fade from this to Color B)</span>
+                  <input
+                    type="color"
+                    aria-label="Word fade-in colour"
+                    value={(style.inactiveColor && style.inactiveColor.startsWith('#') ? style.inactiveColor : '#8A8A8A').slice(0, 7)}
+                    onChange={(e) => onUpdateStyle({ inactiveColor: e.target.value.toUpperCase() })}
+                    className="w-8 h-7 rounded border border-[var(--border-subtle)] bg-transparent"
+                  />
+                </label>
+              )}
               {isFx && (
                 <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
                   Color A tints this style&apos;s background{isRiriV2 ? ' light' : ''}, Color B is the lyric colour.{' '}
@@ -2454,14 +2530,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   )}
                 </p>
               )}
-            </div>
+            </PSection>
 
             )}
 
             {isStandard && (
             <>
 {/* 4. Bottom Spinning Symbol Picker */}
-            <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
+<PSection group="effects" title="Bottom symbol" order={60} testId="symbol-section">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">Bottom symbol</h3>
                 <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
@@ -2526,14 +2602,13 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   />
                 </div>
               )}
-            </div>
+            </PSection>
             </>
             )}
 
             {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
             {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && (
-            <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
-              <h3 className="text-xs font-medium text-[var(--text-secondary)]">Watermark</h3>
+            <PSection group="watermark" testId="watermark-section">
               <ToggleSection label="Show watermark" hint="Your handle on the video." checked={wmMode !== 'off'} onChange={(v) => onUpdateStyle({ watermarkMode: v ? 'always' : 'off' })} testId="watermark-toggle">
               <div className="space-y-1.5">
                 <label htmlFor="watermark-text-input" className="text-[11px] text-[var(--text-muted)]">
@@ -2798,11 +2873,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 </div>
               </ToggleSection>
-            </div>
+            </PSection>
             )}
 
             {style.animationStyle === 'boxed-narrow' && (
-              <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
+<PSection group="effects" title="Motion blur" order={40} testId="motion-blur-section">
                 <ToggleSection
                   label="Brat Lyrics v1 motion blur"
                   ariaLabel="Enable Brat Lyrics v1 motion blur"
@@ -2884,13 +2959,13 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </p>
                   </div>
                 </ToggleSection>
-              </div>
+              </PSection>
             )}
 
             {((!isRiri && !isFx && !isOwnPanel) || isKenn) && (
             <>
 {/* 6. Fractal Warp (Alight Motion–style distortion; also on kenn v1 for its watery look) */}
-            <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="fractal-warp-section">
+            <PSection group="effects" title="Fractal warp" order={80} testId="fractal-warp-section" keywords="distortion water">
               <ToggleSection
                 label="Fractal warp"
                 hint="Wavy, watery distortion over the whole video."
@@ -3206,12 +3281,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 </div>
               </ToggleSection>
-            </div>
+            </PSection>
             </>
             )}
 
             {/* Deep Glow (After Effects–style GPU bloom for ALL styles) */}
-            <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="deep-glow-section">
+            <PSection group="effects" title="Deep glow" order={90} testId="deep-glow-section" keywords="bloom">
               <ToggleSection label="Deep glow" hint="Soft bloom around the bright parts of the frame." ariaLabel="Enable deep glow" checked={deepGlow.enabled} onChange={(v) => updateDeepGlow({ enabled: v })}>
 
 
@@ -3422,8 +3497,43 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 </div>
               </ToggleSection>
-            </div>
+            </PSection>
 
+          {/* Advanced: put the whole look back to the reference (keeps your own text, photos, clips, font) */}
+          <PSection group="advanced" title="Reset look" order={90} testId="reset-look" keywords="reset effects defaults reference">
+            {confirmResetLook ? (
+              <div className="space-y-1.5">
+                <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                  Every effect, colour, size and motion setting of this style goes back to the reference look. Your lyrics, typed watermark and text, photos, CD image, videos and uploaded font stay.
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmResetLook(false);
+                      onUpdateStyle(resetStyleLookPatch(style));
+                    }}
+                    className="flex-1 h-10 rounded-md bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-xs font-medium text-[var(--danger)]"
+                  >
+                    Reset all effects
+                  </button>
+                  <button type="button" onClick={() => setConfirmResetLook(false)} className="h-10 px-4 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-xs text-[var(--text-secondary)]">
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmResetLook(true)}
+                className="w-full h-10 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Reset all effects
+              </button>
+            )}
+            <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">Keeps your lyrics, typed text, photos, CD image, videos and uploaded font. &quot;Reset this style&quot; at the top resets everything.</p>
+          </PSection>
+          </SettingsHost>
           </div>
         )}
 
