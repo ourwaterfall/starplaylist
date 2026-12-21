@@ -249,6 +249,7 @@ export const RIRI_DEFAULTS: RiriSettings = {
   intro: true,
   cameraSpeed: 100,
   cameraGlow: RIRI_GLOW_DEFAULT,
+  textGlow: 60,
   motionBlur: 0,
   beatPulse: 0,
   beatBpm: 112,
@@ -289,6 +290,7 @@ export function ririSettings(style: Pick<LyricStyleConfig, 'riri'> | null | unde
     // settings saved before the measured-glow camera (they still carry cameraSmooth, now gone) had
     // glow off by default: read their untouched 0 as the new default
     cameraGlow: clampNum(legacy && (r.cameraGlow ?? 0) === 0 ? D.cameraGlow : r.cameraGlow, 0, 100, D.cameraGlow),
+    textGlow: clampNum(r.textGlow, 0, 100, D.textGlow),
     motionBlur: clampNum(r.motionBlur, 0, 100, D.motionBlur),
     beatPulse: clampNum(r.beatPulse, 0, 100, D.beatPulse),
     beatBpm: clampNum(r.beatBpm, 60, 200, D.beatBpm),

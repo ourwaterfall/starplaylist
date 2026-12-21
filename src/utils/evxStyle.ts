@@ -599,9 +599,12 @@ export function evxTiltMatrix(t: EvxTilt): [number, number, number, number] {
   return [cr * sx, sr * sx, -sr * sy, cr * sy];
 }
 
-/** Entry flicker as in the reference (30 fps): on 2 frames, off 4 frames, then on for good. */
-export const EVX_FLICKER_ON = 2 / 30;
-export const EVX_FLICKER_OFF = 4 / 30;
+/**
+ * Entry flicker, measured frame by frame on the reference (30 fps): on, on, dim (~45 % with a faint
+ * sideways double image), off, off, dim, then on for good. Values per frame from the word's start.
+ */
+export const EVX_FLICKER_FRAMES = [1, 1, 0.45, 0, 0, 0.45];
+export const EVX_FLICKER_FPS = 30;
 
 /** Does word i of a phrase flicker when it lands? The first word always does (when flicker is on). */
 export function evxFlickers(s: Pick<EvxSettings, 'flicker' | 'flickerChance' | 'seed'>, line: number, i: number): boolean {
@@ -610,12 +613,18 @@ export function evxFlickers(s: Pick<EvxSettings, 'flicker' | 'flickerChance' | '
   return hash01(s.seed, line * 131 + i, 951) * 100 < s.flickerChance;
 }
 
+/** Flicker level at age a (s): the reference's frame pattern, 1 once it is over. */
+export function evxFlickerLevel(a: number): number {
+  if (a < 0) return 0;
+  const f = Math.floor(a * EVX_FLICKER_FPS + 1e-6);
+  return f < EVX_FLICKER_FRAMES.length ? EVX_FLICKER_FRAMES[f] : 1;
+}
+
 /** Word visibility 0..1 at time t: lands at full strength in place (no slide), with the optional flicker. */
 export function evxWordVis(start: number, t: number, fadeMs: number, flicker: boolean): number {
   if (t < start) return 0;
-  const a = t - start;
-  if (flicker && a >= EVX_FLICKER_ON && a < EVX_FLICKER_ON + EVX_FLICKER_OFF) return 0;
-  return evxWordIn(start, t, fadeMs);
+  const base = evxWordIn(start, t, fadeMs);
+  return flicker ? base * evxFlickerLevel(t - start) : base;
 }
 
 /** Word fade-in 0..1 (one smooth ramp; 0 ms = on at once). */

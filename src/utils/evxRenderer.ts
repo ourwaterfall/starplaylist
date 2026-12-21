@@ -178,22 +178,36 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
     const ly0 = my + (box.y - sp.oy / sp.k - my) * z;
     const zw = lw * z;
     const zh = lh * z;
-    c.globalAlpha = k * alpha;
     // vertical strips, each with its own affine, so the word follows the perspective (near side bigger)
     const n = flat ? 1 : Math.min(16, Math.max(2, Math.ceil((zw * scale) / 36)));
-    for (let i = 0; i < n; i++) {
-      const sx0 = (sp.w * i) / n;
-      const sx1 = (sp.w * (i + 1)) / n;
-      const ux0 = lx0 + (zw * i) / n;
-      const ux1 = lx0 + (zw * (i + 1)) / n;
-      const o = proj(ux0, ly0);
-      const ex = proj(ux1, ly0);
-      const ey = proj(ux0, ly0 + zh);
-      const sw = sx1 - sx0;
-      // overlap strips by a hair so no seam shows between them
-      const pad = i < n - 1 ? 0.6 : 0;
-      c.setTransform((ex[0] - o[0]) / sw, (ex[1] - o[1]) / sw, (ey[0] - o[0]) / sp.h, (ey[1] - o[1]) / sp.h, o[0], o[1]);
-      c.drawImage(sp.canvas, sx0, 0, Math.min(sp.w - sx0, sw + pad), sp.h, 0, 0, Math.min(sp.w - sx0, sw + pad), sp.h);
+    const strips = (shift: number) => {
+      for (let i = 0; i < n; i++) {
+        const sx0 = (sp.w * i) / n;
+        const sx1 = (sp.w * (i + 1)) / n;
+        const ux0 = lx0 + shift + (zw * i) / n;
+        const ux1 = lx0 + shift + (zw * (i + 1)) / n;
+        const o = proj(ux0, ly0);
+        const ex = proj(ux1, ly0);
+        const ey = proj(ux0, ly0 + zh);
+        const sw = sx1 - sx0;
+        // overlap strips by a hair so no seam shows between them
+        const pad = i < n - 1 ? 0.6 : 0;
+        c.setTransform((ex[0] - o[0]) / sw, (ex[1] - o[1]) / sw, (ey[0] - o[0]) / sp.h, (ey[1] - o[1]) / sp.h, o[0], o[1]);
+        c.drawImage(sp.canvas, sx0, 0, Math.min(sp.w - sx0, sw + pad), sp.h, 0, 0, Math.min(sp.w - sx0, sw + pad), sp.h);
+      }
+    };
+    // the flicker's dim frames are a soft, slightly doubled image (as in the reference), not a hard blink
+    const dim = flick && k > 0.05 && k < 0.9;
+    if (dim) {
+      const dx = (W * 0.005) / Math.max(1e-6, scale);
+      c.globalAlpha = k * alpha * 0.3;
+      strips(-dx);
+      strips(dx);
+      c.globalAlpha = k * alpha * 0.75;
+      strips(0);
+    } else {
+      c.globalAlpha = k * alpha;
+      strips(0);
     }
     c.setTransform(1, 0, 0, 1, 0, 0);
   };

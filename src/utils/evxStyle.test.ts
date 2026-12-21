@@ -105,11 +105,11 @@ test('camera: smooth glides with no jump, instant cuts on the word, still never 
   assert.deepEqual(evxCamera(lay, starts, 0.1, 100, 'still'), evxCamera(lay, starts, 3, 100, 'still'));
 });
 
-test('words land in place with the reference flicker (on 2 frames, off 4, then on)', () => {
+test('words land in place with the reference flicker (on, on, dim, off, off, dim, on)', () => {
   const s = evxSettings(null);
   const f = 1 / 30;
   const seq = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5].map((n) => evxWordVis(10, 10 + n * f, s.fadeMs, true));
-  assert.deepEqual(seq, [1, 1, 0, 0, 0, 0, 1, 1]);
+  assert.deepEqual(seq, [1, 1, 0.45, 0, 0, 0.45, 1, 1]);
   assert.equal(evxWordVis(10, 10 + 2.5 * f, 0, false), 1, 'no flicker when off');
   assert.ok(evxFlickers(s, 3, 0), 'first word of a phrase flickers');
   assert.ok(!evxFlickers({ ...s, flicker: false }, 3, 0));
