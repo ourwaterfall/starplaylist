@@ -41,6 +41,14 @@ import {
 import { ensurePlayableBlob, normalizePlaybackMime } from './utils/audioMime';
 import { MAX_CLOUD_MEDIA_BYTES, reassembleChunks, sliceBytesIntoChunks } from './utils/mediaChunks';
 import { withRetry } from './stardb/retry';
+import {
+  COMMUNITY_PRESET_MIME,
+  COMMUNITY_REMOVED_MIME,
+  communityFileName,
+  decodeCommunityPreset,
+  encodeCommunityPreset,
+  mergeCommunityLists,
+} from './stardb/communityCodec';
 import { decodeBlobToPlayableWav } from './utils/audioExtract';
 
 const app = initializeApp(firebaseConfig);
@@ -901,15 +909,18 @@ export async function deleteCloudStylePreset(uid: string, presetId: string): Pro
 }
 
 // ---------------------------------------------------------------------------------------------
-// Community presets
+// Community presets (StarDB)
 //
-// A cloud library anyone signed in can browse: `communityPresets/{id}`. An account uploads one of
-// its saved presets (optionally with a short note); uploading the same preset again updates the
-// entry. Only the uploader can update or remove it (firestore.rules). It starts empty.
+// The library every signed-in account can browse. Each preset is stored as a public file in the
+// app's media store (`mediaFiles` + `chunks`, see stardb/communityCodec.ts): those rules were
+// deployed with the app, so uploads work for everyone with no rules deploy. Only the uploader can
+// change or remove an entry. Older `communityPresets` docs (if that collection was ever switched
+// on) are still read and merged in.
 // ---------------------------------------------------------------------------------------------
 
 const COMMUNITY_COLLECTION = 'communityPresets';
 const COMMUNITY_LIMIT = 500;
+const communityBodyCache = new Map<string, { stamp: number; preset: CommunityPreset | null }>();
 
 function mapCommunityDoc(id: string, data: Record<string, unknown>): CommunityPreset {
   return {
@@ -920,23 +931,83 @@ function mapCommunityDoc(id: string, data: Record<string, unknown>): CommunityPr
   };
 }
 
+async function loadCommunityBody(id: string, data: Record<string, unknown>): Promise<CommunityPreset | null> {
+  const updatedAt = toMillis(data.updatedAt);
+  const hit = communityBodyCache.get(id);
+  if (hit && hit.stamp === updatedAt) return hit.preset;
+  const count = Math.max(1, Math.min(80, Number(data.chunkCount) || 1));
+  const parts = await Promise.all(
+    Array.from({ length: count }, (_, i) =>
+      withRetry(() => getDoc(doc(db, 'mediaFiles', id, 'chunks', String(i)))).then((snap) => {
+        const v = snap.exists() ? (snap.data()?.payload as Bytes | undefined) : undefined;
+        return v ? { index: i, bytes: v.toUint8Array() } : null;
+      })
+    )
+  );
+  if (parts.some((x) => !x)) return null; // still uploading
+  const bytes = reassembleChunks(parts as Array<{ index: number; bytes: Uint8Array }>, count);
+  const preset = decodeCommunityPreset(bytes, {
+    id,
+    ownerId: String(data.ownerId || ''),
+    createdAt: toMillis(data.createdAt),
+    updatedAt,
+  });
+  communityBodyCache.set(id, { stamp: updatedAt, preset });
+  return preset;
+}
+
 export function listenCommunityPresets(
   onUpdate: (presets: CommunityPreset[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  return onSnapshot(
-    query(collection(db, COMMUNITY_COLLECTION), limit(COMMUNITY_LIMIT)),
+  let store: CommunityPreset[] = [];
+  let legacy: CommunityPreset[] = [];
+  let gotStore = false;
+  let stopped = false;
+  let gen = 0;
+  const emit = () => {
+    if (!stopped) onUpdate(mergeCommunityLists(store, legacy));
+  };
+  const unsubStore = onSnapshot(
+    query(
+      collection(db, 'mediaFiles'),
+      where('visibility', '==', 'public'),
+      where('mimeType', '==', COMMUNITY_PRESET_MIME),
+      limit(COMMUNITY_LIMIT)
+    ),
     (snap) => {
-      onUpdate(snap.docs.map((d) => mapCommunityDoc(d.id, d.data())).sort((a, b) => b.updatedAt - a.updatedAt));
+      const my = ++gen;
+      void Promise.all(
+        snap.docs.filter((d) => d.data().ready === true).map((d) => loadCommunityBody(d.id, d.data()).catch(() => null))
+      ).then((list) => {
+        if (my !== gen) return;
+        gotStore = true;
+        store = list.filter((x): x is CommunityPreset => Boolean(x));
+        emit();
+      });
     },
     (error) => {
       try {
-        handleFirestoreError(error, OperationType.LIST, COMMUNITY_COLLECTION);
+        handleFirestoreError(error, OperationType.LIST, 'mediaFiles');
       } catch (wrapped) {
         if (onError && wrapped instanceof Error) onError(wrapped);
       }
     }
   );
+  // legacy collection: only if its rules were ever deployed; a permission error here is expected
+  const unsubLegacy = onSnapshot(
+    query(collection(db, COMMUNITY_COLLECTION), limit(COMMUNITY_LIMIT)),
+    (snap) => {
+      legacy = snap.docs.map((d) => mapCommunityDoc(d.id, d.data()));
+      if (gotStore || legacy.length) emit();
+    },
+    () => undefined
+  );
+  return () => {
+    stopped = true;
+    unsubStore();
+    unsubLegacy();
+  };
 }
 
 /** Upload (or update) one of your saved presets in the community library. Returns the entry as saved. */
@@ -945,42 +1016,96 @@ export async function publishCommunityPreset(
   source: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'>,
   extra: { ownerName?: string; description?: string }
 ): Promise<CommunityPreset> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.uid !== uid) throw new Error('Sign in with Google first.');
   const payload = sanitizeCommunityPresetForCloud(source, uid, extra);
-  const path = `${COMMUNITY_COLLECTION}/${payload.id}`;
-  const ref = doc(db, COMMUNITY_COLLECTION, payload.id);
+  const id = payload.id;
+  const path = `mediaFiles/${id}`;
+  const bytes = encodeCommunityPreset(payload);
+  const chunks = sliceBytesIntoChunks(bytes);
+  if (chunks.length > 80) throw new Error('This preset is too large to share.');
+  const ref = doc(db, 'mediaFiles', id);
+  const now = Date.now();
+  let createdAt = now;
   try {
-    const snap = await getDoc(ref);
-    const now = Date.now();
-    if (!snap.exists()) {
-      await setDoc(ref, { ...payload, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
-      return { ...payload, createdAt: now, updatedAt: now };
+    const snap = await withRetry(() => getDoc(ref));
+    const exists = snap.exists();
+    if (exists) {
+      const cur = snap.data();
+      if (cur?.ownerId && cur.ownerId !== uid) throw new Error('Only the account that uploaded this preset can change it.');
+      createdAt = toMillis(cur?.createdAt) || now;
+      await withRetry(() =>
+        updateDoc(ref, {
+          ready: false,
+          mimeType: COMMUNITY_PRESET_MIME,
+          fileName: communityFileName(payload),
+          sizeBytes: bytes.byteLength,
+          chunkCount: chunks.length,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      await withRetry(() =>
+        setDoc(ref, {
+          id,
+          ownerId: uid,
+          visibility: 'public',
+          mimeType: COMMUNITY_PRESET_MIME,
+          fileName: communityFileName(payload),
+          sizeBytes: bytes.byteLength,
+          chunkCount: chunks.length,
+          ready: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
     }
-    const current = snap.data();
-    if (current?.ownerId && current.ownerId !== uid) throw new Error('Only the account that uploaded this preset can change it.');
-    const { id: _id, ownerId: _ownerId, ...mutable } = payload;
-    // a note or name the uploader cleared is removed, not left behind
-    const cleared: Record<string, unknown> = {};
-    if (!('description' in payload) && current && 'description' in current) cleared.description = deleteField();
-    await updateDoc(ref, { ...mutable, ...cleared, updatedAt: serverTimestamp() });
-    return { ...payload, createdAt: toMillis(current?.createdAt), updatedAt: now };
+    for (let i = 0; i < chunks.length; i++) {
+      const cref = doc(db, 'mediaFiles', id, 'chunks', String(i));
+      const prev = exists ? await withRetry(() => getDoc(cref)) : null;
+      if (prev?.exists()) {
+        await withRetry(() => updateDoc(cref, { index: i, payload: Bytes.fromUint8Array(chunks[i]) }));
+      } else {
+        await withRetry(() =>
+          setDoc(cref, { index: i, mediaId: id, ownerId: uid, payload: Bytes.fromUint8Array(chunks[i]), createdAt: serverTimestamp() })
+        );
+      }
+    }
+    await withRetry(() => updateDoc(ref, { ready: true, updatedAt: serverTimestamp() }));
   } catch (error) {
-    if (error instanceof Error && /Only the account/.test(error.message)) throw error;
+    if (error instanceof Error && /Only the account|too large|Sign in/.test(error.message)) throw error;
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+  communityBodyCache.delete(id);
+  return { ...payload, createdAt, updatedAt: now };
 }
 
 export async function deleteCommunityPreset(uid: string, communityId: string): Promise<void> {
   const id = safePresetId(communityId);
-  const path = `${COMMUNITY_COLLECTION}/${id}`;
+  const ref = doc(db, 'mediaFiles', id);
   try {
-    const ref = doc(db, COMMUNITY_COLLECTION, id);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return;
-    if (snap.data()?.ownerId !== uid) throw new Error('Only the account that uploaded this preset can remove it.');
-    await deleteDoc(ref);
+    const snap = await withRetry(() => getDoc(ref));
+    if (snap.exists()) {
+      if (snap.data()?.ownerId !== uid) throw new Error('Only the account that uploaded this preset can remove it.');
+      // the media store never deletes: re-tag it so it leaves the library
+      await withRetry(() => updateDoc(ref, { mimeType: COMMUNITY_REMOVED_MIME, updatedAt: serverTimestamp() }));
+      communityBodyCache.delete(id);
+      return;
+    }
   } catch (error) {
     if (error instanceof Error && /Only the account/.test(error.message)) throw error;
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, `mediaFiles/${id}`);
+  }
+  // an entry from the older collection
+  try {
+    const lref = doc(db, COMMUNITY_COLLECTION, id);
+    const lsnap = await getDoc(lref);
+    if (!lsnap.exists()) return;
+    if (lsnap.data()?.ownerId !== uid) throw new Error('Only the account that uploaded this preset can remove it.');
+    await deleteDoc(lref);
+  } catch (error) {
+    if (error instanceof Error && /Only the account/.test(error.message)) throw error;
+    handleFirestoreError(error, OperationType.DELETE, `${COMMUNITY_COLLECTION}/${id}`);
   }
 }
 

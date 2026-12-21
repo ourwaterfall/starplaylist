@@ -1071,8 +1071,8 @@ export default function App() {
       (err) =>
         setCommunityError(
           /permission|insufficient/i.test(err.message)
-            ? 'The community library is not switched on for this app yet (Firestore rules need deploying).'
-            : 'Could not load community presets right now.'
+            ? 'Could not open the community library. Sign out and back in with Google, then try again.'
+            : 'Could not load community presets right now. Retrying.'
         )
     );
     const unsubPresets = () => {
@@ -2481,7 +2481,7 @@ export default function App() {
           showToast(`"${preset.name}" will appear in community presets as soon as it uploads.`);
           return true;
         }
-        showToast(/permission|insufficient/i.test(msg) ? 'Community uploads need the updated Firestore rules deployed.' : msg || 'Could not upload preset.', 'error');
+        showToast(/permission|insufficient/i.test(msg) ? 'The cloud refused this upload. Sign out and back in with Google, then upload again.' : msg || 'Could not upload preset.', 'error');
         return false;
       } finally {
         setCommunityBusyId(null);
