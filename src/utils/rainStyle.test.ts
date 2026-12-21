@@ -36,13 +36,20 @@ test('rainlyrics v1 is registered and its knobs live in one field', () => {
 });
 
 test('the colour swaps on every word; long lines build small, short or CAPS lines go giant', () => {
-  const s = rainSettings(null);
+  const s = { ...rainSettings(null), giantTail: 0 };
   const plan = buildRainPlan([line('the winner takes it', 0.5), line('ALL', 2.2, 1.0), line('so the winner', 5.5)], s, 20);
   const words = plan.screens.filter((x) => x.kind === 'line' || x.kind === 'big');
   for (let i = 1; i < plan.screens.length; i++) assert.notEqual(plan.screens[i].light, plan.screens[i - 1].light);
   assert.deepEqual(words.map((x) => x.kind), ['line', 'line', 'line', 'line', 'big', 'line', 'line', 'line']);
   assert.ok(rainLineIsBig([{ text: 'TAKES', start: 0, end: 1 }, { text: 'IT', start: 1, end: 2 }, { text: 'ALL', start: 2, end: 3 }], 'TAKES IT ALL', s));
   assert.ok(plan.screens.some((x) => x.kind === 'notes'), '♪♪♪ fills the gap');
+  // a held last word of a longer line lands giant ("she was a FAIRY")
+  const tail = buildRainPlan([line('she was a', 0, 0.3), { ...line('she was a fairy', 3, 0.3), words: [...line('she was a', 3, 0.3).words!, { text: 'fairy', start: 3.9, end: 4.8 }] } as never], s, 10);
+  assert.equal(tail.screens.filter((x) => x.kind === 'big').length, 1);
+  // a circle keeps growing over the words after it
+  const circ = buildRainPlan([line('one two three four five six', 0, 0.3)], { ...s, circles: 100 }, 5);
+  const cs = circ.screens.filter((x) => x.circle);
+  assert.ok(cs.length >= 2 && cs[1].circleStart === cs[0].circleStart);
   const i = rainScreenAt(plan, 0.6);
   assert.equal(plan.screens[i].kind, 'line');
   assert.equal(rainScreenAt(plan, 0.1), -1);

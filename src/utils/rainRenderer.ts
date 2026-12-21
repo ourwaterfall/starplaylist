@@ -45,7 +45,7 @@ export const RAIN_SMALL_STACK = '"Rubik", "Onest", "Cadence Arial", Arial, sans-
 export const RAIN_BIG_STACK = '"Anton", "League Gothic", Impact, "Arial Narrow", sans-serif';
 export const RAIN_GLITCH_STACK = '"Berkshire Swash", Georgia, serif';
 /** Small line px at 720p (100 %), giant word cap height share of the frame. */
-const SMALL_PX = 60 / 720;
+const SMALL_PX = 75 / 720;
 const BIG_CAP = 0.36;
 /** Anton's cap height per em. */
 const ANTON_CAP = 0.735;
@@ -110,9 +110,9 @@ function drawSmallLine(c: ScratchCtx, W: number, H: number, u: number, sc: RainS
     .split(' ')
     .map((w) => caseWord(w, style))
     .join(' ');
-  const font = glitch > 0 ? `400 ${px * 1.04}px ${RAIN_GLITCH_STACK}` : `500 ${px}px ${RAIN_SMALL_STACK}`;
+  const font = glitch > 0 ? `400 ${px * 1.04}px ${RAIN_GLITCH_STACK}` : `600 ${px}px ${RAIN_SMALL_STACK}`;
   c.font = font;
-  const rows = rainWrap(text, W * 0.74, (x) => c.measureText(x).width);
+  const rows = rainWrap(text, W * 0.78, (x) => c.measureText(x).width);
   const lh = px * 1.18;
   const y0 = H / 2 - ((rows.length - 1) * lh) / 2;
   c.fillStyle = color;
@@ -233,8 +233,11 @@ function drawRing(c: ScratchCtx, W: number, H: number, u: number, sc: RainScreen
 function drawVignette(ctx: CanvasRenderingContext2D, W: number, H: number, amount: number) {
   if (amount <= 0) return;
   const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.hypot(W, H) * 0.62);
-  g.addColorStop(0, 'rgba(0,0,0,0)');
-  g.addColorStop(1, `rgba(10,0,20,${0.55 * (amount / 100)})`);
+  const k = 0.55 * (amount / 100);
+  for (let i = 0; i <= 8; i++) {
+    const x = i / 8;
+    g.addColorStop(x, `rgba(10,0,20,${(k * x * x * (3 - 2 * x)).toFixed(4)})`);
+  }
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
 }
@@ -262,13 +265,13 @@ export function renderRainFrame(i: RainFrameInput): void {
 
   // circle screens sit on the previous screen's colour; the circle is this screen's colour
   const circleOn = Boolean(sc && sc.kind === 'line' && sc.circle);
+  const circleR = circleOn && sc ? rainCircleR(t - (sc.circleStart ?? sc.start)) * Math.hypot(W, H) * 0.5 : 0;
   ctx.fillStyle = bgOf(circleOn ? !light : light);
   ctx.fillRect(0, 0, W, H);
-  if (circleOn && sc) {
-    const r = rainCircleR(t - sc.start) * Math.hypot(W, H) * 0.5;
+  if (circleOn) {
     ctx.fillStyle = bgOf(light);
     ctx.beginPath();
-    ctx.arc(W / 2, H / 2, r, 0, Math.PI * 2);
+    ctx.arc(W / 2, H / 2, circleR, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -285,7 +288,17 @@ export function renderRainFrame(i: RainFrameInput): void {
     const g = rainGlitch(sc, t, s);
     let band: { y0: number; y1: number } = { y0: H * 0.35, y1: H * 0.65 };
     if (sc.kind === 'line') {
-      drawSmallLine(c, W, H, u, sc, t, s, style, fg, g);
+      if (circleOn) {
+        // text outside the circle takes the outside colour's contrast, inside the circle's
+        drawSmallLine(c, W, H, u, sc, t, s, style, fgOf(!light), g);
+        c.save();
+        c.beginPath();
+        c.arc(W / 2, H / 2, circleR, 0, Math.PI * 2);
+        c.clip();
+        c.clearRect(0, 0, W, H);
+        drawSmallLine(c, W, H, u, sc, t, s, style, fg, g);
+        c.restore();
+      } else drawSmallLine(c, W, H, u, sc, t, s, style, fg, g);
       band = { y0: H * 0.42, y1: H * 0.58 };
     } else if (sc.kind === 'big') {
       const geo = drawBigWord(c, W, H, sc, t, s, style, sc.stretch ? bgOf(light) : fg, fg);
