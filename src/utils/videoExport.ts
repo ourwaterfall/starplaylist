@@ -133,6 +133,9 @@ async function loadExportFonts(project: LyricProject) {
     document.fonts.load('400 48px "Onest"'),
     document.fonts.load('400 96px "League Gothic"'),
     document.fonts.load('400 96px "Allison"'),
+    // ourplaylist v2: condensed lines and ultra-condensed big words
+    document.fonts.load('800 48px "Op2 Lines"'),
+    document.fonts.load('400 96px "Op2 Big"'),
     // primo v1 (CD case): handwritten watermark
     document.fonts.load('400 62px "Primo Hand"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),

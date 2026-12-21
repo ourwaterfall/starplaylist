@@ -318,6 +318,42 @@ input[type="range"].studio-slider::-moz-range-thumb {
 }
 
 @font-face {
+  /* ourplaylist v2 lines: Archivo ExtraCondensed ExtraBold (SIL OFL), static instance, Latin subset */
+  font-family: 'Op2 Lines';
+  src: url('/fonts/Archivo-ExtraCondensedExtraBold.woff') format('woff');
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v2 big words: Anton (SIL OFL), Latin subset */
+  font-family: 'Op2 Big';
+  src: url('/fonts/Anton-Regular.woff') format('woff');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* thunderclouds v2 lines: Italianno (SIL OFL), Latin subset */
+  font-family: 'Thunder Script';
+  src: url('/fonts/Italianno-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* thunderclouds v2 watermark: Cormorant Garamond Bold (SIL OFL), static 700, Latin subset */
+  font-family: 'Thunder Serif';
+  src: url('/fonts/CormorantGaramond-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   /* primo v1 (CD case) handwritten watermark: Cedarville Cursive (SIL OFL, unmodified; see public/fonts/README-fonts.md) */
   font-family: 'Primo Hand';
   src: local('Cedarville Cursive'), url('/fonts/CedarvilleCursive-Regular.ttf') format('truetype');

@@ -328,6 +328,22 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
 
   if (style.animationStyle !== 'ourplaylist-v1' && style.animationStyle !== 'thunderclouds-v2') ourClipRegistry.pauseAll();
 
+  if (style.animationStyle === 'ourplaylist-v2') {
+    // ourplaylist v2: self-contained flat two-colour style (own background, type, star, watermark)
+    renderOurplaylist2Frame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+    });
+    ctx.restore();
+    return;
+  }
+
   if (style.animationStyle === 'thunderclouds-v2') {
     // thunderclouds v2: self-contained (light / black flips, dark night video, swaying script line)
     renderThunder2Frame({

@@ -1478,6 +1478,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} />}
             {isThunder2 && <Thunder2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} />}
+            {isOurplaylist2 && <Ourplaylist2Panel style={style} onUpdateStyle={onUpdateStyle} />}
 
             {isPrimoCd && (
               <PrimoPanel

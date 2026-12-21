@@ -25,7 +25,9 @@ GlobalFonts.registerFromPath(F + 'BerkshireSwash-Regular.woff2', 'Berkshire Swas
 GlobalFonts.registerFromPath(F + 'PlayfairDisplay-VF.woff2', 'Playfair Display');
 // ourplaylist v2
 GlobalFonts.registerFromPath(F + 'Archivo-ExtraCondensedExtraBold.woff', 'Op2 Lines');
-GlobalFonts.registerFromPath(F + 'Anton-Regular.woff', 'Op2 Big');GlobalFonts.registerFromPath(F + 'Italianno-Regular.woff2', 'Thunder Script');
+GlobalFonts.registerFromPath(F + 'Anton-Regular.woff', 'Op2 Big');
+// thunderclouds v2
+GlobalFonts.registerFromPath(F + 'Italianno-Regular.woff2', 'Thunder Script');
 GlobalFonts.registerFromPath(F + 'CormorantGaramond-Bold.woff2', 'Thunder Serif');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
 for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {

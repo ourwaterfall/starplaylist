@@ -74,4 +74,5 @@ export const DEFAULT_LYRICS: LyricLine[] = [
 ];
 
 export function lyricSet(name: string | undefined): LyricLine[] {
+  return name === 'op2' ? OP2_LYRICS : name === 'thunder' ? THUNDER_LYRICS : name === 'vibey' ? VIBEY_LYRICS : name === 'dhan' ? DHAN_LYRICS : DEFAULT_LYRICS;
 }

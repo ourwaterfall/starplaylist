@@ -115,7 +115,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       document.fonts.load('400 48px "Onest"'),
       document.fonts.load('400 96px "League Gothic"'),
       document.fonts.load('400 96px "Allison"'),
-
+      // primo v1
+      document.fonts.load('400 62px "Primo Hand"'),
+      // ourplaylist v2
+      document.fonts.load('800 48px "Op2 Lines"'),
+      document.fonts.load('400 96px "Op2 Big"'),
     ]).then(() => {
       if (active) dirtyRef.current = true;
     });
