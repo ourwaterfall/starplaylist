@@ -404,7 +404,7 @@ export function buildRiri3Plan(lines: LyricLine[], s: Riri3Settings, durationSec
   for (const line of sorted) {
     let words: Raw[] = (Array.isArray(line.words) ? line.words : [])
       .filter((w) => w && typeof w.text === 'string' && w.text.trim() && Number.isFinite(w.start))
-      .map((w) => ({ text: w.text.trim(), start: w.start, end: Number.isFinite(w.sungEnd ?? w.end) ? (w.sungEnd ?? w.end) : w.start + 0.3 }));
+      .map((w) => ({ text: w.text.trim(), start: w.start, end: Number.isFinite(w.sungEnd ?? w.end) ? (w.sungEnd ?? w.end) : w.start + 0.3, holdEnd: Number.isFinite(w.end) ? w.end : undefined }));
     if (!words.length) {
       // no word timings: spread the line's words over the line
       const toks = String(line.text || '').split(/\s+/).filter(Boolean);
@@ -418,7 +418,8 @@ export function buildRiri3Plan(lines: LyricLine[], s: Riri3Settings, durationSec
     index: i,
     words: ws.map((w, j) => ({ text: w.text, start: w.start, end: w.end, italic: riri3ItalicPick(ws.length, s.italicChance, s.seed, i).includes(j) })),
     start: ws[0].start,
-    until: ws[ws.length - 1].end + RIRI3_HOLD_SEC,
+    // display hold: the screen stays until the next one (clamped below), never shorter than before
+    until: Math.max(ws[ws.length - 1].end + RIRI3_HOLD_SEC, (ws[ws.length - 1] as { holdEnd?: number }).holdEnd ?? Number.NEGATIVE_INFINITY),
     video: riri3PhraseOnVideo(i, s),
     glitchIn: false,
     glitchOut: false,

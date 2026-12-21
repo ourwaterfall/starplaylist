@@ -107,3 +107,16 @@ test('settings sanitize: defaults, bounds; sync quality is always precise (v3)',
   assert.equal(s.holdThroughEnd, false);
   assert.equal(sanitizeSyncSettings({}).holdMaxSec, DEFAULT_DISPLAY_HOLD.maxHoldSec);
 });
+
+test('self-planned styles hold too: natlusmd / evx phrases, kenn scenes and riri v3 screens last until the next line', async () => {
+  const { buildNatPlan, NATLUS_DEFAULTS } = await import('./natlusStyle');
+  const { buildRiri3Plan, riri3Settings } = await import('./riri3Style');
+  const held = holdLyricsForDisplay(LINES, 20, DEFAULT_DISPLAY_HOLD);
+  const nat = buildNatPlan(held, { ...NATLUS_DEFAULTS, dots: false });
+  const words = nat.phrases.filter((p) => p.kind === 'words');
+  assert.equal(words[0].end, 3, 'natlus phrase held to the next line');
+  const r3 = buildRiri3Plan(held, riri3Settings({ riri3: { maxWords: 8 } } as never), 20);
+  assert.equal(r3.phrases[0].until, 3, 'riri v3 screen held to the next line');
+  // the sung time still drives syllable timing: the held word keeps its sung end
+  assert.equal(held[0].words[2].sungEnd, 1.9);
+});

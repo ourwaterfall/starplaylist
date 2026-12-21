@@ -296,13 +296,15 @@ export interface NatWord {
   text: string;
   start: number;
   end: number;
+  /** Display hold (displayHold.ts): how long the word stays on screen (>= end). */
+  holdEnd?: number;
 }
 
 export function natLineWords(line: LyricLine): NatWord[] {
   const ws = Array.isArray(line.words) ? line.words.filter((w) => w && typeof w.text === 'string' && w.text.trim()) : [];
   let out: NatWord[];
   if (ws.length && ws.every((w) => Number.isFinite(w.start))) {
-    out = ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start), end: Number.isFinite(w.sungEnd ?? w.end) ? (w.sungEnd ?? w.end) : Number.NaN }));
+    out = ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start), end: Number.isFinite(w.sungEnd ?? w.end) ? (w.sungEnd ?? w.end) : Number.NaN, holdEnd: Number.isFinite(w.end) ? w.end : undefined }));
   } else {
     const parts = (line.text || '').split(/\s+/).filter(Boolean);
     const span = Math.max(0.05, line.end - line.start);
@@ -364,7 +366,9 @@ export function buildNatPlan(lines: LyricLine[], s: NatPlanSettings, durationSec
     const p = items[i];
     const next = items[i + 1];
     const lastEnd = p.words[p.words.length - 1].end;
-    p.end = next ? Math.max(p.start + 0.1, Math.min(next.start, lastEnd + NAT_HOLD_SEC)) : lastEnd + NAT_HOLD_SEC;
+    // the display hold keeps a phrase until the next one (capped there); never shorter than before
+    const holdTo = Math.max(lastEnd + NAT_HOLD_SEC, p.words[p.words.length - 1].holdEnd ?? Number.NEGATIVE_INFINITY);
+    p.end = next ? Math.max(p.start + 0.1, Math.min(next.start, holdTo)) : holdTo;
     phrases.push(p);
     const prev = phrases.length > 1 ? phrases[phrases.length - 2] : null;
     let lead = Math.min(leadSec, prev ? Math.max(0, (p.start - prev.start) * 0.5) : leadSec);
