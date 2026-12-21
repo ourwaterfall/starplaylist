@@ -41,6 +41,8 @@ export function aliasFamilyFor(label: string): string | null {
   if (/^vogue/i.test(clean)) return 'Vogue';
   // "coolvetica rg.otf", "Coolvetica-Regular.ttf" -> the family kenn v1 asks for
   if (/^coolvetica([ _-]?(rg|regular))?$/i.test(clean)) return 'Coolvetica Rg';
+  // "Veere.otf", "Veere-Regular.ttf", "veere rg" -> the giant-word family dhan lyrics v1 asks for
+  if (/^veere([ _-]+(rg|regular|display|personal([ _-]?use)?|demo|free))*$/i.test(clean)) return 'Veere';
   return clean;
 }
 

@@ -7,12 +7,12 @@
  *    covers the frame (~0.35 s);
  *  - two flat colours (#650000 / #170000) that swap on hard cuts; the type is always the other one;
  *    the whole picture flickers a little every frame (up to ~10 % darker);
- *  - long lines build word by word in a small grotesk (0.114 H) and re-centre as each word lands
+ *  - long lines build word by word in a small grotesk (Coolvetica Rg; stand-in Space Grotesk, 0.114 H) and re-centre as each word lands
  *    (a ~70 ms slide), each new word blurring in over ~3 frames; two-word lines are a little bigger
  *    and keep their final layout, the last word stretching in tall for two frames ("breaking");
  *  - a line sung again comes back in CAPS on the other colour; the strong words of a CAPS line flash
  *    giant for one frame in the swapped colours ("FIGHT", "MAN");
- *  - giant words: one per screen, a condensed flared serif (Elsie Black at ~50 % width), cap height
+ *  - giant words: one per screen, a condensed flared serif (Veere; stand-in Elsie Black at 50 % width), cap height
  *    0.70 H (fit to 0.92 W), dropping / rising / zooming in over ~3 frames with a motion blur; a long
  *    final word goes bigger (0.88 H) and plays with its letters (A, MAN, A, MA, A, A, A, AN);
  *  - pairs: the first word outlined on top, the second filled below rising in ("DISHES / BREAKING");
@@ -26,7 +26,7 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 
-export const DHAN_VERSION = 2;
+export const DHAN_VERSION = 3;
 
 export interface DhanPalette {
   id: string;
@@ -75,30 +75,61 @@ export const DHAN_PALETTES: DhanPalette[] = [
   { id: 'sunset', label: 'Sunset', a: '#F04E37', b: '#2A0A1E' },
 ];
 
-/** Font choices per role. `stack` is a CSS font stack; `squeeze` the default horizontal scale. */
+/**
+ * Font choices per role. The reference clip is set in Coolvetica Rg (small lines) and Veere (giant
+ * words). Neither can be bundled (Coolvetica's free Typodermic licence forbids web embedding, Veere is
+ * not openly licensed), so they are drawn when the device has them or the user uploads their copy (the
+ * upload is aliased to the family name, see fontStore.aliasFamilyFor); until then the bundled
+ * look-alike in `fallback` draws, with its own size / squeeze. An uploaded font is chosen as
+ * `custom:<family>`.
+ */
 export interface DhanFont {
   id: string;
   label: string;
   stack: string;
+  /** Families of a font the user has to install / upload: drawn when any of them is on the device. */
+  needs?: string[];
+  /** What draws while `needs` is missing. */
+  fallback?: DhanFont;
+  /** Giant words: the face's natural horizontal scale (the Squeeze slider is relative to it). */
+  squeeze?: number;
+  /** Lines: size multiplier (so the x-height / width match the reference at Line size 100 %). */
+  scale?: number;
+  /** Lines: extra letter spacing (% of the em) added to the Letter spacing slider. */
+  track?: number;
+  /** A single-weight face: drawn at 400 (no faux bold for the weight sliders). */
+  oneWeight?: boolean;
 }
-export const DHAN_FLARE_FONTS: DhanFont[] = [
-  { id: 'elsie', label: 'Elsie Black (reference)', stack: '"Dhan Flare", "Elsie", Georgia, serif' },
-  { id: 'chonburi', label: 'Chonburi', stack: '"Dhan Flare Alt", "Chonburi", Georgia, serif' },
-  { id: 'playfair', label: 'Playfair Display', stack: '"Playfair Display", Georgia, serif' },
-  { id: 'gothic', label: 'League Gothic', stack: '"League Gothic", "Arial Narrow", sans-serif' },
-];
-export const DHAN_SOFT_FONTS: DhanFont[] = [
-  { id: 'fraunces', label: 'Fraunces Soft (reference)', stack: '"Dhan Soft", "Fraunces", "Cooper Black", Georgia, serif' },
-  { id: 'elsie', label: 'Elsie Black', stack: '"Dhan Flare", "Elsie", Georgia, serif' },
-  { id: 'playfair', label: 'Playfair Display', stack: '"Playfair Display", Georgia, serif' },
-  { id: 'grotesk', label: 'Space Grotesk', stack: '"Dhan Sans", "Space Grotesk", "Helvetica Neue", Arial, sans-serif' },
-];
-export const DHAN_SANS_FONTS: DhanFont[] = [
-  { id: 'grotesk', label: 'Space Grotesk (reference)', stack: '"Dhan Sans", "Space Grotesk", "Helvetica Neue", Arial, sans-serif' },
-  { id: 'inter', label: 'Inter', stack: '"Dhan Inter", "Inter", "Helvetica Neue", Arial, sans-serif' },
-  { id: 'onest', label: 'Onest', stack: '"Onest", "Helvetica Neue", Arial, sans-serif' },
-  { id: 'arial', label: 'Arial / Helvetica', stack: '"Cadence Arial", "Helvetica Neue", Arial, sans-serif' },
-];
+
+const GROTESK: DhanFont = { id: 'grotesk', label: 'Space Grotesk (built in)', stack: '"Dhan Sans", "Space Grotesk", "Helvetica Neue", Arial, sans-serif' };
+const INTER: DhanFont = { id: 'inter', label: 'Inter (built in)', stack: '"Dhan Inter", "Inter", "Helvetica Neue", Arial, sans-serif' };
+const ONEST: DhanFont = { id: 'onest', label: 'Onest (built in)', stack: '"Onest", "Helvetica Neue", Arial, sans-serif' };
+const ARIAL: DhanFont = { id: 'arial', label: 'Arial / Helvetica', stack: '"Cadence Arial", "Helvetica Neue", Arial, sans-serif' };
+/** Coolvetica Rg: x-height like Space Grotesk but ~15 % narrower; measured against the reference lines. */
+const COOLVETICA: DhanFont = {
+  id: 'coolvetica',
+  label: 'Coolvetica Rg (reference)',
+  stack: `"Coolvetica Rg", "Coolvetica", ${GROTESK.stack}`,
+  needs: ['Coolvetica Rg', 'Coolvetica'],
+  fallback: GROTESK,
+  scale: 1.2,
+  track: -1.5,
+  oneWeight: true,
+};
+const ELSIE: DhanFont = { id: 'elsie', label: 'Elsie Black (built in)', stack: '"Dhan Flare", "Elsie", Georgia, serif', squeeze: 0.5 };
+const CHONBURI: DhanFont = { id: 'chonburi', label: 'Chonburi (built in)', stack: '"Dhan Flare Alt", "Chonburi", Georgia, serif', squeeze: 0.5 };
+const PLAYFAIR: DhanFont = { id: 'playfair', label: 'Playfair Display (built in)', stack: '"Playfair Display", Georgia, serif', squeeze: 0.5 };
+const GOTHIC: DhanFont = { id: 'gothic', label: 'League Gothic (built in)', stack: '"League Gothic", "Arial Narrow", sans-serif', squeeze: 0.5 };
+const FRAUNCES: DhanFont = { id: 'fraunces', label: 'Fraunces Soft (reference look, built in)', stack: '"Dhan Soft", "Fraunces", "Cooper Black", Georgia, serif' };
+/** Veere: the condensed flared serif of the giant words, drawn at its own width (no squeeze). */
+const VEERE: DhanFont = { id: 'veere', label: 'Veere (reference)', stack: `"Veere", ${ELSIE.stack}`, needs: ['Veere'], fallback: ELSIE, squeeze: 1 };
+
+export const DHAN_FLARE_FONTS: DhanFont[] = [VEERE, ELSIE, CHONBURI, PLAYFAIR, GOTHIC, { ...COOLVETICA, label: 'Coolvetica Rg', squeeze: 1, fallback: { ...GROTESK, squeeze: 0.8 } }];
+export const DHAN_SOFT_FONTS: DhanFont[] = [FRAUNCES, { ...VEERE, label: 'Veere' }, ELSIE, PLAYFAIR, GROTESK, { ...COOLVETICA, label: 'Coolvetica Rg' }];
+export const DHAN_SANS_FONTS: DhanFont[] = [COOLVETICA, GROTESK, INTER, ONEST, ARIAL, { ...VEERE, label: 'Veere' }];
+
+/** The fonts the reference uses that the user has to upload (for the panel's notice). */
+export const DHAN_UPLOAD_FONTS = { coolvetica: COOLVETICA, veere: VEERE };
 
 export type DhanEntry = 'mixed' | 'drop' | 'rise' | 'zoomIn' | 'zoomOut' | 'cut';
 export type DhanBuild = 'auto' | 'recenter' | 'anchored';
@@ -228,12 +259,15 @@ type Spec =
   | { k: 'b'; d: boolean }
   | { k: 'h'; d: string }
   | { k: 's'; max: number; d: string }
-  | { k: 'e'; opts: readonly string[]; d: string };
+  | { k: 'e'; opts: readonly string[]; d: string }
+  /** A font: one of the list's ids, or `custom:<family>` (an uploaded font). */
+  | { k: 'f'; opts: readonly string[]; d: string };
 
 const n = (min: number, max: number, d: number, int = false): Spec => ({ k: 'n', min, max, d, int });
 const b = (d: boolean): Spec => ({ k: 'b', d });
 const h = (d: string): Spec => ({ k: 'h', d });
 const e = (opts: readonly string[], d: string): Spec => ({ k: 'e', opts, d });
+const fnt = (list: DhanFont[], d: string): Spec => ({ k: 'f', opts: list.map((x) => x.id), d });
 
 /** Ranges and reference defaults of every setting (the panel reads its slider ranges from here). */
 export const DHAN_SPEC: { [K in Exclude<keyof DhanSettings, 'v' | 'palette'>]: Spec } = {
@@ -260,7 +294,7 @@ export const DHAN_SPEC: { [K in Exclude<keyof DhanSettings, 'v' | 'palette'>]: S
   wmSize: n(40, 300, 100),
   wmCorner: e(['tl', 'tr', 'bl', 'br'], 'br'),
   wmOpacity: n(0, 100, 70),
-  sansFont: e(DHAN_SANS_FONTS.map((f) => f.id), 'grotesk'),
+  sansFont: fnt(DHAN_SANS_FONTS, 'coolvetica'),
   lineSize: n(40, 250, 100),
   shortBoost: n(50, 250, 114),
   capsBoost: n(50, 200, 97),
@@ -282,13 +316,14 @@ export const DHAN_SPEC: { [K in Exclude<keyof DhanSettings, 'v' | 'palette'>]: S
   flash: b(true),
   flashFrames: n(0, 6, 1, true),
   flashMinLetters: n(1, 10, 3, true),
-  flareFont: e(DHAN_FLARE_FONTS.map((f) => f.id), 'elsie'),
+  flareFont: fnt(DHAN_FLARE_FONTS, 'veere'),
   giant: n(0, 100, 35),
   bigSize: n(40, 140, 100),
   giantCap: n(20, 95, 70),
   giantMaxW: n(40, 100, 92),
   longScale: n(50, 120, 93),
-  condense: n(30, 120, 50),
+  /** % of the giant font's own width (Elsie Black, the stand-in for Veere, is drawn at 50 % of its width at 100). */
+  condense: n(25, 240, 100),
   giantY: n(20, 80, 49.3),
   entry: e(['mixed', 'drop', 'rise', 'zoomIn', 'zoomOut', 'cut'], 'mixed'),
   entryMs: n(0, 600, 130, true),
@@ -317,7 +352,7 @@ export const DHAN_SPEC: { [K in Exclude<keyof DhanSettings, 'v' | 'palette'>]: S
   bandLines: b(true),
   ghostOpacity: n(0, 100, 100),
   bandInMs: n(0, 600, 100, true),
-  softFont: e(DHAN_SOFT_FONTS.map((f) => f.id), 'fraunces'),
+  softFont: fnt(DHAN_SOFT_FONTS, 'fraunces'),
   stack: n(0, 100, 22),
   stackSize: n(40, 200, 100),
   stackBig: n(40, 200, 100),
@@ -360,6 +395,8 @@ function parse(sp: Spec, v: unknown): unknown {
       return typeof v === 'string' ? v.slice(0, sp.max) : sp.d;
     case 'e':
       return typeof v === 'string' && sp.opts.includes(v) ? v : sp.d;
+    case 'f':
+      return typeof v === 'string' && (sp.opts.includes(v) || /^custom:[^"]{1,80}$/.test(v)) ? v : sp.d;
   }
 }
 
@@ -380,9 +417,7 @@ const V1_DEFAULTS: Record<string, unknown> = {
 };
 
 /** v1 → v2: renamed keys carry over, untouched v1 defaults move to the new reference look. */
-function migrate(raw: Record<string, unknown>): Record<string, unknown> {
-  const v = typeof raw.v === 'number' ? raw.v : 1;
-  if (v >= 2) return raw;
+function migrateV1(raw: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, val] of Object.entries(raw)) {
     if (k in V1_DEFAULTS && V1_DEFAULTS[k] === val) continue; // untouched: new default
@@ -395,6 +430,32 @@ function migrate(raw: Record<string, unknown>): Record<string, unknown> {
   delete out.blurMs;
   // v1's reference reds were #640000 / #140000 (same combo id); a v1 custom pair is kept as is.
   return out;
+}
+
+/**
+ * v2 → v3 (the real reference fonts): a save still on v2's default fonts (Space Grotesk lines, Elsie
+ * Black giants) moves to Coolvetica Rg / Veere; a font the user picked is kept. v2's Squeeze was an
+ * absolute width (default 50 %); v3's is relative to the font's own width, and every v2 giant font is
+ * drawn at 50 % of its width in v3, so a changed squeeze keeps its look (60 → 120) and the untouched
+ * default goes to the new 100.
+ */
+function migrateV2(raw: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw };
+  if (out.sansFont === 'grotesk') delete out.sansFont;
+  if (out.flareFont === 'elsie') delete out.flareFont;
+  if (typeof out.condense === 'number') {
+    if (out.condense === 50) delete out.condense;
+    else out.condense = (out.condense as number) / 0.5;
+  }
+  return out;
+}
+
+function migrate(raw: Record<string, unknown>): Record<string, unknown> {
+  const v = typeof raw.v === 'number' ? raw.v : 1;
+  let r = raw;
+  if (v < 2) r = migrateV1(r);
+  if (v < 3) r = migrateV2(r);
+  return r;
 }
 
 export function dhanSettings(style: Partial<LyricStyleConfig> | null | undefined): DhanSettings {
@@ -415,7 +476,39 @@ export function dhanColors(s: DhanSettings): { a: string; b: string } {
 }
 
 export function dhanFontStack(list: DhanFont[], id: string): string {
-  return (list.find((f) => f.id === id) ?? list[0]).stack;
+  return dhanFontEntry(list, id).stack;
+}
+
+/** The list entry for a font setting (an uploaded `custom:<family>` gets an entry of its own). */
+export function dhanFontEntry(list: DhanFont[], id: string): DhanFont {
+  if (id.startsWith('custom:')) {
+    const fam = id.slice(7).replace(/"/g, '');
+    const base = list.find((x) => !x.needs) ?? list[0];
+    return { id, label: fam, stack: `"${fam}", ${base.stack}`, needs: [fam], fallback: base, squeeze: 1 };
+  }
+  return list.find((f) => f.id === id) ?? list[0];
+}
+
+/** What a font slot really draws with now. */
+export interface DhanFace {
+  stack: string;
+  squeeze: number;
+  scale: number;
+  track: number;
+  oneWeight: boolean;
+  /** The chosen font is missing and its stand-in draws. */
+  missing: boolean;
+}
+
+/**
+ * Resolves a font setting against what the device has (`has(family)`): the chosen font with its own
+ * metrics, or, when it needs an upload that is not there, its bundled stand-in with the stand-in's.
+ */
+export function dhanFace(list: DhanFont[], id: string, has: (family: string) => boolean): DhanFace {
+  const want = dhanFontEntry(list, id);
+  const missing = !!want.needs && !want.needs.some((fam) => has(fam));
+  const f = missing && want.fallback ? want.fallback : want;
+  return { stack: f.stack, squeeze: f.squeeze ?? 1, scale: f.scale ?? 1, track: f.track ?? 0, oneWeight: !!f.oneWeight, missing };
 }
 
 // ---- plan ---------------------------------------------------------------------------------------------
