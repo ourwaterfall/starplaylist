@@ -19,6 +19,9 @@
  *    line starts, then one smooth ease to about 24 degrees of yaw (the near side bigger) with a few
  *    degrees of roll so the rows rise toward the near side. The side alternates from one tilted line
  *    always to the same side (v5; Alternate is an option). No random angles, no per-word jolts.
+ *    Settle before last word (default): the turn and the camera glide ease out and are fully at rest
+ *    ~0.12 s before the line's last word appears (the references stop drifting 0.15-0.25 s before
+ *    it), so the last word lands in a still cluster that holds until the next line.
  *  - Words pack tight: almost no air between neighbours ("gotyou", "isfame", "andi"), rows nearly
  *    touching.
  *  - Depth of field: two big blurred copies of the WHOLE phrase (all its words, even before they are
@@ -91,6 +94,13 @@ export interface EvxSettings {
   tiltSec: number;
   /** Which side turns towards the camera: alternate between tilted lines, or always one side. */
   tiltSide: EvxTiltSide;
+  /**
+   * Settle before last word (default on): the turn (and the camera glide) eases out and comes to a
+   * full stop just before the line's last word appears, so the last word lands in a still cluster
+   * that then holds until the next line, as in the references. Off = the older turn that keeps
+   * drifting to the cut.
+   */
+  tiltSettle: boolean;
   /** How the camera follows the growing cluster: 0 = still, 100 = reference glide. */
   camera: number;
   /** Camera move when a word lands: 'smooth' glides (reference), 'instant' cuts, 'still' never moves. */
@@ -156,6 +166,7 @@ export const EVX_DEFAULTS: EvxSettings = {
   bold: false,
   tiltSec: 2.2,
   tiltSide: 'right',
+  tiltSettle: true,
   camera: 100,
   cameraMode: 'smooth',
   flicker: true,
@@ -222,6 +233,8 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
     tiltEvery: Math.round(num(r.tiltEvery, 1, 6, D.tiltEvery)),
     tiltSec: num(r.tiltSec, 0.3, 6, D.tiltSec),
     tiltSide: pre5 ? D.tiltSide : typeof r.tiltSide === 'string' && (EVX_TILT_SIDES as string[]).includes(r.tiltSide) ? (r.tiltSide as EvxTiltSide) : D.tiltSide,
+    // saves without the field get the settle (the fix for "it keeps tilting while the last word lands")
+    tiltSettle: bool(r.tiltSettle, D.tiltSettle),
     camera: pre3 ? D.camera : num(r.camera, 0, 200, D.camera),
     cameraMode: !pre3 && typeof r.cameraMode === 'string' && (EVX_CAMERA_MODES as string[]).includes(r.cameraMode) ? (r.cameraMode as EvxCameraMode) : D.cameraMode,
     flicker: pre3 ? D.flicker : bool(r.flicker, D.flicker),
@@ -589,13 +602,31 @@ export function evxCamera(
   camera: number,
   mode: EvxCameraMode = 'smooth',
   seed = 1,
-  line = 0
+  line = 0,
+  settleAt?: number
 ): EvxCam {
   const st = lay.steps;
   if (!st.length) return { cx: 0, cy: 0, fit: 1, yaw: 0, pitch: 0 };
   if (mode === 'still' || camera <= 0) {
     const l = st[st.length - 1];
     return { cx: l.cx, cy: l.cy, fit: l.fit, yaw: 0, pitch: 0 };
+  }
+  // Settle before last word: the glide is blended into the final framing (the whole phrase) with
+  // an ease that has zero speed at both ends, so the camera is at rest from `settleAt` on and the
+  // last word lands in a still frame. 'instant' keeps its cuts.
+  if (mode === 'smooth' && settleAt !== undefined && Number.isFinite(settleAt)) {
+    const fin = evxCamTarget(lay, st.length - 1, seed, line, camera);
+    const t0 = starts[0] ?? settleAt;
+    if (t >= settleAt || settleAt <= t0) return fin;
+    const free = evxCamera(lay, starts, t, camera, mode, seed, line);
+    const e = evxSettleCurve((t - t0) / (settleAt - t0));
+    return {
+      cx: free.cx + (fin.cx - free.cx) * e,
+      cy: free.cy + (fin.cy - free.cy) * e,
+      fit: free.fit + (fin.fit - free.fit) * e,
+      yaw: free.yaw + (fin.yaw - free.yaw) * e,
+      pitch: free.pitch + (fin.pitch - free.pitch) * e,
+    };
   }
   let cam = evxCamTarget(lay, 0, seed, line, camera);
   for (let k = 1; k < st.length; k++) {
@@ -631,6 +662,31 @@ export const EVX_TILT_PITCH = 3;
 export const EVX_TILT_SPAN = 2;
 /** How much further than the reference pose the plane drifts after the line ends (share of the tilt). */
 export const EVX_TILT_OVER = 0.25;
+/**
+ * Settle before last word: the cluster is at rest this many s before the line's last word appears
+ * (measured on 1000032811 / 1000032812: the drift has stopped ~0.15-0.25 s before the last word).
+ */
+export const EVX_SETTLE_SEC = 0.12;
+/** A settled turn shorter than this is scaled down (quadratically; a 1-word line stays flat), so a
+ * short line turns a little instead of whipping round. */
+export const EVX_SETTLE_MIN_SEC = 0.6;
+
+/**
+ * The settle ease (u = 0 first word, 1 = at rest): zero speed at the start and at the end (and no
+ * snap: zero acceleration at the end too), most of the turn early, gliding to a stop.
+ * f(u) = 1 - (1 - u)^3 (1 + 3u), f'(u) = 12 u (1 - u)^2.
+ */
+export function evxSettleCurve(u: number): number {
+  const x = clamp01(u);
+  return 1 - (1 - x) ** 3 * (1 + 3 * x);
+}
+
+/** When (s after the line's first word) a settled turn comes to rest, and how much of it plays. */
+export function evxSettleSpan(lastAge: number, tiltSec: number): { len: number; amp: number } {
+  const len = Math.min(Math.max(0.3, tiltSec), Math.max(0, lastAge) - EVX_SETTLE_SEC);
+  if (!(len > 0)) return { len: 0, amp: 0 };
+  return { len, amp: Math.min(1, len / EVX_SETTLE_MIN_SEC) ** 2 };
+}
 
 /** Does lyric line `line` tilt? Every Nth line, starting with the first. */
 export function evxLineTilts(line: number, every: number): boolean {
@@ -652,10 +708,14 @@ function smoother(x: number): number {
  * Deterministic: preview and export match.
  */
 export function evxTilt(
-  s: Pick<EvxSettings, 'tilt' | 'tiltEvery' | 'tiltSec' | 'tiltSide'>,
+  s: Pick<EvxSettings, 'tilt' | 'tiltEvery' | 'tiltSec' | 'tiltSide'> & Partial<Pick<EvxSettings, 'tiltSettle'>>,
   line: number,
   age: number,
-  lineSec = Infinity
+  lineSec = Infinity,
+  /** s from the line's first word to its last word's start: with Settle before last word on, the
+   * turn eases out to a full stop EVX_SETTLE_SEC before it (Tilt time caps how long it takes) and
+   * holds that pose until the line is replaced. Omitted = the older turn that drifts to the cut. */
+  lastAge?: number
 ): EvxTilt {
   const k = s.tilt / 100;
   if (k <= 0 || !evxLineTilts(line, s.tiltEvery)) return { yaw: 0, pitch: 0, roll: 0 };
@@ -663,9 +723,15 @@ export function evxTilt(
   const nth = Math.floor(Math.max(0, line) / n);
   // + = the right side comes towards the camera
   const side = s.tiltSide === 'right' ? 1 : s.tiltSide === 'left' ? -1 : nth % 2 === 0 ? 1 : -1;
-  const cap = Math.max(0.6, s.tiltSec * EVX_TILT_SPAN);
-  const len = Number.isFinite(lineSec) && lineSec > 0 ? Math.min(lineSec, cap) : cap;
-  const e = evxTiltCurve(Math.max(0, age) / Math.max(0.3, len));
+  let e: number;
+  if (s.tiltSettle !== false && lastAge !== undefined && Number.isFinite(lastAge)) {
+    const { len, amp } = evxSettleSpan(lastAge, s.tiltSec);
+    e = len > 0 ? amp * evxSettleCurve(Math.max(0, age) / len) : 0;
+  } else {
+    const cap = Math.max(0.6, s.tiltSec * EVX_TILT_SPAN);
+    const len = Number.isFinite(lineSec) && lineSec > 0 ? Math.min(lineSec, cap) : cap;
+    e = evxTiltCurve(Math.max(0, age) / Math.max(0.3, len));
+  }
   const deg = (Math.PI / 180) * k * e;
   return { yaw: -side * EVX_TILT_YAW * deg, pitch: EVX_TILT_PITCH * deg, roll: -side * EVX_TILT_ROLL * deg };
 }
