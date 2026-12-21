@@ -120,7 +120,8 @@ import {
 import { canEditStylePreset, legacyPresetsToMigrate, mergeStylePresetLists } from './utils/presetMerge';
 import { isRefusalError, localPresetsToUpload, overlayPendingPresets, refusalReason } from './utils/presetCloud';
 import { communityStyleWithCreator, communityToSavedPreset } from './utils/communityPresets';
-import { decodeForAnalysis, finalizeSyncedLines, type LrclibPayload } from './utils/syncPipeline';
+import { decodeForAnalysis, type LrclibPayload } from './utils/syncPipeline';
+import { finalizeSyncV3 } from './utils/syncEngineV3';
 import { analyzeVocalOnsets, type VocalAnalysis } from './utils/audioRefine';
 import { mergeWithLockedLines } from './utils/lyricLocks';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
@@ -3016,10 +3017,14 @@ export default function App() {
       const effectiveDur = computeEffectiveDurationSec(activeProject.durationSec, activeProject.lyrics);
       // Repair + LRCLIB human line anchors (tempo-scaled for sped-up edits) + reveal lead.
       const syncPrefs = loadSyncSettings();
-      const finalized = finalizeSyncedLines({
+      // v3 engine: candidates (AI fit / heard speed / speed grid / no LRC) judged by the audio,
+      // the project's own words restore anything the AI skipped, then polish.
+      const finalized = finalizeSyncV3({
         rawLines: payload.result.lines,
         durationSec: effectiveDur,
         lrclib: payload.lrclib || null,
+        referenceText: activeProject.lyrics.map((l) => l.text).join('\n'),
+        speedHint: (payload.result as { playbackSpeed?: number }).playbackSpeed ?? loadSongMatch(activeProject.id)?.speed ?? null,
         analysis: await analyzeBlobForSync(uploadBlob),
         revealLeadMs: syncPrefs.revealLeadMs,
         previousLines: activeProject.lyrics,
@@ -3028,10 +3033,17 @@ export default function App() {
       if (finalized.lines.length > 0) setAppliedRevealLead(activeProject.id, syncPrefs.revealLeadMs);
       if (aligned.length > 0) clearedProjectIdsRef.current.delete(activeProject.id);
       updateActiveProject((p) => ({ ...p, lyrics: aligned }));
+      const v3 = finalized.report.v3;
+      const restored = finalized.report.reconcile?.applied ? finalized.report.reconcile.wordsAdded : 0;
       showToast(
-        finalized.report.lrcAnchoredLines > 0
-          ? `Re-synced lyrics · ${finalized.report.lrcAnchoredLines} lines anchored to LRCLIB timing`
-          : 'Re-synced lyrics with AI precision'
+        [
+          finalized.report.lrcAnchoredLines > 0 ? `Re-synced lyrics · ${finalized.report.lrcAnchoredLines} lines anchored to LRCLIB timing` : 'Re-synced lyrics with AI precision',
+          finalized.report.speed && Math.abs(finalized.report.speed - 1) > 0.02 ? `${finalized.report.speed.toFixed(2)}x speed` : '',
+          restored ? `${restored} missing ${restored === 1 ? 'word' : 'words'} restored` : '',
+          v3.confidence < 0.6 && v3.warnings[0] ? v3.warnings[0] : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
       );
     } catch (err) {
       showToast(formatFetchErrorMessage(err, 'timing sync service'), 'error');
@@ -3227,7 +3239,7 @@ export default function App() {
         const syncPrefs = loadSyncSettings();
         const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
         const analysis = await analyzeBlobForSync(audio.blob);
-        const finalized = finalizeSyncedLines({
+        const finalized = finalizeSyncV3({
           rawLines,
           durationSec: effectiveDur,
           lrclib: (confirmed ? lrclib : null) || env.lrclib || null,
@@ -3472,10 +3484,12 @@ export default function App() {
 
         const syncPrefs = loadSyncSettings();
         const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
-        const finalized = finalizeSyncedLines({
+        const finalized = finalizeSyncV3({
           rawLines: payload.result.lines,
           durationSec: effectiveDur,
           lrclib: payload.lrclib || null,
+          // whole song: the project's own words restore anything the AI skipped
+          referenceText: scopeLineId ? null : before.map((l) => l.text).join('\n'),
           speedHint: payload.result.playbackSpeed ?? known?.speed ?? null,
           analysis: await analysisPromise,
           revealLeadMs: syncPrefs.revealLeadMs,

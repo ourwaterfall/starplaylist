@@ -34,7 +34,9 @@ import {
 import type { LyricProject, LyricStyleConfig } from '../types/studio';
 import type { StreamedLyricLine } from '../utils/songSearch';
 import { identifySong, saveSongMatch, type IdentifiedSong, type SongMatchInfo } from '../utils/songAgentClient';
-import { finalizeSyncedLines, type LrclibPayload } from '../utils/syncPipeline';
+import { type LrclibPayload } from '../utils/syncPipeline';
+import { finalizeSyncV3 } from '../utils/syncEngineV3';
+import { analyzeVocalOnsets, mixToMono } from '../utils/audioRefine';
 import { loadSyncSettings, setAppliedRevealLead } from '../utils/syncSettings';
 import { describeVerification, snapLinesToVerifiedLyrics } from '../utils/songVerify';
 import { extractVideoContactSheets } from '../utils/videoFrameExtract';
@@ -745,15 +747,26 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       // AI agent, step 3+4: repair, then anchor lines on LRCLIB's human timestamps; the tempo of a
       // sped-up / nightcore / slowed upload is detected from the line times and scaled.
       const syncPrefs = loadSyncSettings();
-      const finalized = finalizeSyncedLines({
+      // v3 engine on every import: audio-checked timing candidates, real-lyrics reconcile, polish.
+      // The old onset snap below is only the fallback when v3 has nothing usable.
+      let importAnalysis: ReturnType<typeof analyzeVocalOnsets> | null = null;
+      try {
+        importAnalysis = analyzeVocalOnsets(mixToMono(extracted.audioBuffer), extracted.audioBuffer.sampleRate);
+      } catch {
+        importAnalysis = null;
+      }
+      const finalized = finalizeSyncV3({
         rawLines: mergedLines,
         durationSec: extracted.durationSec,
         lrclib: agentLrclib || streamLrclib,
+        referenceText: verifiedText || null,
+        speedHint: (bestMeta as { playbackSpeed?: number } | undefined)?.playbackSpeed ?? null,
+        analysis: importAnalysis,
         revealLeadMs: syncPrefs.revealLeadMs,
       });
-      const anchored = finalized.report.lrcAnchoredLines > 0 && finalized.lines.length > 0;
+      const v3Ok = finalized.lines.length > 0;
       const normalizedLines = normalizeLyricLines(mergedLines, extracted.durationSec);
-      const cleanedLines = anchored
+      const cleanedLines = v3Ok
         ? finalized.lines
         : extracted.energyHints?.energyOnsets?.length || extracted.energyHints?.vocalPhrases?.length
           ? snapLinesToAudioOnsets(
@@ -802,7 +815,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         updatedAt: now,
       };
 
-      if (anchored) setAppliedRevealLead(newProject.id, syncPrefs.revealLeadMs);
+      if (v3Ok) setAppliedRevealLead(newProject.id, syncPrefs.revealLeadMs);
       if (agentFound) {
         const info: SongMatchInfo = {
           title: newProject.title,

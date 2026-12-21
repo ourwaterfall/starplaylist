@@ -1,0 +1,354 @@
+/**
+ * Lyric sync engine v3 (Dec 2026): the client half of every AI lyrics path (agent sync, import,
+ * Re-sync, AI Resync whole song / one line).
+ *
+ * Why: the post-PR-94 export of the sped-up chorus clip showed every line placed at the ORIGINAL
+ * song's tempo (lines 1.7 s, 3 s, 4.5 s late, the last ones squeezed into the clip's final frames
+ * or gone). The AI's own times were not the problem: the LRCLIB fit was pinned to the speed the AI
+ * said it heard (`playbackSpeed`), and Gemini does not reliably hear that a clip is sped up. One
+ * wrong number moved every line. A single source of truth that can be wrong is the failure mode, so
+ * v3 never trusts one: it builds several complete candidate timings and lets the audio decide.
+ *
+ *   1. Candidates: the AI's times located on LRCLIB by their own fit (no speed hint), at the
+ *      AI's heard speed, at each common edit speed (0.8x - 1.5x), and without LRCLIB at all. Each is
+ *      the full PR-94 pipeline (repair, reconcile against the real lyrics, soft LRCLIB anchors).
+ *   2. Audio verdict: every candidate is scored against the vocal-band energy of the upload -
+ *      lines should start where the voice comes in after a breath, words should sit on voiced
+ *      audio, nothing may be squeezed against the clip end. The data fit wins ties; another
+ *      candidate must beat it clearly.
+ *   3. Polish: monotonic words, minimum / maximum word durations, no overlapping lines.
+ *   4. Report: which candidate won and why, speed, word coverage vs the real lyrics, an audio
+ *      agreement score and a confidence (0..1) the UI can show; warnings when a pass looked wrong.
+ *
+ * Pure and deterministic (no network, no randomness); measured offline by scripts/sync-eval.
+ */
+import type { LyricLine } from '../types/studio';
+import { applyRevealLead, type VocalAnalysis } from './audioRefine';
+import { finalizeSyncedLines, type FinalizeResult, type LrclibPayload } from './syncPipeline';
+import { fitLrcToClip, parseSyncedLrc, repairAlignedLines } from './syncCore';
+import { alignTokenSequences, tokenSimilarity } from './lyricReconcile';
+
+export const ENGINE_VERSION = 'v3';
+
+/** Edit speeds tried when the song's LRC is known (1.0 = original; nightcore / sped-up / slowed). */
+export const CANDIDATE_SPEEDS = [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.5];
+
+/** The AI's heard speed must beat the AI's own fit by this much audio agreement to replace it. */
+export const SWITCH_MARGIN = 0.06;
+/** A speed-grid / no-LRC candidate (nothing but the audio speaks for it) needs a clearer win. */
+export const GRID_MARGIN = 0.15;
+/** ...and only when the base's line starts miss the voice (mean onset rise below this)... */
+export const GRID_BASE_MAX_ONSET = 0.12;
+/** ...and the candidate's land on it (mean onset rise at least this). */
+export const GRID_MIN_ONSET = 0.2;
+/** ...unless the candidate's agreement is at least double the base's and this much higher. */
+export const GRID_DECISIVE = 0.3;
+
+export interface V3Params {
+  rawLines: unknown;
+  durationSec: number;
+  lrclib?: LrclibPayload | null;
+  referenceText?: string | null;
+  speedHint?: number | null;
+  analysis?: VocalAnalysis | null;
+  revealLeadMs?: number;
+  audioSnap?: boolean;
+  previousLines?: Array<Pick<LyricLine, 'id' | 'text'>>;
+}
+
+export interface AudioAgreement {
+  /** Mean energy rise at line starts (voice coming in after a breath); about -0.1 .. 0.5. */
+  lineOnsets: number;
+  /** Share of word time that is voiced. */
+  voicedWords: number;
+  /** Words squeezed under 60 ms (bad sign: lines pushed against each other or the clip end). */
+  squeezed: number;
+  /** Combined score (higher is better). */
+  score: number;
+}
+
+export interface V3Report {
+  engine: typeof ENGINE_VERSION;
+  candidate: string;
+  candidates: Array<{ name: string; score: number; speed?: number; anchored: number; plausible?: boolean }>;
+  speed?: number;
+  /** Share of the final words the AI heard itself (the rest were restored from the real lyrics). */
+  heardShare?: number;
+  /** The real lyrics were used to restore missing words. */
+  reconciled: boolean;
+  audio?: AudioAgreement;
+  confidence: number;
+  warnings: string[];
+}
+
+export type V3Result = FinalizeResult & { report: FinalizeResult['report'] & { v3: V3Report } };
+
+const MIN_WORD_SEC = 0.06;
+const MAX_WORD_SEC = 4;
+
+function meanEnergy(a: VocalAnalysis, t0: number, t1: number): number {
+  const f0 = Math.max(0, Math.floor(t0 / a.hopSec));
+  const f1 = Math.min(a.energy.length, Math.ceil(t1 / a.hopSec));
+  if (f1 <= f0) return 0;
+  let s = 0;
+  for (let f = f0; f < f1; f++) s += a.energy[f];
+  return s / (f1 - f0);
+}
+
+function voicedShare(a: VocalAnalysis, t0: number, t1: number): number {
+  const f0 = Math.max(0, Math.floor(t0 / a.hopSec));
+  const f1 = Math.min(a.energy.length, Math.ceil(t1 / a.hopSec));
+  if (f1 <= f0) return 0;
+  let on = 0;
+  for (let f = f0; f < f1; f++) if (a.energy[f] >= a.activeThreshold) on++;
+  return on / (f1 - f0);
+}
+
+/**
+ * How well a timing agrees with the audio. Line starts are the strongest evidence: a sung line
+ * starts where the voice comes back after a breath, which shows as an energy rise even in a full
+ * mix. Words on voiced audio and no squeezed words are weaker tie-breakers.
+ */
+export function scoreAgainstAudio(lines: Array<{ start: number; end: number; words: Array<{ start: number; end: number }> }>, a: VocalAnalysis, durationSec: number): AudioAgreement {
+  let onset = 0;
+  let nLines = 0;
+  let voiced = 0;
+  let wordTime = 0;
+  let squeezed = 0;
+  let nWords = 0;
+  for (const l of lines) {
+    if (!l || !Number.isFinite(l.start)) continue;
+    const ws = Array.isArray(l.words) ? l.words : [];
+    const first = ws.length && Number.isFinite(ws[0].start) ? ws[0].start : l.start;
+    if (first > 0.25 && first < durationSec - 0.3) {
+      onset += meanEnergy(a, first, first + 0.3) - meanEnergy(a, first - 0.4, first - 0.05);
+      nLines++;
+    }
+    for (let i = 0; i < ws.length; i++) {
+      const w = ws[i];
+      if (!Number.isFinite(w.start)) continue;
+      nWords++;
+      const next = i + 1 < ws.length ? ws[i + 1].start : Math.max(w.end, w.start + 0.25);
+      const span = Math.max(0.05, Math.min(Number.isFinite(w.end) && w.end > w.start ? w.end : next, w.start + 1.2) - w.start);
+      voiced += voicedShare(a, w.start, w.start + span) * span;
+      wordTime += span;
+      if (next - w.start < MIN_WORD_SEC) squeezed++;
+    }
+  }
+  const lineOnsets = nLines ? onset / nLines : 0;
+  const voicedWords = wordTime > 0 ? voiced / wordTime : 0;
+  const sq = nWords ? squeezed / nWords : 0;
+  return { lineOnsets, voicedWords, squeezed: sq, score: lineOnsets + 0.25 * voicedWords - 0.8 * sq };
+}
+
+/** Monotonic words, min / max durations, no overlapping lines (display stays readable). */
+export function polishLines<T extends LyricLine>(lines: T[], durationSec: number): T[] {
+  const dur = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : Number.POSITIVE_INFINITY;
+  const out: T[] = [];
+  let floor = 0;
+  for (const l of lines) {
+    if (!l || !Array.isArray(l.words)) {
+      out.push(l);
+      continue;
+    }
+    const ws = l.words.map((w) => ({ ...w }));
+    for (let i = 0; i < ws.length; i++) {
+      const w = ws[i];
+      if (!Number.isFinite(w.start)) continue;
+      w.start = Math.min(Math.max(w.start, floor), dur);
+      floor = w.start;
+    }
+    // minimum duration: push the following starts (never past the clip end), pull back if they hit it
+    for (let i = 1; i < ws.length; i++) if (ws[i].start - ws[i - 1].start < MIN_WORD_SEC) ws[i].start = Math.min(dur, ws[i - 1].start + MIN_WORD_SEC);
+    for (let i = ws.length - 1; i >= 1; i--) {
+      if (ws[i].start - ws[i - 1].start < MIN_WORD_SEC && ws[i].start >= dur - 1e-6) ws[i - 1].start = Math.max(0, ws[i].start - MIN_WORD_SEC);
+    }
+    for (let i = 0; i < ws.length; i++) {
+      const next = i + 1 < ws.length ? ws[i + 1].start : Number.POSITIVE_INFINITY;
+      let e = Number.isFinite(ws[i].end) ? ws[i].end : ws[i].start + 0.3;
+      e = Math.min(e, next, ws[i].start + MAX_WORD_SEC, dur);
+      ws[i].end = Math.max(e, Math.min(ws[i].start + MIN_WORD_SEC, next, dur));
+    }
+    const start = ws.length ? Math.min(l.start, ws[0].start) : l.start;
+    const end = ws.length ? Math.max(ws[ws.length - 1].end, Math.min(l.end, ws[ws.length - 1].start + MAX_WORD_SEC)) : l.end;
+    floor = ws.length ? ws[ws.length - 1].start : floor;
+    out.push({ ...l, start: Math.max(0, start), end: Math.min(dur, Math.max(end, start + MIN_WORD_SEC)), words: ws });
+  }
+  // lines never overlap the next line's first word
+  for (let i = 0; i + 1 < out.length; i++) {
+    const a = out[i];
+    const b = out[i + 1];
+    if (a && b && Number.isFinite(a.end) && Number.isFinite(b.start) && a.end > b.start && b.start > a.start) {
+      out[i] = { ...a, end: b.start, words: a.words.map((w) => (w.end > b.start ? { ...w, end: Math.max(w.start, b.start) } : w)) };
+    }
+  }
+  return out;
+}
+
+/**
+ * Does a candidate keep the shape of what the AI heard? The AI may follow another tempo (its times
+ * stretched around its first line) or be off by a constant, but it does not invent the ORDER and
+ * spacing of the lines. A candidate is plausible when its word starts are a straight-line map of
+ * the AI's (slope 0.6 - 1.6, Theil-Sen fit) with a small median residual. This stops the speed grid
+ * from choosing a timing that happens to land line starts on other energy rises.
+ */
+export function plausibleVsAi(cand: Array<{ words: Array<{ text: string; start: number }> }>, ai: Array<{ words: Array<{ text: string; start: number }> }>): { ok: boolean; slope: number; residual: number } {
+  const o = cand.flatMap((l) => l.words);
+  const g = ai.flatMap((l) => l.words);
+  if (!o.length || !g.length) return { ok: false, slope: 1, residual: Number.POSITIVE_INFINITY };
+  const { ops } = alignTokenSequences(o.map((w) => w.text), g.map((w) => w.text));
+  const pts: Array<[number, number]> = [];
+  for (const op of ops) if (op.a >= 0 && op.r >= 0 && tokenSimilarity(o[op.a].text, g[op.r].text) > 0) pts.push([g[op.r].start, o[op.a].start]);
+  if (pts.length < 3) return { ok: true, slope: 1, residual: 0 };
+  const slopes: number[] = [];
+  const step = Math.max(1, Math.floor(pts.length / 40));
+  for (let i = 0; i < pts.length; i += step) for (let j = i + 1; j < pts.length; j += step) {
+    const dx = pts[j][0] - pts[i][0];
+    if (dx > 0.3) slopes.push((pts[j][1] - pts[i][1]) / dx);
+  }
+  const med = (xs: number[]) => {
+    const s = [...xs].sort((a, b) => a - b);
+    return s.length ? s[Math.floor(s.length / 2)] : 0;
+  };
+  const slope = slopes.length ? med(slopes) : 1;
+  const icpt = med(pts.map(([x, y]) => y - slope * x));
+  const residual = med(pts.map(([x, y]) => Math.abs(y - (icpt + slope * x))));
+  // where the AI's first heard word lands: a tempo error stretches times AROUND the start, so the
+  // start itself stays put (a whole-clip shift is a wrong LRC match, not a tempo fix)
+  const x0 = pts[0][0];
+  const shift0 = Math.abs(icpt + slope * x0 - x0);
+  return { ok: slope >= 0.6 && slope <= 1.6 && residual <= 0.3 && shift0 <= 0.6, slope, residual };
+}
+
+/**
+ * Is the speed the AI says it heard consistent with the AI's OWN line times? Both are Gemini's,
+ * but the times are far more reliable: the post-PR-94 export failed because a wrong heard speed
+ * (1.0 on a 1.27x clip) overrode line times that were right. Returns true when the AI's line starts
+ * fit the LRC at the heard scale about as well as at their own best scale.
+ */
+export function heardSpeedConsistent(aiLines: Array<{ text: string; start: number }>, syncedLrc: string, speed: number): boolean {
+  const entries = parseSyncedLrc(syncedLrc);
+  const fit = entries.length && aiLines.length ? fitLrcToClip(aiLines, entries) : null;
+  if (!fit) return true; // nothing to contradict it
+  const pts: Array<[number, number]> = [];
+  fit.lineToEntry.forEach((e, i) => {
+    if (e >= 0 && entries[e]) pts.push([entries[e].time, aiLines[i].start]);
+  });
+  if (pts.length < 3) return true;
+  const resid = (k: number) => {
+    const offs = pts.map(([T, t]) => t - k * T).sort((a, b) => a - b);
+    const off = offs[Math.floor(offs.length / 2)];
+    const r = pts.map(([T, t]) => Math.abs(t - (off + k * T))).sort((a, b) => a - b);
+    return r[Math.floor(r.length / 2)];
+  };
+  const free = resid(fit.scale);
+  const heard = resid(1 / speed);
+  return heard <= Math.max(0.35, free * 1.5);
+}
+
+/** Share of the final words the AI itself heard (the rest were restored from the real lyrics). */
+function heardShareOf(r: FinalizeResult): number | undefined {
+  const rec = r.report.reconcile;
+  if (!rec || !rec.applied) return undefined;
+  const total = r.lines.reduce((n, l) => n + (Array.isArray(l.words) ? l.words.length : 0), 0);
+  if (!total) return undefined;
+  return Math.max(0, Math.min(1, 1 - rec.wordsAdded / total));
+}
+
+/**
+ * The v3 finalize: candidates -> audio verdict -> polish -> report. Never throws for bad AI output
+ * (an empty result has no lines; callers keep the old lyrics then).
+ */
+export function finalizeSyncV3(p: V3Params): V3Result {
+  const dur = p.durationSec;
+  const base = { rawLines: p.rawLines, durationSec: dur, referenceText: p.referenceText, analysis: p.analysis ?? null, revealLeadMs: 0, audioSnap: p.audioSnap, previousLines: p.previousLines };
+  const hasSynced = Boolean(p.lrclib?.syncedLyrics);
+  const hint = p.speedHint && p.speedHint > 0.5 && p.speedHint < 2 ? p.speedHint : null;
+  type C = { name: string; r: FinalizeResult; speed?: number };
+  const cands: C[] = [];
+  const run = (name: string, extra: Partial<Parameters<typeof finalizeSyncedLines>[0]>, speed?: number) => {
+    try {
+      const r = finalizeSyncedLines({ ...base, lrclib: p.lrclib ?? null, ...extra });
+      if (r.lines.length) cands.push({ name, r, speed });
+    } catch (err) {
+      console.warn(`sync v3 candidate ${name} failed:`, err instanceof Error ? err.message : String(err));
+    }
+  };
+  // the AI's own times, located on LRCLIB by their own fit
+  run('ai-fit', { speedHint: null });
+  if (hasSynced) {
+    if (hint) run(`heard-${hint.toFixed(2)}x`, { speedHint: hint }, hint);
+    if (p.analysis) for (const s of CANDIDATE_SPEEDS) run(`speed-${s.toFixed(2)}x`, { speedHint: s }, s);
+    // the LRC may be another version / edit of the song: the AI's times with only the plain words
+    run('no-lrc', { lrclib: p.lrclib?.plainLyrics ? { plainLyrics: p.lrclib.plainLyrics } : null, referenceText: p.referenceText || p.lrclib?.plainLyrics || null });
+  }
+  const warnings: string[] = [];
+  if (!cands.length) {
+    const empty = finalizeSyncedLines({ ...base, lrclib: null, reconcile: false });
+    return { ...empty, report: { ...empty.report, v3: { engine: ENGINE_VERSION, candidate: 'none', candidates: [], reconciled: false, confidence: 0, warnings: ['The AI returned no usable timing.'] } } };
+  }
+  let aiLines: ReturnType<typeof repairAlignedLines>['lines'] = [];
+  try {
+    aiLines = repairAlignedLines(p.rawLines, dur).lines;
+  } catch {
+    aiLines = [];
+  }
+  const scored = cands.map((c) => ({
+    ...c,
+    audio: p.analysis ? scoreAgainstAudio(c.r.lines, p.analysis, dur) : null,
+    shape: c.name === 'ai-fit' || !aiLines.length ? { ok: true, slope: 1, residual: 0 } : plausibleVsAi(c.r.lines, aiLines),
+  }));
+  // base: the heard speed when the AI's own line times agree with it, else the AI's own fit
+  const aiFit = scored.find((c) => c.name === 'ai-fit') ?? scored[0];
+  const heard = scored.find((c) => c.name.startsWith('heard-'));
+  // "1.0" is what the model answers when it is not sure, so a heard 1.0 that the AI's own line
+  // times contradict is dropped; a heard speed-up / slow-down is a deliberate claim and is kept
+  // unless the audio says otherwise (below).
+  const heardOk = Boolean(
+    heard && hint && (Math.abs(hint - 1) > 0.02 || !p.lrclib?.syncedLyrics || !aiLines.length || heardSpeedConsistent(aiLines, p.lrclib.syncedLyrics, hint))
+  );
+  if (heard && !heardOk) warnings.push(`The AI said the audio plays at ${hint?.toFixed(2)}x, but its own line timing disagrees; its line timing was used.`);
+  const ai = heard && heardOk ? heard : aiFit;
+  let best = ai;
+  if (p.analysis) {
+    // the audio can overrule: the other of (heard, own fit) with a small margin, any other
+    // candidate (speed grid, no LRC) only with a clear win, and only when it keeps the AI's shape
+    for (const c of scored) {
+      if (c === ai || !c.shape.ok || !c.audio || !ai.audio) continue;
+      const pair = c === aiFit || c === heard;
+      // a candidate only the audio speaks for must fix a base whose line starts clearly miss the
+      // voice, and land them clearly on it (full-mix energy is noisy: dense backing vocals)
+      const decisive = c.audio.score >= 2 * Math.max(0.05, ai.audio.score) && c.audio.score - ai.audio.score >= GRID_DECISIVE;
+      if (!pair && !decisive && !(ai.audio.lineOnsets < GRID_BASE_MAX_ONSET && c.audio.lineOnsets >= GRID_MIN_ONSET)) continue;
+      const margin = pair ? SWITCH_MARGIN : GRID_MARGIN;
+      if (c.audio.score > ai.audio.score + margin && (!best.audio || c === best || c.audio.score > best.audio.score)) best = c;
+    }
+  }
+  if (best !== ai) warnings.push(`Timing follows ${best.name} (the audio agreed better than the AI's own line times).`);
+  const lead = p.revealLeadMs ?? 0;
+  let lines = polishLines(best.r.lines as LyricLine[], dur);
+  if (lead) lines = applyRevealLead(lines, lead, dur);
+  const heardShare = heardShareOf(best.r);
+  const reconciled = Boolean(best.r.report.reconcile?.applied);
+  if (heardShare !== undefined && heardShare < 0.85) warnings.push(`The AI missed ${Math.round((1 - heardShare) * 100)}% of the words; they were restored from the real lyrics.`);
+  if (!reconciled && !p.referenceText && !p.lrclib?.plainLyrics && !p.lrclib?.syncedLyrics) warnings.push('The real lyrics were not found, so missing words could not be restored.');
+  const audio = best.audio ?? undefined;
+  if (audio && audio.lineOnsets < 0.05) warnings.push('Line starts do not line up with the vocals well; check the timing.');
+  // confidence: audio agreement (0.35 onset ~ excellent), coverage and squeezing
+  const conf = Math.max(
+    0,
+    Math.min(1, (audio ? Math.min(1, Math.max(0, audio.lineOnsets) / 0.3) * 0.6 + audio.voicedWords * 0.2 - audio.squeezed : 0.5) + (reconciled ? 0.2 : (heardShare ?? 0.75) * 0.2))
+  );
+  const report: V3Report = {
+    engine: ENGINE_VERSION,
+    candidate: best.name,
+    candidates: scored.map((c) => ({ name: c.name, score: c.audio ? Number(c.audio.score.toFixed(3)) : 0, speed: c.r.report.speed, anchored: c.r.report.lrcAnchoredLines, plausible: c.shape.ok })),
+    speed: best.r.report.speed,
+    heardShare,
+    reconciled,
+    audio,
+    confidence: Number(conf.toFixed(2)),
+    warnings,
+  };
+  return { lines, report: { ...best.r.report, v3: report } };
+}
