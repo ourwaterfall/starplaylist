@@ -874,8 +874,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
       <div
         role="tablist"
         aria-label="Inspector sections"
-        className="h-11 px-3 border-b border-[var(--border-subtle)] flex items-center gap-1 shrink-0"
+        className="inspector-tabs h-14 px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center shrink-0"
       >
+        <div className="ui-seg w-full h-10">
         {TABS.map((tab) => {
           const isActive = activeTab === tab.id;
           return (
@@ -885,16 +886,22 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               role="tab"
               aria-selected={isActive}
               onClick={() => onTabChange(tab.id)}
-              className={`flex-1 h-8 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                isActive
-                  ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-              }`}
+              tabIndex={isActive ? 0 : -1}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+                e.preventDefault();
+                const i = TABS.findIndex((t) => t.id === activeTab);
+                const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+                onTabChange(next.id);
+                (e.currentTarget.parentElement?.children[TABS.indexOf(next)] as HTMLElement | undefined)?.focus();
+              }}
+              className="whitespace-nowrap !text-sm"
             >
               {tab.label}
             </button>
           );
         })}
+        </div>
       </div>
 
       {/* Scrollable panel body */}

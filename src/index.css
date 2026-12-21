@@ -821,3 +821,47 @@ input[type="search"]::-webkit-search-cancel-button {
     height: var(--tap);
   }
 }
+
+/* ---------- Studio chrome: toolbar, transport, sticky phone tabs ---------------------------- */
+.studio-toolbar .tb-btn {
+  min-height: 2.25rem;
+  padding: 0 0.6rem;
+  font-size: 0.8125rem;
+}
+.studio-toolbar .tb-icon {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+.tb-select {
+  min-height: 2.25rem !important;
+  padding-left: 0.55rem !important;
+  font-size: 0.8125rem !important;
+}
+@media (pointer: coarse) {
+  .studio-toolbar .tb-btn {
+    min-height: var(--tap);
+    min-width: var(--tap);
+    padding: 0 0.55rem;
+  }
+  .studio-toolbar .tb-icon {
+    width: 2.5rem;
+    height: var(--tap);
+  }
+  .tb-select {
+    min-height: 2.5rem !important;
+  }
+}
+/* Phones: the inspector tabs stay reachable while the lyrics / settings scroll. */
+@media (max-width: 1023.98px) {
+  .phone-scroll .inspector-tabs {
+    position: sticky;
+    top: 0;
+    z-index: 15;
+    box-shadow: 0 6px 12px -10px rgba(0, 0, 0, 0.6);
+  }
+}
+@media (max-width: 1023.98px) and (min-height: 700px) {
+  .phone-scroll .inspector-tabs {
+    top: var(--stage-h, 0px);
+  }
+}

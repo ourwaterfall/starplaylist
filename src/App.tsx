@@ -3317,6 +3317,20 @@ export default function App() {
         : 'Auto-saved';
 
   const isDesktopLayout = useIsDesktopLayout();
+  // Phones: the inspector's tab bar sticks just under the pinned preview, so it needs the stage's height.
+  const phoneScrollRef = useRef<HTMLDivElement | null>(null);
+  const mobileStageRef = useRef<HTMLDivElement | null>(null);
+  const phoneStudioOpen = !isDesktopLayout && section === 'studio' && !!activeProject;
+  useEffect(() => {
+    const stage = mobileStageRef.current;
+    const scroller = phoneScrollRef.current;
+    if (!phoneStudioOpen || !stage || !scroller || typeof ResizeObserver === 'undefined') return;
+    const sync = () => scroller.style.setProperty('--stage-h', `${Math.round(stage.getBoundingClientRect().height)}px`);
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [phoneStudioOpen]);
   const currentThemeMeta = THEMES.find((t) => t.id === preferences.theme) || THEMES[0];
 
   // Studio pieces shared by the desktop (side-by-side) and phone (stacked) layouts.
@@ -3397,19 +3411,19 @@ export default function App() {
               type="button"
               disabled={reattachingAudio}
               onClick={() => reattachInputRef.current?.click()}
-              className="px-2.5 py-1 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] font-medium whitespace-nowrap shrink-0 hover:opacity-90 disabled:opacity-60"
+              className="ui-btn ui-btn-primary shrink-0"
             >
               {reattachingAudio ? 'Saving…' : 'Re-attach audio'}
             </button>
           </div>
         )}
-        <div className="h-12 px-3 lg:px-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 lg:gap-4 shrink-0">
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="transport h-14 px-2 lg:px-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 lg:gap-4 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             aria-label="Jump to start"
             onClick={() => handleSeek(0, true)}
-            className="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+            className="ui-icon-btn"
           >
             <SkipBack className="w-4 h-4" />
           </button>
@@ -3417,9 +3431,9 @@ export default function App() {
             type="button"
             aria-label={isPlaying ? 'Pause playback' : 'Play playback'}
             onClick={() => void handleTogglePlay()}
-            className="w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] flex items-center justify-center hover:opacity-90 transition-opacity"
+            className="w-10 h-10 lg:w-9 lg:h-9 rounded-full bg-[image:var(--accent-grad)] text-[var(--accent-ink)] shadow-[var(--shadow-sm)] flex items-center justify-center hover:opacity-90 active:scale-95 transition-[opacity,transform] duration-150"
           >
-            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+            {isPlaying ? <Pause className="w-[18px] h-[18px]" /> : <Play className="w-[18px] h-[18px] ml-0.5" />}
           </button>
           <TransportTimecode
             currentTimeRef={currentTimeRef}
@@ -3441,7 +3455,7 @@ export default function App() {
             aria-label="Playback speed"
             value={playbackRate}
             onChange={(e) => setPlaybackRate(Number(e.target.value))}
-            className="h-7 px-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] font-mono-time text-[var(--text-secondary)]"
+            className="tb-select ui-field !w-auto font-mono-time text-[var(--text-secondary)]"
           >
             <option value={0.5}>0.5×</option>
             <option value={0.75}>0.75×</option>
@@ -3455,7 +3469,7 @@ export default function App() {
               type="button"
               aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
               onClick={() => setIsMuted((m) => !m)}
-              className="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="ui-icon-btn"
             >
               {isMuted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
@@ -3506,14 +3520,14 @@ export default function App() {
         <main className="flex-1 overflow-y-auto flex items-center justify-center px-4 py-8 bg-[radial-gradient(ellipse_at_top,var(--bg-surface)_0%,var(--bg-canvas)_75%)]">
           <section
             aria-label="Sign in required"
-            className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-2xl space-y-6"
+            className="ui-card ui-sheet w-full max-w-md !rounded-2xl p-6 sm:p-8 !shadow-[var(--shadow-lg)] space-y-6"
           >
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
                   Cadence
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
                   <Lock className="w-3.5 h-3.5 text-[var(--accent)]" />
                   Account required
                 </span>
@@ -3530,8 +3544,8 @@ export default function App() {
               <div className="flex items-start gap-3">
                 <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-xs font-semibold text-[var(--text-primary)]">Saved style presets for all 5 styles</p>
-                  <p className="text-[11px] text-[var(--text-muted)]">
+                  <p className="text-sm font-semibold text-[var(--text-primary)]">Saved style presets for all 5 styles</p>
+                  <p className="text-xs leading-relaxed text-[var(--text-secondary)] mt-0.5">
                     Create, update, rename, load, and delete your own presets permanently on your account.
                   </p>
                 </div>
@@ -3539,8 +3553,8 @@ export default function App() {
               <div className="flex items-start gap-3">
                 <Globe className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-xs font-semibold text-[var(--text-primary)]">Public song library, your own settings</p>
-                  <p className="text-[11px] text-[var(--text-muted)]">
+                  <p className="text-sm font-semibold text-[var(--text-primary)]">Public song library, your own settings</p>
+                  <p className="text-xs leading-relaxed text-[var(--text-secondary)] mt-0.5">
                     Browse uploaded songs from any device and edit each track with your own private styling.
                   </p>
                 </div>
@@ -3561,7 +3575,7 @@ export default function App() {
               disabled={signingIn}
               onClick={() => void handleSignIn()}
               aria-label="Continue with Google"
-              className="w-full h-11 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-sm font-semibold hover:opacity-90 disabled:opacity-60 transition-opacity flex items-center justify-center gap-2"
+              className="ui-btn ui-btn-primary ui-btn-lg w-full !h-12 !rounded-xl !text-[15px]"
             >
               {signingIn ? (
                 <>
@@ -3658,7 +3672,7 @@ export default function App() {
                     aria-label={item.label}
                     title={item.label}
                     onClick={() => setSection(item.id)}
-                    className={`h-full relative px-2 sm:px-0 text-sm font-medium transition-colors whitespace-nowrap shrink-0 inline-flex items-center ${
+                    className={`h-full relative min-w-[44px] justify-center px-2 sm:px-0 sm:min-w-0 text-sm font-medium transition-colors whitespace-nowrap shrink-0 inline-flex items-center ${
                       active
                         ? 'text-[var(--text-primary)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
@@ -3681,7 +3695,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSection('settings')}
-                className="flex items-center gap-2 py-1 px-2 rounded-md hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                className="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] px-2 rounded-md hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
                 aria-label="Open account and theme settings"
               >
                 {user.photoURL ? (
@@ -3692,7 +3706,7 @@ export default function App() {
                     className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)]"
                   />
                 ) : (
-                  <span className="w-6 h-6 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold flex items-center justify-center">
+                  <span className="w-7 h-7 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold flex items-center justify-center">
                     {(user.displayName || user.email || 'U')[0].toUpperCase()}
                   </span>
                 )}
@@ -3707,7 +3721,7 @@ export default function App() {
       {section === 'studio' && activeProject && (
         <div className="flex-1 flex flex-col min-h-0">
           {/* Studio workspace sub-toolbar */}
-          <div className="h-11 px-2 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+          <div className="studio-toolbar h-12 px-2 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-2 sm:gap-4 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               {projects.length > 1 ? (
                 <select
@@ -3719,7 +3733,7 @@ export default function App() {
                     const nextProj = projects.find((p) => p.id === nextId);
                     setSelectedLineId(nextProj?.lyrics[0]?.id || null);
                   }}
-                  className="h-7 min-w-0 max-w-[200px] sm:max-w-[240px] px-2 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] truncate"
+                  className="ui-field !w-auto min-w-0 max-w-[150px] sm:max-w-[240px] text-sm font-medium truncate"
                 >
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -3746,19 +3760,19 @@ export default function App() {
               </span>
             </div>
 
-            <div className="flex items-center gap-1 sm:gap-2 shrink-0 min-w-0 overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-0.5 sm:gap-2 shrink-0 min-w-0 overflow-x-auto no-scrollbar">
               {/* Save project CTA */}
               <button
                 type="button"
                 aria-label="Save project"
                 onClick={() => void handleSaveProjectNow()}
                 title="Save project"
-                className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
+                className="tb-btn ui-btn ui-btn-ghost"
               >
                 {justSavedFlash ? (
-                  <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <Check className="w-4 h-4 text-[var(--accent)]" />
                 ) : (
-                  <Save className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <Save className="w-4 h-4 text-[var(--accent)]" />
                 )}
                 <span className="hidden sm:inline">{justSavedFlash ? 'Saved' : 'Save project'}</span>
               </button>
@@ -3768,7 +3782,7 @@ export default function App() {
                 aria-label="Aspect ratio"
                 value={activeProject.aspectRatio}
                 onChange={(e) => handleUpdateMeta({ aspectRatio: e.target.value as AspectRatio })}
-                className="sm:hidden h-7 px-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-mono-time text-[var(--text-secondary)] shrink-0"
+                className="sm:hidden tb-select ui-field !w-auto font-mono-time text-[var(--text-secondary)] shrink-0"
               >
                 {(['16:9', '4:3', '9:16', '1:1'] as AspectRatio[]).map((ratio) => (
                   <option key={ratio} value={ratio}>
@@ -3776,7 +3790,7 @@ export default function App() {
                   </option>
                 ))}
               </select>
-              <div className="hidden sm:flex items-center p-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+              <div className="hidden sm:flex ui-seg !p-0.5">
                 {(['16:9', '4:3', '9:16', '1:1'] as AspectRatio[]).map((ratio) => (
                   <button
                     key={ratio}
@@ -3784,11 +3798,7 @@ export default function App() {
                     aria-label={`Set aspect ratio ${ratio}`}
                     aria-pressed={activeProject.aspectRatio === ratio}
                     onClick={() => handleUpdateMeta({ aspectRatio: ratio })}
-                    className={`px-2 py-1 text-[11px] font-mono-time rounded transition-colors whitespace-nowrap shrink-0 ${
-                      activeProject.aspectRatio === ratio
-                        ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-                    }`}
+                    className="!px-2 h-7 text-xs font-mono-time whitespace-nowrap shrink-0"
                   >
                     {ratio}
                   </button>
@@ -3802,18 +3812,18 @@ export default function App() {
                   aria-label="Undo edit"
                   disabled={history.length === 0}
                   onClick={handleUndo}
-                  className="p-1.5 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] disabled:opacity-30"
+                  className="tb-icon ui-icon-btn"
                 >
-                  <Undo2 className="w-3.5 h-3.5" />
+                  <Undo2 className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   aria-label="Redo edit"
                   disabled={redoStack.length === 0}
                   onClick={handleRedo}
-                  className="p-1.5 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] disabled:opacity-30"
+                  className="tb-icon ui-icon-btn"
                 >
-                  <Redo2 className="w-3.5 h-3.5" />
+                  <Redo2 className="w-4 h-4" />
                 </button>
               </div>
 
@@ -3823,9 +3833,9 @@ export default function App() {
                 onClick={handleCycleTheme}
                 aria-label={`Switch theme (current: ${currentThemeMeta.label})`}
                 title={`Switch theme (${currentThemeMeta.label})`}
-                className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap shrink-0"
+                className="tb-btn ui-btn ui-btn-ghost"
               >
-                <Palette className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <Palette className="w-4 h-4 text-[var(--accent)]" />
                 <span className="hidden md:inline">{currentThemeMeta.label}</span>
               </button>
 
@@ -3835,9 +3845,9 @@ export default function App() {
                 onClick={() => setImportOpen(true)}
                 aria-label="Import media"
                 title="Import media"
-                className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-md bg-[var(--bg-surface-raised)] border border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
+                className="tb-btn ui-btn ui-btn-secondary"
               >
-                <Upload className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <Upload className="w-4 h-4 text-[var(--accent)]" />
                 <span className="hidden sm:inline">Import media</span>
               </button>
             </div>
@@ -3871,8 +3881,8 @@ export default function App() {
             </>
           ) : (
             /* Phone layout: preview + transport + scrubber on top, inspector below; the page scrolls. */
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scroll">
-              <div className="mobile-stage z-20 bg-[radial-gradient(ellipse_at_center,var(--bg-surface)_0%,var(--bg-canvas)_75%)] border-b border-[var(--border-subtle)]">
+            <div ref={phoneScrollRef} className="phone-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scroll">
+              <div ref={mobileStageRef} className="mobile-stage z-20 bg-[radial-gradient(ellipse_at_center,var(--bg-surface)_0%,var(--bg-canvas)_75%)] border-b border-[var(--border-subtle)]">
                 <PreviewCanvas
                   compact
                   project={activeProject}
@@ -3972,7 +3982,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 left-5 z-50 px-3 py-2 rounded-full border text-[11px] font-medium shadow-lg bg-[var(--bg-surface-raised)] border-[var(--border-strong)] text-[var(--text-secondary)]"
+          className={`fixed left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] px-3.5 py-2 rounded-full border text-xs font-medium shadow-[var(--shadow-md)] bg-[var(--bg-surface-raised)] border-[var(--border-strong)] text-[var(--text-secondary)] text-center ${toast ? 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(1rem+env(safe-area-inset-bottom))]'}`}
         >
           {navigator.onLine === false ? 'Offline: ' : 'Saving to cloud: '}
           {pendingSaves} {pendingSaves === 1 ? 'item' : 'items'} kept safe on this device
@@ -3981,16 +3991,20 @@ export default function App() {
 
       {/* Quiet status toast */}
       {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg border text-xs font-medium shadow-lg ${
-            toast.tone === 'error'
-              ? 'bg-[var(--bg-surface-raised)] border-[var(--danger)] text-[var(--danger)]'
-              : 'bg-[var(--bg-surface-raised)] border-[var(--border-strong)] text-[var(--text-primary)]'
-          }`}
-        >
-          {toast.text}
+        <div className="fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex justify-center px-3 pointer-events-none">
+          <div
+            key={toast.text}
+            role="status"
+            aria-live="polite"
+            className={`ui-toast pointer-events-auto ${toast.tone === 'error' ? '!border-[color-mix(in_srgb,var(--danger)_60%,transparent)]' : ''}`}
+          >
+            {toast.tone === 'error' ? (
+              <AlertTriangle className="w-4 h-4 text-[var(--danger)] shrink-0" aria-hidden="true" />
+            ) : (
+              <Check className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+            )}
+            <span className="min-w-0 break-words">{toast.text}</span>
+          </div>
         </div>
       )}
     </div>
