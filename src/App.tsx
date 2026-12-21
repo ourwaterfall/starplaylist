@@ -81,6 +81,7 @@ import { createAssetId, deleteAsset, loadAsset, saveAsset } from './utils/assetS
 import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore';
 import { disposePhoto, PHOTO_MAX_EDGE, preparePhoto, type PreparedPhoto } from './utils/photoBackdrop';
 import { deleteLocalMediaBlob, listLocalMediaIds, loadLocalMediaBlob, saveLocalMediaBlob } from './utils/audioStore';
+import { isTransientError, requestPersistentStorage, starOutbox } from './stardb';
 import { advanceClockTime, smoothAudioTime, type SmoothClock } from './utils/playbackClock';
 import { styleUsesVideoBackdrop } from './utils/ilhamStyle';
 import {
@@ -288,6 +289,11 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [syncState, setSyncState] = useState<CloudSyncState>('local');
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
+  // StarDB: saves still on their way to the cloud (kept on this device until they land)
+  const [pendingSaves, setPendingSaves] = useState<number>(() => starOutbox.count());
+  const queueProjectSave = useCallback((uid: string, projectId: string, err: unknown) => {
+    if (isTransientError(err)) starOutbox.enqueue('project', `project:${projectId}`, { uid, projectId });
+  }, []);
   const [defaultSavedFlash, setDefaultSavedFlash] = useState(false);
   const [justSavedFlash, setJustSavedFlash] = useState(false);
   const [storedMediaIds, setStoredMediaIds] = useState<Set<string>>(() => new Set());
@@ -556,8 +562,9 @@ export default function App() {
           if (id === activeProjectIdRef.current) {
             lastSavedStampRef.current = `${id}:${proj.updatedAt}`;
           }
-        } catch {
+        } catch (err) {
           pendingProjectSavesRef.current.set(id, proj);
+          queueProjectSave(uid, id, err);
           throw new Error('sync failed');
         }
       })
@@ -594,8 +601,9 @@ export default function App() {
         if (pendingProjectSavesRef.current.size === 0) {
           setSyncState('saved');
         }
-      } catch {
+      } catch (err) {
         pendingProjectSavesRef.current.set(snapshot.id, latest);
+        queueProjectSave(activeUid, snapshot.id, err);
         setSyncState('error');
       } finally {
         inFlightProjectSavesRef.current.delete(snapshot.id);
@@ -913,7 +921,7 @@ export default function App() {
           const dedupUpload = new Map(toUpload.map((proj) => [proj.id, proj]));
           await Promise.all(
             Array.from(dedupUpload.values()).map((proj) =>
-              saveCloudProject(nextUser.uid, proj).catch(() => undefined)
+              saveCloudProject(nextUser.uid, proj).catch((err) => queueProjectSave(nextUser.uid, proj.id, err))
             )
           );
         }
@@ -983,8 +991,9 @@ export default function App() {
               );
               audioHealedIdsRef.current.add(patched.id);
             }
-          } catch {
-            // Non-fatal background sync — retried on open/save
+          } catch (err) {
+            // Non-fatal background sync: StarDB retries it until the audio is safely in the cloud
+            if (isTransientError(err)) starOutbox.enqueue('audio', `audio:${proj.id}`, { projectId: proj.id });
           }
         }
       } catch {
@@ -1030,7 +1039,7 @@ export default function App() {
           });
           if (!changed) return localList;
           restoredToSave.forEach((p) => {
-            void saveCloudProject(user.uid, p).catch(() => undefined);
+            void saveCloudProject(user.uid, p).catch((err) => queueProjectSave(user.uid, p.id, err));
           });
           return next;
         });
@@ -1241,7 +1250,7 @@ export default function App() {
   }, [user, activeProject?.id, attachMediaBlob]);
 
   const healServerMediaIfMissing = useCallback(
-    async (proj: LyricProject, blob: Blob, mimeType?: string) => {
+    async (proj: LyricProject, blob: Blob, mimeType?: string, throwOnError = false) => {
       if (!user || proj.sourceType === 'demo' || audioHealedIdsRef.current.has(proj.id)) return;
       audioHealedIdsRef.current.add(proj.id);
       try {
@@ -1290,9 +1299,11 @@ export default function App() {
             )
           );
         }
-      } catch {
-        // Allow retry later if offline or transiently failing
+      } catch (err) {
+        // Allow retry later if offline or transiently failing: StarDB keeps trying until it lands
         audioHealedIdsRef.current.delete(proj.id);
+        if (throwOnError) throw err;
+        if (isTransientError(err)) starOutbox.enqueue('audio', `audio:${proj.id}`, { projectId: proj.id });
       }
     },
     [shareProjectAsPublicSong, user]
@@ -1594,7 +1605,7 @@ export default function App() {
         }
 
         setProjects((curr) => curr.map((p) => (p.id === nextProject.id ? nextProject : p)));
-        await saveCloudProject(user.uid, nextProject).catch(() => undefined);
+        await saveCloudProject(user.uid, nextProject).catch((err) => queueProjectSave(user.uid, nextProject.id, err));
         audioTranscodeAttemptedRef.current.delete(nextProject.id);
         await attachMediaBlob(
           nextProject.id,
@@ -2330,6 +2341,13 @@ export default function App() {
         );
         return true;
       } catch (err) {
+        if (isTransientError(err)) {
+          starOutbox.enqueue('preset', `preset:${newPreset.id}`, { uid: user.uid, preset: newPreset });
+          applyLocalPresetChange(newPreset, 'shared');
+          setActivePresetId(newPreset.id);
+          showToast(`Saved "${newPreset.name}" on this device. It uploads to the cloud automatically.`);
+          return true;
+        }
         showToast(err instanceof Error ? err.message : 'Could not save preset to cloud.', 'error');
         return false;
       } finally {
@@ -2381,6 +2399,13 @@ export default function App() {
         );
         return true;
       } catch (err) {
+        if (isTransientError(err)) {
+          starOutbox.enqueue('preset', `preset:${updatedPreset.id}`, { uid: user.uid, preset: updatedPreset });
+          applyLocalPresetChange(updatedPreset, existing.source === 'legacy' ? 'legacy' : 'shared');
+          setActivePresetId(presetId);
+          showToast(`Updated "${updatedPreset.name}" on this device. It uploads to the cloud automatically.`);
+          return true;
+        }
         showToast(err instanceof Error ? err.message : 'Could not update preset.', 'error');
         return false;
       } finally {
@@ -2451,6 +2476,11 @@ export default function App() {
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
+        if (isTransientError(err)) {
+          starOutbox.enqueue('community', `community:${preset.id}`, { uid: user.uid, preset, note });
+          showToast(`"${preset.name}" will appear in community presets as soon as it uploads.`);
+          return true;
+        }
         showToast(/permission|insufficient/i.test(msg) ? 'Community uploads need the updated Firestore rules deployed.' : msg || 'Could not upload preset.', 'error');
         return false;
       } finally {
@@ -2495,6 +2525,12 @@ export default function App() {
         showToast(`Saved a copy of "${copy.name}" to your presets`);
         return true;
       } catch (err) {
+        if (isTransientError(err)) {
+          starOutbox.enqueue('preset', `preset:${copy.id}`, { uid: user.uid, preset: copy });
+          applyLocalPresetChange(copy, 'shared');
+          showToast(`Saved a copy of "${copy.name}" on this device. It uploads to the cloud automatically.`);
+          return true;
+        }
         showToast(err instanceof Error ? err.message : 'Could not save a copy.', 'error');
         return false;
       } finally {
@@ -2503,6 +2539,76 @@ export default function App() {
     },
     [applyLocalPresetChange, showToast, user]
   );
+
+  // StarDB: keep trying every save that has not reached the cloud yet (survives reloads), and ask
+  // the browser to keep this app's on-device copies instead of clearing them for space.
+  useEffect(() => {
+    void requestPersistentStorage();
+    return starOutbox.onChange(setPendingSaves);
+  }, []);
+
+  useEffect(() => {
+    const signedIn = () => {
+      const u = userRef.current;
+      if (!u) throw new Error('Sign in with Google first.');
+      return u;
+    };
+    starOutbox.setHandler('preset', async (job) => {
+      const { uid, preset } = job.payload as { uid: string; preset: SavedStylePreset };
+      const u = signedIn();
+      if (u.uid !== uid) throw new Error('Sign in with Google first.');
+      const savedTo = await saveCloudStylePreset(uid, preset);
+      applyLocalPresetChange(preset, savedTo);
+    });
+    starOutbox.setHandler('community', async (job) => {
+      const { uid, preset, note } = job.payload as { uid: string; preset: SavedStylePreset; note: string };
+      const u = signedIn();
+      if (u.uid !== uid) throw new Error('Sign in with Google first.');
+      const saved = await publishCommunityPreset(uid, preset, { ownerName: u.displayName || '', description: note });
+      setCommunityPresets((list) => [saved, ...list.filter((p) => p.id !== saved.id)]);
+    });
+    starOutbox.setHandler('project', async (job) => {
+      const { uid, projectId } = job.payload as { uid: string; projectId: string };
+      const u = signedIn();
+      if (u.uid !== uid) throw new Error('Sign in with Google first.');
+      const proj = projectsRef.current.find((p) => p.id === projectId);
+      if (!proj) return; // deleted since
+      await saveCloudProject(uid, { ...proj, ownerId: uid });
+    });
+    starOutbox.setHandler('audio', async (job) => {
+      signedIn();
+      const { projectId } = job.payload as { projectId: string };
+      const proj = projectsRef.current.find((p) => p.id === projectId);
+      if (!proj) return; // project deleted: nothing left to back up
+      const stored = await loadLocalMediaBlob(proj.id, proj.mediaId);
+      if (!stored?.blob) return; // no copy on this device; another device holding it backs it up
+      audioHealedIdsRef.current.delete(proj.id);
+      await healServerMediaIfMissing(proj, stored.blob, stored.mimeType, true);
+    });
+  }, [applyLocalPresetChange, healServerMediaIfMissing]);
+
+  useEffect(() => {
+    if (!user) return;
+    let stop = false;
+    const run = async () => {
+      if (stop || starOutbox.count() === 0) return;
+      const r = await starOutbox.flush();
+      if (stop) return;
+      if (r.done.length) showToast(r.done.length === 1 ? 'Saved to the cloud' : `${r.done.length} saves reached the cloud`);
+      for (const d of r.dropped) {
+        showToast(`Could not save to the cloud: ${d.error instanceof Error ? d.error.message.slice(0, 120) : 'not allowed'}`, 'error');
+      }
+    };
+    void run();
+    const timer = setInterval(() => void run(), 20_000);
+    const onOnline = () => void run();
+    window.addEventListener('online', onOnline);
+    return () => {
+      stop = true;
+      clearInterval(timer);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [user, showToast]);
 
   // Open any Public Song with the logged-in user's own private settings
   const handleOpenPublicSong = useCallback(
@@ -2547,7 +2653,7 @@ export default function App() {
           const nextList = projectsRef.current.map((p) => (p.id === targetProject.id ? targetProject : p));
           setProjects(nextList);
           writeLocalProjectsSnapshot(nextList, targetProject.id, user.uid);
-          void saveCloudProject(user.uid, targetProject).catch(() => undefined);
+          void saveCloudProject(user.uid, targetProject).catch((err) => queueProjectSave(user.uid, targetProject.id, err));
         }
 
         loadedMediaProjectRef.current = null;
@@ -3011,7 +3117,7 @@ export default function App() {
       }
       setProjects((list) => [copy, ...list]);
       if (user) {
-        void saveCloudProject(user.uid, copy).catch(() => undefined);
+        void saveCloudProject(user.uid, copy).catch((err) => queueProjectSave(user.uid, copy.id, err));
       }
       showToast(`Duplicated "${target.title}"`);
     },
@@ -3793,6 +3899,18 @@ export default function App() {
         onProjectCreated={handleProjectCreated}
       />
         </>
+      )}
+
+      {/* StarDB: saves still on their way to the cloud */}
+      {pendingSaves > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-5 z-50 px-3 py-2 rounded-full border text-[11px] font-medium shadow-lg bg-[var(--bg-surface-raised)] border-[var(--border-strong)] text-[var(--text-secondary)]"
+        >
+          {navigator.onLine === false ? 'Offline: ' : 'Saving to cloud: '}
+          {pendingSaves} {pendingSaves === 1 ? 'item' : 'items'} kept safe on this device
+        </div>
       )}
 
       {/* Quiet status toast */}

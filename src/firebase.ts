@@ -40,6 +40,7 @@ import {
 } from './utils/lyrics';
 import { ensurePlayableBlob, normalizePlaybackMime } from './utils/audioMime';
 import { MAX_CLOUD_MEDIA_BYTES, reassembleChunks, sliceBytesIntoChunks } from './utils/mediaChunks';
+import { withRetry } from './stardb/retry';
 import { decodeBlobToPlayableWav } from './utils/audioExtract';
 
 const app = initializeApp(firebaseConfig);
@@ -395,10 +396,13 @@ export async function uploadCloudMediaBlob(
     candidateId = createSafeId('med');
   }
 
-  // If candidateId already exists in cloud: reuse if ready, or mint fresh ID if incomplete/foreign
+  // If candidateId already exists in cloud: reuse if ready; resume our own unfinished upload of the
+  // same file (same size + chunk count) so the id the project points at stays valid; otherwise mint
+  // a fresh id (someone else's, or a different file).
   const existingRef = doc(db, 'mediaFiles', candidateId);
+  let resume = false;
   try {
-    const existingSnap = await getDoc(existingRef);
+    const existingSnap = await withRetry(() => getDoc(existingRef));
     if (existingSnap.exists()) {
       const existingData = existingSnap.data();
       if (existingData?.ready === true) {
@@ -408,7 +412,15 @@ export async function uploadCloudMediaBlob(
           sizeBytes: Number(existingData.sizeBytes) || bytes.byteLength,
         };
       }
-      candidateId = createSafeId('med');
+      if (
+        existingData?.ownerId === currentUser.uid &&
+        Number(existingData?.sizeBytes) === bytes.byteLength &&
+        Number(existingData?.chunkCount) === chunks.length
+      ) {
+        resume = true;
+      } else {
+        candidateId = createSafeId('med');
+      }
     }
   } catch {
     candidateId = createSafeId('med');
@@ -416,38 +428,59 @@ export async function uploadCloudMediaBlob(
 
   const manifestPath = `mediaFiles/${candidateId}`;
   const manifestRef = doc(db, 'mediaFiles', candidateId);
-  try {
-    await setDoc(manifestRef, {
-      id: candidateId,
-      ownerId: currentUser.uid,
-      visibility: 'public',
-      mimeType: normalized.mimeType,
-      fileName: resolvedName,
-      sizeBytes: bytes.byteLength,
-      chunkCount: chunks.length,
-      ready: false,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, manifestPath);
+  if (!resume) {
+    try {
+      await withRetry(() =>
+        setDoc(manifestRef, {
+          id: candidateId,
+          ownerId: currentUser.uid,
+          visibility: 'public',
+          mimeType: normalized.mimeType,
+          fileName: resolvedName,
+          sizeBytes: bytes.byteLength,
+          chunkCount: chunks.length,
+          ready: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, manifestPath);
+    }
   }
 
-  // Upload binary chunks with bounded concurrency
+  // Chunks already in the cloud from an earlier, interrupted try are kept (StarDB resume)
+  const have = new Set<number>();
+  if (resume) {
+    try {
+      const prior = await withRetry(() => getDocs(collection(db, 'mediaFiles', candidateId, 'chunks')));
+      for (const d of prior.docs) {
+        const n = Number(d.id);
+        if (Number.isInteger(n)) have.add(n);
+      }
+    } catch {
+      /* re-send everything */
+    }
+  }
+
+  // Upload binary chunks with bounded concurrency, each retried on passing failures
   const concurrency = 6;
   let nextIdx = 0;
   const runWorker = async () => {
     while (nextIdx < chunks.length) {
       const idx = nextIdx++;
+      if (have.has(idx)) continue;
       const chunkPath = `mediaFiles/${candidateId}/chunks/${idx}`;
       try {
-        await setDoc(doc(db, 'mediaFiles', candidateId, 'chunks', String(idx)), {
-          index: idx,
-          mediaId: candidateId,
-          ownerId: currentUser.uid,
-          payload: Bytes.fromUint8Array(chunks[idx]),
-          createdAt: serverTimestamp(),
-        });
+        await withRetry(() =>
+          setDoc(doc(db, 'mediaFiles', candidateId, 'chunks', String(idx)), {
+            index: idx,
+            mediaId: candidateId,
+            ownerId: currentUser.uid,
+            payload: Bytes.fromUint8Array(chunks[idx]),
+            createdAt: serverTimestamp(),
+          })
+        );
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, chunkPath);
       }
@@ -456,11 +489,24 @@ export async function uploadCloudMediaBlob(
 
   await Promise.all(Array.from({ length: Math.min(concurrency, chunks.length) }, () => runWorker()));
 
+  // Verify every chunk is really there before the file is marked ready
   try {
-    await updateDoc(manifestRef, {
-      ready: true,
-      updatedAt: serverTimestamp(),
-    });
+    const check = await withRetry(() => getDocs(collection(db, 'mediaFiles', candidateId, 'chunks')));
+    if (check.size < chunks.length) {
+      throw Object.assign(new Error(`Audio upload incomplete (${check.size} of ${chunks.length} parts). Retrying.`), { code: 'unavailable' });
+    }
+  } catch (error) {
+    if (error instanceof Error && /incomplete/.test(error.message)) throw error;
+    handleFirestoreError(error, OperationType.LIST, `${manifestPath}/chunks`);
+  }
+
+  try {
+    await withRetry(() =>
+      updateDoc(manifestRef, {
+        ready: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, manifestPath);
   }
