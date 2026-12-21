@@ -865,3 +865,16 @@ input[type="search"]::-webkit-search-cancel-button {
     top: var(--stage-h, 0px);
   }
 }
+/* Lyrics tab quick tools: comfortable on a phone. */
+.lyr-tool {
+  min-height: 2rem;
+  display: inline-flex;
+  align-items: center;
+}
+@media (pointer: coarse) {
+  .lyr-tool {
+    min-height: 2.5rem;
+    padding-left: 0.6rem !important;
+    padding-right: 0.6rem !important;
+  }
+}

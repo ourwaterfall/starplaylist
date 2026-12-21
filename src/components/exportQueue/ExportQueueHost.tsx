@@ -108,8 +108,8 @@ export const ExportQueueHost: React.FC = () => {
       {/* drawer */}
       {ui.panelOpen && (
         <div className="fixed inset-0 z-[75] flex justify-end items-end sm:items-stretch" role="dialog" aria-modal="true" aria-label="Export queue">
-          <button type="button" aria-label="Close export queue" className="absolute inset-0 bg-black/45" onClick={() => q.closePanel()} />
-          <section className="relative w-full sm:w-[420px] max-h-[88dvh] sm:max-h-none sm:h-full flex flex-col bg-[var(--bg-canvas)] border-t sm:border-t-0 sm:border-l border-[var(--border-strong)] rounded-t-2xl sm:rounded-none shadow-2xl pb-[env(safe-area-inset-bottom)]">
+          <button type="button" aria-label="Close export queue" className="absolute inset-0 bg-[var(--scrim)] ui-fade" onClick={() => q.closePanel()} />
+          <section className="relative w-full sm:w-[420px] max-h-[88dvh] sm:max-h-none sm:h-full flex flex-col bg-[var(--bg-canvas)] border-t sm:border-t-0 sm:border-l border-[var(--border-strong)] rounded-t-2xl sm:rounded-none shadow-[var(--shadow-lg)] ui-sheet pb-[env(safe-area-inset-bottom)]">
             <header className="px-4 pt-4 pb-3 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-base font-semibold inline-flex items-center gap-2">
@@ -123,7 +123,7 @@ export const ExportQueueHost: React.FC = () => {
                       : 'Nothing queued yet'}
                 </p>
               </div>
-              <button type="button" aria-label="Close" className="p-1.5 rounded-md hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)]" onClick={() => q.closePanel()}>
+              <button type="button" aria-label="Close" className="ui-icon-btn -mr-1.5 -mt-1" onClick={() => q.closePanel()}>
                 <X className="w-4 h-4" />
               </button>
             </header>

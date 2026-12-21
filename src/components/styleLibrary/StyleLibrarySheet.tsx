@@ -167,7 +167,7 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
               type="button"
               onClick={onClose}
               aria-label="Close style library"
-              className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+              className="ui-icon-btn !rounded-full shrink-0 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
             >
               <X className="w-5 h-5" />
             </button>

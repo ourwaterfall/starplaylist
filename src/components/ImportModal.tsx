@@ -912,7 +912,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             aria-label="Close import dialog"
             disabled={isOpening}
             onClick={handleClose}
-            className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40"
+            className="ui-icon-btn -mr-1.5"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1317,14 +1317,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               <button
                 type="button"
                 onClick={handleClose}
-                className="px-4 py-2 text-xs font-medium rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                className="ui-btn ui-btn-ghost ui-btn-lg"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={!selectedFile}
-                className="px-4 py-2 text-xs font-medium rounded-md bg-[var(--accent)] text-[var(--accent-ink)] hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                className="ui-btn ui-btn-primary ui-btn-lg disabled:!opacity-40"
               >
                 Transcribe &amp; sync lyrics
               </button>

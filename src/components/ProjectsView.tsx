@@ -176,14 +176,14 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                  <Radio className="w-3.5 h-3.5 text-[var(--accent)] animate-pulse" />
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
+                  <Radio className="w-4 h-4 text-[var(--accent)] animate-pulse motion-reduce:animate-none" />
                   Live upload monitor
                 </span>
-                <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                <span className="text-xs text-[var(--text-muted)] tabular-nums">
                   · {publicSongs.length} shared {publicSongs.length === 1 ? 'file' : 'files'}
                 </span>
-                <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                <span className="text-xs text-[var(--text-muted)] tabular-nums">
                   · {myUploadsCount} uploaded by you
                 </span>
               </div>
@@ -205,7 +205,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               <div
                 role="tablist"
                 aria-label="Filter uploaded audio"
-                className="inline-flex items-center p-0.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"
+                className="ui-seg"
               >
                 {[
                   { id: 'all' as const, label: `All (${publicSongs.length})` },
@@ -218,11 +218,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     role="tab"
                     aria-selected={uploadScope === tab.id}
                     onClick={() => setUploadScope(tab.id)}
-                    className={`h-7 px-2.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
-                      uploadScope === tab.id
-                        ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-                    }`}
+                    className="h-9 !px-3 !text-xs whitespace-nowrap"
                   >
                     {tab.label}
                   </button>

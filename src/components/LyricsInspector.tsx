@@ -909,12 +909,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
         {activeTab === 'lyrics' && (
           <div className="p-3 space-y-3">
             {/* Quick toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2 border-b border-[var(--border-subtle)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => onAddLine(getCurrentTime())}
-                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md bg-[var(--bg-surface-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                  className="lyr-tool inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md bg-[var(--bg-surface-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add line
@@ -923,7 +923,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   type="button"
                   onClick={() => onShiftAll(-0.2)}
                   title="Shift all lines 0.2s earlier"
-                  className="px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
+                  className="lyr-tool px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
                 >
                   -0.2s
                 </button>
@@ -931,7 +931,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   type="button"
                   onClick={() => onShiftAll(0.2)}
                   title="Shift all lines 0.2s later"
-                  className="px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
+                  className="lyr-tool px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
                 >
                   +0.2s
                 </button>
@@ -942,7 +942,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     type="button"
                     onClick={onClearAllLines}
                     title="Remove all lyrics"
-                    className="px-1.5 py-1 text-xs font-medium rounded-md text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                    className="lyr-tool px-1.5 py-1 text-xs font-medium rounded-md text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
                   >
                     Clear
                   </button>
@@ -952,7 +952,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   disabled={isRefining || !hasLocalMedia || project.lyrics.length === 0}
                   onClick={onRefineWithAi}
                   title={`Re-time every word with AI against the uploaded audio (${syncSettings.quality === 'precise' ? 'Precise' : 'Fast'} — change in Track › Timing & sync)`}
-                  className="inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium rounded-md text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                  className="lyr-tool inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium rounded-md text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefining ? 'animate-spin' : ''}`} />
                   {isRefining ? 'Syncing…' : 'Re-sync'}
@@ -983,7 +983,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 <button
                   type="button"
                   onClick={onOpenImport}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-[var(--accent)] text-[var(--accent-ink)] hover:opacity-90"
+                  className="ui-btn ui-btn-primary ui-btn-lg"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   Import audio or video
