@@ -141,6 +141,9 @@ async function loadExportFonts(project: LyricProject) {
     document.fonts.load('400 96px "Dhan Flare Alt"'),
     document.fonts.load('600 48px "Dhan Inter"'),
     document.fonts.load('700 48px "Dhan Inter"'),
+    // ourplaylist v2: condensed lines and ultra-condensed big words
+    document.fonts.load('800 48px "Op2 Lines"'),
+    document.fonts.load('400 96px "Op2 Big"'),
     // vibey lyrics v1: soft sans (lines) and italic display serif (hero words)
     document.fonts.load('300 48px "Vibey Sans"'),
     document.fonts.load('500 48px "Vibey Sans"'),

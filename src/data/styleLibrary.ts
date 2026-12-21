@@ -146,7 +146,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
   {
     id: 'ourplaylist',
     name: 'ourplaylist',
-    tagline: 'Black & white clips, white flashes and word type',
+    tagline: 'Black & white clips and flashes, or flat colours swapping on every word',
     exampleId: 'flash',
     styles: [
       {
@@ -155,6 +155,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Your black & white clips switch on every line, a white flash with a huge first word opens each line, then white Arial Narrow words type on.',
         tags: ['clips', 'black & white', 'flash', 'video'],
+      },
+      {
+        id: 'ourplaylist-v2',
+        version: 'v2',
+        description:
+          'A flat purple / navy background that swaps on every word and on the beat, condensed lines in the other colour, short lines as one huge word at a time, a small spinning star and a "- handle -" watermark that jumps under the line.',
+        tags: ['colour swap', 'big words', 'word by word', 'star'],
       },
     ],
   },

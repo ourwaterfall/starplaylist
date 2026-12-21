@@ -42,6 +42,7 @@ import { renderNatlusFrame } from './natlusRenderer';
 import { renderEvxFrame } from './evxRenderer';
 import { renderDhanFrame } from './dhanRenderer';
 import { renderVibeyFrame } from './vibeyRenderer';
+import { renderOurplaylist2Frame } from './ourplaylist2Renderer';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -423,6 +424,22 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     } else if (flashAlpha > 0.004) {
       drawDarkFlash(ctx, width, height, flashAlpha);
     }
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'ourplaylist-v2') {
+    // ourplaylist v2: self-contained flat two-colour style (own background, type, star, watermark)
+    renderOurplaylist2Frame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+    });
     ctx.restore();
     return;
   }

@@ -71,6 +71,7 @@ import { NatlusPanel } from './NatlusPanel';
 import { EvxPanel } from './EvxPanel';
 import { DhanPanel } from './DhanPanel';
 import { VibeyPanel } from './VibeyPanel';
+import { Ourplaylist2Panel } from './Ourplaylist2Panel';
 import { CommunityPresetsSection } from './CommunityPresetsSection';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
@@ -429,7 +430,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isEvx = style.animationStyle === 'evxlyrics-v1';
   const isDhan = style.animationStyle === 'dhanlyrics-v1';
   const isVibey = style.animationStyle === 'vibeylyrics-v1';
-  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isDhan || isVibey;
+  const isOurplaylist2 = style.animationStyle === 'ourplaylist-v2';
+  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isDhan || isVibey || isOurplaylist2;
   const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
@@ -1472,6 +1474,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} />}
             {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} />}
             {isDhan && <DhanPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
+            {isOurplaylist2 && <Ourplaylist2Panel style={style} onUpdateStyle={onUpdateStyle} />}
             {isVibey && <VibeyPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
 
             {isRiri && (
@@ -2518,7 +2521,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
-            {!isKenn && !isNatlus && !isEvx && !isDhan && !isVibey && (
+            {!isKenn && !isNatlus && !isEvx && !isDhan && !isVibey && !isOurplaylist2 && (
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Watermark</h3>
               <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">

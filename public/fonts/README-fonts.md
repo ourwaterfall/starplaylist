@@ -82,3 +82,8 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
 
 - `Outfit-300.woff2` / `Outfit-500.woff2` / `Outfit-700.woff2` (family `Vibey Sans`, 300 / 500 / 700): static instances of the Outfit variable font from google/fonts, Latin subset. SIL OFL 1.1 (`Outfit-OFL.txt`).
 - `InstrumentSerif-Regular.woff2` / `InstrumentSerif-Italic.woff2` (family `Vibey Serif`, normal / italic): Instrument Serif from google/fonts, Latin subset. SIL OFL 1.1 (`InstrumentSerif-OFL.txt`).
+
+## ourplaylist v2 faces
+
+- `Archivo-ExtraCondensedExtraBold.woff` (family `Op2 Lines`, 800): a static instance of the Archivo variable font (wght 800, wdth 62) from google/fonts, Latin subset, for the normal lines (drawn at 87 % width to match the reference's heavy condensed grotesk). SIL OFL 1.1 (`Archivo-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/archivo
+- `Anton-Regular.woff` (family `Op2 Big`): Anton from google/fonts, Latin subset, for the huge one-word lines (drawn at 52 % width). SIL OFL 1.1 (`Anton-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/anton

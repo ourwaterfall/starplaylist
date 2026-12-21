@@ -38,6 +38,9 @@ for (const w of [700, 500, 300].filter((x) => x !== Number(process.env.VIBEY_WEI
 GlobalFonts.registerFromPath(F + 'InstrumentSerif-Regular.woff2', 'Vibey Serif');
 GlobalFonts.registerFromPath(F + 'InstrumentSerif-Italic.woff2', 'Vibey Serif');
 GlobalFonts.registerFromPath(F + 'PlayfairDisplay-VF.woff2', 'Playfair Display');
+// ourplaylist v2
+GlobalFonts.registerFromPath(F + 'Archivo-ExtraCondensedExtraBold.woff', 'Op2 Lines');
+GlobalFonts.registerFromPath(F + 'Anton-Regular.woff', 'Op2 Big');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
 for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {
   const [path, family] = pair.split('=');

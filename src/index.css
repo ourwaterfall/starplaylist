@@ -396,6 +396,24 @@ input[type="range"].studio-slider::-moz-range-thumb {
 }
 
 @font-face {
+  /* ourplaylist v2 lines: Archivo ExtraCondensed ExtraBold (SIL OFL), static instance, Latin subset */
+  font-family: 'Op2 Lines';
+  src: url('/fonts/Archivo-ExtraCondensedExtraBold.woff') format('woff');
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v2 big words: Anton (SIL OFL), Latin subset */
+  font-family: 'Op2 Big';
+  src: url('/fonts/Anton-Regular.woff') format('woff');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   /* vibey lyrics v1 lines: Outfit (SIL OFL), static 300 / 500 / 700 */
   font-family: 'Vibey Sans';
   src: url('/fonts/Outfit-300.woff2') format('woff2');
