@@ -97,28 +97,27 @@ import {
   fetchPublicMediaBlob,
   uploadCloudMediaBlob,
   listCloudProjects,
-  listCloudStylePresets,
-  listStylePresetsFromServer,
-  listSharedStylePresets,
+  listCommunityPresets,
   listPublicSongs,
   listenCloudProjects,
-  listenCloudStylePresets,
-  listenSharedStylePresets,
   listenPublicSongs,
+  presetApi,
+  readFirestoreCommunityForMigration,
+  readFirestorePresetsForMigration,
+  republishCommunityPreset,
   loadCloudPreferences,
   publishPublicSong,
   saveCloudPreferences,
   saveCloudProject,
   saveCloudStylePreset,
-  listenCommunityPresets,
   publishCommunityPreset,
   deleteCommunityPreset,
   signInWithGoogle,
   signOutUser,
   uploadPublicMediaFile,
 } from './firebase';
-import { canEditStylePreset, legacyPresetsToMigrate, mergeStylePresetLists } from './utils/presetMerge';
-import { isRefusalError, localPresetsToUpload, overlayPendingPresets, refusalReason } from './utils/presetCloud';
+import { canEditStylePreset, mergeStylePresetLists } from './utils/presetMerge';
+import { localPresetsToUpload, overlayPendingPresets, refusalReason } from './utils/presetCloud';
 import { communityStyleWithCreator, communityToSavedPreset } from './utils/communityPresets';
 import { decodeForAnalysis, type LrclibPayload } from './utils/syncPipeline';
 import { finalizeSyncV3 } from './utils/syncEngineV3';
@@ -155,8 +154,33 @@ const lsActiveIdKey = (uid: string) => `cadence_active_project_v3_${uid}`;
 const lsPrefsKey = (uid: string) => `cadence_preferences_v3_${uid}`;
 /** Old per-account preset cache (read only, so presets cached before are not lost). */
 const LEGACY_LS_PRESETS_PREFIX = 'cadence_style_presets_v1_';
-/** One preset cache for the whole device, the same on every account (presets are shared). */
+/** Older device-wide preset cache (presets were once shared across accounts). Read only, for the copy. */
 const LS_SHARED_PRESETS_KEY = 'cadence_style_presets_shared_v2';
+/** This account's presets as last read from the database (shown at once on the next visit). */
+const lsPresetCacheKey = (uid: string) => `cadence_style_presets_v3_${uid}`;
+/** Preset / community ids this device already copied from Firestore / old caches into the database. */
+const lsMigratedKey = (uid: string) => `cadence_db_migrated_v1_${uid}`;
+
+function readMigratedIds(uid: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(lsMigratedKey(uid));
+    const list = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function addMigratedIds(uid: string, ids: string[]): void {
+  if (!ids.length) return;
+  try {
+    const set = readMigratedIds(uid);
+    for (const id of ids) set.add(id);
+    localStorage.setItem(lsMigratedKey(uid), JSON.stringify(Array.from(set).slice(-5000)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function normalizeLocalLoadedProject(raw: LyricProject, uidOverride?: string): LyricProject {
   const styled = normalizeProjectStyles(uidOverride ? { ...raw, ownerId: uidOverride } : raw) as LyricProject;
@@ -239,7 +263,8 @@ function loadOldDevicePresets(uid: string): SavedStylePreset[] {
   }
 }
 
-function loadLocalPresetCache(): SavedStylePreset[] {
+/** This account's presets cached on the device (the database's last answer, plus older caches it owns). */
+function loadLocalPresetCache(uid: string): SavedStylePreset[] {
   const readList = (raw: string | null): SavedStylePreset[] => {
     if (!raw) return [];
     try {
@@ -250,13 +275,15 @@ function loadLocalPresetCache(): SavedStylePreset[] {
     }
   };
   try {
+    const current = readList(localStorage.getItem(lsPresetCacheKey(uid)));
     const shared = readList(localStorage.getItem(LS_SHARED_PRESETS_KEY));
     const legacy: SavedStylePreset[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (key && key.startsWith(LEGACY_LS_PRESETS_PREFIX)) legacy.push(...readList(localStorage.getItem(key)));
     }
-    return mergeStylePresetLists(shared, legacy);
+    // presets are tied to the Google account that saved them: never show another account's
+    return mergeStylePresetLists(current, [...shared, ...legacy]).filter((p) => p.ownerId === uid);
   } catch {
     return [];
   }
@@ -572,26 +599,22 @@ export default function App() {
     }
   }, []);
 
-  // Presets read from the shared collection and from the old per-account path, kept apart so a
-  // snapshot from one listener never wipes the other's.
-  const sharedPresetsRef = useRef<SavedStylePreset[]>([]);
-  const legacyPresetsRef = useRef<SavedStylePreset[]>([]);
+  // This account's presets as the database last returned them (GET /api/presets).
+  const cloudPresetsRef = useRef<SavedStylePreset[]>([]);
 
-  const writeLocalPresetsSnapshot = useCallback((list: SavedStylePreset[], _uid?: string) => {
+  const writeLocalPresetsSnapshot = useCallback((list: SavedStylePreset[]) => {
+    const uid = userRef.current?.uid;
+    if (!uid) return;
     try {
-      // One cache for every account on this device: presets are shared across accounts.
-      localStorage.setItem(LS_SHARED_PRESETS_KEY, JSON.stringify(list.map(({ source: _s, ...p }) => p)));
+      localStorage.setItem(lsPresetCacheKey(uid), JSON.stringify(list.map(({ source: _s, ...p }) => p)));
     } catch {
       // ignore storage quota errors
     }
   }, []);
 
   const publishMergedPresets = useCallback(() => {
-    // saves still waiting to reach the cloud stay visible (marked 'local') until they land
-    const merged = overlayPendingPresets(
-      mergeStylePresetLists(sharedPresetsRef.current, legacyPresetsRef.current),
-      pendingOutboxPresets(userRef.current?.uid)
-    );
+    // saves still waiting to reach the database stay visible (marked 'local') until they land
+    const merged = overlayPendingPresets(cloudPresetsRef.current, pendingOutboxPresets(userRef.current?.uid));
     setStylePresets(merged);
     writeLocalPresetsSnapshot(merged);
     return merged;
@@ -833,11 +856,10 @@ export default function App() {
         setProjects([]);
         setActiveProjectId('');
         setSelectedLineId(null);
-        sharedPresetsRef.current = [];
-        legacyPresetsRef.current = [];
+        cloudPresetsRef.current = [];
         setStylePresets([]);
         setActivePresetId(null);
-        setCommunityPresets([]);
+        // the community library stays: everybody can browse it, signed in or not
         setPublicSongs([]);
         setImportOpen(false);
         loadedMediaProjectRef.current = null;
@@ -858,7 +880,7 @@ export default function App() {
       setAuthError(null);
       const localProjects = loadUserLocalProjects(nextUser.uid);
       const localPrefs = loadUserLocalPrefs(nextUser.uid);
-      const localPresets = loadLocalPresetCache();
+      const localPresets = loadLocalPresetCache(nextUser.uid);
       setPreferences(localPrefs);
       if (localPresets.length > 0) setStylePresets(localPresets);
       if (localProjects.length > 0) {
@@ -871,20 +893,20 @@ export default function App() {
 
       setSyncState('saving');
       try {
-        const [cloudPrefs, cloudProjects, cloudPresets, sharedPresets, fetchedPublicSongs] = await Promise.all([
-          loadCloudPreferences(nextUser.uid),
+        const [cloudPrefs, cloudProjects, dbPresets, fetchedPublicSongs] = await Promise.all([
+          // 'unavailable': the database could not be reached; keep this device's copy and do not overwrite
+          loadCloudPreferences(nextUser.uid).catch(() => 'unavailable' as const),
           listCloudProjects(nextUser.uid),
-          // rules that refuse reading the account path: the server (Admin SDK) reads it instead
-          listCloudStylePresets(nextUser.uid).catch(() =>
-            listStylePresetsFromServer().catch(() => [] as SavedStylePreset[])
-          ),
-          // Shared presets (every account). Empty if the new rules are not deployed yet.
-          listSharedStylePresets().catch(() => [] as SavedStylePreset[]),
+          // this account's presets from the database (null: not reachable right now)
+          presetApi.listPresets().catch(() => null as SavedStylePreset[] | null),
           listPublicSongs(),
         ]);
 
         let activePrefs = localPrefs;
-        if (cloudPrefs) {
+        if (cloudPrefs === 'unavailable') {
+          // database not reachable: keep this device's preferences; the outbox saves them once it is
+          starOutbox.enqueue('prefs', `prefs:${nextUser.uid}`, { uid: nextUser.uid }, Date.now(), { keep: true });
+        } else if (cloudPrefs) {
           lastSavedPrefStampRef.current = String(cloudPrefs.updatedAt || '');
           activePrefs = {
             ...localPrefs,
@@ -911,37 +933,48 @@ export default function App() {
           }
         }
 
-        // Saved style presets: shared (every account) + this account's older per-account presets
-        sharedPresetsRef.current = sharedPresets;
-        legacyPresetsRef.current = cloudPresets;
+        // Saved presets: this account's presets in the database. When the database cannot be reached
+        // right now, the device's last copy is shown and every save waits in the outbox.
+        const uidNow = nextUser.uid;
+        cloudPresetsRef.current = dbPresets ?? localPresets.filter((p) => p.source !== 'local');
         publishMergedPresets();
-        // Copy this account's older presets into the shared collection so other accounts see them.
-        // The old copies are kept, so nothing is lost if a copy fails.
-        const toMigrate = legacyPresetsToMigrate(sharedPresets, cloudPresets, nextUser.uid);
-        if (toMigrate.length > 0) {
-          void Promise.all(
-            toMigrate.map((p) =>
-              saveCloudStylePreset(nextUser.uid, { ...p, ownerName: nextUser.displayName || '' }, { sharedOnly: true }).catch(
-                () => 'legacy' as const
-              )
-            )
+        // Copy everything this account saved before the database existed (old on-device stores and
+        // Firestore copies the browser can still read) into the database, once. The outbox holds each
+        // one on the device and keeps trying until it lands, so nothing is lost on the way.
+        void (async () => {
+          const fromFirestore = await readFirestorePresetsForMigration(uidNow).catch(() => [] as SavedStylePreset[]);
+          if (userRef.current?.uid !== uidNow) return;
+          const already = readMigratedIds(uidNow);
+          const candidates = mergeStylePresetLists(fromFirestore, [...loadOldDevicePresets(uidNow), ...localPresets]).filter(
+            (p) => !already.has(p.id)
           );
-        }
-        // Presets this account only ever had on this device: queue them for the cloud once. The
-        // outbox holds them from here (and keeps retrying), so the old on-device list can go.
-        const deviceOnly = localPresetsToUpload(loadOldDevicePresets(nextUser.uid), [...sharedPresets, ...cloudPresets], nextUser.uid);
-        for (const p of deviceOnly) {
-          const preset: SavedStylePreset = { ...p, ownerId: nextUser.uid, updatedAt: p.updatedAt || Date.now() };
-          starOutbox.enqueue('preset', `preset:${preset.id}`, { uid: nextUser.uid, preset }, Date.now(), { keep: true });
-        }
-        if (deviceOnly.length > 0) {
-          try {
-            localStorage.removeItem(`${LEGACY_LS_PRESETS_PREFIX}${nextUser.uid}`);
-          } catch {
-            // ignore
+          const inDb = dbPresets ?? [];
+          const toUpload = localPresetsToUpload(candidates, inDb, uidNow);
+          for (const p of toUpload) {
+            const preset: SavedStylePreset = { ...p, ownerId: uidNow, updatedAt: p.updatedAt || Date.now() };
+            starOutbox.enqueue('preset', `preset:${preset.id}`, { uid: uidNow, preset }, Date.now(), { keep: true });
           }
-          publishMergedPresets();
-        }
+          addMigratedIds(uidNow, toUpload.map((p) => p.id));
+          if (toUpload.length > 0) {
+            try {
+              localStorage.removeItem(`${LEGACY_LS_PRESETS_PREFIX}${uidNow}`);
+            } catch {
+              // ignore
+            }
+            publishMergedPresets();
+          }
+          // community uploads made before the database existed: re-upload them under the same id
+          const oldCommunity = await readFirestoreCommunityForMigration(uidNow).catch(() => [] as CommunityPreset[]);
+          if (userRef.current?.uid !== uidNow) return;
+          const live = await listCommunityPresets().catch(() => null as CommunityPreset[] | null);
+          const liveIds = new Set((live ?? []).map((c) => c.id));
+          const doneIds = readMigratedIds(uidNow);
+          const communityToCopy = oldCommunity.filter((c) => !liveIds.has(c.id) && !doneIds.has(`community:${c.id}`));
+          for (const entry of communityToCopy) {
+            starOutbox.enqueue('community', `community-copy:${entry.id}`, { uid: uidNow, entry }, Date.now(), { keep: true });
+          }
+          addMigratedIds(uidNow, communityToCopy.map((c) => `community:${c.id}`));
+        })();
 
         // Public songs catalog
         setPublicSongs(fetchedPublicSongs);
@@ -1135,47 +1168,28 @@ export default function App() {
       () => undefined
     );
 
-    const unsubLegacyPresets = listenCloudStylePresets(
-      user.uid,
-      (remotePresets) => {
-        legacyPresetsRef.current = remotePresets;
+    // This account's presets from the database: read again every 30 s and when the tab comes
+    // back, so a preset saved on another device shows up here too.
+    let presetsStopped = false;
+    const refreshPresets = async () => {
+      try {
+        const list = await presetApi.listPresets();
+        if (presetsStopped || userRef.current?.uid !== user.uid) return;
+        cloudPresetsRef.current = list;
         publishMergedPresets();
-      },
-      () => {
-        // the live rules refuse reading this path: read this account's presets through the server
-        void listStylePresetsFromServer()
-          .then((remotePresets) => {
-            if (userRef.current?.uid !== user.uid) return;
-            legacyPresetsRef.current = remotePresets;
-            publishMergedPresets();
-          })
-          .catch(() => undefined);
+      } catch {
+        // not reachable right now: keep what is shown; saves wait in the outbox
       }
-    );
-    const unsubSharedPresets = listenSharedStylePresets(
-      (remotePresets) => {
-        sharedPresetsRef.current = remotePresets;
-        publishMergedPresets();
-      },
-      () => undefined
-    );
-    // Community preset library (everyone's uploads), live
-    const unsubCommunity = listenCommunityPresets(
-      (list) => {
-        setCommunityPresets(list);
-        setCommunityError(null);
-      },
-      (err) =>
-        setCommunityError(
-          /permission|insufficient/i.test(err.message)
-            ? 'Could not open the community library. Sign out and back in with Google, then try again.'
-            : 'Could not load community presets right now. Retrying.'
-        )
-    );
+    };
+    const presetTimer = window.setInterval(() => void refreshPresets(), 30_000);
+    const onPresetFocus = () => {
+      if (document.visibilityState === 'visible') void refreshPresets();
+    };
+    document.addEventListener('visibilitychange', onPresetFocus);
     const unsubPresets = () => {
-      unsubLegacyPresets();
-      unsubSharedPresets();
-      unsubCommunity();
+      presetsStopped = true;
+      window.clearInterval(presetTimer);
+      document.removeEventListener('visibilitychange', onPresetFocus);
     };
 
     // Always keep project settings synced in real time across devices
@@ -1238,6 +1252,45 @@ export default function App() {
       unsubProjects();
     };
   }, [authReady, user, showToast, publishMergedPresets]);
+
+  // Community preset library: everybody's uploads, for everybody (signed in or not). Read from the
+  // database every 20 s and when the tab comes back.
+  useEffect(() => {
+    let stopped = false;
+    let failures = 0;
+    const load = async () => {
+      try {
+        const list = await listCommunityPresets();
+        if (stopped) return;
+        failures = 0;
+        setCommunityPresets(list);
+        setCommunityError(null);
+      } catch (err) {
+        if (stopped) return;
+        failures += 1;
+        // one miss is normal (the free database wakes up on the first request); say so after two
+        if (failures >= 2) {
+          const msg = err instanceof Error ? err.message : '';
+          setCommunityError(
+            /DATABASE_URL|not set up/i.test(msg)
+              ? 'The community library is not set up on this server yet.'
+              : 'Could not load community presets right now. Retrying.'
+          );
+        }
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 20_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
 
   // Ref stamp for last confirmed cloud save of active project
   const lastSavedStampRef = useRef<string>('');
@@ -2437,14 +2490,13 @@ export default function App() {
 
   // Saved Style Presets CRUD (all styles). Saved to the shared collection, so every signed-in
   // account sees them; only the account that saved a preset can update, rename or delete it.
+  /** A preset the database just confirmed: show it as saved (the database's copy wins). */
   const applyLocalPresetChange = useCallback(
-    (preset: SavedStylePreset, savedTo: 'shared' | 'legacy') => {
-      const tagged: SavedStylePreset = { ...preset, source: savedTo };
-      if (savedTo === 'shared') {
-        sharedPresetsRef.current = [tagged, ...sharedPresetsRef.current.filter((p) => p.id !== preset.id)];
-      } else {
-        legacyPresetsRef.current = [tagged, ...legacyPresetsRef.current.filter((p) => p.id !== preset.id)];
-      }
+    (preset: SavedStylePreset, saved?: SavedStylePreset | null) => {
+      const tagged: SavedStylePreset = { ...preset, ...(saved || {}), source: 'cloud' };
+      cloudPresetsRef.current = [tagged, ...cloudPresetsRef.current.filter((p) => p.id !== preset.id)].sort(
+        (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+      );
       publishMergedPresets();
     },
     [publishMergedPresets]
@@ -2495,14 +2547,10 @@ export default function App() {
       };
       setPresetBusyId('new');
       try {
-        const savedTo = await saveCloudStylePreset(user.uid, newPreset);
-        applyLocalPresetChange(newPreset, savedTo);
+        const saved = await saveCloudStylePreset(user.uid, newPreset);
+        applyLocalPresetChange(newPreset, saved);
         setActivePresetId(newPreset.id);
-        showToast(
-          savedTo === 'shared'
-            ? `Saved preset "${newPreset.name}" (visible on all your accounts)`
-            : `Saved preset "${newPreset.name}" to this account`
-        );
+        showToast(`Saved preset "${newPreset.name}" to your account`);
         return true;
       } catch (err) {
         const kept = keepPresetForUpload(user.uid, newPreset, err, `Saved "${newPreset.name}"`);
@@ -2547,8 +2595,8 @@ export default function App() {
       };
       setPresetBusyId(presetId);
       try {
-        const savedTo = await saveCloudStylePreset(user.uid, updatedPreset);
-        applyLocalPresetChange(updatedPreset, savedTo);
+        const saved = await saveCloudStylePreset(user.uid, updatedPreset);
+        applyLocalPresetChange(updatedPreset, saved);
         setActivePresetId(presetId);
         showToast(
           isRenameOnly
@@ -2608,13 +2656,11 @@ export default function App() {
       try {
         // a save still waiting to upload must not bring the preset back later
         starOutbox.remove(`preset:${presetId}`);
-        const onlyOnDevice =
-          existing?.source === 'local' &&
-          !sharedPresetsRef.current.some((p) => p.id === presetId) &&
-          !legacyPresetsRef.current.some((p) => p.id === presetId);
+        // a preset that may already be in the database is marked deleted there (the database keeps
+        // it). One that never left this device just stops uploading.
+        const onlyOnDevice = existing?.source === 'local' && !cloudPresetsRef.current.some((p) => p.id === presetId);
         if (!onlyOnDevice) await deleteCloudStylePreset(user.uid, presetId);
-        sharedPresetsRef.current = sharedPresetsRef.current.filter((p) => p.id !== presetId);
-        legacyPresetsRef.current = legacyPresetsRef.current.filter((p) => p.id !== presetId);
+        cloudPresetsRef.current = cloudPresetsRef.current.filter((p) => p.id !== presetId);
         publishMergedPresets();
         if (activePresetId === presetId) setActivePresetId(null);
         showToast('Preset deleted');
@@ -2640,9 +2686,10 @@ export default function App() {
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
         if (isTransientError(err)) {
-          starOutbox.enqueue('community', `community:${preset.id}`, { uid: user.uid, preset, note });
-          showToast(`Not uploaded yet: ${msg.slice(0, 160)} Retrying automatically.`, 'error');
-          return false;
+          // kept on this device and uploaded as soon as the server takes it (survives reloads)
+          starOutbox.enqueue('community', `community:${preset.id}`, { uid: user.uid, preset, note }, Date.now(), { keep: true });
+          showToast(`"${preset.name}" will upload to community presets automatically (${msg.slice(0, 120)})`);
+          return true;
         }
         showToast(msg || 'Could not upload preset.', 'error');
         return false;
@@ -2680,12 +2727,15 @@ export default function App() {
 
   const handleCopyCommunityPreset = useCallback(
     async (preset: CommunityPreset): Promise<boolean> => {
-      if (!user) return false;
+      if (!user) {
+        showToast('Sign in with Google to save a copy to your presets.');
+        return false;
+      }
       const copy = communityToSavedPreset(preset, user.uid, user.displayName || '', Date.now());
       setCommunityBusyId(preset.id);
       try {
-        const savedTo = await saveCloudStylePreset(user.uid, copy);
-        applyLocalPresetChange(copy, savedTo);
+        const saved = await saveCloudStylePreset(user.uid, copy);
+        applyLocalPresetChange(copy, saved);
         showToast(`Saved a copy of "${copy.name}" to your presets`);
         return true;
       } catch (err) {
@@ -2718,8 +2768,8 @@ export default function App() {
       const { uid, preset } = job.payload as { uid: string; preset: SavedStylePreset };
       const u = signedIn();
       if (u.uid !== uid) throw new Error('Sign in with Google first.');
-      const savedTo = await saveCloudStylePreset(uid, preset);
-      applyLocalPresetChange(preset, savedTo);
+      const saved = await saveCloudStylePreset(uid, preset);
+      applyLocalPresetChange(preset, saved);
     });
     starOutbox.setHandler('prefs', async (job) => {
       const { uid } = job.payload as { uid: string };
@@ -2731,10 +2781,12 @@ export default function App() {
       setSyncState('saved');
     });
     starOutbox.setHandler('community', async (job) => {
-      const { uid, preset, note } = job.payload as { uid: string; preset: SavedStylePreset; note: string };
+      const { uid, preset, note, entry } = job.payload as { uid: string; preset?: SavedStylePreset; note?: string; entry?: CommunityPreset };
       const u = signedIn();
       if (u.uid !== uid) throw new Error('Sign in with Google first.');
-      const saved = await publishCommunityPreset(uid, preset, { ownerName: u.displayName || '', description: note });
+      const saved = entry
+        ? await republishCommunityPreset(entry) // an upload from before the database: same id
+        : await publishCommunityPreset(uid, preset as SavedStylePreset, { ownerName: u.displayName || '', description: note || '' });
       setCommunityPresets((list) => [saved, ...list.filter((p) => p.id !== saved.id)]);
     });
     starOutbox.setHandler('project', async (job) => {

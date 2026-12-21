@@ -1,6 +1,7 @@
 /**
- * StarDB: starplaylist's save layer. Every save goes to the app's permanent cloud database
- * (Firestore: audio in chunks, projects, personal / shared / community presets), with
+ * StarDB: starplaylist's save layer. Presets, community presets and preferences go to the app's
+ * own Postgres database through the server (stardb/presetApi.ts); projects and audio still go to
+ * Firestore. Every save has
  *  - retries for passing failures,
  *  - an on-device outbox that keeps anything not yet saved and keeps trying until it lands,
  *  - a copy of every song's audio on the device (audioStore), and

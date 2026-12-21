@@ -1,5 +1,11 @@
 /**
- * Saving a private style preset to the cloud, whatever version of firestore.rules is live.
+ * NOTE: presets are now saved in the app's Postgres database through /api/presets
+ * (src/server/presetDb.ts, src/stardb/presetApi.ts). The Firestore save paths described below are
+ * no longer used for writing; resolvePresetStyleId, overlayPendingPresets and
+ * localPresetsToUpload are still used (reading old Firestore copies once, the "Uploading" overlay,
+ * and copying device-only presets into the database on sign-in).
+ *
+ * (History) Saving a private style preset to the cloud, whatever version of firestore.rules is live.
  *
  * firestore.rules only changes in Firebase when someone deploys it; the repo copy is not deployed
  * automatically. Older deployed rules checked a preset's `styleId` against a hard-coded list of
