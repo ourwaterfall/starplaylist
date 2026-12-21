@@ -59,3 +59,37 @@ test('retry helper: passing errors are retried, permanent ones are not', async (
   assert.ok(isTransientError(new Error('Sign in with Google first.')), 'kept until the user signs in');
   assert.ok(backoffMs(20) <= 10 * 60_000);
 });
+
+test('a kept save the cloud refuses (stale rules) stays on the device, retries slowly, and lands once allowed', async () => {
+  let allowed = false;
+  const saved: string[] = [];
+  const box = new Outbox(memoryOutbox(), {
+    preset: async (j) => {
+      if (!allowed) throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+      saved.push((j.payload as { name: string }).name);
+    },
+  });
+  box.enqueue('preset', 'preset:mine', { name: 'Mine' }, 0, { keep: true });
+  let r = await box.flush(0);
+  assert.equal(r.dropped.length, 0, 'never dropped');
+  assert.equal(r.blocked.length, 1, 'reported as refused');
+  assert.equal(r.blocked[0].job.refusals, 1);
+  assert.equal(box.count(), 1);
+  r = await box.flush(30_000);
+  assert.equal(r.blocked.length, 0, 'waits at least a minute before asking again');
+  r = await box.flush(61_000);
+  assert.equal(r.blocked.length, 1);
+  assert.equal(r.blocked[0].job.refusals, 2);
+  allowed = true;
+  r = await box.flush(60 * 60_000);
+  assert.deepEqual(saved, ['Mine']);
+  assert.equal(box.count(), 0);
+});
+
+test('preferences can be queued like presets', async () => {
+  const box = new Outbox(memoryOutbox(), { prefs: async () => undefined });
+  box.enqueue('prefs', 'prefs:u1', { uid: 'u1' }, 0, { keep: true });
+  const r = await box.flush(0);
+  assert.equal(r.done.length, 1);
+  assert.equal(box.count(), 0);
+});

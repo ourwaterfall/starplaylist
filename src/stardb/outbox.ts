@@ -3,12 +3,15 @@
  * on the device and tried again until it lands, across reloads, so nothing a user saves is lost.
  *
  * Jobs are small JSON (a preset, a community upload, "back up this project's audio"); a later job
- * with the same key replaces an earlier one (the newest save wins). Only an error that can never
- * pass (no permission, bad data) drops a job, and the caller is told.
+ * with the same key replaces an earlier one (the newest save wins). An error that can never pass
+ * (no permission, bad data) drops a job and the caller is told, except for jobs enqueued with
+ * `keep` (the user's own presets and preferences): those stay on the device and are tried again
+ * slowly (every few minutes), because a refusal there usually means the deployed database rules
+ * are out of date, and the save must land once they are fixed instead of being lost.
  */
 import { backoffMs, isTransientError } from './retry';
 
-export type OutboxKind = 'preset' | 'community' | 'audio' | 'project';
+export type OutboxKind = 'preset' | 'community' | 'audio' | 'project' | 'prefs';
 
 export interface OutboxJob {
   id: string;
@@ -20,6 +23,10 @@ export interface OutboxJob {
   nextAt: number;
   createdAt: number;
   lastError?: string;
+  /** Keep (and retry slowly) on an error that would otherwise drop the job. */
+  keep?: boolean;
+  /** How many refusals in a row (kept jobs only). */
+  refusals?: number;
 }
 
 export interface OutboxStorage {
@@ -32,6 +39,8 @@ export type OutboxHandler = (job: OutboxJob) => Promise<void>;
 export interface FlushResult {
   done: OutboxJob[];
   dropped: Array<{ job: OutboxJob; error: unknown }>;
+  /** Kept jobs the cloud refused this time (still on the device, tried again later). */
+  blocked: Array<{ job: OutboxJob; error: unknown }>;
   waiting: number;
 }
 
@@ -91,9 +100,18 @@ export class Outbox {
     for (const fn of this.listeners) fn(n);
   }
 
-  enqueue(kind: OutboxKind, key: string, payload: unknown, now = Date.now()): OutboxJob {
+  enqueue(kind: OutboxKind, key: string, payload: unknown, now = Date.now(), opts: { keep?: boolean } = {}): OutboxJob {
     const jobs = this.store.load().filter((j) => j.key !== key);
-    const job: OutboxJob = { id: `${key}@${now}`, kind, key, payload, tries: 0, nextAt: now, createdAt: now };
+    const job: OutboxJob = {
+      id: `${key}@${now}`,
+      kind,
+      key,
+      payload,
+      tries: 0,
+      nextAt: now,
+      createdAt: now,
+      ...(opts.keep ? { keep: true } : {}),
+    };
     jobs.push(job);
     this.store.save(jobs);
     this.emit();
@@ -107,7 +125,7 @@ export class Outbox {
 
   /** Runs every job that is due. Safe to call often; only one flush runs at a time. */
   async flush(now = Date.now()): Promise<FlushResult> {
-    const out: FlushResult = { done: [], dropped: [], waiting: 0 };
+    const out: FlushResult = { done: [], dropped: [], blocked: [], waiting: 0 };
     if (this.busy) return { ...out, waiting: this.count() };
     this.busy = true;
     try {
@@ -122,7 +140,14 @@ export class Outbox {
           const jobs = this.store.load();
           const cur = jobs.find((j) => j.id === job.id);
           if (!cur) continue;
-          if (!isTransientError(err)) {
+          if (!isTransientError(err) && cur.keep) {
+            cur.tries += 1;
+            cur.refusals = (cur.refusals || 0) + 1;
+            cur.nextAt = now + backoffMs(cur.refusals - 1, 60_000, 30 * 60_000);
+            cur.lastError = err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200);
+            this.store.save(jobs);
+            out.blocked.push({ job: { ...cur }, error: err });
+          } else if (!isTransientError(err)) {
             this.store.save(jobs.filter((j) => j.id !== job.id));
             out.dropped.push({ job, error: err });
           } else {

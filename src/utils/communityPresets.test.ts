@@ -40,8 +40,11 @@ test('the upload payload matches the Firestore rules (keys, sizes, style ids)', 
   const rules = readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8');
   const block = rules.slice(rules.indexOf('function isValidCommunityPreset'));
   const allowed = block.slice(block.indexOf('hasOnly(['), block.indexOf('])', block.indexOf('hasOnly(['))).match(/'([a-zA-Z]+)'/g)!.map((x) => x.replace(/'/g, ''));
-  const styleList = block.slice(block.indexOf('data.styleId in ['), block.indexOf(']', block.indexOf('data.styleId in [')));
-  for (const s of ANIMATION_STYLES) assert.ok(styleList.includes(`'${s.id}'`), `rules allow ${s.id}`);
+  // style ids are checked by shape (isValidStyleId), so every style the app has is allowed
+  assert.ok(block.includes('isValidStyleId(data.styleId)'));
+  const m = /function isValidStyleId\(id\)[^}]*id\.size\(\) >= (\d+) && id\.size\(\) <= (\d+) && id\.matches\('([^']+)'\)/.exec(rules)!;
+  const styleOk = (id: string) => id.length >= Number(m[1]) && id.length <= Number(m[2]) && new RegExp(m[3]).test(id);
+  for (const s of ANIMATION_STYLES) assert.ok(styleOk(s.id), `rules allow ${s.id}`);
   const p = sanitizeCommunityPresetForCloud(
     { id: 'preset_1', name: '  My evx look  ', styleId: 'evxlyrics-v1', aspectRatio: '16:9', style: presetDefaults('evxlyrics-v1') },
     'uid1',

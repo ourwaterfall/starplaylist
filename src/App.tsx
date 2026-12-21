@@ -98,6 +98,7 @@ import {
   uploadCloudMediaBlob,
   listCloudProjects,
   listCloudStylePresets,
+  listStylePresetsFromServer,
   listSharedStylePresets,
   listPublicSongs,
   listenCloudProjects,
@@ -117,6 +118,7 @@ import {
   uploadPublicMediaFile,
 } from './firebase';
 import { canEditStylePreset, legacyPresetsToMigrate, mergeStylePresetLists } from './utils/presetMerge';
+import { isRefusalError, localPresetsToUpload, overlayPendingPresets, refusalReason } from './utils/presetCloud';
 import { communityStyleWithCreator, communityToSavedPreset } from './utils/communityPresets';
 import { finalizeSyncedLines, type LrclibPayload } from './utils/syncPipeline';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
@@ -206,6 +208,28 @@ function loadUserLocalPrefs(uid?: string): UserPreferences {
     };
   } catch {
     return { ...DEFAULT_PREFERENCES, ownerId: uid || 'local' };
+  }
+}
+
+/** Presets saved on this device for `uid` that are still waiting in the outbox to reach the cloud. */
+function pendingOutboxPresets(uid: string | null | undefined): SavedStylePreset[] {
+  if (!uid) return [];
+  return starOutbox
+    .pending()
+    .filter((j) => j.kind === 'preset')
+    .map((j) => j.payload as { uid?: string; preset?: SavedStylePreset })
+    .filter((p) => p && p.uid === uid && p.preset && typeof p.preset.id === 'string')
+    .map((p) => p.preset as SavedStylePreset);
+}
+
+/** Presets this account kept only in the old on-device store (before cloud saves). */
+function loadOldDevicePresets(uid: string): SavedStylePreset[] {
+  try {
+    const raw = localStorage.getItem(`${LEGACY_LS_PRESETS_PREFIX}${uid}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? (parsed as SavedStylePreset[]) : [];
+  } catch {
+    return [];
   }
 }
 
@@ -545,7 +569,11 @@ export default function App() {
   }, []);
 
   const publishMergedPresets = useCallback(() => {
-    const merged = mergeStylePresetLists(sharedPresetsRef.current, legacyPresetsRef.current);
+    // saves still waiting to reach the cloud stay visible (marked 'local') until they land
+    const merged = overlayPendingPresets(
+      mergeStylePresetLists(sharedPresetsRef.current, legacyPresetsRef.current),
+      pendingOutboxPresets(userRef.current?.uid)
+    );
     setStylePresets(merged);
     writeLocalPresetsSnapshot(merged);
     return merged;
@@ -828,7 +856,10 @@ export default function App() {
         const [cloudPrefs, cloudProjects, cloudPresets, sharedPresets, fetchedPublicSongs] = await Promise.all([
           loadCloudPreferences(nextUser.uid),
           listCloudProjects(nextUser.uid),
-          listCloudStylePresets(nextUser.uid).catch(() => [] as SavedStylePreset[]),
+          // rules that refuse reading the account path: the server (Admin SDK) reads it instead
+          listCloudStylePresets(nextUser.uid).catch(() =>
+            listStylePresetsFromServer().catch(() => [] as SavedStylePreset[])
+          ),
           // Shared presets (every account). Empty if the new rules are not deployed yet.
           listSharedStylePresets().catch(() => [] as SavedStylePreset[]),
           listPublicSongs(),
@@ -853,8 +884,13 @@ export default function App() {
             // ignore
           }
         } else {
-          await saveCloudPreferences(nextUser.uid, { ...localPrefs, ownerId: nextUser.uid });
-          lastSavedPrefStampRef.current = String(localPrefs.updatedAt || '');
+          try {
+            await saveCloudPreferences(nextUser.uid, { ...localPrefs, ownerId: nextUser.uid });
+            lastSavedPrefStampRef.current = String(localPrefs.updatedAt || '');
+          } catch {
+            // kept on this device; the outbox keeps trying (projects and presets still sync)
+            starOutbox.enqueue('prefs', `prefs:${nextUser.uid}`, { uid: nextUser.uid }, Date.now(), { keep: true });
+          }
         }
 
         // Saved style presets: shared (every account) + this account's older per-account presets
@@ -867,9 +903,26 @@ export default function App() {
         if (toMigrate.length > 0) {
           void Promise.all(
             toMigrate.map((p) =>
-              saveCloudStylePreset(nextUser.uid, { ...p, ownerName: nextUser.displayName || '' }).catch(() => 'legacy' as const)
+              saveCloudStylePreset(nextUser.uid, { ...p, ownerName: nextUser.displayName || '' }, { sharedOnly: true }).catch(
+                () => 'legacy' as const
+              )
             )
           );
+        }
+        // Presets this account only ever had on this device: queue them for the cloud once. The
+        // outbox holds them from here (and keeps retrying), so the old on-device list can go.
+        const deviceOnly = localPresetsToUpload(loadOldDevicePresets(nextUser.uid), [...sharedPresets, ...cloudPresets], nextUser.uid);
+        for (const p of deviceOnly) {
+          const preset: SavedStylePreset = { ...p, ownerId: nextUser.uid, updatedAt: p.updatedAt || Date.now() };
+          starOutbox.enqueue('preset', `preset:${preset.id}`, { uid: nextUser.uid, preset }, Date.now(), { keep: true });
+        }
+        if (deviceOnly.length > 0) {
+          try {
+            localStorage.removeItem(`${LEGACY_LS_PRESETS_PREFIX}${nextUser.uid}`);
+          } catch {
+            // ignore
+          }
+          publishMergedPresets();
         }
 
         // Public songs catalog
@@ -1070,7 +1123,16 @@ export default function App() {
         legacyPresetsRef.current = remotePresets;
         publishMergedPresets();
       },
-      () => undefined
+      () => {
+        // the live rules refuse reading this path: read this account's presets through the server
+        void listStylePresetsFromServer()
+          .then((remotePresets) => {
+            if (userRef.current?.uid !== user.uid) return;
+            legacyPresetsRef.current = remotePresets;
+            publishMergedPresets();
+          })
+          .catch(() => undefined);
+      }
     );
     const unsubSharedPresets = listenSharedStylePresets(
       (remotePresets) => {
@@ -1165,6 +1227,8 @@ export default function App() {
   // Debounced cloud auto-save for preferences
   const prefSaveTimerRef = useRef<number | null>(null);
   const lastSavedPrefStampRef = useRef<string>('');
+  /** The preferences sync failure is said once per session; the outbox keeps retrying quietly. */
+  const prefsFailureShownRef = useRef(false);
   useEffect(() => {
     if (!authReady || !user || !preferences.autoSaveEnabled) return;
     const stamp = String(preferences.updatedAt || '');
@@ -1175,10 +1239,21 @@ export default function App() {
       try {
         await saveCloudPreferences(user.uid, preferences);
         lastSavedPrefStampRef.current = stamp;
+        starOutbox.remove(`prefs:${user.uid}`);
+        prefsFailureShownRef.current = false;
         setSyncState('saved');
-      } catch {
+      } catch (err) {
         setSyncState('error');
-        showToast('Could not sync preferences to cloud. Saved locally.', 'error');
+        // keep trying in the background (the outbox survives reloads) instead of giving up
+        starOutbox.enqueue('prefs', `prefs:${user.uid}`, { uid: user.uid }, Date.now(), { keep: true });
+        if (prefsFailureShownRef.current) return;
+        prefsFailureShownRef.current = true;
+        showToast(
+          isRefusalError(err)
+            ? `Preferences are saved on this device, but the cloud refused them (${refusalReason(err).slice(0, 90)}). Retrying automatically.`
+            : 'Preferences are saved on this device and will sync to the cloud automatically.',
+          'error'
+        );
       }
     }, 900);
     return () => {
@@ -2362,6 +2437,32 @@ export default function App() {
     [publishMergedPresets]
   );
 
+  /**
+   * A preset save that did not reach the cloud: keep it on this device (StarDB outbox, survives
+   * reloads), show it in the list as waiting, and keep uploading it until the cloud takes it. Only
+   * an ownership refusal ("Only the account...") is a real failure. Returns false for that.
+   */
+  const keepPresetForUpload = useCallback(
+    (uid: string, preset: SavedStylePreset, err: unknown, what: string): boolean => {
+      if (err instanceof Error && /Only the account/.test(err.message)) {
+        showToast(err.message, 'error');
+        return false;
+      }
+      starOutbox.enqueue('preset', `preset:${preset.id}`, { uid, preset }, Date.now(), { keep: true });
+      publishMergedPresets();
+      if (isRefusalError(err)) {
+        showToast(
+          `${what} on this device, but the cloud refused it (${refusalReason(err).slice(0, 110)}). It stays saved here and uploads automatically once the cloud accepts it.`,
+          'error'
+        );
+      } else {
+        showToast(`${what} on this device. It uploads to the cloud automatically.`);
+      }
+      return true;
+    },
+    [publishMergedPresets, showToast]
+  );
+
   const handleSaveNewStylePreset = useCallback(
     async (name: string): Promise<boolean> => {
       if (!user || !activeProject) return false;
@@ -2396,20 +2497,14 @@ export default function App() {
         );
         return true;
       } catch (err) {
-        if (isTransientError(err)) {
-          starOutbox.enqueue('preset', `preset:${newPreset.id}`, { uid: user.uid, preset: newPreset });
-          applyLocalPresetChange(newPreset, 'shared');
-          setActivePresetId(newPreset.id);
-          showToast(`Saved "${newPreset.name}" on this device. It uploads to the cloud automatically.`);
-          return true;
-        }
-        showToast(err instanceof Error ? err.message : 'Could not save preset to cloud.', 'error');
-        return false;
+        const kept = keepPresetForUpload(user.uid, newPreset, err, `Saved "${newPreset.name}"`);
+        if (kept) setActivePresetId(newPreset.id);
+        return kept;
       } finally {
         setPresetBusyId(null);
       }
     },
-    [activeProject, applyLocalPresetChange, showToast, user]
+    [activeProject, applyLocalPresetChange, keepPresetForUpload, showToast, user]
   );
 
   /**
@@ -2454,20 +2549,14 @@ export default function App() {
         );
         return true;
       } catch (err) {
-        if (isTransientError(err)) {
-          starOutbox.enqueue('preset', `preset:${updatedPreset.id}`, { uid: user.uid, preset: updatedPreset });
-          applyLocalPresetChange(updatedPreset, existing.source === 'legacy' ? 'legacy' : 'shared');
-          setActivePresetId(presetId);
-          showToast(`Updated "${updatedPreset.name}" on this device. It uploads to the cloud automatically.`);
-          return true;
-        }
-        showToast(err instanceof Error ? err.message : 'Could not update preset.', 'error');
-        return false;
+        const kept = keepPresetForUpload(user.uid, updatedPreset, err, `Updated "${updatedPreset.name}"`);
+        if (kept) setActivePresetId(presetId);
+        return kept;
       } finally {
         setPresetBusyId(null);
       }
     },
-    [activeProject, applyLocalPresetChange, showToast, user]
+    [activeProject, applyLocalPresetChange, keepPresetForUpload, showToast, user]
   );
 
   const handleLoadStylePreset = useCallback(
@@ -2509,7 +2598,13 @@ export default function App() {
       }
       setPresetBusyId(presetId);
       try {
-        await deleteCloudStylePreset(user.uid, presetId);
+        // a save still waiting to upload must not bring the preset back later
+        starOutbox.remove(`preset:${presetId}`);
+        const onlyOnDevice =
+          existing?.source === 'local' &&
+          !sharedPresetsRef.current.some((p) => p.id === presetId) &&
+          !legacyPresetsRef.current.some((p) => p.id === presetId);
+        if (!onlyOnDevice) await deleteCloudStylePreset(user.uid, presetId);
         sharedPresetsRef.current = sharedPresetsRef.current.filter((p) => p.id !== presetId);
         legacyPresetsRef.current = legacyPresetsRef.current.filter((p) => p.id !== presetId);
         publishMergedPresets();
@@ -2586,27 +2681,24 @@ export default function App() {
         showToast(`Saved a copy of "${copy.name}" to your presets`);
         return true;
       } catch (err) {
-        if (isTransientError(err)) {
-          starOutbox.enqueue('preset', `preset:${copy.id}`, { uid: user.uid, preset: copy });
-          applyLocalPresetChange(copy, 'shared');
-          showToast(`Saved a copy of "${copy.name}" on this device. It uploads to the cloud automatically.`);
-          return true;
-        }
-        showToast(err instanceof Error ? err.message : 'Could not save a copy.', 'error');
-        return false;
+        return keepPresetForUpload(user.uid, copy, err, `Saved a copy of "${copy.name}"`);
       } finally {
         setCommunityBusyId(null);
       }
     },
-    [applyLocalPresetChange, showToast, user]
+    [applyLocalPresetChange, keepPresetForUpload, showToast, user]
   );
 
   // StarDB: keep trying every save that has not reached the cloud yet (survives reloads), and ask
   // the browser to keep this app's on-device copies instead of clearing them for space.
   useEffect(() => {
     void requestPersistentStorage();
-    return starOutbox.onChange(setPendingSaves);
-  }, []);
+    return starOutbox.onChange((n) => {
+      setPendingSaves(n);
+      // a preset that just reached the cloud (or was queued) updates its "waiting" mark
+      publishMergedPresets();
+    });
+  }, [publishMergedPresets]);
 
   useEffect(() => {
     const signedIn = () => {
@@ -2620,6 +2712,15 @@ export default function App() {
       if (u.uid !== uid) throw new Error('Sign in with Google first.');
       const savedTo = await saveCloudStylePreset(uid, preset);
       applyLocalPresetChange(preset, savedTo);
+    });
+    starOutbox.setHandler('prefs', async (job) => {
+      const { uid } = job.payload as { uid: string };
+      const u = signedIn();
+      if (u.uid !== uid) throw new Error('Sign in with Google first.');
+      const latest = prefsRef.current;
+      await saveCloudPreferences(uid, { ...latest, ownerId: uid });
+      lastSavedPrefStampRef.current = String(latest.updatedAt || '');
+      setSyncState('saved');
     });
     starOutbox.setHandler('community', async (job) => {
       const { uid, preset, note } = job.payload as { uid: string; preset: SavedStylePreset; note: string };
@@ -2658,6 +2759,16 @@ export default function App() {
       if (r.done.length) showToast(r.done.length === 1 ? 'Saved to the cloud' : `${r.done.length} saves reached the cloud`);
       for (const d of r.dropped) {
         showToast(`Could not save to the cloud: ${d.error instanceof Error ? d.error.message.slice(0, 120) : 'not allowed'}`, 'error');
+      }
+      // kept saves the cloud refused: said once (more would nag), they stay here and keep retrying
+      const firstRefusal = r.blocked.find((b) => b.job.refusals === 1);
+      if (firstRefusal) {
+        showToast(
+          `${r.blocked.length === 1 ? 'A save is' : `${r.blocked.length} saves are`} kept on this device: the cloud refused ${
+            r.blocked.length === 1 ? 'it' : 'them'
+          } (${refusalReason(firstRefusal.error).slice(0, 110)}). Retrying automatically.`,
+          'error'
+        );
       }
     };
     void run();

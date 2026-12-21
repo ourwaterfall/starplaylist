@@ -4,7 +4,7 @@ import type { AspectRatio, LyricStyleConfig, SavedStylePreset } from '../types/s
  * Saved style presets live in a top-level `stylePresets` collection that every signed-in account
  * can read (only the owner can change or delete one). Presets saved before that live under
  * `users/{uid}/stylePresets`; they are still read and merged in so nothing is lost.
- * A shared copy wins over a legacy copy with the same id.
+ * With the same id in both, the newer copy wins (the shared copy on a tie).
  */
 export function mergeStylePresetLists(
   shared: SavedStylePreset[],
@@ -15,7 +15,13 @@ export function mergeStylePresetLists(
   const put = (list: SavedStylePreset[], source: SavedStylePreset['source']) => {
     for (const p of list) {
       if (!p || typeof p.id !== 'string' || !p.id) continue;
-      if (byId.has(p.id) && source !== 'shared') continue;
+      const cur = byId.get(p.id);
+      if (cur) {
+        if (source === 'local') continue;
+        // the newer copy wins (a save the shared collection refused lands on the account path, so
+        // that copy can be newer); on a tie the shared copy stays
+        if (source !== 'shared' && (cur.updatedAt || 0) >= (p.updatedAt || 0)) continue;
+      }
       byId.set(p.id, { ...p, source });
     }
   };
@@ -30,10 +36,14 @@ export function canEditStylePreset(preset: SavedStylePreset | undefined | null, 
   return Boolean(preset && uid && preset.ownerId === uid);
 }
 
-/** Legacy presets owned by `uid` that have no shared copy yet (to copy into the shared collection). */
+/** Legacy presets owned by `uid` with no shared copy yet, or newer than it (to copy into the shared collection). */
 export function legacyPresetsToMigrate(shared: SavedStylePreset[], legacy: SavedStylePreset[], uid: string): SavedStylePreset[] {
-  const sharedIds = new Set(shared.map((p) => p.id));
-  return legacy.filter((p) => p.ownerId === uid && !sharedIds.has(p.id));
+  const sharedById = new Map(shared.map((p) => [p.id, p] as const));
+  return legacy.filter((p) => {
+    if (p.ownerId !== uid) return false;
+    const s = sharedById.get(p.id);
+    return !s || (p.updatedAt || 0) > (s.updatedAt || 0);
+  });
 }
 
 function stableStringify(value: unknown): string {

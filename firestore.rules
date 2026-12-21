@@ -23,6 +23,19 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    // A style id is checked by shape, not against a list of the app's styles: a list here has to
+    // be redeployed every time a style is added, and a stale list silently refused every preset
+    // saved on a newer style. The app ignores a preset whose style it does not know.
+    function isValidStyleId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 40 && id.matches('^[a-z0-9-]+$');
+    }
+
+    // A style's settings: one map, a bounded number of top-level keys (the app writes at most 79,
+    // so it also fits rules deployed before this cap was raised).
+    function isValidStyleMap(style) {
+      return style is map && style.size() <= 120;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -67,7 +80,7 @@ service cloud.firestore {
         && data.autoSaveEnabled is bool
         && data.defaultExportResolution is string && data.defaultExportResolution in ['720p', '1080p']
         && data.defaultExportFps is number && data.defaultExportFps in [24, 30, 60]
-        && data.defaultStyle is map && data.defaultStyle.size() <= 80
+        && isValidStyleMap(data.defaultStyle)
         && data.updatedAt is timestamp;
     }
 
@@ -106,7 +119,7 @@ service cloud.firestore {
         && (data.lyrics.size() == 0 || data.lyrics[0] is map)
         && data.waveformPeaks is list && data.waveformPeaks.size() <= 260
         && (data.waveformPeaks.size() == 0 || data.waveformPeaks[0] is number)
-        && data.style is map && data.style.size() <= 80
+        && isValidStyleMap(data.style)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -121,9 +134,9 @@ service cloud.firestore {
         && data.id is string && data.id == presetId && isValidId(data.id)
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
-        && data.styleId is string && data.styleId in ['kinetic-flip', 'editorial', 'boxed-narrow', 'ilham-v1', 'ilham-v1-glow', 'ilham-v2', 'riri-v1', 'riri-v2', 'ourplaylist-v1', 'kenn-v1', 'natlusmd-v1', 'evxlyrics-v1', 'primo-v1', 'ourplaylist-v2', 'thunderclouds-v2', 'riri-v3', 'thunderclouds-v1']
+        && isValidStyleId(data.styleId)
         && data.aspectRatio is string && data.aspectRatio in ['16:9', '4:3', '9:16', '1:1']
-        && data.style is map && data.style.size() <= 80
+        && isValidStyleMap(data.style)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -139,9 +152,9 @@ service cloud.firestore {
         && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
         && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 80))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
-        && data.styleId is string && data.styleId in ['kinetic-flip', 'editorial', 'boxed-narrow', 'ilham-v1', 'ilham-v1-glow', 'ilham-v2', 'riri-v1', 'riri-v2', 'ourplaylist-v1', 'kenn-v1', 'natlusmd-v1', 'evxlyrics-v1', 'primo-v1', 'ourplaylist-v2', 'thunderclouds-v2', 'riri-v3', 'thunderclouds-v1']
+        && isValidStyleId(data.styleId)
         && data.aspectRatio is string && data.aspectRatio in ['16:9', '4:3', '9:16', '1:1']
-        && data.style is map && data.style.size() <= 80
+        && isValidStyleMap(data.style)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -159,9 +172,9 @@ service cloud.firestore {
         && (!('description' in data) || (data.description is string && data.description.size() <= 140))
         && (!('sourcePresetId' in data) || (data.sourcePresetId is string && isValidId(data.sourcePresetId)))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
-        && data.styleId is string && data.styleId in ['kinetic-flip', 'editorial', 'boxed-narrow', 'ilham-v1', 'ilham-v1-glow', 'ilham-v2', 'riri-v1', 'riri-v2', 'ourplaylist-v1', 'kenn-v1', 'natlusmd-v1', 'evxlyrics-v1', 'primo-v1', 'ourplaylist-v2', 'thunderclouds-v2', 'riri-v3', 'thunderclouds-v1']
+        && isValidStyleId(data.styleId)
         && data.aspectRatio is string && data.aspectRatio in ['16:9', '4:3', '9:16', '1:1']
-        && data.style is map && data.style.size() <= 80
+        && isValidStyleMap(data.style)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
