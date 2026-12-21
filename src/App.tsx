@@ -1246,14 +1246,9 @@ export default function App() {
         setSyncState('error');
         // keep trying in the background (the outbox survives reloads) instead of giving up
         starOutbox.enqueue('prefs', `prefs:${user.uid}`, { uid: user.uid }, Date.now(), { keep: true });
-        if (prefsFailureShownRef.current) return;
+        // No toast: the header dot reads "Sync paused" and the outbox keeps retrying quietly.
         prefsFailureShownRef.current = true;
-        showToast(
-          isRefusalError(err)
-            ? `Preferences are saved on this device, but the cloud refused them (${refusalReason(err).slice(0, 90)}). Retrying automatically.`
-            : 'Preferences are saved on this device and will sync to the cloud automatically.',
-          'error'
-        );
+        void err;
       }
     }, 900);
     return () => {
@@ -2450,14 +2445,9 @@ export default function App() {
       }
       starOutbox.enqueue('preset', `preset:${preset.id}`, { uid, preset }, Date.now(), { keep: true });
       publishMergedPresets();
-      if (isRefusalError(err)) {
-        showToast(
-          `${what} on this device, but the cloud refused it (${refusalReason(err).slice(0, 110)}). It stays saved here and uploads automatically once the cloud accepts it.`,
-          'error'
-        );
-      } else {
-        showToast(`${what} on this device. It uploads to the cloud automatically.`);
-      }
+      // Quiet: the preset is saved and usable; the outbox uploads it in the background.
+      void err;
+      showToast(`${what}`);
       return true;
     },
     [publishMergedPresets, showToast]
@@ -3858,8 +3848,8 @@ export default function App() {
                 <span className="hidden sm:flex items-center gap-1.5 min-w-0 text-[11px] leading-tight text-[var(--text-muted)] pl-0.5">
                   {activeProject.artist && <span className="truncate max-w-[160px]">{activeProject.artist}</span>}
                   {activeProject.artist && <span aria-hidden="true" className="opacity-60">·</span>}
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                    <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${syncState === 'error' ? 'bg-[var(--warning)]' : syncState === 'saving' ? 'bg-[var(--accent)] animate-pulse' : user ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]'}`} />
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap" title={pendingSaves > 0 ? `${pendingSaves} ${pendingSaves === 1 ? 'save' : 'saves'} waiting to upload (kept on this device)` : undefined}>
+                    <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${pendingSaves > 0 && syncState !== 'saving' ? 'bg-[var(--warning)]' : syncState === 'error' ? 'bg-[var(--warning)]' : syncState === 'saving' ? 'bg-[var(--accent)] animate-pulse' : user ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]'}`} />
                     {syncLabel}
                   </span>
                 </span>
@@ -4078,19 +4068,6 @@ export default function App() {
 
       {/* Background export queue: drawer, "video ready" toasts, resume on open */}
       <ExportQueueHost />
-
-      {/* StarDB: saves still on their way to the cloud */}
-      {pendingSaves > 0 && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`ui-pop fixed left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] px-3.5 py-2 rounded-full border text-xs font-medium shadow-[var(--shadow-md)] ui-glass border-[var(--border-strong)] text-[var(--text-secondary)] text-center inline-flex items-center gap-2 transition-[bottom] duration-300 ${toast ? 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(1rem+env(safe-area-inset-bottom))]'}`}
-        >
-          <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--warning)] animate-pulse motion-reduce:animate-none shrink-0" />
-          {navigator.onLine === false ? 'Offline: ' : 'Saving to cloud: '}
-          {pendingSaves} {pendingSaves === 1 ? 'item' : 'items'} kept safe on this device
-        </div>
-      )}
 
       {/* Quiet status toast */}
       {toast && (
