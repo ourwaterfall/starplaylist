@@ -122,6 +122,10 @@ export interface NatlusSettings {
   syllables: boolean;
   /** The background flips this many ms before a phrase's first word. */
   flipLeadMs: number;
+  /** Auto invert: the background (and the text) swap light / dark. Off = the background never flips. */
+  autoInvert: boolean;
+  /** Auto invert timing: once per lyric line (reference) or on every word as it lands. */
+  invertBy: NatInvertBy;
   /** Word fade-in, ms (smooth slide / fade entries). */
   fadeMs: number;
   /** Phrase fade-out, ms. */
@@ -149,6 +153,9 @@ export interface NatlusSettings {
 }
 
 export type NatEntryMode = 'strobe' | 'slide' | 'fade';
+/** Auto invert timing: 'line' flips once per lyric line (the reference), 'word' on every word's start. */
+export type NatInvertBy = 'line' | 'word';
+export const NAT_INVERT_BY: NatInvertBy[] = ['line', 'word'];
 export type NatMotionMode = 'converge' | 'glide';
 
 /** v2: per-word motion; v1 saves with the old fade defaults (220 / 250 ms) move to the new ones.
@@ -176,6 +183,8 @@ export const NATLUS_DEFAULTS: NatlusSettings = {
   entry: 'slide',
   syllables: true,
   flipLeadMs: 50,
+  autoInvert: true,
+  invertBy: 'line',
   fadeMs: 160,
   outMs: 0,
   dots: true,
@@ -234,6 +243,9 @@ export function natlusSettings(style: Pick<LyricStyleConfig, 'natlus'> | null | 
     entry: v2Default('entry', 'strobe') ? D.entry : (['strobe', 'slide', 'fade'] as const).includes(r.entry as NatEntryMode) ? (r.entry as NatEntryMode) : D.entry,
     syllables: bool(r.syllables, D.syllables),
     flipLeadMs: num(r.flipLeadMs, 0, 500, D.flipLeadMs),
+    // saves without these fields keep the per-line flips they always had
+    autoInvert: bool(r.autoInvert, D.autoInvert),
+    invertBy: (NAT_INVERT_BY as unknown[]).includes(r.invertBy) ? (r.invertBy as NatInvertBy) : D.invertBy,
     fadeMs: v1Default('fadeMs', 220) || v2Default('fadeMs', 180) ? D.fadeMs : num(r.fadeMs, 0, 1500, D.fadeMs),
     outMs: v1Default('outMs', 250) ? D.outMs : num(r.outMs, 0, 1500, D.outMs),
     dots: bool(r.dots, D.dots),
@@ -321,8 +333,16 @@ export interface NatPlan {
   startLight: boolean;
 }
 
-export function buildNatPlan(lines: LyricLine[], s: NatlusSettings, durationSec = 0): NatPlan {
+/** Plan options read from the settings (any missing field = the reference: auto invert on, per line). */
+export type NatPlanSettings = Pick<NatlusSettings, 'startLight' | 'dots' | 'gapMin' | 'gapFlipSec' | 'flipLeadMs'> & Partial<Pick<NatlusSettings, 'autoInvert' | 'invertBy'>>;
+
+/** Two flips closer than this (one frame at 60 fps) would cancel out: per-word flips keep only the first. */
+export const NAT_FLIP_MIN_GAP = 1 / 60;
+
+export function buildNatPlan(lines: LyricLine[], s: NatPlanSettings, durationSec = 0): NatPlan {
   const leadSec = (Number.isFinite(s.flipLeadMs) ? s.flipLeadMs : 0) / 1000;
+  const invertOn = s.autoInvert !== false;
+  const byWord = s.invertBy === 'word';
   const items: NatPhrase[] = [];
   lines.forEach((line, li) => {
     if (!line || !Number.isFinite(line.start) || !Number.isFinite(line.end) || typeof line.text !== 'string') return;
@@ -336,9 +356,10 @@ export function buildNatPlan(lines: LyricLine[], s: NatlusSettings, durationSec 
   const addDots = (from: number, to: number) => {
     if (!s.dots || to - from < s.gapMin) return;
     phrases.push({ kind: 'dots', line: -1, words: [], start: from, end: to });
-    if (s.gapFlipSec > 0) for (let f = from + s.gapFlipSec; f < to - 0.3; f += s.gapFlipSec) flips.push(f);
+    if (invertOn && s.gapFlipSec > 0) for (let f = from + s.gapFlipSec; f < to - 0.3; f += s.gapFlipSec) flips.push(f);
   };
   if (items.length) addDots(0, items[0].start);
+  let lastWordStart: number | null = null;
   for (let i = 0; i < items.length; i++) {
     const p = items[i];
     const next = items[i + 1];
@@ -346,15 +367,36 @@ export function buildNatPlan(lines: LyricLine[], s: NatlusSettings, durationSec 
     p.end = next ? Math.max(p.start + 0.1, Math.min(next.start, lastEnd + NAT_HOLD_SEC)) : lastEnd + NAT_HOLD_SEC;
     phrases.push(p);
     const prev = phrases.length > 1 ? phrases[phrases.length - 2] : null;
-    const lead = Math.min(leadSec, prev ? Math.max(0, (p.start - prev.start) * 0.5) : leadSec);
-    flips.push(Math.max(0, p.start - lead));
+    let lead = Math.min(leadSec, prev ? Math.max(0, (p.start - prev.start) * 0.5) : leadSec);
+    // per word: the line's flip also stays within half the time since the last word before it
+    if (byWord && lastWordStart !== null) lead = Math.min(lead, Math.max(0, (p.start - lastWordStart) * 0.5));
+    if (invertOn) flips.push(Math.max(0, p.start - lead));
+    if (invertOn && byWord) {
+      // every later word flips too, the same lead ahead of its start (at most half the time since the
+      // word before, so a quick word never flips before the one ahead of it has landed)
+      let last = p.words[0].start;
+      for (let k = 1; k < p.words.length; k++) {
+        const w = p.words[k];
+        if (w.start - last < NAT_FLIP_MIN_GAP) continue;
+        const wl = Math.min(leadSec, Math.max(0, (w.start - last) * 0.5));
+        flips.push(Math.max(0, w.start - wl));
+        last = w.start;
+      }
+    }
+    lastWordStart = p.words[p.words.length - 1].start;
     const gapTo = next ? next.start : Math.max(p.end, durationSec);
     addDots(p.end, gapTo);
   }
   phrases.sort((a, b) => a.start - b.start);
   // the dots before the first phrase start the alternation one step early
-  if (phrases[0]?.kind === 'dots') flips.push(phrases[0].start - 1e-3);
+  if (invertOn && phrases[0]?.kind === 'dots') flips.push(phrases[0].start - 1e-3);
   flips.sort((a, b) => a - b);
+  if (byWord) {
+    // a word flip landing on a line's flip (or a gap flip) would make a one-frame flash: keep one
+    const merged: number[] = [];
+    for (const f of flips) if (!merged.length || f - merged[merged.length - 1] >= NAT_FLIP_MIN_GAP) merged.push(f);
+    return { phrases, flips: merged, startLight: s.startLight };
+  }
   return { phrases, flips, startLight: s.startLight };
 }
 

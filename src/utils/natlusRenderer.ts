@@ -69,7 +69,7 @@ function linesSig(lines: LyricLine[]): string {
 let lastPlan: { key: string; plan: NatPlan } | null = null;
 
 export function natlusPlan(lines: LyricLine[], s: NatlusSettings, durationSec: number): NatPlan {
-  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, Math.round(durationSec * 10)].join('/');
+  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.autoInvert, s.invertBy, Math.round(durationSec * 10)].join('/');
   const hit = planCache.get(lines);
   if (hit && hit.key === key) return hit.plan;
   // the renderer gets a new display-lines array every frame: reuse the last plan when its content

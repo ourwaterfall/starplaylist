@@ -5,7 +5,7 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { NATLUS_PALETTES, natlusColors, natlusSettings, type NatEntryMode, type NatMotionMode, type NatlusPaletteId, type NatlusSettings } from '../utils/natlusStyle';
+import { NATLUS_PALETTES, natlusColors, natlusSettings, type NatEntryMode, type NatInvertBy, type NatMotionMode, type NatlusPaletteId, type NatlusSettings } from '../utils/natlusStyle';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
@@ -37,6 +37,21 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           <PColor label="Text on light" value={cur.textOnLight} onChange={(v) => setColour({ textOnLight: v })} />
         </div>
         <PToggle label="First phrase on the light colour" checked={s.startLight} onChange={(v) => set({ startLight: v })} />
+        <PToggle label="Auto invert" checked={s.autoInvert} onChange={(v) => set({ autoInvert: v })} />
+        {s.autoInvert && (
+          <>
+            <span className="text-[11px] text-[var(--text-muted)]">Invert by</span>
+            <PSeg<NatInvertBy>
+              label="Invert by"
+              value={s.invertBy}
+              options={[
+                ['line', 'Line'],
+                ['word', 'Word'],
+              ]}
+              onChange={(v) => set({ invertBy: v })}
+            />
+          </>
+        )}
         <PAdvanced>
           <PSlider label="Flip ahead of the words" value={s.flipLeadMs} min={0} max={500} unit=" ms" onChange={(v) => set({ flipLeadMs: v })} />
         </PAdvanced>

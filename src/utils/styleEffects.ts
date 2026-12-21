@@ -337,6 +337,7 @@ export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> 
     FINISHER,
   ],
   'natlusmd-v1': [
+    toggle('invert', 'Auto invert', 'Background and text swap light / dark (by line or word).', 'natlus.autoInvert'),
     toggle('echo', 'Blurred echoes', 'Soft blurred copies at the edges.', 'natlus.echo'),
     amount('drift', 'Movement', 'The word plane drifts.', 'natlus.drift', 100),
     amount('lean', 'Lean', 'The plane leans in 3D.', 'natlus.lean', 60),
@@ -349,6 +350,7 @@ export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> 
     toggle('watermark', 'Watermark', 'Shows your handle on some phrases.', 'natlus.wmShow'),
   ],
   'evxlyrics-v1': [
+    toggle('invert', 'Auto invert', 'Background and text swap light / dark (by line or word).', 'evx.autoInvert'),
     amount('tilt', '3D tilt', 'Lines turn in 3D.', 'evx.tilt', 100),
     amount('camera', 'Camera move', 'The camera glides to each new word.', 'evx.camera', 100),
     amount('pushIn', 'Push in', 'The camera slowly pushes in.', 'evx.pushIn', 40),

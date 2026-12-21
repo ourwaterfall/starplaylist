@@ -29,7 +29,7 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash01 } from './kennStyle';
-import { buildNatPlan, natBgLight, natPhraseAt, type NatPlan, type NatlusSettings } from './natlusStyle';
+import { buildNatPlan, natBgLight, natPhraseAt, type NatPlan, type NatPlanSettings } from './natlusStyle';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -113,6 +113,11 @@ export interface EvxSettings {
   flipLeadMs: number;
   /** Inside a long phrase the background also flips on a word, at most every this many s (0 = only per phrase). */
   midFlipSec: number;
+  /** Auto invert: the background (and the text) swap light / dark. Off = the background never flips. */
+  autoInvert: boolean;
+  /** Auto invert timing: 'auto' = every line plus a word after a breath in long lines (the reference),
+   * 'line' = once per lyric line, 'word' = on every word as it lands. */
+  invertBy: EvxInvertBy;
   dots: boolean;
   gapMin: number;
   gapFlipSec: number;
@@ -126,6 +131,8 @@ export interface EvxSettings {
   seed: number;
 }
 
+export type EvxInvertBy = 'auto' | 'line' | 'word';
+export const EVX_INVERT_BY: EvxInvertBy[] = ['auto', 'line', 'word'];
 export type EvxCameraMode = 'smooth' | 'instant' | 'still';
 export type EvxTiltSide = 'alternate' | 'right' | 'left';
 export const EVX_TILT_SIDES: EvxTiltSide[] = ['alternate', 'right', 'left'];
@@ -161,6 +168,8 @@ export const EVX_DEFAULTS: EvxSettings = {
   vignette: 45,
   flipLeadMs: 40,
   midFlipSec: 1.4,
+  autoInvert: true,
+  invertBy: 'auto',
   dots: true,
   gapMin: 1.5,
   gapFlipSec: 0,
@@ -225,6 +234,9 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
     vignette: num(r.vignette, 0, 100, D.vignette),
     flipLeadMs: num(r.flipLeadMs, 0, 500, D.flipLeadMs),
     midFlipSec: num(r.midFlipSec, 0, 10, D.midFlipSec),
+    // saves without these fields keep the flips they always had (lines + breaths)
+    autoInvert: bool(r.autoInvert, D.autoInvert),
+    invertBy: (EVX_INVERT_BY as unknown[]).includes(r.invertBy) ? (r.invertBy as EvxInvertBy) : D.invertBy,
     dots: bool(r.dots, D.dots),
     gapMin: num(r.gapMin, 0.3, 10, D.gapMin),
     gapFlipSec: old ? D.gapFlipSec : num(r.gapFlipSec, 0, 10, D.gapFlipSec),
@@ -245,10 +257,21 @@ export function evxColors(s: EvxSettings): Omit<EvxPalette, 'id' | 'label'> {
 
 // ---- Plan (phrases, flips, dots: the same timeline rules as natlusmd) -----------------------------
 
-export function buildEvxPlan(lines: LyricLine[], s: EvxSettings, durationSec = 0): NatPlan {
-  const like = { startLight: s.startLight, dots: s.dots, gapMin: s.gapMin, gapFlipSec: s.gapFlipSec, flipLeadMs: s.flipLeadMs } as unknown as NatlusSettings;
+export function buildEvxPlan(lines: LyricLine[], s: Omit<EvxSettings, 'autoInvert' | 'invertBy'> & Partial<Pick<EvxSettings, 'autoInvert' | 'invertBy'>>, durationSec = 0): NatPlan {
+  const invertOn = s.autoInvert !== false;
+  const invertBy: EvxInvertBy = s.invertBy ?? 'auto';
+  const like: NatPlanSettings = {
+    startLight: s.startLight,
+    dots: s.dots,
+    gapMin: s.gapMin,
+    gapFlipSec: s.gapFlipSec,
+    flipLeadMs: s.flipLeadMs,
+    autoInvert: invertOn,
+    invertBy: invertBy === 'word' ? 'word' : 'line',
+  };
   const plan = buildNatPlan(lines, like, durationSec);
-  if (s.midFlipSec <= 0) return plan;
+  // the breath flips inside long lines belong to the 'auto' (reference) timing only
+  if (!invertOn || invertBy !== 'auto' || s.midFlipSec <= 0) return plan;
   const lead = s.flipLeadMs / 1000;
   const extra: number[] = [];
   for (const p of plan.phrases) {
