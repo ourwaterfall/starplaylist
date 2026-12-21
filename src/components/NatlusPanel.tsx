@@ -5,8 +5,8 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { NATLUS_PALETTES, natlusColors, natlusSettings, type NatEntryMode, type NatlusPaletteId, type NatlusSettings } from '../utils/natlusStyle';
-import { PColor, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+import { NATLUS_PALETTES, natlusColors, natlusSettings, type NatEntryMode, type NatMotionMode, type NatlusPaletteId, type NatlusSettings } from '../utils/natlusStyle';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
 
 interface Props {
   style: LyricStyleConfig;
@@ -73,6 +73,16 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           <PSlider label="Movement" value={s.drift} min={0} max={300} unit="%" onChange={(v) => set({ drift: v })} />
           <PSlider label="Lean" value={s.lean} min={0} max={100} unit="%" onChange={(v) => set({ lean: v })} />
         </div>
+        <span className="text-[11px] text-[var(--text-muted)]">How words move</span>
+        <PSeg<NatMotionMode>
+          label="How words move"
+          value={s.motion}
+          options={[
+            ['converge', 'Every word its own way'],
+            ['glide', 'Rows glide one way'],
+          ]}
+          onChange={(v) => set({ motion: v })}
+        />
         <div className="space-y-1">
           <label htmlFor="natlus-entry" className="text-[11px] text-[var(--text-muted)]">
             Words come in
@@ -92,7 +102,7 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           <PSlider label="Fade in" value={s.fadeMs} min={0} max={1500} unit=" ms" onChange={(v) => set({ fadeMs: v })} />
         )}
         <PToggle label="Long words come in by syllables" checked={s.syllables} onChange={(v) => set({ syllables: v })} />
-        <p className={panelHint}>Every word keeps gliding while it is on screen (sideways, sometimes up or down); Movement 100 % is the reference speed.</p>
+        <p className={panelHint}>Every word its own way: each word drifts in from its own direction and keeps settling into the cluster while the next words come in. Movement sets how far they travel.</p>
         <PToggle label="Blurred echoes at the edges" checked={s.echo} onChange={(v) => set({ echo: v })} />
         {s.echo && (
           <div className="grid grid-cols-2 gap-3">

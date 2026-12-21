@@ -31,6 +31,8 @@ import {
   smoothEntryOffset,
   glideDistance,
   natWordMotions,
+  natConverge,
+  natConvergeLeft,
   syllableDelay,
   syllableSplit,
   type NatLayout,
@@ -180,6 +182,7 @@ function drawCluster(c: ScratchCtx, lay: NatLayout, p: NatPhrase, t: number, u: 
   const motions = motionsFor(lay, s, p.line);
   const slideAmt = s.entry === 'fade' ? 0 : Math.min(2, Math.max(0.35, s.drift / 100));
   const smooth = s.entry !== 'strobe';
+  const converge = s.motion === 'converge';
   c.save();
   c.translate(lay.cx + mo.dx * k, lay.cy + mo.dy * k);
   c.transform(1, 0, mo.shear, 1, 0, 0);
@@ -206,14 +209,27 @@ function drawCluster(c: ScratchCtx, lay: NatLayout, p: NatPhrase, t: number, u: 
     // glide since the word came in + the slide out from behind its edge
     const extent = ((m && m.ux !== 0 ? b.w : b.asc + b.desc) * lay.fit) / k;
     const entry = smooth ? smoothEntryOffset(age, slideAmt) : entryOffset(extent, age, slideAmt);
-    const glide = m ? glideDistance(m.speed, age) : 0;
-    const along = m ? glide + entry : 0;
-    const ox = m ? m.ux * along * toLay : 0;
-    const oy = m ? m.uy * along * toLay : 0;
+    let ox: number;
+    let oy: number;
+    let glide = 0;
+    if (converge) {
+      // v4: its own direction, settling into its spot for as long as the phrase is up
+      const cv = natConverge(s.seed, p.line, mi, b.x + b.w / 2 - lay.bx, b.y - b.asc / 2 - lay.by, s.drift);
+      const left = natConvergeLeft(age, p.end - w.start);
+      // the smooth entry adds a short extra slide along the same path
+      const back = cv.dist * left - (smooth ? entry : 0);
+      ox = -cv.ux * back * toLay;
+      oy = -cv.uy * back * toLay;
+    } else {
+      glide = m ? glideDistance(m.speed, age) : 0;
+      const along = m ? glide + entry : 0;
+      ox = m ? m.ux * along * toLay : 0;
+      oy = m ? m.uy * along * toLay : 0;
+    }
     c.font = `400 ${b.px.toFixed(2)}px ${stack}`;
     // strobe entry: the word slides out from behind an invisible edge (clipped); the smooth entry
     // just eases in with its fade, nothing is cut off
-    const behind = m && !smooth ? -entry * toLay : 0;
+    const behind = m && !smooth && !converge ? -entry * toLay : 0;
     const clip = behind > 0.25 && m;
     if (clip) {
       const gx = m.ux * glide * toLay;

@@ -93,7 +93,15 @@ export const PRIMO_LYRICS: LyricLine[] = [
 export const THUNDER1_GOLD_LYRICS: LyricLine[] = [timed('I let you get too close', [8.6, 8.8, 9.0, 9.2, 9.6], 10.6)];
 export const THUNDER1_AMETHYST_LYRICS: LyricLine[] = [timed('var, var, var,', [9.2, 9.5, 9.8], 10.6)];
 
+// natlusmd v1: reference clip 1000032909's lyric, word starts read off its frames
+export const NAT_LYRICS: LyricLine[] = [
+  timed("Why don't you give me a play", [0.2, 0.45, 0.65, 0.85, 1.2, 1.6, 1.95], 3.4),
+  timed('So we can break it down the Long Beach way', [3.6, 3.8, 4.0, 4.3, 4.5, 4.75, 4.95, 5.15, 5.4, 5.75], 7.0),
+  timed('And if you give me more', [7.3, 7.6, 8.0, 8.4, 8.9, 9.4], 11.8),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'nat') return NAT_LYRICS;
   if (name === 'thunder1') return THUNDER1_LYRICS;
   if (name === 'primo') return PRIMO_LYRICS;
   if (name === 'thunder1-gold') return THUNDER1_GOLD_LYRICS;

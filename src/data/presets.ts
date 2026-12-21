@@ -766,7 +766,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       activeColor: '#DCBE99',
       accentColor: '#DCBE99',
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      natlus: { v: 3 },
+      natlus: { v: 4 },
     },
   },
   {
