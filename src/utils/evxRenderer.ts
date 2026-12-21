@@ -8,6 +8,7 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
+import { finisherDrawText, finisherSymbol, typingFinisherFor } from './wordFinisher';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { formatCanvasFontStack } from './fonts';
 import { newCanvas, scratchCanvas, setLetterSpacing, type ScratchCtx } from './scratchCanvas';
@@ -188,10 +189,12 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
       bb.y1 = Math.max(bb.y1, qy);
     }
   }
-  const draw = (box: { text: string; px: number; x: number; y: number; w: number; asc: number }, start: number, weight = WEIGHT, flick = false) => {
+  const draw = (box: { text: string; px: number; x: number; y: number; w: number; asc: number }, start: number, weight = WEIGHT, flick = false, text = box.text) => {
     const k = all ? 1 : evxWordVis(start, t, s.fadeMs, flick);
     if (k <= 0.003) return;
-    const sp = sprite(box.text, box.px, stack, color, scale, weight);
+    // the sprite is anchored at the word's left edge (sp.ox), so a shorter finisher text ("per-")
+    // sits in the finished word's slot and nothing around it moves
+    const sp = sprite(text, box.px, stack, color, scale, weight);
     if (!sp) return;
     // words land in place at full size (no slide / settle); only the camera moves
     const z = 1;
@@ -239,9 +242,16 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
     }
     c.setTransform(1, 0, 0, 1, 0, 0);
   };
+  // word finisher ("typing"): the word being sung is drawn in syllable steps ("per-" -> "perfect-"
+  // -> "perfection") over its finished layout; the depth-of-field echoes (`all`) keep whole words
+  const fin = all || s.fadeMs > 0 ? null : typingFinisherFor(style);
+  const sym = fin ? finisherSymbol(style) : '';
+  const prep = (x: string) => shownWord(x, style);
   for (const box of lay.boxes) {
     const w = p.words[box.word];
-    if (w) draw(box, w.start, WEIGHT, !all && evxFlickers(s, p.line, box.word));
+    if (!w) continue;
+    const shown = fin ? finisherDrawText(fin, w.text, w.start, w.end, t, prep, sym) : null;
+    draw(box, w.start, WEIGHT, !all && evxFlickers(s, p.line, box.word), shown ?? box.text);
   }
   if (!all && lay.wm && lay.wmWith >= 0 && p.words[lay.wmWith]) draw(lay.wm, p.words[lay.wmWith].start, 400);
   c.globalAlpha = 1;

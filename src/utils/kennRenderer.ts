@@ -6,6 +6,7 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
+import { finisherDrawText, finisherSymbol, typingFinisherFor, type TypingFinisher } from './wordFinisher';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { KENN_GIANT_STACK, KENN_SCRIPT_STACK, KENN_TEXT_STACK } from './fonts';
 import { drawGrain, scratchCanvas, setLetterSpacing, type ScratchCtx } from './scratchCanvas';
@@ -54,6 +55,7 @@ import {
   type KennPlan,
   type KennScene,
   type KennSettings,
+  type KennWord,
 } from './kennStyle';
 
 export interface KennFrameInput {
@@ -259,8 +261,48 @@ function smallWord(text: string, style: LyricStyleConfig): string {
 
 /** A small scene's words as shown: cased, masked, and (v3) the first one in lower case. */
 function sceneWords(sc: Scene, scene: KennScene): string[] {
+  return wordsShown(sc, scene.words);
+}
+
+function wordsShown(sc: Scene, words: KennWord[]): string[] {
   const lower = sc.s.lowerFirst && (sc.style.textCase ?? 'none') === 'none';
-  return scene.words.map((w, i) => smallWord(i === 0 && lower ? lowerFirstWord(w.text) : w.text, sc.style));
+  return words.map((w, i) => smallWord(i === 0 && lower ? lowerFirstWord(w.text) : w.text, sc.style));
+}
+
+/**
+ * Word finisher ("typing") for small text: what each word draws at this frame ("per-" while
+ * "perfection" is being sung), null = the word as laid out. Lines are always measured and placed
+ * with the finished words; only the drawn text changes, from the word's left edge.
+ */
+function finisherShown(sc: Scene, words: KennWord[], upper = false): Array<string | null> {
+  if (!sc.fin) return words.map(() => null);
+  const lower = !upper && sc.s.lowerFirst && (sc.style.textCase ?? 'none') === 'none';
+  return words.map((w, i) => {
+    const prep = (r: string) => {
+      const x = smallWord(i === 0 && lower ? lowerFirstWord(r) : r, sc.style);
+      return upper ? x.toUpperCase() : x;
+    };
+    return finisherDrawText(sc.fin, w.text, w.start, w.end, sc.t, prep, sc.finSym);
+  });
+}
+
+/**
+ * A row of words drawn from x: one string while every word reads as laid out; else the settled
+ * words before the first finishing one as one string, then each word from its own slot in the
+ * finished row (so a word "per-" never pulls the words after it).
+ */
+function drawRow(ink: Ink, full: string[], shown: Array<string | null>, x: number, y: number, trackPx: number, mode: 'fill' | 'stroke' = 'fill'): void {
+  const i0 = shown.findIndex((v, i) => v != null && v !== full[i]);
+  if (i0 < 0) {
+    drawText(ink, full.join(' '), x, y, trackPx, mode);
+    return;
+  }
+  if (i0 > 0) drawText(ink, full.slice(0, i0).join(' '), x, y, trackPx, mode);
+  for (let j = i0; j < full.length; j++) {
+    const at = j > 0 ? x + textWidth(ink, full.slice(0, j).join(' ') + ' ', trackPx) + trackPx : x;
+    const txt = shown[j] ?? full[j];
+    if (txt) drawText(ink, txt, at, y, trackPx, mode);
+  }
 }
 
 // ---- scene drawing -------------------------------------------------------------------------------------
@@ -276,6 +318,9 @@ interface Scene {
   bg: string;
   t: number;
   face: LineFace;
+  /** Word finisher ("typing"), null when off. */
+  fin: TypingFinisher | null;
+  finSym: string;
 }
 
 /** One centred line of words at a given x-height (shrunk to fit `maxW`). Returns font px used. */
@@ -305,7 +350,7 @@ function drawBuild(sc: Scene, scene: KennScene, thin: boolean, xhFrac: number): 
   const w = textWidth(ink, text, track);
   const base = sc.H * KENN_TEXT_CY + (px * (thin ? ONEST_FACE.xh : sc.face.xh)) / 2;
   sc.c.fillStyle = sc.fg;
-  drawText(ink, text, sc.W / 2 - w / 2, base, track);
+  drawRow(ink, all.slice(0, n), finisherShown(sc, scene.words.slice(0, n)), sc.W / 2 - w / 2, base, track);
 }
 
 function drawScatter(sc: Scene, scene: KennScene): void {
@@ -324,7 +369,7 @@ function drawScatter(sc: Scene, scene: KennScene): void {
   for (let k = 0; k < i; k++) x += widths[k] + gap;
   const base = sc.H * KENN_TEXT_CY + (px * sc.face.xh) / 2;
   sc.c.fillStyle = sc.fg;
-  drawText(ink, all[i], x, base, track);
+  drawText(ink, finisherShown(sc, scene.words)[i] ?? all[i], x, base, track);
 }
 
 /** v3 solo: one word at a time, centred, at a steady size for the whole line. */
@@ -339,7 +384,8 @@ function drawSolo(sc: Scene, scene: KennScene): void {
   const w = textWidth(ink, word, track);
   const base = sc.H * KENN_TEXT_CY + (px * sc.face.xh) / 2;
   sc.c.fillStyle = sc.fg;
-  drawText(ink, word, sc.W / 2 - w / 2, base, track);
+  // centred by the finished word; a finisher step is drawn from its left edge
+  drawText(ink, finisherShown(sc, scene.words)[i] ?? word, sc.W / 2 - w / 2, base, track);
 }
 
 let ghostKey = '';
@@ -399,10 +445,15 @@ function drawStack(sc: Scene, scene: KennScene): void {
   const widest = rows.reduce((a, r) => (r.join(' ').length > a.join(' ').length ? r : a), rows[0] ?? []);
   const { ink, px, track } = lineFont(sc, widest, xh, sc.face.heavy, sc.W * 0.94);
   const shown: string[][] = [];
+  const fins: Array<Array<string | null>> = [];
+  const finAll = finisherShown(sc, scene.words);
   let left = n;
+  let first = 0;
   for (const r of rows) {
     if (left <= 0) break;
     shown.push(r.slice(0, left));
+    fins.push(finAll.slice(first, first + Math.min(left, r.length)));
+    first += r.length;
     left -= r.length;
   }
   const cy = sc.H * KENN_TEXT_CY;
@@ -411,12 +462,13 @@ function drawStack(sc: Scene, scene: KennScene): void {
     const text = r.join(' ');
     const w = textWidth(ink, text, track);
     const midY = cy + (i - (shown.length - 1) / 2) * (pitch * (px / (xh / sc.face.xh)));
-    drawText(ink, text, sc.W / 2 - w / 2, midY + (px * sc.face.xh) / 2, track);
+    drawRow(ink, r, fins[i], sc.W / 2 - w / 2, midY + (px * sc.face.xh) / 2, track);
   });
 }
 
 function drawKaraoke(sc: Scene, scene: KennScene): void {
   const all = scene.words.map((w) => smallWord(w.text, sc.style).toUpperCase());
+  const fin = finisherShown(sc, scene.words, true);
   const cur = currentWord(scene, sc.t);
   const cap = KENN_KARA_CAP * sc.u * (sc.s.textSize / 100);
   let px = cap / sc.face.cap;
@@ -450,10 +502,11 @@ function drawKaraoke(sc: Scene, scene: KennScene): void {
     const base = cy + (ri - (rows.length - 1) / 2) * pitch + (px * sc.face.cap) / 2;
     for (const i of r) {
       const ww = textWidth(ink, all[i], track);
+      const txt = fin[i] ?? all[i];
       if (i === cur) {
-        drawText(ink, all[i], x, base, track, 'fill');
-        drawText(ink, all[i], x, base, track, 'stroke');
-      } else drawText(ink, all[i], x, base, track, 'stroke');
+        drawText(ink, txt, x, base, track, 'fill');
+        drawText(ink, txt, x, base, track, 'stroke');
+      } else drawText(ink, txt, x, base, track, 'stroke');
       x += ww + space;
     }
   });
@@ -586,7 +639,7 @@ function drawGiant(sc: Scene, scene: KennScene): void {
     const text = words.join(' ');
     const w = textWidth(ink, text, track);
     c.fillStyle = sc.fg;
-    drawText(ink, text, sc.W / 2 - w / 2, g.cy + (px * sc.face.xh) / 2, track);
+    drawRow(ink, words, finisherShown(sc, scene.companion), sc.W / 2 - w / 2, g.cy + (px * sc.face.xh) / 2, track);
   }
 }
 
@@ -711,6 +764,9 @@ export function renderKennFrame(i: KennFrameInput): void {
   const bg = light ? s.light : s.dark;
   const fg = light ? s.dark : s.light;
   const face = kennLineFace(ctx, style.customFontFamily || '');
+  // word finisher ("typing") on the small lines; the giant words keep their own letter build
+  const fin = typingFinisherFor(style);
+  const finSym = fin ? finisherSymbol(style) : '';
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -732,12 +788,12 @@ export function renderKennFrame(i: KennFrameInput): void {
       c.globalCompositeOperation = 'source-over';
       c.clearRect(0, 0, W, H);
       c.save();
-      drawScene({ c, W, H, u, s, style, fg, bg, t, face }, scene);
+      drawScene({ c, W, H, u, s, style, fg, bg, t, face, fin, finSym }, scene);
       c.restore();
       compositeWobble(ctx, layer.canvas, W, H, u, t, s.wobble);
     } else {
       ctx.save();
-      drawScene({ c: ctx, W, H, u, s, style, fg, bg, t, face }, scene);
+      drawScene({ c: ctx, W, H, u, s, style, fg, bg, t, face, fin, finSym }, scene);
       ctx.restore();
     }
   }

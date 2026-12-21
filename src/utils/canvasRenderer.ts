@@ -23,7 +23,7 @@ import {
 import { sampleWaveformEnergy } from './playbackClock';
 import { renderIlhamFrame } from './ilhamRenderer';
 import { renderRiriFrame } from './ririRenderer';
-import { applyWordFinisher, finisherSlotGlyphs, lineLayoutText } from './wordFinisher';
+import { applyWordFinisher, finisherSlotGlyphs, lineEndFinisherLyrics, lineLayoutText } from './wordFinisher';
 import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
@@ -35,6 +35,7 @@ import { displayChunkMeta, splitDisplayLyrics } from './displayLines';
 import { wordFadeIn } from './wordFade';
 import { renderOurplaylistFrame } from './ourplaylistRenderer';
 import { ourDisplayLines, ourplaylistSettings } from './ourplaylistStyle';
+import { primoSettings } from './primoStyle';
 import { registry as ourClipRegistry } from './ourplaylistMedia';
 import type { Drawable } from './ourplaylistMedia';
 import { renderKennFrame } from './kennRenderer';
@@ -501,7 +502,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       height,
       timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
       mediaTimeSec: currentTimeSec,
-      lyrics: Array.isArray(opts.lyrics) ? opts.lyrics : [],
+      // word finisher: "line-end" marks come in the lyrics, "typing" is drawn by the renderer
+      lyrics: lineEndFinisherLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [], style),
       style,
       durationSec,
       exporting: opts.renderQuality === 'export',
@@ -515,15 +517,19 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   }
 
   if (style.animationStyle === 'kenn-v1' || style.animationStyle === 'natlusmd-v1' || style.animationStyle === 'evxlyrics-v1') {
-    // kenn v1 / natlusmd v1: self-contained two-colour styles (own background, type, overlays).
-    // They lay out whole phrases ahead of time, so they read the display lines as they are (no
-    // word finisher: a word growing letter by letter would shift the planned layouts).
+    // kenn v1 / natlusmd v1 / evxlyrics v1: self-contained two-colour styles (own background, type,
+    // overlays). They lay out whole phrases ahead of time, so they read the display lines as they are.
+    // Word finisher (kenn, evx): the static "line-end" mark comes in the lyrics; "typing" is drawn by
+    // the renderer itself from each word's timing, over the finished word's laid-out slot, so the
+    // planned layouts never shift. natlusmd v1 fades its words in (and has its own syllable reveal),
+    // so it takes no finisher.
+    const displayLines = splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []);
     const input = {
       ctx,
       width,
       height,
       timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+      lyrics: style.animationStyle === 'natlusmd-v1' ? displayLines : lineEndFinisherLyrics(displayLines, style),
       style,
       durationSec,
       exporting: opts.renderQuality === 'export',
@@ -598,7 +604,12 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       width,
       height,
       timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+      // word finisher: "line-end" marks come in the lyrics (not with the 'fade' reveal: words that
+      // fade in take no finisher), "typing" is drawn by the renderer over the finished word's slot
+      lyrics:
+        primoSettings(style).reveal === 'fade'
+          ? splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [])
+          : lineEndFinisherLyrics(splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []), style),
       style,
       backdropPhotos: opts.backdropPhotos ?? null,
       durationSec,

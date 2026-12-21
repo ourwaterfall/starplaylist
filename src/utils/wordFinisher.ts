@@ -242,3 +242,71 @@ export function applyWordFinisher(lyrics: LyricLine[], t: number, style: Pick<Ly
   typingCache.set(lyrics, { key, out });
   return out;
 }
+
+/**
+ * Typing finisher for styles that lay whole phrases out ahead of time (kenn v1, evxlyrics v1,
+ * primo v1, riri v3): they keep laying out the finished word and only change what they DRAW, from
+ * the word's own raw text and timing. Returns null when the style's finisher is not "typing" (the
+ * "line-end" mark is static, so those styles get it in their lyrics, see `lineEndFinisherLyrics`).
+ * Pure function of (word, time): preview and export draw the same text.
+ */
+export type TypingFinisher = (raw: string, start: number, end: number, t: number) => string | null;
+
+const fnCache = new Map<string, TypingFinisher>();
+
+export function typingFinisherFor(style: Pick<LyricStyleConfig, 'finisher'> | null | undefined): TypingFinisher | null {
+  const f = wordFinisherSettings(style);
+  const sym = finisherText(f);
+  if (f.mode !== 'typing' || !sym) return null;
+  const key = sym + (f.keepMark ? '|k' : '|-');
+  const hit = fnCache.get(key);
+  if (hit) return hit;
+  // schedules per word (text + timing), bounded
+  const sched = new Map<string, TypingSchedule | null>();
+  const fn: TypingFinisher = (raw, start, end, t) => {
+    if (!raw || !Number.isFinite(start)) return null;
+    const k = `${raw}\u0000${start}\u0000${end}`;
+    let s = sched.get(k);
+    if (s === undefined) {
+      if (sched.size > 2000) sched.clear();
+      s = typingSchedule(raw, start, Number.isFinite(end) ? end : Number.NaN, sym, f.keepMark);
+      sched.set(k, s);
+    }
+    if (!s) return null;
+    const i = stepAt(s, t);
+    if (i < 0) return null;
+    if (i === s.texts.length - 1 && !f.keepMark) return null;
+    return s.texts[i];
+  };
+  if (fnCache.size > 16) fnCache.clear();
+  fnCache.set(key, fn);
+  return fn;
+}
+
+/**
+ * The word as a pre-laid-out style draws it at `t`: `prep` (the style's own case / profanity mask /
+ * first-word lower case) applied to the finisher's text, or null to draw the laid-out word as it is.
+ * A word whose prepared form no longer starts with the prepared syllables (a masked curse word) is
+ * drawn whole, so a mask is never undone part way.
+ */
+export function finisherDrawText(fin: TypingFinisher | null, raw: string, start: number, end: number, t: number, prep: (s: string) => string, sym: string): string | null {
+  if (!fin) return null;
+  const shown = fin(raw, start, end, t);
+  if (shown == null) return null;
+  const core = sym && shown.endsWith(sym) ? shown.slice(0, shown.length - sym.length) : shown;
+  const full = prep(raw);
+  const head = prep(core);
+  if (!head || !full.startsWith(head)) return null;
+  const out = head + shown.slice(core.length);
+  return out === full ? null : out;
+}
+
+/** The style's finisher symbol (what `finisherDrawText` strips to find the syllables). */
+export function finisherSymbol(style: Pick<LyricStyleConfig, 'finisher'> | null | undefined): string {
+  return finisherText(wordFinisherSettings(style));
+}
+
+/** Lyrics with the static "line-end" mark (the same lyrics when the finisher is off or "typing"). */
+export function lineEndFinisherLyrics(lyrics: LyricLine[], style: Pick<LyricStyleConfig, 'finisher'> | null | undefined): LyricLine[] {
+  return wordFinisherSettings(style).mode === 'line-end' ? applyWordFinisher(lyrics, 0, style) : lyrics;
+}

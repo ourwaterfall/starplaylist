@@ -9,6 +9,7 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
+import { finisherDrawText, finisherSymbol, typingFinisherFor, type TypingFinisher } from './wordFinisher';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { ARIAL_NARROW_STACK, ARIAL_STACK, canvasFontReady } from './fonts';
 import { gifFrameAt, gifFramesFor, previewVideoFor } from './movingBackdrop';
@@ -273,7 +274,22 @@ function layoutFor(ctx: CanvasRenderingContext2D, p: Riri3Phrase, style: LyricSt
   return lay;
 }
 
-function drawWords(ctx: CanvasRenderingContext2D, lay: Layout, count: number, s: Riri3Settings, px: number, cx: number, cy: number, color: string, outline: string): number {
+/** What each word draws: the laid-out text, or the word finisher's step ("per-") in its slot. */
+function drawnTexts(lay: Layout, p: Riri3Phrase, count: number, t: number, style: LyricStyleConfig, fin: TypingFinisher | null): string[] {
+  if (!fin) return lay.texts;
+  const sym = finisherSymbol(style);
+  let out: string[] | null = null;
+  for (let i = 0; i < Math.min(count, p.words.length); i++) {
+    const w = p.words[i];
+    const shown = finisherDrawText(fin, w.text, w.start, w.end ?? Number.NaN, t, (r) => wordText(r, style), sym);
+    if (shown == null) continue;
+    if (!out) out = lay.texts.slice();
+    out[i] = shown;
+  }
+  return out ?? lay.texts;
+}
+
+function drawWords(ctx: CanvasRenderingContext2D, lay: Layout, count: number, s: Riri3Settings, px: number, cx: number, cy: number, color: string, outline: string, texts: string[] = lay.texts): number {
   const pitch = (px * s.lineGap) / 100;
   const capH = px * 0.688;
   const pos = riri3Place(lay.widths, lay.rows, count, lay.space, pitch, capH, cx, cy);
@@ -291,8 +307,9 @@ function drawWords(ctx: CanvasRenderingContext2D, lay: Layout, count: number, s:
     ctx.save();
     ctx.translate(pos[i].x, pos[i].y);
     ctx.scale(xs, 1);
-    if (lw > 0.05) ctx.strokeText(lay.texts[i], 0, 0);
-    ctx.fillText(lay.texts[i], 0, 0);
+    // left-aligned at the finished word's slot: a finisher step ("per-") never moves its neighbours
+    if (lw > 0.05) ctx.strokeText(texts[i], 0, 0);
+    ctx.fillText(texts[i], 0, 0);
     ctx.restore();
     lastBaseline = pos[i].y;
   }
@@ -332,6 +349,8 @@ export function renderRiri3Frame(o: Riri3FrameInput): void {
     const p = plan.phrases[idx];
     const lay = layoutFor(ctx, p, style, s, px, W);
     const count = riri3VisibleCount(p, t);
+    // word finisher ("typing"): rows are laid out with the finished words, only the drawn text changes
+    const texts = drawnTexts(lay, p, count, t, style, typingFinisherFor(style));
     const g = riri3GlitchAt(plan, s, idx, t);
     // entry frame 0: the new text already has the next background's colour (the cut lands a frame later)
     let color = textCol;
@@ -341,19 +360,19 @@ export function renderRiri3Frame(o: Riri3FrameInput): void {
     }
     let lastBaseline = cy;
     if (g.active) {
-      if (g.ghost) drawWords(ctx, lay, count, s, px, cx, cy, color, col.textOnLight);
+      if (g.ghost) drawWords(ctx, lay, count, s, px, cx, cy, color, col.textOnLight, texts);
       ctx.save();
       ctx.translate(cx, cy + RIRI3_GLITCH_DROP * H);
       ctx.scale(g.sx, g.sy);
       ctx.translate(-cx, -cy);
-      drawWords(ctx, lay, count, s, px, cx, cy, color, col.textOnLight);
+      drawWords(ctx, lay, count, s, px, cx, cy, color, col.textOnLight, texts);
       ctx.restore();
     } else {
       // optional one-frame ghost of the previous layout (the reference's cut overlap)
       if (s.ghostFrame && count > 1 && t < p.words[count - 1].start + 1 / RIRI3_FPS) {
-        drawWords(ctx, lay, count - 1, s, px, cx, cy, color, col.textOnLight);
+        drawWords(ctx, lay, count - 1, s, px, cx, cy, color, col.textOnLight, texts);
       }
-      lastBaseline = drawWords(ctx, lay, count, s, px, cx, cy, color, col.textOnLight);
+      lastBaseline = drawWords(ctx, lay, count, s, px, cx, cy, color, col.textOnLight, texts);
       if (riri3WatermarkOn(p, s, t)) {
         const wpx = Math.max(5, 0.036 * Math.min(W, H) * (s.wmSize / 100));
         ctx.font = `400 ${wpx}px ${fontStack(s)}`;

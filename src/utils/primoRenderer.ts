@@ -39,6 +39,7 @@ import { ARIAL_NARROW_STACK, canvasFontReady } from './fonts';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import type { PreparedPhoto } from './photoBackdrop';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
+import { finisherDrawText, finisherSymbol, typingFinisherFor, type TypingFinisher } from './wordFinisher';
 import { smallBlur } from './ririDraw';
 import { getDiscSpecular } from './cdMaterial';
 import { cdDefaultSource } from './cdImage';
@@ -68,7 +69,10 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
 interface PlacedWord {
   text: string;
+  /** The word as written (word finisher). */
+  raw: string;
   start: number;
+  end: number;
   row: number;
   x: number;
 }
@@ -99,7 +103,7 @@ function phraseLayout(ctx: CanvasRenderingContext2D, line: LyricLine, font: stri
     let x = 0;
     idxs.forEach((wi, k) => {
       if (k > 0) x += spaceW;
-      placed[wi] = { text: texts[wi], start: words[wi].start, row: r, x };
+      placed[wi] = { text: texts[wi], raw: words[wi].text, start: words[wi].start, end: words[wi].end, row: r, x };
       x += widths[wi];
     });
   });
@@ -125,6 +129,11 @@ interface TextCtx {
   glow: number;
   /** Frame px per design px (shadowBlur is in frame px). */
   px: number;
+  /** Word finisher ("typing"), null when off. */
+  fin: TypingFinisher | null;
+  finSym: string;
+  /** Profanity mask on (the finisher never undoes a mask). */
+  blur: boolean;
 }
 
 function drawWord(tc: TextCtx, text: string, x: number, y: number) {
@@ -174,6 +183,9 @@ function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; 
     if (a <= 0.004) continue;
     const x = tc.left + w.x + st.offsetEm * em;
     const y = baseOf(w.row);
+    // word finisher ("typing"): the sung word is drawn in syllable steps ("per-" -> "perfect-" ->
+    // "perfection") from its left edge, in the finished word's laid-out slot (rows never re-flow)
+    const text = o.full || !tc.fin ? w.text : finisherDrawText(tc.fin, w.raw, w.start, w.end, t, (r) => (tc.blur && shouldBlurLyricWord(r, true) ? maskCurseWord(r) : r), tc.finSym) ?? w.text;
     // vertical smear while the block slides up (the reference's motion blur on a new row)
     if (vs > 0.02) {
       // copies trailing below (where the block came from) and a few just above: a long streak
@@ -182,7 +194,7 @@ function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; 
         if (i === 0) continue;
         const f = i / n;
         ctx.globalAlpha = a * 0.42 * vs * (1 - Math.abs(f) * 0.5);
-        drawWord(tc, w.text, x, y + f * moving * 1.1);
+        drawWord(tc, text, x, y + f * moving * 1.1);
       }
     }
     // horizontal smear (a landing word, or the whole outgoing block on the swap frame)
@@ -192,9 +204,9 @@ function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; 
       for (let i = n; i >= 1; i--) {
         const f = i / n;
         ctx.globalAlpha = a * 0.32 * hs * (1 - f) ** 1.2;
-        drawWord(tc, w.text, x + f * 0.4 * em * hs, y);
+        drawWord(tc, text, x + f * 0.4 * em * hs, y);
         ctx.globalAlpha = a * 0.2 * o.hSmearAll * (1 - f);
-        if (o.hSmearAll > 0.02) drawWord(tc, w.text, x - f * 0.3 * em * hs, y);
+        if (o.hSmearAll > 0.02) drawWord(tc, text, x - f * 0.3 * em * hs, y);
       }
     }
     const core = a * (vs > 0.02 ? 1 - 0.7 * vs : 1) * (o.hSmearAll > 0.02 ? 0.55 : 1);
@@ -206,14 +218,14 @@ function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; 
       ctx.shadowOffsetY = 0;
       ctx.globalAlpha = core * Math.min(1, tc.glow);
       ctx.shadowBlur = em * 0.5 * tc.glow * tc.px;
-      drawWord(tc, w.text, x, y);
+      drawWord(tc, text, x, y);
       ctx.globalAlpha = core * 0.5 * Math.min(1, tc.glow);
       ctx.shadowBlur = em * 1.2 * tc.glow * tc.px;
-      drawWord(tc, w.text, x, y);
+      drawWord(tc, text, x, y);
       ctx.restore();
     }
     ctx.globalAlpha = core;
-    drawWord(tc, w.text, x, y);
+    drawWord(tc, text, x, y);
   }
   ctx.globalAlpha = 1;
 }
@@ -495,6 +507,10 @@ export function renderPrimoFrame(o: PrimoFrameOptions): void {
       centre: PRIMO_TEXT_CENTRE_Y + lay.textDY,
       glow: ps.textGlow > 0 ? (ps.textGlow / 100) * (0.45 + 0.9 * Math.min(1, glowAmt)) : 0,
       px: lay.s * cam.scale,
+      // words that fade in ('fade' reveal) take no finisher
+      fin: ps.reveal === 'fade' ? null : typingFinisherFor(o.style),
+      finSym: finisherSymbol(o.style),
+      blur: o.style.blurProfanity !== false,
     };
     const lines = Array.isArray(o.lyrics) ? o.lyrics : [];
     const win = findPrimoPhrase(lines, t, ps.holdSec);
