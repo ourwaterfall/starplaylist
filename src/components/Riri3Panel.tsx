@@ -250,27 +250,29 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
 
       {/* ---------------- symbol ---------------- */}
       <Box title="Spinning symbol" testId="riri3-symbol">
-        {tg('symbol', 'Show the planet')}
-        <PColor label="Line colour" value={s.symbolColor} onChange={(v) => set({ symbolColor: v })} />
-        <Grid>
-          {sl('symbolSize', 'Size', '%')}
-          {sl('symbolY', 'Height on screen', '%', 1)}
-          {sl('symbolSpeed', 'Spin speed', '°/s')}
-        </Grid>
-        {tg('symbolClockwise', 'Spin clockwise')}
-        {tg('symbolRise', 'Rise in at the start')}
+        <PToggle label="Show the planet" checked={s.symbol} onChange={(v) => set({ symbol: v })}>
+          <PColor label="Line colour" value={s.symbolColor} onChange={(v) => set({ symbolColor: v })} />
+          <Grid>
+            {sl('symbolSize', 'Size', '%')}
+            {sl('symbolY', 'Height on screen', '%', 1)}
+            {sl('symbolSpeed', 'Spin speed', '°/s')}
+          </Grid>
+          {tg('symbolClockwise', 'Spin clockwise')}
+          {tg('symbolRise', 'Rise in at the start')}
+        </PToggle>
       </Box>
 
       {/* ---------------- watermark ---------------- */}
       <Box title="Watermark" testId="riri3-watermark">
-        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
-        <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="riri v3 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
-        <Grid>
-          {sl('wmEvery', 'Every N lines')}
-          {sl('wmSec', 'Stays for', ' s', 1)}
-          {sl('wmSize', 'Size', '%')}
-        </Grid>
-        <p className={panelHint}>Small, under the lyric, in the lyric colour.</p>
+        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
+          <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="riri v3 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
+          <Grid>
+            {sl('wmEvery', 'Every N lines')}
+            {sl('wmSec', 'Stays for', ' s', 1)}
+            {sl('wmSize', 'Size', '%')}
+          </Grid>
+          <p className={panelHint}>Small, under the lyric, in the lyric colour.</p>
+        </PToggle>
       </Box>
     </div>
   );

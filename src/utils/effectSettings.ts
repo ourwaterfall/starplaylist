@@ -1,0 +1,565 @@
+/**
+ * The settings each effect switch reveals underneath it when it is on (Style tab, "Effects" card).
+ *
+ * Nothing here adds a setting or changes how a video renders: every control reads and writes a
+ * setting the style already saves (same paths as styleEffects.ts: 'topLevelKey', 'nested.key' or
+ * 'nested.sub.key'), with the same ranges the style's own panel uses. Writes go through
+ * styleEffects.writePath, so nested settings are saved as one whole object exactly as the panels
+ * save them, and old saves load unchanged.
+ */
+import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
+import { readPath, writePath, effectsFor, type StyleEffect } from './styleEffects';
+import { DEEP_GLOW_MAX_EXPOSURE, DEEP_GLOW_MAX_RADIUS, DEEP_GLOW_MAX_SMOOTH, DEEP_GLOW_MAX_THRESHOLD } from './deepGlow';
+import { RIDGE_WIDTH_MAX, RIDGE_WIDTH_MIN } from './fractalRidges';
+import { FX_FADE_OUT_MAX } from './ilhamFx';
+import { SYMBOL_OPTIONS } from '../data/presets';
+
+type Style = LyricStyleConfig;
+
+interface Base {
+  path: string;
+  label: string;
+  /** Only shown while this is true (e.g. a sub-setting of another choice). */
+  when?: (s: Style) => boolean;
+}
+export interface SliderSetting extends Base {
+  kind: 'slider';
+  min: number;
+  max: number;
+  step?: number;
+  unit?: string;
+  digits?: number;
+}
+export interface ToggleSetting extends Base {
+  kind: 'toggle';
+}
+export interface SegSetting extends Base {
+  kind: 'seg';
+  options: Array<[string | number, string]>;
+}
+export interface ColorSetting extends Base {
+  kind: 'color';
+}
+export type EffectSetting = SliderSetting | ToggleSetting | SegSetting | ColorSetting;
+
+// ---- builders -------------------------------------------------------------------------------------
+
+const sl = (path: string, label: string, min: number, max: number, unit = '', step?: number, digits?: number): SliderSetting => ({ kind: 'slider', path, label, min, max, unit, step, digits });
+const pct = (path: string, label: string, min = 0, max = 100) => sl(path, label, min, max, '%');
+const tg = (path: string, label: string): ToggleSetting => ({ kind: 'toggle', path, label });
+const seg = (path: string, label: string, options: Array<[string | number, string]>): SegSetting => ({ kind: 'seg', path, label, options });
+const col = (path: string, label: string): ColorSetting => ({ kind: 'color', path, label });
+const when = <T extends EffectSetting>(s: T, w: (st: Style) => boolean): T => ({ ...s, when: w });
+const is = (path: string, v: unknown) => (s: Style) => readPath(s, path) === v;
+const isNot = (path: string, v: unknown) => (s: Style) => readPath(s, path) !== v;
+const truthy = (path: string) => (s: Style) => Boolean(readPath(s, path));
+
+// ---- shared effects -------------------------------------------------------------------------------
+
+const FINISHER: EffectSetting[] = [
+  seg('finisher.mode', 'How', [
+    ['typing', 'By syllable'],
+    ['line-end', 'End of line'],
+  ]),
+  seg('finisher.symbol', 'Symbol', [
+    ['-', '-'],
+    ['~', '~'],
+    ['…', '…'],
+    ['—', '—'],
+  ]),
+  when(tg('finisher.keepMark', 'Keep mark on finished word'), is('finisher.mode', 'typing')),
+];
+
+const DEEP_GLOW: EffectSetting[] = [
+  sl('deepGlow.radius', 'Radius', 0, DEEP_GLOW_MAX_RADIUS, '', 5),
+  sl('deepGlow.exposure', 'Exposure', 0, DEEP_GLOW_MAX_EXPOSURE, '', 0.05, 2),
+  sl('deepGlow.threshold', 'Threshold', 0, DEEP_GLOW_MAX_THRESHOLD),
+  sl('deepGlow.thresholdSmooth', 'Threshold smooth', 0, DEEP_GLOW_MAX_SMOOTH),
+  sl('deepGlow.falloff', 'Falloff', 0, 100),
+  pct('deepGlow.saturation', 'Glow saturation', 0, 200),
+  sl('deepGlow.aspect', 'Streak (aspect)', -100, 100),
+  sl('deepGlow.chromatic', 'Chromatic fringe', 0, 100),
+  tg('deepGlow.repeatEdgePixels', 'Repeat edge pixels'),
+  seg('deepGlow.colorMode', 'Colour', [
+    ['original', 'Original'],
+    ['custom', 'Custom'],
+  ]),
+  when(col('deepGlow.glowColor', 'Glow colour'), is('deepGlow.colorMode', 'custom')),
+];
+
+const WARP: EffectSetting[] = [
+  sl('fractalWarpMagnitude', 'Magnitude', 0, 100),
+  sl('fractalWarpDetail', 'Detail', 10, 400),
+  sl('fractalWarpLacunarity', 'Lacunarity', 100, 400),
+  seg('fractalWarpOctaves', 'Octaves', [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [n, String(n)] as [number, string])),
+  tg('fractalWarpPosXEnabled', 'Position X'),
+  when(sl('fractalWarpPosX', 'Position X', -200, 200), truthy('fractalWarpPosXEnabled')),
+  when(sl('fractalWarpPosXSpeed', 'Position X speed', -300, 300, '', 10), truthy('fractalWarpPosXEnabled')),
+  tg('fractalWarpPosYEnabled', 'Position Y'),
+  when(sl('fractalWarpPosY', 'Position Y', -200, 200), truthy('fractalWarpPosYEnabled')),
+  when(sl('fractalWarpPosYSpeed', 'Position Y speed', -300, 300, '', 10), truthy('fractalWarpPosYEnabled')),
+  tg('fractalWarpParallaxXEnabled', 'Parallax X'),
+  when(sl('fractalWarpParallaxX', 'Parallax X', -200, 200), truthy('fractalWarpParallaxXEnabled')),
+  when(sl('fractalWarpParallaxXSpeed', 'Parallax X speed', 0, 300, '', 10), truthy('fractalWarpParallaxXEnabled')),
+  tg('fractalWarpParallaxYEnabled', 'Parallax Y'),
+  when(sl('fractalWarpParallaxY', 'Parallax Y', -200, 200), truthy('fractalWarpParallaxYEnabled')),
+  when(sl('fractalWarpParallaxYSpeed', 'Parallax Y speed', 0, 300, '', 10), truthy('fractalWarpParallaxYEnabled')),
+  tg('fractalWarpScreenSpace', 'Screen space'),
+];
+
+/** The classic styles' watermark (top-level fields). */
+const WATERMARK: EffectSetting[] = [
+  seg('watermarkMode', 'When', [
+    ['always', 'Always'],
+    ['big', 'Big words'],
+    ['normal', 'Normal'],
+    ['every', 'Every N'],
+    ['random', 'Random'],
+  ]),
+  when(sl('watermarkEveryLines', 'Every', 1, 6, ' lines'), is('watermarkMode', 'every')),
+  sl('watermarkSize', 'Size', 12, 300),
+  pct('watermarkOpacity', 'Opacity', 15, 100),
+  tg('watermarkMotion', 'Smooth slide'),
+  when(pct('watermarkMotionIntensity', 'Slide amount'), truthy('watermarkMotion')),
+];
+
+const RIDGES: EffectSetting[] = [
+  pct('ilhamFx.fractal.opacity', 'Visibility'),
+  sl('ilhamFx.fractal.intensity', 'Highlight', 0.1, 1.5, '', 0.01, 2),
+  sl('ilhamFx.fractal.contrast', 'Sharpness', 0, 100),
+  sl('ilhamFx.fractal.width', 'Line width', RIDGE_WIDTH_MIN, RIDGE_WIDTH_MAX, '', 0.05, 2),
+  sl('ilhamFx.fractal.scale', 'Size', 0.1, 4, '', 0.05, 2),
+  sl('ilhamFx.fractal.evolutionSpeed', 'Evolution speed', -5, 5, '', 0.05, 2),
+  sl('ilhamFx.fractal.angle', 'Angle', -180, 180, '°'),
+  sl('ilhamFx.fractal.stretchX', 'Stretch X', 0.01, 10, '', 0.01, 2),
+  sl('ilhamFx.fractal.stretchY', 'Stretch Y', 0.01, 10, '', 0.01, 2),
+  sl('ilhamFx.fractal.octaves', 'Octaves', 1, 9),
+  sl('ilhamFx.fractal.driftX', 'Drift X (per s)', -50, 50, '', 0.5, 1),
+  sl('ilhamFx.fractal.driftY', 'Drift Y (per s)', -50, 50, '', 0.5, 1),
+  sl('ilhamFx.fractal.seed', 'Seed', 0, 5, '', 0.01, 2),
+];
+
+const FX_GLOW: EffectSetting[] = [sl('ilhamFx.glow', 'Strength', 1, 100), sl('ilhamFx.glowSize', 'Size', 0, 100)];
+const FX_FADE: EffectSetting[] = [sl('ilhamFx.fadeOut', 'Fade length', 0.05, FX_FADE_OUT_MAX, ' s', 0.05, 2)];
+
+/** Shared effect ids that mean the same thing on every style that has them. */
+const SHARED: Record<string, EffectSetting[]> = {
+  finisher: FINISHER,
+  deepGlow: DEEP_GLOW,
+  warp: WARP,
+  watermark: WATERMARK,
+  ridges: RIDGES,
+  fadeOut: FX_FADE,
+};
+
+// ---- per-style ------------------------------------------------------------------------------------
+
+const CLASSIC: Record<string, EffectSetting[]> = {
+  invert: [
+    seg('invertMode', 'Invert', [
+      ['word', 'Per word'],
+      ['line', 'Per line'],
+    ]),
+  ],
+  flash: [pct('blackFlashIntensity', 'Intensity'), pct('blackFlashSpeed', 'Speed', 10, 100)],
+  symbol: [
+    seg(
+      'bottomSymbol',
+      'Symbol',
+      SYMBOL_OPTIONS.filter((o) => o.id !== 'none').map((o) => [o.id, o.label] as [string, string]),
+    ),
+    sl('symbolSize', 'Size', 16, 300, 'px'),
+  ],
+  motionBlur: [
+    pct('boxedNarrowMotionBlur', 'Intensity'),
+    pct('boxedNarrowMotionBlurBlend', 'Blend'),
+    seg('boxedNarrowMotionBlurDirection', 'Direction', [
+      ['backward', 'Back'],
+      ['forward', 'Forward'],
+      ['both', 'Both'],
+    ]),
+    seg('boxedNarrowMotionBlurSamples', 'Samples', [
+      [1, '1'],
+      [2, '2'],
+      [4, '4'],
+      [6, '6'],
+    ]),
+  ],
+};
+
+const FX_COMMON: Record<string, EffectSetting[]> = {
+  glow: FX_GLOW,
+  expand: [sl('ilhamFx.expand', 'Amount', 1, 100)],
+  float: [sl('ilhamFx.float', 'Amount', 1, 100)],
+  particles: [sl('ilhamFx.particles', 'Amount', 1, 100)],
+  seams: [sl('ilhamFx.ridges', 'Amount', 1, 100)],
+  bgMotion: [sl('ilhamFx.bgMotion', 'Amount', 1, 100)],
+  palette: [
+    seg('ilhamFx.colorOrder', 'Order', [
+      ['order', 'In order'],
+      ['random', 'Random'],
+    ]),
+  ],
+  bounce: [sl('ilhamFx.bounce', 'Amount', 1, 100), pct('ilhamFx.speed', 'Speed', 50, 200)],
+  zoom: [sl('ilhamFx.zoom', 'Amount', 1, 100)],
+  warp: [sl('ilhamFx.warp', 'Amount', 1, 100)],
+  hud: [sl('ilhamFx.hud', 'Amount', 1, 100)],
+  whiteFlash: [sl('ilhamFx.invertEvery', 'Every', 1, 12, ' phrases')],
+};
+
+const RIRI: Record<string, EffectSetting[]> = {
+  camera: [pct('riri.cameraMotion', 'Intensity', 1, 200), pct('riri.cameraSpeed', 'Speed', 25, 200)],
+  spin: [
+    sl('riri.spinRpm', 'Speed', 0.05, 20, ' rpm', 0.05, 2),
+    seg('riri.spinDirection', 'Direction', [
+      ['cw', 'Clockwise'],
+      ['ccw', 'Anti-clockwise'],
+    ]),
+  ],
+  ornament: [
+    seg('riri.ornament', 'Ornament', [
+      ['ornate', 'Ornate'],
+      ['sleigh', 'Sleigh'],
+      ['crown', 'Crown'],
+    ]),
+  ],
+  camGlow: [pct('riri.cameraGlow', 'Amount', 1, 100)],
+  textGlow: [pct('riri.textGlow', 'Amount', 1, 100)],
+  motionBlur: [pct('riri.motionBlur', 'Amount', 1, 100)],
+  beatPulse: [pct('riri.beatPulse', 'Amount', 1, 100), sl('riri.beatBpm', 'Beat', 60, 200, ' bpm')],
+  watermark: [
+    seg('riri.wmPlace', 'Where', [
+      ['player', 'By the CD'],
+      ['lyrics', 'On lyrics'],
+      ['both', 'Both'],
+    ]),
+    when(sl('riri.wmEvery', 'Every', 1, 6, ' lines'), isNot('riri.wmPlace', 'player')),
+    when(
+      seg('riri.wmAnim', 'Animation', [
+        ['type', 'Typing'],
+        ['fade', 'Fade'],
+      ]),
+      isNot('riri.wmPlace', 'player'),
+    ),
+    when(tg('watermarkTyping', 'Typing (by the CD)'), isNot('riri.wmPlace', 'lyrics')),
+  ],
+};
+
+const PRIMO: Record<string, EffectSetting[]> = {
+  camera: [pct('primo.camAmount', 'Amount', 0, 300), pct('primo.camSpeed', 'Speed', 25, 300)],
+  spin: [
+    sl('primo.spinRpm', 'Speed', 0.1, 40, ' rpm', 0.1, 1),
+    seg('primo.spinDir', 'Direction', [
+      ['cw', 'Clockwise'],
+      ['ccw', 'Anti-clockwise'],
+    ]),
+  ],
+  motionBlur: [sl('primo.motionBlur', 'Amount', 1, 100)],
+  camGlow: [sl('primo.camGlow', 'Amount', 1, 100)],
+  textGlow: [sl('primo.textGlow', 'Amount', 1, 100)],
+  smear: [sl('primo.hSmear', 'Amount', 1, 100)],
+  slideBlur: [sl('primo.vSmear', 'Amount', 1, 100)],
+  watermark: [
+    seg('primo.wmFont', 'Font', [
+      ['hand', 'Handwriting'],
+      ['narrow', 'Narrow'],
+    ]),
+    pct('primo.wmSize', 'Size', 40, 250),
+    pct('primo.wmOpacity', 'Opacity', 10, 100),
+    col('primo.wmColor', 'Colour'),
+  ],
+};
+
+const THUNDER1: Record<string, EffectSetting[]> = {
+  zoom: [
+    sl('thunder1.zoomMin', 'Smallest', 50, 120, '%', 0.5, 1),
+    sl('thunder1.zoomMax', 'Largest', 50, 150, '%', 0.5, 1),
+    sl('thunder1.zoomPeriod', 'First cycle', 1, 12, 's', 0.1, 1),
+    pct('thunder1.zoomSpeedUp', 'Speed-up'),
+  ],
+  shake: [pct('thunder1.shake', 'Amount', 1, 300), pct('thunder1.shakeSpeed', 'Speed', 25, 300)],
+  textMotion: [pct('thunder1.textMotion', 'Amount', 1, 300)],
+  glow: [pct('thunder1.glow', 'Amount', 1, 250), col('thunder1.glowColor', 'Glow colour')],
+  spin: [
+    sl('thunder1.spinRpm', 'Speed', 0.1, 60, ' rpm', 0.1, 1),
+    seg('thunder1.spinDir', 'Direction', [
+      ['cw', 'Clockwise'],
+      ['ccw', 'Anti-clockwise'],
+    ]),
+  ],
+  sticker: [
+    seg('thunder1.sticker', 'Sticker', [
+      ['label', 'Label'],
+      ['advisory', 'Advisory'],
+    ]),
+  ],
+  watermark: [pct('thunder1.wmSize', 'Size', 40, 250), pct('thunder1.wmOpacity', 'Opacity', 10, 100), col('thunder1.wmColor', 'Colour')],
+  wmGlow: [pct('thunder1.wmGlow', 'Amount', 1, 250)],
+};
+
+const THUNDER2: Record<string, EffectSetting[]> = {
+  slam: [pct('thunder2.slamScale', 'Slam size', 100, 500), sl('thunder2.slamMs', 'Slam time', 0, 800, ' ms', 5)],
+  sway: [pct('thunder2.sway', 'Amount', 1, 300), sl('thunder2.swayPeriod', 'One loop', 0.4, 6, ' s', 0.01, 2)],
+  swayZoom: [pct('thunder2.swayZoom', 'Amount', 1, 300)],
+  drift: [pct('thunder2.drift', 'Amount', 1, 300)],
+  shimmer: [pct('thunder2.shimmer', 'Amount', 1, 200)],
+  watermark: [
+    pct('thunder2.wmSize', 'Size', 40, 300),
+    seg('thunder2.wmSpot', 'Side', [
+      ['both', 'Both'],
+      ['right', 'Right'],
+      ['left', 'Left'],
+    ]),
+    seg('thunder2.wmWhen', 'When', [
+      ['complete', 'Line complete'],
+      ['line', 'Whole line'],
+    ]),
+    pct('thunder2.wmBgChance', 'On the background'),
+  ],
+};
+
+const RIRI3: Record<string, EffectSetting[]> = {
+  glitch: [
+    seg('riri3.glitch', 'When', [
+      ['sections', 'Sections'],
+      ['lines', 'Every line'],
+    ]),
+    pct('riri3.glitchAmount', 'Strength', 0, 200),
+    sl('riri3.glitchFrames', 'Frames', 2, 8),
+    sl('riri3.glitchAfterGapSec', 'Also after a pause of', 0, 10, ' s', 0.1, 1),
+  ],
+  italic: [pct('riri3.italicChance', 'Italic words', 1, 100)],
+  outline: [pct('riri3.outline', 'Dark outline', 1, 300)],
+  planet: [
+    pct('riri3.symbolSize', 'Size', 30, 250),
+    sl('riri3.symbolY', 'Height on screen', 55, 98, '%', 0.5, 1),
+    sl('riri3.symbolSpeed', 'Spin speed', 0, 360, '°/s'),
+    tg('riri3.symbolClockwise', 'Spin clockwise'),
+    col('riri3.symbolColor', 'Colour'),
+  ],
+  watermark: [sl('riri3.wmEvery', 'Every N lines', 0, 12), sl('riri3.wmSec', 'Stays for', 0.2, 4, ' s', 0.1, 1), pct('riri3.wmSize', 'Size', 40, 250)],
+};
+
+const OURPLAYLIST: Record<string, EffectSetting[]> = {
+  flash: [
+    tg('ourplaylist.firstLinePlain', 'First line plain'),
+    col('ourplaylist.flashColor', 'Flash colour'),
+    pct('ourplaylist.flashOpacity', 'Flash opacity'),
+    col('ourplaylist.flashWordColor', 'Word colour'),
+    pct('ourplaylist.flashWordOpacity', 'Word opacity'),
+    sl('ourplaylist.flashMs', 'Length', 17, 600, 'ms', 0.1, 1),
+    sl('ourplaylist.flashTailMs', 'Big word after', 0, 300, 'ms', 0.1, 1),
+    pct('ourplaylist.flashWordSize', 'Big word size', 30, 150),
+    pct('ourplaylist.flashTracking', 'Big letter spacing', 0, 60),
+  ],
+  blackFlash: [
+    seg('ourplaylist.blackWhere', 'Where', [
+      ['lines', 'Between lines'],
+      ['end', 'At the end'],
+      ['both', 'Both'],
+    ]),
+    when(sl('ourplaylist.blackMs', 'Length', 17, 500, 'ms'), isNot('ourplaylist.blackWhere', 'end')),
+    when(pct('ourplaylist.blackIntensity', 'Darkness'), isNot('ourplaylist.blackWhere', 'end')),
+  ],
+  glow: [sl('ourplaylist.glowRadius', 'Radius', 0, 80), pct('ourplaylist.glowIntensity', 'Intensity'), col('ourplaylist.glowColor', 'Colour')],
+  grow: [pct('ourplaylist.lastWordGrow', 'Amount', 1, 100)],
+  pop: [pct('ourplaylist.popAmount', 'Pop size', 1, 40), sl('ourplaylist.popMs', 'Pop settle', 30, 600, 'ms', 10)],
+  ghost: [sl('ourplaylist.ghostMs', 'Overlap', 1, 150, 'ms')],
+  invert: [pct('ourplaylist.invert', 'Amount', 1, 100)],
+  blur: [sl('ourplaylist.bgBlur', 'Blur', 0.5, 10, '', 0.5, 1)],
+  vignette: [pct('ourplaylist.vignette', 'Amount', 1, 100)],
+  endFade: [sl('ourplaylist.endFadeSec', 'Length', 0.05, 3, 's', 0.05, 2)],
+};
+
+const OURPLAYLIST2: Record<string, EffectSetting[]> = {
+  flicker: [pct('ourplaylist2.flicker', 'Amount', 1, 300)],
+  star: [
+    pct('ourplaylist2.symbolSize', 'Size', 30, 300),
+    sl('ourplaylist2.symbolPoints', 'Points', 4, 12),
+    pct('ourplaylist2.symbolDistance', 'Distance below', 30, 150),
+  ],
+  starSpin: [sl('ourplaylist2.symbolSpin', 'Spin (negative = other way)', -360, 360, '°/s')],
+  grunge: [pct('ourplaylist2.grunge', 'Amount', 1, 200)],
+  grain: [pct('ourplaylist2.grain', 'Amount', 1, 100)],
+  watermark: [
+    sl('ourplaylist2.wmEvery', 'On every Nth line', 0, 8),
+    pct('ourplaylist2.wmSize', 'Size', 40, 250),
+    seg('ourplaylist2.wmPlace', 'Where', [
+      ['jump', 'Jumps'],
+      ['right', 'Right'],
+      ['centre', 'Centre'],
+      ['left', 'Left'],
+    ]),
+  ],
+};
+
+const KENN: Record<string, EffectSetting[]> = {
+  split: [pct('kenn.splitChance', 'Split chance')],
+  circle: [pct('kenn.circleChance', 'Circle chance')],
+  squeeze: [pct('kenn.squeezeChance', 'Squeeze chance')],
+  script: [pct('kenn.scriptChance', 'Script chance'), col('kenn.scriptColor', 'Script colour')],
+  ghost: [pct('kenn.ghostChance', 'Ghost lines'), pct('kenn.ghostAlpha', 'Ghost strength', 0, 60)],
+  wobble: [pct('kenn.wobble', 'Amount', 1, 100)],
+  grain: [pct('kenn.grain', 'Amount', 1, 100)],
+  watermark: [
+    seg('kenn.wmMode', 'When', [
+      ['giant', 'Giant words'],
+      ['always', 'Always'],
+    ]),
+    pct('kenn.wmSize', 'Size', 40, 250),
+  ],
+};
+
+const NATLUS: Record<string, EffectSetting[]> = {
+  echo: [pct('natlus.echoBlur', 'Echo blur', 0, 300), pct('natlus.echoStrength', 'Echo strength')],
+  drift: [pct('natlus.drift', 'Amount', 1, 300)],
+  lean: [pct('natlus.lean', 'Amount', 1, 100)],
+  fadeIn: [sl('natlus.fadeMs', 'Fade in', 1, 1500, ' ms')],
+  fadeOut: [sl('natlus.outMs', 'Fade out', 1, 1500, ' ms')],
+  flicker: [pct('natlus.flicker', 'Amount', 1, 100)],
+  grain: [pct('natlus.grain', 'Amount', 1, 100)],
+  dots: [sl('natlus.gapMin', 'Shortest gap', 0.3, 10, ' s', 0.1, 1), sl('natlus.gapFlipSec', 'Flip every', 0, 10, ' s', 0.05, 2)],
+  watermark: [pct('natlus.wmChance', 'On phrases'), pct('natlus.wmSize', 'Size', 40, 250)],
+};
+
+const EVX: Record<string, EffectSetting[]> = {
+  tilt: [
+    pct('evx.tilt', 'Amount', 1, 250),
+    seg('evx.tiltEvery', 'Tilt every', [
+      [1, 'Every line'],
+      [2, '2'],
+      [3, '3'],
+      [4, '4'],
+      [5, '5'],
+      [6, '6'],
+    ]),
+    sl('evx.tiltSec', 'Tilt time (max)', 0.3, 6, ' s', 0.1, 1),
+    seg('evx.tiltSide', 'Side', [
+      ['alternate', 'Alternate'],
+      ['right', 'Right'],
+      ['left', 'Left'],
+    ]),
+  ],
+  camera: [
+    pct('evx.camera', 'Amount', 1, 200),
+    seg('evx.cameraMode', 'Move', [
+      ['smooth', 'Smooth'],
+      ['instant', 'Instant'],
+      ['still', 'Still'],
+    ]),
+  ],
+  pushIn: [pct('evx.pushIn', 'Amount', 1, 100)],
+  flicker: [pct('evx.flickerChance', 'Flicker on later words')],
+  echo: [pct('evx.echoBlur', 'Echo blur', 0, 300), pct('evx.echoStrength', 'Echo strength')],
+  vignette: [pct('evx.vignette', 'Amount', 1, 100)],
+  fadeIn: [sl('evx.fadeMs', 'Fade in', 1, 1000, ' ms')],
+  midFlip: [sl('evx.midFlipSec', 'Flip every', 0.05, 10, ' s', 0.05, 2)],
+  dots: [sl('evx.gapMin', 'Shortest gap', 0.3, 10, ' s', 0.1, 1), sl('evx.gapFlipSec', 'Flip every', 0, 10, ' s', 0.05, 2)],
+  watermark: [pct('evx.wmChance', 'On phrases'), pct('evx.wmSize', 'Size', 40, 250)],
+};
+
+const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSetting[]>>> = {
+  'kinetic-flip': CLASSIC,
+  editorial: CLASSIC,
+  'boxed-narrow': CLASSIC,
+  'ilham-v1': FX_COMMON,
+  'ilham-v1-glow': FX_COMMON,
+  'riri-v2': FX_COMMON,
+  'ilham-v2': FX_COMMON,
+  'riri-v1': RIRI,
+  'primo-v1': PRIMO,
+  'thunderclouds-v1': THUNDER1,
+  'thunderclouds-v2': THUNDER2,
+  'riri-v3': RIRI3,
+  'ourplaylist-v1': OURPLAYLIST,
+  'ourplaylist-v2': OURPLAYLIST2,
+  'kenn-v1': KENN,
+  'natlusmd-v1': NATLUS,
+  'evxlyrics-v1': EVX,
+};
+
+/**
+ * Effects whose switch is the whole effect: the style saves nothing else for them (listed so the
+ * tests can tell a deliberate gap from a forgotten one).
+ */
+export const NO_SETTINGS = new Set<string>([
+  'kinetic-flip:sheen',
+  'editorial:sheen',
+  'boxed-narrow:sheen',
+  'kinetic-flip:symbolMotion',
+  'editorial:symbolMotion',
+  'boxed-narrow:symbolMotion',
+  'kinetic-flip:wmTyping',
+  'editorial:wmTyping',
+  'boxed-narrow:wmTyping',
+  'ilham-v1:wmTyping',
+  'ilham-v1-glow:wmTyping',
+  'riri-v2:wmTyping',
+  'ilham-v2:wmTyping',
+  'ourplaylist-v1:wmTyping',
+  'riri-v1:intro',
+  'primo-v1:recentre',
+  'primo-v1:mono',
+  'primo-v1:screws',
+  'thunderclouds-v1:mono',
+  'thunderclouds-v2:flipOnText',
+  'thunderclouds-v2:videoMono',
+  'riri-v3:flipOnWords',
+  'ourplaylist-v2:flipOnWords',
+  'primo-v1:sticker',
+  'primo-v1:intro',
+  'thunderclouds-v1:intro',
+  'thunderclouds-v1:outro',
+  'thunderclouds-v2:wmOnDark',
+  'riri-v3:flicker',
+  'riri-v3:ghostFrame',
+  'riri-v3:planetRise',
+  'ourplaylist-v2:endFade',
+  'ourplaylist-v2:wmDashes',
+  'kenn-v1:echo',
+  'kenn-v1:build',
+  'kenn-v1:outline',
+  'natlusmd-v1:syllables',
+  'evxlyrics-v1:wmFlicker',
+]);
+
+/** Every setting an effect reveals when on (empty when the switch is the whole effect). */
+export function effectSettingsFor(styleId: LyricAnimationStyle | string | undefined, effectId: string): EffectSetting[] {
+  if (!styleId) return [];
+  const own = PER_STYLE[styleId as LyricAnimationStyle]?.[effectId];
+  if (own) return own;
+  if (NO_SETTINGS.has(`${styleId}:${effectId}`)) return [];
+  return SHARED[effectId] ?? [];
+}
+
+/** The settings visible right now (each `when` checked against the current style). */
+export function visibleEffectSettings(style: Style, effect: StyleEffect): EffectSetting[] {
+  return effectSettingsFor(style.animationStyle, effect.id).filter((s) => !s.when || s.when(style));
+}
+
+/**
+ * A slider that also drives the effect's own on / off value and starts at the "off" value starts one
+ * step above it instead, so dragging it cannot collapse the section under the user's thumb.
+ */
+export function sliderBounds(effect: StyleEffect, s: SliderSetting): { min: number; max: number } {
+  const part = effect.parts.find((p) => p.path === s.path);
+  if (part && typeof part.off === 'number' && s.min === part.off) return { min: part.off + (s.step ?? 1), max: s.max };
+  return { min: s.min, max: s.max };
+}
+
+/** The value a control shows (numbers clamped into the slider's range). */
+export function settingValue(style: Style, s: EffectSetting): unknown {
+  return readPath(style, s.path);
+}
+
+/** The onUpdateStyle patch that sets one revealed setting (only the changed top-level field). */
+export function settingPatch(style: Style, path: string, value: unknown): Partial<Style> {
+  const next = writePath(style, path, value);
+  const head = path.split('.')[0];
+  return { [head]: (next as unknown as Record<string, unknown>)[head] } as Partial<Style>;
+}
+
+/** Every (style, effect) pair that has a switch, for tests and the audit list. */
+export function allEffectPairs(): Array<{ styleId: LyricAnimationStyle; effect: StyleEffect }> {
+  return (Object.keys(PER_STYLE) as LyricAnimationStyle[]).flatMap((styleId) => effectsFor(styleId).map((effect) => ({ styleId, effect })));
+}

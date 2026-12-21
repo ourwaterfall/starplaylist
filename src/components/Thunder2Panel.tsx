@@ -262,15 +262,12 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
             onChange={(v) => set({ reveal: v })}
           />
         </div>
-        <PToggle label="First word slams in big" checked={s.slam} onChange={(v) => set({ slam: v })} />
-        {s.slam && (
-          <PAdvanced>
-            <div className="grid grid-cols-2 gap-3">
-              <PSlider label="Slam size" value={s.slamScale} min={100} max={500} unit="%" onChange={(v) => set({ slamScale: v })} />
-              <PSlider label="Slam time" value={s.slamMs} min={0} max={800} step={5} unit=" ms" onChange={(v) => set({ slamMs: v })} />
-            </div>
-          </PAdvanced>
-        )}
+        <PToggle label="First word slams in big" checked={s.slam} onChange={(v) => set({ slam: v })}>
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Slam size" value={s.slamScale} min={100} max={500} unit="%" onChange={(v) => set({ slamScale: v })} />
+            <PSlider label="Slam time" value={s.slamMs} min={0} max={800} step={5} unit=" ms" onChange={(v) => set({ slamMs: v })} />
+          </div>
+        </PToggle>
         <div className="space-y-1">
           <span className="text-[11px] text-[var(--text-muted)] block">Text colour</span>
           <PSeg<T2ColorMode>
@@ -313,7 +310,7 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
 
       <div className={panelBox}>
         <h3 className={panelH3}>Watermark</h3>
-        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
+        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="thunderclouds v2 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <div className="space-y-1">
           <span className="text-[11px] text-[var(--text-muted)] block">Where by the words</span>
@@ -346,6 +343,7 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
         </div>
         <PToggle label="Also on the black flips" checked={s.wmOnDark} onChange={(v) => set({ wmOnDark: v })} />
         <p className={panelHint}>A random side (or a random spot on the background) for each line; it moves with the words and takes their colour.</p>
+        </PToggle>
       </div>
 
       <div className={panelBox}>

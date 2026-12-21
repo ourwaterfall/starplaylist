@@ -275,8 +275,7 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
       {/* ---- Motion ---- */}
       <div className={panelBox}>
         <Head title="Motion" keys={['zoom', 'zoomMin', 'zoomMax', 'zoomPeriod', 'zoomSpeedUp', 'shake', 'shakeSpeed', 'textMotion']} />
-        <PToggle label="Case zooms in and out" checked={s.zoom} onChange={(v) => set({ zoom: v })} />
-        {s.zoom && (
+        <PToggle label="Case zooms in and out" checked={s.zoom} onChange={(v) => set({ zoom: v })}>
           <>
             <p className={panelHint}>Measured: 87.5 % to 103 %, the first cycle about 5 s, each one a bit faster.</p>
             <PAdvanced label="Zoom fine-tuning">
@@ -290,7 +289,7 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
               </Row>
             </PAdvanced>
           </>
-        )}
+        </PToggle>
         <PSlider label="Lyric motion" value={s.textMotion} min={0} max={300} unit="%" onChange={(v) => set({ textMotion: v })} />
         <Row>
           <PSlider label="Hand shake" value={s.shake} min={0} max={300} unit="%" onChange={(v) => set({ shake: v })} />
@@ -374,7 +373,7 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
       <div className={panelBox}>
         <Head title="Watermark" keys={['wmSize', 'wmOpacity', 'wmColor', 'wmGlow']} />
         <p className={panelHint}>Your handle, handwritten under the CD case.</p>
-        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
+        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="thunderclouds watermark text" maxLength={40} onChange={(v) => set({ wmText: v })} />
         <Row>
           <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
@@ -384,6 +383,7 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
           <PColor label="Colour" value={s.wmColor} onChange={(v) => set({ wmColor: v })} />
           <PSlider label="Glow" value={s.wmGlow} min={0} max={250} unit="%" onChange={(v) => set({ wmGlow: v })} />
         </Row>
+        </PToggle>
       </div>
 
       {/* ---- Intro ---- */}
