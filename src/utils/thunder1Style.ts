@@ -23,6 +23,8 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { THUNDER1_SHAKE_FPS, THUNDER1_SHAKE_X, THUNDER1_SHAKE_Y } from '../data/thunder1Camera';
+import { ARIAL_NARROW_STACK } from './fonts';
+import { sanitizeClips, type OurClip } from './ourplaylistStyle';
 
 // ---- Settings ------------------------------------------------------------------------------------
 
@@ -30,7 +32,8 @@ export type Thunder1Case = 'smoke' | 'chrome' | 'outline' | 'gold' | 'amethyst' 
 export type Thunder1Sticker = 'label' | 'advisory' | 'none';
 export type Thunder1Font = 'cond' | 'brush' | 'round';
 export type Thunder1Align = 'left' | 'center';
-export type Thunder1Bg = 'video' | 'road' | 'solid';
+/** 'video' = the user's own background (uploaded clip / photo, else the imported video, else black). */
+export type Thunder1Bg = 'video' | 'solid';
 export type Thunder1SpinDir = 'cw' | 'ccw';
 export type Thunder1Look = 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7';
 
@@ -91,8 +94,12 @@ export interface Thunder1Settings {
   /** Shake amount / speed, percent (100 = reference). */
   shake: number;
   shakeSpeed: number;
+  /** Text motion, percent (100 = reference): the lyrics breathe with the case zoom and drift. */
+  textMotion: number;
   // background
   bgMode: Thunder1Bg;
+  /** The user's own background (one video or photo, stored on the device). */
+  clips: OurClip[];
   /** Video brightness / colour, percent. */
   bgBrightness: number;
   bgSaturation: number;
@@ -146,7 +153,9 @@ export const THUNDER1_DEFAULTS: Thunder1Settings = {
   zoomSpeedUp: 65,
   shake: 100,
   shakeSpeed: 100,
+  textMotion: 100,
   bgMode: 'video',
+  clips: [],
   bgBrightness: 100,
   bgSaturation: 35,
   bgTint: '#5A7BB8',
@@ -205,6 +214,9 @@ function pick<T extends string>(v: unknown, opts: readonly T[], d: T): T {
   return typeof v === 'string' && (opts as readonly string[]).includes(v) ? (v as T) : d;
 }
 
+/** Own backgrounds kept at once (the first one shows). */
+export const THUNDER1_MAX_BG = 1;
+
 export const THUNDER1_CASES: readonly Thunder1Case[] = ['smoke', 'chrome', 'outline', 'gold', 'amethyst', 'frost'];
 
 /** Normalised settings (every field present and in range) from any saved / partial object. */
@@ -249,7 +261,10 @@ export function normalizeThunder1(raw: unknown): Thunder1Settings {
     zoomSpeedUp: num(r.zoomSpeedUp, d.zoomSpeedUp, 0, 100),
     shake: num(r.shake, d.shake, 0, 300),
     shakeSpeed: num(r.shakeSpeed, d.shakeSpeed, 25, 300),
-    bgMode: pick(r.bgMode, ['video', 'road', 'solid'] as const, d.bgMode),
+    textMotion: num(r.textMotion, d.textMotion, 0, 300),
+    // the built-in night road is gone: old 'road' projects read as the user's own background
+    bgMode: pick(r.bgMode, ['video', 'solid'] as const, d.bgMode),
+    clips: sanitizeClips(r.clips).slice(0, THUNDER1_MAX_BG),
     bgBrightness: num(r.bgBrightness, d.bgBrightness, 20, 300),
     bgSaturation: num(r.bgSaturation, d.bgSaturation, 0, 150),
     bgTint: hex(r.bgTint, d.bgTint),
@@ -275,17 +290,30 @@ export function applyThunder1Look(s: Thunder1Settings, look: Thunder1Look): Thun
 
 // ---- Fonts ---------------------------------------------------------------------------------------
 
-/** Canvas font stacks (bundled families first, see index.css / public/fonts/README-fonts.md). */
-export const THUNDER1_FONT_STACKS: Record<Thunder1Font, { stack: string; weight: number; style: 'italic' | 'normal' }> = {
-  cond: { stack: '"Thunder1 Cond", "Roboto Condensed", "Arial Narrow", sans-serif', weight: 400, style: 'italic' },
-  brush: { stack: '"Thunder1 Brush", "Merienda", "Segoe Print", cursive', weight: 700, style: 'normal' },
-  round: { stack: '"Thunder1 Round", "Plus Jakarta Sans", "Poppins", "Montserrat", sans-serif', weight: 700, style: 'normal' },
+/**
+ * Lyric faces: Arial Narrow in every look (the device's own copy when installed; it is a commercial
+ * Monotype font and is never bundled), else the bundled metric-compatible Liberation Sans Narrow.
+ * The references' slant is drawn as a shear (`skew`, tan of the slant: Arial Narrow Italic leans
+ * ~11 deg) over the upright face, so it looks the same whether or not an italic file exists.
+ *  - cond: regular, slanted (clips 40, 41, 44, 45);
+ *  - brush: bold, slanted (clip 42);
+ *  - round: bold, upright (clip 43).
+ */
+export const THUNDER1_FONT_STACKS: Record<Thunder1Font, { stack: string; weight: number; skew: number; label: string }> = {
+  cond: { stack: ARIAL_NARROW_STACK, weight: 400, skew: 0.19, label: 'Narrow italic' },
+  brush: { stack: ARIAL_NARROW_STACK, weight: 700, skew: 0.19, label: 'Narrow bold italic' },
+  round: { stack: ARIAL_NARROW_STACK, weight: 700, skew: 0, label: 'Narrow bold' },
 };
 export const THUNDER1_HAND_STACK = '"Thunder1 Hand", "Sacramento", "Segoe Script", cursive';
 
 export function thunder1Font(font: Thunder1Font, px: number): string {
   const f = THUNDER1_FONT_STACKS[font];
-  return `${f.style === 'italic' ? 'italic ' : ''}${f.weight} ${Math.round(px * 100) / 100}px ${f.stack}`;
+  return `${f.weight} ${Math.round(px * 100) / 100}px ${f.stack}`;
+}
+
+/** Horizontal shear of the lyric face (x += -skew * y), 0 = upright. */
+export function thunder1FontSkew(font: Thunder1Font): number {
+  return THUNDER1_FONT_STACKS[font].skew;
 }
 
 // ---- Design geometry (design px, 1920 x 1080, at the zoom's 1.0 pose) ---------------------------
@@ -421,6 +449,12 @@ export function thunder1Zoom(t: number, ps: Thunder1Settings = THUNDER1_DEFAULTS
   return (ps.zoomMin + (ps.zoomMax - ps.zoomMin) * tri) / 100;
 }
 
+/**
+ * Re-measured Dec 2026 (ECC fit of the case, clips 40 / 41): the case wanders +-9 px at 720 p, i.e.
+ * +-13 design px; the stored table (+-9 design px) under-shot it by ~1.4x.
+ */
+export const THUNDER1_SHAKE_GAIN = 1.4;
+
 /** Hand-held shake at time t, design px (looped measured table, linear between samples). */
 export function thunder1Shake(t: number, ps: Thunder1Settings = THUNDER1_DEFAULTS): { dx: number; dy: number } {
   if (ps.shake <= 0 || !Number.isFinite(t)) return { dx: 0, dy: 0 };
@@ -430,10 +464,29 @@ export function thunder1Shake(t: number, ps: Thunder1Settings = THUNDER1_DEFAULT
   const i = Math.floor(f);
   const u = f - i;
   const j = (i + 1) % n;
-  const a = ps.shake / 100;
+  const a = (ps.shake / 100) * THUNDER1_SHAKE_GAIN;
   return {
     dx: (THUNDER1_SHAKE_X[i] * (1 - u) + THUNDER1_SHAKE_X[j] * u) * a,
     dy: (THUNDER1_SHAKE_Y[i] * (1 - u) + THUNDER1_SHAKE_Y[j] * u) * a,
+  };
+}
+
+/**
+ * Lyric motion on top of the shared shake (measured on clip 41, a held phrase at 6.2-7.2 s: the
+ * words scale by ~2 % per second while the case zooms ~6 % per second, and drift ~25 design px in a
+ * second): the lyric block breathes with a third of the case zoom about its own centre and floats
+ * on a slow Lissajous drift. `textMotion` scales both (0 = rows stay put apart from the shake).
+ */
+export const THUNDER1_TEXT_ZOOM_FOLLOW = 0.33;
+export function thunder1TextMotion(t: number, ps: Thunder1Settings = THUNDER1_DEFAULTS): { k: number; dx: number; dy: number } {
+  const m = ps.textMotion / 100;
+  if (!(m > 0) || !Number.isFinite(t)) return { k: 1, dx: 0, dy: 0 };
+  const z = thunder1Zoom(t, ps);
+  const mid = (ps.zoomMin + ps.zoomMax) / 200;
+  return {
+    k: 1 + (z - mid) * THUNDER1_TEXT_ZOOM_FOLLOW * m,
+    dx: (13 * Math.sin((2 * Math.PI * t) / 3.4 + 0.7) + 5 * Math.sin((2 * Math.PI * t) / 1.7)) * m,
+    dy: (8 * Math.sin((2 * Math.PI * t) / 2.6 + 2.1) + 3 * Math.sin((2 * Math.PI * t) / 1.3 + 0.4)) * m,
   };
 }
 

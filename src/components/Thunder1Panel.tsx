@@ -1,7 +1,7 @@
 /**
  * thunderclouds v1 settings (Style tab). Every knob lives in `style.thunder1` (one Firestore field);
- * the CD picture is the style's first background photo, the background is the imported video (or
- * a built-in night road). Laid out for a 360 px phone. Loaded on demand (React.lazy) with the style.
+ * the CD picture is the style's first background photo, the background is the user's own upload
+ * (or the imported video; black until there is one). Laid out for a 360 px phone. Loaded on demand (React.lazy) with the style.
  */
 import React from 'react';
 import { RefreshCw, Trash2, Upload } from 'lucide-react';
@@ -20,6 +20,7 @@ import {
   type Thunder1SpinDir,
   type Thunder1Sticker,
 } from '../utils/thunder1Style';
+import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
 
 interface Props {
@@ -63,6 +64,28 @@ function ChoiceGrid<T extends string>(p: { label: string; value: T; options: Arr
 export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thumb, photosPreparing = 0, onAddPhotos, onRemovePhoto }) => {
   const s = thunder1Settings(style);
   const set = (patch: Partial<Thunder1Settings>) => onUpdateStyle({ thunder1: { ...s, ...patch } });
+  // the upload finishes later: patch the LATEST settings
+  const styleRef = React.useRef(style);
+  styleRef.current = style;
+  const [bgBusy, setBgBusy] = React.useState('');
+  const [bgError, setBgError] = React.useState('');
+  React.useEffect(() => {
+    registry.sync(s.clips);
+  }, [s.clips]);
+  const onBgFile = async (f: File) => {
+    setBgError('');
+    setBgBusy(`Adding ${f.name}`);
+    try {
+      const clip = await ingestClipFile(f, (p) => setBgBusy(`Shrinking ${f.name} for phones… ${Math.round(p * 100)}%`));
+      const cur = thunder1Settings(styleRef.current);
+      const old = cur.clips[0];
+      onUpdateStyle({ thunder1: { ...cur, bgMode: 'video', clips: [clip] } });
+      if (old && old.id !== clip.id) void deleteClipAsset(old.id).catch(() => undefined);
+    } catch (e) {
+      setBgError(e instanceof Error ? e.message : 'That file could not be added.');
+    }
+    setBgBusy('');
+  };
   const resetGroup = (keys: Array<keyof Thunder1Settings>) => {
     const patch: Partial<Thunder1Settings> = {};
     const base = applyThunder1Look(THUNDER1_DEFAULTS, s.look);
@@ -154,12 +177,13 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
             label="Lyric font"
             value={s.font}
             options={[
-              ['cond', 'Condensed italic'],
-              ['brush', 'Brush'],
-              ['round', 'Rounded bold'],
+              ['cond', 'Italic'],
+              ['brush', 'Bold italic'],
+              ['round', 'Bold'],
             ]}
             onChange={(v) => set({ font: v })}
           />
+          <p className={panelHint}>Arial Narrow (the free look-alike Liberation Sans Narrow on devices without it).</p>
         </div>
         <Row>
           <PColor label="Text colour" value={s.textColor} onChange={(v) => set({ textColor: v })} />
@@ -274,7 +298,7 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
 
       {/* ---- Motion ---- */}
       <div className={panelBox}>
-        <Head title="Motion" keys={['zoom', 'zoomMin', 'zoomMax', 'zoomPeriod', 'zoomSpeedUp', 'shake', 'shakeSpeed']} />
+        <Head title="Motion" keys={['zoom', 'zoomMin', 'zoomMax', 'zoomPeriod', 'zoomSpeedUp', 'shake', 'shakeSpeed', 'textMotion']} />
         <PToggle label="Case zooms in and out" checked={s.zoom} onChange={(v) => set({ zoom: v })} />
         {s.zoom && (
           <>
@@ -289,13 +313,14 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
             </Row>
           </>
         )}
+        <PSlider label="Lyric motion" value={s.textMotion} min={0} max={300} unit="%" onChange={(v) => set({ textMotion: v })} />
         <Row>
           <PSlider label="Hand shake" value={s.shake} min={0} max={300} unit="%" onChange={(v) => set({ shake: v })} />
           <PSlider label="Shake speed" value={s.shakeSpeed} min={25} max={300} unit="%" onChange={(v) => set({ shakeSpeed: v })} />
         </Row>
       </div>
 
-      {/* ---- Background ---- */}
+      {/* ---- Background (the user's own; there is no built-in one) ---- */}
       <div className={panelBox}>
         <Head title="Background" keys={['bgMode', 'bgBrightness', 'bgSaturation', 'bgTint', 'bgColor']} />
         <div className="space-y-1">
@@ -304,20 +329,56 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
             label="Background"
             value={s.bgMode}
             options={[
-              ['video', 'My video'],
-              ['road', 'Night road'],
+              ['video', 'My background'],
               ['solid', 'Colour'],
             ]}
             onChange={(v) => set({ bgMode: v })}
           />
         </div>
-        <p className={panelHint}>
-          {s.bgMode === 'video'
-            ? 'The video you imported plays behind, graded dark navy like the reference. Without one, a built-in night road shows.'
-            : s.bgMode === 'road'
-              ? 'A built-in dark night road.'
-              : 'A flat colour.'}
-        </p>
+        {s.bgMode === 'video' && (
+          <div className="space-y-1.5" data-testid="thunder1-bg-upload">
+            {s.clips.length === 0 && (
+              <p className="text-[11.5px] font-medium text-[var(--text-primary)]" role="note">
+                Upload your background: a night video or a photo. Until you add one the frame stays black.
+              </p>
+            )}
+            <p className={panelHint}>Graded dark navy like the reference. Stored on this device only; big videos are shrunk to 1280 px so phones play them smoothly. A video imported with the song is used when nothing is uploaded here.</p>
+            <div className="flex gap-1.5">
+              <label className={`flex-1 h-9 rounded-md border border-dashed border-[var(--accent)]/70 bg-[var(--accent-soft)] text-xs font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer ${bgBusy ? 'opacity-60 pointer-events-none' : ''}`}>
+                <Upload className="w-3.5 h-3.5" />
+                {s.clips.length ? 'Replace background' : 'Upload your background'}
+                <input
+                  type="file"
+                  accept="video/*,image/jpeg,image/png,image/webp,image/avif"
+                  aria-label="Upload your background"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files || []);
+                    e.target.value = '';
+                    if (files[0]) void onBgFile(files[0]);
+                  }}
+                />
+              </label>
+              {s.clips.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="Remove background"
+                  onClick={() => {
+                    const old = s.clips[0];
+                    set({ clips: [] });
+                    if (old) void deleteClipAsset(old.id).catch(() => undefined);
+                  }}
+                  className="w-9 h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] flex items-center justify-center"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            {s.clips[0] && <p className="text-[10.5px] text-[var(--text-secondary)] truncate">{s.clips[0].kind === 'video' ? 'Video' : 'Photo'}: {s.clips[0].name || 'background'}</p>}
+            {bgBusy && <p className="text-[10.5px] text-[var(--accent)]" role="status">{bgBusy}</p>}
+            {bgError && <p className="text-[10.5px] text-red-400">{bgError}</p>}
+          </div>
+        )}
         {s.bgMode === 'solid' ? (
           <PColor label="Colour" value={s.bgColor} onChange={(v) => set({ bgColor: v })} />
         ) : (
@@ -326,7 +387,7 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
               <PSlider label="Brightness" value={s.bgBrightness} min={20} max={300} unit="%" onChange={(v) => set({ bgBrightness: v })} />
               <PSlider label="Colour" value={s.bgSaturation} min={0} max={150} unit="%" onChange={(v) => set({ bgSaturation: v })} />
             </Row>
-            {s.bgMode === 'video' && <PColor label="Tint" value={s.bgTint} onChange={(v) => set({ bgTint: v })} />}
+            <PColor label="Tint" value={s.bgTint} onChange={(v) => set({ bgTint: v })} />
           </>
         )}
       </div>

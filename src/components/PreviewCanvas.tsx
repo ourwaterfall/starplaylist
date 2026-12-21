@@ -116,7 +116,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       document.fonts.load('400 96px "League Gothic"'),
       document.fonts.load('400 96px "Allison"'),
       // thunderclouds v1
-      document.fonts.load('italic 400 64px "Thunder1 Cond"'),
+      document.fonts.load('400 64px "Liberation Sans Narrow"'),
       document.fonts.load('400 64px "Thunder1 Hand"'),
       // primo v1
       document.fonts.load('400 62px "Primo Hand"'),
@@ -230,6 +230,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
             backdropVideo: bgVideo,
             backdropPhotos: backdropPhotosRef?.current ?? null,
             isPlaying: playing,
+            bgHint: true,
           });
           lastFrameCostMsRef.current = performance.now() - t0;
           governorRef.current = governorAfterFrame(governorRef.current, lastFrameCostMsRef.current, performance.now(), playing);

@@ -23,6 +23,8 @@ import {
   findThunder1Phrase,
   thunder1DiscAngle,
   thunder1Font,
+  thunder1FontSkew,
+  thunder1TextMotion,
   thunder1Intro,
   thunder1Layout,
   thunder1RowBaseline,
@@ -49,6 +51,8 @@ import {
 import { canvasFontReady } from './fonts';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
+import { drawableSize, registry, type Drawable } from './ourplaylistMedia';
+import { drawBgHint } from './bgHint';
 import type { PreparedPhoto } from './photoBackdrop';
 
 export interface Thunder1FrameOptions {
@@ -66,6 +70,12 @@ export interface Thunder1FrameOptions {
   /** Intro / outro (export, and the preview while playing). */
   introOutro?: boolean;
   quality?: 'preview' | 'export';
+  /** The live preview is playing (an uploaded background video plays along). */
+  isPlaying?: boolean;
+  /** Export: decoded frame of the uploaded background video (undefined = use the preview registry). */
+  clipFrame?: Drawable | null;
+  /** Live preview only: show the "Upload your background" hint while there is none. */
+  bgHint?: boolean;
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -88,8 +98,8 @@ const glowCache = new Map<string, GlowWord>();
  * of ~4 px and a wide soft bloom of ~25 px at 1080p (measured fall-off: +58 / +15 / +6 grey levels
  * at 3 / 20 / 30 px from the letters at 720p).
  */
-function glowWord(text: string, font: string, px: number, color: string, glowColor: string, glow: number, scale: number, sx = 1): GlowWord | null {
-  const key = `${text}|${font}|${color}|${glowColor}|${glow}|${scale.toFixed(3)}|${sx}`;
+function glowWord(text: string, font: string, px: number, color: string, glowColor: string, glow: number, scale: number, sx = 1, skew = 0): GlowWord | null {
+  const key = `${text}|${font}|${color}|${glowColor}|${glow}|${scale.toFixed(3)}|${sx}|${skew}`;
   const hit = glowCache.get(key);
   if (hit) return hit;
   const probe = newCanvas(8, 8);
@@ -103,7 +113,7 @@ function glowWord(text: string, font: string, px: number, color: string, glowCol
   const asc = Math.ceil((m.actualBoundingBoxAscent || px * 0.8) * k);
   const desc = Math.ceil((m.actualBoundingBoxDescent || px * 0.25) * k);
   const left = Math.ceil(Math.max(0, m.actualBoundingBoxLeft || 0) * k);
-  const right = Math.ceil(Math.max(m.width, m.actualBoundingBoxRight || 0) * k * sx);
+  const right = Math.ceil(Math.max(m.width, m.actualBoundingBoxRight || 0) * k * sx + (m.actualBoundingBoxAscent || px * 0.8) * k * Math.max(0, skew));
   const w = left + right + margin * 2;
   const h = asc + desc + margin * 2;
   const c = newCanvas(Math.max(1, w), Math.max(1, h));
@@ -113,6 +123,8 @@ function glowWord(text: string, font: string, px: number, color: string, glowCol
   const oy = margin + asc;
   ctx.translate(ox, oy);
   ctx.scale(k * sx, k);
+  // the slant as a shear about the baseline (x += skew * height above it)
+  if (skew) ctx.transform(1, 0, -skew, 1, 0, 0);
   ctx.font = font;
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
@@ -206,149 +218,73 @@ function drawCover(ctx: CanvasRenderingContext2D, src: CanvasImageSource, iw: nu
   ctx.drawImage(src, (W - iw * k) / 2, (H - ih * k) / 2, iw * k, ih * k);
 }
 
-let roadBase: { key: string; canvas: ScratchCanvas } | null = null;
-
-/** Built-in night road (own drawing): dark navy sky, street lamps, a road in perspective. */
-function getRoadBase(W: number, H: number): ScratchCanvas | null {
-  const key = `${W}x${H}`;
-  if (roadBase?.key === key) return roadBase.canvas;
-  const c = newCanvas(W, H);
-  const ctx = c?.getContext('2d') as CanvasRenderingContext2D | null;
-  if (!c || !ctx) return null;
-  const sky = ctx.createLinearGradient(0, 0, 0, H);
-  sky.addColorStop(0, '#04060b');
-  sky.addColorStop(0.5, '#0a1220');
-  sky.addColorStop(0.62, '#0b1322');
-  sky.addColorStop(1, '#05080e');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, W, H);
-  const hy = H * 0.56;
-  // buildings / tree line silhouettes
-  ctx.fillStyle = '#070b14';
-  let x = 0;
-  let s = 11;
-  while (x < W) {
-    s = (s * 9301 + 49297) % 233280;
-    const bw = W * (0.03 + (s % 100) / 1400);
-    const bh = H * (0.08 + ((s >> 4) % 100) / 450);
-    ctx.fillRect(x, hy - bh, bw, bh + 2);
-    x += bw;
+/** The user's own background: an uploaded clip / photo first, else the imported video, else nothing. */
+function ownBackground(o: Thunder1FrameOptions, ps: Thunder1Settings, t: number): { src: Drawable; w: number; h: number; photo: boolean } | null {
+  const clip = ps.clips[0];
+  if (clip) {
+    if (clip.kind === 'photo') {
+      registry.sync([clip]);
+      const p = registry.photo(clip.id)?.sharp as Drawable | undefined;
+      const { w, h } = drawableSize(p);
+      if (p && w > 1) return { src: p, w, h, photo: true };
+    } else {
+      const exporting = o.quality === 'export';
+      const f = exporting && o.clipFrame !== undefined ? (o.clipFrame ?? registry.poster(clip.id)) : (registry.frame(clip, t, exporting ? true : Boolean(o.isPlaying)) ?? registry.poster(clip.id));
+      const { w, h } = drawableSize(f);
+      if (f && w > 1) return { src: f, w, h, photo: false };
+    }
   }
-  // road
-  ctx.fillStyle = '#070b13';
-  ctx.beginPath();
-  ctx.moveTo(W * 0.47, hy);
-  ctx.lineTo(W * 0.53, hy);
-  ctx.lineTo(W * 1.15, H);
-  ctx.lineTo(-W * 0.15, H);
-  ctx.closePath();
-  ctx.fill();
-  // road edge lines
-  ctx.strokeStyle = 'rgba(120,140,170,0.18)';
-  ctx.lineWidth = Math.max(1, H * 0.004);
-  ctx.beginPath();
-  ctx.moveTo(W * 0.475, hy);
-  ctx.lineTo(W * 0.05, H);
-  ctx.moveTo(W * 0.525, hy);
-  ctx.lineTo(W * 0.95, H);
-  ctx.stroke();
-  // street lamps (soft glows)
-  const lamp = (lx: number, ly: number, r: number, a: number) => {
-    const g = ctx.createRadialGradient(lx, ly, 0, lx, ly, r);
-    g.addColorStop(0, `rgba(200,215,240,${a})`);
-    g.addColorStop(0.15, `rgba(120,140,190,${a * 0.5})`);
-    g.addColorStop(1, 'rgba(40,60,110,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(lx - r, ly - r, r * 2, r * 2);
-  };
-  lamp(W * 0.34, H * 0.12, H * 0.07, 0.55);
-  lamp(W * 0.6, H * 0.3, H * 0.04, 0.4);
-  lamp(W * 0.42, H * 0.4, H * 0.025, 0.4);
-  lamp(W * 0.88, H * 0.16, H * 0.05, 0.35);
-  lamp(W * 0.5, hy - H * 0.02, H * 0.02, 0.5);
-  roadBase = { key, canvas: c };
-  return c;
+  const v = o.backdropVideo;
+  if (videoReady(v)) return { src: v as Drawable, w: v.videoWidth || v.width || 0, h: v.videoHeight || v.height || 0, photo: false };
+  return null;
 }
 
-function drawRoad(ctx: CanvasRenderingContext2D, W: number, H: number, t: number) {
-  const base = getRoadBase(W, H);
-  if (base) ctx.drawImage(base as CanvasImageSource, 0, 0, W, H);
-  // lane dashes rushing towards the camera (one dash every 0.6 s)
-  const hy = H * 0.56;
-  ctx.fillStyle = 'rgba(150,165,190,0.1)';
-  for (let i = 0; i < 6; i++) {
-    const u = ((t / 0.6 + i / 6) % 1 + 1) % 1;
-    const p0 = Math.pow(u, 2.2);
-    const p1 = Math.pow(Math.min(1, u + 0.05), 2.2);
-    const y0 = hy + (H - hy) * p0;
-    const y1 = hy + (H - hy) * p1;
-    const w0 = W * 0.004 + W * 0.02 * p0;
-    const w1 = W * 0.004 + W * 0.02 * p1;
-    ctx.beginPath();
-    ctx.moveTo(W / 2 - w0 / 2, y0);
-    ctx.lineTo(W / 2 + w0 / 2, y0);
-    ctx.lineTo(W / 2 + w1 / 2, y1);
-    ctx.lineTo(W / 2 - w1 / 2, y1);
-    ctx.closePath();
-    ctx.fill();
-  }
-}
-
-/** The video, graded to the reference's dark navy: desaturate, multiply by the tint, darken. */
-function drawBackground(ctx: CanvasRenderingContext2D, o: Thunder1FrameOptions, ps: Thunder1Settings, t: number, alpha: number) {
+/**
+ * The background, graded to the reference's dark navy (desaturate, multiply by the tint, darken).
+ * There is no built-in background any more: without one of the user's own, the frame stays black
+ * (the live preview alone shows a small "Upload your background" hint; exports never do).
+ */
+function drawBackground(ctx: CanvasRenderingContext2D, o: Thunder1FrameOptions, ps: Thunder1Settings, t: number, alpha: number): boolean {
   const { width: W, height: H } = o;
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
-  if (alpha <= 0.003) return;
+  if (alpha <= 0.003) return true;
   if (ps.bgMode === 'solid') {
     ctx.globalAlpha = alpha;
     ctx.fillStyle = ps.bgColor;
     ctx.fillRect(0, 0, W, H);
     ctx.globalAlpha = 1;
-    return;
+    return true;
   }
-  const v = ps.bgMode === 'video' && videoReady(o.backdropVideo) ? o.backdropVideo : null;
+  const bg = ownBackground(o, ps, t);
+  if (!bg) return false;
   ctx.save();
   ctx.globalAlpha = alpha;
-  if (v) {
-    const iw = v.videoWidth || v.width || W;
-    const ih = v.videoHeight || v.height || H;
-    drawCover(ctx, v, iw, ih, W, H);
+  // photos get a slow push-in so a still never looks frozen
+  const push = bg.photo ? 1 + 0.05 * (0.5 - 0.5 * Math.cos((2 * Math.PI * t) / 24)) : 1;
+  const k = Math.max(W / bg.w, H / bg.h) * push;
+  ctx.drawImage(bg.src as CanvasImageSource, (W - bg.w * k) / 2, (H - bg.h * k) / 2, bg.w * k, bg.h * k);
+  ctx.globalAlpha = 1;
+  // grade: saturation, tint (multiply), overall level
+  const sat = ps.bgSaturation / 100;
+  if (sat < 0.999) {
+    ctx.globalCompositeOperation = 'saturation';
+    ctx.globalAlpha = 1 - Math.min(1, sat);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, W, H);
     ctx.globalAlpha = 1;
-    // grade: saturation, tint (multiply), overall level
-    const sat = ps.bgSaturation / 100;
-    if (sat < 0.999) {
-      ctx.globalCompositeOperation = 'saturation';
-      ctx.globalAlpha = 1 - Math.min(1, sat);
-      ctx.fillStyle = '#808080';
-      ctx.fillRect(0, 0, W, H);
-      ctx.globalAlpha = 1;
-    }
-    ctx.globalCompositeOperation = 'multiply';
-    ctx.fillStyle = ps.bgTint;
+  }
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = ps.bgTint;
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'source-over';
+  // level: the reference sits at ~1/4 of a normal night clip's brightness
+  const keep = Math.min(1, 0.42 * (ps.bgBrightness / 100));
+  ctx.fillStyle = `rgba(0,0,0,${1 - keep})`;
+  ctx.fillRect(0, 0, W, H);
+  if (alpha < 1) {
+    ctx.fillStyle = `rgba(0,0,0,${1 - alpha})`;
     ctx.fillRect(0, 0, W, H);
-    ctx.globalCompositeOperation = 'source-over';
-    // level: the reference sits at ~1/4 of a normal night clip's brightness
-    const keep = Math.min(1, 0.42 * (ps.bgBrightness / 100));
-    ctx.fillStyle = `rgba(0,0,0,${1 - keep})`;
-    ctx.fillRect(0, 0, W, H);
-    if (alpha < 1) {
-      ctx.fillStyle = `rgba(0,0,0,${1 - alpha})`;
-      ctx.fillRect(0, 0, W, H);
-    }
-  } else {
-    drawRoad(ctx, W, H, t);
-    const lvl = ps.bgBrightness / 100;
-    if (lvl < 1) {
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = `rgba(0,0,0,${(1 - lvl) * alpha})`;
-      ctx.fillRect(0, 0, W, H);
-    } else if (lvl > 1) {
-      ctx.globalAlpha = Math.min(1, (lvl - 1) * 0.5) * alpha;
-      ctx.globalCompositeOperation = 'screen';
-      ctx.drawImage((getRoadBase(W, H) ?? ctx.canvas) as CanvasImageSource, 0, 0, W, H);
-      ctx.globalCompositeOperation = 'source-over';
-    }
   }
   ctx.restore();
   // a soft vignette
@@ -357,6 +293,7 @@ function drawBackground(ctx: CanvasRenderingContext2D, o: Thunder1FrameOptions, 
   vg.addColorStop(1, 'rgba(0,0,0,0.45)');
   ctx.fillStyle = vg;
   ctx.fillRect(0, 0, W, H);
+  return true;
 }
 
 // ---- Case ----------------------------------------------------------------------------------------
@@ -512,7 +449,7 @@ export function renderThunder1Frame(o: Thunder1FrameOptions): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
-  drawBackground(ctx, o, ps, t, intro.bg);
+  const hasBg = drawBackground(ctx, o, ps, t, intro.bg);
 
   const content = intro.content;
   if (content > 0.003) {
@@ -544,30 +481,43 @@ export function renderThunder1Frame(o: Thunder1FrameOptions): void {
       const nRows = Math.min(per, L.rows - first);
       const pitch = em * ps.lineSpacing;
       const fs = lay.s;
+      // lyric motion: breathe with the case zoom about the block's centre, plus a slow drift
+      const tm = thunder1TextMotion(t, ps);
+      const skew = thunder1FontSkew(ps.font);
+      const blockW = Math.max(0, ...L.rowW.slice(first, first + nRows));
+      const pcx = lay.align === 'center' ? lay.textX : lay.textX + blockW / 2;
+      const pcy = lay.textY;
+      ctx.save();
+      ctx.translate(pcx + tm.dx, pcy + tm.dy);
+      ctx.scale(tm.k, tm.k);
+      ctx.translate(-pcx, -pcy);
       for (const w of L.words) {
         if (w.row < first || w.row >= first + nRows) continue;
         const a = thunder1WordAlpha(t - w.start, ps) * content;
         if (a <= 0.004) continue;
-        const gw = glowWord(w.text, font, em, ps.textColor, ps.glowColor, ps.glow, fs);
+        const gw = glowWord(w.text, font, em, ps.textColor, ps.glowColor, ps.glow, fs, 1, skew);
         if (!gw) continue;
         const rowW = L.rowW[w.row] ?? 0;
         const x0 = lay.align === 'center' ? lay.textX - rowW / 2 : lay.textX;
         const x = x0 + w.x;
         const y = thunder1RowBaseline(w.row - first, nRows, pitch, lay.textY);
         ctx.globalAlpha = a;
-        ctx.drawImage(gw.canvas as CanvasImageSource, x + gw.dx / fs, y + gw.dy / fs, gw.w / fs, gw.h / fs);
+        const gs = fs;
+        ctx.drawImage(gw.canvas as CanvasImageSource, x + gw.dx / gs, y + gw.dy / gs, gw.w / gs, gw.h / gs);
       }
+      ctx.restore();
       ctx.globalAlpha = 1;
     }
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
   drawIntroOverlay(ctx, width, height, intro);
+  if (!hasBg && o.bgHint && o.quality !== 'export') drawBgHint(ctx, width, height);
   ctx.restore();
 }
 
 /** Font faces this style draws with (export / preview preload). */
 export const THUNDER1_FONT_LOADS = [
-  ...Object.values(THUNDER1_FONT_STACKS).map((f) => `${f.style === 'italic' ? 'italic ' : ''}${f.weight} 64px ${f.stack.split(',')[0]}`),
+  ...Object.values(THUNDER1_FONT_STACKS).map((f) => `${f.weight} 64px "Liberation Sans Narrow"`),
   `400 64px ${THUNDER1_HAND_STACK.split(',')[0]}`,
 ];

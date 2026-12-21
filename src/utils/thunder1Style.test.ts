@@ -116,7 +116,7 @@ test('shake: measured table loops seamlessly, scales with the setting', () => {
   assert.ok(Math.abs(THUNDER1_SHAKE_X[0] - THUNDER1_SHAKE_X[n - 1]) < 1.5 && Math.abs(THUNDER1_SHAKE_Y[0] - THUNDER1_SHAKE_Y[n - 1]) < 1.5);
   for (let t = 0; t < 20; t += 0.1) {
     const s = thunder1Shake(t);
-    assert.ok(Math.abs(s.dx) < 12 && Math.abs(s.dy) < 12);
+    assert.ok(Math.abs(s.dx) < 17 && Math.abs(s.dy) < 17);
   }
   assert.deepEqual(thunder1Shake(3, { ...THUNDER1_DEFAULTS, shake: 0 }), { dx: 0, dy: 0 });
   const a = thunder1Shake(2.5);

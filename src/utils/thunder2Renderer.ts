@@ -11,6 +11,7 @@ import { drawableSize, registry, type Drawable } from './ourplaylistMedia';
 import { loopClipTime } from './ourplaylistStyle';
 import type { PreparedPhoto } from './photoBackdrop';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
+import { drawBgHint } from './bgHint';
 import {
   T2_BASELINE_EM,
   T2_FONT_PER_UNIT,
@@ -51,6 +52,8 @@ export interface Thunder2FrameInput {
   /** The project's own video (imported with the song), when there is one. */
   backdropVideo?: HTMLVideoElement | null;
   backdropPhotos?: PreparedPhoto[] | null;
+  /** Live preview only: show the "Upload your background" hint while there is none. */
+  bgHint?: boolean;
 }
 
 // ---- Fonts -------------------------------------------------------------------------------------
@@ -137,77 +140,6 @@ function gradeVideo(ctx: CanvasRenderingContext2D, W: number, H: number, s: Thun
     ctx.fillRect(0, 0, W, H);
   }
   ctx.restore();
-}
-
-/** Built-in stand-in until the user adds a clip: a dark road at night (generic, drawn in code). */
-function drawNightRoad(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, u: number): void {
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, W, H);
-  const vx = W / 2;
-  const vy = H * 0.56;
-  // faint glow over the horizon
-  const g = ctx.createLinearGradient(0, vy - H * 0.25, 0, vy + H * 0.06);
-  g.addColorStop(0, 'rgba(255,255,255,0)');
-  g.addColorStop(1, 'rgba(255,255,255,0.05)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, vy - H * 0.25, W, H * 0.31);
-  // road surface
-  ctx.fillStyle = 'rgba(255,255,255,0.035)';
-  ctx.beginPath();
-  ctx.moveTo(vx - W * 0.01, vy);
-  ctx.lineTo(vx + W * 0.01, vy);
-  ctx.lineTo(W * 1.25, H);
-  ctx.lineTo(-W * 0.25, H);
-  ctx.closePath();
-  ctx.fill();
-  // edge lines
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-  ctx.lineWidth = Math.max(1, u * 0.004);
-  ctx.beginPath();
-  ctx.moveTo(vx - W * 0.012, vy);
-  ctx.lineTo(W * 0.06, H);
-  ctx.moveTo(vx + W * 0.012, vy);
-  ctx.lineTo(W * 0.94, H);
-  ctx.stroke();
-  // lane dashes rushing towards the camera
-  ctx.fillStyle = 'rgba(255,255,255,0.2)';
-  const speed = 0.55;
-  for (let k = 0; k < 7; k++) {
-    const z0 = ((k / 7 + t * speed) % 1 + 1) % 1;
-    const z1 = Math.min(1, z0 + 0.05);
-    const y0 = vy + (H - vy) * z0 * z0;
-    const y1 = vy + (H - vy) * z1 * z1;
-    const w0 = Math.max(0.6, u * 0.006 * z0 * 2);
-    const w1 = Math.max(0.6, u * 0.006 * z1 * 2);
-    for (const side of [-1, 1]) {
-      const x0 = vx + side * (W * 0.16) * z0 * z0;
-      const x1 = vx + side * (W * 0.16) * z1 * z1;
-      ctx.beginPath();
-      ctx.moveTo(x0 - w0, y0);
-      ctx.lineTo(x0 + w0, y0);
-      ctx.lineTo(x1 + w1, y1);
-      ctx.lineTo(x1 - w1, y1);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-  // street lamps passing on both sides
-  for (let k = 0; k < 4; k++) {
-    const z = ((k / 4 + t * 0.32) % 1 + 1) % 1;
-    const e = z * z * z;
-    const r = u * (0.002 + 0.022 * e);
-    const a = 0.55 * Math.min(1, z * 2.2) * (1 - Math.max(0, (z - 0.85) / 0.15));
-    for (const side of [-1, 1]) {
-      const x = vx + side * (W * 0.03 + W * 0.9 * e);
-      const y = vy - H * 0.06 - H * 0.55 * e;
-      const gl = ctx.createRadialGradient(x, y, 0, x, y, r * 3);
-      gl.addColorStop(0, `rgba(255,255,255,${(0.9 * a).toFixed(3)})`);
-      gl.addColorStop(0.25, `rgba(255,255,255,${(0.18 * a).toFixed(3)})`);
-      gl.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = gl;
-      ctx.fillRect(x - r * 3, y - r * 3, r * 6, r * 6);
-    }
-  }
 }
 
 // luminance probe of the picture behind the words (tiny canvas, every few frames)
@@ -305,8 +237,8 @@ export function renderThunder2Frame(i: Thunder2FrameInput): void {
     ctx.fillRect(0, 0, W, H);
     if (videoSrc.src && drawCover(ctx, videoSrc.src, W, H, videoSrc.zoom)) gradeVideo(ctx, W, H, s);
     else {
+      // no built-in background: black until the user uploads their own (hint in the live preview)
       videoSrc = null;
-      drawNightRoad(ctx, W, H, t, u);
     }
     if (bg.fade < 1) {
       ctx.fillStyle = `rgba(0,0,0,${(1 - bg.fade).toFixed(3)})`;
@@ -399,7 +331,16 @@ export function renderThunder2Frame(i: Thunder2FrameInput): void {
       ctx.restore();
     }
   }
+  if (i.bgHint && !i.exporting && !hasOwnBackground(i, s)) drawBgHint(ctx, W, H);
   ctx.restore();
+}
+
+/** Has the user given this style a background of their own (clips, the imported video or photos)? */
+function hasOwnBackground(i: Thunder2FrameInput, s: Thunder2Settings): boolean {
+  if (s.clips.length) return true;
+  const v = i.backdropVideo;
+  if (v && v.readyState >= 2 && v.videoWidth > 0) return true;
+  return Boolean(i.backdropPhotos && i.backdropPhotos.length);
 }
 
 /** Which uploaded clip (if any) is on screen at t, and where inside it (export planning). */
