@@ -2478,8 +2478,8 @@ export default function App() {
         const msg = err instanceof Error ? err.message : '';
         if (isTransientError(err)) {
           starOutbox.enqueue('community', `community:${preset.id}`, { uid: user.uid, preset, note });
-          showToast(`"${preset.name}" will appear in community presets as soon as it uploads.`);
-          return true;
+          showToast(`Not uploaded yet: ${msg.slice(0, 160)} Retrying automatically.`, 'error');
+          return false;
         }
         showToast(msg || 'Could not upload preset.', 'error');
         return false;
