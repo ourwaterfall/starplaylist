@@ -4,6 +4,8 @@ import {
   ArrowLeftRight,
   BookmarkPlus,
   Check,
+  Lock,
+  LockOpen,
   Merge,
   Minus,
   Pencil,
@@ -15,6 +17,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Wand2,
   X,
 } from 'lucide-react';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
@@ -273,6 +276,14 @@ interface LyricsInspectorProps {
   onUpdateMeta: (patch: Partial<LyricProject>) => void;
   onOpenImport: () => void;
   onRefineWithAi: () => void;
+  /** AI Resync: expert pass over every word and line (or only `scopeLineId`), one undo step. */
+  onAiResync?: (scopeLineId?: string) => void;
+  aiResyncBusy?: boolean;
+  aiResyncStage?: string;
+  /** 0..1 while AI Resync runs. */
+  aiResyncProgress?: number;
+  /** Lock / unlock a line so AI Resync keeps it exactly. */
+  onToggleLineLock?: (id: string) => void;
   /** "AI: find song + sync" agent: what it found for this project, and whether it is running. */
   songMatch?: SongMatchInfo | null;
   songAgentBusy?: boolean;
@@ -341,6 +352,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onUpdateMeta,
   onOpenImport,
   onRefineWithAi,
+  onAiResync,
+  aiResyncBusy = false,
+  aiResyncStage = '',
+  aiResyncProgress = 0,
+  onToggleLineLock,
   songMatch = null,
   songAgentBusy = false,
   songAgentStage = '',
@@ -961,8 +977,36 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefining ? 'animate-spin' : ''}`} />
                   {isRefining ? 'Syncing…' : 'Re-sync'}
                 </button>
+                {onAiResync && (
+                  <button
+                    type="button"
+                    disabled={aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
+                    onClick={() => onAiResync()}
+                    title="AI Resync: the AI listens to the whole song, fixes missing or wrong words and re-times every word and line like a human editor. Locked lines stay as they are. One undo step."
+                    className="lyr-tool inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  >
+                    <Wand2 className={`w-3.5 h-3.5 ${aiResyncBusy ? 'animate-pulse' : ''}`} />
+                    {aiResyncBusy ? 'Resyncing…' : 'AI Resync'}
+                  </button>
+                )}
               </div>
             </div>
+
+            {aiResyncBusy && (
+              <div role="status" aria-live="polite" className="ui-fade mb-3 rounded-xl border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[var(--accent-soft)] px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-[var(--text-primary)]">
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <Wand2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                    <span className="truncate">{aiResyncStage || 'AI Resync…'}</span>
+                  </span>
+                  <span className="font-mono-time text-[11px] text-[var(--text-muted)] shrink-0">{Math.round(aiResyncProgress * 100)}%</span>
+                </div>
+                <div className="mt-2 h-1 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] overflow-hidden" aria-hidden="true">
+                  <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-500 ease-out" style={{ width: `${Math.max(4, Math.round(aiResyncProgress * 100))}%` }} />
+                </div>
+                <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">Locked lines stay as they are. Undo puts everything back in one step.</p>
+              </div>
+            )}
 
             {onAiFindAndSync && (
               <div className="mb-3">
@@ -1029,6 +1073,18 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           </span>
                         </div>
                         <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          {onToggleLineLock && (
+                            <button
+                              type="button"
+                              aria-label={line.locked ? `Unlock line ${idx + 1}` : `Lock line ${idx + 1}`}
+                              aria-pressed={Boolean(line.locked)}
+                              title={line.locked ? 'Locked: AI Resync keeps this line exactly. Click to unlock.' : 'Lock this line so AI Resync keeps its words and timing'}
+                              onClick={() => onToggleLineLock(line.id)}
+                              className={`line-act w-8 h-8 inline-flex items-center justify-center rounded-lg transition-colors ${line.locked ? 'text-[var(--accent)] bg-[var(--accent-soft)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[color-mix(in_srgb,var(--text-primary)_8%,transparent)]'}`}
+                            >
+                              {line.locked ? <Lock className="w-3.5 h-3.5" /> : <LockOpen className="w-3.5 h-3.5" />}
+                            </button>
+                          )}
                           <button
                             type="button"
                             aria-label={`Split line ${idx + 1}`}
@@ -1150,6 +1206,20 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                               <Plus className="w-3 h-3" />
                             </button>
                           </div>
+                        </div>
+                      )}
+                      {isSelected && onAiResync && (
+                        <div onClick={(e) => e.stopPropagation()} className="ui-fade mt-2 flex items-center justify-end">
+                          <button
+                            type="button"
+                            disabled={aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || Boolean(line.locked)}
+                            onClick={() => onAiResync(line.id)}
+                            title={line.locked ? 'Unlock this line to let AI Resync change it' : 'AI Resync only this line: fix its words and timing, keep every other line'}
+                            className="line-act h-8 px-3 inline-flex items-center gap-1.5 rounded-full text-[12px] font-semibold text-[var(--accent)] bg-[var(--accent-soft)] hover:bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                          >
+                            <Wand2 className="w-3.5 h-3.5" />
+                            AI Resync this line
+                          </button>
                         </div>
                       )}
                     </div>
