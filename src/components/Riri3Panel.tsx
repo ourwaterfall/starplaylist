@@ -19,7 +19,7 @@ import {
 import { createAssetId, saveAsset } from '../utils/assetStore';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import type { UserFont } from '../utils/fontStore';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -194,14 +194,18 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
         <Grid>
           {sl('textSize', 'Size', '%')}
           {sl('textWidth', 'Letter width', '%')}
-          {sl('rowEm', 'Row width', ' em', 1)}
-          {sl('lineGap', 'Row spacing', '%')}
-          {sl('textY', 'Height on screen', '%')}
-          {sl('textX', 'Across', '%', 1)}
           {sl('italicChance', 'Italic words', '%')}
           {sl('outline', 'Dark outline', '%')}
-          {sl('maxWords', 'Most words on screen')}
         </Grid>
+        <PAdvanced label="Layout (advanced)">
+          <Grid>
+            {sl('rowEm', 'Row width', ' em', 1)}
+            {sl('lineGap', 'Row spacing', '%')}
+            {sl('textY', 'Height on screen', '%')}
+            {sl('textX', 'Across', '%', 1)}
+            {sl('maxWords', 'Most words on screen')}
+          </Grid>
+        </PAdvanced>
         <div className="space-y-1">
           <label htmlFor="riri3-case" className="text-[11px] text-[var(--text-muted)]">
             Letter case
@@ -234,9 +238,13 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
         />
         <Grid>
           {sl('glitchAmount', 'Strength', '%')}
-          {sl('glitchFrames', 'Frames')}
-          {sl('glitchAfterGapSec', 'Also after a pause of', ' s', 1)}
         </Grid>
+        <PAdvanced>
+          <Grid>
+            {sl('glitchFrames', 'Frames')}
+            {sl('glitchAfterGapSec', 'Also after a pause of', ' s', 1)}
+          </Grid>
+        </PAdvanced>
         <p className={panelHint}>The old line blows up tall for a few frames, then the new line lands stretched and settles (the first lyric and when the video starts).</p>
       </Box>
 

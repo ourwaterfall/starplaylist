@@ -38,10 +38,26 @@ export function PSlider(p: { label: string; value: number; min: number; max: num
 
 export function PToggle(p: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
-    <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
+    <label className="flex items-center justify-between gap-2 min-h-9 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
       <span>{p.label}</span>
-      <input type="checkbox" checked={p.checked} onChange={(e) => p.onChange(e.target.checked)} className="accent-[var(--accent)] w-4 h-4 rounded" />
+      <input type="checkbox" checked={p.checked} onChange={(e) => p.onChange(e.target.checked)} className="accent-[var(--accent)] w-5 h-5 rounded shrink-0" />
     </label>
+  );
+}
+
+/**
+ * "Advanced" disclosure inside a settings section: fine-tuning sliders stay one tap away but out of
+ * the way. Closed by default; nothing inside changes when it is closed.
+ */
+export function PAdvanced(p: { children: React.ReactNode; label?: string }) {
+  return (
+    <details className="group rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)]/40">
+      <summary className="min-h-9 px-2.5 flex items-center justify-between cursor-pointer select-none text-[11px] text-[var(--text-muted)] list-none [&::-webkit-details-marker]:hidden">
+        <span>{p.label ?? 'Advanced'}</span>
+        <span aria-hidden="true" className="transition-transform group-open:rotate-90">›</span>
+      </summary>
+      <div className="px-2.5 pb-2.5 pt-1 space-y-3">{p.children}</div>
+    </details>
   );
 }
 

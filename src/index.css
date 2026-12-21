@@ -407,3 +407,23 @@ input[type="range"].studio-slider::-moz-range-thumb {
   font-style: normal;
   font-display: swap;
 }
+
+/* Phones / touch screens: bigger slider thumbs and switches (thumb-friendly). */
+@media (pointer: coarse) {
+  input[type="range"].studio-slider {
+    height: 32px;
+  }
+  input[type="range"].studio-slider::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+    margin-top: -10px;
+  }
+  input[type="range"].studio-slider::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+  }
+  input[type="checkbox"] {
+    min-width: 20px;
+    min-height: 20px;
+  }
+}

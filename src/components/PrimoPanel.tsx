@@ -9,7 +9,7 @@ import type { LyricStyleConfig } from '../types/studio';
 import { PRIMO_DEFAULTS, primoSettings, type PrimoCaseLook, type PrimoReveal, type PrimoSettings, type PrimoSpinDir, type PrimoWmFont } from '../utils/primoStyle';
 import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { CdImagePicker } from './CdImagePicker';
-import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -109,12 +109,14 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
             onChange={(v) => set({ reveal: v })}
           />
         </div>
-        <Row>
-          <PSlider label="Word in time" value={s.revealMs} min={0} max={600} unit="ms" onChange={(v) => set({ revealMs: v })} />
-          <PSlider label="Side smear" value={s.hSmear} min={0} max={100} onChange={(v) => set({ hSmear: v })} />
-        </Row>
         <PToggle label="Block slides to stay centred on a new row" checked={s.recentre} onChange={(v) => set({ recentre: v })} />
-        <PSlider label="Slide motion blur" value={s.vSmear} min={0} max={100} onChange={(v) => set({ vSmear: v })} />
+        <PAdvanced>
+          <Row>
+            <PSlider label="Word in time" value={s.revealMs} min={0} max={600} unit="ms" onChange={(v) => set({ revealMs: v })} />
+            <PSlider label="Side smear" value={s.hSmear} min={0} max={100} onChange={(v) => set({ hSmear: v })} />
+          </Row>
+          <PSlider label="Slide motion blur" value={s.vSmear} min={0} max={100} onChange={(v) => set({ vSmear: v })} />
+        </PAdvanced>
       </div>
 
       {/* ---- CD + case ---- */}
@@ -136,10 +138,12 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
           <PSlider label="CD size" value={s.cdSize} min={CD_SIZE_MIN} max={CD_SIZE_MAX} step={0.5} digits={1} unit="%" onChange={(v) => set({ cdSize: v })} />
           <PSlider label="Case shade" value={s.caseTone} min={30} max={300} unit="%" onChange={(v) => set({ caseTone: v })} />
         </Row>
-        <Row>
-          <PSlider label="Case left / right" value={s.caseX} min={-600} max={600} onChange={(v) => set({ caseX: v })} />
-          <PSlider label="Case up / down" value={s.caseY} min={-400} max={400} onChange={(v) => set({ caseY: v })} />
-        </Row>
+        <PAdvanced label="Case position">
+          <Row>
+            <PSlider label="Case left / right" value={s.caseX} min={-600} max={600} onChange={(v) => set({ caseX: v })} />
+            <PSlider label="Case up / down" value={s.caseY} min={-400} max={400} onChange={(v) => set({ caseY: v })} />
+          </Row>
+        </PAdvanced>
         <PToggle label="Screws" checked={s.screws} onChange={(v) => set({ screws: v })} />
         <Row>
           <PSlider label="Disc spin" value={s.spinRpm} min={0} max={40} step={0.1} digits={1} unit=" rpm" onChange={(v) => set({ spinRpm: v })} />
@@ -177,11 +181,13 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
               <PSlider label="Amount" value={s.camAmount} min={0} max={300} unit="%" onChange={(v) => set({ camAmount: v })} />
               <PSlider label="Speed" value={s.camSpeed} min={25} max={300} unit="%" onChange={(v) => set({ camSpeed: v })} />
             </Row>
-            <PSlider label="Motion blur" value={s.motionBlur} min={0} max={100} onChange={(v) => set({ motionBlur: v })} />
-            <Row>
-              <PSlider label="Move glow" value={s.camGlow} min={0} max={100} onChange={(v) => set({ camGlow: v })} />
-              <PSlider label="Lyric glow" value={s.textGlow} min={0} max={100} onChange={(v) => set({ textGlow: v })} />
-            </Row>
+            <PAdvanced label="Blur & glow">
+              <PSlider label="Motion blur" value={s.motionBlur} min={0} max={100} onChange={(v) => set({ motionBlur: v })} />
+              <Row>
+                <PSlider label="Move glow" value={s.camGlow} min={0} max={100} onChange={(v) => set({ camGlow: v })} />
+                <PSlider label="Lyric glow" value={s.textGlow} min={0} max={100} onChange={(v) => set({ textGlow: v })} />
+              </Row>
+            </PAdvanced>
             <p className={panelHint}>The CD and the lyrics bloom on every camera move, like riri v1 (50 = its reference strength).</p>
           </>
         )}

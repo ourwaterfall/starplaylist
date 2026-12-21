@@ -6,7 +6,7 @@ import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { NATLUS_PALETTES, natlusColors, natlusSettings, type NatEntryMode, type NatMotionMode, type NatlusPaletteId, type NatlusSettings } from '../utils/natlusStyle';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -37,7 +37,9 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           <PColor label="Text on light" value={cur.textOnLight} onChange={(v) => setColour({ textOnLight: v })} />
         </div>
         <PToggle label="First phrase on the light colour" checked={s.startLight} onChange={(v) => set({ startLight: v })} />
-        <PSlider label="Flip ahead of the words" value={s.flipLeadMs} min={0} max={500} unit=" ms" onChange={(v) => set({ flipLeadMs: v })} />
+        <PAdvanced>
+          <PSlider label="Flip ahead of the words" value={s.flipLeadMs} min={0} max={500} unit=" ms" onChange={(v) => set({ flipLeadMs: v })} />
+        </PAdvanced>
       </div>
 
       <div className={panelBox}>
@@ -45,11 +47,15 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Size" value={s.textSize} min={40} max={200} unit="%" onChange={(v) => set({ textSize: v })} />
           <PSlider label="Spread" value={s.spread} min={40} max={200} unit="%" onChange={(v) => set({ spread: v })} />
-          <PSlider label="Fade out" value={s.outMs} min={0} max={1500} unit=" ms" onChange={(v) => set({ outMs: v })} />
-          <PSlider label="Softness" value={s.softness} min={0} max={100} unit="%" onChange={(v) => set({ softness: v })} />
-          <PSlider label="Flicker" value={s.flicker} min={0} max={100} unit="%" onChange={(v) => set({ flicker: v })} />
-          <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
         </div>
+        <PAdvanced>
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Fade out" value={s.outMs} min={0} max={1500} unit=" ms" onChange={(v) => set({ outMs: v })} />
+            <PSlider label="Softness" value={s.softness} min={0} max={100} unit="%" onChange={(v) => set({ softness: v })} />
+            <PSlider label="Flicker" value={s.flicker} min={0} max={100} unit="%" onChange={(v) => set({ flicker: v })} />
+            <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
+          </div>
+        </PAdvanced>
         <div className="space-y-1">
           <label htmlFor="natlus-case" className="text-[11px] text-[var(--text-muted)]">
             Letter case
@@ -106,10 +112,12 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
         <p className={panelHint}>Every word its own way: each word drifts in from its own direction and keeps settling into the cluster while the next words come in. Movement sets how far they travel.</p>
         <PToggle label="Blurred echoes at the edges" checked={s.echo} onChange={(v) => set({ echo: v })} />
         {s.echo && (
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Echo blur" value={s.echoBlur} min={0} max={300} unit="%" onChange={(v) => set({ echoBlur: v })} />
-            <PSlider label="Echo strength" value={s.echoStrength} min={0} max={100} unit="%" onChange={(v) => set({ echoStrength: v })} />
-          </div>
+          <PAdvanced label="Echo fine-tuning">
+            <div className="grid grid-cols-2 gap-3">
+              <PSlider label="Echo blur" value={s.echoBlur} min={0} max={300} unit="%" onChange={(v) => set({ echoBlur: v })} />
+              <PSlider label="Echo strength" value={s.echoStrength} min={0} max={100} unit="%" onChange={(v) => set({ echoStrength: v })} />
+            </div>
+          </PAdvanced>
         )}
       </div>
 
@@ -117,10 +125,12 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
         <h3 className={panelH3}>Gaps</h3>
         <PToggle label='"..." in instrumental gaps' checked={s.dots} onChange={(v) => set({ dots: v })} />
         {s.dots && (
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Shortest gap" value={s.gapMin} min={0.3} max={10} step={0.1} digits={1} unit=" s" onChange={(v) => set({ gapMin: v })} />
-            <PSlider label="Flip every" value={s.gapFlipSec} min={0} max={10} step={0.05} digits={2} unit=" s" onChange={(v) => set({ gapFlipSec: v })} />
-          </div>
+          <PAdvanced>
+            <div className="grid grid-cols-2 gap-3">
+              <PSlider label="Shortest gap" value={s.gapMin} min={0.3} max={10} step={0.1} digits={1} unit=" s" onChange={(v) => set({ gapMin: v })} />
+              <PSlider label="Flip every" value={s.gapFlipSec} min={0} max={10} step={0.05} digits={2} unit=" s" onChange={(v) => set({ gapFlipSec: v })} />
+            </div>
+          </PAdvanced>
         )}
       </div>
 

@@ -24,6 +24,7 @@ import {
 } from '../utils/ourplaylistStyle';
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
+import { PAdvanced } from './styleControls';
 
 interface Props {
   style: LyricStyleConfig;
@@ -351,13 +352,17 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           </div>
           <Slider label="Size" value={s.textSize} min={30} max={250} unit="%" onChange={(v) => set({ textSize: v })} />
           <Slider label="Letter width" value={s.letterWidth} min={35} max={120} unit="%" onChange={(v) => set({ letterWidth: v })} />
-          <Slider label="Words per line" value={s.maxWords} min={2} max={12} onChange={(v) => set({ maxWords: v })} />
-          <Slider label="Max line width" value={s.maxLineWidth} min={40} max={98} unit="%" onChange={(v) => set({ maxLineWidth: v })} />
           <Slider label="Position" value={style.verticalPosition ?? 50} min={15} max={88} unit="%" onChange={(v) => onUpdateStyle({ verticalPosition: v })} />
-          <Slider label="Brightness" value={s.restOpacity} min={40} max={100} unit="%" onChange={(v) => set({ restOpacity: v })} />
           <Slider label="Last-word grow" value={s.lastWordGrow} min={0} max={100} unit="%" onChange={(v) => set({ lastWordGrow: v })} />
-          <Slider label="Invert vs background" value={s.invert} min={0} max={100} unit="%" onChange={(v) => set({ invert: v })} />
         </div>
+        <PAdvanced>
+          <div className="grid grid-cols-2 gap-2.5">
+            <Slider label="Words per line" value={s.maxWords} min={2} max={12} onChange={(v) => set({ maxWords: v })} />
+            <Slider label="Max line width" value={s.maxLineWidth} min={40} max={98} unit="%" onChange={(v) => set({ maxLineWidth: v })} />
+            <Slider label="Brightness" value={s.restOpacity} min={40} max={100} unit="%" onChange={(v) => set({ restOpacity: v })} />
+            <Slider label="Invert vs background" value={s.invert} min={0} max={100} unit="%" onChange={(v) => set({ invert: v })} />
+          </div>
+        </PAdvanced>
         <p className={hint}>Lyrics use the same font as the watermark. Letter width 100 % = the font as it is; Invert 0 = fully white text (raise it to flip the picture behind the letters). Last-word grow is an instant switch; 0 = every word stays the same size.</p>
         <Color label="Text colour" value={s.textColor} onChange={(v) => set({ textColor: v })} />
       </div>
@@ -380,6 +385,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
         <Toggle label="White flash on the first word" checked={s.flashOn} onChange={(v) => set({ flashOn: v })} />
         {s.flashOn && (
           <>
+            <PAdvanced label="Flash fine-tuning">
             <div className="grid grid-cols-2 gap-2.5">
               <Slider label="Flash opacity" value={s.flashOpacity} min={0} max={100} unit="%" onChange={(v) => set({ flashOpacity: v })} />
               <Slider label="Word opacity" value={s.flashWordOpacity} min={0} max={100} unit="%" onChange={(v) => set({ flashWordOpacity: v })} />
@@ -388,6 +394,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
               <Slider label="Big word size" value={s.flashWordSize} min={30} max={150} unit="%" onChange={(v) => set({ flashWordSize: v })} />
               <Slider label="Big letter spacing" value={s.flashTracking} min={0} max={60} unit="%" onChange={(v) => set({ flashTracking: v })} />
             </div>
+            </PAdvanced>
             <div className="grid grid-cols-2 gap-2.5">
               <Color label="Flash colour" value={s.flashColor} onChange={(v) => set({ flashColor: v })} />
               <Color label="Word colour" value={s.flashWordColor} onChange={(v) => set({ flashWordColor: v })} />

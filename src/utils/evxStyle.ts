@@ -601,11 +601,13 @@ export interface EvxTilt {
 }
 
 /** Reference tilt at 100 %: yaw (near side bigger), roll (rows rise toward the near side), pitch. */
-export const EVX_TILT_YAW = 24;
-export const EVX_TILT_ROLL = 4.5;
+export const EVX_TILT_YAW = 30;
+export const EVX_TILT_ROLL = 5.5;
 export const EVX_TILT_PITCH = 3;
-/** The turn is complete by this share of the line at the latest (then holds to the end). */
-export const EVX_TILT_FINISH = 0.7;
+/** A very long line takes at most Tilt time x this to reach the reference pose. */
+export const EVX_TILT_SPAN = 2;
+/** How much further than the reference pose the plane drifts after the line ends (share of the tilt). */
+export const EVX_TILT_OVER = 0.25;
 
 /** Does lyric line `line` tilt? Every Nth line, starting with the first. */
 export function evxLineTilts(line: number, every: number): boolean {
@@ -619,10 +621,12 @@ function smoother(x: number): number {
 }
 
 /**
- * The phrase plane's 3D tilt `age` s after the line's first word. Flat on lines that do not tilt. On
- * a tilted line it starts turning on the first word and eases (smootherstep: zero speed at both ends,
- * no jolt) to the full pose, finishing well before the line ends (within Tilt time and 70 % of the
- * line), then holds the full tilt until the line is over. Deterministic.
+ * The phrase plane's 3D tilt `age` s after the line's first word, measured from reference 1000032853:
+ * flat on lines that do not tilt; on a tilted line the plane starts turning, imperceptibly, on the
+ * first word, gathers speed (ease-in: zero speed at the start, no jolt) and keeps turning smoothly the
+ * same way right up to the cut, so it never sits frozen. It reaches the reference pose as the line
+ * ends (Tilt time caps how long a very long line takes) and keeps drifting a little past it.
+ * Deterministic: preview and export match.
  */
 export function evxTilt(
   s: Pick<EvxSettings, 'tilt' | 'tiltEvery' | 'tiltSec' | 'tiltSide'>,
@@ -636,11 +640,23 @@ export function evxTilt(
   const nth = Math.floor(Math.max(0, line) / n);
   // + = the right side comes towards the camera
   const side = s.tiltSide === 'right' ? 1 : s.tiltSide === 'left' ? -1 : nth % 2 === 0 ? 1 : -1;
-  const len = Number.isFinite(lineSec) && lineSec > 0 ? lineSec : Infinity;
-  const sec = Math.max(0.25, Math.min(Math.max(0.3, s.tiltSec), len * EVX_TILT_FINISH));
-  const e = smoother(age / sec);
+  const cap = Math.max(0.6, s.tiltSec * EVX_TILT_SPAN);
+  const len = Number.isFinite(lineSec) && lineSec > 0 ? Math.min(lineSec, cap) : cap;
+  const e = evxTiltCurve(Math.max(0, age) / Math.max(0.3, len));
   const deg = (Math.PI / 180) * k * e;
   return { yaw: -side * EVX_TILT_YAW * deg, pitch: EVX_TILT_PITCH * deg, roll: -side * EVX_TILT_ROLL * deg };
+}
+
+/**
+ * The reference's turn over the line (u = 0 first word, 1 line end): starts at zero speed, gathers
+ * speed and is still moving at the cut; past the end it keeps drifting at a slowing rate (capped).
+ */
+export function evxTiltCurve(u: number): number {
+  if (u <= 0) return 0;
+  if (u <= 1) return u * u * (1.6 - 0.6 * u);
+  // slope at u = 1 is 1.4: carry on from there, easing out towards +EVX_TILT_OVER
+  const x = u - 1;
+  return 1 + EVX_TILT_OVER * (1 - Math.exp((-1.4 * x) / EVX_TILT_OVER));
 }
 
 /** Focal length of the virtual camera, as a multiple of the frame's longer side. */

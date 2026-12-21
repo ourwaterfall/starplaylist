@@ -1,0 +1,465 @@
+/**
+ * "Effects" on / off switches and "Reset all effects" for every video style (Style tab).
+ *
+ * Nothing here adds a setting: each switch drives settings the style already has. OFF writes the
+ * value that disables the effect (0, false, 'off', 'none'); ON restores the user's last value from
+ * this session, otherwise the style's reference (default) value, otherwise a sensible "on" value for
+ * effects that are off in the reference look. Values are written exactly the way the style's own
+ * panel writes them (nested settings as one whole object), so they save through the normal
+ * auto-save path and add no Firestore keys.
+ *
+ * "Reset all effects" puts every look setting of the active style back to its reference defaults
+ * while keeping what the user made: typed watermark / sticker / word lists, uploaded photos, CD
+ * images, background videos and clips, cut points, an uploaded font that is selected, the censor
+ * choice and the style's aspect ratio.
+ */
+import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
+import { presetDefaults } from './styleSettings';
+import { evxSettings } from './evxStyle';
+import { natlusSettings } from './natlusStyle';
+import { kennSettings } from './kennStyle';
+import { primoSettings } from './primoStyle';
+import { thunder1Settings } from './thunder1Style';
+import { thunder2Settings } from './thunder2Style';
+import { riri3Settings } from './riri3Style';
+import { ourplaylist2Settings } from './ourplaylist2Style';
+import { ourplaylistSettings } from './ourplaylistStyle';
+import { ririSettings } from './ririStyle';
+import { ilhamFxSettings } from './ilhamFx';
+import { normalizeDeepGlow } from './deepGlow';
+import { wordFinisherSettings } from './wordFinisher';
+
+type Style = LyricStyleConfig;
+type Obj = Record<string, unknown>;
+
+/** Nested settings fields: how to read the full (filled-in) settings object. */
+const NESTED: Record<string, (s: Style) => Obj> = {
+  evx: (s) => evxSettings(s) as unknown as Obj,
+  natlus: (s) => natlusSettings(s) as unknown as Obj,
+  kenn: (s) => kennSettings(s) as unknown as Obj,
+  primo: (s) => primoSettings(s) as unknown as Obj,
+  thunder1: (s) => thunder1Settings(s) as unknown as Obj,
+  thunder2: (s) => thunder2Settings(s) as unknown as Obj,
+  riri3: (s) => riri3Settings(s) as unknown as Obj,
+  ourplaylist2: (s) => ourplaylist2Settings(s) as unknown as Obj,
+  ourplaylist: (s) => ourplaylistSettings(s) as unknown as Obj,
+  riri: (s) => ririSettings(s) as unknown as Obj,
+  ilhamFx: (s) => ilhamFxSettings(s) as unknown as Obj,
+  deepGlow: (s) => normalizeDeepGlow(s.deepGlow) as unknown as Obj,
+  finisher: (s) => wordFinisherSettings(s) as unknown as Obj,
+};
+
+export interface EffectPart {
+  /** 'topLevelKey', 'nested.key' or 'nested.sub.key' (e.g. 'ilhamFx.fractal.enabled'). */
+  path: string;
+  /** The value that switches the effect off. */
+  off: unknown;
+  /** Value used to switch on when the reference value is itself "off" and there is no memory. */
+  on?: unknown;
+}
+
+export interface StyleEffect {
+  id: string;
+  label: string;
+  /** One plain line on what it does. */
+  hint: string;
+  parts: EffectPart[];
+}
+
+// ---- reading / writing a path ---------------------------------------------------------------------
+
+export function readPath(style: Style, path: string): unknown {
+  const [head, ...rest] = path.split('.');
+  if (rest.length === 0) {
+    const v = (style as unknown as Obj)[head];
+    return v !== undefined ? v : (presetDefaults(style.animationStyle) as unknown as Obj)[head];
+  }
+  const getter = NESTED[head];
+  let cur: unknown = getter ? getter(style) : (style as unknown as Obj)[head];
+  for (const k of rest) cur = cur && typeof cur === 'object' ? (cur as Obj)[k] : undefined;
+  return cur;
+}
+
+/** The style with one path set, written as the panels write it (whole nested object). */
+export function writePath(style: Style, path: string, value: unknown): Style {
+  const [head, ...rest] = path.split('.');
+  if (rest.length === 0) return { ...style, [head]: value } as Style;
+  const getter = NESTED[head];
+  const base: Obj = { ...(getter ? getter(style) : ((style as unknown as Obj)[head] as Obj) ?? {}) };
+  let node = base;
+  for (let i = 0; i < rest.length - 1; i++) {
+    const k = rest[i];
+    node[k] = { ...((node[k] as Obj) ?? {}) };
+    node = node[k] as Obj;
+  }
+  node[rest[rest.length - 1]] = value;
+  return { ...style, [head]: base } as Style;
+}
+
+/** The patch (changed top-level fields only) that turns `from` into `to`. */
+function diffPatch(from: Style, to: Style): Partial<Style> {
+  const out: Obj = {};
+  const a = from as unknown as Obj;
+  const b = to as unknown as Obj;
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (k === 'animationStyle') continue;
+    if (a[k] !== b[k]) out[k] = b[k];
+  }
+  return out as Partial<Style>;
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+// ---- shared effects ------------------------------------------------------------------------------
+
+const FINISHER: StyleEffect = {
+  id: 'finisher',
+  label: 'Word finisher',
+  hint: 'Adds a mark like "per-" while each word is sung.',
+  parts: [{ path: 'finisher.mode', off: 'none', on: 'typing' }],
+};
+const DEEP_GLOW: StyleEffect = {
+  id: 'deepGlow',
+  label: 'Deep glow',
+  hint: 'Soft bloom around the bright parts of the frame.',
+  parts: [{ path: 'deepGlow.enabled', off: false, on: true }],
+};
+const WARP: StyleEffect = {
+  id: 'warp',
+  label: 'Fractal warp',
+  hint: 'Wavy, watery distortion over the whole video.',
+  parts: [{ path: 'fractalWarpEnabled', off: false, on: true }],
+};
+const SHARED_WM: StyleEffect = {
+  id: 'watermark',
+  label: 'Watermark',
+  hint: 'Shows your handle on the video.',
+  parts: [{ path: 'watermarkMode', off: 'off', on: 'always' }],
+};
+const SHARED_WM_TYPING: StyleEffect = {
+  id: 'wmTyping',
+  label: 'Watermark typing',
+  hint: 'The handle types itself out with a blinking cursor.',
+  parts: [{ path: 'watermarkTyping', off: false, on: true }],
+};
+const fxRidges = (hint: string): StyleEffect => ({
+  id: 'ridges',
+  label: 'Fractal ridges',
+  hint,
+  parts: [{ path: 'ilhamFx.fractal.enabled', off: false, on: true }],
+});
+const fxFade: StyleEffect = { id: 'fadeOut', label: 'Text fade-out', hint: 'Lines fade away instead of cutting.', parts: [{ path: 'ilhamFx.fadeOut', off: 0, on: 0.3 }] };
+const fxGlow: StyleEffect = { id: 'glow', label: 'Lyric glow', hint: 'Coloured glow around the lyrics.', parts: [{ path: 'ilhamFx.glow', off: 0, on: 60 }] };
+
+const toggle = (id: string, label: string, hint: string, path: string, on: unknown = true, off: unknown = false): StyleEffect => ({
+  id,
+  label,
+  hint,
+  parts: [{ path, off, on }],
+});
+const amount = (id: string, label: string, hint: string, path: string, on: number): StyleEffect => ({ id, label, hint, parts: [{ path, off: 0, on }] });
+
+const CLASSIC: StyleEffect[] = [
+  toggle('invert', 'Auto-invert colours', 'Text and background swap colours as words land.', 'autoInvertEnabled'),
+  toggle('flash', 'Flash', 'Black strobe flashes on the beat.', 'blackFlashEnabled'),
+  toggle('sheen', 'Pearl sheen', 'A soft metallic shine across the words.', 'textSheen'),
+  toggle('symbol', 'Bottom symbol', 'A small symbol under the lyrics.', 'bottomSymbol', 'star', 'none'),
+  { id: 'symbolMotion', label: 'Symbol spin & bounce', hint: 'The symbol spins and bounces to the beat.', parts: [{ path: 'symbolSpin', off: false, on: true }, { path: 'symbolBeatBounce', off: false, on: true }] },
+  SHARED_WM,
+  SHARED_WM_TYPING,
+  WARP,
+  DEEP_GLOW,
+  FINISHER,
+];
+
+/** Every style's effect switches, in the order they show. */
+export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
+  'kinetic-flip': CLASSIC,
+  editorial: CLASSIC,
+  'boxed-narrow': [
+    ...CLASSIC.slice(0, 3),
+    toggle('motionBlur', 'Motion blur', 'Words smear as they move in.', 'boxedNarrowMotionBlurEnabled'),
+    ...CLASSIC.slice(3),
+  ],
+  'ilham-v1': [
+    fxRidges('Thin flowing lines through the lyrics.'),
+    amount('bgMotion', 'Background motion', 'Photos drift like a hand-held camera.', 'ilhamFx.bgMotion', 50),
+    SHARED_WM,
+    SHARED_WM_TYPING,
+    WARP,
+    DEEP_GLOW,
+    FINISHER,
+  ],
+  'ilham-v1-glow': [
+    fxGlow,
+    amount('expand', 'Text expand', 'Letters slowly spread apart.', 'ilhamFx.expand', 60),
+    amount('float', 'Float / sway', 'Lyrics gently float and sway.', 'ilhamFx.float', 50),
+    amount('particles', 'Particles', 'Sparkles in the colour row.', 'ilhamFx.particles', 35),
+    amount('seams', 'Glass seams', 'Cracked-glass seams across the frame.', 'ilhamFx.ridges', 50),
+    fxRidges('Thin flowing lines through the lyrics.'),
+    fxFade,
+    SHARED_WM,
+    SHARED_WM_TYPING,
+    DEEP_GLOW,
+    FINISHER,
+  ],
+  'riri-v2': [
+    fxGlow,
+    amount('expand', 'Text expand', 'The big background copy grows.', 'ilhamFx.expand', 50),
+    fxRidges('Flowing lines through the big text.'),
+    fxFade,
+    SHARED_WM,
+    SHARED_WM_TYPING,
+    DEEP_GLOW,
+    FINISHER,
+  ],
+  'ilham-v2': [
+    fxGlow,
+    toggle('palette', 'Colour palette', 'A new colour on every phrase.', 'ilhamFx.palette'),
+    amount('expand', 'Text expand', 'Letters spread apart.', 'ilhamFx.expand', 50),
+    amount('bounce', 'Bounce, sway & tilt', 'Lyrics bob and tilt.', 'ilhamFx.bounce', 50),
+    amount('zoom', 'Zoom in / out', 'Text grows each line.', 'ilhamFx.zoom', 50),
+    amount('warp', 'Wave warp', 'The whole video ripples.', 'ilhamFx.warp', 50),
+    amount('hud', 'Glitch HUD', 'Matrix-style glitch background.', 'ilhamFx.hud', 60),
+    amount('whiteFlash', 'White flash phrases', 'Some phrases flash white.', 'ilhamFx.invertEvery', 6),
+    fxRidges('Flowing lines through the lyrics and big text.'),
+    fxFade,
+    SHARED_WM,
+    SHARED_WM_TYPING,
+    DEEP_GLOW,
+    FINISHER,
+  ],
+  'riri-v1': [
+    amount('camera', 'Camera move', 'The camera drifts around the CD player.', 'riri.cameraMotion', 100),
+    amount('spin', 'CD spin', 'The disc spins.', 'riri.spinRpm', 4.45),
+    toggle('ornament', 'Ornament', 'Decoration around the player.', 'riri.ornament', 'ornate', 'none'),
+    amount('camGlow', 'Camera glow', 'Glow that follows the camera.', 'riri.cameraGlow', 50),
+    amount('textGlow', 'Text glow', 'Glow around the lyrics.', 'riri.textGlow', 60),
+    amount('motionBlur', 'Motion blur', 'Blur when the camera moves.', 'riri.motionBlur', 50),
+    amount('beatPulse', 'Beat pulse', 'The picture pulses on the beat.', 'riri.beatPulse', 50),
+    toggle('intro', 'Intro & outro', 'Ring intro at the start and end.', 'riri.intro'),
+    SHARED_WM,
+    DEEP_GLOW,
+    FINISHER,
+  ],
+  'primo-v1': [
+    toggle('camera', 'Camera move', 'The camera drifts around the CD case.', 'primo.camera'),
+    amount('spin', 'CD spin', 'The disc spins.', 'primo.spinRpm', 6.8),
+    amount('motionBlur', 'Motion blur', 'Blur when the camera moves.', 'primo.motionBlur', 50),
+    amount('camGlow', 'Move glow', 'Glow while the camera moves.', 'primo.camGlow', 50),
+    amount('textGlow', 'Lyric glow', 'Glow around the lyrics.', 'primo.textGlow', 60),
+    amount('smear', 'Side smear', 'Words smear in sideways.', 'primo.hSmear', 100),
+    toggle('recentre', 'Block slides to centre', 'The text block glides to stay centred.', 'primo.recentre'),
+    amount('slideBlur', 'Slide motion blur', 'Blur while the block slides.', 'primo.vSmear', 100),
+    toggle('mono', 'Black & white picture', 'Your CD picture in black and white.', 'primo.mono'),
+    toggle('screws', 'Screws', 'Screws on the case.', 'primo.screws'),
+    toggle('sticker', 'Warning sticker', 'The parental-advisory sticker.', 'primo.sticker'),
+    toggle('watermark', 'Watermark', 'Shows your handle on the video.', 'primo.wmShow'),
+    toggle('intro', 'Intro & ending', 'Ring and flash at the start, reversed at the end.', 'primo.intro'),
+    FINISHER,
+  ],
+  'thunderclouds-v1': [
+    toggle('zoom', 'Case zoom', 'The case breathes in and out.', 'thunder1.zoom'),
+    amount('shake', 'Hand shake', 'A hand-held camera shake.', 'thunder1.shake', 100),
+    amount('textMotion', 'Lyric motion', 'Lyrics move with the camera.', 'thunder1.textMotion', 100),
+    amount('glow', 'Lyric glow', 'Glow around the lyrics.', 'thunder1.glow', 100),
+    amount('spin', 'CD spin', 'The disc spins.', 'thunder1.spinRpm', 19.4),
+    toggle('mono', 'Black & white picture', 'Your CD picture in black and white.', 'thunder1.mono'),
+    toggle('sticker', 'Sticker', 'The sticker on the case.', 'thunder1.sticker', 'label', 'none'),
+    toggle('watermark', 'Watermark', 'Shows your handle under the CD.', 'thunder1.wmShow'),
+    amount('wmGlow', 'Watermark glow', 'Glow around the handle.', 'thunder1.wmGlow', 100),
+    toggle('intro', 'Intro', 'Ring and flash at the start.', 'thunder1.intro'),
+    toggle('outro', 'Ending fade', 'Fade to black at the end.', 'thunder1.outro'),
+  ],
+  'thunderclouds-v2': [
+    toggle('slam', 'First word slam', 'The first word slams in big.', 'thunder2.slam'),
+    amount('sway', 'Sway', 'The line sways in a slow loop.', 'thunder2.sway', 100),
+    amount('swayZoom', 'Depth zoom', 'The line zooms in and out with the sway.', 'thunder2.swayZoom', 100),
+    amount('drift', 'Word drift', 'Words drift as they appear.', 'thunder2.drift', 100),
+    toggle('flipOnText', 'Flip on every word', 'White / black flips on each new word.', 'thunder2.flipOnText'),
+    amount('shimmer', 'Shimmer', 'The white flips shimmer.', 'thunder2.shimmer', 100),
+    toggle('videoMono', 'Black & white video', 'Night video in black and white.', 'thunder2.videoMono'),
+    toggle('watermark', 'Watermark', 'Shows your handle by the words.', 'thunder2.wmShow'),
+    toggle('wmOnDark', 'Watermark on flips', 'Also show the handle on the black flips.', 'thunder2.wmOnDark'),
+  ],
+  'riri-v3': [
+    toggle('flipOnWords', 'Colour swap on words', 'Navy and mint swap on every word.', 'riri3.flipOnWords'),
+    toggle('flicker', 'Light flicker', 'The light colour flickers.', 'riri3.flicker'),
+    toggle('glitch', 'Stretch glitch', 'A vertical stretch glitch at section starts.', 'riri3.glitch', 'sections', 'off'),
+    amount('italic', 'Italic words', 'Some words in italics.', 'riri3.italicChance', 15),
+    amount('outline', 'Dark outline', 'An outline around the letters.', 'riri3.outline', 100),
+    toggle('ghostFrame', 'One-frame overlap', 'Each new word overlaps the last for one frame.', 'riri3.ghostFrame'),
+    toggle('planet', 'Planet', 'The small spinning planet under the text.', 'riri3.symbol'),
+    toggle('planetRise', 'Planet rise-in', 'The planet rises in at the start.', 'riri3.symbolRise'),
+    toggle('watermark', 'Watermark', 'Shows your handle every few lines.', 'riri3.wmShow'),
+    FINISHER,
+  ],
+  'ourplaylist-v1': [
+    toggle('flash', 'White flash', 'A white flash and huge first word on each line.', 'ourplaylist.flashOn'),
+    toggle('blackFlash', 'Black flash', 'A short black flash between lines.', 'ourplaylist.blackOn'),
+    toggle('glow', 'Text glow', 'Glow around the words.', 'ourplaylist.glowOn'),
+    amount('grow', 'Last-word grow', 'The last word grows a little.', 'ourplaylist.lastWordGrow', 37),
+    amount('pop', 'Word pop', 'Words pop in slightly bigger.', 'ourplaylist.popAmount', 8),
+    amount('ghost', 'Overlap frame', 'A one-frame overlap as words change.', 'ourplaylist.ghostMs', 33),
+    amount('invert', 'Invert vs background', 'Text inverts against the clip.', 'ourplaylist.invert', 100),
+    amount('blur', 'Background blur', 'Blurs the clips.', 'ourplaylist.bgBlur', 4),
+    amount('vignette', 'Vignette', 'Darker edges.', 'ourplaylist.vignette', 40),
+    amount('endFade', 'End fade', 'Fades out at the end.', 'ourplaylist.endFadeSec', 0.52),
+    SHARED_WM,
+    SHARED_WM_TYPING,
+    DEEP_GLOW,
+    FINISHER,
+  ],
+  'ourplaylist-v2': [
+    toggle('flipOnWords', 'Colour swap on words', 'Purple and navy swap on every word.', 'ourplaylist2.flipOnWords'),
+    amount('flicker', 'Light flicker', 'The light colour flickers.', 'ourplaylist2.flicker', 100),
+    toggle('star', 'Spinning star', 'The star under the lyrics.', 'ourplaylist2.symbol'),
+    amount('starSpin', 'Star spin', 'The star spins.', 'ourplaylist2.symbolSpin', 73),
+    amount('grunge', 'Worn print', 'A worn, printed texture.', 'ourplaylist2.grunge', 100),
+    amount('grain', 'Grain', 'Film grain.', 'ourplaylist2.grain', 40),
+    toggle('endFade', 'End fade', 'Fade to black at the end.', 'ourplaylist2.endFade'),
+    toggle('watermark', 'Watermark', 'Shows your handle on the video.', 'ourplaylist2.wmShow'),
+    toggle('wmDashes', 'Watermark dashes', 'Dashes around the handle.', 'ourplaylist2.wmDashes'),
+  ],
+  'kenn-v1': [
+    toggle('echo', 'Giant word echo', 'Giant words echo behind themselves.', 'kenn.echo'),
+    toggle('build', 'Giant word build', 'Giant words build letter by letter.', 'kenn.build'),
+    toggle('outline', 'Outline words', 'Outlined giant words.', 'kenn.outline'),
+    toggle('split', 'Split words', 'Giant words split in two.', 'kenn.split'),
+    toggle('circle', 'Circle wipe', 'Circle cuts between lines.', 'kenn.circle'),
+    toggle('squeeze', 'Squeeze flash', 'A squeeze flash on some cuts.', 'kenn.squeeze'),
+    toggle('script', 'Red script', 'Red handwriting over giant words.', 'kenn.script'),
+    toggle('ghost', 'Ghost word', 'A faint giant word behind lines.', 'kenn.ghost'),
+    amount('wobble', 'Wobble', 'Lines wobble a little.', 'kenn.wobble', 40),
+    amount('grain', 'Grain', 'Film grain.', 'kenn.grain', 12),
+    toggle('watermark', 'Watermark', 'Shows your handle on the video.', 'kenn.wmMode', 'giant', 'off'),
+    WARP,
+    FINISHER,
+  ],
+  'natlusmd-v1': [
+    toggle('echo', 'Blurred echoes', 'Soft blurred copies at the edges.', 'natlus.echo'),
+    amount('drift', 'Movement', 'The word plane drifts.', 'natlus.drift', 100),
+    amount('lean', 'Lean', 'The plane leans in 3D.', 'natlus.lean', 60),
+    toggle('syllables', 'Syllables', 'Long words come in by syllables.', 'natlus.syllables'),
+    amount('fadeIn', 'Fade in', 'Words fade in.', 'natlus.fadeMs', 160),
+    amount('fadeOut', 'Fade out', 'Words fade out.', 'natlus.outMs', 200),
+    amount('flicker', 'Flicker', 'Words flicker.', 'natlus.flicker', 30),
+    amount('grain', 'Grain', 'Film grain.', 'natlus.grain', 6),
+    toggle('dots', '"..." in gaps', 'Dots during instrumental gaps.', 'natlus.dots'),
+    toggle('watermark', 'Watermark', 'Shows your handle on some phrases.', 'natlus.wmShow'),
+  ],
+  'evxlyrics-v1': [
+    amount('tilt', '3D tilt', 'Lines turn in 3D.', 'evx.tilt', 100),
+    amount('camera', 'Camera move', 'The camera glides to each new word.', 'evx.camera', 100),
+    amount('pushIn', 'Push in', 'The camera slowly pushes in.', 'evx.pushIn', 40),
+    toggle('flicker', 'Word flicker', 'Words flicker as they land.', 'evx.flicker'),
+    toggle('echo', 'Blurred echoes', 'Soft blurred copies at the edges.', 'evx.echo'),
+    amount('vignette', 'Vignette', 'Darker edges.', 'evx.vignette', 45),
+    amount('fadeIn', 'Fade in', 'Words fade in.', 'evx.fadeMs', 160),
+    amount('midFlip', 'Flips inside a line', 'Colours flip during long lines.', 'evx.midFlipSec', 1.4),
+    toggle('dots', '"..." in gaps', 'Dots during instrumental gaps.', 'evx.dots'),
+    toggle('watermark', 'Watermark', 'Shows your handle on some phrases.', 'evx.wmShow'),
+    toggle('wmFlicker', 'Watermark flicker', 'The handle flickers in.', 'evx.wmFlicker'),
+    FINISHER,
+  ],
+};
+
+export function effectsFor(id: LyricAnimationStyle | string | undefined): StyleEffect[] {
+  return (id && STYLE_EFFECTS[id as LyricAnimationStyle]) || [];
+}
+
+// ---- on / off -----------------------------------------------------------------------------------
+
+/** Session memory of the last non-off value of each switch (per style); not saved. */
+export type EffectMemory = Map<string, unknown>;
+const sessionMemory: EffectMemory = new Map();
+const memKey = (style: Style, part: EffectPart) => `${style.animationStyle}|${part.path}`;
+
+export function effectIsOn(style: Style, effect: StyleEffect): boolean {
+  return effect.parts.some((p) => !same(readPath(style, p.path), p.off));
+}
+
+/** The value a part takes when switched on (memory, else the reference value, else its "on"). */
+export function effectOnValue(style: Style, part: EffectPart, memory: EffectMemory = sessionMemory): unknown {
+  const remembered = memory.get(memKey(style, part));
+  if (remembered !== undefined && !same(remembered, part.off)) return remembered;
+  const ref = readPath(presetDefaults(style.animationStyle), part.path);
+  if (ref !== undefined && !same(ref, part.off)) return ref;
+  return part.on ?? true;
+}
+
+/** The new style with the switch set. Switching off remembers the current values. */
+export function setEffect(style: Style, effect: StyleEffect, on: boolean, memory: EffectMemory = sessionMemory): Style {
+  let next = style;
+  for (const p of effect.parts) {
+    const cur = readPath(next, p.path);
+    if (on) {
+      if (!same(cur, p.off)) continue;
+      next = writePath(next, p.path, effectOnValue(next, p, memory));
+    } else {
+      if (!same(cur, p.off)) memory.set(memKey(style, p), cur);
+      next = writePath(next, p.path, p.off);
+    }
+  }
+  return next;
+}
+
+/** The patch for onUpdateStyle that sets one switch. */
+export function effectPatch(style: Style, effect: StyleEffect, on: boolean, memory: EffectMemory = sessionMemory): Partial<Style> {
+  return diffPatch(style, setEffect(style, effect, on, memory));
+}
+
+// ---- reset all effects --------------------------------------------------------------------------
+
+/** Top-level fields that are the user's own content (kept by "Reset all effects"). */
+const KEEP_TOP = ['watermarkText', 'watermarkCreator', 'backgroundPhotoIds', 'customBackdropDataUrl', 'blurProfanity', 'aspectRatio'] as const;
+
+/** Nested fields that are the user's own content (typed text, uploads, clips). */
+const KEEP_NESTED: Record<string, string[]> = {
+  evx: ['wmText'],
+  natlus: ['wmText'],
+  kenn: ['wmText', 'giantWords', 'scriptWords'],
+  primo: ['wmText', 'stickerTop', 'stickerMid', 'stickerBottom', 'cdImageId'],
+  thunder1: ['wmText', 'stickerText', 'clips', 'cdImageId'],
+  thunder2: ['wmText', 'clips', 'customFont'],
+  riri3: ['wmText', 'bgMediaId', 'bgMediaKind', 'bgMediaName'],
+  ourplaylist2: ['wmText'],
+  ourplaylist: ['clips', 'cutPoints'],
+  riri: ['cdImageId'],
+  ilhamFx: ['bgMediaId', 'bgMediaKind', 'bgMediaName'],
+  finisher: ['custom'],
+};
+
+const isEmpty = (v: unknown) => v === undefined || v === '' || (Array.isArray(v) && v.length === 0);
+
+/**
+ * The active style with every look setting back to its reference defaults, keeping the user's own
+ * content. Fresh object; other styles are not touched.
+ */
+export function resetStyleLook(style: Style): Style {
+  const id = style.animationStyle;
+  const out = presetDefaults(id) as unknown as Obj;
+  const cur = style as unknown as Obj;
+  for (const k of KEEP_TOP) if (cur[k] !== undefined) out[k] = Array.isArray(cur[k]) ? [...(cur[k] as unknown[])] : cur[k];
+  // an uploaded font the user picked is their own content
+  if (typeof style.customFontFamily === 'string' && style.customFontFamily) out.customFontFamily = style.customFontFamily;
+  for (const [field, keys] of Object.entries(KEEP_NESTED)) {
+    const src = cur[field] as Obj | undefined;
+    if (!src || typeof src !== 'object') continue;
+    const kept: Obj = {};
+    const ref = NESTED[field] ? NESTED[field](out as unknown as Style) : {};
+    for (const k of keys) {
+      const v = src[k];
+      if (!isEmpty(v) && !same(v, ref[k])) kept[k] = Array.isArray(v) ? v.map((x) => (x && typeof x === 'object' ? { ...(x as Obj) } : x)) : v;
+    }
+    if (field === 'riri3' && typeof src.font === 'string' && src.font.startsWith('custom:')) kept.font = src.font;
+    if (Object.keys(kept).length === 0) continue;
+    out[field] = { ...((out[field] as Obj) ?? {}), ...kept };
+  }
+  return out as unknown as Style;
+}
+
+/** The onUpdateStyle patch for "Reset all effects": fields absent from the reset style are cleared. */
+export function resetStyleLookPatch(style: Style): Partial<Style> {
+  return diffPatch(style, resetStyleLook(style));
+}

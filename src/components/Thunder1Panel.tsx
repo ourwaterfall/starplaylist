@@ -23,7 +23,7 @@ import {
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { CdImagePicker } from './CdImagePicker';
-import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -231,10 +231,12 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
           <PSlider label="CD size" value={s.cdSize} min={CD_SIZE_MIN} max={CD_SIZE_MAX} step={0.5} digits={1} unit="%" onChange={(v) => set({ cdSize: v })} />
           <PSlider label="Disc spin" value={s.spinRpm} min={0} max={60} step={0.1} digits={1} unit=" rpm" onChange={(v) => set({ spinRpm: v })} />
         </Row>
-        <Row>
-          <PSlider label="Case left / right" value={s.caseX} min={-900} max={600} onChange={(v) => set({ caseX: v })} />
-          <PSlider label="Case up / down" value={s.caseY} min={-400} max={400} onChange={(v) => set({ caseY: v })} />
-        </Row>
+        <PAdvanced label="Case position">
+          <Row>
+            <PSlider label="Case left / right" value={s.caseX} min={-900} max={600} onChange={(v) => set({ caseX: v })} />
+            <PSlider label="Case up / down" value={s.caseY} min={-400} max={400} onChange={(v) => set({ caseY: v })} />
+          </Row>
+        </PAdvanced>
         <div className="space-y-1">
           <Label>Spin direction</Label>
           <PSeg<Thunder1SpinDir>
@@ -277,14 +279,16 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
         {s.zoom && (
           <>
             <p className={panelHint}>Measured: 87.5 % to 103 %, the first cycle about 5 s, each one a bit faster.</p>
-            <Row>
-              <PSlider label="Smallest" value={s.zoomMin} min={50} max={120} step={0.5} digits={1} unit="%" onChange={(v) => set({ zoomMin: v, zoomMax: Math.max(v, s.zoomMax) })} />
-              <PSlider label="Largest" value={s.zoomMax} min={50} max={150} step={0.5} digits={1} unit="%" onChange={(v) => set({ zoomMax: v, zoomMin: Math.min(v, s.zoomMin) })} />
-            </Row>
-            <Row>
-              <PSlider label="First cycle" value={s.zoomPeriod} min={1} max={12} step={0.1} digits={1} unit="s" onChange={(v) => set({ zoomPeriod: v })} />
-              <PSlider label="Speed-up" value={s.zoomSpeedUp} min={0} max={100} unit="%" onChange={(v) => set({ zoomSpeedUp: v })} />
-            </Row>
+            <PAdvanced label="Zoom fine-tuning">
+              <Row>
+                <PSlider label="Smallest" value={s.zoomMin} min={50} max={120} step={0.5} digits={1} unit="%" onChange={(v) => set({ zoomMin: v, zoomMax: Math.max(v, s.zoomMax) })} />
+                <PSlider label="Largest" value={s.zoomMax} min={50} max={150} step={0.5} digits={1} unit="%" onChange={(v) => set({ zoomMax: v, zoomMin: Math.min(v, s.zoomMin) })} />
+              </Row>
+              <Row>
+                <PSlider label="First cycle" value={s.zoomPeriod} min={1} max={12} step={0.1} digits={1} unit="s" onChange={(v) => set({ zoomPeriod: v })} />
+                <PSlider label="Speed-up" value={s.zoomSpeedUp} min={0} max={100} unit="%" onChange={(v) => set({ zoomSpeedUp: v })} />
+              </Row>
+            </PAdvanced>
           </>
         )}
         <PSlider label="Lyric motion" value={s.textMotion} min={0} max={300} unit="%" onChange={(v) => set({ textMotion: v })} />
