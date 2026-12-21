@@ -42,6 +42,7 @@ import { renderNatlusFrame } from './natlusRenderer';
 import { renderEvxFrame } from './evxRenderer';
 import { renderDhanFrame } from './dhanRenderer';
 import { renderVibeyFrame } from './vibeyRenderer';
+import { renderThunder2Frame } from './thunder2Renderer';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -323,7 +324,27 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   };
   const shouldWarp = warpParams.enabled && warpParams.magnitude > 0;
 
-  if (style.animationStyle !== 'ourplaylist-v1') ourClipRegistry.pauseAll();
+  if (style.animationStyle !== 'ourplaylist-v1' && style.animationStyle !== 'thunderclouds-v2') ourClipRegistry.pauseAll();
+
+  if (style.animationStyle === 'thunderclouds-v2') {
+    // thunderclouds v2: self-contained (light / black flips, dark night video, swaying script line)
+    renderThunder2Frame({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: Array.isArray(opts.lyrics) ? opts.lyrics : [],
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+      isPlaying: Boolean(opts.isPlaying),
+      clipFrame: opts.ourClipFrame,
+      backdropVideo: opts.backdropVideo ?? null,
+      backdropPhotos: opts.backdropPhotos ?? null,
+    });
+    ctx.restore();
+    return;
+  }
 
   if (style.animationStyle === 'ilham-v1') {
     const flashAlpha = computeFrameFlash();

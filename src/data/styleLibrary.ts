@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'dhanlyrics' | 'vibeylyrics' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'dhanlyrics' | 'vibeylyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
 
 export interface StyleLibraryEntry {
   id: LyricAnimationStyle;
@@ -140,6 +140,21 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Soft aura lights drifting through a fractal warp, bokeh and light leaks. Lines build word by word, the sung word glows, a hero word lands big in an italic serif with echoes and a prism edge; lines float away and repeats echo behind. Bloom, grain, camera drift. 39 colour combos.',
         tags: ['dreamy', 'glow', 'word by word', 'aura', 'serif'],
+      },
+    ],
+  },
+  {
+    id: 'thunderclouds',
+    name: 'thunderclouds',
+    tagline: 'Black & white script lines on flipping white / black and dark night video',
+    exampleId: 'night',
+    styles: [
+      {
+        id: 'thunderclouds-v2',
+        version: 'v2',
+        description:
+          'One elegant script line builds syllable by syllable and sways in a slow loop; the background hard-cuts between white and black on every word with the text always the opposite colour, then a dark black & white night video. A small serif handle sits by the words.',
+        tags: ['black & white', 'script', 'flip', 'video', 'auto invert'],
       },
     ],
   },

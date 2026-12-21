@@ -5,6 +5,7 @@ import type { NatlusSettings } from '../utils/natlusStyle';
 import type { EvxSettings } from '../utils/evxStyle';
 import type { DhanSettings } from '../utils/dhanStyle';
 import type { VibeySettings } from '../utils/vibeyStyle';
+import type { Thunder2Settings } from '../utils/thunder2Style';
 export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
@@ -57,7 +58,8 @@ export type LyricAnimationStyle =
   | 'natlusmd-v1'
   | 'evxlyrics-v1'
   | 'dhanlyrics-v1'
-  | 'vibeylyrics-v1';
+  | 'vibeylyrics-v1'
+  | 'thunderclouds-v2';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -412,6 +414,8 @@ export interface LyricStyleConfig {
   dhan?: Partial<DhanSettings>;
   /** vibey lyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see vibeyStyle.ts). */
   vibey?: Partial<VibeySettings>;
+  /** thunderclouds v2 settings (nested in ONE field for the Firestore 80-key cap; see thunder2Style.ts). */
+  thunder2?: Partial<Thunder2Settings>;
 }
 
 export interface LyricProject {

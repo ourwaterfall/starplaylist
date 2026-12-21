@@ -82,3 +82,8 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
 
 - `Outfit-300.woff2` / `Outfit-500.woff2` / `Outfit-700.woff2` (family `Vibey Sans`, 300 / 500 / 700): static instances of the Outfit variable font from google/fonts, Latin subset. SIL OFL 1.1 (`Outfit-OFL.txt`).
 - `InstrumentSerif-Regular.woff2` / `InstrumentSerif-Italic.woff2` (family `Vibey Serif`, normal / italic): Instrument Serif from google/fonts, Latin subset. SIL OFL 1.1 (`InstrumentSerif-OFL.txt`).
+
+## thunderclouds v2 faces
+
+- `Italianno-Regular.woff2` (family `Thunder Script`): Italianno by TypeSETit from google/fonts, Latin subset, re-wrapped as WOFF2 (no glyph changes). Closest free match to the reference's elegant script line (normalised correlation 0.80 against the reference line; the next best of ~55 script faces tested scored 0.45). Drawn at ~97 % width. SIL OFL 1.1 (`Italianno-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/italianno
+- `CormorantGaramond-SemiBold.woff2` (family `Thunder Serif`, 600): a static wght 600 instance of Cormorant Garamond, Latin subset, for the small watermark handle. SIL OFL 1.1 (`CormorantGaramond-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/cormorantgaramond
