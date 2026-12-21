@@ -112,7 +112,15 @@ export const EVX_LYRICS: LyricLine[] = [
   timed('of the glamorous life', [17.3, 17.6, 17.9, 18.8], 19.9),
 ];
 
+/** Long words for the word finisher check ("per-" -> "perfect-" -> "perfection"). */
+export const FINISHER_LYRICS: LyricLine[] = [
+  timed('you are perfection', [0.6, 0.9, 1.2], 2.6),
+  timed('the glamorous life', [3.0, 3.3, 4.3], 5.2),
+  timed('everything I wanted', [5.5, 6.7, 7.0], 8.4),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'finisher') return FINISHER_LYRICS;
   if (name === 'nat') return NAT_LYRICS;
   if (name === 'evx') return EVX_LYRICS;
   if (name === 'thunder1') return THUNDER1_LYRICS;
