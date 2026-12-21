@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'dhanlyrics' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'dhanlyrics' | 'vibeylyrics' | 'ourplaylist' | 'ilham' | 'riri';
 
 export interface StyleLibraryEntry {
   id: LyricAnimationStyle;
@@ -125,6 +125,21 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'A red star opens, then two colours swap on hard cuts. Giant condensed flared-serif words drop, rise and zoom in with a motion blur, and a held last word plays with its letters; lines build word by word in a small grotesk and come back in CAPS (with one-frame giant flashes) when sung again; outlined pairs with a band, a top-left stack whose side panel wipes the frame, scattered words, fade to black. Every effect has its own settings. 34 colour combos.',
         tags: ['giant words', 'two colour', 'serif', 'motion blur'],
+      },
+    ],
+  },
+  {
+    id: 'vibeylyrics',
+    name: 'vibey lyrics',
+    tagline: 'Dreamy glowing type over soft aura light, bokeh and a gentle warp',
+    exampleId: 'drift',
+    styles: [
+      {
+        id: 'vibeylyrics-v1',
+        version: 'v1',
+        description:
+          'Soft aura lights drifting through a fractal warp, bokeh and light leaks. Lines build word by word, the sung word glows, a hero word lands big in an italic serif with echoes and a prism edge; lines float away and repeats echo behind. Bloom, grain, camera drift. 39 colour combos.',
+        tags: ['dreamy', 'glow', 'word by word', 'aura', 'serif'],
       },
     ],
   },
