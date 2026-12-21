@@ -204,3 +204,16 @@ test('watermark flickers in, then blinks now and then; off when Watermark flicke
   assert.ok(off > 10 && off < total * 0.15, `blinks sometimes (${off}/${total})`);
   assert.equal(evxWmBlink(1, 2, 0.2), 1);
 });
+
+test('v6: the tilt starts on the first word, is complete before the line ends, then holds; regular Arial Narrow by default', () => {
+  const s = evxSettings(null);
+  assert.equal(s.bold, false);
+  assert.equal(evxSettings({ evx: { v: 5, bold: true } } as never).bold, false, 'old saves move to the reference weight');
+  assert.equal(evxSettings({ evx: { v: 6, bold: true } } as never).bold, true);
+  const full = Math.abs(evxTilt(s, 0, 99).yaw);
+  assert.ok(Math.abs(evxTilt(s, 0, 0.1, 2).yaw) > 0, 'already turning just after the first word');
+  for (const len of [1, 1.5, 2, 3, 6]) {
+    assert.ok(Math.abs(Math.abs(evxTilt(s, 0, len * 0.7, len).yaw) - full) < 1e-9, `full tilt by 70 % of a ${len} s line`);
+    assert.ok(Math.abs(Math.abs(evxTilt(s, 0, len, len).yaw) - full) < 1e-9, 'holds to the end');
+  }
+});
