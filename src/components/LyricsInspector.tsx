@@ -67,6 +67,7 @@ import type { SongMatchInfo } from '../utils/songAgentClient';
 import { SongAgentPanel } from './SongAgentPanel';
 import { OurplaylistPanel } from './OurplaylistPanel';
 import { KennPanel } from './KennPanel';
+import { PrimoPanel } from './PrimoPanel';
 import { NatlusPanel } from './NatlusPanel';
 import { EvxPanel } from './EvxPanel';
 import { DhanPanel } from './DhanPanel';
@@ -429,7 +430,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isEvx = style.animationStyle === 'evxlyrics-v1';
   const isDhan = style.animationStyle === 'dhanlyrics-v1';
   const isVibey = style.animationStyle === 'vibeylyrics-v1';
-  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isDhan || isVibey;
+  // primo v1 (CD case): own panel (CD picture, lyrics, case, camera, watermark)
+  const isPrimoCd = style.animationStyle === 'primo-v1';
+  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isDhan || isVibey || isPrimoCd;
   const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
@@ -1473,6 +1476,17 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} />}
             {isDhan && <DhanPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isVibey && <VibeyPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
+            {isPrimoCd && (
+              <PrimoPanel
+                style={style}
+                onUpdateStyle={onUpdateStyle}
+                photoId={photoIds[0]}
+                thumb={<PhotoThumb photo={photoById.get(photoIds[0])} />}
+                photosPreparing={photosPreparing}
+                onAddPhotos={onAddPhotos}
+                onRemovePhoto={onRemovePhoto}
+              />
+            )}
 
             {isRiri && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
@@ -2518,7 +2532,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
-            {!isKenn && !isNatlus && !isEvx && !isDhan && !isVibey && (
+            {!isKenn && !isNatlus && !isEvx && !isDhan && !isVibey && !isPrimoCd && (
             <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">Watermark</h3>
               <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">

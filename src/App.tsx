@@ -373,7 +373,8 @@ export default function App() {
   const [photosPreparing, setPhotosPreparing] = useState(0);
   // riri v1 puts only the FIRST photo on its disc, ungraded (its own tint grades it): prepared under
   // a separate cache key so the night-graded copy of another style is never reused.
-  const discMode = activeProject?.style.animationStyle === 'riri-v1';
+  // primo v1 (CD case) puts its first photo on a disc the same way
+  const discMode = activeProject?.style.animationStyle === 'riri-v1' || activeProject?.style.animationStyle === 'primo-v1';
   const discStyleRef = useRef<{ riri: boolean; ids: string[] }>({ riri: false, ids: [] });
   discStyleRef.current = { riri: discMode, ids: activeProject?.style.backgroundPhotoIds ?? [] };
   const photoIdsKey =

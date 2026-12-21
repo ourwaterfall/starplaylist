@@ -43,6 +43,7 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (style.evx) copy.evx = { ...style.evx };
   if (style.dhan) copy.dhan = { ...style.dhan };
   if (style.vibey) copy.vibey = { ...style.vibey };
+  if (style.primo) copy.primo = { ...style.primo };
   if (style.ourplaylist) {
     const o = style.ourplaylist;
     copy.ourplaylist = {

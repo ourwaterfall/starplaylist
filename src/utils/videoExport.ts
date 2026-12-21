@@ -131,6 +131,8 @@ async function loadExportFonts(project: LyricProject) {
     document.fonts.load('400 48px "Onest"'),
     document.fonts.load('400 96px "League Gothic"'),
     document.fonts.load('400 96px "Allison"'),
+    // primo v1 (CD case): handwritten watermark
+    document.fonts.load('400 62px "Primo Hand"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
     // dhan lyrics v1: flared serif (giant), soft serif (stack), sans (lines)
     document.fonts.load('400 96px "Dhan Flare"'),

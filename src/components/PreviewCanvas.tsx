@@ -103,6 +103,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       document.fonts.load('400 48px "Onest"'),
       document.fonts.load('400 96px "League Gothic"'),
       document.fonts.load('400 96px "Allison"'),
+      // primo v1
+      document.fonts.load('400 62px "Primo Hand"'),
       // vibey lyrics v1
       document.fonts.load('300 48px "Vibey Sans"'),
       document.fonts.load('500 48px "Vibey Sans"'),

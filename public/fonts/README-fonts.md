@@ -82,3 +82,9 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
 
 - `Outfit-300.woff2` / `Outfit-500.woff2` / `Outfit-700.woff2` (family `Vibey Sans`, 300 / 500 / 700): static instances of the Outfit variable font from google/fonts, Latin subset. SIL OFL 1.1 (`Outfit-OFL.txt`).
 - `InstrumentSerif-Regular.woff2` / `InstrumentSerif-Italic.woff2` (family `Vibey Serif`, normal / italic): Instrument Serif from google/fonts, Latin subset. SIL OFL 1.1 (`InstrumentSerif-OFL.txt`).
+
+## Cedarville Cursive (primo v1 CD watermark)
+
+- File: `CedarvilleCursive-Regular.ttf` (upstream google/fonts `ofl/cedarvillecursive`, unmodified).
+- Closest free match to the reference's handwritten "@handle" under the CD case. Loaded as `Primo Hand`.
+- Licence: SIL Open Font License 1.1 (see `CedarvilleCursive-OFL.txt`). Copyright (c) 2010 Kimberly Geswein.
