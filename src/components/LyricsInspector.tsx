@@ -22,6 +22,8 @@ import type { UserFont } from '../utils/fontStore';
 import { isLegacySpawnPosition } from '../utils/watermark';
 import { WORD_FINISHER_SYMBOLS, finisherText, wordFinisherSettings } from '../utils/wordFinisher';
 import { RIRI_GLOW_DEFAULT, RIRI_MEASURED_RPM, RIRI_PLAYERS, ririSettings } from '../utils/ririStyle';
+import { primoSettings } from '../utils/primoStyle';
+import { evxSettings } from '../utils/evxStyle';
 import { RIDGE_WIDTH_MAX, RIDGE_WIDTH_MIN, type FractalRidgesSettings } from '../utils/fractalRidges';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import { createAssetId, saveAsset } from '../utils/assetStore';
@@ -793,7 +795,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
     onUpdateStyle({ deepGlow: normalizeDeepGlow({ ...deepGlow, ...patch }) });
   };
 
-  // Word finisher picker (shared: typography section, and the ourplaylist v1 panel which hides that section)
+  // Word finisher picker (shared: typography section, and the own-panel styles that hide that section:
+  // ourplaylist v1, kenn v1, evxlyrics v1, primo v1 CD, riri v3)
   const finisherControls = (
               <div className="space-y-1" data-testid="word-finisher">
                 <span className="text-[11px] text-[var(--text-muted)] block">Word finisher</span>
@@ -1489,9 +1492,18 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
             {isOurplaylist && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
             {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
+            {isKenn && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
             {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} />}
             {isThunder2 && <Thunder2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} />}
+            {isEvx && (
+              <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">
+                {finisherControls}
+                {finisher.mode === 'typing' && evxSettings(style).fadeMs > 0 && (
+                  <p className="pt-1 text-[10px] leading-snug text-[var(--text-muted)]">Words fade in (Fade in above 0 ms), so they appear whole: set Fade in to 0 ms for the syllable finisher.</p>
+                )}
+              </div>
+            )}
             {isOurplaylist2 && <Ourplaylist2Panel style={style} onUpdateStyle={onUpdateStyle} />}
 
             {isPrimoCd && (
@@ -1507,7 +1519,16 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 onClearCdImage={onClearCdImage}
               />
             )}
+            {isPrimoCd && (
+              <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">
+                {finisherControls}
+                {finisher.mode !== 'none' && primoSettings(style).reveal === 'fade' && (
+                  <p className="pt-1 text-[10px] leading-snug text-[var(--text-muted)]">"Word appears: Fade in" fades words in, so it takes no finisher: pick Smear in or Instant to use it.</p>
+                )}
+              </div>
+            )}
             {isRiri3 && <Riri3Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
+            {isRiri3 && <div className="pt-4 mt-3 border-t border-[var(--border-subtle)]">{finisherControls}</div>}
             {isThunder1 && (
               <React.Suspense fallback={<div className="pt-4 text-[11px] text-[var(--text-muted)]">Loading settings…</div>}>
                 <Thunder1Panel

@@ -311,6 +311,8 @@ export function riri3Hash(seed: number, a: number, b = 0): number {
 export interface Riri3Word {
   text: string;
   start: number;
+  /** Sung end (word finisher timing). */
+  end?: number;
   italic: boolean;
 }
 
@@ -405,7 +407,7 @@ export function buildRiri3Plan(lines: LyricLine[], s: Riri3Settings, durationSec
   }
   const phrases: Riri3Phrase[] = screens.map((ws, i) => ({
     index: i,
-    words: ws.map((w, j) => ({ text: w.text, start: w.start, italic: riri3ItalicPick(ws.length, s.italicChance, s.seed, i).includes(j) })),
+    words: ws.map((w, j) => ({ text: w.text, start: w.start, end: w.end, italic: riri3ItalicPick(ws.length, s.italicChance, s.seed, i).includes(j) })),
     start: ws[0].start,
     until: ws[ws.length - 1].end + RIRI3_HOLD_SEC,
     video: riri3PhraseOnVideo(i, s),
