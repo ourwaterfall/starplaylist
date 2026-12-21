@@ -42,6 +42,7 @@ import {
   type Op2Plan,
   type Ourplaylist2Settings,
 } from './ourplaylist2Style';
+import { withResolvedWatermark } from './watermarkCreator';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -247,7 +248,7 @@ function measure(ctx: CanvasRenderingContext2D, font: string, text: string): num
 
 export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const { ctx, width: W, height: H, timeSec: t, style } = input;
-  const s = ourplaylist2Settings(style);
+  const s = withResolvedWatermark(ourplaylist2Settings(style), style);
   const col = op2Colors(s);
   const dur = input.durationSec ?? 0;
   const plan = ourplaylist2Plan(input.lyrics, s, dur);

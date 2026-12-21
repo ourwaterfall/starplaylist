@@ -41,6 +41,7 @@ import {
   type NatPlan,
   type NatlusSettings,
 } from './natlusStyle';
+import { withResolvedWatermark } from './watermarkCreator';
 
 export interface NatlusFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -292,7 +293,7 @@ function drawDots(c: ScratchCtx, W: number, H: number, u: number, p: NatPhrase, 
 export function renderNatlusFrame(i: NatlusFrameInput): void {
   const { ctx, width: W, height: H, style } = i;
   const t = i.timeSec;
-  const s = natlusSettings(style);
+  const s = withResolvedWatermark(natlusSettings(style), style);
   const col = natlusColors(s);
   const lines = Array.isArray(i.lyrics) ? i.lyrics : [];
   const plan = natlusPlan(lines, s, i.durationSec ?? 0);

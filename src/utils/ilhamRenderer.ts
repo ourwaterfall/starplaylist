@@ -42,6 +42,7 @@ import { drawRidgesInGlyphs } from './fractalRidges';
 import { ilhamFxSettings } from './ilhamFx';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import type { WatermarkInkBounds } from './lyrics';
+import { sharedWatermarkText } from './watermarkCreator';
 
 /** Regular Arial (device Arial, else the bundled metric-identical Liberation Sans). */
 export const ILHAM_FONT_STACK = ARIAL_STACK;
@@ -698,7 +699,7 @@ export function renderIlhamFrame(opts: IlhamFrameOptions) {
 
   // Watermark anchor: the full (final) layout box of the current / last phrase, eased between
   // phrases, so "just below / above the lyrics" never jumps.
-  if ((style.watermarkText ?? '').trim()) {
+  if (sharedWatermarkText(style)) {
     const boxFor = (idx: number): WatermarkInkBounds | null => {
       const ln = lyrics[idx];
       if (!ln) return null;

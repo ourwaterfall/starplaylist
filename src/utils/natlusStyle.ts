@@ -140,6 +140,8 @@ export interface NatlusSettings {
   grain: number;
   /** Watermark (blank = none). */
   wmText: string;
+  /** Draw the watermark at all (blank text draws the creator handle; switch this off to hide it). */
+  wmShow: boolean;
   /** Chance (0-100) that a phrase carries the watermark. */
   wmChance: number;
   wmSize: number;
@@ -182,7 +184,8 @@ export const NATLUS_DEFAULTS: NatlusSettings = {
   softness: 20,
   flicker: 0,
   grain: 6,
-  wmText: '@natlusmd',
+  wmText: '',
+  wmShow: true,
   wmChance: 50,
   wmSize: 100,
   seed: 1,
@@ -239,7 +242,8 @@ export function natlusSettings(style: Pick<LyricStyleConfig, 'natlus'> | null | 
     softness: v2Default('softness', 30) ? D.softness : num(r.softness, 0, 100, D.softness),
     flicker: v2Default('flicker', 25) ? D.flicker : num(r.flicker, 0, 100, D.flicker),
     grain: v2Default('grain', 10) ? D.grain : num(r.grain, 0, 100, D.grain),
-    wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
+    wmText: typeof r.wmText === 'string' && r.wmText.trim() !== '@natlusmd' ? r.wmText.slice(0, 64) : D.wmText,
+    wmShow: bool(r.wmShow, D.wmShow),
     wmChance: num(r.wmChance, 0, 100, D.wmChance),
     wmSize: num(r.wmSize, 40, 250, D.wmSize),
     seed: Math.round(num(r.seed, 0, 99999, D.seed)),

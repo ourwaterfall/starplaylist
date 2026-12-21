@@ -6,7 +6,8 @@ import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { EVX_PALETTES, evxColors, evxSettings, type EvxCameraMode, type EvxSettings, type EvxTiltSide } from '../utils/evxStyle';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
   style: LyricStyleConfig;
@@ -96,9 +97,9 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           label="Tilt side"
           value={s.tiltSide}
           options={[
-            ['alternate', 'Alternate'],
             ['right', 'Right'],
             ['left', 'Left'],
+            ['alternate', 'Alternate'],
           ]}
           onChange={(v) => set({ tiltSide: v })}
         />
@@ -139,15 +140,9 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
 
       <div className={panelBox}>
         <h3 className={panelH3}>Watermark</h3>
-        <input
-          type="text"
-          aria-label="evxlyrics watermark text"
-          maxLength={64}
-          value={s.wmText}
-          onChange={(e) => set({ wmText: e.target.value })}
-          placeholder="@yourhandle"
-          className={panelInput}
-        />
+        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
+        <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="evxlyrics watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
+        <PToggle label="Watermark flickers" checked={s.wmFlicker} onChange={(v) => set({ wmFlicker: v })} />
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="On phrases" value={s.wmChance} min={0} max={100} unit="%" onChange={(v) => set({ wmChance: v })} />
           <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />

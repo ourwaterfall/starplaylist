@@ -141,6 +141,8 @@ export interface Riri3Settings {
 
   /** Watermark handle, blank by default (the user types theirs). */
   wmText: string;
+  /** Draw the watermark at all (blank text draws the creator handle; switch this off to hide it). */
+  wmShow: boolean;
   /** Show it on every Nth line (0 = never). */
   wmEvery: number;
   /** Seconds it stays. Reference ~0.6. */
@@ -191,6 +193,7 @@ export const RIRI3_DEFAULTS: Riri3Settings = {
   symbolClockwise: false,
   symbolRise: true,
   wmText: '',
+  wmShow: true,
   wmEvery: 3,
   wmSec: 0.6,
   wmSize: 100,
@@ -279,6 +282,7 @@ export function riri3Settings(style: Pick<LyricStyleConfig, 'riri3'> | null | un
     symbolClockwise: bool(r.symbolClockwise, D.symbolClockwise),
     symbolRise: bool(r.symbolRise, D.symbolRise),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
+    wmShow: bool(r.wmShow, D.wmShow),
     wmEvery: Math.round(num(r.wmEvery, 'wmEvery', D.wmEvery)),
     wmSec: num(r.wmSec, 'wmSec', D.wmSec),
     wmSize: num(r.wmSize, 'wmSize', D.wmSize),

@@ -478,7 +478,7 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
     box = drawState(tc, st, 1, t);
   }
 
-  // watermark (blank by default: draws nothing until the user types one)
+  // watermark (blank text draws the creator handle; Off hides it)
   try {
     drawStyleWatermark({
       ctx,

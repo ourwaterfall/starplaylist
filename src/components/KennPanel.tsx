@@ -6,7 +6,8 @@ import React from 'react';
 import { Shuffle, Upload } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { KENN_PALETTES, kennSettings, type KennFlipMode, type KennGiantMode, type KennSettings, type KennWatermarkMode } from '../utils/kennStyle';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
   style: LyricStyleConfig;
@@ -191,15 +192,7 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont 
 
       <div className={panelBox}>
         <h3 className={panelH3}>Watermark</h3>
-        <input
-          type="text"
-          aria-label="kenn watermark text"
-          maxLength={64}
-          value={s.wmText}
-          onChange={(e) => set({ wmText: e.target.value })}
-          placeholder="@yourhandle"
-          className={panelInput}
-        />
+        <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="kenn watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <PSeg<KennWatermarkMode>
           label="Watermark shows"
           value={s.wmMode}

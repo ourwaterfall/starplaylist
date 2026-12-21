@@ -113,6 +113,8 @@ export interface Thunder2Settings {
   colorMode: T2ColorMode;
   // watermark
   wmText: string;
+  /** Draw the watermark at all (blank text draws the creator handle; switch this off to hide it). */
+  wmShow: boolean;
   /** 100 = reference (~26 px at 720 p). */
   wmSize: number;
   wmSpot: T2WmSpot;
@@ -161,6 +163,7 @@ export const THUNDER2_DEFAULTS: Thunder2Settings = {
   clips: [],
   colorMode: 'auto',
   wmText: '',
+  wmShow: true,
   wmSize: 100,
   wmSpot: 'both',
   wmWhen: 'complete',
@@ -228,6 +231,7 @@ export function thunder2Settings(style: Pick<LyricStyleConfig, 'thunder2'> | nul
     clips: clipList(r.clips),
     colorMode: pick(r.colorMode, ['auto', 'difference', 'white', 'black'] as const, D.colorMode),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
+    wmShow: bool(r.wmShow, D.wmShow),
     wmSize: num(r.wmSize, 40, 300, D.wmSize),
     wmSpot: pick(r.wmSpot, ['both', 'right', 'left'] as const, D.wmSpot),
     wmWhen: pick(r.wmWhen, ['complete', 'line'] as const, D.wmWhen),

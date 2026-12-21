@@ -3,10 +3,12 @@
  * an optional typewriter loop with a crisp blinking cursor, and cached text measurement so the
  * per-frame cost is one fillText + one fillRect.
  *
- * The text defaults to blank everywhere: nothing is drawn until the user types their own.
+ * The text box defaults to blank everywhere; blank draws the style's creator handle
+ * (watermarkCreator.ts). Watermark mode 'off' hides it.
  */
 import type { LyricStyleConfig, WatermarkPosition } from '../types/studio';
 import { computeWatermarkSpawnLayout, type WatermarkInkBounds } from './lyrics';
+import { sharedWatermarkText } from './watermarkCreator';
 
 // ---- Typewriter timing ----------------------------------------------------------------------
 
@@ -284,11 +286,11 @@ export interface DrawWatermarkInput {
   typingProfile?: TypingProfile;
 }
 
-/** Draws the watermark if the user has typed text. Returns true when something was drawn. */
+/** Draws the watermark (typed text, or the creator handle when blank) unless it is off. Returns true when drawn. */
 export function drawStyleWatermark(i: DrawWatermarkInput): boolean {
   const { ctx, width, height, style } = i;
-  const text = (style.watermarkText ?? '').trim();
-  if (!text || (style.watermarkMode ?? 'always') === 'off') return false;
+  const text = sharedWatermarkText(style);
+  if (!text) return false;
   const scale = i.scale ?? Math.min(width, height) / 720;
   const wmPx = Math.max(9, Math.round((style.watermarkSize ?? 18) * scale * 10) / 10);
   const opacity = Math.max(0.15, Math.min(1, (style.watermarkOpacity ?? 55) / 100));

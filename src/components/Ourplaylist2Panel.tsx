@@ -7,7 +7,8 @@ import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { OP2_PALETTES, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
   style: LyricStyleConfig;
@@ -134,15 +135,8 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
 
       <div className={panelBox}>
         <h3 className={panelH3}>Watermark</h3>
-        <input
-          type="text"
-          aria-label="ourplaylist v2 watermark text"
-          maxLength={64}
-          value={s.wmText}
-          onChange={(e) => set({ wmText: e.target.value })}
-          placeholder="yourhandle"
-          className={panelInput}
-        />
+        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
+        <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="ourplaylist v2 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <span className="text-[11px] text-[var(--text-muted)]">Where it sits under the line</span>
         <PSeg<Op2WmPlace>
           label="Watermark place"

@@ -62,6 +62,7 @@ import { ARIAL_STACK, formatCanvasFontStack } from './fonts';
 import { computeTypingState, drawStyleWatermark } from './watermark';
 import { drawBlurredTextToken, shouldBlurLyricWord } from './profanity';
 import type { PreparedPhoto } from './photoBackdrop';
+import { sharedWatermarkText } from './watermarkCreator';
 
 export interface RiriFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -560,8 +561,9 @@ export function renderRiriFrame(o: RiriFrameOptions) {
   const sampleT = (j: number) => Math.max(0, t - (mb.shutter * j) / nS);
   const sampleCams = Array.from({ length: nS }, (_, j) => computeRiriCamera(sampleT(j + 1), ctrl));
 
-  const wmText = (style.watermarkText ?? '').trim();
-  const wmOn = Boolean(wmText) && (style.watermarkMode ?? 'always') !== 'off';
+  // typed text, or the creator handle when blank; '' when the watermark is off
+  const wmText = sharedWatermarkText(style);
+  const wmOn = Boolean(wmText);
   const wmPlayerPos = (style.watermarkPosition ?? 'player-right') === 'player-right';
 
   if (intro.content > 0.001) {

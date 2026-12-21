@@ -116,3 +116,33 @@ export const PaletteGrid: React.FC<{ label: string; items: PaletteChoice[]; valu
     ))}
   </div>
 );
+
+/**
+ * Watermark text box used by every style: the creator handle is the placeholder, and a blank box
+ * draws it (watermarkCreator.ts). What the user types is saved with the style like any other setting.
+ */
+export function WatermarkTextField(p: {
+  value: string;
+  creator: string;
+  ariaLabel: string;
+  maxLength?: number;
+  id?: string;
+  className?: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="space-y-1 min-w-0">
+      <input
+        id={p.id}
+        type="text"
+        aria-label={p.ariaLabel}
+        maxLength={p.maxLength ?? 64}
+        value={p.value}
+        onChange={(e) => p.onChange(e.target.value)}
+        placeholder={p.creator || '@yourhandle'}
+        className={p.className ?? panelInput}
+      />
+      {p.creator && <p className={panelHint}>Leave blank to use {p.creator}.</p>}
+    </div>
+  );
+}

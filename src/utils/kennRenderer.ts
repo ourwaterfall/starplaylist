@@ -57,6 +57,7 @@ import {
   type KennSettings,
   type KennWord,
 } from './kennStyle';
+import { withResolvedWatermark } from './watermarkCreator';
 
 export interface KennFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -755,7 +756,7 @@ function drawWatermark(ctx: CanvasRenderingContext2D, W: number, H: number, u: n
 export function renderKennFrame(i: KennFrameInput): void {
   const { ctx, width: W, height: H, style } = i;
   const t = i.timeSec;
-  const s = kennSettings(style);
+  const s = withResolvedWatermark(kennSettings(style), style);
   const lines = Array.isArray(i.lyrics) ? i.lyrics : [];
   const plan = kennPlan(lines, s);
   const u = kennUnit(W, H);

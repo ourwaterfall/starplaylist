@@ -14,7 +14,24 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
+
+/**
+ * WATERMARK CREATORS: the handle each family's styles draw when the watermark text box is left
+ * blank (the user's own text always wins; a style loaded from a community preset uses its
+ * uploader's handle instead). Change a handle here and every style in that family follows.
+ */
+export const FAMILY_CREATORS: Record<StyleFamilyId, string> = {
+  primo: '@primo',
+  // the kenn v1 reference credit (the style's own default before creator handles existed)
+  kenn: '@Ken lyrics',
+  natlusmd: '@natlusmd',
+  evxlyrics: '@evxlyrics',
+  thunderclouds: '@thunderclouds',
+  ourplaylist: '@ourplaylist',
+  ilham: '@ilham',
+  riri: '@riri',
+};
 
 export interface StyleLibraryEntry {
   id: LyricAnimationStyle;
@@ -29,6 +46,8 @@ export interface StyleLibraryEntry {
 export interface StyleFamily {
   id: StyleFamilyId;
   name: string;
+  /** Default watermark handle (from FAMILY_CREATORS). */
+  creator: string;
   /** One line under the family heading: the look these styles share. */
   tagline: string;
   /** Example lyrics used for this family's previews (see STYLE_EXAMPLES). */
@@ -45,6 +64,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
   {
     id: 'primo',
     name: 'Primo',
+    creator: FAMILY_CREATORS.primo,
     tagline: 'Bold kinetic type, punch words and black / white invert',
     exampleId: 'neon',
     styles: [
@@ -78,6 +98,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
   {
     id: 'kenn',
     name: 'kenn',
+    creator: FAMILY_CREATORS.kenn,
     tagline: 'Giant poster words over lines that type on',
     exampleId: 'poster',
     styles: [
@@ -93,6 +114,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
   {
     id: 'natlusmd',
     name: 'natlusmd',
+    creator: FAMILY_CREATORS.natlusmd,
     tagline: 'Floating word clusters on a two-colour plane',
     exampleId: 'drift',
     styles: [
@@ -108,6 +130,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
   {
     id: 'evxlyrics',
     name: 'evxlyrics',
+    creator: FAMILY_CREATORS.evxlyrics,
     tagline: 'Tight bold word clusters on a turned 3D plane',
     exampleId: 'drift',
     styles: [
@@ -123,6 +146,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
   {
     id: 'thunderclouds',
     name: 'thunderclouds',
+    creator: FAMILY_CREATORS.thunderclouds,
     tagline: 'Night-drive lyric edits: glowing type and CD cases, or black & white script flips over dark video',
     exampleId: 'night',
     styles: [
@@ -145,6 +169,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
   {
     id: 'ourplaylist',
     name: 'ourplaylist',
+    creator: FAMILY_CREATORS.ourplaylist,
     tagline: 'Black & white clips and flashes, or flat colours swapping on every word',
     exampleId: 'flash',
     styles: [
@@ -167,6 +192,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
   {
     id: 'ilham',
     name: 'ilham',
+    creator: FAMILY_CREATORS.ilham,
     tagline: 'Night photos and glowing serif lyrics with fractal light',
     exampleId: 'night',
     styles: [
@@ -193,6 +219,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
   {
     id: 'riri',
     name: 'riri',
+    creator: FAMILY_CREATORS.riri,
     tagline: 'CD player with your photo, navy serif with ridges, and colour-flip glitch lyrics',
     exampleId: 'disc',
     styles: [
@@ -255,6 +282,11 @@ export function libraryItems(): StyleLibraryItem[] {
 
 export function familyOf(id: LyricAnimationStyle): StyleFamily | undefined {
   return STYLE_FAMILIES.find((f) => f.styles.some((s) => s.id === id));
+}
+
+/** The family creator handle for a style ('' for a style no family lists). */
+export function familyCreator(id: LyricAnimationStyle | string | undefined): string {
+  return STYLE_FAMILIES.find((f) => f.styles.some((s) => s.id === id))?.creator ?? '';
 }
 
 export function libraryItem(id: LyricAnimationStyle): StyleLibraryItem | undefined {

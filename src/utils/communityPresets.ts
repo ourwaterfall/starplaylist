@@ -7,6 +7,7 @@ import type { AspectRatio, CommunityPreset, LyricAnimationStyle, SavedStylePrese
 import { ANIMATION_STYLES } from '../data/presets';
 import { cleanStyleForCloudMap, createSafeId } from './lyrics';
 import { knownStyleId, presetDefaults } from './styleSettings';
+import { ownerHandle } from './watermarkCreator';
 
 export const COMMUNITY_NOTE_MAX = 140;
 
@@ -63,6 +64,18 @@ export function sanitizeCommunityPresetForCloud(
   };
 }
 
+/**
+ * A community preset's style with its uploader as the watermark creator: a blank watermark on a
+ * style that came from someone draws '@' + their name instead of the family creator. Keeps the
+ * style's own watermarkCreator when the uploader's name gives no usable handle.
+ */
+export function communityStyleWithCreator(p: Pick<CommunityPreset, 'style' | 'styleId' | 'ownerName'>): CommunityPreset['style'] {
+  const handle = ownerHandle(p.ownerName);
+  const style = { ...p.style, animationStyle: p.styleId };
+  if (handle) style.watermarkCreator = handle;
+  return style;
+}
+
 /** A community preset as one of your own saved presets (for "Save a copy"). */
 export function communityToSavedPreset(p: CommunityPreset, uid: string, ownerName: string, now: number): SavedStylePreset {
   return {
@@ -72,7 +85,8 @@ export function communityToSavedPreset(p: CommunityPreset, uid: string, ownerNam
     name: p.name.slice(0, 80),
     styleId: p.styleId,
     aspectRatio: p.aspectRatio,
-    style: { ...p.style, animationStyle: p.styleId },
+    // the copy keeps the uploader as the watermark creator (the style came from them)
+    style: communityStyleWithCreator(p),
     createdAt: now,
     updatedAt: now,
   };

@@ -114,6 +114,8 @@ export interface Thunder1Settings {
   bgColor: string;
   // watermark
   wmText: string;
+  /** Draw the watermark at all (blank text draws the creator handle; switch this off to hide it). */
+  wmShow: boolean;
   wmSize: number;
   wmOpacity: number;
   wmColor: string;
@@ -171,6 +173,7 @@ export const THUNDER1_DEFAULTS: Thunder1Settings = {
   bgTint: '#5A7BB8',
   bgColor: '#05080F',
   wmText: '',
+  wmShow: true,
   wmSize: 100,
   wmOpacity: 100,
   wmColor: '#FFFFFF',
@@ -282,6 +285,7 @@ export function normalizeThunder1(raw: unknown): Thunder1Settings {
     bgTint: hex(r.bgTint, d.bgTint),
     bgColor: hex(r.bgColor, d.bgColor),
     wmText: str(r.wmText, d.wmText, 40),
+    wmShow: bool(r.wmShow, d.wmShow),
     wmSize: num(r.wmSize, d.wmSize, 40, 250),
     wmOpacity: num(r.wmOpacity, d.wmOpacity, 10, 100),
     wmColor: hex(r.wmColor, d.wmColor),

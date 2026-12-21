@@ -47,6 +47,7 @@ import { renderOurplaylist2Frame } from './ourplaylist2Renderer';
 import { renderThunder2Frame } from './thunder2Renderer';
 import { renderRiri3Frame } from './riri3Renderer';
 import { renderThunder1Lazy } from './thunder1Lazy';
+import { sharedWatermarkText } from './watermarkCreator';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -1465,7 +1466,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       // Watermark (shared with every style): off / always / big / normal / every N / random lines
       const wmMode = style.watermarkMode ?? 'always';
       if (
-        style.watermarkText?.trim() &&
+        sharedWatermarkText(style) &&
         shouldShowWatermark(wmMode, isBigWordLine, active.lineIndex, style.watermarkEveryLines ?? 1)
       ) {
         drawStyleWatermark({
