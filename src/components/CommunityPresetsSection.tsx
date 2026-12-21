@@ -5,7 +5,8 @@
  * update or remove their upload. Starts empty: it only ever holds what people upload.
  */
 import React, { useMemo, useState } from 'react';
-import { CloudUpload, Copy, Search, Trash2, Users } from 'lucide-react';
+import { CloudUpload, Copy, LayoutGrid, Search, Trash2, Users } from 'lucide-react';
+import { PresetLibrary } from './PresetLibrary';
 import type { CommunityPreset, LyricAnimationStyle, SavedStylePreset } from '../types/studio';
 import { ANIMATION_STYLES } from '../data/presets';
 import { filterCommunityPresets, isCommunityOwner } from '../utils/communityPresets';
@@ -43,6 +44,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
   const [uploadId, setUploadId] = useState('');
   const [note, setNote] = useState('');
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
 
   const visible = useMemo(
     () => filterCommunityPresets(communityPresets, { styleId: scope === 'current' ? currentStyleId : null, query: queryText }),
@@ -70,6 +72,26 @@ export const CommunityPresetsSection: React.FC<Props> = ({
         </h3>
         <span className="text-[10px] text-[var(--text-muted)]">{communityPresets.length} uploaded</span>
       </div>
+
+      <button
+        type="button"
+        onClick={() => setLibraryOpen(true)}
+        className="w-full h-9 rounded-md border border-[var(--accent)] text-[var(--accent)] text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--accent)]/10"
+      >
+        <LayoutGrid className="w-3.5 h-3.5" /> Open preset library ({communityPresets.length})
+      </button>
+      <PresetLibrary
+        open={libraryOpen}
+        onClose={() => setLibraryOpen(false)}
+        communityPresets={communityPresets}
+        currentUid={currentUid}
+        initialStyleId={currentStyleId}
+        busyId={busyId}
+        loadError={loadError}
+        onUse={onUse}
+        onSaveCopy={onSaveCopy}
+        onRemove={onRemove}
+      />
 
       {/* upload one of your presets */}
       <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-2 space-y-1.5">

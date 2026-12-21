@@ -2481,7 +2481,7 @@ export default function App() {
           showToast(`"${preset.name}" will appear in community presets as soon as it uploads.`);
           return true;
         }
-        showToast(/permission|insufficient/i.test(msg) ? 'The cloud refused this upload. Sign out and back in with Google, then upload again.' : msg || 'Could not upload preset.', 'error');
+        showToast(msg || 'Could not upload preset.', 'error');
         return false;
       } finally {
         setCommunityBusyId(null);
