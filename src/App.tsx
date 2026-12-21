@@ -10,6 +10,7 @@ import {
   Loader2,
   Lock,
   LogIn,
+  Music2,
   Palette,
   Pause,
   Play,
@@ -136,6 +137,7 @@ import { ProjectsView } from './components/ProjectsView';
 import { SettingsView } from './components/SettingsView';
 import { ExportView } from './components/ExportView';
 import { ExportQueueButton } from './components/exportQueue/ExportQueueButton';
+import { BrandMark, PillNav, Segmented } from './components/ui';
 import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
 
 const LEGACY_LS_PROJECTS_KEY = 'cadence_projects_v2';
@@ -270,9 +272,9 @@ const TransportTimecode: React.FC<{
   }, [currentTimeRef, subscribeTime]);
 
   return (
-    <div className="font-mono-time text-xs text-[var(--text-primary)] ml-2 tabular-nums">
+    <div className="font-mono-time text-[13px] font-medium text-[var(--text-primary)] ml-2 tabular-nums">
       <span ref={spanRef}>{formatTimecode(currentTimeRef.current, true)}</span>
-      <span className="text-[var(--text-muted)]"> / {formatTimecode(durationSec, true)}</span>
+      <span className="text-[var(--text-muted)] font-normal"> / {formatTimecode(durationSec, true)}</span>
     </div>
   );
 });
@@ -3417,7 +3419,7 @@ export default function App() {
             </button>
           </div>
         )}
-        <div className="transport h-14 px-2 lg:px-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 lg:gap-4 shrink-0">
+        <div className="transport h-14 lg:h-16 px-2 lg:px-5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 lg:gap-4 shrink-0">
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
@@ -3431,7 +3433,8 @@ export default function App() {
             type="button"
             aria-label={isPlaying ? 'Pause playback' : 'Play playback'}
             onClick={() => void handleTogglePlay()}
-            className="w-10 h-10 lg:w-9 lg:h-9 rounded-full bg-[image:var(--accent-grad)] text-[var(--accent-ink)] shadow-[var(--shadow-sm)] flex items-center justify-center hover:opacity-90 active:scale-95 transition-[opacity,transform] duration-150"
+            data-playing={isPlaying}
+            className="play-btn w-11 h-11 mx-0.5"
           >
             {isPlaying ? <Pause className="w-[18px] h-[18px]" /> : <Play className="w-[18px] h-[18px] ml-0.5" />}
           </button>
@@ -3442,12 +3445,10 @@ export default function App() {
           />
         </div>
 
-        <div className="hidden md:flex items-center gap-2 text-xs text-[var(--text-muted)]">
-          <span>Space play</span>
-          <span aria-hidden="true">·</span>
-          <span>M stamp line</span>
-          <span aria-hidden="true">·</span>
-          <span>S split</span>
+        <div className="hidden md:flex items-center gap-3.5 text-[11px] text-[var(--text-muted)]">
+          <span className="inline-flex items-center gap-1.5"><kbd className="kbd">Space</kbd>play</span>
+          <span className="inline-flex items-center gap-1.5"><kbd className="kbd">M</kbd>stamp line</span>
+          <span className="inline-flex items-center gap-1.5"><kbd className="kbd">S</kbd>split</span>
         </div>
 
         <div className="flex items-center gap-2 lg:gap-3 shrink-0">
@@ -3455,7 +3456,7 @@ export default function App() {
             aria-label="Playback speed"
             value={playbackRate}
             onChange={(e) => setPlaybackRate(Number(e.target.value))}
-            className="tb-select ui-field !w-auto font-mono-time text-[var(--text-secondary)]"
+            className="tb-select ui-field !w-auto !rounded-full font-mono-time text-[var(--text-secondary)]"
           >
             <option value={0.5}>0.5×</option>
             <option value={0.75}>0.75×</option>
@@ -3511,62 +3512,71 @@ export default function App() {
     <div className="app-shell w-full flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {!authReady ? (
         <main className="flex-1 flex flex-col items-center justify-center px-6 py-12">
-          <div className="flex flex-col items-center gap-3 text-center">
-            <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
-            <p className="text-sm font-medium text-[var(--text-primary)]">Checking your account…</p>
+          <div className="ui-fade flex flex-col items-center gap-4 text-center">
+            <span className="relative inline-flex">
+              <BrandMark size="lg" />
+              <Loader2 className="absolute -inset-2.5 w-[calc(100%+20px)] h-[calc(100%+20px)] animate-spin text-[var(--accent)] opacity-60" strokeWidth={1} aria-hidden="true" />
+            </span>
+            <p className="text-sm font-medium text-[var(--text-secondary)]">Checking your account…</p>
           </div>
         </main>
       ) : !user ? (
-        <main className="flex-1 overflow-y-auto flex items-center justify-center px-4 py-8 bg-[radial-gradient(ellipse_at_top,var(--bg-surface)_0%,var(--bg-canvas)_75%)]">
-          <section
-            aria-label="Sign in required"
-            className="ui-card ui-sheet w-full max-w-md !rounded-2xl p-6 sm:p-8 !shadow-[var(--shadow-lg)] space-y-6"
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                  Cadence
+        <main className="relative flex-1 overflow-y-auto flex items-center justify-center px-4 py-10 isolate">
+          {/* ambient light: two soft accent orbs and a faint grid of "sound lines" */}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+            <div className="absolute left-1/2 top-[-18%] w-[720px] h-[520px] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,color-mix(in_srgb,var(--accent)_26%,transparent),transparent)] opacity-70" />
+            <div className="absolute right-[-12%] bottom-[-20%] w-[520px] h-[420px] rounded-full bg-[radial-gradient(closest-side,color-mix(in_srgb,var(--accent)_12%,transparent),transparent)]" />
+            <div className="absolute inset-0 opacity-[0.35] [background-image:repeating-linear-gradient(90deg,transparent_0_23px,color-mix(in_srgb,var(--text-primary)_4%,transparent)_23px_24px)] [mask-image:radial-gradient(70%_60%_at_50%_30%,black,transparent)]" />
+          </div>
+          <section aria-label="Sign in required" className="ui-dialog w-full max-w-[420px] p-6 sm:p-8 space-y-7">
+            <div className="flex flex-col items-center text-center gap-4">
+              <BrandMark size="lg" />
+              <div className="space-y-2">
+                <span className="inline-flex items-center gap-1.5 ui-eyebrow">
+                  <Lock className="w-3 h-3 text-[var(--accent)]" />
+                  Cadence · Account required
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
-                  <Lock className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  Account required
-                </span>
+                <h1 className="text-[26px] sm:text-[28px] leading-tight font-bold tracking-[-0.025em] text-[var(--text-primary)]">
+                  Sign in to open the studio
+                </h1>
+                <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-[34ch] mx-auto">
+                  Your projects, custom style presets, and audio edits sync permanently to your Google account across every device.
+                </p>
               </div>
-              <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-                Sign in to open the studio
-              </h1>
-              <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                Your projects, custom style presets, and audio edits sync permanently to your Google account across every device.
-              </p>
             </div>
 
-            <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)] p-4">
-              <div className="flex items-start gap-3">
-                <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-sm font-semibold text-[var(--text-primary)]">Saved style presets for all 5 styles</p>
+            <ul className="space-y-1 ui-stagger">
+              <li className="flex items-start gap-3 rounded-xl p-3 bg-[color-mix(in_srgb,var(--text-primary)_3%,transparent)] ring-1 ring-[var(--border-subtle)]">
+                <span className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold text-[var(--text-primary)]">Saved style presets for all 5 styles</p>
                   <p className="text-xs leading-relaxed text-[var(--text-secondary)] mt-0.5">
                     Create, update, rename, load, and delete your own presets permanently on your account.
                   </p>
                 </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <Globe className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-sm font-semibold text-[var(--text-primary)]">Public song library, your own settings</p>
+              </li>
+              <li className="flex items-start gap-3 rounded-xl p-3 bg-[color-mix(in_srgb,var(--text-primary)_3%,transparent)] ring-1 ring-[var(--border-subtle)]">
+                <span className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                  <Globe className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold text-[var(--text-primary)]">Public song library, your own settings</p>
                   <p className="text-xs leading-relaxed text-[var(--text-secondary)] mt-0.5">
                     Browse uploaded songs from any device and edit each track with your own private styling.
                   </p>
                 </div>
-              </div>
-            </div>
+              </li>
+            </ul>
 
             {authError && (
               <div
                 role="alert"
-                className="rounded-lg border border-[var(--danger)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs text-[var(--danger)]"
+                className="ui-fade flex items-start gap-2 rounded-xl border border-[color-mix(in_srgb,var(--danger)_45%,transparent)] bg-[color-mix(in_srgb,var(--danger)_9%,transparent)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--danger)]"
               >
-                {authError}
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                <span>{authError}</span>
               </div>
             )}
 
@@ -3575,7 +3585,7 @@ export default function App() {
               disabled={signingIn}
               onClick={() => void handleSignIn()}
               aria-label="Continue with Google"
-              className="ui-btn ui-btn-primary ui-btn-lg w-full !h-12 !rounded-xl !text-[15px]"
+              className="ui-btn ui-btn-primary ui-btn-lg ui-btn-pill w-full !h-12 !text-[15px]"
             >
               {signingIn ? (
                 <>
@@ -3646,47 +3656,28 @@ export default function App() {
           />
           <video ref={backdropVideoRef} muted playsInline loop className="hidden" />
 
-          {/* Top Bar Contract: 3 clean zones separated by gap-8 */}
-          <header className="h-12 lg:h-14 px-3 sm:px-5 max-lg:pt-[env(safe-area-inset-top)] max-lg:box-content border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3 sm:gap-8 shrink-0">
-            {/* Zone 1: Single-line brand wordmark */}
+          {/* Top bar: brand · primary navigation · export queue + account */}
+          <header className="app-topbar relative z-30 h-14 lg:h-16 px-2.5 sm:px-5 max-lg:pt-[env(safe-area-inset-top)] max-lg:box-content flex items-center justify-between gap-2 sm:gap-6 shrink-0">
             <a
               href="#studio"
               onClick={(e) => {
                 e.preventDefault();
                 setSection('studio');
               }}
-              className="text-base sm:text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2.5 text-[17px] font-bold tracking-[-0.02em] text-[var(--text-primary)] whitespace-nowrap shrink-0 rounded-lg"
+              aria-label="Cadence"
             >
-              Cadence
+              <BrandMark />
+              <span className="hidden min-[400px]:inline lg:text-lg">Cadence</span>
             </a>
 
-            {/* Zone 2: 4 concise single-line nav links */}
-            <nav aria-label="Primary navigation" className="flex items-center gap-1 sm:gap-6 h-full min-w-0 overflow-x-auto no-scrollbar">
-              {NAV_ITEMS.map((item) => {
-                const active = section === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-current={active ? 'page' : undefined}
-                    aria-label={item.label}
-                    title={item.label}
-                    onClick={() => setSection(item.id)}
-                    className={`h-full relative min-w-[44px] justify-center px-2 sm:px-0 sm:min-w-0 text-sm font-medium transition-colors whitespace-nowrap shrink-0 inline-flex items-center ${
-                      active
-                        ? 'text-[var(--text-primary)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <item.Icon className="w-[18px] h-[18px] sm:hidden" aria-hidden="true" />
-                    <span className="hidden sm:inline">{item.label}</span>
-                    {active && (
-                      <span className="absolute bottom-0 inset-x-0 h-[2px] bg-[var(--accent)]" />
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
+            <PillNav
+              label="Primary navigation"
+              value={section}
+              onChange={setSection}
+              items={NAV_ITEMS.map((item) => ({ id: item.id, label: item.label, icon: <item.Icon className="w-[18px] h-[18px] sm:w-4 sm:h-4 sm:opacity-80" aria-hidden="true" /> }))}
+              className="min-w-0 overflow-x-auto no-scrollbar"
+            />
 
             {/* Zone 3: Signed-in account trigger */}
             <div className="flex items-center shrink-0">
@@ -3695,7 +3686,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSection('settings')}
-                className="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] px-2 rounded-md hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                className="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] sm:pl-1.5 sm:pr-3 rounded-full hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)] transition-colors whitespace-nowrap shrink-0"
                 aria-label="Open account and theme settings"
               >
                 {user.photoURL ? (
@@ -3703,14 +3694,14 @@ export default function App() {
                     src={user.photoURL}
                     alt={user.displayName || 'Account'}
                     referrerPolicy="no-referrer"
-                    className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)]"
+                    className="w-8 h-8 rounded-full object-cover ring-1 ring-[var(--border-strong)]"
                   />
                 ) : (
-                  <span className="w-7 h-7 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold flex items-center justify-center">
+                  <span className="w-8 h-8 rounded-full bg-[linear-gradient(135deg,var(--accent-soft),color-mix(in_srgb,var(--accent)_30%,transparent))] ring-1 ring-[color-mix(in_srgb,var(--accent)_35%,transparent)] text-[var(--accent)] text-[13px] font-bold flex items-center justify-center">
                     {(user.displayName || user.email || 'U')[0].toUpperCase()}
                   </span>
                 )}
-                <span className="text-xs font-medium text-[var(--text-primary)] hidden sm:inline">
+                <span className="text-[13px] font-medium text-[var(--text-primary)] hidden md:inline">
                   {user.displayName?.split(' ')[0] || 'Account'}
                 </span>
               </button>
@@ -3721,43 +3712,47 @@ export default function App() {
       {section === 'studio' && activeProject && (
         <div className="flex-1 flex flex-col min-h-0">
           {/* Studio workspace sub-toolbar */}
-          <div className="studio-toolbar h-12 px-2 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-2 sm:gap-4 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              {projects.length > 1 ? (
-                <select
-                  aria-label="Switch saved project"
-                  value={activeProject.id}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setActiveProjectId(nextId);
-                    const nextProj = projects.find((p) => p.id === nextId);
-                    setSelectedLineId(nextProj?.lyrics[0]?.id || null);
-                  }}
-                  className="ui-field !w-auto min-w-0 max-w-[150px] sm:max-w-[240px] text-sm font-medium truncate"
-                >
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.title}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <span className="text-sm font-medium text-[var(--text-primary)] truncate">
-                  {activeProject.title}
-                </span>
-              )}
-              {activeProject.artist && (
-                <>
-                  <span aria-hidden="true" className="text-[var(--text-muted)] hidden sm:inline">·</span>
-                  <span className="text-xs text-[var(--text-muted)] truncate hidden sm:inline">
-                    {activeProject.artist}
-                  </span>
-                </>
-              )}
-              <span aria-hidden="true" className="text-[var(--text-muted)] hidden md:inline">·</span>
-              <span className="text-xs text-[var(--text-muted)] whitespace-nowrap hidden md:inline">
-                {syncLabel}
+          <div className="studio-toolbar h-14 px-2 sm:px-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                aria-hidden="true"
+                className="hidden sm:inline-flex w-9 h-9 shrink-0 items-center justify-center rounded-[10px] bg-[linear-gradient(140deg,color-mix(in_srgb,var(--accent)_32%,var(--bg-surface-raised)),var(--bg-surface-raised)_70%)] ring-1 ring-[var(--border-subtle)] text-[var(--accent)]"
+              >
+                <Music2 className="w-4 h-4" />
               </span>
+              <div className="min-w-0 flex flex-col justify-center">
+                {projects.length > 1 ? (
+                  <select
+                    aria-label="Switch saved project"
+                    value={activeProject.id}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setActiveProjectId(nextId);
+                      const nextProj = projects.find((p) => p.id === nextId);
+                      setSelectedLineId(nextProj?.lyrics[0]?.id || null);
+                    }}
+                    className="ui-field !w-auto min-w-0 max-w-[150px] sm:max-w-[260px] !bg-transparent !border-transparent hover:!border-[var(--border-subtle)] !shadow-none !pl-1.5 text-sm font-semibold truncate"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-sm font-semibold text-[var(--text-primary)] truncate max-w-[130px] sm:max-w-[280px]">
+                    {activeProject.title}
+                  </span>
+                )}
+                <span className="hidden sm:flex items-center gap-1.5 min-w-0 text-[11px] leading-tight text-[var(--text-muted)] pl-0.5">
+                  {activeProject.artist && <span className="truncate max-w-[160px]">{activeProject.artist}</span>}
+                  {activeProject.artist && <span aria-hidden="true" className="opacity-60">·</span>}
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                    <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${syncState === 'error' ? 'bg-[var(--warning)]' : syncState === 'saving' ? 'bg-[var(--accent)] animate-pulse' : user ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]'}`} />
+                    {syncLabel}
+                  </span>
+                </span>
+              </div>
             </div>
 
             <div className="flex items-center gap-0.5 sm:gap-2 shrink-0 min-w-0 overflow-x-auto no-scrollbar">
@@ -3770,9 +3765,9 @@ export default function App() {
                 className="tb-btn ui-btn ui-btn-ghost"
               >
                 {justSavedFlash ? (
-                  <Check className="w-4 h-4 text-[var(--accent)]" />
+                  <Check className="w-4 h-4 text-[var(--success)] ui-pop" />
                 ) : (
-                  <Save className="w-4 h-4 text-[var(--accent)]" />
+                  <Save className="w-4 h-4" />
                 )}
                 <span className="hidden sm:inline">{justSavedFlash ? 'Saved' : 'Save project'}</span>
               </button>
@@ -3790,20 +3785,15 @@ export default function App() {
                   </option>
                 ))}
               </select>
-              <div className="hidden sm:flex ui-seg !p-0.5">
-                {(['16:9', '4:3', '9:16', '1:1'] as AspectRatio[]).map((ratio) => (
-                  <button
-                    key={ratio}
-                    type="button"
-                    aria-label={`Set aspect ratio ${ratio}`}
-                    aria-pressed={activeProject.aspectRatio === ratio}
-                    onClick={() => handleUpdateMeta({ aspectRatio: ratio })}
-                    className="!px-2 h-7 text-xs font-mono-time whitespace-nowrap shrink-0"
-                  >
-                    {ratio}
-                  </button>
-                ))}
-              </div>
+              <Segmented
+                label="Aspect ratio"
+                value={activeProject.aspectRatio}
+                onChange={(ratio) => handleUpdateMeta({ aspectRatio: ratio })}
+                options={(['16:9', '4:3', '9:16', '1:1'] as AspectRatio[]).map((ratio) => ({ id: ratio, label: ratio, ariaLabel: `Set aspect ratio ${ratio}` }))}
+                className="hidden sm:inline-flex shrink-0 h-9"
+                itemClassName="!px-2.5 text-xs font-mono-time whitespace-nowrap"
+              />
+              <span className="tb-sep hidden sm:block" aria-hidden="true" />
 
               {/* Undo / Redo */}
               <div className="flex items-center shrink-0">
@@ -3827,6 +3817,7 @@ export default function App() {
                 </button>
               </div>
 
+              <span className="tb-sep hidden sm:block" aria-hidden="true" />
               {/* Quick theme switcher */}
               <button
                 type="button"
@@ -3835,7 +3826,7 @@ export default function App() {
                 title={`Switch theme (${currentThemeMeta.label})`}
                 className="tb-btn ui-btn ui-btn-ghost"
               >
-                <Palette className="w-4 h-4 text-[var(--accent)]" />
+                <Palette className="w-4 h-4" />
                 <span className="hidden md:inline">{currentThemeMeta.label}</span>
               </button>
 
@@ -3845,9 +3836,9 @@ export default function App() {
                 onClick={() => setImportOpen(true)}
                 aria-label="Import media"
                 title="Import media"
-                className="tb-btn ui-btn ui-btn-secondary"
+                className="tb-btn ui-btn ui-btn-primary ml-0.5 sm:ml-1"
               >
-                <Upload className="w-4 h-4 text-[var(--accent)]" />
+                <Upload className="w-4 h-4" />
                 <span className="hidden sm:inline">Import media</span>
               </button>
             </div>
@@ -3860,7 +3851,7 @@ export default function App() {
                 {renderInspector()}
 
                 {/* Preview Stage + Transport */}
-                <main className="flex-1 flex flex-col min-w-0 min-h-0 bg-[radial-gradient(ellipse_at_center,var(--bg-surface)_0%,var(--bg-canvas)_75%)]">
+                <main className="stage-bg flex-1 flex flex-col min-w-0 min-h-0">
                   <PreviewCanvas
                     project={activeProject}
                     currentTimeRef={currentTimeRef}
@@ -3882,7 +3873,7 @@ export default function App() {
           ) : (
             /* Phone layout: preview + transport + scrubber on top, inspector below; the page scrolls. */
             <div ref={phoneScrollRef} className="phone-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scroll">
-              <div ref={mobileStageRef} className="mobile-stage z-20 bg-[radial-gradient(ellipse_at_center,var(--bg-surface)_0%,var(--bg-canvas)_75%)] border-b border-[var(--border-subtle)]">
+              <div ref={mobileStageRef} className="mobile-stage stage-bg z-20 border-b border-[var(--border-subtle)] shadow-[0_12px_24px_-20px_rgba(0,0,0,0.9)]">
                 <PreviewCanvas
                   compact
                   project={activeProject}
@@ -3982,8 +3973,9 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] px-3.5 py-2 rounded-full border text-xs font-medium shadow-[var(--shadow-md)] bg-[var(--bg-surface-raised)] border-[var(--border-strong)] text-[var(--text-secondary)] text-center ${toast ? 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(1rem+env(safe-area-inset-bottom))]'}`}
+          className={`ui-pop fixed left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] px-3.5 py-2 rounded-full border text-xs font-medium shadow-[var(--shadow-md)] ui-glass border-[var(--border-strong)] text-[var(--text-secondary)] text-center inline-flex items-center gap-2 transition-[bottom] duration-300 ${toast ? 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(1rem+env(safe-area-inset-bottom))]'}`}
         >
+          <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--warning)] animate-pulse motion-reduce:animate-none shrink-0" />
           {navigator.onLine === false ? 'Offline: ' : 'Saving to cloud: '}
           {pendingSaves} {pendingSaves === 1 ? 'item' : 'items'} kept safe on this device
         </div>
@@ -3996,13 +3988,11 @@ export default function App() {
             key={toast.text}
             role="status"
             aria-live="polite"
-            className={`ui-toast pointer-events-auto ${toast.tone === 'error' ? '!border-[color-mix(in_srgb,var(--danger)_60%,transparent)]' : ''}`}
+            className={`ui-toast pointer-events-auto ${toast.tone === 'error' ? '!border-[color-mix(in_srgb,var(--danger)_45%,transparent)]' : ''}`}
           >
-            {toast.tone === 'error' ? (
-              <AlertTriangle className="w-4 h-4 text-[var(--danger)] shrink-0" aria-hidden="true" />
-            ) : (
-              <Check className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
-            )}
+            <span className={`ui-toast-icon ${toast.tone === 'error' ? 'is-error' : ''}`} aria-hidden="true">
+              {toast.tone === 'error' ? <AlertTriangle className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
+            </span>
             <span className="min-w-0 break-words">{toast.text}</span>
           </div>
         </div>
