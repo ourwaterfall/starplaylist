@@ -1469,7 +1469,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} />}
             {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} />}
             {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} />}
-            {isDhan && <DhanPanel style={style} onUpdateStyle={onUpdateStyle} />}
+            {isDhan && <DhanPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
 
             {isRiri && (
               <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]" data-testid="riri-section">
