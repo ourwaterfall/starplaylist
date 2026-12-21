@@ -1173,9 +1173,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
           <SettingsHost>
             {/* 0. Video Style Presets (each switches all style settings) */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-medium text-[var(--text-secondary)]">Video style</h3>
-                <span className="text-xs text-[var(--text-muted)]">Each style keeps its own settings</span>
+              <div className="flex items-end justify-between gap-2 pb-1">
+                <div className="min-w-0">
+                  <h3 className="text-lg font-extrabold tracking-tight text-[var(--text-primary)]">Video style</h3>
+                  <p className="text-xs text-[var(--text-muted)]">Each style keeps its own settings</p>
+                </div>
               </div>
               <GroupedStylePicker activeId={style.animationStyle || 'kinetic-flip'} onSwitchStyle={onSwitchStyle} />
               {confirmResetStyle ? (
@@ -1186,14 +1188,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       setConfirmResetStyle(false);
                       onResetStyle();
                     }}
-                    className="flex-1 h-8 rounded-md bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-[11px] font-medium text-[var(--danger)]"
+                    className="ui-btn ui-btn-danger flex-1 !min-h-10 !rounded-xl"
                   >
                     Confirm reset
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmResetStyle(false)}
-                    className="h-8 px-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)]"
+                    className="ui-btn ui-btn-secondary !min-h-10 !rounded-xl"
                   >
                     Cancel
                   </button>
@@ -1202,9 +1204,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setConfirmResetStyle(true)}
-                  className="w-full h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] flex items-center justify-center gap-1.5"
+                  className="ui-btn ui-btn-ghost w-full !min-h-10 !rounded-xl border border-dashed border-[var(--border-strong)] !text-xs"
                 >
-                  <RefreshCw className="w-3 h-3" /> Reset this style
+                  <RefreshCw className="w-3.5 h-3.5" /> Reset this style
                 </button>
               )}
             </div>

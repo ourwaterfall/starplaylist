@@ -4,6 +4,7 @@
  * as soon as Cadence opens.
  */
 import React, { useEffect, useMemo, useRef } from 'react';
+import { EmptyState } from '../ui';
 import { AlertCircle, Bell, CheckCircle2, Download, Info, ListVideo, X } from 'lucide-react';
 import { exportQueue } from '../../utils/exportQueue/browserQueue';
 import { formatEta, isActiveStatus, isFinishedStatus, sortJobs, summarize } from '../../utils/exportQueue/queueModel';
@@ -66,9 +67,9 @@ export const ExportQueueHost: React.FC = () => {
 
       {/* toasts */}
       {ui.toasts.length > 0 && (
-        <div className="fixed z-[80] bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] inset-x-3 mx-auto sm:w-[380px] space-y-2" role="status" aria-live="polite">
+        <div className="fixed z-[80] bottom-[calc(var(--bottom-nav-h)+env(safe-area-inset-bottom)+4.75rem)] inset-x-3 mx-auto sm:w-[380px] space-y-2" role="status" aria-live="polite">
           {ui.toasts.map((t) => (
-            <div key={t.id} className="rounded-lg border shadow-lg p-3 bg-[var(--bg-surface-raised)] border-[var(--border-strong)] flex gap-2.5 items-start">
+            <div key={t.id} className="rounded-2xl border shadow-lg p-3.5 ui-sheet bg-[var(--bg-surface-raised)] border-[var(--border-strong)] flex gap-2.5 items-start">
               {t.tone === 'success' ? (
                 <CheckCircle2 className="w-4 h-4 text-[var(--success)] shrink-0 mt-0.5" />
               ) : t.tone === 'error' ? (
@@ -78,7 +79,7 @@ export const ExportQueueHost: React.FC = () => {
               )}
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-[var(--text-primary)]">{t.title}</div>
-                <div className="text-[11px] text-[var(--text-secondary)] break-words">{t.body}</div>
+                <div className="text-xs text-[var(--text-secondary)] break-words">{t.body}</div>
                 <div className="flex gap-3 mt-1.5">
                   {t.tone === 'success' && (
                     <button type="button" className="text-[11px] font-semibold text-[var(--accent)] inline-flex items-center gap-1" onClick={() => void q.download(t.jobId).then(() => q.dismissToast(t.id))}>
@@ -109,13 +110,13 @@ export const ExportQueueHost: React.FC = () => {
       {ui.panelOpen && (
         <div className="fixed inset-0 z-[75] flex justify-end items-end sm:items-stretch" role="dialog" aria-modal="true" aria-label="Export queue">
           <button type="button" aria-label="Close export queue" className="absolute inset-0 bg-[var(--scrim)] ui-fade" onClick={() => q.closePanel()} />
-          <section className="relative w-full sm:w-[420px] max-h-[88dvh] sm:max-h-none sm:h-full flex flex-col bg-[var(--bg-canvas)] border-t sm:border-t-0 sm:border-l border-[var(--border-strong)] rounded-t-2xl sm:rounded-none shadow-[var(--shadow-lg)] ui-sheet pb-[env(safe-area-inset-bottom)]">
+          <section className="relative w-full sm:w-[420px] max-h-[88dvh] sm:max-h-none sm:h-full flex flex-col bg-[var(--bg-surface)] border-t sm:border-t-0 sm:border-l border-[var(--border-strong)] rounded-t-[24px] sm:rounded-none shadow-[var(--shadow-lg)] ui-sheet pb-[env(safe-area-inset-bottom)]">
             <header className="px-4 pt-4 pb-3 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="text-base font-semibold inline-flex items-center gap-2">
-                  <ListVideo className="w-4 h-4 text-[var(--accent)]" /> Export queue
+                <h2 className="text-lg font-extrabold tracking-tight inline-flex items-center gap-2.5">
+                  <span className="sec-icon" aria-hidden="true"><ListVideo /></span> Export queue
                 </h2>
-                <p className="text-[11px] text-[var(--text-muted)] mt-0.5 tabular-nums">
+                <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums">
                   {summary.pending
                     ? `${summary.active ? 'Rendering 1' : 'Starting'}${summary.waiting ? ` · ${summary.waiting} waiting` : ''}${summary.overallEtaSec !== null ? ` · all done in about ${formatEta(summary.overallEtaSec)}` : ''}`
                     : summary.total
@@ -141,13 +142,15 @@ export const ExportQueueHost: React.FC = () => {
               )}
 
               {jobs.length === 0 ? (
-                <div className="text-center py-10 px-4 space-y-2">
-                  <ListVideo className="w-8 h-8 mx-auto text-[var(--text-muted)]" />
-                  <p className="text-sm text-[var(--text-primary)]">No exports yet</p>
-                  <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                    On the Export screen, tap <b>Add to queue</b> (or <b>Add variants</b> for several sizes and styles at once). Each one renders in the background while you keep working.
-                  </p>
-                </div>
+                <EmptyState
+                  icon={<ListVideo />}
+                  title="No exports yet"
+                  text={
+                    <>
+                      On the Export screen, tap <b>Add to queue</b> (or <b>Add variants</b> for several sizes and styles at once). Each one renders in the background while you keep working.
+                    </>
+                  }
+                />
               ) : (
                 <ul ref={listRef} className="space-y-2.5">
                   {running.map((j) => (

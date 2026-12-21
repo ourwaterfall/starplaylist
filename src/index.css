@@ -1152,8 +1152,8 @@ input[type="search"]::-webkit-search-cancel-button {
   cursor: pointer;
 }
 .transport-play {
-  width: 52px;
-  height: 52px;
+  width: 50px;
+  height: 50px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;

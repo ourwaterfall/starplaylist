@@ -306,12 +306,12 @@ export const ExportView: React.FC<ExportViewProps> = ({
     bitratePrefs.customBitrateBps === null && bitratePrefs.qualityPct === DEFAULT_EXPORT_QUALITY_PCT;
 
   return (
-    <main className="flex-1 overflow-y-auto studio-scroll">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-8">
-        <div className="pb-6 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <main className="flex-1 overflow-y-auto studio-scroll section-enter">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 pb-10 sm:py-10 space-y-8">
+        <div className="pb-2 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Export</h1>
-            <p className="text-sm text-[var(--text-muted)] mt-1">
+            <h1 className="text-[26px] sm:text-[30px] leading-tight font-extrabold tracking-[-0.025em] text-[var(--text-primary)]">Export</h1>
+            <p className="text-sm text-[var(--text-secondary)] mt-1.5 max-w-2xl leading-relaxed">
               {project.title} · {project.artist} · {formatTimecode(project.durationSec)} · {project.aspectRatio}
             </p>
           </div>
@@ -337,28 +337,30 @@ export const ExportView: React.FC<ExportViewProps> = ({
                   role="option"
                   aria-selected={active}
                   onClick={() => setFormat(opt.id)}
-                  className={`w-full text-left px-3.5 py-3 rounded-lg border transition-colors ${
+                  className={`w-full text-left px-3.5 py-3 rounded-2xl border transition-[border-color,background-color,box-shadow] flex items-center gap-3 press ${
                     active
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_14%,transparent)]'
+                      : 'bg-[image:var(--card-grad)] border-[var(--card-border)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
                   }`}
                 >
-                  <div className="text-xs font-semibold flex items-center gap-2">
-                    {opt.id === 'webm' ? <Film className="w-3.5 h-3.5" /> : <FileText className="w-3.5 h-3.5" />}
-                    {opt.label}
-                  </div>
-                  <div className="text-[11px] text-[var(--text-muted)] mt-0.5">{opt.desc}</div>
+                  <span className="sec-icon !w-10 !h-10 !rounded-xl" aria-hidden="true">
+                    {opt.id === 'webm' ? <Film /> : <FileText />}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-bold text-[var(--text-primary)]">{opt.label}</span>
+                    <span className="block text-xs text-[var(--text-muted)] mt-0.5">{opt.desc}</span>
+                  </span>
                 </button>
               );
             })}
           </div>
 
           {/* Format detail / action panel */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 space-y-5">
+          <div className="ui-card p-4 sm:p-6 space-y-5">
             {format === 'webm' ? (
               <>
                 <div>
-                  <h2 className="text-base font-semibold">High-Bitrate Studio Video Render</h2>
+                  <h2 className="text-lg font-bold tracking-tight">High-Bitrate Studio Video Render</h2>
                   <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
                     Renders every frame of the full song into an MP4 with the complete audio, in the background. Queue as many versions as you like; they render one after another while you keep editing, switch projects or leave this screen.
                   </p>
@@ -396,7 +398,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4">
+                <div className="space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4">
                   <div className="flex items-center justify-between gap-3 min-h-[20px]">
                     <span className="text-xs font-medium text-[var(--text-primary)]">Quality &amp; Bitrate</span>
                     {!isDefaultQuality && (
@@ -528,7 +530,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                 </p>
 
                 {variantsOpen && (
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4 space-y-3.5">
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4 space-y-3.5">
                     <div>
                       <div className="text-xs font-medium text-[var(--text-primary)]">Export several versions at once</div>
                       <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Tick what you want; one video is queued for every combination. Quality and bitrate come from the settings above.</p>
@@ -626,7 +628,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
               <>
                 <div className="flex items-center justify-between gap-4">
                   <div>
-                    <h2 className="text-base font-semibold">
+                    <h2 className="text-lg font-bold tracking-tight">
                       {FORMAT_OPTIONS.find((f) => f.id === format)?.label}
                     </h2>
                     <p className="text-xs text-[var(--text-muted)] mt-0.5">

@@ -3,6 +3,7 @@ import {
   Clock,
   Copy,
   FileAudio,
+  FolderOpen,
   Film,
   Globe,
   Loader2,
@@ -16,6 +17,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import type { LyricProject, PublicSong } from '../types/studio';
+import { EmptyState } from './ui';
 import { formatTimecode } from '../utils/lyrics';
 
 type UploadScope = 'all' | 'mine' | 'others';
@@ -138,12 +140,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   }, [projects]);
 
   return (
-    <main className="flex-1 overflow-y-auto studio-scroll">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-8">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[var(--border-subtle)]">
+    <main className="flex-1 overflow-y-auto studio-scroll section-enter">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 pb-10 sm:py-10 space-y-8">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-2">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Library &amp; Live Audio Monitor</h1>
-            <p className="text-sm text-[var(--text-muted)] mt-1">
+            <h1 className="text-[26px] sm:text-[30px] leading-tight font-extrabold tracking-[-0.025em] text-[var(--text-primary)]">Projects &amp; library</h1>
+            <p className="text-sm text-[var(--text-secondary)] mt-1.5 max-w-2xl leading-relaxed">
               All uploaded audio is saved for everyone to use. Watch the latest uploads live, filter your own files, and edit every song with your own auto-saved settings.
             </p>
           </div>
@@ -156,7 +158,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 aria-label="Search projects and public songs"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search title, artist, creator"
+                placeholder="Search songs or artists"
                 className="ui-field !pl-8 w-full sm:!w-56"
               />
             </div>
@@ -241,7 +243,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
               <Globe className="w-4 h-4 text-[var(--accent)]" />
-              <h2 className="text-sm font-semibold tracking-tight">
+              <h2 className="text-base font-bold tracking-tight">
                 {uploadScope === 'mine' ? 'Files you uploaded' : uploadScope === 'others' ? 'Uploaded by others' : 'All shared audio files'}
               </h2>
               <span className="text-xs text-[var(--text-muted)]">({filteredPublicSongs.length})</span>
@@ -423,34 +425,28 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         </section>
 
         {/* Section 2: User's Private Projects & Auto-Saved Settings */}
-        <section className="space-y-4 pt-4 border-t border-[var(--border-subtle)]">
+        <section className="space-y-4">
           <div className="flex items-center justify-between gap-4">
-            <h2 className="text-sm font-semibold tracking-tight">Your projects ({filteredProjects.length})</h2>
+            <h2 className="text-base font-bold tracking-tight">Your projects ({filteredProjects.length})</h2>
             <p className="text-xs text-[var(--text-muted)] hidden sm:block">
               Every project and style setting saves automatically to your account across devices.
             </p>
           </div>
 
           {filteredProjects.length === 0 ? (
-            <div className="py-14 text-center space-y-3 border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-surface)]">
-              <p className="text-sm font-medium text-[var(--text-primary)]">
-                {search ? 'No matching projects' : 'Your library is empty'}
-              </p>
-              <p className="text-xs text-[var(--text-muted)]">
-                {search
-                  ? 'Try a different song title or artist keyword.'
-                  : 'Upload an audio or video file or open any shared song above.'}
-              </p>
-              {!search && (
-                <button
-                  type="button"
-                  onClick={onNewImport}
-                  className="px-4 py-2 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-medium hover:opacity-90"
-                >
-                  Upload first track
-                </button>
-              )}
-            </div>
+            <EmptyState
+              icon={search ? <Search /> : <FolderOpen />}
+              title={search ? 'No matching projects' : 'Your library is empty'}
+              text={search ? 'Try a different song title or artist keyword.' : 'Upload an audio or video file or open any shared song above.'}
+              action={
+                !search ? (
+                  <button type="button" onClick={onNewImport} className="ui-btn ui-btn-primary ui-btn-lg">
+                    <Upload className="w-4 h-4" />
+                    Upload first track
+                  </button>
+                ) : undefined
+              }
+            />
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {filteredProjects.map((proj) => {
@@ -465,8 +461,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 return (
                   <article
                     key={proj.id}
-                    className={`rounded-xl overflow-hidden border transition-colors bg-[var(--bg-surface)] flex flex-col ${
-                      isCurrent ? 'border-[var(--accent)]' : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                    className={`rounded-2xl overflow-hidden border transition-[border-color,box-shadow,transform] bg-[image:var(--card-grad)] shadow-[var(--shadow-sm)] hover:shadow-[var(--shadow-md)] flex flex-col ${
+                      isCurrent ? 'border-[var(--accent)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_16%,transparent)]' : 'border-[var(--card-border)] hover:border-[var(--border-strong)]'
                     }`}
                   >
                     <button

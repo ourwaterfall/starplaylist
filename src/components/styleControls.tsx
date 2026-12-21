@@ -3,7 +3,7 @@
  * a 360 px phone: two sliders per row at most, no fixed widths.
  */
 import React, { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, Search, Upload, X } from 'lucide-react';
+import { Bookmark, ChevronDown, Droplets, Gauge, Image as ImageIcon, LayoutGrid, Search, SlidersHorizontal, Sparkles, Stamp, Type, Upload, X } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
 import type { UserFont } from '../utils/fontStore';
 
@@ -13,13 +13,13 @@ export const panelHint = 'text-xs leading-snug text-[var(--text-muted)]';
 export const panelInput =
   'w-full min-w-0 h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]';
 export const panelBtn =
-  'h-8 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center gap-1';
+  'h-9 px-3 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-input)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] inline-flex items-center justify-center gap-1.5 press';
 
 export function PSlider(p: { label: string; value: number; min: number; max: number; step?: number; unit?: string; digits?: number; onChange: (v: number) => void }) {
   return (
     <div className="space-y-1 min-w-0">
-      <div className="flex justify-between gap-1 text-[11px]">
-        <span className="text-[var(--text-muted)] truncate">{p.label}</span>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="text-[var(--text-secondary)] font-medium truncate">{p.label}</span>
         <span className="font-mono-time text-[var(--text-secondary)] shrink-0">
           {p.digits ? p.value.toFixed(p.digits) : Math.round(p.value)}
           {p.unit ?? ''}
@@ -62,16 +62,16 @@ export function SwitchRow(p: { label: string; hint?: string; checked: boolean; o
       className={`w-full ${p.small ? 'min-h-10' : 'min-h-11'} py-1.5 flex items-center justify-between gap-3 text-left rounded-md`}
     >
       <span className="min-w-0">
-        <span className={`block ${p.small ? 'text-[11.5px]' : 'text-xs'} font-medium text-[var(--text-secondary)]`}>{p.label}</span>
+        <span className={`block ${p.small ? 'text-xs' : 'text-[13px]'} font-semibold text-[var(--text-primary)]`}>{p.label}</span>
         {p.hint && <span className="block text-xs leading-snug text-[var(--text-muted)]">{p.hint}</span>}
       </span>
       <span
         aria-hidden="true"
-        className={`relative shrink-0 w-10 h-6 rounded-full border transition-colors ${
+        className={`relative shrink-0 w-11 h-[26px] rounded-full border transition-colors ${
           p.checked ? 'bg-[var(--accent)] border-[var(--accent)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)]'
         }`}
       >
-        <span className={`absolute top-0.5 w-[18px] h-[18px] rounded-full bg-white shadow transition-all ${p.checked ? 'left-[18px]' : 'left-0.5'}`} />
+        <span className={`absolute top-[2px] w-5 h-5 rounded-full bg-white shadow transition-all ${p.checked ? 'left-[20px]' : 'left-[2px]'}`} />
       </span>
     </button>
   );
@@ -273,6 +273,18 @@ export const SETTINGS_GROUPS = {
   watermark: { order: 70, label: 'Watermark' },
   advanced: { order: 80, label: 'Advanced' },
 } as const;
+/** One icon per settings group (section headers). */
+const GROUP_ICONS: Record<keyof typeof SETTINGS_GROUPS, React.ComponentType<{ className?: string }>> = {
+  presets: Bookmark,
+  text: Type,
+  layout: LayoutGrid,
+  motion: Gauge,
+  colours: Droplets,
+  background: ImageIcon,
+  effects: Sparkles,
+  watermark: Stamp,
+  advanced: SlidersHorizontal,
+};
 export type SettingsGroup = keyof typeof SETTINGS_GROUPS;
 
 interface SettingsCtx {
@@ -336,14 +348,14 @@ export function SettingsHost(p: { children: React.ReactNode; header?: React.Reac
         <div className="order-[5] sticky top-0 z-10 -mx-4 px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] space-y-1.5" data-testid="settings-search">
           <div className="flex items-center gap-1.5">
             <div className="relative flex-1 min-w-0">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
               <input
                 type="search"
                 aria-label="Search settings"
                 placeholder="Search settings (glow, size, watermark…)"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className={`${panelInput} pl-8 pr-8 h-10`}
+                className={`${panelInput} !rounded-full pl-9 pr-9 !h-11 !text-sm`}
               />
               {query && (
                 <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-[var(--text-muted)]">
@@ -357,7 +369,7 @@ export function SettingsHost(p: { children: React.ReactNode; header?: React.Reac
                 setOpenAll(!openAll);
                 setStamp((n) => n + 1);
               }}
-              className="shrink-0 h-10 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)]"
+              className="shrink-0 h-11 px-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-input)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] press"
             >
               {openAll ? 'Collapse all' : 'Expand all'}
             </button>
@@ -423,16 +435,17 @@ export function PSection(p: {
   const isOpen = q ? true : open;
   const bodyId = useId();
   const showGroup = title !== g.label;
+  const GroupIcon = GROUP_ICONS[p.group];
   return (
     <section
-      className="ui-card !rounded-xl !shadow-none overflow-hidden"
+      className="ui-card overflow-hidden"
       style={{ order: g.order * 100 + (p.order ?? 50) }}
       hidden={!shown}
       data-testid={p.testId}
       data-section={id}
       data-group={p.group}
     >
-      <div className={`flex items-center gap-2 pr-2 transition-colors ${isOpen ? 'border-b border-[var(--border-subtle)] bg-[var(--bg-surface-raised)]/50' : ''}`}>
+      <div className={`flex items-center gap-2 pr-2 transition-colors ${isOpen ? 'border-b border-[var(--border-subtle)]' : ''}`}>
         <button
           type="button"
           aria-expanded={isOpen}
@@ -442,17 +455,20 @@ export function PSection(p: {
             setOpen(next);
             writeOpen(id, next);
           }}
-          className="flex-1 min-w-0 min-h-12 px-3 py-2 flex items-center gap-2.5 text-left rounded-t-xl hover:bg-[var(--bg-surface-hover)]/60 transition-colors"
+          className="flex-1 min-w-0 min-h-14 px-3 py-2 flex items-center gap-3 text-left rounded-t-[inherit] hover:bg-[var(--bg-surface-hover)]/60 transition-colors"
         >
-          <ChevronDown className={`w-4 h-4 shrink-0 text-[var(--text-muted)] transition-transform duration-200 motion-reduce:transition-none ${isOpen ? '' : '-rotate-90'}`} aria-hidden="true" />
-          <span className="min-w-0">
-            {showGroup && <span className="ui-eyebrow block">{g.label}</span>}
-            <span className="block text-sm font-semibold text-[var(--text-primary)] truncate">{title}</span>
+          <span className="sec-icon" aria-hidden="true">
+            <GroupIcon />
           </span>
+          <span className="min-w-0 flex-1">
+            {showGroup && <span className="ui-eyebrow block !text-[11px]">{g.label}</span>}
+            <span className="block text-[15px] font-bold tracking-tight text-[var(--text-primary)] truncate">{title}</span>
+          </span>
+          <ChevronDown className={`w-[18px] h-[18px] shrink-0 text-[var(--text-muted)] transition-transform duration-200 motion-reduce:transition-none ${isOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
         </button>
         {p.action}
       </div>
-      <div id={bodyId} ref={bodyRef} hidden={!isOpen} className="px-3 pt-3 pb-3.5 space-y-3.5">
+      <div id={bodyId} ref={bodyRef} hidden={!isOpen} className="px-3.5 pt-3.5 pb-4 space-y-4 ui-fade">
         {p.children}
       </div>
     </section>
@@ -475,7 +491,7 @@ function visibleText(root: HTMLElement | null): string {
 export function PGroup(p: { label: string; children: React.ReactNode; hint?: string }) {
   return (
     <div className="space-y-2 pt-1">
-      <span className="block text-xs uppercase tracking-wide text-[var(--text-muted)]">{p.label}</span>
+      <span className="ui-eyebrow block">{p.label}</span>
       {p.hint && <p className={panelHint}>{p.hint}</p>}
       {p.children}
     </div>
