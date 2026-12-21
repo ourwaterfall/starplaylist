@@ -78,12 +78,13 @@ import { EvxPanel } from './EvxPanel';
 
 import { Ourplaylist2Panel } from './Ourplaylist2Panel';
 import { Riri3Panel } from './Riri3Panel';
+import { StyleEffectsCard } from './StyleEffectsCard';
 // thunderclouds v1: loaded with the style (its renderer is lazy too)
 const Thunder1Panel = React.lazy(() => import('./Thunder1Panel'));
 import { CommunityPresetsSection } from './CommunityPresetsSection';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
-import { WatermarkTextField } from './styleControls';
+import { PAdvanced, WatermarkTextField } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
@@ -1190,6 +1191,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               )}
             </div>
 
+            {/* 0a. Effects: on / off switches + Reset all effects (every style) */}
+            <StyleEffectsCard style={style} onUpdateStyle={onUpdateStyle} />
+
             {/* 0b. Account-Synced Saved Style Presets (all styles) */}
             <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]" data-testid="saved-presets-section">
               <div className="flex items-center justify-between gap-2">
@@ -1692,12 +1696,16 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     <MiniSlider label="Intensity" aria="Camera intensity" value={riri.cameraMotion} min={0} max={200} unit="%" onChange={(v) => setRiri({ cameraMotion: v })} />
                     <MiniSlider label="Glow" aria="Camera glow amount" value={riri.cameraGlow} min={0} max={100} unit="%" onChange={(v) => setRiri({ cameraGlow: v })} />
                     <MiniSlider label="Text glow" aria="Lyrics glow amount" value={riri.textGlow} min={0} max={100} unit="%" onChange={(v) => setRiri({ textGlow: v })} />
-                    <MiniSlider label="Motion blur" aria="Camera motion blur" value={riri.motionBlur} min={0} max={100} unit="%" onChange={(v) => setRiri({ motionBlur: v })} />
-                    <MiniSlider label="Beat pulse" aria="Beat pulse" value={riri.beatPulse} min={0} max={100} unit="%" onChange={(v) => setRiri({ beatPulse: v })} />
-                    {riri.beatPulse > 0 && (
-                      <MiniSlider label="Beat" aria="Beat pulse tempo" value={riri.beatBpm} min={60} max={200} unit=" bpm" onChange={(v) => setRiri({ beatBpm: v })} />
-                    )}
                   </div>
+                  <PAdvanced label="Blur & beat (advanced)">
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                      <MiniSlider label="Motion blur" aria="Camera motion blur" value={riri.motionBlur} min={0} max={100} unit="%" onChange={(v) => setRiri({ motionBlur: v })} />
+                      <MiniSlider label="Beat pulse" aria="Beat pulse" value={riri.beatPulse} min={0} max={100} unit="%" onChange={(v) => setRiri({ beatPulse: v })} />
+                      {riri.beatPulse > 0 && (
+                        <MiniSlider label="Beat" aria="Beat pulse tempo" value={riri.beatBpm} min={60} max={200} unit=" bpm" onChange={(v) => setRiri({ beatBpm: v })} />
+                      )}
+                    </div>
+                  </PAdvanced>
                 </div>
                 <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
                   <span>Ring intro and outro</span>

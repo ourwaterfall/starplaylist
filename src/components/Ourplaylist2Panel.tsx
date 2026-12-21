@@ -7,7 +7,7 @@ import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { OP2_PALETTES, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -37,10 +37,12 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
           <PColor label="Text on light" value={cur.textOnLight} onChange={(v) => setColour({ textOnLight: v })} />
         </div>
         <PToggle label="Swap colours on every word / syllable" checked={s.flipOnWords} onChange={(v) => set({ flipOnWords: v })} />
-        <div className="grid grid-cols-2 gap-3">
-          <PSlider label="Beat swaps every" value={s.idleFlipSec} min={0} max={3} step={0.05} digits={2} unit=" s" onChange={(v) => set({ idleFlipSec: v })} />
-          <PSlider label="Light colour flicker" value={s.flicker} min={0} max={300} unit="%" onChange={(v) => set({ flicker: v })} />
-        </div>
+        <PAdvanced>
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Beat swaps every" value={s.idleFlipSec} min={0} max={3} step={0.05} digits={2} unit=" s" onChange={(v) => set({ idleFlipSec: v })} />
+            <PSlider label="Light colour flicker" value={s.flicker} min={0} max={300} unit="%" onChange={(v) => set({ flicker: v })} />
+          </div>
+        </PAdvanced>
         <PToggle label="First word on the dark colour" checked={s.startDark} onChange={(v) => set({ startDark: v })} />
         <p className={panelHint}>The reference swaps on every word and on the beat (~0.55 s) while a line holds. 0 s = no swaps between words.</p>
       </div>
@@ -59,10 +61,14 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
         />
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Line size" value={s.lineSize} min={40} max={250} unit="%" onChange={(v) => set({ lineSize: v })} />
-          <PSlider label="Line width" value={s.lineSqueeze} min={40} max={140} unit="%" onChange={(v) => set({ lineSqueeze: v })} />
-          <PSlider label="Word spacing" value={s.wordSpace} min={40} max={300} unit="%" onChange={(v) => set({ wordSpace: v })} />
           <PSlider label="Line stays after" value={s.holdSec} min={0} max={10} step={0.1} digits={1} unit=" s" onChange={(v) => set({ holdSec: v })} />
         </div>
+        <PAdvanced>
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Line width" value={s.lineSqueeze} min={40} max={140} unit="%" onChange={(v) => set({ lineSqueeze: v })} />
+            <PSlider label="Word spacing" value={s.wordSpace} min={40} max={300} unit="%" onChange={(v) => set({ wordSpace: v })} />
+          </div>
+        </PAdvanced>
         <div className="space-y-1">
           <label htmlFor="op2-case" className="text-[11px] text-[var(--text-muted)]">
             Letter case (normal lines)
@@ -111,9 +117,15 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
           <div className="grid grid-cols-2 gap-3">
             <PSlider label="Size" value={s.symbolSize} min={30} max={300} unit="%" onChange={(v) => set({ symbolSize: v })} />
             <PSlider label="Spin" value={s.symbolSpin} min={-360} max={360} unit="°/s" onChange={(v) => set({ symbolSpin: v })} />
-            <PSlider label="Points" value={s.symbolPoints} min={4} max={12} onChange={(v) => set({ symbolPoints: v })} />
-            <PSlider label="Distance below" value={s.symbolDistance} min={30} max={150} unit="%" onChange={(v) => set({ symbolDistance: v })} />
           </div>
+        )}
+        {s.symbol && (
+          <PAdvanced>
+            <div className="grid grid-cols-2 gap-3">
+              <PSlider label="Points" value={s.symbolPoints} min={4} max={12} onChange={(v) => set({ symbolPoints: v })} />
+              <PSlider label="Distance below" value={s.symbolDistance} min={30} max={150} unit="%" onChange={(v) => set({ symbolDistance: v })} />
+            </div>
+          </PAdvanced>
         )}
         <p className={panelHint}>Reference: 7 points, 73°/s clockwise (negative spins the other way).</p>
       </div>

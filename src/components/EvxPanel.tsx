@@ -6,7 +6,7 @@ import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { EVX_PALETTES, evxColors, evxSettings, type EvxCameraMode, type EvxSettings, type EvxTiltSide } from '../utils/evxStyle';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -43,9 +43,13 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Size" value={s.textSize} min={40} max={200} unit="%" onChange={(v) => set({ textSize: v })} />
           <PSlider label="Spacing" value={s.spacing} min={40} max={250} unit="%" onChange={(v) => set({ spacing: v })} />
-          <PSlider label="Size mix" value={s.sizeMix} min={0} max={200} unit="%" onChange={(v) => set({ sizeMix: v })} />
-          <PSlider label="Fade in" value={s.fadeMs} min={0} max={1000} unit=" ms" onChange={(v) => set({ fadeMs: v })} />
         </div>
+        <PAdvanced>
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Size mix" value={s.sizeMix} min={0} max={200} unit="%" onChange={(v) => set({ sizeMix: v })} />
+            <PSlider label="Fade in" value={s.fadeMs} min={0} max={1000} unit=" ms" onChange={(v) => set({ fadeMs: v })} />
+          </div>
+        </PAdvanced>
         <PToggle label="Bold" checked={s.bold} onChange={(v) => set({ bold: v })} />
         <div className="space-y-1">
           <label htmlFor="evx-case" className="text-[11px] text-[var(--text-muted)]">
@@ -106,36 +110,34 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
         />
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="3D tilt" value={s.tilt} min={0} max={250} unit="%" onChange={(v) => set({ tilt: v })} />
-          <PSlider label="Tilt time (max)" value={s.tiltSec} min={0.3} max={6} step={0.1} digits={1} unit=" s" onChange={(v) => set({ tiltSec: v })} />
-        </div>
-        <PToggle label="Words flicker as they land" checked={s.flicker} onChange={(v) => set({ flicker: v })} />
-        <div className="grid grid-cols-2 gap-3">
-          {s.flicker && <PSlider label="Flicker on later words" value={s.flickerChance} min={0} max={100} unit="%" onChange={(v) => set({ flickerChance: v })} />}
           <PSlider label="Camera move" value={s.camera} min={0} max={200} unit="%" onChange={(v) => set({ camera: v })} />
           <PSlider label="Push in" value={s.pushIn} min={0} max={100} unit="%" onChange={(v) => set({ pushIn: v })} />
-          <PSlider label="Flip inside a line every" value={s.midFlipSec} min={0} max={10} step={0.05} digits={2} unit=" s" onChange={(v) => set({ midFlipSec: v })} />
-          <PSlider label="Flip ahead" value={s.flipLeadMs} min={0} max={500} unit=" ms" onChange={(v) => set({ flipLeadMs: v })} />
-        </div>
-        <PToggle label="Blurred echoes at the edges" checked={s.echo} onChange={(v) => set({ echo: v })} />
-        {s.echo && (
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Echo blur" value={s.echoBlur} min={0} max={300} unit="%" onChange={(v) => set({ echoBlur: v })} />
-            <PSlider label="Echo strength" value={s.echoStrength} min={0} max={100} unit="%" onChange={(v) => set({ echoStrength: v })} />
-          </div>
-        )}
-        <div className="grid grid-cols-2 gap-3">
           <PSlider label="Vignette" value={s.vignette} min={0} max={100} unit="%" onChange={(v) => set({ vignette: v })} />
         </div>
+        <PToggle label="Words flicker as they land" checked={s.flicker} onChange={(v) => set({ flicker: v })} />
+        <PToggle label="Blurred echoes at the edges" checked={s.echo} onChange={(v) => set({ echo: v })} />
+        <PAdvanced>
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Tilt time (max)" value={s.tiltSec} min={0.3} max={6} step={0.1} digits={1} unit=" s" onChange={(v) => set({ tiltSec: v })} />
+            {s.flicker && <PSlider label="Flicker on later words" value={s.flickerChance} min={0} max={100} unit="%" onChange={(v) => set({ flickerChance: v })} />}
+            <PSlider label="Flip inside a line every" value={s.midFlipSec} min={0} max={10} step={0.05} digits={2} unit=" s" onChange={(v) => set({ midFlipSec: v })} />
+            <PSlider label="Flip ahead" value={s.flipLeadMs} min={0} max={500} unit=" ms" onChange={(v) => set({ flipLeadMs: v })} />
+            {s.echo && <PSlider label="Echo blur" value={s.echoBlur} min={0} max={300} unit="%" onChange={(v) => set({ echoBlur: v })} />}
+            {s.echo && <PSlider label="Echo strength" value={s.echoStrength} min={0} max={100} unit="%" onChange={(v) => set({ echoStrength: v })} />}
+          </div>
+        </PAdvanced>
       </div>
 
       <div className={panelBox}>
         <h3 className={panelH3}>Gaps</h3>
         <PToggle label='"..." in instrumental gaps' checked={s.dots} onChange={(v) => set({ dots: v })} />
         {s.dots && (
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Shortest gap" value={s.gapMin} min={0.3} max={10} step={0.1} digits={1} unit=" s" onChange={(v) => set({ gapMin: v })} />
-            <PSlider label="Flip every" value={s.gapFlipSec} min={0} max={10} step={0.05} digits={2} unit=" s" onChange={(v) => set({ gapFlipSec: v })} />
-          </div>
+          <PAdvanced>
+            <div className="grid grid-cols-2 gap-3">
+              <PSlider label="Shortest gap" value={s.gapMin} min={0.3} max={10} step={0.1} digits={1} unit=" s" onChange={(v) => set({ gapMin: v })} />
+              <PSlider label="Flip every" value={s.gapFlipSec} min={0} max={10} step={0.05} digits={2} unit=" s" onChange={(v) => set({ gapFlipSec: v })} />
+            </div>
+          </PAdvanced>
         )}
       </div>
 

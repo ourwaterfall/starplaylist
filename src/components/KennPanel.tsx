@@ -6,7 +6,7 @@ import React from 'react';
 import { Shuffle, Upload } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { KENN_PALETTES, kennSettings, type KennFlipMode, type KennGiantMode, type KennSettings, type KennWatermarkMode } from '../utils/kennStyle';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -95,20 +95,24 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont 
           </select>
         </div>
         <p className={panelHint}>Lines type on word by word or show one word at a time (every word, none skipped); some are spread across the frame, stacked, outlined (sung word filled) or set thin.</p>
-        <div className="grid grid-cols-2 gap-3">
-          <PSlider label="Spread lines" value={s.scatterChance} min={0} max={100} unit="%" onChange={(v) => set({ scatterChance: v })} />
-          <PSlider label="Stacked lines" value={s.stackChance} min={0} max={100} unit="%" onChange={(v) => set({ stackChance: v })} />
-          <PSlider label="Outline caps" value={s.karaokeChance} min={0} max={100} unit="%" onChange={(v) => set({ karaokeChance: v })} />
-          <PSlider label="Thin lines" value={s.thinChance} min={0} max={100} unit="%" onChange={(v) => set({ thinChance: v })} />
-          <PSlider label="One word at a time" value={s.soloChance} min={0} max={100} unit="%" onChange={(v) => set({ soloChance: v })} />
-        </div>
+        <PAdvanced label="Line mix (advanced)">
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Spread lines" value={s.scatterChance} min={0} max={100} unit="%" onChange={(v) => set({ scatterChance: v })} />
+            <PSlider label="Stacked lines" value={s.stackChance} min={0} max={100} unit="%" onChange={(v) => set({ stackChance: v })} />
+            <PSlider label="Outline caps" value={s.karaokeChance} min={0} max={100} unit="%" onChange={(v) => set({ karaokeChance: v })} />
+            <PSlider label="Thin lines" value={s.thinChance} min={0} max={100} unit="%" onChange={(v) => set({ thinChance: v })} />
+            <PSlider label="One word at a time" value={s.soloChance} min={0} max={100} unit="%" onChange={(v) => set({ soloChance: v })} />
+          </div>
+        </PAdvanced>
         <PToggle label="Lines start in lower case" checked={s.lowerFirst} onChange={(v) => set({ lowerFirst: v })} />
         <PToggle label="Faint giant word behind lines" checked={s.ghost} onChange={(v) => set({ ghost: v })} />
         {s.ghost && (
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Ghost lines" value={s.ghostChance} min={0} max={100} unit="%" onChange={(v) => set({ ghostChance: v })} />
-            <PSlider label="Ghost strength" value={s.ghostAlpha} min={0} max={60} unit="%" onChange={(v) => set({ ghostAlpha: v })} />
-          </div>
+          <PAdvanced label="Ghost fine-tuning">
+            <div className="grid grid-cols-2 gap-3">
+              <PSlider label="Ghost lines" value={s.ghostChance} min={0} max={100} unit="%" onChange={(v) => set({ ghostChance: v })} />
+              <PSlider label="Ghost strength" value={s.ghostAlpha} min={0} max={60} unit="%" onChange={(v) => set({ ghostAlpha: v })} />
+            </div>
+          </PAdvanced>
         )}
       </div>
 
@@ -150,7 +154,11 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont 
               <PToggle label="Outline" checked={s.outline} onChange={(v) => set({ outline: v })} />
               <PToggle label="Split" checked={s.split} onChange={(v) => set({ split: v })} />
             </div>
-            {s.split && <PSlider label="Split chance (next line in the gap)" value={s.splitChance} min={0} max={100} unit="%" onChange={(v) => set({ splitChance: v })} />}
+            {s.split && (
+              <PAdvanced>
+                <PSlider label="Split chance (next line in the gap)" value={s.splitChance} min={0} max={100} unit="%" onChange={(v) => set({ splitChance: v })} />
+              </PAdvanced>
+            )}
           </>
         )}
       </div>
@@ -168,7 +176,11 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont 
           <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
         </div>
         <PToggle label="Squeeze flash on some cuts" checked={s.squeeze} onChange={(v) => set({ squeeze: v })} />
-        {s.squeeze && <PSlider label="Squeeze chance" value={s.squeezeChance} min={0} max={100} unit="%" onChange={(v) => set({ squeezeChance: v })} />}
+        {s.squeeze && (
+          <PAdvanced>
+            <PSlider label="Squeeze chance" value={s.squeezeChance} min={0} max={100} unit="%" onChange={(v) => set({ squeezeChance: v })} />
+          </PAdvanced>
+        )}
         <PToggle label="Red script over giant words" checked={s.script} onChange={(v) => set({ script: v })} />
         {s.script && (
           <>
