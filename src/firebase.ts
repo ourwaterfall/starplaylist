@@ -965,9 +965,19 @@ export function listenCommunityPresets(
   let gotStore = false;
   let stopped = false;
   let gen = 0;
+  let server: CommunityPreset[] = [];
   const emit = () => {
-    if (!stopped) onUpdate(mergeCommunityLists(store, legacy));
+    if (!stopped) onUpdate(mergeCommunityLists(store, legacy, server));
   };
+  // the server's copy of the library (works even where the browser's rules block a read)
+  const pollServer = async () => {
+    const list = await listCommunityPresetsFromServer();
+    if (stopped || !list) return;
+    server = list;
+    emit();
+  };
+  void pollServer();
+  const timer = setInterval(() => void pollServer(), 20_000);
   const unsubStore = onSnapshot(
     query(
       collection(db, 'mediaFiles'),
@@ -987,11 +997,15 @@ export function listenCommunityPresets(
       });
     },
     (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, 'mediaFiles');
-      } catch (wrapped) {
-        if (onError && wrapped instanceof Error) onError(wrapped);
-      }
+      // only an error when the server can't supply the library either
+      void listCommunityPresetsFromServer().then((list) => {
+        if (list) return;
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'mediaFiles');
+        } catch (wrapped) {
+          if (onError && wrapped instanceof Error) onError(wrapped);
+        }
+      });
     }
   );
   // legacy collection: only if its rules were ever deployed; a permission error here is expected
@@ -1005,13 +1019,14 @@ export function listenCommunityPresets(
   );
   return () => {
     stopped = true;
+    clearInterval(timer);
     unsubStore();
     unsubLegacy();
   };
 }
 
 /** Upload (or update) one of your saved presets in the community library. Returns the entry as saved. */
-export async function publishCommunityPreset(
+async function publishCommunityPresetToMedia(
   uid: string,
   source: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'>,
   extra: { ownerName?: string; description?: string }
@@ -1080,7 +1095,7 @@ export async function publishCommunityPreset(
   return { ...payload, createdAt, updatedAt: now };
 }
 
-export async function deleteCommunityPreset(uid: string, communityId: string): Promise<void> {
+async function deleteCommunityPresetFromMedia(uid: string, communityId: string): Promise<void> {
   const id = safePresetId(communityId);
   const ref = doc(db, 'mediaFiles', id);
   try {
@@ -1106,6 +1121,91 @@ export async function deleteCommunityPreset(uid: string, communityId: string): P
   } catch (error) {
     if (error instanceof Error && /Only the account/.test(error.message)) throw error;
     handleFirestoreError(error, OperationType.DELETE, `${COMMUNITY_COLLECTION}/${id}`);
+  }
+}
+
+/** Short readable reason from a wrapped Firestore error (its JSON carries the original message). */
+function reasonOf(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  try {
+    const j = JSON.parse(msg) as { error?: string };
+    if (j && typeof j.error === 'string') return j.error;
+  } catch {
+    /* not JSON */
+  }
+  return msg;
+}
+
+async function listCommunityPresetsFromServer(): Promise<CommunityPreset[] | null> {
+  try {
+    const r = await fetch('/api/community-presets', { cache: 'no-store' });
+    if (!r.ok) return null;
+    const j = (await r.json()) as { presets?: CommunityPreset[] };
+    return Array.isArray(j.presets) ? j.presets.filter((p) => p && p.id && p.name && p.styleId && p.style) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function publishCommunityPresetToServer(payload: ReturnType<typeof sanitizeCommunityPresetForCloud>): Promise<CommunityPreset> {
+  const token = await getFirebaseIdToken();
+  const r = await withRetry(async () => {
+    const resp = await fetch('/api/community-presets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    });
+    if (resp.status >= 500) throw Object.assign(new Error(`server ${resp.status}`), { code: 'unavailable' });
+    return resp;
+  }, { tries: 3 });
+  const j = (await r.json().catch(() => ({}))) as { preset?: CommunityPreset; error?: string };
+  if (!r.ok || !j.preset) throw new Error(j.error || `Server upload failed (${r.status}).`);
+  return j.preset;
+}
+
+/**
+ * Upload (or update) one of your saved presets in the community library. Two independent paths so
+ * an upload lands even when one is blocked: the public media store from the browser, then the
+ * app's server (Admin SDK). Only when both fail is the upload reported as failed, with both reasons.
+ */
+export async function publishCommunityPreset(
+  uid: string,
+  source: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'>,
+  extra: { ownerName?: string; description?: string }
+): Promise<CommunityPreset> {
+  let first: unknown;
+  try {
+    return await publishCommunityPresetToMedia(uid, source, extra);
+  } catch (e) {
+    if (e instanceof Error && /Only the account|too large|Sign in/.test(e.message)) throw e;
+    first = e;
+  }
+  try {
+    return await publishCommunityPresetToServer(sanitizeCommunityPresetForCloud(source, uid, extra));
+  } catch (e) {
+    throw new Error(`Upload failed. Cloud: ${reasonOf(first).slice(0, 120)}. Server: ${reasonOf(e).slice(0, 120)}`);
+  }
+}
+
+export async function deleteCommunityPreset(uid: string, communityId: string): Promise<void> {
+  let mediaErr: unknown = null;
+  try {
+    await deleteCommunityPresetFromMedia(uid, communityId);
+  } catch (e) {
+    if (e instanceof Error && /Only the account/.test(e.message)) throw e;
+    mediaErr = e;
+  }
+  try {
+    const token = await getFirebaseIdToken();
+    const r = await fetch(`/api/community-presets/${encodeURIComponent(safePresetId(communityId))}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (r.status === 403) throw new Error('Only the account that uploaded this preset can remove it.');
+    if (!r.ok && mediaErr) throw mediaErr;
+  } catch (e) {
+    if (e instanceof Error && /Only the account/.test(e.message)) throw e;
+    if (mediaErr) throw mediaErr;
   }
 }
 
