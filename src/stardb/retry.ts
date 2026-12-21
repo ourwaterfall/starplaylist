@@ -36,3 +36,20 @@ export async function withRetry<T>(
   }
   throw last;
 }
+
+/** Rejects with a passing (retryable) error when `p` takes longer than `ms`, so nothing hangs forever. */
+export function withTimeout<T>(p: Promise<T>, ms: number, what = 'The cloud'): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(Object.assign(new Error(`${what} did not answer in ${Math.round(ms / 1000)} s.`), { code: 'deadline-exceeded' })), ms);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      }
+    );
+  });
+}

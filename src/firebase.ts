@@ -40,7 +40,7 @@ import {
 } from './utils/lyrics';
 import { ensurePlayableBlob, normalizePlaybackMime } from './utils/audioMime';
 import { MAX_CLOUD_MEDIA_BYTES, reassembleChunks, sliceBytesIntoChunks } from './utils/mediaChunks';
-import { withRetry } from './stardb/retry';
+import { withRetry, withTimeout } from './stardb/retry';
 import {
   COMMUNITY_PRESET_MIME,
   COMMUNITY_REMOVED_MIME,
@@ -1138,7 +1138,10 @@ function reasonOf(err: unknown): string {
 
 async function listCommunityPresetsFromServer(): Promise<CommunityPreset[] | null> {
   try {
-    const r = await fetch('/api/community-presets', { cache: 'no-store' });
+    const r = await fetch('/api/community-presets', {
+      cache: 'no-store',
+      signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(15_000) : undefined,
+    });
     if (!r.ok) return null;
     const j = (await r.json()) as { presets?: CommunityPreset[] };
     return Array.isArray(j.presets) ? j.presets.filter((p) => p && p.id && p.name && p.styleId && p.style) : null;
@@ -1151,6 +1154,7 @@ async function publishCommunityPresetToServer(payload: ReturnType<typeof sanitiz
   const token = await getFirebaseIdToken();
   const r = await withRetry(async () => {
     const resp = await fetch('/api/community-presets', {
+      signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(12_000) : undefined,
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(payload),
@@ -1173,17 +1177,21 @@ export async function publishCommunityPreset(
   source: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'>,
   extra: { ownerName?: string; description?: string }
 ): Promise<CommunityPreset> {
+  const payload = sanitizeCommunityPresetForCloud(source, uid, extra);
+  // 1) the app's server (Admin SDK): one quick request, no rules involved
   let first: unknown;
   try {
-    return await publishCommunityPresetToMedia(uid, source, extra);
+    return await withTimeout(publishCommunityPresetToServer(payload), 15_000, 'The server');
   } catch (e) {
     if (e instanceof Error && /Only the account|too large|Sign in/.test(e.message)) throw e;
     first = e;
   }
+  // 2) the public media store straight from the browser
   try {
-    return await publishCommunityPresetToServer(sanitizeCommunityPresetForCloud(source, uid, extra));
+    return await withTimeout(publishCommunityPresetToMedia(uid, source, extra), 20_000, 'The cloud');
   } catch (e) {
-    throw new Error(`Upload failed. Cloud: ${reasonOf(first).slice(0, 120)}. Server: ${reasonOf(e).slice(0, 120)}`);
+    if (e instanceof Error && /Only the account|too large|Sign in/.test(e.message)) throw e;
+    throw new Error(`Upload failed. Server: ${reasonOf(first).slice(0, 120)} Cloud: ${reasonOf(e).slice(0, 120)}`);
   }
 }
 
