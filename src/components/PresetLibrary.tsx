@@ -53,11 +53,11 @@ export const PresetLibrary: React.FC<Props> = ({ open, onClose, communityPresets
 
   if (!open) return null;
   return (
-    <div role="dialog" aria-modal="true" aria-label="Preset library" className="fixed inset-0 z-[60] bg-black/60 flex items-stretch sm:items-center justify-center">
-      <div className="bg-[var(--bg-surface)] w-full sm:max-w-5xl sm:h-[86vh] h-full sm:rounded-xl border border-[var(--border-subtle)] flex flex-col overflow-hidden">
+    <div role="dialog" aria-modal="true" aria-label="Preset library" className="fixed inset-0 z-[60] bg-[var(--scrim)] flex items-stretch sm:items-center justify-center">
+      <div className="ui-sheet bg-[var(--bg-surface)] w-full sm:max-w-5xl sm:h-[86vh] h-full sm:rounded-[24px] shadow-[var(--shadow-lg)] border border-[var(--border-subtle)] flex flex-col overflow-hidden">
         <div className="flex items-center gap-2 px-4 h-14 border-b border-[var(--border-subtle)] shrink-0">
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">Preset library</h2>
-          <span className="text-[11px] text-[var(--text-muted)]">{communityPresets.length} uploaded by the community</span>
+          <h2 className="text-lg font-extrabold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0">Preset library</h2>
+          <span className="text-xs text-[var(--text-muted)] truncate">{communityPresets.length} uploaded by the community</span>
           <button type="button" onClick={onClose} aria-label="Close preset library" className="ui-icon-btn ml-auto">
             <X className="w-4 h-4" />
           </button>

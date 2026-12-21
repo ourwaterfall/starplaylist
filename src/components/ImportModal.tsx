@@ -891,12 +891,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="import-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/65 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[var(--scrim)] ui-fade"
     >
-      <div className="w-full max-w-2xl max-h-full overflow-y-auto overscroll-contain studio-scroll rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]">
+      <div className="ui-sheet w-full max-w-2xl max-h-full overflow-y-auto overscroll-contain studio-scroll rounded-[24px] border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-lg)]">
         <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4 sticky top-0 z-10 bg-[var(--bg-surface)]">
           <div>
-            <h2 id="import-modal-title" className="text-base font-semibold">
+            <h2 id="import-modal-title" className="text-lg font-extrabold tracking-tight">
               {showAgentView ? 'AI Lyrics Sync Agent' : 'Import Audio or Video'}
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">

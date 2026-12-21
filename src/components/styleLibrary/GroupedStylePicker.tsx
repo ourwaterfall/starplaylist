@@ -1,6 +1,7 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useState } from 'react';
-import { Library, Play } from 'lucide-react';
-import type { LyricAnimationStyle } from '../../types/studio';
+import { Check, ChevronRight, Library, Play } from 'lucide-react';
+import { StyleThumb } from './StyleThumb';
+import type { AspectRatio, LyricAnimationStyle } from '../../types/studio';
 import { STYLE_FAMILIES, libraryItems, ungroupedPresets } from '../../data/styleLibrary';
 import type { StylePreset } from '../../data/presets';
 import { StyleLibrarySheet } from './StyleLibrarySheet';
@@ -51,48 +52,48 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
   const closeLibrary = useCallback(() => setLibraryOpen(false), []);
 
   return (
-    <div className="space-y-2" data-testid="grouped-style-picker">
+    <div className="space-y-4" data-testid="grouped-style-picker">
       <button
         type="button"
         onClick={() => openLibrary(null)}
         data-testid="open-style-library"
-        className="w-full h-10 rounded-lg border border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[12px] font-semibold text-[var(--text-primary)] flex items-center justify-center gap-2 hover:border-[var(--accent)]"
+        className="w-full min-h-12 px-3 rounded-2xl border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[radial-gradient(120%_160%_at_100%_0%,color-mix(in_srgb,var(--accent)_18%,transparent),transparent_60%),var(--bg-surface-raised)] text-left flex items-center gap-3 press"
       >
-        <Library className="w-4 h-4 text-[var(--accent)]" />
-        Open style library
-        <span className="text-xs font-normal text-[var(--text-muted)]">examples</span>
+        <span className="sec-icon" aria-hidden="true">
+          <Library />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-bold text-[var(--text-primary)]">Open style library</span>
+          <span className="block text-xs text-[var(--text-muted)]">Watch examples of every style</span>
+        </span>
+        <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
       </button>
 
-      <div role="radiogroup" aria-label="Video style presets" className="space-y-2.5">
-        {groups.map(({ family, items: famItems }) => {
+      <div role="radiogroup" aria-label="Video style presets" className="space-y-4">
+        {groups.map(({ family, items: famItems }, gi) => {
           const hasActive = famItems.some((i) => i.id === shownId);
           return (
-            <div
-              key={family.id}
-              className={`rounded-xl border overflow-hidden ${
-                hasActive ? 'border-[var(--accent)]/45' : 'border-[var(--border-subtle)]'
-              } bg-[var(--bg-surface)]`}
-              data-testid={`picker-family-${family.id}`}
-            >
-              <div className="px-2.5 pt-2 pb-1.5 min-w-0">
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--accent)]">
-                    {family.name}
-                  </span>
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    {famItems.length} {famItems.length === 1 ? 'style' : 'styles'}
-                  </span>
-                </div>
-                <p className="text-xs leading-snug text-[var(--text-secondary)] mt-0.5">{family.tagline}</p>
+            <div key={family.id} data-testid={`picker-family-${family.id}`}>
+              <div className="flex items-baseline gap-2 min-w-0 px-0.5">
+                <span className={`text-[13px] font-extrabold uppercase tracking-[0.14em] ${hasActive ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'}`}>
+                  {family.name}
+                </span>
+                <span className="text-[11.5px] text-[var(--text-muted)]">
+                  {famItems.length} {famItems.length === 1 ? 'style' : 'styles'}
+                </span>
               </div>
-              <div className="px-1.5 pb-1.5 space-y-1">
-                {famItems.map((item) => (
-                  <StyleRow
+              <p className="text-xs leading-snug text-[var(--text-secondary)] mt-0.5 mb-2 px-0.5">{family.tagline}</p>
+              <div className="style-rail">
+                {famItems.map((item, ii) => (
+                  <StyleCard
                     key={item.id}
                     id={item.id}
                     preset={item.preset}
+                    label={item.label}
+                    aspectRatio={item.aspectRatio}
                     version={item.version}
                     active={item.id === shownId}
+                    eager={gi === 0 && ii < 2}
                     onSelect={select}
                     onPreview={openLibrary}
                   />
@@ -102,11 +103,11 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
           );
         })}
         {other.length > 0 && (
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
-            <div className="px-2.5 pt-2 pb-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Other</div>
-            <div className="px-1.5 pb-1.5 space-y-1">
+          <div>
+            <div className="px-0.5 mb-2 text-[13px] font-extrabold uppercase tracking-[0.14em] text-[var(--text-muted)]">Other</div>
+            <div className="style-rail">
               {other.map((p) => (
-                <StyleRow key={p.id} id={p.id} preset={p} version="" active={p.id === shownId} onSelect={select} />
+                <StyleCard key={p.id} id={p.id} preset={p} label={p.label} aspectRatio={(p.patch.aspectRatio as AspectRatio | undefined) ?? '16:9'} version="" active={p.id === shownId} onSelect={select} />
               ))}
             </div>
           </div>
@@ -124,55 +125,53 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
   );
 };
 
-const StyleRow: React.FC<{
+/** One style in a family rail: its pre-rendered thumbnail, name and summary; a play button opens its example. */
+const StyleCard: React.FC<{
   id: LyricAnimationStyle;
   preset: StylePreset;
+  label: string;
+  aspectRatio: AspectRatio;
   version: string;
   active: boolean;
+  eager?: boolean;
   onSelect: (id: LyricAnimationStyle) => void;
   onPreview?: (id: LyricAnimationStyle) => void;
-}> = React.memo(({ id, preset, version, active, onSelect, onPreview }) => (
-  <div
-    className={`flex items-center rounded-lg border transition-colors ${
-      active
-        ? 'bg-[var(--accent-soft)] border-[var(--accent)]'
-        : 'bg-[var(--bg-input)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-    }`}
+}> = React.memo(({ id, preset, label, aspectRatio, version, active, eager, onSelect, onPreview }) => (
+  <div className="style-card relative" role="radio" aria-checked={active} aria-label={label} tabIndex={0}
+    onClick={() => onSelect(id)}
+    onKeyDown={(e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onSelect(id);
+      }
+    }}
   >
-    <button
-      type="button"
-      role="radio"
-      aria-checked={active}
-      onClick={() => onSelect(id)}
-      className="min-w-0 flex-1 px-2.5 py-2 text-left flex items-center gap-2.5"
-    >
-      <span
-        className="w-7 h-7 rounded-md shrink-0 flex items-center justify-center text-[11px] font-bold border border-black/15"
-        style={{ backgroundColor: preset.swatchBg, color: preset.swatchFg }}
-      >
-        Aa
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5">
-          <span className="text-xs font-semibold truncate text-[var(--text-primary)]">{preset.label}</span>
-          {active && (
-            <span className="text-[11px] font-semibold px-1 rounded bg-[var(--accent)] text-[var(--accent-ink)] shrink-0">IN USE</span>
-          )}
+    <span className="thumb">
+      <StyleThumb styleId={id} aspectRatio={aspectRatio} label={preset.label} swatchBg={preset.swatchBg} swatchFg={preset.swatchFg} eager={eager} />
+      {active && (
+        <span className="absolute top-1.5 left-1.5 z-[1] inline-flex items-center gap-1 h-[22px] px-2 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-bold shadow-[var(--shadow-sm)]">
+          <Check className="w-3 h-3" strokeWidth={3} /> In use
         </span>
-        <span className="text-xs text-[var(--text-muted)] block truncate">{preset.summary}</span>
-      </span>
-    </button>
+      )}
+    </span>
+    <span className="block px-2.5 pt-2 pb-2.5 min-w-0">
+      <span className="block text-[13px] font-bold truncate text-[var(--text-primary)]">{preset.label}</span>
+      <span className="text-[11.5px] leading-snug text-[var(--text-muted)] line-clamp-2 min-h-[2.6em]">{preset.summary}</span>
+    </span>
     {onPreview && (
       <button
         type="button"
-        onClick={() => onPreview(id)}
+        onClick={(e) => {
+          e.stopPropagation();
+          onPreview(id);
+        }}
         aria-label={`Watch an example of ${preset.label}`}
         title={version ? `Watch ${preset.label} example` : 'Watch example'}
-        className="w-9 h-9 mr-1 shrink-0 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface-hover)]"
+        className="absolute right-1.5 top-1.5 z-[1] w-9 h-9 rounded-full flex items-center justify-center bg-black/65 text-white border border-white/20 hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] press"
       >
-        <Play className="w-3.5 h-3.5" />
+        <Play className="w-3.5 h-3.5 ml-px" fill="currentColor" />
       </button>
     )}
   </div>
 ));
-StyleRow.displayName = 'StyleRow';
+StyleCard.displayName = 'StyleCard';

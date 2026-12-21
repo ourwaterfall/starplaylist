@@ -5,7 +5,7 @@ import { summarize } from '../../utils/exportQueue/queueModel';
 import { useQueueState } from './useExportQueue';
 
 /** Header button: opens the export queue from any screen; a ring shows the running export's progress. */
-export const ExportQueueButton: React.FC = () => {
+export const ExportQueueButton: React.FC<{ hideWhenIdle?: boolean }> = ({ hideWhenIdle = false }) => {
   const state = useQueueState();
   const s = useMemo(() => summarize(state), [state]);
   const pct = s.running?.progressPct ?? 0;
@@ -15,6 +15,7 @@ export const ExportQueueButton: React.FC = () => {
     : s.unseenDone
       ? `Export queue: ${s.unseenDone} ready`
       : 'Export queue';
+  if (hideWhenIdle && !s.running && !badge) return null;
   const r = 12;
   const c = 2 * Math.PI * r;
   return (
@@ -23,7 +24,7 @@ export const ExportQueueButton: React.FC = () => {
       onClick={() => exportQueue().togglePanel()}
       aria-label={label}
       title={label}
-      className="relative mr-1 sm:mr-2 w-9 h-9 inline-flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
+      className="relative w-10 h-10 inline-flex items-center justify-center rounded-full hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
     >
       {s.running && (
         <svg className="absolute inset-0 m-auto -rotate-90" width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">

@@ -115,6 +115,27 @@
   --scrim: rgba(4, 4, 6, 0.62);
   --hairline: color-mix(in srgb, var(--text-primary) 7%, transparent);
   --accent-grad: linear-gradient(180deg, color-mix(in srgb, var(--accent-hover) 92%, white) 0%, var(--accent) 100%);
+  /* layered surfaces: cards get a faint top-lit gradient, a hairline border and a sheen line */
+  --card-grad: linear-gradient(180deg, color-mix(in srgb, var(--bg-surface-raised) 55%, var(--bg-surface)) 0%, var(--bg-surface) 70%);
+  --card-border: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  --card-sheen: color-mix(in srgb, white 4%, transparent);
+  --glow-accent: 0 10px 28px -10px color-mix(in srgb, var(--accent) 70%, transparent);
+  --app-bar-h: 56px;
+  --bottom-nav-h: 0px;
+}
+[data-theme="paper"] {
+  --card-grad: linear-gradient(180deg, #ffffff 0%, #fdfcf9 100%);
+  --card-border: rgba(21, 22, 24, 0.09);
+  --card-sheen: rgba(255, 255, 255, 0.9);
+  --glow-accent: 0 10px 24px -12px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+/* Phones: one notch bigger type (Tailwind's text-xs / text-sm read these), room for the bottom bar. */
+@media (max-width: 1023.98px) {
+  :root {
+    --text-xs: 0.78125rem;
+    --text-sm: 0.90625rem;
+    --bottom-nav-h: calc(64px + env(safe-area-inset-bottom, 0px));
+  }
 }
 [data-theme="paper"] {
   --shadow-sm: 0 1px 2px rgba(21, 22, 24, 0.08);
@@ -149,9 +170,9 @@
 @theme {
   --radius-sm: 0.3125rem;
   --radius-md: 0.5rem;
-  --radius-lg: 0.625rem;
-  --radius-xl: 0.875rem;
-  --radius-2xl: 1.125rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
 }
 
 @layer base {
@@ -688,10 +709,10 @@ input[type="search"]::-webkit-search-cancel-button {
     border-color: var(--border-strong);
   }
   .ui-card {
-    border-radius: var(--radius-xl);
-    border: 1px solid var(--border-subtle);
-    background: var(--bg-surface);
-    box-shadow: var(--shadow-sm);
+    border-radius: var(--radius-2xl);
+    border: 1px solid var(--card-border);
+    background: var(--card-grad);
+    box-shadow: var(--shadow-sm), inset 0 1px 0 var(--card-sheen);
   }
   .ui-eyebrow {
     font-size: 0.6875rem;
@@ -754,13 +775,13 @@ input[type="search"]::-webkit-search-cancel-button {
     font-size: 0.8125rem;
     font-weight: 500;
     color: var(--text-primary);
-    animation: ui-rise var(--dur-slow) var(--ease-out) both;
+    animation: ui-rise var(--dur-slow) var(--ease-out) backwards;
   }
   .ui-sheet {
-    animation: ui-rise var(--dur-slow) var(--ease-out) both;
+    animation: ui-rise var(--dur-slow) var(--ease-out) backwards;
   }
   .ui-fade {
-    animation: ui-fade var(--dur-base) var(--ease-out) both;
+    animation: ui-fade var(--dur-base) var(--ease-out) backwards;
   }
 }
 
@@ -864,6 +885,10 @@ input[type="search"]::-webkit-search-cancel-button {
   .phone-scroll .inspector-tabs {
     top: var(--stage-h, 0px);
   }
+  /* anything scrolled into view (focus, find, links) lands below the pinned player + tabs */
+  .phone-scroll {
+    scroll-padding-top: calc(var(--stage-h, 0px) + 72px);
+  }
 }
 /* Lyrics tab quick tools: comfortable on a phone. */
 .lyr-tool {
@@ -877,4 +902,645 @@ input[type="search"]::-webkit-search-cancel-button {
     padding-left: 0.6rem !important;
     padding-right: 0.6rem !important;
   }
+}
+
+/* =========================================================================================
+   Redesign: app bar, bottom navigation, player card, pill tabs, chips, page headers, empty
+   states, menus, skeletons. Flat colours + gradients only (no backdrop blur on large areas, so
+   playback stays smooth on Android). Every animation is switched off by prefers-reduced-motion.
+   ========================================================================================= */
+@media (max-width: 1023.98px) {
+  .app-shell {
+    padding-bottom: 0;
+  }
+}
+
+/* --- App bar ---------------------------------------------------------------------------- */
+.app-bar {
+  height: var(--app-bar-h);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg-surface) 96%, var(--accent) 4%) 0%, var(--bg-surface) 100%);
+  border-bottom: 1px solid var(--card-border);
+  box-shadow: 0 1px 0 color-mix(in srgb, black 25%, transparent);
+}
+.brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--accent-grad);
+  color: var(--accent-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), var(--glow-accent);
+}
+.brand-word {
+  font-size: 1.0625rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+.title-edit {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  text-align: left;
+  border-radius: var(--radius-md);
+  padding: 2px 6px;
+  margin-left: -6px;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.title-edit:hover {
+  background: var(--bg-surface-hover);
+}
+.title-edit-input {
+  height: 36px;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  box-shadow: var(--ring);
+  min-width: 0;
+  width: 100%;
+}
+.btn-export {
+  height: 38px;
+  padding: 0 14px 0 12px;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 700;
+  gap: 6px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), var(--glow-accent);
+}
+@media (pointer: coarse) {
+  .btn-export {
+    height: 40px;
+  }
+}
+.top-nav {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: 1px solid var(--card-border);
+}
+.top-nav > button {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: background-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out);
+}
+.top-nav > button:hover {
+  color: var(--text-primary);
+}
+.top-nav > button[aria-current="page"] {
+  background: var(--bg-surface-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--hairline);
+}
+.top-nav > button[aria-current="page"] svg {
+  color: var(--accent);
+}
+
+/* --- Bottom navigation (phones / small tablets) ----------------------------------------- */
+.bottom-nav {
+  height: var(--bottom-nav-h);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: linear-gradient(0deg, var(--bg-surface) 0%, color-mix(in srgb, var(--bg-surface) 94%, var(--bg-canvas)) 100%);
+  border-top: 1px solid var(--card-border);
+  box-shadow: 0 -8px 24px -16px rgba(0, 0, 0, 0.6);
+  flex-shrink: 0;
+  position: relative;
+  z-index: 30;
+}
+.bottom-nav > button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 0.71875rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-muted);
+  transition: color var(--dur-base) var(--ease-out);
+  -webkit-tap-highlight-color: transparent;
+}
+.bottom-nav .nav-pill {
+  width: 58px;
+  height: 30px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.bottom-nav > button:active .nav-pill {
+  transform: scale(0.92);
+}
+.bottom-nav > button[aria-current="page"] {
+  color: var(--text-primary);
+}
+.bottom-nav > button[aria-current="page"] .nav-pill {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* --- Menus (overflow) --------------------------------------------------------------------- */
+.ui-menu {
+  position: absolute;
+  z-index: 60;
+  min-width: 248px;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-raised);
+  box-shadow: var(--shadow-lg);
+  transform-origin: top right;
+  animation: ui-pop var(--dur-base) var(--ease-out) backwards;
+}
+.ui-menu-item {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.ui-menu-item svg {
+  width: 18px;
+  height: 18px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.ui-menu-item:hover:not(:disabled),
+.ui-menu-item:focus-visible {
+  background: var(--bg-surface-hover);
+}
+.ui-menu-item:disabled {
+  opacity: 0.4;
+}
+.ui-menu-sep {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--border-subtle);
+}
+@keyframes ui-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* --- Player card ------------------------------------------------------------------------ */
+.player-card {
+  border-radius: 20px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg-surface-raised) 70%, var(--bg-surface)) 0%, var(--bg-surface) 100%);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow-stage), inset 0 1px 0 var(--card-sheen);
+  overflow: hidden;
+}
+.player-screen {
+  position: relative;
+  background: #07080a;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 12px 30px -14px rgba(0, 0, 0, 0.8);
+}
+.player-chip {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  height: 26px;
+  padding: 0 8px 0 9px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(10, 10, 12, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.player-chip select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.transport-play {
+  width: 50px;
+  height: 50px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--accent-grad);
+  color: var(--accent-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), var(--glow-accent);
+  transition: transform var(--dur-fast) var(--ease-out), filter var(--dur-fast) var(--ease-out);
+}
+.transport-play:hover {
+  filter: brightness(1.06);
+}
+.transport-play:active {
+  transform: scale(0.93);
+}
+@media (min-width: 1024px) {
+  .transport-play {
+    width: 44px;
+    height: 44px;
+  }
+}
+.time-readout {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Chips -------------------------------------------------------------------------------- */
+.ui-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.ui-chip.time {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.ui-chip.accent {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent);
+}
+.ui-chip.tag {
+  height: 22px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+/* value readouts in settings sections read as chips (label left, control, value chip right) */
+[data-section] span.font-mono-time {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-primary) !important;
+}
+
+/* --- Pill tabs with a sliding indicator ---------------------------------------------------- */
+.pill-tabs {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: 1px solid var(--card-border);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+.pill-tabs > .pill-ind {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / var(--n, 3));
+  transform: translateX(calc(100% * var(--i, 0)));
+  border-radius: 999px;
+  background: var(--accent-grad);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), var(--glow-accent);
+  transition: transform var(--dur-slow) var(--ease-out);
+}
+.pill-tabs > button {
+  position: relative;
+  z-index: 1;
+  min-height: 40px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 0.875rem;
+  font-weight: 650;
+  color: var(--text-secondary);
+  transition: color var(--dur-base) var(--ease-out);
+}
+.pill-tabs > button[aria-selected="true"] {
+  color: var(--accent-ink);
+}
+.pill-tabs > button:not([aria-selected="true"]):hover {
+  color: var(--text-primary);
+}
+
+/* --- Lyric line cards ----------------------------------------------------------------------- */
+.lyric-card {
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  padding: 12px 12px 12px 14px;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.lyric-card:hover {
+  border-color: var(--border-strong);
+}
+.lyric-card[data-now="true"] {
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border-subtle));
+}
+.lyric-card[data-now="true"]::before,
+.lyric-card[data-selected="true"]::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+.lyric-card[data-selected="true"] {
+  background: var(--card-grad);
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  box-shadow: var(--shadow-md), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.lyric-card .line-actions {
+  opacity: 0.55;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.lyric-card:hover .line-actions,
+.lyric-card[data-selected="true"] .line-actions,
+.lyric-card:focus-within .line-actions {
+  opacity: 1;
+}
+.line-act {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.line-act:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+.line-act:active {
+  transform: scale(0.92);
+}
+@media (pointer: coarse) {
+  .line-act {
+    width: 38px;
+    height: 38px;
+  }
+}
+.lyric-text {
+  font-size: 0.96875rem;
+  line-height: 1.4;
+  font-weight: 500;
+}
+.timing-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.timing-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.timing-btn:active {
+  transform: scale(0.95);
+}
+.timing-btn.icon {
+  width: 34px;
+  padding: 0;
+}
+@media (pointer: coarse) {
+  .timing-btn {
+    height: 40px;
+  }
+  .timing-btn.icon {
+    width: 40px;
+  }
+}
+
+/* --- Hero action (AI find + sync) ------------------------------------------------------------ */
+.hero-card {
+  position: relative;
+  border-radius: 20px;
+  padding: 16px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  background:
+    radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--accent) 22%, transparent) 0%, transparent 55%),
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, var(--bg-surface-raised)) 0%, var(--bg-surface) 100%);
+  box-shadow: var(--shadow-md), inset 0 1px 0 var(--card-sheen);
+}
+.hero-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--accent-grad);
+  color: var(--accent-ink);
+  box-shadow: var(--glow-accent);
+}
+
+/* --- Style carousel -------------------------------------------------------------------------- */
+.style-rail {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-padding-left: 16px;
+  padding: 2px 16px 10px;
+  margin: 0 -16px;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.style-rail::-webkit-scrollbar {
+  display: none;
+}
+.style-card {
+  scroll-snap-align: start;
+  flex: 0 0 auto;
+  width: 168px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+  transition: border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.style-card:active {
+  transform: scale(0.97);
+}
+.style-card[aria-checked="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), var(--shadow-md);
+}
+.style-card .thumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  overflow: hidden;
+}
+@media (min-width: 1024px) {
+  .style-card {
+    width: 150px;
+  }
+}
+
+/* --- Page headers, empty states, section icons ---------------------------------------------- */
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.page-head h1,
+.page-head h2 {
+  font-size: 1.625rem;
+  line-height: 1.15;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+}
+.page-head p {
+  margin-top: 4px;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+.ui-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 36px 20px;
+  border-radius: 20px;
+  border: 1px dashed var(--border-strong);
+  background: radial-gradient(80% 60% at 50% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 70%);
+}
+.ui-empty-icon,
+.sec-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.ui-empty-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+}
+.ui-empty-icon svg {
+  width: 26px;
+  height: 26px;
+}
+.sec-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+.sec-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* --- Skeletons ------------------------------------------------------------------------------- */
+.skeleton {
+  border-radius: var(--radius-md);
+  background: linear-gradient(90deg, var(--bg-surface-raised) 0%, var(--bg-surface-hover) 40%, var(--bg-surface-raised) 80%);
+  background-size: 200% 100%;
+  animation: ui-shimmer 1.3s linear infinite;
+}
+@keyframes ui-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+/* --- Press states everywhere ------------------------------------------------------------------ */
+.press {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.section-enter {
+  animation: ui-fade var(--dur-base) var(--ease-out) backwards;
+}
+
+/* toasts and the saving pill sit above the bottom bar on phones */
+.above-nav {
+  bottom: calc(var(--bottom-nav-h) + 12px) !important;
 }

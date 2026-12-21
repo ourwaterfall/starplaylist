@@ -172,7 +172,7 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
               <X className="w-5 h-5" />
             </button>
             <div className="min-w-0 flex-1">
-              <h2 className="text-[15px] font-semibold leading-tight flex items-center gap-1.5">
+              <h2 className="text-lg font-extrabold tracking-tight leading-tight flex items-center gap-1.5">
                 <Library className="w-4 h-4 text-[var(--accent)]" /> Style library
               </h2>
               <p className="text-[11px] text-[var(--text-muted)] leading-tight mt-0.5">
@@ -245,7 +245,7 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
             >
               <div className="mb-2.5 px-0.5">
                 <div className="flex items-baseline gap-2">
-                  <h3 id={`family-${f.id}`} className="text-[13px] font-semibold uppercase tracking-[0.12em] text-[var(--accent)]">
+                  <h3 id={`family-${f.id}`} className="text-[13px] font-extrabold uppercase tracking-[0.14em] text-[var(--accent)]">
                     {f.name}
                   </h3>
                   <span className="text-[11px] text-[var(--text-muted)]">

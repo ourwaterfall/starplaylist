@@ -34,19 +34,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   defaultSavedFlash,
 }) => {
   return (
-    <main className="flex-1 overflow-y-auto studio-scroll">
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-10">
-        <div className="pb-6 border-b border-[var(--border-subtle)]">
-          <h1 className="text-2xl font-semibold tracking-tight">Settings & Themes</h1>
-          <p className="text-sm text-[var(--text-muted)] mt-1">
+    <main className="flex-1 overflow-y-auto studio-scroll section-enter">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 pb-10 sm:py-10 space-y-5">
+        <div className="pb-2">
+          <h1 className="text-[26px] sm:text-[30px] leading-tight font-extrabold tracking-[-0.025em] text-[var(--text-primary)]">Settings</h1>
+          <p className="text-sm text-[var(--text-secondary)] mt-1.5 max-w-2xl leading-relaxed">
             Customize your studio workspace theme and default lyric settings. Everything saves automatically.
           </p>
         </div>
 
         {/* Workspace Themes */}
-        <section className="space-y-4">
+        <section className="ui-card p-4 sm:p-5 space-y-4">
           <div>
-            <h2 className="text-sm font-semibold">Studio theme</h2>
+            <h2 className="text-base font-bold tracking-tight">Studio theme</h2>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
               Choose the lighting palette for the editor interface.
             </p>
@@ -85,10 +85,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         {/* Saved Lyric & Export Defaults */}
-        <section className="pt-6 border-t border-[var(--border-subtle)] space-y-5">
+        <section className="ui-card p-4 sm:p-5 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold">Default lyric preferences</h2>
+              <h2 className="text-base font-bold tracking-tight">Default lyric preferences</h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
                 Applied automatically whenever you transcribe a new song or video.
               </p>
@@ -182,8 +182,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         {/* Google Account */}
-        <section className="pt-6 border-t border-[var(--border-subtle)] space-y-4">
-          <h2 className="text-sm font-semibold">Google account & cloud sync</h2>
+        <section className="ui-card p-4 sm:p-5 space-y-4">
+          <h2 className="text-base font-bold tracking-tight">Google account & cloud sync</h2>
           <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             {user ? (
               <>
@@ -235,8 +235,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         {/* Keyboard shortcuts */}
-        <section className="pt-6 border-t border-[var(--border-subtle)] space-y-3">
-          <h2 className="text-sm font-semibold">Keyboard shortcuts</h2>
+        <section className="ui-card p-4 sm:p-5 space-y-3">
+          <h2 className="text-base font-bold tracking-tight">Keyboard shortcuts</h2>
           <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-surface)]">
             {SHORTCUTS.map((s) => (
               <div key={s.key} className="px-4 py-2.5 flex items-center justify-between gap-4 text-xs">

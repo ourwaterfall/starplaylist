@@ -20,6 +20,8 @@ interface PreviewCanvasProps {
   canvasExportRef: React.MutableRefObject<HTMLCanvasElement | null>;
   /** Phone layout: size the monitor by the aspect ratio instead of filling the stage. */
   compact?: boolean;
+  /** Phones: small UI drawn over the preview (e.g. the aspect-ratio chip); never part of the render. */
+  overlay?: React.ReactNode;
 }
 
 const ASPECT_BASE: Record<LyricProject['aspectRatio'], { w: number; h: number }> = {
@@ -38,6 +40,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   backdropPhotosVersion = 0,
   canvasExportRef,
   compact = false,
+  overlay,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -283,10 +286,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     return (
       <div
         ref={containerRef}
-        className="w-full shrink-0 flex items-center justify-center px-3 pt-2 pb-2 relative"
+        className="w-full shrink-0 flex items-center justify-center relative"
         style={stageVars}
       >
-        <div className="mobile-preview-box relative rounded-lg overflow-hidden border border-white/10 bg-[#090a0d]">
+        <div className="mobile-preview-box player-screen">
+          {overlay}
           <canvas
             ref={canvasRef}
             data-testid="lyric-preview-canvas"
