@@ -119,6 +119,8 @@ export interface PrimoSettings {
   // frame
   bgColor: string;
   intro: boolean;
+  /** Dedicated CD image (asset id of a photo stored on this device), printed on the spinning disc. '' = none (falls back, see cdImage.ts). */
+  cdImageId: string;
 }
 
 export const PRIMO_DEFAULTS: PrimoSettings = {
@@ -168,6 +170,7 @@ export const PRIMO_DEFAULTS: PrimoSettings = {
   wmColor: '#FFFFFF',
   bgColor: '#000000',
   intro: true,
+  cdImageId: '',
 };
 
 const num = (v: unknown, d: number, lo: number, hi: number) => {
@@ -232,6 +235,7 @@ export function normalizePrimo(raw: unknown): PrimoSettings {
     wmColor: hex(r.wmColor, d.wmColor),
     bgColor: hex(r.bgColor, d.bgColor),
     intro: bool(r.intro, d.intro),
+    cdImageId: str(r.cdImageId, d.cdImageId, 80),
   };
 }
 

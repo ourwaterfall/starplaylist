@@ -22,6 +22,7 @@ import {
 } from '../utils/thunder1Style';
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
+import { CdImagePicker } from './CdImagePicker';
 import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
 
 interface Props {
@@ -33,6 +34,9 @@ interface Props {
   photosPreparing?: number;
   onAddPhotos: (files: File[]) => void;
   onRemovePhoto: (id: string) => void;
+  /** The style's own CD image (printed on the disc): set from a file / clear. */
+  onSetCdImage: (file: File) => void;
+  onClearCdImage: () => void;
 }
 
 const Row: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="grid grid-cols-2 gap-3">{children}</div>;
@@ -62,7 +66,7 @@ function ChoiceGrid<T extends string>(p: { label: string; value: T; options: Arr
   );
 }
 
-export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thumb, photosPreparing = 0, onAddPhotos, onRemovePhoto }) => {
+export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thumb, photosPreparing = 0, onRemovePhoto, onSetCdImage, onClearCdImage }) => {
   const s = thunder1Settings(style);
   const set = (patch: Partial<Thunder1Settings>) => onUpdateStyle({ thunder1: { ...s, ...patch } });
   // the upload finishes later: patch the LATEST settings
@@ -119,48 +123,16 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
 
       {/* ---- CD picture ---- */}
       <div className={panelBox}>
-        <h3 className={panelH3}>CD picture</h3>
-        <div className="flex items-center gap-2.5" data-testid="thunder1-disc-picture">
-          <div className="relative w-16 h-16 shrink-0 rounded-full overflow-hidden border border-[var(--border-subtle)] bg-black">
-            {photoId ? thumb : <span className="absolute inset-0 flex items-center justify-center text-[9px] text-[var(--text-muted)]">plain</span>}
-            <span className="absolute left-1/2 top-1/2 w-5 h-5 -ml-2.5 -mt-2.5 rounded-full bg-black border-2 border-white/70" aria-hidden="true" />
-          </div>
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <p className={panelHint}>Your picture is printed on the CD and spins in the case. A new one replaces the old one.</p>
-            <div className="flex gap-1.5">
-              <label className="flex-1 h-9 rounded-md border border-dashed border-[var(--accent)]/70 bg-[var(--accent-soft)] text-xs font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                {photoId ? 'Replace picture' : 'Add CD picture'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  aria-label="Upload CD picture"
-                  className="sr-only"
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files || []);
-                    e.target.value = '';
-                    if (files.length) onAddPhotos(files.slice(0, 1));
-                  }}
-                />
-              </label>
-              {photoId && (
-                <button
-                  type="button"
-                  aria-label="Remove CD picture"
-                  onClick={() => onRemovePhoto(photoId)}
-                  className="w-9 h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] flex items-center justify-center"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-            {photosPreparing > 0 && (
-              <div className="text-[10.5px] text-[var(--text-secondary)]" role="status" aria-live="polite">
-                Preparing picture…
-              </div>
-            )}
-          </div>
-        </div>
+        <h3 className={panelH3}>CD image</h3>
+        <CdImagePicker
+          testId="thunder1-disc-picture"
+          source={s.cdImageId ? 'own' : photoId || s.clips[0]?.kind === 'photo' ? 'photo' : 'default'}
+          thumb={thumb}
+          preparing={photosPreparing > 0}
+          onPick={onSetCdImage}
+          onClear={onClearCdImage}
+          onRemoveFallback={!s.cdImageId && photoId ? () => onRemovePhoto(photoId) : undefined}
+        />
         <PToggle label="Black and white picture" checked={s.mono} onChange={(v) => set({ mono: v })} />
         <Row>
           <PSlider label="Contrast" value={s.contrast} min={50} max={250} unit="%" onChange={(v) => set({ contrast: v })} />

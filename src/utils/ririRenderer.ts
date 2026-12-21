@@ -56,6 +56,7 @@ import {
   isRealPlayer,
   type RiriDiscSource,
 } from './ririPlayer';
+import { cdDefaultSource } from './cdImage';
 import { DISC_R } from './ririCaseKit';
 import { ARIAL_STACK, formatCanvasFontStack } from './fonts';
 import { computeTypingState, drawStyleWatermark } from './watermark';
@@ -305,9 +306,10 @@ function drawBlock(
 
 // ---- Frame ----------------------------------------------------------------------------------------
 
+/** The disc picture: the CD image / first background photo (backdropPhotos[0]), else the default print (cdImage.ts). */
 function discSource(photos: PreparedPhoto[] | null | undefined): RiriDiscSource | null {
   const p = (photos ?? []).find(Boolean);
-  if (!p || !p.sharp || !p.width) return null;
+  if (!p || !p.sharp || !p.width) return cdDefaultSource();
   return { id: p.id, image: p.sharp };
 }
 

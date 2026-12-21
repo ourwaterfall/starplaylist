@@ -41,6 +41,7 @@ import type { PreparedPhoto } from './photoBackdrop';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
 import { smallBlur } from './ririDraw';
 import { getDiscSpecular } from './cdMaterial';
+import { cdDefaultSource } from './cdImage';
 import { RIRI_GLOW_BLOOM, RIRI_GLOW_LIFT } from './ririRenderer';
 
 export const PRIMO_HAND_STACK = '"Primo Hand", "Cedarville Cursive", "Segoe Script", "Bradley Hand", cursive';
@@ -219,9 +220,10 @@ function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; 
 
 // ---- Frame -------------------------------------------------------------------------------------
 
+/** The disc picture: the CD image / first background photo (backdropPhotos[0]), else the default print (cdImage.ts). */
 function discSource(photos: PreparedPhoto[] | null | undefined): PrimoDiscSource | null {
   const p = (photos ?? []).find(Boolean);
-  if (!p || !p.sharp || !p.width) return null;
+  if (!p || !p.sharp || !p.width) return cdDefaultSource();
   return { id: p.id, image: p.sharp };
 }
 

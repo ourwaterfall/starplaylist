@@ -121,6 +121,8 @@ export interface Thunder1Settings {
   // frame
   intro: boolean;
   outro: boolean;
+  /** Dedicated CD image (asset id of a photo stored on this device), printed on the spinning disc. '' = none (falls back, see cdImage.ts). */
+  cdImageId: string;
 }
 
 export const THUNDER1_DEFAULTS: Thunder1Settings = {
@@ -175,6 +177,7 @@ export const THUNDER1_DEFAULTS: Thunder1Settings = {
   wmGlow: 100,
   intro: true,
   outro: true,
+  cdImageId: '',
 };
 
 /**
@@ -285,6 +288,7 @@ export function normalizeThunder1(raw: unknown): Thunder1Settings {
     wmGlow: num(r.wmGlow, d.wmGlow, 0, 250),
     intro: bool(r.intro, d.intro),
     outro: bool(r.outro, d.outro),
+    cdImageId: typeof r.cdImageId === 'string' ? r.cdImageId.slice(0, 80) : '',
   };
 }
 

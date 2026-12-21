@@ -78,6 +78,7 @@ import {
   switchProjectStyle,
   knownStyleId,
 } from './utils/styleSettings';
+import { cdImageIdOf, cdImagePatch, discPhotoIds, isCdImageStyle } from './utils/cdImage';
 import { createAssetId, deleteAsset, loadAsset, saveAsset } from './utils/assetStore';
 import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore';
 import { disposePhoto, PHOTO_MAX_EDGE, preparePhoto, type PreparedPhoto } from './utils/photoBackdrop';
@@ -379,9 +380,10 @@ export default function App() {
   const discMode = activeProject?.style.animationStyle === 'riri-v1' || activeProject?.style.animationStyle === 'primo-v1' || activeProject?.style.animationStyle === 'thunderclouds-v1';
   const discStyleRef = useRef<{ riri: boolean; ids: string[] }>({ riri: false, ids: [] });
   discStyleRef.current = { riri: discMode, ids: activeProject?.style.backgroundPhotoIds ?? [] };
+  // the disc picture: the style's own CD image, else its first background photo (cdImage.ts)
   const photoIdsKey =
     (discMode ? 'disc:' : '') +
-    (discMode ? (activeProject?.style.backgroundPhotoIds ?? []).slice(0, 1) : activeProject?.style.backgroundPhotoIds ?? []).join('|');
+    (discMode ? discPhotoIds(activeProject?.style) : activeProject?.style.backgroundPhotoIds ?? []).join('|');
   useEffect(() => {
     let cancelled = false;
     const disc = photoIdsKey.startsWith('disc:');
@@ -1997,6 +1999,44 @@ export default function App() {
     [showToast, updateActiveProject]
   );
 
+  // ---- CD image (CD styles: printed on the spinning disc; stored on this device like the photos) ----
+  const handleSetCdImage = useCallback(
+    async (file: File) => {
+      if (!(/^image\//.test(file.type) || /\.(jpe?g|png|webp|heic|heif|avif|gif)$/i.test(file.name))) {
+        showToast('Choose an image file (JPG, PNG, WebP)', 'error');
+        return;
+      }
+      const id = createAssetId('photo');
+      const ok = await saveAsset({ id, kind: 'photo', blob: file, name: file.name, mimeType: file.type || 'image/jpeg', savedAt: Date.now() });
+      if (!ok) {
+        showToast('Could not store the picture on this device', 'error');
+        return;
+      }
+      let replaced = '';
+      updateActiveProject((p) => {
+        if (!isCdImageStyle(p.style.animationStyle)) return p;
+        replaced = cdImageIdOf(p.style);
+        return patchActiveStyle(p, cdImagePatch(p.style, id));
+      });
+      window.setTimeout(() => {
+        if (replaced && !projectsRef.current.some((proj) => referencedPhotoIds(proj).has(replaced))) void deleteAsset(replaced);
+      }, 600);
+      showToast('CD image updated');
+    },
+    [showToast, updateActiveProject]
+  );
+
+  const handleClearCdImage = useCallback(() => {
+    let old = '';
+    updateActiveProject((p) => {
+      old = cdImageIdOf(p.style);
+      return old ? patchActiveStyle(p, cdImagePatch(p.style, '')) : p;
+    });
+    window.setTimeout(() => {
+      if (old && !projectsRef.current.some((proj) => referencedPhotoIds(proj).has(old))) void deleteAsset(old);
+    }, 600);
+  }, [updateActiveProject]);
+
   const handleRemovePhoto = useCallback(
     (photoId: string) => {
       updateActiveProject((p) =>
@@ -3296,6 +3336,8 @@ export default function App() {
         photosPreparing={photosPreparing}
         onAddPhotos={(files) => void handleAddPhotos(files)}
         onRemovePhoto={handleRemovePhoto}
+        onSetCdImage={(file) => void handleSetCdImage(file)}
+        onClearCdImage={handleClearCdImage}
         onMovePhoto={handleMovePhoto}
         userFonts={userFonts}
         onUploadFont={(file) => void handleUploadFont(file)}

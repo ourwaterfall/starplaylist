@@ -7,6 +7,7 @@
  * settings, or that style's defaults if it was never used. Edits only ever touch `project.style`,
  * so they can never leak into another style.
  */
+import { cdImageIdsIn } from './cdImage';
 import type { AspectRatio, LyricAnimationStyle, LyricProject, LyricStyleConfig } from '../types/studio';
 import { isLegacyOurplaylist, migrateOurplaylist, type OurplaylistSettings } from './ourplaylistStyle';
 import { ANIMATION_STYLES, DEFAULT_STYLE_CONFIG } from '../data/presets';
@@ -135,8 +136,11 @@ export function resetActiveStyle<P extends Pick<LyricProject, 'style' | 'styleSe
 /** Every photo id referenced by any style of the project (to know when a photo is unused). */
 export function referencedPhotoIds(project: Pick<LyricProject, 'style' | 'styleSettings'>): Set<string> {
   const ids = new Set<string>(project.style?.backgroundPhotoIds ?? []);
+  // the CD styles' own CD image (nested in their settings)
+  for (const id of cdImageIdsIn(project.style)) ids.add(id);
   for (const s of Object.values(project.styleSettings ?? {})) {
     for (const id of s?.backgroundPhotoIds ?? []) ids.add(id);
+    for (const id of cdImageIdsIn(s)) ids.add(id);
   }
   return ids;
 }

@@ -260,6 +260,7 @@ export const RIRI_DEFAULTS: RiriSettings = {
   wmStart: 0,
   wmAnim: 'type',
   reveal: 'fade',
+  cdImageId: '',
 };
 
 /** Every riri setting key (all nested in the style's single `riri` field). */
@@ -301,6 +302,7 @@ export function ririSettings(style: Pick<LyricStyleConfig, 'riri'> | null | unde
     wmStart: Math.round(clampNum(r.wmStart, 0, 5, D.wmStart)),
     wmAnim: pick(r.wmAnim, ['type', 'fade'] as const, D.wmAnim),
     reveal: pick(r.reveal, ['fade', 'type'] as const, D.reveal),
+    cdImageId: typeof r.cdImageId === 'string' ? r.cdImageId.slice(0, 80) : '',
   };
 }
 

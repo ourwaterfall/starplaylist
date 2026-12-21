@@ -53,6 +53,7 @@ import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
 import { drawableSize, registry, type Drawable } from './ourplaylistMedia';
 import { drawBgHint } from './bgHint';
+import { cdDefaultSource } from './cdImage';
 import { getDiscSpecular } from './cdMaterial';
 import type { PreparedPhoto } from './photoBackdrop';
 
@@ -299,10 +300,20 @@ function drawBackground(ctx: CanvasRenderingContext2D, o: Thunder1FrameOptions, 
 
 // ---- Case ----------------------------------------------------------------------------------------
 
-function discSource(photos: PreparedPhoto[] | null | undefined): Thunder1DiscSource | null {
+/**
+ * The disc picture (cdImage.ts): the CD image / first background photo (backdropPhotos[0]), else the
+ * uploaded background when it is a photo, else the default print.
+ */
+function discSource(photos: PreparedPhoto[] | null | undefined, ps: Thunder1Settings): Thunder1DiscSource | null {
   const p = (photos ?? []).find(Boolean);
-  if (!p || !p.sharp || !p.width) return null;
-  return { id: p.id, image: p.sharp };
+  if (p && p.sharp && p.width) return { id: p.id, image: p.sharp };
+  const clip = ps.clips[0];
+  if (clip && clip.kind === 'photo') {
+    registry.sync([clip]);
+    const img = registry.photo(clip.id)?.sharp as (CanvasImageSource & { width: number; height: number }) | undefined;
+    if (img && img.width > 1) return { id: `bg:${clip.id}`, image: img };
+  }
+  return cdDefaultSource();
 }
 
 /** Frame transform: design -> frame, plus the shake. */
@@ -464,7 +475,7 @@ export function renderThunder1Frame(o: Thunder1FrameOptions): void {
   if (content > 0.003) {
     const shake = thunder1Shake(t, ps);
     const zoom = thunder1Zoom(t, ps);
-    const src = discSource(o.backdropPhotos);
+    const src = discSource(o.backdropPhotos, ps);
     const res = thunder1ArtRes(lay.s * lay.caseK * zoom * 1.04);
     baseTransform(ctx, lay, shake);
     ctx.save();
