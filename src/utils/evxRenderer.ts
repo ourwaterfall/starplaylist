@@ -25,6 +25,7 @@ import {
   evxPush,
   evxSettings,
   evxTilt,
+  EVX_SETTLE_SEC,
   evxProject,
   EVX_FOCAL,
   evxUnit,
@@ -162,10 +163,14 @@ interface Bounds {
 function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: NatPhrase, t: number, s: EvxSettings, style: LyricStyleConfig, color: string, alpha: number, all = false): Bounds | null {
   const stack = fontStack(style);
   const starts = p.words.map((w) => w.start);
-  const cam = evxCamera(lay, starts, t, s.camera, s.cameraMode, s.seed, p.line);
+  const first = starts[0] ?? p.start;
+  // Settle before last word: tilt and camera come to rest just before the last word appears
+  const lastAge = s.tiltSettle && starts.length ? Math.max(...starts) - first : undefined;
+  const settleAt = lastAge !== undefined ? first + lastAge - EVX_SETTLE_SEC : undefined;
+  const cam = evxCamera(lay, starts, t, s.camera, s.cameraMode, s.seed, p.line, settleAt);
   const age = t - p.start;
   const scale = cam.fit * evxPush(age, s.pushIn);
-  const base = evxTilt(s, p.line, t - (starts[0] ?? p.start), (p.end ?? t) - (starts[0] ?? p.start));
+  const base = evxTilt(s, p.line, t - first, (p.end ?? t) - first, lastAge);
   const tilt = { yaw: base.yaw + cam.yaw, pitch: base.pitch + cam.pitch, roll: base.roll };
   const flat = tilt.yaw === 0 && tilt.pitch === 0 && tilt.roll === 0;
   const focal = EVX_FOCAL * Math.max(W, H);

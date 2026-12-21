@@ -124,6 +124,10 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           ]}
           onChange={(v) => set({ tiltSide: v })}
         />
+        <PToggle label="Settle before last word" checked={s.tiltSettle} onChange={(v) => set({ tiltSettle: v })} />
+        <span className="text-[11px] text-[var(--text-muted)]">
+          {s.tiltSettle ? 'The tilt and camera stop just before the last word of each line appears, then hold still.' : 'The tilt keeps drifting until the line is replaced.'}
+        </span>
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="3D tilt" value={s.tilt} min={0} max={250} unit="%" onChange={(v) => set({ tilt: v })} />
           <PSlider label="Camera move" value={s.camera} min={0} max={200} unit="%" onChange={(v) => set({ camera: v })} />
