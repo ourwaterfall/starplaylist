@@ -10,7 +10,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { finisherDrawText, finisherSymbol, typingFinisherFor } from './wordFinisher';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
-import { formatCanvasFontStack } from './fonts';
+import { canvasFontReady, formatCanvasFontStack } from './fonts';
 import { newCanvas, scratchCanvas, setLetterSpacing, type ScratchCtx } from './scratchCanvas';
 import { NAT_DOT_GAP, NAT_DOT_R, phraseAlpha, wordIn, type NatPhrase, type NatPlan } from './natlusStyle';
 import {
@@ -48,8 +48,9 @@ export interface EvxFrameInput {
   exporting?: boolean;
 }
 
-const WEIGHT = 700;
-const TRACK_EM = -0.025;
+/** Regular Arial Narrow (reference 1000032853); Bold is a setting. Set per frame in renderEvxFrame. */
+let WEIGHT = 400;
+let TRACK_EM = -0.01;
 
 // ---- caches ----------------------------------------------------------------------------------------
 
@@ -83,7 +84,7 @@ function shownWord(text: string, style: LyricStyleConfig): string {
 function getLayout(pi: number, p: NatPhrase, c: ScratchCtx, W: number, H: number, u: number, s: EvxSettings, style: LyricStyleConfig): EvxLayout {
   const stack = fontStack(style);
   const words = p.words.map((w) => shownWord(w.text, style));
-  const key = [pi, p.line, W, H, s.textSize, s.spacing, s.sizeMix, s.seed, s.wmText, s.wmChance, s.wmSize, stack, words.join(' ')].join('|');
+  const key = [pi, p.line, W, H, WEIGHT, s.textSize, s.spacing, s.sizeMix, s.seed, s.wmText, s.wmChance, s.wmSize, stack, words.join(' ')].join('|');
   const hit = layoutCache.get(key);
   if (hit) return hit;
   if (layoutCache.size > 400) layoutCache.clear();
@@ -95,7 +96,9 @@ function getLayout(pi: number, p: NatPhrase, c: ScratchCtx, W: number, H: number
     return Math.max(1, ok ? w - TRACK_EM * px : w);
   };
   const lay = layoutEvx(words, { W, H, u, s, line: p.line, measure });
-  layoutCache.set(key, lay);
+  // measured with a fallback face while Arial Narrow / Liberation Sans Narrow is still loading:
+  // use it for this frame only, so the real face lays the phrase out once it has arrived
+  if (canvasFontReady(`${WEIGHT} 40px ${stack}`)) layoutCache.set(key, lay);
   return lay;
 }
 
@@ -139,7 +142,7 @@ function sprite(text: string, px: number, stack: string, color: string, k: numbe
   c.textBaseline = 'alphabetic';
   c.fillText(text, pad, oy);
   const sp: Sprite = { canvas: cv as CanvasImageSource, ox: pad, oy, w, h, k: kq };
-  sprites.set(key, sp);
+  if (canvasFontReady(`${weight} 40px ${stack}`)) sprites.set(key, sp);
   return sp;
 }
 
@@ -162,7 +165,7 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
   const cam = evxCamera(lay, starts, t, s.camera, s.cameraMode, s.seed, p.line);
   const age = t - p.start;
   const scale = cam.fit * evxPush(age, s.pushIn);
-  const base = evxTilt(s, p.line, age);
+  const base = evxTilt(s, p.line, t - (starts[0] ?? p.start), (p.end ?? t) - (starts[0] ?? p.start));
   const tilt = { yaw: base.yaw + cam.yaw, pitch: base.pitch + cam.pitch, roll: base.roll };
   const flat = tilt.yaw === 0 && tilt.pitch === 0 && tilt.roll === 0;
   const focal = EVX_FOCAL * Math.max(W, H);
@@ -338,6 +341,8 @@ export function renderEvxFrame(i: EvxFrameInput): void {
   const { ctx, width: W, height: H, style } = i;
   const t = i.timeSec;
   const s = withResolvedWatermark(evxSettings(style), style);
+  WEIGHT = s.bold ? 700 : 400;
+  TRACK_EM = s.bold ? -0.025 : -0.01;
   const col = evxColors(s);
   const lines = Array.isArray(i.lyrics) ? i.lyrics : [];
   const plan = evxPlan(lines, s, i.durationSec ?? 0);
