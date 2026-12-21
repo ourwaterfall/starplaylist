@@ -1541,7 +1541,26 @@ export function cleanStyleForCloudMap(rawStyle: LyricStyleConfig | Record<string
   }
   const keys = Object.keys(safe);
   if (keys.length > 79) {
-    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'riri3', 'thunder1', 'deepGlow', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity']);
+    // Over Firestore's cap: first leave out keys that hold exactly the style's own default (every
+    // loader merges the style's defaults back in, so nothing is lost), keeping presence markers
+    // a loader checks ('textWidthPct', see normalizeStyleObject).
+    const id = knownStyleId(safe.animationStyle) ? safe.animationStyle : null;
+    if (id) {
+      const defaults = presetDefaults(id) as unknown as Record<string, unknown>;
+      const PRESENCE = new Set(['animationStyle', 'textWidthPct']);
+      for (const k of Object.keys(safe)) {
+        if (Object.keys(safe).length <= 79) break;
+        if (PRESENCE.has(k) || !(k in defaults)) continue;
+        const d = defaults[k];
+        const v = safe[k];
+        const same = v === d || (typeof v === 'object' && v !== null && JSON.stringify(v) === JSON.stringify(d));
+        if (same) delete safe[k];
+      }
+    }
+  }
+  if (Object.keys(safe).length > 79) {
+    const keys = Object.keys(safe);
+    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'riri3', 'thunder1', 'deepGlow', 'finisher', 'ilhamFx', 'textWidthPct', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity']);
     const droppable = keys.filter((k) => !keep.has(k));
     let excess = keys.length - 79;
     for (let i = droppable.length - 1; i >= 0 && excess > 0; i--) {

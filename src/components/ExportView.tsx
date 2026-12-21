@@ -318,9 +318,9 @@ export const ExportView: React.FC<ExportViewProps> = ({
           <button
             type="button"
             onClick={() => exportQueue().openPanel()}
-            className="self-start sm:self-auto px-3 py-2 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5"
+            className="ui-btn ui-btn-secondary self-start sm:self-auto"
           >
-            <ListVideo className="w-3.5 h-3.5" />
+            <ListVideo className="w-4 h-4 text-[var(--accent)]" />
             Export queue{queueState.jobs.length ? ` (${queueState.jobs.length})` : ''}
           </button>
         </div>
@@ -433,7 +433,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                       }}
                       className="w-full studio-slider"
                     />
-                    <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
+                    <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
                       <span>Smaller file (10%)</span>
                       <span>Balanced (55%)</span>
                       <span>Master (100%)</span>
@@ -465,7 +465,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                       }}
                       className="w-full studio-slider"
                     />
-                    <div className="flex justify-between text-[10px] text-[var(--text-muted)] tabular-nums">
+                    <div className="flex justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
                       <span>1.0 Mbps</span>
                       <span>25.0 Mbps</span>
                       <span>50.0 Mbps</span>
@@ -499,7 +499,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                     type="button"
                     disabled={adding !== null}
                     onClick={() => void enqueue([single], 'now')}
-                    className="px-5 py-2.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold hover:opacity-90 inline-flex items-center gap-2 disabled:opacity-60"
+                    className="ui-btn ui-btn-primary ui-btn-lg max-sm:flex-1"
                   >
                     {adding === 'now' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
                     Export now
@@ -508,7 +508,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                     type="button"
                     disabled={adding !== null}
                     onClick={() => void enqueue([single], 'queue')}
-                    className="px-4 py-2.5 rounded-md border border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] inline-flex items-center gap-2 disabled:opacity-60"
+                    className="ui-btn ui-btn-secondary ui-btn-lg max-sm:flex-1"
                   >
                     {adding === 'queue' ? <Loader2 className="w-4 h-4 animate-spin" /> : <ListPlus className="w-4 h-4" />}
                     Add to queue
@@ -517,9 +517,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                     type="button"
                     aria-expanded={variantsOpen}
                     onClick={() => setVariantsOpen((o) => !o)}
-                    className={`px-4 py-2.5 rounded-md border text-xs font-semibold inline-flex items-center gap-2 ${
-                      variantsOpen ? 'border-[var(--accent)] text-[var(--text-primary)]' : 'border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
+                    className={`ui-btn ui-btn-ghost ui-btn-lg border !border-[var(--border-strong)] max-sm:w-full ${variantsOpen ? '!border-[var(--accent)] !text-[var(--text-primary)]' : ''}`}
                   >
                     <Layers className="w-4 h-4" />
                     Add variants…

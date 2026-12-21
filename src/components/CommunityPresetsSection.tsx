@@ -66,7 +66,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
   }, [scope, visible, currentStyleId]);
 
   return (
-    <PSection group="presets" title="Community presets" order={30} testId="community-presets-section" action={<span className="text-[10px] text-[var(--text-muted)]">{communityPresets.length} uploaded</span>}>
+    <PSection group="presets" title="Community presets" order={30} testId="community-presets-section" action={<span className="text-[11px] text-[var(--text-muted)]">{communityPresets.length} uploaded</span>}>
 
       <button
         type="button"
@@ -92,7 +92,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
       <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-2 space-y-1.5">
         <div className="text-[11px] text-[var(--text-secondary)] font-medium">Upload a preset</div>
         {uploadable.length === 0 ? (
-          <p className="text-[10.5px] text-[var(--text-muted)]">Save a preset above first, then upload it here so everyone can use it.</p>
+          <p className="text-xs text-[var(--text-muted)]">Save a preset above first, then upload it here so everyone can use it.</p>
         ) : (
           <form
             className="space-y-1.5"
@@ -176,7 +176,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
         </label>
       )}
 
-      {loadError && <p className="text-[10.5px] text-[var(--danger)]">{loadError}</p>}
+      {loadError && <p className="text-xs text-[var(--danger)]">{loadError}</p>}
 
       {visible.length === 0 ? (
         <p className="text-[11px] text-[var(--text-muted)] py-2 px-2.5 rounded-md border border-dashed border-[var(--border-subtle)] bg-[var(--bg-input)]/50">
@@ -190,7 +190,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
         <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5 studio-scroll">
           {groups.map((g) => (
             <div key={g.styleId} className="space-y-1.5">
-              {scope === 'all' && <div className="text-[10px] uppercase tracking-wide text-[var(--text-muted)] pt-1">{styleLabel(g.styleId)}</div>}
+              {scope === 'all' && <div className="text-[11px] uppercase tracking-wide text-[var(--text-muted)] pt-1">{styleLabel(g.styleId)}</div>}
               {g.items.map((p) => {
                 const mine = isCommunityOwner(p, currentUid);
                 const busy = busyId === p.id;
@@ -199,14 +199,14 @@ export const CommunityPresetsSection: React.FC<Props> = ({
                     <div className="flex items-start justify-between gap-2">
                       <button type="button" onClick={() => onUse(p)} className="min-w-0 flex-1 text-left group" title={`Use "${p.name}"`}>
                         <div className="text-xs font-medium text-[var(--text-primary)] truncate group-hover:text-[var(--accent)]">{p.name}</div>
-                        <div className="text-[10px] text-[var(--text-muted)] flex items-center gap-1.5 mt-0.5 truncate">
+                        <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5 mt-0.5 truncate">
                           <span>{styleLabel(p.styleId)}</span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono-time">{p.aspectRatio}</span>
                           <span aria-hidden="true">·</span>
                           <span>{mine ? 'by you' : `by ${p.ownerName || 'a creator'}`}</span>
                         </div>
-                        {p.description && <div className="text-[10.5px] text-[var(--text-secondary)] mt-1 line-clamp-2">{p.description}</div>}
+                        {p.description && <div className="text-xs text-[var(--text-secondary)] mt-1 line-clamp-2">{p.description}</div>}
                       </button>
                       {confirmRemove === p.id ? (
                         <div className="flex items-center gap-1 shrink-0">
@@ -217,11 +217,11 @@ export const CommunityPresetsSection: React.FC<Props> = ({
                               await onRemove(p.id);
                               setConfirmRemove(null);
                             }}
-                            className="px-2 py-1 rounded bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-[10.5px] font-medium text-[var(--danger)]"
+                            className="px-2 py-1 rounded bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-xs font-medium text-[var(--danger)]"
                           >
                             Remove
                           </button>
-                          <button type="button" onClick={() => setConfirmRemove(null)} className="px-1.5 py-1 rounded text-[10.5px] text-[var(--text-muted)]">
+                          <button type="button" onClick={() => setConfirmRemove(null)} className="px-1.5 py-1 rounded text-xs text-[var(--text-muted)]">
                             Cancel
                           </button>
                         </div>
@@ -230,7 +230,7 @@ export const CommunityPresetsSection: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => onUse(p)}
-                            className="px-2 py-1 rounded text-[10.5px] font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                            className="px-2 py-1 rounded text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
                           >
                             Use
                           </button>

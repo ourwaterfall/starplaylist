@@ -14,7 +14,7 @@ const Toggle: React.FC<{ id: string; label: string; hint?: string; checked: bool
   <label htmlFor={id} className="flex items-start justify-between gap-3 py-1.5 cursor-pointer">
     <span className="min-w-0">
       <span className="block text-xs text-[var(--text-primary)]">{label}</span>
-      {hint && <span className="block text-[10px] text-[var(--text-muted)] leading-snug">{hint}</span>}
+      {hint && <span className="block text-[11px] text-[var(--text-muted)] leading-snug">{hint}</span>}
     </span>
     <input id={id} type="checkbox" className="mt-0.5 w-4 h-4 accent-[var(--accent)] shrink-0" checked={checked} onChange={(e) => onChange(e.target.checked)} />
   </label>
@@ -66,7 +66,7 @@ export const ExportQueueHost: React.FC = () => {
 
       {/* toasts */}
       {ui.toasts.length > 0 && (
-        <div className="fixed z-[80] top-[calc(env(safe-area-inset-top)+3.75rem)] right-3 left-3 sm:left-auto sm:w-[360px] space-y-2" role="status" aria-live="polite">
+        <div className="fixed z-[80] bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] inset-x-3 mx-auto sm:w-[380px] space-y-2" role="status" aria-live="polite">
           {ui.toasts.map((t) => (
             <div key={t.id} className="rounded-lg border shadow-lg p-3 bg-[var(--bg-surface-raised)] border-[var(--border-strong)] flex gap-2.5 items-start">
               {t.tone === 'success' ? (
@@ -108,8 +108,8 @@ export const ExportQueueHost: React.FC = () => {
       {/* drawer */}
       {ui.panelOpen && (
         <div className="fixed inset-0 z-[75] flex justify-end items-end sm:items-stretch" role="dialog" aria-modal="true" aria-label="Export queue">
-          <button type="button" aria-label="Close export queue" className="absolute inset-0 bg-black/45" onClick={() => q.closePanel()} />
-          <section className="relative w-full sm:w-[420px] max-h-[88dvh] sm:max-h-none sm:h-full flex flex-col bg-[var(--bg-canvas)] border-t sm:border-t-0 sm:border-l border-[var(--border-strong)] rounded-t-2xl sm:rounded-none shadow-2xl pb-[env(safe-area-inset-bottom)]">
+          <button type="button" aria-label="Close export queue" className="absolute inset-0 bg-[var(--scrim)] ui-fade" onClick={() => q.closePanel()} />
+          <section className="relative w-full sm:w-[420px] max-h-[88dvh] sm:max-h-none sm:h-full flex flex-col bg-[var(--bg-canvas)] border-t sm:border-t-0 sm:border-l border-[var(--border-strong)] rounded-t-2xl sm:rounded-none shadow-[var(--shadow-lg)] ui-sheet pb-[env(safe-area-inset-bottom)]">
             <header className="px-4 pt-4 pb-3 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-base font-semibold inline-flex items-center gap-2">
@@ -123,7 +123,7 @@ export const ExportQueueHost: React.FC = () => {
                       : 'Nothing queued yet'}
                 </p>
               </div>
-              <button type="button" aria-label="Close" className="p-1.5 rounded-md hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)]" onClick={() => q.closePanel()}>
+              <button type="button" aria-label="Close" className="ui-icon-btn -mr-1.5 -mt-1" onClick={() => q.closePanel()}>
                 <X className="w-4 h-4" />
               </button>
             </header>
@@ -157,7 +157,7 @@ export const ExportQueueHost: React.FC = () => {
                     <ExportJobCard key={j.id} job={j} canMoveUp={i > 0} canMoveDown={i < waiting.length - 1} highlight={j.id === ui.focusJobId} />
                   ))}
                   {finished.length > 0 && (running.length > 0 || waiting.length > 0) && (
-                    <li className="pt-1 text-[10px] uppercase tracking-wider text-[var(--text-muted)]" aria-hidden="true">
+                    <li className="pt-1 text-[11px] uppercase tracking-wider text-[var(--text-muted)]" aria-hidden="true">
                       Finished
                     </li>
                   )}
@@ -185,7 +185,7 @@ export const ExportQueueHost: React.FC = () => {
                 </div>
               </div>
 
-              <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
+              <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
                 Exports keep going while you edit, switch projects or leave the Export screen. Keep Cadence open for the fastest exports; if you close it or the phone puts the tab to sleep, the browser pauses the work, and unfinished exports resume (from the start of that video) when you come back. Finished videos stay here until you remove them.
               </p>
             </div>

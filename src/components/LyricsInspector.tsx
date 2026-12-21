@@ -232,7 +232,7 @@ const PhotoThumb: React.FC<{ photo?: PreparedPhoto }> = ({ photo }) => {
   return photo ? (
     <canvas ref={ref} className="w-full h-full block" aria-hidden="true" />
   ) : (
-    <div className="w-full h-full flex items-center justify-center text-[9px] text-white/50">loading…</div>
+    <div className="w-full h-full flex items-center justify-center text-[11px] text-white/50">loading…</div>
   );
 };
 
@@ -554,7 +554,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               aria-label={`Ridge colour ${x.label}`}
               title={x.label}
               onClick={() => setRidgeLine(x.c)}
-              className={`w-7 h-7 rounded-full border border-[var(--border-subtle)] ${ring(isSw(x.c))} ${x.id === 'text' ? 'text-[9px] font-semibold' : ''}`}
+              className={`w-7 h-7 rounded-full border border-[var(--border-subtle)] ${ring(isSw(x.c))} ${x.id === 'text' ? 'text-[11px] font-semibold' : ''}`}
               style={{ background: x.c, color: x.id === 'text' ? (contrastHex(x.c)) : undefined }}
             >
               {x.id === 'text' ? 'Aa' : ''}
@@ -571,7 +571,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
           </label>
         </div>
         {ridgeLine !== 'auto' && (
-          <p className="text-[10px] leading-snug text-[var(--text-muted)]">Lines close to the letter colour (white on white) get a thin dark or light edge so they still show.</p>
+          <p className="text-[11px] leading-snug text-[var(--text-muted)]">Lines close to the letter colour (white on white) get a thin dark or light edge so they still show.</p>
         )}
       </div>
     );
@@ -672,7 +672,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           })}
                         </div>
                         {ridgeLinesUi && (
-                          <p className="text-[10px] leading-snug text-[var(--text-muted)]">Normal paints the ridge colour as it is. Add / Screen only brighten and Overlay / Soft light keep white letters white, so on white text pick Normal or Difference.</p>
+                          <p className="text-[11px] leading-snug text-[var(--text-muted)]">Normal paints the ridge colour as it is. Add / Screen only brighten and Overlay / Soft light keep white letters white, so on white text pick Normal or Difference.</p>
                         )}
                         {frSlider('Evolution', 'evolution', -50, 50, 0.1)}
                         {frSlider('Evolution speed', 'evolutionSpeed', -5, 5, 0.05)}
@@ -855,7 +855,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     />
                   </label>
                 )}
-                <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                <p className="text-[11px] leading-snug text-[var(--text-muted)]">
                   {finisher.mode === 'typing'
                     ? `Long words finish in 1-4 steps by syllable as they are sung, e.g. "per${finisherText(finisher) || '-'}" → "perfect${finisherText(finisher) || '-'}" → "perfection${finisher.keepMark ? finisherText(finisher) || '-' : ''}". One-syllable words appear whole.`
                     : finisher.mode === 'line-end'
@@ -874,8 +874,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
       <div
         role="tablist"
         aria-label="Inspector sections"
-        className="h-11 px-3 border-b border-[var(--border-subtle)] flex items-center gap-1 shrink-0"
+        className="inspector-tabs h-14 px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center shrink-0"
       >
+        <div className="ui-seg w-full h-10">
         {TABS.map((tab) => {
           const isActive = activeTab === tab.id;
           return (
@@ -885,16 +886,22 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               role="tab"
               aria-selected={isActive}
               onClick={() => onTabChange(tab.id)}
-              className={`flex-1 h-8 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                isActive
-                  ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-              }`}
+              tabIndex={isActive ? 0 : -1}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+                e.preventDefault();
+                const i = TABS.findIndex((t) => t.id === activeTab);
+                const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+                onTabChange(next.id);
+                (e.currentTarget.parentElement?.children[TABS.indexOf(next)] as HTMLElement | undefined)?.focus();
+              }}
+              className="whitespace-nowrap !text-sm"
             >
               {tab.label}
             </button>
           );
         })}
+        </div>
       </div>
 
       {/* Scrollable panel body */}
@@ -902,12 +909,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
         {activeTab === 'lyrics' && (
           <div className="p-3 space-y-3">
             {/* Quick toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2 border-b border-[var(--border-subtle)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => onAddLine(getCurrentTime())}
-                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md bg-[var(--bg-surface-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                  className="lyr-tool inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md bg-[var(--bg-surface-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add line
@@ -916,7 +923,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   type="button"
                   onClick={() => onShiftAll(-0.2)}
                   title="Shift all lines 0.2s earlier"
-                  className="px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
+                  className="lyr-tool px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
                 >
                   -0.2s
                 </button>
@@ -924,7 +931,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   type="button"
                   onClick={() => onShiftAll(0.2)}
                   title="Shift all lines 0.2s later"
-                  className="px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
+                  className="lyr-tool px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
                 >
                   +0.2s
                 </button>
@@ -935,7 +942,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     type="button"
                     onClick={onClearAllLines}
                     title="Remove all lyrics"
-                    className="px-1.5 py-1 text-xs font-medium rounded-md text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                    className="lyr-tool px-1.5 py-1 text-xs font-medium rounded-md text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
                   >
                     Clear
                   </button>
@@ -945,7 +952,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   disabled={isRefining || !hasLocalMedia || project.lyrics.length === 0}
                   onClick={onRefineWithAi}
                   title={`Re-time every word with AI against the uploaded audio (${syncSettings.quality === 'precise' ? 'Precise' : 'Fast'} — change in Track › Timing & sync)`}
-                  className="inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium rounded-md text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                  className="lyr-tool inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium rounded-md text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefining ? 'animate-spin' : ''}`} />
                   {isRefining ? 'Syncing…' : 'Re-sync'}
@@ -976,7 +983,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 <button
                   type="button"
                   onClick={onOpenImport}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-[var(--accent)] text-[var(--accent-ink)] hover:opacity-90"
+                  className="ui-btn ui-btn-primary ui-btn-lg"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   Import audio or video
@@ -1009,7 +1016,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           <span aria-hidden="true">→</span>
                           <span className="font-mono-time shrink-0">{formatTimecode(line.end, true)}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="truncate text-[10px] uppercase tracking-wider">
+                          <span className="truncate text-[11px] uppercase tracking-wider">
                             {isBig ? 'Big' : 'Verse'}
                           </span>
                         </div>
@@ -1152,7 +1159,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">Video style</h3>
-                <span className="text-[10.5px] text-[var(--text-muted)]">Each style keeps its own settings</span>
+                <span className="text-xs text-[var(--text-muted)]">Each style keeps its own settings</span>
               </div>
               <GroupedStylePicker activeId={style.animationStyle || 'kinetic-flip'} onSwitchStyle={onSwitchStyle} />
               {confirmResetStyle ? (
@@ -1188,7 +1195,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 
 
             {/* 0b. Account-Synced Saved Style Presets (all styles) */}
-            <PSection group="presets" title="Saved style presets" order={20} testId="saved-presets-section" action={<span className="text-[10.5px] text-[var(--text-muted)]">Shared across your accounts</span>}>
+            <PSection group="presets" title="Saved style presets" order={20} testId="saved-presets-section" action={<span className="text-xs text-[var(--text-muted)]">Shared across your accounts</span>}>
 
               <form
                 onSubmit={async (e) => {
@@ -1243,7 +1250,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </span>
                   </button>
                   {canUpdateActivePreset && (
-                    <span className="text-[10px] text-[var(--text-muted)] whitespace-nowrap shrink-0">
+                    <span className="text-[11px] text-[var(--text-muted)] whitespace-nowrap shrink-0">
                       {activePresetDirty ? 'Unsaved changes' : 'Up to date'}
                     </span>
                   )}
@@ -1362,7 +1369,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 <div className="text-xs font-medium text-[var(--text-primary)] truncate group-hover:text-[var(--accent)]">
                                   {preset.name}
                                 </div>
-                                <div className="text-[10px] text-[var(--text-muted)] flex items-center gap-1.5 mt-0.5 truncate">
+                                <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5 mt-0.5 truncate">
                                   <span>{styleMeta?.label || preset.styleId}</span>
                                   <span aria-hidden="true">·</span>
                                   <span className="font-mono-time">{preset.aspectRatio}</span>
@@ -1390,14 +1397,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                       await onDeleteStylePreset(preset.id);
                                       setConfirmDeletePresetId(null);
                                     }}
-                                    className="px-2 py-1 rounded bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-[10.5px] font-medium text-[var(--danger)]"
+                                    className="px-2 py-1 rounded bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-xs font-medium text-[var(--danger)]"
                                   >
                                     Delete
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeletePresetId(null)}
-                                    className="px-1.5 py-1 rounded text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                    className="px-1.5 py-1 rounded text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                                   >
                                     Cancel
                                   </button>
@@ -1407,7 +1414,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                   <button
                                     type="button"
                                     onClick={() => onLoadStylePreset(preset)}
-                                    className="px-2 py-1 rounded text-[10.5px] font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                                    className="px-2 py-1 rounded text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
                                   >
                                     Load
                                   </button>
@@ -1498,7 +1505,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               <PSection group="effects" title="Word finisher" order={70} testId="finisher-section" keywords="dash hyphen syllable">
                 {finisherControls}
                 {finisher.mode === 'typing' && evxSettings(style).fadeMs > 0 && (
-                  <p className="pt-1 text-[10px] leading-snug text-[var(--text-muted)]">Words fade in (Fade in above 0 ms), so they appear whole: set Fade in to 0 ms for the syllable finisher.</p>
+                  <p className="pt-1 text-[11px] leading-snug text-[var(--text-muted)]">Words fade in (Fade in above 0 ms), so they appear whole: set Fade in to 0 ms for the syllable finisher.</p>
                 )}
               </PSection>
             )}
@@ -1521,7 +1528,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               <PSection group="effects" title="Word finisher" order={70} testId="finisher-section" keywords="dash hyphen syllable">
                 {finisherControls}
                 {finisher.mode !== 'none' && primoSettings(style).reveal === 'fade' && (
-                  <p className="pt-1 text-[10px] leading-snug text-[var(--text-muted)]">"Word appears: Fade in" fades words in, so it takes no finisher: pick Smear in or Instant to use it.</p>
+                  <p className="pt-1 text-[11px] leading-snug text-[var(--text-muted)]">"Word appears: Fade in" fades words in, so it takes no finisher: pick Smear in or Instant to use it.</p>
                 )}
               </PSection>
             )}
@@ -1682,7 +1689,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     <button
                       type="button"
                       onClick={() => setRiri({ cameraMotion: 100, cameraSpeed: 100, cameraGlow: RIRI_GLOW_DEFAULT, motionBlur: 0, beatPulse: 0 })}
-                      className="h-6 px-2 rounded text-[10.5px] text-[var(--text-muted)] border border-[var(--border-subtle)] hover:text-[var(--text-primary)]"
+                      className="h-6 px-2 rounded text-xs text-[var(--text-muted)] border border-[var(--border-subtle)] hover:text-[var(--text-primary)]"
                     >
                       Reference
                     </button>
@@ -1750,7 +1757,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </PSection>
               <PSection group="motion" title={isIlhamV2 ? 'Motion, palette & flashes' : 'Motion & fade'} testId="fx-motion">
                 {isStacked && style.fontFamily === 'Vogue' && !style.customFontFamily && !isFontFamilyAvailable('Vogue', userFonts.length) && (
-                  <p className="text-[10.5px] leading-snug text-[var(--text-muted)]" data-testid="vogue-hint">
+                  <p className="text-xs leading-snug text-[var(--text-muted)]" data-testid="vogue-hint">
                     Vogue is a paid font, so it isn&apos;t bundled. Upload your licensed copy with &quot;Upload font&quot; below and
                     {isRiriV2 ? 'riri v2' : 'ilham v2'} uses it straight away; Playfair Display stands in until then.
                   </p>
@@ -1787,7 +1794,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 role="radio"
                                 aria-checked={fx.colorOrder === m}
                                 onClick={() => setFx({ colorOrder: m })}
-                                className={`h-6 px-2 text-[10.5px] rounded ${fx.colorOrder === m ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
+                                className={`h-6 px-2 text-xs rounded ${fx.colorOrder === m ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60' : 'text-[var(--text-muted)] border border-transparent'}`}
                               >
                                 {m === 'order' ? 'In order' : 'Random'}
                               </button>
@@ -1804,7 +1811,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 onChange={(e) => setTextColors(textColors.map((x, j) => (j === i ? e.target.value.toUpperCase() : x)))}
                                 className="w-7 h-7 rounded border border-[var(--border-subtle)] bg-transparent"
                               />
-                              <div className="flex items-center gap-0.5 text-[10px] text-[var(--text-muted)]">
+                              <div className="flex items-center gap-0.5 text-[11px] text-[var(--text-muted)]">
                                 <button
                                   type="button"
                                   aria-label={`Move colour ${i + 1} earlier`}
@@ -1854,7 +1861,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             </button>
                           )}
                         </div>
-                        <div className="flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
+                        <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
                           <span>Each colour holds for two phrases{fx.colorOrder === 'random' ? ', shuffled, never the same twice in a row' : ''}.</span>
                           <button type="button" className="underline" onClick={() => setFx({ textColors: [...ILHAM_V2_PALETTE], colorOrder: 'order' })}>
                             Reset
@@ -1867,7 +1874,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     {fxSlider('Bounce speed', 'speed', 50, 200, '%')}
                     {fxSlider('Zoom in / out (text grows each line)', 'zoom', 0, 100)}
                     {fxSlider('Whole-video wave warp', 'warp', 0, 100)}
-                    <p className="text-[10.5px] leading-snug text-[var(--text-muted)]" data-testid="il2-still-hint">
+                    <p className="text-xs leading-snug text-[var(--text-muted)]" data-testid="il2-still-hint">
                       At 0 (the default) the lyrics stay completely still and the same size; raise these to add motion.
                     </p>
                     {fxSlider('Matrix glitch HUD', 'hud', 0, 100)}
@@ -1918,7 +1925,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 {fxSlider(isStacked ? 'Background darken' : 'Background dim', 'bgDim', 0, 100)}
                 <div className="space-y-1.5 pt-3 border-t border-[var(--border-subtle)]" data-testid="moving-background-section">
                   <span className="text-[11px] text-[var(--text-secondary)] block">Moving background (video or GIF)</span>
-                  <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
+                  <p className="text-xs text-[var(--text-muted)] leading-snug">
                     Loops behind the lyrics in sync with the timeline, in the preview and the export. Its own colours are kept.
                   </p>
                   <div className="flex items-center gap-2">
@@ -1947,7 +1954,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       </>
                     )}
                   </div>
-                  {bgPickError && <p className="text-[10.5px] text-red-400">{bgPickError}</p>}
+                  {bgPickError && <p className="text-xs text-red-400">{bgPickError}</p>}
                 </div>
               </PSection></>
             )}
@@ -1957,8 +1964,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {(isIlham || isFx) && (
-              <PSection group="background" title="Background photos" order={10} testId="photo-background-section" action={<span className="text-[10.5px] text-[var(--text-muted)]">{photoIds.length}/12</span>}>
-                <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+              <PSection group="background" title="Background photos" order={10} testId="photo-background-section" action={<span className="text-xs text-[var(--text-muted)]">{photoIds.length}/12</span>}>
+                <p className="text-xs leading-snug text-[var(--text-muted)]">
                   {isFx
                     ? 'Add one or more photos. They slowly push in and change on each lyric phrase with a short cross-fade, in a shuffled order. Without photos, the imported video is used.'
                     : 'Add one or more photos. They move like a drifting handheld camera and change in a shuffled order (never the same photo twice in a row). Without photos, the imported video is used.'}
@@ -2000,7 +2007,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </div>
                 )}
                 {photosPreparing > 0 && (
-                  <div className="flex items-center gap-2 text-[10.5px] text-[var(--text-secondary)]" role="status" aria-live="polite" data-testid="photos-preparing">
+                  <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]" role="status" aria-live="polite" data-testid="photos-preparing">
                     <span className="inline-block w-3 h-3 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" aria-hidden="true" />
                     Preparing {photosPreparing === 1 ? '1 photo' : `${photosPreparing} photos`}…
                   </div>
@@ -2010,7 +2017,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     {photoIds.map((id, idx) => (
                       <div key={id} className="relative aspect-square rounded-md overflow-hidden border border-[var(--border-subtle)] bg-black">
                         <PhotoThumb photo={photoById.get(id)} />
-                        <span className="absolute left-1 top-1 text-[9px] px-1 rounded bg-black/60 text-white">{idx + 1}</span>
+                        <span className="absolute left-1 top-1 text-[11px] px-1 rounded bg-black/60 text-white">{idx + 1}</span>
                         <div className="absolute inset-x-0 bottom-0 flex justify-between bg-black/55">
                           <button
                             type="button"
@@ -2192,7 +2199,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     />
                   </label>
                 </div>
-                <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                <p className="text-xs leading-snug text-[var(--text-muted)]">
                   Arial Narrow is used when your device has it; otherwise the bundled look-alike Liberation Sans Narrow.
                   Upload your own Arial Narrow (.ttf/.otf/.woff) to use the exact font.
                 </p>
@@ -2213,7 +2220,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     <option value={700}>Bold (700)</option>
                     <option value={800}>Extra bold (800)</option>
                   </select>
-                  <p className="text-[10px] leading-snug text-[var(--text-muted)]">Used when the font has that weight; most bundled fonts have one or two.</p>
+                  <p className="text-[11px] leading-snug text-[var(--text-muted)]">Used when the font has that weight; most bundled fonts have one or two.</p>
                 </div>
               )}
                 {!isRiri && !isIlham && (
@@ -2232,7 +2239,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </select>
                 </div>
                 )}
-              {isStandard && (
+              {/* the sheen is drawn by the editorial layout only (Primo v2 / Brat Lyrics v1 never read it) */}
+              {style.animationStyle === 'editorial' && (
               <label className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
                 <span>Soft pearl sheen</span>
                 <input
@@ -2273,7 +2281,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       </button>
                     ))}
                   </div>
-                  <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                  <p className="text-[11px] leading-snug text-[var(--text-muted)]">
                     {riri.reveal === 'type' ? 'Each word appears at once when it is sung (no fade).' : 'Words fade in as they are sung.'}
                   </p>
                 </div>
@@ -2297,7 +2305,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     onChange={(e) => onUpdateStyle({ lineSpacing: Number(e.target.value) })}
                     className="w-full studio-slider"
                   />
-                  <p className="text-[10px] leading-snug text-[var(--text-muted)]">Space between stacked rows. Some styles keep it inside their own range (editorial 0.95–1.18×).</p>
+                  <p className="text-[11px] leading-snug text-[var(--text-muted)]">Space between stacked rows. Some styles keep it inside their own range (editorial 0.95–1.18×).</p>
                 </div>
               )}
 
@@ -2320,7 +2328,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     className="w-full studio-slider"
                   />
                 </div>
-                {isStandard && (
+                {/* only Primo v2 (kinetic flip) has big-word lines */}
+                {style.animationStyle === 'kinetic-flip' && (
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px]">
                     <span className="text-[var(--text-muted)]">Big words</span>
@@ -2354,7 +2363,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     onChange={(e) => onUpdateStyle({ textWidthPct: Number(e.target.value) })}
                     className="w-full studio-slider"
                   />
-                  <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                  <p className="text-[11px] leading-snug text-[var(--text-muted)]">
                     100% = the font as designed (not condensed). Lower squeezes the letters sideways.
                   </p>
                 </div>
@@ -2395,7 +2404,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-[var(--text-secondary)]">
                   Combinations
-                  <span className="ml-1.5 font-mono-time text-[10px] text-[var(--text-muted)]">
+                  <span className="ml-1.5 font-mono-time text-[11px] text-[var(--text-muted)]">
                     {filteredPalettes.length}
                   </span>
                 </h3>
@@ -2418,7 +2427,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       const pick = pool[Math.floor(Math.random() * pool.length)];
                       if (pick) applyColorPair(pick.bg, pick.fg);
                     }}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                   >
                     <Shuffle className="w-3 h-3" />
                     Shuffle
@@ -2468,7 +2477,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         <span className="flex-1" style={{ backgroundColor: pair.bg }} />
                         <span className="flex-1" style={{ backgroundColor: pair.fg }} />
                       </div>
-                      <span className="text-[10px] text-[var(--text-secondary)] block mt-1 truncate">
+                      <span className="text-[11px] text-[var(--text-secondary)] block mt-1 truncate">
                         {pair.label}
                       </span>
                     </button>
@@ -2478,7 +2487,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 
               <div className="grid grid-cols-2 gap-2 pt-1">
                 <label className="space-y-1">
-                  <span className="text-[10.5px] text-[var(--text-muted)] block">Color A</span>
+                  <span className="text-xs text-[var(--text-muted)] block">Color A</span>
                   <div className="flex items-center gap-2 p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)]">
                     <input
                       type="color"
@@ -2487,13 +2496,13 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       onChange={(e) => setComboBg(e.target.value)}
                       className="w-5 h-5 rounded border-0 bg-transparent p-0"
                     />
-                    <span className="text-[10.5px] font-mono-time text-[var(--text-secondary)]">
+                    <span className="text-xs font-mono-time text-[var(--text-secondary)]">
                       {comboBg.slice(0, 7).toUpperCase()}
                     </span>
                   </div>
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[10.5px] text-[var(--text-muted)] block">Color B</span>
+                  <span className="text-xs text-[var(--text-muted)] block">Color B</span>
                   <div className="flex items-center gap-2 p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)]">
                     <input
                       type="color"
@@ -2502,7 +2511,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       onChange={(e) => setComboFg(e.target.value)}
                       className="w-5 h-5 rounded border-0 bg-transparent p-0"
                     />
-                    <span className="text-[10.5px] font-mono-time text-[var(--text-secondary)]">
+                    <span className="text-xs font-mono-time text-[var(--text-secondary)]">
                       {comboFg.slice(0, 7).toUpperCase()}
                     </span>
                   </div>
@@ -2521,7 +2530,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </label>
               )}
               {isFx && (
-                <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                <p className="text-xs leading-snug text-[var(--text-muted)]">
                   Color A tints this style&apos;s background{isRiriV2 ? ' light' : ''}, Color B is the lyric colour.{' '}
                   {fx.bgColor && (
                     <button type="button" className="underline" onClick={() => setFx({ bgColor: '' })}>
@@ -2579,7 +2588,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       }`}
                     >
                       <MiniSymbolGlyph id={sym.id} />
-                      <span className="text-[9.5px] leading-tight">{sym.label}</span>
+                      <span className="text-[11px] leading-tight">{sym.label}</span>
                     </button>
                   );
                 })}
@@ -2954,7 +2963,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         </select>
                       </div>
                     </div>
-                    <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
+                    <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
                       Directional text trails follow the lyric layout animation; this is a lightweight canvas effect, not optical-flow analysis.
                     </p>
                   </div>
@@ -3037,7 +3046,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             fractalWarpScreenSpace: false,
                           })
                         }
-                        className="h-8 px-2 text-[10.5px] rounded-md border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                        className="h-8 px-2 text-xs rounded-md border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                       >
                         Reset
                       </button>
@@ -3085,7 +3094,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </div>
                   </div>
 
-                  <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                  <p className="text-xs leading-snug text-[var(--text-muted)]">
                     Pick a preset above, then fine-tune Strength and Size. The rest is optional.
                   </p>
                   <div data-testid="fractal-warp-advanced">
@@ -3177,7 +3186,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         <Reveal open={ch.enabled} indent={false}>
                           <div className="grid grid-cols-2 gap-2.5 mt-2">
                             <div className="space-y-1">
-                              <div className="flex justify-between text-[10.5px]">
+                              <div className="flex justify-between text-xs">
                                 <span className="text-[var(--text-muted)]">{ch.valueLabel}</span>
                                 <span className="font-mono-time text-[var(--text-secondary)]">{ch.value}</span>
                               </div>
@@ -3192,7 +3201,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                               />
                             </div>
                             <div className="space-y-1">
-                              <div className="flex justify-between text-[10.5px]">
+                              <div className="flex justify-between text-xs">
                                 <span className="text-[var(--text-muted)]">Speed</span>
                                 <span className="font-mono-time text-[var(--text-secondary)]">
                                   {(ch.speed / 100).toFixed(1)}×
@@ -3418,7 +3427,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             type="button"
                             aria-pressed={deepGlow.colorMode === mode}
                             onClick={() => updateDeepGlow({ colorMode: mode })}
-                            className={`px-2 py-0.5 text-[10.5px] font-medium rounded capitalize transition-colors ${
+                            className={`px-2 py-0.5 text-xs font-medium rounded capitalize transition-colors ${
                               deepGlow.colorMode === mode
                                 ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent)]/60'
                                 : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent'
@@ -3455,7 +3464,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           <button
                             type="button"
                             onClick={() => updateDeepGlow({ ...DEEP_GLOW_DEFAULTS, enabled: true })}
-                            className="ml-auto h-7 px-2 text-[10.5px] rounded border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                            className="ml-auto h-7 px-2 text-xs rounded border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                           >
                             Reset
                           </button>
@@ -3488,7 +3497,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                         <button
                           type="button"
                           onClick={() => updateDeepGlow({ ...DEEP_GLOW_DEFAULTS, enabled: true })}
-                          className="h-6 px-2 text-[10.5px] rounded border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                          className="h-6 px-2 text-xs rounded border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                         >
                           Reset glow
                         </button>
@@ -3503,7 +3512,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
           <PSection group="advanced" title="Reset look" order={90} testId="reset-look" keywords="reset effects defaults reference">
             {confirmResetLook ? (
               <div className="space-y-1.5">
-                <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                <p className="text-xs leading-snug text-[var(--text-muted)]">
                   Every effect, colour, size and motion setting of this style goes back to the reference look. Your lyrics, typed watermark and text, photos, CD image, videos and uploaded font stay.
                 </p>
                 <div className="flex items-center gap-1.5">
@@ -3531,7 +3540,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 <RefreshCw className="w-3.5 h-3.5" /> Reset all effects
               </button>
             )}
-            <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">Keeps your lyrics, typed text, photos, CD image, videos and uploaded font. &quot;Reset this style&quot; at the top resets everything.</p>
+            <p className="text-xs leading-snug text-[var(--text-muted)]">Keeps your lyrics, typed text, photos, CD image, videos and uploaded font. &quot;Reset this style&quot; at the top resets everything.</p>
           </PSection>
           </SettingsHost>
           </div>
@@ -3637,7 +3646,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-[var(--text-secondary)]">Sync quality</span>
-                  <span className="text-[10px] text-[var(--text-muted)]">used by import & Re-sync</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">used by import & Re-sync</span>
                 </div>
                 <div role="radiogroup" aria-label="Sync quality" className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
                   {(['fast', 'precise'] as const).map((q) => (
@@ -3657,7 +3666,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </button>
                   ))}
                 </div>
-                <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                <p className="text-[11px] leading-snug text-[var(--text-muted)]">
                   {syncSettings.quality === 'precise'
                     ? 'Precise: human line timing from LRCLIB when the song is found, plus a second AI pass that times every word (long songs in chunks). Slower, uses more AI quota.'
                     : 'Fast: one AI pass. Quickest and lightest on your quota.'}
@@ -3679,7 +3688,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   onChange={(e) => updateSyncSettings({ revealLeadMs: Number(e.target.value) })}
                   className="w-full studio-slider"
                 />
-                <p className="text-[10px] leading-snug text-[var(--text-muted)]">Words appear this much before they are sung, so reading feels in time (30–60 ms feels natural).</p>
+                <p className="text-[11px] leading-snug text-[var(--text-muted)]">Words appear this much before they are sung, so reading feels in time (30–60 ms feels natural).</p>
               </div>
 
               <label className="flex items-start gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
@@ -3711,7 +3720,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   onChange={(e) => onUpdateMeta({ timingOffsetMs: Number(e.target.value) })}
                   className="w-full studio-slider"
                 />
-                <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
+                <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
                   <span>Earlier (-1s)</span>
                   <button
                     type="button"

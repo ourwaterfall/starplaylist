@@ -333,39 +333,60 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
 
   if (style.animationStyle !== 'ourplaylist-v1' && style.animationStyle !== 'thunderclouds-v2') ourClipRegistry.pauseAll();
 
+  // Self-contained styles draw their whole frame themselves; Deep glow (Effects) is laid over that
+  // frame the same way as on every other style. Off (the default) draws straight to ctx, unchanged.
+  const drawWithDeepGlow = (draw: (target: CanvasRenderingContext2D) => void) => {
+    const glowSource = deepGlowActive ? getPostWarpCanvas(width, height) : null;
+    const glowCtx = glowSource ? glowSource.getContext('2d') : null;
+    if (!glowSource || !glowCtx) {
+      draw(ctx);
+      return;
+    }
+    glowCtx.save();
+    glowCtx.setTransform(1, 0, 0, 1, 0, 0);
+    glowCtx.clearRect(0, 0, width, height);
+    draw(glowCtx);
+    glowCtx.restore();
+    applyDeepGlowToCanvas(ctx, width, height, glowSource, deepGlowSettings, { blackFlashAlpha: 0 });
+  };
+
   if (style.animationStyle === 'ourplaylist-v2') {
     // ourplaylist v2: self-contained flat two-colour style (own background, type, star, watermark)
-    renderOurplaylist2Frame({
-      ctx,
-      width,
-      height,
-      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
-      style,
-      durationSec,
-      exporting: opts.renderQuality === 'export',
-    });
+    drawWithDeepGlow((target) =>
+      renderOurplaylist2Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+      })
+    );
     ctx.restore();
     return;
   }
 
   if (style.animationStyle === 'thunderclouds-v2') {
     // thunderclouds v2: self-contained (light / black flips, dark night video, swaying script line)
-    renderThunder2Frame({
-      ctx,
-      width,
-      height,
-      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-      lyrics: Array.isArray(opts.lyrics) ? opts.lyrics : [],
-      style,
-      durationSec,
-      exporting: opts.renderQuality === 'export',
-      isPlaying: Boolean(opts.isPlaying),
-      clipFrame: opts.ourClipFrame,
-      backdropVideo: opts.backdropVideo ?? null,
-      backdropPhotos: opts.backdropPhotos ?? null,
-      bgHint: Boolean(opts.bgHint) && opts.renderQuality !== 'export',
-    });
+    drawWithDeepGlow((target) =>
+      renderThunder2Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: Array.isArray(opts.lyrics) ? opts.lyrics : [],
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+        isPlaying: Boolean(opts.isPlaying),
+        clipFrame: opts.ourClipFrame,
+        backdropVideo: opts.backdropVideo ?? null,
+        backdropPhotos: opts.backdropPhotos ?? null,
+        bgHint: Boolean(opts.bgHint) && opts.renderQuality !== 'export',
+      })
+    );
     ctx.restore();
     return;
   }
@@ -475,44 +496,48 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   if (style.animationStyle === 'thunderclouds-v1') {
     // thunderclouds v1: self-contained and loaded on demand (graded night video, CD case with the
     // first background photo on the disc, glowing lyrics). Intro / outro in the export and while playing.
-    renderThunder1Lazy({
-      ctx,
-      width,
-      height,
-      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
-      style,
-      backdropPhotos: opts.backdropPhotos ?? null,
-      backdropVideo: opts.backdropVideo ?? null,
-      durationSec,
-      introOutro: opts.renderQuality === 'export' || Boolean(opts.isPlaying),
-      quality: opts.renderQuality === 'export' ? 'export' : 'preview',
-      isPlaying: Boolean(opts.isPlaying),
-      clipFrame: opts.ourClipFrame,
-      bgHint: Boolean(opts.bgHint) && opts.renderQuality !== 'export',
-    });
+    drawWithDeepGlow((target) =>
+      renderThunder1Lazy({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+        style,
+        backdropPhotos: opts.backdropPhotos ?? null,
+        backdropVideo: opts.backdropVideo ?? null,
+        durationSec,
+        introOutro: opts.renderQuality === 'export' || Boolean(opts.isPlaying),
+        quality: opts.renderQuality === 'export' ? 'export' : 'preview',
+        isPlaying: Boolean(opts.isPlaying),
+        clipFrame: opts.ourClipFrame,
+        bgHint: Boolean(opts.bgHint) && opts.renderQuality !== 'export',
+      })
+    );
     ctx.restore();
     return;
   }
 
   if (style.animationStyle === 'riri-v3') {
     // riri v3: self-contained (colour flips / background video, word pop, stretch glitch, planet symbol)
-    renderRiri3Frame({
-      ctx,
-      width,
-      height,
-      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-      mediaTimeSec: currentTimeSec,
-      // word finisher: "line-end" marks come in the lyrics, "typing" is drawn by the renderer
-      lyrics: lineEndFinisherLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [], style),
-      style,
-      durationSec,
-      exporting: opts.renderQuality === 'export',
-      isPlaying: Boolean(opts.isPlaying),
-      backdropVideo: opts.backdropVideo ?? null,
-      backdropImage: opts.backdropImage ?? null,
-      backdropPhotos: opts.backdropPhotos ?? null,
-    });
+    drawWithDeepGlow((target) =>
+      renderRiri3Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        mediaTimeSec: currentTimeSec,
+        // word finisher: "line-end" marks come in the lyrics, "typing" is drawn by the renderer
+        lyrics: lineEndFinisherLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [], style),
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+        isPlaying: Boolean(opts.isPlaying),
+        backdropVideo: opts.backdropVideo ?? null,
+        backdropImage: opts.backdropImage ?? null,
+        backdropPhotos: opts.backdropPhotos ?? null,
+      })
+    );
     ctx.restore();
     return;
   }
@@ -535,28 +560,30 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       durationSec,
       exporting: opts.renderQuality === 'export',
     };
-    if (style.animationStyle === 'kenn-v1') {
-      // kenn v1 takes the app's Fractal Warp (its watery look): draw the frame offscreen, then warp it
-      const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
-      const sceneCtx = offscreen ? offscreen.getContext('2d') : null;
-      if (offscreen && sceneCtx) {
-        sceneCtx.save();
-        sceneCtx.setTransform(1, 0, 0, 1, 0, 0);
-        sceneCtx.clearRect(0, 0, width, height);
-        renderKennFrame({ ...input, ctx: sceneCtx });
-        sceneCtx.restore();
-        renderWarpedFullFrame(
-          ctx,
-          width,
-          height,
-          offscreen,
-          { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: input.timeSec },
-          warpParams,
-          { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
-        );
-      } else renderKennFrame(input);
-    } else if (style.animationStyle === 'evxlyrics-v1') renderEvxFrame(input);
-    else renderNatlusFrame(input);
+    drawWithDeepGlow((target) => {
+      if (style.animationStyle === 'kenn-v1') {
+        // kenn v1 takes the app's Fractal Warp (its watery look): draw the frame offscreen, then warp it
+        const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
+        const sceneCtx = offscreen ? offscreen.getContext('2d') : null;
+        if (offscreen && sceneCtx) {
+          sceneCtx.save();
+          sceneCtx.setTransform(1, 0, 0, 1, 0, 0);
+          sceneCtx.clearRect(0, 0, width, height);
+          renderKennFrame({ ...input, ctx: sceneCtx });
+          sceneCtx.restore();
+          renderWarpedFullFrame(
+            target,
+            width,
+            height,
+            offscreen,
+            { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: input.timeSec },
+            warpParams,
+            { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
+          );
+        } else renderKennFrame({ ...input, ctx: target });
+      } else if (style.animationStyle === 'evxlyrics-v1') renderEvxFrame({ ...input, ctx: target });
+      else renderNatlusFrame({ ...input, ctx: target });
+    });
     ctx.restore();
     return;
   }
@@ -600,23 +627,25 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   if (style.animationStyle === 'primo-v1') {
     // primo v1 (CD case): self-contained (black frame, CD case with the first background photo on the
     // disc, Arial Narrow lyrics, measured camera loop). Intro / outro in the export and while playing.
-    renderPrimoFrame({
-      ctx,
-      width,
-      height,
-      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-      // word finisher: "line-end" marks come in the lyrics (not with the 'fade' reveal: words that
-      // fade in take no finisher), "typing" is drawn by the renderer over the finished word's slot
-      lyrics:
-        primoSettings(style).reveal === 'fade'
-          ? splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [])
-          : lineEndFinisherLyrics(splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []), style),
-      style,
-      backdropPhotos: opts.backdropPhotos ?? null,
-      durationSec,
-      introOutro: opts.renderQuality === 'export' || Boolean(opts.isPlaying),
-      quality: opts.renderQuality === 'export' ? 'export' : 'preview',
-    });
+    drawWithDeepGlow((target) =>
+      renderPrimoFrame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        // word finisher: "line-end" marks come in the lyrics (not with the 'fade' reveal: words that
+        // fade in take no finisher), "typing" is drawn by the renderer over the finished word's slot
+        lyrics:
+          primoSettings(style).reveal === 'fade'
+            ? splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [])
+            : lineEndFinisherLyrics(splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []), style),
+        style,
+        backdropPhotos: opts.backdropPhotos ?? null,
+        durationSec,
+        introOutro: opts.renderQuality === 'export' || Boolean(opts.isPlaying),
+        quality: opts.renderQuality === 'export' ? 'export' : 'preview',
+      })
+    );
     ctx.restore();
     return;
   }

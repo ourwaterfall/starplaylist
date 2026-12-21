@@ -98,3 +98,73 @@ test('the Effects quick-switch card is gone and every style panel is built from 
     assert.ok(!src.includes('className={panelBox}'), `${f}Panel still has an unsectioned box`);
   }
 });
+
+/** Where each nested settings interface is declared (its keys must all have a default). */
+const INTERFACES: Record<string, [string, string]> = {
+  kenn: ['src/utils/kennStyle.ts', 'KennSettings'],
+  natlus: ['src/utils/natlusStyle.ts', 'NatlusSettings'],
+  evx: ['src/utils/evxStyle.ts', 'EvxSettings'],
+  ourplaylist: ['src/utils/ourplaylistStyle.ts', 'OurplaylistSettings'],
+  ourplaylist2: ['src/utils/ourplaylist2Style.ts', 'Ourplaylist2Settings'],
+  primo: ['src/utils/primoStyle.ts', 'PrimoSettings'],
+  riri3: ['src/utils/riri3Style.ts', 'Riri3Settings'],
+  riri: ['src/types/studio.ts', 'RiriSettings'],
+  thunder1: ['src/utils/thunder1Style.ts', 'Thunder1Settings'],
+  thunder2: ['src/utils/thunder2Style.ts', 'Thunder2Settings'],
+  ilhamFx: ['src/types/studio.ts', 'IlhamFxSettings'],
+  'ilhamFx.fractal': ['src/utils/fractalRidges.ts', 'FractalRidgesSettings'],
+  deepGlow: ['src/types/studio.ts', 'DeepGlowSettings'],
+  finisher: ['src/types/studio.ts', 'WordFinisherSettings'],
+};
+
+test('every key of each nested settings interface has a default (so Reset, presets and export carry it)', () => {
+  for (const n of NESTED_SETTINGS) {
+    const [file, name] = INTERFACES[n.field] ?? [];
+    assert.ok(file, `no interface location for ${n.field}`);
+    const body = read(file).match(new RegExp(`export interface ${name} \\{([\\s\\S]*?)\\n\\}`))?.[1];
+    assert.ok(body, `${name} not found in ${file}`);
+    const keys = [...body.matchAll(/^ {2}([a-zA-Z0-9]+)\??:/gm)].map((m) => m[1]);
+    const defaults = DEFAULTS[n.field] as Record<string, unknown>;
+    const missing = keys.filter((k) => !(k in defaults));
+    assert.deepEqual(missing, [], `${name}: ${missing.join(', ')} declared but has no default`);
+  }
+});
+
+test('Deep glow (shown for every style) is applied to the self-contained styles too', () => {
+  const src = read('src/utils/canvasRenderer.ts');
+  for (const fn of ['renderOurplaylist2Frame', 'renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderPrimoFrame']) {
+    assert.ok(new RegExp(`drawWithDeepGlow\\(\\(target\\) =>\\s*${fn}\\(\\{\\s*ctx: target`).test(src), `${fn} is drawn without Deep glow`);
+  }
+  for (const fn of ['renderEvxFrame', 'renderNatlusFrame', 'renderKennFrame']) {
+    assert.ok(src.includes(`${fn}({ ...input, ctx: target })`), `${fn} is drawn without Deep glow`);
+  }
+});
+
+test('classic-style controls only show for the style that draws them', () => {
+  const insp = read('src/components/LyricsInspector.tsx');
+  const gate = (label: string) => insp.slice(Math.max(0, insp.indexOf(label) - 400), insp.indexOf(label));
+  assert.match(gate('<span>Soft pearl sheen</span>'), /animationStyle === 'editorial' && \(/, 'the sheen switch shows for styles that never draw it');
+  assert.match(gate('>Big words</span>'), /animationStyle === 'kinetic-flip' && \(/, 'the Big words slider shows for styles without big-word lines');
+});
+
+test('a full save (finisher, deep glow, uploaded font, photos, preset credit) keeps every non-default setting under the 80-key cap', async () => {
+  const { presetDefaults } = await import('../utils/styleSettings');
+  const { cleanStyleForCloudMap } = await import('../utils/lyrics');
+  for (const p of ANIMATION_STYLES) {
+    const d = presetDefaults(p.id) as unknown as Record<string, unknown>;
+    const full: Record<string, unknown> = {
+      ...d,
+      deepGlow: { ...DEEP_GLOW_DEFAULTS, enabled: true },
+      finisher: { ...WORD_FINISHER_DEFAULTS, mode: 'typing' },
+      customFontFamily: 'My Upload',
+      watermarkCreator: 'someone',
+      backgroundPhotoIds: ['photo_1'],
+    };
+    const saved = cleanStyleForCloudMap(full) as unknown as Record<string, unknown>;
+    assert.ok(Object.keys(saved).length <= 79, `${p.id}: ${Object.keys(saved).length} keys`);
+    for (const k of Object.keys(full)) {
+      if (k in saved) continue;
+      assert.deepEqual(full[k], d[k], `${p.id}: ${k} was dropped from the save but is not its default`);
+    }
+  }
+});
