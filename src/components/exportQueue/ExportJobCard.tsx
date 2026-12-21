@@ -5,7 +5,7 @@ import { formatEta, isActiveStatus, statusText, type ExportJob } from '../../uti
 import { formatTimecode } from '../../utils/lyrics';
 
 const btn =
-  'inline-flex items-center justify-center gap-1 h-8 min-w-8 px-2 rounded-md border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-35 disabled:pointer-events-none';
+  'proj-act-row inline-flex items-center justify-center gap-1.5 h-8 min-w-8 px-2.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] active:scale-[0.96] transition-[color,border-color,transform] duration-150 disabled:opacity-35 disabled:pointer-events-none';
 
 export const ExportJobCard: React.FC<{
   job: ExportJob;
@@ -33,11 +33,11 @@ export const ExportJobCard: React.FC<{
   return (
     <li
       data-job-id={job.id}
-      className={`rounded-lg border p-3 bg-[var(--bg-surface)] ${highlight ? 'border-[var(--accent)]' : 'border-[var(--border-subtle)]'}`}
+      className={`ui-fade rounded-2xl border p-3.5 bg-[var(--bg-surface)] shadow-[var(--hl)] transition-colors duration-300 ${highlight ? 'border-[color-mix(in_srgb,var(--accent)_55%,transparent)] shadow-[0_0_0_3px_var(--accent-soft)]' : 'border-[var(--border-subtle)]'}`}
     >
       <div className="flex gap-3">
         <div
-          className="shrink-0 rounded overflow-hidden bg-[var(--bg-input)] border border-[var(--border-subtle)] self-start"
+          className="shrink-0 rounded-lg overflow-hidden bg-[var(--bg-input)] ring-1 ring-[var(--border-subtle)] self-start"
           style={{ width: thumbW, height: Math.min(100, thumbH) }}
           aria-hidden="true"
         >
@@ -58,8 +58,8 @@ export const ExportJobCard: React.FC<{
           </div>
           {(active || job.status === 'queued') && (
             <div className="space-y-1">
-              <div className="h-1.5 rounded-full bg-[var(--bg-surface-raised)] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={job.progressPct}>
-                <div className="h-full bg-[var(--accent)] transition-all duration-200" style={{ width: `${active ? job.progressPct : 0}%` }} />
+              <div className="h-1.5 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_9%,transparent)] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={job.progressPct}>
+                <div className="h-full rounded-full bg-[linear-gradient(90deg,color-mix(in_srgb,var(--accent)_60%,transparent),var(--accent))] shadow-[0_0_10px_color-mix(in_srgb,var(--accent)_60%,transparent)] transition-[width] duration-500 ease-out" style={{ width: `${active ? job.progressPct : 0}%` }} />
               </div>
               {job.status === 'rendering' && (
                 <div className="text-[11px] text-[var(--text-muted)] tabular-nums">

@@ -53,10 +53,11 @@ export const PresetLibrary: React.FC<Props> = ({ open, onClose, communityPresets
 
   if (!open) return null;
   return (
-    <div role="dialog" aria-modal="true" aria-label="Preset library" className="fixed inset-0 z-[60] bg-black/60 flex items-stretch sm:items-center justify-center">
-      <div className="bg-[var(--bg-surface)] w-full sm:max-w-5xl sm:h-[86vh] h-full sm:rounded-xl border border-[var(--border-subtle)] flex flex-col overflow-hidden">
-        <div className="flex items-center gap-2 px-4 h-14 border-b border-[var(--border-subtle)] shrink-0">
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">Preset library</h2>
+    <div role="dialog" aria-modal="true" aria-label="Preset library" className="fixed inset-0 z-[60] flex items-stretch sm:items-center justify-center sm:p-4">
+      <div className="absolute inset-0 ui-scrim" aria-hidden="true" />
+      <div className="ui-dialog ui-dialog-sheet relative w-full sm:max-w-5xl sm:h-[86vh] h-full max-sm:!rounded-none max-sm:!border-0 sm:!rounded-[1.5rem] flex flex-col overflow-hidden">
+        <div className="flex items-center gap-2 px-4 sm:px-5 h-16 border-b border-[var(--border-subtle)] shrink-0">
+          <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">Preset library</h2>
           <span className="text-[11px] text-[var(--text-muted)]">{communityPresets.length} uploaded by the community</span>
           <button type="button" onClick={onClose} aria-label="Close preset library" className="ui-icon-btn ml-auto">
             <X className="w-4 h-4" />
@@ -64,7 +65,7 @@ export const PresetLibrary: React.FC<Props> = ({ open, onClose, communityPresets
         </div>
 
         <div className="px-4 pt-3 space-y-2 shrink-0">
-          <label className="flex items-center gap-1.5 h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+          <label className="flex items-center gap-2 h-10 px-3.5 rounded-full bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] focus-within:border-[color-mix(in_srgb,var(--accent)_70%,transparent)] focus-within:shadow-[var(--ring)] transition-[border-color,box-shadow]">
             <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
             <input
               type="search"
@@ -75,7 +76,7 @@ export const PresetLibrary: React.FC<Props> = ({ open, onClose, communityPresets
               className="flex-1 min-w-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
             />
           </label>
-          <div role="tablist" aria-label="Styles" className="flex gap-1.5 overflow-x-auto pb-2 studio-scroll">
+          <div role="tablist" aria-label="Styles" className="flex gap-1.5 overflow-x-auto pb-2 no-scrollbar">
             {[{ id: 'all', label: 'All styles' }, ...ANIMATION_STYLES.map((s) => ({ id: s.id as string, label: s.label }))].map((s) => {
               const n = s.id === 'all' ? communityPresets.length : counts.get(s.id) ?? 0;
               const on = styleId === s.id;
@@ -87,7 +88,7 @@ export const PresetLibrary: React.FC<Props> = ({ open, onClose, communityPresets
                   aria-selected={on}
                   onClick={() => setStyleId(s.id)}
                   className={`shrink-0 h-8 px-3 rounded-full text-xs font-medium border transition-colors ${
-                    on ? 'bg-[var(--accent)] text-[var(--accent-ink)] border-transparent' : 'bg-[var(--bg-input)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                    on ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)] border-transparent' : 'bg-[var(--bg-input)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                   } ${n === 0 && !on ? 'opacity-60' : ''}`}
                 >
                   {s.label} <span className="opacity-70">({n})</span>
@@ -114,7 +115,7 @@ export const PresetLibrary: React.FC<Props> = ({ open, onClose, communityPresets
                 const mine = isCommunityOwner(p, currentUid);
                 const busy = busyId === p.id;
                 return (
-                  <div key={p.id} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] overflow-hidden flex flex-col" data-testid="library-card">
+                  <div key={p.id} className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)] shadow-[var(--hl)] hover:border-[var(--border-strong)] transition-colors overflow-hidden flex flex-col" data-testid="library-card">
                     <button type="button" onClick={() => onUse(p)} className="h-24 flex items-center justify-center px-3" style={{ background: bg }} title={`Use "${p.name}"`}>
                       <span className="text-lg font-bold truncate max-w-full" style={{ color: fg }}>
                         {p.name}
@@ -132,7 +133,7 @@ export const PresetLibrary: React.FC<Props> = ({ open, onClose, communityPresets
                             onUse(p);
                             onClose();
                           }}
-                          className="flex-1 h-8 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-medium"
+                          className="ui-btn ui-btn-primary ui-btn-pill flex-1 !h-9 !text-xs"
                         >
                           Use
                         </button>
@@ -141,7 +142,7 @@ export const PresetLibrary: React.FC<Props> = ({ open, onClose, communityPresets
                             type="button"
                             disabled={busy}
                             onClick={() => void onSaveCopy(p)}
-                            className="h-8 px-2.5 rounded-md border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] inline-flex items-center gap-1 disabled:opacity-40"
+                            className="ui-btn ui-btn-secondary ui-btn-pill !h-9 !text-xs"
                           >
                             <Copy className="w-3.5 h-3.5" /> Save copy
                           </button>
@@ -155,7 +156,7 @@ export const PresetLibrary: React.FC<Props> = ({ open, onClose, communityPresets
                                 await onRemove(p.id);
                                 setConfirm(null);
                               }}
-                              className="h-8 px-2.5 rounded-md bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-xs font-medium text-[var(--danger)]"
+                              className="ui-btn ui-btn-danger ui-btn-pill !h-9 !text-xs"
                             >
                               Confirm remove
                             </button>
@@ -164,7 +165,7 @@ export const PresetLibrary: React.FC<Props> = ({ open, onClose, communityPresets
                               type="button"
                               aria-label={`Remove ${p.name} from the library`}
                               onClick={() => setConfirm(p.id)}
-                              className="h-8 px-2.5 rounded-md border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--danger)]"
+                              className="proj-act text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_12%,transparent)]"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
