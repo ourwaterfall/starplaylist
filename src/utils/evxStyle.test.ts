@@ -159,7 +159,7 @@ test('tilt: only every Nth line turns, smoothly (no jolt), to the same pose, alw
   assert.equal(evxSettings({ evx: { v: 4, tiltSide: 'alternate' } } as never).tiltSide, 'right', 'v4 saves stop alternating');
   const alt = { ...s, tiltSide: 'alternate' as const };
   assert.ok(Math.abs(evxTilt(alt, 0, 9).yaw + evxTilt(alt, 3, 9).yaw) < 1e-9, 'Alternate still available');
-  assert.ok(Math.abs(Math.abs(a.yaw) - (24 * Math.PI) / 180) < 1e-6);
+  assert.ok(Math.abs(a.yaw) >= (24 * Math.PI) / 180 - 1e-6 && Math.abs(a.yaw) <= (24 * 1.23 * Math.PI) / 180);
   const right = evxTilt({ ...s, tiltSide: 'right' }, 3, 9);
   assert.ok(right.yaw < 0 && right.roll < 0, 'right side towards you, rows rising to the right');
   // old saves move to the v4 look
@@ -210,10 +210,17 @@ test('v6: the tilt starts on the first word, is complete before the line ends, t
   assert.equal(s.bold, false);
   assert.equal(evxSettings({ evx: { v: 5, bold: true } } as never).bold, false, 'old saves move to the reference weight');
   assert.equal(evxSettings({ evx: { v: 6, bold: true } } as never).bold, true);
-  const full = Math.abs(evxTilt(s, 0, 99).yaw);
+  const turn = (Math.PI / 180) * 24; // EVX_TILT_YAW at Tilt 100
   assert.ok(Math.abs(evxTilt(s, 0, 0.1, 2).yaw) > 0, 'already turning just after the first word');
   for (const len of [1, 1.5, 2, 3, 6]) {
-    assert.ok(Math.abs(Math.abs(evxTilt(s, 0, len * 0.7, len).yaw) - full) < 1e-9, `full tilt by 70 % of a ${len} s line`);
-    assert.ok(Math.abs(Math.abs(evxTilt(s, 0, len, len).yaw) - full) < 1e-9, 'holds to the end');
+    const at = Math.abs(evxTilt(s, 0, len * 0.7, len).yaw);
+    assert.ok(at >= turn * 0.999 && at < turn * 1.15, `full tilt by 70 % of a ${len} s line`);
+    // keeps creeping the same way, slowly, to the end of the line
+    let prev = at;
+    for (let a = len * 0.7 + 0.1; a <= len; a += 0.1) {
+      const v = Math.abs(evxTilt(s, 0, a, len).yaw);
+      assert.ok(v > prev && v - prev < turn * 0.02, 'slow creep, never frozen, never back');
+      prev = v;
+    }
   }
 });

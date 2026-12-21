@@ -606,6 +606,10 @@ export const EVX_TILT_ROLL = 4.5;
 export const EVX_TILT_PITCH = 3;
 /** The turn is complete by this share of the line at the latest (then holds to the end). */
 export const EVX_TILT_FINISH = 0.7;
+/** After the turn the plane keeps creeping the same way, slowly: up to this much more (share of the tilt)… */
+export const EVX_TILT_CREEP = 0.22;
+/** …spread over this many more seconds. */
+export const EVX_TILT_CREEP_SEC = 6;
 
 /** Does lyric line `line` tilt? Every Nth line, starting with the first. */
 export function evxLineTilts(line: number, every: number): boolean {
@@ -622,7 +626,8 @@ function smoother(x: number): number {
  * The phrase plane's 3D tilt `age` s after the line's first word. Flat on lines that do not tilt. On
  * a tilted line it starts turning on the first word and eases (smootherstep: zero speed at both ends,
  * no jolt) to the full pose, finishing well before the line ends (within Tilt time and 70 % of the
- * line), then holds the full tilt until the line is over. Deterministic.
+ * line), then keeps creeping the same way, slowly (never frozen, never back), until the line is over.
+ * Deterministic.
  */
 export function evxTilt(
   s: Pick<EvxSettings, 'tilt' | 'tiltEvery' | 'tiltSec' | 'tiltSide'>,
@@ -638,7 +643,8 @@ export function evxTilt(
   const side = s.tiltSide === 'right' ? 1 : s.tiltSide === 'left' ? -1 : nth % 2 === 0 ? 1 : -1;
   const len = Number.isFinite(lineSec) && lineSec > 0 ? lineSec : Infinity;
   const sec = Math.max(0.25, Math.min(Math.max(0.3, s.tiltSec), len * EVX_TILT_FINISH));
-  const e = smoother(age / sec);
+  // the main turn, then a slow creep further the same way so the held tilt never looks frozen
+  const e = smoother(age / sec) + EVX_TILT_CREEP * smoother(age / (sec + EVX_TILT_CREEP_SEC));
   const deg = (Math.PI / 180) * k * e;
   return { yaw: -side * EVX_TILT_YAW * deg, pitch: EVX_TILT_PITCH * deg, roll: -side * EVX_TILT_ROLL * deg };
 }
