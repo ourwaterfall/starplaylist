@@ -123,7 +123,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         id: 'dhanlyrics-v1',
         version: 'v1',
         description:
-          'Two colours swapping on hard cuts. Giant condensed flared-serif words drop in with a motion blur and held words play with their letters; long lines blur in word by word in a small sans and come back in CAPS when sung again; outlined pairs, a top-left stack with a sliding side panel. 34 colour combos.',
+          'A red star opens, then two colours swap on hard cuts. Giant condensed flared-serif words drop, rise and zoom in with a motion blur, and a held last word plays with its letters; lines build word by word in a small grotesk and come back in CAPS (with one-frame giant flashes) when sung again; outlined pairs with a band, a top-left stack whose side panel wipes the frame, scattered words, fade to black. Every effect has its own settings. 34 colour combos.',
         tags: ['giant words', 'two colour', 'serif', 'motion blur'],
       },
     ],
