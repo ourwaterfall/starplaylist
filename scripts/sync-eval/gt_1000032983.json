@@ -1,0 +1,686 @@
+{
+ "clip": "1000032983-dcfff7a9de7b",
+ "song": "Rihanna - Please Don't Stop the Music (pre-chorus/chorus, app export 1920x1080)",
+ "source": "LRCLIB line text (track 4146576, lines 21-26; clip = song 74.5 s onward at 1.0x, offset fitted from 4 confident lines) aligned with torchaudio MMS_FA on a Demucs vocal stem, each line constrained to its LRC window. Dense backing chant makes this the lowest-confidence clip: words with align score < 0.05, squeezed, overlapping the previous word, or cut by the clip end are not scored. Placeholder text + sha1 hash as above.",
+ "textEncoding": "placeholder",
+ "lrc": [
+  {
+   "time": 66.25,
+   "text": "la za va lo do busi"
+  },
+  {
+   "time": 67.81,
+   "text": "ki ra po duri ku ba zi bi tubu vilo"
+  },
+  {
+   "time": 71.28,
+   "text": "pa li gibo ba na"
+  },
+  {
+   "time": 74.24,
+   "text": "za la ba vodi pu"
+  },
+  {
+   "time": 75.89,
+   "text": "po sa ni sa pi do pi ri ra po mo do mo"
+  },
+  {
+   "time": 79.53999999999999,
+   "text": "la digo mi ru mivi va kuba kiro ba vodi so la ba pu"
+  },
+  {
+   "time": 82.99,
+   "text": "la za vo voba ba ro ba mu ru lu go"
+  },
+  {
+   "time": 89.81,
+   "text": "va ku duri do ba"
+  },
+  {
+   "time": 92.27000000000001,
+   "text": "ma va mi ba ma va mi ba vodi"
+  },
+  {
+   "time": 94.96000000000001,
+   "text": "la digo mi ru mivi va kuba kiro ba vodi so la ba pu"
+  },
+  {
+   "time": 101.67,
+   "text": "la za vo voba ba ro ba mu ru lu go"
+  },
+  {
+   "time": 105.92,
+   "text": "va ku duri do ba"
+  },
+  {
+   "time": 108.25999999999999,
+   "text": "ma va mi ba ma va mi ba ma va mi ba vodi"
+  }
+ ],
+ "lines": [
+  {
+   "text": "po sa ni sa pi do pi ri ra po mo do mo",
+   "words": [
+    {
+     "text": "po",
+     "hash": "8d3bbb6abf",
+     "syllables": 1,
+     "start": 1.421,
+     "end": 1.761,
+     "reliable": true,
+     "alignScore": 0.413
+    },
+    {
+     "text": "sa",
+     "hash": "9621a244a4",
+     "syllables": 1,
+     "start": 1.821,
+     "end": 1.961,
+     "reliable": true,
+     "alignScore": 0.293
+    },
+    {
+     "text": "ni",
+     "hash": "af10ef20dd",
+     "syllables": 1,
+     "start": 2.021,
+     "end": 2.101,
+     "reliable": true,
+     "alignScore": 0.154
+    },
+    {
+     "text": "sa",
+     "hash": "9621a244a4",
+     "syllables": 1,
+     "start": 2.141,
+     "end": 2.582,
+     "reliable": true,
+     "alignScore": 0.542
+    },
+    {
+     "text": "pi",
+     "hash": "be3ee18195",
+     "syllables": 1,
+     "start": 2.642,
+     "end": 2.842,
+     "reliable": true,
+     "alignScore": 0.208
+    },
+    {
+     "text": "do",
+     "hash": "4374aaee24",
+     "syllables": 1,
+     "start": 2.882,
+     "end": 2.962,
+     "reliable": true,
+     "alignScore": 0.393
+    },
+    {
+     "text": "pi",
+     "hash": "be3ee18195",
+     "syllables": 1,
+     "start": 3.102,
+     "end": 3.382,
+     "reliable": true,
+     "alignScore": 0.304
+    },
+    {
+     "text": "ri",
+     "hash": "cffa50a32c",
+     "syllables": 1,
+     "start": 3.442,
+     "end": 3.562,
+     "reliable": true,
+     "alignScore": 0.179
+    },
+    {
+     "text": "ra",
+     "hash": "c9bc849a96",
+     "syllables": 1,
+     "start": 3.623,
+     "end": 3.843,
+     "reliable": true,
+     "alignScore": 0.548
+    },
+    {
+     "text": "po",
+     "hash": "8d3bbb6abf",
+     "syllables": 1,
+     "start": 3.903,
+     "end": 4.043,
+     "reliable": true,
+     "alignScore": 0.206
+    },
+    {
+     "text": "mo",
+     "hash": "49dc1cb094",
+     "syllables": 1,
+     "start": 4.083,
+     "end": 4.343,
+     "reliable": true,
+     "alignScore": 0.366
+    },
+    {
+     "text": "do",
+     "hash": "4374aaee24",
+     "syllables": 1,
+     "start": 4.383,
+     "end": 4.463,
+     "reliable": true,
+     "alignScore": 0.27
+    },
+    {
+     "text": "mo",
+     "hash": "49dc1cb094",
+     "syllables": 1,
+     "start": 4.583,
+     "end": 4.903,
+     "reliable": true,
+     "alignScore": 0.112
+    }
+   ]
+  },
+  {
+   "text": "la digo mi ru mivi va kuba kiro ba vodi so la ba pu",
+   "words": [
+    {
+     "text": "la",
+     "hash": "042dc4512f",
+     "syllables": 1,
+     "start": 4.883,
+     "end": 4.903,
+     "reliable": false,
+     "alignScore": 0.102
+    },
+    {
+     "text": "digo",
+     "hash": "38ed7d5bcd",
+     "syllables": 2,
+     "start": 5.464,
+     "end": 5.924,
+     "reliable": false,
+     "alignScore": 0.042
+    },
+    {
+     "text": "mi",
+     "hash": "53bd7d992e",
+     "syllables": 1,
+     "start": 6.044,
+     "end": 6.465,
+     "reliable": false,
+     "alignScore": 0.024
+    },
+    {
+     "text": "ru",
+     "hash": "8af56de682",
+     "syllables": 1,
+     "start": 6.505,
+     "end": 6.585,
+     "reliable": false,
+     "alignScore": 0.018
+    },
+    {
+     "text": "mivi",
+     "hash": "f416d44c60",
+     "syllables": 2,
+     "start": 6.745,
+     "end": 6.965,
+     "reliable": false,
+     "alignScore": 0.017
+    },
+    {
+     "text": "va",
+     "hash": "062ef401ea",
+     "syllables": 1,
+     "start": 7.045,
+     "end": 7.525,
+     "reliable": true,
+     "alignScore": 0.089
+    },
+    {
+     "text": "kuba",
+     "hash": "cdecabe152",
+     "syllables": 2,
+     "start": 7.525,
+     "end": 7.665,
+     "reliable": false,
+     "alignScore": 0.011
+    },
+    {
+     "text": "kiro",
+     "hash": "a379c85f8c",
+     "syllables": 2,
+     "start": 7.665,
+     "end": 7.745,
+     "reliable": false,
+     "alignScore": 0.005
+    },
+    {
+     "text": "ba",
+     "hash": "bbccdf2efb",
+     "syllables": 1,
+     "start": 7.745,
+     "end": 7.845,
+     "reliable": false,
+     "alignScore": 0.04
+    },
+    {
+     "text": "vodi",
+     "hash": "3a01be1724",
+     "syllables": 2,
+     "start": 7.865,
+     "end": 8.046,
+     "reliable": true,
+     "alignScore": 0.076
+    },
+    {
+     "text": "so",
+     "hash": "10099878e7",
+     "syllables": 1,
+     "start": 8.046,
+     "end": 8.086,
+     "reliable": false,
+     "alignScore": 0.002
+    },
+    {
+     "text": "la",
+     "hash": "0262f9bb6e",
+     "syllables": 1,
+     "start": 8.086,
+     "end": 8.286,
+     "reliable": true,
+     "alignScore": 0.126
+    },
+    {
+     "text": "ba",
+     "hash": "6c5522ca8a",
+     "syllables": 1,
+     "start": 8.326,
+     "end": 8.446,
+     "reliable": true,
+     "alignScore": 0.05
+    },
+    {
+     "text": "pu",
+     "hash": "516626bf8a",
+     "syllables": 1,
+     "start": 8.506,
+     "end": 8.646,
+     "reliable": false,
+     "alignScore": 0.008
+    }
+   ]
+  },
+  {
+   "text": "la za vo voba ba ro ba mu ru lu go",
+   "words": [
+    {
+     "text": "la",
+     "hash": "042dc4512f",
+     "syllables": 1,
+     "start": 8.326,
+     "end": 8.346,
+     "reliable": false,
+     "alignScore": 0.049
+    },
+    {
+     "text": "za",
+     "hash": "d95b79cfc9",
+     "syllables": 1,
+     "start": 8.506,
+     "end": 9.787,
+     "reliable": true,
+     "alignScore": 0.282
+    },
+    {
+     "text": "vo",
+     "hash": "5bac399344",
+     "syllables": 1,
+     "start": 9.967,
+     "end": 10.928,
+     "reliable": true,
+     "alignScore": 0.063
+    },
+    {
+     "text": "voba",
+     "hash": "106f0aba1b",
+     "syllables": 2,
+     "start": 11.008,
+     "end": 12.569,
+     "reliable": true,
+     "alignScore": 0.321
+    },
+    {
+     "text": "ba",
+     "hash": "6c5522ca8a",
+     "syllables": 1,
+     "start": 12.749,
+     "end": 13.429,
+     "reliable": true,
+     "alignScore": 0.265
+    },
+    {
+     "text": "ro",
+     "hash": "c4eb7d7fea",
+     "syllables": 1,
+     "start": 13.93,
+     "end": 14.17,
+     "reliable": true,
+     "alignScore": 0.171
+    },
+    {
+     "text": "ba",
+     "hash": "bbccdf2efb",
+     "syllables": 1,
+     "start": 14.17,
+     "end": 14.27,
+     "reliable": true,
+     "alignScore": 0.105
+    },
+    {
+     "text": "mu",
+     "hash": "ed36cbf2c9",
+     "syllables": 1,
+     "start": 14.41,
+     "end": 14.59,
+     "reliable": true,
+     "alignScore": 0.367
+    },
+    {
+     "text": "ru",
+     "hash": "8af56de682",
+     "syllables": 1,
+     "start": 14.67,
+     "end": 14.79,
+     "reliable": true,
+     "alignScore": 0.265
+    },
+    {
+     "text": "lu",
+     "hash": "eadcd9bd2a",
+     "syllables": 1,
+     "start": 14.85,
+     "end": 14.99,
+     "reliable": true,
+     "alignScore": 0.051
+    },
+    {
+     "text": "go",
+     "hash": "c2543fff3b",
+     "syllables": 1,
+     "start": 15.171,
+     "end": 15.391,
+     "reliable": false,
+     "alignScore": 0.025
+    }
+   ]
+  },
+  {
+   "text": "va ku duri do ba",
+   "words": [
+    {
+     "text": "va",
+     "hash": "1264bdfe5f",
+     "syllables": 1,
+     "start": 15.371,
+     "end": 16.131,
+     "reliable": true,
+     "alignScore": 0.106
+    },
+    {
+     "text": "ku",
+     "hash": "db3d405b10",
+     "syllables": 1,
+     "start": 16.191,
+     "end": 16.331,
+     "reliable": true,
+     "alignScore": 0.399
+    },
+    {
+     "text": "duri",
+     "hash": "53655c80e6",
+     "syllables": 2,
+     "start": 16.411,
+     "end": 16.752,
+     "reliable": true,
+     "alignScore": 0.137
+    },
+    {
+     "text": "do",
+     "hash": "4374aaee24",
+     "syllables": 1,
+     "start": 16.812,
+     "end": 16.952,
+     "reliable": true,
+     "alignScore": 0.079
+    },
+    {
+     "text": "ba",
+     "hash": "6c5522ca8a",
+     "syllables": 1,
+     "start": 17.432,
+     "end": 17.872,
+     "reliable": false,
+     "alignScore": 0.01
+    }
+   ]
+  },
+  {
+   "text": "ma va mi ba ma va mi ba vodi",
+   "words": [
+    {
+     "text": "ma",
+     "hash": "cae355b615",
+     "syllables": 1,
+     "start": 17.532,
+     "end": 18.113,
+     "reliable": true,
+     "alignScore": 0.107
+    },
+    {
+     "text": "va",
+     "hash": "b0d1d894a4",
+     "syllables": 1,
+     "start": 18.113,
+     "end": 18.253,
+     "reliable": true,
+     "alignScore": 0.088
+    },
+    {
+     "text": "mi",
+     "hash": "1b480158e1",
+     "syllables": 1,
+     "start": 18.293,
+     "end": 18.493,
+     "reliable": true,
+     "alignScore": 0.115
+    },
+    {
+     "text": "ba",
+     "hash": "bbccdf2efb",
+     "syllables": 1,
+     "start": 18.553,
+     "end": 18.633,
+     "reliable": true,
+     "alignScore": 0.07
+    },
+    {
+     "text": "ma",
+     "hash": "cae355b615",
+     "syllables": 1,
+     "start": 18.733,
+     "end": 19.073,
+     "reliable": true,
+     "alignScore": 0.258
+    },
+    {
+     "text": "va",
+     "hash": "b0d1d894a4",
+     "syllables": 1,
+     "start": 19.073,
+     "end": 19.233,
+     "reliable": true,
+     "alignScore": 0.067
+    },
+    {
+     "text": "mi",
+     "hash": "1b480158e1",
+     "syllables": 1,
+     "start": 19.253,
+     "end": 19.454,
+     "reliable": true,
+     "alignScore": 0.219
+    },
+    {
+     "text": "ba",
+     "hash": "bbccdf2efb",
+     "syllables": 1,
+     "start": 19.534,
+     "end": 19.594,
+     "reliable": true,
+     "alignScore": 0.152
+    },
+    {
+     "text": "vodi",
+     "hash": "3a01be1724",
+     "syllables": 2,
+     "start": 19.774,
+     "end": 20.494,
+     "reliable": true,
+     "alignScore": 0.396
+    }
+   ]
+  },
+  {
+   "text": "la digo mi ru mivi va kuba kiro ba vodi so la ba pu",
+   "words": [
+    {
+     "text": "la",
+     "hash": "042dc4512f",
+     "syllables": 1,
+     "start": 20.054,
+     "end": 20.074,
+     "reliable": false,
+     "alignScore": 0.001
+    },
+    {
+     "text": "digo",
+     "hash": "38ed7d5bcd",
+     "syllables": 2,
+     "start": 20.074,
+     "end": 20.234,
+     "reliable": false,
+     "alignScore": 0.028
+    },
+    {
+     "text": "mi",
+     "hash": "53bd7d992e",
+     "syllables": 1,
+     "start": 20.234,
+     "end": 20.694,
+     "reliable": true,
+     "alignScore": 0.107
+    },
+    {
+     "text": "ru",
+     "hash": "8af56de682",
+     "syllables": 1,
+     "start": 20.734,
+     "end": 21.015,
+     "reliable": false,
+     "alignScore": 0.009
+    },
+    {
+     "text": "mivi",
+     "hash": "f416d44c60",
+     "syllables": 2,
+     "start": 21.015,
+     "end": 21.175,
+     "reliable": false,
+     "alignScore": 0.034
+    },
+    {
+     "text": "va",
+     "hash": "062ef401ea",
+     "syllables": 1,
+     "start": 21.175,
+     "end": 21.275,
+     "reliable": false,
+     "alignScore": 0.005
+    },
+    {
+     "text": "kuba",
+     "hash": "cdecabe152",
+     "syllables": 2,
+     "start": 21.275,
+     "end": 21.475,
+     "reliable": false,
+     "alignScore": 0.039
+    },
+    {
+     "text": "kiro",
+     "hash": "a379c85f8c",
+     "syllables": 2,
+     "start": 21.475,
+     "end": 21.595,
+     "reliable": true,
+     "alignScore": 0.127
+    },
+    {
+     "text": "ba",
+     "hash": "bbccdf2efb",
+     "syllables": 1,
+     "start": 21.715,
+     "end": 21.855,
+     "reliable": true,
+     "alignScore": 0.308
+    },
+    {
+     "text": "vodi",
+     "hash": "3a01be1724",
+     "syllables": 2,
+     "start": 21.855,
+     "end": 22.095,
+     "reliable": false,
+     "alignScore": 0.033
+    },
+    {
+     "text": "so",
+     "hash": "10099878e7",
+     "syllables": 1,
+     "start": 22.135,
+     "end": 22.195,
+     "reliable": false,
+     "alignScore": 0.006
+    },
+    {
+     "text": "la",
+     "hash": "0262f9bb6e",
+     "syllables": 1,
+     "start": 22.215,
+     "end": 22.456,
+     "reliable": false,
+     "alignScore": 0.004
+    },
+    {
+     "text": "ba",
+     "hash": "6c5522ca8a",
+     "syllables": 1,
+     "start": 22.516,
+     "end": 22.556,
+     "reliable": false,
+     "alignScore": 0.003
+    },
+    {
+     "text": "pu",
+     "hash": "516626bf8a",
+     "syllables": 1,
+     "start": 22.596,
+     "end": 22.896,
+     "reliable": false,
+     "alignScore": 0.009
+    }
+   ]
+  }
+ ]
+}

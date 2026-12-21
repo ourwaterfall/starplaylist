@@ -11,6 +11,10 @@
  *   old  – the app's previous pipeline (normalizeLyricLines + snapLinesToAudioOnsets)
  *   new  – this branch's default: repairAlignedLines (+ LRCLIB anchors when found), audio snap OFF
  *   snap – new + the experimental vocal-onset snap (refineLinesWithAudio, shipped off by default)
+ *
+ * Realistic blocks (dropWords, tempo) score the whole finalize pipeline on word RECALL (share of
+ * the real words present) as well as word-start error; see README. A clip without its WAV is
+ * still scored (no audio-snap / voiced-guard then).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +23,9 @@ import { normalizeLyricLines, snapLinesToAudioOnsets } from '../../src/utils/lyr
 import { analyzeAudioEnergyHints } from '../../src/utils/audioExtract.ts';
 import { analyzeVocalOnsets, refineLinesWithAudio } from '../../src/utils/audioRefine.ts';
 import { repairAlignedLines, applyLrcAnchors, fitLrcToClip, type LrcEntry, type SyncLine } from '../../src/utils/syncCore.ts';
+import { alignTokenSequences, tokenSimilarity } from '../../src/utils/lyricReconcile.ts';
+import { finalizeSyncedLines } from '../../src/utils/syncPipeline.ts';
+import type { VocalAnalysis } from '../../src/utils/audioRefine.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const audioDir = process.argv[2];
@@ -32,7 +39,7 @@ if (!audioDir) {
 
 interface GtWord { text: string; start: number; end?: number; reliable: boolean }
 interface GtLine { text: string; words: GtWord[] }
-interface Gt { clip: string; song: string; source: string; lines: GtLine[]; onscreenRevealEvents?: number[] }
+interface Gt { clip: string; song: string; source: string; lines: GtLine[]; onscreenRevealEvents?: number[]; lrc?: LrcEntry[] }
 
 function readWav(file: string): { samples: Float32Array; sampleRate: number } {
   const buf = fs.readFileSync(file);
@@ -146,6 +153,30 @@ const stat = (errs: number[]) => {
   };
 };
 
+/**
+ * Token-aligned scoring (lines may be re-split by the pipeline): every GT word is looked up in the
+ * output in order. Recall = GT words present / GT words. Start errors over reliable matched words.
+ */
+function scoreByTokens(gt: Gt, lines: SyncLine[], kept?: Set<number>): { errs: number[]; keptErrs: number[]; recall: number } {
+  const g = gt.lines.flatMap((l) => l.words);
+  const o = lines.flatMap((l) => l.words);
+  const { ops } = alignTokenSequences(o.map((w) => w.text), g.map((w) => w.text));
+  const errs: number[] = [];
+  const keptErrs: number[] = [];
+  let found = 0;
+  for (const op of ops) {
+    if (op.a < 0 || op.r < 0) continue;
+    if (tokenSimilarity(o[op.a].text, g[op.r].text) <= 0) continue;
+    found++;
+    if (!g[op.r].reliable) continue;
+    const e = Math.abs(o[op.a].start - g[op.r].start);
+    errs.push(e);
+    if (!kept || kept.has(op.r)) keptErrs.push(e);
+  }
+  return { errs, keptErrs, recall: found / Math.max(1, g.length) };
+}
+const recallTotals: Record<string, Record<string, number[]>> = {};
+
 const gts: Gt[] = fs.readdirSync(here).filter((f) => /^gt_.*\.json$/.test(f)).map((f) => JSON.parse(fs.readFileSync(path.join(here, f), 'utf8')));
 const SEEDS = 25;
 const scenarios: Scenario[] = ['clean', 'jitter300', 'drift', 'even', 'combined'];
@@ -154,14 +185,15 @@ const totals: Record<string, Record<string, number[]>> = {};
 
 for (const gt of gts) {
   const wavPath = path.join(audioDir, `${gt.clip}.wav`);
-  if (!fs.existsSync(wavPath)) {
-    console.warn(`skip ${gt.clip}: no ${wavPath}`);
-    continue;
-  }
-  const { samples, sampleRate } = readWav(wavPath);
+  const hasWav = fs.existsSync(wavPath);
+  if (!hasWav) console.warn(`${gt.clip}: no ${wavPath} - audio-snap column skipped (timing/recall still scored)`);
+  const lastGt = gt.lines[gt.lines.length - 1].words;
+  const { samples, sampleRate } = hasWav
+    ? readWav(wavPath)
+    : { samples: new Float32Array(Math.ceil(16000 * (lastGt[lastGt.length - 1].start + 2))), sampleRate: 16000 };
   const dur = samples.length / sampleRate;
   const t0 = performance.now();
-  const analysis = analyzeVocalOnsets(samples, sampleRate);
+  const analysis: VocalAnalysis = analyzeVocalOnsets(samples, sampleRate);
   const analysisMs = performance.now() - t0;
   const fakeBuffer = { sampleRate, numberOfChannels: 1, duration: dur, length: samples.length, getChannelData: () => samples } as unknown as AudioBuffer;
   const oldHints = analyzeAudioEnergyHints(fakeBuffer);
@@ -248,6 +280,90 @@ for (const gt of gts) {
     totals.lrcAnchors ??= { jitterOnly: [], anchored: [], anchoredRefined: [] };
     for (const k of Object.keys(acc)) totals.lrcAnchors[k].push(...acc[k]);
   }
+  // Realistic AI failures seen in the app's exports, scored on word RECALL and word-start error:
+  //   dropWords – the AI skips ~15 % of words and one whole line (repeats / short words), ±150 ms
+  //   tempo     – the AI times the lyrics at the ORIGINAL song's tempo on a sped-up upload (what the
+  //               Diamonds export shows); the AI reports the speed it hears (speed hint)
+  // The reference lyrics are the song's LRC: real LRCLIB times for clips that carry them (gt.lrc),
+  // else the GT lines with human-like starts (±50 ms) placed 47.3 s into a full song.
+  for (const sc of ['dropWords', 'tempo'] as const) {
+    const acc: Record<string, number[]> = { old: [], new: [], oldRecall: [], newRecall: [], rawRecall: [], raw: [], newKept: [] };
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const r = rng(seed * 101 + sc.length);
+      const realLrc = gt.lrc && gt.lrc.length > 0;
+      // A real LRC at the clip's own speed has no tempo error to simulate.
+      if (sc === 'tempo' && realLrc && !gt.song.includes('Diamonds')) break;
+      const speed = sc === 'tempo' ? (realLrc && gt.song.includes('Diamonds') ? 1 : 1.25) : 1;
+      // LRC entries on the ORIGINAL song's timeline.
+      let entries: LrcEntry[];
+      if (realLrc) entries = gt.lrc!.map((e) => ({ ...e }));
+      else {
+        entries = [{ time: 20, text: 'some earlier verse line here' }];
+        gt.lines.forEach((ln) => entries.push({ time: 47.3 + ln.words[0].start * speed + U(r, 0.05), text: ln.text }));
+        entries.push({ time: 47.3 + (lastGt[lastGt.length - 1].start + 3) * speed, text: 'a later line' });
+      }
+      // Where the AI puts each word: GT (+ tempo error) + jitter.
+      const firstStart = gt.lines[0].words[0].start;
+      // Diamonds is really 1.27x faster than its LRC: the AI following the original tempo stretches
+      // the clip by that factor; the synthetic clips get a 1.25x upload.
+      const tempoStretch = sc !== 'tempo' ? 1 : realLrc && gt.song.includes('Diamonds') ? 1.27 : 1.25;
+      const aiTime = (t: number) => firstStart + (t - firstStart) * tempoStretch + U(r, 0.15);
+      const keptIdx = new Set<number>();
+      let gi = 0;
+      const dropLine = sc === 'dropWords' ? (gt.lines.length > 2 ? 1 + Math.floor(r() * (gt.lines.length - 1)) : -1) : -1;
+      const noisy = gt.lines
+        .map((ln, li) => {
+          const base = gi;
+          gi += ln.words.length;
+          if (li === dropLine) return null;
+          const kept = ln.words.filter((_, wi) => {
+            const keep = sc !== 'dropWords' || wi === 0 || r() > 0.15;
+            if (keep) keptIdx.add(base + wi);
+            return keep;
+          });
+          const words = kept.map((w, i) => {
+            const st = Math.max(0, aiTime(w.start));
+            return { text: w.text, start: st, end: 0, i };
+          });
+          words.forEach((w, i) => (w.end = i < words.length - 1 ? Math.max(w.start + 0.05, words[i + 1].start - 0.02) : w.start + 0.35));
+          return { text: words.map((w) => w.text).join(' '), start: words[0].start, end: words[words.length - 1].end, words };
+        })
+        .filter(Boolean);
+      const lrcText = entries.map((e) => `[${String(Math.floor(e.time / 60)).padStart(2, '0')}:${(e.time % 60).toFixed(2).padStart(5, '0')}] ${e.text}`).join('\n');
+      const raw = repairAlignedLines(noisy, dur).lines;
+      const oldF = finalizeSyncedLines({ rawLines: noisy, durationSec: dur, lrclib: { syncedLyrics: lrcText }, reconcile: false });
+      const realSpeed = realLrc && gt.song.includes('Diamonds') ? 1.27 : speed === 1 ? 1 : 1.25;
+      const newF = finalizeSyncedLines({
+        rawLines: noisy,
+        durationSec: dur,
+        lrclib: { syncedLyrics: lrcText },
+        speedHint: sc === 'tempo' ? realSpeed : null,
+        analysis: hasWav ? analysis : null,
+      });
+      for (const [k, ls] of [['raw', raw], ['old', oldF.lines], ['new', newF.lines]] as const) {
+        const sc2 = scoreByTokens(gt, ls as SyncLine[], keptIdx);
+        acc[k].push(...sc2.errs);
+        if (k === 'new') acc.newKept.push(...sc2.keptErrs);
+        acc[`${k}Recall`].push(sc2.recall);
+      }
+    }
+    const mean = (xs: number[]) => Math.round((xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length)) * 1000) / 10;
+    clipRes[sc] = {
+      rawAI: { ...stat(acc.raw), recall: mean(acc.rawRecall) },
+      oldPipeline: { ...stat(acc.old), recall: mean(acc.oldRecall) },
+      newPipeline: { ...stat(acc.new), recall: mean(acc.newRecall) },
+      newOnWordsTheAIHad: stat(acc.newKept),
+    };
+    totals[`real_${sc}`] ??= { rawAI: [], oldPipeline: [], newPipeline: [], newOnWordsTheAIHad: [] };
+    totals[`real_${sc}`].newOnWordsTheAIHad.push(...acc.newKept);
+    totals[`real_${sc}`].rawAI.push(...acc.raw);
+    totals[`real_${sc}`].oldPipeline.push(...acc.old);
+    totals[`real_${sc}`].newPipeline.push(...acc.new);
+    recallTotals[sc] ??= { rawAI: [], oldPipeline: [], newPipeline: [] };
+    recallTotals[sc].rawAI.push(...acc.rawRecall);
+    recallTotals[sc].oldPipeline.push(...acc.oldRecall);
+    recallTotals[sc].newPipeline.push(...acc.newRecall);
+  }
   results[gt.clip] = clipRes;
 }
 
@@ -257,15 +373,29 @@ for (const [sc, v] of Object.entries(totals)) {
   for (const [k, errs] of Object.entries(v)) overall[sc][k] = stat(errs);
 }
 results.overall = overall;
+const recallOverall: Record<string, Record<string, number>> = {};
+for (const [sc, v] of Object.entries(recallTotals)) {
+  recallOverall[sc] = {};
+  for (const [k, xs] of Object.entries(v)) recallOverall[sc][k] = Math.round((xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length)) * 1000) / 10;
+}
+results.recallOverall = recallOverall;
 
 const fmt = (s: ReturnType<typeof stat>) => `${String(s.maeMs).padStart(4)} ms MAE  ${String(s.within100).padStart(3)}% ≤100ms`;
 for (const [clip, res] of Object.entries(results)) {
   if (quiet && clip !== 'overall') continue;
+  if (clip === 'recallOverall') {
+    console.log(`\n=== word recall (share of real words present), all clips\n${JSON.stringify(res)}`);
+    continue;
+  }
   console.log(`\n=== ${clip}`);
   for (const [k, v] of Object.entries(res as Record<string, unknown>)) {
     if (v && typeof v === 'object' && 'raw' in (v as object)) {
       const o = v as Record<string, ReturnType<typeof stat>>;
       console.log(`${k.padEnd(18)} raw ${fmt(o.raw)} | old ${fmt(o.old)} | new ${fmt(o.new)} | +snap ${fmt(o.snap)}`);
+    } else if (v && typeof v === 'object' && 'newPipeline' in (v as object)) {
+      const o = v as Record<string, ReturnType<typeof stat> & { recall?: number }>;
+      const f2 = (x: ReturnType<typeof stat> & { recall?: number }) => `${fmt(x)}${x.recall !== undefined ? `  recall ${x.recall}%` : ''}`;
+      console.log(`${k.padEnd(18)} AI ${f2(o.rawAI)} | old ${f2(o.oldPipeline)} | new ${f2(o.newPipeline)}`);
     } else if (v && typeof v === 'object' && 'anchored' in (v as object)) {
       const o = v as Record<string, ReturnType<typeof stat>>;
       console.log(`${k.padEnd(18)} jitter ${fmt(o.jitterOnly)} | +LRC anchors ${fmt(o.anchored)} | +anchors+audio ${fmt(o.anchoredRefined)}`);

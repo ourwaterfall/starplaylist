@@ -787,22 +787,58 @@ export function fitLrcToClip(
 }
 
 /**
+ * The tempo the AI's own line times follow against the LRC (least-squares slope of AI line start
+ * vs matched LRC time), or null when fewer than 2 matched lines span 3 s.
+ */
+export function impliedLrcScale(lines: Array<{ start: number }>, entries: LrcEntry[], lineToEntry: number[]): number | null {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  lineToEntry.forEach((e, c) => {
+    if (e >= 0 && lines[c]) {
+      xs.push(entries[e].time);
+      ys.push(lines[c].start);
+    }
+  });
+  if (xs.length < 2 || Math.max(...xs) - Math.min(...xs) < 3) return null;
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const my = ys.reduce((a, b) => a + b, 0) / ys.length;
+  const sxx = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
+  const sxy = xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0);
+  return sxx > 0 ? sxy / sxx : null;
+}
+
+/**
  * Put matched lines on their human-made LRC start, keeping the model's word rhythm inside the
  * line (shifted, and compressed only if it would run into the next LRC line).
  */
-export function applyLrcAnchors<T extends SyncLine>(lines: T[], entries: LrcEntry[], fit: LrcFit, durationSec: number): T[] {
+export function applyLrcAnchors<T extends SyncLine>(
+  lines: T[],
+  entries: LrcEntry[],
+  fit: LrcFit,
+  durationSec: number,
+  /** Multiply the AI's word rhythm inside each line (the AI timed at another tempo: fit scale / AI scale). */
+  rhythmScale = 1,
+  /**
+   * Soft anchoring: a line within `toleranceSec` of its LRC start keeps the AI's time (LRCLIB line
+   * stamps are themselves only good to a few hundred ms); further away it moves to within
+   * `toleranceSec` of the LRC start. 0 = hard anchoring (the old behaviour).
+   */
+  toleranceSec = 0
+): T[] {
   const toClip = (t: number) => fit.scale * t + fit.offset;
   const anchored = lines.map((ln, c) => {
     const e = fit.lineToEntry[c];
     if (e === undefined || e < 0 || ln.words.length === 0) return ln;
-    const anchorStart = toClip(entries[e].time);
+    const lrcStart = toClip(entries[e].time);
+    const delta = lrcStart - ln.words[0].start;
+    const anchorStart = Math.abs(delta) <= toleranceSec ? ln.words[0].start : lrcStart - Math.sign(delta) * toleranceSec;
     const nextEntry = entries[e + 1];
     const anchorNext = nextEntry ? toClip(nextEntry.time) : durationSec;
-    if (!(anchorStart >= -0.5 && anchorStart < durationSec)) return ln;
+    if (!(lrcStart >= -0.5 && lrcStart < durationSec)) return ln;
     const s0 = ln.words[0].start;
-    const span = ln.words[ln.words.length - 1].end - s0;
+    const span = (ln.words[ln.words.length - 1].end - s0) * rhythmScale;
     const room = Math.max(0.1, anchorNext - anchorStart - 0.05);
-    const k = span > room ? room / span : 1;
+    const k = (span > room ? room / span : 1) * rhythmScale;
     const words = ln.words.map((w) => ({
       ...w,
       start: r3(anchorStart + (w.start - s0) * k),
