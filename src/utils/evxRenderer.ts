@@ -1,6 +1,6 @@
 /**
  * evxlyrics v1 renderer: tight packed clusters of bold condensed words that build word by word on a
- * two-colour background flipping on phrases (and on a word inside long ones), a still camera, a plane
+ * two-colour background flipping on phrases (and on a word inside long ones), a camera that glides (or cuts) as words land, a plane
  * turned in real perspective, big blurred echoes at the edges and a vignette (no grain). Timing and layout come from evxStyle.ts (pure).
  *
  * Words are drawn as cached bitmaps blitted at sub-pixel positions (smooth motion even where canvas
@@ -28,7 +28,8 @@ import {
   evxProject,
   EVX_FOCAL,
   evxUnit,
-  evxWordIn,
+  evxWordVis,
+  evxFlickers,
   layoutEvx,
   type EvxLayout,
   type EvxSettings,
@@ -145,10 +146,11 @@ function sprite(text: string, px: number, stack: string, color: string, k: numbe
 function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: NatPhrase, t: number, s: EvxSettings, style: LyricStyleConfig, color: string, alpha: number): void {
   const stack = fontStack(style);
   const starts = p.words.map((w) => w.start);
-  const cam = evxCamera(lay, starts, t, s.camera);
+  const cam = evxCamera(lay, starts, t, s.camera, s.cameraMode, s.seed, p.line);
   const age = t - p.start;
   const scale = cam.fit * evxPush(age, s.pushIn);
-  const tilt = evxTilt(s.seed, p.line, age, s.tilt);
+  const base = evxTilt(s.seed, p.line, age, s.tilt);
+  const tilt = { yaw: base.yaw + cam.yaw, pitch: base.pitch + cam.pitch, roll: base.roll };
   const flat = tilt.yaw === 0 && tilt.pitch === 0 && tilt.roll === 0;
   const focal = EVX_FOCAL * Math.max(W, H);
   // layout px -> screen px (perspective about the frame centre)
@@ -160,13 +162,13 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
     return [W / 2 + qx, H / 2 + qy];
   };
   c.imageSmoothingEnabled = true;
-  const draw = (box: { text: string; px: number; x: number; y: number; w: number; asc: number }, start: number, weight = WEIGHT) => {
-    const k = evxWordIn(start, t, s.fadeMs);
+  const draw = (box: { text: string; px: number; x: number; y: number; w: number; asc: number }, start: number, weight = WEIGHT, flick = false) => {
+    const k = evxWordVis(start, t, s.fadeMs, flick);
     if (k <= 0.003) return;
     const sp = sprite(box.text, box.px, stack, color, scale, weight);
     if (!sp) return;
-    // a word settles from 94 % to full size about its centre while it fades in
-    const z = 0.94 + 0.06 * k;
+    // words land in place at full size (no slide / settle); only the camera moves
+    const z = 1;
     const mx = box.x + box.w / 2;
     const my = box.y - box.asc / 2;
     // sprite rect in layout px
@@ -197,7 +199,7 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
   };
   for (const box of lay.boxes) {
     const w = p.words[box.word];
-    if (w) draw(box, w.start);
+    if (w) draw(box, w.start, WEIGHT, evxFlickers(s, p.line, box.word));
   }
   if (lay.wm && lay.wmWith >= 0 && p.words[lay.wmWith]) draw(lay.wm, p.words[lay.wmWith].start, 400);
   c.globalAlpha = 1;
