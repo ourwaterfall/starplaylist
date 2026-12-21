@@ -148,8 +148,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="relative">
+          <div className="flex items-center gap-2 sm:gap-3 w-full sm:w-auto min-w-0">
+            <div className="relative flex-1 min-w-0 sm:flex-none">
               <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
@@ -157,13 +157,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search title, artist, creator"
-                className="h-9 pl-8 pr-3 w-56 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                className="ui-field !pl-8 w-full sm:!w-56"
               />
             </div>
             <button
               type="button"
               onClick={onNewImport}
-              className="h-9 px-4 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap shrink-0"
+              className="ui-btn ui-btn-primary shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               Upload audio
