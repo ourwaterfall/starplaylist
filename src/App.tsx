@@ -2,8 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
+  AudioLines,
   Check,
+  ChevronDown,
   Clapperboard,
+  Ellipsis,
+  ListVideo,
+  Pencil,
   Download,
   FolderOpen,
   Globe,
@@ -137,6 +142,8 @@ import { SettingsView } from './components/SettingsView';
 import { ExportView } from './components/ExportView';
 import { ExportQueueButton } from './components/exportQueue/ExportQueueButton';
 import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
+import { OverflowMenu } from './components/ui';
+import { exportQueue } from './utils/exportQueue/browserQueue';
 
 const LEGACY_LS_PROJECTS_KEY = 'cadence_projects_v2';
 const LEGACY_LS_PREFS_KEY = 'cadence_preferences_v2';
@@ -233,8 +240,8 @@ function loadLocalPresetCache(): SavedStylePreset[] {
 const NAV_ITEMS: Array<{ id: AppSection; label: string; Icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'studio', label: 'Studio', Icon: Clapperboard },
   { id: 'projects', label: 'Projects', Icon: FolderOpen },
-  { id: 'settings', label: 'Settings', Icon: Settings2 },
   { id: 'export', label: 'Export', Icon: Download },
+  { id: 'settings', label: 'Settings', Icon: Settings2 },
 ];
 
 /** True on desktop-width screens (Tailwind `lg`), where the studio keeps its side-by-side layout. */
@@ -270,7 +277,7 @@ const TransportTimecode: React.FC<{
   }, [currentTimeRef, subscribeTime]);
 
   return (
-    <div className="font-mono-time text-xs text-[var(--text-primary)] ml-2 tabular-nums">
+    <div className="time-readout text-[13px] font-medium text-[var(--text-primary)] ml-1.5">
       <span ref={spanRef}>{formatTimecode(currentTimeRef.current, true)}</span>
       <span className="text-[var(--text-muted)]"> / {formatTimecode(durationSec, true)}</span>
     </div>
@@ -285,6 +292,7 @@ export default function App() {
   const [preferences, setPreferences] = useState<UserPreferences>(() => loadUserLocalPrefs());
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [titleDraft, setTitleDraft] = useState<string | null>(null);
 
   // Auth, permanent presets, public songs, & cloud sync
   const [user, setUser] = useState<User | null>(null);
@@ -3332,6 +3340,29 @@ export default function App() {
     return () => ro.disconnect();
   }, [phoneStudioOpen]);
   const currentThemeMeta = THEMES.find((t) => t.id === preferences.theme) || THEMES[0];
+  const activeAspect = activeProject?.aspectRatio;
+  // memoised so the (memo) phone preview does not re-render with every App render
+  const aspectChip = useMemo(
+    () =>
+      !activeAspect ? null : (
+                      <label className="player-chip" title="Aspect ratio">
+                        {activeAspect}
+                        <ChevronDown className="w-3 h-3 opacity-80" aria-hidden="true" />
+                        <select
+                          aria-label="Aspect ratio"
+                          value={activeAspect}
+                          onChange={(e) => handleUpdateMeta({ aspectRatio: e.target.value as AspectRatio })}
+                        >
+                          {(['16:9', '4:3', '9:16', '1:1'] as AspectRatio[]).map((ratio) => (
+                            <option key={ratio} value={ratio}>
+                              {ratio}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+      ),
+    [activeAspect, handleUpdateMeta]
+  );
 
   // Studio pieces shared by the desktop (side-by-side) and phone (stacked) layouts.
   const renderInspector = (className = '') =>
@@ -3417,80 +3448,222 @@ export default function App() {
             </button>
           </div>
         )}
-        <div className="transport h-14 px-2 lg:px-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 lg:gap-4 shrink-0">
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            aria-label="Jump to start"
-            onClick={() => handleSeek(0, true)}
-            className="ui-icon-btn"
-          >
-            <SkipBack className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            aria-label={isPlaying ? 'Pause playback' : 'Play playback'}
-            onClick={() => void handleTogglePlay()}
-            className="w-10 h-10 lg:w-9 lg:h-9 rounded-full bg-[image:var(--accent-grad)] text-[var(--accent-ink)] shadow-[var(--shadow-sm)] flex items-center justify-center hover:opacity-90 active:scale-95 transition-[opacity,transform] duration-150"
-          >
-            {isPlaying ? <Pause className="w-[18px] h-[18px]" /> : <Play className="w-[18px] h-[18px] ml-0.5" />}
-          </button>
-          <TransportTimecode
-            currentTimeRef={currentTimeRef}
-            durationSec={activeProject.durationSec}
-            subscribeTime={subscribeTime}
-          />
+        {isDesktopLayout ? (
+        <div className="transport h-16 px-3 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <button type="button" aria-label="Jump to start" title="Jump to start" onClick={() => handleSeek(0, true)} className="ui-icon-btn">
+              <SkipBack className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label={isPlaying ? 'Pause playback' : 'Play playback'}
+              onClick={() => void handleTogglePlay()}
+              className="transport-play"
+            >
+              {isPlaying ? <Pause className="w-5 h-5" fill="currentColor" /> : <Play className="w-5 h-5 ml-0.5" fill="currentColor" />}
+            </button>
+            <TransportTimecode currentTimeRef={currentTimeRef} durationSec={activeProject.durationSec} subscribeTime={subscribeTime} />
+          </div>
+
+          <div className="hidden xl:flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+            <kbd className="ui-chip !h-6">Space</kbd> play
+            <kbd className="ui-chip !h-6 ml-2">M</kbd> stamp line
+            <kbd className="ui-chip !h-6 ml-2">S</kbd> split
+          </div>
+
+          <div className="flex items-center gap-2 lg:gap-3 shrink-0">
+            {renderSpeedSelect()}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
+                onClick={() => setIsMuted((m) => !m)}
+                className="ui-icon-btn"
+              >
+                {isMuted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              <input
+                type="range"
+                aria-label="Playback volume"
+                min={0}
+                max={1}
+                step={0.02}
+                value={isMuted ? 0 : volume}
+                onChange={(e) => {
+                  setIsMuted(false);
+                  setVolume(Number(e.target.value));
+                }}
+                style={{ ['--fill' as string]: `${Math.round((isMuted ? 0 : volume) * 100)}%` }}
+                className="w-24 studio-slider"
+              />
+            </div>
+          </div>
         </div>
-
-        <div className="hidden md:flex items-center gap-2 text-xs text-[var(--text-muted)]">
-          <span>Space play</span>
-          <span aria-hidden="true">·</span>
-          <span>M stamp line</span>
-          <span aria-hidden="true">·</span>
-          <span>S split</span>
-        </div>
-
-        <div className="flex items-center gap-2 lg:gap-3 shrink-0">
-          <select
-            aria-label="Playback speed"
-            value={playbackRate}
-            onChange={(e) => setPlaybackRate(Number(e.target.value))}
-            className="tb-select ui-field !w-auto font-mono-time text-[var(--text-secondary)]"
-          >
-            <option value={0.5}>0.5×</option>
-            <option value={0.75}>0.75×</option>
-            <option value={1}>1.0×</option>
-            <option value={1.25}>1.25×</option>
-            <option value={1.5}>1.5×</option>
-          </select>
-
-          <div className="flex items-center gap-1.5">
+        ) : (
+        /* Phones: undo / redo left, play centred, speed + sound right */
+        <div className="transport grid grid-cols-[1fr_auto_1fr] items-center gap-1 px-1 pb-1 pt-0.5">
+          <div className="flex items-center">
+            <button type="button" aria-label="Undo edit" title="Undo" disabled={history.length === 0} onClick={handleUndo} className="ui-icon-btn">
+              <Undo2 className="w-[18px] h-[18px]" />
+            </button>
+            <button type="button" aria-label="Redo edit" title="Redo" disabled={redoStack.length === 0} onClick={handleRedo} className="ui-icon-btn">
+              <Redo2 className="w-[18px] h-[18px]" />
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" aria-label="Jump to start" title="Jump to start" onClick={() => handleSeek(0, true)} className="ui-icon-btn">
+              <SkipBack className="w-[18px] h-[18px]" fill="currentColor" />
+            </button>
+            <button
+              type="button"
+              aria-label={isPlaying ? 'Pause playback' : 'Play playback'}
+              onClick={() => void handleTogglePlay()}
+              className="transport-play"
+            >
+              {isPlaying ? <Pause className="w-[22px] h-[22px]" fill="currentColor" /> : <Play className="w-[22px] h-[22px] ml-0.5" fill="currentColor" />}
+            </button>
             <button
               type="button"
               aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
               onClick={() => setIsMuted((m) => !m)}
               className="ui-icon-btn"
             >
-              {isMuted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              {isMuted || volume === 0 ? <VolumeX className="w-[18px] h-[18px]" /> : <Volume2 className="w-[18px] h-[18px]" />}
             </button>
-            <input
-              type="range"
-              aria-label="Playback volume"
-              min={0}
-              max={1}
-              step={0.02}
-              value={isMuted ? 0 : volume}
-              onChange={(e) => {
-                setIsMuted(false);
-                setVolume(Number(e.target.value));
-              }}
-              className="w-20 studio-slider hidden sm:block"
-            />
           </div>
+          <div className="flex items-center justify-end">{renderSpeedSelect()}</div>
         </div>
-        </div>
+        )}
       </div>
     ) : null;
+
+  const renderSpeedSelect = () => (
+    <select
+      aria-label="Playback speed"
+      value={playbackRate}
+      onChange={(e) => setPlaybackRate(Number(e.target.value))}
+      className="tb-select ui-field !w-auto !rounded-full font-mono-time text-[var(--text-secondary)]"
+    >
+      <option value={0.5}>0.5×</option>
+      <option value={0.75}>0.75×</option>
+      <option value={1}>1.0×</option>
+      <option value={1.25}>1.25×</option>
+      <option value={1.5}>1.5×</option>
+    </select>
+  );
+
+  const commitTitle = () => {
+    const next = (titleDraft ?? '').trim().slice(0, 160);
+    setTitleDraft(null);
+    if (activeProject && next && next !== activeProject.title) handleUpdateMeta({ title: next });
+  };
+
+  /** Project name: tap to rename in place (Enter / blur saves, Escape cancels). */
+  const renderProjectTitle = () =>
+    !activeProject ? null : titleDraft !== null ? (
+      <input
+        autoFocus
+        aria-label="Project name"
+        value={titleDraft}
+        maxLength={160}
+        onChange={(e) => setTitleDraft(e.target.value)}
+        onBlur={commitTitle}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commitTitle();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            setTitleDraft(null);
+          }
+        }}
+        className="title-edit-input max-w-[420px]"
+      />
+    ) : (
+      <button
+        type="button"
+        onClick={() => setTitleDraft(activeProject.title)}
+        aria-label={`Rename project ${activeProject.title}`}
+        title="Rename project"
+        className="title-edit max-w-full lg:max-w-[460px] group"
+      >
+        <span className="flex items-center gap-1.5 min-w-0">
+          <span className="truncate text-[15px] font-bold tracking-tight text-[var(--text-primary)]">{activeProject.title}</span>
+          <Pencil className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted)] opacity-70 group-hover:opacity-100" aria-hidden="true" />
+        </span>
+        <span className="flex items-center gap-1.5 min-w-0 text-[11.5px] leading-4 text-[var(--text-muted)]">
+          <span
+            aria-hidden="true"
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${syncState === 'error' ? 'bg-[var(--warning)]' : syncState === 'saving' ? 'bg-[var(--accent)] animate-pulse' : 'bg-[var(--success)]'}`}
+          />
+          <span className="truncate">
+            {activeProject.artist ? `${activeProject.artist} · ` : ''}
+            {syncLabel}
+          </span>
+        </span>
+      </button>
+    );
+
+  const renderProjectSwitcher = (className: string) => (
+    <select
+      aria-label="Switch saved project"
+      value={activeProject?.id}
+      onChange={(e) => {
+        const nextId = e.target.value;
+        setActiveProjectId(nextId);
+        const nextProj = projects.find((p) => p.id === nextId);
+        setSelectedLineId(nextProj?.lyrics[0]?.id || null);
+      }}
+      className={className}
+    >
+      {projects.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.title}
+        </option>
+      ))}
+    </select>
+  );
+
+  /** Phones: the studio's secondary actions live in one overflow menu in the app bar. */
+  const renderStudioMenu = () => (
+    <OverflowMenu label="More project actions" icon={<Ellipsis className="w-5 h-5" />}>
+      {(close) => (
+        <>
+          <button type="button" role="menuitem" className="ui-menu-item" onClick={() => { close(); void handleSaveProjectNow(); }}>
+            {justSavedFlash ? <Check /> : <Save />} {justSavedFlash ? 'Saved' : 'Save project'}
+          </button>
+          <button type="button" role="menuitem" aria-label="Import media" className="ui-menu-item" onClick={() => { close(); setImportOpen(true); }}>
+            <Upload /> Import audio or video
+          </button>
+          <button type="button" role="menuitem" aria-label="Export queue" className="ui-menu-item" onClick={() => { close(); exportQueue().togglePanel(); }}>
+            <ListVideo /> Export queue
+          </button>
+          <button type="button" role="menuitem" className="ui-menu-item" onClick={() => { close(); if (activeProject) setTitleDraft(activeProject.title); }}>
+            <Pencil /> Rename project
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            aria-label={`Switch theme (current: ${currentThemeMeta.label})`}
+            className="ui-menu-item"
+            onClick={handleCycleTheme}
+          >
+            <Palette /> <span className="flex-1">Theme</span>
+            <span className="ui-chip accent">{currentThemeMeta.label}</span>
+          </button>
+          {projects.length > 1 && (
+            <>
+              <div className="ui-menu-sep" />
+              <label className="block px-3 pt-1 pb-2">
+                <span className="ui-eyebrow block mb-1.5">Switch project</span>
+                {renderProjectSwitcher('ui-field !min-h-10 text-sm')}
+              </label>
+            </>
+          )}
+        </>
+      )}
+    </OverflowMenu>
+  );
 
   const renderTimeline = () =>
     activeProject ? (
@@ -3646,122 +3819,93 @@ export default function App() {
           />
           <video ref={backdropVideoRef} muted playsInline loop className="hidden" />
 
-          {/* Top Bar Contract: 3 clean zones separated by gap-8 */}
-          <header className="h-12 lg:h-14 px-3 sm:px-5 max-lg:pt-[env(safe-area-inset-top)] max-lg:box-content border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3 sm:gap-8 shrink-0">
-            {/* Zone 1: Single-line brand wordmark */}
+          {/* App bar: logo, (phones, studio) the project title, nav on desktop, export queue, Export */}
+          <header className="app-bar px-3 lg:px-5 max-lg:pt-[env(safe-area-inset-top)] max-lg:box-content flex items-center gap-2 lg:gap-6 shrink-0 relative z-40">
             <a
               href="#studio"
+              aria-label="Cadence: open the studio"
               onClick={(e) => {
                 e.preventDefault();
                 setSection('studio');
               }}
-              className="text-base sm:text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0"
+              className="flex items-center gap-2.5 shrink-0 rounded-lg press"
             >
-              Cadence
+              <span className="brand-mark" aria-hidden="true">
+                <AudioLines className="w-[18px] h-[18px]" strokeWidth={2.4} />
+              </span>
+              <span className={`brand-word ${phoneStudioOpen ? 'hidden' : ''}`}>Cadence</span>
             </a>
 
-            {/* Zone 2: 4 concise single-line nav links */}
-            <nav aria-label="Primary navigation" className="flex items-center gap-1 sm:gap-6 h-full min-w-0 overflow-x-auto no-scrollbar">
-              {NAV_ITEMS.map((item) => {
-                const active = section === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-current={active ? 'page' : undefined}
-                    aria-label={item.label}
-                    title={item.label}
-                    onClick={() => setSection(item.id)}
-                    className={`h-full relative min-w-[44px] justify-center px-2 sm:px-0 sm:min-w-0 text-sm font-medium transition-colors whitespace-nowrap shrink-0 inline-flex items-center ${
-                      active
-                        ? 'text-[var(--text-primary)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <item.Icon className="w-[18px] h-[18px] sm:hidden" aria-hidden="true" />
-                    <span className="hidden sm:inline">{item.label}</span>
-                    {active && (
-                      <span className="absolute bottom-0 inset-x-0 h-[2px] bg-[var(--accent)]" />
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
+            {phoneStudioOpen ? (
+              <div className="flex-1 min-w-0">{renderProjectTitle()}</div>
+            ) : isDesktopLayout ? (
+              <nav aria-label="Primary navigation" className="flex-1 flex justify-center min-w-0">
+                <div className="top-nav">
+                  {NAV_ITEMS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-current={section === item.id ? 'page' : undefined}
+                      onClick={() => setSection(item.id)}
+                    >
+                      <item.Icon className="w-4 h-4" aria-hidden="true" />
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </nav>
+            ) : (
+              <div className="flex-1" />
+            )}
 
-            {/* Zone 3: Signed-in account trigger */}
-            <div className="flex items-center shrink-0">
+            <div className="flex items-center gap-1 lg:gap-2 shrink-0">
               {/* Background export queue (reachable from every screen) */}
-              <ExportQueueButton />
-              <button
-                type="button"
-                onClick={() => setSection('settings')}
-                className="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] px-2 rounded-md hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
-                aria-label="Open account and theme settings"
-              >
-                {user.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt={user.displayName || 'Account'}
-                    referrerPolicy="no-referrer"
-                    className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)]"
-                  />
-                ) : (
-                  <span className="w-7 h-7 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold flex items-center justify-center">
-                    {(user.displayName || user.email || 'U')[0].toUpperCase()}
+              <ExportQueueButton hideWhenIdle={phoneStudioOpen} />
+              {phoneStudioOpen && activeProject && renderStudioMenu()}
+              {phoneStudioOpen && (
+                <button type="button" onClick={() => setSection('export')} aria-label="Export video" className="ui-btn ui-btn-primary btn-export ml-0.5">
+                  <Download className="w-4 h-4" strokeWidth={2.4} />
+                  Export
+                </button>
+              )}
+              {isDesktopLayout && (
+                <button
+                  type="button"
+                  onClick={() => setSection('settings')}
+                  className="flex items-center justify-center gap-2 h-10 pl-1 pr-3 rounded-full border border-[var(--card-border)] bg-[var(--bg-input)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0 press"
+                  aria-label="Open account and theme settings"
+                >
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName || 'Account'}
+                      referrerPolicy="no-referrer"
+                      className="w-8 h-8 rounded-full object-cover"
+                    />
+                  ) : (
+                    <span className="w-8 h-8 rounded-full bg-[image:var(--accent-grad)] text-[var(--accent-ink)] text-xs font-bold flex items-center justify-center">
+                      {(user.displayName || user.email || 'U')[0].toUpperCase()}
+                    </span>
+                  )}
+                  <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                    {user.displayName?.split(' ')[0] || 'Account'}
                   </span>
-                )}
-                <span className="text-xs font-medium text-[var(--text-primary)] hidden sm:inline">
-                  {user.displayName?.split(' ')[0] || 'Account'}
-                </span>
-              </button>
+                </button>
+              )}
             </div>
           </header>
 
       {/* Main content area */}
       {section === 'studio' && activeProject && (
-        <div className="flex-1 flex flex-col min-h-0">
-          {/* Studio workspace sub-toolbar */}
-          <div className="studio-toolbar h-12 px-2 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-2 sm:gap-4 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              {projects.length > 1 ? (
-                <select
-                  aria-label="Switch saved project"
-                  value={activeProject.id}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setActiveProjectId(nextId);
-                    const nextProj = projects.find((p) => p.id === nextId);
-                    setSelectedLineId(nextProj?.lyrics[0]?.id || null);
-                  }}
-                  className="ui-field !w-auto min-w-0 max-w-[150px] sm:max-w-[240px] text-sm font-medium truncate"
-                >
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.title}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <span className="text-sm font-medium text-[var(--text-primary)] truncate">
-                  {activeProject.title}
-                </span>
-              )}
-              {activeProject.artist && (
-                <>
-                  <span aria-hidden="true" className="text-[var(--text-muted)] hidden sm:inline">·</span>
-                  <span className="text-xs text-[var(--text-muted)] truncate hidden sm:inline">
-                    {activeProject.artist}
-                  </span>
-                </>
-              )}
-              <span aria-hidden="true" className="text-[var(--text-muted)] hidden md:inline">·</span>
-              <span className="text-xs text-[var(--text-muted)] whitespace-nowrap hidden md:inline">
-                {syncLabel}
-              </span>
+        <div className="flex-1 flex flex-col min-h-0 section-enter">
+          {isDesktopLayout && (
+          <div className="studio-toolbar h-14 px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-4 shrink-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              {renderProjectTitle()}
+              {projects.length > 1 && renderProjectSwitcher('ui-field !w-auto !min-h-9 max-w-[200px] text-[13px]')}
             </div>
 
-            <div className="flex items-center gap-0.5 sm:gap-2 shrink-0 min-w-0 overflow-x-auto no-scrollbar">
-              {/* Save project CTA */}
+            <div className="flex items-center gap-2 shrink-0 min-w-0">
               <button
                 type="button"
                 aria-label="Save project"
@@ -3774,23 +3918,10 @@ export default function App() {
                 ) : (
                   <Save className="w-4 h-4 text-[var(--accent)]" />
                 )}
-                <span className="hidden sm:inline">{justSavedFlash ? 'Saved' : 'Save project'}</span>
+                <span>{justSavedFlash ? 'Saved' : 'Save'}</span>
               </button>
 
-              {/* Aspect Ratio switcher (compact select on phones) */}
-              <select
-                aria-label="Aspect ratio"
-                value={activeProject.aspectRatio}
-                onChange={(e) => handleUpdateMeta({ aspectRatio: e.target.value as AspectRatio })}
-                className="sm:hidden tb-select ui-field !w-auto font-mono-time text-[var(--text-secondary)] shrink-0"
-              >
-                {(['16:9', '4:3', '9:16', '1:1'] as AspectRatio[]).map((ratio) => (
-                  <option key={ratio} value={ratio}>
-                    {ratio}
-                  </option>
-                ))}
-              </select>
-              <div className="hidden sm:flex ui-seg !p-0.5">
+              <div className="ui-seg !p-0.5 !rounded-full">
                 {(['16:9', '4:3', '9:16', '1:1'] as AspectRatio[]).map((ratio) => (
                   <button
                     key={ratio}
@@ -3798,36 +3929,22 @@ export default function App() {
                     aria-label={`Set aspect ratio ${ratio}`}
                     aria-pressed={activeProject.aspectRatio === ratio}
                     onClick={() => handleUpdateMeta({ aspectRatio: ratio })}
-                    className="!px-2 h-7 text-xs font-mono-time whitespace-nowrap shrink-0"
+                    className="!px-2.5 h-8 !rounded-full text-xs font-mono-time whitespace-nowrap shrink-0"
                   >
                     {ratio}
                   </button>
                 ))}
               </div>
 
-              {/* Undo / Redo */}
               <div className="flex items-center shrink-0">
-                <button
-                  type="button"
-                  aria-label="Undo edit"
-                  disabled={history.length === 0}
-                  onClick={handleUndo}
-                  className="tb-icon ui-icon-btn"
-                >
+                <button type="button" aria-label="Undo edit" title="Undo" disabled={history.length === 0} onClick={handleUndo} className="tb-icon ui-icon-btn">
                   <Undo2 className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  aria-label="Redo edit"
-                  disabled={redoStack.length === 0}
-                  onClick={handleRedo}
-                  className="tb-icon ui-icon-btn"
-                >
+                <button type="button" aria-label="Redo edit" title="Redo" disabled={redoStack.length === 0} onClick={handleRedo} className="tb-icon ui-icon-btn">
                   <Redo2 className="w-4 h-4" />
                 </button>
               </div>
 
-              {/* Quick theme switcher */}
               <button
                 type="button"
                 onClick={handleCycleTheme}
@@ -3836,22 +3953,20 @@ export default function App() {
                 className="tb-btn ui-btn ui-btn-ghost"
               >
                 <Palette className="w-4 h-4 text-[var(--accent)]" />
-                <span className="hidden md:inline">{currentThemeMeta.label}</span>
+                <span className="hidden xl:inline">{currentThemeMeta.label}</span>
               </button>
 
-              {/* Upload audio / video primary studio CTA */}
-              <button
-                type="button"
-                onClick={() => setImportOpen(true)}
-                aria-label="Import media"
-                title="Import media"
-                className="tb-btn ui-btn ui-btn-secondary"
-              >
+              <button type="button" onClick={() => setImportOpen(true)} aria-label="Import media" title="Import media" className="tb-btn ui-btn ui-btn-secondary">
                 <Upload className="w-4 h-4 text-[var(--accent)]" />
-                <span className="hidden sm:inline">Import media</span>
+                <span>Import</span>
+              </button>
+              <button type="button" onClick={() => setSection('export')} aria-label="Export video" className="ui-btn ui-btn-primary btn-export">
+                <Download className="w-4 h-4" strokeWidth={2.4} />
+                Export
               </button>
             </div>
           </div>
+          )}
 
           {isDesktopLayout ? (
             <>
@@ -3859,7 +3974,7 @@ export default function App() {
               <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
                 {renderInspector()}
 
-                {/* Preview Stage + Transport */}
+                {/* Preview Stage + transport dock (play, time, scrubber) */}
                 <main className="flex-1 flex flex-col min-w-0 min-h-0 bg-[radial-gradient(ellipse_at_center,var(--bg-surface)_0%,var(--bg-canvas)_75%)]">
                   <PreviewCanvas
                     project={activeProject}
@@ -3871,30 +3986,32 @@ export default function App() {
                     canvasExportRef={canvasExportRef}
                   />
 
-                  {/* Transport Bar */}
-                  {renderTransport()}
+                  <div className="player-card mx-5 mb-5 shrink-0">
+                    {renderTransport()}
+                    {renderTimeline()}
+                  </div>
                 </main>
               </div>
-
-              {/* Interactive Smooth Scrubber Timeline */}
-              {renderTimeline()}
             </>
           ) : (
-            /* Phone layout: preview + transport + scrubber on top, inspector below; the page scrolls. */
+            /* Phone layout: player card (preview + scrubber + transport) on top, inspector below; the page scrolls. */
             <div ref={phoneScrollRef} className="phone-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scroll">
-              <div ref={mobileStageRef} className="mobile-stage z-20 bg-[radial-gradient(ellipse_at_center,var(--bg-surface)_0%,var(--bg-canvas)_75%)] border-b border-[var(--border-subtle)]">
-                <PreviewCanvas
-                  compact
-                  project={activeProject}
-                  currentTimeRef={currentTimeRef}
-                  isPlaying={isPlaying}
-                  backdropVideoRef={backdropVideoRef}
-                  backdropPhotosRef={backdropPhotosRef}
-                  backdropPhotosVersion={backdropPhotosVersion}
-                  canvasExportRef={canvasExportRef}
-                />
-                {renderTransport()}
-                {renderTimeline()}
+              <div ref={mobileStageRef} className="mobile-stage z-20 px-3 pt-3 pb-2 bg-[var(--bg-canvas)]">
+                <div className="player-card p-1.5">
+                  <PreviewCanvas
+                    compact
+                    project={activeProject}
+                    currentTimeRef={currentTimeRef}
+                    isPlaying={isPlaying}
+                    backdropVideoRef={backdropVideoRef}
+                    backdropPhotosRef={backdropPhotosRef}
+                    backdropPhotosVersion={backdropPhotosVersion}
+                    canvasExportRef={canvasExportRef}
+                    overlay={aspectChip}
+                  />
+                  {renderTimeline()}
+                  {renderTransport()}
+                </div>
               </div>
               {renderInspector('border-r-0 min-h-[60dvh]')}
             </div>
@@ -3961,6 +4078,25 @@ export default function App() {
         />
       )}
 
+      {/* Phones: bottom navigation bar */}
+      {!isDesktopLayout && (
+        <nav aria-label="Primary navigation" className="bottom-nav">
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-current={section === item.id ? 'page' : undefined}
+              onClick={() => setSection(item.id)}
+            >
+              <span className="nav-pill" aria-hidden="true">
+                <item.Icon className="w-[21px] h-[21px]" />
+              </span>
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      )}
+
       {/* Upload Audio / Video-to-Audio AI Modal */}
       <ImportModal
         open={importOpen}
@@ -3982,7 +4118,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] px-3.5 py-2 rounded-full border text-xs font-medium shadow-[var(--shadow-md)] bg-[var(--bg-surface-raised)] border-[var(--border-strong)] text-[var(--text-secondary)] text-center ${toast ? 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(1rem+env(safe-area-inset-bottom))]'}`}
+          className={`fixed left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] ${user && !isDesktopLayout && !toast ? 'above-nav' : ''} px-3.5 py-2 rounded-full border text-xs font-medium shadow-[var(--shadow-md)] bg-[var(--bg-surface-raised)] border-[var(--border-strong)] text-[var(--text-secondary)] text-center ${toast ? 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(1rem+env(safe-area-inset-bottom))]'}`}
         >
           {navigator.onLine === false ? 'Offline: ' : 'Saving to cloud: '}
           {pendingSaves} {pendingSaves === 1 ? 'item' : 'items'} kept safe on this device
@@ -3991,7 +4127,7 @@ export default function App() {
 
       {/* Quiet status toast */}
       {toast && (
-        <div className="fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex justify-center px-3 pointer-events-none">
+        <div className={`fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex justify-center px-3 pointer-events-none ${user && !isDesktopLayout ? 'above-nav' : ''}`}>
           <div
             key={toast.text}
             role="status"

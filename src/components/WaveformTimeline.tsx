@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { LyricLine } from '../types/studio';
 import { clamp, formatTimecode } from '../utils/lyrics';
 
@@ -21,6 +21,7 @@ interface WaveformTimelineProps {
  * and throttled audio seeks while scrubbing so sound never stutters or cuts out.
  */
 export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
+  peaks,
   durationSec,
   currentTimeRef,
   subscribeTime,
@@ -41,10 +42,27 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
 
   const safeDuration = Math.max(0.5, durationSec);
 
+  // Mini waveform drawn once per peaks array (one SVG path; the played part is the same path in the
+  // accent colour, clipped to the playhead through a CSS variable, so playback costs no re-render).
+  const wavePath = useMemo(() => {
+    const src = peaks && peaks.length ? peaks : [];
+    const n = Math.min(120, Math.max(48, src.length || 72));
+    const max = src.reduce((m, v) => Math.max(m, Math.abs(v)), 0) || 1;
+    let d = '';
+    for (let i = 0; i < n; i++) {
+      const v = src.length ? Math.abs(src[Math.floor((i / n) * src.length)]) / max : 0.35;
+      const h = Math.max(10, Math.min(100, v * 100));
+      const y = (100 - h) / 2;
+      d += `M${(i + 0.18).toFixed(2)} ${y.toFixed(1)}h0.64v${h.toFixed(1)}h-0.64z`;
+    }
+    return { d, n };
+  }, [peaks]);
+
   useEffect(() => {
     const applyVisualTime = (t: number) => {
       const pct = clamp((t / safeDuration) * 100, 0, 100);
       if (progressFillRef.current) progressFillRef.current.style.width = `${pct}%`;
+      if (trackRef.current) trackRef.current.style.setProperty('--p', `${pct}%`);
       if (thumbRef.current) thumbRef.current.style.left = `${pct}%`;
       if (timeLabelRef.current) timeLabelRef.current.textContent = formatTimecode(t, true);
       if (trackRef.current) trackRef.current.setAttribute('aria-valuenow', String(Number(t.toFixed(1))));
@@ -121,11 +139,11 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
   return (
     <section
       aria-label="Smooth playback timeline scrubber"
-      className="px-3 lg:px-5 py-2 lg:py-3 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center gap-2.5 lg:gap-4 select-none"
+      className="timeline-sec px-2 lg:px-4 pt-1.5 pb-0.5 lg:pb-3 lg:pt-0 shrink-0 flex items-center gap-2.5 lg:gap-4 select-none"
     >
       <span
         ref={timeLabelRef}
-        className="font-mono-time text-[11px] lg:text-xs text-[var(--text-primary)] tabular-nums w-12 lg:w-14 shrink-0"
+        className="font-mono-time text-[11.5px] lg:text-xs font-medium text-[var(--text-primary)] tabular-nums w-12 lg:w-14 shrink-0"
       >
         {formatTimecode(currentTimeRef.current, true)}
       </span>
@@ -159,8 +177,16 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
         onPointerLeave={() => {
           if (!isDraggingRef.current) updateHoverBadge(null);
         }}
-        className="flex-1 min-w-0 h-11 lg:h-8 flex items-center relative cursor-pointer group focus:outline-none touch-none"
+        style={{ ['--p' as string]: `${initialPct}%` } as React.CSSProperties}
+        className="flex-1 min-w-0 h-12 lg:h-11 flex items-center relative cursor-pointer group focus:outline-none touch-none"
       >
+        {/* Mini waveform (idle) and its played part */}
+        <svg aria-hidden="true" viewBox={`0 0 ${wavePath.n} 100`} preserveAspectRatio="none" className="absolute inset-x-0 top-[5px] bottom-[13px] w-full h-[calc(100%-18px)] pointer-events-none" style={{ fill: 'var(--wave-idle)' }}>
+          <path d={wavePath.d} />
+        </svg>
+        <svg aria-hidden="true" viewBox={`0 0 ${wavePath.n} 100`} preserveAspectRatio="none" className="absolute inset-x-0 top-[5px] bottom-[13px] w-full h-[calc(100%-18px)] pointer-events-none" style={{ fill: 'var(--wave-played)', clipPath: 'inset(0 calc(100% - var(--p, 0%)) 0 0)' }}>
+          <path d={wavePath.d} />
+        </svg>
         {/* Smooth hover timestamp tooltip updated directly via ref */}
         <div
           ref={hoverBadgeRef}
@@ -169,7 +195,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
         />
 
         {/* Base smooth track */}
-        <div className="w-full h-1.5 group-hover:h-2 rounded-full bg-[var(--border-strong)]/70 relative transition-[height] duration-150 overflow-hidden">
+        <div className="absolute inset-x-0 bottom-[4px] h-[4px] rounded-full bg-[var(--border-strong)]/70 overflow-hidden">
           {/* Subtle lyric segment shading */}
           {lyrics.map((line) => {
             const left = clamp((line.start / safeDuration) * 100, 0, 100);
@@ -211,10 +237,10 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
                 onSeek(line.start, true);
               }}
               style={{ left: `${left}%` }}
-              className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform ${
+              className={`absolute bottom-[6px] -translate-x-1/2 translate-y-1/2 rounded-full transition-transform after:absolute after:-inset-2 after:content-[''] ${
                 isSel
-                  ? 'w-2 h-2 bg-[var(--text-primary)] scale-110 z-10'
-                  : 'w-1.5 h-1.5 bg-[var(--text-muted)]/70 hover:bg-[var(--text-primary)] hover:scale-125'
+                  ? 'w-2.5 h-2.5 bg-[var(--accent)] ring-2 ring-[var(--bg-surface)] z-10'
+                  : 'w-1.5 h-1.5 bg-[var(--text-secondary)] hover:bg-[var(--text-primary)] hover:scale-150'
               }`}
             />
           );
@@ -224,13 +250,13 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
         <div
           ref={thumbRef}
           style={{ left: `${initialPct}%` }}
-          className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--text-primary)] ring-2 ring-[var(--accent)] shadow-md pointer-events-none transition-transform duration-100 z-20 ${
-            isDragging ? 'w-5 h-5 lg:w-4 lg:h-4 scale-110' : 'w-4 h-4 lg:w-3 lg:h-3 group-hover:scale-125'
+          className={`absolute top-[1px] bottom-[1px] -translate-x-1/2 rounded-full bg-[var(--text-primary)] shadow-[0_0_0_2px_var(--accent),0_2px_8px_rgba(0,0,0,0.5)] pointer-events-none transition-[width] duration-100 z-20 ${
+            isDragging ? 'w-[5px]' : 'w-[3px] group-hover:w-[4px]'
           }`}
         />
       </div>
 
-      <span className="font-mono-time text-[11px] lg:text-xs text-[var(--text-muted)] tabular-nums w-12 lg:w-14 text-right shrink-0">
+      <span className="font-mono-time text-[11.5px] lg:text-xs text-[var(--text-muted)] tabular-nums w-12 lg:w-14 text-right shrink-0">
         {formatTimecode(safeDuration, true)}
       </span>
     </section>

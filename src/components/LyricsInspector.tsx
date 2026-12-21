@@ -2,6 +2,13 @@ import { isFontFamilyAvailable } from '../utils/fonts';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
+  AudioWaveform,
+  TextQuote,
+  Wand2,
+  ListMusic,
+  Eraser,
+  LogIn,
+  LogOut,
   BookmarkPlus,
   Check,
   Merge,
@@ -18,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
+import { EmptyState } from './ui';
 import type { UserFont } from '../utils/fontStore';
 import { isLegacySpawnPosition } from '../utils/watermark';
 import { WORD_FINISHER_SYMBOLS, finisherText, wordFinisherSettings } from '../utils/wordFinisher';
@@ -302,10 +310,10 @@ interface LyricsInspectorProps {
   className?: string;
 }
 
-const TABS: Array<{ id: LeftInspectorTab; label: string }> = [
-  { id: 'lyrics', label: 'Lyrics' },
-  { id: 'style', label: 'Style' },
-  { id: 'track', label: 'Track' },
+const TABS: Array<{ id: LeftInspectorTab; label: string; Icon: React.ComponentType<{ className?: string }> }> = [
+  { id: 'lyrics', label: 'Lyrics', Icon: TextQuote },
+  { id: 'style', label: 'Style', Icon: Wand2 },
+  { id: 'track', label: 'Track', Icon: AudioWaveform },
 ];
 
 export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
@@ -868,100 +876,111 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   return (
     <aside
       aria-label="Lyrics and video styling inspector"
-      className={`w-full lg:w-[356px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col min-h-0 ${className}`}
+      className={`w-full lg:w-[384px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col min-h-0 ${className}`}
     >
       {/* Tab bar */}
-      <div
-        role="tablist"
-        aria-label="Inspector sections"
-        className="inspector-tabs h-14 px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center shrink-0"
-      >
-        <div className="ui-seg w-full h-10">
-        {TABS.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => onTabChange(tab.id)}
-              tabIndex={isActive ? 0 : -1}
-              onKeyDown={(e) => {
-                if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-                e.preventDefault();
-                const i = TABS.findIndex((t) => t.id === activeTab);
-                const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
-                onTabChange(next.id);
-                (e.currentTarget.parentElement?.children[TABS.indexOf(next)] as HTMLElement | undefined)?.focus();
-              }}
-              className="whitespace-nowrap !text-sm"
-            >
-              {tab.label}
-            </button>
-          );
-        })}
+      <div className="inspector-tabs px-3 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
+        <div
+          role="tablist"
+          aria-label="Inspector sections"
+          className="pill-tabs"
+          style={{ ['--n' as string]: TABS.length, ['--i' as string]: Math.max(0, TABS.findIndex((t) => t.id === activeTab)) } as React.CSSProperties}
+        >
+          <span className="pill-ind" aria-hidden="true" />
+          {TABS.map((tab) => {
+            const isActive = activeTab === tab.id;
+            const TabIcon = tab.Icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => onTabChange(tab.id)}
+                tabIndex={isActive ? 0 : -1}
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+                  e.preventDefault();
+                  const i = TABS.findIndex((t) => t.id === activeTab);
+                  const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+                  onTabChange(next.id);
+                  const btns = e.currentTarget.parentElement?.querySelectorAll('[role="tab"]');
+                  (btns?.[TABS.indexOf(next)] as HTMLElement | undefined)?.focus();
+                }}
+                className="whitespace-nowrap"
+              >
+                <TabIcon className="w-4 h-4" aria-hidden="true" />
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* Scrollable panel body */}
       <div className="flex-1 overflow-y-auto studio-scroll min-h-0">
         {activeTab === 'lyrics' && (
-          <div className="p-3 space-y-3">
+          <div className="p-3 lg:p-3.5 space-y-3.5">
             {/* Quick toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
-              <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => onAddLine(getCurrentTime())}
-                  className="lyr-tool inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md bg-[var(--bg-surface-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                  className="lyr-tool timing-btn !text-[var(--text-primary)] !bg-[var(--bg-surface-raised)] shrink-0"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-4 h-4 text-[var(--accent)]" />
                   Add line
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onShiftAll(-0.2)}
-                  title="Shift all lines 0.2s earlier"
-                  className="lyr-tool px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
-                >
-                  -0.2s
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onShiftAll(0.2)}
-                  title="Shift all lines 0.2s later"
-                  className="lyr-tool px-1.5 py-1 text-[11px] font-mono-time rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap shrink-0"
-                >
-                  +0.2s
-                </button>
-              </div>
-              <div className="flex items-center gap-1">
-                {project.lyrics.length > 0 && (
+                <div className="inline-flex items-center rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-input)] overflow-hidden shrink-0" role="group" aria-label="Shift all lines">
                   <button
                     type="button"
-                    onClick={onClearAllLines}
-                    title="Remove all lyrics"
-                    className="lyr-tool px-1.5 py-1 text-xs font-medium rounded-md text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
+                    onClick={() => onShiftAll(-0.2)}
+                    title="Shift all lines 0.2s earlier"
+                    aria-label="Shift all lines 0.2s earlier"
+                    className="lyr-tool h-[34px] pointer-coarse:h-10 px-2.5 font-mono-time text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] press"
                   >
-                    Clear
+                    -0.2s
                   </button>
-                )}
+                  <span className="w-px self-stretch bg-[var(--border-subtle)]" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={() => onShiftAll(0.2)}
+                    title="Shift all lines 0.2s later"
+                    aria-label="Shift all lines 0.2s later"
+                    className="lyr-tool h-[34px] pointer-coarse:h-10 px-2.5 font-mono-time text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] press"
+                  >
+                    +0.2s
+                  </button>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 ml-auto">
                 <button
                   type="button"
                   disabled={isRefining || !hasLocalMedia || project.lyrics.length === 0}
                   onClick={onRefineWithAi}
                   title={`Re-time every word with AI against the uploaded audio (${syncSettings.quality === 'precise' ? 'Precise' : 'Fast'} — change in Track › Timing & sync)`}
-                  className="lyr-tool inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium rounded-md text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                  className="lyr-tool timing-btn !bg-[var(--accent-soft)] !border-[color-mix(in_srgb,var(--accent)_35%,transparent)] !text-[var(--accent)] disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isRefining ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-4 h-4 ${isRefining ? 'animate-spin' : ''}`} />
                   {isRefining ? 'Syncing…' : 'Re-sync'}
                 </button>
+                {project.lyrics.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearAllLines}
+                    title="Remove all lyrics"
+                    aria-label="Clear all lyric lines"
+                    className="lyr-tool timing-btn icon !bg-transparent !text-[var(--text-muted)] hover:!text-[var(--danger)] shrink-0"
+                  >
+                    <Eraser className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </div>
 
             {onAiFindAndSync && (
-              <div className="mb-3">
+              <div>
                 <SongAgentPanel
                   match={songMatch}
                   busy={songAgentBusy}
@@ -975,22 +994,23 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {project.lyrics.length === 0 ? (
-              <div className="py-12 px-4 text-center space-y-3">
-                <p className="text-sm font-medium text-[var(--text-primary)]">No lyrics yet</p>
-                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                  Upload audio or video to generate word-synced lyrics, or add lines manually.
-                </p>
-                <button
-                  type="button"
-                  onClick={onOpenImport}
-                  className="ui-btn ui-btn-primary ui-btn-lg"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  Import audio or video
-                </button>
-              </div>
+              <EmptyState
+                icon={<ListMusic />}
+                title="No lyrics yet"
+                text="Import audio or video to generate word-synced lyrics, or add lines by hand."
+                action={
+                  <button type="button" onClick={onOpenImport} className="ui-btn ui-btn-primary ui-btn-lg">
+                    <Upload className="w-4 h-4" />
+                    Import audio or video
+                  </button>
+                }
+              />
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2.5" role="list" aria-label="Lyric lines">
+                <div className="flex items-center justify-between px-1">
+                  <span className="ui-eyebrow">{project.lyrics.length} {project.lyrics.length === 1 ? 'line' : 'lines'}</span>
+                  <span className="text-[11.5px] text-[var(--text-muted)]">Tap a line to time it</span>
+                </div>
                 {project.lyrics.map((line, idx) => {
                   const isSelected = line.id === selectedLineId;
                   const isBig = idx % 2 === 1;
@@ -999,36 +1019,30 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   return (
                     <div
                       key={line.id}
+                      role="listitem"
                       onClick={() => onSelectLine(line.id, true)}
-                      className={`p-2.5 rounded-lg border transition-colors ${
-                        isSelected
-                          ? 'bg-[var(--bg-surface-raised)] border-[var(--accent)]'
-                          : isNow
-                            ? 'bg-[var(--accent-soft)] border-[var(--border-strong)]'
-                            : 'bg-[var(--bg-input)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-                      }`}
+                      data-selected={isSelected ? 'true' : undefined}
+                      data-now={isNow && !isSelected ? 'true' : undefined}
+                      className="lyric-card"
                     >
                       <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] min-w-0">
-                          <span className="font-mono-time text-[var(--text-secondary)] shrink-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="ui-chip time !h-[26px] !px-2.5 !text-[12px] !text-[var(--text-primary)] shrink-0" aria-label={`From ${formatTimecode(line.start, true)} to ${formatTimecode(line.end, true)}`}>
                             {formatTimecode(line.start, true)}
+                            <span aria-hidden="true" className="text-[var(--text-muted)]">→</span>
+                            <span className="text-[var(--text-secondary)]">{formatTimecode(line.end, true)}</span>
                           </span>
-                          <span aria-hidden="true">→</span>
-                          <span className="font-mono-time shrink-0">{formatTimecode(line.end, true)}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate text-[11px] uppercase tracking-wider">
-                            {isBig ? 'Big' : 'Verse'}
-                          </span>
+                          <span className={`ui-chip tag shrink-0 ${isBig ? 'accent' : ''}`}>{isBig ? 'Big' : 'Verse'}</span>
                         </div>
-                        <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <div className="line-actions flex items-center shrink-0 -mr-1.5" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             aria-label={`Split line ${idx + 1}`}
                             title="Split line"
                             onClick={() => onSplitLine(line.id)}
-                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                            className="line-act"
                           >
-                            <Scissors className="w-3 h-3" />
+                            <Scissors className="w-4 h-4" />
                           </button>
                           {idx < project.lyrics.length - 1 && (
                             <button
@@ -1036,9 +1050,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                               aria-label={`Merge line ${idx + 1} with next`}
                               title="Merge with next"
                               onClick={() => onMergeWithNext(line.id)}
-                              className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                              className="line-act"
                             >
-                              <Merge className="w-3 h-3" />
+                              <Merge className="w-4 h-4" />
                             </button>
                           )}
                           <button
@@ -1046,9 +1060,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             aria-label={`Delete line ${idx + 1}`}
                             title="Delete line"
                             onClick={() => onDeleteLine(line.id)}
-                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)]"
+                            className="line-act hover:!text-[var(--danger)]"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </div>
@@ -1066,14 +1080,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           });
                         }}
                         onBlur={onCommitHistory}
-                        className="w-full resize-none bg-transparent text-[13px] leading-snug text-[var(--text-primary)] focus:outline-none placeholder:text-[var(--text-muted)]"
+                        className="lyric-text w-full resize-none bg-transparent text-[var(--text-primary)] focus:outline-none placeholder:text-[var(--text-muted)]"
                         placeholder="Type lyric line…"
                       />
 
                       {isSelected && (
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className="mt-2 pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]"
+                          className="mt-2.5 pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 ui-fade"
                         >
                           <div className="flex items-center gap-1">
                             <button
@@ -1086,8 +1100,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 });
                                 onCommitHistory();
                               }}
-                              className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              className="timing-btn"
                             >
+                              <LogIn className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
                               Set In
                             </button>
                             <button
@@ -1100,8 +1115,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 });
                                 onCommitHistory();
                               }}
-                              className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              className="timing-btn"
                             >
+                              <LogOut className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
                               Set Out
                             </button>
                           </div>
@@ -1119,11 +1135,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 });
                                 onCommitHistory();
                               }}
-                              className="p-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              className="timing-btn icon"
                             >
-                              <Minus className="w-3 h-3" />
+                              <Minus className="w-4 h-4" />
                             </button>
-                            <span className="font-mono-time text-[var(--text-muted)] px-1">0.1s</span>
+                            <span className="font-mono-time text-xs text-[var(--text-muted)] px-0.5">0.1s</span>
                             <button
                               type="button"
                               aria-label="Nudge line later"
@@ -1137,9 +1153,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                                 });
                                 onCommitHistory();
                               }}
-                              className="p-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              className="timing-btn icon"
                             >
-                              <Plus className="w-3 h-3" />
+                              <Plus className="w-4 h-4" />
                             </button>
                           </div>
                         </div>
