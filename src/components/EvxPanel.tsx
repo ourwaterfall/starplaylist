@@ -46,6 +46,7 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           <PSlider label="Size mix" value={s.sizeMix} min={0} max={200} unit="%" onChange={(v) => set({ sizeMix: v })} />
           <PSlider label="Fade in" value={s.fadeMs} min={0} max={1000} unit=" ms" onChange={(v) => set({ fadeMs: v })} />
         </div>
+        <PToggle label="Bold" checked={s.bold} onChange={(v) => set({ bold: v })} />
         <div className="space-y-1">
           <label htmlFor="evx-case" className="text-[11px] text-[var(--text-muted)]">
             Letter case
@@ -105,7 +106,7 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
         />
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="3D tilt" value={s.tilt} min={0} max={250} unit="%" onChange={(v) => set({ tilt: v })} />
-          <PSlider label="Tilt time" value={s.tiltSec} min={0.3} max={6} step={0.1} digits={1} unit=" s" onChange={(v) => set({ tiltSec: v })} />
+          <PSlider label="Tilt time (max)" value={s.tiltSec} min={0.3} max={6} step={0.1} digits={1} unit=" s" onChange={(v) => set({ tiltSec: v })} />
         </div>
         <PToggle label="Words flicker as they land" checked={s.flicker} onChange={(v) => set({ flicker: v })} />
         <div className="grid grid-cols-2 gap-3">

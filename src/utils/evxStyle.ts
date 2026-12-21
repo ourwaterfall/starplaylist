@@ -83,6 +83,8 @@ export interface EvxSettings {
   sizeMix: number;
   /** 3D tilt of the phrase plane (100 = reference, 0 = flat). */
   tilt: number;
+  /** Bold Arial Narrow (v1-v5 look); off = regular Arial Narrow like the reference. */
+  bold: boolean;
   /** Tilt every Nth lyric line (1 = every line, 6 = every sixth). */
   tiltEvery: number;
   /** Seconds the turn takes to ease in (it starts a moment after the line's first word). */
@@ -129,7 +131,7 @@ export type EvxTiltSide = 'alternate' | 'right' | 'left';
 export const EVX_TILT_SIDES: EvxTiltSide[] = ['alternate', 'right', 'left'];
 export const EVX_CAMERA_MODES: EvxCameraMode[] = ['smooth', 'instant', 'still'];
 
-export const EVX_VERSION = 5;
+export const EVX_VERSION = 6;
 
 export const EVX_DEFAULTS: EvxSettings = {
   v: EVX_VERSION,
@@ -144,6 +146,7 @@ export const EVX_DEFAULTS: EvxSettings = {
   sizeMix: 100,
   tilt: 100,
   tiltEvery: 3,
+  bold: false,
   tiltSec: 2.2,
   tiltSide: 'right',
   camera: 100,
@@ -205,6 +208,8 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
     spacing: pre4 ? D.spacing : num(r.spacing, 40, 250, D.spacing),
     sizeMix: num(r.sizeMix, 0, 200, D.sizeMix),
     tilt: pre4 ? D.tilt : num(r.tilt, 0, 250, D.tilt),
+    // v5 and older drew bold: v6 is regular Arial Narrow like the reference (Bold stays a choice)
+    bold: typeof r.v === 'number' && r.v >= 6 ? bool(r.bold, D.bold) : D.bold,
     tiltEvery: Math.round(num(r.tiltEvery, 1, 6, D.tiltEvery)),
     tiltSec: num(r.tiltSec, 0.3, 6, D.tiltSec),
     tiltSide: pre5 ? D.tiltSide : typeof r.tiltSide === 'string' && (EVX_TILT_SIDES as string[]).includes(r.tiltSide) ? (r.tiltSide as EvxTiltSide) : D.tiltSide,
@@ -599,8 +604,8 @@ export interface EvxTilt {
 export const EVX_TILT_YAW = 24;
 export const EVX_TILT_ROLL = 4.5;
 export const EVX_TILT_PITCH = 3;
-/** The turn starts this share of Tilt time after the line's first word (the reference holds flat first). */
-export const EVX_TILT_DELAY = 0.3;
+/** The turn is complete by this share of the line at the latest (then holds to the end). */
+export const EVX_TILT_FINISH = 0.7;
 
 /** Does lyric line `line` tilt? Every Nth line, starting with the first. */
 export function evxLineTilts(line: number, every: number): boolean {
@@ -614,14 +619,16 @@ function smoother(x: number): number {
 }
 
 /**
- * The phrase plane's 3D tilt at phrase age `age` (s). Flat on lines that do not tilt. On a tilted
- * line it holds flat for a moment, then eases (smootherstep: zero speed at both ends, no jolt) to the
- * reference pose and holds there. Deterministic: the same line always turns the same way.
+ * The phrase plane's 3D tilt `age` s after the line's first word. Flat on lines that do not tilt. On
+ * a tilted line it starts turning on the first word and eases (smootherstep: zero speed at both ends,
+ * no jolt) to the full pose, finishing well before the line ends (within Tilt time and 70 % of the
+ * line), then holds the full tilt until the line is over. Deterministic.
  */
 export function evxTilt(
   s: Pick<EvxSettings, 'tilt' | 'tiltEvery' | 'tiltSec' | 'tiltSide'>,
   line: number,
-  age: number
+  age: number,
+  lineSec = Infinity
 ): EvxTilt {
   const k = s.tilt / 100;
   if (k <= 0 || !evxLineTilts(line, s.tiltEvery)) return { yaw: 0, pitch: 0, roll: 0 };
@@ -629,8 +636,9 @@ export function evxTilt(
   const nth = Math.floor(Math.max(0, line) / n);
   // + = the right side comes towards the camera
   const side = s.tiltSide === 'right' ? 1 : s.tiltSide === 'left' ? -1 : nth % 2 === 0 ? 1 : -1;
-  const sec = Math.max(0.3, s.tiltSec);
-  const e = smoother((age - sec * EVX_TILT_DELAY) / sec);
+  const len = Number.isFinite(lineSec) && lineSec > 0 ? lineSec : Infinity;
+  const sec = Math.max(0.25, Math.min(Math.max(0.3, s.tiltSec), len * EVX_TILT_FINISH));
+  const e = smoother(age / sec);
   const deg = (Math.PI / 180) * k * e;
   return { yaw: -side * EVX_TILT_YAW * deg, pitch: EVX_TILT_PITCH * deg, roll: -side * EVX_TILT_ROLL * deg };
 }
