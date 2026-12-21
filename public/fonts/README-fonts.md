@@ -77,3 +77,8 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
 - `SpaceGrotesk-500.woff2` / `-600` / `-700` (family `Dhan Sans`): static instances (wght 500 / 600 / 700) of Space Grotesk, Latin subset, for the small lines, "i see" and the turned side-panel word. SIL OFL 1.1 (`SpaceGrotesk-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/spacegrotesk
 - `Inter-SemiBold.woff` / `Inter-Bold.woff` (family `Dhan Inter`, 600 / 700): static instances of Inter, Latin subset, the alternative line face. SIL OFL 1.1 (`Inter-OFL.txt`).
 - dhan lyrics v1's reference fonts, Coolvetica Rg (lines; Typodermic's free licence forbids web embedding) and Veere (giant words; not openly licensed), are not bundled. The user uploads their copy once (it is aliased to `Coolvetica Rg` / `Veere`, see `src/utils/fontStore.ts`); until then Space Grotesk and Elsie Black (at 50 % width) stand in.
+
+## vibey lyrics v1 faces
+
+- `Outfit-300.woff2` / `Outfit-500.woff2` / `Outfit-700.woff2` (family `Vibey Sans`, 300 / 500 / 700): static instances of the Outfit variable font from google/fonts, Latin subset. SIL OFL 1.1 (`Outfit-OFL.txt`).
+- `InstrumentSerif-Regular.woff2` / `InstrumentSerif-Italic.woff2` (family `Vibey Serif`, normal / italic): Instrument Serif from google/fonts, Latin subset. SIL OFL 1.1 (`InstrumentSerif-OFL.txt`).
