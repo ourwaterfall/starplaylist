@@ -135,6 +135,8 @@ import { ImportModal } from './components/ImportModal';
 import { ProjectsView } from './components/ProjectsView';
 import { SettingsView } from './components/SettingsView';
 import { ExportView } from './components/ExportView';
+import { ExportQueueButton } from './components/exportQueue/ExportQueueButton';
+import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
 
 const LEGACY_LS_PROJECTS_KEY = 'cadence_projects_v2';
 const LEGACY_LS_PREFS_KEY = 'cadence_preferences_v2';
@@ -3666,6 +3668,8 @@ export default function App() {
 
             {/* Zone 3: Signed-in account trigger */}
             <div className="flex items-center shrink-0">
+              {/* Background export queue (reachable from every screen) */}
+              <ExportQueueButton />
               <button
                 type="button"
                 onClick={() => setSection('settings')}
@@ -3951,6 +3955,9 @@ export default function App() {
       />
         </>
       )}
+
+      {/* Background export queue: drawer, "video ready" toasts, resume on open */}
+      <ExportQueueHost />
 
       {/* StarDB: saves still on their way to the cloud */}
       {pendingSaves > 0 && (

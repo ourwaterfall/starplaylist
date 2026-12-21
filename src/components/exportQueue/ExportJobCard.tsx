@@ -1,0 +1,123 @@
+import React, { useState } from 'react';
+import { Ban, ChevronDown, ChevronUp, Download, Loader2, RotateCcw, Share2, Trash2 } from 'lucide-react';
+import { exportQueue } from '../../utils/exportQueue/browserQueue';
+import { formatEta, isActiveStatus, statusText, type ExportJob } from '../../utils/exportQueue/queueModel';
+import { formatTimecode } from '../../utils/lyrics';
+
+const btn =
+  'inline-flex items-center justify-center gap-1 h-8 min-w-8 px-2 rounded-md border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-35 disabled:pointer-events-none';
+
+export const ExportJobCard: React.FC<{
+  job: ExportJob;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+  highlight?: boolean;
+  /** Hide the project name (cards shown inside that project's Export screen). */
+  compact?: boolean;
+}> = ({ job, canMoveUp, canMoveDown, highlight, compact }) => {
+  const q = exportQueue();
+  const [shareError, setShareError] = useState<string | null>(null);
+  const active = isActiveStatus(job.status);
+  const tone =
+    job.status === 'done'
+      ? 'text-[var(--success)]'
+      : job.status === 'failed'
+        ? 'text-[var(--danger)]'
+        : active
+          ? 'text-[var(--accent)]'
+          : 'text-[var(--text-muted)]';
+  const ratio = job.settings.aspectRatio.split(':').map(Number);
+  const thumbW = 56;
+  const thumbH = Math.round((thumbW * (ratio[1] || 9)) / (ratio[0] || 16));
+
+  return (
+    <li
+      data-job-id={job.id}
+      className={`rounded-lg border p-3 bg-[var(--bg-surface)] ${highlight ? 'border-[var(--accent)]' : 'border-[var(--border-subtle)]'}`}
+    >
+      <div className="flex gap-3">
+        <div
+          className="shrink-0 rounded overflow-hidden bg-[var(--bg-input)] border border-[var(--border-subtle)] self-start"
+          style={{ width: thumbW, height: Math.min(100, thumbH) }}
+          aria-hidden="true"
+        >
+          {job.thumbnail ? <img src={job.thumbnail} alt="" className="w-full h-full object-cover" /> : null}
+        </div>
+        <div className="min-w-0 flex-1 space-y-1">
+          {!compact && <div className="text-xs font-semibold text-[var(--text-primary)] truncate">{job.projectTitle}</div>}
+          <div className="text-[11px] text-[var(--text-secondary)] truncate">{job.label}</div>
+          <div className={`text-[11px] font-medium inline-flex items-center gap-1.5 ${tone}`} aria-live="polite">
+            {active && <Loader2 className="w-3 h-3 animate-spin" />}
+            {statusText(job)}
+            {job.status === 'done' && job.result && (
+              <span className="text-[var(--text-muted)] font-normal">
+                · {(job.result.sizeBytes / 1_048_576).toFixed(1)} MB · {formatTimecode(job.result.durationSec, true)}
+                {job.downloaded ? ' · saved' : ''}
+              </span>
+            )}
+          </div>
+          {(active || job.status === 'queued') && (
+            <div className="space-y-1">
+              <div className="h-1.5 rounded-full bg-[var(--bg-surface-raised)] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={job.progressPct}>
+                <div className="h-full bg-[var(--accent)] transition-all duration-200" style={{ width: `${active ? job.progressPct : 0}%` }} />
+              </div>
+              {job.status === 'rendering' && (
+                <div className="text-[10px] text-[var(--text-muted)] tabular-nums">
+                  {job.progressPct}% · {formatTimecode(job.mediaSec, true)} / {formatTimecode(job.durationSec, true)} · about {formatEta(job.etaSec)} left
+                  {job.speed > 0 ? ` · ${job.speed.toFixed(1)}× realtime` : ''}
+                </div>
+              )}
+            </div>
+          )}
+          {job.status === 'failed' && job.error && <div className="text-[11px] text-[var(--danger)] break-words">{job.error}</div>}
+          {shareError && <div className="text-[11px] text-[var(--danger)]">{shareError}</div>}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+        {job.status === 'done' && (
+          <>
+            <button type="button" className={`${btn} !border-[var(--accent)] !text-[var(--text-primary)]`} onClick={() => void q.download(job.id)}>
+              <Download className="w-3.5 h-3.5" /> Download
+            </button>
+            <button
+              type="button"
+              className={btn}
+              onClick={async () => {
+                setShareError(null);
+                setShareError(await q.share(job.id));
+              }}
+            >
+              <Share2 className="w-3.5 h-3.5" /> Share
+            </button>
+          </>
+        )}
+        {job.status === 'queued' && (
+          <>
+            <button type="button" className={btn} aria-label="Move up" title="Render sooner" disabled={!canMoveUp} onClick={() => q.run({ name: 'move', id: job.id, dir: -1 })}>
+              <ChevronUp className="w-3.5 h-3.5" />
+            </button>
+            <button type="button" className={btn} aria-label="Move down" title="Render later" disabled={!canMoveDown} onClick={() => q.run({ name: 'move', id: job.id, dir: 1 })}>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+          </>
+        )}
+        {(active || job.status === 'queued') && (
+          <button type="button" className={btn} onClick={() => q.run({ name: 'cancel', id: job.id })}>
+            <Ban className="w-3.5 h-3.5" /> Cancel
+          </button>
+        )}
+        {(job.status === 'failed' || job.status === 'cancelled' || job.status === 'done') && (
+          <button type="button" className={btn} onClick={() => q.run({ name: 'retry', id: job.id })} title={job.status === 'done' ? 'Render this video again' : 'Try again'}>
+            <RotateCcw className="w-3.5 h-3.5" /> {job.status === 'done' ? 'Render again' : 'Retry'}
+          </button>
+        )}
+        {!active && (
+          <button type="button" className={`${btn} ml-auto`} aria-label="Remove from queue" title="Remove (deletes the stored video)" onClick={() => q.run({ name: 'remove', id: job.id })}>
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    </li>
+  );
+};
