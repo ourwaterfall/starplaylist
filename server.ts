@@ -19,6 +19,7 @@ import {
   type IndexedWordTime,
 } from './src/utils/syncCore.ts';
 import { parseWavHeader, sliceWav } from './src/utils/wavSlice.ts';
+import { mergeWindowTimes, planLineWindows, validateWindowAnswer, type WindowLine } from './src/utils/lineWindowRefine.ts';
 import {
   buildLyricsSyncSnippet,
   extractStreamedLyricLines,
@@ -438,9 +439,12 @@ async function withSamplingFallback<T>(
   }
 }
 
-/** Quality requested by the client ('fast' = one pass, 'precise' = + chunked per-word pass). */
-function readQuality(v: unknown): 'fast' | 'precise' {
-  return v === 'fast' ? 'fast' : 'precise';
+/**
+ * Sync quality. v3 (Dec 2026): every AI lyrics path runs at maximum quality (all passes, strongest
+ * thinking, close-up per-line word pass, validation + retry), whatever an older client sends.
+ */
+function readQuality(_v: unknown): 'fast' | 'precise' {
+  return 'precise';
 }
 
 /* --------------------------------------- LRCLIB ----------------------------------------- */
@@ -749,7 +753,7 @@ async function geminiWordSync(params: {
       ? Buffer.from(sliceWav(new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength), plan.startSec, plan.endSec)).toString('base64')
       : audio.toString('base64');
     const interaction = await retryWithFallback(HELIUM_MODELS, 'Word sync', (model) =>
-      withSamplingFallback(quality === 'precise' ? 'medium' : 'low', (generation_config) =>
+      withSamplingFallback(quality === 'precise' ? 'high' : 'low', (generation_config) =>
         ai.interactions.create({
           model,
           system_instruction:
@@ -820,15 +824,115 @@ async function geminiWordSync(params: {
       recentLines,
     });
   }
-  const times = stitchIndexedChunks(results, tokens.length, durationSec);
-  const found = times.filter(Boolean).length;
+  let times = stitchIndexedChunks(results, tokens.length, durationSec);
+  let found = times.filter(Boolean).length;
+  // v3 verification + retry: a pass that timed under 60 % of the words looked wrong (a chunk timed
+  // out, the model stopped early); run it again on shorter chunks and keep the better answer.
+  if (wav && quality === 'precise' && found < Math.ceil(tokens.length * 0.6)) {
+    const retryPlans = planAudioChunks(durationSec, 30, 4);
+    const retry: Array<{ plan: ChunkPlan; words: IndexedWordTime[] }> = [];
+    for (let k = 0; k < retryPlans.length; k += 3) {
+      const batch = retryPlans.slice(k, k + 3);
+      retry.push(
+        ...(await Promise.all(
+          batch.map(async (plan) => {
+            try {
+              return { plan, words: await runTimed(runChunk(plan), 22000, [] as IndexedWordTime[]) };
+            } catch {
+              return { plan, words: [] as IndexedWordTime[] };
+            }
+          })
+        ))
+      );
+    }
+    const retryTimes = stitchIndexedChunks(retry, tokens.length, durationSec);
+    const retryFound = retryTimes.filter(Boolean).length;
+    if (retryFound > found) {
+      times = retryTimes;
+      found = retryFound;
+    }
+  }
   if (found < Math.max(1, Math.ceil(tokens.length * 0.3))) return null;
   const fallbackLines = lines.map((l) => ({ text: l.text, section: l.section, start: Number(l.start) || 0, end: Number(l.end) || 0 }));
   const { lines: repaired, report } = applyIndexedWordTimes(fallbackLines, times, durationSec);
+  let outLines: WindowLine[] = repaired.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words }));
+  let refinedLines = 0;
+  if (wav && quality === 'precise') {
+    try {
+      const r = await geminiLineWindowPass({ audio, lines: outLines, durationSec });
+      outLines = r.lines;
+      refinedLines = r.refinedLines;
+    } catch (err) {
+      console.warn('Close-up line pass skipped:', err instanceof Error ? err.message : String(err));
+    }
+  }
   return {
-    lines: repaired.map((l) => ({ text: l.text, ...(l.section ? { section: l.section } : {}), start: l.start, end: l.end, words: l.words })),
-    syncMeta: { repair: report, evenlySpaced: repaired.map((l) => l.evenlySpaced), wordsTimedByModel: found, totalWords: tokens.length, chunks: plans.length },
+    lines: outLines.map((l, i) => ({ text: l.text, ...(repaired[i]?.section ? { section: repaired[i].section } : {}), start: l.start, end: l.end, words: l.words })),
+    syncMeta: { repair: report, evenlySpaced: repaired.map((l) => l.evenlySpaced), wordsTimedByModel: found, totalWords: tokens.length, chunks: plans.length, closeUpLines: refinedLines, engine: 'v3' },
   };
+}
+
+const LINE_WINDOW_SCHEMA = WORD_SYNC_SCHEMA;
+
+/**
+ * v3 close-up pass: each line re-timed on a short window of audio around it (validated; a line
+ * whose answer fails keeps its first-pass times). Bounded: 4 calls in flight, 18 s per call, 45 s
+ * in total (so a unary request stays under proxy timeouts), at most 80 lines; whatever is not done in time keeps the first pass.
+ */
+async function geminiLineWindowPass(params: { audio: Buffer; lines: WindowLine[]; durationSec: number }): Promise<{ lines: WindowLine[]; refinedLines: number }> {
+  const { audio, lines, durationSec } = params;
+  const bytes = new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength);
+  const windows = planLineWindows(lines, durationSec).slice(0, 80);
+  const answers = new Map<number, Array<{ start: number; end: number } | null>>();
+  const deadline = Date.now() + 45_000;
+  const runOne = async (win: (typeof windows)[number]) => {
+    const line = lines[win.line];
+    const numbered = line.words.map((w, k) => `${k}: ${w.text}`).join('\n');
+    const data = Buffer.from(sliceWav(bytes, win.startSec, win.endSec)).toString('base64');
+    const len = win.endSec - win.startSec;
+    const prompt = [
+      `You are given a ${len.toFixed(2)} s excerpt of a song and ONE lyric line sung in it, as a numbered word list.`,
+      'Task: forced alignment, at the highest precision you can. For every listed word give the moment its first sound starts (s) and stops (e), in INTEGER MILLISECONDS from the start of THIS excerpt.',
+      'Rules: listen to the voice, never spread words evenly; times strictly increase with i; short words (a, I, to, so) get their own times; a held note ends when it stops sounding;',
+      `every s and e is between 0 and ${Math.round(len * 1000)}; the excerpt may be sped up or slowed: measure THIS audio only. Omit a word only if it is not sung in this excerpt.`,
+      '',
+      numbered,
+    ].join('\n');
+    const interaction = await retryWithFallback(HELIUM_MODELS, 'Close-up word sync', (model) =>
+      withSamplingFallback('high', (generation_config) =>
+        ai.interactions.create({
+          model,
+          system_instruction: 'You are a forced-alignment engine for sung vocals. You output only JSON matching the schema.',
+          input: [
+            { type: 'audio', data, mime_type: 'audio/wav' },
+            { type: 'text', text: prompt },
+          ],
+          generation_config: generationConfigFor(model, generation_config),
+          response_format: { type: 'text', mime_type: 'application/json', schema: LINE_WINDOW_SCHEMA },
+          store: false,
+        })
+      )
+    );
+    const text = interaction.output_text;
+    if (!text) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(sanitizeJsonString(text));
+    } catch {
+      return;
+    }
+    const ok = validateWindowAnswer(parsed, line.words.length, win, line);
+    if (ok) answers.set(win.line, ok);
+  };
+  for (let k = 0; k < windows.length; k += 4) {
+    if (Date.now() > deadline) break;
+    await Promise.all(
+      windows.slice(k, k + 4).map((w) =>
+        runTimed(runOne(w).catch(() => undefined), 18_000, undefined)
+      )
+    );
+  }
+  return mergeWindowTimes(lines, answers);
 }
 
 /**
@@ -1651,7 +1755,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     });
 
     const alignmentInteraction = await retryWithFallback(HELIUM_MODELS, 'Lyrics alignment', (model) =>
-      withSamplingFallback('medium', (generation_config) =>
+      withSamplingFallback('high', (generation_config) =>
         ai.interactions.create({
           model,
           system_instruction:
@@ -2145,7 +2249,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     });
 
     const alignStream = await retryWithFallback(HELIUM_MODELS, 'Stream alignment', (model) =>
-      withSamplingFallback('medium', (generation_config) =>
+      withSamplingFallback('high', (generation_config) =>
         runTimedOrThrow(
           ai.interactions.create({
             model,
