@@ -20,6 +20,9 @@ GlobalFonts.registerFromPath(F + 'LiberationSans-Bold.woff2', 'Cadence Arial');
 GlobalFonts.registerFromPath(F + 'LeagueGothic-Regular.woff2', 'League Gothic');
 GlobalFonts.registerFromPath(F + 'Onest-VF.woff2', 'Onest');
 GlobalFonts.registerFromPath(F + 'Allison-Regular.woff2', 'Allison');
+GlobalFonts.registerFromPath(F + 'Anton-Regular.woff', 'Anton');
+GlobalFonts.registerFromPath(F + 'Rubik-VF.woff', 'Rubik');
+GlobalFonts.registerFromPath(F + 'BerkshireSwash-Regular.woff2', 'Berkshire Swash');
 setScratchCanvasFactory((w, h) => createCanvas(w, h));
 (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = undefined;
 
@@ -35,7 +38,15 @@ function line(text: string, start: number, per = 0.32): LyricLine {
   const ws = text.split(' ').map((w, i) => ({ text: w, start: start + i * per, end: start + (i + 1) * per }));
   return { id: `l${start}`, text, start, end: start + ws.length * per + 0.2, words: ws } as unknown as LyricLine;
 }
-const lyrics: LyricLine[] = [
+const lyrics: LyricLine[] = process.env.LYRICS_SET === 'rain' ? [
+  line('the winner takes it', 0.5, 0.35),
+  line('ALL', 2.4, 3.2),
+  line('so the winner', 6.0, 0.6),
+  line('takes it all', 9.0, 0.8),
+  line('she was a', 12.4, 0.3),
+  line('fairy', 13.4, 1.4),
+  line('her love was extraordinary', 15.0, 0.5),
+] : [
   line('In the sun all you took away from me', 1.0),
   line('These days I think are so strange', 4.6),
   line("And what the hell were we?", 7.6, 0.26),
