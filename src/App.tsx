@@ -144,6 +144,9 @@ import { ExportQueueButton } from './components/exportQueue/ExportQueueButton';
 import { BrandMark, PillNav, Segmented } from './components/ui';
 import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
 
+// Apply the device's lyric display settings (hold) before the first frame is drawn.
+loadSyncSettings();
+
 const LEGACY_LS_PROJECTS_KEY = 'cadence_projects_v2';
 const LEGACY_LS_PREFS_KEY = 'cadence_preferences_v2';
 const lsProjectsKey = (uid: string) => `cadence_projects_v3_${uid}`;

@@ -181,7 +181,7 @@ export function applyWordFinisher(lyrics: LyricLine[], t: number, style: Pick<Ly
       key: schedKey,
       lines: lyrics.map((line) =>
         Array.isArray(line?.words)
-          ? line.words.map((w) => typingSchedule(String(w?.text ?? ''), w?.start, w?.end, sym, keep))
+          ? line.words.map((w) => typingSchedule(String(w?.text ?? ''), w?.start, w?.sungEnd ?? w?.end, sym, keep))
           : []
       ),
     };
@@ -309,4 +309,59 @@ export function finisherSymbol(style: Pick<LyricStyleConfig, 'finisher'> | null 
 /** Lyrics with the static "line-end" mark (the same lyrics when the finisher is off or "typing"). */
 export function lineEndFinisherLyrics(lyrics: LyricLine[], style: Pick<LyricStyleConfig, 'finisher'> | null | undefined): LyricLine[] {
   return wordFinisherSettings(style).mode === 'line-end' ? applyWordFinisher(lyrics, 0, style) : lyrics;
+}
+
+const beatCache = new WeakMap<LyricLine[], { key: string; prefix: number[][] }>();
+
+/**
+ * Auto-invert beat counter (2026-12 request: "syllables count as well"). With the "typing" finisher
+ * a word comes in by syllable steps ("dia-" -> "diamonds"); every step is a beat, exactly like a
+ * word, so a per-word colour invert flips on each syllable too. Returns the number of beats that
+ * have started before word `wordIndex` of line `lineIndex` plus the steps of that word reached at
+ * `t`. Without the typing finisher it is the plain global word index (old behaviour).
+ * `lyrics` are the display lyrics (after applyWordFinisher; a typed word's finished text is its
+ * `layoutText`).
+ */
+export function invertBeatIndex(
+  lyrics: LyricLine[],
+  lineIndex: number,
+  wordIndex: number,
+  t: number,
+  style: Pick<LyricStyleConfig, 'finisher'> | null | undefined
+): number {
+  if (!Array.isArray(lyrics) || lineIndex < 0) return 0;
+  const f = wordFinisherSettings(style);
+  const sym = finisherText(f);
+  const typing = f.mode === 'typing' && Boolean(sym);
+  const key = typing ? sym + (f.keepMark ? '|k' : '|-') : 'words';
+  let c = beatCache.get(lyrics);
+  if (!c || c.key !== key) {
+    // prefix[li][wi] = beats before word wi of line li; prefix[li][n] = beats through the line
+    let acc = 0;
+    const prefix = lyrics.map((line) => {
+      const ws = Array.isArray(line?.words) && line.words.length ? line.words : null;
+      const n = ws ? ws.length : Math.max(1, String(line?.text ?? '').trim().split(/\s+/).filter(Boolean).length);
+      const row: number[] = [];
+      for (let wi = 0; wi < n; wi++) {
+        row.push(acc);
+        const w = ws?.[wi];
+        const s = typing && w ? typingSchedule(String(w.layoutText ?? w.text ?? ''), w.start, w.sungEnd ?? w.end, sym, f.keepMark) : null;
+        acc += s ? s.times.length : 1;
+      }
+      row.push(acc);
+      return row;
+    });
+    c = { key, prefix };
+    beatCache.set(lyrics, c);
+  }
+  const row = c.prefix[Math.min(lineIndex, c.prefix.length - 1)];
+  if (!row) return 0;
+  const wi = Math.max(0, Math.min(wordIndex, row.length - 2));
+  const base = row[wi] ?? 0;
+  if (!typing) return base;
+  const w = lyrics[lineIndex]?.words?.[wi];
+  if (!w) return base;
+  const s = typingSchedule(String(w.layoutText ?? w.text ?? ''), w.start, w.sungEnd ?? w.end, sym, f.keepMark);
+  if (!s) return base;
+  return base + Math.max(0, stepAt(s, t));
 }

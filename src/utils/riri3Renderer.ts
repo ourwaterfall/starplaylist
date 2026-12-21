@@ -9,7 +9,7 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
-import { finisherDrawText, finisherSymbol, typingFinisherFor, type TypingFinisher } from './wordFinisher';
+import { finisherDrawText, finisherSymbol, finisherText, typingFinisherFor, typingSchedule, wordFinisherSettings, type TypingFinisher } from './wordFinisher';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { ARIAL_NARROW_STACK, ARIAL_STACK, canvasFontReady } from './fonts';
 import { gifFrameAt, gifFramesFor, previewVideoFor } from './movingBackdrop';
@@ -60,10 +60,13 @@ export interface Riri3FrameInput {
 
 let planCache: { lyrics: LyricLine[]; key: string; plan: Riri3Plan } | null = null;
 
-function planFor(lyrics: LyricLine[], s: Riri3Settings, durationSec: number): Riri3Plan {
-  const key = [s.videoMode, s.colourLines, s.videoLines, s.maxWords, s.italicChance, s.seed, s.glitch, s.glitchFrames, s.glitchAfterGapSec, s.flipOnWords, s.idleFlipSec, s.wmEvery, Math.round(durationSec * 10)].join('|');
+function planFor(lyrics: LyricLine[], s: Riri3Settings, durationSec: number, style?: LyricStyleConfig): Riri3Plan {
+  const fin = wordFinisherSettings(style);
+  const sym = fin.mode === 'typing' ? finisherText(fin) : '';
+  const steps = sym ? (text: string, start: number, end: number) => typingSchedule(text, start, end, sym, fin.keepMark)?.times.slice(1) ?? [] : undefined;
+  const key = [sym, fin.keepMark, s.videoMode, s.colourLines, s.videoLines, s.maxWords, s.italicChance, s.seed, s.glitch, s.glitchFrames, s.glitchAfterGapSec, s.flipOnWords, s.idleFlipSec, s.wmEvery, Math.round(durationSec * 10)].join('|');
   if (planCache && planCache.lyrics === lyrics && planCache.key === key) return planCache.plan;
-  const plan = buildRiri3Plan(lyrics, s, durationSec);
+  const plan = buildRiri3Plan(lyrics, s, durationSec, steps);
   planCache = { lyrics, key, plan };
   return plan;
 }
@@ -324,7 +327,7 @@ export function renderRiri3Frame(o: Riri3FrameInput): void {
   const t = Number.isFinite(o.timeSec) ? o.timeSec : 0;
   const s = withResolvedWatermark(riri3Settings(style), style);
   const col = riri3Colors(s);
-  const plan = planFor(o.lyrics, s, o.durationSec || 0);
+  const plan = planFor(o.lyrics, s, o.durationSec || 0, style);
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';

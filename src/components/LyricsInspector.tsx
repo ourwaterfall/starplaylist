@@ -971,7 +971,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   type="button"
                   disabled={isRefining || !hasLocalMedia || project.lyrics.length === 0}
                   onClick={onRefineWithAi}
-                  title={`Re-time every word with AI against the uploaded audio (${syncSettings.quality === 'precise' ? 'Precise' : 'Fast'} — change in Track › Timing & sync)`}
+                  title="Re-time every word with AI against the uploaded audio (maximum quality)"
                   className="lyr-tool inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefining ? 'animate-spin' : ''}`} />
@@ -3730,31 +3730,38 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-[var(--text-secondary)]">Sync quality</span>
-                  <span className="text-[11px] text-[var(--text-muted)]">used by import & Re-sync</span>
-                </div>
-                <div role="radiogroup" aria-label="Sync quality" className="grid grid-cols-2 gap-1 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]">
-                  {(['fast', 'precise'] as const).map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      role="radio"
-                      aria-checked={syncSettings.quality === q}
-                      onClick={() => updateSyncSettings({ quality: q })}
-                      className={`h-7 text-xs font-medium rounded-[7px] transition-colors duration-200 ${
-                        syncSettings.quality === q
-                          ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {q === 'fast' ? 'Fast' : 'Precise'}
-                    </button>
-                  ))}
+                  <span className="text-[11px] text-[var(--accent)]">Maximum · every AI sync</span>
                 </div>
                 <p className="text-[11px] leading-snug text-[var(--text-muted)]">
-                  {syncSettings.quality === 'precise'
-                    ? 'Precise: human line timing from LRCLIB when the song is found, plus a second AI pass that times every word (long songs in chunks). Slower, uses more AI quota.'
-                    : 'Fast: one AI pass. Quickest and lightest on your quota.'}
+                  Every import, Re-sync and AI Resync runs the full engine: the song&apos;s real lyrics and human line timing when it is found, a word pass over the whole song, a close-up pass on each line, and an audio check that picks the timing the vocals agree with (it also catches sped-up and slowed edits).
                 </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[var(--text-secondary)]">Hold lyrics on screen</span>
+                  <span className="font-mono-time text-[var(--accent)]">{syncSettings.holdMaxSec === 0 ? 'off' : `up to ${syncSettings.holdMaxSec}s`}</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Keep a line and its last word on screen until the next line, up to this many seconds"
+                  min={0}
+                  max={15}
+                  step={0.5}
+                  value={syncSettings.holdMaxSec}
+                  onChange={(e) => updateSyncSettings({ holdMaxSec: Number(e.target.value) })}
+                  className="w-full studio-slider"
+                />
+                <label className="flex items-start gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={syncSettings.holdThroughEnd}
+                    onChange={(e) => updateSyncSettings({ holdThroughEnd: e.target.checked })}
+                    className="mt-0.5"
+                  />
+                  <span>Keep the last line until the video ends</span>
+                </label>
+                <p className="text-[11px] leading-snug text-[var(--text-muted)]">A line and its last word stay until the next one starts (in every style). Only a longer instrumental gap than this clears the screen.</p>
               </div>
 
               <div className="space-y-1.5">

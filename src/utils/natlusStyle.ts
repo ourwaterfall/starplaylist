@@ -302,7 +302,7 @@ export function natLineWords(line: LyricLine): NatWord[] {
   const ws = Array.isArray(line.words) ? line.words.filter((w) => w && typeof w.text === 'string' && w.text.trim()) : [];
   let out: NatWord[];
   if (ws.length && ws.every((w) => Number.isFinite(w.start))) {
-    out = ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start), end: Number.isFinite(w.end) ? w.end : Number.NaN }));
+    out = ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start), end: Number.isFinite(w.sungEnd ?? w.end) ? (w.sungEnd ?? w.end) : Number.NaN }));
   } else {
     const parts = (line.text || '').split(/\s+/).filter(Boolean);
     const span = Math.max(0.05, line.end - line.start);
@@ -334,7 +334,7 @@ export interface NatPlan {
 }
 
 /** Plan options read from the settings (any missing field = the reference: auto invert on, per line). */
-export type NatPlanSettings = Pick<NatlusSettings, 'startLight' | 'dots' | 'gapMin' | 'gapFlipSec' | 'flipLeadMs'> & Partial<Pick<NatlusSettings, 'autoInvert' | 'invertBy'>>;
+export type NatPlanSettings = Pick<NatlusSettings, 'startLight' | 'dots' | 'gapMin' | 'gapFlipSec' | 'flipLeadMs'> & Partial<Pick<NatlusSettings, 'autoInvert' | 'invertBy' | 'syllables'>>;
 
 /** Two flips closer than this (one frame at 60 fps) would cancel out: per-word flips keep only the first. */
 export const NAT_FLIP_MIN_GAP = 1 / 60;
@@ -381,6 +381,14 @@ export function buildNatPlan(lines: LyricLine[], s: NatPlanSettings, durationSec
         const wl = Math.min(leadSec, Math.max(0, (w.start - last) * 0.5));
         flips.push(Math.max(0, w.start - wl));
         last = w.start;
+      }
+      // syllables count as beats too (2026-12 request): a long word that comes in by syllables
+      // ("cour" -> "courtney") flips again when its second syllable chunk lands
+      if (s.syllables) {
+        for (const w of p.words) {
+          const d = w.end - w.start;
+          if (Number.isFinite(d) && syllableSplit(w.text, d) > 0) flips.push(w.start + syllableDelay(d));
+        }
       }
     }
     lastWordStart = p.words[p.words.length - 1].start;

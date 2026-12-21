@@ -392,14 +392,19 @@ function chunkWords<T>(words: T[], maxWords: number): T[][] {
   return out;
 }
 
-export function buildRiri3Plan(lines: LyricLine[], s: Riri3Settings, durationSec = 0): Riri3Plan {
+/**
+ * `syllableSteps` (optional): the start times of a word's later syllable steps when the style's
+ * "typing" word finisher brings it in by syllables. Each step swaps the colours too, like a word
+ * (syllables count as beats).
+ */
+export function buildRiri3Plan(lines: LyricLine[], s: Riri3Settings, durationSec = 0, syllableSteps?: (text: string, start: number, end: number) => number[]): Riri3Plan {
   type Raw = { text: string; start: number; end: number };
   const screens: Raw[][] = [];
   const sorted = (Array.isArray(lines) ? lines : []).filter((l) => l && typeof l.start === 'number').slice().sort((a, b) => a.start - b.start);
   for (const line of sorted) {
     let words: Raw[] = (Array.isArray(line.words) ? line.words : [])
       .filter((w) => w && typeof w.text === 'string' && w.text.trim() && Number.isFinite(w.start))
-      .map((w) => ({ text: w.text.trim(), start: w.start, end: Number.isFinite(w.end) ? w.end : w.start + 0.3 }));
+      .map((w) => ({ text: w.text.trim(), start: w.start, end: Number.isFinite(w.sungEnd ?? w.end) ? (w.sungEnd ?? w.end) : w.start + 0.3 }));
     if (!words.length) {
       // no word timings: spread the line's words over the line
       const toks = String(line.text || '').split(/\s+/).filter(Boolean);
@@ -444,7 +449,10 @@ export function buildRiri3Plan(lines: LyricLine[], s: Riri3Settings, durationSec
   if (s.flipOnWords) {
     for (const p of phrases) {
       if (p.video) continue;
-      p.words.forEach((w, j) => flips.push(j === 0 && p.glitchIn ? w.start + delay : w.start));
+      p.words.forEach((w, j) => {
+        flips.push(j === 0 && p.glitchIn ? w.start + delay : w.start);
+        if (syllableSteps) for (const st of syllableSteps(w.text, w.start, w.end ?? Number.NaN)) if (st > w.start + 1e-3) flips.push(st);
+      });
     }
   }
   if (s.idleFlipSec > 0) {

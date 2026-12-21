@@ -373,7 +373,7 @@ export function kennLineWords(line: LyricLine): KennWord[] {
   const ws = Array.isArray(line.words) ? line.words.filter((w) => w && typeof w.text === 'string' && w.text.trim()) : [];
   let out: KennWord[];
   if (ws.length && ws.every((w) => Number.isFinite(w.start))) {
-    out = ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start), end: Number.isFinite(w.end) ? w.end : Number.NaN }));
+    out = ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start), end: Number.isFinite(w.sungEnd ?? w.end) ? (w.sungEnd ?? w.end) : Number.NaN }));
   } else {
     const parts = (line.text || '').split(/\s+/).filter(Boolean);
     const span = Math.max(0.05, line.end - line.start);

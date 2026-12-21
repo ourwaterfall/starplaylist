@@ -127,6 +127,11 @@ export interface LyricWord {
    * style can keep the layout of the finished line and words do not jump when the word completes.
    */
   layoutText?: string;
+  /**
+   * Display only (never saved): the word's sung end when the display hold (displayHold.ts) keeps it
+   * on screen longer; syllable typing and syllable splits follow the sung time, not the hold.
+   */
+  sungEnd?: number;
 }
 
 export interface LyricLine {

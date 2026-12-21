@@ -23,7 +23,7 @@ import {
 import { sampleWaveformEnergy } from './playbackClock';
 import { renderIlhamFrame } from './ilhamRenderer';
 import { renderRiriFrame } from './ririRenderer';
-import { applyWordFinisher, finisherSlotGlyphs, lineEndFinisherLyrics, lineLayoutText } from './wordFinisher';
+import { applyWordFinisher, finisherSlotGlyphs, invertBeatIndex, lineEndFinisherLyrics, lineLayoutText } from './wordFinisher';
 import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
@@ -32,6 +32,7 @@ import { applyDeepGlowToCanvas, getDeepGlowFromStyle, isDeepGlowActive } from '.
 import type { PreparedPhoto } from './photoBackdrop';
 import { drawDarkFlash } from './darkFlash';
 import { displayChunkMeta, splitDisplayLyrics } from './displayLines';
+import { heldDisplayLyrics } from './displayHold';
 import { wordFadeIn } from './wordFade';
 import { renderOurplaylistFrame } from './ourplaylistRenderer';
 import { ourDisplayLines, ourplaylistSettings } from './ourplaylistStyle';
@@ -283,11 +284,15 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     frequencyData,
     waveformPeaks,
   } = opts;
+  // Hold (every style): a line and its last word stay on screen until the next line / word starts
+  // (capped for long instrumentals, through the end of the clip after the last line), and words
+  // shorter than a frame still get on screen. Display only; the lyric data is untouched.
+  const heldLyrics = heldDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [], durationSec);
   // Every style shows at most 6 words per on-screen line: long lines are cut into balanced chunks
   // that follow the words' own timing (display only; the lyric data is untouched).
   // Word finisher (every style): "per-" while a word types, or a mark after each line's last word.
   const lyrics = applyWordFinisher(
-    splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+    splitDisplayLyrics(heldLyrics),
     Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
     style
   );
@@ -358,7 +363,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         width,
         height,
         timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-        lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+        lyrics: splitDisplayLyrics(heldLyrics),
         style,
         durationSec,
         exporting: opts.renderQuality === 'export',
@@ -376,7 +381,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         width,
         height,
         timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-        lyrics: Array.isArray(opts.lyrics) ? opts.lyrics : [],
+        lyrics: heldLyrics,
         style,
         durationSec,
         exporting: opts.renderQuality === 'export',
@@ -502,7 +507,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         width,
         height,
         timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-        lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+        lyrics: splitDisplayLyrics(heldLyrics),
         style,
         backdropPhotos: opts.backdropPhotos ?? null,
         backdropVideo: opts.backdropVideo ?? null,
@@ -528,7 +533,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
         mediaTimeSec: currentTimeSec,
         // word finisher: "line-end" marks come in the lyrics, "typing" is drawn by the renderer
-        lyrics: lineEndFinisherLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [], style),
+        lyrics: lineEndFinisherLyrics(heldLyrics, style),
         style,
         durationSec,
         exporting: opts.renderQuality === 'export',
@@ -549,7 +554,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     // the renderer itself from each word's timing, over the finished word's laid-out slot, so the
     // planned layouts never shift. natlusmd v1 fades its words in (and has its own syllable reveal),
     // so it takes no finisher.
-    const displayLines = splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []);
+    const displayLines = splitDisplayLyrics(heldLyrics);
     const input = {
       ctx,
       width,
@@ -603,7 +608,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       height,
       timeSec: Math.max(0, currentTimeSec - timingOffsetMs / 1000),
       lyrics: applyWordFinisher(
-        ourDisplayLines(opts.lyrics, ourplaylistSettings(style)),
+        ourDisplayLines(heldLyrics, ourplaylistSettings(style)),
         Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
         style
       ),
@@ -637,8 +642,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         // fade in take no finisher), "typing" is drawn by the renderer over the finished word's slot
         lyrics:
           primoSettings(style).reveal === 'fade'
-            ? splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [])
-            : lineEndFinisherLyrics(splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []), style),
+            ? splitDisplayLyrics(heldLyrics)
+            : lineEndFinisherLyrics(splitDisplayLyrics(heldLyrics), style),
         style,
         backdropPhotos: opts.backdropPhotos ?? null,
         durationSec,
@@ -714,8 +719,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   if (autoInvertOn && active.line) {
     const safeWordIdx = Math.max(0, active.wordIndex >= 0 ? active.wordIndex : 0);
     if (invertMode === 'word') {
-      const globalWordIdx = computeGlobalWordIndex(lyrics, active.lineIndex, safeWordIdx);
-      isInverted = globalWordIdx % 2 === 1;
+      // every word is a beat, and so is every syllable step of a word typed in by syllables
+      const beat = invertBeatIndex(lyrics, active.lineIndex, safeWordIdx, adjustedTime, style);
+      isInverted = beat % 2 === 1;
     } else {
       isInverted = active.lineIndex % 2 === 1;
     }

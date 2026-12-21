@@ -37,6 +37,7 @@ test('finalizeSyncedLines: without LRCLIB it still returns clean lines', () => {
 
 test('sanitizeSyncSettings clamps and defaults', () => {
   assert.deepEqual(sanitizeSyncSettings(null), DEFAULT_SYNC_SETTINGS);
-  assert.deepEqual(sanitizeSyncSettings({ quality: 'fast', revealLeadMs: 999, audioSnap: 'yes' }), { quality: 'fast', revealLeadMs: 150, audioSnap: false });
+  // v3: every sync runs at maximum quality, whatever an older save said
+  assert.deepEqual(sanitizeSyncSettings({ quality: 'fast', revealLeadMs: 999, audioSnap: 'yes' }), { quality: 'precise', revealLeadMs: 150, audioSnap: false, holdMaxSec: 5, holdThroughEnd: true });
   assert.equal(sanitizeSyncSettings({ revealLeadMs: -5 }).revealLeadMs, 0);
 });
