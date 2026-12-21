@@ -12,6 +12,7 @@
  * Fallback (no WebCodecs encoder): realtime MediaRecorder capture, ended by the audio's own `ended`
  * event, waiting for the final chunk, with the missing WebM Duration patched in afterwards.
  */
+import { prepareThunder2Export } from './thunder2Export';
 import { renderLyricFrame } from './canvasRenderer';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
@@ -110,7 +111,7 @@ function yieldToEventLoop(): Promise<void> {
  * cuts and bands the flats, so they get 40 % more bits (still within the clamp).
  */
 function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
-  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1') return undefined;
+  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2') return undefined;
   return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
 }
 
@@ -120,6 +121,9 @@ async function loadExportFonts(project: LyricProject) {
   await Promise.allSettled([
     document.fonts.load('400 48px "Liberation Sans Narrow"'),
     document.fonts.load('700 48px "Liberation Sans Narrow"'),
+    // thunderclouds v2
+    document.fonts.load('400 96px "Thunder Script"'),
+    document.fonts.load('700 32px "Thunder Serif"'),
     // ilham v1 glow / ilham v2 faces
     document.fonts.load('700 48px "Playfair Display"'),
     document.fonts.load('400 48px "Berkshire Swash"'),
@@ -583,7 +587,7 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
 
   // 4) Background video (if this style draws one).
   let backdrop: BackdropFrames | null = null;
-  const ourBg = await prepareOurplaylistExport(project, plan);
+  const ourBg = (await prepareOurplaylistExport(project, plan)) ?? (await prepareThunder2Export(project, plan));
   if (opts.backdropVideoBlob && styleUsesVideoBackdrop(project.style) && !ourBg) {
     backdrop = (await mediabunnyBackdrop(opts.backdropVideoBlob, plan)) ?? (await seekingBackdrop(opts.backdropVideoBlob));
   }

@@ -80,3 +80,8 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
 
 - `Archivo-ExtraCondensedExtraBold.woff` (family `Op2 Lines`, 800): a static instance of the Archivo variable font (wght 800, wdth 62) from google/fonts, Latin subset, for the normal lines (drawn at 87 % width to match the reference's heavy condensed grotesk). SIL OFL 1.1 (`Archivo-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/archivo
 - `Anton-Regular.woff` (family `Op2 Big`): Anton from google/fonts, Latin subset, for the huge one-word lines (drawn at 52 % width). SIL OFL 1.1 (`Anton-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/anton
+
+## thunderclouds v2 faces
+
+- `Italianno-Regular.woff2` (family `Thunder Script`): Italianno by TypeSETit from google/fonts, Latin subset, re-wrapped as WOFF2 (no glyph changes). Closest free match to the reference's elegant script line (normalised correlation 0.80 against the reference line; the next best of ~55 script faces tested scored 0.45). Drawn at ~97 % width. SIL OFL 1.1 (`Italianno-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/italianno
+- `CormorantGaramond-Bold.woff2` (family `Thunder Serif`, 700): a static wght 700 instance of Cormorant Garamond, Latin subset, for the small watermark handle. SIL OFL 1.1 (`CormorantGaramond-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/cormorantgaramond

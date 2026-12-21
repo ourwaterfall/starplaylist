@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
 
 export interface StyleLibraryEntry {
   id: LyricAnimationStyle;
@@ -117,6 +117,22 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Bold condensed words pack into a tight block word by word (big and small, tucked together, never touching); the block glides to stay centred on a slowly turning 3D plane, with blurred echoes and a vignette.',
         tags: ['clusters', '3d tilt', 'two colour', 'bold'],
+      },
+    ],
+  },
+  {
+
+    id: 'thunderclouds',
+    name: 'thunderclouds',
+    tagline: 'Black & white script lines on flipping white / black and dark night video',
+    exampleId: 'night',
+    styles: [
+      {
+        id: 'thunderclouds-v2',
+        version: 'v2',
+        description:
+          'One elegant script line builds syllable by syllable and sways in a slow loop; the background hard-cuts between white and black on every word with the text always the opposite colour, then a dark black & white night video. A small serif handle sits by the words.',
+        tags: ['black & white', 'script', 'flip', 'video', 'auto invert'],
       },
     ],
   },
