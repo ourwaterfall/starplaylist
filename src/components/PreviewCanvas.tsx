@@ -70,7 +70,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     const updateSize = () => {
       // kenn v1 / natlusmd v1 are pure type on flat colour: render them at a higher device pixel
       // ratio (up to 1.6x, still capped at the native export size) so edges stay crisp on HiDPI screens.
-      const crispStyle = ['kenn-v1', 'natlusmd-v1', 'evxlyrics-v1'].includes(String(projectRef.current?.style?.animationStyle));
+      const crispStyle = ['kenn-v1', 'natlusmd-v1', 'evxlyrics-v1', 'rainlyrics-v1'].includes(String(projectRef.current?.style?.animationStyle));
       const dprCap = Math.min(window.devicePixelRatio || 1, crispStyle ? 1.6 : 1.35);
       const rect = el.getBoundingClientRect();
       if (rect.width > 40 && rect.height > 40) {
@@ -103,6 +103,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       document.fonts.load('400 48px "Onest"'),
       document.fonts.load('400 96px "League Gothic"'),
       document.fonts.load('400 96px "Allison"'),
+      // rainlyrics v1
+      document.fonts.load('400 96px "Anton"'),
+      document.fonts.load('500 48px "Rubik"'),
     ]).then(() => {
       if (active) dirtyRef.current = true;
     });
@@ -148,7 +151,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
           previewScaleRef.current,
           warpActive || deepGlowActive || p.style.animationStyle === 'ilham-v1-glow' || p.style.animationStyle === 'ilham-v2' || p.style.animationStyle === 'riri-v2' ||
             // layered styles (offscreen text layer, smear / echo blur passes)
-            p.style.animationStyle === 'kenn-v1' || p.style.animationStyle === 'natlusmd-v1' || p.style.animationStyle === 'evxlyrics-v1'
+            p.style.animationStyle === 'kenn-v1' || p.style.animationStyle === 'natlusmd-v1' || p.style.animationStyle === 'evxlyrics-v1' || p.style.animationStyle === 'rainlyrics-v1'
         );
         previewScaleRef.current = budget.scale;
 

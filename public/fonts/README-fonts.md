@@ -68,3 +68,15 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
   the red handwritten word in the kenn reference ("Scared" over SCARED).
 - Licence: SIL Open Font License 1.1 (see `Allison-OFL.txt`).
 - Source: https://github.com/google/fonts/tree/main/ofl/allison
+
+## Anton (rainlyrics v1 giant words)
+
+- File: `Anton-Regular.woff`, a Latin subset of the upstream `Anton-Regular.ttf` from google/fonts, re-wrapped as WOFF (glyphs unchanged). It's a heavy condensed display face, the closest free match to the giant caps in the rainlyrics references.
+- Licence: SIL Open Font License 1.1 (see `Anton-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/anton
+
+## Rubik (rainlyrics v1 small lines)
+
+- File: `Rubik-VF.woff`, a Latin subset of the upstream variable `Rubik[wght].ttf` from google/fonts (weight axis 300–900 kept), re-wrapped as WOFF. Its soft, slightly rounded geometric sans is the closest match to the small lyric lines in the references.
+- Licence: SIL Open Font License 1.1 (see `Rubik-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/rubik
