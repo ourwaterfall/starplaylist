@@ -327,24 +327,6 @@ input[type="range"].studio-slider::-moz-range-thumb {
 }
 
 @font-face {
-  /* rainlyrics v1 giant words (SIL OFL) */
-  font-family: 'Anton';
-  src: local('Anton'), local('Anton-Regular'), url('/fonts/Anton-Regular.woff') format('woff');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  /* rainlyrics v1 small lines (SIL OFL, variable weight) */
-  font-family: 'Rubik';
-  src: local('Rubik'), url('/fonts/Rubik-VF.woff') format('woff');
-  font-weight: 300 900;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
   /* kenn v1 giant words (SIL OFL) */
   font-family: 'League Gothic';
   src: local('League Gothic'), local('LeagueGothic-Regular'), url('/fonts/LeagueGothic-Regular.woff2') format('woff2');

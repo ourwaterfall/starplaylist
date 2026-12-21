@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'rainlyrics' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'ourplaylist' | 'ilham' | 'riri';
 
 export interface StyleLibraryEntry {
   id: LyricAnimationStyle;
@@ -110,21 +110,6 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Bold condensed words pack into a tight block word by word (big and small, tucked together, never touching); the block glides to stay centred on a slowly turning 3D plane, with blurred echoes and a vignette.',
         tags: ['clusters', '3d tilt', 'two colour', 'bold'],
-      },
-    ],
-  },
-  {
-    id: 'rainlyrics',
-    name: 'rainlyrics',
-    tagline: 'Navy and cream swapping every word, giant caps and small lines',
-    exampleId: 'flash',
-    styles: [
-      {
-        id: 'rainlyrics-v1',
-        version: 'v1',
-        description:
-          'Two flat colours swap on every word. Longer lines build in a small rounded sans (a word still being sung shows as "win~"), some inside a growing circle; short lines go one giant word per screen with sliced glitches, a syllable fill, held letters stretching in a band, and a ring of words in the gaps.',
-        tags: ['giant words', 'two colour', 'glitch', 'bold'],
       },
     ],
   },
