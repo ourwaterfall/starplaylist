@@ -96,9 +96,9 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           label="Tilt side"
           value={s.tiltSide}
           options={[
-            ['alternate', 'Alternate'],
             ['right', 'Right'],
             ['left', 'Left'],
+            ['alternate', 'Alternate'],
           ]}
           onChange={(v) => set({ tiltSide: v })}
         />
@@ -148,6 +148,7 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           placeholder="@yourhandle"
           className={panelInput}
         />
+        <PToggle label="Watermark flickers" checked={s.wmFlicker} onChange={(v) => set({ wmFlicker: v })} />
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="On phrases" value={s.wmChance} min={0} max={100} unit="%" onChange={(v) => set({ wmChance: v })} />
           <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />

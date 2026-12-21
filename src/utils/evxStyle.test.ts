@@ -134,7 +134,7 @@ test('the tilt is real perspective: the side turned towards you is bigger, and i
   assert.ok(hL > hR * 1.05, 'left (near) edge taller than right (far) edge');
 });
 
-test('v4 tilt: only every Nth line turns, smoothly (no jolt), to the same pose, alternating sides', () => {
+test('tilt: only every Nth line turns, smoothly (no jolt), to the same pose, always one side by default', () => {
   const s = evxSettings(null);
   assert.equal(s.tiltEvery, 3);
   for (let n = 1; n <= 6; n++) {
@@ -152,10 +152,13 @@ test('v4 tilt: only every Nth line turns, smoothly (no jolt), to the same pose, 
   }
   assert.ok(maxStep < 0.012, `smooth (max step ${maxStep.toFixed(4)} rad)`);
   // not random: every tilted line lands on the same angle, sides alternating
+  // v5 default: always the same side
   const a = evxTilt(s, 0, 9);
-  const b = evxTilt(s, 3, 9);
-  const c = evxTilt(s, 6, 9);
-  assert.ok(Math.abs(a.yaw + b.yaw) < 1e-9 && Math.abs(a.yaw - c.yaw) < 1e-9);
+  for (const line of [3, 6, 9, 12]) assert.deepEqual(evxTilt(s, line, 9), a, 'same side every tilted line');
+  assert.equal(s.tiltSide, 'right');
+  assert.equal(evxSettings({ evx: { v: 4, tiltSide: 'alternate' } } as never).tiltSide, 'right', 'v4 saves stop alternating');
+  const alt = { ...s, tiltSide: 'alternate' as const };
+  assert.ok(Math.abs(evxTilt(alt, 0, 9).yaw + evxTilt(alt, 3, 9).yaw) < 1e-9, 'Alternate still available');
   assert.ok(Math.abs(Math.abs(a.yaw) - (24 * Math.PI) / 180) < 1e-6);
   const right = evxTilt({ ...s, tiltSide: 'right' }, 3, 9);
   assert.ok(right.yaw < 0 && right.roll < 0, 'right side towards you, rows rising to the right');
@@ -185,4 +188,19 @@ test('long phrases also flip the background on a word, short ones only at the st
   assert.ok(inside(long, 1, 4.9) >= 1, 'flip on the word after the breath');
   assert.ok(inside(long, 5, 12) >= 1);
   assert.equal(buildEvxPlan([W('i feel like you deserve me', 1, 0.3, 3)], { ...s, midFlipSec: 0 }, 6).flips.filter((f) => f > 1.05).length, 0);
+});
+
+test('watermark flickers in, then blinks now and then; off when Watermark flickers is off', async () => {
+  const { evxWmBlink } = await import('./evxStyle');
+  assert.equal(evxSettings(null).wmFlicker, true);
+  let off = 0;
+  let total = 0;
+  for (let a = 0; a < 20; a += 1 / 30) {
+    const v = evxWmBlink(1, 2, a);
+    assert.ok(v === 1 || v === 0.45 || v === 0);
+    if (v < 1) off++;
+    total++;
+  }
+  assert.ok(off > 10 && off < total * 0.15, `blinks sometimes (${off}/${total})`);
+  assert.equal(evxWmBlink(1, 2, 0.2), 1);
 });

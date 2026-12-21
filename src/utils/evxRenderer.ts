@@ -30,6 +30,7 @@ import {
   evxUnit,
   evxWordVis,
   evxFlickers,
+  evxWmBlink,
   layoutEvx,
   type EvxLayout,
   type EvxSettings,
@@ -189,8 +190,8 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
       bb.y1 = Math.max(bb.y1, qy);
     }
   }
-  const draw = (box: { text: string; px: number; x: number; y: number; w: number; asc: number }, start: number, weight = WEIGHT, flick = false, text = box.text) => {
-    const k = all ? 1 : evxWordVis(start, t, s.fadeMs, flick);
+  const draw = (box: { text: string; px: number; x: number; y: number; w: number; asc: number }, start: number, weight = WEIGHT, flick = false, text = box.text, blink = 1) => {
+    const k = all ? 1 : evxWordVis(start, t, s.fadeMs, flick) * blink;
     if (k <= 0.003) return;
     // the sprite is anchored at the word's left edge (sp.ox), so a shorter finisher text ("per-")
     // sits in the finished word's slot and nothing around it moves
@@ -253,7 +254,11 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
     const shown = fin ? finisherDrawText(fin, w.text, w.start, w.end, t, prep, sym) : null;
     draw(box, w.start, WEIGHT, !all && evxFlickers(s, p.line, box.word), shown ?? box.text);
   }
-  if (!all && lay.wm && lay.wmWith >= 0 && p.words[lay.wmWith]) draw(lay.wm, p.words[lay.wmWith].start, 400);
+  if (!all && lay.wm && lay.wmWith >= 0 && p.words[lay.wmWith]) {
+    // the watermark flickers in like a word, then blinks now and then while it is up
+    const ws = p.words[lay.wmWith].start;
+    draw(lay.wm, ws, 400, s.wmFlicker, lay.wm.text, s.wmFlicker ? evxWmBlink(s.seed, p.line, t - ws) : 1);
+  }
   c.globalAlpha = 1;
   return Number.isFinite(bb.x0) ? bb : null;
 }

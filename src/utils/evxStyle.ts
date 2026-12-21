@@ -18,7 +18,7 @@
  *    choose 1-6) the whole cluster turns slowly in real perspective while it holds: flat when the
  *    line starts, then one smooth ease to about 24 degrees of yaw (the near side bigger) with a few
  *    degrees of roll so the rows rise toward the near side. The side alternates from one tilted line
- *    to the next. No random angles, no per-word jolts.
+ *    always to the same side (v5; Alternate is an option). No random angles, no per-word jolts.
  *  - Words pack tight: almost no air between neighbours ("gotyou", "isfame", "andi"), rows nearly
  *    touching.
  *  - Depth of field: two big blurred copies of the WHOLE phrase (all its words, even before they are
@@ -116,6 +116,8 @@ export interface EvxSettings {
   gapFlipSec: number;
   wmText: string;
   wmChance: number;
+  /** The watermark flickers in like a word and blinks now and then while it shows. */
+  wmFlicker: boolean;
   wmSize: number;
   seed: number;
 }
@@ -125,7 +127,7 @@ export type EvxTiltSide = 'alternate' | 'right' | 'left';
 export const EVX_TILT_SIDES: EvxTiltSide[] = ['alternate', 'right', 'left'];
 export const EVX_CAMERA_MODES: EvxCameraMode[] = ['smooth', 'instant', 'still'];
 
-export const EVX_VERSION = 4;
+export const EVX_VERSION = 5;
 
 export const EVX_DEFAULTS: EvxSettings = {
   v: EVX_VERSION,
@@ -141,7 +143,7 @@ export const EVX_DEFAULTS: EvxSettings = {
   tilt: 100,
   tiltEvery: 3,
   tiltSec: 2.2,
-  tiltSide: 'alternate',
+  tiltSide: 'right',
   camera: 100,
   cameraMode: 'smooth',
   flicker: true,
@@ -159,6 +161,7 @@ export const EVX_DEFAULTS: EvxSettings = {
   gapFlipSec: 0,
   wmText: '@evxlyrics',
   wmChance: 45,
+  wmFlicker: true,
   wmSize: 100,
   seed: 1,
 };
@@ -184,6 +187,8 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
   const pre3 = !(typeof r.v === 'number' && r.v >= 3);
   // v3 saves had a random tilt on every phrase, loose spacing and weak echoes: v4 is the reference look
   const pre4 = !(typeof r.v === 'number' && r.v >= 4);
+  // v4 saves alternated the tilt side between tilted lines: v5 always turns the same way
+  const pre5 = !(typeof r.v === 'number' && r.v >= 5);
   const palette = typeof r.palette === 'string' && (r.palette === 'custom' || EVX_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
   return {
     v: EVX_VERSION,
@@ -199,7 +204,7 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
     tilt: pre4 ? D.tilt : num(r.tilt, 0, 250, D.tilt),
     tiltEvery: Math.round(num(r.tiltEvery, 1, 6, D.tiltEvery)),
     tiltSec: num(r.tiltSec, 0.3, 6, D.tiltSec),
-    tiltSide: typeof r.tiltSide === 'string' && (EVX_TILT_SIDES as string[]).includes(r.tiltSide) ? (r.tiltSide as EvxTiltSide) : D.tiltSide,
+    tiltSide: pre5 ? D.tiltSide : typeof r.tiltSide === 'string' && (EVX_TILT_SIDES as string[]).includes(r.tiltSide) ? (r.tiltSide as EvxTiltSide) : D.tiltSide,
     camera: pre3 ? D.camera : num(r.camera, 0, 200, D.camera),
     cameraMode: !pre3 && typeof r.cameraMode === 'string' && (EVX_CAMERA_MODES as string[]).includes(r.cameraMode) ? (r.cameraMode as EvxCameraMode) : D.cameraMode,
     flicker: pre3 ? D.flicker : bool(r.flicker, D.flicker),
@@ -217,6 +222,7 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
     gapFlipSec: old ? D.gapFlipSec : num(r.gapFlipSec, 0, 10, D.gapFlipSec),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
     wmChance: num(r.wmChance, 0, 100, D.wmChance),
+    wmFlicker: bool(r.wmFlicker, D.wmFlicker),
     wmSize: num(r.wmSize, 40, 250, D.wmSize),
     seed: Math.round(num(r.seed, 0, 99999, D.seed)),
   };
@@ -683,6 +689,26 @@ export function evxFlickerLevel(a: number): number {
   if (a < 0) return 0;
   const f = Math.floor(a * EVX_FLICKER_FPS + 1e-6);
   return f < EVX_FLICKER_FRAMES.length ? EVX_FLICKER_FRAMES[f] : 1;
+}
+
+/** Blink pattern (per 1/30 s frame) while the watermark holds: dim double image, off, dim, on. */
+export const EVX_WM_BLINK = [0.45, 0, 0, 0.45];
+
+/**
+ * Watermark blink level at age a (s) since it appeared: steady, with a short flicker every ~0.9-2.2 s
+ * (seeded, so the preview and the export match). The entry flicker comes from evxWordVis.
+ */
+export function evxWmBlink(seed: number, line: number, a: number): number {
+  if (a < 0.5) return 1;
+  let t0 = 0.5;
+  for (let i = 0; i < 64; i++) {
+    const at = t0 + 0.9 + 1.3 * hash01(seed, line * 53 + i, 961);
+    const f = Math.floor((a - at) * EVX_FLICKER_FPS + 1e-6);
+    if (f < 0) return 1;
+    if (f < EVX_WM_BLINK.length) return EVX_WM_BLINK[f];
+    t0 = at;
+  }
+  return 1;
 }
 
 /** Word visibility 0..1 at time t: lands at full strength in place (no slide), with the optional flicker. */
