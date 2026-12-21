@@ -71,3 +71,20 @@ export function isFontFamilyAvailable(family: string, generation: number | strin
 export const KENN_TEXT_STACK = '"Onest", "Gilroy", "Poppins", "Montserrat", "Arial Black", sans-serif';
 export const KENN_SCRIPT_STACK = '"Allison", "Mrs Saint Delafield", "Great Vibes", "Brush Script MT", cursive';
 export const KENN_GIANT_STACK = '"League Gothic", "Bebas Neue", "Oswald", Impact, "Arial Narrow", sans-serif';
+
+/**
+ * True when `font` (a canvas font string) draws with its real faces now: none of its @font-face
+ * files is still to load. Measurements taken before that (a slow phone network, the first frames
+ * after opening a project) are of the fallback face, so callers must not cache them. Always true
+ * outside a browser (node harnesses register their fonts up front).
+ */
+export function canvasFontReady(font: string): boolean {
+  if (typeof document === 'undefined') return true;
+  const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+  if (!fonts || typeof fonts.check !== 'function') return true;
+  try {
+    return fonts.check(font);
+  } catch {
+    return true;
+  }
+}

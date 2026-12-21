@@ -210,3 +210,23 @@ test('v2 saves (PR #58) move to the real fonts; fonts and squeeze the user chang
   assert.equal(dhanSettings({ dhan: { v: 3, sansFont: 'grotesk', condense: 50 } as never }).sansFont, 'grotesk');
   assert.equal(dhanSettings({ dhan: { v: 3, condense: 50 } as never }).condense, 50);
 });
+
+test('v1 saves on the old default layout seed (7) move to the reference seed (969); a picked seed is kept', () => {
+  assert.equal(DHAN_DEFAULTS.seed, 969);
+  assert.equal(dhanSettings({ dhan: { v: 1, seed: 7 } as never }).seed, 969);
+  assert.equal(dhanSettings({ dhan: { seed: 7 } as never }).seed, 969, 'a v1 save with no version number');
+  assert.equal(dhanSettings({ dhan: { v: 1, seed: 42 } as never }).seed, 42);
+  // only v1 had 7 as its default: on a v2 / v3 save, 7 is the user's own pick
+  assert.equal(dhanSettings({ dhan: { ...DHAN_DEFAULTS, v: 2, seed: 7 } as never }).seed, 7);
+  assert.equal(dhanSettings({ dhan: { v: DHAN_VERSION, seed: 7 } as never }).seed, 7);
+});
+
+test('portrait / square framing: 16:9 between black bars by default, Fill the frame on request', () => {
+  assert.equal(DHAN_DEFAULTS.framing, 'letterbox');
+  assert.equal(dhanSettings(null).framing, 'letterbox');
+  assert.equal(dhanSettings({ dhan: { v: 1 } as never }).framing, 'letterbox', 'old saves get the bars');
+  assert.equal(dhanSettings({ dhan: { v: DHAN_VERSION } as never }).framing, 'letterbox');
+  assert.equal(dhanSettings({ dhan: { v: DHAN_VERSION, framing: 'fill' } as never }).framing, 'fill');
+  assert.equal(dhanSettings({ dhan: { v: DHAN_VERSION, framing: 'stretch' } as never }).framing, 'letterbox');
+  assert.equal(dhanSettings(presetDefaults('dhanlyrics-v1')).framing, 'letterbox', 'a new project on the style');
+});

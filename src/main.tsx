@@ -11,6 +11,10 @@ if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).g
   document.documentElement.setAttribute('data-theme', new URLSearchParams(location.search).get('theme') || 'amber');
   document.documentElement.classList.add('dark');
   void import('./harness/StyleLibraryHarness').then(({ StyleLibraryHarness }) => root.render(<StyleLibraryHarness />));
+} else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'style-frames') {
+  void import('./harness/StyleFramesHarness');
+} else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'preview') {
+  void import('./harness/PreviewHarness').then(({ PreviewHarness }) => root.render(<PreviewHarness />));
 } else {
   root.render(
     <ErrorBoundary>

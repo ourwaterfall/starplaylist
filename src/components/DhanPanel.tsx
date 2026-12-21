@@ -19,6 +19,7 @@ import {
   dhanSettings,
   type DhanBuild,
   type DhanCorner,
+  type DhanFraming,
   type DhanEntry,
   type DhanFont,
   type DhanSettings,
@@ -355,6 +356,16 @@ export const DhanPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [
 
       {/* ---------------- whole video ---------------- */}
       <Box title="Whole video" testId="dhan-video">
+        <PSeg<DhanFraming>
+          label="Portrait / square framing"
+          value={s.framing}
+          options={[
+            ['letterbox', '16:9 with black bars'],
+            ['fill', 'Fill the frame'],
+          ]}
+          onChange={(v) => set({ framing: v })}
+        />
+        <p className={panelHint}>For 9:16, 1:1 and 4:3 videos. The reference is a 16:9 picture between black bars.</p>
         {tg('intro', 'Opens with a growing star')}
         {s.intro && (
           <Grid>

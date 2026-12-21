@@ -134,6 +134,8 @@ export const DHAN_UPLOAD_FONTS = { coolvetica: COOLVETICA, veere: VEERE };
 export type DhanEntry = 'mixed' | 'drop' | 'rise' | 'zoomIn' | 'zoomOut' | 'cut';
 export type DhanBuild = 'auto' | 'recenter' | 'anchored';
 export type DhanCorner = 'tl' | 'tr' | 'bl' | 'br';
+/** Frames taller than 16:9 (9:16, 1:1, 4:3): the 16:9 picture centred between black bars like the reference, or filling the frame. */
+export type DhanFraming = 'letterbox' | 'fill';
 
 /**
  * Every knob. Numbers are clamped to the spec below; anything missing or invalid falls back to the
@@ -148,6 +150,7 @@ export interface DhanSettings {
   b: string;
   startBright: boolean;
   // ---- whole video
+  framing: DhanFraming;
   intro: boolean;
   introMs: number;
   starSize: number;
@@ -275,6 +278,7 @@ export const DHAN_SPEC: { [K in Exclude<keyof DhanSettings, 'v' | 'palette'>]: S
   a: h('#650000'),
   b: h('#170000'),
   startBright: b(true),
+  framing: e(['letterbox', 'fill'], 'letterbox'),
   intro: b(true),
   introMs: n(0, 3000, 400, true),
   starSize: n(20, 300, 100),
@@ -402,6 +406,9 @@ function parse(sp: Spec, v: unknown): unknown {
 
 /** v1 defaults: a v1 save holding exactly these values never touched them, so it takes the v2 look. */
 const V1_DEFAULTS: Record<string, unknown> = {
+  // v1's default layout seed: the screens it picked no longer exist, and kept as is it laid the song
+  // out nothing like the reference (other words giant, other screen kinds)
+  seed: 7,
   textSize: 100,
   bigSize: 100,
   giant: 55,
