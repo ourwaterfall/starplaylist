@@ -373,7 +373,7 @@ export function kennLineWords(line: LyricLine): KennWord[] {
   const ws = Array.isArray(line.words) ? line.words.filter((w) => w && typeof w.text === 'string' && w.text.trim()) : [];
   let out: KennWord[];
   if (ws.length && ws.every((w) => Number.isFinite(w.start))) {
-    out = ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start), end: Number.isFinite(w.end) ? w.end : Number.NaN }));
+    out = ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start), end: Number.isFinite(w.sungEnd ?? w.end) ? (w.sungEnd ?? w.end) : Number.NaN, holdEnd: Number.isFinite(w.end) ? w.end : undefined }));
   } else {
     const parts = (line.text || '').split(/\s+/).filter(Boolean);
     const span = Math.max(0.05, line.end - line.start);
@@ -740,7 +740,7 @@ export function buildKennPlan(lines: LyricLine[], s: KennSettings): KennPlan {
     const all = sc.companion ? sc.companion : sc.words;
     const lastEnd = all[all.length - 1].end;
     const next = scenes[i + 1];
-    const hold = lastEnd + KENN_HOLD_SEC;
+    const hold = Math.max(lastEnd + KENN_HOLD_SEC, (all[all.length - 1] as { holdEnd?: number }).holdEnd ?? Number.NEGATIVE_INFINITY);
     sc.end = next ? Math.max(sc.start + 0.05, Math.min(next.start, hold)) : hold;
     const adjoining = next && next.start - sc.end < 0.05;
     if (s.circle && s.flip !== 'off' && adjoining && i > 0 && hash01(s.seed, i, 53) * 100 < s.circleChance) sc.exit = 'circle';

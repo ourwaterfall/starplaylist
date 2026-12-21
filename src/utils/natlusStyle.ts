@@ -296,13 +296,15 @@ export interface NatWord {
   text: string;
   start: number;
   end: number;
+  /** Display hold (displayHold.ts): how long the word stays on screen (>= end). */
+  holdEnd?: number;
 }
 
 export function natLineWords(line: LyricLine): NatWord[] {
   const ws = Array.isArray(line.words) ? line.words.filter((w) => w && typeof w.text === 'string' && w.text.trim()) : [];
   let out: NatWord[];
   if (ws.length && ws.every((w) => Number.isFinite(w.start))) {
-    out = ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start), end: Number.isFinite(w.end) ? w.end : Number.NaN }));
+    out = ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start), end: Number.isFinite(w.sungEnd ?? w.end) ? (w.sungEnd ?? w.end) : Number.NaN, holdEnd: Number.isFinite(w.end) ? w.end : undefined }));
   } else {
     const parts = (line.text || '').split(/\s+/).filter(Boolean);
     const span = Math.max(0.05, line.end - line.start);
@@ -334,7 +336,7 @@ export interface NatPlan {
 }
 
 /** Plan options read from the settings (any missing field = the reference: auto invert on, per line). */
-export type NatPlanSettings = Pick<NatlusSettings, 'startLight' | 'dots' | 'gapMin' | 'gapFlipSec' | 'flipLeadMs'> & Partial<Pick<NatlusSettings, 'autoInvert' | 'invertBy'>>;
+export type NatPlanSettings = Pick<NatlusSettings, 'startLight' | 'dots' | 'gapMin' | 'gapFlipSec' | 'flipLeadMs'> & Partial<Pick<NatlusSettings, 'autoInvert' | 'invertBy' | 'syllables'>>;
 
 /** Two flips closer than this (one frame at 60 fps) would cancel out: per-word flips keep only the first. */
 export const NAT_FLIP_MIN_GAP = 1 / 60;
@@ -364,7 +366,9 @@ export function buildNatPlan(lines: LyricLine[], s: NatPlanSettings, durationSec
     const p = items[i];
     const next = items[i + 1];
     const lastEnd = p.words[p.words.length - 1].end;
-    p.end = next ? Math.max(p.start + 0.1, Math.min(next.start, lastEnd + NAT_HOLD_SEC)) : lastEnd + NAT_HOLD_SEC;
+    // the display hold keeps a phrase until the next one (capped there); never shorter than before
+    const holdTo = Math.max(lastEnd + NAT_HOLD_SEC, p.words[p.words.length - 1].holdEnd ?? Number.NEGATIVE_INFINITY);
+    p.end = next ? Math.max(p.start + 0.1, Math.min(next.start, holdTo)) : holdTo;
     phrases.push(p);
     const prev = phrases.length > 1 ? phrases[phrases.length - 2] : null;
     let lead = Math.min(leadSec, prev ? Math.max(0, (p.start - prev.start) * 0.5) : leadSec);
@@ -381,6 +385,14 @@ export function buildNatPlan(lines: LyricLine[], s: NatPlanSettings, durationSec
         const wl = Math.min(leadSec, Math.max(0, (w.start - last) * 0.5));
         flips.push(Math.max(0, w.start - wl));
         last = w.start;
+      }
+      // syllables count as beats too (2026-12 request): a long word that comes in by syllables
+      // ("cour" -> "courtney") flips again when its second syllable chunk lands
+      if (s.syllables) {
+        for (const w of p.words) {
+          const d = w.end - w.start;
+          if (Number.isFinite(d) && syllableSplit(w.text, d) > 0) flips.push(w.start + syllableDelay(d));
+        }
       }
     }
     lastWordStart = p.words[p.words.length - 1].start;

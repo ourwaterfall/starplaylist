@@ -87,3 +87,38 @@ loose); the censored rap clip found no match.
 * Human line timing from LRCLIB is the one offline-measurable win.
 * Everything Gemini-side (ms schema, indexed per-word pass, chunking, temperature 0, repair)
   could not be measured here: no key in the sandbox.
+
+## v3 engine vs the previous pipeline (Dec 2026, `compareV3.ts`)
+
+```
+npx tsx scripts/sync-eval/compareV3.ts <wav dir> [--seeds 25] [--json out.json]
+```
+
+`old` = main @ 472a0b1 (`finalizeSyncedLines`, called the way the app called it, with the speed the
+AI said it heard). `v3` = `finalizeSyncV3` (src/utils/syncEngineV3.ts). Same simulated AI output for
+both, 25 seeds, 40 ms reveal lead, scored on every reliable GT word. early = shown > 100 ms before
+it is sung. Only the two clips with audio (1000032983, 1000032984) let v3's audio check act; the
+three older clips have no WAV here, so v3 falls back to its consistency rules only.
+
+New scenario `wrongHint`: the AI hears the words at the right times (±150 ms, 8 % dropped) but
+reports the wrong playback speed (1.0 on a sped-up clip / 1.25 on a 1.0 clip). This reproduces the
+post-PR-94 export (1000032987): every line placed at the original song's tempo.
+
+| scenario (all 5 clips) | recall old → v3 | start MAE old → v3 | ≤ 50 ms | ≤ 100 ms | early |
+|---|---|---|---|---|---|
+| clean | 100 → 100 % | 75 → 75 ms | 81 → 81 % | 86.8 → 86.8 % | 12.4 → 12.4 % |
+| jitter (±150 ms, 8 % dropped) | 99.2 → 99.2 % | 114 → 114 ms | 30.5 → 30.5 % | 59.9 → 59.9 % | 34.7 → 34.7 % |
+| dropWords (15 % + a line) | 97.1 → 97.1 % | 225 → 225 ms | 26.7 → 26.7 % | 52.5 → 52.5 % | 38.3 → 38.3 % |
+| **wrongHint** | 98.7 → 98.8 % | **1589 → 704 ms** | 3.1 → 21 % | 6.6 → 42.3 % | 34.7 → 46 % |
+| tempo (AI at original tempo, speed right) | 98.9 → 98.9 % | 171 → 171 ms | 25.7 → 25.7 % | 50.9 → 50.9 % | 30.7 → 30.7 % |
+| **tempoNoHint** (AI at original tempo, says 1.0) | 98 → 98.1 % | **1315 → 1030 ms** | 4.2 → 8.2 % | 8.3 → 14.7 % | 1.2 → 6.4 % |
+
+The sped-up chorus clip (1000032984, the audio of the new export): wrongHint **1976 → 181 ms**
+(≤ 100 ms 8 → 58 %), tempoNoHint **1842 → 462 ms**; every other scenario identical to old.
+The pre-chorus clip (1000032983, dense backing vocals, 1.0x): wrongHint 2026 → 1505 ms, the rest
+identical (its full-mix energy is too noisy for the audio check to overrule a claimed speed-up).
+The "early" share rises where v3 fixes a late timing: words move from far too late to ±jitter.
+
+Real app exports of the same audio (`real_exports.json`, on-screen reveals vs GT): before PR 94
+16/26 words shown, 1914 ms MAE; after PR 94 (1000032987) 16/26 shown, 2558 ms MAE, 92 % of shown
+words late, the last line never shown and two words flashed for under a frame at 15.5 s.
