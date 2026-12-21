@@ -336,7 +336,16 @@ input[type="range"].studio-slider::-moz-range-thumb {
 }
 
 @font-face {
-  /* rainlyrics v1 small lines (SIL OFL, variable weight) */
+  /* rainlyrics v1 small lines (SIL OFL) */
+  font-family: 'Rain Poppins';
+  src: url('/fonts/Poppins-SemiBold.woff') format('woff');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* rainlyrics v1 small lines, fallback (SIL OFL, variable weight) */
   font-family: 'Rubik';
   src: local('Rubik'), url('/fonts/Rubik-VF.woff') format('woff');
   font-weight: 300 900;

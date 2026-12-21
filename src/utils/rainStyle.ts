@@ -53,6 +53,8 @@ export interface RainSettings {
   circles: number;
   /** Chance (0-100) the last word of a longer line goes giant (always when it is held). */
   giantTail: number;
+  /** Film texture (0-100): fine moving grain and a whisper of exposure drift, like the clips. */
+  film: number;
   /** Chance (0-100) a giant word fills syllable by syllable (sung part solid, the rest outlined). */
   outline: number;
   /** Held giant words stretch their last letter in a scrolling band. */
@@ -85,6 +87,7 @@ export const RAIN_DEFAULTS: RainSettings = {
   glitch: 100,
   circles: 18,
   giantTail: 55,
+  film: 60,
   outline: 30,
   stretch: true,
   notes: true,
@@ -120,6 +123,7 @@ export function rainSettings(style: Pick<LyricStyleConfig, 'rain'> | null | unde
     glitch: num(r.glitch, 0, 100, D.glitch),
     circles: v1 ? D.circles : num(r.circles, 0, 100, D.circles),
     giantTail: num(r.giantTail, 0, 100, D.giantTail),
+    film: num(r.film, 0, 100, D.film),
     outline: num(r.outline, 0, 100, D.outline),
     stretch: bool(r.stretch, D.stretch),
     notes: bool(r.notes, D.notes),
@@ -341,8 +345,8 @@ export function rainGlitch(sc: Pick<RainScreen, 'start' | 'end' | 'line' | 'word
   const a = t - sc.start;
   const amt = s.glitch / 100;
   const h = (salt: number) => rainHash(s.seed, sc.line * 53 + sc.word, salt);
-  const frames = sc.kind === 'big' ? 3 : 1;
-  if (a >= 0 && a < frames / 30 && h(7) < (sc.kind === 'big' ? 0.7 : 0.38) * Math.min(1, amt * 1.3)) return amt;
+  const frames = sc.kind === 'big' ? 2 : 1;
+  if (a >= 0 && a < frames / 30 && h(7) < (sc.kind === 'big' ? 0.5 : 0.3) * Math.min(1, amt * 1.3)) return amt;
   if (sc.kind === 'big') {
     // every ~1.1 s on a held giant word: a 2-3 frame burst
     const k = Math.floor((a - 0.4) / 1.1);

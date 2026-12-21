@@ -132,6 +132,7 @@ async function loadExportFonts(project: LyricProject) {
     // rainlyrics v1: Anton (giant words) + Rubik (small lines)
     document.fonts.load('400 96px "Anton"'),
     document.fonts.load('500 48px "Rubik"'),
+    document.fonts.load('600 48px "Rain Poppins"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
     // riri v1: the chosen CD player's photo layers must be decoded before the first frame
     ...(project.style.animationStyle === 'riri-v1' ? [preloadRiriPlayer(ririSettings(project.style).player)] : []),

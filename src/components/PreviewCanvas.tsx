@@ -106,6 +106,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       // rainlyrics v1
       document.fonts.load('400 96px "Anton"'),
       document.fonts.load('500 48px "Rubik"'),
+      document.fonts.load('600 48px "Rain Poppins"'),
     ]).then(() => {
       if (active) dirtyRef.current = true;
     });

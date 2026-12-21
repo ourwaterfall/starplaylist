@@ -22,6 +22,7 @@ GlobalFonts.registerFromPath(F + 'Onest-VF.woff2', 'Onest');
 GlobalFonts.registerFromPath(F + 'Allison-Regular.woff2', 'Allison');
 GlobalFonts.registerFromPath(F + 'Anton-Regular.woff', 'Anton');
 GlobalFonts.registerFromPath(F + 'Rubik-VF.woff', 'Rubik');
+GlobalFonts.registerFromPath(F + 'Poppins-SemiBold.woff', 'Rain Poppins');
 GlobalFonts.registerFromPath(F + 'BerkshireSwash-Regular.woff2', 'Berkshire Swash');
 setScratchCanvasFactory((w, h) => createCanvas(w, h));
 (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = undefined;
@@ -67,6 +68,23 @@ const extra = process.env.STYLE_PATCH ? JSON.parse(process.env.STYLE_PATCH) : {}
 const st = { ...presetDefaults(style), ...extra };
 
 const { renderLyricFrame } = await import('../../src/utils/canvasRenderer');
+if (process.env.RAW_OUT) {
+  // raw RGBA frames at 1280x720 for ffmpeg: VIDEO=1 RAW_OUT=/tmp/x.rgba ... then ffmpeg -f rawvideo
+  const { openSync, writeSync, closeSync } = await import('node:fs');
+  const VW = 1280;
+  const VH = 720;
+  const fd = openSync(process.env.RAW_OUT, 'w');
+  const cv = createCanvas(VW, VH);
+  const ctx = cv.getContext('2d');
+  const total = Math.round((t1 - t0) * fps);
+  for (let i = 0; i < total; i++) {
+    renderLyricFrame({ ctx, width: VW, height: VH, currentTimeSec: t0 + i / fps, durationSec: 24, title: '', artist: '', lyrics, style: st, timingOffsetMs: 0, renderQuality: 'export' } as never);
+    writeSync(fd, ctx.getImageData(0, 0, VW, VH).data);
+  }
+  closeSync(fd);
+  console.log('wrote', total, 'frames');
+  process.exit(0);
+}
 const n = Math.max(1, Math.round((t1 - t0) * fps));
 const cols = Math.min(6, n);
 const rows = Math.ceil(n / cols);

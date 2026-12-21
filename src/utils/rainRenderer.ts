@@ -8,7 +8,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
-import { scratchCanvas, type ScratchCtx } from './scratchCanvas';
+import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import {
   buildRainPlan,
   clamp01,
@@ -41,11 +41,11 @@ export interface RainFrameInput {
   exporting?: boolean;
 }
 
-export const RAIN_SMALL_STACK = '"Rubik", "Onest", "Cadence Arial", Arial, sans-serif';
+export const RAIN_SMALL_STACK = '"Rain Poppins", "Rubik", "Onest", "Cadence Arial", Arial, sans-serif';
 export const RAIN_BIG_STACK = '"Anton", "League Gothic", Impact, "Arial Narrow", sans-serif';
 export const RAIN_GLITCH_STACK = '"Berkshire Swash", Georgia, serif';
 /** Small line px at 720p (100 %), giant word cap height share of the frame. */
-const SMALL_PX = 75 / 720;
+const SMALL_PX = 68 / 720;
 const BIG_CAP = 0.36;
 /** Anton's cap height per em. */
 const ANTON_CAP = 0.735;
@@ -75,7 +75,7 @@ function sliced(ctx: ScratchCtx, src: CanvasImageSource, W: number, H: number, y
   ctx.drawImage(src, 0, 0, W, Math.max(0, y0), 0, 0, W, Math.max(0, y0));
   for (let i = 0; i < n; i++) {
     const r = rainHash(seed, i, 31);
-    const dx = (r < 0.45 ? 0 : (r - 0.72) * 2) * W * 0.03 * amt;
+    const dx = (r < 0.5 ? 0 : (r - 0.75) * 2) * W * 0.018 * amt;
     const yy = y0 + i * h;
     ctx.drawImage(src, 0, yy, W, h + 0.5, dx, yy, W, h + 0.5);
   }
@@ -242,6 +242,66 @@ function drawVignette(ctx: CanvasRenderingContext2D, W: number, H: number, amoun
   ctx.fillRect(0, 0, W, H);
 }
 
+// ---- film: the reference's soft, living texture (fine grain at 30 fps, a whisper of exposure drift) ----
+
+const GRAIN_TILE = 256;
+let grainTiles: ScratchCanvas[] | null = null;
+
+function grain(): ScratchCanvas[] | null {
+  if (grainTiles) return grainTiles;
+  const out: ScratchCanvas[] = [];
+  for (let k = 0; k < 4; k++) {
+    const cv = newCanvas(GRAIN_TILE, GRAIN_TILE);
+    const g = cv?.getContext('2d') as ScratchCtx | null;
+    if (!cv || !g) return null;
+    const img = g.createImageData(GRAIN_TILE, GRAIN_TILE);
+    let x = (k + 1) * 2654435761;
+    for (let i = 0; i < img.data.length; i += 4) {
+      x ^= x << 13;
+      x ^= x >>> 17;
+      x ^= x << 5;
+      const v = 128 + (((x >>> 0) % 255) - 127) * 0.9;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    out.push(cv);
+  }
+  grainTiles = out;
+  return out;
+}
+
+function drawFilm(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, s: RainSettings) {
+  if (s.film <= 0) return;
+  const amt = s.film / 100;
+  const f = Math.floor(t * 30);
+  // exposure drift: tiny, smooth, never a flash
+  const drift = Math.sin(t * 2.1) * 0.5 + Math.sin(t * 5.3 + 1) * 0.3;
+  ctx.globalAlpha = 0.018 * amt * Math.abs(drift);
+  ctx.fillStyle = drift > 0 ? '#fff4e6' : '#12001a';
+  ctx.fillRect(0, 0, W, H);
+  const tiles = grain();
+  if (tiles) {
+    const tile = tiles[f % tiles.length];
+    const pat = ctx.createPattern(tile as CanvasImageSource, 'repeat');
+    if (pat) {
+      const ox = rainHash(f, 1, 71) * GRAIN_TILE;
+      const oy = rainHash(f, 2, 73) * GRAIN_TILE;
+      const sc = Math.max(1, Math.min(W, H) / 720) * 1.25;
+      ctx.save();
+      ctx.globalCompositeOperation = 'overlay';
+      ctx.globalAlpha = 0.11 * amt;
+      ctx.translate(-ox * sc, -oy * sc);
+      ctx.scale(sc, sc);
+      ctx.fillStyle = pat;
+      ctx.fillRect(0, 0, (W + GRAIN_TILE * 2 * sc) / sc, (H + GRAIN_TILE * 2 * sc) / sc);
+      ctx.restore();
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+}
+
 // ---- frame ------------------------------------------------------------------------------------------
 
 export function renderRainFrame(i: RainFrameInput): void {
@@ -337,5 +397,6 @@ export function renderRainFrame(i: RainFrameInput): void {
     }
   }
   drawVignette(ctx, W, H, s.vignette);
+  drawFilm(ctx, W, H, t, s);
   ctx.restore();
 }

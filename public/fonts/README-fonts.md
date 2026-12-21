@@ -80,3 +80,8 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
 - File: `Rubik-VF.woff`, a Latin subset of the upstream variable `Rubik[wght].ttf` from google/fonts (weight axis 300–900 kept), re-wrapped as WOFF. Its soft, slightly rounded geometric sans is the closest match to the small lyric lines in the references.
 - Licence: SIL Open Font License 1.1 (see `Rubik-OFL.txt`).
 - Source: https://github.com/google/fonts/tree/main/ofl/rubik
+
+## Poppins SemiBold (rainlyrics v1 small lines)
+
+- Family name in the app: `Rain Poppins`. File: `Poppins-SemiBold.woff`, a Latin subset of upstream `Poppins-SemiBold.ttf` from google/fonts, re-wrapped as WOFF. Its geometric shapes (round o, curved t) are the match for the reference's small lines. Rubik stays as the fallback.
+- Licence: SIL Open Font License 1.1 (see `Poppins-OFL.txt`).

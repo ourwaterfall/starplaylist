@@ -41,6 +41,7 @@ export const RainPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           <PSlider label="Line size" value={s.textSize} min={40} max={220} unit="%" onChange={(v) => set({ textSize: v })} />
           <PSlider label="Giant word size" value={s.bigSize} min={40} max={160} unit="%" onChange={(v) => set({ bigSize: v })} />
           <PSlider label="Giant lines up to" value={s.bigMaxWords} min={0} max={8} unit=" words" onChange={(v) => set({ bigMaxWords: Math.round(v) })} />
+          <PSlider label="Film texture" value={s.film} min={0} max={100} unit="%" onChange={(v) => set({ film: v })} />
           <PSlider label="Last word giant" value={s.giantTail} min={0} max={100} unit="%" onChange={(v) => set({ giantTail: v })} />
           <PSlider label="Syllable fill" value={s.outline} min={0} max={100} unit="%" onChange={(v) => set({ outline: v })} />
         </div>
