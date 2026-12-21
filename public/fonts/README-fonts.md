@@ -82,3 +82,11 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
 
 - `Outfit-300.woff2` / `Outfit-500.woff2` / `Outfit-700.woff2` (family `Vibey Sans`, 300 / 500 / 700): static instances of the Outfit variable font from google/fonts, Latin subset. SIL OFL 1.1 (`Outfit-OFL.txt`).
 - `InstrumentSerif-Regular.woff2` / `InstrumentSerif-Italic.woff2` (family `Vibey Serif`, normal / italic): Instrument Serif from google/fonts, Latin subset. SIL OFL 1.1 (`InstrumentSerif-OFL.txt`).
+
+## thunderclouds v1 (lyrics + handle)
+
+Picked by rendering ~120 free fonts against frames of the six reference clips (best visual match).
+- `Thunder1Cond-Italic.woff2` (family `Thunder1 Cond`, italic 400): Roboto Condensed Italic, wght 400 instance of the google/fonts variable font, Latin + Latin Extended subset. The reference's lyric face in 4 of 6 clips. SIL OFL 1.1 (`RobotoCondensed-OFL.txt`).
+- `Thunder1Brush-Bold.woff2` (family `Thunder1 Brush`, 700): Merienda, wght 700 instance, same subset. Closest free match to the brush-style face of clip 1000032842. Merienda carries a Reserved Font Name, so this modified (instanced + subset) copy is renamed "Thunder1 Brush" inside the font. SIL OFL 1.1 (`Merienda-OFL.txt`).
+- `Thunder1Round-Bold.woff2` (family `Thunder1 Round`, 700): Plus Jakarta Sans, wght 700 instance, same subset. Closest free match to the rounded geometric face of clip 1000032843. SIL OFL 1.1 (`PlusJakartaSans-OFL.txt`).
+- `Sacramento-Regular.ttf` (family `Thunder1 Hand`): Sacramento from google/fonts, unmodified. Closest free match to the thin handwritten "@handle" under the case. SIL OFL 1.1 (`Sacramento-OFL.txt`).

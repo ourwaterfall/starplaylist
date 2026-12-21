@@ -326,6 +326,36 @@ input[type="range"].studio-slider::-moz-range-thumb {
   font-display: swap;
 }
 
+/* thunderclouds v1 (see public/fonts/README-fonts.md): lyric faces + handwritten handle, all SIL OFL */
+@font-face {
+  font-family: 'Thunder1 Cond';
+  src: url('/fonts/Thunder1Cond-Italic.woff2') format('woff2');
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Thunder1 Brush';
+  src: url('/fonts/Thunder1Brush-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Thunder1 Round';
+  src: url('/fonts/Thunder1Round-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Thunder1 Hand';
+  src: local('Sacramento'), local('Sacramento-Regular'), url('/fonts/Sacramento-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 @font-face {
   /* dhan lyrics v1 giant words: Elsie Black (SIL OFL, unmodified), drawn condensed */
   font-family: 'Dhan Flare';

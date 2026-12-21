@@ -13,6 +13,7 @@
  * event, waiting for the final chunk, with the missing WebM Duration patched in afterwards.
  */
 import { renderLyricFrame } from './canvasRenderer';
+import { preloadThunder1 } from './thunder1Lazy';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
 import { styleUsesVideoBackdrop } from './ilhamStyle';
@@ -112,7 +113,7 @@ function yieldToEventLoop(): Promise<void> {
 function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
   // vibey lyrics v1: soft gradients, bokeh and grain band easily, so it gets the same boost
   if (animationStyle === 'vibeylyrics-v1') return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
-  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'dhanlyrics-v1') return undefined;
+  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'dhanlyrics-v1' && animationStyle !== 'thunderclouds-v1') return undefined;
   return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
 }
 
@@ -122,6 +123,16 @@ async function loadExportFonts(project: LyricProject) {
   await Promise.allSettled([
     document.fonts.load('400 48px "Liberation Sans Narrow"'),
     document.fonts.load('700 48px "Liberation Sans Narrow"'),
+    // thunderclouds v1: lyric faces + handwritten handle, and its lazily loaded renderer
+    ...(project.style.animationStyle === 'thunderclouds-v1'
+      ? [
+          document.fonts.load('italic 400 64px "Thunder1 Cond"'),
+          document.fonts.load('700 64px "Thunder1 Brush"'),
+          document.fonts.load('700 64px "Thunder1 Round"'),
+          document.fonts.load('400 64px "Thunder1 Hand"'),
+          preloadThunder1(),
+        ]
+      : []),
     // ilham v1 glow / ilham v2 faces
     document.fonts.load('700 48px "Playfair Display"'),
     document.fonts.load('400 48px "Berkshire Swash"'),

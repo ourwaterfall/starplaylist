@@ -16,7 +16,9 @@ export function styleUsesVideoBackdrop(style: Pick<LyricStyleConfig, 'backdropMo
     style.animationStyle === 'ilham-v1' ||
     style.animationStyle === 'ilham-v1-glow' ||
     // ourplaylist v1: the imported video is the background until clips are added
-    style.animationStyle === 'ourplaylist-v1'
+    style.animationStyle === 'ourplaylist-v1' ||
+    // thunderclouds v1: the imported video is the (graded) night-drive background
+    style.animationStyle === 'thunderclouds-v1'
   );
 }
 

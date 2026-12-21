@@ -42,6 +42,7 @@ import { renderNatlusFrame } from './natlusRenderer';
 import { renderEvxFrame } from './evxRenderer';
 import { renderDhanFrame } from './dhanRenderer';
 import { renderVibeyFrame } from './vibeyRenderer';
+import { renderThunder1Lazy } from './thunder1Lazy';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -423,6 +424,26 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     } else if (flashAlpha > 0.004) {
       drawDarkFlash(ctx, width, height, flashAlpha);
     }
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'thunderclouds-v1') {
+    // thunderclouds v1: self-contained and loaded on demand (graded night video, CD case with the
+    // first background photo on the disc, glowing lyrics). Intro / outro in the export and while playing.
+    renderThunder1Lazy({
+      ctx,
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: splitDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : []),
+      style,
+      backdropPhotos: opts.backdropPhotos ?? null,
+      backdropVideo: opts.backdropVideo ?? null,
+      durationSec,
+      introOutro: opts.renderQuality === 'export' || Boolean(opts.isPlaying),
+      quality: opts.renderQuality === 'export' ? 'export' : 'preview',
+    });
     ctx.restore();
     return;
   }

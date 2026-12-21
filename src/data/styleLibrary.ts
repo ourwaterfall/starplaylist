@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'dhanlyrics' | 'vibeylyrics' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'dhanlyrics' | 'vibeylyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
 
 export interface StyleLibraryEntry {
   id: LyricAnimationStyle;
@@ -140,6 +140,21 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Soft aura lights drifting through a fractal warp, bokeh and light leaks. Lines build word by word, the sung word glows, a hero word lands big in an italic serif with echoes and a prism edge; lines float away and repeats echo behind. Bloom, grain, camera drift. 39 colour combos.',
         tags: ['dreamy', 'glow', 'word by word', 'aura', 'serif'],
+      },
+    ],
+  },
+  {
+    id: 'thunderclouds',
+    name: 'thunderclouds',
+    tagline: 'Night-drive lyric edits: glowing type, CD cases and dark video',
+    exampleId: 'night',
+    styles: [
+      {
+        id: 'thunderclouds-v1',
+        version: 'v1',
+        description:
+          'Your video graded to a dark navy night drive; white glowing lyrics fade in word by word on the left; your photo spins on a CD in a case on the right (smoke, frost, gold, amethyst, chrome or outline) with a handwritten handle under it. The case breathes in and out, everything sways a little by hand. Ring and flash intro.',
+        tags: ['cd case', 'night drive', 'glow', 'video', 'photo', 'disc'],
       },
     ],
   },
