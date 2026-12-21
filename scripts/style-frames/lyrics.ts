@@ -93,7 +93,20 @@ export const PRIMO_LYRICS: LyricLine[] = [
 export const THUNDER1_GOLD_LYRICS: LyricLine[] = [timed('I let you get too close', [8.6, 8.8, 9.0, 9.2, 9.6], 10.6)];
 export const THUNDER1_AMETHYST_LYRICS: LyricLine[] = [timed('var, var, var,', [9.2, 9.5, 9.8], 10.6)];
 
+// evxlyrics v1: reference clip 1000032853's lyric, word starts read off its frames
+export const EVX_LYRICS: LyricLine[] = [
+  timed('It makes me want it more', [1.17, 1.5, 1.67, 2.17, 2.5, 2.67], 4.2),
+  timed('fame is a gun', [4.33, 4.83, 5.4, 5.6], 6.3),
+  timed('and i point it blind', [6.4, 6.9, 7.2, 7.6, 7.9], 8.8),
+  timed('burn and crash', [8.9, 9.3, 9.6], 10.2),
+  timed('baby swallow it dry', [10.3, 10.6, 11.4, 11.7], 12.4),
+  timed('you got a front row seat', [12.5, 12.9, 13.2, 13.5, 13.9, 14.4], 15.0),
+  timed('and i got a taste', [15.1, 15.6, 15.9, 16.2, 16.6], 17.2),
+  timed('of the glamorous life', [17.3, 17.6, 17.9, 18.8], 19.9),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'evx') return EVX_LYRICS;
   if (name === 'thunder1') return THUNDER1_LYRICS;
   if (name === 'primo') return PRIMO_LYRICS;
   if (name === 'thunder1-gold') return THUNDER1_GOLD_LYRICS;

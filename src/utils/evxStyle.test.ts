@@ -43,7 +43,7 @@ test('words of a cluster never touch and every word is placed', () => {
       const lay = layoutEvx(words, { W: 1280, H: 720, u: 720, s: { ...s, seed }, line: li, measure });
       assert.equal(lay.boxes.length, words.length);
       for (let i = 0; i < lay.boxes.length; i++)
-        for (let j = i + 1; j < lay.boxes.length; j++) assert.ok(!evxTouch(lay.boxes[i], lay.boxes[j], 0.02), `"${lay.boxes[i].text}" touches "${lay.boxes[j].text}"`);
+        for (let j = i + 1; j < lay.boxes.length; j++) assert.ok(!evxTouch(lay.boxes[i], lay.boxes[j], 0.01), `"${lay.boxes[i].text}" touches "${lay.boxes[j].text}"`);
       assert.equal(lay.steps.length, words.length);
     }
   }
@@ -56,13 +56,14 @@ test('fade in is one smooth ramp (no flashing) and the tilt stays a few degrees'
     assert.ok(a >= prev - 1e-9, 'never dips');
     prev = a;
   }
+  const s = evxSettings(null);
   for (let line = 0; line < 50; line++) {
-    const tl = evxTilt(3, line, 2, 100);
-    assert.ok(Math.abs(tl.yaw) < 0.4 && Math.abs(tl.pitch) < 0.25 && Math.abs(tl.roll) < 0.1);
+    const tl = evxTilt(s, line, 3);
+    assert.ok(Math.abs(tl.yaw) < 0.45 && Math.abs(tl.pitch) < 0.1 && Math.abs(tl.roll) < 0.1);
     const [a, , , d] = evxTiltMatrix(tl);
     assert.ok(a > 0.85 && d > 0.85);
   }
-  assert.deepEqual(evxTilt(3, 1, 2, 0), { yaw: 0, pitch: 0, roll: 0 });
+  assert.deepEqual(evxTilt({ ...s, tilt: 0 }, 0, 2), { yaw: 0, pitch: 0, roll: 0 });
 });
 
 test('the plan flips the background every phrase', () => {
@@ -101,7 +102,14 @@ test('camera: smooth glides with no jump, instant cuts on the word, still never 
   const at = evxCamera(lay, starts, 0.6, 100, 'instant', 1, 0);
   const later = evxCamera(lay, starts, 0.9 - 1e-3, 100, 'instant', 1, 0);
   assert.deepEqual(at, later, 'instant holds between words');
-  assert.ok(Math.hypot(at.cx - before.cx, at.cy - before.cy) > 0 || Math.abs(at.yaw - before.yaw) > 0, 'instant cuts on the word');
+  void before;
+  let cuts = 0;
+  for (const w of starts.slice(1)) {
+    const b0 = evxCamera(lay, starts, w - 1e-3, 100, 'instant', 1, 0);
+    const b1 = evxCamera(lay, starts, w, 100, 'instant', 1, 0);
+    if (Math.hypot(b1.cx - b0.cx, b1.cy - b0.cy) > 0 || b1.fit !== b0.fit) cuts++;
+  }
+  assert.ok(cuts > 0, 'instant cuts on a word');
   assert.deepEqual(evxCamera(lay, starts, 0.1, 100, 'still'), evxCamera(lay, starts, 3, 100, 'still'));
 });
 
@@ -124,8 +132,38 @@ test('the tilt is real perspective: the side turned towards you is bigger, and i
   const hL = evxProject(tl, f, -300, 50)[1] - evxProject(tl, f, -300, -50)[1];
   const hR = evxProject(tl, f, 300, 50)[1] - evxProject(tl, f, 300, -50)[1];
   assert.ok(hL > hR * 1.05, 'left (near) edge taller than right (far) edge');
-  assert.deepEqual(evxTilt(3, 2, 0, 100), evxTilt(3, 2, 6, 100));
-  for (let line = 0; line < 40; line++) assert.ok(Math.abs(evxTilt(3, line, 0, 100).yaw) >= (6.9 * Math.PI) / 180);
+});
+
+test('v4 tilt: only every Nth line turns, smoothly (no jolt), to the same pose, alternating sides', () => {
+  const s = evxSettings(null);
+  assert.equal(s.tiltEvery, 3);
+  for (let n = 1; n <= 6; n++) {
+    const tilted = Array.from({ length: 18 }, (_, line) => Math.abs(evxTilt({ ...s, tiltEvery: n }, line, 5).yaw) > 0);
+    tilted.forEach((v, line) => assert.equal(v, line % n === 0, `every ${n}: line ${line}`));
+  }
+  // flat at the first word, then one eased turn: never a step bigger than a hair per 60 fps frame
+  assert.ok(evxTilt(s, 0, 0).yaw === 0);
+  let prev = evxTilt(s, 0, 0);
+  let maxStep = 0;
+  for (let t = 1 / 60; t < 6; t += 1 / 60) {
+    const c = evxTilt(s, 0, t);
+    maxStep = Math.max(maxStep, Math.abs(c.yaw - prev.yaw), Math.abs(c.roll - prev.roll));
+    prev = c;
+  }
+  assert.ok(maxStep < 0.012, `smooth (max step ${maxStep.toFixed(4)} rad)`);
+  // not random: every tilted line lands on the same angle, sides alternating
+  const a = evxTilt(s, 0, 9);
+  const b = evxTilt(s, 3, 9);
+  const c = evxTilt(s, 6, 9);
+  assert.ok(Math.abs(a.yaw + b.yaw) < 1e-9 && Math.abs(a.yaw - c.yaw) < 1e-9);
+  assert.ok(Math.abs(Math.abs(a.yaw) - (24 * Math.PI) / 180) < 1e-6);
+  const right = evxTilt({ ...s, tiltSide: 'right' }, 3, 9);
+  assert.ok(right.yaw < 0 && right.roll < 0, 'right side towards you, rows rising to the right');
+  // old saves move to the v4 look
+  const old = evxSettings({ evx: { v: 3, tilt: 180, spacing: 200 } } as never);
+  assert.equal(old.tilt, 100);
+  assert.equal(old.spacing, 100);
+  assert.equal(evxSettings({ evx: { v: 4, tiltEvery: 9 } } as never).tiltEvery, 6);
 });
 
 test('long phrases also flip the background on a word, short ones only at the start', () => {

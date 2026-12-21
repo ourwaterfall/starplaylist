@@ -5,7 +5,7 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { EVX_PALETTES, evxColors, evxSettings, type EvxCameraMode, type EvxSettings } from '../utils/evxStyle';
+import { EVX_PALETTES, evxColors, evxSettings, type EvxCameraMode, type EvxSettings, type EvxTiltSide } from '../utils/evxStyle';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
 
 interface Props {
@@ -61,7 +61,7 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
             <option value="title">Title Case</option>
           </select>
         </div>
-        <p className={panelHint}>Words never touch: Spacing only changes how much air sits between them.</p>
+        <p className={panelHint}>Words pack tight like the reference but never overlap: Spacing only changes how much air sits between them.</p>
       </div>
 
       <div className={panelBox}>
@@ -77,10 +77,38 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
           ]}
           onChange={(v) => set({ cameraMode: v })}
         />
+        <span className="text-[11px] text-[var(--text-muted)]">3D tilt: one smooth turn on every Nth line</span>
+        <PSeg<string>
+          label="Tilt every"
+          value={String(s.tiltEvery)}
+          options={[
+            ['1', 'Every line'],
+            ['2', '2'],
+            ['3', '3'],
+            ['4', '4'],
+            ['5', '5'],
+            ['6', '6'],
+          ]}
+          onChange={(v) => set({ tiltEvery: Number(v) })}
+        />
+        <span className="text-[11px] text-[var(--text-muted)]">Side that turns towards you</span>
+        <PSeg<EvxTiltSide>
+          label="Tilt side"
+          value={s.tiltSide}
+          options={[
+            ['alternate', 'Alternate'],
+            ['right', 'Right'],
+            ['left', 'Left'],
+          ]}
+          onChange={(v) => set({ tiltSide: v })}
+        />
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="3D tilt" value={s.tilt} min={0} max={250} unit="%" onChange={(v) => set({ tilt: v })} />
+          <PSlider label="Tilt time" value={s.tiltSec} min={0.3} max={6} step={0.1} digits={1} unit=" s" onChange={(v) => set({ tiltSec: v })} />
+        </div>
         <PToggle label="Words flicker as they land" checked={s.flicker} onChange={(v) => set({ flicker: v })} />
         <div className="grid grid-cols-2 gap-3">
           {s.flicker && <PSlider label="Flicker on later words" value={s.flickerChance} min={0} max={100} unit="%" onChange={(v) => set({ flickerChance: v })} />}
-          <PSlider label="3D tilt" value={s.tilt} min={0} max={250} unit="%" onChange={(v) => set({ tilt: v })} />
           <PSlider label="Camera move" value={s.camera} min={0} max={200} unit="%" onChange={(v) => set({ camera: v })} />
           <PSlider label="Push in" value={s.pushIn} min={0} max={100} unit="%" onChange={(v) => set({ pushIn: v })} />
           <PSlider label="Flip inside a line every" value={s.midFlipSec} min={0} max={10} step={0.05} digits={2} unit=" s" onChange={(v) => set({ midFlipSec: v })} />
@@ -133,7 +161,7 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
             <Shuffle className="w-3 h-3" /> Shuffle
           </button>
         </div>
-        <p className={panelHint}>Where each word lands, its size, the tilt, the camera turns and which words flicker are random but fixed, so the preview and the export match.</p>
+        <p className={panelHint}>Where each word lands, its size and which words flicker are random but fixed (the tilt is not random: it follows Tilt every / Tilt side), so the preview and the export match.</p>
       </div>
     </div>
   );

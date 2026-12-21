@@ -13,10 +13,9 @@ import { formatCanvasFontStack } from './fonts';
 import { newCanvas, scratchCanvas, setLetterSpacing, type ScratchCtx } from './scratchCanvas';
 import { NAT_DOT_GAP, NAT_DOT_R, phraseAlpha, wordIn, type NatPhrase, type NatPlan } from './natlusStyle';
 import {
-  EVX_ECHO_A,
-  EVX_ECHO_B,
-  EVX_ECHO_BLUR,
-  EVX_ECHO_SCALE,
+  EVX_ECHO_ALPHA,
+  EVX_ECHO_BOT,
+  EVX_ECHO_TOP,
   buildEvxPlan,
   evxBgLight,
   evxCamera,
@@ -143,13 +142,24 @@ function sprite(text: string, px: number, stack: string, color: string, k: numbe
 
 // ---- drawing ----------------------------------------------------------------------------------------
 
-function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: NatPhrase, t: number, s: EvxSettings, style: LyricStyleConfig, color: string, alpha: number): void {
+interface Bounds {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/**
+ * Draws the phrase cluster. `all` draws every word of the phrase at full strength (no flicker, no
+ * watermark) for the depth-of-field echoes. Returns the cluster's screen bounds.
+ */
+function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: NatPhrase, t: number, s: EvxSettings, style: LyricStyleConfig, color: string, alpha: number, all = false): Bounds | null {
   const stack = fontStack(style);
   const starts = p.words.map((w) => w.start);
   const cam = evxCamera(lay, starts, t, s.camera, s.cameraMode, s.seed, p.line);
   const age = t - p.start;
   const scale = cam.fit * evxPush(age, s.pushIn);
-  const base = evxTilt(s.seed, p.line, age, s.tilt);
+  const base = evxTilt(s, p.line, age);
   const tilt = { yaw: base.yaw + cam.yaw, pitch: base.pitch + cam.pitch, roll: base.roll };
   const flat = tilt.yaw === 0 && tilt.pitch === 0 && tilt.roll === 0;
   const focal = EVX_FOCAL * Math.max(W, H);
@@ -162,8 +172,24 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
     return [W / 2 + qx, H / 2 + qy];
   };
   c.imageSmoothingEnabled = true;
+  (c as CanvasRenderingContext2D).imageSmoothingQuality = 'high';
+  const bb: Bounds = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const box of lay.boxes) {
+    for (const [x, y] of [
+      [box.x, box.y - box.asc],
+      [box.x + box.w, box.y - box.asc],
+      [box.x, box.y + box.desc],
+      [box.x + box.w, box.y + box.desc],
+    ]) {
+      const [qx, qy] = proj(x, y);
+      bb.x0 = Math.min(bb.x0, qx);
+      bb.x1 = Math.max(bb.x1, qx);
+      bb.y0 = Math.min(bb.y0, qy);
+      bb.y1 = Math.max(bb.y1, qy);
+    }
+  }
   const draw = (box: { text: string; px: number; x: number; y: number; w: number; asc: number }, start: number, weight = WEIGHT, flick = false) => {
-    const k = evxWordVis(start, t, s.fadeMs, flick);
+    const k = all ? 1 : evxWordVis(start, t, s.fadeMs, flick);
     if (k <= 0.003) return;
     const sp = sprite(box.text, box.px, stack, color, scale, weight);
     if (!sp) return;
@@ -179,21 +205,23 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
     const zw = lw * z;
     const zh = lh * z;
     // vertical strips, each with its own affine, so the word follows the perspective (near side bigger)
-    const n = flat ? 1 : Math.min(16, Math.max(2, Math.ceil((zw * scale) / 36)));
+    // narrow strips (~8 px on screen) so the perspective reads as one smooth surface, not facets
+    const n = flat ? 1 : Math.min(96, Math.max(4, Math.ceil((zw * scale) / 8)));
     const strips = (shift: number) => {
       for (let i = 0; i < n; i++) {
-        const sx0 = (sp.w * i) / n;
-        const sx1 = (sp.w * (i + 1)) / n;
-        const ux0 = lx0 + shift + (zw * i) / n;
-        const ux1 = lx0 + shift + (zw * (i + 1)) / n;
+        // each strip reaches 1.5 source px past both its edges, so neighbours overlap where their
+        // anti-aliased edges are, and no hairline of background shows through the letters
+        const ov = n > 1 ? 1.5 : 0;
+        const sx0 = Math.max(0, (sp.w * i) / n - (i > 0 ? ov : 0));
+        const sx1 = Math.min(sp.w, (sp.w * (i + 1)) / n + (i < n - 1 ? ov : 0));
+        const sw = sx1 - sx0;
+        const ux0 = lx0 + shift + (zw * sx0) / sp.w;
+        const ux1 = lx0 + shift + (zw * sx1) / sp.w;
         const o = proj(ux0, ly0);
         const ex = proj(ux1, ly0);
         const ey = proj(ux0, ly0 + zh);
-        const sw = sx1 - sx0;
-        // overlap strips by a hair so no seam shows between them
-        const pad = i < n - 1 ? 0.6 : 0;
         c.setTransform((ex[0] - o[0]) / sw, (ex[1] - o[1]) / sw, (ey[0] - o[0]) / sp.h, (ey[1] - o[1]) / sp.h, o[0], o[1]);
-        c.drawImage(sp.canvas, sx0, 0, Math.min(sp.w - sx0, sw + pad), sp.h, 0, 0, Math.min(sp.w - sx0, sw + pad), sp.h);
+        c.drawImage(sp.canvas, sx0, 0, sw, sp.h, 0, 0, sw, sp.h);
       }
     };
     // the flicker's dim frames are a soft, slightly doubled image (as in the reference), not a hard blink
@@ -213,10 +241,11 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
   };
   for (const box of lay.boxes) {
     const w = p.words[box.word];
-    if (w) draw(box, w.start, WEIGHT, evxFlickers(s, p.line, box.word));
+    if (w) draw(box, w.start, WEIGHT, !all && evxFlickers(s, p.line, box.word));
   }
-  if (lay.wm && lay.wmWith >= 0 && p.words[lay.wmWith]) draw(lay.wm, p.words[lay.wmWith].start, 400);
+  if (!all && lay.wm && lay.wmWith >= 0 && p.words[lay.wmWith]) draw(lay.wm, p.words[lay.wmWith].start, 400);
   c.globalAlpha = 1;
+  return Number.isFinite(bb.x0) ? bb : null;
 }
 
 function drawDots(c: ScratchCtx, W: number, H: number, u: number, p: NatPhrase, t: number, s: EvxSettings, color: string): void {
@@ -242,6 +271,51 @@ function drawVignette(ctx: CanvasRenderingContext2D, W: number, H: number, amoun
   g.addColorStop(1, `rgba(0,0,0,${(0.55 * amount) / 100})`);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
+}
+
+/**
+ * Depth of field: the WHOLE phrase (every word, even ones not sung yet) drawn once, blurred, and laid
+ * down twice behind the sharp cluster, pinned to the frame edges as on the reference: a ~1x copy whose
+ * bottom row sits at the top-left edge and a ~1.65x copy whose top row rises from the bottom edge.
+ */
+function drawEchoes(ctx: CanvasRenderingContext2D, c: ScratchCtx, src: CanvasImageSource, W: number, H: number, u: number, lay: EvxLayout, p: NatPhrase, t: number, s: EvxSettings, style: LyricStyleConfig, color: string, alpha: number): void {
+  if (alpha <= 0.003) return;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalAlpha = 1;
+  c.clearRect(0, 0, W, H);
+  const bb = drawCluster(c, W, H, lay, p, t, s, style, color, 1, true);
+  if (!bb) return;
+  const cx = (bb.x0 + bb.x1) / 2;
+  const cy = (bb.y0 + bb.y1) / 2;
+  const q = 4;
+  const sw = Math.ceil(W / q);
+  const sh = Math.ceil(H / q);
+  const blurK = (s.echoBlur / 100) * (u / 720);
+  const copies = [
+    { o: EVX_ECHO_TOP, sc: EVX_ECHO_TOP.scale, ty: EVX_ECHO_TOP.bottomAt * H - (cy + (bb.y1 - cy) * EVX_ECHO_TOP.scale), key: 'evx-echo-a' },
+    { o: EVX_ECHO_BOT, sc: EVX_ECHO_BOT.scale, ty: EVX_ECHO_BOT.topAt * H - (cy + (bb.y0 - cy) * EVX_ECHO_BOT.scale), key: 'evx-echo-b' },
+  ];
+  for (const cp of copies) {
+    const small = scratchCanvas(cp.key, sw, sh);
+    if (!small) continue;
+    const e = small.ctx;
+    e.setTransform(1, 0, 0, 1, 0, 0);
+    e.globalAlpha = 1;
+    e.clearRect(0, 0, sw, sh);
+    const blur = (cp.o.blur * blurK) / q;
+    e.filter = blur > 0.1 ? `blur(${blur.toFixed(2)}px)` : 'none';
+    e.drawImage(src, 0, 0, W, H, 0, 0, sw, sh);
+    e.filter = 'none';
+    // scale about the cluster centre, shift sideways, pin the row to its edge
+    const dw = W * cp.sc;
+    const dh = H * cp.sc;
+    const x = cx - cx * cp.sc + cp.o.dx * W;
+    const y = cy - cy * cp.sc + cp.ty;
+    ctx.globalAlpha = alpha * (s.echoStrength / 100) * EVX_ECHO_ALPHA;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(small.canvas as CanvasImageSource, x, y, dw, dh);
+  }
+  ctx.globalAlpha = 1;
 }
 
 export function renderEvxFrame(i: EvxFrameInput): void {
@@ -274,34 +348,20 @@ export function renderEvxFrame(i: EvxFrameInput): void {
       c.globalAlpha = 1;
       c.clearRect(0, 0, W, H);
     }
-    if (p.kind === 'dots') drawDots(c, W, H, u, p, t, s, fg);
-    else {
+    if (p.kind === 'dots') {
+      drawDots(c, W, H, u, p, t, s, fg);
+      if (layer) ctx.drawImage(layer.canvas, 0, 0);
+    } else {
       const lay = getLayout(pi, p, c, W, H, u, s, style);
-      drawCluster(c, W, H, lay, p, t, s, style, fg, phraseAlpha(p, t, 0));
-    }
-    if (layer) {
-      if (s.echo && s.echoStrength > 0) {
-        const q = 4;
-        const small = scratchCanvas('evx-echo', Math.ceil(W / q), Math.ceil(H / q));
-        if (small) {
-          const e = small.ctx;
-          e.setTransform(1, 0, 0, 1, 0, 0);
-          e.clearRect(0, 0, small.canvas.width, small.canvas.height);
-          const blur = (EVX_ECHO_BLUR * (s.echoBlur / 100) * (u / 720)) / q;
-          e.filter = blur > 0.1 ? `blur(${blur.toFixed(2)}px)` : 'none';
-          e.drawImage(layer.canvas, 0, 0, W, H, 0, 0, small.canvas.width, small.canvas.height);
-          e.filter = 'none';
-          ctx.globalAlpha = (s.echoStrength / 100) * 0.55;
-          const sc = EVX_ECHO_SCALE;
-          for (const o of [EVX_ECHO_A, EVX_ECHO_B]) {
-            const dw = W * sc;
-            const dh = H * sc;
-            ctx.drawImage(small.canvas, W / 2 - dw / 2 + o.x * W, H / 2 - dh / 2 + o.y * H, dw, dh);
-          }
-          ctx.globalAlpha = 1;
-        }
+      const pa = phraseAlpha(p, t, 0);
+      if (layer && s.echo && s.echoStrength > 0) drawEchoes(ctx, layer.ctx, layer.canvas as CanvasImageSource, W, H, u, lay, p, t, s, style, fg, pa);
+      if (layer) {
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        c.globalAlpha = 1;
+        c.clearRect(0, 0, W, H);
       }
-      ctx.drawImage(layer.canvas, 0, 0);
+      drawCluster(c, W, H, lay, p, t, s, style, fg, pa);
+      if (layer) ctx.drawImage(layer.canvas, 0, 0);
     }
   }
   drawVignette(ctx, W, H, s.vignette);
