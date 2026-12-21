@@ -14,10 +14,13 @@ test('finalizeSyncedLines: repairs ms output, anchors on LRCLIB, applies reveal 
     durationSec: 20,
     lrclib: { syncedLyrics: lrc },
     revealLeadMs: 40,
+    lrcToleranceSec: 0,
     previousLines: [{ id: 'keep1', text: 'i got all i need' }, { id: 'keep2', text: 'other' }],
   });
   assert.equal(res.report.unitScale, 0.001);
-  assert.equal(res.report.lrcAnchoredLines, 2);
+  // the LRC's third line falls inside the 20 s clip, so the reconciler adds it (no audio to say otherwise)
+  assert.equal(res.report.lrcAnchoredLines, 3);
+  assert.equal(res.report.reconcile?.linesAdded, 1);
   assert.equal(res.lines[0].id, 'keep1');
   assert.notEqual(res.lines[1].id, 'keep2');
   // Line gap follows LRC (1.8 s); lead shifts both lines 40 ms earlier.

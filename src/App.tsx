@@ -120,7 +120,9 @@ import {
 import { canEditStylePreset, legacyPresetsToMigrate, mergeStylePresetLists } from './utils/presetMerge';
 import { isRefusalError, localPresetsToUpload, overlayPendingPresets, refusalReason } from './utils/presetCloud';
 import { communityStyleWithCreator, communityToSavedPreset } from './utils/communityPresets';
-import { finalizeSyncedLines, type LrclibPayload } from './utils/syncPipeline';
+import { decodeForAnalysis, finalizeSyncedLines, type LrclibPayload } from './utils/syncPipeline';
+import { analyzeVocalOnsets, type VocalAnalysis } from './utils/audioRefine';
+import { mergeWithLockedLines } from './utils/lyricLocks';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
 import { loadSyncSettings, setAppliedRevealLead } from './utils/syncSettings';
 import {
@@ -302,6 +304,18 @@ const TransportTimecode: React.FC<{
     </div>
   );
 });
+
+
+/** Vocal-band analysis of a track for the sync pipeline (voice checks for lines it adds); null if it cannot decode. */
+async function analyzeBlobForSync(blob: Blob): Promise<VocalAnalysis | null> {
+  const decoded = await decodeForAnalysis(blob);
+  if (!decoded) return null;
+  try {
+    return analyzeVocalOnsets(decoded.samples, decoded.sampleRate);
+  } catch {
+    return null;
+  }
+}
 
 export default function App() {
   const [section, setSection] = useState<AppSection>('studio');
@@ -1246,14 +1260,9 @@ export default function App() {
         setSyncState('error');
         // keep trying in the background (the outbox survives reloads) instead of giving up
         starOutbox.enqueue('prefs', `prefs:${user.uid}`, { uid: user.uid }, Date.now(), { keep: true });
-        if (prefsFailureShownRef.current) return;
+        // No toast: the header dot reads "Sync paused" and the outbox keeps retrying quietly.
         prefsFailureShownRef.current = true;
-        showToast(
-          isRefusalError(err)
-            ? `Preferences are saved on this device, but the cloud refused them (${refusalReason(err).slice(0, 90)}). Retrying automatically.`
-            : 'Preferences are saved on this device and will sync to the cloud automatically.',
-          'error'
-        );
+        void err;
       }
     }, 900);
     return () => {
@@ -2450,14 +2459,9 @@ export default function App() {
       }
       starOutbox.enqueue('preset', `preset:${preset.id}`, { uid, preset }, Date.now(), { keep: true });
       publishMergedPresets();
-      if (isRefusalError(err)) {
-        showToast(
-          `${what} on this device, but the cloud refused it (${refusalReason(err).slice(0, 110)}). It stays saved here and uploads automatically once the cloud accepts it.`,
-          'error'
-        );
-      } else {
-        showToast(`${what} on this device. It uploads to the cloud automatically.`);
-      }
+      // Quiet: the preset is saved and usable; the outbox uploads it in the background.
+      void err;
+      showToast(`${what}`);
       return true;
     },
     [publishMergedPresets, showToast]
@@ -3013,6 +3017,7 @@ export default function App() {
         rawLines: payload.result.lines,
         durationSec: effectiveDur,
         lrclib: payload.lrclib || null,
+        analysis: await analyzeBlobForSync(uploadBlob),
         revealLeadMs: syncPrefs.revealLeadMs,
         previousLines: activeProject.lyrics,
       });
@@ -3218,10 +3223,14 @@ export default function App() {
         setSongAgentStage('Anchoring lines to the real song timing…');
         const syncPrefs = loadSyncSettings();
         const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
+        const analysis = await analyzeBlobForSync(audio.blob);
         const finalized = finalizeSyncedLines({
           rawLines,
           durationSec: effectiveDur,
           lrclib: (confirmed ? lrclib : null) || env.lrclib || null,
+          referenceText: confirmed ? verifiedText : null,
+          speedHint: (env.result as { playbackSpeed?: number } | undefined)?.playbackSpeed ?? null,
+          analysis,
           revealLeadMs: syncPrefs.revealLeadMs,
         });
         if (finalized.lines.length === 0) throw new Error('The AI returned no usable lyric timing.');
@@ -3355,6 +3364,151 @@ export default function App() {
 
   const handleOpenImport = useCallback(() => setImportOpen(true), []);
 
+  // ---------------------------------------------------------------------------------------------
+  // AI Resync: the AI listens to the whole song and edits the lyric sheet like a human would (fixes
+  // missing / misheard words, re-times every word and line), then the sync pipeline reconciles it
+  // with the real lyrics and LRCLIB timing. Locked lines (and, for a one-line run, every other
+  // line) stay exactly as they are. Applied as ONE undo step.
+  // ---------------------------------------------------------------------------------------------
+  const [aiResyncBusy, setAiResyncBusy] = useState(false);
+  const [aiResyncStage, setAiResyncStage] = useState('');
+  const [aiResyncProgress, setAiResyncProgress] = useState(0);
+
+  const handleToggleLineLock = useCallback(
+    (id: string) => {
+      pushHistory();
+      updateActiveProject((p) => ({
+        ...p,
+        lyrics: p.lyrics.map((ln) => {
+          if (ln.id !== id) return ln;
+          const { locked, ...rest } = ln;
+          return locked ? rest : { ...rest, locked: true };
+        }),
+      }));
+    },
+    [pushHistory, updateActiveProject]
+  );
+
+  const handleAiResync = useCallback(
+    async (scopeLineId?: string) => {
+      if (!activeProject || aiResyncBusy || songAgentBusy || isRefining) return;
+      const projectId = activeProject.id;
+      const before = activeProject.lyrics;
+      if (before.length === 0) return;
+      setAiResyncBusy(true);
+      setAiResyncProgress(0.05);
+      setAiResyncStage('Preparing the audio…');
+      // The server pass has no progress events: creep the bar towards 85 % while the AI works.
+      let creep: number | undefined;
+      try {
+        const audio = await loadActiveAudioForAgent();
+        const known = loadSongMatch(projectId);
+        const form = new FormData();
+        form.append('audio', audio.blob, 'track.wav');
+        form.append('mimeType', audio.blob.type || 'audio/wav');
+        form.append('durationSec', String(audio.durationSec));
+        form.append('fileName', activeProject.sourceFileName || 'track.wav');
+        const title = known?.confirmed ? known.title : activeProject.title;
+        const artist = known?.confirmed ? known.artist : activeProject.artist;
+        if (title && !/^untitled track$/i.test(title)) form.append('titleHint', title);
+        if (artist && !/^unknown artist$/i.test(artist)) form.append('artistHint', artist);
+        if (known?.confirmed && known.lrclibId) form.append('lrclibId', String(known.lrclibId));
+        form.append(
+          'linesJson',
+          JSON.stringify(
+            before.map((l) => ({
+              text: l.text,
+              start: l.start,
+              end: l.end,
+              locked: Boolean(l.locked) || Boolean(scopeLineId && l.id !== scopeLineId),
+              focus: scopeLineId ? l.id === scopeLineId : false,
+            }))
+          )
+        );
+        setAiResyncProgress(0.12);
+        setAiResyncStage(scopeLineId ? 'Listening to this line and its neighbours…' : 'Listening to every word of the song…');
+        const stages = ['Fixing missing and misheard words…', 'Timing every word against the vocals…', 'Checking every line by ear…'];
+        let tick = 0;
+        creep = window.setInterval(() => {
+          tick++;
+          setAiResyncProgress((p) => Math.min(0.85, p + (0.85 - p) * 0.06));
+          if (tick % 6 === 0) setAiResyncStage(stages[Math.min(stages.length - 1, Math.floor(tick / 6) - 1)]);
+        }, 1000);
+        const analysisPromise = analyzeBlobForSync(audio.blob);
+
+        let payload: { error?: string; result?: { lines?: unknown[]; playbackSpeed?: number }; lrclib?: LrclibPayload | null } = {};
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const resp = await fetch('/api/ai-resync', { method: 'POST', headers: { Accept: 'application/json' }, body: form });
+            const ct = (resp.headers.get('content-type') || '').toLowerCase();
+            if (ct.includes('text/html')) throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
+            payload = (await resp.json().catch(() => ({}))) as typeof payload;
+            if (!resp.ok || !payload.result?.lines) {
+              const err = new Error(payload.error || `AI Resync failed (HTTP ${resp.status}).`);
+              if (isRetryableHttpStatus(resp.status) && attempt < 2) {
+                await new Promise((r) => window.setTimeout(r, 900 * (attempt + 1)));
+                continue;
+              }
+              throw err;
+            }
+            break;
+          } catch (err) {
+            if (isNetworkFetchError(err) && attempt < 2) {
+              setAiResyncStage(`Reconnecting (${attempt + 2}/3)…`);
+              await new Promise((r) => window.setTimeout(r, 900 * (attempt + 1)));
+              continue;
+            }
+            throw err;
+          }
+        }
+        if (!payload.result?.lines?.length) throw new Error('The AI could not hear any sung lyrics in this audio.');
+        window.clearInterval(creep);
+        creep = undefined;
+        setAiResyncProgress(0.9);
+        setAiResyncStage('Checking against the real lyrics and timing…');
+
+        const syncPrefs = loadSyncSettings();
+        const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
+        const finalized = finalizeSyncedLines({
+          rawLines: payload.result.lines,
+          durationSec: effectiveDur,
+          lrclib: payload.lrclib || null,
+          speedHint: payload.result.playbackSpeed ?? known?.speed ?? null,
+          analysis: await analysisPromise,
+          revealLeadMs: syncPrefs.revealLeadMs,
+          previousLines: before,
+        });
+        if (finalized.lines.length === 0) throw new Error('The AI returned no usable lyric timing.');
+        const merged = mergeWithLockedLines(before, finalized.lines, {
+          durationSec: effectiveDur,
+          scopeIds: scopeLineId ? [scopeLineId] : null,
+        });
+        const nextLyrics = normalizeLyricLines(merged.lines, effectiveDur);
+        pushHistory(before);
+        clearedProjectIdsRef.current.delete(projectId);
+        updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: nextLyrics } : p));
+        setAppliedRevealLead(projectId, syncPrefs.revealLeadMs);
+        setAiResyncProgress(1);
+        const rec = finalized.report.reconcile;
+        const bits = [
+          scopeLineId ? 'Line re-synced' : `${nextLyrics.length} lines re-synced`,
+          rec?.applied && rec.wordsAdded ? `${rec.wordsAdded} missing ${rec.wordsAdded === 1 ? 'word' : 'words'} restored` : '',
+          rec?.applied && rec.linesAdded ? `${rec.linesAdded} ${rec.linesAdded === 1 ? 'line' : 'lines'} added` : '',
+          merged.report.fixedLines && !scopeLineId ? `${merged.report.fixedLines} locked kept` : '',
+        ].filter(Boolean);
+        showToast(`AI Resync: ${bits.join(' · ')} (Undo to go back)`);
+      } catch (err) {
+        showToast(formatFetchErrorMessage(err, 'AI Resync'), 'error');
+      } finally {
+        if (creep !== undefined) window.clearInterval(creep);
+        setAiResyncBusy(false);
+        setAiResyncStage('');
+        setAiResyncProgress(0);
+      }
+    },
+    [activeProject, aiResyncBusy, isRefining, loadActiveAudioForAgent, pushHistory, showToast, songAgentBusy, updateActiveProject]
+  );
+
   const handleTriggerRefine = useCallback(() => {
     void handleRefineWithAi();
   }, [handleRefineWithAi]);
@@ -3482,6 +3636,11 @@ export default function App() {
         onUpdateMeta={handleUpdateMeta}
         onOpenImport={handleOpenImport}
         onRefineWithAi={handleTriggerRefine}
+        onAiResync={(scopeLineId) => void handleAiResync(scopeLineId)}
+        aiResyncBusy={aiResyncBusy}
+        aiResyncStage={aiResyncStage}
+        aiResyncProgress={aiResyncProgress}
+        onToggleLineLock={handleToggleLineLock}
         songMatch={songMatch}
         songAgentBusy={songAgentBusy}
         songAgentStage={songAgentStage}
@@ -3858,8 +4017,8 @@ export default function App() {
                 <span className="hidden sm:flex items-center gap-1.5 min-w-0 text-[11px] leading-tight text-[var(--text-muted)] pl-0.5">
                   {activeProject.artist && <span className="truncate max-w-[160px]">{activeProject.artist}</span>}
                   {activeProject.artist && <span aria-hidden="true" className="opacity-60">·</span>}
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                    <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${syncState === 'error' ? 'bg-[var(--warning)]' : syncState === 'saving' ? 'bg-[var(--accent)] animate-pulse' : user ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]'}`} />
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap" title={pendingSaves > 0 ? `${pendingSaves} ${pendingSaves === 1 ? 'save' : 'saves'} waiting to upload (kept on this device)` : undefined}>
+                    <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${pendingSaves > 0 && syncState !== 'saving' ? 'bg-[var(--warning)]' : syncState === 'error' ? 'bg-[var(--warning)]' : syncState === 'saving' ? 'bg-[var(--accent)] animate-pulse' : user ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]'}`} />
                     {syncLabel}
                   </span>
                 </span>
@@ -4078,19 +4237,6 @@ export default function App() {
 
       {/* Background export queue: drawer, "video ready" toasts, resume on open */}
       <ExportQueueHost />
-
-      {/* StarDB: saves still on their way to the cloud */}
-      {pendingSaves > 0 && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`ui-pop fixed left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] px-3.5 py-2 rounded-full border text-xs font-medium shadow-[var(--shadow-md)] ui-glass border-[var(--border-strong)] text-[var(--text-secondary)] text-center inline-flex items-center gap-2 transition-[bottom] duration-300 ${toast ? 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(1rem+env(safe-area-inset-bottom))]'}`}
-        >
-          <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--warning)] animate-pulse motion-reduce:animate-none shrink-0" />
-          {navigator.onLine === false ? 'Offline: ' : 'Saving to cloud: '}
-          {pendingSaves} {pendingSaves === 1 ? 'item' : 'items'} kept safe on this device
-        </div>
-      )}
 
       {/* Quiet status toast */}
       {toast && (

@@ -286,6 +286,11 @@ const LYRICS_ALIGNMENT_SCHEMA = {
       type: 'boolean',
       description: 'True only if you confidently recognize this as a known published song.',
     },
+    playbackSpeed: {
+      type: 'number',
+      description:
+        'How fast THIS upload plays compared with the original recording: 1 = original, 1.25 = sped up / nightcore (higher pitch, faster), 0.8 = slowed. Judge from the pitch and tempo of the voice when you recognise the song; 1 when unsure.',
+    },
     lines: {
       type: 'array',
       description: 'Chronological, accurately timed sung lyric lines covering the entire vocal performance.',
@@ -658,7 +663,7 @@ const WORD_SYNC_SCHEMA = {
   properties: {
     words: {
       type: 'array',
-      description: 'Every listed word that is audibly sung in THIS audio, in order. Omit words not sung in this audio.',
+      description: 'Every listed word that is audibly sung in THIS audio, in order (short words included). Omit only words that are not sung in this audio at all.',
       items: {
         type: 'object',
         properties: {
@@ -690,6 +695,7 @@ function buildWordSyncPrompt(params: {
     '3. Held / sustained notes: e is when the note actually stops (can be seconds later).',
     '4. Words in [brackets] or (parentheses) are backing vocals; time them where the backing voice sings them.',
     '5. Repeated words: use their order in the list to tell repeats apart.',
+    '5b. The audio may be sped up, slowed or edited and may start mid-song: measure from THIS audio only, never from the original recording you may know. Short words (a, I, to, the, so) are sung too: give them their own times.',
     `6. Every s and e must be between 0 and ${Math.round(len * 1000)}.`,
     isChunked ? '7. Only return words sung inside this excerpt; a word cut by the excerpt edge may be omitted.' : '7. Return every listed word you can hear.',
     '',
@@ -1005,7 +1011,7 @@ function buildAlignmentPromptLines(params: {
       ? `\nWeb-verified song identity & official lyric reference:\n"""\n${webVerifiedNotes.slice(0, 6500)}\n"""\nUse this reference to confirm exact spelling, slang, song title, artist, album, and BPM — ONLY include lines actually sung in THIS audio clip in the exact order heard.`
       : '',
     officialLyrics
-      ? `\nOfficial lyrics from LRCLIB (human-made; spellings to prefer, but only lines actually sung in THIS clip, in the order heard):\n"""\n${officialLyrics.slice(0, 6000)}\n"""`
+      ? `\nOfficial lyrics from LRCLIB (human-made; spellings to prefer, but only lines actually sung in THIS clip, in the order heard; a line sung twice in the clip is written twice; its timestamps, if any, are for the ORIGINAL recording and must not be copied):\n"""\n${officialLyrics.slice(0, 6000)}\n"""`
       : '',
     verbatimTranscript
       ? videoReferenceUsed
@@ -1023,6 +1029,8 @@ function buildAlignmentPromptLines(params: {
     '8. Backing vocals / ad-libs go in [brackets] inside the line where they are heard; repeated hooks are written out each time they are sung.',
     '9. Re-anchor on every phrase: no drift later or earlier across verses and choruses.',
     '10. Identify the actual song title and artist if confidently recognized (`isIdentified: true` only when certain).',
+    '11. COMPLETENESS: every sung word appears exactly once in order, including short words (a, I, to, the, so, and), contractions, repeated lines and repeated choruses (write each repeat out again, never merge or skip a repeat because it was already written above), and lines that start or end at the clip edges. Before answering, listen through once more and add anything you left out.',
+    '12. TEMPO: this upload may be sped up, slowed, pitched or edited and may start mid-song. NEVER use timings you remember from the original recording or from any lyrics site; measure every time from THIS audio. Report the speed you hear in `playbackSpeed`.',
   ].filter(Boolean);
 }
 
@@ -2821,6 +2829,144 @@ app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
   } catch (err) {
     const { status, message } = getReadableApiError(err);
     console.error('Refine timing API error:', message);
+    res.status(status).json({ error: message });
+  }
+});
+
+/* ------------------------------------ AI Resync (expert pass) ------------------------------------ */
+
+/**
+ * AI Resync: one expert pass over a project's lyrics, as a human editor would do it.
+ *  1. Editor pass (audio + current lyrics + the real lyrics when known): fixes misheard words, adds
+ *     missing words / repeated lines / ad-libs, removes words that are not sung, keeps locked lines
+ *     verbatim, and gives line + word times measured from THIS audio (tempo-aware).
+ *  2. Word pass: every word of the corrected sheet is re-timed against the vocals (indexed / chunked).
+ * The client then reconciles with LRCLIB, anchors lines, restores locked lines and applies it as
+ * one undo step.
+ */
+function buildAiResyncPrompt(params: {
+  durationSec: number;
+  lines: Array<{ text: string; start?: number; end?: number; locked?: boolean; focus?: boolean }>;
+  officialLyrics?: string;
+  titleHint?: string;
+  artistHint?: string;
+}): string {
+  const fmt = (n: number | undefined) => (Number.isFinite(n) ? (n as number).toFixed(3) : '?');
+  const sheet = params.lines
+    .map((l, i) => `${i + 1}. ${l.locked ? '[LOCKED] ' : ''}${l.focus ? '[FOCUS] ' : ''}[${fmt(l.start)} - ${fmt(l.end)}] ${l.text}`)
+    .join('\n');
+  const anyFocus = params.lines.some((l) => l.focus);
+  return [
+    `Audio duration: ${params.durationSec.toFixed(3)} seconds.`,
+    params.titleHint ? `Song: "${params.titleHint}"${params.artistHint ? ` by ${params.artistHint}` : ''}.` : '',
+    '',
+    'Current lyric sheet for this audio (line number, [start - end] in seconds, text). It may have missing words, missing or merged lines, misheard words and wrong timing:',
+    sheet,
+    params.officialLyrics
+      ? `\nThe song's real lyrics (human-made reference for wording and spelling; the clip may be only part of the song, may repeat lines, and its timing has nothing to do with any timestamps):\n"""\n${params.officialLyrics.slice(0, 6000)}\n"""`
+      : '',
+    '',
+    'Do a complete expert edit, as a professional lyric editor and karaoke timer would after listening to the whole clip several times:',
+    '1. Words: write every word that is actually sung, in order, once each. Fix misheard words (prefer the real lyrics\' spelling), add missing words (including short ones: a, I, to, the, so, and), add skipped or repeated lines and repeated choruses each time they are sung, put backing vocals / ad-libs in (parentheses) where they are heard, and remove words that are not sung.',
+    '2. Lines: natural sung phrases of 2-8 words; a new line starts after a breath or pause.',
+    '3. Lines marked [LOCKED] were checked by the user: copy their text and times exactly and build around them.',
+    anyFocus ? '4. Lines marked [FOCUS] are the ones the user wants fixed; still return the whole sheet.' : '4. Return the whole sheet.',
+    `5. Timing: start = first sound of the first syllable, end = when the last syllable stops (held notes run long). Seconds from the first sample of THIS audio, 3 decimals, between 0 and ${params.durationSec.toFixed(3)}. Lines never overlap and times always increase. Never space words evenly.`,
+    '6. This upload may be sped up, slowed, pitched or edited and may start mid-song: never reuse timings you remember from the original recording; measure from this audio and report the speed in `playbackSpeed`.',
+    '7. `words` lists every whitespace-separated token of `text`, same order and spelling, each with its own start and end.',
+  ]
+    .filter((x) => x !== '')
+    .join('\n');
+}
+
+app.post('/api/ai-resync', upload.single('audio'), async (req, res) => {
+  try {
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+      return;
+    }
+    const file = req.file;
+    if (!file || !file.buffer) {
+      res.status(400).json({ error: 'Attach the track audio for AI Resync.' });
+      return;
+    }
+    const durationSec = Math.max(1, Math.min(7200, Number(req.body.durationSec) || 180));
+    const fileName = String(req.body.fileName || file.originalname || 'track').slice(0, 200);
+    const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
+    const titleHint = String(req.body.titleHint || '').trim().slice(0, 160);
+    const artistHint = String(req.body.artistHint || '').trim().slice(0, 160);
+    let lines: Array<{ text: string; start?: number; end?: number; locked?: boolean; focus?: boolean }> = [];
+    try {
+      const lj = JSON.parse(String(req.body.linesJson || '[]')) as Array<{ text?: unknown; start?: unknown; end?: unknown; locked?: unknown; focus?: unknown }>;
+      if (Array.isArray(lj)) {
+        lines = lj
+          .filter((l) => l && typeof l.text === 'string' && String(l.text).trim())
+          .slice(0, 400)
+          .map((l) => ({
+            text: String(l.text).trim().slice(0, 300),
+            start: Number(l.start),
+            end: Number(l.end),
+            locked: l.locked === true,
+            focus: l.focus === true,
+          }));
+      }
+    } catch {
+      /* malformed linesJson: treated as no lyrics */
+    }
+
+    const lrclibIdNum = Number(req.body.lrclibId);
+    const lrclib =
+      Number.isInteger(lrclibIdNum) && lrclibIdNum > 0
+        ? await runTimed(fetchLrclibById(lrclibIdNum), 3500, null)
+        : titleHint
+          ? await runTimed(fetchLrclib(titleHint, artistHint), 3500, null)
+          : null;
+
+    // 1. Expert editor pass.
+    const prompt = buildAiResyncPrompt({ durationSec, lines, officialLyrics: lrclib?.plainLyrics || undefined, titleHint, artistHint });
+    const base64Audio = file.buffer.toString('base64');
+    const interaction = await retryWithFallback(HELIUM_MODELS, 'AI Resync', (model) =>
+      withSamplingFallback('high', (generation_config) =>
+        ai.interactions.create({
+          model,
+          system_instruction:
+            'You are an expert human lyric editor and karaoke timer. You listen to the vocals, fix the lyric sheet so every sung word is present and correctly spelled, and time every line and word exactly where it is sung in THIS audio. You output only JSON matching the schema.',
+          input: [
+            { type: 'audio', data: base64Audio, mime_type: mimeType },
+            { type: 'text', text: prompt },
+          ],
+          generation_config: generationConfigFor(model, generation_config),
+          response_format: { type: 'text', mime_type: 'application/json', schema: LYRICS_ALIGNMENT_SCHEMA },
+          store: false,
+        })
+      )
+    );
+    const rawOutput = interaction.output_text;
+    if (!rawOutput) {
+      res.status(502).json({ error: 'The AI returned nothing for this song. Try again in a moment.' });
+      return;
+    }
+    const edited = JSON.parse(sanitizeJsonString(rawOutput)) as { lines?: Array<{ text: string; section?: string; start: number; end: number }>; playbackSpeed?: number };
+    let result: unknown = postProcessAlignedResult(edited, durationSec);
+    const editedLines = (result as { lines?: Array<{ text: string; section?: string; start: number; end: number }> }).lines || [];
+
+    // 2. Word pass on the corrected sheet.
+    if (editedLines.length > 0) {
+      try {
+        const synced = await geminiWordSync({ audio: file.buffer, mimeType, lines: editedLines, durationSec, quality: 'precise' });
+        if (synced) result = { ...(result as object), lines: synced.lines, syncMeta: { wordSync: synced.syncMeta } };
+      } catch (err) {
+        console.warn('AI Resync word pass skipped:', err instanceof Error ? err.message : String(err));
+      }
+    }
+    const speed = Number(edited.playbackSpeed);
+    res.json({
+      result: { ...(result as object), ...(Number.isFinite(speed) && speed > 0.5 && speed < 2 ? { playbackSpeed: speed } : {}) },
+      lrclib,
+    });
+  } catch (err) {
+    const { status, message } = getReadableApiError(err);
+    console.error('AI Resync API error:', message);
     res.status(status).json({ error: message });
   }
 });

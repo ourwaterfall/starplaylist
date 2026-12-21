@@ -136,6 +136,8 @@ export interface LyricLine {
   start: number;
   end: number;
   words: LyricWord[];
+  /** Checked by the user: AI Resync keeps its words and timing exactly. */
+  locked?: boolean;
 }
 
 /**

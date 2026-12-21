@@ -1,0 +1,312 @@
+{
+ "clip": "1000032984-f2e5e0dcf6fd",
+ "song": "Rihanna - Diamonds (chorus, app export 1440x1080)",
+ "source": "LRCLIB line text (track 7359146, lines 10-13) aligned with torchaudio MMS_FA on a Demucs (htdemucs) vocal stem, each line constrained to its vocal phrase (stem energy). Words with align score < 0.05 or squeezed (<60 ms) are not scored. Word text is stored as syllable-matched placeholders + sha1 hash of the real word (lyrics are copyrighted and not committed).",
+ "textEncoding": "placeholder",
+ "lrc": [
+  {
+   "time": 32.41,
+   "text": "la ku pa bu lata ga pu mivi"
+  },
+  {
+   "time": 38.73,
+   "text": "li pu mivi"
+  },
+  {
+   "time": 42.79,
+   "text": "ri sa tu la ba ba mudoma sa di di"
+  },
+  {
+   "time": 50.07,
+   "text": "la lo ba li zata pa pa"
+  },
+  {
+   "time": 52.95,
+   "text": "gu zo tu limi ru ri la"
+  },
+  {
+   "time": 59.84,
+   "text": "po vazodi ro nipina ni ba du"
+  },
+  {
+   "time": 64.21,
+   "text": "pu do pu gu numi"
+  },
+  {
+   "time": 69.55,
+   "text": "po vazodi ro nipina ni ba du"
+  },
+  {
+   "time": 74.31,
+   "text": "zo tu ro zi bonina ta"
+  },
+  {
+   "time": 77.58,
+   "text": "zo tu ro zi bonina ta"
+  },
+  {
+   "time": 79.46000000000001,
+   "text": "kagi tu ro zi bonina"
+  },
+  {
+   "time": 81.38,
+   "text": "po vazodi ro nipina ni ba du"
+  }
+ ],
+ "lines": [
+  {
+   "text": "gu zo tu limi ru ri la",
+   "words": [
+    {
+     "text": "gu",
+     "hash": "cd1b646ebd",
+     "syllables": 1,
+     "start": 1.021,
+     "end": 1.121,
+     "reliable": true,
+     "alignScore": 0.98
+    },
+    {
+     "text": "zo",
+     "hash": "3da90bd3db",
+     "syllables": 1,
+     "start": 1.321,
+     "end": 1.922,
+     "reliable": true,
+     "alignScore": 0.618
+    },
+    {
+     "text": "tu",
+     "hash": "0570b92fa1",
+     "syllables": 1,
+     "start": 2.002,
+     "end": 3.343,
+     "reliable": true,
+     "alignScore": 0.438
+    },
+    {
+     "text": "limi",
+     "hash": "4ce0cba1df",
+     "syllables": 2,
+     "start": 3.944,
+     "end": 4.685,
+     "reliable": true,
+     "alignScore": 0.236
+    },
+    {
+     "text": "ru",
+     "hash": "8af56de682",
+     "syllables": 1,
+     "start": 4.685,
+     "end": 5.265,
+     "reliable": true,
+     "alignScore": 0.193
+    },
+    {
+     "text": "ri",
+     "hash": "cffa50a32c",
+     "syllables": 1,
+     "start": 5.466,
+     "end": 5.726,
+     "reliable": false,
+     "alignScore": 0.001
+    },
+    {
+     "text": "la",
+     "hash": "042dc4512f",
+     "syllables": 1,
+     "start": 5.726,
+     "end": 5.746,
+     "reliable": false,
+     "alignScore": 0.801
+    }
+   ]
+  },
+  {
+   "text": "po vazodi ro nipina ni ba du",
+   "words": [
+    {
+     "text": "po",
+     "hash": "8d3bbb6abf",
+     "syllables": 1,
+     "start": 6.206,
+     "end": 6.306,
+     "reliable": false,
+     "alignScore": 0
+    },
+    {
+     "text": "vazodi",
+     "hash": "6393bcdfe3",
+     "syllables": 3,
+     "start": 6.326,
+     "end": 6.527,
+     "reliable": false,
+     "alignScore": 0.012
+    },
+    {
+     "text": "ro",
+     "hash": "c4eb7d7fea",
+     "syllables": 1,
+     "start": 6.547,
+     "end": 6.747,
+     "reliable": true,
+     "alignScore": 0.24
+    },
+    {
+     "text": "nipina",
+     "hash": "55f673bc29",
+     "syllables": 3,
+     "start": 6.847,
+     "end": 7.067,
+     "reliable": true,
+     "alignScore": 0.123
+    },
+    {
+     "text": "ni",
+     "hash": "af10ef20dd",
+     "syllables": 1,
+     "start": 7.067,
+     "end": 7.247,
+     "reliable": false,
+     "alignScore": 0.003
+    },
+    {
+     "text": "ba",
+     "hash": "bbccdf2efb",
+     "syllables": 1,
+     "start": 7.267,
+     "end": 7.387,
+     "reliable": true,
+     "alignScore": 0.051
+    },
+    {
+     "text": "du",
+     "hash": "5737ef08a3",
+     "syllables": 1,
+     "start": 8.088,
+     "end": 8.308,
+     "reliable": false,
+     "alignScore": 0.03
+    }
+   ]
+  },
+  {
+   "text": "pu do pu gu numi",
+   "words": [
+    {
+     "text": "pu",
+     "hash": "79df4b1718",
+     "syllables": 1,
+     "start": 9.63,
+     "end": 10.01,
+     "reliable": true,
+     "alignScore": 0.469
+    },
+    {
+     "text": "do",
+     "hash": "4374aaee24",
+     "syllables": 1,
+     "start": 10.19,
+     "end": 10.451,
+     "reliable": true,
+     "alignScore": 0.264
+    },
+    {
+     "text": "pu",
+     "hash": "79df4b1718",
+     "syllables": 1,
+     "start": 11.051,
+     "end": 11.592,
+     "reliable": true,
+     "alignScore": 0.285
+    },
+    {
+     "text": "gu",
+     "hash": "cd1b646ebd",
+     "syllables": 1,
+     "start": 11.812,
+     "end": 11.952,
+     "reliable": true,
+     "alignScore": 0.471
+    },
+    {
+     "text": "numi",
+     "hash": "006e1d4a9a",
+     "syllables": 2,
+     "start": 12.232,
+     "end": 13.193,
+     "reliable": true,
+     "alignScore": 0.345
+    }
+   ]
+  },
+  {
+   "text": "po vazodi ro nipina ni ba du",
+   "words": [
+    {
+     "text": "po",
+     "hash": "8d3bbb6abf",
+     "syllables": 1,
+     "start": 14.074,
+     "end": 14.314,
+     "reliable": false,
+     "alignScore": 0.003
+    },
+    {
+     "text": "vazodi",
+     "hash": "6393bcdfe3",
+     "syllables": 3,
+     "start": 14.314,
+     "end": 14.875,
+     "reliable": true,
+     "alignScore": 0.092
+    },
+    {
+     "text": "ro",
+     "hash": "c4eb7d7fea",
+     "syllables": 1,
+     "start": 14.915,
+     "end": 15.255,
+     "reliable": false,
+     "alignScore": 0.012
+    },
+    {
+     "text": "nipina",
+     "hash": "55f673bc29",
+     "syllables": 3,
+     "start": 15.876,
+     "end": 17.538,
+     "reliable": true,
+     "alignScore": 0.122
+    },
+    {
+     "text": "ni",
+     "hash": "af10ef20dd",
+     "syllables": 1,
+     "start": 17.558,
+     "end": 17.678,
+     "reliable": true,
+     "alignScore": 0.055
+    },
+    {
+     "text": "ba",
+     "hash": "bbccdf2efb",
+     "syllables": 1,
+     "start": 17.678,
+     "end": 17.858,
+     "reliable": false,
+     "alignScore": 0.015
+    },
+    {
+     "text": "du",
+     "hash": "5737ef08a3",
+     "syllables": 1,
+     "start": 18.419,
+     "end": 18.679,
+     "reliable": false,
+     "alignScore": 0.025
+    }
+   ]
+  }
+ ]
+}
