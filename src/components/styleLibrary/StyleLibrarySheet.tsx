@@ -270,7 +270,7 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
               </div>
             </section>
           ))}
-          <p className="text-[10.5px] text-[var(--text-muted)] text-center pb-2">
+          <p className="text-xs text-[var(--text-muted)] text-center pb-2">
             Examples use each style's default look with example lyrics. Your own settings are kept per style.
           </p>
         </div>
@@ -346,11 +346,11 @@ const StyleCard: React.FC<{
             />
           </span>
         )}
-        <span className="absolute left-2 top-2 h-5 px-1.5 rounded bg-black/60 text-white/85 text-[10px] font-medium flex items-center">
+        <span className="absolute left-2 top-2 h-5 px-1.5 rounded bg-black/60 text-white/85 text-[11px] font-medium flex items-center">
           {item.aspectRatio}
         </span>
         {active && (
-          <span className="absolute right-2 top-2 h-5 px-1.5 rounded bg-[var(--accent)] text-[var(--accent-ink)] text-[10px] font-semibold flex items-center gap-1">
+          <span className="absolute right-2 top-2 h-5 px-1.5 rounded bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-semibold flex items-center gap-1">
             <Check className="w-3 h-3" /> In use
           </span>
         )}
@@ -366,14 +366,14 @@ const StyleCard: React.FC<{
             aria-hidden="true"
           />
           <h4 className="text-[14px] font-semibold truncate">{item.label}</h4>
-          <span className="ml-auto shrink-0 text-[10px] font-medium px-1.5 h-5 rounded-full flex items-center border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+          <span className="ml-auto shrink-0 text-[11px] font-medium px-1.5 h-5 rounded-full flex items-center border border-[var(--border-subtle)] text-[var(--text-secondary)]">
             {item.family.name} · {item.version}
           </span>
         </div>
         <p className="text-[12px] leading-snug text-[var(--text-secondary)]">{item.description}</p>
         <div className="flex flex-wrap gap-1 pt-0.5">
           {item.tags.map((t) => (
-            <span key={t} className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-input)] text-[var(--text-muted)]">
+            <span key={t} className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-input)] text-[var(--text-muted)]">
               {t}
             </span>
           ))}
@@ -494,7 +494,7 @@ const FullExample: React.FC<{ item: StyleLibraryItem; active: boolean; onBack: (
               aria-label="Example position"
               className="w-full accent-[var(--accent)]"
             />
-            <div className="flex justify-between text-[10.5px] text-[var(--text-muted)] tabular-nums">
+            <div className="flex justify-between text-xs text-[var(--text-muted)] tabular-nums">
               <span>{fmt(time)}</span>
               <span>{fmt(example.durationSec)}</span>
             </div>
@@ -504,7 +504,7 @@ const FullExample: React.FC<{ item: StyleLibraryItem; active: boolean; onBack: (
 
       {/* Example lyric sheet */}
       <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-4 py-3">
-        <div className="text-[10.5px] uppercase tracking-[0.14em] text-[var(--text-muted)] mb-1">Example lyrics</div>
+        <div className="text-xs uppercase tracking-[0.14em] text-[var(--text-muted)] mb-1">Example lyrics</div>
         <div className="text-[13px] font-semibold mb-2">
           “{example.example.title}” <span className="font-normal text-[var(--text-muted)]">· written for this example</span>
         </div>
@@ -520,7 +520,7 @@ const FullExample: React.FC<{ item: StyleLibraryItem; active: boolean; onBack: (
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]'
                 }`}
               >
-                <span className="inline-block w-9 text-[10.5px] tabular-nums text-[var(--text-muted)]">{fmt(l.start)}</span>
+                <span className="inline-block w-9 text-xs tabular-nums text-[var(--text-muted)]">{fmt(l.start)}</span>
                 {l.text}
               </button>
             </li>

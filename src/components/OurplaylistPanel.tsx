@@ -36,7 +36,7 @@ interface Props {
 
 const box = 'space-y-3 pt-4 border-t border-[var(--border-subtle)]';
 const h3 = 'text-xs font-medium text-[var(--text-secondary)]';
-const hint = 'text-[10.5px] leading-snug text-[var(--text-muted)]';
+const hint = 'text-xs leading-snug text-[var(--text-muted)]';
 const select = 'w-full min-w-0 h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]';
 const smallBtn =
   'h-8 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center gap-1';
@@ -93,7 +93,7 @@ function Seg<T extends string>(p: { value: T; options: Array<[T, string]>; onCha
           role="radio"
           aria-checked={p.value === v}
           onClick={() => p.onChange(v)}
-          className={`h-7 px-1 rounded text-[10.5px] truncate ${p.value === v ? 'bg-[var(--accent)] text-black font-semibold' : 'text-[var(--text-secondary)]'}`}
+          className={`h-7 px-1 rounded text-xs truncate ${p.value === v ? 'bg-[var(--accent)] text-black font-semibold' : 'text-[var(--text-secondary)]'}`}
         >
           {l}
         </button>
@@ -125,7 +125,7 @@ function ClipThumb({ clip }: { clip: OurClip }) {
     <div className="relative w-16 h-9 shrink-0 rounded overflow-hidden bg-black border border-white/10">
       {src ? <canvas ref={ref} className="w-full h-full block" aria-hidden="true" /> : null}
       {!src && (
-        <span className="absolute inset-0 flex items-center justify-center text-[9px] text-white/50">{status === 'missing' ? 'missing' : 'loading…'}</span>
+        <span className="absolute inset-0 flex items-center justify-center text-[11px] text-white/50">{status === 'missing' ? 'missing' : 'loading…'}</span>
       )}
       <span className="absolute left-0.5 bottom-0.5 text-white/80">{clip.kind === 'video' ? <Film className="w-2.5 h-2.5" /> : <ImageIcon className="w-2.5 h-2.5" />}</span>
     </div>
@@ -174,7 +174,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
     <div data-testid="ourplaylist-section" className="contents">
       {/* Backgrounds */}
       <PSection group="background" title="Background videos & photos" testId="op1-background" action={
-          <span className="text-[10.5px] text-[var(--text-muted)]">
+          <span className="text-xs text-[var(--text-muted)]">
             {s.clips.length}/{OUR_MAX_CLIPS}
           </span>
         }
@@ -198,13 +198,13 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
             }}
           />
         </label>
-        {busy && <p className="text-[10.5px] text-[var(--accent)]">{busy}</p>}
-        {error && <p className="text-[10.5px] text-red-400">{error}</p>}
+        {busy && <p className="text-xs text-[var(--accent)]">{busy}</p>}
+        {error && <p className="text-xs text-red-400">{error}</p>}
         {s.clips.length > 0 && (
           <ul className="space-y-1.5" aria-label="Background clips in order">
             {s.clips.map((c, idx) => (
               <li key={c.id} className="flex items-center gap-2 min-w-0">
-                <span className="w-4 text-[10px] text-[var(--text-muted)] text-right shrink-0">{idx + 1}</span>
+                <span className="w-4 text-[11px] text-[var(--text-muted)] text-right shrink-0">{idx + 1}</span>
                 <ClipThumb clip={c} />
                 <span className="flex-1 min-w-0 text-[11px] text-[var(--text-secondary)] truncate">
                   {c.name || (c.kind === 'video' ? 'video' : 'photo')}
@@ -262,7 +262,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
               {s.cutPoints.length > 0 ? (
                 <div className="flex flex-wrap gap-1">
                   {s.cutPoints.map((c) => (
-                    <button key={c} type="button" className="h-6 px-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[10px] font-mono-time text-[var(--text-secondary)]" onClick={() => set({ cutPoints: s.cutPoints.filter((x) => x !== c) })} aria-label={`Remove cut at ${c} seconds`}>
+                    <button key={c} type="button" className="h-6 px-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] font-mono-time text-[var(--text-secondary)]" onClick={() => set({ cutPoints: s.cutPoints.filter((x) => x !== c) })} aria-label={`Remove cut at ${c} seconds`}>
                       {c.toFixed(2)}s ×
                     </button>
                   ))}

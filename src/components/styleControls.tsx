@@ -9,7 +9,7 @@ import type { UserFont } from '../utils/fontStore';
 
 export const panelBox = 'space-y-3 pt-4 border-t border-[var(--border-subtle)]';
 export const panelH3 = 'text-xs font-medium text-[var(--text-secondary)]';
-export const panelHint = 'text-[10.5px] leading-snug text-[var(--text-muted)]';
+export const panelHint = 'text-xs leading-snug text-[var(--text-muted)]';
 export const panelInput =
   'w-full min-w-0 h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]';
 export const panelBtn =
@@ -63,7 +63,7 @@ export function SwitchRow(p: { label: string; hint?: string; checked: boolean; o
     >
       <span className="min-w-0">
         <span className={`block ${p.small ? 'text-[11.5px]' : 'text-xs'} font-medium text-[var(--text-secondary)]`}>{p.label}</span>
-        {p.hint && <span className="block text-[10.5px] leading-snug text-[var(--text-muted)]">{p.hint}</span>}
+        {p.hint && <span className="block text-xs leading-snug text-[var(--text-muted)]">{p.hint}</span>}
       </span>
       <span
         aria-hidden="true"
@@ -145,7 +145,7 @@ export function PAdvanced(p: { children: React.ReactNode; label?: string }) {
   const name = p.label?.replace(/\s*\(advanced\)\s*/i, '').trim();
   return (
     <div className="space-y-3" data-testid="settings-group">
-      {name && <span className="block text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">{name}</span>}
+      {name && <span className="block text-xs uppercase tracking-wide text-[var(--text-muted)]">{name}</span>}
       {p.children}
     </div>
   );
@@ -181,7 +181,7 @@ export function PSeg<T extends string>(p: { value: T; options: Array<[T, string]
           role="radio"
           aria-checked={p.value === v}
           onClick={() => p.onChange(v)}
-          className={`h-7 px-1 rounded text-[10.5px] truncate ${p.value === v ? 'bg-[var(--accent)] text-black font-semibold' : 'text-[var(--text-secondary)]'}`}
+          className={`h-7 px-1 rounded text-xs truncate ${p.value === v ? 'bg-[var(--accent)] text-black font-semibold' : 'text-[var(--text-secondary)]'}`}
         >
           {l}
         </button>
@@ -425,14 +425,14 @@ export function PSection(p: {
   const showGroup = title !== g.label;
   return (
     <section
-      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)]/40"
+      className="ui-card !rounded-xl !shadow-none overflow-hidden"
       style={{ order: g.order * 100 + (p.order ?? 50) }}
       hidden={!shown}
       data-testid={p.testId}
       data-section={id}
       data-group={p.group}
     >
-      <div className="flex items-center gap-2 pr-2">
+      <div className={`flex items-center gap-2 pr-2 transition-colors ${isOpen ? 'border-b border-[var(--border-subtle)] bg-[var(--bg-surface-raised)]/50' : ''}`}>
         <button
           type="button"
           aria-expanded={isOpen}
@@ -442,17 +442,17 @@ export function PSection(p: {
             setOpen(next);
             writeOpen(id, next);
           }}
-          className="flex-1 min-w-0 min-h-11 px-3 py-2 flex items-center gap-2 text-left"
+          className="flex-1 min-w-0 min-h-12 px-3 py-2 flex items-center gap-2.5 text-left rounded-t-xl hover:bg-[var(--bg-surface-hover)]/60 transition-colors"
         >
-          <ChevronDown className={`w-4 h-4 shrink-0 text-[var(--text-muted)] transition-transform ${isOpen ? '' : '-rotate-90'}`} aria-hidden="true" />
+          <ChevronDown className={`w-4 h-4 shrink-0 text-[var(--text-muted)] transition-transform duration-200 motion-reduce:transition-none ${isOpen ? '' : '-rotate-90'}`} aria-hidden="true" />
           <span className="min-w-0">
-            {showGroup && <span className="block text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">{g.label}</span>}
-            <span className="block text-[12.5px] font-semibold text-[var(--text-primary)] truncate">{title}</span>
+            {showGroup && <span className="ui-eyebrow block">{g.label}</span>}
+            <span className="block text-sm font-semibold text-[var(--text-primary)] truncate">{title}</span>
           </span>
         </button>
         {p.action}
       </div>
-      <div id={bodyId} ref={bodyRef} hidden={!isOpen} className="px-3 pb-3 space-y-3">
+      <div id={bodyId} ref={bodyRef} hidden={!isOpen} className="px-3 pt-3 pb-3.5 space-y-3.5">
         {p.children}
       </div>
     </section>
@@ -475,7 +475,7 @@ function visibleText(root: HTMLElement | null): string {
 export function PGroup(p: { label: string; children: React.ReactNode; hint?: string }) {
   return (
     <div className="space-y-2 pt-1">
-      <span className="block text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">{p.label}</span>
+      <span className="block text-xs uppercase tracking-wide text-[var(--text-muted)]">{p.label}</span>
       {p.hint && <p className={panelHint}>{p.hint}</p>}
       {p.children}
     </div>

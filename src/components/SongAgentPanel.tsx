@@ -144,7 +144,7 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
           </div>
           {otherCandidates.length > 0 && (
             <div className="space-y-1 pt-1">
-              <div className="text-[10.5px] text-[var(--text-muted)]">Or pick another match:</div>
+              <div className="text-xs text-[var(--text-muted)]">Or pick another match:</div>
               {otherCandidates.map((c) => (
                 <button
                   key={c.id}

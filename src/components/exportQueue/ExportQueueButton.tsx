@@ -34,7 +34,7 @@ export const ExportQueueButton: React.FC = () => {
       <ListVideo className={`w-[18px] h-[18px] ${s.running ? 'text-[var(--accent)]' : ''}`} />
       {badge > 0 && (
         <span
-          className={`absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full text-[10px] font-semibold leading-4 text-center ${
+          className={`absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full text-[11px] font-semibold leading-4 text-center ${
             s.pending ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'bg-[var(--success)] text-black'
           }`}
         >

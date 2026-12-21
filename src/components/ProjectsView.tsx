@@ -325,12 +325,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             {song.title}
                           </h3>
                           {isLatest && (
-                            <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--accent)] shrink-0">
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--accent)] shrink-0">
                               Latest
                             </span>
                           )}
                           {isCreator && (
-                            <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[var(--text-secondary)] shrink-0">
+                            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--text-secondary)] shrink-0">
                               <UserCheck className="w-3 h-3 text-[var(--accent)]" />
                               You
                             </span>

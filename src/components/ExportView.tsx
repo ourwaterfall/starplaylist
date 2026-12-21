@@ -433,7 +433,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                       }}
                       className="w-full studio-slider"
                     />
-                    <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
+                    <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
                       <span>Smaller file (10%)</span>
                       <span>Balanced (55%)</span>
                       <span>Master (100%)</span>
@@ -465,7 +465,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                       }}
                       className="w-full studio-slider"
                     />
-                    <div className="flex justify-between text-[10px] text-[var(--text-muted)] tabular-nums">
+                    <div className="flex justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
                       <span>1.0 Mbps</span>
                       <span>25.0 Mbps</span>
                       <span>50.0 Mbps</span>

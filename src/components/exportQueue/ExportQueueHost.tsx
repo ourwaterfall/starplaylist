@@ -14,7 +14,7 @@ const Toggle: React.FC<{ id: string; label: string; hint?: string; checked: bool
   <label htmlFor={id} className="flex items-start justify-between gap-3 py-1.5 cursor-pointer">
     <span className="min-w-0">
       <span className="block text-xs text-[var(--text-primary)]">{label}</span>
-      {hint && <span className="block text-[10px] text-[var(--text-muted)] leading-snug">{hint}</span>}
+      {hint && <span className="block text-[11px] text-[var(--text-muted)] leading-snug">{hint}</span>}
     </span>
     <input id={id} type="checkbox" className="mt-0.5 w-4 h-4 accent-[var(--accent)] shrink-0" checked={checked} onChange={(e) => onChange(e.target.checked)} />
   </label>
@@ -66,7 +66,7 @@ export const ExportQueueHost: React.FC = () => {
 
       {/* toasts */}
       {ui.toasts.length > 0 && (
-        <div className="fixed z-[80] top-[calc(env(safe-area-inset-top)+3.75rem)] right-3 left-3 sm:left-auto sm:w-[360px] space-y-2" role="status" aria-live="polite">
+        <div className="fixed z-[80] bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] inset-x-3 mx-auto sm:w-[380px] space-y-2" role="status" aria-live="polite">
           {ui.toasts.map((t) => (
             <div key={t.id} className="rounded-lg border shadow-lg p-3 bg-[var(--bg-surface-raised)] border-[var(--border-strong)] flex gap-2.5 items-start">
               {t.tone === 'success' ? (
@@ -157,7 +157,7 @@ export const ExportQueueHost: React.FC = () => {
                     <ExportJobCard key={j.id} job={j} canMoveUp={i > 0} canMoveDown={i < waiting.length - 1} highlight={j.id === ui.focusJobId} />
                   ))}
                   {finished.length > 0 && (running.length > 0 || waiting.length > 0) && (
-                    <li className="pt-1 text-[10px] uppercase tracking-wider text-[var(--text-muted)]" aria-hidden="true">
+                    <li className="pt-1 text-[11px] uppercase tracking-wider text-[var(--text-muted)]" aria-hidden="true">
                       Finished
                     </li>
                   )}
@@ -185,7 +185,7 @@ export const ExportQueueHost: React.FC = () => {
                 </div>
               </div>
 
-              <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
+              <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
                 Exports keep going while you edit, switch projects or leave the Export screen. Keep Cadence open for the fastest exports; if you close it or the phone puts the tab to sleep, the browser pauses the work, and unfinished exports resume (from the start of that video) when you come back. Finished videos stay here until you remove them.
               </p>
             </div>

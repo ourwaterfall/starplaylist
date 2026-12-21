@@ -125,7 +125,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
     >
       <span
         ref={timeLabelRef}
-        className="font-mono-time text-[10px] lg:text-[11px] text-[var(--text-primary)] tabular-nums w-11 lg:w-12 shrink-0"
+        className="font-mono-time text-[11px] lg:text-xs text-[var(--text-primary)] tabular-nums w-12 lg:w-14 shrink-0"
       >
         {formatTimecode(currentTimeRef.current, true)}
       </span>
@@ -165,7 +165,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
         <div
           ref={hoverBadgeRef}
           style={{ display: 'none' }}
-          className="absolute -top-7 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[var(--bg-surface-raised)] border border-[var(--border-strong)] font-mono-time text-[10px] text-[var(--text-primary)] pointer-events-none shadow-md whitespace-nowrap z-30"
+          className="absolute -top-7 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[var(--bg-surface-raised)] border border-[var(--border-strong)] font-mono-time text-[11px] text-[var(--text-primary)] pointer-events-none shadow-md whitespace-nowrap z-30"
         />
 
         {/* Base smooth track */}
@@ -230,7 +230,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
         />
       </div>
 
-      <span className="font-mono-time text-[10px] lg:text-[11px] text-[var(--text-muted)] tabular-nums w-11 lg:w-12 text-right shrink-0">
+      <span className="font-mono-time text-[11px] lg:text-xs text-[var(--text-muted)] tabular-nums w-12 lg:w-14 text-right shrink-0">
         {formatTimecode(safeDuration, true)}
       </span>
     </section>

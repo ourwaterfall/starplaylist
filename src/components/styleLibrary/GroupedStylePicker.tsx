@@ -60,7 +60,7 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
       >
         <Library className="w-4 h-4 text-[var(--accent)]" />
         Open style library
-        <span className="text-[10.5px] font-normal text-[var(--text-muted)]">examples</span>
+        <span className="text-xs font-normal text-[var(--text-muted)]">examples</span>
       </button>
 
       <div role="radiogroup" aria-label="Video style presets" className="space-y-2.5">
@@ -76,14 +76,14 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
             >
               <div className="px-2.5 pt-2 pb-1.5 min-w-0">
                 <div className="flex items-baseline gap-1.5">
-                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[var(--accent)]">
+                  <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--accent)]">
                     {family.name}
                   </span>
-                  <span className="text-[10px] text-[var(--text-muted)]">
+                  <span className="text-[11px] text-[var(--text-muted)]">
                     {famItems.length} {famItems.length === 1 ? 'style' : 'styles'}
                   </span>
                 </div>
-                <p className="text-[10.5px] leading-snug text-[var(--text-secondary)] mt-0.5">{family.tagline}</p>
+                <p className="text-xs leading-snug text-[var(--text-secondary)] mt-0.5">{family.tagline}</p>
               </div>
               <div className="px-1.5 pb-1.5 space-y-1">
                 {famItems.map((item) => (
@@ -103,7 +103,7 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
         })}
         {other.length > 0 && (
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
-            <div className="px-2.5 pt-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Other</div>
+            <div className="px-2.5 pt-2 pb-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Other</div>
             <div className="px-1.5 pb-1.5 space-y-1">
               {other.map((p) => (
                 <StyleRow key={p.id} id={p.id} preset={p} version="" active={p.id === shownId} onSelect={select} />
@@ -156,10 +156,10 @@ const StyleRow: React.FC<{
         <span className="flex items-center gap-1.5">
           <span className="text-xs font-semibold truncate text-[var(--text-primary)]">{preset.label}</span>
           {active && (
-            <span className="text-[9.5px] font-semibold px-1 rounded bg-[var(--accent)] text-[var(--accent-ink)] shrink-0">IN USE</span>
+            <span className="text-[11px] font-semibold px-1 rounded bg-[var(--accent)] text-[var(--accent-ink)] shrink-0">IN USE</span>
           )}
         </span>
-        <span className="text-[10.5px] text-[var(--text-muted)] block truncate">{preset.summary}</span>
+        <span className="text-xs text-[var(--text-muted)] block truncate">{preset.summary}</span>
       </span>
     </button>
     {onPreview && (

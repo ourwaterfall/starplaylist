@@ -1029,7 +1029,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                           key={`${ln.start}-${idx}-${ln.text.slice(0, 12)}`}
                           className="rounded-md bg-[var(--bg-surface)] px-2.5 py-1.5 border border-[var(--border-subtle)]"
                         >
-                          <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-muted)] font-mono-time mb-1">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] font-mono-time mb-1">
                             <span className="truncate">{ln.section || `Line ${Math.max(1, wordProgress.linesDone - wordProgress.recentLines.length + idx + 1)}`}</span>
                             <span>
                               {formatTimecode(ln.start)} → {formatTimecode(ln.end)}
@@ -1042,7 +1042,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                                 className="inline-flex items-baseline gap-1 px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[11px] text-[var(--text-primary)]"
                               >
                                 <span>{w.text}</span>
-                                <span className="text-[9px] font-mono-time text-[var(--text-muted)]">
+                                <span className="text-[11px] font-mono-time text-[var(--text-muted)]">
                                   {w.start.toFixed(2)}s
                                 </span>
                               </span>
@@ -1077,7 +1077,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-[11.5px] text-[var(--text-primary)]"
               >
                 {songFoundLabel}
-                <div className="text-[10.5px] text-[var(--text-muted)] mt-0.5">
+                <div className="text-xs text-[var(--text-muted)] mt-0.5">
                   {songFoundLabel.startsWith('Verified')
                     ? 'Wrong song? Fix it in the Studio with “AI: find song + sync”.'
                     : 'Know the song? Enter it in the Studio with “AI: find song + sync”.'}
