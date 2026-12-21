@@ -75,3 +75,8 @@ natlusmd v1 uses the Arial Narrow stack above (Liberation Sans Narrow fallback).
 - File: `CedarvilleCursive-Regular.ttf` (upstream google/fonts `ofl/cedarvillecursive`, unmodified).
 - Closest free match to the reference's handwritten "@handle" under the CD case. Loaded as `Primo Hand`.
 - Licence: SIL Open Font License 1.1 (see `CedarvilleCursive-OFL.txt`). Copyright (c) 2010 Kimberly Geswein.
+
+## ourplaylist v2 faces
+
+- `Archivo-ExtraCondensedExtraBold.woff` (family `Op2 Lines`, 800): a static instance of the Archivo variable font (wght 800, wdth 62) from google/fonts, Latin subset, for the normal lines (drawn at 87 % width to match the reference's heavy condensed grotesk). SIL OFL 1.1 (`Archivo-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/archivo
+- `Anton-Regular.woff` (family `Op2 Big`): Anton from google/fonts, Latin subset, for the huge one-word lines (drawn at 52 % width). SIL OFL 1.1 (`Anton-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/anton

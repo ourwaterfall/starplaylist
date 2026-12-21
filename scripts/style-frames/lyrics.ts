@@ -26,6 +26,16 @@ export const VIBEY_LYRICS: LyricLine[] = [
   line("and I don't wanna wake up", 16.6, 0.3),
 ];
 
+// ourplaylist v2: reference clip 1000032849's lyric, word starts timed from its colour swaps
+export const OP2_LYRICS: LyricLine[] = [
+  timed("I'll, I'll, I'll show you", [0.0, 0.401, 0.634, 0.801, 1.469], 2.0),
+  timed('What we are', [2.103, 2.704, 3.104], 4.4),
+  timed("I'm, I'm, I'm a star", [4.54, 5.107, 5.775, 6.342, 6.976], 7.4),
+  timed('Haunt you you you', [9.88, 10.715, 11.549, 12.283], 12.8),
+  timed('They call us cuckoo', [12.884, 13.752, 14.253, 14.653], 15.6),
+  timed('Haunt you you you you', [19.026, 19.927, 20.395, 20.962, 21.396], 22.3),
+];
+
 // dhan: the reference clip's lyric, timed from its frames (word start = the frame the word lands)
 export const DHAN_LYRICS: LyricLine[] = [
   timed('dishes breaking', [0.5, 1.167], 2.05),
@@ -53,5 +63,5 @@ export const DEFAULT_LYRICS: LyricLine[] = [
 ];
 
 export function lyricSet(name: string | undefined): LyricLine[] {
-  return name === 'vibey' ? VIBEY_LYRICS : name === 'dhan' ? DHAN_LYRICS : DEFAULT_LYRICS;
+  return name === 'op2' ? OP2_LYRICS : name === 'vibey' ? VIBEY_LYRICS : name === 'dhan' ? DHAN_LYRICS : DEFAULT_LYRICS;
 }

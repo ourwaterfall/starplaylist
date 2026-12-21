@@ -132,6 +132,7 @@ async function loadExportFonts(project: LyricProject) {
     // primo v1 (CD case): handwritten watermark
     document.fonts.load('400 62px "Primo Hand"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
+
     // riri v1: the chosen CD player's photo layers must be decoded before the first frame
     ...(project.style.animationStyle === 'riri-v1' ? [preloadRiriPlayer(ririSettings(project.style).player)] : []),
   ]);

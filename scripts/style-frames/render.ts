@@ -23,6 +23,9 @@ GlobalFonts.registerFromPath(F + 'Onest-VF.woff2', 'Onest');
 GlobalFonts.registerFromPath(F + 'Allison-Regular.woff2', 'Allison');
 GlobalFonts.registerFromPath(F + 'BerkshireSwash-Regular.woff2', 'Berkshire Swash');
 GlobalFonts.registerFromPath(F + 'PlayfairDisplay-VF.woff2', 'Playfair Display');
+// ourplaylist v2
+GlobalFonts.registerFromPath(F + 'Archivo-ExtraCondensedExtraBold.woff', 'Op2 Lines');
+GlobalFonts.registerFromPath(F + 'Anton-Regular.woff', 'Op2 Big');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
 for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {
   const [path, family] = pair.split('=');

@@ -1,0 +1,167 @@
+/**
+ * ourplaylist v2 settings (Style tab). Every knob lives in `style.ourplaylist2` (one Firestore field);
+ * letter case of the normal lines uses the shared top-level key, their font the shared custom font
+ * (the bundled condensed grotesk otherwise). "Reset this style" (above) restores the reference.
+ */
+import React from 'react';
+import { Shuffle } from 'lucide-react';
+import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
+import { OP2_PALETTES, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
+
+interface Props {
+  style: LyricStyleConfig;
+  onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
+}
+
+export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle }) => {
+  const s = ourplaylist2Settings(style);
+  const set = (patch: Partial<Ourplaylist2Settings>) => onUpdateStyle({ ourplaylist2: { ...s, ...patch } });
+  const cur = op2Colors(s);
+  const setColour = (patch: Partial<Ourplaylist2Settings>) => set({ ...cur, ...patch, palette: 'custom' });
+  return (
+    <div data-testid="ourplaylist2-section">
+      <div className={panelBox}>
+        <h3 className={panelH3}>Colours</h3>
+        <PaletteGrid
+          label="ourplaylist v2 palette"
+          items={[...OP2_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.bgDark, b: p.bgLight })), { id: 'custom', label: 'Custom', a: cur.bgDark, b: cur.bgLight }]}
+          value={s.palette}
+          onPick={(id) => set({ palette: id })}
+        />
+        <div className="grid grid-cols-2 gap-3">
+          <PColor label="Dark background" value={cur.bgDark} onChange={(v) => setColour({ bgDark: v })} />
+          <PColor label="Light background" value={cur.bgLight} onChange={(v) => setColour({ bgLight: v })} />
+          <PColor label="Text on dark" value={cur.textOnDark} onChange={(v) => setColour({ textOnDark: v })} />
+          <PColor label="Text on light" value={cur.textOnLight} onChange={(v) => setColour({ textOnLight: v })} />
+        </div>
+        <PToggle label="Swap colours on every word / syllable" checked={s.flipOnWords} onChange={(v) => set({ flipOnWords: v })} />
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Beat swaps every" value={s.idleFlipSec} min={0} max={3} step={0.05} digits={2} unit=" s" onChange={(v) => set({ idleFlipSec: v })} />
+          <PSlider label="Light colour flicker" value={s.flicker} min={0} max={300} unit="%" onChange={(v) => set({ flicker: v })} />
+        </div>
+        <PToggle label="First word on the dark colour" checked={s.startDark} onChange={(v) => set({ startDark: v })} />
+        <p className={panelHint}>The reference swaps on every word and on the beat (~0.55 s) while a line holds. 0 s = no swaps between words.</p>
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Words</h3>
+        <span className="text-[11px] text-[var(--text-muted)]">Words come in</span>
+        <PSeg<Op2Reveal>
+          label="Words come in"
+          value={s.reveal}
+          options={[
+            ['syllable', 'By syllable'],
+            ['word', 'Whole words'],
+          ]}
+          onChange={(v) => set({ reveal: v })}
+        />
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Line size" value={s.lineSize} min={40} max={250} unit="%" onChange={(v) => set({ lineSize: v })} />
+          <PSlider label="Line width" value={s.lineSqueeze} min={40} max={140} unit="%" onChange={(v) => set({ lineSqueeze: v })} />
+          <PSlider label="Word spacing" value={s.wordSpace} min={40} max={300} unit="%" onChange={(v) => set({ wordSpace: v })} />
+          <PSlider label="Line stays after" value={s.holdSec} min={0} max={10} step={0.1} digits={1} unit=" s" onChange={(v) => set({ holdSec: v })} />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="op2-case" className="text-[11px] text-[var(--text-muted)]">
+            Letter case (normal lines)
+          </label>
+          <select
+            id="op2-case"
+            value={style.textCase ?? 'none'}
+            onChange={(e) => onUpdateStyle({ textCase: e.target.value as TextCaseMode })}
+            className="w-full h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+          >
+            <option value="none">As written</option>
+            <option value="lower">lower case</option>
+            <option value="upper">UPPER CASE</option>
+            <option value="title">Title Case</option>
+          </select>
+        </div>
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Big words</h3>
+        <span className="text-[11px] text-[var(--text-muted)]">Which lines go big (one huge word at a time)</span>
+        <PSeg<Op2BigRule>
+          label="Which lines go big"
+          value={s.bigRule}
+          options={[
+            ['alternate', 'Every other'],
+            ['short', 'Short lines'],
+            ['all', 'All'],
+            ['none', 'None'],
+          ]}
+          onChange={(v) => set({ bigRule: v })}
+        />
+        <div className="grid grid-cols-2 gap-3">
+          {s.bigRule !== 'none' && <PSlider label="Big only up to" value={s.bigMaxWords} min={1} max={6} unit=" words" onChange={(v) => set({ bigMaxWords: v })} />}
+          <PSlider label="Big size" value={s.bigSize} min={30} max={150} unit="%" onChange={(v) => set({ bigSize: v })} />
+          <PSlider label="Big width" value={s.bigSqueeze} min={30} max={140} unit="%" onChange={(v) => set({ bigSqueeze: v })} />
+        </div>
+        <PToggle label="Big words in CAPITALS" checked={s.bigCaps} onChange={(v) => set({ bigCaps: v })} />
+        <p className={panelHint}>The reference alternates: a normal line, then a short line as big words. Big words always fit the frame width.</p>
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Spinning star</h3>
+        <PToggle label="Show the star" checked={s.symbol} onChange={(v) => set({ symbol: v })} />
+        {s.symbol && (
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Size" value={s.symbolSize} min={30} max={300} unit="%" onChange={(v) => set({ symbolSize: v })} />
+            <PSlider label="Spin" value={s.symbolSpin} min={-360} max={360} unit="°/s" onChange={(v) => set({ symbolSpin: v })} />
+            <PSlider label="Points" value={s.symbolPoints} min={4} max={12} onChange={(v) => set({ symbolPoints: v })} />
+            <PSlider label="Distance below" value={s.symbolDistance} min={30} max={150} unit="%" onChange={(v) => set({ symbolDistance: v })} />
+          </div>
+        )}
+        <p className={panelHint}>Reference: 7 points, 73°/s clockwise (negative spins the other way).</p>
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Texture</h3>
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Worn print" value={s.grunge} min={0} max={200} unit="%" onChange={(v) => set({ grunge: v })} />
+          <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
+        </div>
+        <PToggle label="Fade to black at the end" checked={s.endFade} onChange={(v) => set({ endFade: v })} />
+        <div className="flex items-center justify-between gap-2">
+          <span className={panelHint}>Worn-print pattern</span>
+          <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
+            <Shuffle className="w-3 h-3" /> Shuffle
+          </button>
+        </div>
+      </div>
+
+      <div className={panelBox}>
+        <h3 className={panelH3}>Watermark</h3>
+        <input
+          type="text"
+          aria-label="ourplaylist v2 watermark text"
+          maxLength={64}
+          value={s.wmText}
+          onChange={(e) => set({ wmText: e.target.value })}
+          placeholder="yourhandle"
+          className={panelInput}
+        />
+        <span className="text-[11px] text-[var(--text-muted)]">Where it sits under the line</span>
+        <PSeg<Op2WmPlace>
+          label="Watermark place"
+          value={s.wmPlace}
+          options={[
+            ['jump', 'Jumps'],
+            ['right', 'End'],
+            ['centre', 'Centre'],
+            ['left', 'Start'],
+          ]}
+          onChange={(v) => set({ wmPlace: v })}
+        />
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="On every Nth line" value={s.wmEvery} min={0} max={8} onChange={(v) => set({ wmEvery: v })} />
+          <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
+        </div>
+        <PToggle label='Dashes around it ("- handle -")' checked={s.wmDashes} onChange={(v) => set({ wmDashes: v })} />
+        <p className={panelHint}>Shows under a finished normal line. "Jumps" = the reference: under the end of the line on the dark colour, further in on the light one. 0 = never.</p>
+      </div>
+    </div>
+  );
+};

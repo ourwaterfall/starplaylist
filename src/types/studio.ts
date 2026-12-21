@@ -5,6 +5,7 @@ import type { NatlusSettings } from '../utils/natlusStyle';
 import type { EvxSettings } from '../utils/evxStyle';
 
 import type { PrimoSettings } from '../utils/primoStyle';
+import type { Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
@@ -56,7 +57,8 @@ export type LyricAnimationStyle =
   | 'kenn-v1'
   | 'natlusmd-v1'
   | 'evxlyrics-v1'
-  | 'primo-v1';
+  | 'primo-v1'
+  | 'ourplaylist-v2';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -410,6 +412,8 @@ export interface LyricStyleConfig {
 
   /** primo v1 (CD case) settings (nested in ONE field for the Firestore 80-key cap; see primoStyle.ts). */
   primo?: Partial<PrimoSettings>;
+  /** ourplaylist v2 settings (nested in ONE field for the Firestore 80-key cap; see ourplaylist2Style.ts). */
+  ourplaylist2?: Partial<Ourplaylist2Settings>;
 }
 
 export interface LyricProject {

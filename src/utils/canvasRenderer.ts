@@ -42,6 +42,8 @@ import { renderPrimoFrame } from './primoRenderer';
 import { renderNatlusFrame } from './natlusRenderer';
 import { renderEvxFrame } from './evxRenderer';
 
+import { renderOurplaylist2Frame } from './ourplaylist2Renderer';
+
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
   width: number;
