@@ -144,7 +144,9 @@ async function loadExportFonts(project: LyricProject) {
     document.fonts.load('400 48px "Onest"'),
     document.fonts.load('400 96px "League Gothic"'),
     document.fonts.load('400 96px "Allison"'),
-    // ourplaylist v2: condensed lines and ultra-condensed big words
+    // ourplaylist v2: Coolvetica Rg (default lines + big words; web font), the condensed option's lines and big words
+    document.fonts.load('400 48px "Coolvetica"'),
+    document.fonts.load('400 96px "Coolvetica"'),
     document.fonts.load('800 48px "Op2 Lines"'),
     document.fonts.load('400 96px "Op2 Big"'),
     // primo v1 (CD case): handwritten watermark

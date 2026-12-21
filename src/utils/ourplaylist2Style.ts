@@ -23,6 +23,11 @@
  *    jumps with the colour: right-aligned under the end of the line on navy, starting 27 % into the
  *    line on purple.
  *  - A grunge print texture (specks, thin scratches) eats into the letters; it stays put on screen.
+ *    (v2: only on the normal lines by default; the big words are drawn clean, see `bigGrunge`.)
+ *  - Font (v2): Coolvetica Rg (Typodermic) for the lines and the big words, the user's reference
+ *    face. It is not bundled (its licence does not allow it): it comes from the device, the
+ *    Coolvetica web font the app links in index.html, or the user's upload. The bundled condensed
+ *    faces of v1 (Archivo ExtraCondensed / Anton) stay as the "Condensed" option.
  *  - The last ~0.45 s fades to black.
  *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
@@ -63,6 +68,14 @@ export type Op2Reveal = 'syllable' | 'word';
 /** Where the watermark sits under the line. 'jump' = the reference (end on dark, inside on light). */
 export type Op2WmPlace = 'jump' | 'right' | 'centre' | 'left';
 export const OP2_WM_PLACES: Op2WmPlace[] = ['jump', 'right', 'centre', 'left'];
+/** Face of the lines: Coolvetica Rg (default since v2) or the bundled condensed grotesk (v1). */
+export type Op2Font = 'coolvetica' | 'condensed';
+export const OP2_FONTS: Op2Font[] = ['coolvetica', 'condensed'];
+/** Face of the big words: the same face as the lines, or the bundled ultra-condensed Anton (v1). */
+export type Op2BigFont = 'same' | 'condensed';
+export const OP2_BIG_FONTS: Op2BigFont[] = ['same', 'condensed'];
+/** Biggest the big word size slider goes, %. */
+export const OP2_BIG_SIZE_MAX = 400;
 
 export interface Ourplaylist2Settings {
   v: number;
@@ -79,8 +92,16 @@ export interface Ourplaylist2Settings {
   lineSqueeze: number;
   /** Extra word spacing, % of a normal space (100 = font's own). */
   wordSpace: number;
-  /** Big word size, 100 = reference (cap 55.5 % of the height). */
+  /** Line face (v2: Coolvetica Rg). An uploaded font (style.customFontFamily) still goes first. */
+  font: Op2Font;
+  /** Big word face: the line face, or the bundled ultra-condensed Anton. */
+  bigFont: Op2BigFont;
+  /** Big word size, 100 = reference (cap 55.5 % of the height), up to OP2_BIG_SIZE_MAX. */
   bigSize: number;
+  /** Keep big words inside the frame (shrink to the width / height limit). Off = they may run off the edges. */
+  bigFit: boolean;
+  /** Widest a big word may get when kept inside the frame, % of the frame width. */
+  bigMaxWidth: number;
   /** Horizontal squeeze of the big word font, % (reference 55). */
   bigSqueeze: number;
   bigRule: Op2BigRule;
@@ -104,8 +125,10 @@ export interface Ourplaylist2Settings {
   symbolPoints: number;
   /** Distance of the symbol below the centre, % of the reference. */
   symbolDistance: number;
-  /** Grunge print texture on the type, % (100 = reference). */
+  /** Grunge print texture on the normal lines, % (100 = reference). */
   grunge: number;
+  /** Grunge print texture on the big words, % (v2 default 0: clean big words). */
+  bigGrunge: number;
   /** Fine grain over the frame, % (reference has almost none). */
   grain: number;
   endFade: boolean;
@@ -120,7 +143,8 @@ export interface Ourplaylist2Settings {
   seed: number;
 }
 
-export const OP2_VERSION = 1;
+/** v2: Coolvetica Rg default face, big words without the grunge texture, bigger big-word sizes. */
+export const OP2_VERSION = 2;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -133,7 +157,11 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   lineSize: 100,
   lineSqueeze: 87,
   wordSpace: 130,
+  font: 'coolvetica',
+  bigFont: 'same',
   bigSize: 100,
+  bigFit: true,
+  bigMaxWidth: 90,
   bigSqueeze: 52,
   bigRule: 'alternate',
   bigMaxWords: 5,
@@ -149,6 +177,7 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   symbolPoints: 7,
   symbolDistance: 100,
   grunge: 100,
+  bigGrunge: 0,
   grain: 0,
   endFade: true,
   wmText: '',
@@ -188,7 +217,11 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     lineSize: num(r.lineSize, 40, 250, D.lineSize),
     lineSqueeze: num(r.lineSqueeze, 40, 140, D.lineSqueeze),
     wordSpace: num(r.wordSpace, 40, 300, D.wordSpace),
-    bigSize: num(r.bigSize, 30, 150, D.bigSize),
+    font: pick(r.font, OP2_FONTS, D.font),
+    bigFont: pick(r.bigFont, OP2_BIG_FONTS, D.bigFont),
+    bigSize: num(r.bigSize, 30, OP2_BIG_SIZE_MAX, D.bigSize),
+    bigFit: bool(r.bigFit, D.bigFit),
+    bigMaxWidth: num(r.bigMaxWidth, 40, 100, D.bigMaxWidth),
     bigSqueeze: num(r.bigSqueeze, 30, 140, D.bigSqueeze),
     bigRule: pick(r.bigRule, OP2_BIG_RULES, D.bigRule),
     bigMaxWords: Math.round(num(r.bigMaxWords, 1, 6, D.bigMaxWords)),
@@ -204,6 +237,8 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     symbolPoints: Math.round(num(r.symbolPoints, 4, 12, D.symbolPoints)),
     symbolDistance: num(r.symbolDistance, 30, 150, D.symbolDistance),
     grunge: num(r.grunge, 0, 200, D.grunge),
+    // saves from before v2 had no big-word setting: their big words come out clean too
+    bigGrunge: num(r.bigGrunge, 0, 200, D.bigGrunge),
     grain: num(r.grain, 0, 100, D.grain),
     endFade: bool(r.endFade, D.endFade),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
@@ -239,6 +274,23 @@ export const OP2_WM_INSET = 0.008;
 export const OP2_WM_INNER = 0.27;
 /** Widest a line / big word may get, share of the frame width. */
 export const OP2_MAX_W = 0.9;
+/** Tallest a big word's cap height may get when kept inside the frame, share of the frame height. */
+export const OP2_BIG_MAX_CAP_H = 0.9;
+
+/**
+ * Scale (<= 1) that keeps a big word inside the frame: `width` is its drawn width and `cap` its cap
+ * height at the requested size. 1 when fitting is off (the word may run off the edges).
+ */
+export function op2BigFitScale(width: number, cap: number, W: number, H: number, fit: boolean, maxWidthPct: number): number {
+  if (!fit) return 1;
+  let f = 1;
+  const maxW = W * (maxWidthPct / 100);
+  if (width > maxW && width > 0) f = Math.min(f, maxW / width);
+  const maxCap = H * OP2_BIG_MAX_CAP_H;
+  if (cap > maxCap && cap > 0) f = Math.min(f, maxCap / cap);
+  return f;
+}
+
 /** End fade length, s. */
 export const OP2_END_FADE = 0.45;
 

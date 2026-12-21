@@ -640,14 +640,15 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'ourplaylist-v2',
     label: 'ourplaylist v2',
-    summary: 'Flat purple / navy background swapping on every word and beat, condensed lines in the other colour, huge one-word lines, a spinning star and a jumping watermark, 16:9',
+    summary: 'Flat purple / navy background swapping on every word and beat, Coolvetica Rg lines in the other colour, huge one-word lines, a spinning star and a jumping watermark, 16:9',
     swatchBg: '#74429C',
     swatchFg: '#00001E',
     patch: {
       animationStyle: 'ourplaylist-v2',
-      fontFamily: 'Arial Narrow',
+      // Coolvetica Rg (the style's own renderer draws it; see ourplaylist2Renderer)
+      fontFamily: 'Coolvetica',
       customFontFamily: '',
-      fontWeight: 800,
+      fontWeight: 400,
       textCase: 'none',
       textAlign: 'center',
       verticalPosition: 50,
@@ -672,7 +673,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       textSheen: false,
       boxedNarrowMotionBlurEnabled: false,
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      ourplaylist2: { v: 1 },
+      ourplaylist2: { v: 2 },
     },
   },
   {

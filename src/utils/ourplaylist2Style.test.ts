@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { LyricLine } from '../types/studio';
 import {
+  OP2_BIG_SIZE_MAX,
   OP2_DEFAULTS,
+  op2BigFitScale,
   OP2_PALETTES,
   buildOp2Plan,
   op2Colors,
@@ -164,4 +166,60 @@ test('star, flicker, fade and unit', () => {
   assert.equal(op2EndFade(22.5, 22.5, false), 1);
   assert.equal(op2Unit(1280, 720), 720);
   assert.equal(op2Unit(360, 640), 270);
+});
+
+// ---- v2: Coolvetica Rg default, clean big words, bigger big-word sizes ---------------------------
+
+test('v2 defaults: Coolvetica Rg face, big words clean (no worn print), bigger size range', () => {
+  const s = ourplaylist2Settings(null);
+  assert.equal(s.v, 2);
+  assert.equal(s.font, 'coolvetica');
+  assert.equal(s.bigFont, 'same');
+  assert.equal(s.bigGrunge, 0, 'big words carry no grunge by default');
+  assert.equal(s.grunge, 100, 'normal lines keep the reference worn print');
+  assert.equal(s.bigFit, true);
+  assert.equal(s.bigMaxWidth, 90);
+  // the other reference defaults are unchanged
+  assert.equal(s.bigSize, 100);
+  assert.equal(s.bigSqueeze, 52);
+  assert.equal(s.lineSqueeze, 87);
+  assert.equal(s.grain, 0);
+  // big word size goes well past the old 150 % cap
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { bigSize: 320 } }).bigSize, 320);
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { bigSize: 9999 } }).bigSize, OP2_BIG_SIZE_MAX);
+  assert.ok(OP2_BIG_SIZE_MAX >= 300);
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { font: 'comic' } as never }).font, 'coolvetica');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { bigMaxWidth: 5 } }).bigMaxWidth, 40);
+});
+
+test('v1 saves move to Coolvetica and clean big words; explicit v2 choices stay', () => {
+  const old = ourplaylist2Settings({ ourplaylist2: { v: 1, grunge: 150, bigSize: 120 } });
+  assert.equal(old.font, 'coolvetica');
+  assert.equal(old.bigGrunge, 0);
+  assert.equal(old.grunge, 150, 'their line texture is kept');
+  assert.equal(old.bigSize, 120);
+  const picked = ourplaylist2Settings({ ourplaylist2: { v: 2, font: 'condensed', bigFont: 'condensed', bigGrunge: 80 } });
+  assert.equal(picked.font, 'condensed');
+  assert.equal(picked.bigFont, 'condensed');
+  assert.equal(picked.bigGrunge, 80);
+});
+
+test('preset draws in Coolvetica Rg at regular weight', () => {
+  const st = presetDefaults('ourplaylist-v2');
+  assert.equal(st.fontFamily, 'Coolvetica');
+  assert.equal(st.fontWeight, 400);
+  assert.equal(st.customFontFamily, '');
+});
+
+test('big word fit: keeps the word inside the frame only when asked', () => {
+  // fits: nothing to do
+  assert.equal(op2BigFitScale(500, 300, 1280, 720, true, 90), 1);
+  // too wide: shrinks to the max width
+  assert.ok(Math.abs(op2BigFitScale(2304, 300, 1280, 720, true, 90) - 0.5) < 1e-9);
+  // a wider limit lets it grow more
+  assert.ok(op2BigFitScale(2304, 300, 1280, 720, true, 100) > op2BigFitScale(2304, 300, 1280, 720, true, 90));
+  // too tall: cap kept to 90 % of the height
+  assert.ok(Math.abs(op2BigFitScale(500, 1296, 1280, 720, true, 90) - 0.5) < 1e-9);
+  // fitting off: drawn at the requested size
+  assert.equal(op2BigFitScale(5000, 2000, 1280, 720, false, 90), 1);
 });
