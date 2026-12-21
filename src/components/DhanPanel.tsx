@@ -4,7 +4,7 @@
  * Slider ranges come from DHAN_SPEC so the panel and the clamping never disagree.
  */
 import React from 'react';
-import { RotateCcw, Shuffle, Upload } from 'lucide-react';
+import { RotateCcw, Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import {
   DHAN_FLARE_FONTS,
@@ -12,10 +12,8 @@ import {
   DHAN_SANS_FONTS,
   DHAN_SOFT_FONTS,
   DHAN_SPEC,
-  DHAN_UPLOAD_FONTS,
   DHAN_VERSION,
   dhanColors,
-  dhanFontEntry,
   dhanSettings,
   type DhanBuild,
   type DhanCorner,
@@ -23,93 +21,30 @@ import {
   type DhanFont,
   type DhanSettings,
 } from '../utils/dhanStyle';
-import { isFontFamilyAvailable } from '../utils/fonts';
-import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput } from './styleControls';
 
 interface Props {
   style: LyricStyleConfig;
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
-  /** Fonts the user uploaded (offered in every font slot). */
-  userFonts?: UserFont[];
-  /** Registers an uploaded font file (the app's shared font upload). */
-  onUploadFont?: (file: File) => void;
 }
 
 type NumKey = { [K in keyof DhanSettings]: DhanSettings[K] extends number ? K : never }[keyof DhanSettings];
 
 const selectCls = 'w-full h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]';
 
-const FONT_ACCEPT = '.ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2';
-
-function UploadBtn(p: { label: string; onUploadFont: (file: File) => void }) {
-  return (
-    <label className={`${panelBtn} shrink-0 cursor-pointer`}>
-      <Upload className="w-3 h-3" /> Upload
-      <input
-        type="file"
-        accept={FONT_ACCEPT}
-        aria-label={p.label}
-        className="sr-only"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = '';
-          if (f) p.onUploadFont(f);
-        }}
-      />
-    </label>
-  );
-}
-
-/**
- * A font slot: the reference fonts (Coolvetica Rg, Veere), the bundled ones and the user's uploads,
- * with a notice and an upload button while the chosen font is not on this device.
- */
-function FontSelect(p: {
-  id: string;
-  label: string;
-  fonts: DhanFont[];
-  value: string;
-  onChange: (v: string) => void;
-  userFonts: UserFont[];
-  onUploadFont?: (file: File) => void;
-}) {
-  const custom = p.value.startsWith('custom:') ? p.value.slice(7) : '';
-  const chosen = dhanFontEntry(p.fonts, p.value);
-  const gen = p.userFonts.length;
-  const missing = !!chosen.needs && !chosen.needs.some((fam) => isFontFamilyAvailable(fam, gen));
+function FontSelect(p: { id: string; label: string; fonts: DhanFont[]; value: string; onChange: (v: string) => void }) {
   return (
     <div className="space-y-1 min-w-0">
       <label htmlFor={p.id} className="text-[11px] text-[var(--text-muted)]">
         {p.label}
       </label>
-      <div className="flex gap-1.5">
-        <select id={p.id} value={p.value} onChange={(e) => p.onChange(e.target.value)} className={`${selectCls} flex-1 min-w-0`}>
-          {p.fonts.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.label}
-            </option>
-          ))}
-          {p.userFonts.length > 0 && (
-            <optgroup label="Your fonts">
-              {p.userFonts.map((f) => (
-                <option key={f.id} value={`custom:${f.family}`}>
-                  {f.label} (uploaded)
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {custom && !p.userFonts.some((f) => f.family === custom) && <option value={p.value}>Uploaded font (not on this device)</option>}
-        </select>
-        {p.onUploadFont && <UploadBtn label={`Upload a font for: ${p.label}`} onUploadFont={p.onUploadFont} />}
-      </div>
-      {missing && (
-        <p className={panelHint} data-testid={`${p.id}-missing`}>
-          {custom
-            ? `That uploaded font isn't on this device; ${chosen.fallback?.label.replace(/ \(.*\)$/, '') ?? 'a built-in font'} draws until you upload it again.`
-            : `${chosen.label.replace(/ \(.*\)$/, '')} isn't on this device yet. Its licence doesn't allow bundling it, so upload your copy (.otf / .ttf) with Upload and it is used straight away (once per device); ${chosen.fallback?.label.replace(/ \(.*\)$/, '') ?? 'a built-in font'} stands in until then.`}
-        </p>
-      )}
+      <select id={p.id} value={p.value} onChange={(e) => p.onChange(e.target.value)} className={selectCls}>
+        {p.fonts.map((f) => (
+          <option key={f.id} value={f.id}>
+            {f.label}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }
@@ -126,13 +61,10 @@ function Box(p: { title: string; open?: boolean; testId?: string; children: Reac
 
 const Grid: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="grid grid-cols-2 gap-3">{children}</div>;
 
-export const DhanPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [], onUploadFont }) => {
+export const DhanPanel: React.FC<Props> = ({ style, onUpdateStyle }) => {
   const s = dhanSettings(style);
   const set = (patch: Partial<DhanSettings>) => onUpdateStyle({ dhan: { ...s, ...patch } });
   const cur = dhanColors(s);
-  const needUpload = Object.values(DHAN_UPLOAD_FONTS)
-    .filter((font) => !font.needs?.some((fam) => isFontFamilyAvailable(fam, userFonts.length)))
-    .map((font) => font.label.replace(/ \(.*\)$/, ''));
   const sl = (k: NumKey, label: string, unit = '%', step?: number, digits?: number) => {
     const sp = DHAN_SPEC[k as Exclude<NumKey, 'v'>];
     if (!sp || sp.k !== 'n') return null;
@@ -158,19 +90,9 @@ export const DhanPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [
         <p className={panelHint}>The type is always the other colour; the colours swap on every cut.</p>
       </Box>
 
-      {needUpload.length > 0 && (
-        <div className={`${panelBox} flex items-start justify-between gap-2`} data-testid="dhan-fonts-note">
-          <p className={panelHint}>
-            The reference is set in Coolvetica Rg (lines) and Veere (giant words). Their licences don&apos;t allow bundling them, so upload your copy of{' '}
-            {needUpload.join(' and ')} once (.otf / .ttf); until then Space Grotesk and Elsie Black stand in.
-          </p>
-          {onUploadFont && <UploadBtn label="Upload Coolvetica Rg or Veere" onUploadFont={onUploadFont} />}
-        </div>
-      )}
-
       {/* ---------------- lyrics ---------------- */}
       <Box title="Lyrics: lines" open testId="dhan-lyrics">
-        <FontSelect id="dhan-sans" label="Line font" fonts={DHAN_SANS_FONTS} value={s.sansFont} onChange={(v) => set({ sansFont: v })} userFonts={userFonts} onUploadFont={onUploadFont} />
+        <FontSelect id="dhan-sans" label="Line font" fonts={DHAN_SANS_FONTS} value={s.sansFont} onChange={(v) => set({ sansFont: v })} />
         <Grid>
           {sl('lineSize', 'Line size')}
           {sl('shortBoost', 'Short lines size')}
@@ -216,13 +138,13 @@ export const DhanPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [
 
       {/* ---------------- effects ---------------- */}
       <Box title="Effect: giant words" testId="dhan-giant">
-        <FontSelect id="dhan-flare" label="Giant font" fonts={DHAN_FLARE_FONTS} value={s.flareFont} onChange={(v) => set({ flareFont: v })} userFonts={userFonts} onUploadFont={onUploadFont} />
+        <FontSelect id="dhan-flare" label="Giant font" fonts={DHAN_FLARE_FONTS} value={s.flareFont} onChange={(v) => set({ flareFont: v })} />
         <Grid>
           {sl('giant', 'Two-word lines giant')}
           {sl('bigSize', 'Overall size')}
           {sl('giantCap', 'Letter height')}
           {sl('giantMaxW', 'Max width')}
-          {sl('condense', 'Squeeze (100 = font width)')}
+          {sl('condense', 'Squeeze')}
           {sl('longScale', '6+ letter words')}
           {sl('giantY', 'Height on screen', '%', 0.5, 1)}
         </Grid>
@@ -319,7 +241,7 @@ export const DhanPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [
       </Box>
 
       <Box title="Effect: top-left stack, side panel, wipe" testId="dhan-stack">
-        <FontSelect id="dhan-soft" label="Stack font" fonts={DHAN_SOFT_FONTS} value={s.softFont} onChange={(v) => set({ softFont: v })} userFonts={userFonts} onUploadFont={onUploadFont} />
+        <FontSelect id="dhan-soft" label="Stack font" fonts={DHAN_SOFT_FONTS} value={s.softFont} onChange={(v) => set({ softFont: v })} />
         <Grid>
           {sl('stack', 'Lines as a stack')}
           {sl('stackSize', 'Word size')}

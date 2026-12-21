@@ -16,7 +16,7 @@ import {
   buildDhanPlan,
   dhanColors,
   dhanEnter,
-  dhanFace,
+  dhanFontStack,
   dhanHash,
   dhanLetterPlay,
   dhanLetters,
@@ -26,7 +26,6 @@ import {
   easeOutCubic,
   easeOutQuad,
   smoothstep,
-  type DhanFace,
   type DhanPlan,
   type DhanScreen,
   type DhanSettings,
@@ -63,43 +62,7 @@ interface Frame {
   flare: string;
   soft: string;
   sans: string;
-  /** Giant face's horizontal scale (font's own width x the Squeeze setting). */
-  flareSq: number;
-  /** The line face (size, spacing, weight handling). */
-  sansFace: DhanFace;
 }
-
-// ---- which fonts are really drawn (Coolvetica Rg / Veere only once installed or uploaded) ----------
-
-const drawnCache = new Map<string, { ok: boolean; at: number }>();
-function nowMs(): number {
-  return typeof performance !== 'undefined' ? performance.now() : Date.now();
-}
-/** Is `family` really drawn (not a fallback)? Re-checked every 2 s until it shows up (e.g. after an upload). */
-function familyDrawn(ctx: C, family: string): boolean {
-  const t = nowMs();
-  const hit = drawnCache.get(family);
-  if (hit && (hit.ok || t - hit.at < 2000)) return hit.ok;
-  const probe = 'Hamburgefonstiv NIGHT 0123';
-  const fam = `"${family.replace(/"/g, '')}"`;
-  let ok = false;
-  ctx.save();
-  for (const generic of ['monospace', 'serif']) {
-    ctx.font = `400 40px ${generic}`;
-    const a = ctx.measureText(probe).width;
-    ctx.font = `400 40px ${fam}, ${generic}`;
-    if (Math.abs(ctx.measureText(probe).width - a) > 0.5) {
-      ok = true;
-      break;
-    }
-  }
-  ctx.restore();
-  drawnCache.set(family, { ok, at: t });
-  return ok;
-}
-
-/** Line weight for the face (a single-weight face such as Coolvetica Rg is never faux-bolded). */
-const sw = (f: Frame, w: number) => (f.sansFace.oneWeight ? 400 : w);
 
 /** y of a fraction of the 16:9 picture (0 top, 1 bottom), centred in any frame shape. */
 const Y = (f: Frame, frac: number) => f.H / 2 + (frac - 0.5) * f.U;
@@ -221,13 +184,13 @@ interface LineOpts {
 }
 
 function lineFont(f: Frame, weight: number, px: number) {
-  return `${sw(f, weight)} ${px}px ${f.sans}`;
+  return `${weight} ${px}px ${f.sans}`;
 }
 
 function drawLine(f: Frame, sc: DhanScreen, fg: string, o: LineOpts) {
   const { ctx, W, t, s, style } = f;
   ctx.font = lineFont(f, o.weight, o.px);
-  setTracking(ctx, s.tracking + f.sansFace.track, o.px);
+  setTracking(ctx, s.tracking, o.px);
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   ctx.fillStyle = fg;
@@ -289,7 +252,7 @@ function drawLine(f: Frame, sc: DhanScreen, fg: string, o: LineOpts) {
 
 function smallPx(f: Frame, sc: DhanScreen): number {
   const s = f.s;
-  let px = f.U * 0.114 * (s.lineSize / 100) * f.sansFace.scale;
+  let px = f.U * 0.114 * (s.lineSize / 100);
   if (sc.words.length <= 2) px *= s.shortBoost / 100;
   if (sc.upper) px *= s.capsBoost / 100;
   return px;
@@ -305,7 +268,7 @@ interface Fit {
 }
 
 /** Fit a word in the flared serif: cap height `cap` (shrunk to fit maxW), squeezed by `condense`. */
-function fitFlare(f: Frame, text: string, cap: number, maxW: number, sx = f.flareSq): Fit {
+function fitFlare(f: Frame, text: string, cap: number, maxW: number, sx = f.s.condense / 100): Fit {
   const { ctx } = f;
   const font = `400 {px}px ${f.flare}`;
   const cpe = capPerEm(ctx, font);
@@ -582,11 +545,11 @@ function drawStack(f: Frame, sc: DhanScreen, fg: string, bg: string) {
       ctx.fillStyle = bg;
       const word = show(words[side].text, style, sc.upper);
       let sp = U * 0.26 * (s.stackSize / 100);
-      ctx.font = `${sw(f, 700)} ${sp}px ${f.sans}`;
+      ctx.font = `700 ${sp}px ${f.sans}`;
       const tw = ctx.measureText(word).width;
       if (tw > f.H * 0.9) sp *= (f.H * 0.9) / tw;
       if (sp * 0.75 > pw * 0.95) sp = (pw * 0.95) / 0.75;
-      ctx.font = `${sw(f, 700)} ${sp}px ${f.sans}`;
+      ctx.font = `700 ${sp}px ${f.sans}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       smeared(ctx, (1 - e) * pw * 0.8, 'y', 0.4 + 0.6 * p, (_dx, dy) => ctx.fillText(word, dy, 0));
@@ -599,9 +562,9 @@ function drawStack(f: Frame, sc: DhanScreen, fg: string, bg: string) {
 
 function drawScatter(f: Frame, sc: DhanScreen, fg: string) {
   const { ctx, W, U, s, t, style } = f;
-  const px = U * 0.091 * (s.scatterSize / 100) * (s.lineSize / 100) * f.sansFace.scale;
+  const px = U * 0.091 * (s.scatterSize / 100) * (s.lineSize / 100);
   ctx.font = lineFont(f, s.lineWeight, px);
-  setTracking(ctx, s.tracking + f.sansFace.track, px);
+  setTracking(ctx, s.tracking, px);
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'center';
   ctx.fillStyle = fg;
@@ -682,7 +645,7 @@ function drawWatermark(f: Frame, color: string) {
   if (!text || s.wmOpacity <= 0) return;
   const px = U * 0.034 * (s.wmSize / 100);
   ctx.save();
-  ctx.font = `${sw(f, 600)} ${px}px ${f.sans}`;
+  ctx.font = `600 ${px}px ${f.sans}`;
   ctx.fillStyle = color;
   ctx.globalAlpha = s.wmOpacity / 100;
   const m = U * 0.035;
@@ -704,10 +667,6 @@ export function renderDhanFrame(i: DhanFrameInput): void {
   const dur = i.durationSec ?? 0;
   const plan = planFor(Array.isArray(i.lyrics) ? i.lyrics : [], s, dur);
   const U = Math.min(H, W * 0.5625);
-  const has = (fam: string) => familyDrawn(ctx as unknown as C, fam);
-  const flare = dhanFace(DHAN_FLARE_FONTS, s.flareFont, has);
-  const soft = dhanFace(DHAN_SOFT_FONTS, s.softFont, has);
-  const sans = dhanFace(DHAN_SANS_FONTS, s.sansFont, has);
   const f: Frame = {
     ctx: ctx as unknown as C,
     W,
@@ -716,11 +675,9 @@ export function renderDhanFrame(i: DhanFrameInput): void {
     t,
     s,
     style,
-    flare: flare.stack,
-    soft: soft.stack,
-    sans: sans.stack,
-    flareSq: flare.squeeze * (s.condense / 100),
-    sansFace: sans,
+    flare: dhanFontStack(DHAN_FLARE_FONTS, s.flareFont),
+    soft: dhanFontStack(DHAN_SOFT_FONTS, s.softFont),
+    sans: dhanFontStack(DHAN_SANS_FONTS, s.sansFont),
   };
   const idx = dhanScreenAt(plan, t);
   const sc = idx >= 0 ? plan.screens[idx] : null;
@@ -799,7 +756,7 @@ export function renderDhanFrame(i: DhanFrameInput): void {
     } else if (sc.kind === 'small') {
       drawLine(f, sc, fg, { px: smallPx(f, sc), weight: sc.upper ? s.capsWeight : s.lineWeight, cy: Y(f, s.lineY / 100) });
     } else if (sc.kind === 'bold') {
-      drawLine(f, sc, fg, { px: U * 0.35 * (s.boldSize / 100) * f.sansFace.scale, weight: 700, cy: Y(f, s.lineY / 100) });
+      drawLine(f, sc, fg, { px: U * 0.35 * (s.boldSize / 100), weight: 700, cy: Y(f, s.lineY / 100) });
     } else if (sc.kind === 'band') drawBand(f, sc, fg, bg);
     else if (sc.kind === 'scatter') drawScatter(f, sc, fg);
     else if (sc.kind === 'giant') drawGiant(f, sc, fg, giantText, giantStep);

@@ -5,15 +5,11 @@ import { STYLE_FAMILIES } from '../data/styleLibrary';
 import { presetDefaults } from './styleSettings';
 import {
   DHAN_DEFAULTS,
-  DHAN_FLARE_FONTS,
   DHAN_PALETTES,
-  DHAN_SANS_FONTS,
-  DHAN_SOFT_FONTS,
   DHAN_SPEC,
   DHAN_VERSION,
   buildDhanPlan,
   dhanColors,
-  dhanFace,
   dhanIsRepeat,
   dhanLetterPlay,
   dhanScreenAt,
@@ -148,65 +144,4 @@ test('v1 saves migrate: changed values carry over (renamed keys too), untouched 
   assert.equal(s.grain, DHAN_DEFAULTS.grain);
   assert.equal(s.glow, DHAN_DEFAULTS.glow);
   assert.deepEqual(dhanSettings({ dhan: { v: 1 } as never }), DHAN_DEFAULTS);
-});
-
-test('the reference fonts: Coolvetica Rg lines and Veere giant words, with bundled stand-ins until they are uploaded', () => {
-  const d = dhanSettings(null);
-  assert.equal(d.sansFont, 'coolvetica');
-  assert.equal(d.flareFont, 'veere');
-  assert.equal(d.softFont, 'fraunces');
-  assert.equal(d.condense, 100);
-  for (const list of [DHAN_SANS_FONTS, DHAN_FLARE_FONTS, DHAN_SOFT_FONTS]) {
-    const ids = list.map((f) => f.id);
-    assert.ok(ids.includes('coolvetica') && ids.includes('veere'), 'every slot offers both reference fonts');
-    assert.equal(new Set(ids).size, ids.length);
-  }
-  const none = () => false;
-  const all = () => true;
-  // nothing uploaded: the stand-ins draw with their own metrics (Elsie at half width, Space Grotesk at 1x)
-  const flareMissing = dhanFace(DHAN_FLARE_FONTS, 'veere', none);
-  assert.equal(flareMissing.missing, true);
-  assert.match(flareMissing.stack, /^"Dhan Flare"/);
-  assert.equal(flareMissing.squeeze, 0.5);
-  const sansMissing = dhanFace(DHAN_SANS_FONTS, 'coolvetica', none);
-  assert.match(sansMissing.stack, /^"Dhan Sans"/);
-  assert.deepEqual([sansMissing.scale, sansMissing.track, sansMissing.oneWeight], [1, 0, false]);
-  // uploaded: the real faces, Veere at its own width, Coolvetica single-weight and tuned to the reference
-  const veere = dhanFace(DHAN_FLARE_FONTS, 'veere', (fam) => fam === 'Veere');
-  assert.equal(veere.missing, false);
-  assert.match(veere.stack, /^"Veere"/);
-  assert.equal(veere.squeeze, 1);
-  const cool = dhanFace(DHAN_SANS_FONTS, 'coolvetica', (fam) => fam === 'Coolvetica');
-  assert.match(cool.stack, /^"Coolvetica Rg", "Coolvetica"/);
-  assert.equal(cool.oneWeight, true);
-  assert.ok(cool.scale > 1);
-  // bundled fonts never need anything
-  assert.equal(dhanFace(DHAN_FLARE_FONTS, 'chonburi', none).missing, false);
-  // an uploaded font of the user's
-  const s = dhanSettings({ dhan: { v: DHAN_VERSION, sansFont: 'custom:My Font (ab12)', flareFont: 'custom:x"y' } as never });
-  assert.equal(s.sansFont, 'custom:My Font (ab12)');
-  assert.equal(s.flareFont, 'veere', 'a family with a quote is rejected');
-  assert.match(dhanFace(DHAN_SANS_FONTS, s.sansFont, all).stack, /^"My Font \(ab12\)", "Dhan Sans"/);
-  assert.match(dhanFace(DHAN_SANS_FONTS, s.sansFont, none).stack, /^"Dhan Sans"/);
-  assert.equal(dhanSettings({ dhan: { v: DHAN_VERSION, sansFont: 'comic' } as never }).sansFont, 'coolvetica');
-});
-
-test('v2 saves (PR #58) move to the real fonts; fonts and squeeze the user changed are kept', () => {
-  // a v2 save holds every key (the panel saves the whole object): untouched, it reads as the v3 defaults
-  const v2 = { ...DHAN_DEFAULTS, v: 2, sansFont: 'grotesk', flareFont: 'elsie', softFont: 'fraunces', condense: 50 };
-  assert.deepEqual(dhanSettings({ dhan: v2 as never }), DHAN_DEFAULTS);
-  const kept = dhanSettings({ dhan: { ...v2, sansFont: 'inter', flareFont: 'chonburi', softFont: 'playfair', condense: 60, lineSize: 120 } as never });
-  assert.equal(kept.v, DHAN_VERSION);
-  assert.equal(kept.sansFont, 'inter');
-  assert.equal(kept.flareFont, 'chonburi');
-  assert.equal(kept.softFont, 'playfair');
-  assert.equal(kept.condense, 120, 'v2 absolute 60 % = 120 % of the font width now (every v2 face is drawn at 50 %)');
-  assert.equal(kept.lineSize, 120);
-  // squeeze changed but on the default font: the font moves to Veere, the relative squeeze stays
-  const sq = dhanSettings({ dhan: { ...v2, condense: 40 } as never });
-  assert.equal(sq.flareFont, 'veere');
-  assert.equal(sq.condense, 80);
-  // a v3 save is not migrated again
-  assert.equal(dhanSettings({ dhan: { v: 3, sansFont: 'grotesk', condense: 50 } as never }).sansFont, 'grotesk');
-  assert.equal(dhanSettings({ dhan: { v: 3, condense: 50 } as never }).condense, 50);
 });

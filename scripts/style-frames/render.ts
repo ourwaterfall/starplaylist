@@ -30,11 +30,6 @@ GlobalFonts.registerFromPath(F + 'SpaceGrotesk-700.woff2', 'Dhan Sans');
 GlobalFonts.registerFromPath(F + 'Inter-SemiBold.woff', 'Dhan Inter');
 GlobalFonts.registerFromPath(F + 'Inter-Bold.woff', 'Dhan Inter');
 GlobalFonts.registerFromPath(F + 'PlayfairDisplay-VF.woff2', 'Playfair Display');
-// fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
-for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {
-  const [path, family] = pair.split('=');
-  GlobalFonts.registerFromPath(path, family);
-}
 setScratchCanvasFactory((w, h) => createCanvas(w, h));
 (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = undefined;
 
