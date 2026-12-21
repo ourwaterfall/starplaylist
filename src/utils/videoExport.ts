@@ -110,6 +110,8 @@ function yieldToEventLoop(): Promise<void> {
  * cuts and bands the flats, so they get 40 % more bits (still within the clamp).
  */
 function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
+  // vibey lyrics v1: soft gradients, bokeh and grain band easily, so it gets the same boost
+  if (animationStyle === 'vibeylyrics-v1') return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
   if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'dhanlyrics-v1') return undefined;
   return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
 }
@@ -139,6 +141,12 @@ async function loadExportFonts(project: LyricProject) {
     document.fonts.load('400 96px "Dhan Flare Alt"'),
     document.fonts.load('600 48px "Dhan Inter"'),
     document.fonts.load('700 48px "Dhan Inter"'),
+    // vibey lyrics v1: soft sans (lines) and italic display serif (hero words)
+    document.fonts.load('300 48px "Vibey Sans"'),
+    document.fonts.load('500 48px "Vibey Sans"'),
+    document.fonts.load('700 48px "Vibey Sans"'),
+    document.fonts.load('400 96px "Vibey Serif"'),
+    document.fonts.load('italic 400 96px "Vibey Serif"'),
     // riri v1: the chosen CD player's photo layers must be decoded before the first frame
     ...(project.style.animationStyle === 'riri-v1' ? [preloadRiriPlayer(ririSettings(project.style).player)] : []),
   ]);
