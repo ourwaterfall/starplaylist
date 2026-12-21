@@ -105,15 +105,19 @@ import {
   saveCloudPreferences,
   saveCloudProject,
   saveCloudStylePreset,
-  listenCommunityPresets,
-  publishCommunityPreset,
-  deleteCommunityPreset,
   signInWithGoogle,
   signOutUser,
   uploadPublicMediaFile,
 } from './firebase';
 import { canEditStylePreset, legacyPresetsToMigrate, mergeStylePresetLists } from './utils/presetMerge';
 import { communityToSavedPreset } from './utils/communityPresets';
+import {
+  communityErrorMessage,
+  communityUserId,
+  deleteCommunityPreset,
+  listenCommunityPresets,
+  publishCommunityPreset,
+} from './supabaseCommunity';
 import { finalizeSyncedLines, type LrclibPayload } from './utils/syncPipeline';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
 import { loadSyncSettings, setAppliedRevealLead } from './utils/syncSettings';
@@ -297,6 +301,7 @@ export default function App() {
   const [communityPresets, setCommunityPresets] = useState<CommunityPreset[]>([]);
   const [communityError, setCommunityError] = useState<string | null>(null);
   const [communityBusyId, setCommunityBusyId] = useState<string | null>(null);
+  const [communityUid, setCommunityUid] = useState<string | null>(() => communityUserId());
   const [publicSongs, setPublicSongs] = useState<PublicSong[]>([]);
   const [loadingPublicSongId, setLoadingPublicSongId] = useState<string | null>(null);
   const [publishingProjectId, setPublishingProjectId] = useState<string | null>(null);
@@ -1059,12 +1064,7 @@ export default function App() {
         setCommunityPresets(list);
         setCommunityError(null);
       },
-      (err) =>
-        setCommunityError(
-          /permission|insufficient/i.test(err.message)
-            ? 'The community library is not switched on for this app yet (Firestore rules need deploying).'
-            : 'Could not load community presets right now.'
-        )
+      (err) => setCommunityError(communityErrorMessage(err))
     );
     const unsubPresets = () => {
       unsubLegacyPresets();
@@ -2445,13 +2445,14 @@ export default function App() {
       if (!user) return false;
       setCommunityBusyId('upload');
       try {
-        const saved = await publishCommunityPreset(user.uid, preset, { ownerName: user.displayName || '', description: note });
+        const saved = await publishCommunityPreset(preset, { ownerName: user.displayName || '', description: note });
+        setCommunityUid(communityUserId());
+        setCommunityError(null);
         setCommunityPresets((list) => [saved, ...list.filter((p) => p.id !== saved.id)]);
         showToast(`Uploaded "${saved.name}" to community presets`);
         return true;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : '';
-        showToast(/permission|insufficient/i.test(msg) ? 'Community uploads need the updated Firestore rules deployed.' : msg || 'Could not upload preset.', 'error');
+        showToast(communityErrorMessage(err), 'error');
         return false;
       } finally {
         setCommunityBusyId(null);
@@ -2465,11 +2466,11 @@ export default function App() {
       if (!user) return;
       setCommunityBusyId(communityId);
       try {
-        await deleteCommunityPreset(user.uid, communityId);
+        await deleteCommunityPreset(communityId);
         setCommunityPresets((list) => list.filter((p) => p.id !== communityId));
         showToast('Removed from community presets');
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Could not remove preset.', 'error');
+        showToast(communityErrorMessage(err), 'error');
       } finally {
         setCommunityBusyId(null);
       }
@@ -3202,6 +3203,7 @@ export default function App() {
         onLoadStylePreset={handleLoadStylePreset}
         onDeleteStylePreset={handleDeleteStylePreset}
         communityPresets={communityPresets}
+        communityUid={communityUid}
         communityError={communityError}
         communityBusyId={communityBusyId}
         onUploadCommunityPreset={handleUploadCommunityPreset}

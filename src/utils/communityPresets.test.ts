@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { CommunityPreset } from '../types/studio';
 import { ANIMATION_STYLES } from '../data/presets';
 import { presetDefaults } from './styleSettings';
-import { communityIdFor, communityToSavedPreset, filterCommunityPresets, isCommunityOwner, sanitizeCommunityPresetForCloud } from './communityPresets';
+import { communityRowForUpload, communityToSavedPreset, filterCommunityPresets, isCommunityOwner, rowToCommunityPreset } from './communityPresets';
 
 const cp = (id: string, styleId: CommunityPreset['styleId'], name: string, updatedAt: number, ownerName = 'Ana'): CommunityPreset => ({
   id,
@@ -18,11 +18,7 @@ const cp = (id: string, styleId: CommunityPreset['styleId'], name: string, updat
   updatedAt,
 });
 
-test('re-uploading the same preset keeps one community entry; only the uploader owns it', () => {
-  const a = communityIdFor('preset_abc', 'uid123');
-  assert.equal(a, communityIdFor('preset_abc', 'uid123'));
-  assert.notEqual(a, communityIdFor('preset_abc', 'uid999'));
-  assert.match(a, /^[a-zA-Z0-9_-]{1,128}$/);
+test('only the uploader owns an entry', () => {
   assert.ok(isCommunityOwner({ ownerId: 'x' }, 'x'));
   assert.ok(!isCommunityOwner({ ownerId: 'x' }, 'y'));
   assert.ok(!isCommunityOwner({ ownerId: 'x' }, null));
@@ -36,23 +32,34 @@ test('filtering by style and search, newest first', () => {
   assert.equal(filterCommunityPresets(list, {}).length, 3);
 });
 
-test('the upload payload matches the Firestore rules (keys, sizes, style ids)', () => {
-  const rules = readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8');
-  const block = rules.slice(rules.indexOf('function isValidCommunityPreset'));
-  const allowed = block.slice(block.indexOf('hasOnly(['), block.indexOf('])', block.indexOf('hasOnly(['))).match(/'([a-zA-Z]+)'/g)!.map((x) => x.replace(/'/g, ''));
-  const styleList = block.slice(block.indexOf('data.styleId in ['), block.indexOf(']', block.indexOf('data.styleId in [')));
-  for (const s of ANIMATION_STYLES) assert.ok(styleList.includes(`'${s.id}'`), `rules allow ${s.id}`);
-  const p = sanitizeCommunityPresetForCloud(
+test('the upload row matches the Supabase table and reads back the same preset', () => {
+  const sql = readFileSync(new URL('../../supabase/community_presets.sql', import.meta.url), 'utf8');
+  const row = communityRowForUpload(
     { id: 'preset_1', name: '  My evx look  ', styleId: 'evxlyrics-v1', aspectRatio: '16:9', style: presetDefaults('evxlyrics-v1') },
     'uid1',
-    { ownerName: 'Me', description: 'x'.repeat(400) }
+    { ownerName: 'Me', description: 'x'.repeat(400) },
+    '2026-12-21T00:00:00.000Z'
   );
-  for (const k of Object.keys(p)) assert.ok(allowed.includes(k), `rules allow key ${k}`);
-  assert.equal(p.name, 'My evx look');
-  assert.equal(p.description?.length, 140);
-  assert.ok(Object.keys(p.style).length <= 80);
-  const none = sanitizeCommunityPresetForCloud({ id: 'p', name: 'n', styleId: 'kenn-v1', aspectRatio: '16:9', style: presetDefaults('kenn-v1') }, 'u', {});
-  assert.ok(!('description' in none) && !('ownerName' in none));
+  for (const k of Object.keys(row)) assert.match(sql, new RegExp(`\\n  ${k} `), `table has column ${k}`);
+  assert.match(sql, /unique \(owner, source_id\)/, 're-uploads update one row');
+  assert.match(sql, /enable row level security/);
+  assert.match(sql, /for delete to authenticated using \(owner = auth\.uid\(\)\)/);
+  assert.equal(row.name, 'My evx look');
+  assert.equal(row.note.length, 140);
+  assert.equal(row.source_id, 'preset_1');
+  assert.ok(Object.keys(row.config.style).length <= 80);
+  const back = rowToCommunityPreset({ ...row, id: 'r1', created_at: row.updated_at } as never)!;
+  assert.equal(back.ownerId, 'uid1');
+  assert.equal(back.styleId, 'evxlyrics-v1');
+  assert.equal(back.style.animationStyle, 'evxlyrics-v1');
+  assert.equal(back.description?.length, 140);
+  assert.equal(back.sourcePresetId, 'preset_1');
+  assert.equal(back.updatedAt, Date.parse('2026-12-21T00:00:00.000Z'));
+  assert.equal(rowToCommunityPreset({ id: 'x', owner: 'o', style: 'not-a-style' } as never), null, 'unknown styles are skipped');
+  const plain = communityRowForUpload({ id: 'p', name: 'n', styleId: 'kenn-v1', aspectRatio: '16:9', style: presetDefaults('kenn-v1') }, 'u', {}, 'now');
+  assert.equal(plain.note, '');
+  assert.ok(!('description' in rowToCommunityPreset({ ...plain, id: 'q', created_at: '' } as never)!));
+  for (const s of ANIMATION_STYLES) assert.ok(rowToCommunityPreset({ id: 'i', owner: 'o', style: s.id, config: {} } as never), `reads ${s.id}`);
   const copy = communityToSavedPreset(cp('9', 'kenn-v1', 'Giant', 5), 'me', 'Me', 10);
   assert.equal(copy.ownerId, 'me');
   assert.equal(copy.styleId, 'kenn-v1');

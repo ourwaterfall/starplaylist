@@ -4,19 +4,19 @@
  * Matched frame by frame on the reference clips 1000032811 / 1000032812 (1024x576, 30 fps):
  *  - Font: a bold condensed grotesk (Helvetica Condensed look; Arial Narrow Bold / Liberation Sans
  *    Narrow Bold here), tight tracking, words as written (lower case mostly).
- *  - Two colours per song, the background flipping light / dark with a hard cut on every phrase
+ *  - Two colours per song, the background flipping light / dark with a hard cut on every phrase and,
+ *    inside a long phrase, on a word after a breath (about every 1-2.5 s; the cluster stays up)
  *    (pink #E3C6D8 / plum #1C1220, or paper #E6E3DE / charcoal #1A1A1D), the text the other colour.
  *  - Each phrase builds a tight PACKED cluster word by word: a new word lands right next to, under,
  *    over or as a small superscript beside a word already there ("and" tucked over "what", "were"
  *    under "what", "we?" right after "were", "hell" left of the block). Sizes vary a lot: small
  *    function words ~35 % of a big word. Nothing overlaps.
  *  - Words come in with a short fade (2-3 frames: grey, then full), no flashing.
- *  - The cluster keeps itself centred: every new word moves the whole block (and its zoom) smoothly
- *    to the new centre over ~0.4 s. A slow push-in while the phrase holds.
- *  - 3D tilt: each phrase sits on a plane turned a few degrees (yaw / pitch / roll) that eases a
- *    little while it is on screen.
- *  - Depth of field: big blurred copies of the cluster at the top and bottom edges, a dark vignette,
- *    light grain. "..." in instrumental gaps. Watermark "@evxlyrics" tiny near the cluster on some phrases.
+ *  - The camera stays still: the block is placed where the full phrase will sit, so each word lands
+ *    in its final spot and nothing slides.
+ *  - 3D tilt: each phrase sits on a plane turned 7-18 degrees in real perspective (the near side
+ *    bigger), held still.
+ *  - Depth of field: big blurred copies of the cluster at the top and bottom edges, a dark vignette. "..." in instrumental gaps. Watermark "@evxlyrics" tiny near the cluster on some phrases.
  *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
@@ -88,9 +88,10 @@ export interface EvxSettings {
   echoStrength: number;
   /** Dark vignette 0-100. */
   vignette: number;
-  grain: number;
   /** The background flips this many ms before a phrase's first word. */
   flipLeadMs: number;
+  /** Inside a long phrase the background also flips on a word, at most every this many s (0 = only per phrase). */
+  midFlipSec: number;
   dots: boolean;
   gapMin: number;
   gapFlipSec: number;
@@ -100,7 +101,7 @@ export interface EvxSettings {
   seed: number;
 }
 
-export const EVX_VERSION = 1;
+export const EVX_VERSION = 2;
 
 export const EVX_DEFAULTS: EvxSettings = {
   v: EVX_VERSION,
@@ -114,18 +115,18 @@ export const EVX_DEFAULTS: EvxSettings = {
   spacing: 100,
   sizeMix: 100,
   tilt: 100,
-  camera: 100,
-  pushIn: 35,
+  camera: 0,
+  pushIn: 0,
   fadeMs: 110,
   echo: true,
   echoBlur: 100,
   echoStrength: 70,
   vignette: 45,
-  grain: 10,
   flipLeadMs: 40,
+  midFlipSec: 1.4,
   dots: true,
   gapMin: 1.5,
-  gapFlipSec: 1.25,
+  gapFlipSec: 0,
   wmText: '@evxlyrics',
   wmChance: 45,
   wmSize: 100,
@@ -147,6 +148,8 @@ function bool(v: unknown, d: boolean): boolean {
 export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefined): EvxSettings {
   const r = (style?.evx && typeof style.evx === 'object' ? style.evx : {}) as Record<string, unknown>;
   const D = EVX_DEFAULTS;
+  // v1 saves had the camera following the words and a push-in: the reference keeps the camera still
+  const old = !(typeof r.v === 'number' && r.v >= 2);
   const palette = typeof r.palette === 'string' && (r.palette === 'custom' || EVX_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
   return {
     v: EVX_VERSION,
@@ -160,18 +163,18 @@ export function evxSettings(style: Pick<LyricStyleConfig, 'evx'> | null | undefi
     spacing: num(r.spacing, 40, 250, D.spacing),
     sizeMix: num(r.sizeMix, 0, 200, D.sizeMix),
     tilt: num(r.tilt, 0, 250, D.tilt),
-    camera: num(r.camera, 0, 200, D.camera),
-    pushIn: num(r.pushIn, 0, 100, D.pushIn),
+    camera: old ? D.camera : num(r.camera, 0, 200, D.camera),
+    pushIn: old ? D.pushIn : num(r.pushIn, 0, 100, D.pushIn),
     fadeMs: num(r.fadeMs, 0, 1000, D.fadeMs),
     echo: bool(r.echo, D.echo),
     echoBlur: num(r.echoBlur, 0, 300, D.echoBlur),
     echoStrength: num(r.echoStrength, 0, 100, D.echoStrength),
     vignette: num(r.vignette, 0, 100, D.vignette),
-    grain: num(r.grain, 0, 100, D.grain),
     flipLeadMs: num(r.flipLeadMs, 0, 500, D.flipLeadMs),
+    midFlipSec: num(r.midFlipSec, 0, 10, D.midFlipSec),
     dots: bool(r.dots, D.dots),
     gapMin: num(r.gapMin, 0.3, 10, D.gapMin),
-    gapFlipSec: num(r.gapFlipSec, 0, 10, D.gapFlipSec),
+    gapFlipSec: old ? D.gapFlipSec : num(r.gapFlipSec, 0, 10, D.gapFlipSec),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
     wmChance: num(r.wmChance, 0, 100, D.wmChance),
     wmSize: num(r.wmSize, 40, 250, D.wmSize),
@@ -189,7 +192,27 @@ export function evxColors(s: EvxSettings): Omit<EvxPalette, 'id' | 'label'> {
 
 export function buildEvxPlan(lines: LyricLine[], s: EvxSettings, durationSec = 0): NatPlan {
   const like = { startLight: s.startLight, dots: s.dots, gapMin: s.gapMin, gapFlipSec: s.gapFlipSec, flipLeadMs: s.flipLeadMs } as unknown as NatlusSettings;
-  return buildNatPlan(lines, like, durationSec);
+  const plan = buildNatPlan(lines, like, durationSec);
+  if (s.midFlipSec <= 0) return plan;
+  const lead = s.flipLeadMs / 1000;
+  const extra: number[] = [];
+  for (const p of plan.phrases) {
+    if (p.kind !== 'words' || p.words.length < 3) continue;
+    let last = p.words[0].start;
+    for (let k = 1; k < p.words.length; k++) {
+      const w = p.words[k];
+      const since = w.start - last;
+      const pause = w.start - (p.words[k - 1].end ?? p.words[k - 1].start);
+      // the reference cuts on a word that follows a breath, or once a phrase has held long enough
+      const want = (pause >= 0.18 && since >= s.midFlipSec * 0.55) || since >= s.midFlipSec;
+      if (want && p.end - w.start >= 0.45) {
+        extra.push(Math.max(p.start, w.start - lead));
+        last = w.start;
+      }
+    }
+  }
+  if (!extra.length) return plan;
+  return { ...plan, flips: [...plan.flips, ...extra].sort((a, b) => a - b) };
 }
 export const evxBgLight = natBgLight;
 export const evxPhraseAt = natPhraseAt;
@@ -459,40 +482,57 @@ export interface EvxTilt {
   roll: number;
 }
 
-/** The phrase plane's 3D tilt at age `a` s (seeded per phrase, easing a little over its life). */
-export function evxTilt(seed: number, line: number, a: number, amount: number): EvxTilt {
+/** The phrase plane's 3D tilt (seeded per phrase and held still: the reference never moves the camera). */
+export function evxTilt(seed: number, line: number, _a: number, amount: number): EvxTilt {
   const k = amount / 100;
   if (k <= 0) return { yaw: 0, pitch: 0, roll: 0 };
   const deg = Math.PI / 180;
   const r = (salt: number) => hash01(seed, line, salt) * 2 - 1;
-  const yaw0 = r(931) * 14 * deg;
-  const pitch0 = r(932) * 8 * deg;
-  const roll0 = r(933) * 3 * deg;
-  // a slow turn while the phrase is up (about a third of the starting angle over ~4 s)
-  const e = easeInOut(Math.max(0, a) / 4);
-  const yaw = (yaw0 + r(934) * 6 * deg * e) * k;
-  const pitch = (pitch0 + r(935) * 4 * deg * e) * k;
-  const roll = (roll0 + r(936) * 1.5 * deg * e) * k;
+  // never quite flat: a turn of 7-18 degrees either way, a little pitch, a touch of roll
+  const yawMag = 7 + 11 * hash01(seed, line, 937);
+  const yaw = Math.sign(r(931) || 1) * yawMag * deg * k;
+  const pitch = r(932) * 9 * deg * k;
+  const roll = r(933) * 2.5 * deg * k;
   return { yaw, pitch, roll };
 }
 
+/** Focal length of the virtual camera, as a multiple of the frame's longer side. */
+export const EVX_FOCAL = 1.35;
+
 /**
- * A 2D affine that reads as the plane turned in 3D: foreshortening along the turned axis plus the
- * matching shear (the edge that turns away leans in). [a, b, c, d] for ctx.transform(a, b, c, d, 0, 0).
+ * Real perspective projection of a point on the turned plane. (x, y) are px from the frame centre on
+ * the flat plane; returns px from the frame centre on screen. The near edge grows and the far edge
+ * shrinks, as a plane turned in 3D does (an affine shear cannot do that).
  */
+export function evxProject(t: EvxTilt, focal: number, x: number, y: number): [number, number] {
+  const cr = Math.cos(t.roll);
+  const sr = Math.sin(t.roll);
+  let X = x * cr - y * sr;
+  let Y = x * sr + y * cr;
+  let Z = 0;
+  // yaw about the vertical axis (+ = right side away)
+  const cy = Math.cos(t.yaw);
+  const sy = Math.sin(t.yaw);
+  const X1 = X * cy;
+  Z = X * sy;
+  X = X1;
+  // pitch about the horizontal axis (+ = top away)
+  const cp = Math.cos(t.pitch);
+  const sp = Math.sin(t.pitch);
+  const Y1 = Y * cp;
+  Z += -Y * sp;
+  Y = Y1;
+  const d = focal / Math.max(focal * 0.2, focal + Z);
+  return [X * d, Y * d];
+}
+
+/** The flat (affine) approximation of the turn: foreshortening plus roll. [a, b, c, d]. */
 export function evxTiltMatrix(t: EvxTilt): [number, number, number, number] {
   const sx = Math.cos(t.yaw);
   const sy = Math.cos(t.pitch);
-  const shY = Math.sin(t.yaw) * 0.22;
-  const shX = -Math.sin(t.pitch) * 0.22;
   const cr = Math.cos(t.roll);
   const sr = Math.sin(t.roll);
-  // M = R(roll) * [[sx, shX], [shY, sy]]
-  const a = cr * sx - sr * shY;
-  const b = sr * sx + cr * shY;
-  const c = cr * shX - sr * sy;
-  const d = sr * shX + cr * sy;
-  return [a, b, c, d];
+  return [cr * sx, sr * sx, -sr * sy, cr * sy];
 }
 
 /** Word fade-in 0..1 (no flashing: one smooth ramp). */

@@ -275,6 +275,8 @@ interface LyricsInspectorProps {
   onDeleteStylePreset: (presetId: string) => Promise<void> | void;
   /** Community preset library (everyone's uploads). */
   communityPresets?: CommunityPreset[];
+  /** This browser's community (Supabase) user id: marks which uploads are yours. */
+  communityUid?: string | null;
   communityError?: string | null;
   communityBusyId?: string | null;
   onUploadCommunityPreset?: (preset: SavedStylePreset, note: string) => Promise<boolean> | boolean;
@@ -337,6 +339,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onLoadStylePreset,
   onDeleteStylePreset,
   communityPresets = [],
+  communityUid = null,
   communityError = null,
   communityBusyId = null,
   onUploadCommunityPreset,
@@ -1443,7 +1446,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               <CommunityPresetsSection
                 communityPresets={communityPresets}
                 myPresets={stylePresets.filter((p) => canEditStylePreset(p, currentUid))}
-                currentUid={currentUid}
+                currentUid={communityUid}
                 currentStyleId={style.animationStyle || 'kinetic-flip'}
                 busyId={communityBusyId}
                 loadError={communityError}

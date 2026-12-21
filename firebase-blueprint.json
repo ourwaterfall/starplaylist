@@ -378,91 +378,6 @@
         "updatedAt"
       ]
     },
-    "CommunityPreset": {
-      "title": "CommunityPreset",
-      "description": "A preset uploaded to the community library: every signed-in account can browse and use it; only the uploader (ownerId) can update or remove it.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "ownerId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "ownerName": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "description": {
-          "type": "string",
-          "maxLength": 140
-        },
-        "sourcePresetId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "styleId": {
-          "type": "string",
-          "enum": [
-            "kinetic-flip",
-            "editorial",
-            "boxed-narrow",
-            "ilham-v1",
-            "ilham-v1-glow",
-            "ilham-v2",
-            "riri-v1",
-            "riri-v2",
-            "ourplaylist-v1",
-            "kenn-v1",
-            "natlusmd-v1",
-            "evxlyrics-v1"
-          ]
-        },
-        "aspectRatio": {
-          "type": "string",
-          "enum": [
-            "16:9",
-            "4:3",
-            "9:16",
-            "1:1"
-          ]
-        },
-        "style": {
-          "type": "object"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "id",
-        "ownerId",
-        "name",
-        "styleId",
-        "aspectRatio",
-        "style",
-        "createdAt",
-        "updatedAt"
-      ]
-    },
     "PublicSong": {
       "title": "PublicSong",
       "description": "Publicly visible uploaded song metadata, hosted audio reference, waveform peaks, and synced lyrics (never shares user visual settings).",
@@ -710,12 +625,6 @@
         "$ref": "#/entities/SharedStylePreset"
       },
       "description": "Style presets shared across every signed-in account. Readable by any signed-in user; create, update and delete only by the owner (ownerId == auth.uid)."
-    },
-    "/communityPresets/{presetId}": {
-      "schema": {
-        "$ref": "#/entities/CommunityPreset"
-      },
-      "description": "Community preset library: anyone signed in can browse; the uploader alone updates or removes an upload."
     },
     "/publicSongs/{songId}": {
       "schema": {

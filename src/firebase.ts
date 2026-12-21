@@ -24,11 +24,9 @@ import {
   serverTimestamp,
   Timestamp,
   Bytes,
-  deleteField,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import type { CommunityPreset, LyricProject, PublicSong, SavedStylePreset, UserPreferences } from './types/studio';
-import { sanitizeCommunityPresetForCloud } from './utils/communityPresets';
+import type { LyricProject, PublicSong, SavedStylePreset, UserPreferences } from './types/studio';
 import {
   computeEffectiveDurationSec,
   createSafeId,
@@ -851,90 +849,6 @@ export async function deleteCloudStylePreset(uid: string, presetId: string): Pro
   }
   if (sharedErr && !isPermissionError(sharedErr)) {
     handleFirestoreError(sharedErr, OperationType.DELETE, `${SHARED_PRESETS_COLLECTION}/${safeId}`);
-  }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Community presets
-//
-// A cloud library anyone signed in can browse: `communityPresets/{id}`. An account uploads one of
-// its saved presets (optionally with a short note); uploading the same preset again updates the
-// entry. Only the uploader can update or remove it (firestore.rules). It starts empty.
-// ---------------------------------------------------------------------------------------------
-
-const COMMUNITY_COLLECTION = 'communityPresets';
-const COMMUNITY_LIMIT = 500;
-
-function mapCommunityDoc(id: string, data: Record<string, unknown>): CommunityPreset {
-  return {
-    ...(data as unknown as CommunityPreset),
-    id,
-    createdAt: toMillis(data.createdAt),
-    updatedAt: toMillis(data.updatedAt),
-  };
-}
-
-export function listenCommunityPresets(
-  onUpdate: (presets: CommunityPreset[]) => void,
-  onError?: (err: Error) => void
-): () => void {
-  return onSnapshot(
-    query(collection(db, COMMUNITY_COLLECTION), limit(COMMUNITY_LIMIT)),
-    (snap) => {
-      onUpdate(snap.docs.map((d) => mapCommunityDoc(d.id, d.data())).sort((a, b) => b.updatedAt - a.updatedAt));
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, COMMUNITY_COLLECTION);
-      } catch (wrapped) {
-        if (onError && wrapped instanceof Error) onError(wrapped);
-      }
-    }
-  );
-}
-
-/** Upload (or update) one of your saved presets in the community library. Returns the entry as saved. */
-export async function publishCommunityPreset(
-  uid: string,
-  source: Pick<SavedStylePreset, 'id' | 'name' | 'styleId' | 'aspectRatio' | 'style'>,
-  extra: { ownerName?: string; description?: string }
-): Promise<CommunityPreset> {
-  const payload = sanitizeCommunityPresetForCloud(source, uid, extra);
-  const path = `${COMMUNITY_COLLECTION}/${payload.id}`;
-  const ref = doc(db, COMMUNITY_COLLECTION, payload.id);
-  try {
-    const snap = await getDoc(ref);
-    const now = Date.now();
-    if (!snap.exists()) {
-      await setDoc(ref, { ...payload, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
-      return { ...payload, createdAt: now, updatedAt: now };
-    }
-    const current = snap.data();
-    if (current?.ownerId && current.ownerId !== uid) throw new Error('Only the account that uploaded this preset can change it.');
-    const { id: _id, ownerId: _ownerId, ...mutable } = payload;
-    // a note or name the uploader cleared is removed, not left behind
-    const cleared: Record<string, unknown> = {};
-    if (!('description' in payload) && current && 'description' in current) cleared.description = deleteField();
-    await updateDoc(ref, { ...mutable, ...cleared, updatedAt: serverTimestamp() });
-    return { ...payload, createdAt: toMillis(current?.createdAt), updatedAt: now };
-  } catch (error) {
-    if (error instanceof Error && /Only the account/.test(error.message)) throw error;
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export async function deleteCommunityPreset(uid: string, communityId: string): Promise<void> {
-  const id = safePresetId(communityId);
-  const path = `${COMMUNITY_COLLECTION}/${id}`;
-  try {
-    const ref = doc(db, COMMUNITY_COLLECTION, id);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return;
-    if (snap.data()?.ownerId !== uid) throw new Error('Only the account that uploaded this preset can remove it.');
-    await deleteDoc(ref);
-  } catch (error) {
-    if (error instanceof Error && /Only the account/.test(error.message)) throw error;
-    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
