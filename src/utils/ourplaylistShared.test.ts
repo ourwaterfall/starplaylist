@@ -174,21 +174,21 @@ test('v2 decoration swap count: lines so far, or words so far across the song', 
   assert.equal(ourDecoIndex(LINES, -1, 'word'), 0);
 });
 
-test('v2 defaults: clean letters, lower-case Coolvetica lines, Bebas Neue, fill-in, slow mirrored side symbols, 30 % dark strobe', () => {
-  assert.equal(OP2_VERSION, 10);
+test('v2 defaults: clean letters, lower-case Coolvetica lines, Bebas Neue, fill-in, slow mirrored side symbols, gentle strobe off', () => {
+  assert.equal(OP2_VERSION, 11);
   assert.equal(OP2_DEFAULTS.grunge, 0);
   assert.equal(OP2_DEFAULTS.lineCase, 'lower');
   assert.ok(OP2_DEFAULTS.symbolSpin <= 30 && OP2_DEFAULTS.decoSpin <= 10, 'slow spins by default');
   assert.equal(OP2_DEFAULTS.decoMirror, true);
-  assert.equal(OP2_DEFAULTS.blackOn, true);
-  assert.equal(OP2_DEFAULTS.blackRate, 10, 'strobe speed, flashes per second');
+  assert.equal(OP2_DEFAULTS.blackOn, false, 'v11: strobe off by default');
+  assert.equal(OP2_DEFAULTS.blackRate, 2, 'strobe speed, flashes per second (max 3)');
   assert.equal(OP2_DEFAULTS.lineFont, 'coolvetica');
   assert.equal(OP2_DEFAULTS.bigFont, 'bebas');
   assert.equal(OP2_DEFAULTS.blackIntensity, 30);
   assert.equal(OP2_DEFAULTS.fillOn, true);
   assert.equal(OP2_DEFAULTS.decoOn, true);
-  assert.ok(OP2_PALETTES.length >= 30);
-  assert.ok(OP2_PALETTES.some((p) => p.id === 'ink-parchment'), 'the ink navy / parchment / burgundy reference look');
+  assert.ok(OP2_PALETTES.length >= 36);
+  assert.ok(OP2_PALETTES.some((p) => p.id === 'ink-parchment'), 'the ink navy / parchment reference look is kept');
   assert.equal(new Set(OP2_PALETTES.map((p) => p.id)).size, OP2_PALETTES.length);
 });
 

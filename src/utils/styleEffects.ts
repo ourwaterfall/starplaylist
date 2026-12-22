@@ -311,8 +311,8 @@ export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> 
     FINISHER,
   ],
   'ourplaylist-v2': [
-    toggle('flipOnWords', 'Colour swap on words', 'The two colours swap on every word.', 'ourplaylist2.flipOnWords'),
-    amount('flicker', 'Flicker', 'Both colours dim briefly, many times a second.', 'ourplaylist2.flicker', 100),
+    toggle('flipOnWords', 'Colour swap on words', 'The two colours swap on every word (off: once per screen).', 'ourplaylist2.flipOnWords'),
+    amount('flicker', 'Flicker', 'Both colours dim briefly, 3 times a second.', 'ourplaylist2.flicker', 60),
     toggle('star', 'Bottom symbol', 'The spinning symbol under the lyrics.', 'ourplaylist2.symbol'),
     amount('starSpin', 'Symbol spin', 'The bottom symbol spins.', 'ourplaylist2.symbolSpin', 24),
     toggle('blackFlash', 'Strobe', 'The two colours strobe as each new line lands.', 'ourplaylist2.blackOn'),
