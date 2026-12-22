@@ -6,7 +6,6 @@ import {
   OP2_PALETTES,
   OP2_PALETTE_ALIASES,
   OP2_PALETTE_DUPLICATE,
-  OP2_TONE_CYCLE,
   OP2_DIP_PERIOD,
   OP2_WM_PLACES,
   buildOp2Plan,
@@ -20,7 +19,6 @@ import {
   op2DipFactors,
   op2ToneAt,
   op2ToneColors,
-  op2ToneDip,
   op2IsBig,
   op2BlackAlpha,
   op2IsLight,
@@ -80,17 +78,14 @@ test('defaults are the reference and saves are sanitised', () => {
   assert.equal(bad.symbolPoints, 4);
 });
 
-test('default palette is the user\'s first reference: Ink Navy / Parchment Cream / Burgundy Leather', () => {
+test('default palette is the user\'s first reference pair: Ink Navy / Parchment Cream (v10: two colours)', () => {
   const p = op2Colors(ourplaylist2Settings(null));
   const ip = OP2_PALETTES.find((x) => x.id === 'ink-parchment')!;
-  // cream on navy, burgundy on cream, cream on burgundy, as on the reference cards
-  assert.deepEqual(p, { bgDark: '#1B2A3D', bgLight: '#EDE3C8', bgMid: '#5C1F2E', textOnDark: '#EDE3C8', textOnLight: '#5C1F2E', textOnMid: '#EDE3C8' });
+  assert.deepEqual(p, { bgDark: '#1B2A3D', bgLight: '#EDE3C8' });
   assert.equal(OP2_PALETTES[0].id, 'ink-parchment', 'the default comes first');
-  for (const k of ['bgDark', 'bgLight', 'bgMid', 'textOnDark', 'textOnLight', 'textOnMid'] as const) assert.equal(OP2_DEFAULTS[k], ip[k], `custom ${k} starts from the default combo`);
-  for (const x of OP2_PALETTES) for (const c of [x.bgDark, x.bgLight, x.bgMid, x.textOnDark, x.textOnLight, x.textOnMid]) assert.match(c, /^#[0-9A-F]{6}$/);
-  const custom = op2Colors(ourplaylist2Settings({ ourplaylist2: { palette: 'custom', bgLight: '#112233', bgMid: '#445566' } }));
+  for (const k of ['bgDark', 'bgLight'] as const) assert.equal(OP2_DEFAULTS[k], ip[k], `custom ${k} starts from the default pair`);
+  const custom = op2Colors(ourplaylist2Settings({ ourplaylist2: { v: 10, palette: 'custom', bgLight: '#112233' } } as never));
   assert.equal(custom.bgLight, '#112233');
-  assert.equal(custom.bgMid, '#445566');
 });
 
 test('preset carries its own nested settings and stays under the Firestore key cap', () => {
@@ -202,14 +197,13 @@ test('star, mid-tone flicker, fade and unit', () => {
   assert.equal(op2Dip(1.234, 0), 0);
   assert.equal(op2Dip(0, 200), 2, 'the slider deepens the dip');
   // v9: a full dip dims every colour by the measured reference ratio (gold -> khaki, navy -> deeper navy)
-  const c = { bgLight: '#EDE3C8', bgMid: '#5C1F2E' };
-  const f = op2DipFactors(c, 1);
+  const f = op2DipFactors(1);
   assert.ok(hexDeltaE(op2DipColor('#F3C87A', f), '#BA9B5F') < 1.5, 'the reference gold dips to its khaki');
   assert.ok(hexDeltaE(op2DipColor('#0A1223', f), '#080E1B') < 2.5, 'the navy dips like the reference (#060E1B-#080D1B)');
   assert.ok(f[0] === f[1] && f[1] === f[2], 'even dim: hue and contrast kept');
-  // burgundy text on the cream stays readable through the dip (it was hidden by the old per-channel scaling)
-  assert.ok(contrast(op2DipColor('#EDE3C8', f), op2DipColor('#5C1F2E', f)) >= 4.5);
-  assert.deepEqual(op2DipFactors(c, 0), [1, 1, 1]);
+  // navy text on the cream stays readable through the dip
+  assert.ok(contrast(op2DipColor('#EDE3C8', f), op2DipColor('#1B2A3D', f)) >= 4.5);
+  assert.deepEqual(op2DipFactors(0), [1, 1, 1]);
   assert.equal(op2DipColor('#ABCDEF', [1, 1, 1]), '#ABCDEF');
   assert.equal(op2EndFade(10, 22.5, true), 1);
   assert.equal(op2EndFade(22.5, 22.5, true), 0);
@@ -316,45 +310,29 @@ test('a long sung line cut into display chunks: each chunk is its own screen, so
   assert.deepEqual(plan.lines.slice(0, 2).map((l) => l.big), [false, true], 'its second chunk is the big screen');
 });
 
-test('palettes v9: the user\'s reference palettes exactly, 30+ muted editorial combos, readable, no look-alikes; every removed id maps to a new combo', () => {
+test('palettes v10: exactly two colours per pair (op2TwoColour.test.ts has the full checks); every removed id maps to a pair', () => {
   assert.ok(OP2_PALETTES.length >= 30 && OP2_PALETTES.length <= 40, `${OP2_PALETTES.length}`);
-  const byId = (id: string) => OP2_PALETTES.find((x) => x.id === id)!;
-  const cols = (p: Op2Palette) => [p.bgDark, p.textOnDark, p.bgLight, p.textOnLight, p.bgMid, p.textOnMid];
-  // the three reference palettes, every bg / text pairing they show (plum on wine is 1.6:1: blush instead)
-  assert.deepEqual(cols(byId('ink-parchment')), ['#1B2A3D', '#EDE3C8', '#EDE3C8', '#5C1F2E', '#5C1F2E', '#EDE3C8']);
-  assert.deepEqual(cols(byId('burgundy-parchment')), ['#5C1F2E', '#EDE3C8', '#EDE3C8', '#1B2A3D', '#1B2A3D', '#EDE3C8']);
-  assert.deepEqual(cols(byId('plum-blush')), ['#2B1B26', '#C97B8B', '#F2D9DE', '#7A1F3D', '#7A1F3D', '#F2D9DE']);
-  assert.deepEqual(cols(byId('wine-dusty-rose')), ['#7A1F3D', '#F2D9DE', '#F2D9DE', '#7A1F3D', '#C97B8B', '#FFFAF8']);
-  assert.deepEqual(cols(byId('carbon-blush')), ['#07060B', '#DCB1C2', '#DCB1C2', '#201B31', '#201B31', '#DCB1C2']);
-  assert.deepEqual(OP2_PALETTES.slice(0, 5).map((x) => x.id), ['ink-parchment', 'burgundy-parchment', 'plum-blush', 'wine-dusty-rose', 'carbon-blush'], 'the references come first');
   for (const p of OP2_PALETTES) {
-    // every text-on-background pairing the renderer draws; only the reference's white on Dusty Rose is under 4.5
-    const min = p.id === 'wine-dusty-rose' ? 3 : 4.5;
-    assert.ok(contrast(p.bgDark, p.textOnDark) >= 4.5, `${p.id} text on dark ${contrast(p.bgDark, p.textOnDark).toFixed(1)}`);
-    assert.ok(contrast(p.bgLight, p.textOnLight) >= 4.5, `${p.id} text on light ${contrast(p.bgLight, p.textOnLight).toFixed(1)}`);
-    assert.ok(contrast(p.bgMid, p.textOnMid) >= min, `${p.id} text on mid ${contrast(p.bgMid, p.textOnMid).toFixed(1)}`);
-    // high contrast between the deep tone and the cream / blush
-    assert.ok(contrast(p.bgDark, p.bgLight) >= 7, `${p.id} dark vs light ${contrast(p.bgDark, p.bgLight).toFixed(1)}`);
-    // muted: no neon, no saturated primaries (HSV saturation x value stays low on every colour)
-    for (const c of [p.bgDark, p.bgLight, p.bgMid]) {
+    // high contrast between the deep tone and the cream / blush (Dusty Rose on Charcoal Plum is the reference's 5.2:1)
+    assert.ok(contrast(p.bgDark, p.bgLight) >= 4.5, `${p.id} dark vs light ${contrast(p.bgDark, p.bgLight).toFixed(1)}`);
+    // muted: no neon, no saturated primaries
+    for (const c of [p.bgDark, p.bgLight]) {
       const [r, g, b] = hexToRgb(c)!;
       const chroma = Math.max(r, g, b) - Math.min(r, g, b);
       assert.ok(chroma <= 100, `${p.id} ${c} is muted (chroma ${chroma})`);
     }
-    assert.ok(hexDeltaE(p.bgMid, p.bgLight) >= 10 && hexDeltaE(p.bgMid, p.bgDark) >= 10, `${p.id}: three distinct backgrounds`);
   }
-  assert.equal(new Set(OP2_PALETTES.map((p) => p.id)).size, OP2_PALETTES.length);
-  assert.equal(new Set(OP2_PALETTES.map((p) => p.label)).size, OP2_PALETTES.length);
   for (let i = 0; i < OP2_PALETTES.length; i++) {
     for (let j = i + 1; j < OP2_PALETTES.length; j++) {
       const d = op2PaletteDistance(OP2_PALETTES[i], OP2_PALETTES[j]);
       assert.ok(d >= OP2_PALETTE_DUPLICATE, `${OP2_PALETTES[i].id} ~ ${OP2_PALETTES[j].id} (${d.toFixed(1)})`);
     }
   }
-  const V8 = ['navy-gold', 'charcoal-mist', 'espresso-cream', 'forest-sage', 'burgundy-blush', 'ink-ice', 'plum-lilac', 'abyss-seafoam', 'olive-butter', 'graphite-bone', 'midnight-periwinkle', 'cocoa-peach', 'oxblood-bone', 'pine-cream', 'aubergine-champagne', 'slate-blush', 'black-lilac', 'navy-powder', 'petrol-fog', 'wine-rose', 'moss-wheat', 'smoke-quartz', 'teal-coral', 'hunter-lilac', 'teal-sand', 'espresso-sky', 'ink-bone', 'eggplant-mauve', 'navy-sage', 'forest-gold', 'charcoal-sand', 'midnight-rose', 'plum-butter', 'bark-mint', 'navy-coral', 'olive-lilac', 'graphite-sage', 'burgundy-butter', 'umber-apricot', 'ink-pistachio', 'black-gold', 'pine-peach', 'wine-sky', 'indigo-peach', 'smoke-mint', 'espresso-rose', 'rust-mist', 'aubergine-sage', 'forest-blush', 'navy-bone', 'olive-blush', 'navy-mint', 'espresso-pistachio', 'black-coral', 'plum-ice', 'teal-butter', 'olive-sky'];
+  const V9 = ['wine-dusty-rose', 'plum-mauve', 'aubergine-mauve', 'pine-parchment', 'smoke-heather', 'petrol-pewter', 'teal-brick', 'navy-lichen', 'espresso-mauve', 'carbon-bone-oxblood', 'moss-blush'];
+  const V8 = ['navy-gold', 'charcoal-mist', 'espresso-cream', 'forest-sage', 'burgundy-blush', 'ink-ice', 'plum-lilac', 'abyss-seafoam', 'olive-butter', 'graphite-bone', 'midnight-periwinkle', 'cocoa-peach', 'oxblood-bone', 'pine-cream', 'slate-blush', 'black-lilac', 'navy-powder', 'wine-rose', 'moss-wheat', 'smoke-quartz', 'teal-coral', 'hunter-lilac', 'espresso-sky', 'ink-bone', 'eggplant-mauve', 'forest-gold', 'charcoal-sand', 'midnight-rose', 'plum-butter', 'bark-mint', 'navy-coral', 'olive-lilac', 'graphite-sage', 'burgundy-butter', 'umber-apricot', 'ink-pistachio', 'black-gold', 'pine-peach', 'wine-sky', 'indigo-peach', 'smoke-mint', 'rust-mist', 'aubergine-sage', 'forest-blush', 'navy-bone', 'olive-blush', 'navy-mint', 'espresso-pistachio', 'black-coral', 'plum-ice', 'teal-butter', 'olive-sky'];
   const V7 = ['ice-navy', 'cyan-navy', 'grey-black', 'white-grey', 'rose-wine', 'rose-dusty-rose', 'coral-rust', 'coral-terracotta', 'peach-terracotta', 'peach-brown', 'sand-brown', 'sand-caramel', 'butter-olive', 'lemon-moss', 'lemon-olive', 'pistachio-sage', 'mint-forest', 'mint-sage', 'seafoam-teal', 'aqua-teal', 'aqua-deep-sea', 'ice-deep-sea', 'ice-dusty-blue', 'powder-denim', 'lavender-dusty-violet', 'lavender-indigo', 'lilac-mauve', 'orchid-plum', 'rose-navy', 'blush-black', 'coral-black', 'coral-navy', 'sand-black', 'sand-navy', 'butter-navy', 'butter-black', 'pistachio-black', 'pistachio-navy', 'mint-black', 'mint-navy', 'seafoam-navy', 'seafoam-black', 'sky-black', 'periwinkle-black', 'lilac-black', 'rose-sky', 'peach-lavender', 'lemon-sky', 'mint-blush', 'periwinkle-butter'];
   const OLD = ['purple', 'red', 'blue', 'green', 'pink', 'orange', 'teal', 'yellow', 'mono', 'lilac', 'mono-white', 'cream', 'cherry', 'lime', 'cyan', 'sky', 'coral', 'violet', 'mint', 'peach', 'rose', 'acid', 'indigo', 'bubblegum', 'wine', 'lavender', 'forest', 'denim', 'citrus', 'grape', 'seafoam', 'flame', 'gold', 'crimson', 'hot-pink'];
-  for (const gone of [...V8, ...V7, ...OLD]) {
+  for (const gone of [...V9, ...V8, ...V7, ...OLD]) {
     assert.ok(!OP2_PALETTES.some((p) => p.id === gone), `${gone} was removed`);
     const to = OP2_PALETTE_ALIASES[gone];
     assert.ok(OP2_PALETTES.some((p) => p.id === to), `${gone} -> ${to} exists`);
@@ -362,51 +340,31 @@ test('palettes v9: the user\'s reference palettes exactly, 30+ muted editorial c
     assert.equal(ourplaylist2Settings({ ourplaylist2: { palette: gone } } as never).palette, to);
     assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8, palette: gone } } as never).palette, to);
   }
-  // nearest looks for a few telling ones (by hue / lightness of the dark and light tones)
+  // nearest looks for a few telling ones
   assert.equal(OP2_PALETTE_ALIASES['navy-gold'], 'midnight-champagne');
   assert.equal(OP2_PALETTE_ALIASES['espresso-cream'], 'espresso-latte');
-  assert.equal(OP2_PALETTE_ALIASES['burgundy-blush'], 'plum-blush');
-  assert.equal(OP2_PALETTE_ALIASES['plum-lilac'], 'plum-mauve');
   assert.equal(OP2_PALETTE_ALIASES['charcoal-sand'], 'charcoal-oat');
   assert.equal(OP2_PALETTE_ALIASES['burgundy-butter'], 'burgundy-parchment');
   assert.equal(OP2_PALETTE_ALIASES['black-coral'], 'carbon-blush');
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { palette: 'plum-mauve' } } as never).palette, 'plum-mauve');
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8, palette: 'custom', bgLight: '#112233' } } as never).palette, 'custom', 'own colours are kept');
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8, palette: 'custom', bgLight: '#112233' } } as never).bgLight, '#112233');
-  // untouched older projects move to the nearest combo of their old default
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 6 } } as never).palette, OP2_PALETTE_ALIASES.purple);
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 7 } } as never).palette, OP2_PALETTE_ALIASES['cyan-navy']);
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8 } } as never).palette, OP2_PALETTE_ALIASES['navy-gold']);
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 9 } } as never).palette, 'ink-parchment');
-  // own colours saved before v8 get a mid tone dimmed from their light one, text on mid = text on light
-  const own = ourplaylist2Settings({ ourplaylist2: { v: 7, palette: 'custom', bgLight: '#F0D0A0', textOnLight: '#101010' } } as never);
-  assert.equal(own.bgMid, '#B9A07B');
-  assert.equal(own.textOnMid, '#101010');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8, palette: 'custom', bgDark: '#F0F0F0', bgLight: '#112233' } } as never).palette, 'custom', 'own colours are kept');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8, palette: 'custom', bgDark: '#F0F0F0', bgLight: '#112233' } } as never).bgLight, '#112233');
 });
 
-test('tones v8: swaps step dark -> light -> dark -> mid with the mid tone on, dark / light without', () => {
+test('tones v10: the background swaps dark <-> light only, text in the other colour; no mid tone', () => {
   const plan = buildOp2Plan(REF, ourplaylist2Settings(null), 22.5);
-  assert.deepEqual([...OP2_TONE_CYCLE], ['dark', 'light', 'dark', 'mid']);
   const seen: string[] = [];
-  for (let i = 0; i < 5; i++) seen.push(op2ToneAt({ ...plan, flips: [1, 2, 3, 4] }, i + 0.5, false, true));
+  for (let i = 0; i < 5; i++) seen.push(op2ToneAt({ ...plan, flips: [1, 2, 3, 4] }, i + 0.5, false));
   // before the first swap dark, so the first word (the first swap) lands on light
-  assert.deepEqual(seen, ['dark', 'light', 'dark', 'mid', 'dark']);
-  assert.equal(op2ToneAt({ ...plan, flips: [1, 2, 3, 4] }, 1.5, true, true), 'dark', 'startDark: the first word on dark');
-  assert.equal(op2ToneAt({ ...plan, flips: [1, 2, 3, 4] }, 2.5, true, true), 'mid');
-  for (const t of [0.2, 0.5, 0.7, 1.0, 13.0]) assert.equal(op2ToneAt(plan, t, false, false), op2IsLight(plan, t, false) ? 'light' : 'dark');
+  assert.deepEqual(seen, ['dark', 'light', 'dark', 'light', 'dark']);
+  assert.equal(op2ToneAt({ ...plan, flips: [1, 2, 3, 4] }, 1.5, true), 'dark', 'startDark: the first word on dark');
+  assert.equal(op2ToneAt({ ...plan, flips: [1, 2, 3, 4] }, 1.5, false, true), 'dark', 'a strobe flash inverts the screen');
+  for (const t of [0.2, 0.5, 0.7, 1.0, 13.0]) assert.equal(op2ToneAt(plan, t, false), op2IsLight(plan, t, false) ? 'light' : 'dark');
   const tones = new Set<string>();
-  for (let t = 0; t < 22; t += 0.05) tones.add(op2ToneAt(plan, t, false, true));
-  assert.deepEqual([...tones].sort(), ['dark', 'light', 'mid']);
+  for (let t = 0; t < 22; t += 0.05) tones.add(op2ToneAt(plan, t, false));
+  assert.deepEqual([...tones].sort(), ['dark', 'light']);
   const c = op2Colors(ourplaylist2Settings(null));
-  assert.deepEqual(op2ToneColors(c, 'mid'), { bg: '#5C1F2E', ink: '#EDE3C8' });
   assert.deepEqual(op2ToneColors(c, 'dark'), { bg: '#1B2A3D', ink: '#EDE3C8' });
-  assert.deepEqual(op2ToneColors(c, 'light'), { bg: '#EDE3C8', ink: '#5C1F2E' });
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { toneCycle: false } } as never).toneCycle, false);
-  // a mid background holds steady (it is the dipped colour already); dark and light frames dip
-  const at = [0, 0.01, 0.02, 0.03].find((x) => op2Dip(x, 100) === 1)!;
-  assert.equal(op2ToneDip('mid', at, 100), 0);
-  assert.equal(op2ToneDip('light', at, 100), 1);
-  assert.equal(op2ToneDip('dark', at, 100), 1);
+  assert.deepEqual(op2ToneColors(c, 'light'), { bg: '#EDE3C8', ink: '#1B2A3D' });
 });
 
 test('watermark 2026-12-22: never touches the text, stays inside, off the symbols; Around is seeded per line', () => {

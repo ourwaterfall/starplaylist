@@ -380,6 +380,10 @@ const OURPLAYLIST2: Record<string, EffectSetting[]> = {
   ],
   starSpin: [sl('ourplaylist2.symbolSpin', 'Spin (negative = other way)', -360, 360, '°/s')],
   blackFlash: [
+    seg('ourplaylist2.blackMode', 'Each flash', [
+      ['swap', 'Swaps the two colours'],
+      ['dim', 'Dims'],
+    ]),
     seg('ourplaylist2.blackWhere', 'Flash on', [
       ['lines', 'New lines'],
       ['big', 'Big words'],
@@ -387,7 +391,7 @@ const OURPLAYLIST2: Record<string, EffectSetting[]> = {
       ['continuous', 'Continuous'],
     ]),
     sl('ourplaylist2.blackRate', 'Speed', 1, 30, '/s'),
-    pct('ourplaylist2.blackIntensity', 'Intensity', 0, 100),
+    when(pct('ourplaylist2.blackIntensity', 'Intensity', 0, 100), isNot('ourplaylist2.blackMode', 'swap')),
     when(sl('ourplaylist2.blackMs', 'Burst length', 40, 3000, 'ms', 10), isNot('ourplaylist2.blackWhere', 'continuous')),
   ],
   grunge: [pct('ourplaylist2.grunge', 'Amount', 1, 200)],

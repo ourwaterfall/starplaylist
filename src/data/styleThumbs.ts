@@ -12,8 +12,8 @@
  */
 import type { LyricAnimationStyle, LyricLine } from '../types/studio';
 
-/** Bump when every thumbnail is regenerated, so phones do not keep showing cached old ones. */
-export const STYLE_THUMB_VERSION = 2;
+/** Bump when every thumbnail is regenerated, so phones do not keep showing cached old ones (3: the ourplaylist v2 two-colour card replaced its v1 purple / navy one). */
+export const STYLE_THUMB_VERSION = 3;
 
 /** Public URL of a style's thumbnail (served as a static file, never bundled). */
 export function styleThumbUrl(id: LyricAnimationStyle | string): string {

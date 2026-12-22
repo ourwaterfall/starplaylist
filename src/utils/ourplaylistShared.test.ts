@@ -175,7 +175,7 @@ test('v2 decoration swap count: lines so far, or words so far across the song', 
 });
 
 test('v2 defaults: clean letters, lower-case Coolvetica lines, Bebas Neue, fill-in, slow mirrored side symbols, 30 % dark strobe', () => {
-  assert.equal(OP2_VERSION, 9);
+  assert.equal(OP2_VERSION, 10);
   assert.equal(OP2_DEFAULTS.grunge, 0);
   assert.equal(OP2_DEFAULTS.lineCase, 'lower');
   assert.ok(OP2_DEFAULTS.symbolSpin <= 30 && OP2_DEFAULTS.decoSpin <= 10, 'slow spins by default');
@@ -531,7 +531,7 @@ test('symbol look settings: thickness to a hairline, paint modes, opacity, rotat
   assert.equal(c.decoPoints, 12);
   // bottom symbol: noticeably thinner by default, own colour / opacity / rotation / sideways / glow
   assert.ok(OP2_DEFAULTS.symbolWeight <= 30);
-  const s = ourplaylist2Settings({ ourplaylist2: { v: 8, symbolWeight: 0, symbolFill: 'outline', symbolColorMode: 'custom', symbolColor: '#00ff00', symbolOpacity: 50, symbolRotate: 45, symbolOffsetX: 10, symbolGlow: 20 } } as never);
+  const s = ourplaylist2Settings({ ourplaylist2: { v: 10, symbolWeight: 0, symbolFill: 'outline', symbolColorMode: 'custom', symbolColor: '#00ff00', symbolOpacity: 50, symbolRotate: 45, symbolOffsetX: 10, symbolGlow: 20 } } as never);
   assert.deepEqual(
     [s.symbolWeight, s.symbolFill, s.symbolColorMode, s.symbolColor, s.symbolOpacity, s.symbolRotate, s.symbolOffsetX, s.symbolGlow],
     [0, 'outline', 'custom', '#00FF00', 50, 45, 10, 20]

@@ -641,9 +641,9 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'ourplaylist-v2',
     label: 'ourplaylist v2',
-    summary: 'Light two-colour background swapping on every word and beat (50 light + slightly darker palettes), Coolvetica lines, huge Bebas Neue words that fill in as sung (v1 / v2 fill), corner bursts, a spinning star, 16:9',
-    swatchBg: '#CCF8FA',
-    swatchFg: '#012147',
+    summary: 'Exactly two colours inverting on every word and beat (31 dark + light pairs, default Ink Navy / Parchment Cream), Coolvetica lines, huge Bebas Neue words that fill in as sung (v1 / v2 fill), corner bursts, a spinning star, 16:9',
+    swatchBg: '#1B2A3D',
+    swatchFg: '#EDE3C8',
     patch: {
       animationStyle: 'ourplaylist-v2',
       fontFamily: 'Arial Narrow',
