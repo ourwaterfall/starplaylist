@@ -85,6 +85,8 @@ import { resetStyleLookPatch } from '../utils/styleEffects';
 // thunderclouds v1: loaded with the style (its renderer is lazy too)
 const Thunder1Panel = React.lazy(() => import('./Thunder1Panel'));
 import { CommunityPresetsSection } from './CommunityPresetsSection';
+import { InspectorTabBar, normalizeInspectorTab } from './InspectorTabBar';
+import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { presetDefaults } from '../utils/styleSettings';
 import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
 import { PAdvanced, PSection, Reveal, SettingsHost, ToggleSection, WatermarkTextField } from './styleControls';
@@ -313,14 +315,9 @@ interface LyricsInspectorProps {
   className?: string;
 }
 
-const TABS: Array<{ id: LeftInspectorTab; label: string }> = [
-  { id: 'lyrics', label: 'Lyrics' },
-  { id: 'style', label: 'Style' },
-  { id: 'track', label: 'Track' },
-];
 
 export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
-  activeTab,
+  activeTab: rawActiveTab,
   onTabChange,
   project,
   activeLineId,
@@ -363,7 +360,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onAiFindAndSync,
   onSyncSettingsChange,
   onCommitHistory,
-  stylePresets,
+  stylePresets: rawStylePresets,
   currentUid = null,
   activePresetId,
   presetBusyId,
@@ -371,7 +368,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onUpdateStylePreset,
   onLoadStylePreset,
   onDeleteStylePreset,
-  communityPresets = [],
+  communityPresets: rawCommunityPresets,
   communityError = null,
   communityBusyId = null,
   onUploadCommunityPreset,
@@ -380,6 +377,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onRemoveCommunityPreset,
   className = '',
 }) => {
+  // an unknown tab value (old saved state) opens Lyrics instead of an empty panel
+  const activeTab = normalizeInspectorTab(rawActiveTab);
+  // whatever the preset database answered (null, odd entries), the panels get clean lists
+  const stylePresets = useMemo(() => cleanPresetList(rawStylePresets), [rawStylePresets]);
+  const communityPresets = useMemo(() => cleanPresetList(rawCommunityPresets), [rawCommunityPresets]);
   const [paletteCategory, setPaletteCategory] = useState<ColorPaletteCategory>('All');
   const [presetNameDraft, setPresetNameDraft] = useState('');
   const [presetFilter, setPresetFilter] = useState<'all' | 'current'>('all');
@@ -886,46 +888,15 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
       aria-label="Lyrics and video styling inspector"
       className={`w-full lg:w-[368px] xl:w-[396px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col min-h-0 ${className}`}
     >
-      {/* Tab bar */}
-      <div
-        role="tablist"
-        aria-label="Inspector sections"
-        className="inspector-tabs h-[60px] px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center shrink-0"
-      >
-        <div
-          className="ui-seg ui-seg-ind w-full h-10"
-          style={{ '--seg-n': TABS.length, '--seg-i': Math.max(0, TABS.findIndex((t) => t.id === activeTab)) } as React.CSSProperties}
-        >
-        <span className="ui-seg-puck" aria-hidden="true" />
-        {TABS.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => onTabChange(tab.id)}
-              tabIndex={isActive ? 0 : -1}
-              onKeyDown={(e) => {
-                if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-                e.preventDefault();
-                const i = TABS.findIndex((t) => t.id === activeTab);
-                const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
-                onTabChange(next.id);
-                (e.currentTarget.parentElement?.querySelectorAll('button')[TABS.indexOf(next)] as HTMLElement | undefined)?.focus();
-              }}
-              className="whitespace-nowrap !text-sm"
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-        </div>
-      </div>
+      {/* Tab bar (lays itself out even without the design-system CSS) */}
+      <InspectorTabBar activeTab={activeTab} onTabChange={onTabChange} />
 
       {/* Scrollable panel body */}
       <div className="flex-1 overflow-y-auto studio-scroll min-h-0">
+        <PanelErrorBoundary
+          label={activeTab === 'style' ? 'Style settings' : activeTab === 'track' ? 'Track settings' : 'Lyrics editor'}
+          resetKey={`${activeTab}:${project.id}:${style?.animationStyle ?? ''}`}
+        >
         {activeTab === 'lyrics' && (
           <div className="p-3 space-y-3">
             {/* Quick toolbar */}
@@ -3842,10 +3813,20 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             </div>
           </div>
         )}
+        </PanelErrorBoundary>
       </div>
     </aside>
   );
 });
+
+/** Keeps only entries a preset panel can show (an id and a name); anything else from the database is dropped. */
+function cleanPresetList<T extends { id: string; name: string }>(list: readonly T[] | null | undefined): T[] {
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (p): p is T =>
+      !!p && typeof p === 'object' && typeof p.id === 'string' && p.id !== '' && typeof (p as { name?: unknown }).name === 'string'
+  );
+}
 
 /** Compact labelled range slider (riri v1 controls; fits two per row on a 360 px phone). */
 function MiniSlider({
