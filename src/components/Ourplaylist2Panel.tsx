@@ -2,6 +2,8 @@
  * ourplaylist v2 settings (Style tab). Every knob lives in `style.ourplaylist2` (one Firestore field);
  * letter case of the normal lines uses the shared top-level key, their font the shared custom font
  * (the bundled condensed grotesk otherwise). "Reset this style" (above) restores the reference.
+ * "Show all settings" / "Choose settings" (top of the Style tab) can hide the settings she does not
+ * use; every control here is picked by its label (shared controls) or a PickItem (custom ones).
  */
 import React from 'react';
 import { Shuffle } from 'lucide-react';
@@ -9,7 +11,7 @@ import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpFillStyle, type OpUnfilled } from '../utils/ourplaylistShared';
 import { BigFontPicker, DecoControls, LineFontPicker, SYMBOL_THICKNESS_HINT, SpinSlider, SwatchRow, SymbolPaintSeg, SymbolPicker, symbolHasPoints } from './ourplaylistControls';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker, PickItem } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
 
@@ -121,6 +123,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           </div>
         </PAdvanced>
         {s.lineCase === 'asis' && (
+        <PickItem label="Letter case (normal lines)">
         <div className="space-y-1">
           <label htmlFor="op2-case" className="text-[11px] text-[var(--text-muted)]">
             Letter case (normal lines)
@@ -137,6 +140,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <option value="title">Title Case</option>
           </select>
         </div>
+        </PickItem>
         )}
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
@@ -303,12 +307,14 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         </div>
         <p className={panelHint}>Worn print 0 % = clean letters (default). The reference had specks and scratches at 100 %.</p>
         <PToggle label="Fade out at the end (into the dark colour)" checked={s.endFade} onChange={(v) => set({ endFade: v })} />
+        <PickItem label="Worn-print pattern">
         <div className="flex items-center justify-between gap-2">
           <span className={panelHint}>Worn-print pattern</span>
           <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
             <Shuffle className="w-3 h-3" /> Shuffle
           </button>
         </div>
+        </PickItem>
       </PSection>
 
       <PSection group="watermark" testId="op2-watermark">

@@ -7,7 +7,7 @@ import { Pause, Upload } from 'lucide-react';
 import type { UserFont } from '../utils/fontStore';
 import { OP_BIG_FONTS, OP_BIG_FONT_USER, OP_DECO_OFFSET_MAX, OP_DECO_PEEK_INSET_MAX, OP_SYMBOL_MAX_SIZE, type OpDecoMode, type OpDecoPair, type OpDecoPlacement, type OpDecoSettings, type OpDecoSwitchOn, type OpColorMode } from '../utils/ourplaylistShared';
 import { OP_SYMBOLS, drawOpSymbol, opSymbolInfo, type OpSymbolPaintMode } from '../utils/opSymbols';
-import { PColor, PSeg, PSlider, PToggle, panelBtn, panelHint } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, panelBtn, panelHint, usePick } from './styleControls';
 
 const selectCls =
   'flex-1 min-w-0 h-9 px-2.5 rounded-[10px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-primary)]';
@@ -44,8 +44,10 @@ export function BigFontPicker(p: {
 }) {
   const fonts = p.userFonts ?? [];
   const userVal = p.value.startsWith(OP_BIG_FONT_USER) ? p.value : '';
+  const pick = usePick(p.label ?? 'Big word font');
+  if (pick.hidden) return null;
   return (
-    <div className="space-y-1 min-w-0">
+    <div className="space-y-1 min-w-0" {...pick.attrs}>
       <label htmlFor={p.id} className="text-[11px] font-medium text-[var(--text-secondary)]">
         {p.label ?? 'Big word font'}
       </label>
@@ -129,8 +131,10 @@ function SymbolTile(p: { id: string; points?: number; weight?: number; mode?: Op
 export function SymbolPicker(p: { label: string; value: string; onChange: (v: string) => void; points?: number; exclude?: string[]; weight?: number; mode?: OpSymbolPaintMode }) {
   const items = OP_SYMBOLS.filter((x) => !(p.exclude ?? []).includes(x.id));
   const cur = OP_SYMBOLS.find((x) => x.id === p.value);
+  const pick = usePick(p.label);
+  if (pick.hidden) return null;
   return (
-    <div className="space-y-1">
+    <div className="space-y-1" {...pick.attrs}>
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <span className="font-medium text-[var(--text-secondary)]">{p.label}</span>
         <span className="text-[var(--text-muted)] truncate">{cur?.label ?? p.value}</span>
@@ -199,8 +203,10 @@ export function posToSpin(p: number): number {
 export function SpinSlider(p: { label: string; value: number; onChange: (v: number) => void; hint?: string }) {
   const v = p.value;
   const shown = Math.abs(v) < 10 ? v.toFixed(1) : String(Math.round(v));
+  const pick = usePick(p.label);
+  if (pick.hidden) return null;
   return (
-    <div className="space-y-0.5 min-w-0">
+    <div className="space-y-0.5 min-w-0" {...pick.attrs}>
       <div className="flex items-center justify-between gap-1 text-[11px]">
         <span className="text-[var(--text-secondary)] font-medium truncate">{p.label}</span>
         <span className="flex items-center gap-1 shrink-0">
@@ -324,8 +330,10 @@ export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDeco
 
 /** A row of quick colour swatches. */
 export function SwatchRow(p: { label: string; colors: string[]; value: string; onPick: (c: string) => void }) {
+  const pick = usePick(p.label);
+  if (pick.hidden) return null;
   return (
-    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={p.label}>
+    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={p.label} {...pick.attrs}>
       {p.colors.map((c) => (
         <button
           key={c}

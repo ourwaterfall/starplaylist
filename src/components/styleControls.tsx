@@ -6,6 +6,22 @@ import React, { createContext, useContext, useEffect, useId, useLayoutEffect, us
 import { ChevronDown, Search, Upload, X } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
 import type { UserFont } from '../utils/fontStore';
+import {
+  checklistGroups,
+  clearPicked,
+  isSectionShown,
+  pickedCount,
+  pickedFor,
+  readPickerPrefs,
+  setShowAll,
+  settingKey,
+  togglePicked,
+  visibleKeys,
+  wholeSectionKey,
+  writePickerPrefs,
+  type PickItem,
+  type PickerPrefs,
+} from '../utils/settingsPicker';
 
 export const panelBox = 'space-y-3 pt-4 border-t border-[var(--border-subtle)]';
 export const panelH3 = 'text-xs font-medium text-[var(--text-secondary)]';
@@ -16,8 +32,10 @@ export const panelBtn =
   'h-8 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center gap-1';
 
 export function PSlider(p: { label: string; value: number; min: number; max: number; step?: number; unit?: string; digits?: number; onChange: (v: number) => void }) {
+  const pick = usePick(p.label);
+  if (pick.hidden) return null;
   return (
-    <div className="space-y-1 min-w-0">
+    <div className="space-y-1 min-w-0" {...pick.attrs}>
       <div className="flex justify-between gap-1 text-[11px]">
         <span className="text-[var(--text-muted)] truncate">{p.label}</span>
         <span className="font-mono-time text-[var(--text-secondary)] shrink-0">
@@ -40,9 +58,11 @@ export function PSlider(p: { label: string; value: number; min: number; max: num
 }
 
 export function PToggle(p: { label: string; checked: boolean; onChange: (v: boolean) => void; children?: React.ReactNode; hint?: string }) {
+  const pick = usePick(p.label, p.children !== undefined);
   if (p.children !== undefined) return <ToggleSection label={p.label} hint={p.hint} checked={p.checked} onChange={p.onChange}>{p.children}</ToggleSection>;
+  if (pick.hidden) return null;
   return (
-    <label className="flex items-center justify-between gap-2 min-h-9 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
+    <label className="flex items-center justify-between gap-2 min-h-9 text-xs font-medium text-[var(--text-secondary)] cursor-pointer" {...pick.attrs}>
       <span>{p.label}</span>
       <input type="checkbox" checked={p.checked} onChange={(e) => p.onChange(e.target.checked)} className="accent-[var(--accent)] w-5 h-5 rounded shrink-0" />
     </label>
@@ -50,9 +70,23 @@ export function PToggle(p: { label: string; checked: boolean; onChange: (v: bool
 }
 
 /** A large, thumb-friendly on / off switch row (label, optional one-line hint, switch on the right). */
-export function SwitchRow(p: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; controls?: string; ariaLabel?: string; small?: boolean }) {
+export function SwitchRow(p: {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  controls?: string;
+  ariaLabel?: string;
+  small?: boolean;
+  /** Not a pickable setting on its own (ToggleSection picks it; the picker's own switch). */
+  pickSkip?: boolean;
+  pickAttrs?: PickAttrs;
+}) {
+  const pick = usePick(p.label, p.pickSkip);
+  if (!p.pickSkip && pick.hidden) return null;
   return (
     <button
+      {...(p.pickAttrs ?? pick.attrs)}
       type="button"
       role="switch"
       aria-checked={p.checked}
@@ -82,6 +116,9 @@ export function SwitchRow(p: { label: string; hint?: string; checked: boolean; o
  * stay mounted while closed (hidden and inert), so closing never loses anything typed or scrolled.
  */
 export function Reveal(p: { open: boolean; children: React.ReactNode; id?: string; testId?: string; indent?: boolean }) {
+  // while "Choose settings" is open everything mounts (hidden), so the checklist lists the settings
+  // under switches that are off too
+  const collecting = useContext(PickContext)?.collecting === true;
   const [mounted, setMounted] = useState(p.open);
   useEffect(() => {
     if (p.open) setMounted(true);
@@ -98,7 +135,7 @@ export function Reveal(p: { open: boolean; children: React.ReactNode; id?: strin
       }`}
     >
       <div className="overflow-hidden min-h-0">
-        {(mounted || p.open) && (
+        {(mounted || p.open || collecting) && (
           <div className={p.indent === false ? 'space-y-3 pt-1 pb-2' : 'ml-1 pl-3 border-l-2 border-[var(--accent)]/35 space-y-3 pt-1 pb-3'}>{p.children}</div>
         )}
       </div>
@@ -123,14 +160,19 @@ export function ToggleSection(p: {
   className?: string;
 }) {
   const id = useId();
+  const pick = usePick(p.label);
   const hasBody = React.Children.toArray(p.children).some(Boolean);
   return (
     <div className={p.className} data-testid={p.testId}>
-      <SwitchRow label={p.label} hint={p.hint} checked={p.checked} onChange={p.onChange} ariaLabel={p.ariaLabel} small={p.small} controls={hasBody ? id : undefined} />
+      {!pick.hidden && (
+        <SwitchRow label={p.label} hint={p.hint} checked={p.checked} onChange={p.onChange} ariaLabel={p.ariaLabel} small={p.small} controls={hasBody ? id : undefined} pickSkip pickAttrs={pick.attrs} />
+      )}
       {hasBody && (
-        <Reveal open={p.checked} id={id}>
-          {p.children}
-        </Reveal>
+        <PickParentContext.Provider value={pick.key}>
+          <Reveal open={p.checked} id={id}>
+            {p.children}
+          </Reveal>
+        </PickParentContext.Provider>
       )}
     </div>
   );
@@ -152,8 +194,10 @@ export function PAdvanced(p: { children: React.ReactNode; label?: string }) {
 }
 
 export function PColor(p: { label: string; value: string; onChange: (v: string) => void }) {
+  const pick = usePick(p.label);
+  if (pick.hidden) return null;
   return (
-    <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] min-w-0">
+    <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] min-w-0" {...pick.attrs}>
       <span className="truncate">{p.label}</span>
       <input
         type="color"
@@ -167,8 +211,11 @@ export function PColor(p: { label: string; value: string; onChange: (v: string) 
 }
 
 export function PSeg<T extends string>(p: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string }) {
-  return (
+  const pick = usePick(p.label);
+  if (pick.hidden) return null;
+  const seg = (
     <div
+      {...(pick.captions ? {} : pick.attrs)}
       className="grid gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]"
       style={{ gridTemplateColumns: `repeat(${p.options.length}, minmax(0, 1fr))` }}
       role="radiogroup"
@@ -188,6 +235,15 @@ export function PSeg<T extends string>(p: { value: T; options: Array<[T, string]
       ))}
     </div>
   );
+  // only the picked settings show: the loose caption above a row of options is hidden with the
+  // other hints, so the row brings its own name
+  if (!pick.captions) return seg;
+  return (
+    <div className="space-y-1 min-w-0" {...pick.attrs}>
+      <span className="block text-[11px] text-[var(--text-muted)]">{p.label}</span>
+      {seg}
+    </div>
+  );
 }
 
 export interface PaletteChoice {
@@ -201,8 +257,11 @@ export interface PaletteChoice {
 }
 
 /** A scrollable grid of named two-colour palettes (radio group). */
-export const PaletteGrid: React.FC<{ label: string; items: PaletteChoice[]; value: string; onPick: (id: string) => void }> = ({ label, items, value, onPick }) => (
-  <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-1" role="radiogroup" aria-label={label}>
+export const PaletteGrid: React.FC<{ label: string; items: PaletteChoice[]; value: string; onPick: (id: string) => void }> = ({ label, items, value, onPick }) => {
+  const pick = usePick(label);
+  if (pick.hidden) return null;
+  return (
+  <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-1" role="radiogroup" aria-label={label} {...pick.attrs}>
     {items.map((p) => (
       <button
         key={p.id}
@@ -224,7 +283,8 @@ export const PaletteGrid: React.FC<{ label: string; items: PaletteChoice[]; valu
       </button>
     ))}
   </div>
-);
+  );
+};
 
 /**
  * Watermark text box used by every style: the creator handle is the placeholder, and a blank box
@@ -239,8 +299,10 @@ export function WatermarkTextField(p: {
   className?: string;
   onChange: (v: string) => void;
 }) {
+  const pick = usePick('Watermark text');
+  if (pick.hidden) return null;
   return (
-    <div className="space-y-1 min-w-0">
+    <div className="space-y-1 min-w-0" {...pick.attrs}>
       <input
         id={p.id}
         type="text"
@@ -288,6 +350,208 @@ interface SettingsCtx {
 }
 const SettingsContext = createContext<SettingsCtx | null>(null);
 
+
+// ---- Show all settings / Choose settings ------------------------------------------------------------
+// (pure part, storage and the rules of what shows: ../utils/settingsPicker.ts)
+
+export type PickAttrs = { 'data-pick-show'?: '' };
+
+interface PickCtx {
+  /** Every setting shows (the switch is on). */
+  showAll: boolean;
+  /** "Choose settings" is open: hidden switch bodies mount so their settings can be listed. */
+  collecting: boolean;
+  visible: ReadonlySet<string>;
+  picked: ReadonlySet<string>;
+  items: ReadonlyMap<string, PickItem>;
+  register: (item: Omit<PickItem, 'seq'>) => void;
+  unregister: (key: string) => void;
+}
+const PickContext = createContext<PickCtx | null>(null);
+/** The section a setting is drawn in (set by PSection). */
+const SectionPickContext = createContext<{ id: string; title: string; order: number } | null>(null);
+/** The switch a setting sits under (set by ToggleSection). */
+const PickParentContext = createContext<string | null>(null);
+
+const NO_ATTRS: PickAttrs = {};
+const SHOW_ATTRS: PickAttrs = { 'data-pick-show': '' };
+
+/**
+ * Registers one setting (by its label, inside its section) with the Style tab's picker and says
+ * whether it shows. Outside the Style tab (no SettingsHost / PSection) it always shows.
+ */
+export function usePick(label: string, skip = false): { hidden: boolean; key: string | null; attrs: PickAttrs; captions: boolean } {
+  const host = useContext(PickContext);
+  const sec = useContext(SectionPickContext);
+  const parent = useContext(PickParentContext);
+  const key = host && sec && !skip && label.trim() ? settingKey(sec.id, label) : null;
+  const register = host?.register;
+  const unregister = host?.unregister;
+  useLayoutEffect(() => {
+    if (!key || !register || !unregister || !sec) return;
+    register({ key, sectionId: sec.id, sectionTitle: sec.title, sectionOrder: sec.order, label: label.trim(), parent });
+    return () => unregister(key);
+  }, [key, parent, sec?.id, sec?.title, sec?.order, label, register, unregister]);
+  if (!host || !key || host.showAll) return { hidden: false, key, attrs: NO_ATTRS, captions: false };
+  // picked itself or its section picked whole shows straight away (before the registry has it)
+  const hidden = !(host.visible.has(key) || host.picked.has(key) || (sec ? host.picked.has(wholeSectionKey(sec.id)) : false));
+  return { hidden, key, attrs: hidden ? NO_ATTRS : SHOW_ATTRS, captions: true };
+}
+
+/** A custom control (not one of the shared ones) that can be picked by name. */
+export function PickItem(p: { label: string; children: React.ReactNode }) {
+  const pick = usePick(p.label);
+  if (pick.hidden) return null;
+  if (!pick.captions) return <>{p.children}</>;
+  return (
+    <div className="contents" {...pick.attrs}>
+      {p.children}
+    </div>
+  );
+}
+
+function usePickHost(scope: string) {
+  const [prefs, setPrefs] = useState<PickerPrefs>(() => readPickerPrefs());
+  const [chooserOpen, setChooserOpen] = useState(false);
+  const itemsRef = useRef(new Map<string, { item: PickItem; n: number }>());
+  const seqRef = useRef(0);
+  const [ver, setVer] = useState(0);
+  const update = React.useCallback((f: (p: PickerPrefs) => PickerPrefs) => {
+    setPrefs((cur) => {
+      const next = f(cur);
+      writePickerPrefs(next);
+      return next;
+    });
+  }, []);
+  const register = React.useCallback((item: Omit<PickItem, 'seq'>) => {
+    const m = itemsRef.current;
+    const had = m.get(item.key);
+    if (had) {
+      had.n++;
+      const o = had.item;
+      if (o.parent !== item.parent || o.sectionTitle !== item.sectionTitle || o.sectionOrder !== item.sectionOrder) {
+        had.item = { ...o, ...item };
+        setVer((v) => v + 1);
+      }
+      return;
+    }
+    m.set(item.key, { item: { ...item, seq: seqRef.current++ }, n: 1 });
+    setVer((v) => v + 1);
+  }, []);
+  const unregister = React.useCallback((key: string) => {
+    const m = itemsRef.current;
+    const had = m.get(key);
+    if (!had) return;
+    had.n--;
+    if (had.n <= 0) {
+      m.delete(key);
+      setVer((v) => v + 1);
+    }
+  }, []);
+  const picked = React.useMemo(() => pickedFor(prefs, scope), [prefs, scope]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const items = React.useMemo(() => new Map([...itemsRef.current].map(([k, v]) => [k, v.item])), [ver]);
+  const visible = React.useMemo(() => visibleKeys(items.values(), picked), [items, picked]);
+  const ctx = React.useMemo<PickCtx>(
+    () => ({ showAll: prefs.showAll, collecting: chooserOpen, visible, picked, items, register, unregister }),
+    [prefs.showAll, chooserOpen, visible, picked, items, register, unregister]
+  );
+  return { prefs, update, ctx, chooserOpen, setChooserOpen };
+}
+
+/** The "Show all settings" switch and the "Choose settings" button (in the Style tab's top bar). */
+function PickerBar(p: { prefs: PickerPrefs; count: number; chooserOpen: boolean; onShowAll: (v: boolean) => void; onToggleChooser: () => void }) {
+  return (
+    <div className="flex items-center gap-2" data-testid="settings-picker-bar">
+      <div className="flex-1 min-w-0">
+        <SwitchRow
+          small
+          pickSkip
+          label="Show all settings"
+          hint={p.prefs.showAll ? 'Every setting shows' : p.count ? `Only your ${p.count} picked · hidden ones still apply` : 'Nothing picked yet'}
+          checked={p.prefs.showAll}
+          onChange={p.onShowAll}
+        />
+      </div>
+      <button
+        type="button"
+        aria-expanded={p.chooserOpen}
+        aria-controls="settings-chooser"
+        onClick={p.onToggleChooser}
+        className={`shrink-0 h-10 px-2.5 rounded-md border text-[11px] ${
+          p.chooserOpen ? 'border-[var(--accent)] text-[var(--text-primary)] bg-[var(--bg-input)]' : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)]'
+        }`}
+      >
+        {p.chooserOpen ? 'Done' : 'Choose settings'}
+      </button>
+    </div>
+  );
+}
+
+function PickChip(p: { label: string; on: boolean; onToggle: () => void; strong?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={p.on}
+      onClick={p.onToggle}
+      className={`min-h-8 max-w-full px-2.5 py-1 rounded-full border text-[11px] leading-tight text-left inline-flex items-center gap-1 ${
+        p.on ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+      } ${p.strong ? 'font-semibold' : ''}`}
+    >
+      <span aria-hidden="true" className="shrink-0 w-3 text-center">{p.on ? '✓' : '+'}</span>
+      <span className="min-w-0 break-words">{p.label}</span>
+    </button>
+  );
+}
+
+/** The checklist: every setting the tab has, grouped by section; tick the ones you use. */
+function PickChooser(p: { ctx: PickCtx; showAll: boolean; onToggle: (key: string) => void; onClear: () => void; onDone: () => void }) {
+  const groups = checklistGroups(p.ctx.items.values());
+  const n = pickedCount(p.ctx.items.values(), p.ctx.picked);
+  return (
+    <div id="settings-chooser" data-testid="settings-chooser" className="order-[6] rounded-lg border border-[var(--accent)]/40 bg-[var(--bg-surface-raised)]/60 p-3 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <span className="block text-[12.5px] font-semibold text-[var(--text-primary)]">Choose the settings you use</span>
+          <span className={panelHint}>
+            {p.showAll
+              ? 'Turn off "Show all settings" to see only these.'
+              : 'Only the ticked settings show. Hidden settings keep their values and still apply to the video.'}
+          </span>
+        </div>
+        <button type="button" className={`${panelBtn} shrink-0`} onClick={p.onDone}>
+          Done
+        </button>
+      </div>
+      {!n && !p.showAll && (
+        <p className="text-[11px] text-amber-500" data-testid="settings-chooser-empty">
+          Nothing picked yet, so the settings are hidden. Tick the ones you use below.
+        </p>
+      )}
+      {groups.map((g) => (
+        <fieldset key={g.sectionId} className="space-y-1.5 min-w-0" data-pick-group={g.sectionId}>
+          <legend className="text-[10.5px] uppercase tracking-wide text-[var(--text-muted)] mb-1">{g.title}</legend>
+          <div className="flex flex-wrap gap-1.5">
+            <PickChip strong label={g.items.length ? 'Whole section' : 'Show this section'} on={p.ctx.picked.has(wholeSectionKey(g.sectionId))} onToggle={() => p.onToggle(wholeSectionKey(g.sectionId))} />
+            {g.items.map((it) => (
+              <PickChip key={it.key} label={it.label} on={p.ctx.picked.has(it.key)} onToggle={() => p.onToggle(it.key)} />
+            ))}
+          </div>
+        </fieldset>
+      ))}
+      <div className="flex items-center justify-between gap-2">
+        <span className={panelHint}>{n ? `${n} picked` : 'None picked'} · remembered on this device for every project</span>
+        {n > 0 && (
+          <button type="button" className={panelBtn} onClick={p.onClear}>
+            Clear picks
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const OPEN_KEY = 'starplaylist.settingsSections.v1';
 function readOpenMap(): Record<string, boolean> {
   try {
@@ -312,7 +576,17 @@ function writeOpen(id: string, open: boolean) {
  * Host for the organised Style tab: a search box that filters the sections below it (by title and
  * by every label inside), Expand all / Collapse all, and the flex column the sections sort into.
  */
-export function SettingsHost(p: { children: React.ReactNode; header?: React.ReactNode; testId?: string }) {
+export function SettingsHost(p: {
+  children: React.ReactNode;
+  header?: React.ReactNode;
+  testId?: string;
+  /** Which picks apply (one list per video style). */
+  scope?: string;
+}) {
+  const scope = p.scope || 'all';
+  const pickHost = usePickHost(scope);
+  const { prefs, update, ctx: pickCtx, chooserOpen, setChooserOpen } = pickHost;
+  const pickCount = pickedCount(pickCtx.items.values(), pickCtx.picked);
   const [query, setQuery] = useState('');
   const [stamp, setStamp] = useState(0);
   const [openAll, setOpenAll] = useState(true);
@@ -333,8 +607,9 @@ export function SettingsHost(p: { children: React.ReactNode; header?: React.Reac
   });
   const ctx = React.useMemo<SettingsCtx>(() => ({ query: query.trim().toLowerCase(), stamp, openAll, report }), [query, stamp, openAll, report]);
   return (
+    <PickContext.Provider value={pickCtx}>
     <SettingsContext.Provider value={ctx}>
-      <div className="flex flex-col gap-4" data-testid={p.testId ?? 'style-settings'}>
+      <div className="flex flex-col gap-4" data-testid={p.testId ?? 'style-settings'} data-pick-mode={prefs.showAll ? 'all' : 'picked'}>
         {p.header}
         <div className="order-[5] sticky top-0 z-10 -mx-4 px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] space-y-1.5" data-testid="settings-search">
           <div className="flex items-center gap-1.5">
@@ -366,10 +641,36 @@ export function SettingsHost(p: { children: React.ReactNode; header?: React.Reac
             </button>
           </div>
           {query.trim() && !anyMatch && <p className={panelHint}>No setting matches “{query.trim()}”.</p>}
+          <PickerBar
+            prefs={prefs}
+            count={pickCount}
+            chooserOpen={chooserOpen}
+            onShowAll={(v) => {
+              update((cur) => setShowAll(cur, v));
+              // turned off with nothing picked: open the checklist so the tab is never just empty
+              if (!v && pickCount === 0) setChooserOpen(true);
+            }}
+            onToggleChooser={() => setChooserOpen(!chooserOpen)}
+          />
         </div>
+        {chooserOpen && (
+          <PickChooser
+            ctx={pickCtx}
+            showAll={prefs.showAll}
+            onToggle={(key) => update((cur) => togglePicked(cur, scope, key))}
+            onClear={() => update((cur) => clearPicked(cur, scope))}
+            onDone={() => setChooserOpen(false)}
+          />
+        )}
+        {!prefs.showAll && !chooserOpen && pickCount === 0 && (
+          <p className={`order-[6] ${panelHint}`} data-testid="settings-picker-empty">
+            Only your picked settings show, and none are picked yet. Tap “Choose settings” to tick the ones you use, or turn “Show all settings” back on.
+          </p>
+        )}
         {p.children}
       </div>
     </SettingsContext.Provider>
+    </PickContext.Provider>
   );
 }
 
@@ -393,9 +694,24 @@ export function PSection(p: {
   children: React.ReactNode;
 }) {
   const ctx = useContext(SettingsContext);
+  const pickCtx = useContext(PickContext);
   const g = SETTINGS_GROUPS[p.group];
   const title = p.title ?? g.label;
   const id = `${p.group}:${title}`;
+  const sortOrder = g.order * 100 + (p.order ?? 50);
+  const secCtx = React.useMemo(() => ({ id, title, order: sortOrder }), [id, title, sortOrder]);
+  // the section itself can be picked whole ("Whole section" in the checklist)
+  const register = pickCtx?.register;
+  const unregister = pickCtx?.unregister;
+  const wholeKey = wholeSectionKey(id);
+  useLayoutEffect(() => {
+    if (!register || !unregister) return;
+    register({ key: wholeKey, sectionId: id, sectionTitle: title, sectionOrder: sortOrder, label: '*', parent: null, whole: true });
+    return () => unregister(wholeKey);
+  }, [register, unregister, wholeKey, id, title, sortOrder]);
+  const pickMode = !!pickCtx && !pickCtx.showAll;
+  const wholePicked = pickMode && pickCtx!.picked.has(wholeKey);
+  const pickShown = !pickCtx || isSectionShown(id, pickCtx.showAll, pickCtx.items.values(), pickCtx.visible, pickCtx.picked);
   const [open, setOpen] = useState(() => {
     const m = readOpenMap();
     return typeof m[id] === 'boolean' ? m[id] : p.defaultOpen ?? true;
@@ -422,14 +738,14 @@ export function PSection(p: {
   const reportRef = useRef(ctx?.report);
   reportRef.current = ctx?.report;
   useEffect(() => () => reportRef.current?.(id, null), [id]);
-  const shown = q ? matches : true;
+  const shown = (q ? matches : true) && pickShown;
   const isOpen = q ? true : open;
   const bodyId = useId();
   const showGroup = title !== g.label;
   return (
     <section
       className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)]/40"
-      style={{ order: g.order * 100 + (p.order ?? 50) }}
+      style={{ order: sortOrder }}
       hidden={!shown}
       data-testid={p.testId}
       data-section={id}
@@ -455,8 +771,8 @@ export function PSection(p: {
         </button>
         {p.action}
       </div>
-      <div id={bodyId} ref={bodyRef} hidden={!isOpen} className="px-3 pb-3 space-y-3">
-        {p.children}
+      <div id={bodyId} ref={bodyRef} hidden={!isOpen} className="px-3 pb-3 space-y-3" {...(pickMode && !wholePicked ? { 'data-pick-body': '' } : {})}>
+        <SectionPickContext.Provider value={secCtx}>{p.children}</SectionPickContext.Provider>
       </div>
     </section>
   );
@@ -513,8 +829,10 @@ export function StyleFontPicker(p: {
 }) {
   const fonts = p.userFonts ?? [];
   const cur = p.style.customFontFamily || '';
+  const pick = usePick('Font');
+  if (pick.hidden) return null;
   return (
-    <div className="space-y-1 min-w-0">
+    <div className="space-y-1 min-w-0" {...pick.attrs}>
       <label htmlFor={p.id} className="text-[11px] text-[var(--text-muted)]">
         Font
       </label>

@@ -45,7 +45,7 @@ const hueDiff = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
 // ---- the combos -----------------------------------------------------------------------------------
 
 test('rainbow: 36-48 combos with plain names covering the whole wheel and the unique extras', () => {
-  assert.equal(OP2_VERSION, 11);
+  assert.ok(OP2_VERSION >= 11);
   assert.ok(OP2_PALETTES.length >= 36 && OP2_PALETTES.length <= 48, `${OP2_PALETTES.length}`);
   const names = new Set(OP2_PALETTES.map((p) => p.label));
   for (const n of [

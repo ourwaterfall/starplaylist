@@ -175,7 +175,7 @@ test('v2 decoration swap count: lines so far, or words so far across the song', 
 });
 
 test('v2 defaults: clean letters, lower-case Coolvetica lines, Bebas Neue, fill-in, slow mirrored side symbols, gentle strobe off', () => {
-  assert.equal(OP2_VERSION, 11);
+  assert.equal(OP2_VERSION, 12);
   assert.equal(OP2_DEFAULTS.grunge, 0);
   assert.equal(OP2_DEFAULTS.lineCase, 'lower');
   assert.ok(OP2_DEFAULTS.symbolSpin <= 30 && OP2_DEFAULTS.decoSpin <= 10, 'slow spins by default');
@@ -531,7 +531,7 @@ test('symbol look settings: thickness to a hairline, paint modes, opacity, rotat
   assert.equal(c.decoPoints, 12);
   // bottom symbol: noticeably thinner by default, own colour / opacity / rotation / sideways / glow
   assert.ok(OP2_DEFAULTS.symbolWeight <= 30);
-  const s = ourplaylist2Settings({ ourplaylist2: { v: 10, symbolWeight: 0, symbolFill: 'outline', symbolColorMode: 'custom', symbolColor: '#00ff00', symbolOpacity: 50, symbolRotate: 45, symbolOffsetX: 10, symbolGlow: 20 } } as never);
+  const s = ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION, symbolWeight: 0, symbolFill: 'outline', symbolColorMode: 'custom', symbolColor: '#00ff00', symbolOpacity: 50, symbolRotate: 45, symbolOffsetX: 10, symbolGlow: 20 } } as never);
   assert.deepEqual(
     [s.symbolWeight, s.symbolFill, s.symbolColorMode, s.symbolColor, s.symbolOpacity, s.symbolRotate, s.symbolOffsetX, s.symbolGlow],
     [0, 'outline', 'custom', '#00FF00', 50, 45, 10, 20]
@@ -540,6 +540,23 @@ test('symbol look settings: thickness to a hairline, paint modes, opacity, rotat
   const [tlx, tly] = opDecoNudge('tl', 10, 10, 1000, 500);
   const [brx, bry] = opDecoNudge('br', 10, 10, 1000, 500);
   assert.deepEqual([tlx, tly, brx, bry], [50, 50, -50, -50]);
+});
+
+test('v2 v12 no glow: saves from before have the symbol / corner glow turned off, new ones keep what is picked', () => {
+  assert.equal(OP2_DEFAULTS.symbolGlow, 0);
+  assert.equal(OP2_DEFAULTS.decoGlow, 0);
+  for (const v of [1, 5, 10, 11]) {
+    const s = ourplaylist2Settings({ ourplaylist2: { v, decoGlow: 70, symbolGlow: 60, symbolOpacity: 50 } } as never);
+    assert.deepEqual([s.decoGlow, s.symbolGlow, s.symbolOpacity], [0, 0, 50], `v${v}`);
+    const m = migrateOp2({ v, decoGlow: 70, symbolGlow: 60 });
+    assert.deepEqual([m.decoGlow, m.symbolGlow, m.v], [0, 0, OP2_VERSION]);
+  }
+  // after the migration (or a new save) a glow the user turns back up stays
+  const kept = ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION, decoGlow: 40, symbolGlow: 30 } } as never);
+  assert.deepEqual([kept.decoGlow, kept.symbolGlow], [40, 30]);
+  // no save at all: off
+  const fresh = ourplaylist2Settings({} as never);
+  assert.deepEqual([fresh.decoGlow, fresh.symbolGlow], [0, 0]);
 });
 
 test('v2 v6 corners: defaults match the reference (peek, spiky burst, top-right + bottom-left), untouched saves move, picks stay', () => {

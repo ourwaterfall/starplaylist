@@ -386,7 +386,7 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   seed: number;
 }
 
-export const OP2_VERSION = 11;
+export const OP2_VERSION = 12;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -631,6 +631,13 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
     if (r.idleFlipSec === undefined || r.idleFlipSec === OP2_V10_FLIP.idleSec) r.idleFlipSec = OP2_DEFAULTS.idleFlipSec;
     if (r.blackOn === undefined || r.blackOn === OP2_V10_STROBE.on) r.blackOn = OP2_DEFAULTS.blackOn;
     if (r.blackRate === undefined || r.blackRate === OP2_V10_STROBE.rate) r.blackRate = OP2_DEFAULTS.blackRate;
+  }
+  if (v < 12) {
+    // v12 (2026-12-22, the user: "Remove the glow on the text and symbols"): the soft halo around the
+    // side / corner symbols and the bottom spinner goes off on every save made before this, whatever
+    // it was set to (crisp edges). The Glow sliders stay (default 0 %) for anyone who wants it back.
+    r.decoGlow = 0;
+    r.symbolGlow = 0;
   }
   r.v = OP2_VERSION;
   return r;

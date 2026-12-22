@@ -91,7 +91,7 @@ test('every top-level setting a renderer reads is exposed in that style\'s panel
 test('the Effects quick-switch card is gone and every style panel is built from sections', () => {
   const insp = read('src/components/LyricsInspector.tsx');
   assert.ok(!insp.includes('StyleEffectsCard'), 'the simplified Effects card is back in the Style tab');
-  assert.ok(insp.includes('<SettingsHost>'), 'Style tab is not organised in sections');
+  assert.ok(/<SettingsHost[\s>]/.test(insp), 'Style tab is not organised in sections');
   for (const f of ['Kenn', 'Natlus', 'Evx', 'Ourplaylist', 'Ourplaylist2', 'Primo', 'Riri3', 'Thunder1', 'Thunder2']) {
     const src = read(`src/components/${f}Panel.tsx`);
     assert.ok(src.includes('<PSection'), `${f}Panel has no sections`);

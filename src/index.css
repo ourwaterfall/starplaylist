@@ -517,3 +517,13 @@ input[type="range"].studio-slider::-moz-range-thumb {
     min-height: 20px;
   }
 }
+
+/*
+ * Style tab, "Show all settings" off: inside a section only the picked settings show (they carry
+ * data-pick-show), with whatever holds them (grids, a switch's open body). Hints, loose captions and
+ * custom controls that were not picked are hidden; a section picked whole has no data-pick-body.
+ * Hidden settings stay mounted, keep their values and still apply.
+ */
+[data-pick-body] :not([data-pick-show], [data-pick-show] *, :has([data-pick-show])) {
+  display: none !important;
+}

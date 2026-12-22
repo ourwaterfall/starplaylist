@@ -38,7 +38,7 @@ const byId = (id: string) => OP2_PALETTES.find((p) => p.id === id);
 // ---- the pairs ------------------------------------------------------------------------------------
 
 test('pairs: every combo is exactly two colours (a dark one and a light one), readable, no look-alikes', () => {
-  assert.equal(OP2_VERSION, 11);
+  assert.ok(OP2_VERSION >= 11);
   assert.ok(OP2_PALETTES.length >= 36 && OP2_PALETTES.length <= 48, `${OP2_PALETTES.length} pairs`);
   for (const p of OP2_PALETTES) {
     assert.deepEqual(Object.keys(p).sort(), ['bgDark', 'bgLight', 'id', 'label'], `${p.id}: only two colours`);

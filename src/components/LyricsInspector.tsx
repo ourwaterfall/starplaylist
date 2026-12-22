@@ -1278,7 +1278,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 
         {activeTab === 'style' && (
           <div className="p-4">
-          <SettingsHost>
+          <SettingsHost scope={style.animationStyle || 'kinetic-flip'}>
             {/* 0. Video Style Presets (each switches all style settings) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
