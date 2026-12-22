@@ -408,7 +408,7 @@ test('peek 2026-12-22 (the reference video): big bursts with the centre just ins
     for (const corner of ['tl', 'tr', 'bl', 'br'] as const) {
       const at = opDecoPlaceFor({ decoPlacement: 'peek', decoInset: 9, decoPeek: OP_DECO_PEEK_INSET_DEFAULT }, corner, W, H, 720, r, text);
       const d = (OP_DECO_PEEK_INSET_DEFAULT / 100) * short;
-      // in the very corner: the same distance in from both edges, a share of its reach (~70 % shows)
+      // in the very corner: the same distance in from both edges, a share of its reach (~50 % shows)
       const inset = Math.max(d, at.r * OP_DECO_REACH * OP_DECO_PEEK_SHOW_IN);
       assert.ok(Math.abs((corner.endsWith('l') ? at.x : W - at.x) - inset) < 1e-6, `${W}x${H} ${corner} x inset`);
       assert.ok(Math.abs((corner.startsWith('t') ? at.y : H - at.y) - inset) < 1e-6, `${W}x${H} ${corner} y inset`);
@@ -435,8 +435,8 @@ test('peek 2026-12-22 (the reference video): big bursts with the centre just ins
         all++;
         if (at.x + x >= 0 && at.x + x <= W && at.y + y >= 0 && at.y + y <= H) inside++;
       }
-    // the user: "the very corner and 70 % showing"
-    assert.ok(inside / all > 0.66 && inside / all < 0.74, `${W}x${H} visible share ${(inside / all).toFixed(2)}`);
+    // the user: "make it 50 % showing" (in the very corner)
+    assert.ok(inside / all > 0.46 && inside / all < 0.54, `${W}x${H} visible share ${(inside / all).toFixed(2)}`);
     // sides: just inside the left / right edge, at mid height
     assert.deepEqual(opDecoPeekCentre('ml', W, H, 5), [0.05 * short, H / 2]);
     assert.deepEqual(opDecoPeekCentre('mr', W, H, 5), [W - 0.05 * short, H / 2]);

@@ -134,8 +134,8 @@ export function opCornerIsLeft(c: OpCorner): boolean {
 
 /** Peek: default distance of the centre in from both edges, % of the short side (the reference: ~4.5 %). */
 export const OP_DECO_PEEK_INSET_DEFAULT = 4.5;
-/** Peek: the centre's distance in from both corner edges, as a share of the symbol's reach (0.58: ~70 % of it shows). */
-export const OP_DECO_PEEK_SHOW_IN = 0.58;
+/** Peek: the centre's distance in from both corner edges, as a share of the symbol's reach (0.345: ~50 % of it shows). */
+export const OP_DECO_PEEK_SHOW_IN = 0.345;
 export const OP_DECO_PEEK_INSET_MAX = 20;
 
 export interface OpDecoSettings {
@@ -435,8 +435,8 @@ export function opDecoPeekPlace(corner: OpCorner, W: number, H: number, insetPct
   const short = Math.max(1, Math.min(W, H));
   const side = corner === 'ml' || corner === 'mr';
   const d = Math.min(short / 2, (Math.max(0, insetPct) / 100) * short);
-  // 2026-12-22 (the user: "the very corner and 70 % showing"): the centre sits in the corner itself,
-  // the same distance in from both edges, OP_DECO_PEEK_SHOW_IN of the symbol's reach - so about 70 %
+  // 2026-12-22 (the user: "the very corner", then "make it 50 % showing"): the centre sits in the corner itself,
+  // the same distance in from both edges, OP_DECO_PEEK_SHOW_IN of the symbol's reach - so about half
   // of it is in the frame and the rest runs off the two edges. Bigger symbol, further in; the reach
   // never passes the middle of the short side (two corners never meet).
   const k = OP_DECO_PEEK_SHOW_IN;
