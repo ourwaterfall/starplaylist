@@ -14,6 +14,7 @@ import type { ApiKeyProvider, SongProviderPrefs } from '../songProviders';
 import { runImportPipeline } from '../importPipeline';
 import { classifyMediaFile } from '../uploadMedia';
 import { applyStyle, copySettings } from '../settingsCopy';
+import { ByteBudget } from './byteBudget';
 import { BatchQueue, type BatchPersist, type BatchRunner, type FileStore } from './batchQueue';
 import { PermanentBatchError, statusForStep, type BatchItem, type PersistedBatch } from './queueModel';
 
@@ -108,7 +109,11 @@ const lsPersist: BatchPersist = {
       localStorage.setItem(LS_KEY, JSON.stringify(state));
     } catch {
       // thumbnails make the saved queue too big for a full localStorage: save without them
-      localStorage.setItem(LS_KEY, JSON.stringify({ ...state, items: state.items.map(({ thumb: _t, ...i }) => i) }));
+      try {
+        localStorage.setItem(LS_KEY, JSON.stringify({ ...state, items: state.items.map(({ thumb: _t, ...i }) => i) }));
+      } catch {
+        /* storage full: the queue still runs, it just won't survive a reload */
+      }
     }
   },
 };
@@ -151,7 +156,7 @@ function isPhone(): boolean {
   return /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (typeof mem === 'number' && mem <= 4);
 }
 
-const decodeSlots = new Slots(isPhone() ? 1 : 2);
+const decodeSlots = new ByteBudget(isPhone() ? 160 * 1024 * 1024 : 600 * 1024 * 1024, 4);
 
 let handlers: BatchAppHandlers | null = null;
 
@@ -162,7 +167,7 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
   const check = classifyMediaFile(file);
   if (!check.ok) throw new PermanentBatchError(check.error || 'Unsupported file. Use MP3, WAV, M4A, OGG, FLAC, MP4, MOV or WEBM.');
   ctx.report({ status: 'extracting', stage: 'Waiting for a free slot to read the audio', progress: 1 });
-  const release = await decodeSlots.acquire(ctx.signal);
+  const release = await decodeSlots.acquire(file.size, ctx.signal);
   try {
     const d = h.defaults();
     const res = await runImportPipeline(
@@ -277,14 +282,20 @@ export function videoThumbnail(file: File, widthPx = 120): Promise<string | null
   });
 }
 
+// Phones only have a handful of video decoders: making 50 thumbnails at once starved the songs
+// being worked on. Thumbnails are made one at a time, after the work has started.
+let thumbChain: Promise<void> = Promise.resolve();
+
 /** Adds files to the queue, with a video's thumbnail filled in shortly after. */
 export async function addFilesToBatch(files: File[], options: Parameters<BatchQueue['add']>[1]): Promise<BatchItem[]> {
   const q = batchQueue();
   const added = await q.add(files, options);
   added.forEach((it, k) => {
     if (it.kind !== 'video') return;
-    void videoThumbnail(files[k]).then((thumb) => {
-      if (thumb) q.patchDisplay(it.id, { thumb });
+    thumbChain = thumbChain.then(async () => {
+      if (!q.get(it.id)) return;
+      const thumb = await videoThumbnail(files[k]);
+      if (thumb && q.get(it.id)) q.patchDisplay(it.id, { thumb });
     });
   });
   return added;
