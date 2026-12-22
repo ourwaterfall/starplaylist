@@ -31,7 +31,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       <PSection group="colours" testId="op2-colours">
         <PaletteGrid
           label="ourplaylist v2 palette"
-          items={[...OP2_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.bgDark, b: p.bgLight })), { id: 'custom', label: 'Custom', a: cur.bgDark, b: cur.bgLight }]}
+          items={[...OP2_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.bgDark, b: p.bgLight, c: p.bgMid })), { id: 'custom', label: 'Custom', a: cur.bgDark, b: cur.bgLight, c: cur.bgMid }]}
           value={s.palette}
           onPick={(id) => set({ palette: id })}
         />
@@ -40,12 +40,15 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           <PColor label="Light background" value={cur.bgLight} onChange={(v) => setColour({ bgLight: v })} />
           <PColor label="Text on dark" value={cur.textOnDark} onChange={(v) => setColour({ textOnDark: v })} />
           <PColor label="Text on light" value={cur.textOnLight} onChange={(v) => setColour({ textOnLight: v })} />
+          <PColor label="Mid background" value={cur.bgMid} onChange={(v) => setColour({ bgMid: v })} />
+          <PColor label="Text on mid" value={cur.textOnMid} onChange={(v) => setColour({ textOnMid: v })} />
         </div>
+        <PToggle label="Mid tone in the swaps (dark → light → dark → mid)" checked={s.toneCycle} onChange={(v) => set({ toneCycle: v })} />
         <PToggle label="Swap colours on every word / syllable" checked={s.flipOnWords} onChange={(v) => set({ flipOnWords: v })} />
         <PAdvanced>
           <div className="grid grid-cols-2 gap-3">
             <PSlider label="Beat swaps every" value={s.idleFlipSec} min={0} max={3} step={0.05} digits={2} unit=" s" onChange={(v) => set({ idleFlipSec: v })} />
-            <PSlider label="Light colour flicker" value={s.flicker} min={0} max={300} unit="%" onChange={(v) => set({ flicker: v })} />
+            <PSlider label="Flicker to the mid tone" value={s.flicker} min={0} max={300} unit="%" onChange={(v) => set({ flicker: v })} />
           </div>
         </PAdvanced>
         <PToggle label="First word on the dark colour" checked={s.startDark} onChange={(v) => set({ startDark: v })} />

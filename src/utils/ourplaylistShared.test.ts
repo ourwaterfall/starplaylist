@@ -174,7 +174,7 @@ test('v2 decoration swap count: lines so far, or words so far across the song', 
 });
 
 test('v2 defaults: clean letters, lower-case Coolvetica lines, Bebas Neue, fill-in, slow mirrored side symbols, 30 % dark strobe', () => {
-  assert.equal(OP2_VERSION, 7);
+  assert.equal(OP2_VERSION, 8);
   assert.equal(OP2_DEFAULTS.grunge, 0);
   assert.equal(OP2_DEFAULTS.lineCase, 'lower');
   assert.ok(OP2_DEFAULTS.symbolSpin <= 30 && OP2_DEFAULTS.decoSpin <= 10, 'slow spins by default');
@@ -186,8 +186,8 @@ test('v2 defaults: clean letters, lower-case Coolvetica lines, Bebas Neue, fill-
   assert.equal(OP2_DEFAULTS.blackIntensity, 30);
   assert.equal(OP2_DEFAULTS.fillOn, true);
   assert.equal(OP2_DEFAULTS.decoOn, true);
-  assert.ok(OP2_PALETTES.length >= 40);
-  assert.ok(OP2_PALETTES.some((p) => p.id === 'grey-black'), 'the light grey / black look');
+  assert.ok(OP2_PALETTES.length >= 55);
+  assert.ok(OP2_PALETTES.some((p) => p.id === 'charcoal-mist'), 'the charcoal / mist / slate reference look');
   assert.equal(new Set(OP2_PALETTES.map((p) => p.id)).size, OP2_PALETTES.length);
 });
 
