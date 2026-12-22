@@ -26,11 +26,14 @@ import {
   buildOp2Plan,
   op2Colors,
   op2EndFade,
-  op2Flicker,
+  op2ToneDip,
+  op2DipColor,
+  op2DipFactors,
   op2Hash,
   op2BlackAlpha,
   op2DecoIndex,
-  op2IsLight,
+  op2ToneAt,
+  op2ToneColors,
   op2LastLineAt,
   op2LineAt,
   op2StarAngle,
@@ -125,12 +128,6 @@ function shown(text: string, mode: Parameters<typeof applyTextCase>[1], style: L
 function hexRgb(h: string): [number, number, number] {
   const v = parseInt(h.slice(1), 16);
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
-}
-
-function scaled(h: string, k: number): string {
-  const [r, g, b] = hexRgb(h);
-  const f = (x: number) => Math.max(0, Math.min(255, Math.round(x * k)));
-  return `rgb(${f(r)},${f(g)},${f(b)})`;
 }
 
 // ---- grunge texture ----------------------------------------------------------------------------------
@@ -290,17 +287,22 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const plan = ourplaylist2Plan(input.lyrics, s, dur, { mode: fs.mode, sym: finisherText(fs), keepMark: fs.keepMark === true });
   const u = op2Unit(W, H);
   const k = u / 720;
-  const light = op2IsLight(plan, t, s.startDark);
+  // v8: three tones (dark / light / mid), text in the family's other end; the whole frame dips
+  // toward the mid tone on the flicker (the references dim background, text and star together)
+  const tone = op2ToneAt(plan, t, s.startDark, s.toneCycle);
+  const light = tone !== 'dark';
+  const dipF = op2DipFactors(col, op2ToneDip(tone, t, s.flicker));
+  const toned = op2ToneColors(col, tone);
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
   ctx.filter = 'none';
-  const bg = light ? scaled(col.bgLight, op2Flicker(t, s.flicker)) : col.bgDark;
+  const bg = op2DipColor(toned.bg, dipF);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
-  const ink = light ? col.textOnLight : col.textOnDark;
+  const ink = op2DipColor(toned.ink, dipF);
 
   const line = op2LineAt(plan, t);
   // the symbols keep clear of the whole line's text box (the line on screen, else the last / first
@@ -324,8 +326,9 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   }
   if (line) drawLine(ctx, W, H, u, k, t, line, s, style, ink, light, keepOff);
 
-  if (s.symbol) drawStar(ctx, W, H, u, t, s, col.textOnDark, col.textOnLight);
-  if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? s.decoColor : ink, decoIdx, 1, bg, avoid);
+  // the star in the text colour, solid (references: light on the dark frames, dark on the light / mid ones)
+  if (s.symbol) drawStar(ctx, W, H, u, t, s, ink, ink);
+  if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid);
   if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
 
   // dark strobe (bursts on new lines / big words, or continuous): flashing dark over everything
@@ -606,7 +609,6 @@ function drawStar(ctx: CanvasRenderingContext2D, W: number, H: number, u: number
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, cx, cy);
   ctx.rotate(op2StarAngle(t, s.symbolSpin));
-  // the bright colour with a dark outline: filled on the dark background, an outlined star on the light one
   drawOpSymbol(ctx, s.symbolShape, r, { color: fill, outline, outlineWidth: Math.max(1, Math.min(r * 0.26, u * 0.012)), points: s.symbolPoints });
   ctx.restore();
 }

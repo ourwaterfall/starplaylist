@@ -202,6 +202,8 @@ export interface PaletteChoice {
   /** The two swatch colours (dark, light). */
   a: string;
   b: string;
+  /** Optional third swatch (a tonal trio's mid tone). */
+  c?: string;
 }
 
 /** A scrollable grid of named two-colour palettes (radio group). */
@@ -222,6 +224,7 @@ export const PaletteGrid: React.FC<{ label: string; items: PaletteChoice[]; valu
         <span className="flex shrink-0 rounded overflow-hidden border border-white/10" aria-hidden="true">
           <span className="w-3.5 h-5" style={{ background: p.a }} />
           <span className="w-3.5 h-5" style={{ background: p.b }} />
+          {p.c ? <span className="w-3.5 h-5" style={{ background: p.c }} /> : null}
         </span>
         <span className="truncate">{p.label}</span>
       </button>
