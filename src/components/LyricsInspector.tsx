@@ -287,6 +287,14 @@ interface LyricsInspectorProps {
   aiResyncStage?: string;
   /** 0..1 while AI Resync runs. */
   aiResyncProgress?: number;
+  /** Improve sync: every model times the whole song, votes, close-up pass, polish (~3x a normal sync). One undo step. */
+  onImproveSync?: () => void;
+  improveBusy?: boolean;
+  improveStage?: string;
+  /** 0..1 while Improve sync runs. */
+  improveProgress?: number;
+  /** Result of the last Improve sync of this project (confidence before → after, ...). */
+  improveSummary?: string;
   /** Lock / unlock a line so AI Resync keeps it exactly. */
   onToggleLineLock?: (id: string) => void;
   /** "AI: find song + sync" agent: what it found for this project, and whether it is running. */
@@ -361,6 +369,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   aiResyncBusy = false,
   aiResyncStage = '',
   aiResyncProgress = 0,
+  onImproveSync,
+  improveBusy = false,
+  improveStage = '',
+  improveProgress = 0,
+  improveSummary = '',
   onToggleLineLock,
   songMatch = null,
   songAgentBusy = false,
@@ -973,6 +986,37 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 )}
               </div>
             </div>
+
+            {onImproveSync && (
+              <div className="mb-3">
+                <button
+                  type="button"
+                  disabled={improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
+                  onClick={() => onImproveSync()}
+                  title="Improve sync: every timing model listens to the whole song (about 3x the work of a normal sync), they vote on each word, sections that run early or late are corrected, each line gets a close-up pass, then a final polish. Words and lines are never added or removed; locked lines stay exactly. One undo step."
+                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-[13px] font-semibold rounded-xl bg-[var(--accent)] text-white hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Sparkles className={`w-4 h-4 ${improveBusy ? 'animate-pulse' : ''}`} />
+                  {improveBusy ? 'Improving sync…' : 'Improve sync'}
+                </button>
+                {improveBusy ? (
+                  <div role="status" aria-live="polite" className="ui-fade mt-2 rounded-xl border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[var(--accent-soft)] px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-[var(--text-primary)]">
+                      <span className="truncate">{improveStage || 'Improve sync…'}</span>
+                      <span className="font-mono-time text-[11px] text-[var(--text-muted)] shrink-0">{Math.round(improveProgress * 100)}%</span>
+                    </div>
+                    <div className="mt-2 h-1 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] overflow-hidden" aria-hidden="true">
+                      <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-500 ease-out" style={{ width: `${Math.max(4, Math.round(improveProgress * 100))}%` }} />
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">Locked lines stay as they are. Undo puts everything back in one step.</p>
+                  </div>
+                ) : improveSummary ? (
+                  <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">Last Improve sync: {improveSummary}</p>
+                ) : (
+                  <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">Words early, late or held too long? Improve sync re-times every word with every model and keeps what they agree on.</p>
+                )}
+              </div>
+            )}
 
             {aiResyncBusy && (
               <div role="status" aria-live="polite" className="ui-fade mb-3 rounded-xl border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[var(--accent-soft)] px-3 py-2.5">

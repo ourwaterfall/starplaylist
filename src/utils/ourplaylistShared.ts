@@ -104,6 +104,13 @@ export type OpDecoMode = 'stay' | 'switch';
 export type OpDecoPair = 'tlbr' | 'trbl' | 'all' | 'sides' | 'top' | 'bottom';
 export const OP_DECO_PAIRS: readonly OpDecoPair[] = ['tlbr', 'trbl', 'all', 'sides', 'top', 'bottom'];
 export type OpDecoSwitchOn = 'line' | 'word';
+/**
+ * 'bleed' (ourplaylist v2 default, 2026-12-22 request): each symbol's centre sits ON the frame corner
+ * (sides: on the left / right edge), so it is cut by the frame edge and spins around that point -
+ * only the inner part shows. 'inset' = the older look, the whole symbol inside the frame.
+ */
+export type OpDecoPlacement = 'bleed' | 'inset';
+export const OP_DECO_PLACEMENTS: readonly OpDecoPlacement[] = ['bleed', 'inset'];
 /** 'ink' follows the text colour (so it swaps with the background on v2); 'custom' = decoColor. */
 export type OpColorMode = 'ink' | 'custom';
 export type OpCorner = 'tl' | 'tr' | 'bl' | 'br' | 'ml' | 'mr';
@@ -119,6 +126,8 @@ export interface OpDecoSettings {
   decoMode: OpDecoMode;
   decoPair: OpDecoPair;
   decoSwitchOn: OpDecoSwitchOn;
+  /** Corner bleed (centre on the frame corner, half cropped) or inset (whole symbol inside). */
+  decoPlacement: OpDecoPlacement;
   /** Size, 100 = 5.5 % of the layout unit (outer radius). */
   decoSize: number;
   /** Distance of the shape's centre from the frame edges, % of the layout unit. */
@@ -141,6 +150,7 @@ export const OP_DECO_DEFAULTS: OpDecoSettings = {
   decoMode: 'switch',
   decoPair: 'tlbr',
   decoSwitchOn: 'line',
+  decoPlacement: 'inset',
   decoSize: 100,
   decoInset: 9,
   decoSpin: 30,
@@ -166,6 +176,7 @@ export function sanitizeDeco(r: Record<string, unknown>, D: OpDecoSettings = OP_
     decoMode: pick(r.decoMode, ['stay', 'switch'] as const, D.decoMode),
     decoPair: pick(r.decoPair, OP_DECO_PAIRS, D.decoPair),
     decoSwitchOn: pick(r.decoSwitchOn, ['line', 'word'] as const, D.decoSwitchOn),
+    decoPlacement: pick(r.decoPlacement, OP_DECO_PLACEMENTS, D.decoPlacement),
     decoSize: num(r.decoSize, 30, OP_SYMBOL_MAX_SIZE, D.decoSize),
     decoInset: num(r.decoInset, 3, 30, D.decoInset),
     decoSpin: num(r.decoSpin, -360, 360, D.decoSpin),
@@ -278,6 +289,70 @@ export function opDecoPlace(
   }
   const [x, y] = opDecoCentre(corner, W, H, u, insetPct, best);
   return { x, y, r: best };
+}
+
+/** Outer radius of a bleed symbol at size 100 %, share of the frame's short side (a quarter shows). */
+export const OP_DECO_BLEED_R = 0.14;
+/** A bleed symbol never reaches further than this share of the short side from its corner. */
+export const OP_DECO_BLEED_MAX_REACH = 0.42;
+
+/** The point a bleed symbol spins around: the frame corner itself (sides: the middle of the edge). */
+export function opDecoBleedCentre(corner: OpCorner, W: number, H: number): [number, number] {
+  const x = opCornerIsLeft(corner) ? 0 : W;
+  const y = corner === 'ml' || corner === 'mr' ? H / 2 : corner === 'tl' || corner === 'tr' ? 0 : H;
+  return [x, y];
+}
+
+/**
+ * Corner bleed placement: the centre is the frame corner, so the symbol is cropped by both edges
+ * and spins around the corner point. Its radius is `r` (from opDecoRadius), capped so it never
+ * reaches the middle of the frame, and shrunk only when its visible part would touch the lyric
+ * text box `avoid` (with a small gap); below the smallest size it is hidden (r = 0) rather than
+ * drawn over the words. Same on 16:9, 9:16, 4:3 and 1:1.
+ */
+export function opDecoBleedPlace(corner: OpCorner, W: number, H: number, r: number, avoid?: OpRect | null): { x: number; y: number; r: number } {
+  const short = Math.max(1, Math.min(W, H));
+  const [x, y] = opDecoBleedCentre(corner, W, H);
+  const side = corner === 'ml' || corner === 'mr';
+  const maxReach = Math.min(OP_DECO_BLEED_MAX_REACH * short, side ? Math.min(W / 2, H / 3) : Math.min(W, H) / 2);
+  let best = Math.max(0, Math.min(r, maxReach / OP_DECO_REACH));
+  if (avoid) {
+    const gap = OP_DECO_EDGE * short * 0.5;
+    const clear = (rr: number) => !circleHitsRect(x, y, rr * OP_DECO_REACH + gap, avoid);
+    if (!clear(best)) {
+      const minR = Math.min(best, OP_DECO_MIN_R * short * 2);
+      if (!clear(minR)) best = 0;
+      else {
+        let lo = minR;
+        let hi = best;
+        for (let k = 0; k < 24; k++) {
+          const mid = (lo + hi) / 2;
+          if (clear(mid)) lo = mid;
+          else hi = mid;
+        }
+        best = lo;
+      }
+    }
+  }
+  return { x, y, r: best };
+}
+
+/** Nominal outer radius of a side / corner symbol before placement (layout unit `u` for inset). */
+export function opDecoRadius(d: Pick<OpDecoSettings, 'decoPlacement' | 'decoSize'>, W: number, H: number, u: number, insetR = 0.055): number {
+  return d.decoPlacement === 'bleed' ? OP_DECO_BLEED_R * Math.min(W, H) * (d.decoSize / 100) : insetR * u * (d.decoSize / 100);
+}
+
+/** Where a symbol goes for its placement mode (bleed: on the corner; inset: opDecoPlace). */
+export function opDecoPlaceFor(
+  d: Pick<OpDecoSettings, 'decoPlacement' | 'decoInset'>,
+  corner: OpCorner,
+  W: number,
+  H: number,
+  u: number,
+  r: number,
+  avoid?: OpRect | null
+): { x: number; y: number; r: number } {
+  return d.decoPlacement === 'bleed' ? opDecoBleedPlace(corner, W, H, r, avoid) : opDecoPlace(corner, W, H, u, d.decoInset, r, avoid);
 }
 
 /**

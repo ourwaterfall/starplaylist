@@ -760,6 +760,11 @@ async function geminiWordSync(params: {
   lines: Array<{ text: string; section?: string; start?: number; end?: number }>;
   durationSec: number;
   quality: 'fast' | 'precise';
+  /** Improve sync: other audio windows than the default 60 s / 6 s chunks (a second, independent pass). */
+  chunkSec?: number;
+  overlapSec?: number;
+  /** Close-up line pass after the whole-song pass (default on for 'precise'). */
+  closeUp?: boolean;
   onProgress?: (info: {
     done: number;
     total: number;
@@ -786,7 +791,7 @@ async function geminiWordSync(params: {
   });
 
   const wav = mimeType === 'audio/wav' ? parseWavHeader(new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength)) : null;
-  const plans = wav && quality === 'precise' ? planAudioChunks(durationSec, 60, 6) : [{ index: 0, startSec: 0, endSec: durationSec }];
+  const plans = wav && quality === 'precise' ? planAudioChunks(durationSec, params.chunkSec ?? 60, params.overlapSec ?? 6) : [{ index: 0, startSec: 0, endSec: durationSec }];
   const chunked = plans.length > 1;
 
   const runChunk = async (plan: ChunkPlan): Promise<IndexedWordTime[]> => {
@@ -898,7 +903,7 @@ async function geminiWordSync(params: {
   const { lines: repaired, report } = applyIndexedWordTimes(fallbackLines, times, durationSec);
   let outLines: WindowLine[] = repaired.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words }));
   let refinedLines = 0;
-  if (wav && quality === 'precise') {
+  if (wav && quality === 'precise' && params.closeUp !== false) {
     try {
       const r = await geminiLineWindowPass({ audio, lines: outLines, durationSec });
       outLines = r.lines;
@@ -910,6 +915,8 @@ async function geminiWordSync(params: {
   return {
     lines: outLines.map((l, i) => ({ text: l.text, ...(repaired[i]?.section ? { section: repaired[i].section } : {}), start: l.start, end: l.end, words: l.words })),
     syncMeta: { repair: report, evenlySpaced: repaired.map((l) => l.evenlySpaced), wordsTimedByModel: found, totalWords: tokens.length, chunks: plans.length, closeUpLines: refinedLines, engine: 'v3' },
+    /** Per word (all lines, in order): true when the model itself timed it (not filled in). */
+    timed: times.map((t) => Boolean(t)),
   };
 }
 
@@ -920,12 +927,22 @@ const LINE_WINDOW_SCHEMA = WORD_SYNC_SCHEMA;
  * whose answer fails keeps its first-pass times). Bounded: 4 calls in flight, 18 s per call, 45 s
  * in total (so a unary request stays under proxy timeouts), at most 80 lines; whatever is not done in time keeps the first pass.
  */
-async function geminiLineWindowPass(params: { audio: Buffer; lines: WindowLine[]; durationSec: number }): Promise<{ lines: WindowLine[]; refinedLines: number }> {
+async function geminiLineWindowPass(params: {
+  audio: Buffer;
+  lines: WindowLine[];
+  durationSec: number;
+  padSec?: number;
+  maxLines?: number;
+  budgetMs?: number;
+  skip?: Set<number>;
+}): Promise<{ lines: WindowLine[]; refinedLines: number; answeredLines: number[] }> {
   const { audio, lines, durationSec } = params;
   const bytes = new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength);
-  const windows = planLineWindows(lines, durationSec).slice(0, 80);
+  const windows = planLineWindows(lines, durationSec, params.padSec ?? 0.8)
+    .filter((w) => !params.skip?.has(w.line))
+    .slice(0, params.maxLines ?? 80);
   const answers = new Map<number, Array<{ start: number; end: number } | null>>();
-  const deadline = Date.now() + 45_000;
+  const deadline = Date.now() + (params.budgetMs ?? 45_000);
   const runOne = async (win: (typeof windows)[number]) => {
     const line = lines[win.line];
     const numbered = line.words.map((w, k) => `${k}: ${w.text}`).join('\n');
@@ -973,7 +990,7 @@ async function geminiLineWindowPass(params: { audio: Buffer; lines: WindowLine[]
       )
     );
   }
-  return mergeWindowTimes(lines, answers);
+  return { ...mergeWindowTimes(lines, answers), answeredLines: Array.from(answers.keys()).sort((a, b) => a - b) };
 }
 
 /**
@@ -3173,6 +3190,130 @@ function buildAiResyncPrompt(params: {
     .filter((x) => x !== '')
     .join('\n');
 }
+
+// ---------------------------------------------------------------------------------------------
+// Improve sync (2026-12-22): ~3x the work of a normal sync. Stage "gather" runs every timing source
+// the server has a key for, side by side - Groq Whisper large-v3, WhisperX, Gemini Transcribe 1 and
+// two independent Gemini word passes on different audio windows - and returns each as a candidate
+// (words + times). Stage "closeup" re-times every line on a short window around where the
+// candidates agree it is sung. The client (src/utils/improveSync.ts) votes, removes systematic
+// offsets, fills and polishes. A missing key or a failed source is skipped and reported; nothing
+// here changes the user's lyrics.
+// ---------------------------------------------------------------------------------------------
+type ImproveSource = { source: string; words: Array<{ text: string; start: number; end: number }> };
+
+function readImproveLines(raw: unknown): Array<{ text: string; start: number; end: number; locked: boolean; words: Array<{ text: string; start: number; end: number }> }> {
+  try {
+    const lj = JSON.parse(String(raw || '[]')) as Array<Record<string, unknown>>;
+    if (!Array.isArray(lj)) return [];
+    return lj
+      .filter((l) => l && typeof l.text === 'string' && String(l.text).trim())
+      .slice(0, 400)
+      .map((l) => ({
+        text: String(l.text).trim().slice(0, 300),
+        start: Number(l.start) || 0,
+        end: Number(l.end) || 0,
+        locked: l.locked === true,
+        words: Array.isArray(l.words)
+          ? (l.words as Array<Record<string, unknown>>)
+              .slice(0, 80)
+              .map((w) => ({ text: String(w?.text || ''), start: Number(w?.start), end: Number(w?.end) }))
+              .filter((w) => w.text && Number.isFinite(w.start) && Number.isFinite(w.end))
+          : [],
+      }));
+  } catch {
+    return [];
+  }
+}
+
+const cleanWords = (ws: Array<{ text: string; start: number; end: number }>) =>
+  ws.filter((w) => w && typeof w.text === 'string' && w.text.trim() && Number.isFinite(w.start) && Number.isFinite(w.end)).map((w) => ({ text: w.text.trim(), start: w.start, end: Math.max(w.end, w.start + 0.04) }));
+
+app.post('/api/improve-sync', upload.single('audio'), async (req, res) => {
+  try {
+    const file = req.file;
+    if (!file || !file.buffer) {
+      res.status(400).json({ error: 'Attach the track audio for Improve sync.' });
+      return;
+    }
+    const stage = String(req.body.stage || 'gather') === 'closeup' ? 'closeup' : 'gather';
+    const durationSec = Math.max(1, Math.min(7200, Number(req.body.durationSec) || 180));
+    const fileName = String(req.body.fileName || file.originalname || 'track').slice(0, 200);
+    const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
+    const lines = readImproveLines(req.body.linesJson);
+    if (!lines.length) {
+      res.status(400).json({ error: 'There are no lyrics to improve.' });
+      return;
+    }
+    const candidates: ImproveSource[] = [];
+    const skipped: Array<{ source: string; reason: string }> = [];
+
+    if (stage === 'closeup') {
+      if (!process.env.GEMINI_API_KEY) {
+        res.json({ candidates, skipped: [{ source: 'gemini-closeup', reason: 'GEMINI_API_KEY is not configured on the server.' }] });
+        return;
+      }
+      const windowLines: WindowLine[] = lines.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words }));
+      const skip = new Set<number>(lines.map((l, i) => (l.locked || !l.words.length ? i : -1)).filter((i) => i >= 0));
+      const r = await geminiLineWindowPass({ audio: file.buffer, lines: windowLines, durationSec, padSec: 1.2, maxLines: 120, budgetMs: 70_000, skip });
+      const words = r.answeredLines.flatMap((i) => r.lines[i].words);
+      if (words.length) candidates.push({ source: 'gemini-closeup', words: cleanWords(words) });
+      else skipped.push({ source: 'gemini-closeup', reason: 'no line answer passed the checks' });
+      res.json({ candidates, skipped, closeUpLines: r.answeredLines.length });
+      return;
+    }
+
+    const uid = await optionalUid(req);
+    const titleHint = String(req.body.titleHint || '').trim().slice(0, 160);
+    const artistHint = String(req.body.artistHint || '').trim().slice(0, 160);
+    const officialLyrics = lines.map((l) => l.text).join('\n');
+    const jobs: Array<Promise<void>> = [];
+    const add = (source: string, words: Array<{ text: string; start: number; end: number }> | null | undefined, reason = 'no words') => {
+      const w = cleanWords(words || []);
+      if (w.length) candidates.push({ source, words: w });
+      else skipped.push({ source, reason });
+    };
+    for (const model of ['groq-whisper', 'whisperx', 'gemini-transcribe-1'] as const) {
+      jobs.push(
+        (async () => {
+          const r = await runTimed(
+            runPickedTranscription({ model, uid, audio: file.buffer, mimeType, fileName, title: titleHint, artist: artistHint, officialLyrics, language: '', onStage: () => undefined }),
+            80_000,
+            { error: 'timed out' } as Awaited<ReturnType<typeof runPickedTranscription>>
+          );
+          if (!r) skipped.push({ source: model, reason: 'not available' });
+          else if ('error' in r) skipped.push({ source: model, reason: r.error.replace(/ — using the default Gemini transcription instead\.?/, '') });
+          else add(model, r.transcript.words);
+        })()
+      );
+    }
+    if (process.env.GEMINI_API_KEY) {
+      const sheet = lines.map((l) => ({ text: l.text, start: l.start, end: l.end }));
+      const flat = (r: Awaited<ReturnType<typeof geminiWordSync>>) => (r ? r.lines.flatMap((l) => l.words).filter((_, k) => r.timed[k]) : []);
+      for (const [source, chunkSec, overlapSec] of [
+        ['gemini-words', 60, 6],
+        ['gemini-words-b', 30, 4],
+      ] as const) {
+        jobs.push(
+          (async () => {
+            try {
+              const r = await runTimed(geminiWordSync({ audio: file.buffer, mimeType, lines: sheet, durationSec, quality: 'precise', chunkSec, overlapSec, closeUp: false }), 85_000, null);
+              add(source, flat(r), r ? 'no words' : 'timed out');
+            } catch (err) {
+              skipped.push({ source, reason: err instanceof Error ? err.message.slice(0, 160) : 'failed' });
+            }
+          })()
+        );
+      }
+    } else skipped.push({ source: 'gemini-words', reason: 'GEMINI_API_KEY is not configured on the server.' });
+    await Promise.all(jobs);
+    res.json({ candidates, skipped });
+  } catch (err) {
+    const { status, message } = getReadableApiError(err);
+    console.error('Improve sync API error:', message);
+    res.status(status).json({ error: message });
+  }
+});
 
 app.post('/api/ai-resync', upload.single('audio'), async (req, res) => {
   try {

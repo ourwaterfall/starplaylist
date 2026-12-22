@@ -291,6 +291,8 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   // v3: slow, mirrored side symbols (the left one turns right, the right one turns left)
   decoSpin: 8,
   decoMirror: true,
+  // 2026-12-22: the symbols sit ON the frame corners, half cropped, spinning around the corner point
+  decoPlacement: 'bleed',
 };
 
 /** Defaults that were too fast before v3 (the user: "way too fast"). */
