@@ -1,0 +1,311 @@
+/**
+ * Switchable lyrics-transcription models → one common word-timing format (pure; tested with
+ * mocked HTTP replies). Whatever model writes down the sung words, its words + times are then
+ * cut into the official song's lines and corrected with the official words
+ * (songIdentify.mergeOfficialIntoTimedLines: official words, heard timings, only what is sung).
+ *
+ *   gemini               the current Gemini transcription + word sync (default, unchanged)
+ *   gemini-transcribe-1  Interactions API, verbatim mode, word timestamps, custom vocabulary
+ *   groq-whisper         Groq whisper-large-v3, verbose_json, word + segment timestamps
+ *   whisperx             Replicate victor-upmeet/whisperx, align_output (forced alignment)
+ */
+import { alignWords } from './songIdentify.ts';
+import { lyricWords } from './songVerify.ts';
+import { stripSectionHeaders } from './songProviders.ts';
+
+export interface ModelWord {
+  text: string;
+  start: number;
+  end: number;
+  /** 0..1 when the model gives one. */
+  confidence?: number;
+}
+
+export interface ModelSegment {
+  text: string;
+  start: number;
+  end: number;
+}
+
+export interface ModelTranscript {
+  model: string;
+  text: string;
+  words: ModelWord[];
+  segments: ModelSegment[];
+  language?: string;
+}
+
+export interface TimedLine {
+  text: string;
+  start: number;
+  end: number;
+  words: Array<{ text: string; start: number; end: number }>;
+}
+
+const r3 = (n: number) => Number(n.toFixed(3));
+
+/** "1.500s" / "1.5" / 1.5 / {seconds, nanos} → seconds. */
+export function parseOffset(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'string') {
+    const m = /^\s*(-?\d+(?:\.\d+)?)\s*s?\s*$/.exec(v);
+    return m ? Number(m[1]) : null;
+  }
+  if (v && typeof v === 'object') {
+    const o = v as { seconds?: unknown; nanos?: unknown };
+    const s = Number(o.seconds || 0);
+    const n = Number(o.nanos || 0);
+    return Number.isFinite(s) && Number.isFinite(n) ? s + n / 1e9 : null;
+  }
+  return null;
+}
+
+/** Words with missing times get them from their neighbours (WhisperX leaves numbers untimed). */
+export function fillMissingTimes(words: Array<{ text: string; start: number | null; end: number | null; confidence?: number }>): ModelWord[] {
+  const out: ModelWord[] = [];
+  const n = words.length;
+  for (let i = 0; i < n; i++) {
+    const w = words[i];
+    let start = w.start;
+    let end = w.end;
+    if (start === null) {
+      const prev = out[out.length - 1];
+      start = prev ? prev.end : 0;
+    }
+    if (end === null) {
+      let next: number | null = null;
+      for (let k = i + 1; k < n; k++) if (words[k].start !== null) {
+        next = words[k].start;
+        break;
+      }
+      end = next !== null && next > start ? next : start + 0.25;
+    }
+    out.push({ text: w.text, start: r3(start), end: r3(Math.max(start, end)), ...(w.confidence !== undefined ? { confidence: w.confidence } : {}) });
+  }
+  return out;
+}
+
+/** Gemini Transcribe 1 (Interactions API) reply: steps[].content[].annotations[type=word_info]. */
+export function parseGeminiTranscribe(json: unknown): ModelTranscript {
+  const j = (json && typeof json === 'object' ? json : {}) as Record<string, unknown>;
+  const raw: Array<{ text: string; start: number | null; end: number | null }> = [];
+  let text = typeof j.output_text === 'string' ? j.output_text : '';
+  let language: string | undefined;
+  const steps = Array.isArray(j.steps) ? (j.steps as Array<Record<string, unknown>>) : Array.isArray(j.outputs) ? [{ content: j.outputs }] : [];
+  const texts: string[] = [];
+  for (const step of steps) {
+    const contents = Array.isArray(step.content) ? (step.content as Array<Record<string, unknown>>) : [];
+    for (const c of contents) {
+      if (typeof c.text === 'string') texts.push(c.text);
+      const anns = Array.isArray(c.annotations) ? (c.annotations as Array<Record<string, unknown>>) : [];
+      for (const a of anns) {
+        if (a.type !== 'word_info' || typeof a.text !== 'string' || !a.text.trim()) continue;
+        if (!language && typeof a.language_code === 'string') language = a.language_code;
+        raw.push({ text: a.text.trim(), start: parseOffset(a.start_offset), end: parseOffset(a.end_offset) });
+      }
+    }
+  }
+  if (!text) text = texts.join('\n').trim();
+  const timed = raw.filter((w) => w.start !== null || w.end !== null);
+  return { model: 'gemini-transcribe-1', text, words: timed.length ? fillMissingTimes(raw) : [], segments: [], language };
+}
+
+/** Groq / OpenAI verbose_json with timestamp_granularities word + segment. */
+export function parseGroqVerbose(json: unknown): ModelTranscript {
+  const j = (json && typeof json === 'object' ? json : {}) as Record<string, unknown>;
+  const words = Array.isArray(j.words)
+    ? fillMissingTimes(
+        (j.words as Array<Record<string, unknown>>)
+          .filter((w) => typeof w.word === 'string' && String(w.word).trim())
+          .map((w) => ({ text: String(w.word).trim(), start: parseOffset(w.start), end: parseOffset(w.end) }))
+      )
+    : [];
+  const segments = Array.isArray(j.segments)
+    ? (j.segments as Array<Record<string, unknown>>)
+        .filter((s) => typeof s.text === 'string' && String(s.text).trim())
+        .map((s) => ({ text: String(s.text).trim(), start: Number(s.start) || 0, end: Number(s.end) || Number(s.start) || 0 }))
+    : [];
+  return { model: 'groq-whisper', text: typeof j.text === 'string' ? j.text.trim() : '', words, segments, language: typeof j.language === 'string' ? j.language : undefined };
+}
+
+/** Replicate WhisperX prediction output: { segments:[{start,end,text,words:[{word,start,end,score}]}], detected_language }. */
+export function parseWhisperxOutput(json: unknown): ModelTranscript {
+  const j = (json && typeof json === 'object' ? json : {}) as Record<string, unknown>;
+  const out = (j.output && typeof j.output === 'object' ? j.output : j) as Record<string, unknown>;
+  const segs = Array.isArray(out.segments) ? (out.segments as Array<Record<string, unknown>>) : [];
+  const raw: Array<{ text: string; start: number | null; end: number | null; confidence?: number }> = [];
+  const segments: ModelSegment[] = [];
+  for (const s of segs) {
+    const st = parseOffset(s.start) ?? 0;
+    const en = parseOffset(s.end) ?? st;
+    if (typeof s.text === 'string' && s.text.trim()) segments.push({ text: s.text.trim(), start: st, end: en });
+    const ws = Array.isArray(s.words) ? (s.words as Array<Record<string, unknown>>) : [];
+    if (ws.length === 0 && typeof s.text === 'string') {
+      // not aligned (language without an alignment model): spread the segment over its words
+      const toks = s.text.trim().split(/\s+/).filter(Boolean);
+      toks.forEach((t, k) => raw.push({ text: t, start: st + ((en - st) * k) / toks.length, end: st + ((en - st) * (k + 1)) / toks.length }));
+      continue;
+    }
+    for (const w of ws) {
+      if (typeof w.word !== 'string' || !w.word.trim()) continue;
+      raw.push({ text: w.word.trim(), start: parseOffset(w.start), end: parseOffset(w.end), ...(typeof w.score === 'number' ? { confidence: w.score } : {}) });
+    }
+  }
+  return {
+    model: 'whisperx',
+    text: segments.map((s) => s.text).join('\n'),
+    words: fillMissingTimes(raw),
+    segments,
+    language: typeof out.detected_language === 'string' ? out.detected_language : undefined,
+  };
+}
+
+/** Up to `max` vocabulary terms: title, artist, then the official lyrics' distinct words (rarer first). */
+export function buildCustomVocabulary(params: { title?: string; artist?: string; officialLyrics?: string }, max = 1000): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (t: string) => {
+    const v = t.trim();
+    const k = v.toLowerCase();
+    if (!v || v.length > 80 || seen.has(k) || out.length >= max) return;
+    seen.add(k);
+    out.push(v);
+  };
+  if (params.title) add(params.title);
+  if (params.artist) add(params.artist);
+  const words = String(stripSectionHeaders(params.officialLyrics || ''))
+    .split(/\s+/)
+    .map((w) => w.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, ''))
+    .filter((w) => w.length >= 2);
+  const freq = new Map<string, { w: string; n: number }>();
+  for (const w of words) {
+    const k = w.toLowerCase();
+    const e = freq.get(k) || { w, n: 0 };
+    e.n++;
+    freq.set(k, e);
+  }
+  // uncommon words help recognition most; very common ones ("the", "and") are skipped when long lists overflow
+  const COMMON = new Set(['the', 'and', 'you', 'me', 'my', 'to', 'in', 'it', 'is', 'of', 'on', 'that', 'a', 'i', 'be', 'we', 'so', 'do', 'for', 'oh', 'yeah']);
+  const ranked = [...freq.values()].filter((e) => !COMMON.has(e.w.toLowerCase())).sort((a, b) => a.n - b.n || b.w.length - a.w.length);
+  for (const e of ranked) add(e.w);
+  return out;
+}
+
+/** Whisper's `prompt` (≤ 224 tokens): who it is by, then the first official lines. */
+export function buildWhisperPrompt(params: { title?: string; artist?: string; officialLyrics?: string }, maxChars = 700): string {
+  const head = params.title ? `Song lyrics: "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.` : 'Song lyrics.';
+  const body = stripSectionHeaders(params.officialLyrics || '').replace(/\s*\n\s*/g, ' / ').trim();
+  const p = body ? `${head} ${body}` : head;
+  if (p.length <= maxChars) return p;
+  const cut = p.slice(0, maxChars);
+  return cut.slice(0, Math.max(head.length, cut.lastIndexOf(' ')));
+}
+
+function officialLines(officialText: string): string[] {
+  return stripSectionHeaders(officialText)
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]\s*/, '').trim())
+    .filter((l) => lyricWords(l).length > 0);
+}
+
+function lineOf(words: ModelWord[]): TimedLine {
+  return {
+    text: words.map((w) => w.text).join(' '),
+    start: words[0].start,
+    end: Math.max(words[words.length - 1].end, words[0].start),
+    words: words.map((w) => ({ text: w.text, start: w.start, end: w.end })),
+  };
+}
+
+/** No official lyrics: lines from segments, or by pauses / length. */
+function linesByPauses(t: ModelTranscript, gapSec = 0.7, maxWords = 10): TimedLine[] {
+  const ws = t.words;
+  if (ws.length === 0) return [];
+  const out: TimedLine[] = [];
+  const segEnds = t.segments.map((s) => s.end);
+  let cur: ModelWord[] = [];
+  for (let i = 0; i < ws.length; i++) {
+    const w = ws[i];
+    const prev = cur[cur.length - 1];
+    const crossesSeg = prev && segEnds.some((e) => prev.end <= e + 0.05 && w.start >= e - 0.05);
+    if (prev && (w.start - prev.end >= gapSec || cur.length >= maxWords || /[.!?]$/.test(prev.text) || crossesSeg)) {
+      out.push(lineOf(cur));
+      cur = [];
+    }
+    cur.push(w);
+  }
+  if (cur.length) out.push(lineOf(cur));
+  return out;
+}
+
+/**
+ * Cut the model's timed words into lines. With official lyrics, the heard word sequence is
+ * aligned to the official word sequence and each heard word goes to the official line its match
+ * belongs to — lines nobody sang get no words and are left out (only what is sung). Without
+ * official lyrics, lines follow the model's segments / pauses.
+ */
+export function wordsToLines(t: ModelTranscript, officialText?: string): TimedLine[] {
+  const ws = t.words.filter((w) => w.text.trim());
+  if (ws.length === 0) return [];
+  const lines = officialText ? officialLines(officialText) : [];
+  if (lines.length === 0) return linesByPauses({ ...t, words: ws });
+  const offTokens: string[] = [];
+  const offLine: number[] = [];
+  lines.forEach((l, li) =>
+    l
+      .split(/\s+/)
+      .filter(Boolean)
+      .forEach((tok) => {
+        offTokens.push(tok);
+        offLine.push(li);
+      })
+  );
+  const ops = alignWords(
+    ws.map((w) => w.text),
+    offTokens
+  );
+  // each heard word → official line index (matches/subs direct; extra words follow the last line)
+  const lineOfHeard = new Array<number>(ws.length).fill(-1);
+  let last = -1;
+  for (const op of ops) {
+    if (op.kind === 'match' || op.kind === 'sub') {
+      lineOfHeard[op.h] = offLine[op.o];
+      last = offLine[op.o];
+    } else if (op.kind === 'del') {
+      lineOfHeard[op.h] = last;
+    }
+  }
+  // leading extra words join the first matched line
+  const firstLine = lineOfHeard.find((x) => x >= 0) ?? 0;
+  for (let i = 0; i < lineOfHeard.length && lineOfHeard[i] < 0; i++) lineOfHeard[i] = firstLine;
+  // A repeated chorus is a new occurrence of the official line when the line index goes back or a
+  // long pause separates words of the same line: cut there.
+  const out: TimedLine[] = [];
+  let cur: ModelWord[] = [];
+  let curLine = -2;
+  for (let i = 0; i < ws.length; i++) {
+    const li = lineOfHeard[i];
+    const prev = cur[cur.length - 1];
+    if (cur.length && (li !== curLine || (prev && ws[i].start - prev.end > 2.5))) {
+      out.push(lineOf(cur));
+      cur = [];
+    }
+    curLine = li;
+    cur.push(ws[i]);
+  }
+  if (cur.length) out.push(lineOf(cur));
+  return out;
+}
+
+/** The `parsed` shape the existing sync pipeline / client expects. */
+export function transcriptToParsed(t: ModelTranscript, params: { officialLyrics?: string; title?: string; artist?: string }) {
+  const lines = wordsToLines(t, params.officialLyrics);
+  return {
+    title: params.title || '',
+    artist: params.artist || '',
+    isIdentified: Boolean(params.title),
+    language: t.language,
+    lines,
+    syncMeta: { transcriptionModel: t.model, heardWords: t.words.length },
+  };
+}

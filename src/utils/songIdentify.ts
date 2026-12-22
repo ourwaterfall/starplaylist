@@ -38,6 +38,9 @@ export type IdMethod =
   | 'lrclib' // LRCLIB: duration and lyrics match
   | 'lyrics.ovh'
   | 'web-lyrics' // Google Search: several heard lines match published lines
+  | 'shazam' // Shazam audio fingerprint
+  | 'genius' // Genius search
+  | 'providers' // two or more providers agree
   | 'audio-guess' // Gemini's guess from listening, nothing confirmed it
   | 'user' // what the user typed, nothing confirmed it
   | 'filename'
@@ -355,7 +358,7 @@ export function decideSongIdentity(params: {
   }
 
   // Nothing matched line by line: best guess, clearly low confidence.
-  const rank: Record<string, number> = { user: 0, 'grounded-audio': 1, 'grounded-lyrics': 2, audio: 3, filename: 4 };
+  const rank: Record<string, number> = { user: 0, shazam: 0.5, genius: 1.5, 'grounded-audio': 1, 'grounded-lyrics': 2, audio: 3, filename: 4 };
   const guesses = (params.candidates || [])
     .filter((c) => c && c.title && c.title.trim() && !PLACEHOLDER_RE.test(c.title.trim()))
     .sort((a, b) => (rank[a.origin] ?? 5) - (rank[b.origin] ?? 5) || b.confidence - a.confidence);
@@ -680,7 +683,7 @@ export function correctTranscriptWithOfficial(transcript: string, officialText: 
 
 /* ------------------------------------- Orchestration -------------------------------------- */
 
-export type IdStage = 'listening' | 'searching' | 'verifying' | 'official-lyrics' | 'done';
+export type IdStage = 'recognizing' | 'listening' | 'searching' | 'verifying' | 'official-lyrics' | 'done';
 
 export interface IdentifyDeps {
   /** LISTEN: transcript + suggestions (already ordered). */

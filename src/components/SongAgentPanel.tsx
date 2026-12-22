@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Loader2, Sparkles } from 'lucide-react';
 import type { SongMatchInfo } from '../utils/songAgentClient';
+import { PROVIDER_LABELS, type ApiKeyProvider, type SongProviderPrefs } from '../utils/songProviders';
+import { fetchLyricsVersions, type LyricsVersionSummary } from '../utils/providerClient';
+import { SongProviderPicker } from './SongProviderPicker';
 import { describeTempo } from '../utils/lyricsAgent';
 import { describeIdentity, type IdConfidence } from '../utils/songIdentify';
 
@@ -27,7 +30,19 @@ export interface SongAgentPanelProps {
   hasMedia: boolean;
   projectTitle: string;
   projectArtist: string;
-  onRun: (override?: { title?: string; artist?: string; lrclibId?: number }) => void;
+  onRun: (override?: SongRunOverride) => void;
+  /** Provider / transcription-model choice (shown under "Providers"). */
+  providerPrefs?: SongProviderPrefs;
+  onProviderPrefsChange?: (next: SongProviderPrefs) => void;
+  keyStatus?: Partial<Record<ApiKeyProvider, boolean>> | null;
+}
+
+export interface SongRunOverride {
+  title?: string;
+  artist?: string;
+  lrclibId?: number;
+  /** A genius.com lyrics page the user picked. */
+  lyricsUrl?: string;
 }
 
 /**
@@ -43,8 +58,14 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
   projectTitle,
   projectArtist,
   onRun,
+  providerPrefs,
+  onProviderPrefsChange,
+  keyStatus,
 }) => {
   const [editing, setEditing] = useState(false);
+  const [showProviders, setShowProviders] = useState(false);
+  const [versions, setVersions] = useState<LyricsVersionSummary[] | null>(null);
+  const [versionsBusy, setVersionsBusy] = useState(false);
   const [title, setTitle] = useState('');
   const [artist, setArtist] = useState('');
 
@@ -118,6 +139,21 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
               )}
             </div>
           </div>
+          {(match.coverArt || match.foundBy || match.lyricsProvider) && (
+            <div className="flex items-center gap-2" data-testid="song-agent-providers">
+              {match.coverArt ? <img src={match.coverArt} alt="" className="w-10 h-10 rounded-lg object-cover shrink-0" loading="lazy" referrerPolicy="no-referrer" /> : null}
+              <div className="text-[var(--text-muted)] min-w-0">
+                {match.foundBy ? <div>Found by {PROVIDER_LABELS[match.foundBy]}</div> : null}
+                {match.lyricsProvider ? (
+                  <div>
+                    Lyrics from {PROVIDER_LABELS[match.lyricsProvider]}
+                    {match.lyricsSynced ? ' (synced)' : ''}
+                  </div>
+                ) : null}
+                {match.providerNote ? <div className="truncate">{match.providerNote}</div> : null}
+              </div>
+            </div>
+          )}
           {!editing && (
             <button
               type="button"
@@ -200,7 +236,94 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
               ))}
             </div>
           )}
+          {match && (match.providerCandidates || []).length > 0 && (
+            <div className="space-y-1 pt-1" data-testid="song-agent-provider-candidates">
+              <div className="text-xs text-[var(--text-muted)]">What each provider found (tap to use):</div>
+              {(match.providerCandidates || [])
+                .filter((c, i, all) => all.findIndex((x) => x.title === c.title && x.artist === c.artist && x.provider === c.provider) === i)
+                .slice(0, 6)
+                .map((c, i) => (
+                  <button
+                    key={`${c.provider}-${i}`}
+                    type="button"
+                    onClick={() => {
+                      setEditing(false);
+                      onRun({ title: c.title, artist: c.artist, lrclibId: c.lrclibId, lyricsUrl: c.provider === 'genius' ? c.url : undefined });
+                    }}
+                    className="w-full flex items-center gap-2 text-left px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] hover:border-[color-mix(in_srgb,var(--accent)_55%,transparent)] transition-colors text-[11px]"
+                  >
+                    {c.coverArt ? <img src={c.coverArt} alt="" className="w-7 h-7 rounded object-cover shrink-0" loading="lazy" referrerPolicy="no-referrer" /> : null}
+                    <span className="min-w-0 truncate">
+                      <span className="text-[var(--text-primary)]">{c.title}</span>
+                      {c.artist ? <span className="text-[var(--text-muted)]"> — {c.artist}</span> : null}
+                      <span className="text-[var(--text-muted)]"> · {PROVIDER_LABELS[c.provider]}{c.hasSyncedLyrics ? ' · synced' : ''}</span>
+                    </span>
+                  </button>
+                ))}
+            </div>
+          )}
+          {match && match.title && (
+            <div className="space-y-1 pt-1">
+              {versions === null ? (
+                <button
+                  type="button"
+                  disabled={versionsBusy}
+                  className="text-[var(--accent)] hover:underline text-xs"
+                  onClick={async () => {
+                    setVersionsBusy(true);
+                    setVersions(await fetchLyricsVersions(match.title, match.artist));
+                    setVersionsBusy(false);
+                  }}
+                >
+                  {versionsBusy ? 'Looking for other lyrics versions…' : 'Show other lyrics versions (LRCLIB, Genius)'}
+                </button>
+              ) : versions.length === 0 ? (
+                <div className="text-xs text-[var(--text-muted)]">No other lyrics versions found.</div>
+              ) : (
+                versions.slice(0, 8).map((v, i) => (
+                  <button
+                    key={`${v.provider}-${v.lrclibId || v.url || i}`}
+                    type="button"
+                    onClick={() => {
+                      setEditing(false);
+                      onRun({ title: v.title || match.title, artist: v.artist || match.artist, lrclibId: v.lrclibId, lyricsUrl: v.provider === 'genius' ? v.url : undefined });
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] hover:border-[color-mix(in_srgb,var(--accent)_55%,transparent)] transition-colors text-[11px]"
+                  >
+                    <span className="text-[var(--text-primary)]">{v.title || match.title}</span>
+                    {v.artist ? <span className="text-[var(--text-muted)]"> — {v.artist}</span> : null}
+                    <span className="text-[var(--text-muted)]">
+                      {' '}· {v.provider === 'lrclib' ? 'LRCLIB' : 'Genius'}
+                      {v.synced ? ' · synced' : ''}
+                      {v.durationSec ? ` · ${Math.floor(v.durationSec / 60)}:${String(Math.round(v.durationSec % 60)).padStart(2, '0')}` : ''}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
         </form>
+      )}
+
+      {providerPrefs && onProviderPrefsChange && (
+        <div className="pt-0.5">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            onClick={() => setShowProviders((v) => !v)}
+            aria-expanded={showProviders}
+            data-testid="song-agent-providers-toggle"
+          >
+            {showProviders ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            Providers: {providerPrefs.identify === 'auto' ? 'Auto' : PROVIDER_LABELS[providerPrefs.identify]} · lyrics{' '}
+            {providerPrefs.lyrics === 'auto' ? 'Auto' : PROVIDER_LABELS[providerPrefs.lyrics]}
+          </button>
+          {showProviders && (
+            <div className="mt-1.5">
+              <SongProviderPicker prefs={providerPrefs} onChange={onProviderPrefsChange} keys={keyStatus} disabled={busy} />
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

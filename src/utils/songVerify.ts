@@ -21,7 +21,7 @@ import { normToken } from './syncCore.ts';
 
 /* ----------------------------------------- Types ----------------------------------------- */
 
-export type SongCandidateOrigin = 'user' | 'grounded-audio' | 'grounded-lyrics' | 'audio' | 'filename';
+export type SongCandidateOrigin = 'user' | 'shazam' | 'genius' | 'grounded-audio' | 'grounded-lyrics' | 'audio' | 'filename';
 
 export interface SongIdCandidate {
   title: string;
@@ -126,7 +126,7 @@ export const MAX_CANDIDATES = 4;
 
 const LRCLIB_BASE = 'https://lrclib.net/api';
 const LYRICS_OVH_BASE = 'https://api.lyrics.ovh/v1';
-export const LRCLIB_USER_AGENT = 'Cadence lyric video app (https://github.com/ourwaterfall/starplaylist)';
+export const LRCLIB_USER_AGENT = 'starplaylist lyric video app v1.0 (https://github.com/ourwaterfall/starplaylist)';
 
 /* ------------------------------------- Text matching ------------------------------------- */
 
@@ -382,7 +382,7 @@ function normName(s: string): string {
 
 /** Unique guesses, best first: what the user typed, then grounded suggestions by confidence, then the file name. */
 export function orderCandidates(list: Array<SongIdCandidate | null | undefined>, max = MAX_CANDIDATES): SongIdCandidate[] {
-  const rank: Record<SongCandidateOrigin, number> = { user: 0, 'grounded-audio': 1, 'grounded-lyrics': 1, audio: 1, filename: 2 };
+  const rank: Record<SongCandidateOrigin, number> = { user: 0, shazam: 0, genius: 1, 'grounded-audio': 1, 'grounded-lyrics': 1, audio: 1, filename: 2 };
   const clean = list
     .filter((c): c is SongIdCandidate => Boolean(c && c.title && c.title.trim() && !PLACEHOLDER_RE.test(c.title.trim())))
     .map((c) => ({

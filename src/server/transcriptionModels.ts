@@ -1,0 +1,264 @@
+/**
+ * Network side of the switchable transcription models (Gemini Transcribe 1, Groq Whisper
+ * large-v3, WhisperX on Replicate). Each returns the common ModelTranscript (words + times);
+ * src/utils/transcriptionModels.ts turns that into lines that the official-lyrics correction and
+ * the sync pipeline use. `fetchFn` is injectable so tests run on mocked HTTP.
+ */
+import { parseWavHeader } from '../utils/wavSlice.ts';
+import { toMono16k } from '../utils/shazamSignature.ts';
+import {
+  buildCustomVocabulary,
+  buildWhisperPrompt,
+  parseGeminiTranscribe,
+  parseGroqVerbose,
+  parseWhisperxOutput,
+  type ModelTranscript,
+} from '../utils/transcriptionModels.ts';
+
+type FetchLike = typeof fetch;
+
+export interface TranscribeInput {
+  audio: Buffer;
+  mimeType: string;
+  fileName?: string;
+  title?: string;
+  artist?: string;
+  officialLyrics?: string;
+  /** BCP-47 / ISO-639-1 hint ("en", "en-US"); optional. */
+  language?: string;
+  fetchFn?: FetchLike;
+  signal?: AbortSignal;
+}
+
+async function withTimeout<T>(p: (signal: AbortSignal) => Promise<T>, ms: number, label: string, outer?: AbortSignal): Promise<T> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  const onOuter = () => ctrl.abort();
+  outer?.addEventListener('abort', onOuter, { once: true });
+  try {
+    return await p(ctrl.signal);
+  } catch (err) {
+    if (ctrl.signal.aborted) throw new Error(`${label} timed out after ${Math.round(ms / 1000)} s`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', onOuter);
+  }
+}
+
+async function readError(resp: Response, label: string): Promise<Error> {
+  let detail = '';
+  try {
+    const j = (await resp.json()) as { error?: { message?: string } | string; detail?: string };
+    detail = typeof j.error === 'string' ? j.error : j.error?.message || j.detail || '';
+  } catch {
+    /* not JSON */
+  }
+  const e = new Error(`${label}: HTTP ${resp.status}${detail ? ` — ${String(detail).slice(0, 200)}` : ''}`) as Error & { status?: number };
+  e.status = resp.status;
+  return e;
+}
+
+/* --------------------------------------- Audio helpers --------------------------------------- */
+
+/** 16-bit PCM WAV → 16 kHz mono 16-bit WAV pieces of at most `maxBytes` (null when not PCM WAV). */
+export function wavTo16kMonoChunks(buf: Buffer, maxBytes = 24 * 1024 * 1024): Array<{ wav: Buffer; offsetSec: number }> | null {
+  const info = parseWavHeader(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+  if (!info || info.bitsPerSample !== 16) return null;
+  const frames = Math.floor(info.dataLength / (2 * info.channels));
+  const view = new DataView(buf.buffer, buf.byteOffset + info.dataOffset, Math.min(info.dataLength, buf.length - info.dataOffset));
+  const channels: Float32Array[] = Array.from({ length: info.channels }, () => new Float32Array(frames));
+  for (let i = 0; i < frames; i++) for (let c = 0; c < info.channels; c++) channels[c][i] = view.getInt16((i * info.channels + c) * 2, true) / 32768;
+  const mono = toMono16k(channels, info.sampleRate);
+  const perChunk = Math.floor((maxBytes - 44) / 2);
+  const out: Array<{ wav: Buffer; offsetSec: number }> = [];
+  for (let s = 0; s < mono.length; s += perChunk) {
+    const part = mono.subarray(s, Math.min(mono.length, s + perChunk));
+    out.push({ wav: encodeWav16(part, 16000), offsetSec: s / 16000 });
+  }
+  return out;
+}
+
+export function encodeWav16(samples: Float32Array, rate: number): Buffer {
+  const b = Buffer.alloc(44 + samples.length * 2);
+  b.write('RIFF', 0);
+  b.writeUInt32LE(36 + samples.length * 2, 4);
+  b.write('WAVE', 8);
+  b.write('fmt ', 12);
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24);
+  b.writeUInt32LE(rate * 2, 28);
+  b.writeUInt16LE(2, 32);
+  b.writeUInt16LE(16, 34);
+  b.write('data', 36);
+  b.writeUInt32LE(samples.length * 2, 40);
+  for (let i = 0; i < samples.length; i++) b.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(samples[i] * 32767))), 44 + i * 2);
+  return b;
+}
+
+const shortLang = (l?: string) => (l ? (/^[a-z]{2,3}/i.exec(l.trim())?.[0] || '').toLowerCase() : '');
+
+/* ------------------------------------ Gemini Transcribe 1 ------------------------------------ */
+
+/**
+ * gemini-transcribe-1 through the Interactions API (v1beta): verbatim mode, word timestamps,
+ * custom vocabulary = song title / artist + official-lyrics words (≤ 1,000 terms).
+ */
+export async function transcribeGeminiTranscribe1(
+  input: TranscribeInput & { apiKey: string; uploadLarge?: (buf: Buffer, mime: string) => Promise<{ uri: string; mimeType: string }> }
+): Promise<ModelTranscript> {
+  const f = input.fetchFn || fetch;
+  const audioItem =
+    input.audio.length <= 14 * 1024 * 1024 || !input.uploadLarge
+      ? { type: 'audio', data: input.audio.toString('base64'), mime_type: input.mimeType }
+      : await input.uploadLarge(input.audio, input.mimeType).then((u) => ({ type: 'audio', uri: u.uri, mime_type: u.mimeType }));
+  const vocab = buildCustomVocabulary({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics });
+  const lang = input.language && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/i.test(input.language) && input.language.includes('-') ? [input.language] : [];
+  const body = {
+    model: 'gemini-transcribe-1',
+    input: [audioItem],
+    generation_config: {
+      transcription_config: {
+        mode: { type: 'verbatim', timestamp_granularities: ['word'] },
+        ...(vocab.length ? { custom_vocabulary: vocab } : {}),
+        ...(lang.length ? { language_codes: lang } : {}),
+      },
+    },
+  };
+  const json = await withTimeout(
+    async (signal) => {
+      const resp = await f('https://generativelanguage.googleapis.com/v1beta/interactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': input.apiKey },
+        body: JSON.stringify(body),
+        signal,
+      });
+      if (!resp.ok) throw await readError(resp, 'Gemini Transcribe 1');
+      return resp.json();
+    },
+    150_000,
+    'Gemini Transcribe 1',
+    input.signal
+  );
+  const t = parseGeminiTranscribe(json);
+  if (t.words.length === 0) throw new Error('Gemini Transcribe 1 returned no word timestamps.');
+  return t;
+}
+
+/* --------------------------------------- Groq Whisper ---------------------------------------- */
+
+/** Groq whisper-large-v3 (OpenAI-compatible). Big uploads are cut into ≤ 24 MB 16 kHz mono WAV pieces. */
+export async function transcribeGroqWhisper(input: TranscribeInput & { apiKey: string }): Promise<ModelTranscript> {
+  const f = input.fetchFn || fetch;
+  const LIMIT = 24 * 1024 * 1024;
+  let pieces: Array<{ wav: Buffer; offsetSec: number; mime: string; name: string }>;
+  if (input.audio.length <= LIMIT) {
+    pieces = [{ wav: input.audio, offsetSec: 0, mime: input.mimeType, name: input.fileName || 'audio.wav' }];
+  } else {
+    const chunks = wavTo16kMonoChunks(input.audio, LIMIT);
+    if (!chunks) throw new Error('This audio is over Groq’s 25 MB limit and is not a WAV the server can shrink. Use the default Gemini model for it.');
+    pieces = chunks.map((c, i) => ({ wav: c.wav, offsetSec: c.offsetSec, mime: 'audio/wav', name: `part${i + 1}.wav` }));
+  }
+  const prompt = buildWhisperPrompt({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics });
+  const merged: ModelTranscript = { model: 'groq-whisper', text: '', words: [], segments: [] };
+  for (const p of pieces) {
+    const json = await withTimeout(
+      async (signal) => {
+        for (let attempt = 0; ; attempt++) {
+          const form = new FormData();
+          form.append('file', new Blob([new Uint8Array(p.wav)], { type: p.mime }), p.name);
+          form.append('model', 'whisper-large-v3');
+          form.append('response_format', 'verbose_json');
+          form.append('timestamp_granularities[]', 'word');
+          form.append('timestamp_granularities[]', 'segment');
+          form.append('temperature', '0');
+          if (prompt) form.append('prompt', prompt);
+          const lang = shortLang(input.language);
+          if (lang) form.append('language', lang);
+          const resp = await f('https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${input.apiKey}` }, body: form, signal });
+          if (resp.status === 429 && attempt < 2) {
+            const ra = Number(resp.headers.get('retry-after')) || 3;
+            await new Promise((r) => setTimeout(r, Math.min(15, ra) * 1000));
+            continue;
+          }
+          if (!resp.ok) throw await readError(resp, 'Groq Whisper');
+          return resp.json();
+        }
+      },
+      120_000,
+      'Groq Whisper',
+      input.signal
+    );
+    const t = parseGroqVerbose(json);
+    merged.text = [merged.text, t.text].filter(Boolean).join('\n');
+    merged.language = merged.language || t.language;
+    merged.words.push(...t.words.map((w) => ({ ...w, start: w.start + p.offsetSec, end: w.end + p.offsetSec })));
+    merged.segments.push(...t.segments.map((s) => ({ ...s, start: s.start + p.offsetSec, end: s.end + p.offsetSec })));
+  }
+  if (merged.words.length === 0) throw new Error('Groq Whisper returned no word timestamps.');
+  return merged;
+}
+
+/* ------------------------------------ WhisperX (Replicate) ----------------------------------- */
+
+let whisperxVersion: { at: number; id: string } | null = null;
+
+/** The model's latest version (REPLICATE_WHISPERX_VERSION overrides). */
+export async function replicateWhisperxVersion(f: FetchLike, token: string): Promise<string> {
+  const pinned = String(process.env.REPLICATE_WHISPERX_VERSION || '').trim();
+  if (pinned) return pinned;
+  if (whisperxVersion && Date.now() - whisperxVersion.at < 6 * 3600_000) return whisperxVersion.id;
+  const resp = await f('https://api.replicate.com/v1/models/victor-upmeet/whisperx', { headers: { Authorization: `Bearer ${token}` } });
+  if (!resp.ok) throw await readError(resp, 'Replicate (model info)');
+  const j = (await resp.json()) as { latest_version?: { id?: string } };
+  const id = j.latest_version?.id;
+  if (!id) throw new Error('Replicate did not say which WhisperX version to run.');
+  whisperxVersion = { at: Date.now(), id };
+  return id;
+}
+
+/** victor-upmeet/whisperx on Replicate with align_output=true (word timestamps by forced alignment). */
+export async function transcribeWhisperx(input: TranscribeInput & { apiKey: string; pollMs?: number; maxWaitMs?: number }): Promise<ModelTranscript> {
+  const f = input.fetchFn || fetch;
+  const auth = { Authorization: `Bearer ${input.apiKey}` };
+  const version = await replicateWhisperxVersion(f, input.apiKey);
+  // 1) upload the audio to Replicate's file store (100 MB limit)
+  const form = new FormData();
+  form.append('content', new Blob([new Uint8Array(input.audio)], { type: input.mimeType }), input.fileName || 'audio.wav');
+  const up = await f('https://api.replicate.com/v1/files', { method: 'POST', headers: auth, body: form });
+  if (!up.ok) throw await readError(up, 'Replicate (upload)');
+  const upJ = (await up.json()) as { urls?: { get?: string } };
+  const fileUrl = upJ.urls?.get;
+  if (!fileUrl) throw new Error('Replicate did not return a URL for the uploaded audio.');
+  // 2) start the prediction
+  const prompt = buildWhisperPrompt({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics });
+  const lang = shortLang(input.language);
+  const create = await f('https://api.replicate.com/v1/predictions', {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json', Prefer: 'wait=55' },
+    body: JSON.stringify({
+      version,
+      input: { audio_file: fileUrl, align_output: true, batch_size: 32, temperature: 0, ...(prompt ? { initial_prompt: prompt } : {}), ...(lang ? { language: lang } : {}) },
+    }),
+  });
+  if (!create.ok) throw await readError(create, 'Replicate (WhisperX)');
+  let pred = (await create.json()) as { id?: string; status?: string; output?: unknown; error?: unknown; urls?: { get?: string } };
+  // 3) poll until done
+  const deadline = Date.now() + (input.maxWaitMs ?? 240_000);
+  while (pred.status !== 'succeeded') {
+    if (pred.status === 'failed' || pred.status === 'canceled') throw new Error(`WhisperX on Replicate ${pred.status}: ${String(pred.error || '').slice(0, 200)}`);
+    if (Date.now() > deadline) throw new Error('WhisperX on Replicate took too long (still running).');
+    if (input.signal?.aborted) throw new Error('Cancelled');
+    await new Promise((r) => setTimeout(r, input.pollMs ?? 2000));
+    const url = pred.urls?.get || (pred.id ? `https://api.replicate.com/v1/predictions/${pred.id}` : '');
+    if (!url) throw new Error('Replicate gave no prediction URL to check.');
+    const g = await f(url, { headers: auth });
+    if (!g.ok) throw await readError(g, 'Replicate (status)');
+    pred = await g.json();
+  }
+  const t = parseWhisperxOutput(pred.output);
+  if (t.words.length === 0) throw new Error('WhisperX returned no words.');
+  return t;
+}

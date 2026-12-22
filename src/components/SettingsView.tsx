@@ -3,6 +3,9 @@ import { Check, LogOut } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { AspectRatio, LyricStyleConfig, ThemeId, UserPreferences } from '../types/studio';
 import { THEMES } from '../data/presets';
+import { SongProviderPicker } from './SongProviderPicker';
+import { ApiKeysSection } from './ApiKeysSection';
+import { resolveProviderPrefs, saveLocalProviderPrefs, type KeyStatus } from '../utils/providerClient';
 
 interface SettingsViewProps {
   preferences: UserPreferences;
@@ -13,6 +16,8 @@ interface SettingsViewProps {
   onSignIn: () => void;
   onSignOut: () => void;
   defaultSavedFlash: boolean;
+  /** Called when API keys change, so the provider pickers update which models need a key. */
+  onApiKeysChanged?: (k: KeyStatus) => void;
 }
 
 const SHORTCUTS = [
@@ -32,7 +37,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSignIn,
   onSignOut,
   defaultSavedFlash,
+  onApiKeysChanged,
 }) => {
+  const [keys, setKeys] = React.useState<KeyStatus | null>(null);
+  const songProviders = resolveProviderPrefs(preferences.songProviders);
   const field =
     'ui-field !h-10 text-[13px]';
   const fieldLabel = 'text-xs font-medium text-[var(--text-secondary)] block';
@@ -260,6 +268,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
         </section>
+
+        {/* Song & lyrics providers */}
+        <section className="space-y-3" data-testid="settings-song-providers">
+          <div>
+            <h2 className="ui-section-title">Song & lyrics providers</h2>
+            <p className="text-xs text-[var(--text-muted)] mt-1">
+              Who finds the song, where its lyrics come from, and which model writes down the sung words. Auto finds the song first (Shazam → Genius → LRCLIB → Gemini web), then its lyrics (LRCLIB synced → Genius → Shazam → Gemini web), and does the word timing last.
+            </p>
+          </div>
+          <div className="ui-card !rounded-2xl p-4 sm:p-5">
+            <SongProviderPicker
+              prefs={songProviders}
+              keys={keys ? { groq: keys.groq?.available, replicate: keys.replicate?.available, genius: keys.genius?.available } : null}
+              onChange={(next) => {
+                saveLocalProviderPrefs(next);
+                onUpdatePreferences({ songProviders: next });
+              }}
+            />
+          </div>
+        </section>
+
+        <ApiKeysSection
+          signedIn={Boolean(user)}
+          onChanged={(k) => {
+            setKeys(k);
+            onApiKeysChanged?.(k);
+          }}
+        />
 
         {/* Keyboard shortcuts */}
         <section className="space-y-3">

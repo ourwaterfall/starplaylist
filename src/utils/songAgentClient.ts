@@ -8,6 +8,23 @@ import { isNetworkFetchError, isRetryableHttpStatus } from './transcriptionPlan'
 import { describeVerification } from './songVerify';
 import { describeIdentity, type IdConfidence, type IdStage, type SongIdentity } from './songIdentify';
 import { extractSseFrames } from './transcribeStream';
+import type { ShazamSample } from './shazamSignature';
+import type { CrossVerdict, ProviderCandidate, ProviderId, SongProviderPrefs } from './songProviders';
+import { providerAuthHeaders } from './providerClient';
+
+/** What the providers found (Shazam / Genius / LRCLIB / Gemini) and where the lyrics came from. */
+export interface ProviderReport {
+  prefs?: SongProviderPrefs;
+  foundBy: ProviderId | null;
+  verdict: CrossVerdict | null;
+  coverArt?: string;
+  lyricsFrom: { provider: ProviderId; title: string; artist: string; synced: boolean; url?: string; lrclibId?: number | null; match?: number | null } | null;
+  lyricsTried?: ProviderId[];
+  candidates: ProviderCandidate[];
+  shazam?: { tried: number; matched: boolean; speed?: number; error?: string } | null;
+  speed?: number | null;
+  trace?: string[];
+}
 
 export interface SongCandidateSummary {
   id?: number;
@@ -54,6 +71,8 @@ export interface IdentifiedSong {
   /** Web pages / databases the agent used. */
   sources: string[];
   correctionsApplied: number;
+  /** Provider details (null from an older server). */
+  providers: ProviderReport | null;
 }
 
 /** What the Studio shows under "AI: find song + sync" (kept on this device, per project). */
@@ -82,6 +101,13 @@ export interface SongMatchInfo {
   speed?: number | null;
   anchoredLines?: number;
   candidates: SongCandidateSummary[];
+  /** Which provider found the song, which gave the lyrics, cover art, other provider candidates. */
+  foundBy?: ProviderId | null;
+  lyricsProvider?: ProviderId | null;
+  lyricsSynced?: boolean;
+  coverArt?: string;
+  providerCandidates?: ProviderCandidate[];
+  providerNote?: string;
   updatedAt: number;
 }
 
@@ -147,6 +173,21 @@ export function normalizeIdentifyPayload(payload: Partial<IdentifiedSong> & { er
     verifiedLyrics: confirmed && payload.verifiedLyrics ? payload.verifiedLyrics : null,
     sources: Array.isArray(payload.sources) ? payload.sources.filter((u) => typeof u === 'string') : [],
     correctionsApplied: Number(payload.correctionsApplied) || 0,
+    providers: payload.providers && typeof payload.providers === 'object' ? (payload.providers as ProviderReport) : null,
+  };
+}
+
+/** Provider fields of the Studio card from an identify reply. */
+export function providerMatchFields(found: Pick<IdentifiedSong, 'providers'>): Pick<SongMatchInfo, 'foundBy' | 'lyricsProvider' | 'lyricsSynced' | 'coverArt' | 'providerCandidates' | 'providerNote'> {
+  const p = found.providers;
+  if (!p) return {};
+  return {
+    foundBy: p.foundBy,
+    lyricsProvider: p.lyricsFrom?.provider ?? null,
+    lyricsSynced: Boolean(p.lyricsFrom?.synced),
+    coverArt: p.coverArt || undefined,
+    providerCandidates: (p.candidates || []).slice(0, 8),
+    providerNote: p.verdict?.note || (p.shazam && !p.shazam.matched && p.shazam.error ? p.shazam.error : undefined),
   };
 }
 
@@ -205,6 +246,12 @@ export async function identifySong(params: {
   existingLyrics?: string;
   signal?: AbortSignal;
   onStage?: (stage: IdStage | string, label: string) => void;
+  /** Shazam signatures made from the decoded audio (see providerClient.shazamSamplesFromAudioBuffer). */
+  shazamSamples?: ShazamSample[];
+  /** The user's provider choice (Auto / Shazam / Genius / LRCLIB / Gemini). */
+  providerPrefs?: SongProviderPrefs;
+  /** A specific genius.com lyrics page the user picked. */
+  lyricsUrl?: string;
 }): Promise<IdentifiedSong> {
   return withRetries(async () => {
     const form = new FormData();
@@ -219,6 +266,10 @@ export async function identifySong(params: {
     if (params.artistHint) form.append('artistHint', params.artistHint);
     if (params.languageHint) form.append('languageHint', params.languageHint);
     if (params.existingLyrics && params.existingLyrics.trim()) form.append('existingLyrics', params.existingLyrics.slice(0, 15000));
+    if (params.shazamSamples && params.shazamSamples.length) form.append('shazamSamples', JSON.stringify(params.shazamSamples));
+    if (params.providerPrefs) form.append('providers', JSON.stringify(params.providerPrefs));
+    if (params.lyricsUrl) form.append('lyricsUrl', params.lyricsUrl);
+    const auth = await providerAuthHeaders();
     const attemptCtrl = new AbortController();
     // listening + several grounded web checks: up to ~2.5 min on the server, kept alive by the stream
     const timer = window.setTimeout(() => attemptCtrl.abort(), 190_000);
@@ -231,7 +282,7 @@ export async function identifySong(params: {
     try {
       const resp = await fetch('/api/identify-song?stream=1', {
         method: 'POST',
-        headers: { Accept: 'text/event-stream, application/json' },
+        headers: { Accept: 'text/event-stream, application/json', ...auth },
         body: form,
         signal: attemptCtrl.signal,
       });
