@@ -10,7 +10,8 @@
  */
 import { encodeAudioSliceToWav, extractAudioAndWaveform } from './audioExtract';
 import { createSafeId, formatTimecode, MAX_LYRIC_LINES, normalizeLyricLines, snapLinesToAudioOnsets } from './lyrics';
-import { consumeTranscriptionStreamResponse, NonSseFallbackError, type StreamResultEnvelope } from './transcribeStream';
+import { consumeTranscriptionStreamResponse, type StreamResultEnvelope } from './transcribeStream';
+import { transcribeResilient } from './transcribeRequest';
 import {
   buildAudioChunks,
   isNetworkFetchError,
@@ -476,118 +477,25 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     const partPrefix = chunks.length > 1 ? `Part ${chunk.index + 1}/${chunks.length}: ` : '';
     const includeExistingLyrics = chunks.length === 1;
 
-    const runUnaryAttempt = async (): Promise<StreamResultEnvelope> => {
-      updateStep('transcribe', 'active', `${partPrefix}Transcribing & syncing via direct pass`);
-      updateStep('align', 'active', `${partPrefix}Timing lyrics to vocal onsets`);
-      setStageLabel(`${partPrefix}Transcribing and timing lyrics…`);
-      mapChunkProgress(chunk.index, 56);
-
-      let lastErr: unknown;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
-        try {
-          const fallbackResp = await fetch('/api/transcribe', {
-            method: 'POST',
-            // the same sign-in as the stream, so the fallback uses the user's own saved AI keys too
-            headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) },
-            body: buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
-            signal: controller.signal,
-          });
-
-          const fbCt = (fallbackResp.headers.get('content-type') || '').toLowerCase();
-          if (fbCt.includes('text/html')) {
-            throw new Error(
-              'Your session returned a web page instead of the transcription API. Please refresh the page and try again.'
-            );
-          }
-
-          const payload = (await fallbackResp.json().catch(() => null)) as
-            | (StreamResultEnvelope & { error?: string })
-            | null;
-
-          if (!fallbackResp.ok) {
-            const err = new Error(
-              payload?.error || `AI transcription failed (HTTP ${fallbackResp.status}). Please try again.`
-            );
-            if (isRetryableHttpStatus(fallbackResp.status) && attempt < 2) {
-              lastErr = err;
-              setStageLabel(`${partPrefix}Retrying connection (${attempt + 2}/3)…`);
-              await sleepAbortable(900 * (attempt + 1));
-              continue;
-            }
-            throw err;
-          }
-
-          if (!payload?.result) {
-            throw new Error('The transcription service returned an empty result. Please try again.');
-          }
-
-          updateStep('transcribe', 'done', `${partPrefix}Vocal transcript complete`);
-          updateStep('align', 'done', `${partPrefix}Precision word-level timing complete`);
-          return payload;
-        } catch (err) {
-          if (controller.signal.aborted) throw err;
-          lastErr = err;
-          if (isNetworkFetchError(err) && attempt < 2) {
-            setStageLabel(`${partPrefix}Connection interrupted — retrying (${attempt + 2}/3)…`);
-            await sleepAbortable(900 * (attempt + 1));
-            continue;
-          }
-          throw err;
-        }
-      }
-      throw lastErr;
-    };
-
-    // Attempt streaming endpoint first, falling back to unary /api/transcribe on SSE, proxy, or network fetch drops
-    for (let streamAttempt = 0; streamAttempt < 2; streamAttempt++) {
-      if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
-      try {
-        const resp = await fetch('/api/transcribe-stream', {
-          method: 'POST',
-          headers: { Accept: 'text/event-stream, application/json', ...(await providerAuthHeaders()) },
-          body: buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
-          signal: controller.signal,
-        });
-
-        if (!resp.ok) {
-          const errCt = (resp.headers.get('content-type') || '').toLowerCase();
-          if (
-            resp.status === 404 ||
-            resp.status === 405 ||
-            resp.status === 501 ||
-            isRetryableHttpStatus(resp.status) ||
-            errCt.includes('text/html')
-          ) {
-            return await runUnaryAttempt();
-          }
-          const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
-          throw new Error(errPayload.error || `AI transcription failed (HTTP ${resp.status}). Please try again.`);
-        }
-
-        return await consumeTranscriptionStreamResponse(resp, makeSseHandler(chunk.index));
-      } catch (streamErr) {
-        if (controller.signal.aborted) throw streamErr;
-        if (streamErr instanceof NonSseFallbackError) {
-          return await runUnaryAttempt();
-        }
-        const errMsg = streamErr instanceof Error ? streamErr.message : String(streamErr || '');
-        const retryableStreamErr =
-          isNetworkFetchError(streamErr) ||
-          /timed? ?out|timeout|aborted|overloaded|high demand|temporar|unavailable|\b(408|429|500|502|503|504)\b/i.test(errMsg);
-        if (retryableStreamErr) {
-          if (streamAttempt === 0 && isNetworkFetchError(streamErr)) {
-            setStageLabel(`${partPrefix}Reconnecting to transcription service…`);
-            await sleepAbortable(600);
-            continue;
-          }
-          return await runUnaryAttempt();
-        }
-        throw streamErr;
-      }
-    }
-
-    return await runUnaryAttempt();
+    return await transcribeResilient({
+      fetch: (url, init) => fetch(url, init),
+      body: () => buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
+      authHeaders: () => providerAuthHeaders(),
+      consumeStream: (resp) => consumeTranscriptionStreamResponse(resp, makeSseHandler(chunk.index)),
+      signal: controller.signal,
+      sleep: sleepAbortable,
+      onLabel: (l) => setStageLabel(`${partPrefix}${l}`),
+      onUnaryStart: () => {
+        updateStep('transcribe', 'active', `${partPrefix}Transcribing & syncing via direct pass`);
+        updateStep('align', 'active', `${partPrefix}Timing lyrics to vocal onsets`);
+        setStageLabel(`${partPrefix}Transcribing and timing lyrics…`);
+        mapChunkProgress(chunk.index, 56);
+      },
+      onUnaryDone: () => {
+        updateStep('transcribe', 'done', `${partPrefix}Vocal transcript complete`);
+        updateStep('align', 'done', `${partPrefix}Precision word-level timing complete`);
+      },
+    });
   };
 
   const chunkOutputs: Array<{ chunk: AudioChunkSpec; lines: RawAlignedLine[] }> = [];

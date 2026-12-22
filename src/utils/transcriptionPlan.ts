@@ -365,7 +365,9 @@ export function isNetworkFetchError(err: unknown): boolean {
   if (err instanceof DOMException && err.name === 'AbortError') return false;
   if (err instanceof Error && err.name === 'AbortError') return false;
   const msg = err instanceof Error ? err.message : String(err);
-  return /failed to fetch|load failed|networkerror|network request failed|fetch failed|econnreset|socket hang up|body stream/i.test(
+  // Chrome on Android reports a dropped stream as a bare "network error" (with a space), Safari as
+  // "The network connection was lost.", Chromium internals as net::ERR_*
+  return /failed to fetch|load failed|network ?error|network request failed|network connection was lost|fetch failed|econnreset|econnaborted|socket hang up|body stream|input stream|net::err_|err_network|err_connection|err_http2|connection (?:reset|closed|refused)|premature close|terminated/i.test(
     msg
   );
 }

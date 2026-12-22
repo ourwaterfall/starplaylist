@@ -12,6 +12,7 @@
 import type { LyricProject, LyricStyleConfig } from '../../types/studio';
 import type { ApiKeyProvider, SongProviderPrefs } from '../songProviders';
 import { runImportPipeline } from '../importPipeline';
+import { isNetworkFetchError } from '../transcriptionPlan';
 import { classifyMediaFile } from '../uploadMedia';
 import { applyStyle, copySettings } from '../settingsCopy';
 import { ByteBudget } from './byteBudget';
@@ -160,6 +161,16 @@ const decodeSlots = new ByteBudget(isPhone() ? 160 * 1024 * 1024 : 600 * 1024 * 
 
 let handlers: BatchAppHandlers | null = null;
 
+/** The pipeline, with a dropped connection reported in plain words (the queue retries it by itself). */
+async function runImportPipelineFriendly(...args: Parameters<typeof runImportPipeline>): ReturnType<typeof runImportPipeline> {
+  try {
+    return await runImportPipeline(...args);
+  } catch (err) {
+    if (isNetworkFetchError(err)) throw new Error('The connection to the AI dropped. Retrying by itself.');
+    throw err;
+  }
+}
+
 /** The pipeline for one queue item: the file in, a saved project out. */
 export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, ctx) => {
   const h = handlers;
@@ -170,7 +181,7 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
   const release = await decodeSlots.acquire(file.size, ctx.signal);
   try {
     const d = h.defaults();
-    const res = await runImportPipeline(
+    const res = await runImportPipelineFriendly(
       {
         file,
         ownerId: h.ownerId,
