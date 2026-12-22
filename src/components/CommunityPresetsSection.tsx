@@ -1,6 +1,6 @@
 /**
- * Community presets: a cloud library of presets anyone has uploaded, kept per style. Every signed-in
- * account can browse it, use a preset (loads it into the current project) or save a copy to its own
+ * Community presets: a cloud library of presets anyone has uploaded, kept per style (stored in the
+ * app's database). Everybody can browse it, signed in or not, and use a preset (loads it into the current project) or save a copy to its own
  * presets. Uploading takes one of your saved presets (with an optional note); only the uploader can
  * update or remove their upload. Starts empty: it only ever holds what people upload.
  */
@@ -91,7 +91,9 @@ export const CommunityPresetsSection: React.FC<Props> = ({
       {/* upload one of your presets */}
       <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-2 space-y-1.5">
         <div className="text-[11px] text-[var(--text-secondary)] font-medium">Upload a preset</div>
-        {uploadable.length === 0 ? (
+        {!currentUid ? (
+          <p className="text-xs text-[var(--text-muted)]">Sign in with Google to upload your presets so everyone can use them.</p>
+        ) : uploadable.length === 0 ? (
           <p className="text-xs text-[var(--text-muted)]">Save a preset above first, then upload it here so everyone can use it.</p>
         ) : (
           <form

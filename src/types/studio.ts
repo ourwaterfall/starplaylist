@@ -481,11 +481,12 @@ export interface SavedStylePreset {
   /** Display name of the account that saved it (shared presets only). */
   ownerName?: string;
   /**
-   * Where the preset was read from (client only, never saved): 'shared' is the top-level
-   * stylePresets collection every signed-in account can see; 'legacy' is the old per-account
-   * users/{uid}/stylePresets path, still read so nothing saved before is lost.
+   * Where the preset was read from (client only, never saved): 'cloud' is the app's database
+   * (Postgres, through /api/presets); 'local' is saved on this device and still uploading;
+   * 'shared' / 'legacy' are copies read from Firestore by older versions of the app (only read
+   * once, to copy them into the database).
    */
-  source?: 'shared' | 'legacy' | 'local';
+  source?: 'cloud' | 'shared' | 'legacy' | 'local';
   name: string;
   styleId: LyricAnimationStyle;
   aspectRatio: AspectRatio;

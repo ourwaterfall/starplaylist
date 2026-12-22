@@ -5,9 +5,8 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
-import { applicationDefault, getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore as getAdminFirestore, FieldValue } from 'firebase-admin/firestore';
 import { GoogleGenAI } from '@google/genai';
 import {
   applyIndexedWordTimes,
@@ -19,6 +18,8 @@ import {
   type IndexedWordTime,
 } from './src/utils/syncCore.ts';
 import { parseWavHeader, sliceWav } from './src/utils/wavSlice.ts';
+import { createPool } from './src/server/presetDb.ts';
+import { createPresetRoutes } from './src/server/presetRoutes.ts';
 import { mergeWindowTimes, planLineWindows, validateWindowAnswer, type WindowLine } from './src/utils/lineWindowRefine.ts';
 import {
   buildLyricsSyncSnippet,
@@ -55,11 +56,9 @@ const isProd = process.env.NODE_ENV === 'production';
 
 // Initialize Firebase Admin solely for stateless ID token verification (requires no IAM role)
 let firebaseProjectId = '';
-let firestoreDatabaseId = '';
 try {
   const cfgRaw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
-  const cfg = JSON.parse(cfgRaw) as { projectId?: string; firestoreDatabaseId?: string };
-  if (cfg.firestoreDatabaseId) firestoreDatabaseId = cfg.firestoreDatabaseId;
+  const cfg = JSON.parse(cfgRaw) as { projectId?: string };
   if (cfg.projectId && cfg.projectId !== 'remixed-project-id') {
     firebaseProjectId = cfg.projectId;
   }
@@ -1220,247 +1219,25 @@ process.on('unhandledRejection', (reason) => {
 const app = express();
 app.use(express.json({ limit: '2mb' }));
 
-// ---- StarDB community presets (server path) ---------------------------------------------------
-// The server writes with the Admin SDK, so uploads don't depend on which Firestore rules are live.
-// Anyone can list; only the signed-in uploader can add, change or remove their own entries.
-const COMMUNITY_SERVER_COLLECTION = 'starCommunityPresets';
-const COMMUNITY_ID_RE = /^[a-zA-Z0-9_-]{4,128}$/;
-const COMMUNITY_STYLE_RE = /^[a-z0-9-]{2,40}$/;
-const COMMUNITY_RATIOS = ['16:9', '4:3', '9:16', '1:1'];
-const COMMUNITY_PRESET_MIME_SERVER = 'application/vnd.starplaylist.preset+json';
-
-let adminDbState: { ok: boolean; at: number } | null = null;
-
-/** The Admin Firestore, only once the server has working Google credentials (checked, then cached). */
-async function adminDb() {
-  if (!adminApp) return null;
-  if (!adminDbState || (!adminDbState.ok && Date.now() - adminDbState.at > 60_000)) {
-    try {
-      await applicationDefault().getAccessToken();
-      adminDbState = { ok: true, at: Date.now() };
-    } catch {
-      adminDbState = { ok: false, at: Date.now() };
-    }
-  }
-  if (!adminDbState.ok) return null;
-  try {
-    return firestoreDatabaseId ? getAdminFirestore(adminApp, firestoreDatabaseId) : getAdminFirestore(adminApp);
-  } catch {
-    return null;
-  }
-}
-
-function tsMillis(v: unknown): number {
-  if (v && typeof v === 'object' && 'toMillis' in v && typeof (v as { toMillis: () => number }).toMillis === 'function') {
-    return (v as { toMillis: () => number }).toMillis();
-  }
-  return typeof v === 'number' ? v : 0;
-}
-
-let communityCache: { at: number; list: unknown[] } | null = null;
-
-app.get('/api/community-presets', async (_req, res) => {
-  const db = await adminDb();
-  if (!db) return res.status(503).json({ error: 'Community library is not configured on the server.' });
-  try {
-    if (communityCache && Date.now() - communityCache.at < 5000) return res.json({ presets: communityCache.list });
-    const out = new Map<string, Record<string, unknown>>();
-    const snap = await db.collection(COMMUNITY_SERVER_COLLECTION).limit(1000).get();
-    for (const d of snap.docs) {
-      const x = d.data();
-      out.set(d.id, { ...x, id: d.id, createdAt: tsMillis(x.createdAt), updatedAt: tsMillis(x.updatedAt) });
-    }
-    // presets uploaded straight from browsers into the public media store
-    try {
-      const media = await db
-        .collection('mediaFiles')
-        .where('mimeType', '==', COMMUNITY_PRESET_MIME_SERVER)
-        .limit(1000)
-        .get();
-      await Promise.all(
-        media.docs.map(async (d) => {
-          const m = d.data();
-          if (m.ready !== true || m.visibility !== 'public') return;
-          const updatedAt = tsMillis(m.updatedAt);
-          const cur = out.get(d.id);
-          if (cur && Number(cur.updatedAt) >= updatedAt) return;
-          const count = Math.max(1, Math.min(80, Number(m.chunkCount) || 1));
-          const parts: Buffer[] = [];
-          for (let i = 0; i < count; i++) {
-            const c = await d.ref.collection('chunks').doc(String(i)).get();
-            const payload = c.exists ? (c.data()?.payload as Uint8Array | Buffer | undefined) : undefined;
-            if (!payload) return;
-            parts.push(Buffer.from(payload));
-          }
-          const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
-          if (!body || typeof body.name !== 'string' || typeof body.styleId !== 'string' || typeof body.style !== 'object') return;
-          out.set(d.id, { ...body, id: d.id, ownerId: m.ownerId, createdAt: tsMillis(m.createdAt), updatedAt });
-        })
-      );
-    } catch {
-      /* media store not readable from here: the browser lists those itself */
-    }
-    const list = Array.from(out.values()).sort((a, b) => Number(b.updatedAt) - Number(a.updatedAt));
-    communityCache = { at: Date.now(), list };
-    res.json({ presets: list });
-  } catch (e) {
-    res.status(503).json({ error: e instanceof Error ? e.message : 'Could not read the community library.' });
-  }
+// ---- Presets, community presets and preferences: Postgres (Neon) -----------------------------
+// Everything here lives in the database named by DATABASE_URL (see src/server/presetDb.ts). No
+// Firestore, no Firestore rules, no Google service credentials: the server only checks who the
+// caller is from their Google sign-in token (verifyIdToken needs no IAM role).
+const databaseUrl = String(process.env.DATABASE_URL || '').trim();
+const presetPool = databaseUrl ? createPool(databaseUrl) : null;
+const presetRoutes = createPresetRoutes({
+  db: presetPool,
+  verifyUser: async (req) => {
+    const decoded = await verifyBearerUser(req, false);
+    return { uid: decoded.uid, name: typeof decoded.name === 'string' ? decoded.name : '' };
+  },
 });
-
-app.post('/api/community-presets', express.json({ limit: '1mb' }), async (req, res) => {
-  try {
-    const user = await verifyBearerUser(req, false);
-    const db = await adminDb();
-    if (!db) return res.status(503).json({ error: 'Community library is not configured on the server.' });
-    const b = (req.body || {}) as Record<string, unknown>;
-    const id = String(b.id || '');
-    const name = String(b.name || '').trim().slice(0, 80);
-    const styleId = String(b.styleId || '');
-    const aspectRatio = COMMUNITY_RATIOS.includes(String(b.aspectRatio)) ? String(b.aspectRatio) : '16:9';
-    const style = b.style;
-    if (!COMMUNITY_ID_RE.test(id) || !name || !COMMUNITY_STYLE_RE.test(styleId) || !style || typeof style !== 'object' || Array.isArray(style)) {
-      return res.status(400).json({ error: 'That preset could not be read.' });
-    }
-    if (JSON.stringify(style).length > 900_000) return res.status(413).json({ error: 'This preset is too large to share.' });
-    const ref = db.collection(COMMUNITY_SERVER_COLLECTION).doc(id);
-    const cur = await ref.get();
-    if (cur.exists && cur.data()?.ownerId !== user.uid) return res.status(403).json({ error: 'Only the account that uploaded this preset can change it.' });
-    const doc: Record<string, unknown> = {
-      ownerId: user.uid,
-      name,
-      styleId,
-      aspectRatio,
-      style,
-      ownerName: String(b.ownerName || user.name || '').trim().slice(0, 80),
-      description: String(b.description || '').replace(/\s+/g, ' ').trim().slice(0, 140),
-      sourcePresetId: String(b.sourcePresetId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128),
-      updatedAt: FieldValue.serverTimestamp(),
-    };
-    if (!cur.exists) doc.createdAt = FieldValue.serverTimestamp();
-    await ref.set(doc, { merge: true });
-    communityCache = null;
-    const now = Date.now();
-    res.json({ preset: { ...doc, id, createdAt: cur.exists ? tsMillis(cur.data()?.createdAt) : now, updatedAt: now } });
-  } catch (e) {
-    const status = (e as { status?: number })?.status || 500;
-    res.status(status).json({ error: e instanceof Error ? e.message : 'Upload failed.' });
-  }
-});
-
-app.delete('/api/community-presets/:id', async (req, res) => {
-  try {
-    const user = await verifyBearerUser(req, false);
-    const db = await adminDb();
-    if (!db) return res.status(503).json({ error: 'Community library is not configured on the server.' });
-    const id = String(req.params.id || '');
-    if (!COMMUNITY_ID_RE.test(id)) return res.status(400).json({ error: 'Bad id.' });
-    const ref = db.collection(COMMUNITY_SERVER_COLLECTION).doc(id);
-    const cur = await ref.get();
-    if (cur.exists) {
-      if (cur.data()?.ownerId !== user.uid) return res.status(403).json({ error: 'Only the account that uploaded this preset can remove it.' });
-      await ref.delete();
-    }
-    communityCache = null;
-    res.json({ ok: true });
-  } catch (e) {
-    const status = (e as { status?: number })?.status || 500;
-    res.status(status).json({ error: e instanceof Error ? e.message : 'Remove failed.' });
-  }
-});
-
-// ---- Private style presets (server path) -----------------------------------------------------
-// A preset the user saves for themselves goes to users/{uid}/stylePresets/{id} from the browser.
-// When the deployed Firestore rules refuse that write (rules deployed before the preset's style
-// existed, or before that path existed), the browser sends it here and the Admin SDK writes the
-// same owner-only doc. The caller is identified by their Firebase ID token; a user can only read,
-// write or remove documents under their own uid.
-const PRESET_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
-const PRESET_STYLE_RE = /^[a-z0-9-]{2,40}$/;
-
-function presetCollection(db: NonNullable<Awaited<ReturnType<typeof adminDb>>>, uid: string) {
-  return db.collection('users').doc(uid).collection('stylePresets');
-}
-
-app.get('/api/presets', async (req, res) => {
-  try {
-    const user = await verifyBearerUser(req, false);
-    const db = await adminDb();
-    if (!db) return res.status(503).json({ error: 'Preset storage is not configured on the server.' });
-    const snap = await presetCollection(db, user.uid).limit(300).get();
-    const presets = snap.docs
-      .map((d) => {
-        const x = d.data();
-        return { ...x, id: d.id, createdAt: tsMillis(x.createdAt), updatedAt: tsMillis(x.updatedAt) };
-      })
-      .filter((p) => (p as { ownerId?: unknown }).ownerId === user.uid);
-    res.json({ presets });
-  } catch (e) {
-    const status = (e as { status?: number })?.status || 500;
-    res.status(status).json({ error: e instanceof Error ? e.message : 'Could not read presets.' });
-  }
-});
-
-app.post('/api/presets', express.json({ limit: '1mb' }), async (req, res) => {
-  try {
-    const user = await verifyBearerUser(req, false);
-    const db = await adminDb();
-    if (!db) return res.status(503).json({ error: 'Preset storage is not configured on the server.' });
-    const b = (req.body || {}) as Record<string, unknown>;
-    const id = String(b.id || '');
-    const name = String(b.name || '').trim().slice(0, 80);
-    const styleId = String(b.styleId || '');
-    const aspectRatio = COMMUNITY_RATIOS.includes(String(b.aspectRatio)) ? String(b.aspectRatio) : '16:9';
-    const style = b.style;
-    if (!PRESET_ID_RE.test(id) || !name || !PRESET_STYLE_RE.test(styleId) || !style || typeof style !== 'object' || Array.isArray(style)) {
-      return res.status(400).json({ error: 'That preset could not be read.' });
-    }
-    if (JSON.stringify(style).length > 900_000) return res.status(413).json({ error: 'This preset is too large to save.' });
-    const ref = presetCollection(db, user.uid).doc(id);
-    const cur = await ref.get();
-    if (cur.exists && cur.data()?.ownerId !== user.uid) {
-      return res.status(403).json({ error: 'Only the account that saved this preset can change it.' });
-    }
-    const doc: Record<string, unknown> = {
-      id,
-      ownerId: user.uid,
-      name,
-      styleId,
-      aspectRatio,
-      style,
-      updatedAt: FieldValue.serverTimestamp(),
-    };
-    doc.createdAt = (cur.exists && cur.data()?.createdAt) || FieldValue.serverTimestamp();
-    await ref.set(doc);
-    res.json({ ok: true, id });
-  } catch (e) {
-    const status = (e as { status?: number })?.status || 500;
-    res.status(status).json({ error: e instanceof Error ? e.message : 'Save failed.' });
-  }
-});
-
-app.delete('/api/presets/:id', async (req, res) => {
-  try {
-    const user = await verifyBearerUser(req, false);
-    const db = await adminDb();
-    if (!db) return res.status(503).json({ error: 'Preset storage is not configured on the server.' });
-    const id = String(req.params.id || '');
-    if (!PRESET_ID_RE.test(id)) return res.status(400).json({ error: 'Bad id.' });
-    const ref = presetCollection(db, user.uid).doc(id);
-    const cur = await ref.get();
-    if (cur.exists) {
-      if (cur.data()?.ownerId !== user.uid) return res.status(403).json({ error: 'Only the account that saved this preset can remove it.' });
-      await ref.delete();
-    }
-    res.json({ ok: true });
-  } catch (e) {
-    const status = (e as { status?: number })?.status || 500;
-    res.status(status).json({ error: e instanceof Error ? e.message : 'Remove failed.' });
-  }
-});
+app.use(presetRoutes.router);
+// prepare the tables at start (idempotent); a failure here is retried on the first request
+if (presetPool) void presetRoutes.ensureReady().then(() => console.log('[db] preset database ready'), () => undefined);
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY) });
+  res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY), db: presetRoutes.status() });
 });
 
 const VIDEO_LYRICS_DETECT_SCHEMA = {

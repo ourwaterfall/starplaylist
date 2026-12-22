@@ -1,5 +1,9 @@
 /**
- * StarDB community presets live in the app's public media store (`mediaFiles`), which every
+ * NOTE: community presets now live in the app's Postgres database (/api/community-presets). This
+ * codec is only used to READ uploads older versions of the app stored in Firestore, so each
+ * uploader's old entries are copied into the database on their next sign-in.
+ *
+ * (History) StarDB community presets lived in the app's public media store (`mediaFiles`), which every
  * signed-in account can already read and its owner write under the rules the app was deployed
  * with. So the shared library works for everyone without deploying new Firestore rules.
  *
