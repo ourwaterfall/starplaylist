@@ -34,13 +34,16 @@ import {
 import type { LyricProject, LyricStyleConfig } from '../types/studio';
 import type { StreamedLyricLine } from '../utils/songSearch';
 import { classifyMediaFile, geminiAudioMime, MEDIA_FILE_ACCEPT } from '../utils/uploadMedia';
-import { identifySong, saveSongMatch, type IdentifiedSong, type SongMatchInfo } from '../utils/songAgentClient';
+import { identifySong, providerMatchFields, saveSongMatch, type IdentifiedSong, type SongMatchInfo } from '../utils/songAgentClient';
 import { type LrclibPayload } from '../utils/syncPipeline';
 import { finalizeSyncV3 } from '../utils/syncEngineV3';
 import { analyzeVocalOnsets, mixToMono } from '../utils/audioRefine';
 import { loadSyncSettings, setAppliedRevealLead } from '../utils/syncSettings';
 import { describeVerification } from '../utils/songVerify';
 import { describeIdentity, mergeOfficialIntoTimedLines } from '../utils/songIdentify';
+import { effectiveTranscriptionModel, identifyOrder, lyricsOrder, type ApiKeyProvider, type SongProviderPrefs } from '../utils/songProviders';
+import { loadLocalProviderPrefs, providerAuthHeaders, shazamSamplesFromAudioBuffer } from '../utils/providerClient';
+import { SongProviderPicker } from './SongProviderPicker';
 import { extractVideoContactSheets } from '../utils/videoFrameExtract';
 import {
   resolveReferenceLyrics,
@@ -55,6 +58,10 @@ interface ImportModalProps {
   defaultTimingOffsetMs: number;
   ownerId: string;
   onProjectCreated: (project: LyricProject, mediaBlob: Blob, rawVideoFile?: File) => Promise<void>;
+  /** Song / lyrics providers + transcription model (shared with the Studio's picker). */
+  songProviderPrefs?: SongProviderPrefs;
+  onSongProviderPrefsChange?: (next: SongProviderPrefs) => void;
+  apiKeyStatus?: Partial<Record<ApiKeyProvider, boolean>> | null;
 }
 
 type AgentStepId = 'extract' | 'transcribe' | 'search' | 'align';
@@ -126,7 +133,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   defaultTimingOffsetMs,
   ownerId,
   onProjectCreated,
+  songProviderPrefs,
+  onSongProviderPrefsChange,
+  apiKeyStatus = null,
 }) => {
+  const providerPrefs = songProviderPrefs || loadLocalProviderPrefs();
+  const [showProviders, setShowProviders] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const thoughtsEndRef = useRef<HTMLDivElement>(null);
@@ -382,7 +394,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         // up to 90 s: more sung lines to search and verify with (12 kHz mono WAV ≈ 2 MB)
         const idClipEnd = Math.min(extracted.durationSec, 90);
         const idBlob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, idClipEnd, 12000);
+        // Stage 1 starts with Shazam: fingerprints of the whole decoded song (the audio is not sent to Shazam)
+        const shazamSamples = identifyOrder(providerPrefs).includes('shazam') || lyricsOrder(providerPrefs).includes('shazam') ? await shazamSamplesFromAudioBuffer(extracted.audioBuffer) : [];
         agentFound = await identifySong({
+          shazamSamples,
+          providerPrefs,
           audio: idBlob,
           durationSec: idClipEnd,
           fullDurationSec: extracted.durationSec,
@@ -478,6 +494,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         // Never let the sync step adopt a song name nobody verified.
         form.append('verifiedOnly', 'true');
         form.append('quality', loadSyncSettings().quality);
+        // Stage 3 (last): the transcription model the user picked (falls back to Gemini without its key)
+        form.append('transcriptionModel', effectiveTranscriptionModel(providerPrefs, apiKeyStatus || {}));
         if (languageHint.trim()) form.append('languageHint', languageHint.trim());
         if (includeExistingLyrics && resolvedRef.lyrics) {
           form.append('existingLyrics', resolvedRef.lyrics);
@@ -667,7 +685,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           try {
             const resp = await fetch('/api/transcribe-stream', {
               method: 'POST',
-              headers: { Accept: 'text/event-stream, application/json' },
+              headers: { Accept: 'text/event-stream, application/json', ...(await providerAuthHeaders()) },
               body: buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
               signal: controller.signal,
             });
@@ -859,6 +877,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           speed: finalized.report.speed ?? null,
           anchoredLines: finalized.report.lrcAnchoredLines,
           candidates: agentFound.candidates,
+          ...providerMatchFields(agentFound),
           updatedAt: Date.now(),
         };
         saveSongMatch(newProject.id, info);
@@ -1299,6 +1318,26 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Song / lyrics providers + transcription model */}
+            {onSongProviderPrefsChange && (
+              <div className="rounded-xl border border-[var(--border-subtle)] p-2.5">
+                <button
+                  type="button"
+                  className="text-xs font-medium text-[var(--text-secondary)] w-full text-left"
+                  onClick={() => setShowProviders((v) => !v)}
+                  aria-expanded={showProviders}
+                >
+                  {showProviders ? '▾' : '▸'} Song & lyrics providers ·{' '}
+                  {providerPrefs.identify === 'auto' ? 'Auto' : providerPrefs.identify} / {providerPrefs.lyrics === 'auto' ? 'Auto' : providerPrefs.lyrics}
+                </button>
+                {showProviders && (
+                  <div className="mt-2">
+                    <SongProviderPicker prefs={providerPrefs} onChange={onSongProviderPrefsChange} keys={apiKeyStatus} disabled={isProcessing} />
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Optional AI guidance */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

@@ -69,7 +69,8 @@ import {
 import { FRACTAL_WARP_MAX_OCTAVES, FRACTAL_WARP_MIN_OCTAVES } from '../utils/fractalWarp';
 import { canEditStylePreset, isStylePresetDirty } from '../utils/presetMerge';
 import type { SongMatchInfo } from '../utils/songAgentClient';
-import { SongAgentPanel } from './SongAgentPanel';
+import { SongAgentPanel, type SongRunOverride } from './SongAgentPanel';
+import type { ApiKeyProvider, SongProviderPrefs } from '../utils/songProviders';
 import { OurplaylistPanel } from './OurplaylistPanel';
 import { KennPanel } from './KennPanel';
 import { CdImagePicker } from './CdImagePicker';
@@ -292,7 +293,11 @@ interface LyricsInspectorProps {
   songMatch?: SongMatchInfo | null;
   songAgentBusy?: boolean;
   songAgentStage?: string;
-  onAiFindAndSync?: (override?: { title?: string; artist?: string; lrclibId?: number }) => void;
+  onAiFindAndSync?: (override?: SongRunOverride) => void;
+  /** Song / lyrics provider and transcription-model choice. */
+  songProviderPrefs?: SongProviderPrefs;
+  onSongProviderPrefsChange?: (next: SongProviderPrefs) => void;
+  apiKeyStatus?: Partial<Record<ApiKeyProvider, boolean>> | null;
   /** Sync preferences changed (quality, reveal lead, audio snap). */
   onSyncSettingsChange?: (next: SyncSettings, prev: SyncSettings) => void;
   onCommitHistory: () => void;
@@ -361,6 +366,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   songAgentBusy = false,
   songAgentStage = '',
   onAiFindAndSync,
+  songProviderPrefs,
+  onSongProviderPrefsChange,
+  apiKeyStatus = null,
   onSyncSettingsChange,
   onCommitHistory,
   stylePresets: rawStylePresets,
@@ -992,6 +1000,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   projectTitle={project.title}
                   projectArtist={project.artist}
                   onRun={onAiFindAndSync}
+                  providerPrefs={songProviderPrefs}
+                  onProviderPrefsChange={onSongProviderPrefsChange}
+                  keyStatus={apiKeyStatus}
                 />
               </div>
             )}

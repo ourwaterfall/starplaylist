@@ -116,7 +116,22 @@ import {
   signInWithGoogle,
   signOutUser,
   uploadPublicMediaFile,
+  getFirebaseIdToken,
 } from './firebase';
+import {
+  fetchKeyStatus,
+  resolveProviderPrefs,
+  saveLocalProviderPrefs,
+  providerAuthHeaders,
+  setProviderTokenGetter,
+  shazamSamplesFromAudioBuffer,
+  type KeyStatus,
+} from './utils/providerClient';
+import { effectiveTranscriptionModel, identifyOrder, lyricsOrder, type SongProviderPrefs } from './utils/songProviders';
+import type { SongRunOverride } from './components/SongAgentPanel';
+
+// provider / transcription calls carry the sign-in so the server can use keys saved in Settings
+setProviderTokenGetter(getFirebaseIdToken);
 import { canEditStylePreset, mergeStylePresetLists } from './utils/presetMerge';
 import { localPresetsToUpload, overlayPendingPresets, refusalReason } from './utils/presetCloud';
 import { communityStyleWithCreator, communityToSavedPreset } from './utils/communityPresets';
@@ -130,6 +145,7 @@ import {
   fetchLrclibTrack,
   identifySong,
   loadSongMatch,
+  providerMatchFields,
   saveSongMatch,
   type SongMatchInfo,
 } from './utils/songAgentClient';
@@ -3137,12 +3153,35 @@ export default function App() {
   const [songAgentBusy, setSongAgentBusy] = useState(false);
   const [songAgentStage, setSongAgentStage] = useState('');
   const [songMatch, setSongMatch] = useState<SongMatchInfo | null>(null);
+  // Song / lyrics providers + transcription model (in preferences: Postgres when signed in, this device otherwise)
+  const songProviderPrefs = useMemo(() => resolveProviderPrefs(preferences.songProviders), [preferences.songProviders]);
+  const handleSongProviderPrefsChange = useCallback(
+    (next: SongProviderPrefs) => {
+      saveLocalProviderPrefs(next);
+      handleUpdatePreferences({ songProviders: next });
+    },
+    [handleUpdatePreferences]
+  );
+  const [apiKeyStatus, setApiKeyStatus] = useState<KeyStatus | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void fetchKeyStatus().then((k) => {
+      if (alive) setApiKeyStatus(k);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [user?.uid]);
+  const apiKeyAvailable = useMemo(
+    () => (apiKeyStatus ? { groq: apiKeyStatus.groq?.available, replicate: apiKeyStatus.replicate?.available, genius: apiKeyStatus.genius?.available } : null),
+    [apiKeyStatus]
+  );
 
   useEffect(() => {
     setSongMatch(activeProjectId ? loadSongMatch(activeProjectId) : null);
   }, [activeProjectId]);
 
-  const loadActiveAudioForAgent = useCallback(async (): Promise<{ blob: Blob; energyHints?: string; durationSec: number }> => {
+  const loadActiveAudioForAgent = useCallback(async (): Promise<{ blob: Blob; energyHints?: string; durationSec: number; audioBuffer?: AudioBuffer }> => {
     if (!activeProject) throw new Error('Open a project first.');
     const stored = await loadLocalMediaBlob(activeProject.id, activeProject.mediaId);
     let audioBlob: Blob | null = stored?.blob || null;
@@ -3162,11 +3201,11 @@ export default function App() {
       );
       blob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, extracted.durationSec, safeRate);
     }
-    return { blob, energyHints: JSON.stringify(extracted.energyHints), durationSec: extracted.durationSec };
+    return { blob, energyHints: JSON.stringify(extracted.energyHints), durationSec: extracted.durationSec, audioBuffer: extracted.audioBuffer };
   }, [activeProject]);
 
   const handleAiFindAndSync = useCallback(
-    async (override?: { title?: string; artist?: string; lrclibId?: number }) => {
+    async (override?: SongRunOverride) => {
       if (!activeProject || songAgentBusy) return;
       const projectId = activeProject.id;
       setSongAgentBusy(true);
@@ -3181,7 +3220,13 @@ export default function App() {
         const artistHint = /^unknown artist$/i.test(typedArtist) ? '' : typedArtist;
         setSongAgentStage('Listening to the song…');
         const projectLyricsText = activeProject.lyrics.map((l) => l.text).filter((t) => t && t.trim()).join('\n');
+        // Stage 1 starts with Shazam: fingerprints of the decoded audio (tiny; the audio itself is not sent to Shazam)
+        const shazamSamples =
+          audio.audioBuffer && (identifyOrder(songProviderPrefs).includes('shazam') || lyricsOrder(songProviderPrefs).includes('shazam')) && !override?.title ? await shazamSamplesFromAudioBuffer(audio.audioBuffer) : [];
         const found = await identifySong({
+          shazamSamples,
+          providerPrefs: songProviderPrefs,
+          lyricsUrl: override?.lyricsUrl,
           audio: audio.blob,
           durationSec: audio.durationSec,
           fileName: activeProject.sourceFileName || undefined,
@@ -3244,6 +3289,8 @@ export default function App() {
           form.append('verifiedOnly', 'true');
           if (audio.energyHints) form.append('energyHints', audio.energyHints);
           form.append('quality', loadSyncSettings().quality);
+          // Stage 3 (last): the transcription model the user picked (falls back to Gemini without its key)
+          form.append('transcriptionModel', effectiveTranscriptionModel(songProviderPrefs, apiKeyAvailable || {}));
           return form;
         };
 
@@ -3289,9 +3336,10 @@ export default function App() {
 
         let env: { result?: { lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> }; lrclib?: LrclibPayload | null };
         try {
+          const authHeaders = await providerAuthHeaders();
           const resp = await fetch('/api/transcribe-stream', {
             method: 'POST',
-            headers: { Accept: 'text/event-stream, application/json' },
+            headers: { Accept: 'text/event-stream, application/json', ...authHeaders },
             body: buildAgentForm(),
           });
           if (!resp.ok) {
@@ -3373,6 +3421,7 @@ export default function App() {
           speed: finalized.report.speed ?? null,
           anchoredLines: finalized.report.lrcAnchoredLines,
           candidates: found.candidates,
+          ...providerMatchFields(found),
           updatedAt: Date.now(),
         };
         saveSongMatch(projectId, info);
@@ -3389,7 +3438,7 @@ export default function App() {
         setSongAgentStage('');
       }
     },
-    [activeProject, loadActiveAudioForAgent, pushHistory, showToast, songAgentBusy, updateActiveProject]
+    [activeProject, apiKeyAvailable, loadActiveAudioForAgent, pushHistory, showToast, songAgentBusy, songProviderPrefs, updateActiveProject]
   );
 
   const handleDuplicateProject = useCallback(
@@ -3786,6 +3835,9 @@ export default function App() {
         songAgentBusy={songAgentBusy}
         songAgentStage={songAgentStage}
         onAiFindAndSync={(override) => void handleAiFindAndSync(override)}
+        songProviderPrefs={songProviderPrefs}
+        onSongProviderPrefsChange={handleSongProviderPrefsChange}
+        apiKeyStatus={apiKeyAvailable}
         onCommitHistory={handleCommitHistory}
         stylePresets={stylePresets}
         currentUid={user?.uid || null}
@@ -4334,6 +4386,7 @@ export default function App() {
           currentProjectStyle={activeProject.style}
           user={user}
           onUpdatePreferences={handleUpdatePreferences}
+          onApiKeysChanged={setApiKeyStatus}
           onSaveCurrentStyleAsDefault={() => {
             const cleanStyle = { ...activeProject.style };
             delete cleanStyle.customBackdropDataUrl;
@@ -4372,6 +4425,9 @@ export default function App() {
         defaultTimingOffsetMs={preferences.defaultTimingOffsetMs}
         ownerId={user.uid}
         onProjectCreated={handleProjectCreated}
+        songProviderPrefs={songProviderPrefs}
+        onSongProviderPrefsChange={handleSongProviderPrefsChange}
+        apiKeyStatus={apiKeyAvailable}
       />
         </>
       )}

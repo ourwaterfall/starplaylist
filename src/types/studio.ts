@@ -545,6 +545,8 @@ export interface UserPreferences {
   defaultExportResolution: '720p' | '1080p';
   defaultExportFps: 24 | 30 | 60;
   defaultStyle: LyricStyleConfig;
+  /** Song / lyrics providers and transcription model picked in the app (older saves: none = Auto + Gemini). */
+  songProviders?: import('../utils/songProviders').SongProviderPrefs;
   updatedAt: number;
 }
 

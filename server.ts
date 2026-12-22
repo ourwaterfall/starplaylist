@@ -60,6 +60,31 @@ import {
   parseSafeFrameDataUrl,
   shouldUseVideoLyricsAsReference,
 } from './src/utils/videoLyricsDetect.ts';
+import {
+  LRCLIB_USER_AGENT,
+  PROVIDER_LABELS,
+  TRANSCRIPTION_MODELS,
+  identifyOrder,
+  lyricsOrder,
+  normalizeProviderPrefs,
+  sameSong,
+  type ProviderCandidate,
+  type TranscriptionModelId,
+} from './src/utils/songProviders.ts';
+import { runStageOne } from './src/utils/songPipeline.ts';
+import { buildShazamSamples } from './src/utils/shazamSignature.ts';
+import { transcriptToParsed, type ModelTranscript } from './src/utils/transcriptionModels.ts';
+import {
+  cleanShazamSamples,
+  createSongProviderRoutes,
+  geniusCandidates,
+  geniusLyrics,
+  lrclibText,
+  lrclibVersions,
+  shazamRecognize,
+} from './src/server/songProviders.ts';
+import { createApiKeyRoutes, createApiKeyStore } from './src/server/apiKeys.ts';
+import { transcribeGeminiTranscribe1, transcribeGroqWhisper, transcribeWhisperx } from './src/server/transcriptionModels.ts';
 
 dotenv.config();
 
@@ -474,7 +499,8 @@ interface LrclibTrack {
   plainLyrics?: string | null;
 }
 
-const LRCLIB_UA = 'Cadence lyric video app (https://github.com/ourwaterfall/starplaylist)';
+// One User-Agent for every LRCLIB call (LRCLIB asks for app name, version and homepage).
+const LRCLIB_UA = LRCLIB_USER_AGENT;
 
 function simpleNorm(s: string): string {
   return s.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -1173,6 +1199,133 @@ process.on('unhandledRejection', (reason) => {
   console.error('Unhandled rejection (kept running):', reason instanceof Error ? reason.message : reason);
 });
 
+/** The signed-in user's id when the request carries a valid sign-in token, else null (never throws). */
+async function optionalUid(req: express.Request): Promise<string | null> {
+  if (!adminApp || !/^Bearer\s+\S+/i.test(String(req.headers.authorization || ''))) return null;
+  try {
+    return (await verifyBearerUser(req, false)).uid;
+  } catch {
+    return null;
+  }
+}
+
+function safeJsonParse(v: unknown): unknown {
+  if (typeof v !== 'string' || !v.trim()) return v && typeof v === 'object' ? v : null;
+  try {
+    return JSON.parse(v.slice(0, 2_000_000));
+  } catch {
+    return null;
+  }
+}
+
+/** Shazam signatures from an uploaded 16-bit PCM WAV (used when the browser did not send any). */
+function shazamSamplesFromWav(buf: Buffer) {
+  try {
+    const info = parseWavHeader(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+    if (!info || info.bitsPerSample !== 16 || info.channels < 1) return [];
+    const frames = Math.floor(Math.min(info.dataLength, buf.length - info.dataOffset) / (2 * info.channels));
+    const view = new DataView(buf.buffer, buf.byteOffset + info.dataOffset, frames * 2 * info.channels);
+    const channels = Array.from({ length: info.channels }, () => new Float32Array(frames));
+    for (let i = 0; i < frames; i++) for (let c = 0; c < info.channels; c++) channels[c][i] = view.getInt16((i * info.channels + c) * 2, true) / 32768;
+    return buildShazamSamples(channels, info.sampleRate);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Genius blocks some servers (Cloudflare). Then Gemini reads the same genius.com page with its URL
+ * context tool (from Google's side) and copies the lyrics as shown. Best effort: '' when it cannot.
+ */
+async function geminiReadLyricsPage(url: string): Promise<string> {
+  if (!process.env.GEMINI_API_KEY) return '';
+  try {
+    const resp = await withModelFallback(
+      HELIUM_MODELS,
+      (model) =>
+        runTimedOrThrow(
+          ai.models.generateContent({
+            model,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: `Open ${url} and copy the song lyrics exactly as that page shows them, line by line, keeping section headers like [Chorus] on their own lines. Output only the lyrics, nothing else. If the page has no lyrics, output nothing.`,
+                  },
+                ],
+              },
+            ],
+            config: { tools: [{ urlContext: {} }], temperature: 0 },
+          }),
+          25_000,
+          `Genius page via URL context (${model})`
+        ),
+      'Genius page via URL context'
+    );
+    return String(resp.text || '').trim().slice(0, 30000);
+  } catch (err) {
+    console.warn('Genius page via Gemini URL context failed:', err instanceof Error ? err.message : String(err));
+    return '';
+  }
+}
+
+/** Upload big audio once to the Gemini Files API (for gemini-transcribe-1 over 14 MB). */
+async function uploadAudioForTranscribe(buf: Buffer, mime: string): Promise<{ uri: string; mimeType: string }> {
+  const part = await audioPartForGemini(buf, mime);
+  if ('fileData' in part && part.fileData?.fileUri) return { uri: part.fileData.fileUri, mimeType: part.fileData.mimeType || mime };
+  throw new Error('Could not upload the audio for Gemini Transcribe 1.');
+}
+
+/**
+ * Lyrics transcription with the model the user picked (not the default Gemini): its timed words
+ * are cut into the official song's lines (only what is sung) in the shape the sync pipeline uses.
+ * Returns null (→ the default Gemini path) when the model is "gemini", its key is missing, or it fails.
+ */
+async function runPickedTranscription(params: {
+  model: TranscriptionModelId;
+  uid: string | null;
+  audio: Buffer;
+  mimeType: string;
+  fileName: string;
+  title: string;
+  artist: string;
+  officialLyrics: string;
+  language: string;
+  onStage: (label: string) => void;
+}): Promise<{ parsed: ReturnType<typeof transcriptToParsed>; transcript: ModelTranscript } | { error: string } | null> {
+  const info = TRANSCRIPTION_MODELS.find((m) => m.id === params.model);
+  if (!info || info.id === 'gemini') return null;
+  const key = info.needsKey ? await apiKeyStore.resolve(info.needsKey, params.uid) : process.env.GEMINI_API_KEY;
+  if (!key) return { error: `${info.label} needs ${info.needsKey === 'groq' ? 'GROQ_API_KEY' : info.needsKey === 'replicate' ? 'REPLICATE_API_TOKEN' : 'a key'} — using the default Gemini transcription instead.` };
+  const common = {
+    audio: params.audio,
+    mimeType: params.mimeType,
+    fileName: params.fileName,
+    title: params.title,
+    artist: params.artist,
+    officialLyrics: params.officialLyrics,
+    language: params.language,
+    apiKey: key,
+  };
+  try {
+    params.onStage(`Transcribing the vocals with ${info.label}…`);
+    const transcript =
+      info.id === 'gemini-transcribe-1'
+        ? await transcribeGeminiTranscribe1({ ...common, uploadLarge: uploadAudioForTranscribe })
+        : info.id === 'groq-whisper'
+          ? await transcribeGroqWhisper(common)
+          : await transcribeWhisperx(common);
+    const parsed = transcriptToParsed(transcript, { officialLyrics: params.officialLyrics, title: params.title, artist: params.artist });
+    if (parsed.lines.length === 0) return { error: `${info.label} heard no sung words — using the default Gemini transcription instead.` };
+    return { parsed, transcript };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`${info.label} failed:`, msg);
+    return { error: `${info.label} failed (${msg.slice(0, 140)}) — using the default Gemini transcription instead.` };
+  }
+}
+
 const app = express();
 app.use(express.json({ limit: '2mb' }));
 
@@ -1192,6 +1345,28 @@ const presetRoutes = createPresetRoutes({
 app.use(presetRoutes.router);
 // prepare the tables at start (idempotent); a failure here is retried on the first request
 if (presetPool) void presetRoutes.ensureReady().then(() => console.log('[db] preset database ready'), () => undefined);
+
+// ---- Song & lyrics providers (Shazam, Genius, LRCLIB) and the user's optional API keys ---------
+// Keys: an environment secret always wins; otherwise the signed-in user's key saved in Settings →
+// API keys (encrypted in Postgres, only a masked preview is ever sent back).
+const apiKeyStore = createApiKeyStore(presetPool);
+app.use(
+  createApiKeyRoutes(
+    apiKeyStore,
+    async (req) => ({ uid: (await verifyBearerUser(req, false)).uid }),
+    optionalUid
+  )
+);
+app.use(
+  createSongProviderRoutes({
+    geniusToken: async (req) => apiKeyStore.resolve('genius', await optionalUid(req)),
+    readPageWithGemini: process.env.GEMINI_API_KEY ? geminiReadLyricsPage : undefined,
+    keyStatus: async (req) => {
+      const st = await apiKeyStore.status(await optionalUid(req));
+      return Object.fromEntries(Object.entries(st).map(([k, v]) => [k, v.available]));
+    },
+  })
+);
 
 // ---- Download links for finished videos (the AI Studio preview blocks in-page downloads) -------
 const exportFileRoutes = createExportFileRoutes({
@@ -1684,6 +1859,53 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
           return meta;
         })
       : Promise.resolve(null);
+
+    // A transcription model the user picked in the app (Gemini Transcribe 1 / Groq Whisper /
+    // WhisperX): its timed words, cut into the official lyrics' lines, go straight to the final
+    // sync step (the client then puts the official words on them: official words, heard timings).
+    const pickedModel = String(req.body.transcriptionModel || 'gemini') as TranscriptionModelId;
+    if (pickedModel !== 'gemini') {
+      const picked = await runPickedTranscription({
+        model: pickedModel,
+        uid: await optionalUid(req),
+        audio: file.buffer,
+        mimeType,
+        fileName,
+        title: titleHint,
+        artist: artistHint,
+        officialLyrics: existingLyrics && !draftOnly ? existingLyrics : '',
+        language: languageHint,
+        onStage: (label) => sendEvent('stage', { step: 'transcribe', status: 'active', label, progress: 24 }),
+      });
+      if (picked && 'parsed' in picked) {
+        const label = TRANSCRIPTION_MODELS.find((m) => m.id === pickedModel)?.label || pickedModel;
+        sendEvent('stage', { step: 'transcribe', status: 'done', label: `${label}: ${picked.transcript.words.length} words with timestamps`, progress: 60 });
+        const earlyLr = await fastLrclibPromise;
+        const parsedAlt = postProcessAlignedResult(picked.parsed, durationSec) as { lines?: StreamedLyricLine[]; syncMeta?: object };
+        const altLines = parsedAlt.lines || [];
+        sendEvent('word_progress', {
+          phase: 'done',
+          linesDone: altLines.length,
+          wordsDone: altLines.reduce((n, l) => n + (Array.isArray(l.words) ? l.words.length : 0), 0),
+          estimatedTotalLines: altLines.length,
+          progressPct: 100,
+          recentLines: altLines.slice(-6),
+        });
+        sendEvent('stage', { step: 'align', status: 'done', label: `Word timing from ${label}`, progress: 98 });
+        sendEvent('result', {
+          result: { ...parsedAlt, syncMeta: { ...(parsedAlt.syncMeta || {}), transcriptionModel: pickedModel } },
+          lrclib: earlyLr,
+          stageUsed: `model_${pickedModel}`,
+          sources: Array.from(seenUrls.values()),
+          searchQueries: Array.from(seenQueries.values()),
+          thoughtSummary: '',
+          progress: 100,
+        });
+        res.end();
+        return;
+      }
+      if (picked && 'error' in picked) sendEvent('stage', { step: 'transcribe', status: 'active', label: picked.error, progress: 22 });
+    }
 
     // Stage 1: Verbatim vocal transcription with free-tier gemini-3.5-transcribe (v1beta)
     let verbatimTranscript = existingLyrics;
@@ -2583,27 +2805,34 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
     const base64Audio = file.buffer.toString('base64');
     const audioPart = await audioPartForGemini(file.buffer, mimeType);
     const steps: Array<{ stage: string; label: string; atMs: number }> = [];
+    const onStage = (stage: string, label: string) => {
+      steps.push({ stage, label, atMs: Date.now() - startedAt });
+      sendEvent('stage', { stage, label });
+      console.log(`Identify song [${stage}]: ${label}`);
+    };
+    // Which providers the user picked in the app (Auto = Shazam → Genius → LRCLIB → Gemini web).
+    const providerPrefs = normalizeProviderPrefs(safeJsonParse(req.body.providers));
+    const useGeminiId = identifyOrder(providerPrefs).includes('gemini');
+    const useGeminiWeb = useGeminiId || lyricsOrder(providerPrefs).includes('gemini');
     let groundedHeard: GroundedIdentifyResult | null = null;
     let tempoHint = 'normal';
 
-    const outcome = await runSongIdentification(
+    const runAgent = (shazamHint: ProviderCandidate | null) => runSongIdentification(
       { fileName, existingLyrics, maxWebAttempts: 3 },
       {
         deadline: startedAt + 150_000,
         onStage: (stage, label) => {
-          steps.push({ stage, label, atMs: Date.now() - startedAt });
-          sendEvent('stage', { stage, label });
-          console.log(`Identify song [${stage}]: ${label}`);
+          if (stage !== 'done') onStage(stage, label);
         },
         listen: async () => {
           const [grounded, transcriptRaw] = await Promise.all([
-            runTimed(geminiGroundedIdentifyAudio({ audioPart, titleHint, artistHint, fileName }), 24_000, null),
+            useGeminiId ? runTimed(geminiGroundedIdentifyAudio({ audioPart, titleHint, artistHint, fileName }), 24_000, null) : Promise.resolve(null),
             runTimed(geminiTranscribeVocals(base64Audio, mimeType, languageHint), 22_000, ''),
           ]);
           groundedHeard = grounded;
           // If the grounded call failed (e.g. search tool unavailable), the plain listening pass
           // still suggests a song, which must pass exactly the same verification.
-          const heard = grounded && grounded.candidates.length
+          const heard = (grounded && grounded.candidates.length) || !useGeminiId
             ? null
             : await runTimed(geminiIdentifySong({ base64Audio, mimeType, titleHint, artistHint, fileName }), 15_000, null);
           if (heard?.tempo) tempoHint = heard.tempo;
@@ -2611,6 +2840,7 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
           const candidates = orderCandidates(
             [
               titleHint ? { title: titleHint, artist: artistHint, confidence: 1, origin: 'user' } : null,
+              shazamHint ? { title: shazamHint.title, artist: shazamHint.artist, confidence: 0.95, origin: 'shazam' } : null,
               ...(grounded?.candidates || []),
               heard && heard.title ? { title: heard.title, artist: heard.artist, confidence: heard.confidence, origin: 'audio' } : null,
               fileHints.title ? { title: fileHints.title, artist: fileHints.artist, confidence: 0.3, origin: 'filename' } : null,
@@ -2620,6 +2850,7 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
           return { transcript, candidates, sources: grounded?.sourceUrls || [] };
         },
         verifyDatabase: async (transcript, candidates) => {
+          if (!providerPrefs.enabled.lrclib && providerPrefs.lyrics !== 'lrclib') return null;
           const v = await verifyRealSong({
             fetchFn: fetch as unknown as FetchFn,
             audioDurationSec,
@@ -2630,11 +2861,65 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
           });
           return v.status === 'verified' ? v : null;
         },
-        webLyricCheck: (lines, hint) => geminiGroundedLyricCheck(lines, hint),
+        webLyricCheck: (lines, hint) => (useGeminiWeb ? geminiGroundedLyricCheck(lines, hint) : Promise.resolve(null)),
         officialFromDatabase: (title, artist, transcript) => officialLyricsFromDatabase(title, artist, transcript, audioDurationSec),
       }
     );
 
+    // Stage 1 with every provider: Shazam → the agent above → Genius → cross-verify → lyrics in order.
+    const uid = await optionalUid(req);
+    const geniusToken = await apiKeyStore.resolve('genius', uid);
+    let shazamSamples = cleanShazamSamples(safeJsonParse(req.body.shazamSamples));
+    if (shazamSamples.length === 0 && (identifyOrder(providerPrefs).includes('shazam') || lyricsOrder(providerPrefs).includes('shazam'))) shazamSamples = shazamSamplesFromWav(file.buffer);
+    const lyricsUrl = String(req.body.lyricsUrl || '').trim().slice(0, 300);
+    const stageOne = await runStageOne(providerPrefs, {
+      deadline: startedAt + 165_000,
+      onStage,
+      shazam: shazamSamples.length ? () => shazamRecognize(fetch, shazamSamples, { deadline: Date.now() + 20_000 }) : undefined,
+      agent: runAgent,
+      genius: (lines, name) => runTimed(geniusCandidates(fetch, { lines, title: name?.title, artist: name?.artist }, geniusToken), 9000, []),
+      lyrics: async (provider, song) => {
+        if (provider === 'lrclib') {
+          const v = song.agent.lrclibVerified;
+          if (v && sameSong(v, song) && v.plainLyrics) {
+            return [{ provider, title: v.title, artist: v.artist, text: lrclibText(v.lrclib || { plainLyrics: v.plainLyrics, syncedLyrics: v.syncedLyrics }).text || v.plainLyrics, synced: Boolean(v.syncedLyrics), syncedLyrics: v.syncedLyrics, lrclibId: v.lrclib?.id, match: v.overlap }];
+          }
+          const speed = song.candidates.find((c) => c.provider === 'shazam')?.speed || 1;
+          const list = await runTimed(lrclibVersions(fetch, { title: song.title, artist: song.artist, durationSec: audioDurationSec * speed }), 9000, []);
+          return list.map((t) => {
+            const lt = lrclibText(t);
+            return { provider, title: t.trackName || song.title, artist: t.artistName || song.artist, text: lt.text, synced: lt.synced, syncedLyrics: t.syncedLyrics || null, lrclibId: t.id, url: t.id ? `https://lrclib.net/api/get/${t.id}` : undefined, match: null };
+          });
+        }
+        if (provider === 'genius') {
+          const pickedUrl = /^https:\/\/genius\.com\//i.test(lyricsUrl) ? lyricsUrl : '';
+          const g =
+            song.candidates.find((c) => c.provider === 'genius' && c.url && sameSong(c, song)) ||
+            (pickedUrl ? null : (await runTimed(geniusCandidates(fetch, { title: song.title, artist: song.artist }, geniusToken), 8000, [])).find((c) => sameSong(c, song)));
+          const url = pickedUrl || g?.url;
+          if (!url) return [];
+          const lyr = await runTimed(geniusLyrics(fetch, url, geminiReadLyricsPage), 30_000, null);
+          return lyr ? [{ provider, title: g?.title || song.title, artist: g?.artist || song.artist, text: lyr.text, synced: false, url, match: null }] : [];
+        }
+        if (provider === 'shazam') {
+          return song.shazamLyrics ? [{ provider, title: song.title, artist: song.artist, text: song.shazamLyrics, synced: false, match: null }] : [];
+        }
+        // gemini: the agent's own official words (database text or the published form of each heard line)
+        const o = song.agent.official;
+        return o && o.text ? [{ provider, title: song.title, artist: song.artist, text: o.text, synced: false, match: null, url: o.source }] : [];
+      },
+    });
+    steps.push({ stage: 'done', label: `${describeIdentity(stageOne.identity)}${stageOne.lyrics ? ` · lyrics from ${PROVIDER_LABELS[stageOne.lyrics.provider]}` : ''}`, atMs: Date.now() - startedAt });
+    sendEvent('stage', { stage: 'done', label: steps[steps.length - 1].label });
+    const chosenLyrics = stageOne.lyrics;
+    const outcome = {
+      ...stageOne.agent,
+      identity: stageOne.identity,
+      official: chosenLyrics
+        ? { text: chosenLyrics.text, source: PROVIDER_LABELS[chosenLyrics.provider], lineCount: chosenLyrics.text.split(/\n/).filter((l) => l.trim()).length }
+        : stageOne.agent.official,
+      correctedTranscript: chosenLyrics ? correctTranscriptWithOfficial(stageOne.agent.transcript, chosenLyrics.text).text : stageOne.agent.correctedTranscript,
+    };
     const { identity, official } = outcome;
     // Low confidence: still improve the heard words where a found web page agrees line by line.
     let outTranscript = outcome.correctedTranscript;
@@ -2650,7 +2935,12 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
     }
 
     const verified = outcome.lrclibVerified;
-    const lrclib = verified?.lrclib || null;
+    const chosenLrclib =
+      chosenLyrics && chosenLyrics.provider === 'lrclib' && chosenLyrics.lrclibId
+        ? { id: chosenLyrics.lrclibId, trackName: chosenLyrics.title, artistName: chosenLyrics.artist, albumName: undefined as string | undefined, duration: undefined as number | undefined, syncedLyrics: chosenLyrics.syncedLyrics || null, plainLyrics: chosenLyrics.text }
+        : null;
+    const lrclib = chosenLrclib || (chosenLyrics && chosenLyrics.provider !== 'lrclib' ? null : verified?.lrclib || null);
+    const coverArt = stageOne.candidates.find((c) => c.coverArt && sameSong(c, identity))?.coverArt || '';
     const confirmed = identity.confidence === 'verified';
     const statusLine = describeIdentity(identity);
     const sources = [...identity.sources, ...correctionSources].filter((u, i, all) => u && all.indexOf(u) === i).slice(0, 12);
@@ -2676,7 +2966,22 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
       },
       // Official words: the whole published lyrics (database), or the published form of each heard line (web).
       officialLyrics: official ? { source: official.source, text: official.text, lineCount: official.lineCount } : null,
-      verifiedLyrics: official && confirmed ? { source: official.source, plainLyrics: official.text, syncedLyrics: verified?.syncedLyrics || null } : null,
+      verifiedLyrics: official && confirmed ? { source: official.source, plainLyrics: official.text, syncedLyrics: chosenLrclib ? chosenLrclib.syncedLyrics : chosenLyrics ? null : verified?.syncedLyrics || null } : null,
+      // Which provider found the song / the lyrics, how sure, and the other candidates to pick from.
+      providers: {
+        prefs: providerPrefs,
+        foundBy: stageOne.foundBy,
+        verdict: stageOne.verdict,
+        coverArt,
+        lyricsFrom: chosenLyrics
+          ? { provider: chosenLyrics.provider, title: chosenLyrics.title, artist: chosenLyrics.artist, synced: chosenLyrics.synced, url: chosenLyrics.url || '', lrclibId: chosenLyrics.lrclibId ?? null, match: chosenLyrics.match }
+          : null,
+        lyricsTried: stageOne.lyricsTried,
+        candidates: stageOne.candidates.slice(0, 10),
+        shazam: stageOne.shazam,
+        speed: stageOne.candidates.find((c) => c.provider === 'shazam')?.speed ?? null,
+        trace: stageOne.trace,
+      },
       sources,
       correctionsApplied,
       steps,
