@@ -127,7 +127,16 @@ export const FINISHER_LYRICS: LyricLine[] = [
   timed('everything I wanted', [5.5, 6.7, 7.0], 8.4),
 ];
 
+// ourplaylist v2 spacing check (the user's screenshot line), big word every 2nd line
+export const OP2_CREEP_LYRICS: LyricLine[] = [
+  timed('i feel you creeping, i can', [0.0, 0.3, 0.6, 0.9, 1.4, 1.7], 3.0),
+  timed('feel', [3.1], 4.4),
+  timed('you getting closer to me', [4.5, 4.8, 5.1, 5.5, 5.9], 7.0),
+  timed('now', [7.1], 8.4),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'op2creep') return OP2_CREEP_LYRICS;
   if (name === 'finisher') return FINISHER_LYRICS;
   if (name === 'opfill') return OPFILL_LYRICS;
   if (name === 'nat') return NAT_LYRICS;

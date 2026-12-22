@@ -187,7 +187,7 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   seed: number;
 }
 
-export const OP2_VERSION = 3;
+export const OP2_VERSION = 4;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -201,7 +201,7 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   lineCase: 'lower',
   lineFont: 'coolvetica',
   lineSqueeze: 100,
-  wordSpace: 130,
+  wordSpace: 100,
   bigSize: 100,
   bigSqueeze: 100,
   bigFont: 'anton',
@@ -249,6 +249,9 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
 export const OP2_V2_STAR_SPIN = 73;
 export const OP2_V2_DECO_SPIN = 30;
 
+/** Word spacing default before v4. */
+export const OP2_V3_WORD_SPACE = 130;
+
 /** Reference squeezes before v2 settings stored them as absolute %, now % of each face's own width. */
 export const OP2_V1_LINE_SQUEEZE = 87;
 export const OP2_V1_BIG_SQUEEZE = 52;
@@ -274,6 +277,11 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
     if (r.symbolSpin === undefined || r.symbolSpin === OP2_V2_STAR_SPIN) r.symbolSpin = OP2_DEFAULTS.symbolSpin;
     if (r.decoSpin === undefined || r.decoSpin === OP2_V2_DECO_SPIN) r.decoSpin = OP2_DEFAULTS.decoSpin;
     if (r.decoMirror === undefined) r.decoMirror = true;
+  }
+  if (v < 4) {
+    // v4 (2026-12-22): natural word gaps. The old default (130 %) on top of the font's own space
+    // spread lines out like justified text; an untouched 130 goes to the new 100.
+    if (r.wordSpace === undefined || r.wordSpace === OP2_V3_WORD_SPACE) r.wordSpace = OP2_DEFAULTS.wordSpace;
   }
   r.v = OP2_VERSION;
   return r;
@@ -363,8 +371,8 @@ export function op2Colors(s: Ourplaylist2Settings): Omit<Op2Palette, 'id' | 'lab
 export const OP2_LINE_CAP = 0.099;
 /** Big word cap height. */
 export const OP2_BIG_CAP = 0.555;
-/** Star: outer radius, inner/outer ratio, centre below the frame centre. */
-export const OP2_STAR_R = 0.0201;
+/** Star: outer radius at size 100 % (was 0.0201, a speck; now about the corner sparkles), inner/outer ratio, centre below the frame centre. */
+export const OP2_STAR_R = 0.05;
 export const OP2_STAR_INNER = 0.6;
 export const OP2_STAR_DY = 0.438;
 /** Watermark em, its baseline below the line baseline, inset from the line end, start inside the line. */
@@ -372,8 +380,33 @@ export const OP2_WM_EM = 0.0306;
 export const OP2_WM_DROP = 0.0347;
 export const OP2_WM_INSET = 0.008;
 export const OP2_WM_INNER = 0.27;
-/** Widest a line / big word may get, share of the frame width. */
+/** Widest a big word may get, share of the frame width. */
 export const OP2_MAX_W = 0.9;
+/** Widest a normal line may get, share of the frame width (a margin each side, not edge to edge). */
+export const OP2_LINE_MAX_W = 0.84;
+/** Word gap at "Word spacing 100 %": the font's own space, kept inside this share of the em. */
+export const OP2_GAP_MIN_EM = 0.2;
+export const OP2_GAP_MAX_EM = 0.3;
+
+/**
+ * Gap between two words of a normal line, px. The font's measured space is clamped to a natural
+ * 0.2 - 0.3 em (some faces, an uploaded font or a fallback still loading report a space close to
+ * a full em, which spread the line out like justified text), then scaled by the Word spacing slider.
+ */
+export function op2WordGap(measuredSpace: number, px: number, wordSpacePct: number): number {
+  const sp = Number.isFinite(measuredSpace) && measuredSpace > 0 ? measuredSpace : px * 0.25;
+  const natural = Math.min(px * OP2_GAP_MAX_EM, Math.max(px * OP2_GAP_MIN_EM, sp));
+  return natural * (wordSpacePct / 100);
+}
+
+/**
+ * Radius of the spinning symbol under the text, px: OP2_STAR_R of the layout unit at 100 % (about
+ * the corner sparkles' size), scaled by the Size slider (up to 800 %), never more than 45 % of the
+ * frame's short side so it always fits.
+ */
+export function op2StarRadius(W: number, H: number, sizePct: number): number {
+  return Math.min(OP2_STAR_R * op2Unit(W, H) * (sizePct / 100), Math.min(W, H) * 0.45);
+}
 /** End fade length, s. */
 export const OP2_END_FADE = 0.45;
 

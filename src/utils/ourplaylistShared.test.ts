@@ -17,7 +17,7 @@ import {
 } from './ourplaylistShared';
 import { OP_SYMBOLS, sanitizeSymbol, traceOpSymbol } from './opSymbols';
 import { wordChunks } from './wordChunks';
-import { OP2_DEFAULTS, OP2_VERSION, buildOp2Plan, migrateOp2, op2DecoIndex, op2WordCount, ourplaylist2Settings, OP2_PALETTES } from './ourplaylist2Style';
+import { OP2_DEFAULTS, OP2_VERSION, OP2_LINE_MAX_W, OP2_STAR_R, buildOp2Plan, op2StarRadius, op2Unit, op2WordGap, migrateOp2, op2DecoIndex, op2WordCount, ourplaylist2Settings, OP2_PALETTES } from './ourplaylist2Style';
 import { OURPLAYLIST_DEFAULTS, OUR_COLOUR_PRESETS, ourDecoIndex, ourplaylistSettings } from './ourplaylistStyle';
 import type { LyricLine } from '../types/studio';
 
@@ -123,7 +123,7 @@ test('v2 decoration swap count: lines so far, or words so far across the song', 
 });
 
 test('v2 defaults: clean letters, lower-case Coolvetica lines, Anton, fill-in, slow mirrored side symbols, black flash', () => {
-  assert.equal(OP2_VERSION, 3);
+  assert.equal(OP2_VERSION, 4);
   assert.equal(OP2_DEFAULTS.grunge, 0);
   assert.equal(OP2_DEFAULTS.lineCase, 'lower');
   assert.ok(OP2_DEFAULTS.symbolSpin <= 30 && OP2_DEFAULTS.decoSpin <= 10, 'slow spins by default');
@@ -239,4 +239,32 @@ test('symbol set: 25+ new symbols beside the original 8, all drawable, valid ids
   assert.equal(sanitizeSymbol('nope', 'star-n'), 'star-n');
   assert.equal(sanitizeSymbol('moon', 'star-n'), 'moon');
   assert.equal(sanitizeDeco({ decoShape: 'butterfly' }).decoShape, 'butterfly');
+});
+
+test('v2 word gaps: natural spacing (the font space kept to 0.2 - 0.3 em), never spread like justified text', () => {
+  assert.equal(OP2_DEFAULTS.wordSpace, 100);
+  const px = 100;
+  assert.equal(op2WordGap(25, px, 100), 25, 'a normal space is used as is');
+  assert.equal(op2WordGap(90, px, 100), 30, 'a near-em space (odd face / fallback) is clamped');
+  assert.equal(op2WordGap(5, px, 100), 20, 'a hairline space is widened');
+  assert.equal(op2WordGap(NaN, px, 100), 25);
+  assert.equal(op2WordGap(25, px, 200), 50, 'the Word spacing slider still scales it');
+  assert.ok(OP2_LINE_MAX_W < 0.9, 'normal lines keep a margin each side');
+  // untouched old default migrates, a changed one stays
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 3, wordSpace: 130 } as never }).wordSpace, 100);
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 3, wordSpace: 180 } as never }).wordSpace, 180);
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 4, wordSpace: 130 } as never }).wordSpace, 130);
+});
+
+test('v2 bottom symbol: visible at 100 % in every aspect ratio, 800 % still fits the frame', () => {
+  for (const [W, H] of [[1280, 720], [960, 720], [720, 1280], [1080, 1080]]) {
+    const u = op2Unit(W, H);
+    const r = op2StarRadius(W, H, 100);
+    assert.ok(r >= 0.04 * u, `${W}x${H}: base radius ${r} is clearly visible`);
+    assert.ok(r / Math.min(W, H) >= 0.035, `${W}x${H}: not a speck`);
+    const big = op2StarRadius(W, H, 800);
+    assert.ok(big > r * 5, `${W}x${H}: the slider scales it`);
+    assert.ok(big <= Math.min(W, H) * 0.45 + 1e-9, `${W}x${H}: 800 % fits`);
+  }
+  assert.ok(OP2_STAR_R >= 0.04);
 });

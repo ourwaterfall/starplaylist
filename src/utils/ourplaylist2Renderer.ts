@@ -12,14 +12,14 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
-import { ARIAL_STACK } from './fonts';
+import { ARIAL_STACK, canvasFontReady } from './fonts';
 import { drawGrain, newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import {
   OP2_BIG_CAP,
   OP2_LINE_CAP,
+  OP2_LINE_MAX_W,
   OP2_MAX_W,
   OP2_STAR_DY,
-  OP2_STAR_R,
   OP2_WM_EM,
   OP2_WM_DROP,
   OP2_WM_INSET,
@@ -34,6 +34,8 @@ import {
   op2LineAt,
   op2StarAngle,
   op2StarIntro,
+  op2StarRadius,
+  op2WordGap,
   op2Unit,
   op2Visible,
   op2WmLabel,
@@ -269,7 +271,8 @@ function measure(ctx: CanvasRenderingContext2D, font: string, text: string): num
   if (measureCache.size > 2000) measureCache.clear();
   ctx.font = font;
   const w = ctx.measureText(text).width;
-  measureCache.set(key, w);
+  // only cache once the face is really loaded: widths measured on a fallback would stick otherwise
+  if (canvasFontReady(font)) measureCache.set(key, w);
   return w;
 }
 
@@ -418,7 +421,8 @@ function drawLine(
   let px = cap / lf.cap;
   const sq = lf.squeeze * (s.lineSqueeze / 100);
   let font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
-  const spaceOf = (f: string) => measure(ctx, f, ' ') * (s.wordSpace / 100);
+  const pxOf = (f: string) => parseFloat(f.replace(/^\d+\s+/, ''));
+  const spaceOf = (f: string) => op2WordGap(measure(ctx, f, ' '), pxOf(f), s.wordSpace);
   const widthOf = (f: string, ws: string[]) => {
     let w = 0;
     ws.forEach((x, i) => {
@@ -427,8 +431,9 @@ function drawLine(
     return w * sq;
   };
   const fullW = widthOf(font, words);
-  if (fullW > maxW) {
-    const f = maxW / fullW;
+  const lineMaxW = W * OP2_LINE_MAX_W;
+  if (fullW > lineMaxW) {
+    const f = lineMaxW / fullW;
     px *= f;
     cap *= f;
     font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
@@ -477,7 +482,7 @@ function drawLine(
 function drawStar(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, t: number, s: Ourplaylist2Settings, fill: string, outline: string): void {
   const grow = op2StarIntro(t);
   if (grow <= 0) return;
-  const r = OP2_STAR_R * u * (s.symbolSize / 100) * grow;
+  const r = op2StarRadius(W, H, s.symbolSize) * grow;
   const cx = W / 2;
   // up to 800 %: stays inside the frame (moves up from the bottom edge as it grows)
   const cy = Math.max(r * 1.15, Math.min(H - r * 1.15, H / 2 + OP2_STAR_DY * u * (s.symbolDistance / 100)));
