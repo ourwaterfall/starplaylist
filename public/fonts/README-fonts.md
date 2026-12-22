@@ -92,3 +92,16 @@ Lyrics: Arial Narrow (Monotype, commercial: never bundled) from the device when 
 bundled Liberation Sans Narrow above (metric-compatible). The references' italic slant is drawn as a
 shear over the upright face. The handle:
 - `Sacramento-Regular.ttf` (family `Thunder1 Hand`): Sacramento from google/fonts, unmodified. Closest free match to the thin handwritten "@handle" under the case. SIL OFL 1.1 (`Sacramento-OFL.txt`).
+
+## ourplaylist v1 / v2 big-word font choices (10 faces, plus the bundled Anton and League Gothic)
+
+- Files: `BebasNeue-Regular.woff2`, `Oswald-Bold.woff2` (wght 700 instance), `BigShouldersDisplay-Black.woff2`
+  (wght 900 instance), `SixCaps-Regular.woff2`, `Teko-Bold.woff2` (wght 700 instance),
+  `ArchivoBlack-Regular.woff2`, `BowlbyOne-Regular.woff2`, `AlfaSlabOne-Regular.woff2`,
+  `DelaGothicOne-Regular.woff2`, `RubikMonoOne-Regular.woff2`: the Latin subsets Google Fonts serves
+  for each family (no glyph or name changes), registered as `OPB <name>` in `src/index.css`.
+- Licence: SIL Open Font License 1.1 for every face (each `<Name>-OFL.txt` next to its file).
+- Source: https://github.com/google/fonts/tree/main/ofl (bebasneue, oswald, bigshouldersdisplay,
+  sixcaps, teko, archivoblack, bowlbyone, alfaslabone, delagothicone, rubikmonoone).
+- Coolvetica Rg (the ourplaylist line font) is **not** bundled (its licence does not allow it): it is
+  used when the device has it or the user uploads their copy, with the bundled Onest as the fallback.

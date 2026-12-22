@@ -121,7 +121,7 @@ test('every key of each nested settings interface has a default (so Reset, prese
   for (const n of NESTED_SETTINGS) {
     const [file, name] = INTERFACES[n.field] ?? [];
     assert.ok(file, `no interface location for ${n.field}`);
-    const body = read(file).match(new RegExp(`export interface ${name} \\{([\\s\\S]*?)\\n\\}`))?.[1];
+    const body = read(file).match(new RegExp(`export interface ${name}(?: extends [\\w, ]+)? \\{([\\s\\S]*?)\\n\\}`))?.[1];
     assert.ok(body, `${name} not found in ${file}`);
     const keys = [...body.matchAll(/^ {2}([a-zA-Z0-9]+)\??:/gm)].map((m) => m[1]);
     const defaults = DEFAULTS[n.field] as Record<string, unknown>;
@@ -132,12 +132,14 @@ test('every key of each nested settings interface has a default (so Reset, prese
 
 test('Deep glow (shown for every style) is applied to the self-contained styles too', () => {
   const src = read('src/utils/canvasRenderer.ts');
-  for (const fn of ['renderOurplaylist2Frame', 'renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderPrimoFrame']) {
+  for (const fn of ['renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderPrimoFrame']) {
     assert.ok(new RegExp(`drawWithDeepGlow\\(\\(target\\) =>\\s*${fn}\\(\\{\\s*ctx: target`).test(src), `${fn} is drawn without Deep glow`);
   }
   for (const fn of ['renderEvxFrame', 'renderNatlusFrame', 'renderKennFrame']) {
     assert.ok(src.includes(`${fn}({ ...input, ctx: target })`), `${fn} is drawn without Deep glow`);
   }
+  // ourplaylist v2 (like kenn v1) draws inside drawWithDeepGlow, warped or straight onto its target
+  assert.ok(/drawWithDeepGlow\(\(target\) => \{[\s\S]{0,1200}renderOurplaylist2Frame\(\{ \.\.\.op2Input, ctx: target \}\)/.test(src), 'renderOurplaylist2Frame is drawn without Deep glow');
 });
 
 test('classic-style controls only show for the style that draws them', () => {

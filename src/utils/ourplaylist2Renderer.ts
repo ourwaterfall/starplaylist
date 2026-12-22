@@ -2,7 +2,8 @@
  * ourplaylist v2 renderer: flat two-colour background swapping on every word / syllable (and on the
  * beat while a line holds), the text in the other colour, normal lines in a heavy condensed grotesk,
  * big lines one huge ultra-condensed word at a time, a small spinning 7-point star under the text,
- * a grunge print texture eating into the letters and a jumping "- handle -" watermark.
+ * an optional grunge print texture (off by default), a jumping "- handle -" watermark, corner
+ * decorations and the big word filling in as it is sung.
  * Timing and geometry come from ourplaylist2Style.ts (pure).
  *
  * Cheap on phones: one fillRect for the background, a handful of fillText calls into a scratch layer
@@ -28,6 +29,7 @@ import {
   op2EndFade,
   op2Flicker,
   op2Hash,
+  op2DecoIndex,
   op2IsLight,
   op2LineAt,
   op2StarAngle,
@@ -43,6 +45,9 @@ import {
   type Ourplaylist2Settings,
 } from './ourplaylist2Style';
 import { withResolvedWatermark } from './watermarkCreator';
+import { wordChunks } from './wordChunks';
+import { opFillAt } from './ourplaylistShared';
+import { drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -55,15 +60,34 @@ export interface Ourplaylist2FrameInput {
   exporting?: boolean;
 }
 
-/** Bundled faces (SIL OFL): Archivo ExtraCondensed ExtraBold (lines) and Anton (big words). */
+/**
+ * Bundled faces (SIL OFL): Archivo ExtraCondensed ExtraBold (the reference line face, "Condensed"),
+ * Anton (the reference big words) and 11 more big-word faces (ourplaylistShared.ts). The default
+ * line face is Coolvetica Rg when the device has it / the user uploaded it, else Onest.
+ */
 export const OP2_LINE_FAMILY = 'Op2 Lines';
 export const OP2_BIG_FAMILY = 'Op2 Big';
 const LINE_STACK = `"${OP2_LINE_FAMILY}", "Arial Narrow", "Liberation Sans Narrow", "Roboto Condensed", sans-serif`;
-const BIG_STACK = `"${OP2_BIG_FAMILY}", "League Gothic", "Oswald", Impact, "Arial Narrow", sans-serif`;
 const LINE_WEIGHT = 800;
-/** Cap height / em of the bundled faces (from their OS/2 tables). */
+/** Cap height / em of the condensed line face (from its OS/2 table) and its reference squeeze. */
 const LINE_CAP_EM = 0.686;
-const BIG_CAP_EM = 0.859;
+const CONDENSED_SQUEEZE = 0.87;
+
+interface LineFont {
+  stack: string;
+  weight: number;
+  cap: number;
+  squeeze: number;
+}
+
+function lineFont(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, s: Ourplaylist2Settings): LineFont {
+  const custom = (style.customFontFamily || '').replace(/"/g, '').trim();
+  if (s.lineFont === 'condensed') {
+    return { stack: custom ? `"${custom}", ${LINE_STACK}` : LINE_STACK, weight: LINE_WEIGHT, cap: LINE_CAP_EM, squeeze: CONDENSED_SQUEEZE };
+  }
+  const face = opLineFace(ctx, custom);
+  return { stack: face.stack, weight: face.heavy, cap: face.cap, squeeze: 1 };
+}
 
 // ---- caches ----------------------------------------------------------------------------------------
 
@@ -84,11 +108,6 @@ export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, du
   const plan = buildOp2Plan(lines, s, durationSec);
   lastPlan = { key, plan };
   return plan;
-}
-
-function lineStack(style: LyricStyleConfig): string {
-  const custom = (style.customFontFamily || '').replace(/"/g, '').trim();
-  return custom ? `"${custom}", ${LINE_STACK}` : LINE_STACK;
 }
 
 function shown(text: string, mode: Parameters<typeof applyTextCase>[1], style: LyricStyleConfig): string {
@@ -176,21 +195,36 @@ interface Run {
   x: number;
 }
 
-/** Draws runs (already positioned, in frame px) into a scratch layer with grunge, then onto ctx. */
+type Target = CanvasRenderingContext2D | ScratchCtx;
+
+/** Plain runs in one colour (each run squeezed horizontally about its own start). */
+function paintRuns(runs: Run[], font: string, squeeze: number, baseline: number, color: string) {
+  return (target: Target, ox: number, oy: number) => {
+    target.font = font;
+    target.fillStyle = color;
+    target.textAlign = 'left';
+    target.textBaseline = 'alphabetic';
+    for (const r of runs) {
+      target.setTransform(squeeze, 0, 0, 1, r.x + ox, baseline + oy);
+      target.fillText(r.text, 0, 0);
+    }
+  };
+}
+
+/**
+ * Draws a text layer (painted by `paint`, in frame px offset by ox / oy) into a scratch layer with
+ * the grunge texture when it is on, then onto ctx; straight onto ctx when it is off (the default).
+ */
 function drawTextLayer(
   ctx: CanvasRenderingContext2D,
   W: number,
   H: number,
-  runs: Run[],
-  font: string,
-  squeeze: number,
-  baseline: number,
   box: { x0: number; x1: number; top: number; bottom: number },
-  color: string,
   grungeAmt: number,
   k: number,
   seed: number,
-  lineIdx: number
+  lineIdx: number,
+  paint: (target: Target, ox: number, oy: number) => void
 ): void {
   const pad = 4;
   const bx = Math.max(0, Math.floor(box.x0 - pad));
@@ -199,7 +233,7 @@ function drawTextLayer(
   const bh = Math.min(H, Math.ceil(box.bottom + pad)) - by;
   if (bw <= 0 || bh <= 0) return;
   const layer = grungeAmt > 0 ? scratchCanvas('op2-text', bw, bh) : null;
-  const target: CanvasRenderingContext2D | ScratchCtx = layer ? layer.ctx : ctx;
+  const target: Target = layer ? layer.ctx : ctx;
   const ox = layer ? -bx : 0;
   const oy = layer ? -by : 0;
   target.save();
@@ -208,14 +242,7 @@ function drawTextLayer(
     target.globalCompositeOperation = 'source-over';
     target.clearRect(0, 0, bw, bh);
   }
-  target.font = font;
-  target.fillStyle = color;
-  target.textAlign = 'left';
-  target.textBaseline = 'alphabetic';
-  for (const r of runs) {
-    target.setTransform(squeeze, 0, 0, 1, r.x + ox, baseline + oy);
-    target.fillText(r.text, 0, 0);
-  }
+  paint(target, ox, oy);
   if (layer) {
     const pat = grungePattern(target, k, grungeAmt, seed);
     if (pat) {
@@ -269,6 +296,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   if (line) drawLine(ctx, W, H, u, k, t, line, s, style, ink, light);
 
   if (s.symbol) drawStar(ctx, W, H, u, t, s, col.textOnDark, col.textOnLight);
+  if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? s.decoColor : ink, op2DecoIndex(plan, t, s.decoSwitchOn));
   if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
 
   const fade = op2EndFade(t, dur, s.endFade);
@@ -299,34 +327,85 @@ function drawLine(
   const maxW = W * OP2_MAX_W;
   if (line.big) {
     const mode = s.bigCaps ? 'upper' : style.textCase ?? 'none';
-    const full = shown(line.words[vis.word] ?? vis.text, mode, style);
+    const rawWord = line.words[vis.word] ?? vis.text;
+    const full = shown(rawWord, mode, style);
     const part = shown(vis.part, mode, style);
+    const face = opBigFace(ctx, s.bigFont);
     let cap = OP2_BIG_CAP * u * (s.bigSize / 100);
-    let px = cap / BIG_CAP_EM;
-    const sq = s.bigSqueeze / 100;
-    let font = `400 ${px.toFixed(2)}px ${BIG_STACK}`;
+    let px = cap / face.cap;
+    const sq = face.squeeze * (s.bigSqueeze / 100);
+    const fontAt = (p: number) => `${face.weight} ${p.toFixed(2)}px ${face.stack}`;
+    let font = fontAt(px);
     const fw = measure(ctx, font, full) * sq;
     if (fw > maxW) {
       const f = maxW / fw;
       px *= f;
       cap *= f;
-      font = `400 ${px.toFixed(2)}px ${BIG_STACK}`;
+      font = fontAt(px);
+    }
+    const baseline = H / 2 + cap / 2;
+    if (s.fillOn) {
+      // fill-in: the whole word is up (outlined / dim) and fills in as it is sung ("SHA" filled, then "DOW")
+      const fullW = measure(ctx, font, full) * sq;
+      const x = W / 2 - fullW / 2;
+      const wt = line.wordTimes[vis.word] ?? { start: line.start, end: line.doneAt };
+      const fill = opFillAt({ text: rawWord, start: wt.start, end: wt.end }, t, s.fillMode, wordChunks(rawWord));
+      const fillW = fill.prefix ? Math.min(fullW, measure(ctx, font, shown(fill.prefix, mode, style)) * sq) : fill.frac * fullW;
+      const fillCol = s.fillColorMode === 'custom' ? s.fillColor : ink;
+      const box = { x0: x - px * 0.1, x1: x + fullW + px * 0.1, top: baseline - cap * 1.12, bottom: baseline + px * 0.08 };
+      drawTextLayer(ctx, W, H, box, s.grunge, k, s.seed, line.index, (target, ox, oy) => {
+        target.font = font;
+        target.textAlign = 'left';
+        target.textBaseline = 'alphabetic';
+        if (fillW < fullW - 0.5) {
+          target.save();
+          target.setTransform(sq, 0, 0, 1, x + ox, baseline + oy);
+          if (s.fillUnfilled === 'dim') {
+            target.globalAlpha = 0.3;
+            target.fillStyle = ink;
+            target.fillText(full, 0, 0);
+          } else {
+            target.strokeStyle = ink;
+            target.lineJoin = 'round';
+            // the squeeze thins vertical strokes; widen the pen to keep the outline even-ish
+            target.lineWidth = Math.max(1, cap * 0.022) / Math.sqrt(sq);
+            target.strokeText(full, 0, 0);
+          }
+          target.restore();
+        }
+        if (fillW > 0.5) {
+          target.save();
+          target.setTransform(1, 0, 0, 1, ox, oy);
+          target.beginPath();
+          target.rect(box.x0 - 2, box.top - 2, fillW + (x - box.x0) + 2, box.bottom - box.top + 4);
+          target.clip();
+          target.setTransform(sq, 0, 0, 1, x + ox, baseline + oy);
+          target.fillStyle = fillCol;
+          target.fillText(full, 0, 0);
+          target.restore();
+        }
+      });
+      return;
     }
     const pw = measure(ctx, font, part) * sq;
     const x = W / 2 - pw / 2;
-    const baseline = H / 2 + cap / 2;
-    drawTextLayer(ctx, W, H, [{ text: part, x }], font, sq, baseline, { x0: x - px * 0.1, x1: x + pw + px * 0.1, top: baseline - cap * 1.12, bottom: baseline + px * 0.08 }, ink, s.grunge, k, s.seed, line.index);
+    drawTextLayer(
+      ctx, W, H,
+      { x0: x - px * 0.1, x1: x + pw + px * 0.1, top: baseline - cap * 1.12, bottom: baseline + px * 0.08 },
+      s.grunge, k, s.seed, line.index,
+      paintRuns([{ text: part, x }], font, sq, baseline, ink)
+    );
     return;
   }
 
   // normal line: words so far, centred (re-centred as it grows), size fixed by the whole line
-  const stack = lineStack(style);
-  const mode = style.textCase ?? 'none';
+  const lf = lineFont(ctx, style, s);
+  const mode = s.smallCaps ? 'upper' : style.textCase ?? 'none';
   const words = line.words.map((w) => shown(w, mode, style));
   let cap = OP2_LINE_CAP * u * (s.lineSize / 100);
-  let px = cap / LINE_CAP_EM;
-  const sq = s.lineSqueeze / 100;
-  let font = `${LINE_WEIGHT} ${px.toFixed(2)}px ${stack}`;
+  let px = cap / lf.cap;
+  const sq = lf.squeeze * (s.lineSqueeze / 100);
+  let font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
   const spaceOf = (f: string) => measure(ctx, f, ' ') * (s.wordSpace / 100);
   const widthOf = (f: string, ws: string[]) => {
     let w = 0;
@@ -340,7 +419,7 @@ function drawLine(
     const f = maxW / fullW;
     px *= f;
     cap *= f;
-    font = `${LINE_WEIGHT} ${px.toFixed(2)}px ${stack}`;
+    font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
   }
   const shownWords = words.slice(0, vis.word);
   shownWords.push(shown(vis.part, mode, style));
@@ -355,7 +434,12 @@ function drawLine(
     runs.push({ text: w, x });
     x += measure(ctx, font, w) * sq;
   });
-  drawTextLayer(ctx, W, H, runs, font, sq, baseline, { x0: x0 - px * 0.1, x1: x0 + visW + px * 0.1, top: baseline - px * 0.95, bottom: baseline + px * 0.3 }, ink, s.grunge, k, s.seed, line.index);
+  drawTextLayer(
+    ctx, W, H,
+    { x0: x0 - px * 0.1, x1: x0 + visW + px * 0.1, top: baseline - px * 0.95, bottom: baseline + px * 0.3 },
+    s.grunge, k, s.seed, line.index,
+    paintRuns(runs, font, sq, baseline, ink)
+  );
 
   // watermark under the finished line
   if (line.wm && vis.complete) {

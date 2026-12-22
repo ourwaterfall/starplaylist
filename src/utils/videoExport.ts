@@ -12,6 +12,7 @@
  * Fallback (no WebCodecs encoder): realtime MediaRecorder capture, ended by the audio's own `ended`
  * event, waiting for the final chunk, with the missing WebM Duration patched in afterwards.
  */
+import { ourplaylistFontLoads } from './ourplaylistShared';
 import { prepareThunder2Export } from './thunder2Export';
 import { prepareThunder1Export } from './thunder1Export';
 import { renderLyricFrame } from './canvasRenderer';
@@ -152,6 +153,8 @@ async function loadExportFonts(project: LyricProject) {
     // ourplaylist v2: condensed lines and ultra-condensed big words
     document.fonts.load('800 48px "Op2 Lines"'),
     document.fonts.load('400 96px "Op2 Big"'),
+    // ourplaylist v1 / v2: the chosen big-word face and the Coolvetica Rg / Onest lines
+    ...ourplaylistFontLoads(project.style).map((f) => document.fonts.load(f)),
     // primo v1 (CD case): handwritten watermark
     document.fonts.load('400 62px "Primo Hand"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),

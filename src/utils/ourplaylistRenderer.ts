@@ -23,8 +23,10 @@ import {
   fadeAlpha,
   flashCatchUp,
   growFactors,
+  OUR_BIG_FONT_REFERENCE,
   isLegacyOurplaylist,
   lineWords,
+  ourDecoIndex,
   ourGhostState,
   ourTextState,
   ourUnit,
@@ -36,6 +38,7 @@ import {
   type OurplaylistSettings,
 } from './ourplaylistStyle';
 import { drawableSize, registry, type Drawable } from './ourplaylistMedia';
+import { drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
 
 export interface OurplaylistFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -211,6 +214,8 @@ interface TextCtx {
   H: number;
   s: OurplaylistSettings;
   font: string;
+  /** The Font picker's face (Arial Narrow by default): the reference huge first word. */
+  styleFont: { stack: string; weight: number };
   vEm: number;
   fitK: number;
   cy: number;
@@ -284,8 +289,8 @@ function fillGlyphs(ctx: CanvasRenderingContext2D, text: string, x: number, y: n
   ctx.fillText(text, x, y);
 }
 
-function displayWord(t: string, style: LyricStyleConfig): string {
-  const cased = applyTextCase(t, style.textCase ?? 'lower');
+function displayWord(t: string, style: LyricStyleConfig, s: Pick<OurplaylistSettings, 'smallCaps'>): string {
+  const cased = applyTextCase(t, s.smallCaps ? 'upper' : style.textCase ?? 'lower');
   return shouldBlurLyricWord(cased, style.blurProfanity !== false) ? maskCurseWord(cased) : cased;
 }
 
@@ -370,11 +375,14 @@ function drawFlashWord(tc: TextCtx, word: string, withWash: boolean, alpha: numb
   }
   const u = ourUnit(W, H);
   const size = s.flashWordSize / 100;
+  if (s.bigFont !== OUR_BIG_FONT_REFERENCE) {
+    drawFlashWordFace(tc, word, alpha, u, size);
+    return;
+  }
   const hEm = OUR_FLASH_HEM * u * size;
   const vEm = OUR_FLASH_VEM * H * size;
-  const family = tc.font.replace(/^\s*\d+\s+[\d.]+px\s+/, '');
   ctx.save();
-  ctx.font = `${tc.font.match(/^\s*(\d+)/)?.[1] ?? 400} ${hEm.toFixed(2)}px ${family}`;
+  ctx.font = `${tc.styleFont.weight} ${hEm.toFixed(2)}px ${tc.styleFont.stack}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   const m = ctx.measureText(word);
@@ -402,6 +410,50 @@ function drawFlashWord(tc: TextCtx, word: string, withWash: boolean, alpha: numb
   ctx.restore();
 }
 
+/**
+ * The huge first word in one of the big-word fonts (not the reference's stretched Arial Narrow): the
+ * face at its own proportions, cap height 62 % of the layout unit, centred, fitted to the frame width,
+ * the same difference blend and colours as the reference word.
+ */
+function drawFlashWordFace(tc: TextCtx, word: string, alpha: number, u: number, size: number): void {
+  const { ctx, W, H, s } = tc;
+  const face = opBigFace(ctx, s.bigFont);
+  let cap = 0.62 * u * size;
+  let px = cap / face.cap;
+  const sq = face.squeeze;
+  ctx.save();
+  const chars = Array.from(word);
+  const fontAt = (p: number) => `${face.weight} ${p.toFixed(2)}px ${face.stack}`;
+  ctx.font = fontAt(px);
+  const trackK = (s.flashTracking / 100) * 0.25;
+  const widthAt = () => {
+    const adv = chars.map((c) => ctx.measureText(c).width);
+    return { adv, total: (adv.reduce((a, b) => a + b, 0) + trackK * px * Math.max(0, chars.length - 1)) * sq };
+  };
+  let m = widthAt();
+  const maxW = W * 0.92;
+  if (m.total > maxW) {
+    const f = maxW / m.total;
+    px *= f;
+    cap *= f;
+    ctx.font = fontAt(px);
+    m = widthAt();
+  }
+  const track = trackK * px;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.translate(W / 2, H / 2 + cap / 2);
+  ctx.scale(sq, 1);
+  ctx.globalCompositeOperation = 'difference';
+  ctx.fillStyle = rgba(s.flashWordColor, alpha * (s.flashWordOpacity / 100));
+  let x = -m.total / sq / 2;
+  for (let k = 0; k < chars.length; k++) {
+    ctx.fillText(chars[k], x, 0);
+    x += m.adv[k] + track;
+  }
+  ctx.restore();
+}
+
 function drawState(tc: TextCtx, st: OurTextState, alpha: number, t: number): { left: number; right: number; top: number; bottom: number } | null {
   if (st.phase === 'flash') {
     drawFlashWord(tc, tc.words[0]?.text ?? '', !st.plain, alpha);
@@ -423,11 +475,21 @@ const previewFlash: OurFlashMemo = { lastT: Number.NEGATIVE_INFINITY, shownStart
 
 // ---- frame ---------------------------------------------------------------------------------------
 
-/** Font stack: Arial Narrow by default (Liberation Sans Narrow on Android); v1 saves still on the old Arial default move too. */
+/** The Font picker's stack: Arial Narrow by default (Liberation Sans Narrow on Android); v1 saves still on the old Arial default move too. */
 export function ourFontStack(style: LyricStyleConfig): string {
   const fam = style.fontFamily || 'Arial Narrow';
   const legacyArial = fam === 'Arial' && !style.customFontFamily && isLegacyOurplaylist(style.ourplaylist);
   return formatCanvasFontStack(legacyArial ? 'Arial Narrow' : fam, style.customFontFamily);
+}
+
+/**
+ * The lines' face: Coolvetica Rg (Onest until the device has it or the user uploads it; an uploaded
+ * font picked in Font still goes first) or the Font picker's face ("Font above").
+ */
+export function ourLineFont(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, s: Pick<OurplaylistSettings, 'lineFont'>): { stack: string; weight: number } {
+  if (s.lineFont === 'style') return { stack: ourFontStack(style), weight: style.fontWeight ?? 400 };
+  const face = opLineFace(ctx, (style.customFontFamily || '').trim());
+  return { stack: face.stack, weight: face.bold };
 }
 
 export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
@@ -446,11 +508,11 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
   let box: { left: number; right: number; top: number; bottom: number } | null = null;
   if (st.phase !== 'none') {
     const line = lines[st.lineIndex];
-    const words = lineWords(line).map((w) => ({ ...w, text: displayWord(w.text, style) }));
+    const words = lineWords(line).map((w) => ({ ...w, text: displayWord(w.text, style, s) }));
     const u = ourUnit(W, H);
     const vEm = OUR_TEXT_VEM * u * (s.textSize / 100);
-    const weight = style.fontWeight ?? 400;
-    const font = `${weight} ${vEm.toFixed(2)}px ${ourFontStack(style)}`;
+    const lf = ourLineFont(ctx, style, s);
+    const font = `${lf.weight} ${vEm.toFixed(2)}px ${lf.stack}`;
     // shrink the whole line (all states alike) when its full, grown width would not fit
     ctx.save();
     ctx.font = font;
@@ -463,6 +525,7 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
       H,
       s,
       font,
+      styleFont: { stack: ourFontStack(style), weight: style.fontWeight ?? 400 },
       vEm,
       fitK,
       cy: H * ((style.verticalPosition ?? 50) / 100),
@@ -472,13 +535,17 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
     const ghost = s.reveal === 'type' && st.phase === 'text' ? ourGhostState(lines, t, s, s.ghostMs / 1000) : null;
     if (ghost) {
       // optional overlap frame (reference): the old layout stays drawn at full strength with the new one
-      const prevTc = ghost.prev.lineIndex === st.lineIndex ? tc : { ...tc, words: lineWords(lines[ghost.prev.lineIndex]).map((w) => ({ ...w, text: displayWord(w.text, style) })) };
+      const prevTc = ghost.prev.lineIndex === st.lineIndex ? tc : { ...tc, words: lineWords(lines[ghost.prev.lineIndex]).map((w) => ({ ...w, text: displayWord(w.text, style, s) })) };
       if (ghost.prev.phase === 'text') drawLineState(prevTc, ghost.prev, ghost.prev.alpha, t, false, false);
     }
     box = drawState(tc, st, 1, t);
   }
 
+  // corner decorations (stay put, or swap to the opposite corners every line / word)
+  if (s.decoOn) drawCornerDecos(ctx, W, H, ourUnit(W, H), t, s, s.decoColorMode === 'custom' ? s.decoColor : s.textColor, ourDecoIndex(lines, t, s.decoSwitchOn));
+
   // watermark (blank text draws the creator handle; Off hides it)
+  const wmFont = ourLineFont(ctx, style, s);
   try {
     drawStyleWatermark({
       ctx,
@@ -487,8 +554,8 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
       timeSec: t,
       style,
       color: s.textColor,
-      fontStack: ourFontStack(style),
-      fontWeight: style.fontWeight ?? 400,
+      fontStack: wmFont.stack,
+      fontWeight: wmFont.weight,
       block: box ? { ...box, centerX: (box.left + box.right) / 2, centerY: (box.top + box.bottom) / 2 } : null,
       shadow: true,
     });

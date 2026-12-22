@@ -597,7 +597,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'ourplaylist-v1',
     label: 'ourplaylist v1',
-    summary: 'Black & white clips switching every line, white flash + huge first word, fully white Arial Narrow word type, 16:9',
+    summary: 'Black & white clips switching every line, white flash + huge first word, white Coolvetica capitals typing on, corner sparkles, 16:9',
     swatchBg: '#1A1A1A',
     swatchFg: '#F2F2F2',
     patch: {
@@ -605,7 +605,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       fontFamily: 'Arial Narrow',
       customFontFamily: '',
       fontWeight: 400,
-      textCase: 'lower',
+      textCase: 'upper',
       textAlign: 'center',
       verticalPosition: 50,
       autoInvertEnabled: false,
@@ -634,13 +634,13 @@ export const ANIMATION_STYLES: StylePreset[] = [
       textSheen: false,
       boxedNarrowMotionBlurEnabled: false,
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      ourplaylist: { v: 3 },
+      ourplaylist: { v: 4 },
     },
   },
   {
     id: 'ourplaylist-v2',
     label: 'ourplaylist v2',
-    summary: 'Flat purple / navy background swapping on every word and beat, condensed lines in the other colour, huge one-word lines, a spinning star and a jumping watermark, 16:9',
+    summary: 'Flat two-colour background swapping on every word and beat (22 palettes), Coolvetica capitals, huge one-word lines that fill in as sung (12 fonts), corner sparkles, a spinning star, 16:9',
     swatchBg: '#74429C',
     swatchFg: '#00001E',
     patch: {
@@ -648,7 +648,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       fontFamily: 'Arial Narrow',
       customFontFamily: '',
       fontWeight: 800,
-      textCase: 'none',
+      textCase: 'upper',
       textAlign: 'center',
       verticalPosition: 50,
       autoInvertEnabled: false,
@@ -672,7 +672,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       textSheen: false,
       boxedNarrowMotionBlurEnabled: false,
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      ourplaylist2: { v: 1 },
+      ourplaylist2: { v: 2 },
     },
   },
   {

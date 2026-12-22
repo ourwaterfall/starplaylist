@@ -513,6 +513,96 @@ input[type="range"].studio-slider:disabled {
 }
 
 @font-face {
+  /* ourplaylist v1 / v2 big-word font choice (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
+  font-family: 'OPB Bebas Neue';
+  src: url('/fonts/BebasNeue-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v1 / v2 big-word font choice (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
+  font-family: 'OPB Oswald';
+  src: url('/fonts/Oswald-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v1 / v2 big-word font choice (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
+  font-family: 'OPB Big Shoulders';
+  src: url('/fonts/BigShouldersDisplay-Black.woff2') format('woff2');
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v1 / v2 big-word font choice (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
+  font-family: 'OPB Six Caps';
+  src: url('/fonts/SixCaps-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v1 / v2 big-word font choice (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
+  font-family: 'OPB Teko';
+  src: url('/fonts/Teko-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v1 / v2 big-word font choice (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
+  font-family: 'OPB Archivo Black';
+  src: url('/fonts/ArchivoBlack-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v1 / v2 big-word font choice (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
+  font-family: 'OPB Bowlby One';
+  src: url('/fonts/BowlbyOne-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v1 / v2 big-word font choice (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
+  font-family: 'OPB Alfa Slab One';
+  src: url('/fonts/AlfaSlabOne-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v1 / v2 big-word font choice (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
+  font-family: 'OPB Dela Gothic One';
+  src: url('/fonts/DelaGothicOne-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v1 / v2 big-word font choice (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
+  font-family: 'OPB Rubik Mono One';
+  src: url('/fonts/RubikMonoOne-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   /* thunderclouds v2 lines: Italianno (SIL OFL), Latin subset */
   font-family: 'Thunder Script';
   src: url('/fonts/Italianno-Regular.woff2') format('woff2');

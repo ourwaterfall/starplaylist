@@ -22,13 +22,27 @@
  *    (baseline 3.5 % below the line's baseline) on every 3rd normal line once it is complete; it
  *    jumps with the colour: right-aligned under the end of the line on navy, starting 27 % into the
  *    line on purple.
- *  - A grunge print texture (specks, thin scratches) eats into the letters; it stays put on screen.
+ *  - A grunge print texture (specks, thin scratches) eats into the letters in the reference; since
+ *    v2 settings (2026-12-21, the user's call) it is OFF by default ("Worn print" slider brings it back).
  *  - The last ~0.45 s fades to black.
+ *
+ * Added on top of the reference (2026-12-21, the user's asks): normal lines in Coolvetica Rg (Onest
+ * fallback) and in CAPITALS, a choice of 12 big-word fonts, the big word filling in as it is sung,
+ * corner decorations (stay or swap corners), more palettes and the app's Fractal warp.
  *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
+import {
+  OP_DECO_DEFAULTS,
+  sanitizeBigFont,
+  sanitizeDeco,
+  type OpColorMode,
+  type OpDecoSettings,
+  type OpFillMode,
+  type OpUnfilled,
+} from './ourplaylistShared';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -53,6 +67,18 @@ export const OP2_PALETTES: Op2Palette[] = [
   { id: 'yellow', label: 'Yellow / Black', bgDark: '#0E0C00', bgLight: '#C9A818', textOnDark: '#EBCB2E', textOnLight: '#121000' },
   { id: 'mono', label: 'Grey / Black', bgDark: '#050505', bgLight: '#7A7A7A', textOnDark: '#A8A8A8', textOnLight: '#060606' },
   { id: 'lilac', label: 'Lilac / Wine', bgDark: '#1C0010', bgLight: '#9B7BD0', textOnDark: '#B898EE', textOnLight: '#1E0012' },
+  { id: 'crimson', label: 'Crimson / Night', bgDark: '#0B0B0D', bgLight: '#D7263D', textOnDark: '#F0344C', textOnLight: '#0B0B0D' },
+  { id: 'mono-white', label: 'White / Black', bgDark: '#0A0A0A', bgLight: '#E9E9E9', textOnDark: '#F4F4F4', textOnLight: '#0A0A0A' },
+  { id: 'cream', label: 'Cream / Espresso', bgDark: '#1A120B', bgLight: '#E8D9B5', textOnDark: '#F2E6C9', textOnLight: '#1A120B' },
+  { id: 'cherry', label: 'Cherry / Cream', bgDark: '#2A0008', bgLight: '#F1E3C8', textOnDark: '#FF3B4E', textOnLight: '#7A0014' },
+  { id: 'hot-pink', label: 'Hot pink / Black', bgDark: '#0C0008', bgLight: '#FF3EA5', textOnDark: '#FF5CB4', textOnLight: '#0C0008' },
+  { id: 'lime', label: 'Lime / Black', bgDark: '#070A00', bgLight: '#B6F500', textOnDark: '#C6FF2E', textOnLight: '#070A00' },
+  { id: 'cyan', label: 'Cyan / Navy', bgDark: '#00081A', bgLight: '#22D3EE', textOnDark: '#4BE3F7', textOnLight: '#00081A' },
+  { id: 'gold', label: 'Gold / Black', bgDark: '#0B0800', bgLight: '#E5B53A', textOnDark: '#F3C64F', textOnLight: '#0B0800' },
+  { id: 'sky', label: 'Sky / Midnight', bgDark: '#02081C', bgLight: '#8EC5FF', textOnDark: '#A8D3FF', textOnLight: '#02081C' },
+  { id: 'coral', label: 'Coral / Maroon', bgDark: '#1E0306', bgLight: '#FF7A5C', textOnDark: '#FF8F75', textOnLight: '#1E0306' },
+  { id: 'violet', label: 'Violet / Black', bgDark: '#08000F', bgLight: '#8B3DFF', textOnDark: '#A46BFF', textOnLight: '#08000F' },
+  { id: 'mint', label: 'Mint / Forest', bgDark: '#00140C', bgLight: '#7EE8B5', textOnDark: '#95F0C4', textOnLight: '#00140C' },
 ];
 
 /** Which lines are shown as big words. */
@@ -64,7 +90,10 @@ export type Op2Reveal = 'syllable' | 'word';
 export type Op2WmPlace = 'jump' | 'right' | 'centre' | 'left';
 export const OP2_WM_PLACES: Op2WmPlace[] = ['jump', 'right', 'centre', 'left'];
 
-export interface Ourplaylist2Settings {
+/** Face of the normal lines: Coolvetica Rg (Onest until it is installed / uploaded) or the reference condensed grotesk. */
+export type Op2LineFont = 'coolvetica' | 'condensed';
+
+export interface Ourplaylist2Settings extends OpDecoSettings {
   v: number;
   palette: string;
   bgDark: string;
@@ -75,14 +104,25 @@ export interface Ourplaylist2Settings {
   startDark: boolean;
   /** Normal line size, 100 = reference (cap 9.9 % of the height). */
   lineSize: number;
-  /** Horizontal squeeze of the line font, % (reference 89). */
+  /** Normal lines in CAPITALS (default on); off = the shared Letter case. */
+  smallCaps: boolean;
+  lineFont: Op2LineFont;
+  /** Horizontal squeeze of the line font, % of the face's own width (100 = Coolvetica as drawn, the condensed face at the reference 87 %). */
   lineSqueeze: number;
   /** Extra word spacing, % of a normal space (100 = font's own). */
   wordSpace: number;
   /** Big word size, 100 = reference (cap 55.5 % of the height). */
   bigSize: number;
-  /** Horizontal squeeze of the big word font, % (reference 55). */
+  /** Horizontal squeeze of the big word font, % of the face's recommended width (100 = Anton at the reference 52 %). */
   bigSqueeze: number;
+  /** Big-word face: an OP_BIG_FONTS id or "user:<uploaded family>". */
+  bigFont: string;
+  /** The big word fills in as it is sung. */
+  fillOn: boolean;
+  fillMode: OpFillMode;
+  fillUnfilled: OpUnfilled;
+  fillColorMode: OpColorMode;
+  fillColor: string;
   bigRule: Op2BigRule;
   /** Lines with more words than this are never big. */
   bigMaxWords: number;
@@ -120,7 +160,7 @@ export interface Ourplaylist2Settings {
   seed: number;
 }
 
-export const OP2_VERSION = 1;
+export const OP2_VERSION = 2;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -131,10 +171,18 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   textOnLight: '#000226',
   startDark: false,
   lineSize: 100,
-  lineSqueeze: 87,
+  smallCaps: true,
+  lineFont: 'coolvetica',
+  lineSqueeze: 100,
   wordSpace: 130,
   bigSize: 100,
-  bigSqueeze: 52,
+  bigSqueeze: 100,
+  bigFont: 'anton',
+  fillOn: true,
+  fillMode: 'syllable',
+  fillUnfilled: 'outline',
+  fillColorMode: 'ink',
+  fillColor: '#FFFFFF',
   bigRule: 'alternate',
   bigMaxWords: 5,
   bigCaps: true,
@@ -148,7 +196,7 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   symbolSpin: 73,
   symbolPoints: 7,
   symbolDistance: 100,
-  grunge: 100,
+  grunge: 0,
   grain: 0,
   endFade: true,
   wmText: '',
@@ -158,7 +206,27 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   wmPlace: 'jump',
   wmSize: 100,
   seed: 7,
+  ...OP_DECO_DEFAULTS,
 };
+
+/** Reference squeezes before v2 settings stored them as absolute %, now % of each face's own width. */
+export const OP2_V1_LINE_SQUEEZE = 87;
+export const OP2_V1_BIG_SQUEEZE = 52;
+
+/**
+ * Version-1 saves -> v2: the worn-print texture at its old default (100) goes off (the user found the
+ * specks "weird"); the squeezes move to the new relative scale (87 % -> 100 %, 52 % -> 100 %).
+ */
+export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown> {
+  const r = { ...raw };
+  const v = typeof r.v === 'number' ? r.v : 1;
+  if (v >= OP2_VERSION) return r;
+  if (r.grunge === undefined || r.grunge === 100) r.grunge = 0;
+  if (typeof r.lineSqueeze === 'number') r.lineSqueeze = Math.round((r.lineSqueeze / OP2_V1_LINE_SQUEEZE) * 1000) / 10;
+  if (typeof r.bigSqueeze === 'number') r.bigSqueeze = Math.round((r.bigSqueeze / OP2_V1_BIG_SQUEEZE) * 1000) / 10;
+  r.v = OP2_VERSION;
+  return r;
+}
 
 function num(v: unknown, lo: number, hi: number, d: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
@@ -174,7 +242,7 @@ function pick<T extends string>(v: unknown, all: readonly T[], d: T): T {
 }
 
 export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2'> | null | undefined): Ourplaylist2Settings {
-  const r = (style?.ourplaylist2 && typeof style.ourplaylist2 === 'object' ? style.ourplaylist2 : {}) as Record<string, unknown>;
+  const r = migrateOp2((style?.ourplaylist2 && typeof style.ourplaylist2 === 'object' ? style.ourplaylist2 : {}) as Record<string, unknown>);
   const D = OP2_DEFAULTS;
   const palette = typeof r.palette === 'string' && (r.palette === 'custom' || OP2_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
   return {
@@ -186,10 +254,18 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     textOnLight: hex(r.textOnLight, D.textOnLight),
     startDark: bool(r.startDark, D.startDark),
     lineSize: num(r.lineSize, 40, 250, D.lineSize),
-    lineSqueeze: num(r.lineSqueeze, 40, 140, D.lineSqueeze),
+    smallCaps: bool(r.smallCaps, D.smallCaps),
+    lineFont: pick(r.lineFont, ['coolvetica', 'condensed'] as const, D.lineFont),
+    lineSqueeze: num(r.lineSqueeze, 40, 200, D.lineSqueeze),
     wordSpace: num(r.wordSpace, 40, 300, D.wordSpace),
     bigSize: num(r.bigSize, 30, 150, D.bigSize),
-    bigSqueeze: num(r.bigSqueeze, 30, 140, D.bigSqueeze),
+    bigSqueeze: num(r.bigSqueeze, 40, 250, D.bigSqueeze),
+    bigFont: sanitizeBigFont(r.bigFont, D.bigFont),
+    fillOn: bool(r.fillOn, D.fillOn),
+    fillMode: pick(r.fillMode, ['syllable', 'smooth'] as const, D.fillMode),
+    fillUnfilled: pick(r.fillUnfilled, ['outline', 'dim'] as const, D.fillUnfilled),
+    fillColorMode: pick(r.fillColorMode, ['ink', 'custom'] as const, D.fillColorMode),
+    fillColor: hex(r.fillColor, D.fillColor),
     bigRule: pick(r.bigRule, OP2_BIG_RULES, D.bigRule),
     bigMaxWords: Math.round(num(r.bigMaxWords, 1, 6, D.bigMaxWords)),
     bigCaps: bool(r.bigCaps, D.bigCaps),
@@ -213,8 +289,10 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     wmPlace: pick(r.wmPlace, OP2_WM_PLACES, D.wmPlace),
     wmSize: num(r.wmSize, 40, 250, D.wmSize),
     seed: Math.round(num(r.seed, 0, 99999, D.seed)),
+    ...sanitizeDeco(r, D),
   };
 }
+
 
 export function op2Colors(s: Ourplaylist2Settings): Omit<Op2Palette, 'id' | 'label'> {
   const p = OP2_PALETTES.find((x) => x.id === s.palette);
@@ -265,6 +343,10 @@ export interface Op2Line {
   index: number;
   big: boolean;
   words: string[];
+  /** Each word's sung time (for the fill-in). */
+  wordTimes: Array<{ start: number; end: number }>;
+  /** Reveal steps of all earlier lines (counts words for the corner decorations' "every word" swap). */
+  stepBase: number;
   steps: Op2Step[];
   start: number;
   /** When the line leaves the screen. */
@@ -331,6 +413,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   const src = (Array.isArray(lines) ? lines : []).filter((l) => l && Number.isFinite(l.start)).slice().sort((a, b) => a.start - b.start);
   const out: Op2Line[] = [];
   let normalCount = 0;
+  let stepBase = 0;
   src.forEach((l) => {
     const words = cleanWords(l);
     if (!words.length) return;
@@ -345,7 +428,19 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
       normalCount++;
       wm = s.wmEvery > 0 && normalCount % s.wmEvery === 0;
     }
-    out.push({ index: idx, big, words: words.map((w) => w.text), steps, start: steps[0].t, end: lastEnd + s.holdSec, doneAt: steps[steps.length - 1].t, wm });
+    out.push({
+      index: idx,
+      big,
+      words: words.map((w) => w.text),
+      wordTimes: words.map((w) => ({ start: w.start, end: w.end })),
+      stepBase,
+      steps,
+      start: steps[0].t,
+      end: lastEnd + s.holdSec,
+      doneAt: steps[steps.length - 1].t,
+      wm,
+    });
+    stepBase += words.length;
   });
   // a line leaves when the next one starts
   for (let i = 0; i + 1 < out.length; i++) out[i].end = Math.min(out[i].end, out[i + 1].start);
@@ -409,6 +504,36 @@ export function op2LineAt(plan: Op2Plan, t: number): Op2Line | null {
   if (best < 0) return null;
   const l = plan.lines[best];
   return t < l.end ? l : null;
+}
+
+/** Index of the last line that started at or before `t` (-1 before the first): keeps the corner decorations put in gaps. */
+export function op2LastLineAt(plan: Op2Plan, t: number): number {
+  let lo = 0;
+  let hi = plan.lines.length - 1;
+  let best = -1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    if (plan.lines[m].start <= t) {
+      best = m;
+      lo = m + 1;
+    } else hi = m - 1;
+  }
+  return best;
+}
+
+/** Words sung so far in the whole song at `t` (the "every word" swap count of the corner decorations). */
+export function op2WordCount(plan: Op2Plan, t: number): number {
+  const i = op2LastLineAt(plan, t);
+  if (i < 0) return 0;
+  const l = plan.lines[i];
+  let n = 0;
+  for (const wt of l.wordTimes) if (wt.start <= t) n++;
+  return l.stepBase + n;
+}
+
+/** The corner decorations' swap count at `t` (lines or words so far). */
+export function op2DecoIndex(plan: Op2Plan, t: number, on: 'line' | 'word'): number {
+  return on === 'word' ? Math.max(0, op2WordCount(plan, t) - 1) : Math.max(0, op2LastLineAt(plan, t));
 }
 
 /** What a line shows at `t`: normal lines the words so far, big lines only the current word. */

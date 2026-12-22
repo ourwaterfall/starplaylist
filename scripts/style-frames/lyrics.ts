@@ -26,6 +26,14 @@ export const VIBEY_LYRICS: LyricLine[] = [
   line("and I don't wanna wake up", 16.6, 0.3),
 ];
 
+// ourplaylist v1 / v2 fill-in check (the user's example: "SHADOW" fills "SHA" then "DOW")
+export const OPFILL_LYRICS: LyricLine[] = [
+  timed('I can see your', [0.0, 0.35, 0.7, 1.05], 1.6),
+  timed('shadow', [1.7], 3.1),
+  timed('dancing in the dark', [3.3, 3.75, 4.2, 4.55], 5.4),
+  timed('see', [5.6], 6.4),
+];
+
 // ourplaylist v2: reference clip 1000032849's lyric, word starts timed from its colour swaps
 export const OP2_LYRICS: LyricLine[] = [
   timed("I'll, I'll, I'll show you", [0.0, 0.401, 0.634, 0.801, 1.469], 2.0),
@@ -121,6 +129,7 @@ export const FINISHER_LYRICS: LyricLine[] = [
 
 export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'finisher') return FINISHER_LYRICS;
+  if (name === 'opfill') return OPFILL_LYRICS;
   if (name === 'nat') return NAT_LYRICS;
   if (name === 'evx') return EVX_LYRICS;
   if (name === 'thunder1') return THUNDER1_LYRICS;

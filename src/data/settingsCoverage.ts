@@ -23,6 +23,8 @@ export interface TopLevelFamily {
 }
 
 const INSPECTOR = 'src/components/LyricsInspector.tsx';
+/** Controls shared by the ourplaylist v1 / v2 panels (big-word font, corner decorations). */
+const OP_CONTROLS = 'src/components/ourplaylistControls.tsx';
 const WATERMARK_KEYS = ['watermarkText', 'watermarkMode', 'watermarkPosition', 'watermarkMotion', 'watermarkMotionIntensity', 'watermarkEveryLines', 'watermarkOpacity', 'watermarkSize', 'watermarkTyping'];
 const WARP_KEYS = [
   'fractalWarpEnabled',
@@ -85,7 +87,7 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   'ourplaylist-v1': {
     styles: ['ourplaylist-v1'],
     renderers: ['src/utils/ourplaylistRenderer.ts'],
-    ui: ['src/components/OurplaylistPanel.tsx', INSPECTOR],
+    ui: ['src/components/OurplaylistPanel.tsx', OP_CONTROLS, INSPECTOR],
     exposed: [...SHARED, 'fontFamily', 'fontWeight', 'textCase', 'verticalPosition', 'ourplaylist', ...WATERMARK_KEYS, 'finisher'],
   },
   'kenn-v1': {
@@ -96,7 +98,8 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   },
   'natlusmd-v1': { styles: ['natlusmd-v1'], renderers: ['src/utils/natlusRenderer.ts'], ui: ['src/components/NatlusPanel.tsx'], exposed: [...SHARED, 'textCase', 'natlus'] },
   'evxlyrics-v1': { styles: ['evxlyrics-v1'], renderers: ['src/utils/evxRenderer.ts'], ui: ['src/components/EvxPanel.tsx', INSPECTOR], exposed: [...SHARED, 'textCase', 'evx', 'finisher'] },
-  'ourplaylist-v2': { styles: ['ourplaylist-v2'], renderers: ['src/utils/ourplaylist2Renderer.ts'], ui: ['src/components/Ourplaylist2Panel.tsx'], exposed: [...SHARED, 'textCase', 'ourplaylist2'] },
+  // ourplaylist v2 takes the app's Fractal warp (Inspector section), drawn in canvasRenderer.ts
+  'ourplaylist-v2': { styles: ['ourplaylist-v2'], renderers: ['src/utils/ourplaylist2Renderer.ts'], ui: ['src/components/Ourplaylist2Panel.tsx', OP_CONTROLS, INSPECTOR], exposed: [...SHARED, 'textCase', 'ourplaylist2', ...WARP_KEYS] },
   'primo-v1': { styles: ['primo-v1'], renderers: ['src/utils/primoRenderer.ts'], ui: ['src/components/PrimoPanel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'primo', 'finisher'] },
   'riri-v3': { styles: ['riri-v3'], renderers: ['src/utils/riri3Renderer.ts'], ui: ['src/components/Riri3Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'textCase', 'riri3', 'finisher'] },
   'thunderclouds-v1': { styles: ['thunderclouds-v1'], renderers: ['src/utils/thunder1Renderer.ts'], ui: ['src/components/Thunder1Panel.tsx'], exposed: ['deepGlow', 'blurProfanity', 'thunder1'] },
@@ -127,8 +130,8 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'kenn', ui: ['src/components/KennPanel.tsx'], internal: { v: VERSION } },
   { field: 'natlus', ui: ['src/components/NatlusPanel.tsx'], internal: { v: VERSION } },
   { field: 'evx', ui: ['src/components/EvxPanel.tsx'], internal: { v: VERSION } },
-  { field: 'ourplaylist', ui: ['src/components/OurplaylistPanel.tsx'], internal: {} },
-  { field: 'ourplaylist2', ui: ['src/components/Ourplaylist2Panel.tsx'], internal: { v: VERSION } },
+  { field: 'ourplaylist', ui: ['src/components/OurplaylistPanel.tsx', OP_CONTROLS], internal: {} },
+  { field: 'ourplaylist2', ui: ['src/components/Ourplaylist2Panel.tsx', OP_CONTROLS], internal: { v: VERSION } },
   { field: 'primo', ui: ['src/components/PrimoPanel.tsx'], internal: { v: VERSION, caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE } },
   { field: 'riri3', ui: ['src/components/Riri3Panel.tsx'], internal: { v: VERSION } },
   { field: 'riri', ui: [INSPECTOR], internal: { camV: VERSION, cdImageId: CD_IMAGE } },

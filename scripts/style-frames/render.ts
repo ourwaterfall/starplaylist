@@ -26,6 +26,17 @@ GlobalFonts.registerFromPath(F + 'PlayfairDisplay-VF.woff2', 'Playfair Display')
 // ourplaylist v2
 GlobalFonts.registerFromPath(F + 'Archivo-ExtraCondensedExtraBold.woff', 'Op2 Lines');
 GlobalFonts.registerFromPath(F + 'Anton-Regular.woff', 'Op2 Big');
+// ourplaylist v1 / v2 big-word font choices
+GlobalFonts.registerFromPath(F + 'BebasNeue-Regular.woff2', 'OPB Bebas Neue');
+GlobalFonts.registerFromPath(F + 'Oswald-Bold.woff2', 'OPB Oswald');
+GlobalFonts.registerFromPath(F + 'BigShouldersDisplay-Black.woff2', 'OPB Big Shoulders');
+GlobalFonts.registerFromPath(F + 'SixCaps-Regular.woff2', 'OPB Six Caps');
+GlobalFonts.registerFromPath(F + 'Teko-Bold.woff2', 'OPB Teko');
+GlobalFonts.registerFromPath(F + 'ArchivoBlack-Regular.woff2', 'OPB Archivo Black');
+GlobalFonts.registerFromPath(F + 'BowlbyOne-Regular.woff2', 'OPB Bowlby One');
+GlobalFonts.registerFromPath(F + 'AlfaSlabOne-Regular.woff2', 'OPB Alfa Slab One');
+GlobalFonts.registerFromPath(F + 'DelaGothicOne-Regular.woff2', 'OPB Dela Gothic One');
+GlobalFonts.registerFromPath(F + 'RubikMonoOne-Regular.woff2', 'OPB Rubik Mono One');
 // thunderclouds v2
 GlobalFonts.registerFromPath(F + 'Italianno-Regular.woff2', 'Thunder Script');
 GlobalFonts.registerFromPath(F + 'CormorantGaramond-Bold.woff2', 'Thunder Serif');
