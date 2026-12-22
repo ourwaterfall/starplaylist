@@ -848,3 +848,55 @@ export function applyLrcAnchors<T extends SyncLine>(
   });
   return enforceTimingConstraints(anchored, { durationSec });
 }
+
+/* ------------------------------------------------------------------------------------------ */
+/* Rushed lines                                                                                */
+/* ------------------------------------------------------------------------------------------ */
+
+/** A line sung faster than this per syllable (before its last word) is treated as rushed. */
+export const RUSH_SEC_PER_SYLLABLE = 0.1;
+/** Pace a rushed line is relaxed towards (still brisk, well inside normal singing). */
+export const RELAXED_SEC_PER_SYLLABLE = 0.16;
+
+/**
+ * Relaxes "rushed" lines (2026-12-22 report: words fired off in a burst, then the line sat on
+ * screen until the next one). A line whose words are packed faster than anyone sings
+ * (RUSH_SEC_PER_SYLLABLE) while there is free time before the next line keeps its first word where
+ * it is and has its in-line rhythm stretched (same proportions) towards RELAXED_SEC_PER_SYLLABLE,
+ * never into the next line. Normal and fast-but-plausible lines (rap) are untouched. Pure.
+ */
+export function relaxRushedLines<T extends SyncLine>(lines: T[], durationSec: number, gapSec = 0.08): T[] {
+  const dur = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : Number.POSITIVE_INFINITY;
+  let changed = false;
+  const out = lines.map((ln, li) => {
+    const ws = Array.isArray(ln?.words) ? ln.words : [];
+    if (ws.length < 2 || !ws.every((w) => Number.isFinite(w.start) && Number.isFinite(w.end))) return ln;
+    const first = ws[0].start;
+    const last = ws[ws.length - 1];
+    const span = last.start - first;
+    const sylBefore = ws.slice(0, -1).reduce((s, w) => s + estimateSyllables(w.text), 0);
+    if (span <= 0 || sylBefore < 2 || span / sylBefore >= RUSH_SEC_PER_SYLLABLE) return ln;
+    let next = dur;
+    for (let k = li + 1; k < lines.length; k++) {
+      const s0 = lines[k]?.words?.[0]?.start ?? lines[k]?.start;
+      if (Number.isFinite(s0) && s0 > first) {
+        next = Math.min(next, s0 as number);
+        break;
+      }
+    }
+    const lastNeed = Math.max(0.2, 0.12 * estimateSyllables(last.text));
+    const room = next - gapSec - lastNeed - first;
+    const target = Math.min(room, sylBefore * RELAXED_SEC_PER_SYLLABLE);
+    if (!(target > span * 1.05)) return ln;
+    const k = target / span;
+    const words = ws.map((w, i) => {
+      const s = r3(first + (w.start - first) * k);
+      const nextS = i + 1 < ws.length ? first + (ws[i + 1].start - first) * k : next - gapSec;
+      const e = r3(Math.min(nextS, Math.max(s + 0.06, first + (w.end - first) * k)));
+      return { ...w, start: s, end: Math.max(s + 0.001, e) };
+    });
+    changed = true;
+    return { ...ln, start: words[0].start, end: Math.max(ln.end, words[words.length - 1].end), words };
+  });
+  return changed ? out : lines;
+}

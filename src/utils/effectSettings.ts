@@ -400,6 +400,7 @@ const OURPLAYLIST2: Record<string, EffectSetting[]> = {
       ['right', 'Right'],
       ['centre', 'Centre'],
       ['left', 'Left'],
+      ['around', 'Around'],
     ]),
   ],
 };

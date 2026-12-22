@@ -4,7 +4,7 @@ import type { LyricLine, LyricProject } from '../types/studio';
 import { ANIMATION_STYLES, createDemoProject } from '../data/presets';
 import { presetDefaults, switchProjectStyle } from './styleSettings';
 import { sanitizeProjectForCloud } from './lyrics';
-import { applyWordFinisher, lineEndWordText, typingSchedule, typingWordText, wordFinisherSettings } from './wordFinisher';
+import { applyWordFinisher, finisherText, lineEndWordText, typingSchedule, typingWordText, wordFinisherSettings } from './wordFinisher';
 
 const line = (id: string, words: Array<[string, number, number]>): LyricLine => ({
   id,
@@ -60,14 +60,14 @@ test('typing: keep mark on finished word', () => {
   assert.equal(wordFinisherSettings({ finisher: { mode: 'typing' } }).keepMark, false, 'off by default');
 });
 
-test('typing schedule: 1-4 steps timed by syllable share across the sung word', () => {
+test('typing schedule: 1-5 steps timed by syllable share across the sung word', () => {
   const s = typingSchedule('perfection', 10, 11.2, '-')!;
   assert.deepEqual(s.texts, ['per-', 'perfect-', 'perfection']);
   assert.deepEqual(s.times.map((x) => +x.toFixed(3)), [10, 10.4, 10.8]);
   assert.equal(typingSchedule('I', 0, 1, '-'), null);
   assert.equal(typingSchedule('the', 0, 1, '-'), null);
   const ex = typingSchedule('extraordinary', 0, 2, '~')!;
-  assert.ok(ex.texts.length >= 2 && ex.texts.length <= 4);
+  assert.deepEqual(ex.texts, ['ex~', 'extra~', 'extraor~', 'extraordi~', 'extraordinary']);
   assert.equal(ex.texts[ex.texts.length - 1], 'extraordinary');
   // a word held into a long gap still finishes while it is sung (<= 0.5 s per step + 0.2 s)
   const held = typingSchedule('nothing', 0, 8, '-')!;
@@ -145,4 +145,14 @@ test('layout never changes while a word finishes (ilham rows, fx tokens, kinetic
   assert.deepEqual(fxSlotGlyphs('PERFECTION~', 'PERFECT~'), ['P', 'E', 'R', 'F', 'E', 'C', 'T', '~', '', '', '']);
   assert.deepEqual(fxSlotGlyphs('NOTH', 'NO xoxo'), ['N', 'O', ' xoxo', '']);
   assert.deepEqual(fxSlotGlyphs('word', 'word'), ['w', 'o', 'r', 'd']);
+});
+
+test('custom finisher symbols: any 1-4 character mark, on every step but the finished word', () => {
+  for (const sym of ['*', '..', '>>', '♡', '✦~', '__']) {
+    const s = typingSchedule('extraordinary', 0, 2, sym)!;
+    s.texts.slice(0, -1).forEach((x) => assert.ok(x.endsWith(sym) && 'extraordinary'.startsWith(x.slice(0, -sym.length)), x));
+    assert.equal(s.texts[s.texts.length - 1], 'extraordinary');
+  }
+  const f = wordFinisherSettings({ finisher: { mode: 'typing', symbol: 'custom', custom: '♡♡♡♡♡', keepMark: false } });
+  assert.equal(finisherText(f), '♡♡♡♡', 'custom text is kept to 4 characters');
 });

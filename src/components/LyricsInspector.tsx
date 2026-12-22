@@ -886,7 +886,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 )}
                 <p className="text-[11px] leading-snug text-[var(--text-muted)]">
                   {finisher.mode === 'typing'
-                    ? `Long words finish in 1-4 steps by syllable as they are sung, e.g. "per${finisherText(finisher) || '-'}" → "perfect${finisherText(finisher) || '-'}" → "perfection${finisher.keepMark ? finisherText(finisher) || '-' : ''}". One-syllable words appear whole.`
+                    ? `Long words finish in 1-5 steps by syllable as they are sung (more steps for longer words), e.g. "ex${finisherText(finisher) || '-'}" → "extra${finisherText(finisher) || '-'}" → "extraordi${finisherText(finisher) || '-'}" → "extraordinary${finisher.keepMark ? finisherText(finisher) || '-' : ''}". Short and one-syllable words appear whole.`
                     : finisher.mode === 'line-end'
                       ? `The mark follows the last word of every line, e.g. "nothing${finisherText(finisher) || '~'}".`
                       : 'Add a mark to words as they appear (off keeps the style as it is).'}
@@ -1552,7 +1552,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               />
             )}
 
-            {(!isOwnPanel || isOurplaylist || isKenn || isRiri3) && (
+            {(!isOwnPanel || isOurplaylist || isOurplaylist2 || isKenn || isRiri3) && (
               <PSection group="effects" title="Word finisher" order={70} testId="finisher-section" keywords="dash hyphen syllable">
                 {finisherControls}
               </PSection>

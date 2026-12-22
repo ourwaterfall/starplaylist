@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_WORD_CHUNKS, wordChunks } from './wordChunks';
+import { MAX_WORD_CHUNKS, wordChunks, wordStepCap } from './wordChunks';
 
 const steps = (w: string) => wordChunks(w).map((c) => c.text);
 
@@ -57,4 +57,23 @@ test('chunks: every word, 1-4 steps, growing prefixes, shares sum to 1, last = w
     }
     assert.ok(Math.abs(cs.reduce((a, c) => a + c.share, 0) - 1) < 1e-9, w);
   }
+});
+
+test('chunks 2026-12-22: 1-5 steps, more for longer words, vowels sung apart are split', () => {
+  assert.equal(MAX_WORD_CHUNKS, 5);
+  assert.deepEqual(steps('extraordinary'), ['ex', 'extra', 'extraor', 'extraordi', 'extraordinary']);
+  assert.deepEqual(steps('shadow'), ['sha', 'shadow']);
+  assert.deepEqual(steps('piano'), ['pi', 'piano']);
+  assert.deepEqual(steps('violin'), ['vi', 'violin']);
+  assert.deepEqual(steps('quiet'), ['qui', 'quiet']);
+  for (const w of ['each', 'great', 'blue', 'boat', 'about', 'queen', 'guess', 'special', 'station']) {
+    assert.ok(!steps(w)[0].match(/^(ea|gre|blu|bo|qu|gu)$/), `${w}: ${steps(w).join(' ')}`);
+  }
+  // step count follows the word's length (and its syllables), never more than 5
+  for (const [w, max] of [['baby', 2], ['every', 2], ['beautiful', 4], ['understanding', 5], ['supercalifragilisticexpialidocious', 5]] as const) {
+    const n = steps(w).length;
+    assert.ok(n >= 1 && n <= max && n === Math.min(n, wordStepCap(w.length)), `${w}: ${n}`);
+  }
+  assert.equal(steps('supercalifragilisticexpialidocious').length, 5);
+  for (const w of ['I', 'the', 'oh', 'yeah']) assert.equal(steps(w).length, 1);
 });

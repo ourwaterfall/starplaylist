@@ -42,6 +42,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
 import { displayChunkMeta } from './displayLines';
 import { sanitizeSymbol } from './opSymbols';
+import { hexDeltaE } from './colorDedupe';
 import {
   OP_DECO_DEFAULTS,
   OP_SYMBOL_MAX_SIZE,
@@ -64,7 +65,11 @@ export interface Op2Palette {
   textOnLight: string;
 }
 
-/** 'purple' is the reference; the rest keep its contrast (dark ink on the light colour, a brighter tint on the dark one). */
+/**
+ * 'purple' is the reference; the rest keep its contrast (dark ink on the light colour, a brighter
+ * tint on the dark one). No two palettes look alike (op2PaletteDistance >= OP2_PALETTE_DUPLICATE,
+ * checked by a test): look-alikes that were removed live on in OP2_PALETTE_ALIASES.
+ */
 export const OP2_PALETTES: Op2Palette[] = [
   { id: 'purple', label: 'Purple / Navy', bgDark: '#00001E', bgLight: '#74429C', textOnDark: '#8F51C4', textOnLight: '#000226' },
   { id: 'red', label: 'Red / Black', bgDark: '#120003', bgLight: '#B0202E', textOnDark: '#E2384A', textOnLight: '#160004' },
@@ -76,19 +81,48 @@ export const OP2_PALETTES: Op2Palette[] = [
   { id: 'yellow', label: 'Yellow / Black', bgDark: '#0E0C00', bgLight: '#C9A818', textOnDark: '#EBCB2E', textOnLight: '#121000' },
   { id: 'mono', label: 'Grey / Black', bgDark: '#050505', bgLight: '#7A7A7A', textOnDark: '#A8A8A8', textOnLight: '#060606' },
   { id: 'lilac', label: 'Lilac / Wine', bgDark: '#1C0010', bgLight: '#9B7BD0', textOnDark: '#B898EE', textOnLight: '#1E0012' },
-  { id: 'crimson', label: 'Crimson / Night', bgDark: '#0B0B0D', bgLight: '#D7263D', textOnDark: '#F0344C', textOnLight: '#0B0B0D' },
   { id: 'mono-white', label: 'White / Black', bgDark: '#0A0A0A', bgLight: '#E9E9E9', textOnDark: '#F4F4F4', textOnLight: '#0A0A0A' },
   { id: 'cream', label: 'Cream / Espresso', bgDark: '#1A120B', bgLight: '#E8D9B5', textOnDark: '#F2E6C9', textOnLight: '#1A120B' },
   { id: 'cherry', label: 'Cherry / Cream', bgDark: '#2A0008', bgLight: '#F1E3C8', textOnDark: '#FF3B4E', textOnLight: '#7A0014' },
-  { id: 'hot-pink', label: 'Hot pink / Black', bgDark: '#0C0008', bgLight: '#FF3EA5', textOnDark: '#FF5CB4', textOnLight: '#0C0008' },
   { id: 'lime', label: 'Lime / Black', bgDark: '#070A00', bgLight: '#B6F500', textOnDark: '#C6FF2E', textOnLight: '#070A00' },
   { id: 'cyan', label: 'Cyan / Navy', bgDark: '#00081A', bgLight: '#22D3EE', textOnDark: '#4BE3F7', textOnLight: '#00081A' },
-  { id: 'gold', label: 'Gold / Black', bgDark: '#0B0800', bgLight: '#E5B53A', textOnDark: '#F3C64F', textOnLight: '#0B0800' },
   { id: 'sky', label: 'Sky / Midnight', bgDark: '#02081C', bgLight: '#8EC5FF', textOnDark: '#A8D3FF', textOnLight: '#02081C' },
   { id: 'coral', label: 'Coral / Maroon', bgDark: '#1E0306', bgLight: '#FF7A5C', textOnDark: '#FF8F75', textOnLight: '#1E0306' },
   { id: 'violet', label: 'Violet / Black', bgDark: '#08000F', bgLight: '#8B3DFF', textOnDark: '#A46BFF', textOnLight: '#08000F' },
   { id: 'mint', label: 'Mint / Forest', bgDark: '#00140C', bgLight: '#7EE8B5', textOnDark: '#95F0C4', textOnLight: '#00140C' },
+  // 2026-12-22: more colours
+  { id: 'peach', label: 'Peach / Cocoa', bgDark: '#1A0D06', bgLight: '#FFB38A', textOnDark: '#FFC4A3', textOnLight: '#1A0D06' },
+  { id: 'rose', label: 'Rose / Burgundy', bgDark: '#22030C', bgLight: '#F4A6B8', textOnDark: '#F7BACA', textOnLight: '#3A0414' },
+  { id: 'acid', label: 'Acid / Purple', bgDark: '#1A0033', bgLight: '#D4FF3A', textOnDark: '#DFFF6B', textOnLight: '#1A0033' },
+  { id: 'indigo', label: 'Indigo / Black', bgDark: '#05031A', bgLight: '#4B3BFF', textOnDark: '#7466FF', textOnLight: '#F1EEFF' },
+  { id: 'bubblegum', label: 'Bubblegum / Teal', bgDark: '#00191A', bgLight: '#FF9AD5', textOnDark: '#FFB3E0', textOnLight: '#00191A' },
+  { id: 'wine', label: 'Wine / Blush', bgDark: '#12020A', bgLight: '#7A1035', textOnDark: '#C23B6A', textOnLight: '#F8D3E0' },
+  { id: 'lavender', label: 'Lavender / Ink', bgDark: '#0B0820', bgLight: '#C9B8FF', textOnDark: '#D8CCFF', textOnLight: '#0B0820' },
+  { id: 'forest', label: 'Forest / Cream', bgDark: '#F1E9D2', bgLight: '#1F4D2E', textOnDark: '#2F6B42', textOnLight: '#F1E9D2' },
+  { id: 'denim', label: 'Denim / Bone', bgDark: '#0A1222', bgLight: '#3E5C8A', textOnDark: '#6B8BC0', textOnLight: '#F2EDE3' },
+  { id: 'citrus', label: 'Citrus / Navy', bgDark: '#04102A', bgLight: '#FFE14D', textOnDark: '#FFE97A', textOnLight: '#04102A' },
+  { id: 'grape', label: 'Grape / Lime', bgDark: '#160626', bgLight: '#6A2C91', textOnDark: '#9A52C9', textOnLight: '#D9FF5A' },
+  { id: 'seafoam', label: 'Seafoam / Plum', bgDark: '#1A0618', bgLight: '#A8E6CF', textOnDark: '#BDEFD9', textOnLight: '#1A0618' },
+  { id: 'flame', label: 'Flame / Navy', bgDark: '#030A1F', bgLight: '#FF3D2E', textOnDark: '#FF6152', textOnLight: '#030A1F' },
 ];
+
+/**
+ * Palettes removed as look-alikes (2026-12-22) and the one that replaces each: projects that picked
+ * them keep (almost) the same colours.
+ */
+export const OP2_PALETTE_ALIASES: Readonly<Record<string, string>> = { gold: 'yellow', crimson: 'red', 'hot-pink': 'pink' };
+
+/** Two palettes closer than this (weighted CIEDE2000, see op2PaletteDistance) look the same. */
+export const OP2_PALETTE_DUPLICATE = 10;
+
+/**
+ * How different two palettes look: the light background (every other word fills the frame with
+ * it) weighs most, then the dark background and the two text colours.
+ */
+export function op2PaletteDistance(a: Omit<Op2Palette, 'id' | 'label'>, b: Omit<Op2Palette, 'id' | 'label'>): number {
+  const sq = (x: string, y: string) => hexDeltaE(x, y) ** 2;
+  return Math.sqrt(0.45 * sq(a.bgLight, b.bgLight) + 0.25 * sq(a.bgDark, b.bgDark) + 0.2 * sq(a.textOnDark, b.textOnDark) + 0.1 * sq(a.textOnLight, b.textOnLight));
+}
 
 /** Which lines are shown as big words. */
 export type Op2BigRule = 'alternate' | 'short' | 'all' | 'none';
@@ -96,8 +130,13 @@ export const OP2_BIG_RULES: Op2BigRule[] = ['alternate', 'short', 'all', 'none']
 /** How a word comes in: in syllable steps (reference) or whole. */
 export type Op2Reveal = 'syllable' | 'word';
 /** Where the watermark sits under the line. 'jump' = the reference (end on dark, inside on light). */
-export type Op2WmPlace = 'jump' | 'right' | 'centre' | 'left';
-export const OP2_WM_PLACES: Op2WmPlace[] = ['jump', 'right', 'centre', 'left'];
+/**
+ * Where the watermark sits: under the line (jumping between the end and inside on light frames, at
+ * its end, centre or start), or 'around': a different tidy spot around each line (below / above
+ * left or right, below centre, beside), picked per line from the seed so preview and export match.
+ */
+export type Op2WmPlace = 'jump' | 'right' | 'centre' | 'left' | 'around';
+export const OP2_WM_PLACES: Op2WmPlace[] = ['jump', 'right', 'centre', 'left', 'around'];
 
 /** Face of the normal lines: Coolvetica Rg (Onest until it is installed / uploaded) or the reference condensed grotesk. */
 export type Op2LineFont = 'coolvetica' | 'condensed';
@@ -320,7 +359,8 @@ function pick<T extends string>(v: unknown, all: readonly T[], d: T): T {
 export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2'> | null | undefined): Ourplaylist2Settings {
   const r = migrateOp2((style?.ourplaylist2 && typeof style.ourplaylist2 === 'object' ? style.ourplaylist2 : {}) as Record<string, unknown>);
   const D = OP2_DEFAULTS;
-  const palette = typeof r.palette === 'string' && (r.palette === 'custom' || OP2_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
+  const rawPalette = typeof r.palette === 'string' ? OP2_PALETTE_ALIASES[r.palette] ?? r.palette : '';
+  const palette = rawPalette === 'custom' || OP2_PALETTES.some((p) => p.id === rawPalette) ? rawPalette : D.palette;
   return {
     v: OP2_VERSION,
     palette,
@@ -510,22 +550,35 @@ export function op2IsBig(rule: Op2BigRule, i: number, nWords: number, maxWords: 
 /** Shortest syllable step, s: a word sung faster than this per step comes in whole. */
 export const OP2_MIN_STEP = 0.09;
 
-/** The steps a word is revealed in (syllables when the word is long enough in time). */
-export function op2WordSteps(text: string, start: number, end: number, reveal: Op2Reveal, w: number): Op2Step[] {
-  if (reveal === 'word') return [{ t: start, w, part: text }];
+/**
+ * The steps a word is revealed in (syllables when the word is long enough in time). With the word
+ * finisher (`sym`, "While typing") every step but the last carries the mark ("ex-", "extra-",
+ * "extraordinary"; `keepMark` keeps it on the finished word too).
+ */
+export function op2WordSteps(text: string, start: number, end: number, reveal: Op2Reveal, w: number, sym = '', keepMark = false): Op2Step[] {
+  const whole = [{ t: start, w, part: keepMark && sym ? text + sym : text }];
+  if (reveal === 'word' && !sym) return [{ t: start, w, part: text }];
   const chunks = wordChunks(text);
   const dur = Math.max(0, end - start);
-  if (chunks.length <= 1 || dur / chunks.length < OP2_MIN_STEP) return [{ t: start, w, part: text }];
+  if (chunks.length <= 1 || dur / chunks.length < OP2_MIN_STEP) return sym ? whole : [{ t: start, w, part: text }];
   const out: Op2Step[] = [];
   let acc = 0;
-  for (const c of chunks) {
-    out.push({ t: start + acc * dur, w, part: c.text });
+  chunks.forEach((c, i) => {
+    const last = i === chunks.length - 1;
+    out.push({ t: start + acc * dur, w, part: last ? (keepMark && sym ? c.text + sym : c.text) : c.text + sym });
     acc += c.share;
-  }
+  });
   return out;
 }
 
-export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec = 0): Op2Plan {
+/** Word finisher as ourplaylist v2 draws it: the symbol after each syllable step, or after each line's last word. */
+export interface Op2Finisher {
+  mode: 'none' | 'typing' | 'line-end';
+  sym: string;
+  keepMark: boolean;
+}
+
+export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec = 0, fin: Op2Finisher = { mode: 'none', sym: '', keepMark: false }): Op2Plan {
   const src = (Array.isArray(lines) ? lines : []).filter((l) => l && Number.isFinite(l.start)).slice().sort((a, b) => a.start - b.start);
   const out: Op2Line[] = [];
   let normalCount = 0;
@@ -546,8 +599,15 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
     }
     const big = op2IsBig(s.bigRule, group, words.length, s.bigMaxWords, s.bigEvery);
     const steps: Op2Step[] = [];
-    words.forEach((w, k) => steps.push(...op2WordSteps(w.text, w.start, w.end, s.reveal, k)));
-    steps.sort((a, b) => a.t - b.t);
+    if (fin.mode === 'line-end' && fin.sym) {
+      const lw = words[words.length - 1];
+      lw.text = (lw.text.replace(/[,.;:]+$/, '') || lw.text) + fin.sym;
+    }
+    const typing = fin.mode === 'typing' && Boolean(fin.sym);
+    words.forEach((w, k) => steps.push(...op2WordSteps(w.text, w.start, w.end, typing ? 'syllable' : s.reveal, k, typing ? fin.sym : '', typing && fin.keepMark)));
+    // reveal steps in word order, never earlier than the step before: a word whose time is out of
+    // order never shows up before (or pulls in) the words sung ahead of it
+    for (let k = 1; k < steps.length; k++) if (steps[k].t < steps[k - 1].t) steps[k].t = steps[k - 1].t;
     const lastEnd = Math.max(words[words.length - 1].end, l.end ?? 0);
     let wm = false;
     if (!big) {
@@ -784,6 +844,111 @@ export function op2WmX(place: Op2WmPlace, light: boolean, x0: number, x1: number
   if (place === 'left') return x0 + inset;
   if (place === 'centre') return (x0 + x1) / 2 - w / 2;
   return light ? Math.min(inner, right) : right;
+}
+
+/** A box in frame px. */
+export interface Op2Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** Spots the 'around' watermark picks from (relative to the line's text box). */
+export const OP2_WM_SPOTS = ['below-right', 'below-left', 'below-centre', 'above-right', 'above-left', 'beside-right', 'beside-left'] as const;
+export type Op2WmSpot = (typeof OP2_WM_SPOTS)[number];
+
+function boxesOverlap(a: Op2Box, b: Op2Box): boolean {
+  return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+}
+
+export interface Op2WmPlacementInput {
+  place: Op2WmPlace;
+  /** Light frame (the 'jump' mode moves inside the line on light frames). */
+  light: boolean;
+  lineIndex: number;
+  seed: number;
+  W: number;
+  H: number;
+  /** The finished line's measured ink box (ascenders to descenders). */
+  text: Op2Box;
+  /** Watermark width, ascent and descent, px. */
+  w: number;
+  ascent: number;
+  descent: number;
+  /** Gap kept from the text (and from everything in `avoid`). */
+  pad: number;
+  /** The old under-the-line drop: baseline this far below the line's baseline at least. */
+  minBaseline: number;
+  /** Inset from the line end (end / jump modes). */
+  inset: number;
+  /** Other things the watermark must not touch (corner symbols, the spinning star). */
+  avoid?: Op2Box[];
+}
+
+/**
+ * Where the watermark is drawn (left x, alphabetic baseline). It never touches the lyric text: every
+ * candidate spot keeps `pad` clear of the measured text box, stays inside the safe margins (3 % of the
+ * short side) and off the corner symbols; the first candidate that fits wins. 'around' tries the
+ * spots in a seeded order per line, the other modes try their own spot first, then the rest.
+ */
+export function op2WmPlacement(p: Op2WmPlacementInput): { x: number; y: number; spot: Op2WmSpot | 'under' } {
+  const { W, H, text: b, w, ascent, descent, pad } = p;
+  const m = 0.03 * Math.min(W, H);
+  const below = Math.max(p.minBaseline, b.y1 + pad + ascent);
+  const above = b.y0 - pad - descent;
+  const midY = (b.y0 + b.y1) / 2 + (ascent - descent) / 2;
+  const at = (spot: Op2WmSpot): { x: number; y: number } => {
+    switch (spot) {
+      case 'below-right':
+        return { x: b.x1 - p.inset - w, y: below };
+      case 'below-left':
+        return { x: b.x0 + p.inset, y: below };
+      case 'below-centre':
+        return { x: (b.x0 + b.x1) / 2 - w / 2, y: below };
+      case 'above-right':
+        return { x: b.x1 - p.inset - w, y: above };
+      case 'above-left':
+        return { x: b.x0 + p.inset, y: above };
+      case 'beside-right':
+        return { x: b.x1 + pad * 1.5, y: midY };
+      case 'beside-left':
+        return { x: b.x0 - pad * 1.5 - w, y: midY };
+    }
+  };
+  const boxOf = (x: number, y: number): Op2Box => ({ x0: x, y0: y - ascent, x1: x + w, y1: y + descent });
+  const grown = (r: Op2Box, g: number): Op2Box => ({ x0: r.x0 - g, y0: r.y0 - g, x1: r.x1 + g, y1: r.y1 + g });
+  const fits = (x: number, y: number) => {
+    const r = boxOf(x, y);
+    if (r.x0 < m || r.x1 > W - m || r.y0 < m || r.y1 > H - m) return false;
+    if (boxesOverlap(r, grown(b, pad * 0.999))) return false;
+    for (const a of p.avoid ?? []) if (boxesOverlap(r, grown(a, pad * 0.5))) return false;
+    return true;
+  };
+  let order: Op2WmSpot[];
+  if (p.place === 'around') {
+    // seeded shuffle per line (Fisher-Yates on op2Hash): same spot in the preview and the export
+    order = [...OP2_WM_SPOTS];
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(op2Hash(p.seed, 900 + p.lineIndex, i) * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+  } else {
+    const first: Op2WmSpot = p.place === 'left' ? 'below-left' : p.place === 'centre' ? 'below-centre' : 'below-right';
+    order = [first, ...OP2_WM_SPOTS.filter((x) => x !== first)];
+  }
+  if (p.place === 'jump' || p.place === 'right' || p.place === 'left' || p.place === 'centre') {
+    // the classic look first: under the line at the mode's x (jump: inside the line on light frames)
+    const x = op2WmX(p.place, p.light, b.x0, b.x1, w, p.inset);
+    if (fits(x, below)) return { x, y: below, spot: 'under' };
+  }
+  for (const spot of order) {
+    const c = at(spot);
+    if (fits(c.x, c.y)) return { ...c, spot };
+  }
+  // nothing fits (a line filling the frame): under the line, kept on screen, still clear of the text
+  const x = Math.max(m, Math.min(W - m - w, (b.x0 + b.x1) / 2 - w / 2));
+  return { x, y: Math.min(H - m - descent, below), spot: 'below-centre' };
 }
 
 export function op2WmLabel(text: string, dashes: boolean): string {

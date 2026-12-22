@@ -220,14 +220,25 @@ test('v1 saves load: rain / smear fields are ignored, every other setting kept',
   assert.equal(KENN_DEFAULTS.wobble, 0, 'no rain refraction by default (Fractal Warp instead)');
 });
 
-test('outline giant words fill like karaoke: all outlined, then IMMA, then TURITY', () => {
+test('outline giant words light up syllable by syllable and stay lit (SHA, then SHADOW)', () => {
+  const sh = { words: [{ text: 'shadow', start: 2, end: 3 }], start: 2 };
+  assert.equal(outlineChunk(sh, 1.99, 'SHADOW'), null, 'all outlined before it is sung');
+  assert.deepEqual(outlineChunk(sh, 2, 'SHADOW'), [0, 3], 'SHA lit the moment it is sung, DOW still an outline');
+  assert.deepEqual(outlineChunk(sh, 2.49, 'SHADOW'), [0, 3]);
+  assert.deepEqual(outlineChunk(sh, 2.5, 'SHADOW'), [0, 6], 'DOW lights on its own syllable; SHA stays lit');
   const sc = { words: [{ text: 'immaturity', start: 8.88, end: 10.2 }], start: 8.88 };
-  assert.equal(outlineChunk(sc, 8.9, 'IMMATURITY'), null);
-  assert.deepEqual(outlineChunk(sc, 9.1, 'IMMATURITY'), [0, 4]);
-  assert.deepEqual(outlineChunk(sc, 9.8, 'IMMATURITY'), [4, 10]);
+  let prev = 0;
+  for (let t = 8.88; t < 10.3; t += 0.02) {
+    const c = outlineChunk(sc, t, 'IMMATURITY')!;
+    assert.equal(c[0], 0, 'cumulative: never goes back to an outline');
+    assert.ok(c[1] >= prev && [2, 4, 7, 10].includes(c[1]), `hard syllable steps only: ${c[1]}`);
+    prev = c[1];
+  }
+  assert.equal(prev, 10);
   const two = { words: [{ text: 'dont', start: 19.4, end: 19.9 }, { text: 'forget', start: 19.9, end: 21 }], start: 19.4 };
   assert.deepEqual(outlineChunk(two, 19.6, 'DONT FORGET'), [0, 4]);
-  assert.deepEqual(outlineChunk(two, 20.2, 'DONT FORGET'), [5, 11]);
+  assert.deepEqual(outlineChunk(two, 20.0, 'DONT FORGET'), [0, 8], 'DONT stays lit, FOR lights');
+  assert.deepEqual(outlineChunk(two, 20.6, 'DONT FORGET'), [0, 11]);
 });
 
 test('squeeze flash: one frame at the start of the scenes picked for it', () => {

@@ -7,7 +7,7 @@
 import { canvasFontReady } from './fonts';
 import { kennLineFace, type LineFace } from './kennRenderer';
 import type { ScratchCtx } from './scratchCanvas';
-import { OP_BIG_FONT_USER, opBigFontById, opDecoCentre, opDecoCorners, opDecoSpin, type OpDecoSettings } from './ourplaylistShared';
+import { OP_BIG_FONT_USER, opBigFontById, opDecoCorners, opDecoPlace, opDecoSpin, type OpDecoSettings, type OpRect } from './ourplaylistShared';
 import { drawOpSymbol } from './opSymbols';
 
 export type { LineFace };
@@ -81,6 +81,8 @@ export const OP_DECO_R = 0.055;
  * Draws the side / corner symbols (any shape of the symbol set). Mirror pair (decoMirror): the
  * left-hand symbol turns right, the right-hand one is its mirror image turning left. `holeColor`
  * (the flat background behind them, v2) lets shapes with cut-outs skip their isolated layer.
+ * Each symbol sits in its own corner and is shrunk, when needed, to keep clear of `avoid` (the
+ * lyric text box) and inside its quarter of the frame (opDecoPlace).
  */
 export function drawCornerDecos(
   ctx: CanvasRenderingContext2D,
@@ -92,7 +94,8 @@ export function drawCornerDecos(
   color: string,
   switchIndex: number,
   alpha = 1,
-  holeColor?: string
+  holeColor?: string,
+  avoid?: OpRect | null
 ): void {
   if (!d.decoOn || alpha <= 0.003) return;
   const r = OP_DECO_R * u * (d.decoSize / 100);
@@ -101,11 +104,12 @@ export function drawCornerDecos(
   ctx.globalAlpha = alpha;
   ctx.globalCompositeOperation = 'source-over';
   for (const corner of corners) {
-    const [cx, cy] = opDecoCentre(corner, W, H, u, d.decoInset, r);
+    const at = opDecoPlace(corner, W, H, u, d.decoInset, r, avoid);
+    if (at.r < 0.5) continue;
     const { angle, flipX } = opDecoSpin(corner, t, d.decoSpin, d.decoMirror);
-    ctx.setTransform(flipX ? -1 : 1, 0, 0, 1, cx, cy);
+    ctx.setTransform(flipX ? -1 : 1, 0, 0, 1, at.x, at.y);
     ctx.rotate(angle);
-    drawOpSymbol(ctx, d.decoShape, r, { color, holeColor });
+    drawOpSymbol(ctx, d.decoShape, at.r, { color, holeColor });
   }
   ctx.restore();
 }

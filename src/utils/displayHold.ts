@@ -67,16 +67,17 @@ function holdWords(words: LyricWord[], lineEnd: number, minWordSec: number): { w
         changed = true;
       }
     }
-    // pushed past the line's end: pull back from the end (keeps order); no room at all: spread evenly
+    // pushed past the line's end: pull back towards the end, but never earlier than the word is
+    // sung (a word must not appear before its voice); spacing shrinks below minWordSec instead
     const n = starts.length;
     const limit = lineEnd - minWordSec;
     if (n > 1 && starts[n - 1] > limit) {
-      if (limit - starts[0] >= (n - 1) * minWordSec) {
-        for (let i = n - 1; i >= 1; i--) starts[i] = Math.min(starts[i], i === n - 1 ? limit : starts[i + 1] - minWordSec);
-      } else {
-        const span = Math.max(0, lineEnd - starts[0]) * 0.98;
-        for (let i = 1; i < n; i++) starts[i] = starts[0] + (span * i) / n;
+      for (let i = n - 1; i >= 1; i--) {
+        const cap = i === n - 1 ? limit : starts[i + 1] - minWordSec;
+        const v = Math.max(words[i].start, Math.min(starts[i], cap));
+        if (v !== starts[i]) starts[i] = v;
       }
+      for (let i = 1; i < n; i++) if (starts[i] < starts[i - 1]) starts[i] = starts[i - 1];
     }
   }
   const out = words.map((w, i) => {
@@ -92,12 +93,70 @@ function holdWords(words: LyricWord[], lineEnd: number, minWordSec: number): { w
 }
 
 /**
+ * Display timing that can never run ahead of the voice (2026-12-22): inside each line word starts
+ * never go backwards (a word with an out-of-order time waits for the word before it), the line
+ * appears exactly when its first word is sung (never before, never after), and a line never covers
+ * the next one: its end is cut at the next line's first word, and a next line that starts a hair
+ * (<= 0.25 s) before this line's last word waits for that word so no word is skipped. Display
+ * only, like the holds.
+ */
+export function orderLyricsForDisplay(lines: LyricLine[], minWordSec = DEFAULT_DISPLAY_HOLD.minWordSec): LyricLine[] {
+  if (!Array.isArray(lines) || lines.length === 0) return Array.isArray(lines) ? lines : [];
+  let changed = false;
+  const out = lines.map((line) => {
+    if (!valid(line)) return line;
+    const ws = Array.isArray(line.words) ? line.words : [];
+    if (!ws.length || !ws.every((w) => w && Number.isFinite(w.start) && Number.isFinite(w.end))) return line;
+    let floor = -Infinity;
+    let wc = false;
+    const words = ws.map((w) => {
+      const st = Math.max(w.start, floor);
+      floor = st;
+      if (st !== w.start) {
+        wc = true;
+        return { ...w, start: st, end: Math.max(st, w.end) };
+      }
+      return w;
+    });
+    const start = words[0].start;
+    const end = Math.max(line.end, start, words[words.length - 1].end);
+    if (!wc && start === line.start && end === line.end) return line;
+    changed = true;
+    return { ...line, start, end, words };
+  });
+  // neighbours in time order
+  const order = out.map((_, i) => i).filter((i) => valid(out[i])).sort((a, b) => out[a].start - out[b].start || a - b);
+  for (let k = 0; k + 1 < order.length; k++) {
+    const a = out[order[k]];
+    const bi = order[k + 1];
+    const b = out[bi];
+    if (!(b.start > a.start)) continue;
+    const aw = Array.isArray(a.words) ? a.words : [];
+    const lastA = aw.length ? aw[aw.length - 1].start : a.start;
+    const need = lastA + minWordSec;
+    if (b.start < need && need - b.start <= 0.25) {
+      // the next line waits a moment for this line's last word
+      const bw = Array.isArray(b.words) ? b.words.map((w) => (w.start < need ? { ...w, start: need, end: Math.max(need, w.end) } : w)) : b.words;
+      out[bi] = { ...b, start: need, end: Math.max(b.end, need), words: bw };
+      changed = true;
+    }
+    const nb = out[bi];
+    if (a.end > nb.start) {
+      out[order[k]] = { ...a, end: nb.start, words: aw.map((w) => (w.end > nb.start ? { ...w, end: Math.max(w.start, nb.start) } : w)) };
+      changed = true;
+    }
+  }
+  return changed ? out : lines;
+}
+
+/**
  * The lyrics as they are shown, with holds applied (see file comment). `durationSec` is the clip
  * length (the last line holds to it).
  */
-export function holdLyricsForDisplay(lines: LyricLine[], durationSec: number, settings: DisplayHoldSettings = current): LyricLine[] {
-  if (!Array.isArray(lines) || lines.length === 0) return Array.isArray(lines) ? lines : [];
+export function holdLyricsForDisplay(input: LyricLine[], durationSec: number, settings: DisplayHoldSettings = current): LyricLine[] {
+  if (!Array.isArray(input) || input.length === 0) return Array.isArray(input) ? input : [];
   const s = settings;
+  const lines = orderLyricsForDisplay(input, s.minWordSec);
   // next line start for each line, in time order (lines are normally sorted; be safe)
   const order = lines.map((l, i) => i).filter((i) => valid(lines[i])).sort((a, b) => lines[a].start - lines[b].start || a - b);
   const nextStart = new Map<number, number>();

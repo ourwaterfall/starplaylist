@@ -236,7 +236,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       <PSection group="watermark" testId="op2-watermark">
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="ourplaylist v2 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
-        <span className="text-[11px] text-[var(--text-muted)]">Where it sits under the line</span>
+        <span className="text-[11px] text-[var(--text-muted)]">Where it sits (never on the lyrics; "Around" picks a different tidy spot for each line)</span>
         <PSeg<Op2WmPlace>
           label="Watermark place"
           value={s.wmPlace}
@@ -245,6 +245,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             ['right', 'End'],
             ['centre', 'Centre'],
             ['left', 'Start'],
+            ['around', 'Around'],
           ]}
           onChange={(v) => set({ wmPlace: v })}
         />

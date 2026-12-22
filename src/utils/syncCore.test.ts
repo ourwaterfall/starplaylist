@@ -274,3 +274,24 @@ test('applyLrcAnchors: moves a line onto its human start, keeps word rhythm, nev
   assert.ok(Math.abs(gap0 - gap1) < 0.002, 'rhythm kept');
   assertValidTiming(out, 20);
 });
+
+test('relaxRushedLines: a burst of words before a long wait is spread out; normal / rap lines stay', async () => {
+  const { relaxRushedLines } = await import('./syncCore');
+  const mk = (starts: number[], next: number) => [
+    { text: 'x', start: starts[0], end: starts[starts.length - 1] + 0.2, words: starts.map((s, i) => ({ text: ['just', 'find', 'a', 'vice', 'now'][i] ?? 'la', start: s, end: s + 0.05 })) },
+    { text: 'n', start: next, end: next + 1, words: [{ text: 'next', start: next, end: next + 1 }] },
+  ];
+  // 4 words in 0.15 s, next line 2.5 s later: rushed
+  const rushed = mk([1, 1.05, 1.1, 1.15], 3.5);
+  const out = relaxRushedLines(rushed, 10);
+  assert.equal(out[0].words[0].start, 1, 'the first word keeps its time');
+  assert.ok(out[0].words[3].start > 1.4 && out[0].words[3].start < 3.3, String(out[0].words[3].start));
+  for (let i = 1; i < 4; i++) assert.ok(out[0].words[i].start > out[0].words[i - 1].start);
+  assert.ok(out[0].words[3].end <= 3.5, 'never into the next line');
+  assert.equal(out[1], rushed[1]);
+  // plausible pace (0.25 s / syllable) or no room: untouched
+  const ok = mk([1, 1.25, 1.5, 1.75], 4);
+  assert.equal(relaxRushedLines(ok, 10), ok);
+  const tight = mk([1, 1.05, 1.1, 1.15], 1.3);
+  assert.equal(relaxRushedLines(tight, 10), tight);
+});

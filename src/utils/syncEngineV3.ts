@@ -25,7 +25,7 @@
 import type { LyricLine } from '../types/studio';
 import { applyRevealLead, type VocalAnalysis } from './audioRefine';
 import { finalizeSyncedLines, type FinalizeResult, type LrclibPayload } from './syncPipeline';
-import { fitLrcToClip, parseSyncedLrc, repairAlignedLines } from './syncCore';
+import { fitLrcToClip, parseSyncedLrc, relaxRushedLines, repairAlignedLines, type SyncLine } from './syncCore';
 import { alignTokenSequences, tokenSimilarity } from './lyricReconcile';
 
 export const ENGINE_VERSION = 'v3';
@@ -142,7 +142,9 @@ export function scoreAgainstAudio(lines: Array<{ start: number; end: number; wor
 }
 
 /** Monotonic words, min / max durations, no overlapping lines (display stays readable). */
-export function polishLines<T extends LyricLine>(lines: T[], durationSec: number): T[] {
+export function polishLines<T extends LyricLine>(input: T[], durationSec: number): T[] {
+  // words fired off faster than anyone sings, then a long wait: spread over the free time first
+  const lines = relaxRushedLines(input as unknown as Array<T & SyncLine>, durationSec) as T[];
   const dur = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : Number.POSITIVE_INFINITY;
   const out: T[] = [];
   let floor = 0;
@@ -169,13 +171,15 @@ export function polishLines<T extends LyricLine>(lines: T[], durationSec: number
       e = Math.min(e, next, ws[i].start + MAX_WORD_SEC, dur);
       ws[i].end = Math.max(e, Math.min(ws[i].start + MIN_WORD_SEC, next, dur));
     }
-    const start = ws.length ? Math.min(l.start, ws[0].start) : l.start;
+    // a line starts when its first word is sung: never on screen before the voice
+    const start = ws.length && Number.isFinite(ws[0].start) ? ws[0].start : l.start;
     const end = ws.length ? Math.max(ws[ws.length - 1].end, Math.min(l.end, ws[ws.length - 1].start + MAX_WORD_SEC)) : l.end;
     floor = ws.length ? ws[ws.length - 1].start : floor;
     out.push({ ...l, start: Math.max(0, start), end: Math.min(dur, Math.max(end, start + MIN_WORD_SEC)), words: ws });
   }
   // lines never overlap the next line's first word
   for (let i = 0; i + 1 < out.length; i++) {
+
     const a = out[i];
     const b = out[i + 1];
     if (a && b && Number.isFinite(a.end) && Number.isFinite(b.start) && a.end > b.start && b.start > a.start) {
