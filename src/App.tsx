@@ -133,7 +133,8 @@ import {
   saveSongMatch,
   type SongMatchInfo,
 } from './utils/songAgentClient';
-import { describeVerification, snapLinesToVerifiedLyrics } from './utils/songVerify';
+import { describeIdentity, isDefaultArtist, isDefaultTitle, mergeOfficialIntoTimedLines, type IdConfidence } from './utils/songIdentify';
+import { classifyMediaFile, MEDIA_FILE_ACCEPT } from './utils/uploadMedia';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
 import { LyricsInspector } from './components/LyricsInspector';
@@ -1723,13 +1724,20 @@ export default function App() {
   const handleReattachAudioFile = useCallback(
     async (file: File) => {
       if (!user || !activeProject) return;
+      const check = classifyMediaFile(file);
+      if (!check.ok) {
+        showToast(check.error || 'That file cannot be used.', 'error');
+        return;
+      }
       setReattachingAudio(true);
       try {
         const { blob: playableBlob, mimeType } = ensurePlayableBlob(file, file.type, file.name);
         let finalBlob = playableBlob;
         let finalMime = mimeType;
 
-        if (file.type.startsWith('video/')) {
+        if (check.kind === 'video' || /\.(amr|3gpp?|caf|wma|mka)$/i.test(file.name)) {
+          // Videos, and formats phones rarely play back directly, are decoded once and stored as
+          // WAV; a decode failure says why.
           const decoded = await extractAudioAndWaveform(file);
           finalBlob = decoded.playbackWavBlob;
           finalMime = 'audio/wav';
@@ -3171,7 +3179,8 @@ export default function App() {
         const typedArtist = (override?.artist ?? activeProject.artist ?? '').trim();
         const titleHint = /^untitled track$/i.test(typedTitle) ? '' : typedTitle;
         const artistHint = /^unknown artist$/i.test(typedArtist) ? '' : typedArtist;
-        setSongAgentStage('Listening to the song and searching for its lyrics…');
+        setSongAgentStage('Listening to the song…');
+        const projectLyricsText = activeProject.lyrics.map((l) => l.text).filter((t) => t && t.trim()).join('\n');
         const found = await identifySong({
           audio: audio.blob,
           durationSec: audio.durationSec,
@@ -3179,9 +3188,15 @@ export default function App() {
           titleHint,
           artistHint,
           languageHint: activeProject.language || undefined,
+          // the lyrics already there are searched with too
+          existingLyrics: projectLyricsText || undefined,
+          onStage: (_stage, label) => {
+            if (label) setSongAgentStage(label);
+          },
         });
         let lrclib = found.lrclib;
         let confirmed = found.confirmed;
+        let confidence: IdConfidence = found.identity?.confidence || (found.confirmed ? 'verified' : 'low');
         let lyricScore = found.lyricScore;
         let verifiedText = found.verifiedLyrics?.plainLyrics || '';
         let verifiedSource = found.verification.source || (found.verifiedLyrics ? found.verifiedLyrics.source : undefined);
@@ -3193,15 +3208,17 @@ export default function App() {
             const summary = found.candidates.find((c) => c.id === override.lrclibId);
             lyricScore = summary?.lyricScore ?? null;
             confirmed = true;
+            confidence = 'verified';
             verifiedText = picked.plainLyrics || '';
             verifiedSource = 'LRCLIB';
           }
         }
-        const songTitle = lrclib?.trackName || found.song?.title || titleHint || activeProject.title;
-        const songArtist = lrclib?.artistName || found.song?.artist || artistHint || activeProject.artist;
-        const verificationLine = describeVerification(
-          confirmed ? { status: 'verified', title: songTitle, artist: songArtist, source: verifiedSource } : null
-        );
+        // Never blank: the agent always names the song (verified, likely, or a low-confidence best guess).
+        const songTitle = (override?.lrclibId ? lrclib?.trackName : '') || found.identity?.title || lrclib?.trackName || found.song?.title || titleHint || activeProject.title;
+        const songArtist = (override?.lrclibId ? lrclib?.artistName : '') || (found.identity ? found.identity.artist : '') || lrclib?.artistName || found.song?.artist || artistHint || activeProject.artist;
+        // Official words for correcting what was heard: the verified song's lyrics, or (likely) the published form of the heard lines.
+        const officialText = confidence !== 'low' ? verifiedText || found.officialLyrics?.text || '' : '';
+        const verificationLine = describeIdentity({ title: songTitle, artist: songArtist, confidence });
         setSongAgentStage(`${verificationLine}. Syncing every line…`);
 
         // 3: transcribe + align lines and words to the audio (stream with automatic retry + unary fallback)
@@ -3301,7 +3318,13 @@ export default function App() {
         if (rawLines.length === 0) throw new Error('The AI could not hear any sung lyrics in this audio.');
         // Verified song: its real words replace misheard ones (same word count only, so every
         // word keeps exactly the time the sync gave it).
-        if (confirmed && verifiedText) rawLines = snapLinesToVerifiedLyrics(rawLines, verifiedText).lines;
+        // Official lyrics fix misheard words line by line; every sung word keeps its time from the audio.
+        let correctedLines = 0;
+        if (officialText) {
+          const merged = mergeOfficialIntoTimedLines(rawLines, officialText);
+          rawLines = merged.lines;
+          correctedLines = merged.corrected;
+        }
 
         // 4: repair + LRCLIB anchors with tempo detection for sped-up / slowed edits
         setSongAgentStage('Anchoring lines to the real song timing…');
@@ -3324,8 +3347,9 @@ export default function App() {
         updateActiveProject((p) => ({
           ...p,
           lyrics: finalized.lines,
-          ...(confirmed && songTitle ? { title: songTitle.slice(0, 160) } : {}),
-          ...(confirmed && songArtist ? { artist: songArtist.slice(0, 160) } : {}),
+          // Fill the song name: always when verified / likely; a low-confidence guess only fills a blank / default name.
+          ...(songTitle && (confidence !== 'low' || isDefaultTitle(p.title)) ? { title: songTitle.slice(0, 160) } : {}),
+          ...(songArtist && (confidence !== 'low' || isDefaultArtist(p.artist)) ? { artist: songArtist.slice(0, 160) } : {}),
           ...(confirmed && lrclib?.albumName && !p.album ? { album: String(lrclib.albumName).slice(0, 160) } : {}),
         }));
         setAppliedRevealLead(projectId, syncPrefs.revealLeadMs);
@@ -3340,6 +3364,12 @@ export default function App() {
           lrclibId: lrclib?.id,
           hasSynced: Boolean(lrclib?.syncedLyrics),
           verifiedSource: confirmed ? verifiedSource : undefined,
+          confidence,
+          note: found.identity?.note,
+          matchedLines: found.identity?.matchedLines?.slice(0, 6),
+          sources: found.sources.slice(0, 8),
+          correctedLines,
+          officialSource: officialText ? verifiedSource || found.officialLyrics?.source : undefined,
           speed: finalized.report.speed ?? null,
           anchoredLines: finalized.report.lrcAnchoredLines,
           candidates: found.candidates,
@@ -3348,7 +3378,7 @@ export default function App() {
         saveSongMatch(projectId, info);
         setSongMatch(info);
         showToast(
-          `${verificationLine} · ${finalized.lines.length} lines${
+          `${verificationLine}${correctedLines ? ` · ${correctedLines} lines corrected from the official lyrics` : ''} · ${finalized.lines.length} lines${
             confirmed && finalized.report.lrcAnchoredLines ? ` · ${finalized.report.lrcAnchoredLines} on LRCLIB timing` : ''
           }`
         );
@@ -4026,7 +4056,7 @@ export default function App() {
           <input
             ref={reattachInputRef}
             type="file"
-            accept="audio/*,video/*"
+            accept={MEDIA_FILE_ACCEPT}
             aria-label="Re-attach audio file"
             className="hidden"
             onChange={(e) => {

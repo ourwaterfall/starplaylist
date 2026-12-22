@@ -1,3 +1,4 @@
+import { geminiAudioMime } from './uploadMedia';
 export interface AudioEnergyHintsLike {
   firstActiveSec: number;
   lastActiveSec: number;
@@ -81,7 +82,11 @@ export function shouldUseOriginalFileForUpload(params: {
   if (params.fileSizeBytes >= params.extractedWavBytes * 0.92) return false;
   const cleanMime = (params.fileType || '').split(';')[0].trim().toLowerCase();
   if (cleanMime.startsWith('video/')) return false;
-  return COMPRESSED_AUDIO_MIMES.has(cleanMime) || COMPRESSED_AUDIO_EXTENSIONS.test(params.fileName || '');
+  if (!(COMPRESSED_AUDIO_MIMES.has(cleanMime) || COMPRESSED_AUDIO_EXTENSIONS.test(params.fileName || ''))) return false;
+  // Only formats Gemini reads as they are (MP3 / AAC / OGG Vorbis): an .m4a / .mp4 / .webm / .opus
+  // (often with an empty type on Android) goes as the decoded WAV instead.
+  const g = geminiAudioMime(params.fileType, params.fileName);
+  return g === 'audio/mp3' || g === 'audio/aac' || g === 'audio/ogg';
 }
 
 /**

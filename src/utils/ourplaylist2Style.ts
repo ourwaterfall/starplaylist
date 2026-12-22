@@ -104,9 +104,15 @@ export type Op2LineFont = 'coolvetica' | 'condensed';
 /** Letter case of the normal (small) lines: all lower case (default since v3, first letter too), CAPITALS, or the shared Letter case. */
 export type Op2LineCase = 'lower' | 'upper' | 'asis';
 export const OP2_LINE_CASES: readonly Op2LineCase[] = ['lower', 'upper', 'asis'];
-/** When the black flash hits: every new line, every big word, or both. */
-export type Op2BlackWhere = 'lines' | 'big' | 'both';
-export const OP2_BLACK_WHERE: readonly Op2BlackWhere[] = ['lines', 'big', 'both'];
+/** When the dark strobe fires: a burst on every new line, every big word, both, or all the time while lyrics are on screen. */
+export type Op2BlackWhere = 'lines' | 'big' | 'both' | 'continuous';
+export const OP2_BLACK_WHERE: readonly Op2BlackWhere[] = ['lines', 'big', 'both', 'continuous'];
+/** Strobe speed range, flashes per second. Above half the export frame rate the flashes alias (30 fps shows at most 15). */
+export const OP2_STROBE_RATE_MIN = 1;
+export const OP2_STROBE_RATE_MAX = 30;
+/** Strobe burst length range, ms. */
+export const OP2_STROBE_BURST_MIN = 40;
+export const OP2_STROBE_BURST_MAX = 3000;
 
 export interface Ourplaylist2Settings extends OpDecoSettings {
   v: number;
@@ -169,12 +175,14 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   /** Fine grain over the frame, % (reference has almost none). */
   grain: number;
   endFade: boolean;
-  /** Quick full-frame black flash. */
+  /** Dark strobe: the frame flashes dark/light repeatedly (was a single black frame before v5). */
   blackOn: boolean;
   blackWhere: Op2BlackWhere;
-  /** Flash length, ms. */
+  /** Length of each strobe burst, ms (ignored when `blackWhere` is 'continuous'). */
   blackMs: number;
-  /** Darkness, % (100 = solid black). */
+  /** Strobe speed, flashes per second (one dark + one light phase per flash). */
+  blackRate: number;
+  /** Darkness of the dark phase, % (100 = solid black, 0 = no strobe). */
   blackIntensity: number;
   wmText: string;
   /** Draw the watermark at all (blank text draws the creator handle; switch this off to hide it). */
@@ -187,7 +195,7 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   seed: number;
 }
 
-export const OP2_VERSION = 4;
+export const OP2_VERSION = 5;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -230,7 +238,8 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   endFade: true,
   blackOn: true,
   blackWhere: 'lines',
-  blackMs: 60,
+  blackMs: 600,
+  blackRate: 10,
   blackIntensity: 100,
   wmText: '',
   wmShow: true,
@@ -282,6 +291,14 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
     // v4 (2026-12-22): natural word gaps. The old default (130 %) on top of the font's own space
     // spread lines out like justified text; an untouched 130 goes to the new 100.
     if (r.wordSpace === undefined || r.wordSpace === OP2_V3_WORD_SPACE) r.wordSpace = OP2_DEFAULTS.wordSpace;
+  }
+  if (v < 5) {
+    // v5 (2026-12-22): the black flash became a dark strobe. The old `blackMs` was the length of
+    // one 1-2 frame flash (17-400 ms, 60 by default); it now means the length of a strobe burst,
+    // so old values take the new burst length and the default speed. On/off, trigger and
+    // darkness are kept as they were.
+    r.blackMs = OP2_DEFAULTS.blackMs;
+    if (r.blackRate === undefined) r.blackRate = OP2_DEFAULTS.blackRate;
   }
   r.v = OP2_VERSION;
   return r;
@@ -345,7 +362,8 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     endFade: bool(r.endFade, D.endFade),
     blackOn: bool(r.blackOn, D.blackOn),
     blackWhere: pick(r.blackWhere, OP2_BLACK_WHERE, D.blackWhere),
-    blackMs: num(r.blackMs, 17, 400, D.blackMs),
+    blackMs: num(r.blackMs, OP2_STROBE_BURST_MIN, OP2_STROBE_BURST_MAX, D.blackMs),
+    blackRate: num(r.blackRate, OP2_STROBE_RATE_MIN, OP2_STROBE_RATE_MAX, D.blackRate),
     blackIntensity: num(r.blackIntensity, 0, 100, D.blackIntensity),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
     wmShow: bool(r.wmShow, D.wmShow),
@@ -579,9 +597,10 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   return { lines: out, flips, flashes: op2FlashTimes(out, s.blackWhere) };
 }
 
-/** When the black flash hits: each new line (not the very first), and / or each big word as it lands. */
+/** When a strobe burst starts: each new line (not the very first), and / or each big word as it lands. 'continuous' has no burst starts. */
 export function op2FlashTimes(lines: Op2Line[], where: Op2BlackWhere): number[] {
   const out: number[] = [];
+  if (where === 'continuous') return out;
   lines.forEach((l, i) => {
     if ((where === 'lines' || where === 'both') && i > 0) out.push(l.start);
     if ((where === 'big' || where === 'both') && l.big) {
@@ -595,17 +614,45 @@ export function op2FlashTimes(lines: Op2Line[], where: Op2BlackWhere): number[] 
   return out;
 }
 
+/** Share of each strobe cycle that is dark (a square wave: half dark, half light). */
+export const OP2_STROBE_DUTY = 0.5;
+
+/** Is the strobe in its dark phase `sinceStart` seconds after it started, at `rate` flashes / s? */
+export function op2StrobeDark(sinceStart: number, rate: number): boolean {
+  if (!(sinceStart >= 0) || !(rate > 0)) return false;
+  const phase = sinceStart * rate;
+  // tiny epsilon so a frame landing exactly on a cycle boundary counts as the new (dark) cycle
+  const frac = phase - Math.floor(phase + 1e-9);
+  return frac < OP2_STROBE_DUTY || frac > 1 - 1e-9;
+}
+
 /**
- * Opacity of the black flash at `t` (0 = none): full `intensity` for `ms` from each flash time.
- * Every export frame inside that window is black, so a 60 ms flash is 1-2 frames at 30 fps, the
- * same in the preview.
+ * Opacity of the dark strobe at `t` (0 = light phase / off). After each trigger (new line, big
+ * word) the frame flashes dark/light at `blackRate` flashes per second for `blackMs`; in
+ * 'continuous' mode it flashes the whole time lyrics are on screen. The dark phase is
+ * `blackIntensity` % black. The preview and the export both draw it through this one function.
  */
-export function op2BlackAlpha(plan: Op2Plan, t: number, s: Pick<Ourplaylist2Settings, 'blackOn' | 'blackMs' | 'blackIntensity'>): number {
-  if (!s.blackOn || s.blackIntensity <= 0 || !plan.flashes.length) return 0;
+export function op2BlackAlpha(
+  plan: Op2Plan,
+  t: number,
+  s: Pick<Ourplaylist2Settings, 'blackOn' | 'blackMs' | 'blackIntensity'> & Partial<Pick<Ourplaylist2Settings, 'blackRate' | 'blackWhere'>>
+): number {
+  if (!s.blackOn || s.blackIntensity <= 0) return 0;
+  const rate = Math.min(OP2_STROBE_RATE_MAX, Math.max(OP2_STROBE_RATE_MIN, Number(s.blackRate) || OP2_DEFAULTS.blackRate));
+  const peak = Math.min(1, s.blackIntensity / 100);
+  if (s.blackWhere === 'continuous') {
+    const first = plan.lines[0];
+    if (!first) return 0;
+    const last = plan.lines.reduce((m, l) => Math.max(m, l.end), first.end);
+    if (t < first.start || t > last) return 0;
+    return op2StrobeDark(t - first.start, rate) ? peak : 0;
+  }
+  if (!plan.flashes.length) return 0;
   const n = op2FlipCount(plan.flashes, t);
   if (n === 0) return 0;
   const since = t - plan.flashes[n - 1];
-  return since >= 0 && since < s.blackMs / 1000 ? Math.min(1, s.blackIntensity / 100) : 0;
+  if (since < 0 || since >= s.blackMs / 1000) return 0;
+  return op2StrobeDark(since, rate) ? peak : 0;
 }
 
 /** Number of swaps at or before `t` (binary search). */

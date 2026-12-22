@@ -33,12 +33,14 @@ import {
 } from '../utils/transcriptionPlan';
 import type { LyricProject, LyricStyleConfig } from '../types/studio';
 import type { StreamedLyricLine } from '../utils/songSearch';
+import { classifyMediaFile, geminiAudioMime, MEDIA_FILE_ACCEPT } from '../utils/uploadMedia';
 import { identifySong, saveSongMatch, type IdentifiedSong, type SongMatchInfo } from '../utils/songAgentClient';
 import { type LrclibPayload } from '../utils/syncPipeline';
 import { finalizeSyncV3 } from '../utils/syncEngineV3';
 import { analyzeVocalOnsets, mixToMono } from '../utils/audioRefine';
 import { loadSyncSettings, setAppliedRevealLead } from '../utils/syncSettings';
-import { describeVerification, snapLinesToVerifiedLyrics } from '../utils/songVerify';
+import { describeVerification } from '../utils/songVerify';
+import { describeIdentity, mergeOfficialIntoTimedLines } from '../utils/songIdentify';
 import { extractVideoContactSheets } from '../utils/videoFrameExtract';
 import {
   resolveReferenceLyrics,
@@ -173,9 +175,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
   if (!open) return null;
 
-  const isVideoFile = selectedFile
-    ? selectedFile.type.startsWith('video/') || /\.(mp4|mov|mkv|webm)$/i.test(selectedFile.name)
-    : false;
+  const isVideoFile = selectedFile ? classifyMediaFile(selectedFile).kind === 'video' : false;
 
   const showAgentView = isProcessing || pendingResult !== null;
 
@@ -252,6 +252,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
   const handleFilePick = (file: File | undefined) => {
     if (!file) return;
+    const check = classifyMediaFile(file);
+    if (!check.ok) {
+      setSelectedFile(null);
+      setError(check.error || 'That file cannot be used.');
+      return;
+    }
     setError(null);
     setSelectedFile(file);
   };
@@ -372,8 +378,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       let agentFound: IdentifiedSong | null = null;
       try {
         updateStep('search', 'active', 'Listening to identify the song…');
-        setStageLabel('Identifying the song and searching for its real lyrics…');
-        const idClipEnd = Math.min(extracted.durationSec, 45);
+        setStageLabel('Listening to the song, searching the web and verifying its lyrics…');
+        // up to 90 s: more sung lines to search and verify with (12 kHz mono WAV ≈ 2 MB)
+        const idClipEnd = Math.min(extracted.durationSec, 90);
         const idBlob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, idClipEnd, 12000);
         agentFound = await identifySong({
           audio: idBlob,
@@ -383,22 +390,38 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           titleHint: effectiveTitleHint || undefined,
           artistHint: effectiveArtistHint || undefined,
           languageHint: languageHint.trim() || undefined,
+          // lyrics the user pasted / the video shows are searched with too
+          existingLyrics: resolvedRef.lyrics || undefined,
           signal: controller.signal,
+          onStage: (_stage, label) => {
+            if (!label) return;
+            setStageLabel(label);
+            updateStep('search', 'active', label);
+          },
         });
         if (controller.signal.aborted) return;
-        // "Verified: Artist – Title (LRCLIB)" or "Not identified – transcribed from audio".
-        const label = describeVerification(agentFound.confirmed ? agentFound.verification : null);
-        setSongFoundLabel(label);
-        updateStep('search', agentFound.confirmed ? 'done' : 'skipped', label);
+        // "Verified: Artist – Title", "Likely: …" or "Best guess (low confidence): …" — never blank.
+        const label = agentFound.identity ? describeIdentity(agentFound.identity) : describeVerification(agentFound.confirmed ? agentFound.verification : null);
+        const why = agentFound.identity?.note ? ` — ${agentFound.identity.note}` : '';
+        setSongFoundLabel(`${label}${why}`);
+        const agentSources = agentFound.sources;
+        if (agentSources.length) {
+          setSearchSources((prev) => [...prev, ...agentSources.filter((u) => !prev.some((p) => p.url === u)).map((url) => ({ url }))]);
+        }
+        updateStep('search', agentFound.identity?.confidence === 'low' || (!agentFound.identity && !agentFound.confirmed) ? 'skipped' : 'done', label);
       } catch (idErr) {
         if (controller.signal.aborted) return;
         console.warn('Song agent identify step skipped:', idErr);
-        updateStep('search', 'skipped', 'Song search unavailable — continuing');
+        updateStep('search', 'skipped', `Song search failed (${idErr instanceof Error ? idErr.message.slice(0, 80) : 'error'}) — continuing from the audio`);
       }
       const agentConfirmed = Boolean(agentFound?.confirmed);
+      const agentConfidence = agentFound?.identity?.confidence || (agentConfirmed ? 'verified' : 'low');
       const agentLrclib: (LrclibPayload & { id?: number; albumName?: string }) | null = agentConfirmed ? agentFound?.lrclib || null : null;
-      const agentTitle = agentConfirmed ? agentLrclib?.trackName || agentFound?.song?.title || '' : '';
-      const agentArtist = agentConfirmed ? agentLrclib?.artistName || agentFound?.song?.artist || '' : '';
+      const agentTitle = agentConfidence !== 'low' ? agentFound?.identity?.title || agentLrclib?.trackName || agentFound?.song?.title || '' : '';
+      const agentArtist = agentConfidence !== 'low' ? (agentFound?.identity ? agentFound.identity.artist : agentLrclib?.artistName || agentFound?.song?.artist || '') : '';
+      // Low confidence: the best guess still names the project rather than leaving it blank / a file id.
+      const agentGuessTitle = agentConfidence === 'low' ? agentFound?.identity?.title || '' : '';
+      const agentGuessArtist = agentConfidence === 'low' ? agentFound?.identity?.artist || '' : '';
       let streamLrclib: LrclibPayload | null = null;
 
       const useOriginalCompressed = shouldUseOriginalFileForUpload({
@@ -695,10 +718,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         let uploadMime: string;
         if (useOriginalCompressed) {
           uploadBlob = selectedFile;
-          uploadMime =
-            selectedFile.type === 'audio/mp3' || !selectedFile.type
-              ? 'audio/mpeg'
-              : selectedFile.type;
+          // never guess "MP3" for an empty type: an .m4a / .aac from an Android picker is not MP3
+          uploadMime = geminiAudioMime(selectedFile.type, selectedFile.name) || 'audio/mpeg';
         } else if (chunks.length === 1 && extracted.extractedWavBlob.size <= MAX_TRANSCRIBE_CHUNK_BYTES) {
           uploadBlob = extracted.extractedWavBlob;
           uploadMime = 'audio/wav';
@@ -741,8 +762,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           : mergeChunkTranscriptionLines(chunkOutputs, extracted.durationSec, MAX_LYRIC_LINES);
       // Verified song: its real words replace misheard ones (same word count only, so every word
       // keeps exactly the time the sync gave it).
-      const verifiedText = agentConfirmed ? agentFound?.verifiedLyrics?.plainLyrics || '' : '';
-      const mergedLines = verifiedText ? snapLinesToVerifiedLyrics(alignedLines, verifiedText).lines : alignedLines;
+      // Official lyrics (verified or likely song) correct misheard words line by line; every word
+      // keeps the time the audio gave it, and no line that is not sung is added.
+      const verifiedText =
+        agentConfidence !== 'low' ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || '' : '';
+      const mergedLines = verifiedText ? mergeOfficialIntoTimedLines(alignedLines, verifiedText).lines : alignedLines;
 
       const res = bestMeta || {};
       // AI agent, step 3+4: repair, then anchor lines on LRCLIB's human timestamps; the tempo of a
@@ -791,8 +815,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       const newProject: LyricProject = {
         id: createSafeId('proj'),
         ownerId,
-        title: (effectiveTitleHint || agentTitle || res.title || fallbackTitle || 'Untitled Track').slice(0, 160),
-        artist: (effectiveArtistHint || agentArtist || res.artist || 'Unknown Artist').slice(0, 160),
+        title: (effectiveTitleHint || agentTitle || res.title || agentGuessTitle || fallbackTitle || 'Untitled Track').slice(0, 160),
+        artist: (effectiveArtistHint || agentArtist || res.artist || agentGuessArtist || 'Unknown Artist').slice(0, 160),
         album: (res.album || agentLrclib?.albumName || '').slice(0, 160),
         genre: (res.genre || '').slice(0, 80),
         language: (res.language || languageHint || 'English').slice(0, 64),
@@ -827,6 +851,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           lrclibId: agentLrclib?.id,
           hasSynced: Boolean(agentLrclib?.syncedLyrics),
           verifiedSource: agentConfirmed ? agentFound.verification.source : undefined,
+          confidence: agentConfidence,
+          note: agentFound.identity?.note,
+          matchedLines: agentFound.identity?.matchedLines?.slice(0, 6),
+          sources: agentFound.sources.slice(0, 8),
+          officialSource: verifiedText ? agentFound.officialLyrics?.source || agentFound.verifiedLyrics?.source : undefined,
           speed: finalized.report.speed ?? null,
           anchoredLines: finalized.report.lrcAnchoredLines,
           candidates: agentFound.candidates,
@@ -1239,8 +1268,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               <input
                 ref={inputRef}
                 type="file"
-                accept="audio/*,video/*"
-                onChange={(e) => handleFilePick(e.target.files?.[0])}
+                accept={MEDIA_FILE_ACCEPT}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  const picked = e.target.files?.[0];
+                  // reset so picking the same file again (e.g. after an error) fires onChange
+                  e.target.value = '';
+                  handleFilePick(picked);
+                }}
                 className="hidden"
               />
               {selectedFile ? (

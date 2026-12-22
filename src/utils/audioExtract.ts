@@ -1,4 +1,5 @@
 import { MAX_WAVEFORM_PEAKS } from './lyrics';
+import { describeDecodeFailure } from './uploadMedia';
 
 export interface AudioEnergyHints {
   firstActiveSec: number;
@@ -127,13 +128,12 @@ export async function decodeBlobToPlayableWav(
   blob: Blob,
   maxBytesLimit = 24 * 1024 * 1024
 ): Promise<Blob> {
-  const bytes = await blob.arrayBuffer();
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const ctx = new AudioCtx();
   try {
-    const decoded = await ctx.decodeAudioData(bytes.slice(0));
+    const decoded = await decodeMediaFile(blob, ctx);
     const durationSec = Math.max(0.1, decoded.duration);
     const maxBytes = Math.max(512 * 1024, maxBytesLimit - 44);
     const stereoMaxRate = Math.floor(maxBytes / (durationSec * 4));
@@ -198,18 +198,119 @@ export function extractWaveformPeaks(buffer: AudioBuffer, peakCount = 180): numb
  * computes normalized waveform peaks, and renders a compact mono WAV (16kHz, or
  * 12kHz/8kHz for long tracks so uploads stay comfortably under server limits).
  */
+/** decodeAudioData in both its promise and (older WebView) callback forms. */
+function decodeWithContext(ctx: BaseAudioContext, data: ArrayBuffer): Promise<AudioBuffer> {
+  return new Promise<AudioBuffer>((resolve, reject) => {
+    let settled = false;
+    const ok = (b: AudioBuffer) => {
+      if (!settled) {
+        settled = true;
+        resolve(b);
+      }
+    };
+    const fail = (e: unknown) => {
+      if (!settled) {
+        settled = true;
+        reject(e instanceof Error ? e : new Error(String(e || 'Unable to decode audio data')));
+      }
+    };
+    try {
+      const p = ctx.decodeAudioData(data, ok, fail);
+      if (p && typeof (p as Promise<AudioBuffer>).then === 'function') (p as Promise<AudioBuffer>).then(ok, fail);
+    } catch (e) {
+      fail(e);
+    }
+  });
+}
+
+/**
+ * Fallback decoder (mediabunny + WebCodecs) for files Web Audio refuses: many phone videos
+ * (.mp4/.mov/.3gp with AAC), some .m4a/.webm/.mkv. Mixed to mono to keep memory down on phones.
+ */
+async function decodeWithMediabunny(file: Blob, ctx: BaseAudioContext): Promise<AudioBuffer | null> {
+  let mb: typeof import('mediabunny');
+  try {
+    mb = await import('mediabunny');
+  } catch {
+    return null;
+  }
+  const input = new mb.Input({ source: new mb.BlobSource(file), formats: mb.ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryAudioTrack();
+    if (!track) throw new Error('This file has no audio track.');
+    if (!(await track.canDecode())) return null;
+    const sink = new mb.AudioSampleSink(track);
+    const parts: Float32Array[] = [];
+    let total = 0;
+    let rate = 0;
+    for await (const sample of sink.samples()) {
+      try {
+        rate = rate || sample.sampleRate;
+        const frames = sample.numberOfFrames;
+        const chans = Math.max(1, Math.min(2, sample.numberOfChannels));
+        const mono = new Float32Array(frames);
+        const plane = new Float32Array(frames);
+        for (let c = 0; c < chans; c++) {
+          sample.copyTo(plane, { planeIndex: c, format: 'f32-planar' });
+          for (let i = 0; i < frames; i++) mono[i] += plane[i] / chans;
+        }
+        parts.push(mono);
+        total += frames;
+      } finally {
+        sample.close();
+      }
+    }
+    if (!total || !rate) return null;
+    const out = ctx.createBuffer(1, total, rate);
+    const ch = out.getChannelData(0);
+    let off = 0;
+    for (const p of parts) {
+      ch.set(p, off);
+      off += p.length;
+    }
+    return out;
+  } finally {
+    input.dispose();
+  }
+}
+
+/**
+ * Decode any audio or video file the browser can handle into an AudioBuffer: Web Audio first, then
+ * mediabunny/WebCodecs. Throws an Error with a clear, user-facing message when neither can.
+ */
+export async function decodeMediaFile(file: File | Blob, ctx: BaseAudioContext): Promise<AudioBuffer> {
+  const meta = { name: (file as File).name || '', type: file.type || '' };
+  let firstErr: unknown = null;
+  try {
+    // decodeAudioData detaches the buffer it is given; nothing else reads it, so no extra copy (a
+    // second copy of a big video ran phones out of memory).
+    const bytes = await file.arrayBuffer();
+    const decoded = await decodeWithContext(ctx, bytes);
+    if (decoded && decoded.length > 0 && decoded.duration > 0) return decoded;
+    firstErr = new Error('The decoded audio was empty.');
+  } catch (err) {
+    firstErr = err;
+  }
+  try {
+    const viaMb = await decodeWithMediabunny(file, ctx);
+    if (viaMb && viaMb.duration > 0) return viaMb;
+  } catch (err) {
+    if (err instanceof Error && /no audio track/i.test(err.message)) firstErr = err;
+  }
+  throw new Error(describeDecodeFailure(firstErr, meta));
+}
+
 export async function extractAudioAndWaveform(
   file: File,
   onProgress?: (pct: number, label: string) => void
 ): Promise<DecodedMediaInfo> {
   onProgress?.(12, 'Reading media file');
-  const arrayBuffer = await file.arrayBuffer();
-
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) throw new Error('This browser cannot decode audio (no Web Audio). Open the app in Chrome.');
   const ctx = new AudioCtx();
   try {
     onProgress?.(35, 'Decoding audio track');
-    const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    const decoded = await decodeMediaFile(file, ctx);
 
     onProgress?.(60, 'Analyzing waveform peaks');
     const waveformPeaks = extractWaveformPeaks(decoded, 180);

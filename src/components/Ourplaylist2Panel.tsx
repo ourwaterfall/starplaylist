@@ -6,7 +6,7 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { OP2_PALETTES, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import { OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
 import { BigFontPicker, DecoControls, LineFontPicker, SpinSlider, SwatchRow, SymbolPicker } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
@@ -171,24 +171,33 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         </PToggle>
       </PSection>
 
-      <PSection group="effects" title="Black flash" order={24} testId="op2-black">
-        <PToggle label="Black flash" checked={s.blackOn} onChange={(v) => set({ blackOn: v })}>
-          <span className="text-[11px] text-[var(--text-muted)]">Flash on</span>
+      <PSection group="effects" title="Dark strobe" order={24} testId="op2-black">
+        <PToggle label="Dark strobe" checked={s.blackOn} onChange={(v) => set({ blackOn: v })}>
+          <span className="text-[11px] text-[var(--text-muted)]">Strobe on</span>
           <PSeg<Op2BlackWhere>
-            label="Black flash on"
+            label="Dark strobe on"
             value={s.blackWhere}
             options={[
               ['lines', 'New lines'],
               ['big', 'Big words'],
               ['both', 'Both'],
+              ['continuous', 'Continuous'],
             ]}
             onChange={(v) => set({ blackWhere: v })}
           />
           <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Length" value={s.blackMs} min={17} max={400} unit=" ms" onChange={(v) => set({ blackMs: v })} />
-            <PSlider label="Darkness" value={s.blackIntensity} min={10} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />
+            <PSlider label="Speed" value={s.blackRate} min={OP2_STROBE_RATE_MIN} max={OP2_STROBE_RATE_MAX} unit=" /s" onChange={(v) => set({ blackRate: v })} />
+            <PSlider label="Intensity" value={s.blackIntensity} min={0} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />
+            {s.blackWhere !== 'continuous' && (
+              <PSlider label="Burst length" value={s.blackMs} min={OP2_STROBE_BURST_MIN} max={OP2_STROBE_BURST_MAX} step={10} unit=" ms" onChange={(v) => set({ blackMs: v })} />
+            )}
           </div>
-          <p className={panelHint}>A quick full-frame black hit as each new line (or big word) lands; 60 ms ≈ 2 frames. Same in the preview and the export.</p>
+          <p className={panelHint}>
+            The frame flashes dark and light, Speed times a second, at Intensity darkness ({s.blackWhere === 'continuous'
+              ? 'the whole time lyrics are on screen'
+              : `a ${(s.blackMs / 1000).toFixed(2)} s burst ≈ ${Math.max(1, Math.round((s.blackMs / 1000) * s.blackRate))} flashes as each ${s.blackWhere === 'big' ? 'big word' : s.blackWhere === 'both' ? 'new line or big word' : 'new line'} lands`}).
+            Same in the preview and the export; a 30 fps export shows at most 15 flashes a second.
+          </p>
         </PToggle>
       </PSection>
 
