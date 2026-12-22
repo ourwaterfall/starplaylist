@@ -147,3 +147,62 @@ sheet spells differently from what is sung are not scored). Text is ROT13 (edit 
 measure. The old export was 1.2–3.5 s early from 0:00–0:21, right from 0:21–0:32 and 0.5–1.7 s late
 from 0:32 on (a ~6 % tempo error plus rushed lines); the renderer itself shows each word at its stored
 time (see the renderer test in improveSync.test.ts), so the error was in the stored timing.
+
+## Lyric accuracy + deep sync (Dec 22 2026, `lyricAccuracyEval.ts`)
+
+```
+npx tsx scripts/sync-eval/lyricAccuracyEval.ts                    # this checkout
+git worktree add /tmp/main main && ln -s $PWD/node_modules /tmp/main/node_modules
+npx tsx scripts/sync-eval/lyricAccuracyEval.ts --root /tmp/main   # the old code, same inputs
+```
+
+Fixture `src/utils/__fixtures__/lyric-accuracy-sped-up-chorus.json`: the example clip the user sent
+(28.8 s lyric edit of a sped-up Euro-dance chorus by another editor, ~1.10x the original: chorus lines
+3.98 s apart vs 4.40 s in the LRC). 40 sung words; 32 scored. gt = sung word starts: the mean of the
+edit's on-screen reveal (minus its measured 0.10 s reveal lag) and MMS_FA forced alignment on a
+Demucs vocal stem where they agree within 0.25 s - **no Whisper in gt**, so the Whisper candidates
+are independent of it. Text is ROT13 on disk, decoded in memory (sound-alike matching needs the real
+spelling). Candidates: faster-whisper small / medium (CPU) on the full mix, on a Demucs stem (an
+oracle the app does not have) and on the app's own vocal-focus audio (`src/utils/vocalFocus.ts`).
+
+What the raw models hear: small on the **full mix: nothing** ("🎶"). On the vocal-focus copy: 42 / 55
+words, but "Terranova" comes out as "There I'm over", "There ain't no bar", "there on the
+moonlight"; "dam dam di di" as "Banging down, dee dee" (raw word accuracy 12-20 %).
+
+`import` = the app's import path with an AI that heard what that model heard (`old` = transcript
+line-merged with the sheet then v3; `new` = `finalizeWithOfficialLyrics`). `deep` = deep sync
+(`deepSyncLines`: lyric check + vote + weak-word onset snap) with the mix + vocal-focus candidates.
+≤150 ms / early are shares of all 32 scored words (a missing word counts as a miss).
+
+| example clip | word accuracy | words timed | MAE | ≤100 ms | ≤150 ms | early >150 ms | worst |
+|---|---|---|---|---|---|---|---|
+| old import (AI = medium on focus) | 17.5 % | 15/32 | 106 ms | 22 % | 34 % | 6 % | 275 ms |
+| old import (AI = small on focus) | 15.0 % | 7/32 | 1043 ms | 9 % | 9 % | 13 % | 3705 ms |
+| old import (AI = small on Demucs stem) | 87.5 % | 30/32 | 1964 ms | 3 % | 3 % | 91 % | 4607 ms |
+| old Improve sync on top (focus votes) | 17.5 % | 15/32 | 195 ms | 22 % | 28 % | 19 % | 487 ms |
+| **new import** (AI = medium on focus) | **100 %** | 32/32 | 130 ms | 53 % | 72 % | 13 % | 641 ms |
+| new import (AI = small on focus, hallucinating) | 70.0 % | 20/32 | 546 ms | 9 % | 25 % | 34 % | 3532 ms |
+| new import (AI = small on Demucs stem) | 97.5 % | 32/32 | 214 ms | 22 % | 44 % | 56 % | 775 ms |
+| **new deep sync** (from either import) | **100 %** | 32/32 | **85 ms** | **75 %** | **81 %** | 9 % | 476 ms |
+| the example edit itself (not independent: half of gt) | 100 % | 32/32 | 84 ms | 66 % | 97 % | 0 % | 168 ms |
+
+| earlier sped-up clip (PR 105 fixture, gt = Whisper mean) | old Improve sync | new (deep sync) |
+|---|---|---|
+| small only | 115 ms, ≤150 86 %, worst 1560 | 68 ms, 93 %, worst 1560 |
+| medium only | 51 ms, 93 %, worst 470 | 40 ms, 96 %, worst 220 |
+| small + medium | 14 ms, 100 %, worst 141 | 8 ms, 100 %, worst 118 |
+
+What made the difference: sound-alike + merged-word alignment (the official word wins whenever the
+heard pieces sound like it), the whole transcript reconciled in order instead of line by line,
+a misheard-but-on-the-right-song clip accepted by coverage, Whisper hallucination clumps and
+far-off text matches dropped, no one-on-one debias between equally trusted sources, long words keep
+their length when the fill places them, and weakly supported words taken onto a strong onset of
+the vocal-focus audio.
+
+**Not reached: >95 % within 150 ms.** The remaining misses are where every model mistimes the same
+word (Whisper starts a word right after a held note early: "I" after "you…" −0.48 s in both models)
+or only one model heard it. Measured but not shipped: snapping every word to vocal-focus onsets
+(clip 2 better, clip 1 worse: 7 → 84 ms), Whisper with the lyrics as its prompt on the focus audio
+(copied the prompt), decoding at the original speed (no better). All numbers are offline (CPU
+faster-whisper small / medium); the live app uses Groq Whisper large-v3, WhisperX and Gemini, which
+hear better, so live accuracy should be at or above these, but was not measured here (no keys).

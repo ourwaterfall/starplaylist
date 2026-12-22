@@ -3229,9 +3229,12 @@ function readImproveLines(raw: unknown): Array<{ text: string; start: number; en
 const cleanWords = (ws: Array<{ text: string; start: number; end: number }>) =>
   ws.filter((w) => w && typeof w.text === 'string' && w.text.trim() && Number.isFinite(w.start) && Number.isFinite(w.end)).map((w) => ({ text: w.text.trim(), start: w.start, end: Math.max(w.end, w.start + 0.04) }));
 
-app.post('/api/improve-sync', upload.single('audio'), async (req, res) => {
+app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { name: 'vocalAudio', maxCount: 1 }]), async (req, res) => {
   try {
-    const file = req.file;
+    const files = (req.files || {}) as Record<string, Express.Multer.File[] | undefined>;
+    const file = files.audio?.[0];
+    // optional: the client's vocal-focus copy (src/utils/vocalFocus.ts, 16 kHz mono WAV)
+    const vocal = files.vocalAudio?.[0];
     if (!file || !file.buffer) {
       res.status(400).json({ error: 'Attach the track audio for Improve sync.' });
       return;
@@ -3273,6 +3276,43 @@ app.post('/api/improve-sync', upload.single('audio'), async (req, res) => {
       if (w.length) candidates.push({ source, words: w });
       else skipped.push({ source, reason });
     };
+    // Deep sync (Dec 2026): the same Whisper models once more on the vocal-focus audio, and Groq
+    // without the lyrics prompt (a prompted Whisper can copy the prompt instead of listening) -
+    // independent votes. A source without its key is skipped like the others.
+    const extraPasses: Array<{ source: string; model: 'groq-whisper' | 'whisperx'; audio: Buffer; mime: string; name: string; lyrics: string }> = [];
+    if (vocal?.buffer?.length) {
+      extraPasses.push({ source: 'groq-whisper-focus', model: 'groq-whisper', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
+      extraPasses.push({ source: 'whisperx-focus', model: 'whisperx', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
+    }
+    extraPasses.push({ source: 'groq-whisper-plain', model: 'groq-whisper', audio: file.buffer, mime: mimeType, name: fileName, lyrics: '' });
+    for (const x of extraPasses) {
+      jobs.push(
+        (async () => {
+          const r = await runTimed(
+            runPickedTranscription({ model: x.model, uid, audio: x.audio, mimeType: x.mime, fileName: x.name, title: titleHint, artist: artistHint, officialLyrics: x.lyrics, language: '', onStage: () => undefined }),
+            80_000,
+            { error: 'timed out' } as Awaited<ReturnType<typeof runPickedTranscription>>
+          );
+          if (!r) skipped.push({ source: x.source, reason: 'not available' });
+          else if ('error' in r) skipped.push({ source: x.source, reason: r.error.replace(/ — using the default Gemini transcription instead\.?/, '') });
+          else add(x.source, r.transcript.words);
+        })()
+      );
+    }
+    // the official lyrics for the lyric check (LRCLIB by id, else by title / artist)
+    let reference: { syncedLyrics?: string | null; plainLyrics?: string | null; id?: number } | null = null;
+    const lrclibIdNum = Number(req.body.lrclibId);
+    jobs.push(
+      (async () => {
+        const t =
+          Number.isInteger(lrclibIdNum) && lrclibIdNum > 0
+            ? await runTimed(fetchLrclibById(lrclibIdNum), 4000, null)
+            : titleHint
+              ? await runTimed(fetchLrclib(titleHint, artistHint), 4000, null)
+              : null;
+        if (t && (t.syncedLyrics || t.plainLyrics)) reference = { id: t.id, syncedLyrics: t.syncedLyrics || null, plainLyrics: t.plainLyrics || null };
+      })().catch(() => undefined)
+    );
     for (const model of ['groq-whisper', 'whisperx', 'gemini-transcribe-1'] as const) {
       jobs.push(
         (async () => {
@@ -3307,7 +3347,7 @@ app.post('/api/improve-sync', upload.single('audio'), async (req, res) => {
       }
     } else skipped.push({ source: 'gemini-words', reason: 'GEMINI_API_KEY is not configured on the server.' });
     await Promise.all(jobs);
-    res.json({ candidates, skipped });
+    res.json({ candidates, skipped, reference });
   } catch (err) {
     const { status, message } = getReadableApiError(err);
     console.error('Improve sync API error:', message);

@@ -36,8 +36,9 @@ import type { StreamedLyricLine } from '../utils/songSearch';
 import { classifyMediaFile, geminiAudioMime, MEDIA_FILE_ACCEPT } from '../utils/uploadMedia';
 import { identifySong, providerMatchFields, saveSongMatch, type IdentifiedSong, type SongMatchInfo } from '../utils/songAgentClient';
 import { type LrclibPayload } from '../utils/syncPipeline';
-import { finalizeSyncV3 } from '../utils/syncEngineV3';
-import { analyzeVocalOnsets, mixToMono } from '../utils/audioRefine';
+import { finalizeWithOfficialLyrics } from '../utils/syncEngineV3';
+import { runDeepSync } from '../utils/deepSyncClient';
+import { analyzeVocalOnsets, applyRevealLead, mixToMono } from '../utils/audioRefine';
 import { loadSyncSettings, setAppliedRevealLead } from '../utils/syncSettings';
 import { describeVerification } from '../utils/songVerify';
 import { describeIdentity, mergeOfficialIntoTimedLines } from '../utils/songIdentify';
@@ -784,7 +785,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       // keeps the time the audio gave it, and no line that is not sung is added.
       const verifiedText =
         agentConfidence !== 'low' ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || '' : '';
-      const mergedLines = verifiedText ? mergeOfficialIntoTimedLines(alignedLines, verifiedText).lines : alignedLines;
+      // (Dec 2026) the whole transcript is reconciled with the official lyrics in order inside the
+      // v3 engine (finalizeWithOfficialLyrics); the line-by-line merge is only its fallback.
 
       const res = bestMeta || {};
       // AI agent, step 3+4: repair, then anchor lines on LRCLIB's human timestamps; the tempo of a
@@ -798,16 +800,56 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       } catch {
         importAnalysis = null;
       }
-      const finalized = finalizeSyncV3({
-        rawLines: mergedLines,
-        durationSec: extracted.durationSec,
-        lrclib: agentLrclib || streamLrclib,
-        referenceText: verifiedText || null,
-        speedHint: (bestMeta as { playbackSpeed?: number } | undefined)?.playbackSpeed ?? null,
-        analysis: importAnalysis,
-        revealLeadMs: syncPrefs.revealLeadMs,
-      });
-      const v3Ok = finalized.lines.length > 0;
+      const withOfficial = finalizeWithOfficialLyrics(
+        {
+          rawLines: alignedLines,
+          durationSec: extracted.durationSec,
+          lrclib: agentLrclib || streamLrclib,
+          referenceText: null,
+          officialText: verifiedText || null,
+          speedHint: (bestMeta as { playbackSpeed?: number } | undefined)?.playbackSpeed ?? null,
+          analysis: importAnalysis,
+          // the reveal lead is applied once, after deep sync
+          revealLeadMs: syncPrefs.deepSyncOnImport ? 0 : syncPrefs.revealLeadMs,
+        },
+        (ls, text) => mergeOfficialIntoTimedLines(ls as Parameters<typeof mergeOfficialIntoTimedLines>[0], text)
+      );
+      const finalized = withOfficial.result;
+      const mergedLines = withOfficial.path === 'line-merge' && verifiedText ? mergeOfficialIntoTimedLines(alignedLines, verifiedText).lines : alignedLines;
+      let v3Ok = finalized.lines.length > 0;
+      // Deep sync on import (Dec 2026): the same strongest pipeline as the Improve sync button -
+      // every model the server / the user's keys can run, on the mix and the vocal-focus copy, the
+      // official lyrics as a lyric check, per-word vote, weak-word onset snap. No key, no source or
+      // a failure: the import keeps the v3 result above.
+      if (v3Ok && syncPrefs.deepSyncOnImport && !controller.signal.aborted) {
+        try {
+          setStageLabel('Deep sync: listening with every model…');
+          const deep = await runDeepSync({
+            audio: extracted.extractedWavBlob.size <= MAX_TRANSCRIBE_CHUNK_BYTES ? extracted.extractedWavBlob : await encodeAudioSliceToWav(extracted.audioBuffer, 0, extracted.durationSec, Math.max(8000, Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, extracted.durationSec * 2))))),
+            audioBuffer: extracted.audioBuffer,
+            durationSec: extracted.durationSec,
+            fileName: selectedFile.name,
+            title: effectiveTitleHint || agentTitle || '',
+            artist: effectiveArtistHint || agentArtist || '',
+            lrclibId: agentLrclib?.id,
+            lrclib: agentLrclib || streamLrclib || null,
+            referenceText: verifiedText || null,
+            lines: finalized.lines,
+            skipCloseUp: true,
+            signal: controller.signal,
+            onStage: (label) => setStageLabel(`Deep sync: ${label.charAt(0).toLowerCase()}${label.slice(1)}`),
+          });
+          if (deep.changed && deep.lines.length) {
+            const dl = normalizeLyricLines(deep.lines, extracted.durationSec);
+            finalized.lines = syncPrefs.revealLeadMs ? applyRevealLead(dl, syncPrefs.revealLeadMs, extracted.durationSec) : dl;
+          } else if (syncPrefs.revealLeadMs) finalized.lines = applyRevealLead(finalized.lines, syncPrefs.revealLeadMs, extracted.durationSec);
+        } catch (err) {
+          if (controller.signal.aborted) throw err;
+          console.warn('Deep sync on import skipped:', err instanceof Error ? err.message : String(err));
+          if (syncPrefs.revealLeadMs) finalized.lines = applyRevealLead(finalized.lines, syncPrefs.revealLeadMs, extracted.durationSec);
+        }
+        v3Ok = finalized.lines.length > 0;
+      }
       const normalizedLines = normalizeLyricLines(mergedLines, extracted.durationSec);
       const cleanedLines = v3Ok
         ? finalized.lines

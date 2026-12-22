@@ -25,6 +25,9 @@
 import { tokenSimilarity, alignTokenSequences } from './lyricReconcile';
 import { estimateSyllables, tokenizeLine } from './syncCore';
 
+/** One source's vote for one word: its start / end and how sure the text match is (q, 0..1). */
+export type Vote = { start: number; end: number; q?: number } | null;
+
 export interface CandidateWord {
   text: string;
   start: number;
@@ -54,6 +57,11 @@ export interface ImproveLine {
 export const SOURCE_WEIGHT: Record<string, number> = {
   'groq-whisper': 1.2,
   whisperx: 1.3,
+  // the same models on the vocal-focus audio (src/utils/vocalFocus.ts) and Groq without the lyrics
+  // prompt (a prompted Whisper can copy the prompt instead of listening): independent votes
+  'groq-whisper-focus': 1.2,
+  'whisperx-focus': 1.2,
+  'groq-whisper-plain': 1.0,
   'gemini-transcribe-1': 1,
   'gemini-closeup': 0.9,
   'gemini-words': 0.7,
@@ -137,12 +145,36 @@ export function flattenWords(lines: ImproveLine[]): Array<{ line: number; k: num
 
 /**
  * Align one candidate's words onto the project's words (in order). Returns, per project word, the
- * candidate word's start / end, or null. `near` (optional) favours pairs close in time when the
- * text alone is ambiguous (repeated chorus words), but never decides alone.
+ * candidate word's start / end (and how sure the match is), or null. `near` (optional) favours
+ * pairs close in time when the text alone is ambiguous (repeated chorus words), but never decides
+ * alone.
+ *
+ * Dec 2026: sound-alike words match ("dee" for "di"), a word heard in pieces ("there I'm over" for
+ * "Terranova") votes with its first piece's start and last piece's end, one heard word covering
+ * two written ones is shared by syllables, and a misheard word sandwiched between two matched
+ * words still votes for its time (weakly): ASR mishears sung words but rarely mistimes them.
  */
-export function alignCandidate(target: Array<{ text: string; start: number }>, cand: CandidateWord[], nearSec = 6): Array<{ start: number; end: number } | null> {
-  const words = cand.filter((w) => w && typeof w.text === 'string' && finite(w.start)).slice().sort((a, b) => a.start - b.start);
-  const out: Array<{ start: number; end: number } | null> = target.map(() => null);
+/**
+ * A transcript's words without the ones whose times cannot be trusted: Whisper's hallucination
+ * loops end in a clump of words all stamped at the same instant ("I'll find you away There I'm over"
+ * at 17.84 s on the example clip). Three or more words starting within 20 ms of each other are dropped.
+ */
+export function cleanCandidateWords<W extends CandidateWord>(cand: W[]): W[] {
+  const words = cand.filter((w) => w && typeof w.text === 'string' && w.text.trim() && finite(w.start)).slice().sort((a, b) => a.start - b.start);
+  const drop = new Set<number>();
+  let k = 0;
+  while (k < words.length) {
+    let e = k + 1;
+    while (e < words.length && words[e].start - words[k].start <= 0.02) e++;
+    if (e - k >= 3) for (let q = k; q < e; q++) drop.add(q);
+    k = e;
+  }
+  return drop.size ? words.filter((_, i) => !drop.has(i)) : words;
+}
+
+export function alignCandidate(target: Array<{ text: string; start: number }>, cand: CandidateWord[], nearSec = 6): Vote[] {
+  const words = cleanCandidateWords(cand);
+  const out: Vote[] = target.map(() => null);
   if (!words.length || !target.length) return out;
   // candidate = "a" (the AI side), target = reference "r"
   const a = words.map((w) => w.text);
@@ -151,14 +183,71 @@ export function alignCandidate(target: Array<{ text: string; start: number }>, c
     const dt = Math.abs(words[i].start - target[j].start);
     return dt < nearSec ? 0.25 * (1 - dt / nearSec) : 0;
   };
-  const { ops } = alignTokenSequences(a, r, bonus);
+  const { ops } = alignTokenSequences(a, r, bonus, { fuzzy: true });
+  const endOf = (w: CandidateWord) => (finite(w.end) && w.end > w.start ? w.end : w.start + 0.2);
+  const byR = new Map<number, { ai: number[]; sim: number; split: boolean }>();
   for (const op of ops) {
     if (op.a < 0 || op.r < 0) continue;
-    if (tokenSimilarity(a[op.a], r[op.r]) <= 0) continue;
-    const w = words[op.a];
-    out[op.r] = { start: w.start, end: finite(w.end) && w.end > w.start ? w.end : w.start + 0.2 };
+    const sim = op.sim ?? tokenSimilarity(a[op.a], r[op.r]);
+    const cur = byR.get(op.r);
+    if (cur) cur.ai.push(op.a);
+    else byR.set(op.r, { ai: [op.a], sim, split: op.part === 'split' });
   }
-  return out;
+  const matched = (j: number) => (byR.get(j)?.sim ?? 0) > 0;
+  // split words: the heard word's time shared by syllables over the written words it covers
+  const splitGroups = new Map<number, number[]>();
+  byR.forEach((v, j) => {
+    if (v.split) splitGroups.set(v.ai[0], [...(splitGroups.get(v.ai[0]) || []), j].sort((x, y) => x - y));
+  });
+  byR.forEach((v, j) => {
+    const first = words[v.ai[0]];
+    const last = words[v.ai[v.ai.length - 1]];
+    if (v.sim <= 0) {
+      // misheard: only with matched neighbours on both sides (or the clip edge) it still votes, weakly
+      const left = j === 0 || matched(j - 1);
+      const right = j === target.length - 1 || matched(j + 1);
+      if (!(left && right)) return;
+      out[j] = { start: first.start, end: endOf(last), q: 0.5 };
+      return;
+    }
+    const q = v.sim >= 0.85 ? 1 : 0.8;
+    if (v.split) {
+      const group = splitGroups.get(v.ai[0]) || [j];
+      const k = group.indexOf(j);
+      const syl = group.map((g) => Math.max(1, estimateSyllables(r[g])));
+      const tot = syl.reduce((x, y) => x + y, 0);
+      const span = endOf(first) - first.start;
+      const before = syl.slice(0, k).reduce((x, y) => x + y, 0);
+      out[j] = { start: first.start + (span * before) / tot, end: first.start + (span * (before + syl[k])) / tot, q: q * 0.9 };
+      return;
+    }
+    out[j] = { start: first.start, end: endOf(last), q };
+  });
+  return dropImplausibleVotes(target, out);
+}
+
+/**
+ * A vote whose offset from the word's current time disagrees by more than `maxSec` with the
+ * offsets of the votes around it (the 6 nearest by word index) is a text match in the wrong place
+ * (a hallucinated tail, a repeated chorus word): dropped. A whole section shifted together keeps
+ * its votes (that is what Improve sync fixes).
+ */
+export function dropImplausibleVotes(target: Array<{ start: number }>, votes: Vote[], maxSec = 4, k = 6): Vote[] {
+  const idx = votes.map((v, j) => (v ? j : -1)).filter((j) => j >= 0);
+  if (idx.length < 4) return votes;
+  const off = (j: number) => votes[j]!.start - target[j].start;
+  return votes.map((v, j) => {
+    if (!v) return v;
+    const pos = idx.indexOf(j);
+    const near: number[] = [];
+    for (let d = 1; near.length < k && (pos - d >= 0 || pos + d < idx.length); d++) {
+      if (pos - d >= 0) near.push(off(idx[pos - d]));
+      if (pos + d < idx.length && near.length < k) near.push(off(idx[pos + d]));
+    }
+    near.sort((a, b) => a - b);
+    const med = near[Math.floor(near.length / 2)];
+    return Math.abs(off(j) - med) > maxSec ? null : v;
+  });
 }
 
 function weightedMedian(v: Array<{ t: number; w: number }>): number {
@@ -172,11 +261,10 @@ function weightedMedian(v: Array<{ t: number; w: number }>): number {
   return s[s.length - 1].t;
 }
 
-type Vote = { start: number; end: number } | null;
 
 function consensusFrom(target: unknown[], aligned: Array<{ w: number; times: Vote[] }>): WordConsensus[] {
   return target.map((_, j) => {
-    const votes = aligned.filter((a) => a.times[j]).map((a) => ({ t: a.times[j]!.start, e: a.times[j]!.end, w: a.w }));
+    const votes = aligned.filter((a) => a.times[j]).map((a) => ({ t: a.times[j]!.start, e: a.times[j]!.end, w: a.w * (a.times[j]!.q ?? 1) }));
     if (!votes.length) return { start: null, end: null, agree: 0, votes: 0, confidence: 0 };
     const med = weightedMedian(votes);
     const inl = votes.filter((v) => Math.abs(v.t - med) <= OUTLIER_SEC);
@@ -224,11 +312,13 @@ export function buildConsensus(target: Array<{ text: string; start: number; line
   const debiased = aligned.map((a, ai) => {
     // measured only against sources trusted at least as much (a weak pass never moves a strong one)
     const others = aligned.filter((b, bi) => bi !== ai && b.w >= a.w);
-    if (!others.length) return a;
+    // one other source only judges this one when it is trusted MORE (two equal sources cannot
+    // tell which of them is off: each would be shifted by the other's errors)
+    if (!others.length || (others.length === 1 && others[0].w <= a.w)) return a;
     const oc = consensusFrom(target, others);
     const strong = oc.map((c) => (c.agree >= 2 || (others.length === 1 && c.votes === 1) ? c.start : null));
     const bias = sourceBias(a.times, strong);
-    return { w: a.w, times: a.times.map((v, j) => (v && bias[j] ? { start: v.start - bias[j], end: v.end - bias[j] } : v)) };
+    return { w: a.w, times: a.times.map((v, j) => (v && bias[j] ? { ...v, start: v.start - bias[j], end: v.end - bias[j] } : v)) };
   });
   return consensusFrom(target, debiased);
 }
@@ -331,6 +421,13 @@ export function improveSyncLines<T extends ImproveLine>(lines: T[], candidates: 
 
   // 4. fill: piecewise map of the old times between anchors
   const starts = new Array<number>(flat.length);
+  const syl = flat.map((w) => Math.max(1, estimateSyllables(w.text)));
+  /** Syllables of words [from, to). */
+  const sylBetween = (from: number, to: number) => {
+    let n = 0;
+    for (let k = from; k < to; k++) n += syl[k];
+    return n;
+  };
   for (const j of anchors) starts[j] = cons[j].start!;
   const fillRange = (from: number, to: number) => {
     // words strictly between anchors `from` and `to` (either may be -1 / flat.length for the ends)
@@ -340,12 +437,13 @@ export function improveSyncLines<T extends ImproveLine>(lines: T[], candidates: 
       const lj = flat[j].line;
       if (a >= 0 && b >= 0 && flat[b].line === lj && flat[a].line !== lj) {
         // first words of a line before its first heard word: the line's own spacing, back from it
+        // (at most ~0.42 s per sung syllable, so a long word like "Terranova" keeps its length)
         const even = starts[a] + ((starts[b] - starts[a]) * (j - a)) / (b - a);
-        starts[j] = Math.max(even, starts[b] - Math.min(old[b] - old[j], 0.45 * (b - j)));
+        starts[j] = Math.max(even, starts[b] - Math.min(old[b] - old[j], 0.15 + 0.42 * sylBetween(j, b)));
       } else if (a >= 0 && b >= 0 && flat[a].line === lj && flat[b].line !== lj) {
         // last words of a line after its last heard word: its own spacing, on from it
         const even = starts[a] + ((starts[b] - starts[a]) * (j - a)) / (b - a);
-        starts[j] = Math.min(even, starts[a] + Math.min(old[j] - old[a], 0.45 * (j - a)));
+        starts[j] = Math.min(even, starts[a] + Math.min(old[j] - old[a], 0.15 + 0.42 * sylBetween(a, j)));
       } else if (a >= 0 && b >= 0) {
         const oa = old[a];
         const ob = old[b];
