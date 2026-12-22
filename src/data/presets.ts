@@ -11,6 +11,7 @@ import type {
 } from '../types/studio';
 import { generateDeterministicPeaks } from '../utils/audioExtract';
 import { nearestColorCombo } from '../utils/colorDedupe';
+import { OP2_VERSION } from '../utils/ourplaylist2Style';
 
 export const THEMES: ThemeMeta[] = [
   {
@@ -640,9 +641,9 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'ourplaylist-v2',
     label: 'ourplaylist v2',
-    summary: 'Flat two-colour background swapping on every word and beat (22 palettes), Coolvetica capitals, huge one-word lines that fill in as sung (12 fonts), corner sparkles, a spinning star, 16:9',
-    swatchBg: '#74429C',
-    swatchFg: '#00001E',
+    summary: 'Light two-colour background swapping on every word and beat (50 light + slightly darker palettes), Coolvetica lines, huge Bebas Neue words that fill in as sung (v1 / v2 fill), corner bursts, a spinning star, 16:9',
+    swatchBg: '#CCF8FA',
+    swatchFg: '#012147',
     patch: {
       animationStyle: 'ourplaylist-v2',
       fontFamily: 'Arial Narrow',
@@ -672,7 +673,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       textSheen: false,
       boxedNarrowMotionBlurEnabled: false,
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      ourplaylist2: { v: 2 },
+      ourplaylist2: { v: OP2_VERSION },
     },
   },
   {
