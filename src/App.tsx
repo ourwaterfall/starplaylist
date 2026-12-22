@@ -136,9 +136,9 @@ import { canEditStylePreset, mergeStylePresetLists } from './utils/presetMerge';
 import { localPresetsToUpload, overlayPendingPresets, refusalReason } from './utils/presetCloud';
 import { communityStyleWithCreator, communityToSavedPreset } from './utils/communityPresets';
 import { decodeForAnalysis, type LrclibPayload } from './utils/syncPipeline';
-import { finalizeSyncV3 } from './utils/syncEngineV3';
+import { finalizeSyncV3, finalizeWithOfficialLyrics } from './utils/syncEngineV3';
 import { analyzeVocalOnsets, applyRevealLead, type VocalAnalysis } from './utils/audioRefine';
-import { describeImprove, improveSyncLines, type SyncCandidate } from './utils/improveSync';
+import { runDeepSync } from './utils/deepSyncClient';
 import { mergeWithLockedLines } from './utils/lyricLocks';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
 import { loadSyncSettings, setAppliedRevealLead } from './utils/syncSettings';
@@ -3363,32 +3363,34 @@ export default function App() {
             throw streamErr;
           }
         }
-        let rawLines = env.result?.lines || [];
+        const rawLines = env.result?.lines || [];
         if (rawLines.length === 0) throw new Error('The AI could not hear any sung lyrics in this audio.');
         // Verified song: its real words replace misheard ones (same word count only, so every
         // word keeps exactly the time the sync gave it).
         // Official lyrics fix misheard words line by line; every sung word keeps its time from the audio.
-        let correctedLines = 0;
-        if (officialText) {
-          const merged = mergeOfficialIntoTimedLines(rawLines, officialText);
-          rawLines = merged.lines;
-          correctedLines = merged.corrected;
-        }
+        // (Dec 2026) the whole transcript is reconciled with the official lyrics in order; the old
+        // line-by-line replacement only runs when that cannot apply (finalizeWithOfficialLyrics).
 
         // 4: repair + LRCLIB anchors with tempo detection for sped-up / slowed edits
         setSongAgentStage('Anchoring lines to the real song timing…');
         const syncPrefs = loadSyncSettings();
         const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
         const analysis = await analyzeBlobForSync(audio.blob);
-        const finalized = finalizeSyncV3({
-          rawLines,
-          durationSec: effectiveDur,
-          lrclib: (confirmed ? lrclib : null) || env.lrclib || null,
-          referenceText: confirmed ? verifiedText : null,
-          speedHint: (env.result as { playbackSpeed?: number } | undefined)?.playbackSpeed ?? null,
-          analysis,
-          revealLeadMs: syncPrefs.revealLeadMs,
-        });
+        const withOfficial = finalizeWithOfficialLyrics(
+          {
+            rawLines,
+            durationSec: effectiveDur,
+            lrclib: (confirmed ? lrclib : null) || env.lrclib || null,
+            referenceText: confirmed ? verifiedText : null,
+            officialText: officialText || null,
+            speedHint: (env.result as { playbackSpeed?: number } | undefined)?.playbackSpeed ?? null,
+            analysis,
+            revealLeadMs: syncPrefs.revealLeadMs,
+          },
+          (ls, text) => mergeOfficialIntoTimedLines(ls as Parameters<typeof mergeOfficialIntoTimedLines>[0], text)
+        );
+        const finalized = withOfficial.result;
+        const correctedLines = withOfficial.correctedLines || finalized.report.reconcile?.wordsRespelled || 0;
         if (finalized.lines.length === 0) throw new Error('The AI returned no usable lyric timing.');
 
         pushHistory();
@@ -3680,7 +3682,10 @@ export default function App() {
   // key for times the whole song (Whisper models, Gemini Transcribe, two Gemini word passes on
   // different windows), the client votes per word and removes sections that run early / late, a
   // close-up pass re-times each line where the sources agree it is sung, then a final vote and
-  // polish. Words and lines are never added or removed; locked lines stay exactly. ONE undo step.
+  // polish. Locked lines stay exactly. ONE undo step.
+  // Dec 2026 (deep sync): also the vocal-focus audio, Groq without the lyrics prompt, the official
+  // lyrics (lyric check: the words become exactly what is sung, in official spelling, when the
+  // models clearly support it; skipped while any line is locked) and a weak-word onset snap.
   // ---------------------------------------------------------------------------------------------
   const [improveBusy, setImproveBusy] = useState(false);
   const [improveStage, setImproveStage] = useState('');
@@ -3705,95 +3710,49 @@ export default function App() {
         if (stages.length && tick % 7 === 0) setImproveStage(stages[Math.min(stages.length - 1, Math.floor(tick / 7) - 1)]);
       }, 1000);
     };
-    const post = async (form: FormData, label: string) => {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          const resp = await fetch('/api/improve-sync', { method: 'POST', headers: { Accept: 'application/json' }, body: form });
-          const ct = (resp.headers.get('content-type') || '').toLowerCase();
-          if (ct.includes('text/html')) throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
-          const payload = (await resp.json().catch(() => ({}))) as { error?: string; candidates?: SyncCandidate[]; skipped?: Array<{ source: string; reason: string }> };
-          if (!resp.ok) {
-            if (isRetryableHttpStatus(resp.status) && attempt < 2) {
-              await new Promise((r) => window.setTimeout(r, 900 * (attempt + 1)));
-              continue;
-            }
-            throw new Error(payload.error || `${label} failed (HTTP ${resp.status}).`);
-          }
-          return payload;
-        } catch (err) {
-          if (isNetworkFetchError(err) && attempt < 2) {
-            setImproveStage(`Reconnecting (${attempt + 2}/3)…`);
-            await new Promise((r) => window.setTimeout(r, 900 * (attempt + 1)));
-            continue;
-          }
-          throw err;
-        }
-      }
-      return {};
-    };
     try {
       const audio = await loadActiveAudioForAgent();
       const known = loadSongMatch(projectId);
       const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
-      const base = () => {
-        const form = new FormData();
-        form.append('audio', audio.blob, 'track.wav');
-        form.append('mimeType', audio.blob.type || 'audio/wav');
-        form.append('durationSec', String(audio.durationSec));
-        form.append('fileName', activeProject.sourceFileName || 'track.wav');
-        const title = known?.confirmed ? known.title : activeProject.title;
-        const artist = known?.confirmed ? known.artist : activeProject.artist;
-        if (title && !/^untitled track$/i.test(title)) form.append('titleHint', title);
-        if (artist && !/^unknown artist$/i.test(artist)) form.append('artistHint', artist);
-        return form;
-      };
-      const toJson = (ls: Array<{ text: string; start: number; end: number; words: Array<{ text: string; start: number; end: number }>; locked?: boolean }>) =>
-        JSON.stringify(ls.map((l) => ({ text: l.text, start: l.start, end: l.end, locked: Boolean(l.locked), words: l.words.map((w) => ({ text: w.text, start: w.start, end: w.end })) })));
-
-      // 1. every source, whole song
-      setImproveProgress(0.1);
-      setImproveStage('Listening with every model at once…');
-      startCreep(0.55, ['Whisper models are timing every word…', 'Gemini is timing every word (two passes)…', 'Waiting for the slowest model…']);
-      const g = base();
-      g.append('stage', 'gather');
-      g.append('linesJson', toJson(before));
-      const gathered = await post(g, 'Improve sync');
-      const candidates = (gathered.candidates || []).filter((c) => Array.isArray(c.words) && c.words.length > 0);
-      if (!candidates.length) {
-        const why = (gathered.skipped || []).map((x) => `${x.source}: ${x.reason}`).join('; ');
-        throw new Error(`No timing source answered${why ? ` (${why})` : ''}. Your lyrics were not changed.`);
-      }
-
-      // 2. first vote, then close-ups where the sources agree each line is sung
-      setImproveProgress(0.58);
-      setImproveStage(`Voting across ${candidates.length} timings…`);
-      const first = improveSyncLines(before, candidates, { durationSec: effectiveDur });
-      startCreep(0.88, ['Close-up pass on every line…', 'Checking each line by ear…']);
-      const c = base();
-      c.append('stage', 'closeup');
-      c.append('linesJson', toJson(first.lines));
-      const close = await post(c, 'Improve sync close-up').catch(() => ({ candidates: [] as SyncCandidate[] }));
-      const all = [...candidates, ...((close.candidates || []) as SyncCandidate[]).filter((x) => x.words?.length)];
-
-      // 3. final vote + polish
+      // Deep sync (Dec 2026): vocal-focus audio + every model + the official lyrics (lyric check)
+      // + per-word vote + close-up + final vote; see src/utils/deepSyncClient.ts.
+      startCreep(0.55, ['Whisper models are timing every word…', 'Timing the isolated vocals too…', 'Gemini is timing every word (two passes)…', 'Waiting for the slowest model…']);
+      const outcome = await runDeepSync({
+        audio: audio.blob,
+        audioBuffer: audio.audioBuffer,
+        durationSec: effectiveDur,
+        fileName: activeProject.sourceFileName || 'track.wav',
+        title: known?.confirmed ? known.title : activeProject.title,
+        artist: known?.confirmed ? known.artist : activeProject.artist,
+        lrclibId: known?.lrclibId,
+        lines: before,
+        onStage: (label, p) => {
+          setImproveStage(label);
+          setImproveProgress((cur) => Math.max(cur, p));
+          if (p >= 0.58 && creep !== undefined) {
+            window.clearInterval(creep);
+            creep = undefined;
+            if (p < 0.9) startCreep(0.88, ['Close-up pass on every line…', 'Checking each line by ear…']);
+          }
+        },
+      });
+      if (!outcome.changed) throw new Error(`${outcome.summary.charAt(0).toUpperCase()}${outcome.summary.slice(1)}. Your lyrics were not changed.`);
       if (creep !== undefined) window.clearInterval(creep);
       creep = undefined;
-      setImproveProgress(0.92);
-      setImproveStage('Final vote and polish…');
-      const final = improveSyncLines(before, all, { durationSec: effectiveDur });
+      setImproveProgress(0.95);
       const syncPrefs = loadSyncSettings();
-      const led = syncPrefs.revealLeadMs ? applyRevealLead(final.lines, syncPrefs.revealLeadMs, effectiveDur) : final.lines;
+      const finalLines = outcome.lines as LyricLine[];
+      const led = syncPrefs.revealLeadMs ? applyRevealLead(finalLines, syncPrefs.revealLeadMs, effectiveDur) : finalLines;
       // locked lines stay exactly as they were (the reveal lead must not move them either)
-      const kept = led.map((l, i) => (before[i]?.locked ? before[i] : l));
+      const kept = led.length === before.length ? led.map((l, i) => (before[i]?.locked ? before[i] : l)) : led;
       const nextLyrics = normalizeLyricLines(kept, effectiveDur);
       pushHistory(before);
       clearedProjectIdsRef.current.delete(projectId);
       updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: nextLyrics } : p));
       setAppliedRevealLead(projectId, syncPrefs.revealLeadMs);
       setImproveProgress(1);
-      const summary = `${describeImprove(final.report)} · ${all.length} timings (${Array.from(new Set(all.map((x) => x.source))).join(', ')})`;
-      setImproveSummary({ projectId, text: summary });
-      showToast(`Improve sync: ${describeImprove(final.report)} (Undo to go back)`);
+      setImproveSummary({ projectId, text: `${outcome.summary} · ${outcome.sources.length} timings (${outcome.sources.join(', ')})` });
+      showToast(`Improve sync: ${outcome.summary} (Undo to go back)`);
     } catch (err) {
       showToast(formatFetchErrorMessage(err, 'Improve sync'), 'error');
     } finally {

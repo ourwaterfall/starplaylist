@@ -21,9 +21,15 @@ export interface SyncSettings {
   holdMaxSec: number;
   /** Display hold: the last line stays until the end of the clip. */
   holdThroughEnd: boolean;
+  /**
+   * Run deep sync (the Improve sync pipeline: every timing model, the vocal-focus audio, the
+   * official-lyrics check) right after an import. On by default since Dec 2026; a missing key or a
+   * failure keeps the normal import result.
+   */
+  deepSyncOnImport: boolean;
 }
 
-export const DEFAULT_SYNC_SETTINGS: SyncSettings = { quality: 'precise', revealLeadMs: 40, audioSnap: false, holdMaxSec: DEFAULT_DISPLAY_HOLD.maxHoldSec, holdThroughEnd: DEFAULT_DISPLAY_HOLD.holdThroughEnd };
+export const DEFAULT_SYNC_SETTINGS: SyncSettings = { quality: 'precise', revealLeadMs: 40, audioSnap: false, holdMaxSec: DEFAULT_DISPLAY_HOLD.maxHoldSec, holdThroughEnd: DEFAULT_DISPLAY_HOLD.holdThroughEnd, deepSyncOnImport: true };
 export const REVEAL_LEAD_MAX_MS = 150;
 
 const KEY = 'cadence.syncSettings.v1';
@@ -48,6 +54,7 @@ export function sanitizeSyncSettings(raw: unknown): SyncSettings {
     audioSnap: r.audioSnap === true,
     holdMaxSec: hold.maxHoldSec,
     holdThroughEnd: hold.holdThroughEnd,
+    deepSyncOnImport: r.deepSyncOnImport !== false,
   };
 }
 

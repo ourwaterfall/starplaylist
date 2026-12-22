@@ -104,3 +104,43 @@ test('words stay monotonic with no overlaps', () => {
 test('refLinesFromPlain drops section headers and timestamps', () => {
   assert.deepEqual(refLinesFromPlain('[Chorus]\n[00:12.30] la la\n\nhey'), [{ text: 'la la' }, { text: 'hey' }]);
 });
+
+/* ---- Dec 2026: sound-alike matching, words heard in pieces, heard repeats ---- */
+import { mergedMatch, phoneticKey, phoneticSimilarity, tokenMatch } from './lyricReconcile.ts';
+
+test('phonetic key: sung mishearings share a consonant skeleton', () => {
+  assert.equal(phoneticKey('Terranova'), phoneticKey("there are no va".replace(/ /g, '')));
+  assert.equal(phoneticSimilarity('dee', 'di'), 1);
+  assert.equal(phoneticSimilarity('the', 'di'), 0, 'short words must share the vowel too');
+  assert.equal(phoneticSimilarity('night', 'seven'), 0);
+  assert.ok(tokenMatch('dam', 'down') > 0 && tokenMatch('dam', 'down') < 0.85, 'same consonants, other vowel: a weak match');
+  assert.ok(tokenMatch('far', 'for') < 0.85, 'only a weak (sound-alike) match');
+});
+
+test('mergedMatch: several heard words for one written word, never a word plus an extra', () => {
+  assert.ok(mergedMatch(['There', "I'm", 'over,'], 'Terranova,') > 0.6);
+  assert.equal(mergedMatch(['to', 'seven'], 'seven'), 0);
+});
+
+test('fuzzy alignment: a word heard in pieces votes as one word, start of the first piece', () => {
+  const a = "There I'm over, I'll find you I don't mind".split(' ');
+  const r = "Terranova I'll find you I don't mind".split(' ');
+  const { ops } = alignTokenSequences(a, r, undefined, { fuzzy: true });
+  const pieces = ops.filter((o) => o.r === 0);
+  assert.deepEqual(pieces.map((o) => o.a), [0, 1, 2]);
+  assert.ok(pieces.every((o) => o.part === 'merge'));
+  // without fuzzy the old behaviour is unchanged
+  assert.ok(alignTokenSequences(a, r).ops.every((o) => !o.part));
+});
+
+test('reconcile: misheard clip of the right song is reconciled, the sung repeat is kept', () => {
+  const REF2 = ["It's a possibility for the human race", "Terranova I'll find you", "I don't mind if you're far away", 'Terranova, so far away', 'Dam dam di di di di', 'Everywhere you go'];
+  const ai = [line("There ain't no bar out by you", 0), line("I don't mind if you're far away", 4), line('there on the moonlight so far far away', 8), line('dee dee dee dee', 14)];
+  const { lines, report } = reconcileWithReference(ai, REF2.map((text) => ({ text })), { durationSec: 18 });
+  assert.equal(report.applied, true);
+  const text = lines.map((l) => l.text).join(' / ');
+  assert.ok(text.startsWith("Terranova I'll find you"), text);
+  assert.ok(text.includes('so far far away'), text);
+  assert.ok(!text.includes('human race'), text);
+  assert.ok(!/moonlight|ain't/.test(text), text);
+});

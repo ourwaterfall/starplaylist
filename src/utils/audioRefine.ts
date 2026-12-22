@@ -46,7 +46,7 @@ export interface AnalyzeOptions {
 
 /* --------------------------------- FFT (radix-2, in place) --------------------------------- */
 
-function makeFft(n: number) {
+export function makeFft(n: number) {
   const levels = Math.log2(n);
   if (!Number.isInteger(levels)) throw new Error('FFT size must be a power of two');
   const cos = new Float64Array(n / 2);

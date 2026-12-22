@@ -356,3 +356,28 @@ export function finalizeSyncV3(p: V3Params): V3Result {
   };
   return { lines, report: { ...best.r.report, v3: report } };
 }
+
+/**
+ * Import / Find & sync with the official lyrics (Dec 2026). The AI's raw lines go straight into the
+ * v3 reconcile, which aligns the WHOLE transcript with the official lyrics in order (sound-alike
+ * words, words heard in pieces, repeats). The older line-by-line replacement
+ * (mergeOfficialIntoTimedLines) matched each AI line to its most similar official line on its own,
+ * so a line the AI broke differently could be relabelled as another line ("…far away" became a
+ * second "Terranova, so far away" on the user's example clip). It now only runs when the reconcile
+ * could not apply (no LRCLIB text and the sheet did not cover the transcript).
+ */
+export function finalizeWithOfficialLyrics(
+  p: V3Params & { officialText?: string | null },
+  mergeOfficial: (lines: unknown, officialText: string) => { lines: unknown; corrected: number }
+): { result: V3Result; correctedLines: number; path: 'reconcile' | 'line-merge' | 'none' } {
+  const official = (p.officialText || '').trim();
+  const referenceText = official || p.referenceText || null;
+  const direct = finalizeSyncV3({ ...p, referenceText });
+  if (direct.report.reconcile?.applied || (!official && !p.lrclib?.syncedLyrics && !p.lrclib?.plainLyrics)) {
+    return { result: direct, correctedLines: 0, path: direct.report.reconcile?.applied ? 'reconcile' : 'none' };
+  }
+  if (!official) return { result: direct, correctedLines: 0, path: 'none' };
+  const merged = mergeOfficial(p.rawLines, official);
+  const viaMerge = finalizeSyncV3({ ...p, rawLines: merged.lines, referenceText });
+  return { result: viaMerge.lines.length ? viaMerge : direct, correctedLines: merged.corrected, path: 'line-merge' };
+}

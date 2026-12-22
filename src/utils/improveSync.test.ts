@@ -150,3 +150,52 @@ test('the ourplaylist v2 renderer shows each word exactly when its time says (ti
   assert.equal(shown.length, sung.length);
   shown.forEach((t, j) => assert.ok(Math.abs(t - sung[j]) <= 0.06, `word ${j}: shown ${t} sung ${sung[j]}`));
 });
+
+/* ---- Dec 2026: deep sync hardening ---- */
+import { cleanCandidateWords, dropImplausibleVotes } from './improveSync';
+
+test('cleanCandidateWords drops a hallucination clump (3+ words stamped at the same instant)', () => {
+  const ws = [
+    { text: 'so', start: 17.2, end: 17.4 },
+    { text: "I'll", start: 17.84, end: 17.84 },
+    { text: 'find', start: 17.84, end: 17.84 },
+    { text: 'you', start: 17.845, end: 17.85 },
+    { text: 'away', start: 18.8, end: 19 },
+  ];
+  assert.deepEqual(cleanCandidateWords(ws).map((w) => w.text), ['so', 'away']);
+});
+
+test('dropImplausibleVotes: a far-off match is dropped, a whole shifted section is kept', () => {
+  const target = Array.from({ length: 10 }, (_, j) => ({ start: j }));
+  const shifted = target.map((t) => ({ start: t.start + 1.5, end: t.start + 1.7 }));
+  assert.equal(dropImplausibleVotes(target, shifted).filter(Boolean).length, 10);
+  const stray = shifted.map((v, j) => (j === 5 ? { start: 14, end: 14.2 } : v));
+  const out = dropImplausibleVotes(target, stray);
+  assert.equal(out[5], null);
+  assert.equal(out.filter(Boolean).length, 9);
+});
+
+test('two equally trusted sources do not shift each other (no one-on-one debias)', () => {
+  const target = 'a b c d e f'.split(' ').map((t, j) => ({ text: `w${t}`, start: j }));
+  const A: SyncCandidate = { source: 'groq-whisper-focus', words: target.map((w) => ({ text: w.text, start: w.start + 0.05, end: w.start + 0.3 })) };
+  // B is 1 s late in the second half only
+  const B: SyncCandidate = { source: 'whisperx-focus', words: target.map((w, j) => ({ text: w.text, start: w.start + (j >= 3 ? 1 : 0), end: w.start + (j >= 3 ? 1.3 : 0.3) })) };
+  const cons = buildConsensus(target, [A, B]);
+  // the first half: both agree, unchanged by B's late section
+  assert.ok(Math.abs(cons[0].start! - 0.025) < 0.03);
+});
+
+test('fuzzy votes: a word heard in pieces votes with its first piece', () => {
+  const target = "Terranova I'll find you".split(' ').map((t, j) => ({ text: t, start: j }));
+  const v = alignCandidate(target, [
+    { text: 'There', start: 0.02, end: 0.3 },
+    { text: "I'm", start: 0.3, end: 0.6 },
+    { text: 'over,', start: 0.66, end: 1.2 },
+    { text: "I'll", start: 1.88, end: 2.2 },
+    { text: 'find', start: 2.44, end: 2.9 },
+    { text: 'you', start: 3.1, end: 3.6 },
+  ]);
+  assert.equal(v[0]!.start, 0.02);
+  assert.equal(v[0]!.end, 1.2);
+  assert.ok(v[0]!.q! < 1);
+});

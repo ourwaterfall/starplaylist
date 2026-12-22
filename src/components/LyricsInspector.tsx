@@ -3823,6 +3823,18 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </span>
               </label>
 
+              <label className="flex items-start gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={syncSettings.deepSyncOnImport}
+                  onChange={(e) => updateSyncSettings({ deepSyncOnImport: e.target.checked })}
+                  className="mt-0.5"
+                />
+                <span>
+                  Deep sync on import <span className="text-[var(--text-muted)]">(every model + isolated vocals + official lyrics check; slower import)</span>
+                </span>
+              </label>
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-[var(--text-secondary)]">Sync offset calibration</span>
