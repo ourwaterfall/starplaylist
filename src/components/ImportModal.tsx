@@ -458,6 +458,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         if (languageHint.trim()) form.append('languageHint', languageHint.trim());
         if (includeExistingLyrics && resolvedRef.lyrics) {
           form.append('existingLyrics', resolvedRef.lyrics);
+          form.append('lyricsSource', usingVideoLyrics ? 'video' : 'user');
           if (usingVideoLyrics) form.append('videoReferenceUsed', 'true');
         }
         const chunkHints =

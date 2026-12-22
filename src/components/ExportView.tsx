@@ -28,6 +28,7 @@ import {
   type ExportResolution,
 } from '../utils/exportPlan';
 import { exportQueue, makeThumbnail } from '../utils/exportQueue/browserQueue';
+import { EMBEDDED_SAVE_HELP, isEmbeddedFrame } from '../utils/exportQueue/saveSupport';
 import { blobsForSnapshot, captureMedia, styleLabelOf, variantSnapshot } from '../utils/exportQueue/jobInputs';
 import { countVariants, expandVariants, MAX_VARIANTS_PER_ADD, sortJobs, type Variant } from '../utils/exportQueue/queueModel';
 import type { EnqueueItem } from '../utils/exportQueue/queueManager';
@@ -145,6 +146,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
   const [vFps, setVFps] = useState<ExportFps[]>(() => [preferences.defaultExportFps]);
   const [vStyles, setVStyles] = useState<LyricAnimationStyle[]>(() => [project.style.animationStyle]);
   const queueState = useQueueState();
+  const embedded = useMemo(() => isEmbeddedFrame(), []);
 
   const updateBitratePrefs = (next: SavedBitratePrefs) => {
     setBitratePrefs(next);
@@ -488,6 +490,14 @@ export const ExportView: React.FC<ExportViewProps> = ({
                   </div>
                 </div>
 
+                {embedded && (
+                  <div role="note" className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] text-xs text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 flex-1">{EMBEDDED_SAVE_HELP}</span>
+                    <button type="button" className="text-[11px] font-semibold text-[var(--accent)] shrink-0" onClick={() => exportQueue().openAppInNewTab()}>
+                      Open Cadence in new tab
+                    </button>
+                  </div>
+                )}
                 {exportError && (
                   <div role="alert" className="ui-fade p-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger)]/10 text-xs text-[var(--danger)]">
                     {exportError}

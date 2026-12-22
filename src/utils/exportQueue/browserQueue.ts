@@ -17,6 +17,7 @@ import { loadJobInputs } from './jobInputs';
 import { listenForOpenQueue, notificationPermission, registerQueueServiceWorker, requestNotificationPermission, showSystemNotification } from './notify';
 import type { LyricProject } from '../../types/studio';
 import type { PreparedPhoto } from '../photoBackdrop';
+import { downloadCountsAsSaved, EMBEDDED_SAVE_HELP, isEmbeddedFrame } from './saveSupport';
 
 // ---------------------------------------------------------------------------------------------
 // Settings
@@ -266,8 +267,13 @@ class BrowserExportQueue {
       );
     }
     if (ok && this.ui.settings.autoDownload) {
-      this.pendingDownloads.add(job.id);
-      void this.flushPendingDownloads();
+      if (this.isEmbedded()) {
+        // A download without a tap inside the sandboxed preview is always dropped: say how to save it.
+        this.toast({ jobId: job.id, tone: 'info', title: 'Save your video', body: EMBEDDED_SAVE_HELP });
+      } else {
+        this.pendingDownloads.add(job.id);
+        void this.flushPendingDownloads();
+      }
     }
   }
 
@@ -368,8 +374,40 @@ class BrowserExportQueue {
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    if (!downloadCountsAsSaved({ embedded: this.isEmbedded() })) {
+      // The browser gives no signal when a sandboxed frame's download is dropped: never claim "saved".
+      this.toast({ jobId: id, tone: 'info', title: 'Download blocked?', body: EMBEDDED_SAVE_HELP });
+      this.openPanel(id);
+      return false;
+    }
     this.manager.run({ name: 'markDownloaded', id });
     return true;
+  }
+
+  /** Cadence runs inside another page (the AI Studio preview), where downloads are blocked. */
+  isEmbedded(): boolean {
+    return isEmbeddedFrame();
+  }
+
+  /** Opens the finished video in its own tab (play it, or ⋮ → Download). Returns an error message or null. */
+  async openVideo(id: string): Promise<string | null> {
+    const file = await this.getFile(id);
+    if (!file) return 'This video is no longer stored. Tap Retry to render it again.';
+    const url = URL.createObjectURL(file);
+    const win = window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 10 * 60_000);
+    if (!win) {
+      URL.revokeObjectURL(url);
+      return 'The browser blocked the new tab. Open Cadence in its own tab and export there.';
+    }
+    return null;
+  }
+
+  /** Opens Cadence itself in a new tab, where downloads work (exports there start fresh). */
+  openAppInNewTab(): string | null {
+    // 'noopener' makes window.open return null even when the tab opened, so there is nothing to check.
+    window.open(window.location.href, '_blank', 'noopener');
+    return null;
   }
 
   /** Opens the phone's share sheet (save to gallery, send to an app). Returns an error message or null. */
@@ -377,13 +415,18 @@ class BrowserExportQueue {
     const file = await this.getFile(id);
     if (!file) return 'This video is no longer stored. Tap Retry to render it again.';
     const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
-    if (!nav.share || !nav.canShare?.({ files: [file] })) return 'Sharing files is not supported here. Use Download, then share from your gallery.';
+    const fallback = this.isEmbedded()
+      ? 'Sharing is blocked inside this preview. Tap Open video (then ⋮ → Download) or Open Cadence in new tab.'
+      : 'Sharing files is not supported here. Use Download, then share from your gallery.';
+    if (!nav.share || !nav.canShare?.({ files: [file] })) return fallback;
     try {
       await nav.share({ files: [file], title: file.name });
       this.manager.run({ name: 'markDownloaded', id });
       return null;
     } catch (err) {
-      return (err as Error)?.name === 'AbortError' ? null : 'Could not open the share sheet.';
+      const name = (err as Error)?.name;
+      if (name === 'AbortError') return null;
+      return name === 'NotAllowedError' ? fallback : 'Could not open the share sheet.';
     }
   }
 
