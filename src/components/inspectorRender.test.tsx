@@ -18,7 +18,7 @@ const CALLBACKS = [
   'onTabChange', 'onSelectLine', 'onUpdateLine', 'onAddLine', 'onClearAllLines', 'onDeleteLine', 'onSplitLine',
   'onMergeWithNext', 'onShiftAll', 'onUpdateStyle', 'onSwitchStyle', 'onResetStyle', 'onAddPhotos', 'onSetCdImage',
   'onClearCdImage', 'onRemovePhoto', 'onMovePhoto', 'onUploadFont', 'onUpdateMeta', 'onOpenImport', 'onRefineWithAi',
-  'onAiResync', 'onToggleLineLock', 'onAiFindAndSync', 'onSyncSettingsChange', 'onCommitHistory', 'onSaveNewStylePreset',
+  'onAiResync', 'onImproveSync', 'onToggleLineLock', 'onAiFindAndSync', 'onSyncSettingsChange', 'onCommitHistory', 'onSaveNewStylePreset',
   'onUpdateStylePreset', 'onLoadStylePreset', 'onDeleteStylePreset', 'onUploadCommunityPreset', 'onUseCommunityPreset',
   'onCopyCommunityPreset', 'onRemoveCommunityPreset',
 ];

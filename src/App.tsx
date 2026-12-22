@@ -137,7 +137,8 @@ import { localPresetsToUpload, overlayPendingPresets, refusalReason } from './ut
 import { communityStyleWithCreator, communityToSavedPreset } from './utils/communityPresets';
 import { decodeForAnalysis, type LrclibPayload } from './utils/syncPipeline';
 import { finalizeSyncV3 } from './utils/syncEngineV3';
-import { analyzeVocalOnsets, type VocalAnalysis } from './utils/audioRefine';
+import { analyzeVocalOnsets, applyRevealLead, type VocalAnalysis } from './utils/audioRefine';
+import { describeImprove, improveSyncLines, type SyncCandidate } from './utils/improveSync';
 import { mergeWithLockedLines } from './utils/lyricLocks';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
 import { loadSyncSettings, setAppliedRevealLead } from './utils/syncSettings';
@@ -3674,6 +3675,135 @@ export default function App() {
     [activeProject, aiResyncBusy, isRefining, loadActiveAudioForAgent, pushHistory, showToast, songAgentBusy, updateActiveProject]
   );
 
+  // ---------------------------------------------------------------------------------------------
+  // Improve sync (2026-12-22): ~3x the work of a normal sync. Every timing source the server has a
+  // key for times the whole song (Whisper models, Gemini Transcribe, two Gemini word passes on
+  // different windows), the client votes per word and removes sections that run early / late, a
+  // close-up pass re-times each line where the sources agree it is sung, then a final vote and
+  // polish. Words and lines are never added or removed; locked lines stay exactly. ONE undo step.
+  // ---------------------------------------------------------------------------------------------
+  const [improveBusy, setImproveBusy] = useState(false);
+  const [improveStage, setImproveStage] = useState('');
+  const [improveProgress, setImproveProgress] = useState(0);
+  const [improveSummary, setImproveSummary] = useState<{ projectId: string; text: string } | null>(null);
+
+  const handleImproveSync = useCallback(async () => {
+    if (!activeProject || improveBusy || aiResyncBusy || songAgentBusy || isRefining) return;
+    const projectId = activeProject.id;
+    const before = activeProject.lyrics;
+    if (before.length === 0) return;
+    setImproveBusy(true);
+    setImproveProgress(0.04);
+    setImproveStage('Preparing the audio…');
+    let creep: number | undefined;
+    const startCreep = (to: number, stages: string[]) => {
+      if (creep !== undefined) window.clearInterval(creep);
+      let tick = 0;
+      creep = window.setInterval(() => {
+        tick++;
+        setImproveProgress((p) => Math.min(to, p + (to - p) * 0.05));
+        if (stages.length && tick % 7 === 0) setImproveStage(stages[Math.min(stages.length - 1, Math.floor(tick / 7) - 1)]);
+      }, 1000);
+    };
+    const post = async (form: FormData, label: string) => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const resp = await fetch('/api/improve-sync', { method: 'POST', headers: { Accept: 'application/json' }, body: form });
+          const ct = (resp.headers.get('content-type') || '').toLowerCase();
+          if (ct.includes('text/html')) throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
+          const payload = (await resp.json().catch(() => ({}))) as { error?: string; candidates?: SyncCandidate[]; skipped?: Array<{ source: string; reason: string }> };
+          if (!resp.ok) {
+            if (isRetryableHttpStatus(resp.status) && attempt < 2) {
+              await new Promise((r) => window.setTimeout(r, 900 * (attempt + 1)));
+              continue;
+            }
+            throw new Error(payload.error || `${label} failed (HTTP ${resp.status}).`);
+          }
+          return payload;
+        } catch (err) {
+          if (isNetworkFetchError(err) && attempt < 2) {
+            setImproveStage(`Reconnecting (${attempt + 2}/3)…`);
+            await new Promise((r) => window.setTimeout(r, 900 * (attempt + 1)));
+            continue;
+          }
+          throw err;
+        }
+      }
+      return {};
+    };
+    try {
+      const audio = await loadActiveAudioForAgent();
+      const known = loadSongMatch(projectId);
+      const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
+      const base = () => {
+        const form = new FormData();
+        form.append('audio', audio.blob, 'track.wav');
+        form.append('mimeType', audio.blob.type || 'audio/wav');
+        form.append('durationSec', String(audio.durationSec));
+        form.append('fileName', activeProject.sourceFileName || 'track.wav');
+        const title = known?.confirmed ? known.title : activeProject.title;
+        const artist = known?.confirmed ? known.artist : activeProject.artist;
+        if (title && !/^untitled track$/i.test(title)) form.append('titleHint', title);
+        if (artist && !/^unknown artist$/i.test(artist)) form.append('artistHint', artist);
+        return form;
+      };
+      const toJson = (ls: Array<{ text: string; start: number; end: number; words: Array<{ text: string; start: number; end: number }>; locked?: boolean }>) =>
+        JSON.stringify(ls.map((l) => ({ text: l.text, start: l.start, end: l.end, locked: Boolean(l.locked), words: l.words.map((w) => ({ text: w.text, start: w.start, end: w.end })) })));
+
+      // 1. every source, whole song
+      setImproveProgress(0.1);
+      setImproveStage('Listening with every model at once…');
+      startCreep(0.55, ['Whisper models are timing every word…', 'Gemini is timing every word (two passes)…', 'Waiting for the slowest model…']);
+      const g = base();
+      g.append('stage', 'gather');
+      g.append('linesJson', toJson(before));
+      const gathered = await post(g, 'Improve sync');
+      const candidates = (gathered.candidates || []).filter((c) => Array.isArray(c.words) && c.words.length > 0);
+      if (!candidates.length) {
+        const why = (gathered.skipped || []).map((x) => `${x.source}: ${x.reason}`).join('; ');
+        throw new Error(`No timing source answered${why ? ` (${why})` : ''}. Your lyrics were not changed.`);
+      }
+
+      // 2. first vote, then close-ups where the sources agree each line is sung
+      setImproveProgress(0.58);
+      setImproveStage(`Voting across ${candidates.length} timings…`);
+      const first = improveSyncLines(before, candidates, { durationSec: effectiveDur });
+      startCreep(0.88, ['Close-up pass on every line…', 'Checking each line by ear…']);
+      const c = base();
+      c.append('stage', 'closeup');
+      c.append('linesJson', toJson(first.lines));
+      const close = await post(c, 'Improve sync close-up').catch(() => ({ candidates: [] as SyncCandidate[] }));
+      const all = [...candidates, ...((close.candidates || []) as SyncCandidate[]).filter((x) => x.words?.length)];
+
+      // 3. final vote + polish
+      if (creep !== undefined) window.clearInterval(creep);
+      creep = undefined;
+      setImproveProgress(0.92);
+      setImproveStage('Final vote and polish…');
+      const final = improveSyncLines(before, all, { durationSec: effectiveDur });
+      const syncPrefs = loadSyncSettings();
+      const led = syncPrefs.revealLeadMs ? applyRevealLead(final.lines, syncPrefs.revealLeadMs, effectiveDur) : final.lines;
+      // locked lines stay exactly as they were (the reveal lead must not move them either)
+      const kept = led.map((l, i) => (before[i]?.locked ? before[i] : l));
+      const nextLyrics = normalizeLyricLines(kept, effectiveDur);
+      pushHistory(before);
+      clearedProjectIdsRef.current.delete(projectId);
+      updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: nextLyrics } : p));
+      setAppliedRevealLead(projectId, syncPrefs.revealLeadMs);
+      setImproveProgress(1);
+      const summary = `${describeImprove(final.report)} · ${all.length} timings (${Array.from(new Set(all.map((x) => x.source))).join(', ')})`;
+      setImproveSummary({ projectId, text: summary });
+      showToast(`Improve sync: ${describeImprove(final.report)} (Undo to go back)`);
+    } catch (err) {
+      showToast(formatFetchErrorMessage(err, 'Improve sync'), 'error');
+    } finally {
+      if (creep !== undefined) window.clearInterval(creep);
+      setImproveBusy(false);
+      setImproveStage('');
+      setImproveProgress(0);
+    }
+  }, [activeProject, aiResyncBusy, improveBusy, isRefining, loadActiveAudioForAgent, pushHistory, showToast, songAgentBusy, updateActiveProject]);
+
   const handleTriggerRefine = useCallback(() => {
     void handleRefineWithAi();
   }, [handleRefineWithAi]);
@@ -3830,6 +3960,11 @@ export default function App() {
         aiResyncBusy={aiResyncBusy}
         aiResyncStage={aiResyncStage}
         aiResyncProgress={aiResyncProgress}
+        onImproveSync={() => void handleImproveSync()}
+        improveBusy={improveBusy}
+        improveStage={improveStage}
+        improveProgress={improveProgress}
+        improveSummary={improveSummary && improveSummary.projectId === activeProject?.id ? improveSummary.text : ''}
         onToggleLineLock={handleToggleLineLock}
         songMatch={songMatch}
         songAgentBusy={songAgentBusy}

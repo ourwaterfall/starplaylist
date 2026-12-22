@@ -51,7 +51,7 @@ import {
 import { withResolvedWatermark } from './watermarkCreator';
 import { wordChunks } from './wordChunks';
 import { finisherText, wordFinisherSettings } from './wordFinisher';
-import { opDecoCorners, opDecoPlace, opFillAt, type OpRect } from './ourplaylistShared';
+import { opDecoCorners, opDecoPlaceFor, opDecoRadius, opFillAt, type OpRect } from './ourplaylistShared';
 import { OP_DECO_R, drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
 import { drawOpSymbol } from './opSymbols';
 
@@ -311,9 +311,9 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   // what the watermark must stay off: the corner symbols and the spinning star
   const keepOff: Op2Box[] = [];
   if (s.decoOn) {
-    const r = OP_DECO_R * u * (s.decoSize / 100);
+    const r = opDecoRadius(s, W, H, u, OP_DECO_R);
     for (const c of opDecoCorners(s.decoMode, s.decoPair, decoIdx)) {
-      const at = opDecoPlace(c, W, H, u, s.decoInset, r, avoid);
+      const at = opDecoPlaceFor(s, c, W, H, u, r, avoid);
       const rr = at.r * 1.12;
       keepOff.push({ x0: at.x - rr, y0: at.y - rr, x1: at.x + rr, y1: at.y + rr });
     }

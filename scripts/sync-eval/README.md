@@ -122,3 +122,28 @@ The "early" share rises where v3 fixes a late timing: words move from far too la
 Real app exports of the same audio (`real_exports.json`, on-screen reveals vs GT): before PR 94
 16/26 words shown, 1914 ms MAE; after PR 94 (1000032987) 16/26 shown, 2558 ms MAE, 92 % of shown
 words late, the last line never shown and two words flashed for under a frame at 15.5 s.
+
+## Improve sync (Dec 22 2026, `improveSyncEval.ts`)
+
+```
+npx tsx scripts/sync-eval/improveSyncEval.ts
+```
+
+Fixture `src/utils/__fixtures__/improve-sync-sped-up-clip.json`: the user's sped-up edit (43 s), exported
+after PR 104. `old` = the moment each word first appears in that export (10 fps). Candidates = word
+timestamps of faster-whisper small.en and medium.en (CPU) of the same audio. GT = the mean of the two
+models where both heard the word (72 of 97 words; backing chants, a duplicated line and words the
+sheet spells differently from what is sung are not scored). Text is ROT13 (edit distance unchanged).
+
+| timing | MAE | ≤150 ms | early > 150 ms | worst |
+|---|---|---|---|---|
+| exported (old) | 973 ms | 22 % | 50 % | 3530 ms |
+| Improve sync, small.en only | 110 ms | 89 % | 6 % | 1560 ms |
+| Improve sync, medium.en only | 51 ms | 93 % | 0 % | 470 ms |
+| Improve sync, both | 13 ms* | 100 % | 0 % | 141 ms |
+| both + the old timing as a third (wrong) source | 36 ms | 96 % | 1 % | 399 ms |
+
+\* not independent: the GT is built from the same two models. The leave-one-out rows are the honest
+measure. The old export was 1.2–3.5 s early from 0:00–0:21, right from 0:21–0:32 and 0.5–1.7 s late
+from 0:32 on (a ~6 % tempo error plus rushed lines); the renderer itself shows each word at its stored
+time (see the renderer test in improveSync.test.ts), so the error was in the stored timing.

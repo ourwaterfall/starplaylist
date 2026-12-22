@@ -6,6 +6,13 @@ import {
   OP_DECO_DEFAULTS,
   opBigFontLoads,
   opDecoCentre,
+  opDecoBleedCentre,
+  opDecoBleedPlace,
+  opDecoPlaceFor,
+  opDecoRadius,
+  OP_DECO_BLEED_R,
+  OP_DECO_BLEED_MAX_REACH,
+  OP_DECO_REACH,
   opDecoPlace,
   opDecoCorners,
   opDecoPolygon,
@@ -298,4 +305,41 @@ test('corner symbols 2026-12-22: anchored in their corners on every aspect, neve
   assert.deepEqual([small.x, small.y, small.r], [...opDecoCentre('tl', 1280, 720, 720, 9), 0.055 * 720]);
   const roomy = opDecoPlace('br', 1280, 720, 720, 9, 0.055 * 720 * 2, { x0: 600, x1: 680, y0: 340, y1: 380 });
   assert.equal(roomy.r, 0.055 * 720 * 2);
+});
+
+test('corner bleed 2026-12-22: the symbol centre is the frame corner (half cropped), on every aspect, never on the text', () => {
+  const frames: Array<[number, number]> = [[1280, 720], [960, 720], [720, 1280], [720, 720]];
+  for (const [W, H] of frames) {
+    const short = Math.min(W, H);
+    const text = { x0: W * 0.15, x1: W * 0.85, y0: H * 0.4, y1: H * 0.6 };
+    const r = opDecoRadius({ decoPlacement: 'bleed', decoSize: 100 }, W, H, 720);
+    assert.ok(Math.abs(r - OP_DECO_BLEED_R * short) < 1e-9, 'sized from the short side');
+    for (const corner of ['tl', 'tr', 'bl', 'br'] as const) {
+      const at = opDecoPlaceFor({ decoPlacement: 'bleed', decoInset: 9 }, corner, W, H, 720, r, text);
+      assert.deepEqual([at.x, at.y], [corner.endsWith('l') ? 0 : W, corner.startsWith('t') ? 0 : H], `${W}x${H} ${corner} on the corner`);
+      assert.ok(Math.abs(at.r - r) < 1e-9, `${W}x${H} ${corner} keeps its size when the text is clear`);
+      const reach = at.r * OP_DECO_REACH;
+      const nx = Math.max(text.x0, Math.min(at.x, text.x1));
+      const ny = Math.max(text.y0, Math.min(at.y, text.y1));
+      assert.ok(Math.hypot(at.x - nx, at.y - ny) >= reach, `${W}x${H} ${corner} clear of the text`);
+    }
+    // sides: centre on the left / right edge, half the symbol shows
+    assert.deepEqual(opDecoBleedCentre('ml', W, H), [0, H / 2]);
+    assert.deepEqual(opDecoBleedCentre('mr', W, H), [W, H / 2]);
+  }
+  // huge sizes stop well short of the middle
+  const big = opDecoBleedPlace('br', 1280, 720, 10_000);
+  assert.ok(big.r * OP_DECO_REACH <= OP_DECO_BLEED_MAX_REACH * 720 + 1e-6);
+  // a text box reaching into the corner shrinks the symbol, and hides it rather than draw over the words
+  const near = opDecoBleedPlace('tl', 1280, 720, 100, { x0: 60, y0: 60, x1: 600, y1: 300 });
+  assert.ok(near.r < 100 && near.r > 0);
+  const onTop = opDecoBleedPlace('tl', 1280, 720, 100, { x0: 0, y0: 0, x1: 600, y1: 300 });
+  assert.equal(onTop.r, 0);
+  // placement is saved and sanitized; v1 keeps the inset look, v2 defaults to bleed
+  assert.equal(sanitizeDeco({}).decoPlacement, 'inset');
+  assert.equal(sanitizeDeco({ decoPlacement: 'bleed' }).decoPlacement, 'bleed');
+  assert.equal(sanitizeDeco({ decoPlacement: 'nope' }).decoPlacement, 'inset');
+  // inset mode is the old placement exactly
+  const inset = opDecoPlaceFor({ decoPlacement: 'inset', decoInset: 9 }, 'tl', 1280, 720, 720, 40, null);
+  assert.deepEqual(inset, opDecoPlace('tl', 1280, 720, 720, 9, 40, null));
 });
