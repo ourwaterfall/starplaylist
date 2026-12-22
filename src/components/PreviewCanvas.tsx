@@ -282,11 +282,6 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
           ? 'h-full max-h-[620px] aspect-square'
           : 'w-full max-w-[1060px] aspect-video';
 
-  const glowTint =
-    project.style.solidColor && project.style.solidColor.startsWith('#')
-      ? project.style.solidColor
-      : '#330704';
-
   if (compact) {
     const base = ASPECT_BASE[project.aspectRatio] || ASPECT_BASE['16:9'];
     const stageVars = {
@@ -296,7 +291,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     return (
       <div
         ref={containerRef}
-        className="w-full shrink-0 flex items-center justify-center px-3 pt-2 pb-2 relative"
+        className="w-full shrink-0 flex items-center justify-center px-3 pt-3 pb-3 relative overflow-hidden"
         style={stageVars}
       >
         <div className="mobile-preview-box stage-frame stage-frame-compact">
@@ -316,23 +311,19 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       ref={containerRef}
       className="flex-1 min-h-0 w-full flex items-center justify-center p-5 lg:p-8 overflow-hidden relative"
     >
-      {/* Lightweight zero-blur radial ambient glow behind canvas */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute w-[82%] h-[78%] rounded-full opacity-30"
-        style={{
-          background: `radial-gradient(circle, ${glowTint} 0%, transparent 68%)`,
-        }}
-      />
-      <div
-        className={`${aspectClass} stage-frame flex items-center justify-center`}
-      >
-        <canvas
-          ref={canvasRef}
-          data-testid="lyric-preview-canvas"
-          className="w-full h-full object-contain block"
-          aria-label={`Live lyric video preview for ${project.title}`}
-        />
+      {/* The plinth: a faint perspective floor and a pool of ice light under the video (static CSS,
+          interface only; nothing here is drawn into the video) */}
+      <div aria-hidden="true" className="stage-floor" />
+      <div className={`${aspectClass} relative`}>
+        <div aria-hidden="true" className="stage-pool" />
+        <div className="stage-frame absolute inset-0 flex items-center justify-center">
+          <canvas
+            ref={canvasRef}
+            data-testid="lyric-preview-canvas"
+            className="w-full h-full object-contain block"
+            aria-label={`Live lyric video preview for ${project.title}`}
+          />
+        </div>
       </div>
     </div>
   );

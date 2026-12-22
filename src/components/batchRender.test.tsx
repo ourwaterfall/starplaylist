@@ -27,7 +27,7 @@ test('batch view: multi-file picker, every item with its status, controls and st
       onPublishBundle={noop}
     />
   );
-  assert.match(html, /Batch uploads/);
+  assert.match(html, /Batch (<em>)?uploads/);
   assert.match(html, /<input[^>]*type="file"[^>]*multiple=""/);
   assert.match(html, /one\.mp3/);
   assert.match(html, /two\.mp4/);

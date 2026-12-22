@@ -376,12 +376,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="import-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/65 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
     >
-      <div className="w-full max-w-2xl max-h-full overflow-y-auto overscroll-contain studio-scroll rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]">
-        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4 sticky top-0 z-10 bg-[var(--bg-surface)]">
+      <div aria-hidden="true" className="absolute inset-0 ui-scrim" />
+      <div className="ui-dialog ui-dialog-sheet relative w-full max-w-2xl max-h-[94dvh] sm:max-h-full overflow-y-auto overscroll-contain studio-scroll max-sm:!rounded-b-none text-[var(--text-primary)] pb-[env(safe-area-inset-bottom)]">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4 sticky top-0 z-10 bg-[color-mix(in_srgb,var(--bg-surface)_88%,transparent)] backdrop-blur-xl">
           <div>
-            <h2 id="import-modal-title" className="text-base font-semibold">
+            <div className="ui-grabber sm:hidden !mt-0 !mb-2" aria-hidden="true" />
+            <h2 id="import-modal-title" className="font-display text-[26px] sm:text-[30px] leading-[1.05] tracking-[-0.015em]">
               {showAgentView ? 'AI Lyrics Sync Agent' : 'Import Audio or Video'}
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
@@ -397,7 +399,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             aria-label="Close import dialog"
             disabled={isOpening}
             onClick={handleClose}
-            className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40"
+            className="ui-icon-btn !rounded-full shrink-0 disabled:opacity-40"
           >
             <X className="w-4 h-4" />
           </button>

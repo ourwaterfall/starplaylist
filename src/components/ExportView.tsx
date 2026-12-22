@@ -309,18 +309,19 @@ export const ExportView: React.FC<ExportViewProps> = ({
 
   return (
     <main className="flex-1 overflow-y-auto studio-scroll">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-8">
-        <div className="pb-6 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Export</h1>
-            <p className="text-sm text-[var(--text-muted)] mt-1">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-7 sm:py-11 space-y-8 ui-fade">
+        <div className="pb-7 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="space-y-2 min-w-0">
+            <span className="ui-eyebrow">Render &amp; deliver</span>
+            <h1 className="ui-page-title">Export</h1>
+            <p className="ui-page-lead font-mono-time !text-[13px] truncate">
               {project.title} · {project.artist} · {formatTimecode(project.durationSec)} · {project.aspectRatio}
             </p>
           </div>
           <button
             type="button"
             onClick={() => exportQueue().openPanel()}
-            className="self-start sm:self-auto px-3 py-2 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5"
+            className="ui-btn ui-btn-secondary ui-btn-pill self-start sm:self-auto"
           >
             <ListVideo className="w-3.5 h-3.5" />
             Export queue{queueState.jobs.length ? ` (${queueState.jobs.length})` : ''}

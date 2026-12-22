@@ -160,7 +160,7 @@ import { ProjectsView } from './components/ProjectsView';
 import { SettingsView } from './components/SettingsView';
 import { ExportView } from './components/ExportView';
 import { ExportQueueButton } from './components/exportQueue/ExportQueueButton';
-import { BrandMark, PillNav, Segmented } from './components/ui';
+import { AmbientField, BrandMark, PillNav, Segmented } from './components/ui';
 import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
 import { BatchUploadView } from './components/batch/BatchUploadView';
 import { BatchQueueButton } from './components/batch/BatchQueueButton';
@@ -757,6 +757,9 @@ export default function App() {
   useEffect(() => {
     const meta = THEMES.find((t) => t.id === preferences.theme) || THEMES[0];
     document.documentElement.setAttribute('data-theme', meta.id);
+    // Android Chrome paints its address bar in this colour: match the theme's canvas
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', meta.swatches[0]);
+    document.documentElement.style.background = meta.swatches[0];
     if (meta.isDark) {
       document.documentElement.classList.add('dark');
     } else {
@@ -4278,6 +4281,9 @@ export default function App() {
 
   return (
     <div className="app-shell w-full flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {/* immersive 3D background (interface only). It holds still in the Studio (the preview owns the
+          frame budget there) and while anything plays or exports; it moves on the other screens. */}
+      <AmbientField paused={isPlaying || (!!user && section === 'studio')} dim={!!user && section === 'studio'} />
       {!authReady ? (
         <main className="flex-1 flex flex-col items-center justify-center px-6 py-12">
           <div className="ui-fade flex flex-col items-center gap-4 text-center">
@@ -4289,32 +4295,58 @@ export default function App() {
           </div>
         </main>
       ) : !user ? (
-        <main className="relative flex-1 overflow-y-auto flex items-center justify-center px-4 py-10 isolate">
-          {/* ambient light: two soft accent orbs and a faint grid of "sound lines" */}
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-            <div className="absolute left-1/2 top-[-18%] w-[720px] h-[520px] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,color-mix(in_srgb,var(--accent)_26%,transparent),transparent)] opacity-70" />
-            <div className="absolute right-[-12%] bottom-[-20%] w-[520px] h-[420px] rounded-full bg-[radial-gradient(closest-side,color-mix(in_srgb,var(--accent)_12%,transparent),transparent)]" />
-            <div className="absolute inset-0 opacity-[0.35] [background-image:repeating-linear-gradient(90deg,transparent_0_23px,color-mix(in_srgb,var(--text-primary)_4%,transparent)_23px_24px)] [mask-image:radial-gradient(70%_60%_at_50%_30%,black,transparent)]" />
-          </div>
-          <section aria-label="Sign in required" className="ui-dialog w-full max-w-[420px] p-6 sm:p-8 space-y-7">
-            <div className="flex flex-col items-center text-center gap-4">
+        <main className="relative flex-1 overflow-y-auto overflow-x-hidden studio-scroll">
+          <div className="min-h-full w-full max-w-[1120px] mx-auto px-5 sm:px-8 py-8 sm:py-14 grid lg:grid-cols-[1.15fr_1fr] gap-7 lg:gap-16 items-center">
+            {/* Hero: display type + a floating glass lyric sheet in 3D */}
+            <div className="relative ui-fade">
+              <span className="ui-eyebrow inline-flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_10px_var(--accent)]" aria-hidden="true" />
+                Cadence · Lyric video studio
+              </span>
+              <p className="ui-display mt-4 text-[var(--text-primary)]" aria-hidden="true">
+                Lyrics,
+                <br />
+                <em className="ice-text pr-2">in motion.</em>
+              </p>
+              <p className="ui-page-lead mt-5 max-w-[38ch]">
+                Drop a song, get every word timed by AI, and shape it into a lyric video that moves exactly with the music.
+              </p>
+              <div aria-hidden="true" className="relative mt-9 h-[170px] [perspective:900px] hidden lg:block">
+                <div className="absolute inset-x-6 top-3 mx-auto max-w-[400px] h-[120px] rounded-2xl border border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-surface)_45%,transparent)] [transform:rotateX(16deg)_rotateY(-14deg)_translateZ(-60px)] origin-top" />
+                <div className="absolute inset-x-0 top-0 mx-auto max-w-[420px] rounded-2xl border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--bg-surface)_74%,transparent)] backdrop-blur-md shadow-[var(--shadow-lg)] p-4 [transform:rotateX(16deg)_rotateY(-14deg)] origin-top [transform-style:preserve-3d]">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="font-mono-time text-[10px] text-[var(--text-muted)]">00:42.6</span>
+                    <span className="ui-badge">Synced</span>
+                  </div>
+                  <p className="text-[15px] font-semibold text-[var(--text-muted)] leading-snug">and the night was</p>
+                  <p className="text-[19px] font-semibold leading-snug text-[var(--text-primary)]">
+                    singing <span className="text-[var(--accent)]">our</span> <span className="text-[var(--accent-hover)]">song</span>
+                  </p>
+                  <div className="mt-3 h-1 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] overflow-hidden">
+                    <div className="h-full w-[62%] rounded-full bg-[linear-gradient(90deg,var(--accent-strong),var(--accent-hover))]" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          <section aria-label="Sign in required" className="ui-dialog w-full max-w-[440px] mx-auto lg:mx-0 lg:justify-self-end p-6 sm:p-8 space-y-7">
+            <div className="flex flex-col items-start gap-4">
               <BrandMark size="lg" />
               <div className="space-y-2">
                 <span className="inline-flex items-center gap-1.5 ui-eyebrow">
                   <Lock className="w-3 h-3 text-[var(--accent)]" />
-                  Cadence · Account required
+                  Account required
                 </span>
-                <h1 className="text-[26px] sm:text-[28px] leading-tight font-bold tracking-[-0.025em] text-[var(--text-primary)]">
-                  Sign in to open the studio
+                <h1 className="font-display text-[34px] sm:text-[38px] leading-[1.02] tracking-[-0.02em] text-[var(--text-primary)]">
+                  Sign in to open the <em className="italic text-[var(--accent-hover)]">studio</em>
                 </h1>
-                <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-[34ch] mx-auto">
+                <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-[36ch]">
                   Your projects, custom style presets, and audio edits sync permanently to your Google account across every device.
                 </p>
               </div>
             </div>
 
             <ul className="space-y-1 ui-stagger">
-              <li className="flex items-start gap-3 rounded-xl p-3 bg-[color-mix(in_srgb,var(--text-primary)_3%,transparent)] ring-1 ring-[var(--border-subtle)]">
+              <li className="flex items-start gap-3 rounded-xl p-3 bg-[color-mix(in_srgb,var(--accent-hover)_3%,transparent)] ring-1 ring-[var(--border-subtle)]">
                 <span className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
                   <Sparkles className="w-4 h-4" />
                 </span>
@@ -4325,7 +4357,7 @@ export default function App() {
                   </p>
                 </div>
               </li>
-              <li className="flex items-start gap-3 rounded-xl p-3 bg-[color-mix(in_srgb,var(--text-primary)_3%,transparent)] ring-1 ring-[var(--border-subtle)]">
+              <li className="flex items-start gap-3 rounded-xl p-3 bg-[color-mix(in_srgb,var(--accent-hover)_3%,transparent)] ring-1 ring-[var(--border-subtle)]">
                 <span className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
                   <Globe className="w-4 h-4" />
                 </span>
@@ -4368,6 +4400,7 @@ export default function App() {
               )}
             </button>
           </section>
+          </div>
         </main>
       ) : (
         <>
@@ -4436,7 +4469,7 @@ export default function App() {
               aria-label="Cadence"
             >
               <BrandMark />
-              <span className="hidden min-[400px]:inline lg:text-lg">Cadence</span>
+              <span className="app-wordmark hidden min-[400px]:inline lg:text-[1.5rem]">Cadence</span>
             </a>
 
             <PillNav
@@ -4500,7 +4533,7 @@ export default function App() {
                       const nextProj = projects.find((p) => p.id === nextId);
                       setSelectedLineId(nextProj?.lyrics[0]?.id || null);
                     }}
-                    className="ui-field !w-auto min-w-0 max-w-[150px] sm:max-w-[260px] !bg-transparent !border-transparent hover:!border-[var(--border-subtle)] !shadow-none !pl-1.5 text-sm font-semibold truncate"
+                    className="ui-field !w-auto min-w-0 max-w-[170px] sm:max-w-[260px] !bg-transparent !border-transparent hover:!border-[var(--border-subtle)] !shadow-none !pl-1.5 text-sm font-semibold truncate"
                   >
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -4509,7 +4542,7 @@ export default function App() {
                     ))}
                   </select>
                 ) : (
-                  <span className="text-sm font-semibold text-[var(--text-primary)] truncate max-w-[130px] sm:max-w-[280px]">
+                  <span className="text-sm font-semibold text-[var(--text-primary)] truncate max-w-[165px] sm:max-w-[280px]">
                     {activeProject.title}
                   </span>
                 )}
@@ -4593,7 +4626,7 @@ export default function App() {
                 onClick={handleCycleTheme}
                 aria-label={`Switch theme (current: ${currentThemeMeta.label})`}
                 title={`Switch theme (${currentThemeMeta.label})`}
-                className="tb-btn ui-btn ui-btn-ghost"
+                className="tb-btn ui-btn ui-btn-ghost max-sm:!hidden"
               >
                 <Palette className="w-4 h-4" />
                 <span className="hidden md:inline">{currentThemeMeta.label}</span>

@@ -105,3 +105,16 @@ shear over the upright face. The handle:
   sixcaps, teko, archivoblack, bowlbyone, alfaslabone, delagothicone, rubikmonoone).
 - Coolvetica Rg (the ourplaylist line font) is **not** bundled (its licence does not allow it): it is
   used when the device has it or the user uploads their copy, with the bundled Onest as the fallback.
+
+## App interface fonts (UI only, never used inside rendered videos)
+
+Files in `ui/`, Latin subsets as served by Google Fonts, unmodified. Registered under their own
+family names (`Cadence UI Sans`, `Cadence UI Mono`, `Cadence UI Display`) so they can never
+replace a font a video style asks for.
+
+- `Geist-VF-latin.woff2` — Geist (variable 100–900), the interface sans. SIL Open Font License 1.1.
+  Source: https://github.com/vercel/geist-font
+- `GeistMono-VF-latin.woff2` — Geist Mono (variable 100–900), timecodes and numbers. SIL OFL 1.1.
+  Source: https://github.com/vercel/geist-font
+- `InstrumentSerif-Regular-latin.woff2`, `InstrumentSerif-Italic-latin.woff2` — Instrument Serif,
+  the display face for page titles. SIL OFL 1.1. Source: https://github.com/Instrument/instrument-serif

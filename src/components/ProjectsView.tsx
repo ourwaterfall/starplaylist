@@ -138,31 +138,32 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
   return (
     <main className="flex-1 overflow-y-auto studio-scroll">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-8">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[var(--border-subtle)]">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Library &amp; Live Audio Monitor</h1>
-            <p className="text-sm text-[var(--text-muted)] mt-1">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-7 sm:py-11 space-y-8 ui-fade">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-5 pb-7 border-b border-[var(--border-subtle)]">
+          <div className="space-y-2 min-w-0">
+            <span className="ui-eyebrow">Projects</span>
+            <h1 className="ui-page-title">Library &amp; <em>Live Audio</em> Monitor</h1>
+            <p className="ui-page-lead">
               All uploaded audio is saved for everyone to use. Watch the latest uploads live, filter your own files, and edit every song with your own auto-saved settings.
             </p>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <div className="relative flex-1 sm:flex-none min-w-0">
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3.5 z-10 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 aria-label="Search shared songs"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search shared songs"
-                className="h-9 pl-8 pr-3 w-56 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                className="ui-field !h-10 !pl-8 !rounded-full w-full sm:w-56 text-[13px]"
               />
             </div>
             <button
               type="button"
               onClick={onNewImport}
-              className="h-9 px-4 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap shrink-0"
+              className="ui-btn ui-btn-primary ui-btn-pill !h-10 shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               Upload audio

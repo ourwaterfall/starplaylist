@@ -207,8 +207,11 @@ export const RecentHistorySection: React.FC<RecentHistorySectionProps> = ({
       {tab === 'history' && <p className="text-[11px] text-[var(--text-muted)]">Songs move here {RECENT_DAYS} days after you upload them. Everything stays saved; open any to edit or export again.</p>}
 
       {shown.length === 0 ? (
-        <div className="py-10 text-center space-y-2 border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-surface)]">
-          <p className="text-sm font-medium">{query ? 'Nothing matches' : tab === 'recent' ? `Nothing uploaded in the last ${RECENT_DAYS} days` : 'No history yet'}</p>
+        <div className="ui-empty ui-card !rounded-2xl ui-edge-lit">
+          <span className="ui-empty-icon" aria-hidden="true">
+            {query ? <Search className="w-5 h-5" /> : tab === 'recent' ? <Clock className="w-5 h-5" /> : <History className="w-5 h-5" />}
+          </span>
+          <p className="text-sm font-semibold">{query ? 'Nothing matches' : tab === 'recent' ? `Nothing uploaded in the last ${RECENT_DAYS} days` : 'No history yet'}</p>
           <p className="text-xs text-[var(--text-muted)]">{query ? 'Try another title, artist or file name.' : tab === 'recent' ? 'Upload songs or videos and they show here for a week.' : `Projects older than ${RECENT_DAYS} days show here.`}</p>
         </div>
       ) : tab === 'recent' ? (
@@ -219,7 +222,7 @@ export const RecentHistorySection: React.FC<RecentHistorySectionProps> = ({
             const left = describeTimeLeft(proj, nowMs);
             const audioReady = proj.sourceType === 'demo' || storedMediaIds.has(proj.id) || Boolean(proj.mediaId);
             return (
-              <article key={proj.id} data-project={proj.id} className={`rounded-xl overflow-hidden border bg-[var(--bg-surface)] flex flex-col ${proj.id === activeProjectId ? 'border-[var(--accent)]' : 'border-[var(--border-subtle)]'}`}>
+              <article key={proj.id} data-project={proj.id} data-tilt className={`rounded-xl overflow-hidden border bg-[var(--bg-surface)] flex flex-col shadow-[var(--hl)] hover:shadow-[var(--shadow-md)] ${proj.id === activeProjectId ? 'border-[var(--accent)] shadow-[0_0_30px_-12px_var(--accent)]' : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'}`}>
                 <button type="button" onClick={() => onOpenProject(proj.id)} className="aspect-[16/7] w-full relative overflow-hidden text-left" style={{ backgroundColor: bg }} aria-label={`Open ${proj.title}`}>
                   <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center font-semibold text-2xl opacity-20 select-none pointer-events-none px-4 truncate uppercase" style={{ color: fg }}>
                     {proj.title}

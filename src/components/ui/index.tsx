@@ -1,41 +1,30 @@
 import React from 'react';
 
+export { AmbientField } from './AmbientField';
+
 export interface BrandMarkProps {
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 }
 
-const BRAND_SIZE_CLASSES: Record<NonNullable<BrandMarkProps['size']>, string> = {
-  sm: 'w-7 h-7 rounded-lg',
-  md: 'w-8 h-8 rounded-[10px]',
-  lg: 'w-12 h-12 rounded-2xl',
-};
-
-const BAR_SIZE_CLASSES: Record<NonNullable<BrandMarkProps['size']>, string> = {
-  sm: 'w-[2px]',
-  md: 'w-[2.5px]',
-  lg: 'w-[3px]',
+const BRAND_SIZE: Record<NonNullable<BrandMarkProps['size']>, React.CSSProperties | undefined> = {
+  sm: { width: '1.75rem', height: '1.75rem', borderRadius: '0.55rem' },
+  md: undefined,
+  lg: { width: '3.25rem', height: '3.25rem', borderRadius: '1rem' },
 };
 
 /**
- * Cadence studio brand mark — rhythmic equalizer bars inside an accent badge.
+ * Cadence brand mark: three rising "sound" bars cut into an ice prism (light-blue glass tile).
  */
-export const BrandMark: React.FC<BrandMarkProps> = ({ size = 'md', className = '' }) => {
-  const barW = BAR_SIZE_CLASSES[size];
-  const gap = size === 'lg' ? 'gap-[3px]' : 'gap-[2px]';
-  return (
-    <span
-      aria-hidden="true"
-      className={`inline-flex items-center justify-center shrink-0 bg-[linear-gradient(135deg,var(--accent),color-mix(in_srgb,var(--accent)_68%,#000))] text-[var(--accent-ink)] shadow-[0_6px_18px_color-mix(in_srgb,var(--accent)_32%,transparent)] ring-1 ring-white/15 ${BRAND_SIZE_CLASSES[size]} ${className}`}
-    >
-      <span className={`inline-flex items-center h-[52%] ${gap}`}>
-        <span className={`${barW} h-[48%] rounded-full bg-current opacity-85`} />
-        <span className={`${barW} h-[92%] rounded-full bg-current`} />
-        <span className={`${barW} h-[66%] rounded-full bg-current opacity-90`} />
-      </span>
-    </span>
-  );
-};
+export const BrandMark: React.FC<BrandMarkProps> = ({ size = 'md', className = '' }) => (
+  <span aria-hidden="true" className={`ui-brand-mark ${className}`} style={BRAND_SIZE[size]}>
+    <svg viewBox="0 0 24 24" width="58%" height="58%" fill="none">
+      <rect x="4.2" y="9" width="3" height="8" rx="1.5" fill="currentColor" opacity="0.72" />
+      <rect x="10.5" y="4.5" width="3" height="15" rx="1.5" fill="currentColor" />
+      <rect x="16.8" y="7" width="3" height="11.5" rx="1.5" fill="currentColor" opacity="0.86" />
+    </svg>
+  </span>
+);
 
 export interface PillNavItem<T extends string> {
   id: T;
@@ -52,20 +41,42 @@ export interface PillNavProps<T extends string> {
 }
 
 /**
- * Primary rounded pill navigation bar used in the Cadence studio header.
+ * Primary navigation: a dark well with a raised, ice-rimmed puck that slides to the current page
+ * (one element moved with transform + width, measured from the active button).
  */
-export function PillNav<T extends string>({
-  label,
-  value,
-  onChange,
-  items,
-  className = '',
-}: PillNavProps<T>) {
+export function PillNav<T extends string>({ label, value, onChange, items, className = '' }: PillNavProps<T>) {
+  const navRef = React.useRef<HTMLElement | null>(null);
+  const puckRef = React.useRef<HTMLSpanElement | null>(null);
+
+  const place = React.useCallback(() => {
+    const nav = navRef.current;
+    const puck = puckRef.current;
+    if (!nav || !puck) return;
+    const active = nav.querySelector<HTMLElement>('button[aria-current="page"]');
+    if (!active) {
+      puck.style.opacity = '0';
+      return;
+    }
+    puck.style.opacity = '1';
+    puck.style.width = `${active.offsetWidth}px`;
+    puck.style.transform = `translateX(${active.offsetLeft}px)`;
+  }, []);
+
+  React.useLayoutEffect(() => {
+    place();
+  }, [place, value, items.length]);
+
+  React.useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => place());
+    ro.observe(nav);
+    return () => ro.disconnect();
+  }, [place]);
+
   return (
-    <nav
-      aria-label={label}
-      className={`inline-flex items-center gap-0.5 p-1 rounded-full bg-[color-mix(in_srgb,var(--bg-surface)_88%,transparent)] border border-[var(--border-subtle)] ${className}`}
-    >
+    <nav ref={navRef} aria-label={label} className={`app-nav ${className}`}>
+      <span ref={puckRef} className="app-nav-puck" aria-hidden="true" />
       {items.map((item) => {
         const active = item.id === value;
         return (
@@ -75,11 +86,6 @@ export function PillNav<T extends string>({
             aria-current={active ? 'page' : undefined}
             aria-label={item.label}
             onClick={() => onChange(item.id)}
-            className={`inline-flex items-center justify-center gap-2 min-h-[34px] px-2.5 sm:px-3.5 rounded-full text-[13px] font-medium whitespace-nowrap transition-colors shrink-0 ${
-              active
-                ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.28)] ring-1 ring-[var(--border-strong)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[color-mix(in_srgb,var(--text-primary)_5%,transparent)]'
-            }`}
           >
             {item.icon}
             <span className="hidden sm:inline">{item.label}</span>
@@ -106,7 +112,7 @@ export interface SegmentedProps<T extends string> {
 }
 
 /**
- * Compact segmented control (e.g. aspect ratio picker in the studio toolbar).
+ * Segmented control (e.g. the aspect ratio picker): a recessed well with one sliding puck.
  */
 export function Segmented<T extends string>({
   label,
@@ -116,12 +122,15 @@ export function Segmented<T extends string>({
   className = '',
   itemClassName = '',
 }: SegmentedProps<T>) {
+  const index = Math.max(0, options.findIndex((o) => o.id === value));
   return (
     <div
       role="radiogroup"
       aria-label={label}
-      className={`inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] ${className}`}
+      className={`ui-seg ui-seg-ind ${className}`}
+      style={{ '--seg-n': options.length, '--seg-i': index } as React.CSSProperties}
     >
+      <span className="ui-seg-puck" aria-hidden="true" />
       {options.map((opt) => {
         const active = opt.id === value;
         return (
@@ -132,11 +141,7 @@ export function Segmented<T extends string>({
             aria-checked={active}
             aria-label={opt.ariaLabel}
             onClick={() => onChange(opt.id)}
-            className={`inline-flex items-center justify-center h-full px-3 rounded-[6px] text-xs font-medium transition-colors ${
-              active
-                ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)] ring-1 ring-[var(--border-strong)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            } ${itemClassName}`}
+            className={itemClassName}
           >
             {opt.label}
           </button>

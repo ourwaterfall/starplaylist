@@ -2,8 +2,13 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
+import { installSliderFill } from './utils/sliderFill';
+import { installTilt } from './utils/tilt';
 
 const root = createRoot(document.getElementById('root')!);
+// interface polish only (no app state): ice fill on range sliders, soft 3D tilt on [data-tilt] cards
+installSliderFill();
+installTilt();
 
 // Dev-only style library harness: `import.meta.env.MODE` is fixed at build time, so a normal
 // (production) build drops this branch and the harness entirely.

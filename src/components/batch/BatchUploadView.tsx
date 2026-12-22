@@ -131,10 +131,12 @@ const StyleChip: React.FC<{ id: LyricAnimationStyle; selected: boolean; onClick:
 
 /** Bottom sheet on phones, centred dialog on larger screens. */
 const Sheet: React.FC<{ title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; testId?: string }> = ({ title, onClose, children, footer, testId }) => (
-  <div role="dialog" aria-modal="true" aria-label={title} data-testid={testId} className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm">
-    <div className="w-full sm:max-w-xl max-h-[92dvh] flex flex-col rounded-t-2xl sm:rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] pb-[env(safe-area-inset-bottom)]">
+  <div role="dialog" aria-modal="true" aria-label={title} data-testid={testId} className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center">
+    <div aria-hidden="true" className="absolute inset-0 ui-scrim" />
+    <div className="ui-dialog ui-dialog-sheet relative w-full sm:max-w-xl max-h-[92dvh] flex flex-col max-sm:!rounded-b-none text-[var(--text-primary)] pb-[env(safe-area-inset-bottom)]">
+      <div className="ui-grabber sm:hidden" aria-hidden="true" />
       <div className="px-4 py-3 flex items-center justify-between border-b border-[var(--border-subtle)]">
-        <h2 className="text-sm font-semibold">{title}</h2>
+        <h2 className="font-display text-[22px] leading-tight">{title}</h2>
         <IconBtn label="Close" onClick={onClose}>
           <X className="w-4 h-4" />
         </IconBtn>
@@ -246,9 +248,10 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
       <div className="max-w-4xl mx-auto px-3 sm:px-6 py-4 sm:py-8 space-y-4 pb-36">
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Batch uploads</h1>
-            <p className="text-xs text-[var(--text-muted)] mt-1">
+          <div className="min-w-0 space-y-2">
+            <span className="ui-eyebrow">Many at once</span>
+            <h1 className="ui-page-title">Batch <em>uploads</em></h1>
+            <p className="ui-page-lead !text-[13px]">
               Add many songs or videos at once. The AI syncs several side by side; each becomes its own project in Recent.
             </p>
           </div>
@@ -415,7 +418,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
                     if (el) el.indeterminate = selItems.length > 0 && !allSelected;
                   }}
                   onChange={() => setSelected(allSelected ? new Set() : new Set(items.map((i) => i.id)))}
-                  className="w-4 h-4 accent-[var(--accent)]"
+                  className="ui-check"
                   aria-label="Select all"
                 />
                 Select all ({items.length})
@@ -561,7 +564,7 @@ const BatchItemCard: React.FC<{
       className={`rounded-2xl border bg-[var(--bg-surface)] transition-colors ${selected ? 'border-[var(--accent)]' : 'border-[var(--border-subtle)]'}`}
     >
       <div className="p-2.5 sm:p-3 flex gap-2.5 items-start">
-        <input type="checkbox" checked={selected} onChange={onToggle} aria-label={`Select ${it.fileName}`} className="mt-3 w-4 h-4 shrink-0 accent-[var(--accent)]" />
+        <input type="checkbox" checked={selected} onChange={onToggle} aria-label={`Select ${it.fileName}`} className="ui-check mt-3" />
         <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-lg overflow-hidden shrink-0 bg-[var(--bg-input)] flex items-center justify-center border border-[var(--border-subtle)]">
           {it.thumb ? <img src={it.thumb} alt="" className="w-full h-full object-cover" /> : it.kind === 'video' ? <Film className="w-5 h-5 text-[var(--text-muted)]" /> : <FileAudio className="w-5 h-5 text-[var(--text-muted)]" />}
         </div>
@@ -939,7 +942,7 @@ const CopySettingsSheet: React.FC<{
                     return next;
                   })
                 }
-                className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
+                className="ui-check mt-0.5"
               />
               <span className="min-w-0">
                 <span className="block text-xs font-semibold">{g.label}</span>
