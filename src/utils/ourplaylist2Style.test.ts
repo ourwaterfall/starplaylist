@@ -297,7 +297,7 @@ test('dark strobe: old saved single-flash settings migrate to a strobe burst, ke
   assert.equal(cur.blackWhere, 'continuous');
 });
 
-test('a long sung line cut into display chunks counts once: its chunks are all normal or all big', async () => {
+test('a long sung line cut into display chunks: each chunk is its own screen, so normal and big still strictly alternate', async () => {
   const { splitDisplayLyrics } = await import('./displayLines');
   const mk = (text: string, t0: number): LyricLine => {
     const ws = text.split(' ');
@@ -311,12 +311,9 @@ test('a long sung line cut into display chunks counts once: its chunks are all n
   ]);
   assert.ok(shown.length > 4, 'the long lines were cut into chunks');
   const plan = buildOp2Plan(shown, ourplaylist2Settings(null), 20);
-  const bySource = plan.lines.map((l) => [l.words.join(' '), l.big] as const);
-  const second = bySource.filter(([t]) => /you|are|favourite|dream|again/.test(t));
-  assert.ok(second.length >= 2 && second.every(([, b]) => b), `every chunk of the 2nd sung line is big: ${JSON.stringify(bySource)}`);
-  assert.ok(bySource.filter(([t]) => /late|tonight|windows/.test(t)).every(([, b]) => !b));
-  assert.equal(bySource.find(([t]) => t === 'stay')?.[1], false);
-  assert.equal(bySource.find(([t]) => t.startsWith('under'))?.[1], true);
+  assertStrictAlternation(plan, 'chunked lines');
+  // the user's bug: the 8-word first line was two normal screens in a row before the first big one
+  assert.deepEqual(plan.lines.slice(0, 2).map((l) => l.big), [false, true], 'its second chunk is the big screen');
 });
 
 test('palettes v9: the user\'s reference palettes exactly, 30+ muted editorial combos, readable, no look-alikes; every removed id maps to a new combo', () => {
@@ -489,4 +486,89 @@ test('fill timing follows the sung end, not the display hold (held words keep su
   assert.equal(plan.lines[0].wordTimes[0].sungEnd, 0.4);
   const raw0 = buildOp2Plan(raw, ourplaylist2Settings(null), 30);
   assert.equal(raw0.lines[1].wordTimes[0].sungEnd, raw0.lines[1].wordTimes[0].end, 'unheld words: sungEnd = end');
+});
+
+// ---- strict alternation (2026-12-22: "normal words then big words then normal words") ----------
+
+function assertStrictAlternation(plan: { lines: Array<{ big: boolean; words: string[] }> }, label: string): void {
+  plan.lines.forEach((l, i) => assert.equal(l.big, i % 2 === 1, `${label}: screen ${i} "${l.words.join(' ')}" should be ${i % 2 ? 'BIG' : 'normal'} (${plan.lines.map((x) => (x.big ? 'B' : 'n')).join('')})`));
+  for (let i = 1; i < plan.lines.length; i++) assert.notEqual(plan.lines[i].big, plan.lines[i - 1].big, `${label}: two ${plan.lines[i].big ? 'big' : 'normal'} screens in a row at ${i}`);
+}
+
+/** The screens a viewer sees over time (one entry per change of the line on screen). */
+function screensOverTime(plan: ReturnType<typeof buildOp2Plan>, from: number, to: number): boolean[] {
+  const seen: boolean[] = [];
+  let last: number | null = null;
+  for (let t = from; t <= to; t += 1 / 30) {
+    const l = op2LineAt(plan, t);
+    if (!l || l.index === last) continue;
+    last = l.index;
+    seen.push(l.big);
+  }
+  return seen;
+}
+
+test('strict alternation by default on every sample lyric set the app would show (after its 6-word display split)', async () => {
+  const { splitDisplayLyrics } = await import('./displayLines');
+  const sets = await import('../../scripts/style-frames/lyrics');
+  const s = ourplaylist2Settings(null);
+  assert.equal(s.bigRule, 'alternate');
+  assert.equal(s.bigEvery, 2);
+  const named = Object.entries(sets).filter(([k, v]) => k.endsWith('_LYRICS') && Array.isArray(v)) as Array<[string, LyricLine[]]>;
+  assert.ok(named.length >= 10, 'found the sample sets');
+  for (const [name, lyr] of named) {
+    const shown = splitDisplayLyrics(lyr);
+    const plan = buildOp2Plan(shown, s, 30);
+    assert.ok(plan.lines.length >= 1, name);
+    assertStrictAlternation(plan, name);
+    const seq = screensOverTime(plan, 0, 30);
+    for (let i = 1; i < seq.length; i++) assert.notEqual(seq[i], seq[i - 1], `${name}: on screen over time ${seq.map((b) => (b ? 'B' : 'n')).join('')}`);
+    if (seq.length) assert.equal(seq[0], false, `${name}: the song opens on a normal screen`);
+  }
+});
+
+test('strict alternation edge cases: one-word lines, very short lines, instrumental gaps, empty lines, first and last line', async () => {
+  const { splitDisplayLyrics } = await import('./displayLines');
+  const s = ourplaylist2Settings(null);
+  // single-word first line, a long gap (instrumental) mid-song, very short lines, empty / whitespace lines
+  const lyr: LyricLine[] = [
+    timed('oh', [0.5], 1.0),
+    timed('yeah', [1.05], 1.3),
+    timed('go', [1.35], 1.5),
+    { id: 'empty', text: '   ', start: 1.6, end: 2.0, words: [] } as unknown as LyricLine,
+    timed('we were dancing all night long until the morning came', [2.0, 2.3, 2.6, 2.9, 3.2, 3.5, 3.8, 4.1, 4.4, 4.7], 5.2),
+    // 20 s instrumental
+    timed('back', [25.0], 26.0),
+    timed('and it never ends', [26.1, 26.4, 26.7, 27.0], 27.6),
+    { id: 'blank-words', text: '', start: 27.7, end: 28.0, words: [{ text: ' ', start: 27.7, end: 28 }] } as unknown as LyricLine,
+    timed('hey', [28.1], 29.0),
+    timed('i go out every night and i come back home before the sun', [29.1, 29.3, 29.5, 29.7, 29.9, 30.1, 30.3, 30.5, 30.7, 30.9, 31.1, 31.3, 31.5], 32.5),
+  ];
+  const plan = buildOp2Plan(splitDisplayLyrics(lyr), s, 40);
+  assertStrictAlternation(plan, 'edge cases');
+  assert.equal(plan.lines[0].big, false, 'the first line of the song is normal, even a single word');
+  assert.equal(plan.lines[0].words.join(' '), 'oh');
+  assert.ok(plan.lines.every((l) => l.words.length > 0), 'empty lines are never a screen');
+  const back = plan.lines.find((l) => l.words[0] === 'back');
+  assert.ok(back, 'line after the instrumental gap is shown');
+  const seq = screensOverTime(plan, 0, 40);
+  for (let i = 1; i < seq.length; i++) assert.notEqual(seq[i], seq[i - 1], `over time: ${seq.map((b) => (b ? 'B' : 'n')).join('')}`);
+  // the last line keeps its turn (whichever it is) and stays up to the end
+  const last = plan.lines[plan.lines.length - 1];
+  assert.equal(last.big, (plan.lines.length - 1) % 2 === 1);
+  // a single-line song: one normal screen; two lines: normal then big
+  assert.deepEqual(buildOp2Plan([timed('solo', [0], 1)], s, 5).lines.map((l) => l.big), [false]);
+  assert.deepEqual(buildOp2Plan([timed('one', [0], 1), timed('two', [1.1], 2)], s, 5).lines.map((l) => l.big), [false, true]);
+  // big screens still show one word at a time from the lyric flow
+  const bigLine = plan.lines.find((l) => l.big && l.words.length > 1)!;
+  assert.ok(bigLine);
+  assert.equal(op2Visible(bigLine, bigLine.steps[bigLine.steps.length - 1].t + 0.01).text.split(' ').length, 1);
+});
+
+test('the "Big on every" setting is kept: every 3rd screen, and the short rule still applies', () => {
+  const lyr = [0, 1, 2, 3, 4, 5].map((i) => timed(`line number ${i}`, [i * 2, i * 2 + 0.3, i * 2 + 0.6], i * 2 + 1.5));
+  const every3 = buildOp2Plan(lyr, ourplaylist2Settings({ ourplaylist2: { bigEvery: 3 } } as never), 20);
+  assert.deepEqual(every3.lines.map((l) => l.big), [false, false, true, false, false, true]);
+  const none = buildOp2Plan(lyr, ourplaylist2Settings({ ourplaylist2: { bigRule: 'none' } } as never), 20);
+  assert.ok(none.lines.every((l) => !l.big));
 });
