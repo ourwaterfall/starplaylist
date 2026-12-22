@@ -6,7 +6,8 @@
  *
  *   - LRCLIB (https://lrclib.net, free, no key): the track's duration must be within ±4 s of the
  *     uploaded audio AND the words transcribed from the audio must appear, in order, in its lyrics
- *     (≥ 50 % of the snippet's words).
+ *     (≥ 50 % of the snippet's words). A sped-up / slowed edit or a clip (length off by more than
+ *     4 s) is accepted only on much stronger word evidence (≥ 75 % of at least 10 words).
  *   - lyrics.ovh (free, no key) is a text-only fallback and must pass the same in-order overlap check
  *     (with a longer snippet, since it has no duration to check).
  *
@@ -61,6 +62,8 @@ export interface CandidateCheck {
   durationDelta: number | null;
   /** 0..1 share of the snippet's words found in order in the candidate's lyrics. */
   overlap: number;
+  /** Accepted as an edit of the song (sped up / slowed / a clip): its length differs, its words match. */
+  edit?: boolean;
 }
 
 export interface VerifiedSong {
@@ -73,6 +76,8 @@ export interface VerifiedSong {
   origin: SongCandidateOrigin;
   overlap: number;
   durationDelta: number | null;
+  /** The upload is an edit of this song (sped up / slowed / a clip): its synced times need fitting. */
+  edit?: boolean;
   lrclib: LrclibRecord | null;
   /** Authoritative lyric text (LRCLIB plainLyrics, or the LRC text without times, or lyrics.ovh). */
   plainLyrics: string;
@@ -99,6 +104,17 @@ export type FetchFn = (url: string, init?: { headers?: Record<string, string>; s
 /* --------------------------------------- Constants --------------------------------------- */
 
 export const DURATION_TOLERANCE_SEC = 4;
+/**
+ * Sped-up / slowed / nightcore edits and short clips of a song are much shorter or longer than the
+ * original, so the ±4 s check alone threw their real lyrics away and left only a transcription of
+ * pitched vocals. Such an edit is accepted when the words match strongly and the length fits an
+ * edit: anything shorter (a clip, a sped-up version) or up to this much longer (a slowed version).
+ */
+export const EDIT_MAX_SLOWDOWN = 1 / 0.7;
+/** Lyric evidence an edit needs instead of a matching length (in-order share of the snippet). */
+export const EDIT_OVERLAP_THRESHOLD = 0.75;
+/** ...measured on at least this many transcribed words. */
+export const EDIT_MIN_SNIPPET_WORDS = 10;
 export const SNIPPET_OVERLAP_THRESHOLD = 0.5;
 /** Fewer transcribed words than this cannot verify anything (instrumental / failed transcription). */
 export const MIN_SNIPPET_WORDS = 5;
@@ -253,7 +269,12 @@ export function checkLrclibCandidate(
   if (lyricWords(params.snippet).length < MIN_SNIPPET_WORDS) return { ok: false, reason: 'no_snippet', durationDelta, overlap: 0 };
   if (durationDelta === null) return { ok: false, reason: 'no_duration', durationDelta, overlap: 0 };
   const overlap = inOrderOverlap(params.snippet, lyrics);
-  if (durationDelta > DURATION_TOLERANCE_SEC) return { ok: false, reason: 'duration_mismatch', durationDelta, overlap };
+  if (durationDelta > DURATION_TOLERANCE_SEC) {
+    const fitsEdit = params.audioDurationSec <= duration * EDIT_MAX_SLOWDOWN;
+    const strong = overlap >= EDIT_OVERLAP_THRESHOLD && lyricWords(params.snippet).length >= EDIT_MIN_SNIPPET_WORDS;
+    if (fitsEdit && strong) return { ok: true, durationDelta, overlap, edit: true };
+    return { ok: false, reason: 'duration_mismatch', durationDelta, overlap };
+  }
   if (overlap < SNIPPET_OVERLAP_THRESHOLD) return { ok: false, reason: 'lyrics_mismatch', durationDelta, overlap };
   return { ok: true, durationDelta, overlap };
 }
@@ -552,10 +573,15 @@ export async function verifyRealSong(params: {
           firstReject = firstReject || check.reason;
           continue;
         }
+        // A version of the same length beats an edit match; then synced lyrics; then the better overlap.
+        const exact = !check.edit;
+        const bestExact = best ? !best.check.edit : false;
         const better =
           !best ||
-          Number(Boolean(rec.syncedLyrics)) > Number(Boolean(best.rec.syncedLyrics)) ||
-          (Boolean(rec.syncedLyrics) === Boolean(best.rec.syncedLyrics) && check.overlap > best.check.overlap);
+          (exact && !bestExact) ||
+          (exact === bestExact &&
+            (Number(Boolean(rec.syncedLyrics)) > Number(Boolean(best.rec.syncedLyrics)) ||
+              (Boolean(rec.syncedLyrics) === Boolean(best.rec.syncedLyrics) && check.overlap > best.check.overlap)));
         if (better) best = { rec, check };
       }
       if (best) {
@@ -569,6 +595,7 @@ export async function verifyRealSong(params: {
           origin: g.origin,
           overlap: best.check.overlap,
           durationDelta: best.check.durationDelta,
+          ...(best.check.edit ? { edit: true } : {}),
           lrclib: rec,
           plainLyrics: lrclibLyricsText(rec),
           syncedLyrics: rec.syncedLyrics || null,

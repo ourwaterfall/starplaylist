@@ -95,12 +95,14 @@ test('verified match: grounded suggestion confirmed by LRCLIB (duration ±4 s + 
   assert.ok(calls.some((u) => u.includes('/api/get?') && u.includes('duration=203')));
 });
 
-test('duration mismatch: right lyrics but wrong length (e.g. a different edit) is rejected', async () => {
+test('duration mismatch without strong word evidence is rejected', async () => {
+  // Only 6 heard words: too little to accept a version whose length does not match.
+  const shortSnippet = 'walking down the empty boulevard tonight';
   const fetchFn = mockFetch({ 'lrclib.net/api/search': [{ ...REAL, duration: 240 }] });
   const v = await verifyRealSong({
     fetchFn,
     audioDurationSec: 201,
-    transcript: TRANSCRIPT,
+    transcript: shortSnippet,
     suggestions: [{ title: 'Borrowed Light', artist: 'Real Artist', confidence: 0.9, origin: 'grounded-audio' }],
     useLyricsOvh: false,
   });
@@ -108,10 +110,54 @@ test('duration mismatch: right lyrics but wrong length (e.g. a different edit) i
   if (v.status === 'not_identified') assert.equal(v.rejected[0].reason, 'duration_mismatch');
   assert.equal(describeVerification(v), 'Not identified – transcribed from audio');
 
-  const check = checkLrclibCandidate({ ...REAL, duration: 205.5 }, { audioDurationSec: 201, snippet: TRANSCRIPT });
+  const check = checkLrclibCandidate({ ...REAL, duration: 205.5 }, { audioDurationSec: 201, snippet: shortSnippet });
   assert.equal(check.ok, false);
   assert.equal(check.reason, 'duration_mismatch');
   assert.equal(checkLrclibCandidate({ ...REAL, duration: 204.9 }, { audioDurationSec: 201, snippet: TRANSCRIPT }).ok, true);
+
+  // Strong words but the audio is far longer than any slowed edit of the song: rejected.
+  const tooLong = checkLrclibCandidate({ ...REAL, duration: 120 }, { audioDurationSec: 201, snippet: TRANSCRIPT });
+  assert.equal(tooLong.ok, false);
+  assert.equal(tooLong.reason, 'duration_mismatch');
+
+  // Strong words, wrong song: still rejected (the words decide, not the length).
+  const other = checkLrclibCandidate({ ...REAL, plainLyrics: OTHER_LYRICS, syncedLyrics: null, duration: 160 }, { audioDurationSec: 201 * 0.8, snippet: TRANSCRIPT });
+  assert.equal(other.ok, false);
+});
+
+test('sped-up, slowed and clipped edits keep the real song when the words clearly match', async () => {
+  // A 1.25x sped-up / nightcore edit of the 201 s song (161 s), and a 40 s clip of it.
+  for (const audioDurationSec of [201 / 1.25, 40, 201 / 0.8]) {
+    const check = checkLrclibCandidate(REAL, { audioDurationSec, snippet: TRANSCRIPT });
+    assert.equal(check.ok, true, `edit of ${audioDurationSec.toFixed(1)} s`);
+    assert.equal(check.edit, true);
+  }
+  const v = await verifyRealSong({
+    fetchFn: mockFetch({ 'lrclib.net/api/search': [REAL] }),
+    audioDurationSec: 201 / 1.25,
+    transcript: TRANSCRIPT,
+    suggestions: [{ title: 'Borrowed Light', artist: 'Real Artist', confidence: 0.9, origin: 'grounded-audio' }],
+    useLyricsOvh: false,
+  });
+  assert.equal(v.status, 'verified');
+  if (v.status !== 'verified') return;
+  assert.equal(v.edit, true);
+  assert.equal(v.plainLyrics, REAL_LYRICS);
+  assert.ok(v.syncedLyrics, 'the synced lyrics come along (the sync step fits them to the edit\'s speed)');
+
+  // A version of the same length is preferred over an edit match.
+  const both = await verifyRealSong({
+    fetchFn: mockFetch({ 'lrclib.net/api/search': [{ ...REAL, id: 1, duration: 300 }, { ...REAL, id: 2, duration: 201, syncedLyrics: null }] }),
+    audioDurationSec: 201,
+    transcript: TRANSCRIPT,
+    suggestions: [{ title: 'Borrowed Light', artist: 'Real Artist', confidence: 0.9, origin: 'grounded-audio' }],
+    useLyricsOvh: false,
+  });
+  assert.equal(both.status, 'verified');
+  if (both.status === 'verified') {
+    assert.equal(both.lrclib?.id, 2);
+    assert.equal(both.edit, undefined);
+  }
 });
 
 test('hallucinated title: a made-up song that LRCLIB does not have, or whose lyrics differ, is rejected', async () => {

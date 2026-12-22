@@ -258,6 +258,8 @@ interface LyricsInspectorProps {
   onSplitLine: (id: string) => void;
   onMergeWithNext: (id: string) => void;
   onShiftAll: (deltaSec: number) => void;
+  /** Stretch (factor > 1) or squeeze every time around the first line: fixes drift across the song. */
+  onStretchAll?: (factor: number) => void;
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
   /** Switch video style: saves this style's settings, loads the target style's own settings. */
   onSwitchStyle: (id: LyricAnimationStyle) => void;
@@ -333,6 +335,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onSplitLine,
   onMergeWithNext,
   onShiftAll,
+  onStretchAll,
   onUpdateStyle,
   onSwitchStyle,
   onResetStyle,
@@ -3793,7 +3796,48 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </button>
                   <span>Later (+1s)</span>
                 </div>
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Nudge the sync offset">
+                  {[-50, -10, 10, 50].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => onUpdateMeta({ timingOffsetMs: clamp((project.timingOffsetMs || 0) + d, -1000, 1000) })}
+                      className="min-h-9 px-3 rounded-full border border-[var(--border-subtle)] text-[11px] font-mono-time text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                      title={d < 0 ? `Show lyrics ${-d} ms earlier` : `Show lyrics ${d} ms later`}
+                    >
+                      {d > 0 ? `+${d}` : d} ms
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] leading-snug text-[var(--text-muted)]">Lyrics a little early or late everywhere (e.g. Bluetooth headphones)? Nudge the offset. It applies to the preview and the exported video.</p>
               </div>
+
+              {onStretchAll && project.lyrics.length > 1 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-[var(--text-secondary)]">Fix drift</div>
+                  <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+                    In time at the start but more and more off later in the song? The first line stays put and everything after it moves a little more the later it is. One undo step each.
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onStretchAll(0.99)}
+                      className="min-h-9 px-2 rounded-xl border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                      title="Lyrics fall behind the vocals later in the song: pull them earlier (1%)"
+                    >
+                      Later lyrics too late → pull in 1%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onStretchAll(1.01)}
+                      className="min-h-9 px-2 rounded-xl border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                      title="Lyrics run ahead of the vocals later in the song: push them later (1%)"
+                    >
+                      Later lyrics too early → push out 1%
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2">

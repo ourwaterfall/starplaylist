@@ -55,6 +55,7 @@ import {
   restoreProjectLyricsIfMissing,
   sanitizeLoadedLyricLines,
   shiftAllLines,
+  stretchAllLines,
   splitLyricLine,
 } from './utils/lyrics';
 import {
@@ -2074,6 +2075,18 @@ export default function App() {
     [activeProject, pushHistory, updateActiveProject]
   );
 
+  const handleStretchAll = useCallback(
+    (factor: number) => {
+      if (!activeProject) return;
+      pushHistory();
+      updateActiveProject((p) => ({
+        ...p,
+        lyrics: stretchAllLines(p.lyrics, factor, p.durationSec),
+      }));
+    },
+    [activeProject, pushHistory, updateActiveProject]
+  );
+
   const prefSyncTimerRef = useRef<number | null>(null);
   const pendingStylePatchRef = useRef<Partial<LyricStyleConfig>>({});
 
@@ -3205,7 +3218,11 @@ export default function App() {
           // Words: the verified song's real lyrics when found; otherwise the agent's own transcript
           // (already web-checked for misheard words) instead of transcribing twice.
           const wording = confirmed && verifiedText ? verifiedText : found.transcript;
-          if (wording) form.append('existingLyrics', wording.slice(0, 15000));
+          if (wording) {
+            form.append('existingLyrics', wording.slice(0, 15000));
+            // The agent's own transcript can cover only part of the song: the server still listens to all of it.
+            form.append('lyricsSource', confirmed && verifiedText ? 'verified' : 'draft');
+          }
           // Never let the sync step adopt a song name nobody verified.
           form.append('verifiedOnly', 'true');
           if (audio.energyHints) form.append('energyHints', audio.energyHints);
@@ -3713,6 +3730,7 @@ export default function App() {
         onSplitLine={handleSplitLine}
         onMergeWithNext={handleMergeWithNext}
         onShiftAll={handleShiftAll}
+        onStretchAll={handleStretchAll}
         onUpdateStyle={handleUpdateStyle}
         onSwitchStyle={handleSwitchStyle}
         onResetStyle={handleResetStyle}

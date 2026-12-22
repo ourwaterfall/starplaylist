@@ -18,6 +18,7 @@ import {
   type IndexedWordTime,
 } from './src/utils/syncCore.ts';
 import { parseWavHeader, sliceWav } from './src/utils/wavSlice.ts';
+import { buildAlignmentPromptLines, readLyricsKind, verbatimTranscribePrompt, type LyricsReferenceKind } from './src/utils/lyricPrompts.ts';
 import { createPool } from './src/server/presetDb.ts';
 import { createPresetRoutes } from './src/server/presetRoutes.ts';
 import { mergeWindowTimes, planLineWindows, validateWindowAnswer, type WindowLine } from './src/utils/lineWindowRefine.ts';
@@ -100,7 +101,7 @@ const audioAi = new GoogleGenAI({
     headers: {
       'User-Agent': 'aistudio-build',
     },
-    timeout: 18_000,
+    timeout: 30_000,
     retryOptions: {
       attempts: 1,
     },
@@ -111,6 +112,10 @@ const audioAi = new GoogleGenAI({
 // 404/429/500/503/timeout, then Gemini 3.8 Flash as the last resort. Stage 1 transcribe only tries gemini-3.5-transcribe so any timeout
 // skips straight to direct multimodal listening with HELIUM_MODELS.
 const HELIUM_MODELS = buildModelChain('gemini-helium');
+// Stage 1 verbatim transcription of a whole song regularly needs more than the old 12-14 s, and when
+// it timed out the aligner had to transcribe and time at once (the least accurate path). Both lyrics
+// routes keep the connection alive meanwhile (SSE heartbeat / one request), so it gets 25 s.
+const STAGE1_TRANSCRIBE_MS = 25_000;
 const TRANSCRIBE_MODELS = ['gemini-3.5-transcribe'];
 
 const upload = multer({
@@ -1078,65 +1083,6 @@ function extractSourcesAndQueriesFromStep(
   }
 }
 
-function buildAlignmentPromptLines(params: {
-  durationSec: number;
-  fileName: string;
-  titleHint: string;
-  artistHint: string;
-  languageHint: string;
-  energySummaryText: string;
-  verbatimTranscript: string;
-  webVerifiedNotes?: string;
-  officialLyrics?: string;
-  videoReferenceUsed?: boolean;
-}): string[] {
-  const {
-    durationSec,
-    fileName,
-    titleHint,
-    artistHint,
-    languageHint,
-    energySummaryText,
-    verbatimTranscript,
-    webVerifiedNotes,
-    officialLyrics,
-    videoReferenceUsed,
-  } = params;
-
-  return [
-    `Analyze the attached audio carefully. Exact audio duration is ${durationSec.toFixed(2)} seconds.`,
-    `Original file name: "${fileName}".`,
-    titleHint ? `User title hint: "${titleHint}".` : '',
-    artistHint ? `User artist hint: "${artistHint}".` : '',
-    languageHint ? `Language hint: "${languageHint}".` : '',
-    energySummaryText,
-    webVerifiedNotes
-      ? `\nWeb-verified song identity & official lyric reference:\n"""\n${webVerifiedNotes.slice(0, 6500)}\n"""\nUse this reference to confirm exact spelling, slang, song title, artist, album, and BPM — ONLY include lines actually sung in THIS audio clip in the exact order heard.`
-      : '',
-    officialLyrics
-      ? `\nOfficial lyrics from LRCLIB (human-made; spellings to prefer, but only lines actually sung in THIS clip, in the order heard; a line sung twice in the clip is written twice; its timestamps, if any, are for the ORIGINAL recording and must not be copied):\n"""\n${officialLyrics.slice(0, 6000)}\n"""`
-      : '',
-    verbatimTranscript
-      ? videoReferenceUsed
-        ? `\nOn-screen lyrics automatically read from the imported video (high-accuracy wording reference):\n"""\n${verbatimTranscript}\n"""\nUse these on-screen video lyrics as your primary wording and spelling reference, while listening closely to the vocals to fix any minor OCR typos, restore any repeated/skipped/ad-lib lines actually sung in the audio, and lock EVERY word precisely to the sung audio timestamps.`
-        : `\nVerbatim vocal transcript from this exact audio:\n"""\n${verbatimTranscript}\n"""\nReconcile minor mishearings against the web-verified lyrics if provided, while strictly honoring every sung word, ad-lib, repeated hook, or skipped verse in the audio.`
-      : '\nListen closely to transcribe every sung lyric line accurately, including repeated choruses, ad-libs, contractions, and vocal hooks.',
-    '\nTiming rules (karaoke grade — every number is checked against the waveform):',
-    `1. All times are SECONDS measured from the first sample of THIS audio file (not the original full song), with millisecond precision (3 decimals, e.g. 12.345), strictly between 0.000 and ${durationSec.toFixed(3)}.`,
-    '2. Detect real instrumental intros, drops and outros — never start lyrics at 0.000 unless singing literally begins at 0.000.',
-    '3. Line `start` = the moment the first consonant/vowel of the line is heard (use the vocal-band phrase windows and onset markers as hints). Line `end` = when its last syllable stops sounding.',
-    '4. Lines never overlap: line[i].start >= line[i-1].end. Times always increase.',
-    '5. Break long sung lines into natural rhythmic phrases (2–7 words).',
-    '6. `words` must list every whitespace-separated token of `text`, same order and spelling, one entry each. Time each word where it is actually sung: fast rap syllables, breaths, pauses, syncopation and held notes must show. NEVER space words evenly or derive them from the tempo.',
-    '7. Held / sustained notes ("OOOHHH", "MEEE"): the word ends when the note stops, not when the next word starts.',
-    '8. Backing vocals / ad-libs go in [brackets] inside the line where they are heard; repeated hooks are written out each time they are sung.',
-    '9. Re-anchor on every phrase: no drift later or earlier across verses and choruses.',
-    '10. Identify the actual song title and artist if confidently recognized (`isIdentified: true` only when certain).',
-    '11. COMPLETENESS: every sung word appears exactly once in order, including short words (a, I, to, the, so, and), contractions, repeated lines and repeated choruses (write each repeat out again, never merge or skip a repeat because it was already written above), and lines that start or end at the clip edges. Before answering, listen through once more and add anything you left out.',
-    '12. TEMPO: this upload may be sped up, slowed, pitched or edited and may start mid-song. NEVER use timings you remember from the original recording or from any lyrics site; measure every time from THIS audio. Report the speed you hear in `playbackSpeed`.',
-  ].filter(Boolean);
-}
-
 /**
  * verifiedOnly mode: the aligner's own guess at the song's title/artist is not verified, so it is
  * removed unless it is the verified (or user-typed) name the client sent.
@@ -1458,6 +1404,8 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     const artistHint = String(req.body.artistHint || '').trim().slice(0, 120) || (verifiedOnly ? '' : fileHints.artist);
     const existingLyrics = String(req.body.existingLyrics || '').trim().slice(0, 15000);
     const videoReferenceUsed = String(req.body.videoReferenceUsed || '') === 'true';
+    const lyricsKind = readLyricsKind(req.body.lyricsSource, Boolean(existingLyrics), videoReferenceUsed);
+    const draftOnly = lyricsKind === 'draft';
     const rawEnergyHints = String(req.body.energyHints || '').trim().slice(0, 64000);
     const energySummaryText = buildEnergySummaryText(rawEnergyHints, durationSec);
     const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
@@ -1475,13 +1423,14 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
 
     // Stage 1: High-accuracy verbatim transcript pass with gemini-3.5-transcribe (v1beta)
     let verbatimTranscript = existingLyrics;
-    let stageUsed = existingLyrics
+    let transcriptKind: LyricsReferenceKind = lyricsKind;
+    let stageUsed = existingLyrics && !draftOnly
       ? videoReferenceUsed
         ? 'video_lyrics_ref_plus_alignment'
         : 'user_lyrics_plus_alignment'
       : 'gemini_helium_direct';
 
-    if (!verbatimTranscript) {
+    if (!verbatimTranscript || draftOnly) {
       try {
         const transcribeInteraction = await runTimed(
           withModelFallback(TRANSCRIBE_MODELS, (model) => audioAi.interactions.create({
@@ -1494,20 +1443,18 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
               },
               {
                 type: 'text',
-                text:
-                  'Transcribe all sung lyrics from this song verbatim with clean line breaks matching sung phrases. ' +
-                  'Ignore purely instrumental sections unless vocals are present. Preserve repeated choruses accurately.' +
-                  (languageHint ? ` Primary language hint: ${languageHint}.` : ''),
+                text: verbatimTranscribePrompt(languageHint),
               },
             ],
             store: false,
           }), 'Transcribe'),
-          14000,
+          STAGE1_TRANSCRIBE_MS,
           null
         );
         const text = transcribeInteraction?.output_text?.trim();
         if (text && text.length > 0) {
           verbatimTranscript = text;
+          transcriptKind = 'transcript';
           stageUsed = 'two_stage_transcribe_plus_alignment';
         }
       } catch (transcribeErr) {
@@ -1527,6 +1474,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       languageHint,
       energySummaryText,
       verbatimTranscript,
+      referenceKind: transcriptKind,
       officialLyrics: earlyLrclib?.plainLyrics || undefined,
       videoReferenceUsed,
     });
@@ -1627,6 +1575,9 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
   const artistHint = String(req.body.artistHint || '').trim().slice(0, 120) || (verifiedOnly ? '' : fileHints.artist);
   const existingLyrics = String(req.body.existingLyrics || '').trim().slice(0, 15000);
   const videoReferenceUsed = String(req.body.videoReferenceUsed || '') === 'true';
+  const lyricsKind = readLyricsKind(req.body.lyricsSource, Boolean(existingLyrics), videoReferenceUsed);
+  // A draft (the find-song agent's own transcript) can be partial: transcribe this audio anyway.
+  const draftOnly = lyricsKind === 'draft';
   const rawEnergyHints = String(req.body.energyHints || '').trim().slice(0, 64000);
   const energySummaryText = buildEnergySummaryText(rawEnergyHints, durationSec);
   const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
@@ -1719,19 +1670,22 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
 
     // Stage 1: Verbatim vocal transcription with free-tier gemini-3.5-transcribe (v1beta)
     let verbatimTranscript = existingLyrics;
-    let stageUsed = existingLyrics
+    let transcriptKind: LyricsReferenceKind = lyricsKind;
+    let stageUsed = existingLyrics && !draftOnly
       ? videoReferenceUsed
         ? 'video_lyrics_ref_agent_alignment'
         : 'user_lyrics_agent_alignment'
       : 'helium_agent_direct';
 
-    if (existingLyrics) {
+    if (existingLyrics && !draftOnly) {
       sendEvent('stage', {
         step: 'transcribe',
         status: 'done',
         label: videoReferenceUsed
           ? 'Using on-screen video lyrics as reference'
-          : 'Using your provided lyrics as reference',
+          : lyricsKind === 'verified'
+            ? "Using the song's verified lyrics as reference"
+            : 'Using your provided lyrics as reference',
         progress: 40,
       });
     } else {
@@ -1754,20 +1708,18 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
             },
             {
               type: 'text',
-              text:
-                'Transcribe all sung lyrics from this song verbatim with clean line breaks matching sung phrases. ' +
-                'Ignore purely instrumental sections unless vocals are present. Preserve repeated choruses accurately.' +
-                (languageHint ? ` Primary language hint: ${languageHint}.` : ''),
+              text: verbatimTranscribePrompt(languageHint),
             },
           ],
           store: false,
           }), 'Stream transcribe'),
-          12000,
+          STAGE1_TRANSCRIBE_MS,
           null
         );
         const text = transcribeInteraction?.output_text?.trim();
         if (text && text.length > 0) {
           verbatimTranscript = text;
+          transcriptKind = 'transcript';
           stageUsed = 'agent_transcribe_search_align';
           sendEvent('draft_text', {
             snippet: text.length > 260 ? `${text.slice(0, 260)}…` : text,
@@ -1814,6 +1766,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     let resolvedArtist = earlyItunes?.artist || earlyLrclib?.artistName || artistHint;
 
     let webVerifiedNotes = '';
+    let webNotesVerified = true;
     if (earlyItunes || earlyLrclib) {
       const bits = [
         resolvedTitle ? `Title: ${resolvedTitle}` : '',
@@ -1935,6 +1888,8 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         });
         if (fastNotes) {
           webVerifiedNotes = [webVerifiedNotes, fastNotes].filter(Boolean).join('\n');
+          // A quick search is not checked against the audio: its notes are spelling hints only.
+          webNotesVerified = false;
           // verifiedOnly: a name the web search guessed is not verified, so it is not adopted.
           const discovered = verifiedOnly ? { title: '', artist: '' } : parseIdentifiedFromNotes(fastNotes);
           if (discovered.title && !resolvedTitle) resolvedTitle = discovered.title;
@@ -2020,7 +1975,9 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       languageHint,
       energySummaryText,
       verbatimTranscript,
+      referenceKind: transcriptKind,
       webVerifiedNotes,
+      webNotesVerified,
       officialLyrics: earlyLrclib?.plainLyrics || undefined,
       videoReferenceUsed,
     });
@@ -2337,17 +2294,12 @@ async function geminiTranscribeVocals(base64Audio: string, mimeType: string, lan
           { type: 'audio', data: base64Audio, mime_type: mimeType },
           {
             type: 'text',
-            text:
-              'Transcribe the sung lyrics in this audio VERBATIM, word for word, exactly as they are sung, one sung phrase per line. ' +
-              'Write only words you actually hear: do not fill in, complete or "fix" lines from memory of a song you think this is, ' +
-              'and do not add titles, section labels or commentary. Write repeated lines every time they are sung. ' +
-              'Ignore purely instrumental sections.' +
-              (languageHint ? ` Primary language hint: ${languageHint}.` : ''),
+            text: verbatimTranscribePrompt(languageHint),
           },
         ],
         store: false,
       } as never), 'Agent transcribe'),
-      10_000,
+      20_000,
       null
     );
     return String((out as { output_text?: string } | null)?.output_text || '').trim();
@@ -2506,7 +2458,8 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
     // 1. Grounded listen + verbatim transcription in parallel.
     const [grounded, transcriptRaw] = await Promise.all([
       runTimed(geminiGroundedIdentifyAudio({ base64Audio, mimeType, titleHint, artistHint, fileName }), 22_000, null),
-      runTimed(geminiTranscribeVocals(base64Audio, mimeType, languageHint), 12_000, ''),
+      // runs beside the 22 s grounded pass, so a longer cap adds no wait but keeps whole-song transcripts
+      runTimed(geminiTranscribeVocals(base64Audio, mimeType, languageHint), 21_000, ''),
     ]);
     // If the grounded call failed (e.g. search tool unavailable), the plain listening pass still
     // suggests a song, which must pass exactly the same verification.

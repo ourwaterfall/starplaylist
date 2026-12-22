@@ -1267,6 +1267,35 @@ export function shiftAllLines(lines: LyricLine[], deltaSec: number, durationSec:
   });
 }
 
+/**
+ * Fixes timing that drifts across the song (words a little late at the start, more and more early
+ * by the end, or the other way round): every time t becomes anchor + (t - anchor) * factor, so the
+ * anchor (the first line, by default) stays put and the drift is undone evenly. This is what a
+ * timing pass at the wrong tempo (a sped-up edit timed at the original speed) needs; a constant
+ * offset cannot fix it. factor > 1 stretches (later towards the end), < 1 squeezes.
+ */
+export function stretchAllLines(lines: LyricLine[], factor: number, durationSec: number, anchorSec?: number): LyricLine[] {
+  if (!Number.isFinite(factor) || factor <= 0 || Math.abs(factor - 1) < 1e-6 || lines.length === 0) return lines;
+  const dur = Math.max(0.5, Number.isFinite(durationSec) ? durationSec : 0);
+  const anchor = Number.isFinite(anchorSec) ? (anchorSec as number) : Math.min(...lines.map((l) => l.start));
+  const map = (t: number) => anchor + (t - anchor) * factor;
+  const r = (t: number) => Number(t.toFixed(3));
+  return lines.map((line) => {
+    const start = r(clamp(map(line.start), 0, Math.max(0, dur - 0.2)));
+    const end = r(clamp(map(line.end), start + 0.15, dur));
+    return {
+      ...line,
+      start,
+      end,
+      words: line.words.map((w) => {
+        const ws = r(clamp(map(w.start), start, Math.max(start, end - 0.02)));
+        const we = r(clamp(map(w.end), ws + 0.02, end));
+        return { ...w, start: ws, end: we };
+      }),
+    };
+  });
+}
+
 // Exporters
 export function exportToSRT(lines: LyricLine[], offsetMs = 0): string {
   return lines

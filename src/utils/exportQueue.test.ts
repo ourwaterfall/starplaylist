@@ -494,3 +494,31 @@ test('fingerprints match for equal content and differ otherwise', async () => {
   big[400 * 1024] = 1; // a change in the middle is not seen (by design: only size + head + tail)
   assert.match(await blobFingerprint(new Blob([big])), /^in:614400:/);
 });
+
+test('a job added while the tab is still taking over the queue is not lost (Export now right after opening)', async () => {
+  const storage = memoryQueueStorage();
+  // Storage that answers the take-over read slowly, the way IndexedDB can on a phone / in an iframe.
+  let releaseRead: (() => void) | null = null;
+  const slow = {
+    ...storage,
+    loadJobs: async () => {
+      const snapshot = await storage.loadJobs();
+      await new Promise<void>((r) => (releaseRead = r));
+      return snapshot;
+    },
+  };
+  const rendered: string[] = [];
+  const m = new ExportQueueManager(slow, async (job) => {
+    rendered.push(job.id);
+    return { blob: new Blob(['v']), meta };
+  });
+  const taking = m.becomeOwner();
+  const [j] = await m.enqueue([item()]);
+  assert.ok(getJob(m.getState(), j.id), 'shown right after adding');
+  (releaseRead as unknown as () => void)();
+  await taking;
+  assert.ok(getJob(m.getState(), j.id), 'still in the queue after the take-over read');
+  await m.idle();
+  assert.equal(getJob(m.getState(), j.id)?.status, 'done');
+  assert.deepEqual(rendered, [j.id], 'rendered exactly once');
+});

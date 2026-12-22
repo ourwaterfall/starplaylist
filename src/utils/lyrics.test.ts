@@ -10,6 +10,7 @@ import {
   splitLyricLine,
   mergeLyricLines,
   shiftAllLines,
+  stretchAllLines,
   exportToSRT,
   exportToVTT,
   exportToLRC,
@@ -672,4 +673,39 @@ test('kinetic flip: long lines split in half (small half, then big words); short
   assert.equal(L.splitKineticMatch(L.findActiveLyric([{ id: 's', text: 'into you', start: 0, end: 1, words: [] }], 0.5), 0.5), null);
   // comma preferred as the cut
   assert.equal(L.kineticSplitIndex('i was there, and you never even looked my way'.split(' ')), 3);
+});
+
+test('stretchAllLines undoes tempo drift: the first line stays, later lines move proportionally', () => {
+  const mk = (id: string, start: number, end: number) => ({
+    id,
+    text: 'a b',
+    start,
+    end,
+    words: [
+      { id: `${id}w1`, text: 'a', start, end: (start + end) / 2 },
+      { id: `${id}w2`, text: 'b', start: (start + end) / 2, end },
+    ],
+  });
+  // Timed at the original tempo, but the audio is a 1.25x sped-up edit: true time = 2 + (t - 2) / 1.25.
+  const lines = [mk('l1', 2, 4), mk('l2', 12, 14), mk('l3', 42, 44)];
+  const fixed = stretchAllLines(lines, 1 / 1.25, 60);
+  assert.equal(fixed[0].start, 2, 'anchor (first line) does not move');
+  assert.equal(fixed[1].start, 10);
+  assert.equal(fixed[2].start, 34);
+  assert.equal(fixed[2].end, 35.6);
+  assert.equal(fixed[2].words[1].start, 34.8);
+  for (const l of fixed) {
+    for (const w of l.words) {
+      assert.ok(w.start >= l.start && w.end <= l.end && w.end > w.start);
+    }
+  }
+  // A stretch never runs past the end of the song, and factor 1 changes nothing.
+  const long = stretchAllLines(lines, 1.5, 50);
+  assert.ok(long.every((l) => l.end <= 50 && l.start <= 49.8));
+  assert.equal(stretchAllLines(lines, 1, 60), lines);
+  assert.equal(stretchAllLines(lines, NaN, 60), lines);
+  // Explicit anchor (e.g. the playhead): times there stay put.
+  const atPlayhead = stretchAllLines(lines, 1.1, 60, 12);
+  assert.equal(atPlayhead[1].start, 12);
+  assert.equal(atPlayhead[0].start, 1);
 });

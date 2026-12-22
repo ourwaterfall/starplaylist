@@ -148,8 +148,18 @@ export class ExportQueueManager {
    */
   async becomeOwner(): Promise<string[]> {
     this.owner = true;
+    // Read only after saves already on their way (a job added while this tab was starting up).
+    await this.persistChain;
     const raw = await this.storage.loadJobs().catch(() => [] as unknown[]);
-    const { state, resumedIds } = resumeAfterReload(loadState(raw));
+    const resumed = resumeAfterReload(loadState(raw));
+    // Jobs this tab added while the stored queue was being read are kept (and the one it may already
+    // be rendering keeps its live state): replacing the state with the stored copy alone made a
+    // just-tapped "Export now" vanish, so it never rendered and never showed.
+    const runningId = this.current?.id ?? null;
+    const live = runningId ? getJob(this.state, runningId) : undefined;
+    const resumedIds = resumed.resumedIds.filter((id) => id !== runningId);
+    const storedJobs = resumed.state.jobs.map((j) => (live && j.id === live.id ? live : j));
+    const state = mergeNewJobs({ jobs: storedJobs }, this.state.jobs);
     this.set(state);
     if (resumedIds.length) await this.persist(state.jobs.filter((j) => resumedIds.includes(j.id)));
     this.kick();

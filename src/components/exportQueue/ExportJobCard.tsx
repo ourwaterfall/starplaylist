@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
-import { Ban, ChevronDown, ChevronUp, Download, Loader2, RotateCcw, Share2, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Ban, ChevronDown, ChevronUp, Download, ExternalLink, Loader2, Play, RotateCcw, Share2, Trash2 } from 'lucide-react';
 import { exportQueue } from '../../utils/exportQueue/browserQueue';
 import { formatEta, isActiveStatus, statusText, type ExportJob } from '../../utils/exportQueue/queueModel';
 import { formatTimecode } from '../../utils/lyrics';
+import { EMBEDDED_SAVE_HELP } from '../../utils/exportQueue/saveSupport';
 
 const btn =
   'proj-act-row inline-flex items-center justify-center gap-1.5 h-8 min-w-8 px-2.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] active:scale-[0.96] transition-[color,border-color,transform] duration-150 disabled:opacity-35 disabled:pointer-events-none';
@@ -17,6 +18,23 @@ export const ExportJobCard: React.FC<{
 }> = ({ job, canMoveUp, canMoveDown, highlight, compact }) => {
   const q = exportQueue();
   const [shareError, setShareError] = useState<string | null>(null);
+  const embedded = q.isEmbedded();
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
+  const togglePreview = async () => {
+    if (previewUrl) {
+      setPreviewUrl(null);
+      return;
+    }
+    const file = await q.getFile(job.id);
+    if (!file) {
+      setShareError('This video is no longer stored. Tap Retry to render it again.');
+      return;
+    }
+    setPreviewUrl(URL.createObjectURL(file));
+  };
   const active = isActiveStatus(job.status);
   const tone =
     job.status === 'done'
@@ -71,18 +89,26 @@ export const ExportJobCard: React.FC<{
           )}
           {job.status === 'failed' && job.error && <div className="text-[11px] text-[var(--danger)] break-words">{job.error}</div>}
           {shareError && <div className="text-[11px] text-[var(--danger)]">{shareError}</div>}
+          {job.status === 'done' && embedded && !job.downloaded && (
+            <div className="text-[11px] leading-snug text-[var(--text-secondary)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-2" role="note">
+              {EMBEDDED_SAVE_HELP}
+            </div>
+          )}
         </div>
       </div>
+      {previewUrl && (
+        <video src={previewUrl} controls playsInline className="mt-2.5 w-full max-h-72 rounded-xl bg-black" aria-label="Finished video" />
+      )}
 
       <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
         {job.status === 'done' && (
           <>
-            <button type="button" className={`${btn} !border-[var(--accent)] !text-[var(--text-primary)]`} onClick={() => void q.download(job.id)}>
+            <button type="button" className={`${btn} ${embedded ? '' : '!border-[var(--accent)] !text-[var(--text-primary)]'}`} onClick={() => void q.download(job.id)}>
               <Download className="w-3.5 h-3.5" /> Download
             </button>
             <button
               type="button"
-              className={btn}
+              className={`${btn} ${embedded ? '!border-[var(--accent)] !text-[var(--text-primary)]' : ''}`}
               onClick={async () => {
                 setShareError(null);
                 setShareError(await q.share(job.id));
@@ -90,6 +116,27 @@ export const ExportJobCard: React.FC<{
             >
               <Share2 className="w-3.5 h-3.5" /> Share
             </button>
+            <button type="button" className={btn} aria-pressed={Boolean(previewUrl)} onClick={() => void togglePreview()}>
+              <Play className="w-3.5 h-3.5" /> {previewUrl ? 'Hide' : 'Watch'}
+            </button>
+            {embedded && (
+              <>
+                <button
+                  type="button"
+                  className={btn}
+                  title="Open the video in its own tab, then ⋮ → Download"
+                  onClick={async () => {
+                    setShareError(null);
+                    setShareError(await q.openVideo(job.id));
+                  }}
+                >
+                  <ExternalLink className="w-3.5 h-3.5" /> Open video
+                </button>
+                <button type="button" className={btn} title="Open Cadence in its own tab, where downloads work" onClick={() => setShareError(q.openAppInNewTab())}>
+                  <ExternalLink className="w-3.5 h-3.5" /> Open Cadence in new tab
+                </button>
+              </>
+            )}
           </>
         )}
         {job.status === 'queued' && (
