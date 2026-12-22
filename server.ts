@@ -1339,8 +1339,21 @@ async function runPickedTranscription(params: {
     return { parsed, transcript };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`${info.label} failed:`, msg);
-    return { error: `${info.label} failed (${msg.slice(0, 140)}) — using the default Gemini transcription instead.` };
+    const status = (err as { status?: number } | null)?.status;
+    const isExpectedLimit =
+      status === 402 ||
+      status === 429 ||
+      /insufficient credit|rate limit|throttled|skipped — account has insufficient credit/i.test(msg);
+    if (!isExpectedLimit) {
+      console.warn(`${info.label} failed:`, msg);
+    }
+    const friendly =
+      status === 402 || /insufficient credit/i.test(msg)
+        ? `${info.label} has no Replicate credit left — using default transcription instead.`
+        : status === 429 || /throttled|rate limit/i.test(msg)
+          ? `${info.label} is temporarily rate-limited — using default transcription instead.`
+          : `${info.label} failed (${msg.slice(0, 140)}) — using the default Gemini transcription instead.`;
+    return { error: friendly };
   }
 }
 
@@ -2580,28 +2593,63 @@ async function geminiTranscribeVocals(base64Audio: string, mimeType: string, lan
 
 type GroundedPart = { text: string } | { inlineData: { mimeType: string; data: string } } | { fileData: { fileUri: string; mimeType: string } };
 
+let groundedQuotaCooldownUntil = 0;
+
+function isGroundedQuotaError(err: unknown): boolean {
+  if (!err) return false;
+  if ((err as { isQuotaCooldown?: boolean }).isQuotaCooldown) return true;
+  const status = (err as { status?: number }).status;
+  const msg = err instanceof Error ? err.message : String(err);
+  return status === 429 || /\b429\b|RESOURCE_EXHAUSTED|quota|rate limit/i.test(msg);
+}
+
+function logGroundedFailure(label: string, err: unknown): void {
+  if (isGroundedQuotaError(err)) return;
+  console.warn(`${label} failed:`, err instanceof Error ? err.message : String(err));
+}
+
 /**
  * One Gemini call with Google Search grounding (`tools: [{ googleSearch: {} }]`, free tier).
  * Same model chain / fallback as every other lyrics call. Returns the reply text and the grounding
  * metadata (cited web pages + which parts of the reply they support).
  */
 async function groundedGenerate(label: string, parts: GroundedPart[], timeoutMs: number) {
-  const resp = await withModelFallback(
-    HELIUM_MODELS,
-    (model) =>
-      runTimedOrThrow(
-        ai.models.generateContent({
-          model,
-          contents: [{ role: 'user', parts }],
-          config: { tools: [{ googleSearch: {} }], temperature: 0.1 },
-        }),
-        timeoutMs,
-        `${label} (${model})`
-      ),
-    label
-  );
-  const meta = (resp.candidates?.[0]?.groundingMetadata || null) as Parameters<typeof groundingSourceUrls>[0];
-  return { text: String(resp.text || ''), meta };
+  if (Date.now() < groundedQuotaCooldownUntil) {
+    throw Object.assign(new Error('Google Search grounding paused briefly due to rate limit.'), {
+      isQuotaCooldown: true,
+      status: 429,
+    });
+  }
+  try {
+    const resp = await withModelFallback(
+      HELIUM_MODELS,
+      (model) =>
+        runTimedOrThrow(
+          ai.models.generateContent({
+            model,
+            contents: [{ role: 'user', parts }],
+            config: { tools: [{ googleSearch: {} }], temperature: 0.1 },
+          }),
+          timeoutMs,
+          `${label} (${model})`
+        ),
+      label,
+      (msg) => {
+        if (!/\b429\b|RESOURCE_EXHAUSTED|quota|rate limit/i.test(msg)) console.warn(msg);
+      }
+    );
+    const meta = (resp.candidates?.[0]?.groundingMetadata || null) as Parameters<typeof groundingSourceUrls>[0];
+    return { text: String(resp.text || ''), meta };
+  } catch (err) {
+    if (isGroundedQuotaError(err)) {
+      const wasCooling = Date.now() < groundedQuotaCooldownUntil;
+      groundedQuotaCooldownUntil = Date.now() + 5 * 60_000;
+      if (!wasCooling) {
+        console.info('[search] Grounded web lookup quota reached — pausing for 5m and continuing with LRCLIB/local audio.');
+      }
+    }
+    throw err;
+  }
 }
 
 const GROUNDED_ID_REPLY_FORMAT = [
@@ -2639,7 +2687,7 @@ async function geminiGroundedIdentifyAudio(params: {
     const parsed = parseGroundedIdentify(text, 'grounded-audio');
     return { candidates: parsed.candidates, heardLyrics: parsed.heardLyrics, sourceUrls: groundingSourceUrls(meta) };
   } catch (err) {
-    console.warn('Grounded identify (audio) failed:', err instanceof Error ? err.message : String(err));
+    logGroundedFailure('Grounded identify (audio)', err);
     return null;
   }
 }
@@ -2660,7 +2708,7 @@ async function geminiGroundedIdentifyFromLyrics(snippet: string, hints: { fileNa
     const parsed = parseGroundedIdentify(text, 'grounded-lyrics');
     return { candidates: parsed.candidates, sourceUrls: groundingSourceUrls(meta) };
   } catch (err) {
-    console.warn('Grounded identify (lyrics) failed:', err instanceof Error ? err.message : String(err));
+    logGroundedFailure('Grounded identify (lyrics)', err);
     return null;
   }
 }
@@ -2685,7 +2733,7 @@ async function geminiGroundedCorrectTranscript(transcript: string): Promise<{ te
     const fixed = applyGroundedCorrections(transcript, parseCorrections(text), meta);
     return { text: fixed.text, applied: fixed.applied, sourceUrls: groundingSourceUrls(meta) };
   } catch (err) {
-    console.warn('Grounded lyric check failed:', err instanceof Error ? err.message : String(err));
+    logGroundedFailure('Grounded lyric check', err);
     return { text: transcript, applied: 0, sourceUrls: [] };
   }
 }
@@ -2734,7 +2782,7 @@ async function geminiGroundedLyricCheck(lines: string[], hint: { title: string; 
     const { text, meta } = await groundedGenerate('Grounded lyric check (song)', [{ text: prompt }], 20_000);
     return parseWebLyricCheck(text, meta);
   } catch (err) {
-    console.warn('Grounded lyric check (song) failed:', err instanceof Error ? err.message : String(err));
+    logGroundedFailure('Grounded lyric check (song)', err);
     return null;
   }
 }

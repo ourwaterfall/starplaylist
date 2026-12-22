@@ -219,46 +219,105 @@ export async function replicateWhisperxVersion(f: FetchLike, token: string): Pro
   return id;
 }
 
+const replicateBillingCooldown = new Map<string, number>();
+const replicateSerialQueue = new Map<string, Promise<unknown>>();
+
+export function resetReplicateCooldown(): void {
+  replicateBillingCooldown.clear();
+  replicateSerialQueue.clear();
+}
+
+function isReplicateBillingError(err: unknown): boolean {
+  const status = (err as { status?: number } | null)?.status;
+  const msg = err instanceof Error ? err.message : String(err);
+  return status === 402 || /insufficient credit|billing|payment required/i.test(msg);
+}
+
+/** Runs one Replicate job at a time per token so burst=1 free tiers don't trip HTTP 429. */
+function runReplicateSerial<T>(token: string, fn: () => Promise<T>): Promise<T> {
+  const prev = replicateSerialQueue.get(token) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(fn);
+  replicateSerialQueue.set(token, next);
+  return next.finally(() => {
+    if (replicateSerialQueue.get(token) === next) replicateSerialQueue.delete(token);
+  });
+}
+
 /** victor-upmeet/whisperx on Replicate with align_output=true (word timestamps by forced alignment). */
 export async function transcribeWhisperx(input: TranscribeInput & { apiKey: string; pollMs?: number; maxWaitMs?: number }): Promise<ModelTranscript> {
-  const f = input.fetchFn || fetch;
-  const auth = { Authorization: `Bearer ${input.apiKey}` };
-  const version = await replicateWhisperxVersion(f, input.apiKey);
-  // 1) upload the audio to Replicate's file store (100 MB limit)
-  const form = new FormData();
-  form.append('content', new Blob([new Uint8Array(input.audio)], { type: input.mimeType }), input.fileName || 'audio.wav');
-  const up = await f('https://api.replicate.com/v1/files', { method: 'POST', headers: auth, body: form });
-  if (!up.ok) throw await readError(up, 'Replicate (upload)');
-  const upJ = (await up.json()) as { urls?: { get?: string } };
-  const fileUrl = upJ.urls?.get;
-  if (!fileUrl) throw new Error('Replicate did not return a URL for the uploaded audio.');
-  // 2) start the prediction
-  const prompt = buildWhisperPrompt({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics });
-  const lang = shortLang(input.language);
-  const create = await f('https://api.replicate.com/v1/predictions', {
-    method: 'POST',
-    headers: { ...auth, 'Content-Type': 'application/json', Prefer: 'wait=55' },
-    body: JSON.stringify({
-      version,
-      input: { audio_file: fileUrl, align_output: true, batch_size: 32, temperature: 0, ...(prompt ? { initial_prompt: prompt } : {}), ...(lang ? { language: lang } : {}) },
-    }),
-  });
-  if (!create.ok) throw await readError(create, 'Replicate (WhisperX)');
-  let pred = (await create.json()) as { id?: string; status?: string; output?: unknown; error?: unknown; urls?: { get?: string } };
-  // 3) poll until done
-  const deadline = Date.now() + (input.maxWaitMs ?? 240_000);
-  while (pred.status !== 'succeeded') {
-    if (pred.status === 'failed' || pred.status === 'canceled') throw new Error(`WhisperX on Replicate ${pred.status}: ${String(pred.error || '').slice(0, 200)}`);
-    if (Date.now() > deadline) throw new Error('WhisperX on Replicate took too long (still running).');
-    if (input.signal?.aborted) throw new Error('Cancelled');
-    await new Promise((r) => setTimeout(r, input.pollMs ?? 2000));
-    const url = pred.urls?.get || (pred.id ? `https://api.replicate.com/v1/predictions/${pred.id}` : '');
-    if (!url) throw new Error('Replicate gave no prediction URL to check.');
-    const g = await f(url, { headers: auth });
-    if (!g.ok) throw await readError(g, 'Replicate (status)');
-    pred = await g.json();
+  const pausedUntil = replicateBillingCooldown.get(input.apiKey) || 0;
+  if (!input.fetchFn && pausedUntil > Date.now()) {
+    const err = new Error('Replicate (WhisperX): skipped — account has insufficient credit (add billing credit on Replicate to re-enable).') as Error & { status?: number };
+    err.status = 402;
+    throw err;
   }
-  const t = parseWhisperxOutput(pred.output);
-  if (t.words.length === 0) throw new Error('WhisperX returned no words.');
-  return t;
+
+  return runReplicateSerial(input.apiKey, async () => {
+    const pausedInside = replicateBillingCooldown.get(input.apiKey) || 0;
+    if (!input.fetchFn && pausedInside > Date.now()) {
+      const err = new Error('Replicate (WhisperX): skipped — account has insufficient credit (add billing credit on Replicate to re-enable).') as Error & { status?: number };
+      err.status = 402;
+      throw err;
+    }
+
+    const f = input.fetchFn || fetch;
+    const auth = { Authorization: `Bearer ${input.apiKey}` };
+    try {
+      const version = await replicateWhisperxVersion(f, input.apiKey);
+      // 1) upload the audio to Replicate's file store (100 MB limit)
+      const form = new FormData();
+      form.append('content', new Blob([new Uint8Array(input.audio)], { type: input.mimeType }), input.fileName || 'audio.wav');
+      const up = await f('https://api.replicate.com/v1/files', { method: 'POST', headers: auth, body: form });
+      if (!up.ok) throw await readError(up, 'Replicate (upload)');
+      const upJ = (await up.json()) as { urls?: { get?: string } };
+      const fileUrl = upJ.urls?.get;
+      if (!fileUrl) throw new Error('Replicate did not return a URL for the uploaded audio.');
+      // 2) start the prediction (retry once on HTTP 429 burst throttling)
+      const prompt = buildWhisperPrompt({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics });
+      const lang = shortLang(input.language);
+      const createBody = JSON.stringify({
+        version,
+        input: { audio_file: fileUrl, align_output: true, batch_size: 32, temperature: 0, ...(prompt ? { initial_prompt: prompt } : {}), ...(lang ? { language: lang } : {}) },
+      });
+      let create: Response | null = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        create = await f('https://api.replicate.com/v1/predictions', {
+          method: 'POST',
+          headers: { ...auth, 'Content-Type': 'application/json', Prefer: 'wait=55' },
+          body: createBody,
+        });
+        if (create.status === 429 && attempt === 0) {
+          const retrySec = Math.max(2, Math.min(12, Number(create.headers.get('retry-after')) || 10));
+          await new Promise((r) => setTimeout(r, retrySec * 1000));
+          if (input.signal?.aborted) throw new Error('Cancelled');
+          continue;
+        }
+        break;
+      }
+      if (!create || !create.ok) throw await readError(create!, 'Replicate (WhisperX)');
+      let pred = (await create.json()) as { id?: string; status?: string; output?: unknown; error?: unknown; urls?: { get?: string } };
+      // 3) poll until done
+      const deadline = Date.now() + (input.maxWaitMs ?? 240_000);
+      while (pred.status !== 'succeeded') {
+        if (pred.status === 'failed' || pred.status === 'canceled') throw new Error(`WhisperX on Replicate ${pred.status}: ${String(pred.error || '').slice(0, 200)}`);
+        if (Date.now() > deadline) throw new Error('WhisperX on Replicate took too long (still running).');
+        if (input.signal?.aborted) throw new Error('Cancelled');
+        await new Promise((r) => setTimeout(r, input.pollMs ?? 2000));
+        const url = pred.urls?.get || (pred.id ? `https://api.replicate.com/v1/predictions/${pred.id}` : '');
+        if (!url) throw new Error('Replicate gave no prediction URL to check.');
+        const g = await f(url, { headers: auth });
+        if (!g.ok) throw await readError(g, 'Replicate (status)');
+        pred = await g.json();
+      }
+      const t = parseWhisperxOutput(pred.output);
+      if (t.words.length === 0) throw new Error('WhisperX returned no words.');
+      return t;
+    } catch (err) {
+      if (!input.fetchFn && isReplicateBillingError(err)) {
+        // Pause Replicate calls for 30 min so subsequent sync passes fall back silently & instantly
+        replicateBillingCooldown.set(input.apiKey, Date.now() + 30 * 60_000);
+      }
+      throw err;
+    }
+  });
 }

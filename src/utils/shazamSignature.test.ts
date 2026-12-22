@@ -57,7 +57,7 @@ test('signature matches shazamio-core (Rust) on the same audio: same header, sam
   assert.equal(mine.sampleRateHz, 16000);
   let total = 0;
   let near = 0;
-  for (const band of [0, 1, 2, 3]) {
+  for (const band of [0, 1, 2, 3] as const) {
     const a = mine.bands.get(band) || [];
     const r = ref.bands.get(band) || [];
     // peak counts per band agree closely (f32 vs f64 rounding can flip a borderline peak)

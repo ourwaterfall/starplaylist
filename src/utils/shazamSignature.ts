@@ -16,12 +16,13 @@ export const SHAZAM_SAMPLE_RATE = 16000;
 export const SIG_DATA_URI_PREFIX = 'data:audio/vnd.shazam.sig;base64,';
 
 /** The bands Shazam stores peaks in (ids as written in the signature, +0x60030040). */
-export enum FrequencyBand {
-  _250_520 = 0,
-  _520_1450 = 1,
-  _1450_3500 = 2,
-  _3500_5500 = 3,
-}
+export const FrequencyBand = {
+  _250_520: 0,
+  _520_1450: 1,
+  _1450_3500: 2,
+  _3500_5500: 3,
+} as const;
+export type FrequencyBand = (typeof FrequencyBand)[keyof typeof FrequencyBand];
 
 const SAMPLE_RATE_IDS: Record<number, number> = { 8000: 1, 11025: 2, 16000: 3, 32000: 4, 44100: 5, 48000: 6 };
 
