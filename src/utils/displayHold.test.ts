@@ -77,12 +77,13 @@ test('squeezed words at the very end of a line are pulled back so none passes th
   for (let i = 1; i < st.length; i++) assert.ok(st[i] > st[i - 1]);
 });
 
-test('lines that already overlap are left as they are; data is never mutated', () => {
+test('a line that runs into the next one is cut at its first word (the next line resumes on time); data is never mutated', () => {
   const a = L('a', [1, 1.5], 3.2);
   const b = L('b', [3, 3.4], 3.7);
   const before = JSON.stringify([a, b]);
   const out = holdLyricsForDisplay([a, b], 10, DEFAULT_DISPLAY_HOLD);
-  assert.equal(out[0].end, 3.2);
+  assert.equal(out[0].end, 3);
+  assert.equal(findActiveLyric(out, 3.01).line?.id, 'b');
   assert.equal(JSON.stringify([a, b]), before);
 });
 
@@ -119,4 +120,41 @@ test('self-planned styles hold too: natlusmd / evx phrases, kenn scenes and riri
   assert.equal(r3.phrases[0].until, 3, 'riri v3 screen held to the next line');
   // the sung time still drives syllable timing: the held word keeps its sung end
   assert.equal(held[0].words[2].sungEnd, 1.9);
+});
+
+test('regression 2026-12-22: nothing appears before it is sung, nothing is skipped', () => {
+  // line start earlier than its first word (AI line stamp ahead of the voice)
+  const early = { ...L('e', [2, 2.4, 2.8], 3.2), start: 1.2 } as LyricLine;
+  // word times out of order inside a line
+  const jumbled = L('j', [5, 5.6, 5.3], 6.4);
+  // next line stamped a hair before this line's last word
+  const a = L('a', [8, 8.4, 8.9], 9.3);
+  const b = L('b', [8.8, 9.3], 9.8);
+  const out = holdLyricsForDisplay([early, jumbled, a, b], 20, DEFAULT_DISPLAY_HOLD);
+  assert.equal(out[0].start, 2, 'the line appears with its first word, not 0.8 s early');
+  assert.equal(findActiveLyric(out, 1.5).line, null);
+  const js = out[1].words.map((w) => w.start);
+  for (let i = 1; i < js.length; i++) assert.ok(js[i] >= js[i - 1], `monotonic: ${js}`);
+  assert.ok(out[1].words[2].start >= 5.6, 'an out-of-order word waits for the word before it');
+  assert.ok(out[3].start >= 8.9, 'the next line waits for the last word (not skipped)');
+  assert.ok(out[2].end <= out[3].start + 1e-9, 'never overlapping');
+  // every word is on screen at some time at or after its own sung start
+  for (const [li, src] of [[0, early], [1, jumbled], [2, a], [3, b]] as const) {
+    src.words.forEach((w, wi) => assert.ok(out[li].words[wi].start >= w.start - 1e-9, `${src.id}/${wi} shown early`));
+  }
+});
+
+test('regression 2026-12-22: crowded words are spread later, never pulled before their voice', () => {
+  // three words 10 ms apart at the very end of a line that ends right after them
+  const crowd = { id: 'c', text: 'w0 w1 w2', start: 1, end: 1.04, words: [{ text: 'w0', start: 1, end: 1.01 }, { text: 'w1', start: 1.01, end: 1.02 }, { text: 'w2', start: 1.02, end: 1.04 }] } as unknown as LyricLine;
+  const out = holdLyricsForDisplay([crowd, L('n', [1.05], 2)], 5, DEFAULT_DISPLAY_HOLD);
+  out[0].words.forEach((w, i) => assert.ok(w.start >= crowd.words[i].start - 1e-9));
+});
+
+test('holds are capped: a line clears after maxHoldSec in a long instrumental, then the next line starts exactly on its first word', () => {
+  const out = holdLyricsForDisplay([L('a', [1, 1.3], 1.6), L('b', [30, 30.4], 31)], 40, DEFAULT_DISPLAY_HOLD);
+  assert.equal(out[0].end, 1.6 + DEFAULT_DISPLAY_HOLD.maxHoldSec);
+  assert.equal(findActiveLyric(out, 10).line, null);
+  assert.equal(findActiveLyric(out, 29.99).line, null);
+  assert.equal(findActiveLyric(out, 30.0).line?.id, 'b');
 });

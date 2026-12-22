@@ -31,6 +31,7 @@ import {
   op2BlackAlpha,
   op2DecoIndex,
   op2IsLight,
+  op2LastLineAt,
   op2LineAt,
   op2StarAngle,
   op2StarIntro,
@@ -39,16 +40,19 @@ import {
   op2Unit,
   op2Visible,
   op2WmLabel,
-  op2WmX,
+  op2WmPlacement,
+  type Op2Box,
   ourplaylist2Settings,
+  type Op2Finisher,
   type Op2Line,
   type Op2Plan,
   type Ourplaylist2Settings,
 } from './ourplaylist2Style';
 import { withResolvedWatermark } from './watermarkCreator';
 import { wordChunks } from './wordChunks';
-import { opFillAt } from './ourplaylistShared';
-import { drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
+import { finisherText, wordFinisherSettings } from './wordFinisher';
+import { opDecoCorners, opDecoPlace, opFillAt, type OpRect } from './ourplaylistShared';
+import { OP_DECO_R, drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
 import { drawOpSymbol } from './opSymbols';
 
 export interface Ourplaylist2FrameInput {
@@ -104,10 +108,11 @@ function linesSig(lines: LyricLine[]): string {
   return sig;
 }
 
-export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec: number): Op2Plan {
-  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.holdSec, s.wmEvery, Math.round(durationSec * 10)].join('/');
+export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec: number, fin?: Op2Finisher): Op2Plan {
+  const f = fin ?? { mode: 'none', sym: '', keepMark: false };
+  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.holdSec, s.wmEvery, Math.round(durationSec * 10), f.mode, f.sym, f.keepMark].join('/');
   if (lastPlan && lastPlan.key === key) return lastPlan.plan;
-  const plan = buildOp2Plan(lines, s, durationSec);
+  const plan = buildOp2Plan(lines, s, durationSec, f);
   lastPlan = { key, plan };
   return plan;
 }
@@ -281,7 +286,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const s = withResolvedWatermark(ourplaylist2Settings(style), style);
   const col = op2Colors(s);
   const dur = input.durationSec ?? 0;
-  const plan = ourplaylist2Plan(input.lyrics, s, dur);
+  const fs = wordFinisherSettings(style);
+  const plan = ourplaylist2Plan(input.lyrics, s, dur, { mode: fs.mode, sym: finisherText(fs), keepMark: fs.keepMark === true });
   const u = op2Unit(W, H);
   const k = u / 720;
   const light = op2IsLight(plan, t, s.startDark);
@@ -297,10 +303,29 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const ink = light ? col.textOnLight : col.textOnDark;
 
   const line = op2LineAt(plan, t);
-  if (line) drawLine(ctx, W, H, u, k, t, line, s, style, ink, light);
+  // the symbols keep clear of the whole line's text box (the line on screen, else the last / first
+  // one): stable for a whole line, so they never pulse while its words come in
+  const boxLine = line ?? plan.lines[Math.max(0, op2LastLineAt(plan, t))] ?? null;
+  const avoid = s.decoOn && boxLine ? lineTextBox(ctx, W, H, u, boxLine, s, style) : null;
+  const decoIdx = op2DecoIndex(plan, t, s.decoSwitchOn);
+  // what the watermark must stay off: the corner symbols and the spinning star
+  const keepOff: Op2Box[] = [];
+  if (s.decoOn) {
+    const r = OP_DECO_R * u * (s.decoSize / 100);
+    for (const c of opDecoCorners(s.decoMode, s.decoPair, decoIdx)) {
+      const at = opDecoPlace(c, W, H, u, s.decoInset, r, avoid);
+      const rr = at.r * 1.12;
+      keepOff.push({ x0: at.x - rr, y0: at.y - rr, x1: at.x + rr, y1: at.y + rr });
+    }
+  }
+  if (s.symbol) {
+    const st = starGeom(W, H, u, s, 1);
+    keepOff.push({ x0: st.cx - st.r * 1.1, y0: st.cy - st.r * 1.1, x1: st.cx + st.r * 1.1, y1: st.cy + st.r * 1.1 });
+  }
+  if (line) drawLine(ctx, W, H, u, k, t, line, s, style, ink, light, keepOff);
 
   if (s.symbol) drawStar(ctx, W, H, u, t, s, col.textOnDark, col.textOnLight);
-  if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? s.decoColor : ink, op2DecoIndex(plan, t, s.decoSwitchOn), 1, bg);
+  if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? s.decoColor : ink, decoIdx, 1, bg, avoid);
   if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
 
   // dark strobe (bursts on new lines / big words, or continuous): flashing dark over everything
@@ -323,6 +348,55 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   ctx.restore();
 }
 
+/**
+ * The box the whole line takes on screen once complete (big lines: the widest / tallest of its
+ * words), same sizing as drawLine. The side / corner symbols keep clear of it.
+ */
+function lineTextBox(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig): OpRect {
+  if (line.big) {
+    const mode = s.bigCaps ? 'upper' : s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
+    const face = opBigFace(ctx, s.bigFont);
+    const cap0 = OP2_BIG_CAP * u * (s.bigSize / 100);
+    const px0 = cap0 / face.cap;
+    const sq = face.squeeze * (s.bigSqueeze / 100);
+    const font = `${face.weight} ${px0.toFixed(2)}px ${face.stack}`;
+    const maxW = W * OP2_MAX_W;
+    let wMax = 0;
+    let capMax = 0;
+    for (const raw of line.words) {
+      const w = measure(ctx, font, shown(raw, mode, style)) * sq;
+      const f = w > maxW ? maxW / w : 1;
+      wMax = Math.max(wMax, w * f);
+      capMax = Math.max(capMax, cap0 * f);
+    }
+    const px = capMax / face.cap;
+    const baseline = H / 2 + capMax / 2;
+    return { x0: W / 2 - wMax / 2 - px * 0.06, x1: W / 2 + wMax / 2 + px * 0.06, y0: baseline - capMax * 1.12, y1: baseline + px * 0.08 };
+  }
+  const lf = lineFont(ctx, style, s);
+  const mode = s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
+  const words = line.words.map((w) => shown(w, mode, style));
+  let cap = OP2_LINE_CAP * u * (s.lineSize / 100);
+  let px = cap / lf.cap;
+  const sq = lf.squeeze * (s.lineSqueeze / 100);
+  const font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
+  const sp = op2WordGap(measure(ctx, font, ' '), px, s.wordSpace);
+  let w = 0;
+  words.forEach((x, i) => (w += measure(ctx, font, x) + (i ? sp : 0)));
+  w *= sq;
+  const lineMaxW = W * OP2_LINE_MAX_W;
+  if (w > lineMaxW) {
+    const f = lineMaxW / w;
+    px *= f;
+    cap *= f;
+    w = lineMaxW;
+  }
+  const baseline = H / 2 + cap / 2;
+  // the watermark hangs under the line
+  const below = line.wm ? OP2_WM_DROP * (cap / OP2_LINE_CAP) + OP2_WM_EM * u * (s.wmSize / 100) * 0.3 : px * 0.3;
+  return { x0: W / 2 - w / 2 - px * 0.1, x1: W / 2 + w / 2 + px * 0.1, y0: baseline - px * 0.95, y1: baseline + Math.max(px * 0.3, below) };
+}
+
 function drawLine(
   ctx: CanvasRenderingContext2D,
   W: number,
@@ -334,7 +408,8 @@ function drawLine(
   s: Ourplaylist2Settings,
   style: LyricStyleConfig,
   ink: string,
-  light: boolean
+  light: boolean,
+  keepOff: Op2Box[] = []
 ): void {
   const vis = op2Visible(line, t);
   if (!vis.text) return;
@@ -466,26 +541,58 @@ function drawLine(
     const wmFont = `700 ${em.toFixed(2)}px ${ARIAL_STACK}`;
     const ww = measure(ctx, wmFont, label);
     const capRatio = cap / OP2_LINE_CAP;
-    const wx = op2WmX(s.wmPlace, light, x0, x0 + visW, ww, OP2_WM_INSET * capRatio);
-    const wy = baseline + OP2_WM_DROP * capRatio;
+    // the line's real ink box (ascenders to descenders: "g", "y", "p" hang below the baseline)
+    ctx.save();
+    ctx.font = font;
+    const tm = ctx.measureText(shownWords.join(' ')) as TextMetrics;
+    ctx.font = wmFont;
+    const wm = ctx.measureText(label) as TextMetrics;
+    ctx.restore();
+    const fin = (v: number, d: number) => (Number.isFinite(v) && v > 0 ? v : d);
+    const textBox: Op2Box = {
+      x0: x0,
+      x1: x0 + visW,
+      y0: baseline - Math.max(cap, fin(tm.actualBoundingBoxAscent, px * 0.75)),
+      y1: baseline + Math.max(px * 0.05, fin(tm.actualBoundingBoxDescent, px * 0.22)),
+    };
+    const at = op2WmPlacement({
+      place: s.wmPlace,
+      light,
+      lineIndex: line.index,
+      seed: s.seed,
+      W,
+      H,
+      text: textBox,
+      w: ww,
+      ascent: fin(wm.actualBoundingBoxAscent, em * 0.72),
+      descent: fin(wm.actualBoundingBoxDescent, em * 0.2),
+      pad: Math.max(2, em * 0.35),
+      minBaseline: baseline + OP2_WM_DROP * capRatio,
+      inset: OP2_WM_INSET * capRatio,
+      avoid: keepOff,
+    });
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.font = wmFont;
     ctx.fillStyle = ink;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(label, Math.max(2, Math.min(W - ww - 2, wx)), wy);
+    ctx.fillText(label, at.x, at.y);
     ctx.restore();
   }
+}
+
+/** Centre and radius of the spinning symbol under the text (up to 800 %: stays inside the frame). */
+function starGeom(W: number, H: number, u: number, s: Ourplaylist2Settings, grow: number): { cx: number; cy: number; r: number } {
+  const r = op2StarRadius(W, H, s.symbolSize) * grow;
+  const cy = Math.max(r * 1.15, Math.min(H - r * 1.15, H / 2 + OP2_STAR_DY * u * (s.symbolDistance / 100)));
+  return { cx: W / 2, cy, r };
 }
 
 function drawStar(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, t: number, s: Ourplaylist2Settings, fill: string, outline: string): void {
   const grow = op2StarIntro(t);
   if (grow <= 0) return;
-  const r = op2StarRadius(W, H, s.symbolSize) * grow;
-  const cx = W / 2;
-  // up to 800 %: stays inside the frame (moves up from the bottom edge as it grows)
-  const cy = Math.max(r * 1.15, Math.min(H - r * 1.15, H / 2 + OP2_STAR_DY * u * (s.symbolDistance / 100)));
+  const { cx, cy, r } = starGeom(W, H, u, s, grow);
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, cx, cy);
   ctx.rotate(op2StarAngle(t, s.symbolSpin));

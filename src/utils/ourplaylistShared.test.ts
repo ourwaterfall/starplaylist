@@ -6,6 +6,7 @@ import {
   OP_DECO_DEFAULTS,
   opBigFontLoads,
   opDecoCentre,
+  opDecoPlace,
   opDecoCorners,
   opDecoPolygon,
   opFillAt,
@@ -268,4 +269,33 @@ test('v2 bottom symbol: visible at 100 % in every aspect ratio, 800 % still fits
     assert.ok(big <= Math.min(W, H) * 0.45 + 1e-9, `${W}x${H}: 800 % fits`);
   }
   assert.ok(OP2_STAR_R >= 0.04);
+});
+
+test('corner symbols 2026-12-22: anchored in their corners on every aspect, never on the lyric text', () => {
+  const frames: Array<[number, number]> = [[1920, 1080], [1440, 1080], [1080, 1920], [1080, 1080]];
+  for (const [W, H] of frames) {
+    const u = Math.max(1, Math.min(H, W * 0.75));
+    // a wide big word in the middle of the frame (the reported case: huge symbols over "just find a vice")
+    const text = { x0: W * 0.2, x1: W * 0.8, y0: H * 0.42, y1: H * 0.56 };
+    for (const corner of ['tl', 'tr', 'bl', 'br'] as const) {
+      const at = opDecoPlace(corner, W, H, u, 9, 0.055 * u * 8, text);
+      const reach = at.r * 1.12;
+      // fully inside the frame and inside its own quarter
+      assert.ok(at.x - reach >= 0 && at.x + reach <= W && at.y - reach >= 0 && at.y + reach <= H, `${W}x${H} ${corner} inside`);
+      assert.ok(corner.endsWith('l') ? at.x + reach <= W / 2 + 1e-6 : at.x - reach >= W / 2 - 1e-6, `${W}x${H} ${corner} own half (x)`);
+      assert.ok(corner.startsWith('t') ? at.y + reach <= H / 2 + 1e-6 : at.y - reach >= H / 2 - 1e-6, `${W}x${H} ${corner} own half (y)`);
+      // clear of the text box
+      const nx = Math.max(text.x0, Math.min(at.x, text.x1));
+      const ny = Math.max(text.y0, Math.min(at.y, text.y1));
+      assert.ok(Math.hypot(at.x - nx, at.y - ny) >= reach, `${W}x${H} ${corner} clear of the text`);
+      // still a real symbol, and in the corner region (not sliding to the middle)
+      assert.ok(at.r > 0.012 * Math.min(W, H) - 1e-6);
+      assert.ok(corner.endsWith('l') ? at.x < W / 4 : at.x > (3 * W) / 4, `${W}x${H} ${corner} near its corner`);
+    }
+  }
+  // small sizes keep the old spot exactly; big ones with room keep their size
+  const small = opDecoPlace('tl', 1280, 720, 720, 9, 0.055 * 720, { x0: 400, x1: 880, y0: 320, y1: 400 });
+  assert.deepEqual([small.x, small.y, small.r], [...opDecoCentre('tl', 1280, 720, 720, 9), 0.055 * 720]);
+  const roomy = opDecoPlace('br', 1280, 720, 720, 9, 0.055 * 720 * 2, { x0: 600, x1: 680, y0: 340, y1: 380 });
+  assert.equal(roomy.r, 0.055 * 720 * 2);
 });

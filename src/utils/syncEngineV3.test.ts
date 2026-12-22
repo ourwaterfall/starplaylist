@@ -104,3 +104,10 @@ test('garbage AI output never throws and reports no lines', () => {
     assert.equal(r.report.v3.engine, 'v3');
   }
 });
+
+test('polish 2026-12-22: a line starts with its first sung word (never on screen before the voice)', () => {
+  const early = [{ id: 'a', text: 'put on a smile', start: 0.4, end: 2.2, words: [{ text: 'put', start: 1, end: 1.2 }, { text: 'on', start: 1.3, end: 1.5 }, { text: 'a', start: 1.6, end: 1.7 }, { text: 'smile', start: 1.8, end: 2.2 }] }] as unknown as LyricLine[];
+  const out = polishLines(early, 10);
+  assert.equal(out[0].start, 1);
+  for (let i = 1; i < out[0].words.length; i++) assert.ok(out[0].words[i].start >= out[0].words[i - 1].start);
+});

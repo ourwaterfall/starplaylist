@@ -52,6 +52,7 @@
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { wordChunks } from './wordChunks';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -840,25 +841,41 @@ export function squeezeOn(sc: Pick<KennScene, 'squeeze' | 'start' | 'end'>, t: n
 export const KENN_SCRIPT = { cx: 0.515, cy: 0.47, width: 0.42, tiltDeg: -6 };
 
 /**
- * Outline giant words fill like karaoke: everything outlined for the first 0.1 s, then one chunk solid
- * at a time (a multi-word giant: the word being sung; one word: its first ~40 % of the letters, then the rest).
- * Returns [from, to) letter indexes of the solid chunk, or null while all are outlined.
+ * Outline giant words fill like karaoke, one syllable at a time and cumulatively (2026-12-22
+ * request: "SHA" lights while "DOW" waits as an outline, then "DOW" lights; nothing that was sung
+ * goes back to an outline or fades). Syllables come from wordChunks and are timed by their share of
+ * the word's sung time, as hard steps. Earlier words of a multi-word giant stay lit.
+ * Returns [0, to) letter indexes of the solid part, or null before the first word is sung.
  */
 export function outlineChunk(sc: Pick<KennScene, 'words' | 'start'>, t: number, text: string): [number, number] | null {
   const n = Array.from(text).length;
-  if (t < sc.start + 0.1) return null;
-  if (sc.words.length > 1) {
-    const cur = Math.max(0, currentWord(sc, t));
-    const parts = text.split(' ');
-    let from = 0;
-    for (let k = 0; k < Math.min(cur, parts.length - 1); k++) from += Array.from(parts[k]).length + 1;
-    const len = Array.from(parts[Math.min(cur, parts.length - 1)] ?? '').length;
-    return [from, Math.min(n, from + len)];
+  const first = sc.words[0];
+  if (!first || t < Math.max(sc.start, first.start)) return null;
+  const parts = text.split(' ');
+  const cur = Math.max(0, Math.min(currentWord(sc, t), parts.length - 1));
+  let from = 0;
+  for (let k = 0; k < cur; k++) from += Array.from(parts[k]).length + 1;
+  const part = parts[cur] ?? '';
+  const w = sc.words.length > 1 ? sc.words[Math.min(cur, sc.words.length - 1)] : first;
+  const lit = Array.from(syllablePrefixAt(part, w.start, w.end, t)).length;
+  return [0, Math.min(n, from + lit)];
+}
+
+/**
+ * The leading part of `word` that is lit at `t`: whole syllables (wordChunks), each lit when its
+ * share of the word's sung time starts; the first one as soon as the word starts.
+ */
+export function syllablePrefixAt(word: string, start: number, end: number, t: number): string {
+  if (t < start) return '';
+  const chunks = wordChunks(word);
+  const dur = Math.max(1e-3, (Number.isFinite(end) ? end : start + 0.3 * chunks.length) - start);
+  let acc = 0;
+  let lit = '';
+  for (const c of chunks) {
+    if (t + 1e-6 >= start + acc * dur) lit = c.text;
+    acc += c.share;
   }
-  const w = sc.words[0];
-  const solid = Math.max(1, Math.round(n * KENN_OUTLINE_SOLID));
-  const half = w.start + Math.max(0.3, (w.end - w.start) * 0.5);
-  return t < half ? [0, solid] : [solid, n];
+  return lit || word;
 }
 
 // ---- Timing curves ------------------------------------------------------------------------------

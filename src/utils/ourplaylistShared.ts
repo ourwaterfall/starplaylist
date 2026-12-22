@@ -189,18 +189,95 @@ export function opDecoCorners(mode: OpDecoMode, pair: OpDecoPair, switchIndex: n
   return (pair === 'tlbr') !== flip ? a : b;
 }
 
+/** Clear edge kept between a symbol and the frame border, share of the frame's short side. */
+export const OP_DECO_EDGE = 0.025;
+/** How far a symbol reaches past its nominal radius (spikes / rounded shapes drawn up to ~1.12 r). */
+export const OP_DECO_REACH = 1.12;
+/** Smallest a symbol is shrunk to when it has to make room for the text, share of the short side. */
+export const OP_DECO_MIN_R = 0.012;
+
+/** A rectangle in frame px (the lyric text box the symbols keep clear of). */
+export interface OpRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 /**
- * Centre of a side / corner symbol in frame px. With `r` (its radius) the centre moves in just far
- * enough that the whole symbol stays inside the frame (big sizes up to 800 % never get cut off at
- * the edge); it never crosses the frame's middle.
+ * Centre of a side / corner symbol in frame px, anchored in its corner (2026-12-22 fix: big sizes
+ * used to slide towards the middle and cover the lyrics). The centre sits `insetPct` % of the
+ * layout unit from the edges, or further in only as far as the symbol needs to stay fully inside
+ * the frame with a small clear edge (OP_DECO_EDGE of the short side).
  */
 export function opDecoCentre(corner: OpCorner, W: number, H: number, u: number, insetPct: number, r = 0): [number, number] {
   const d = (insetPct / 100) * u;
-  const dx = Math.min(W / 2, Math.max(d, r * 1.04));
-  const dy = Math.min(H / 2, Math.max(d, r * 1.04));
+  const edge = OP_DECO_EDGE * Math.min(W, H);
+  const e = Math.max(d, r > 0 ? r * OP_DECO_REACH + edge : 0);
+  const dx = Math.min(W / 2, e);
+  const dy = Math.min(H / 2, e);
   const x = opCornerIsLeft(corner) ? dx : W - dx;
   const y = corner === 'ml' || corner === 'mr' ? H / 2 : corner === 'tl' || corner === 'tr' ? dy : H - dy;
   return [x, y];
+}
+
+function circleHitsRect(cx: number, cy: number, reach: number, b: OpRect): boolean {
+  const nx = Math.max(b.x0, Math.min(cx, b.x1));
+  const ny = Math.max(b.y0, Math.min(cy, b.y1));
+  return (cx - nx) ** 2 + (cy - ny) ** 2 < reach * reach;
+}
+
+/**
+ * Where a side / corner symbol is drawn and how big: anchored in its corner (opDecoCentre), never
+ * bigger than its own quarter of the frame (so two symbols never meet and none reaches the middle),
+ * and shrunk just enough to keep clear of the lyric text box `avoid` (with a small gap). Works the
+ * same on 16:9, 4:3, 9:16 and 1:1. Pure: the preview and the export place them identically.
+ */
+export function opDecoPlace(
+  corner: OpCorner,
+  W: number,
+  H: number,
+  u: number,
+  insetPct: number,
+  r: number,
+  avoid?: OpRect | null
+): { x: number; y: number; r: number } {
+  const short = Math.max(1, Math.min(W, H));
+  const edge = OP_DECO_EDGE * short;
+  const d = (insetPct / 100) * u;
+  const side = corner === 'ml' || corner === 'mr';
+  // its quarter: from its corner to the middle (sides: half the width, the middle third of the height)
+  const roomX = W / 2 - edge;
+  const roomY = side ? H / 6 : H / 2 - edge;
+  const fits = (rr: number) => {
+    const e = Math.max(d, rr * OP_DECO_REACH + edge);
+    return e + rr * OP_DECO_REACH <= roomX + 1e-6 && (side || e + rr * OP_DECO_REACH <= roomY + 1e-6) && (!side || rr * OP_DECO_REACH <= roomY + 1e-6);
+  };
+  const clear = (rr: number) => {
+    if (!avoid) return true;
+    const [cx, cy] = opDecoCentre(corner, W, H, u, insetPct, rr);
+    const gap = edge * 0.5;
+    return !circleHitsRect(cx, cy, rr * OP_DECO_REACH + gap, avoid);
+  };
+  const ok = (rr: number) => fits(rr) && clear(rr);
+  const minR = Math.min(Math.max(0, r), OP_DECO_MIN_R * short);
+  let best = Math.max(0, r);
+  if (!ok(best)) {
+    // both tests only get harder as the symbol grows: binary search the largest size that passes
+    let lo = minR;
+    let hi = best;
+    if (!ok(lo)) best = lo;
+    else {
+      for (let k = 0; k < 24; k++) {
+        const mid = (lo + hi) / 2;
+        if (ok(mid)) lo = mid;
+        else hi = mid;
+      }
+      best = lo;
+    }
+  }
+  const [x, y] = opDecoCentre(corner, W, H, u, insetPct, best);
+  return { x, y, r: best };
 }
 
 /**

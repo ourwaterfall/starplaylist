@@ -1,5 +1,5 @@
 /**
- * Word chunks for the "While typing" word finisher: a word is revealed in 1-4 readable pieces
+ * Word chunks for the "While typing" word finisher: a word is revealed in 1-5 readable pieces
  * ("per-" -> "perfect-" -> "perfection"), never letter by letter.
  *
  * The word is cut at syllable / morpheme boundaries:
@@ -8,15 +8,66 @@
  *     stays with the syllable before it and the rest starts the next one when it can start a word
  *     ("per|fect", "ex|tra", "lit|tle"), a single consonant starts the next syllable ("ba|by"),
  *  3. tiny pieces (one letter) are merged into a neighbour,
- *  4. the number of steps is the English syllable estimate (syncCore.estimateSyllables) kept between
- *     1 and 4; when there are more pieces than steps they are merged evenly by syllables.
+ *  4. the number of steps is the English syllable estimate (syncCore.estimateSyllables), capped by
+ *     the word's length (wordStepCap: up to 3 letters 1 step, 4-5 letters 2, 6-7 letters 3, 8-9
+ *     letters 4, longer 5) and never more than 5 ("ex-" -> "extra-" -> "extraor-" -> "extraordi-" ->
+ *     "extraordinary"); when there are more pieces than steps they are merged evenly by syllables.
+ *  Vowels that are sung apart (hiatus: "extra|ordinary", "pi|ano", "vid|e|o", "cre|ate") are split.
  *
  * Pure and deterministic. Every chunk is a prefix of the original text (case and punctuation kept);
  * the last chunk is always the whole word.
  */
 import { estimateSyllables } from './syncCore';
 
-export const MAX_WORD_CHUNKS = 4;
+export const MAX_WORD_CHUNKS = 5;
+
+/** Most steps a word of `letters` letters is revealed in (short words come in whole). */
+export function wordStepCap(letters: number): number {
+  if (letters <= 3) return 1;
+  if (letters <= 5) return 2;
+  if (letters <= 7) return 3;
+  if (letters <= 9) return 4;
+  return MAX_WORD_CHUNKS;
+}
+
+/**
+ * Two vowels side by side that are sung as two syllables (hiatus). `w` is the lower-case stem, `i`
+ * the index of the first vowel. Conservative: common digraphs (ea, ee, oa, ou, ai, ie ...) stay one.
+ */
+function hiatus(w: string, i: number): boolean {
+  const a = w[i];
+  const b = w[i + 1];
+  if (!b) return false;
+  const pair = a + b;
+  const prev = w[i - 1] ?? '';
+  const last = i + 1 === w.length - 1;
+  switch (pair) {
+    case 'ao':
+    case 'eo':
+    case 'iu':
+    case 'uo':
+      return true;
+    case 'ia':
+    case 'io':
+      // "pi|ano", "vi|olin", "di|amond"; not the -cial / -tion / -sion endings (handled as suffixes) or "-ian" after c/t/s
+      return !/[cst]/.test(prev) || i === 1;
+    case 'ua':
+      return !/[qg]/.test(prev);
+    case 'ue':
+      // "cru|el", "flu|ent"; not "blue", "queen", "guess"
+      return !last && !/[qg]/.test(prev) && /[lnt]/.test(w[i + 2] ?? '');
+    case 'oe':
+      return !last && w[i + 2] !== 's' && /[mtl]/.test(w[i + 2] ?? '');
+    case 'ie':
+      // "qui|et", "di|et", "sci|ence"
+      return w[i + 2] === 't' || w.slice(i + 2, i + 4) === 'nc';
+    case 'ea':
+      // "cre|ate", "re|al-"; not "each", "beautiful", "great"
+      return w.slice(i + 2, i + 4) === 'te' && i <= 3;
+    default:
+      return false;
+  }
+}
 
 const VOWEL = /[aeiouyàáâãäåæèéêëìíîïòóôõöøùúûüýÿ\u0100-\u024f]/;
 const LETTER = /[\p{L}\p{N}]/u;
@@ -86,7 +137,7 @@ function syllabifyStem(w: string): number[] {
   for (let i = 0; i < w.length; i++) {
     if (!isV(i)) continue;
     let j = i;
-    while (j + 1 < w.length && isV(j + 1)) j++;
+    while (j + 1 < w.length && isV(j + 1) && !hiatus(w, j)) j++;
     nuclei.push([i, j]);
     i = j;
   }
@@ -220,7 +271,7 @@ function computeChunks(text: string): WordChunk[] {
     if (LETTER.test(c)) letterIdx.push(i);
   });
   if (letterIdx.length < 3) return whole;
-  const steps = Math.max(1, Math.min(MAX_WORD_CHUNKS, estimateSyllables(text)));
+  const steps = Math.max(1, Math.min(MAX_WORD_CHUNKS, wordStepCap(letterIdx.length), estimateSyllables(text)));
   if (steps <= 1) return whole;
 
   // letter runs separated by hyphens / apostrophes inside the word; contractions ("can't") stay one run

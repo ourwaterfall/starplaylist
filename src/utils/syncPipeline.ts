@@ -9,7 +9,7 @@
  */
 import type { LyricLine } from '../types/studio';
 import { normalizeLyricLines } from './lyrics';
-import { applyLrcAnchors, fitLrcToClip, impliedLrcScale, lineSimilarity, lineStartMatch, parseSyncedLrc, repairAlignedLines, type LrcEntry, type LrcFit, type RepairReport, type SyncLine } from './syncCore';
+import { applyLrcAnchors, fitLrcToClip, impliedLrcScale, lineSimilarity, lineStartMatch, parseSyncedLrc, relaxRushedLines, repairAlignedLines, type LrcEntry, type LrcFit, type RepairReport, type SyncLine } from './syncCore';
 import { reconcileWithReference, refLinesFromLrc, refLinesFromPlain, type RefLine, type ReconcileReport } from './lyricReconcile';
 import { applyRevealLead, refineLinesWithAudio, type VocalAnalysis } from './audioRefine';
 
@@ -193,6 +193,9 @@ export function finalizeSyncedLines(params: {
     lines = res.lines;
     audioSnapped = res.stats.snapped;
   }
+
+  // words fired off faster than anyone sings, then a long wait: spread them over the free time
+  lines = relaxRushedLines(lines, dur);
 
   const lead = params.revealLeadMs ?? 0;
   if (lead) lines = applyRevealLead(lines, lead, dur);

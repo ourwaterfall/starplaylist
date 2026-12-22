@@ -4,7 +4,12 @@ import type { LyricLine } from '../types/studio';
 import {
   OP2_DEFAULTS,
   OP2_PALETTES,
+  OP2_PALETTE_ALIASES,
+  OP2_PALETTE_DUPLICATE,
+  OP2_WM_PLACES,
   buildOp2Plan,
+  op2PaletteDistance,
+  op2WmPlacement,
   op2Colors,
   op2EndFade,
   op2FlipCount,
@@ -267,4 +272,63 @@ test('a long sung line cut into display chunks counts once: its chunks are all n
   assert.ok(bySource.filter(([t]) => /late|tonight|windows/.test(t)).every(([, b]) => !b));
   assert.equal(bySource.find(([t]) => t === 'stay')?.[1], false);
   assert.equal(bySource.find(([t]) => t.startsWith('under'))?.[1], true);
+});
+
+test('palettes 2026-12-22: 30+ palettes, no look-alikes, removed look-alikes map to their twin', () => {
+  assert.ok(OP2_PALETTES.length >= 30, `${OP2_PALETTES.length}`);
+  assert.equal(new Set(OP2_PALETTES.map((p) => p.id)).size, OP2_PALETTES.length);
+  for (let i = 0; i < OP2_PALETTES.length; i++) {
+    for (let j = i + 1; j < OP2_PALETTES.length; j++) {
+      const d = op2PaletteDistance(OP2_PALETTES[i], OP2_PALETTES[j]);
+      assert.ok(d >= OP2_PALETTE_DUPLICATE, `${OP2_PALETTES[i].id} ~ ${OP2_PALETTES[j].id} (${d.toFixed(1)})`);
+    }
+  }
+  for (const [gone, to] of Object.entries(OP2_PALETTE_ALIASES)) {
+    assert.ok(!OP2_PALETTES.some((p) => p.id === gone));
+    assert.equal(ourplaylist2Settings({ ourplaylist2: { palette: gone } } as never).palette, to);
+  }
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { palette: 'seafoam' } } as never).palette, 'seafoam');
+});
+
+test('watermark 2026-12-22: never touches the text, stays inside, off the symbols; Around is seeded per line', () => {
+  const frames: Array<[number, number]> = [[1920, 1080], [1440, 1080], [1080, 1920], [1080, 1080]];
+  const hit = (a: { x0: number; y0: number; x1: number; y1: number }, b: typeof a) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  for (const [W, H] of frames) {
+    for (const place of OP2_WM_PLACES) {
+      for (let li = 0; li < 12; li++) {
+        const tw = W * (0.2 + 0.06 * (li % 8));
+        const text = { x0: W / 2 - tw / 2, x1: W / 2 + tw / 2, y0: H / 2 - H * 0.05, y1: H / 2 + H * 0.025 };
+        const deco = [{ x0: 0, y0: 0, x1: W * 0.12, y1: W * 0.12 }, { x0: W - W * 0.12, y0: H - W * 0.12, x1: W, y1: H }];
+        const inp = { place, light: li % 2 === 0, lineIndex: li, seed: 7, W, H, text, w: W * 0.09, ascent: H * 0.012, descent: H * 0.004, pad: H * 0.008, minBaseline: H / 2 + H * 0.03, inset: 4, avoid: deco };
+        const at = op2WmPlacement(inp);
+        const box = { x0: at.x, x1: at.x + inp.w, y0: at.y - inp.ascent, y1: at.y + inp.descent };
+        const padded = { x0: text.x0 - inp.pad + 0.01, x1: text.x1 + inp.pad - 0.01, y0: text.y0 - inp.pad + 0.01, y1: text.y1 + inp.pad - 0.01 };
+        assert.ok(!hit(box, padded), `${W}x${H} ${place} line ${li}: on the text (${at.spot})`);
+        for (const d of deco) assert.ok(!hit(box, d), `${W}x${H} ${place} line ${li}: on a corner symbol`);
+        const m = 0.03 * Math.min(W, H);
+        assert.ok(box.x0 >= m - 1e-6 && box.x1 <= W - m + 1e-6 && box.y0 >= m - 1e-6 && box.y1 <= H - m + 1e-6, `${W}x${H} ${place} inside margins`);
+        assert.deepEqual(op2WmPlacement(inp), at, 'deterministic (preview = export)');
+      }
+    }
+  }
+  // Around: different spots across lines
+  const spots = new Set<string>();
+  for (let li = 0; li < 20; li++) {
+    spots.add(op2WmPlacement({ place: 'around', light: false, lineIndex: li, seed: 3, W: 1920, H: 1080, text: { x0: 700, x1: 1220, y0: 500, y1: 570 }, w: 160, ascent: 14, descent: 4, pad: 8, minBaseline: 600, inset: 4 }).spot);
+  }
+  assert.ok(spots.size >= 4, [...spots].join(','));
+});
+
+test('ourplaylist v2: word finisher symbols on the syllable steps (custom marks too), and steps never run ahead', () => {
+  const st = op2WordSteps('extraordinary', 10, 12, 'syllable', 0, '~');
+  assert.deepEqual(st.map((x) => x.part), ['ex~', 'extra~', 'extraor~', 'extraordi~', 'extraordinary']);
+  assert.ok(st.every((x, i) => i === 0 || x.t > st[i - 1].t));
+  assert.deepEqual(op2WordSteps('shadow', 0, 1, 'syllable', 0, '♡♡').map((x) => x.part), ['sha♡♡', 'shadow']);
+  // out-of-order word times: a later word never shows before the word sung ahead of it
+  const line = { id: 'x', text: 'a b c', start: 1, end: 3, words: [{ text: 'one', start: 1, end: 1.5 }, { text: 'two', start: 2, end: 2.4 }, { text: 'three', start: 1.6, end: 2.8 }] } as unknown as LyricLine;
+  const plan = buildOp2Plan([line], { ...OP2_DEFAULTS, bigRule: 'none' } as never, 10);
+  assert.equal(op2Visible(plan.lines[0], 1.7).text, 'one');
+  assert.equal(op2Visible(plan.lines[0], 2.05).text, 'one two three');
+  const end = buildOp2Plan([line], { ...OP2_DEFAULTS, bigRule: 'none' } as never, 10, { mode: 'line-end', sym: '*', keepMark: false });
+  assert.equal(end.lines[0].words[2], 'three*');
 });
