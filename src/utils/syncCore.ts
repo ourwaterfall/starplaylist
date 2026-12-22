@@ -662,18 +662,26 @@ export interface LrcEntry {
 /** Parse an LRC body ("[01:02.34] line"). Empty-text entries are kept: they mark where a line ends. */
 export function parseSyncedLrc(lrc: string): LrcEntry[] {
   const entries: LrcEntry[] = [];
+  const rows = String(lrc || '').split(/\r?\n/);
+  // [offset:+/-ms] applies to the whole file wherever it sits (positive = lyrics come sooner)
   let offsetSec = 0;
-  for (const rawLine of String(lrc || '').split(/\r?\n/)) {
+  for (const rawLine of rows) {
     const off = rawLine.match(/^\s*\[offset:\s*([+-]?\d+)\s*\]/i);
-    if (off) {
-      offsetSec = Number(off[1]) / 1000;
-      continue;
-    }
-    const tags = [...rawLine.matchAll(/\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]/g)];
+    if (off) offsetSec = Number(off[1]) / 1000;
+  }
+  for (const rawLine of rows) {
+    if (/^\s*\[offset:/i.test(rawLine)) continue;
+    // [mm:ss], [mm:ss.xx], [mm:ss.xxx] and [mm:ss:xx] (centiseconds after a colon)
+    const tags = [...rawLine.matchAll(/\[(\d{1,3}):(\d{1,2})(?:([.:])(\d{1,3}))?\]/g)];
     if (tags.length === 0) continue;
-    const text = rawLine.replace(/\[[^\]]*\]/g, '').replace(/<\d+:\d+(?:\.\d+)?>/g, '').replace(/\s+/g, ' ').trim();
+    const text = rawLine
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/<\d+:\d+(?:[.:]\d+)?>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     for (const t of tags) {
-      const sec = Number(t[1]) * 60 + Number(t[2].replace(':', '.'));
+      const frac = t[4] ? Number(t[4]) / 10 ** t[4].length : 0;
+      const sec = Number(t[1]) * 60 + Number(t[2]) + frac;
       if (Number.isFinite(sec)) entries.push({ time: Math.max(0, sec - offsetSec), text });
     }
   }

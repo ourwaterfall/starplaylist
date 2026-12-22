@@ -3310,25 +3310,38 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
         })()
       );
     }
-    // the official lyrics for the lyric check (LRCLIB by id, else by title / artist)
+    // the official lyrics for the lyric check (LRCLIB by id, else by title / artist). Looked up
+    // FIRST (at most 4 s): the Whisper passes are prompted with the official words, never with the
+    // project's own lines - a prompted Whisper copies its prompt, so wrong lines (an intro the AI
+    // made up) came back "confirmed" and could never be fixed.
     let reference: { syncedLyrics?: string | null; plainLyrics?: string | null; id?: number } | null = null;
     const lrclibIdNum = Number(req.body.lrclibId);
-    jobs.push(
-      (async () => {
-        const t =
-          Number.isInteger(lrclibIdNum) && lrclibIdNum > 0
-            ? await runTimed(fetchLrclibById(lrclibIdNum), 4000, null)
-            : titleHint
-              ? await runTimed(fetchLrclib(titleHint, artistHint), 4000, null)
-              : null;
-        if (t && (t.syncedLyrics || t.plainLyrics)) reference = { id: t.id, syncedLyrics: t.syncedLyrics || null, plainLyrics: t.plainLyrics || null };
-      })().catch(() => undefined)
-    );
+    try {
+      const t =
+        Number.isInteger(lrclibIdNum) && lrclibIdNum > 0
+          ? await runTimed(fetchLrclibById(lrclibIdNum), 4000, null)
+          : titleHint
+            ? await runTimed(fetchLrclib(titleHint, artistHint), 4000, null)
+            : null;
+      if (t && (t.syncedLyrics || t.plainLyrics)) reference = { id: t.id, syncedLyrics: t.syncedLyrics || null, plainLyrics: t.plainLyrics || null };
+    } catch {
+      reference = null;
+    }
+    const refPlain: string =
+      (reference as { plainLyrics?: string | null } | null)?.plainLyrics ||
+      String((reference as { syncedLyrics?: string | null } | null)?.syncedLyrics || '')
+        .split(/\r?\n/)
+        .map((l) => l.replace(/\[[^\]]*\]/g, '').trim())
+        .filter(Boolean)
+        .join('\n');
     for (const model of ['groq-whisper', 'whisperx', 'gemini-transcribe-1'] as const) {
+      // Whisper: the official lyrics as its prompt / vocabulary when found, else none; Gemini reads
+      // the current lines as a text hint (it does not copy them the way a Whisper prompt does)
+      const prompt = model === 'gemini-transcribe-1' ? refPlain || officialLyrics : refPlain;
       jobs.push(
         (async () => {
           const r = await runTimed(
-            runPickedTranscription({ model, uid, audio: file.buffer, mimeType, fileName, title: titleHint, artist: artistHint, officialLyrics, language: '', onStage: () => undefined }),
+            runPickedTranscription({ model, uid, audio: file.buffer, mimeType, fileName, title: titleHint, artist: artistHint, officialLyrics: prompt, language: '', onStage: () => undefined }),
             80_000,
             { error: 'timed out' } as Awaited<ReturnType<typeof runPickedTranscription>>
           );

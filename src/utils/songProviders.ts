@@ -14,6 +14,7 @@
  *   Stage 3  word timing + syncing, last (sync engine + official-word correction)
  */
 import { normalizeSongText, nameSimilarity } from './lyricsAgent.ts';
+import { parseSyncedLrc } from './syncCore.ts';
 
 /* ------------------------------------------ Types ----------------------------------------- */
 
@@ -444,19 +445,13 @@ export interface LrcLine {
   text: string;
 }
 
-/** `[mm:ss.xx] text` lines → timed lines (metadata tags and blank lines dropped). */
+/**
+ * `[mm:ss.xx] text` lines → timed lines (metadata tags and blank lines dropped). Same parser as the
+ * sync engine (syncCore.parseSyncedLrc): [mm:ss], [mm:ss.xx(x)], [mm:ss:xx], several stamps per
+ * line, a file-wide [offset:±ms] and enhanced <mm:ss.xx> word stamps.
+ */
 export function parseLrc(lrc: string): LrcLine[] {
-  const out: LrcLine[] = [];
-  for (const raw of String(lrc || '').split(/\r?\n/)) {
-    const stamps = [...raw.matchAll(/\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]/g)];
-    if (stamps.length === 0) continue;
-    const text = raw.replace(/\[[^\]]*\]/g, '').trim();
-    for (const s of stamps) {
-      const sec = Number(s[1]) * 60 + Number(s[2].replace(':', '.'));
-      if (Number.isFinite(sec)) out.push({ time: Number(sec.toFixed(3)), text });
-    }
-  }
-  return out.sort((a, b) => a.time - b.time);
+  return parseSyncedLrc(lrc).map((e) => ({ time: Number(e.time.toFixed(3)), text: e.text }));
 }
 
 export interface LrclibTrackLite {
