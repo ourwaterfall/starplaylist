@@ -7,7 +7,8 @@
 import { canvasFontReady } from './fonts';
 import { kennLineFace, type LineFace } from './kennRenderer';
 import type { ScratchCtx } from './scratchCanvas';
-import { OP_BIG_FONT_USER, opBigFontById, opDecoCentre, opDecoCorners, opDecoPolygon, type OpDecoSettings } from './ourplaylistShared';
+import { OP_BIG_FONT_USER, opBigFontById, opDecoCentre, opDecoCorners, opDecoSpin, type OpDecoSettings } from './ourplaylistShared';
+import { drawOpSymbol } from './opSymbols';
 
 export type { LineFace };
 
@@ -76,7 +77,11 @@ export function opBigFace(c: ScratchCtx, choice: string, fallbackId = 'anton'): 
 /** Outer radius of a corner decoration at size 100 %, share of the layout unit. */
 export const OP_DECO_R = 0.055;
 
-/** Draws the corner decorations (filled shapes, or stroked ring / cross / asterisk). */
+/**
+ * Draws the side / corner symbols (any shape of the symbol set). Mirror pair (decoMirror): the
+ * left-hand symbol turns right, the right-hand one is its mirror image turning left. `holeColor`
+ * (the flat background behind them, v2) lets shapes with cut-outs skip their isolated layer.
+ */
 export function drawCornerDecos(
   ctx: CanvasRenderingContext2D,
   W: number,
@@ -86,7 +91,8 @@ export function drawCornerDecos(
   d: OpDecoSettings,
   color: string,
   switchIndex: number,
-  alpha = 1
+  alpha = 1,
+  holeColor?: string
 ): void {
   if (!d.decoOn || alpha <= 0.003) return;
   const r = OP_DECO_R * u * (d.decoSize / 100);
@@ -94,36 +100,12 @@ export function drawCornerDecos(
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = color;
-  ctx.strokeStyle = color;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
   for (const corner of corners) {
-    const [cx, cy] = opDecoCentre(corner, W, H, u, d.decoInset);
-    // the two diagonals spin opposite ways (mirror look)
-    const dir = corner === 'tl' || corner === 'br' ? 1 : -1;
-    const angle = ((t * d.decoSpin * Math.PI) / 180) * dir;
-    ctx.setTransform(1, 0, 0, 1, cx, cy);
-    const poly = opDecoPolygon(d.decoShape, r, angle);
-    if (poly) {
-      ctx.beginPath();
-      poly.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-      ctx.closePath();
-      ctx.fill();
-      continue;
-    }
-    ctx.lineWidth = Math.max(1, r * 0.2);
-    ctx.beginPath();
-    if (d.decoShape === 'ring') ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2);
-    else {
-      const arms = d.decoShape === 'asterisk' ? 3 : 2;
-      for (let i = 0; i < arms; i++) {
-        const a = angle + (i * Math.PI) / arms;
-        ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-        ctx.lineTo(-Math.cos(a) * r, -Math.sin(a) * r);
-      }
-    }
-    ctx.stroke();
+    const [cx, cy] = opDecoCentre(corner, W, H, u, d.decoInset, r);
+    const { angle, flipX } = opDecoSpin(corner, t, d.decoSpin, d.decoMirror);
+    ctx.setTransform(flipX ? -1 : 1, 0, 0, 1, cx, cy);
+    ctx.rotate(angle);
+    drawOpSymbol(ctx, d.decoShape, r, { color, holeColor });
   }
   ctx.restore();
 }

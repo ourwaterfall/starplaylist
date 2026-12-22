@@ -19,7 +19,6 @@ import {
   OP2_LINE_CAP,
   OP2_MAX_W,
   OP2_STAR_DY,
-  OP2_STAR_INNER,
   OP2_STAR_R,
   OP2_WM_EM,
   OP2_WM_DROP,
@@ -29,12 +28,12 @@ import {
   op2EndFade,
   op2Flicker,
   op2Hash,
+  op2BlackAlpha,
   op2DecoIndex,
   op2IsLight,
   op2LineAt,
   op2StarAngle,
   op2StarIntro,
-  op2StarPoints,
   op2Unit,
   op2Visible,
   op2WmLabel,
@@ -48,6 +47,7 @@ import { withResolvedWatermark } from './watermarkCreator';
 import { wordChunks } from './wordChunks';
 import { opFillAt } from './ourplaylistShared';
 import { drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
+import { drawOpSymbol } from './opSymbols';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -103,7 +103,7 @@ function linesSig(lines: LyricLine[]): string {
 }
 
 export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec: number): Op2Plan {
-  const key = [linesSig(lines), s.bigRule, s.bigMaxWords, s.reveal, s.flipOnWords, s.idleFlipSec, s.holdSec, s.wmEvery, Math.round(durationSec * 10)].join('/');
+  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.holdSec, s.wmEvery, Math.round(durationSec * 10)].join('/');
   if (lastPlan && lastPlan.key === key) return lastPlan.plan;
   const plan = buildOp2Plan(lines, s, durationSec);
   lastPlan = { key, plan };
@@ -288,7 +288,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
   ctx.filter = 'none';
-  ctx.fillStyle = light ? scaled(col.bgLight, op2Flicker(t, s.flicker)) : col.bgDark;
+  const bg = light ? scaled(col.bgLight, op2Flicker(t, s.flicker)) : col.bgDark;
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
   const ink = light ? col.textOnLight : col.textOnDark;
 
@@ -296,8 +297,18 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   if (line) drawLine(ctx, W, H, u, k, t, line, s, style, ink, light);
 
   if (s.symbol) drawStar(ctx, W, H, u, t, s, col.textOnDark, col.textOnLight);
-  if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? s.decoColor : ink, op2DecoIndex(plan, t, s.decoSwitchOn));
+  if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? s.decoColor : ink, op2DecoIndex(plan, t, s.decoSwitchOn), 1, bg);
   if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
+
+  // black flash (each new line / big word): a frame or two of black over everything
+  const black = op2BlackAlpha(plan, t, s);
+  if (black > 0.003) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = black;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1;
+  }
 
   const fade = op2EndFade(t, dur, s.endFade);
   if (fade < 1) {
@@ -326,7 +337,7 @@ function drawLine(
   if (!vis.text) return;
   const maxW = W * OP2_MAX_W;
   if (line.big) {
-    const mode = s.bigCaps ? 'upper' : style.textCase ?? 'none';
+    const mode = s.bigCaps ? 'upper' : s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
     const rawWord = line.words[vis.word] ?? vis.text;
     const full = shown(rawWord, mode, style);
     const part = shown(vis.part, mode, style);
@@ -400,7 +411,8 @@ function drawLine(
 
   // normal line: words so far, centred (re-centred as it grows), size fixed by the whole line
   const lf = lineFont(ctx, style, s);
-  const mode = s.smallCaps ? 'upper' : style.textCase ?? 'none';
+  // normal words: lower case by default, the first letter of the line too (no auto capital)
+  const mode = s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
   const words = line.words.map((w) => shown(w, mode, style));
   let cap = OP2_LINE_CAP * u * (s.lineSize / 100);
   let px = cap / lf.cap;
@@ -467,19 +479,12 @@ function drawStar(ctx: CanvasRenderingContext2D, W: number, H: number, u: number
   if (grow <= 0) return;
   const r = OP2_STAR_R * u * (s.symbolSize / 100) * grow;
   const cx = W / 2;
-  const cy = Math.min(H - r * 1.3, H / 2 + OP2_STAR_DY * u * (s.symbolDistance / 100));
-  const pts = op2StarPoints(s.symbolPoints, r, r * OP2_STAR_INNER, op2StarAngle(t, s.symbolSpin));
+  // up to 800 %: stays inside the frame (moves up from the bottom edge as it grows)
+  const cy = Math.max(r * 1.15, Math.min(H - r * 1.15, H / 2 + OP2_STAR_DY * u * (s.symbolDistance / 100)));
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, cx, cy);
-  ctx.beginPath();
-  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-  ctx.closePath();
+  ctx.rotate(op2StarAngle(t, s.symbolSpin));
   // the bright colour with a dark outline: filled on the dark background, an outlined star on the light one
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = Math.max(1, r * 0.26);
-  ctx.stroke();
-  ctx.fillStyle = fill;
-  ctx.fill();
+  drawOpSymbol(ctx, s.symbolShape, r, { color: fill, outline, outlineWidth: Math.max(1, Math.min(r * 0.26, u * 0.012)), points: s.symbolPoints });
   ctx.restore();
 }

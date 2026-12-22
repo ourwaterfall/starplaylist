@@ -13,7 +13,9 @@ import {
   sanitizeBigFont,
   sanitizeDeco,
   OP_DECO_SHAPES,
+  opDecoSpin,
 } from './ourplaylistShared';
+import { OP_SYMBOLS, sanitizeSymbol, traceOpSymbol } from './opSymbols';
 import { wordChunks } from './wordChunks';
 import { OP2_DEFAULTS, OP2_VERSION, buildOp2Plan, migrateOp2, op2DecoIndex, op2WordCount, ourplaylist2Settings, OP2_PALETTES } from './ourplaylist2Style';
 import { OURPLAYLIST_DEFAULTS, OUR_COLOUR_PRESETS, ourDecoIndex, ourplaylistSettings } from './ourplaylistStyle';
@@ -85,7 +87,7 @@ test('decoration shapes: filled ones give a closed outline inside their radius',
   }
   const d = sanitizeDeco({ decoShape: 'blob', decoSize: 9999, decoMode: 'switch', decoColor: '#ff0000' });
   assert.equal(d.decoShape, OP_DECO_DEFAULTS.decoShape);
-  assert.equal(d.decoSize, 300);
+  assert.equal(d.decoSize, 800, 'sizes go up to 800 %');
   assert.equal(d.decoColor, '#FF0000');
 });
 
@@ -120,10 +122,13 @@ test('v2 decoration swap count: lines so far, or words so far across the song', 
   assert.equal(ourDecoIndex(LINES, -1, 'word'), 0);
 });
 
-test('v2 defaults: clean letters, Coolvetica capitals, Anton, fill-in and corner decorations on', () => {
-  assert.equal(OP2_VERSION, 2);
+test('v2 defaults: clean letters, lower-case Coolvetica lines, Anton, fill-in, slow mirrored side symbols, black flash', () => {
+  assert.equal(OP2_VERSION, 3);
   assert.equal(OP2_DEFAULTS.grunge, 0);
-  assert.equal(OP2_DEFAULTS.smallCaps, true);
+  assert.equal(OP2_DEFAULTS.lineCase, 'lower');
+  assert.ok(OP2_DEFAULTS.symbolSpin <= 30 && OP2_DEFAULTS.decoSpin <= 10, 'slow spins by default');
+  assert.equal(OP2_DEFAULTS.decoMirror, true);
+  assert.equal(OP2_DEFAULTS.blackOn, true);
   assert.equal(OP2_DEFAULTS.lineFont, 'coolvetica');
   assert.equal(OP2_DEFAULTS.bigFont, 'anton');
   assert.equal(OP2_DEFAULTS.fillOn, true);
@@ -142,8 +147,8 @@ test('v2 saves from v1: the old worn print goes off, squeezes move to the relati
   const s = ourplaylist2Settings({ ourplaylist2: { v: 1, grunge: 100, bigSqueeze: 104 } as never });
   assert.equal(s.grunge, 0);
   assert.equal(s.bigSqueeze, 200);
-  const cur = ourplaylist2Settings({ ourplaylist2: { v: 2, grunge: 100, bigSqueeze: 52, fillMode: 'smooth', decoMode: 'stay' } as never });
-  assert.equal(cur.grunge, 100, 'v2 saves are not migrated again');
+  const cur = ourplaylist2Settings({ ourplaylist2: { v: 3, grunge: 100, bigSqueeze: 52, fillMode: 'smooth', decoMode: 'stay' } as never });
+  assert.equal(cur.grunge, 100, 'v3 saves are not migrated again');
   assert.equal(cur.bigSqueeze, 52);
   assert.equal(cur.fillMode, 'smooth');
   assert.equal(cur.decoMode, 'stay');
@@ -161,4 +166,77 @@ test('v1: Coolvetica capitals, the reference big word, decorations and colour pr
   assert.equal(s.bigFont, 'bebas');
   assert.equal(s.smallCaps, false);
   assert.equal(s.v, 4);
+});
+
+test('v2 saves -> v3: lower case lines, untouched fast spins slowed, mirrored side symbols; own picks kept', () => {
+  const m = ourplaylist2Settings({ ourplaylist2: { v: 2, smallCaps: true, symbolSpin: 73, decoSpin: 30, grunge: 100 } as never });
+  assert.equal(m.lineCase, 'lower');
+  assert.equal(m.symbolSpin, OP2_DEFAULTS.symbolSpin);
+  assert.equal(m.decoSpin, OP2_DEFAULTS.decoSpin);
+  assert.equal(m.decoMirror, true);
+  assert.equal(m.grunge, 100, 'v2 picks are not run through the v1 -> v2 step again');
+  const own = ourplaylist2Settings({ ourplaylist2: { v: 2, symbolSpin: -40, decoSpin: 5 } as never });
+  assert.equal(own.symbolSpin, -40);
+  assert.equal(own.decoSpin, 5);
+  assert.ok(!('smallCaps' in migrateOp2({ v: 2, smallCaps: false })));
+});
+
+test('side symbols: sides / top / bottom pairs; mirror pair turns left one right and right one left', () => {
+  assert.deepEqual(opDecoCorners('switch', 'sides', 1), ['ml', 'mr']);
+  assert.deepEqual(opDecoCorners('stay', 'top', 3), ['tl', 'tr']);
+  assert.deepEqual(opDecoCorners('switch', 'top', 1), ['bl', 'br']);
+  assert.deepEqual(opDecoCentre('ml', 1280, 720, 720, 10), [72, 360]);
+  // 800 %: the symbol is pushed in so it stays fully inside the frame, never past the middle
+  const r = 0.055 * 720 * 8;
+  const [x, y] = opDecoCentre('tl', 1280, 720, 720, 9, r);
+  assert.ok(x - r >= 0 && y - r >= 0 && x <= 640 && y <= 360);
+  const L = opDecoSpin('tl', 1, 10, true);
+  const R = opDecoSpin('br', 1, 10, true);
+  assert.ok(L.screenAngle > 0 && R.screenAngle < 0, 'left turns right (clockwise), right turns left');
+  assert.equal(L.flipX, false);
+  assert.equal(R.flipX, true, 'the right one is the mirror image');
+  assert.equal(opDecoSpin('tl', 5, 0, true).screenAngle, 0, '0 = stopped');
+  assert.equal(opDecoSpin('tr', 1, 10, false).screenAngle, -opDecoSpin('tl', 1, 10, false).screenAngle);
+});
+
+test('symbol set: 25+ new symbols beside the original 8, all drawable, valid ids only', () => {
+  assert.ok(OP_SYMBOLS.length - OP_DECO_SHAPES.length - 1 >= 25, `${OP_SYMBOLS.length} symbols`);
+  assert.equal(new Set(OP_SYMBOLS.map((x) => x.id)).size, OP_SYMBOLS.length);
+  for (const [id] of OP_DECO_SHAPES) assert.ok(OP_SYMBOLS.some((x) => x.id === id), id);
+  // trace every symbol with a recording fake context: each paints something and stays near its radius
+  for (const sym of OP_SYMBOLS) {
+    const pts: Array<[number, number]> = [];
+    let painted = 0;
+    // current transform [a, b, c, d, e, f] with a save / restore stack
+    let m = [1, 0, 0, 1, 0, 0];
+    const stack: number[][] = [];
+    const rec = (x: number, y: number) => pts.push([m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+    const fake = new Proxy({} as Record<string, unknown>, {
+      get(_t, k) {
+        if (k === 'save') return () => stack.push([...m]);
+        if (k === 'restore') return () => (m = stack.pop() ?? m);
+        if (k === 'translate') return (x: number, y: number) => (m = [m[0], m[1], m[2], m[3], m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+        if (k === 'rotate')
+          return (a: number) => {
+            const c = Math.cos(a);
+            const sn = Math.sin(a);
+            m = [m[0] * c + m[2] * sn, m[1] * c + m[3] * sn, -m[0] * sn + m[2] * c, -m[1] * sn + m[3] * c, m[4], m[5]];
+          };
+        if (k === 'moveTo' || k === 'lineTo') return rec;
+        if (k === 'quadraticCurveTo') return (_a: number, _b: number, x: number, y: number) => rec(x, y);
+        if (k === 'bezierCurveTo') return (_a: number, _b: number, _c: number, _d: number, x: number, y: number) => rec(x, y);
+        if (k === 'arc') return (x: number, y: number, rr: number) => (rec(x + rr, y), rec(x - rr, y));
+        if (k === 'ellipse') return (x: number, y: number, rx: number) => (rec(x + rx, y), rec(x - rx, y));
+        if (k === 'rect') return (x: number, y: number, w: number, h: number) => (rec(x, y), rec(x + w, y + h));
+        return () => undefined;
+      },
+    });
+    const paint = { fill: () => painted++, stroke: () => painted++, hole: () => undefined, holeLine: () => undefined };
+    assert.equal(traceOpSymbol(fake as never, sym.id, 10, paint, 7), true, sym.id);
+    assert.ok(painted > 0, `${sym.id} paints`);
+    for (const [px, py] of pts) assert.ok(Math.hypot(px, py) <= 13, `${sym.id} stays near its radius (${px.toFixed(1)}, ${py.toFixed(1)})`);
+  }
+  assert.equal(sanitizeSymbol('nope', 'star-n'), 'star-n');
+  assert.equal(sanitizeSymbol('moon', 'star-n'), 'moon');
+  assert.equal(sanitizeDeco({ decoShape: 'butterfly' }).decoShape, 'butterfly');
 });

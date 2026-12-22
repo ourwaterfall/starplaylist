@@ -51,6 +51,8 @@ let project: LyricProject = switchProjectStyle(createDemoProject(), style);
 project = { ...project, aspectRatio: '9:16', durationSec: sec, lyrics: lyricSet(undefined) };
 project = normalizeProjectStyles(JSON.parse(JSON.stringify(project))) as LyricProject;
 const song = toneWav(sec);
+// fault=die: the first video encoder dies at frame 10 (checks the fallback to the next encoder)
+if (q.get('fault')) (globalThis as { __cadenceExportFault?: string }).__cadenceExportFault = q.get('fault') ?? undefined;
 const out: Record<string, unknown> = { done: false, log: [] as string[] };
 window.exportHarness = out;
 const log = (m: string) => (out.log as string[]).push(m);
@@ -59,7 +61,7 @@ async function direct(forceRealtime: boolean) {
   const { exportLyricVideo } = await import('../utils/videoExport');
   const { width, height } = getExportDimensions(project.aspectRatio, '720p');
   const r = await exportLyricVideo({ project, width, height, resolution: '720p', fps: 30, mediaBlob: song, forceRealtime });
-  return { size: r.blob.size, mime: r.mimeType, path: r.path, encoder: r.videoEncoder, audio: r.audioCodec, dur: r.durationSec, frameErrors: r.frameErrors };
+  return { size: r.blob.size, mime: r.mimeType, path: r.path, encoder: r.videoEncoder, audio: r.audioCodec, dur: r.durationSec, frameErrors: r.frameErrors, fallbackNotes: r.fallbackNotes ?? [] };
 }
 
 async function queued() {
@@ -94,6 +96,17 @@ async function queued() {
       await new Promise((r) => setTimeout(r, 300));
       const jj = qq.manager.getState().jobs.find((x) => x.id === id);
       const openVideoError = q.get('open') === '1' ? await qq.openVideo(id) : 'skipped';
+      // link=1: make the https download link (needs the app server: scripts/export-check/server.ts)
+      let link: unknown = 'skipped';
+      if (q.get('link') === '1') {
+        const l = await qq.makeDownloadLink(id);
+        link = l;
+        if (l.state === 'ready') {
+          const r = await fetch(l.url);
+          const b = await r.blob();
+          link = { ...l, status: r.status, bytes: b.size, disposition: r.headers.get('content-disposition'), type: r.headers.get('content-type') };
+        }
+      }
       if (q.get('ui') === '1' && jj) {
         // the finished job's card, as the export screen shows it (for screenshots)
         const [{ createElement }, { createRoot }, { ExportJobCard }] = await Promise.all([
@@ -108,7 +121,7 @@ async function queued() {
       }
       return {
         embedded: qq.isEmbedded(),
-        openVideoError, status: jj?.status, error: jj?.error, result: jj?.result, downloaded: jj?.downloaded, clicks, ui: qq.getUi().toasts.map((t) => t.title + ': ' + t.body) };
+        openVideoError, link, status: jj?.status, error: jj?.error, result: jj?.result, downloaded: jj?.downloaded, clicks, ui: qq.getUi().toasts.map((t) => t.title + ': ' + t.body) };
     }
     if (performance.now() - t0 > 60_000) return { status: j?.status ?? 'missing', timeout: true, clicks, owner: qq.manager.isOwner(), runnerTab: qq.getUi().isRunnerTab, jobs: qq.manager.getState().jobs.map((x) => x.id + ':' + x.status + ':' + x.error) };
     await new Promise((r) => setTimeout(r, 250));

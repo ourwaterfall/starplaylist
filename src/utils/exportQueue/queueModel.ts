@@ -61,6 +61,8 @@ export interface JobResultMeta {
   videoEncoder: string;
   path: 'webcodecs' | 'realtime';
   frameErrors: number;
+  /** Paths that failed before the one that made this file (e.g. the hardware encoder stalled). */
+  fallbackNotes?: string[];
 }
 
 export interface ExportJob {

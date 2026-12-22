@@ -10,6 +10,7 @@ import {
   op2FlipCount,
   op2Flicker,
   op2IsBig,
+  op2BlackAlpha,
   op2IsLight,
   op2LineAt,
   op2StarAngle,
@@ -72,10 +73,14 @@ test('preset carries its own nested settings and stays under the Firestore key c
   assert.ok('ourplaylist2' in cloud);
 });
 
-test('big lines alternate (normal first) and long lines stay normal', () => {
+test('big lines alternate (normal first) on every 2nd line, long lines too; short rule keeps its word cap', () => {
   assert.equal(op2IsBig('alternate', 0, 3, 5), false);
   assert.equal(op2IsBig('alternate', 1, 3, 5), true);
-  assert.equal(op2IsBig('alternate', 1, 6, 5), false);
+  assert.equal(op2IsBig('alternate', 1, 9, 5), true, 'a long 2nd line still goes big (one word at a time)');
+  assert.equal(op2IsBig('alternate', 3, 12, 5), true);
+  assert.equal(op2IsBig('alternate', 2, 2, 5), false);
+  assert.equal(op2IsBig('alternate', 2, 2, 5, 3), true, 'every 3rd line');
+  assert.equal(op2IsBig('short', 1, 6, 5), false);
   assert.equal(op2IsBig('short', 0, 2, 3), true);
   assert.equal(op2IsBig('none', 1, 1, 5), false);
   const plan = buildOp2Plan(REF, ourplaylist2Settings(null), 22.5);
@@ -164,4 +169,52 @@ test('star, flicker, fade and unit', () => {
   assert.equal(op2EndFade(22.5, 22.5, false), 1);
   assert.equal(op2Unit(1280, 720), 720);
   assert.equal(op2Unit(360, 640), 270);
+});
+
+test('every 2nd line gets its big word with real (long) lyric lines', () => {
+  const long = (i: number): LyricLine => {
+    const words = 'and I keep on running back to you every night'.split(' ');
+    return { id: `x${i}`, text: words.join(' '), start: i * 4, end: i * 4 + 3.5, words: words.map((w, k) => ({ text: w, start: i * 4 + k * 0.3, end: i * 4 + k * 0.3 + 0.28 })) } as LyricLine;
+  };
+  const lines = Array.from({ length: 8 }, (_, i) => long(i));
+  const plan = buildOp2Plan(lines, ourplaylist2Settings(null), 40);
+  assert.deepEqual(plan.lines.map((l) => l.big), [false, true, false, true, false, true, false, true]);
+});
+
+test('black flash: on each new line (not the first) for its length, off when switched off', () => {
+  const s = ourplaylist2Settings(null);
+  const plan = buildOp2Plan(REF, s, 22.5);
+  const l1 = plan.lines[1].start;
+  assert.equal(op2BlackAlpha(plan, l1 + 0.01, s), 1);
+  assert.equal(op2BlackAlpha(plan, l1 + 0.2, s), 0);
+  assert.equal(op2BlackAlpha(plan, plan.lines[0].start + 0.01, s), 0, 'no flash before the very first line');
+  assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackOn: false }), 0);
+  assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackIntensity: 40 }), 0.4);
+  // a frame of a 30 fps export always lands inside a 60 ms flash
+  const f = Math.ceil(l1 * 30) / 30;
+  assert.ok(op2BlackAlpha(plan, f, s) > 0);
+  const big = buildOp2Plan(REF, ourplaylist2Settings({ ourplaylist2: { blackWhere: 'big' } }), 22.5);
+  assert.equal(big.flashes.length, plan.lines.filter((l) => l.big).reduce((n, l) => n + l.words.length, 0));
+});
+
+test('a long sung line cut into display chunks counts once: its chunks are all normal or all big', async () => {
+  const { splitDisplayLyrics } = await import('./displayLines');
+  const mk = (text: string, t0: number): LyricLine => {
+    const ws = text.split(' ');
+    return { id: `m${t0}`, text, start: t0, end: t0 + ws.length * 0.3, words: ws.map((w, k) => ({ text: w, start: t0 + k * 0.3, end: t0 + k * 0.3 + 0.28 })) } as LyricLine;
+  };
+  const shown = splitDisplayLyrics([
+    mk('late night drive with the windows down tonight', 0),
+    mk('you are my favourite kind of dream again and again', 4),
+    mk('stay', 8),
+    mk('under neon skies we fall', 9),
+  ]);
+  assert.ok(shown.length > 4, 'the long lines were cut into chunks');
+  const plan = buildOp2Plan(shown, ourplaylist2Settings(null), 20);
+  const bySource = plan.lines.map((l) => [l.words.join(' '), l.big] as const);
+  const second = bySource.filter(([t]) => /you|are|favourite|dream|again/.test(t));
+  assert.ok(second.length >= 2 && second.every(([, b]) => b), `every chunk of the 2nd sung line is big: ${JSON.stringify(bySource)}`);
+  assert.ok(bySource.filter(([t]) => /late|tonight|windows/.test(t)).every(([, b]) => !b));
+  assert.equal(bySource.find(([t]) => t === 'stay')?.[1], false);
+  assert.equal(bySource.find(([t]) => t.startsWith('under'))?.[1], true);
 });

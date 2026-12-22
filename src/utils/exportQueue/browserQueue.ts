@@ -11,13 +11,14 @@
  */
 import { getExportDimensions, renderLyricFrame } from '../canvasRenderer';
 import { ExportQueueManager, type EnqueueItem, type QueueCommand } from './queueManager';
-import { indexedDbQueueStorage, memoryQueueStorage } from './queueStore';
+import { indexedDbQueueStorage, memoryQueueStorage, resilientQueueStorage } from './queueStore';
 import { getJob, isPendingStatus, summarize, type ExportJob, type ProgressUpdate, type QueueState } from './queueModel';
 import { loadJobInputs } from './jobInputs';
 import { listenForOpenQueue, notificationPermission, registerQueueServiceWorker, requestNotificationPermission, showSystemNotification } from './notify';
 import type { LyricProject } from '../../types/studio';
 import type { PreparedPhoto } from '../photoBackdrop';
 import { downloadCountsAsSaved, EMBEDDED_SAVE_HELP, isEmbeddedFrame } from './saveSupport';
+import { uploadForDownloadLink } from './downloadLink';
 
 // ---------------------------------------------------------------------------------------------
 // Settings
@@ -67,7 +68,15 @@ export interface QueueUiState {
   isRunnerTab: boolean;
   /** IndexedDB unavailable: the queue only lasts until the page closes. */
   memoryOnly: boolean;
+  /** Download links made for finished videos (by job id). */
+  links: Record<string, DownloadLinkState>;
 }
+
+/** A finished video's https download link (made on the app's server; see src/server/exportFiles.ts). */
+export type DownloadLinkState =
+  | { state: 'uploading'; pct: number }
+  | { state: 'ready'; url: string; expiresAt: number }
+  | { state: 'error'; error: string };
 
 type Listener = () => void;
 
@@ -85,7 +94,14 @@ class BrowserExportQueue {
 
   constructor() {
     const idb = indexedDbQueueStorage();
-    const storage = idb ?? memoryQueueStorage();
+    // IndexedDB with bounded waits and a memory safety net: a store that refuses or hangs must never
+    // stop a video from being added, rendered or saved (it then lasts for this session only).
+    const storage = idb
+      ? resilientQueueStorage(idb, (reason) => {
+          console.warn('[export queue] storage unavailable, keeping exports for this session only:', reason);
+          this.setUi({ memoryOnly: true });
+        })
+      : memoryQueueStorage();
     this.ui = {
       panelOpen: false,
       focusJobId: null,
@@ -94,6 +110,7 @@ class BrowserExportQueue {
       permission: notificationPermission(),
       isRunnerTab: true,
       memoryOnly: !idb,
+      links: {},
     };
     this.manager = new ExportQueueManager(storage, (job, ctx) => this.execute(job, ctx), {
       onJobFinished: (job) => this.onJobFinished(job),
@@ -138,6 +155,7 @@ class BrowserExportQueue {
       this.bc = new BroadcastChannel('cadence-export-queue');
       this.bc.onmessage = (e: MessageEvent) => {
         const m = e.data as { type: string; kind?: 'changed' | 'added'; id?: string; p?: ProgressUpdate; cmd?: QueueCommand };
+        if (m.type === 'heartbeat' || m.type === 'progress') this.lastRunnerSignal = performance.now();
         if (m.type === 'persisted' && m.kind) void this.manager.onRemoteChange(m.kind);
         else if (m.type === 'progress' && m.id && m.p) this.manager.onRemoteProgress(m.id, m.p);
         else if (m.type === 'cmd' && m.cmd && this.manager.isOwner()) this.manager.run(m.cmd);
@@ -148,28 +166,72 @@ class BrowserExportQueue {
     void this.manager.load().then(() => {
       if (locks?.request && this.bc) {
         const LOCK = 'cadence-export-queue-runner';
+        let holding = false;
         const hold = () => {
+          holding = true;
           this.setUi({ isRunnerTab: true });
           void this.becomeRunner();
           // Held until this tab closes; the next tab in line then takes over automatically.
           return new Promise<void>(() => undefined);
+        };
+        const waitInLine = () => void locks.request(LOCK, hold).catch(lost);
+        // The lock was taken from this tab (it looked frozen to another tab) or the API failed.
+        const lost = (err: unknown) => {
+          if (holding) {
+            holding = false;
+            this.manager.resign();
+            this.setUi({ isRunnerTab: false });
+            void this.manager.load();
+            waitInLine();
+            return;
+          }
+          if ((err as Error)?.name === 'AbortError') return;
+          // no working lock manager: run here (single-tab behaviour)
+          this.setUi({ isRunnerTab: true });
+          void this.becomeRunner();
+        };
+        this.stealLock = () => {
+          if (holding) return;
+          console.warn('[export queue] the tab running exports is not responding: taking over here');
+          void locks.request(LOCK, { steal: true }, hold).catch(lost);
         };
         void locks
           .request(LOCK, { ifAvailable: true }, (lock) => {
             if (lock) return hold();
             // another tab runs the queue: show its progress, and wait in line to take over
             this.setUi({ isRunnerTab: false });
-            void locks.request(LOCK, hold).catch(() => undefined);
+            waitInLine();
             return undefined;
           })
-          .catch(() => {
-            this.setUi({ isRunnerTab: true });
-            void this.becomeRunner();
-          });
+          .catch(lost);
       } else {
         void this.becomeRunner();
       }
     });
+    this.lastRunnerSignal = performance.now();
+    // Runner: tell the other tabs it is alive. Viewer: if pending exports sit while the runner tab
+    // has gone silent (an Android tab frozen in the background keeps its lock), take over.
+    window.setInterval(() => this.watchRunner(), 2500);
+  }
+
+  private stealLock: (() => void) | null = null;
+  private lastRunnerSignal = 0;
+
+  private watchRunner() {
+    if (this.manager.isOwner()) {
+      this.bc?.postMessage({ type: 'heartbeat' });
+      return;
+    }
+    if (!this.stealLock || document.visibilityState !== 'visible') return;
+    const pending = this.manager.getState().jobs.some((j) => isPendingStatus(j.status));
+    if (!pending) {
+      this.lastRunnerSignal = performance.now();
+      return;
+    }
+    if (performance.now() - this.lastRunnerSignal > 12_000) {
+      this.lastRunnerSignal = performance.now();
+      this.stealLock();
+    }
   }
 
   private async becomeRunner() {
@@ -220,6 +282,7 @@ class BrowserExportQueue {
           videoEncoder: meta.videoEncoder,
           path: meta.path,
           frameErrors: meta.frameErrors,
+          ...(meta.fallbackNotes?.length ? { fallbackNotes: meta.fallbackNotes.slice(0, 4).map((n) => n.slice(0, 200)) } : {}),
         },
       };
     } finally {
@@ -268,8 +331,10 @@ class BrowserExportQueue {
     }
     if (ok && this.ui.settings.autoDownload) {
       if (this.isEmbedded()) {
-        // A download without a tap inside the sandboxed preview is always dropped: say how to save it.
+        // A download without a tap inside the sandboxed preview is always dropped: make a real
+        // download link right away (opens in a new tab / any browser) and say how to save it.
         this.toast({ jobId: job.id, tone: 'info', title: 'Save your video', body: EMBEDDED_SAVE_HELP });
+        void this.makeDownloadLink(job.id);
       } else {
         this.pendingDownloads.add(job.id);
         void this.flushPendingDownloads();
@@ -382,6 +447,38 @@ class BrowserExportQueue {
     }
     this.manager.run({ name: 'markDownloaded', id });
     return true;
+  }
+
+  /**
+   * Uploads the finished video to Cadence's server and keeps an https download link for it (works
+   * where in-page downloads are blocked: open it in a new tab, or paste it into Chrome).
+   */
+  private linkJobs = new Map<string, Promise<DownloadLinkState>>();
+
+  makeDownloadLink(id: string): Promise<DownloadLinkState> {
+    const cur = this.ui.links[id];
+    if (cur?.state === 'ready' && cur.expiresAt > Date.now() + 60_000) return Promise.resolve(cur);
+    const running = this.linkJobs.get(id);
+    if (running) return running;
+    const p = this.uploadLink(id).finally(() => this.linkJobs.delete(id));
+    this.linkJobs.set(id, p);
+    return p;
+  }
+
+  private async uploadLink(id: string): Promise<DownloadLinkState> {
+    const setLink = (l: DownloadLinkState) => {
+      this.setUi({ links: { ...this.ui.links, [id]: l } });
+      return l;
+    };
+    const file = await this.getFile(id);
+    if (!file) return setLink({ state: 'error', error: 'This video is no longer stored. Tap Retry to render it again.' });
+    setLink({ state: 'uploading', pct: 0 });
+    try {
+      const { url, expiresAt } = await uploadForDownloadLink(file, (pct) => setLink({ state: 'uploading', pct }));
+      return setLink({ state: 'ready', url: new URL(url, window.location.href).href, expiresAt });
+    } catch (err) {
+      return setLink({ state: 'error', error: err instanceof Error && err.message ? err.message : 'Could not make a download link.' });
+    }
   }
 
   /** Cadence runs inside another page (the AI Studio preview), where downloads are blocked. */

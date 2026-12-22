@@ -21,6 +21,7 @@ import { parseWavHeader, sliceWav } from './src/utils/wavSlice.ts';
 import { buildAlignmentPromptLines, readLyricsKind, verbatimTranscribePrompt, type LyricsReferenceKind } from './src/utils/lyricPrompts.ts';
 import { createPool } from './src/server/presetDb.ts';
 import { createPresetRoutes } from './src/server/presetRoutes.ts';
+import { createExportFileRoutes } from './src/server/exportFiles.ts';
 import { mergeWindowTimes, planLineWindows, validateWindowAnswer, type WindowLine } from './src/utils/lineWindowRefine.ts';
 import {
   buildLyricsSyncSnippet,
@@ -1181,6 +1182,12 @@ const presetRoutes = createPresetRoutes({
 app.use(presetRoutes.router);
 // prepare the tables at start (idempotent); a failure here is retried on the first request
 if (presetPool) void presetRoutes.ensureReady().then(() => console.log('[db] preset database ready'), () => undefined);
+
+// ---- Download links for finished videos (the AI Studio preview blocks in-page downloads) -------
+const exportFileRoutes = createExportFileRoutes({
+  verifyUser: adminApp ? (req) => verifyBearerUser(req, false) : undefined,
+});
+app.use(exportFileRoutes.router);
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY), db: presetRoutes.status() });

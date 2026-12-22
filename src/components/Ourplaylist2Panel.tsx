@@ -6,9 +6,9 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { OP2_PALETTES, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
-import { OP_FILL_SWATCHES, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
-import { BigFontPicker, DecoControls, LineFontPicker, SwatchRow } from './ourplaylistControls';
+import { OP2_PALETTES, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
+import { BigFontPicker, DecoControls, LineFontPicker, SpinSlider, SwatchRow, SymbolPicker } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
@@ -55,7 +55,17 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       <PSection group="text" testId="op2-text">
         <LineFontPicker<Op2LineFont> value={s.lineFont} coolvetica="coolvetica" other="condensed" otherLabel="Condensed" onChange={(v) => set({ lineFont: v })} onUploadFont={onUploadFont} />
         <StyleFontPicker id="op2-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel={s.lineFont === 'coolvetica' ? 'Coolvetica Rg / Onest' : 'Condensed'} />
-        <PToggle label="Small words in CAPITALS" checked={s.smallCaps} onChange={(v) => set({ smallCaps: v })} />
+        <span className="text-[11px] text-[var(--text-muted)]">Normal words</span>
+        <PSeg<Op2LineCase>
+          label="Normal words letter case"
+          value={s.lineCase}
+          options={[
+            ['lower', 'lower case'],
+            ['upper', 'CAPITALS'],
+            ['asis', 'Letter case…'],
+          ]}
+          onChange={(v) => set({ lineCase: v })}
+        />
         <span className="text-[11px] text-[var(--text-muted)]">Words come in</span>
         <PSeg<Op2Reveal>
           label="Words come in"
@@ -76,7 +86,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <PSlider label="Word spacing" value={s.wordSpace} min={40} max={300} unit="%" onChange={(v) => set({ wordSpace: v })} />
           </div>
         </PAdvanced>
-        {!s.smallCaps && (
+        {s.lineCase === 'asis' && (
         <div className="space-y-1">
           <label htmlFor="op2-case" className="text-[11px] text-[var(--text-muted)]">
             Letter case (normal lines)
@@ -111,13 +121,14 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           onChange={(v) => set({ bigRule: v })}
         />
         <div className="grid grid-cols-2 gap-3">
-          {s.bigRule !== 'none' && <PSlider label="Big only up to" value={s.bigMaxWords} min={1} max={6} unit=" words" onChange={(v) => set({ bigMaxWords: v })} />}
+          {s.bigRule === 'alternate' && <PSlider label="Big on every" value={s.bigEvery} min={2} max={6} unit={s.bigEvery === 2 ? 'nd line' : s.bigEvery === 3 ? 'rd line' : 'th line'} onChange={(v) => set({ bigEvery: v })} />}
+          {s.bigRule === 'short' && <PSlider label="Big only up to" value={s.bigMaxWords} min={1} max={6} unit=" words" onChange={(v) => set({ bigMaxWords: v })} />}
           <PSlider label="Big size" value={s.bigSize} min={30} max={150} unit="%" onChange={(v) => set({ bigSize: v })} />
           <PSlider label="Big width" value={s.bigSqueeze} min={30} max={140} unit="%" onChange={(v) => set({ bigSqueeze: v })} />
         </div>
         <BigFontPicker id="op2-big-font" value={s.bigFont} onChange={(v) => set({ bigFont: v })} userFonts={userFonts} onUploadFont={onUploadFont} />
         <PToggle label="Big words in CAPITALS" checked={s.bigCaps} onChange={(v) => set({ bigCaps: v })} />
-        <p className={panelHint}>The reference alternates: a normal line, then a short line as big words. Big words always fit the frame width; Big width 100 % = the font's own best width.</p>
+        <p className={panelHint}>Every other (default): every 2nd line comes in as big words, one huge word at a time, however long the line is. Big words always fit the frame width; Big width 100 % = the font's own best width.</p>
       </PSection>
 
       <PSection group="effects" title="Word fill-in" order={22} testId="op2-fill">
@@ -160,21 +171,41 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         </PToggle>
       </PSection>
 
-      <PSection group="effects" title="Corner decorations" order={25} testId="op2-deco">
+      <PSection group="effects" title="Black flash" order={24} testId="op2-black">
+        <PToggle label="Black flash" checked={s.blackOn} onChange={(v) => set({ blackOn: v })}>
+          <span className="text-[11px] text-[var(--text-muted)]">Flash on</span>
+          <PSeg<Op2BlackWhere>
+            label="Black flash on"
+            value={s.blackWhere}
+            options={[
+              ['lines', 'New lines'],
+              ['big', 'Big words'],
+              ['both', 'Both'],
+            ]}
+            onChange={(v) => set({ blackWhere: v })}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Length" value={s.blackMs} min={17} max={400} unit=" ms" onChange={(v) => set({ blackMs: v })} />
+            <PSlider label="Darkness" value={s.blackIntensity} min={10} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />
+          </div>
+          <p className={panelHint}>A quick full-frame black hit as each new line (or big word) lands; 60 ms ≈ 2 frames. Same in the preview and the export.</p>
+        </PToggle>
+      </PSection>
+
+      <PSection group="effects" title="Side & corner symbols" order={25} testId="op2-deco">
         <DecoControls s={s} set={set} inkLabel="Text colour" />
       </PSection>
 
-      <PSection group="effects" title="Spinning star" order={30} testId="op2-star">
-        <PToggle label="Show the star" checked={s.symbol} onChange={(v) => set({ symbol: v })}>
+      <PSection group="effects" title="Bottom symbol" order={30} testId="op2-star">
+        <PToggle label="Show the bottom symbol" checked={s.symbol} onChange={(v) => set({ symbol: v })}>
+          <SymbolPicker label="Bottom symbol" value={s.symbolShape} points={s.symbolPoints} onChange={(v) => set({ symbolShape: v })} />
           <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Size" value={s.symbolSize} min={30} max={300} unit="%" onChange={(v) => set({ symbolSize: v })} />
-            <PSlider label="Spin" value={s.symbolSpin} min={-360} max={360} unit="°/s" onChange={(v) => set({ symbolSpin: v })} />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Points" value={s.symbolPoints} min={4} max={12} onChange={(v) => set({ symbolPoints: v })} />
+            <PSlider label="Size" value={s.symbolSize} min={30} max={OP_SYMBOL_MAX_SIZE} step={5} unit="%" onChange={(v) => set({ symbolSize: v })} />
             <PSlider label="Distance below" value={s.symbolDistance} min={30} max={150} unit="%" onChange={(v) => set({ symbolDistance: v })} />
           </div>
-          <p className={panelHint}>Reference: 7 points, 73°/s clockwise (negative spins the other way).</p>
+          {s.symbolShape === 'star-n' && <PSlider label="Points" value={s.symbolPoints} min={4} max={12} onChange={(v) => set({ symbolPoints: v })} />}
+          <SpinSlider label="Spin" value={s.symbolSpin} onChange={(v) => set({ symbolSpin: v })} hint="Right = clockwise, left = the other way; the middle of the track is very slow, ⏸ stops it." />
+          <p className={panelHint}>Reference: the 7-point star. Up to 800 %; a big symbol moves up so it always stays inside the frame.</p>
         </PToggle>
       </PSection>
 
