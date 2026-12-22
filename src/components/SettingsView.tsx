@@ -5,6 +5,7 @@ import type { AspectRatio, LyricStyleConfig, ThemeId, UserPreferences } from '..
 import { THEMES } from '../data/presets';
 import { SongProviderPicker } from './SongProviderPicker';
 import { ApiKeysSection } from './ApiKeysSection';
+import { getAmbientPref, setAmbientPref } from '../utils/ambientField';
 import { resolveProviderPrefs, saveLocalProviderPrefs, type KeyStatus } from '../utils/providerClient';
 
 interface SettingsViewProps {
@@ -71,6 +72,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   key={theme.id}
                   type="button"
+                  data-tilt
                   aria-pressed={active}
                   onClick={() => onUpdatePreferences({ theme: theme.id as ThemeId })}
                   className={`group text-left p-2 rounded-2xl border bg-[var(--bg-surface)] shadow-[var(--hl)] transition-[border-color,box-shadow,transform] duration-200 active:scale-[0.98] ${
@@ -93,7 +95,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <span className="block mx-1.5 mt-1.5 h-1 rounded-full opacity-30" style={{ backgroundColor: theme.isDark ? '#fff' : '#000' }} />
                       <span className="block mx-1.5 mt-1 h-1 w-2/3 rounded-full opacity-20" style={{ backgroundColor: theme.isDark ? '#fff' : '#000' }} />
                     </span>
-                    <span className="absolute right-2 top-6 left-[calc(30%+14px)] bottom-6 rounded-md" style={{ backgroundColor: theme.isDark ? '#000' : '#e8e4dc', boxShadow: `0 0 18px -6px ${accent}` }} />
+                    <span className="absolute right-2 top-6 left-[calc(30%+14px)] bottom-6 rounded-md" style={{ backgroundColor: theme.isDark ? '#000' : '#dfe7f1', boxShadow: `0 0 18px -6px ${accent}` }} />
                     <span className="absolute right-2 bottom-2 left-[calc(30%+14px)] h-2 flex items-center gap-1">
                       <span className="w-2 h-2 rounded-full" style={{ backgroundColor: accent }} />
                       <span className="flex-1 h-0.5 rounded-full" style={{ background: `linear-gradient(90deg, ${accent} 40%, ${theme.isDark ? '#ffffff33' : '#00000022'} 40%)` }} />
@@ -117,6 +119,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             })}
           </div>
         </section>
+
+        {/* Motion & depth: the 3D background */}
+        <AmbientSetting />
 
         {/* Saved Lyric & Export Defaults */}
         <section className="ui-card !rounded-2xl p-4 sm:p-6 space-y-5">
@@ -311,5 +316,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
       </div>
     </main>
+  );
+};
+
+/** Settings → Motion & depth: turns the moving 3D background on / off (kept on this device). */
+const AmbientSetting: React.FC = () => {
+  const [on, setOn] = React.useState<boolean>(() => getAmbientPref());
+  return (
+    <section className="ui-card !rounded-2xl p-4 sm:p-5">
+      <label className="flex items-center justify-between gap-4 cursor-pointer">
+        <span className="min-w-0">
+          <span className="block ui-section-title">3D ambient background</span>
+          <span className="block text-xs text-[var(--text-muted)] mt-1 leading-relaxed max-w-[60ch]">
+            A slow field of light moving behind the app. It stops while a video plays or exports, and stays still when your
+            device asks for reduced motion. Kept on this device.
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          checked={on}
+          aria-label="3D ambient background"
+          data-testid="ambient-toggle"
+          onChange={(e) => {
+            setOn(e.target.checked);
+            setAmbientPref(e.target.checked);
+          }}
+        />
+      </label>
+    </section>
   );
 };

@@ -16,7 +16,7 @@ const Toggle: React.FC<{ id: string; label: string; hint?: string; checked: bool
       <span className="block text-xs text-[var(--text-primary)]">{label}</span>
       {hint && <span className="block text-[10px] text-[var(--text-muted)] leading-snug">{hint}</span>}
     </span>
-    <input id={id} type="checkbox" className="mt-0.5 w-4 h-4 accent-[var(--accent)] shrink-0" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    <input id={id} type="checkbox" className="ui-check mt-0.5" checked={checked} onChange={(e) => onChange(e.target.checked)} />
   </label>
 );
 
@@ -108,8 +108,8 @@ export const ExportQueueHost: React.FC = () => {
       {/* drawer */}
       {ui.panelOpen && (
         <div className="fixed inset-0 z-[75] flex justify-end items-end sm:items-stretch" role="dialog" aria-modal="true" aria-label="Export queue">
-          <button type="button" aria-label="Close export queue" className="absolute inset-0 bg-black/45" onClick={() => q.closePanel()} />
-          <section className="relative w-full sm:w-[420px] max-h-[88dvh] sm:max-h-none sm:h-full flex flex-col bg-[var(--bg-canvas)] border-t sm:border-t-0 sm:border-l border-[var(--border-strong)] rounded-t-2xl sm:rounded-none shadow-2xl pb-[env(safe-area-inset-bottom)]">
+          <button type="button" aria-label="Close export queue" className="absolute inset-0 ui-scrim" onClick={() => q.closePanel()} />
+          <section className="ui-drawer-right relative w-full sm:w-[420px] max-h-[88dvh] sm:max-h-none sm:h-full flex flex-col bg-[color-mix(in_srgb,var(--bg-base)_92%,transparent)] backdrop-blur-2xl border-t sm:border-t-0 sm:border-l border-[var(--border-strong)] rounded-t-2xl sm:rounded-none shadow-[var(--shadow-lg)] pb-[env(safe-area-inset-bottom)]">
             <header className="px-4 pt-4 pb-3 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-base font-semibold inline-flex items-center gap-2">

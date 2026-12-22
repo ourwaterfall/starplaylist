@@ -121,7 +121,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
   return (
     <section
       aria-label="Smooth playback timeline scrubber"
-      className="px-3 lg:px-5 py-2 lg:py-3 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center gap-2.5 lg:gap-4 select-none"
+      className="px-3 lg:px-5 py-2 lg:py-3 shrink-0 border-t border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-surface)_92%,transparent)] flex items-center gap-2.5 lg:gap-4 select-none"
     >
       <span
         ref={timeLabelRef}
@@ -190,7 +190,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
           <div
             ref={progressFillRef}
             style={{ width: `${initialPct}%` }}
-            className="absolute inset-y-0 left-0 rounded-full bg-[var(--accent)]"
+            className="absolute inset-y-0 left-0 rounded-full bg-[linear-gradient(90deg,var(--accent-strong),var(--accent-hover))] shadow-[0_0_12px_var(--accent)]"
           />
         </div>
 
@@ -224,7 +224,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
         <div
           ref={thumbRef}
           style={{ left: `${initialPct}%` }}
-          className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--text-primary)] ring-2 ring-[var(--accent)] shadow-md pointer-events-none transition-transform duration-100 z-20 ${
+          className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white ring-2 ring-[var(--accent)] shadow-[0_0_0_5px_var(--accent-soft),0_2px_8px_rgba(0,0,0,0.6)] pointer-events-none transition-transform duration-100 z-20 ${
             isDragging ? 'w-5 h-5 lg:w-4 lg:h-4 scale-110' : 'w-4 h-4 lg:w-3 lg:h-3 group-hover:scale-125'
           }`}
         />

@@ -1,0 +1,331 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { BatchQueue, memoryFileStore, type BatchRunner, type RunContext } from './batchImport/batchQueue';
+import { backoffDelayMs, DEFAULT_BATCH_SETTINGS, isPermanentError, isRateLimitError, moveItem, restoreBatch, summarize, type BatchItem, type PersistedBatch } from './batchImport/queueModel';
+
+/** Fake clock + timers: `advance(ms)` fires due timers in time order. */
+function fakeTime() {
+  let now = 1_000_000;
+  let seq = 0;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  return {
+    now: () => now,
+    setTimer: (fn: () => void, ms: number) => {
+      const id = ++seq;
+      timers.set(id, { at: now + ms, fn });
+      return id;
+    },
+    clearTimer: (h: unknown) => void timers.delete(h as number),
+    pending: () => timers.size,
+    async advance(ms: number) {
+      const end = now + ms;
+      for (;;) {
+        const due = [...timers.entries()].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].fn();
+        await flush();
+      }
+      now = end;
+      await flush();
+    },
+  };
+}
+
+const flush = async () => {
+  for (let i = 0; i < 12; i++) await Promise.resolve();
+  await new Promise((r) => setImmediate(r));
+};
+
+/** A runner whose tries the test finishes by hand. */
+function manualRunner() {
+  const calls: Array<{ item: BatchItem; ctx: RunContext; resolve: (v: { projectId: string }) => void; reject: (e: unknown) => void }> = [];
+  const runner: BatchRunner = (item, _file, ctx) =>
+    new Promise((resolve, reject) => {
+      calls.push({ item, ctx, resolve, reject });
+      ctx.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+    });
+  return { runner, calls };
+}
+
+const file = (name: string) => new File([new Uint8Array(8)], name, { type: name.endsWith('.mp4') ? 'video/mp4' : 'audio/mpeg' });
+
+function setup(opts: { concurrency?: number; maxAttempts?: number; persisted?: unknown } = {}) {
+  const t = fakeTime();
+  const files = memoryFileStore();
+  let saved: PersistedBatch | null = null;
+  const settled: string[] = [];
+  let n = 0;
+  const q = new BatchQueue({
+    files,
+    persist: { load: () => opts.persisted ?? null, save: (s) => void (saved = JSON.parse(JSON.stringify(s))) },
+    now: t.now,
+    setTimer: t.setTimer,
+    clearTimer: t.clearTimer,
+    random: () => 0.5,
+    createId: () => `it${++n}`,
+    onSettled: (it) => settled.push(`${it.id}:${it.status}`),
+  });
+  q.setSettings({ concurrency: opts.concurrency ?? 3, maxAttempts: opts.maxAttempts ?? 3, baseDelayMs: 1000, maxDelayMs: 60_000 });
+  const m = manualRunner();
+  return { q, t, files, m, settled, saved: () => saved };
+}
+
+const statuses = (q: BatchQueue) => q.getState().items.map((i) => `${i.id}:${i.status}`).join(' ');
+
+test('batch queue: runs at most `concurrency` songs at once, in queue order, and the rest follow', async () => {
+  const { q, m } = setup({ concurrency: 3 });
+  q.attach(m.runner);
+  await q.add(['a.mp3', 'b.mp3', 'c.mp4', 'd.mp3', 'e.mp3'].map(file), { syncEffort: 'fastest' });
+  await flush();
+  assert.equal(m.calls.length, 3);
+  assert.deepEqual(m.calls.map((c) => c.item.fileName), ['a.mp3', 'b.mp3', 'c.mp4']);
+  assert.equal(statuses(q), 'it1:extracting it2:extracting it3:extracting it4:queued it5:queued');
+  assert.equal(q.getState().items[2].kind, 'video');
+  // progress / stage reports from the runner land on the item
+  m.calls[1].ctx.report({ status: 'transcribing', progress: 40, stage: 'Transcribing vocals' });
+  assert.equal(q.get('it2')?.status, 'transcribing');
+  assert.equal(q.get('it2')?.progress, 40);
+  // one finishes: exactly one more starts
+  m.calls[0].resolve({ projectId: 'p1' });
+  await flush();
+  assert.equal(m.calls.length, 4);
+  assert.equal(q.get('it1')?.status, 'done');
+  assert.equal(q.get('it1')?.projectId, 'p1');
+  // concurrency can be raised while running
+  q.setSettings({ concurrency: 4 });
+  await flush();
+  assert.equal(m.calls.length, 5);
+  assert.equal(summarize(q.getState().items).running, 4);
+});
+
+test('batch queue: nothing starts before the app attaches its runner (restored queue waits)', async () => {
+  const { q, m } = setup();
+  await q.add([file('a.mp3')], { syncEffort: 'powerful' });
+  await flush();
+  assert.equal(q.get('it1')?.status, 'queued');
+  assert.equal(q.get('it1')?.options.syncEffort, 'powerful');
+  q.attach(m.runner);
+  await flush();
+  assert.equal(m.calls.length, 1);
+});
+
+test('batch queue: a failure retries with exponential backoff (3 tries), then waits for a manual retry; others carry on', async () => {
+  const { q, m, t, settled } = setup({ concurrency: 2, maxAttempts: 3 });
+  q.attach(m.runner);
+  await q.add([file('bad.mp3'), file('good.mp3'), file('next.mp3')], { syncEffort: 'fastest' });
+  await flush();
+  m.calls[0].reject(new Error('AI transcription failed (HTTP 503). Please try again.'));
+  await flush();
+  const it = q.get('it1')!;
+  assert.equal(it.status, 'retrying');
+  assert.match(it.error || '', /503/);
+  assert.equal(it.nextRetryAt! - t.now(), backoffDelayMs(1, { baseDelayMs: 1000, maxDelayMs: 60_000 }, { random: 0.5 }));
+  // its slot went to the next song: one failure never blocks the others
+  assert.equal(m.calls.length, 3);
+  assert.equal(q.get('it3')?.status, 'extracting');
+  m.calls[1].resolve({ projectId: 'p2' });
+  await flush();
+  // first retry after ~1 s
+  await t.advance(999);
+  assert.equal(m.calls.length, 3);
+  await t.advance(10);
+  assert.equal(m.calls.length, 4);
+  assert.equal(q.get('it1')?.attempts, 2);
+  m.calls[3].reject(new Error('fetch failed'));
+  await flush();
+  assert.equal(q.get('it1')?.status, 'retrying');
+  // second retry waits twice as long (~2 s)
+  await t.advance(1500);
+  assert.equal(m.calls.length, 4);
+  await t.advance(600);
+  assert.equal(m.calls.length, 5);
+  m.calls[4].reject(new Error('timeout'));
+  await flush();
+  assert.equal(q.get('it1')?.status, 'failed');
+  assert.equal(q.get('it1')?.attempts, 3);
+  assert.match(q.get('it1')?.stage || '', /after 3 tries/);
+  assert.ok(settled.includes('it1:failed'));
+  assert.equal(t.pending(), 0);
+  // manual retry: fresh tries
+  q.retryNow('it1');
+  await flush();
+  assert.equal(m.calls.length, 6);
+  assert.equal(q.get('it1')?.attempts, 1);
+  assert.equal(q.get('it1')?.error, null);
+});
+
+test('batch queue: retry now skips the wait; permanent errors are not retried', async () => {
+  const { q, m, t } = setup({ concurrency: 1 });
+  q.attach(m.runner);
+  await q.add([file('a.mp3'), file('b.txt')], { syncEffort: 'fastest' });
+  await flush();
+  m.calls[0].reject(new Error('HTTP 502'));
+  await flush();
+  // b starts in a's slot; a waits for its retry
+  assert.equal(q.get('it1')?.status, 'retrying');
+  m.calls[1].reject(Object.assign(new Error('Unsupported file'), { permanent: true }));
+  await flush();
+  assert.equal(q.get('it2')?.status, 'failed');
+  assert.equal(q.get('it2')?.attempts, 1);
+  q.retryNow('it1');
+  await flush();
+  assert.equal(q.get('it1')?.status, 'extracting');
+  assert.equal(t.pending(), 0, 'the retry timer is cleared');
+  assert.ok(isPermanentError(new Error('Unsupported file format')));
+  assert.ok(!isPermanentError(new Error('HTTP 503')));
+});
+
+test('batch queue: a rate limit holds back new starts for the backoff', async () => {
+  const { q, m, t } = setup({ concurrency: 2 });
+  q.attach(m.runner);
+  await q.add([file('a.mp3'), file('b.mp3'), file('c.mp3')], { syncEffort: 'fastest' });
+  await flush();
+  assert.ok(isRateLimitError(new Error('HTTP 429 Too Many Requests')));
+  m.calls[0].reject(new Error('Gemini: 429 RESOURCE_EXHAUSTED'));
+  await flush();
+  const wait = q.get('it1')!.nextRetryAt! - t.now();
+  assert.equal(wait, backoffDelayMs(1, { baseDelayMs: 1000, maxDelayMs: 60_000 }, { random: 0.5, rateLimited: true }));
+  assert.equal(m.calls.length, 2, 'c does not start in the freed slot while the provider is busy');
+  await t.advance(wait + 5);
+  assert.equal(m.calls.length, 3);
+});
+
+test('batch queue: pause / resume / cancel / remove per item, pause all / resume all / cancel all', async () => {
+  const { q, m, files } = setup({ concurrency: 2 });
+  q.attach(m.runner);
+  await q.add(['a.mp3', 'b.mp3', 'c.mp3', 'd.mp3'].map(file), { syncEffort: 'fastest' });
+  await flush();
+  // pausing a running song stops its work; its slot goes to the next
+  q.pause('it1');
+  await flush();
+  assert.equal(q.get('it1')?.status, 'paused');
+  assert.equal(m.calls[0].ctx.signal.aborted, true);
+  assert.equal(m.calls.length, 3);
+  assert.equal(q.get('it3')?.status, 'extracting');
+  // a late result from the stopped try is ignored
+  m.calls[0].resolve({ projectId: 'late' });
+  await flush();
+  assert.equal(q.get('it1')?.status, 'paused');
+  // pause a queued one
+  q.pause('it4');
+  assert.equal(q.get('it4')?.status, 'paused');
+  // cancel a running one
+  q.cancel('it2');
+  await flush();
+  assert.equal(q.get('it2')?.status, 'cancelled');
+  assert.equal(m.calls[1].ctx.signal.aborted, true);
+  // resume: queued again, starts from the beginning in the free slot
+  q.resume('it1');
+  await flush();
+  assert.equal(q.get('it1')?.status, 'extracting');
+  assert.equal(q.get('it1')?.progress, 0);
+  // remove: gone from the list, its kept file deleted
+  q.remove('it3');
+  await flush();
+  assert.equal(q.get('it3'), undefined);
+  assert.equal(files.files.has('it3'), false);
+  // pause all, resume all
+  q.pauseAll();
+  await flush();
+  assert.match(statuses(q), /it1:paused/);
+  assert.match(statuses(q), /it4:paused/);
+  q.resumeAll();
+  await flush();
+  assert.equal(summarize(q.getState().items).running, 2);
+  // cancel all
+  q.cancelAll();
+  await flush();
+  assert.ok(q.getState().items.every((i) => i.status === 'cancelled'));
+  // cancelled items can be retried
+  q.retryNow('it2');
+  await flush();
+  assert.equal(q.get('it2')?.status, 'extracting');
+});
+
+test('batch queue: reorder / priority changes what starts next', async () => {
+  const { q, m } = setup({ concurrency: 1 });
+  q.attach(m.runner);
+  await q.add(['a.mp3', 'b.mp3', 'c.mp3', 'd.mp3'].map(file), { syncEffort: 'fastest' });
+  await flush();
+  q.move('it4', 'top');
+  assert.deepEqual(q.getState().items.map((i) => i.id), ['it4', 'it1', 'it2', 'it3']);
+  m.calls[0].resolve({ projectId: 'p1' });
+  await flush();
+  assert.equal(m.calls[1].item.id, 'it4');
+  q.move('it3', 'up');
+  m.calls[1].resolve({ projectId: 'p4' });
+  await flush();
+  assert.equal(m.calls[2].item.id, 'it3');
+  const moved = moveItem(q.getState().items, 'it2', 'bottom');
+  assert.equal(moved[moved.length - 1].id, 'it2');
+});
+
+test('batch queue: per-item options (hints, lyrics, effort, style) are editable and saved', async () => {
+  const { q, saved } = setup();
+  await q.add([file('a.mp3'), file('b.mp3')], { syncEffort: 'fastest', languageHint: 'English' });
+  q.updateOptions('it1', { existingLyrics: 'line one\nline two', titleHint: 'Song A', styleId: 'ourplaylist-v2' });
+  q.updateOptionsMany(['it1', 'it2'], { syncEffort: 'powerful' });
+  assert.equal(q.get('it1')?.options.existingLyrics, 'line one\nline two');
+  assert.equal(q.get('it1')?.options.styleId, 'ourplaylist-v2');
+  assert.equal(q.get('it2')?.options.styleId, null);
+  assert.equal(q.get('it2')?.options.languageHint, 'English');
+  assert.deepEqual(q.getState().items.map((i) => i.options.syncEffort), ['powerful', 'powerful']);
+  assert.equal(saved()?.items.find((i) => i.id === 'it1')?.options.titleHint, 'Song A');
+});
+
+test('batch queue: survives a reload; work in progress starts over, files come back from the store', async () => {
+  const first = setup({ concurrency: 1 });
+  first.q.attach(first.m.runner);
+  await first.q.add(['a.mp3', 'b.mp3', 'c.mp3'].map(file), { syncEffort: 'fastest' });
+  await flush();
+  first.m.calls[0].ctx.report({ status: 'syncing', progress: 70 });
+  first.q.pause('it3');
+  const persisted = first.saved();
+  assert.ok(persisted);
+  const restored = restoreBatch(persisted);
+  assert.deepEqual(restored.items.map((i) => i.status), ['queued', 'queued', 'paused']);
+  assert.equal(restored.items[0].progress, 0);
+  assert.match(restored.items[0].stage, /again/);
+  // a new queue (the reloaded page) with the same kept files picks them up
+  const t = fakeTime();
+  const m = manualRunner();
+  const q2 = new BatchQueue({ files: first.files, persist: { load: () => persisted, save: () => undefined }, now: t.now, setTimer: t.setTimer, clearTimer: t.clearTimer });
+  assert.equal(q2.getState().ready, false);
+  q2.attach(m.runner);
+  await flush();
+  assert.equal(m.calls.length, 1);
+  assert.equal(m.calls[0].item.id, 'it1');
+  // a missing file fails for good with a clear message
+  await first.files.delete('it2');
+  m.calls[0].resolve({ projectId: 'p1' });
+  await flush();
+  assert.equal(q2.get('it2')?.status, 'failed');
+  assert.match(q2.get('it2')?.error || '', /not kept/);
+  // done items leave the list on "Clear finished"
+  q2.clearFinished();
+  assert.equal(q2.get('it1'), undefined);
+});
+
+test('batch queue: backoff doubles, is capped, jitters within +-15 %', () => {
+  const s = { baseDelayMs: 1000, maxDelayMs: 10_000 };
+  assert.deepEqual([1, 2, 3, 4, 5].map((a) => backoffDelayMs(a, s, { random: 0.5 })), [1000, 2000, 4000, 8000, 10_000]);
+  assert.equal(backoffDelayMs(1, s, { random: 0 }), 850);
+  assert.equal(backoffDelayMs(1, s, { random: 1 }), 1150);
+  assert.equal(DEFAULT_BATCH_SETTINGS.concurrency, 3);
+  assert.equal(DEFAULT_BATCH_SETTINGS.maxAttempts, 3);
+});
+
+test('batch queue: summary counts', async () => {
+  const { q, m } = setup({ concurrency: 2 });
+  q.attach(m.runner);
+  await q.add(['a.mp3', 'b.mp3', 'c.mp3'].map(file), { syncEffort: 'fastest' });
+  await flush();
+  m.calls[0].resolve({ projectId: 'p' });
+  m.calls[1].ctx.report({ progress: 50 });
+  await flush();
+  const s = summarize(q.getState().items);
+  assert.deepEqual([s.total, s.done, s.running], [3, 1, 2]);
+  assert.ok(s.pct > 33 && s.pct < 60);
+});

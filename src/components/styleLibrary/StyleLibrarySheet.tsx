@@ -153,13 +153,13 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] bg-black/70 sm:p-4 flex items-stretch justify-center"
+      className="fixed inset-0 z-[80] ui-scrim sm:p-4 flex items-stretch justify-center"
       role="dialog"
       aria-modal="true"
       aria-label="Style library"
       data-testid="style-library"
     >
-      <div className="relative w-full max-w-6xl h-full flex flex-col bg-[var(--bg-canvas)] sm:rounded-2xl sm:border sm:border-[var(--border-subtle)] overflow-hidden text-[var(--text-primary)]">
+      <div className="ui-sheet relative w-full max-w-6xl h-full flex flex-col bg-[var(--bg-base)] sm:rounded-2xl sm:border sm:border-[color-mix(in_srgb,var(--accent-hover)_16%,transparent)] sm:shadow-[var(--shadow-lg)] overflow-hidden text-[var(--text-primary)]">
         {/* Header */}
         <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] pt-[max(env(safe-area-inset-top),0px)]">
           <div className="flex items-center gap-2 px-3 pt-3 pb-2">
@@ -314,8 +314,9 @@ const StyleCard: React.FC<{
   const full = () => onFull(item.id);
   return (
     <article
-      className={`rounded-xl border overflow-hidden bg-[var(--bg-surface)] flex flex-col ${
-        active ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40' : 'border-[var(--border-subtle)]'
+      data-tilt
+      className={`rounded-xl border overflow-hidden bg-[var(--bg-surface)] flex flex-col shadow-[var(--hl)] hover:shadow-[var(--shadow-md)] ${
+        active ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40 shadow-[0_0_30px_-12px_var(--accent)]' : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
       }`}
       data-testid={`library-card-${item.id}`}
       data-card-id={item.id}

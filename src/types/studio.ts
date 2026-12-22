@@ -550,7 +550,7 @@ export interface UserPreferences {
   updatedAt: number;
 }
 
-export type AppSection = 'studio' | 'projects' | 'settings' | 'export';
+export type AppSection = 'studio' | 'projects' | 'settings' | 'export' | 'batch';
 
 export type LeftInspectorTab = 'lyrics' | 'style' | 'track';
 

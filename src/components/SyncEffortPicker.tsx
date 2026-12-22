@@ -46,16 +46,17 @@ export const SyncEffortPicker: React.FC<{
               disabled={disabled}
               onClick={() => onChange(o.id)}
               data-effort={o.id}
-              className={`text-left rounded-xl border px-3 py-2 transition-colors disabled:opacity-50 ${
+              className={`relative text-left rounded-xl border px-3 py-2.5 min-h-[44px] transition-[border-color,background-color,box-shadow] disabled:opacity-50 ${
                 on
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                  : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)]'
+                  ? 'border-[color-mix(in_srgb,var(--accent)_70%,transparent)] bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-[0_0_22px_-10px_var(--accent)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)]'
               }`}
             >
               <span className="flex items-center gap-1.5 text-[13px] font-semibold">
                 <span className={on ? 'text-[var(--accent)]' : ''}>{o.icon}</span>
-                {L.title} <span className="font-normal text-[var(--text-muted)]">({L.sub})</span>
+                {L.title}
               </span>
+              <span className="block mt-0.5 text-[11px] font-medium text-[var(--text-secondary)]">({L.sub})</span>
               <span className="block mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">{o.hint}</span>
             </button>
           );

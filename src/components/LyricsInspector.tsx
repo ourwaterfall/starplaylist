@@ -1005,7 +1005,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   disabled={improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
                   onClick={() => onImproveSync()}
                   title="Improve sync: every timing model listens to the whole song (about 3x the work of a normal sync), they vote on each word, sections that run early or late are corrected, each line gets a close-up pass, then a final polish. Words and lines are never added or removed; locked lines stay exactly. One undo step."
-                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-[13px] font-semibold rounded-xl bg-[var(--accent)] text-white hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="ui-btn ui-btn-primary w-full !rounded-xl !text-[13px]"
                 >
                   <Sparkles className={`w-4 h-4 ${improveBusy ? 'animate-pulse' : ''}`} />
                   {improveBusy ? 'Improving sync…' : 'Improve sync'}

@@ -141,7 +141,7 @@ import { analyzeVocalOnsets, applyRevealLead, type VocalAnalysis } from './utils
 import { runDeepSync } from './utils/deepSyncClient';
 import { mergeWithLockedLines } from './utils/lyricLocks';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
-import { loadSyncSettings, setAppliedRevealLead } from './utils/syncSettings';
+import { loadSyncSettings, saveSyncEffort, setAppliedRevealLead } from './utils/syncSettings';
 import {
   fetchLrclibTrack,
   identifySong,
@@ -160,8 +160,21 @@ import { ProjectsView } from './components/ProjectsView';
 import { SettingsView } from './components/SettingsView';
 import { ExportView } from './components/ExportView';
 import { ExportQueueButton } from './components/exportQueue/ExportQueueButton';
-import { BrandMark, PillNav, Segmented } from './components/ui';
+import { AmbientField, BrandMark, PillNav, Segmented } from './components/ui';
 import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
+import { BatchUploadView } from './components/batch/BatchUploadView';
+import { BatchQueueButton } from './components/batch/BatchQueueButton';
+import { useBatchState } from './components/batch/useBatchQueue';
+import { addFilesToBatch, attachBatchApp } from './utils/batchImport/browserBatch';
+import { summarize as summarizeBatch } from './utils/batchImport/queueModel';
+import { applyStyle, copySettings, type SettingsGroupId } from './utils/settingsCopy';
+import { exportQueue, makeThumbnail } from './utils/exportQueue/browserQueue';
+import type { EnqueueItem } from './utils/exportQueue/queueManager';
+import { blobsForSnapshot, captureMedia, resolveSongBlob, styleLabelOf, variantSnapshot } from './utils/exportQueue/jobInputs';
+import { DEFAULT_EXPORT_QUALITY_PCT, videoBitrate } from './utils/exportPlan';
+import { buildBundle, bundleAudioBlob, bundleFileName, bundleToProject, parseBundle, serializeBundle } from './utils/timingBundle';
+import { saveOrShareFile } from './utils/saveFile';
+import type { SyncEffort } from './utils/syncSettings';
 
 // Apply the device's lyric display settings (hold) before the first frame is drawn.
 loadSyncSettings();
@@ -744,6 +757,9 @@ export default function App() {
   useEffect(() => {
     const meta = THEMES.find((t) => t.id === preferences.theme) || THEMES[0];
     document.documentElement.setAttribute('data-theme', meta.id);
+    // Android Chrome paints its address bar in this colour: match the theme's canvas
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', meta.swatches[0]);
+    document.documentElement.style.background = meta.swatches[0];
     if (meta.isDark) {
       document.documentElement.classList.add('dark');
     } else {
@@ -3181,6 +3197,8 @@ export default function App() {
     () => (apiKeyStatus ? { groq: apiKeyStatus.groq?.available, replicate: apiKeyStatus.replicate?.available, genius: apiKeyStatus.genius?.available } : null),
     [apiKeyStatus]
   );
+  const apiKeyAvailableRef = useRef(apiKeyAvailable);
+  apiKeyAvailableRef.current = apiKeyAvailable;
 
   useEffect(() => {
     setSongMatch(activeProjectId ? loadSongMatch(activeProjectId) : null);
@@ -3498,6 +3516,198 @@ export default function App() {
     },
     [activeProjectId, projects, showToast, user, writeLocalProjectsSnapshot]
   );
+
+  // ---- Batch uploads, settings for many videos, audio + timing files (Dec 2026) -------------
+
+  /**
+   * Saves a project made outside the Import window (a batch upload finishing, an imported audio +
+   * timing file) WITHOUT opening it: audio on this device, the project in the list, then the same
+   * background cloud save + shared audio as a normal import.
+   */
+  const saveProjectQuietly = useCallback(
+    async (newProject: LyricProject, mediaBlob: Blob | null) => {
+      const uid = userRef.current?.uid;
+      if (!uid) throw new Error('Sign in with Google first to save songs.');
+      clearedProjectIdsRef.current.delete(newProject.id);
+      let project = normalizeLocalLoadedProject({ ...newProject, ownerId: uid, styleSettings: newProject.styleSettings ?? {} }, uid);
+      let storedBlob: Blob | null = null;
+      if (mediaBlob) {
+        const media = ensurePlayableBlob(mediaBlob, mediaBlob.type || project.mediaMimeType, project.sourceFileName);
+        storedBlob = media.blob;
+        const savedLocally = await saveLocalMediaBlob(project.id, storedBlob, media.mimeType).catch(() => false);
+        if (savedLocally) setStoredMediaIds((prev) => new Set(prev).add(project.id));
+        project = { ...project, hasLocalAudio: savedLocally, mediaMimeType: media.mimeType };
+      }
+      // functional update: several batch songs can finish at the same moment
+      setProjects((curr) => [project, ...curr.filter((p) => p.id !== project.id)]);
+      setSyncState('saving');
+      void (async () => {
+        let forCloud = project;
+        if (storedBlob) {
+          try {
+            const linked = await shareProjectAsPublicSong(forCloud, storedBlob, uid, userRef.current?.displayName || 'Creator');
+            const live = projectsRef.current.find((p) => p.id === project.id) || forCloud;
+            forCloud = { ...live, ...linked };
+            await saveLocalMediaBlob(forCloud.id, storedBlob, linked.mediaMimeType, linked.mediaId).catch(() => undefined);
+            setProjects((curr) => curr.map((item) => (item.id === forCloud.id ? { ...item, ...linked } : item)));
+          } catch (err) {
+            console.warn('Background public song upload skipped:', err);
+          }
+        }
+        try {
+          const live = projectsRef.current.find((p) => p.id === project.id) || forCloud;
+          await saveCloudProject(uid, { ...live, ...(forCloud.publicSongId ? { publicSongId: forCloud.publicSongId, mediaId: forCloud.mediaId, mediaMimeType: forCloud.mediaMimeType } : {}) });
+          setSyncState('saved');
+        } catch (err) {
+          queueProjectSave(uid, project.id, err);
+          setSyncState('error');
+        }
+      })();
+    },
+    [queueProjectSave, shareProjectAsPublicSong]
+  );
+
+  // The batch queue runs with this account (and waits while signed out).
+  useEffect(() => {
+    if (!user || !authReady) {
+      attachBatchApp(null);
+      return;
+    }
+    attachBatchApp({
+      ownerId: user.uid,
+      defaults: () => ({
+        style: prefsRef.current.defaultStyle,
+        aspectRatio: prefsRef.current.defaultAspectRatio,
+        timingOffsetMs: prefsRef.current.defaultTimingOffsetMs,
+      }),
+      providerPrefs: () => resolveProviderPrefs(prefsRef.current.songProviders),
+      apiKeyStatus: () => apiKeyAvailableRef.current,
+      findProject: (id) => projectsRef.current.find((p) => p.id === id),
+      saveProject: (project, blob) => saveProjectQuietly(project, blob),
+    });
+  }, [user, authReady, saveProjectQuietly]);
+
+  /** Changes several (not necessarily open) projects and saves each of them. */
+  const updateProjectsById = useCallback((ids: Iterable<string>, fn: (p: LyricProject) => LyricProject) => {
+    const set = new Set(ids);
+    const now = Date.now();
+    for (const id of set) dirtyProjectIdsRef.current.add(id);
+    setProjects((list) =>
+      list.map((p) => {
+        if (!set.has(p.id)) return p;
+        const next = fn(p);
+        return next === p ? p : { ...next, updatedAt: now };
+      })
+    );
+  }, []);
+
+  const handleApplyStylesToProjects = useCallback(
+    (choice: Map<string, LyricAnimationStyle>) => {
+      updateProjectsById(choice.keys(), (p) => applyStyle(p, choice.get(p.id)!));
+      showToast(`Style set on ${choice.size} ${choice.size === 1 ? 'video' : 'videos'}`);
+    },
+    [showToast, updateProjectsById]
+  );
+
+  const handleCopySettingsToProjects = useCallback(
+    (fromProjectId: string, toProjectIds: string[], groups: SettingsGroupId[]) => {
+      const from = projectsRef.current.find((p) => p.id === fromProjectId);
+      if (!from) return;
+      updateProjectsById(
+        toProjectIds.filter((id) => id !== fromProjectId),
+        (p) => copySettings(from, p, groups)
+      );
+    },
+    [updateProjectsById]
+  );
+
+  /** Adds finished videos to the background export queue (each in its own style, the default size). */
+  const handleExportProjects = useCallback(
+    async (ids: string[]) => {
+      const q = exportQueue();
+      q.primeNotifications();
+      const res = prefsRef.current.defaultExportResolution;
+      const fps = prefsRef.current.defaultExportFps;
+      const items: EnqueueItem[] = [];
+      let silent = 0;
+      for (const id of ids) {
+        const project = projectsRef.current.find((p) => p.id === id);
+        if (!project) continue;
+        const snap = variantSnapshot(project, { style: null, aspectRatio: project.aspectRatio });
+        const media = await captureMedia(project, null, null, false);
+        if (!media.song) silent++;
+        items.push({
+          snapshot: snap,
+          settings: { aspectRatio: project.aspectRatio, resolution: res, fps, qualityPct: DEFAULT_EXPORT_QUALITY_PCT, videoBitrateBps: videoBitrate(res, fps) },
+          styleLabel: styleLabelOf(snap.style.animationStyle),
+          nameWithStyle: false,
+          thumbnail: makeThumbnail(snap, null),
+          blobs: await blobsForSnapshot(snap, media, new Map()),
+        });
+      }
+      if (!items.length) return;
+      try {
+        await q.add(items, { front: false });
+        showToast(`${items.length} ${items.length === 1 ? 'video' : 'videos'} added to the export queue${silent ? ` (${silent} without a song file)` : ''}`);
+      } catch (err) {
+        showToast(err instanceof Error ? `Could not add to the export queue: ${err.message}` : 'Could not add to the export queue', 'error');
+      }
+    },
+    [showToast]
+  );
+
+  /** "Publish audio + timing": one file with the song and its synced lyrics (and its look). */
+  const handlePublishBundle = useCallback(
+    async (id: string) => {
+      const project = projectsRef.current.find((p) => p.id === id);
+      if (!project) return;
+      try {
+        const { blob } = await resolveSongBlob(project, null);
+        const bundle = await buildBundle(project, blob ? { blob, fileName: project.sourceFileName } : null);
+        const name = bundleFileName(project.title);
+        const file = new File([serializeBundle(bundle)], name, { type: 'application/json' });
+        await saveOrShareFile(file);
+        showToast(bundle.audio ? `"${project.title}" saved as audio + timing (${name})` : `"${project.title}" saved as timing only (no audio on this device)`);
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        showToast(err instanceof Error ? err.message : 'Could not make the audio + timing file', 'error');
+      }
+    },
+    [showToast]
+  );
+
+  const handleImportBundle = useCallback(
+    async (file: File) => {
+      const parsed = parseBundle(await file.text());
+      if (!parsed.ok) {
+        showToast(parsed.error, 'error');
+        return;
+      }
+      const uid = userRef.current?.uid;
+      if (!uid) return;
+      const project = bundleToProject(parsed.bundle, { id: createSafeId('proj'), ownerId: uid, now: Date.now(), fallbackStyle: prefsRef.current.defaultStyle });
+      try {
+        await saveProjectQuietly(project, bundleAudioBlob(parsed.bundle));
+        showToast(`Imported "${project.title}" with its timing${parsed.bundle.audio ? ' and audio' : ' (add its audio file when you open it)'}`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not import that file', 'error');
+      }
+    },
+    [saveProjectQuietly, showToast]
+  );
+
+  /** Files picked together in the Import window go to the batch queue. */
+  const handleBatchFiles = useCallback(async (files: File[], opts: { syncEffort: SyncEffort; languageHint: string }) => {
+    await addFilesToBatch(files, { syncEffort: opts.syncEffort, languageHint: opts.languageHint });
+    setSection('batch');
+  }, []);
+
+  const batchState = useBatchState();
+  const batchLine = useMemo(() => {
+    const s = summarizeBatch(batchState.items);
+    if (s.running + s.waiting === 0) return null;
+    return `Batch upload: ${s.done} of ${s.total} done · ${s.running} working${s.failed ? ` · ${s.failed} failed` : ''}`;
+  }, [batchState.items]);
 
   const handleSignIn = useCallback(async () => {
     setSigningIn(true);
@@ -4071,6 +4281,9 @@ export default function App() {
 
   return (
     <div className="app-shell w-full flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {/* immersive 3D background (interface only). It holds still in the Studio (the preview owns the
+          frame budget there) and while anything plays or exports; it moves on the other screens. */}
+      <AmbientField paused={isPlaying || (!!user && section === 'studio')} dim={!!user && section === 'studio'} />
       {!authReady ? (
         <main className="flex-1 flex flex-col items-center justify-center px-6 py-12">
           <div className="ui-fade flex flex-col items-center gap-4 text-center">
@@ -4082,32 +4295,58 @@ export default function App() {
           </div>
         </main>
       ) : !user ? (
-        <main className="relative flex-1 overflow-y-auto flex items-center justify-center px-4 py-10 isolate">
-          {/* ambient light: two soft accent orbs and a faint grid of "sound lines" */}
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-            <div className="absolute left-1/2 top-[-18%] w-[720px] h-[520px] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,color-mix(in_srgb,var(--accent)_26%,transparent),transparent)] opacity-70" />
-            <div className="absolute right-[-12%] bottom-[-20%] w-[520px] h-[420px] rounded-full bg-[radial-gradient(closest-side,color-mix(in_srgb,var(--accent)_12%,transparent),transparent)]" />
-            <div className="absolute inset-0 opacity-[0.35] [background-image:repeating-linear-gradient(90deg,transparent_0_23px,color-mix(in_srgb,var(--text-primary)_4%,transparent)_23px_24px)] [mask-image:radial-gradient(70%_60%_at_50%_30%,black,transparent)]" />
-          </div>
-          <section aria-label="Sign in required" className="ui-dialog w-full max-w-[420px] p-6 sm:p-8 space-y-7">
-            <div className="flex flex-col items-center text-center gap-4">
+        <main className="relative flex-1 overflow-y-auto overflow-x-hidden studio-scroll">
+          <div className="min-h-full w-full max-w-[1120px] mx-auto px-5 sm:px-8 py-8 sm:py-14 grid lg:grid-cols-[1.15fr_1fr] gap-7 lg:gap-16 items-center">
+            {/* Hero: display type + a floating glass lyric sheet in 3D */}
+            <div className="relative ui-fade">
+              <span className="ui-eyebrow inline-flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_10px_var(--accent)]" aria-hidden="true" />
+                Cadence · Lyric video studio
+              </span>
+              <p className="ui-display mt-4 text-[var(--text-primary)]" aria-hidden="true">
+                Lyrics,
+                <br />
+                <em className="ice-text pr-2">in motion.</em>
+              </p>
+              <p className="ui-page-lead mt-5 max-w-[38ch]">
+                Drop a song, get every word timed by AI, and shape it into a lyric video that moves exactly with the music.
+              </p>
+              <div aria-hidden="true" className="relative mt-9 h-[170px] [perspective:900px] hidden lg:block">
+                <div className="absolute inset-x-6 top-3 mx-auto max-w-[400px] h-[120px] rounded-2xl border border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-surface)_45%,transparent)] [transform:rotateX(16deg)_rotateY(-14deg)_translateZ(-60px)] origin-top" />
+                <div className="absolute inset-x-0 top-0 mx-auto max-w-[420px] rounded-2xl border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--bg-surface)_74%,transparent)] backdrop-blur-md shadow-[var(--shadow-lg)] p-4 [transform:rotateX(16deg)_rotateY(-14deg)] origin-top [transform-style:preserve-3d]">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="font-mono-time text-[10px] text-[var(--text-muted)]">00:42.6</span>
+                    <span className="ui-badge">Synced</span>
+                  </div>
+                  <p className="text-[15px] font-semibold text-[var(--text-muted)] leading-snug">and the night was</p>
+                  <p className="text-[19px] font-semibold leading-snug text-[var(--text-primary)]">
+                    singing <span className="text-[var(--accent)]">our</span> <span className="text-[var(--accent-hover)]">song</span>
+                  </p>
+                  <div className="mt-3 h-1 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] overflow-hidden">
+                    <div className="h-full w-[62%] rounded-full bg-[linear-gradient(90deg,var(--accent-strong),var(--accent-hover))]" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          <section aria-label="Sign in required" className="ui-dialog w-full max-w-[440px] mx-auto lg:mx-0 lg:justify-self-end p-6 sm:p-8 space-y-7">
+            <div className="flex flex-col items-start gap-4">
               <BrandMark size="lg" />
               <div className="space-y-2">
                 <span className="inline-flex items-center gap-1.5 ui-eyebrow">
                   <Lock className="w-3 h-3 text-[var(--accent)]" />
-                  Cadence · Account required
+                  Account required
                 </span>
-                <h1 className="text-[26px] sm:text-[28px] leading-tight font-bold tracking-[-0.025em] text-[var(--text-primary)]">
-                  Sign in to open the studio
+                <h1 className="font-display text-[34px] sm:text-[38px] leading-[1.02] tracking-[-0.02em] text-[var(--text-primary)]">
+                  Sign in to open the <em className="italic text-[var(--accent-hover)]">studio</em>
                 </h1>
-                <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-[34ch] mx-auto">
+                <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-[36ch]">
                   Your projects, custom style presets, and audio edits sync permanently to your Google account across every device.
                 </p>
               </div>
             </div>
 
             <ul className="space-y-1 ui-stagger">
-              <li className="flex items-start gap-3 rounded-xl p-3 bg-[color-mix(in_srgb,var(--text-primary)_3%,transparent)] ring-1 ring-[var(--border-subtle)]">
+              <li className="flex items-start gap-3 rounded-xl p-3 bg-[color-mix(in_srgb,var(--accent-hover)_3%,transparent)] ring-1 ring-[var(--border-subtle)]">
                 <span className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
                   <Sparkles className="w-4 h-4" />
                 </span>
@@ -4118,7 +4357,7 @@ export default function App() {
                   </p>
                 </div>
               </li>
-              <li className="flex items-start gap-3 rounded-xl p-3 bg-[color-mix(in_srgb,var(--text-primary)_3%,transparent)] ring-1 ring-[var(--border-subtle)]">
+              <li className="flex items-start gap-3 rounded-xl p-3 bg-[color-mix(in_srgb,var(--accent-hover)_3%,transparent)] ring-1 ring-[var(--border-subtle)]">
                 <span className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
                   <Globe className="w-4 h-4" />
                 </span>
@@ -4161,6 +4400,7 @@ export default function App() {
               )}
             </button>
           </section>
+          </div>
         </main>
       ) : (
         <>
@@ -4229,7 +4469,7 @@ export default function App() {
               aria-label="Cadence"
             >
               <BrandMark />
-              <span className="hidden min-[400px]:inline lg:text-lg">Cadence</span>
+              <span className="app-wordmark hidden min-[400px]:inline lg:text-[1.5rem]">Cadence</span>
             </a>
 
             <PillNav
@@ -4242,7 +4482,8 @@ export default function App() {
 
             {/* Zone 3: Signed-in account trigger */}
             <div className="flex items-center shrink-0">
-              {/* Background export queue (reachable from every screen) */}
+              {/* Batch uploads and the background export queue (reachable from every screen) */}
+              <BatchQueueButton onOpen={() => setSection('batch')} active={section === 'batch'} />
               <ExportQueueButton />
               <button
                 type="button"
@@ -4292,7 +4533,7 @@ export default function App() {
                       const nextProj = projects.find((p) => p.id === nextId);
                       setSelectedLineId(nextProj?.lyrics[0]?.id || null);
                     }}
-                    className="ui-field !w-auto min-w-0 max-w-[150px] sm:max-w-[260px] !bg-transparent !border-transparent hover:!border-[var(--border-subtle)] !shadow-none !pl-1.5 text-sm font-semibold truncate"
+                    className="ui-field !w-auto min-w-0 max-w-[170px] sm:max-w-[260px] !bg-transparent !border-transparent hover:!border-[var(--border-subtle)] !shadow-none !pl-1.5 text-sm font-semibold truncate"
                   >
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -4301,7 +4542,7 @@ export default function App() {
                     ))}
                   </select>
                 ) : (
-                  <span className="text-sm font-semibold text-[var(--text-primary)] truncate max-w-[130px] sm:max-w-[280px]">
+                  <span className="text-sm font-semibold text-[var(--text-primary)] truncate max-w-[165px] sm:max-w-[280px]">
                     {activeProject.title}
                   </span>
                 )}
@@ -4385,7 +4626,7 @@ export default function App() {
                 onClick={handleCycleTheme}
                 aria-label={`Switch theme (current: ${currentThemeMeta.label})`}
                 title={`Switch theme (${currentThemeMeta.label})`}
-                className="tb-btn ui-btn ui-btn-ghost"
+                className="tb-btn ui-btn ui-btn-ghost max-sm:!hidden"
               >
                 <Palette className="w-4 h-4" />
                 <span className="hidden md:inline">{currentThemeMeta.label}</span>
@@ -4475,6 +4716,29 @@ export default function App() {
           onPublishProjectToPublic={(id) => void handlePublishProjectToPublic(id)}
           onDeletePublicSong={(songId) => void handleDeletePublicSong(songId)}
           onNewImport={() => setImportOpen(true)}
+          onOpenBatch={() => setSection('batch')}
+          onPublishBundle={(id) => void handlePublishBundle(id)}
+          onImportBundle={(file) => void handleImportBundle(file)}
+          batchLine={batchLine}
+        />
+      )}
+
+      {section === 'batch' && user && (
+        <BatchUploadView
+          projects={projects}
+          defaultSyncEffort={loadSyncSettings().syncEffort}
+          onSyncEffortChange={(v) => saveSyncEffort(v)}
+          onOpenProject={(id) => {
+            setActiveProjectId(id);
+            const proj = projectsRef.current.find((p) => p.id === id);
+            setSelectedLineId(proj?.lyrics[0]?.id || null);
+            setSection('studio');
+          }}
+          onApplyStyles={handleApplyStylesToProjects}
+          onCopySettings={handleCopySettingsToProjects}
+          onExportProjects={handleExportProjects}
+          onPublishBundle={handlePublishBundle}
+          onGoToProjects={() => setSection('projects')}
         />
       )}
 
@@ -4523,6 +4787,7 @@ export default function App() {
         defaultTimingOffsetMs={preferences.defaultTimingOffsetMs}
         ownerId={user.uid}
         onProjectCreated={handleProjectCreated}
+        onBatchFiles={handleBatchFiles}
         songProviderPrefs={songProviderPrefs}
         onSongProviderPrefsChange={handleSongProviderPrefsChange}
         apiKeyStatus={apiKeyAvailable}

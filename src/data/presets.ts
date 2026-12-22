@@ -15,32 +15,33 @@ import { OP2_VERSION } from '../utils/ourplaylist2Style';
 
 export const THEMES: ThemeMeta[] = [
   {
+    // id stays 'obsidian' (saved preferences and the Firestore rules know it): the default theme
     id: 'obsidian',
-    label: 'Obsidian',
-    description: 'Deep studio charcoal with warm vermilion focus',
+    label: 'Black Ice',
+    description: 'True black glass lit in ice and sky blue',
     isDark: true,
-    swatches: ['#09090B', '#17171B', '#F2703F'],
-  },
-  {
-    id: 'paper',
-    label: 'Paper',
-    description: 'Warm daylight editorial canvas with copper ink',
-    isDark: false,
-    swatches: ['#F3F1EC', '#FFFEFB', '#C4511F'],
+    swatches: ['#000000', '#0A0E15', '#7CC8FF'],
   },
   {
     id: 'midnight',
-    label: 'Midnight',
-    description: 'Cool slate studio suite with crisp glacial accent',
+    label: 'Deep Sea',
+    description: 'Blue-black depths with a cool cyan current',
     isDark: true,
-    swatches: ['#070A12', '#111A2B', '#4CC3FA'],
+    swatches: ['#03060D', '#0B1220', '#5AD2F4'],
   },
   {
     id: 'amber',
     label: 'Amber Vinyl',
     description: 'Late-night listening room with brushed brass tone',
     isDark: true,
-    swatches: ['#0D0A08', '#1C1611', '#E6A948'],
+    swatches: ['#070504', '#15100C', '#E6A948'],
+  },
+  {
+    id: 'paper',
+    label: 'Daylight',
+    description: 'Bright, clean white with a sapphire ink',
+    isDark: false,
+    swatches: ['#F3F4F6', '#FFFFFF', '#1D6FC2'],
   },
 ];
 

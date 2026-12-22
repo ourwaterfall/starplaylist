@@ -34,15 +34,16 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
 
       return (
         <div className="min-h-screen flex items-center justify-center p-8 bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-          <div className="max-w-md w-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] rounded-xl p-6 space-y-4">
-            <h2 className="text-lg font-semibold">Something went wrong</h2>
+          <div role="alert" className="ui-dialog max-w-md w-full p-6 sm:p-7 space-y-4">
+            <span className="ui-eyebrow">Studio paused</span>
+            <h2 className="font-display text-[30px] leading-tight">Something went wrong</h2>
             <p className="text-sm text-[var(--text-secondary)] leading-relaxed break-words">
               {friendly}
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] hover:opacity-90 transition-opacity"
+              className="ui-btn ui-btn-primary ui-btn-lg ui-btn-pill"
             >
               Reload Studio
             </button>
