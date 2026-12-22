@@ -105,12 +105,15 @@ export type OpDecoPair = 'tlbr' | 'trbl' | 'all' | 'sides' | 'top' | 'bottom';
 export const OP_DECO_PAIRS: readonly OpDecoPair[] = ['tlbr', 'trbl', 'all', 'sides', 'top', 'bottom'];
 export type OpDecoSwitchOn = 'line' | 'word';
 /**
- * 'bleed' (ourplaylist v2 default, 2026-12-22 request): each symbol's centre sits ON the frame corner
- * (sides: on the left / right edge), so it is cut by the frame edge and spins around that point -
- * only the inner part shows. 'inset' = the older look, the whole symbol inside the frame.
+ * Where the symbols sit:
+ *  - 'peek' (ourplaylist v2 default since 2026-12-22, the user's reference video): each symbol's
+ *    centre sits just inside its corner (decoPeek % of the short side in from both edges), so it
+ *    is big and mostly in view with its spikes running off the edges, spinning around that point.
+ *  - 'bleed': the centre ON the frame corner (sides: on the edge), only the inner quarter shows.
+ *  - 'inset': the older look, the whole symbol inside the frame.
  */
-export type OpDecoPlacement = 'bleed' | 'inset';
-export const OP_DECO_PLACEMENTS: readonly OpDecoPlacement[] = ['bleed', 'inset'];
+export type OpDecoPlacement = 'peek' | 'bleed' | 'inset';
+export const OP_DECO_PLACEMENTS: readonly OpDecoPlacement[] = ['peek', 'bleed', 'inset'];
 /** 'ink' follows the text colour (so it swaps with the background on v2); 'custom' = decoColor. */
 export type OpColorMode = 'ink' | 'custom';
 export type OpCorner = 'tl' | 'tr' | 'bl' | 'br' | 'ml' | 'mr';
@@ -120,14 +123,20 @@ export function opCornerIsLeft(c: OpCorner): boolean {
   return c === 'tl' || c === 'bl' || c === 'ml';
 }
 
+/** Peek: default distance of the centre in from both edges, % of the short side (the reference: ~4.5 %). */
+export const OP_DECO_PEEK_INSET_DEFAULT = 4.5;
+export const OP_DECO_PEEK_INSET_MAX = 20;
+
 export interface OpDecoSettings {
   decoOn: boolean;
   decoShape: OpDecoShape;
   decoMode: OpDecoMode;
   decoPair: OpDecoPair;
   decoSwitchOn: OpDecoSwitchOn;
-  /** Corner bleed (centre on the frame corner, half cropped) or inset (whole symbol inside). */
+  /** Peek (centre just inside the corner), corner bleed (centre on the corner) or inset (whole symbol inside). */
   decoPlacement: OpDecoPlacement;
+  /** Peek: how far the centre sits in from both edges of its corner, % of the frame's short side. */
+  decoPeek: number;
   /** Size, 100 = 5.5 % of the layout unit (outer radius). */
   decoSize: number;
   /** Distance of the shape's centre from the frame edges, % of the layout unit. */
@@ -153,6 +162,7 @@ export const OP_DECO_DEFAULTS: OpDecoSettings = {
   decoPlacement: 'inset',
   decoSize: 100,
   decoInset: 9,
+  decoPeek: OP_DECO_PEEK_INSET_DEFAULT,
   decoSpin: 30,
   decoMirror: false,
   decoColorMode: 'ink',
@@ -179,6 +189,7 @@ export function sanitizeDeco(r: Record<string, unknown>, D: OpDecoSettings = OP_
     decoPlacement: pick(r.decoPlacement, OP_DECO_PLACEMENTS, D.decoPlacement),
     decoSize: num(r.decoSize, 30, OP_SYMBOL_MAX_SIZE, D.decoSize),
     decoInset: num(r.decoInset, 3, 30, D.decoInset),
+    decoPeek: num(r.decoPeek, 0, OP_DECO_PEEK_INSET_MAX, D.decoPeek),
     decoSpin: num(r.decoSpin, -360, 360, D.decoSpin),
     decoMirror: typeof r.decoMirror === 'boolean' ? r.decoMirror : D.decoMirror,
     decoColorMode: pick(r.decoColorMode, ['ink', 'custom'] as const, D.decoColorMode),
@@ -315,36 +326,73 @@ export function opDecoBleedPlace(corner: OpCorner, W: number, H: number, r: numb
   const [x, y] = opDecoBleedCentre(corner, W, H);
   const side = corner === 'ml' || corner === 'mr';
   const maxReach = Math.min(OP_DECO_BLEED_MAX_REACH * short, side ? Math.min(W / 2, H / 3) : Math.min(W, H) / 2);
-  let best = Math.max(0, Math.min(r, maxReach / OP_DECO_REACH));
-  if (avoid) {
-    const gap = OP_DECO_EDGE * short * 0.5;
-    const clear = (rr: number) => !circleHitsRect(x, y, rr * OP_DECO_REACH + gap, avoid);
-    if (!clear(best)) {
-      const minR = Math.min(best, OP_DECO_MIN_R * short * 2);
-      if (!clear(minR)) best = 0;
-      else {
-        let lo = minR;
-        let hi = best;
-        for (let k = 0; k < 24; k++) {
-          const mid = (lo + hi) / 2;
-          if (clear(mid)) lo = mid;
-          else hi = mid;
-        }
-        best = lo;
-      }
-    }
+  const want = Math.max(0, Math.min(r, maxReach / OP_DECO_REACH));
+  return { x, y, r: shrinkClear(x, y, want, short, avoid) };
+}
+
+/**
+ * Outer radius of a peek symbol at size 100 %, share of the frame's short side. The reference
+ * (16:9): bursts whose longest spikes reach about a third of the frame height from a centre ~4.5 %
+ * in from the corner.
+ */
+export const OP_DECO_PEEK_R = 0.34;
+
+/** The point a peek symbol spins around: `insetPct` % of the short side in from both edges (sides: the middle of the edge). */
+export function opDecoPeekCentre(corner: OpCorner, W: number, H: number, insetPct: number): [number, number] {
+  const d = (Math.max(0, insetPct) / 100) * Math.min(W, H);
+  const dx = Math.min(W / 2, d);
+  const dy = Math.min(H / 2, d);
+  const x = opCornerIsLeft(corner) ? dx : W - dx;
+  const y = corner === 'ml' || corner === 'mr' ? H / 2 : corner === 'tl' || corner === 'tr' ? dy : H - dy;
+  return [x, y];
+}
+
+/** Largest radius `r` (<= want, >= a small floor) whose reach keeps clear of `avoid`; 0 when even the floor hits it. */
+function shrinkClear(x: number, y: number, want: number, short: number, avoid?: OpRect | null): number {
+  let best = Math.max(0, want);
+  if (!avoid) return best;
+  const gap = OP_DECO_EDGE * short * 0.5;
+  const clear = (rr: number) => !circleHitsRect(x, y, rr * OP_DECO_REACH + gap, avoid);
+  if (clear(best)) return best;
+  const minR = Math.min(best, OP_DECO_MIN_R * short * 2);
+  if (!clear(minR)) return 0;
+  let lo = minR;
+  let hi = best;
+  for (let k = 0; k < 24; k++) {
+    const mid = (lo + hi) / 2;
+    if (clear(mid)) lo = mid;
+    else hi = mid;
   }
-  return { x, y, r: best };
+  return lo;
+}
+
+/**
+ * Peek placement (ourplaylist v2 default): the centre sits just inside the corner (opDecoPeekCentre),
+ * so most of a big symbol is in view and its spikes run off both edges; it spins around that point.
+ * Never reaches past the middle of the short side (two corners never meet), and shrinks only when
+ * it would touch the lyric text box `avoid` (with a small gap); below the smallest size it is hidden
+ * (r = 0) rather than drawn over the words. Same on 16:9, 9:16, 4:3 and 1:1.
+ */
+export function opDecoPeekPlace(corner: OpCorner, W: number, H: number, insetPct: number, r: number, avoid?: OpRect | null): { x: number; y: number; r: number } {
+  const short = Math.max(1, Math.min(W, H));
+  const [x, y] = opDecoPeekCentre(corner, W, H, insetPct);
+  const side = corner === 'ml' || corner === 'mr';
+  const d = Math.min(short / 2, (Math.max(0, insetPct) / 100) * short);
+  const maxReach = side ? Math.min(W / 2 - d, H / 3) : short / 2 - d;
+  const want = Math.max(0, Math.min(r, Math.max(0, maxReach) / OP_DECO_REACH));
+  return { x, y, r: shrinkClear(x, y, want, short, avoid) };
 }
 
 /** Nominal outer radius of a side / corner symbol before placement (layout unit `u` for inset). */
 export function opDecoRadius(d: Pick<OpDecoSettings, 'decoPlacement' | 'decoSize'>, W: number, H: number, u: number, insetR = 0.055): number {
-  return d.decoPlacement === 'bleed' ? OP_DECO_BLEED_R * Math.min(W, H) * (d.decoSize / 100) : insetR * u * (d.decoSize / 100);
+  const k = d.decoSize / 100;
+  if (d.decoPlacement === 'peek') return OP_DECO_PEEK_R * Math.min(W, H) * k;
+  return d.decoPlacement === 'bleed' ? OP_DECO_BLEED_R * Math.min(W, H) * k : insetR * u * k;
 }
 
-/** Where a symbol goes for its placement mode (bleed: on the corner; inset: opDecoPlace). */
+/** Where a symbol goes for its placement mode (peek: just inside the corner; bleed: on the corner; inset: opDecoPlace). */
 export function opDecoPlaceFor(
-  d: Pick<OpDecoSettings, 'decoPlacement' | 'decoInset'>,
+  d: Pick<OpDecoSettings, 'decoPlacement' | 'decoInset'> & { decoPeek?: number },
   corner: OpCorner,
   W: number,
   H: number,
@@ -352,6 +400,7 @@ export function opDecoPlaceFor(
   r: number,
   avoid?: OpRect | null
 ): { x: number; y: number; r: number } {
+  if (d.decoPlacement === 'peek') return opDecoPeekPlace(corner, W, H, d.decoPeek ?? OP_DECO_PEEK_INSET_DEFAULT, r, avoid);
   return d.decoPlacement === 'bleed' ? opDecoBleedPlace(corner, W, H, r, avoid) : opDecoPlace(corner, W, H, u, d.decoInset, r, avoid);
 }
 

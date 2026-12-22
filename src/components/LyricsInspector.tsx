@@ -89,7 +89,8 @@ import { CommunityPresetsSection } from './CommunityPresetsSection';
 import { InspectorTabBar, normalizeInspectorTab } from './InspectorTabBar';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { presetDefaults } from '../utils/styleSettings';
-import { loadSyncSettings, REVEAL_LEAD_MAX_MS, saveSyncSettings, type SyncSettings } from '../utils/syncSettings';
+import { formatApproxDuration, loadSyncSettings, powerfulExtraSeconds, REVEAL_LEAD_MAX_MS, saveSyncSettings, syncEffortPatch, SYNC_SETTINGS_EVENT, type SyncSettings } from '../utils/syncSettings';
+import { SyncEffortPicker } from './SyncEffortPicker';
 import { PAdvanced, PSection, Reveal, SettingsHost, ToggleSection, WatermarkTextField } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 
@@ -421,6 +422,16 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
     setSyncSettings(next);
     onSyncSettingsChange?.(next, syncSettings);
   };
+  // the sync effort can also be picked in the import window: keep this panel in step
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onChange = (e: Event) => {
+      const d = (e as CustomEvent<SyncSettings>).detail;
+      if (d?.syncEffort) setSyncSettings((cur) => (cur.syncEffort === d.syncEffort ? cur : { ...cur, ...syncEffortPatch(d.syncEffort) }));
+    };
+    window.addEventListener(SYNC_SETTINGS_EVENT, onChange);
+    return () => window.removeEventListener(SYNC_SETTINGS_EVENT, onChange);
+  }, []);
   const [paletteQuery, setPaletteQuery] = useState('');
   const { style } = project;
   const activePreset = activePresetId ? stylePresets.find((p) => p.id === activePresetId) : undefined;
@@ -1010,7 +1021,13 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </div>
                     <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">Locked lines stay as they are. Undo puts everything back in one step.</p>
                   </div>
-                ) : improveSummary ? (
+                ) : null}
+                {!improveBusy && (
+                  <p className="mt-1 text-[11px] text-[var(--text-muted)]" data-testid="improve-effort">
+                    Most powerful (3x effort){project.durationSec > 0 ? ` · ${formatApproxDuration(powerfulExtraSeconds(project.durationSec))} longer than a normal sync` : ''}
+                  </p>
+                )}
+                {improveBusy ? null : improveSummary ? (
                   <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">Last Improve sync: {improveSummary}</p>
                 ) : (
                   <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">Words early, late or held too long? Improve sync re-times every word with every model and keeps what they agree on.</p>
@@ -3823,17 +3840,15 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </span>
               </label>
 
-              <label className="flex items-start gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={syncSettings.deepSyncOnImport}
-                  onChange={(e) => updateSyncSettings({ deepSyncOnImport: e.target.checked })}
-                  className="mt-0.5"
+<div>
+                <SyncEffortPicker
+                  label="Sync effort on import"
+                  value={syncSettings.syncEffort}
+                  onChange={(v) => updateSyncSettings(syncEffortPatch(v))}
+                  durationSec={project.durationSec}
                 />
-                <span>
-                  Deep sync on import <span className="text-[var(--text-muted)]">(every model + isolated vocals + official lyrics check; slower import)</span>
-                </span>
-              </label>
+                <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">Fastest runs the normal sync. Most powerful adds deep sync (the Improve sync pipeline: every model, isolated vocals, official lyrics check).</p>
+              </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">

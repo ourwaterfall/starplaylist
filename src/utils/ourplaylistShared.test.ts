@@ -8,6 +8,10 @@ import {
   opDecoCentre,
   opDecoBleedCentre,
   opDecoBleedPlace,
+  opDecoPeekCentre,
+  opDecoPeekPlace,
+  OP_DECO_PEEK_R,
+  OP_DECO_PEEK_INSET_DEFAULT,
   opDecoPlaceFor,
   opDecoRadius,
   OP_DECO_BLEED_R,
@@ -23,7 +27,7 @@ import {
   OP_DECO_SHAPES,
   opDecoSpin,
 } from './ourplaylistShared';
-import { OP_SYMBOLS, sanitizeSymbol, traceOpSymbol } from './opSymbols';
+import { OP_SYMBOLS, SPIKE_BURST_LENGTHS, sanitizeSymbol, traceOpSymbol } from './opSymbols';
 import { wordChunks } from './wordChunks';
 import { OP2_DEFAULTS, OP2_VERSION, OP2_LINE_MAX_W, OP2_STAR_R, buildOp2Plan, op2StarRadius, op2Unit, op2WordGap, migrateOp2, op2DecoIndex, op2WordCount, ourplaylist2Settings, OP2_PALETTES } from './ourplaylist2Style';
 import { OURPLAYLIST_DEFAULTS, OUR_COLOUR_PRESETS, ourDecoIndex, ourplaylistSettings } from './ourplaylistStyle';
@@ -131,7 +135,7 @@ test('v2 decoration swap count: lines so far, or words so far across the song', 
 });
 
 test('v2 defaults: clean letters, lower-case Coolvetica lines, Anton, fill-in, slow mirrored side symbols, dark strobe', () => {
-  assert.equal(OP2_VERSION, 5);
+  assert.equal(OP2_VERSION, 6);
   assert.equal(OP2_DEFAULTS.grunge, 0);
   assert.equal(OP2_DEFAULTS.lineCase, 'lower');
   assert.ok(OP2_DEFAULTS.symbolSpin <= 30 && OP2_DEFAULTS.decoSpin <= 10, 'slow spins by default');
@@ -335,11 +339,121 @@ test('corner bleed 2026-12-22: the symbol centre is the frame corner (half cropp
   assert.ok(near.r < 100 && near.r > 0);
   const onTop = opDecoBleedPlace('tl', 1280, 720, 100, { x0: 0, y0: 0, x1: 600, y1: 300 });
   assert.equal(onTop.r, 0);
-  // placement is saved and sanitized; v1 keeps the inset look, v2 defaults to bleed
+  // placement is saved and sanitized; v1 keeps the inset look (v2 defaults to peek since v6)
   assert.equal(sanitizeDeco({}).decoPlacement, 'inset');
   assert.equal(sanitizeDeco({ decoPlacement: 'bleed' }).decoPlacement, 'bleed');
   assert.equal(sanitizeDeco({ decoPlacement: 'nope' }).decoPlacement, 'inset');
   // inset mode is the old placement exactly
   const inset = opDecoPlaceFor({ decoPlacement: 'inset', decoInset: 9 }, 'tl', 1280, 720, 720, 40, null);
   assert.deepEqual(inset, opDecoPlace('tl', 1280, 720, 720, 9, 40, null));
+});
+
+test('peek 2026-12-22 (the reference video): big bursts with the centre just inside the corner, mostly in view, on every aspect, never on the text', () => {
+  const frames: Array<[number, number]> = [[1280, 720], [960, 720], [720, 1280], [720, 720]];
+  for (const [W, H] of frames) {
+    const short = Math.min(W, H);
+    // the reference's small centred line
+    const text = { x0: W * 0.38, x1: W * 0.62, y0: H * 0.45, y1: H * 0.55 };
+    const r = opDecoRadius({ decoPlacement: 'peek', decoSize: 100 }, W, H, 720);
+    assert.ok(Math.abs(r - OP_DECO_PEEK_R * short) < 1e-9, 'sized from the short side');
+    assert.ok(r > 2 * OP_DECO_BLEED_R * short, 'much bigger than the bleed default');
+    for (const corner of ['tl', 'tr', 'bl', 'br'] as const) {
+      const at = opDecoPlaceFor({ decoPlacement: 'peek', decoInset: 9, decoPeek: OP_DECO_PEEK_INSET_DEFAULT }, corner, W, H, 720, r, text);
+      const d = (OP_DECO_PEEK_INSET_DEFAULT / 100) * short;
+      // centre just inside the corner (not on it), the same distance from both edges
+      assert.ok(Math.abs((corner.endsWith('l') ? at.x : W - at.x) - d) < 1e-6, `${W}x${H} ${corner} x inset`);
+      assert.ok(Math.abs((corner.startsWith('t') ? at.y : H - at.y) - d) < 1e-6, `${W}x${H} ${corner} y inset`);
+      assert.ok(d > 0 && d < 0.1 * short, 'just inside');
+      assert.ok(Math.abs(at.r - r) < 1e-9, `${W}x${H} ${corner} keeps its full size when the text is clear`);
+      // its spikes run off both edges, and it never reaches past the middle of the short side
+      assert.ok(at.r > d * 3, 'spikes cross both edges');
+      assert.ok(d + at.r * OP_DECO_REACH <= short / 2 + 1e-6, 'never past the middle');
+      // clear of the text
+      const nx = Math.max(text.x0, Math.min(at.x, text.x1));
+      const ny = Math.max(text.y0, Math.min(at.y, text.y1));
+      assert.ok(Math.hypot(at.x - nx, at.y - ny) >= at.r * OP_DECO_REACH, `${W}x${H} ${corner} clear of the text`);
+    }
+    // a sampled share of the burst's disc inside the frame: far more than bleed's quarter
+    const at = opDecoPeekPlace('tr', W, H, OP_DECO_PEEK_INSET_DEFAULT, r);
+    let inside = 0;
+    let all = 0;
+    for (let i = -40; i <= 40; i++)
+      for (let j = -40; j <= 40; j++) {
+        const x = (i / 40) * at.r;
+        const y = (j / 40) * at.r;
+        if (x * x + y * y > at.r * at.r) continue;
+        all++;
+        if (at.x + x >= 0 && at.x + x <= W && at.y + y >= 0 && at.y + y <= H) inside++;
+      }
+    assert.ok(inside / all > 0.32 && inside / all < 0.5, `${W}x${H} visible share ${(inside / all).toFixed(2)}`);
+    // sides: just inside the left / right edge, at mid height
+    assert.deepEqual(opDecoPeekCentre('ml', W, H, 5), [0.05 * short, H / 2]);
+    assert.deepEqual(opDecoPeekCentre('mr', W, H, 5), [W - 0.05 * short, H / 2]);
+  }
+  // the inset is configurable (0 = on the corner like bleed)
+  assert.deepEqual(opDecoPeekCentre('br', 1280, 720, 0), [1280, 720]);
+  assert.deepEqual(opDecoPeekCentre('tl', 1280, 720, 10), [72, 72]);
+  // a text box reaching towards the corner shrinks it; one over the corner hides it
+  const near = opDecoPeekPlace('tl', 1280, 720, 4.5, 245, { x0: 150, y0: 120, x1: 1130, y1: 600 });
+  assert.ok(near.r < 245 && near.r > 0, `shrinks (${near.r})`);
+  assert.equal(opDecoPeekPlace('tl', 1280, 720, 4.5, 245, { x0: 0, y0: 0, x1: 600, y1: 300 }).r, 0);
+  // huge sizes stop short of the middle
+  const big = opDecoPeekPlace('br', 1280, 720, 4.5, 10_000);
+  assert.ok(big.r * OP_DECO_REACH <= 360 - 0.045 * 720 + 1e-6);
+  // sanitized: v1 keeps inset; peek and its inset are kept and clamped
+  assert.equal(sanitizeDeco({ decoPlacement: 'peek' }).decoPlacement, 'peek');
+  assert.equal(sanitizeDeco({}).decoPeek, OP_DECO_PEEK_INSET_DEFAULT);
+  assert.equal(sanitizeDeco({ decoPeek: 99 }).decoPeek, 20);
+  assert.equal(sanitizeDeco({ decoPeek: -3 }).decoPeek, 0);
+  // bleed is unchanged
+  const bleed = opDecoPlaceFor({ decoPlacement: 'bleed', decoInset: 9, decoPeek: 4.5 }, 'tl', 1280, 720, 720, 50, null);
+  assert.deepEqual(bleed, opDecoBleedPlace('tl', 1280, 720, 50, null));
+});
+
+test('spiky burst: thin long rays of uneven length, a small core, longest ray = r', () => {
+  assert.ok(OP_SYMBOLS.some((x) => x.id === 'spike-burst'));
+  assert.equal(sanitizeSymbol('spike-burst', 'sparkle'), 'spike-burst');
+  assert.equal(Math.max(...SPIKE_BURST_LENGTHS), 1);
+  assert.ok(Math.min(...SPIKE_BURST_LENGTHS) >= 0.6 && Math.min(...SPIKE_BURST_LENGTHS) < 0.8, 'uneven lengths');
+  assert.ok(SPIKE_BURST_LENGTHS.length >= 8 && SPIKE_BURST_LENGTHS.length <= 14);
+  const pts: Array<[number, number]> = [];
+  let fills = 0;
+  const fake = new Proxy({} as Record<string, unknown>, {
+    get(_t, k) {
+      if (k === 'moveTo' || k === 'lineTo') return (x: number, y: number) => pts.push([x, y]);
+      if (k === 'arc') return (x: number, y: number, rr: number) => pts.push([x + rr, y]);
+      return () => undefined;
+    },
+  });
+  const ok = traceOpSymbol(fake as never, 'spike-burst', 100, { fill: () => fills++, stroke: () => undefined, hole: () => undefined, holeLine: () => undefined });
+  assert.equal(ok, true);
+  assert.equal(fills, 2, 'rays + core');
+  const radii = pts.map(([x, y]) => Math.hypot(x, y));
+  assert.ok(Math.max(...radii) <= 100 + 1e-6 && Math.max(...radii) > 99);
+  // the valleys between rays sit close to the centre: thin rays
+  const valleys = radii.filter((q) => q < 30);
+  assert.ok(valleys.length >= SPIKE_BURST_LENGTHS.length && Math.max(...valleys) <= 15, 'thin rays from a small core');
+});
+
+test('v2 v6 corners: defaults match the reference (peek, spiky burst, top-right + bottom-left), untouched saves move, picks stay', () => {
+  assert.equal(OP2_DEFAULTS.decoPlacement, 'peek');
+  assert.equal(OP2_DEFAULTS.decoShape, 'spike-burst');
+  assert.equal(OP2_DEFAULTS.decoPair, 'trbl');
+  assert.equal(OP2_DEFAULTS.decoPeek, OP_DECO_PEEK_INSET_DEFAULT);
+  assert.ok(OP2_DEFAULTS.decoSpin > 0 && OP2_DEFAULTS.decoSpin <= 10, 'still spins slowly');
+  // the first line shows top-right + bottom-left like the reference
+  assert.deepEqual(opDecoCorners(OP2_DEFAULTS.decoMode, OP2_DEFAULTS.decoPair, 0), ['tr', 'bl']);
+  // a v5 save with the old defaults takes the new look
+  const old = ourplaylist2Settings({ ourplaylist2: { v: 5, decoPlacement: 'bleed', decoShape: 'sparkle', decoPair: 'tlbr' } } as never);
+  assert.equal(old.decoPlacement, 'peek');
+  assert.equal(old.decoShape, 'spike-burst');
+  assert.equal(old.decoPair, 'trbl');
+  const missing = ourplaylist2Settings({ ourplaylist2: { v: 5 } } as never);
+  assert.equal(missing.decoPlacement, 'peek');
+  // what the user picked is kept
+  const picked = migrateOp2({ v: 5, decoPlacement: 'inset', decoShape: 'heart', decoPair: 'all' });
+  assert.deepEqual([picked.decoPlacement, picked.decoShape, picked.decoPair], ['inset', 'heart', 'all']);
+  // Corner bleed and Inside stay available
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 6, decoPlacement: 'bleed' } } as never).decoPlacement, 'bleed');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 6, decoPlacement: 'inset' } } as never).decoPlacement, 'inset');
 });

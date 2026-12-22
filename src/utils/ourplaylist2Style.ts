@@ -234,7 +234,7 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   seed: number;
 }
 
-export const OP2_VERSION = 5;
+export const OP2_VERSION = 6;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -291,9 +291,15 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   // v3: slow, mirrored side symbols (the left one turns right, the right one turns left)
   decoSpin: 8,
   decoMirror: true,
-  // 2026-12-22: the symbols sit ON the frame corners, half cropped, spinning around the corner point
-  decoPlacement: 'bleed',
+  // v6 (2026-12-22, the user's reference video): big thin-spiked bursts top-right + bottom-left,
+  // each centre just inside its corner so most of it shows, spikes running off the edges
+  decoPlacement: 'peek',
+  decoShape: 'spike-burst',
+  decoPair: 'trbl',
 };
+
+/** v2 corner defaults before v6 (an untouched one moves to the reference look). */
+export const OP2_V5_DECO = { placement: 'bleed', shape: 'sparkle', pair: 'tlbr' } as const;
 
 /** Defaults that were too fast before v3 (the user: "way too fast"). */
 export const OP2_V2_STAR_SPIN = 73;
@@ -340,6 +346,14 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
     // darkness are kept as they were.
     r.blackMs = OP2_DEFAULTS.blackMs;
     if (r.blackRate === undefined) r.blackRate = OP2_DEFAULTS.blackRate;
+  }
+  if (v < 6) {
+    // v6 (2026-12-22): the corner symbols take the user's reference look - peek placement (centre
+    // just inside the corner, mostly visible), the thin spiky burst, top-right + bottom-left.
+    // Only untouched (missing or old-default) values move; anything the user picked is kept.
+    if (r.decoPlacement === undefined || r.decoPlacement === OP2_V5_DECO.placement) r.decoPlacement = OP2_DEFAULTS.decoPlacement;
+    if (r.decoShape === undefined || r.decoShape === OP2_V5_DECO.shape) r.decoShape = OP2_DEFAULTS.decoShape;
+    if (r.decoPair === undefined || r.decoPair === OP2_V5_DECO.pair) r.decoPair = OP2_DEFAULTS.decoPair;
   }
   r.v = OP2_VERSION;
   return r;

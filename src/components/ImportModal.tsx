@@ -39,7 +39,8 @@ import { type LrclibPayload } from '../utils/syncPipeline';
 import { finalizeWithOfficialLyrics } from '../utils/syncEngineV3';
 import { runDeepSync } from '../utils/deepSyncClient';
 import { analyzeVocalOnsets, applyRevealLead, mixToMono } from '../utils/audioRefine';
-import { loadSyncSettings, setAppliedRevealLead } from '../utils/syncSettings';
+import { loadSyncSettings, saveSyncEffort, setAppliedRevealLead, SYNC_SETTINGS_EVENT, type SyncEffort, type SyncSettings } from '../utils/syncSettings';
+import { SyncEffortPicker } from './SyncEffortPicker';
 import { describeVerification } from '../utils/songVerify';
 import { describeIdentity, mergeOfficialIntoTimedLines } from '../utils/songIdentify';
 import { effectiveTranscriptionModel, identifyOrder, lyricsOrder, type ApiKeyProvider, type SongProviderPrefs } from '../utils/songProviders';
@@ -146,6 +147,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const wordSyncEndRef = useRef<HTMLDivElement>(null);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  /** Length of the picked file (read from its metadata) for the sync time estimate; null until known. */
+  const [fileDurationSec, setFileDurationSec] = useState<number | null>(null);
+  /** Sync effort for this import (remembered on this device). */
+  const [syncEffort, setSyncEffort] = useState<SyncEffort>(() => loadSyncSettings().syncEffort);
   const [isDragging, setIsDragging] = useState(false);
   const [titleHint, setTitleHint] = useState('');
   const [artistHint, setArtistHint] = useState('');
@@ -186,7 +191,22 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onChange = (e: Event) => {
+      const d = (e as CustomEvent<SyncSettings>).detail;
+      if (d?.syncEffort) setSyncEffort(d.syncEffort);
+    };
+    window.addEventListener(SYNC_SETTINGS_EVENT, onChange);
+    return () => window.removeEventListener(SYNC_SETTINGS_EVENT, onChange);
+  }, []);
+
   if (!open) return null;
+
+  const chooseSyncEffort = (v: SyncEffort) => {
+    setSyncEffort(v);
+    saveSyncEffort(v);
+  };
 
   const isVideoFile = selectedFile ? classifyMediaFile(selectedFile).kind === 'video' : false;
 
@@ -204,6 +224,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     abortRef.current?.abort();
     abortRef.current = null;
     setSelectedFile(null);
+    setFileDurationSec(null);
     setTitleHint('');
     setArtistHint('');
     setLanguageHint('');
@@ -273,6 +294,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     }
     setError(null);
     setSelectedFile(file);
+    setFileDurationSec(null);
+    void probeMediaDuration(file).then((d) => setFileDurationSec(d));
   };
 
   const handleStart = async (e: React.FormEvent) => {
@@ -791,7 +814,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       const res = bestMeta || {};
       // AI agent, step 3+4: repair, then anchor lines on LRCLIB's human timestamps; the tempo of a
       // sped-up / nightcore / slowed upload is detected from the line times and scaled.
-      const syncPrefs = loadSyncSettings();
+      // the effort picked in this window decides deep sync (Most powerful) or not (Fastest)
+      const syncPrefs = { ...loadSyncSettings(), syncEffort, deepSyncOnImport: syncEffort === 'powerful' };
       // v3 engine on every import: audio-checked timing candidates, real-lyrics reconcile, polish.
       // The old onset snap below is only the fallback when v3 has nothing usable.
       let importAnalysis: ReturnType<typeof analyzeVocalOnsets> | null = null;
@@ -1438,6 +1462,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               />
             </div>
 
+            <SyncEffortPicker value={syncEffort} onChange={chooseSyncEffort} durationSec={fileDurationSec} disabled={isProcessing} />
+
             {error && (
               <div
                 role="alert"
@@ -1469,3 +1495,26 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     </div>
   );
 };
+
+/** Length of an audio / video file from its metadata (no decode); null when the browser can't tell quickly. */
+function probeMediaDuration(file: File): Promise<number | null> {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const el = document.createElement(file.type.startsWith('video/') ? 'video' : 'audio');
+    const url = URL.createObjectURL(file);
+    let done = false;
+    const finish = (v: number | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      el.removeAttribute('src');
+      URL.revokeObjectURL(url);
+      resolve(v);
+    };
+    const timer = setTimeout(() => finish(null), 8000);
+    el.preload = 'metadata';
+    el.onloadedmetadata = () => finish(Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null);
+    el.onerror = () => finish(null);
+    el.src = url;
+  });
+}
