@@ -7,6 +7,7 @@ import {
   OP2_PALETTE_ALIASES,
   OP2_PALETTE_DUPLICATE,
   OP2_DIP_PERIOD,
+  OP2_STROBE_RATE_MAX,
   OP2_WM_PLACES,
   buildOp2Plan,
   op2PaletteDistance,
@@ -69,7 +70,7 @@ test('defaults are the reference and saves are sanitised', () => {
   const s = ourplaylist2Settings(null);
   assert.deepEqual(s, OP2_DEFAULTS);
   assert.equal(s.wmText, '', 'watermark is blank by default');
-  assert.equal(s.palette, 'ink-parchment');
+  assert.equal(s.palette, 'light-blue');
   const bad = ourplaylist2Settings({ ourplaylist2: { lineSize: 9999, bigRule: 'nope', bgDark: 'red', wmText: 'x'.repeat(200), symbolPoints: 2.4 } as never });
   assert.equal(bad.lineSize, 250);
   assert.equal(bad.bigRule, 'alternate');
@@ -78,12 +79,11 @@ test('defaults are the reference and saves are sanitised', () => {
   assert.equal(bad.symbolPoints, 4);
 });
 
-test('default palette is the user\'s first reference pair: Ink Navy / Parchment Cream (v10: two colours)', () => {
+test('default palette is Light Blue (v11: a clearly colourful two-colour combo)', () => {
   const p = op2Colors(ourplaylist2Settings(null));
-  const ip = OP2_PALETTES.find((x) => x.id === 'ink-parchment')!;
-  assert.deepEqual(p, { bgDark: '#1B2A3D', bgLight: '#EDE3C8' });
-  assert.equal(OP2_PALETTES[0].id, 'ink-parchment', 'the default comes first');
-  for (const k of ['bgDark', 'bgLight'] as const) assert.equal(OP2_DEFAULTS[k], ip[k], `custom ${k} starts from the default pair`);
+  const lb = OP2_PALETTES.find((x) => x.id === 'light-blue')!;
+  assert.deepEqual(p, { bgDark: lb.bgDark, bgLight: lb.bgLight });
+  for (const k of ['bgDark', 'bgLight'] as const) assert.equal(OP2_DEFAULTS[k], lb[k], `custom ${k} starts from the default pair`);
   const custom = op2Colors(ourplaylist2Settings({ ourplaylist2: { v: 10, palette: 'custom', bgLight: '#112233' } } as never));
   assert.equal(custom.bgLight, '#112233');
 });
@@ -112,8 +112,10 @@ test('big lines alternate (normal first) on every 2nd line, long lines too; shor
   assert.deepEqual(plan.lines.map((l) => l.big), [false, true, false, true, false]);
 });
 
-test('colours swap on every word: the reference sequence purple, navy, purple, navy', () => {
-  const plan = buildOp2Plan(REF, ourplaylist2Settings(null), 22.5);
+const WORD_SWAPS = { v: OP2_VERSION, flipOnWords: true, idleFlipSec: 0.55 };
+
+test('colours swap on every word (opt-in since v11): the reference sequence purple, navy, purple, navy', () => {
+  const plan = buildOp2Plan(REF, ourplaylist2Settings({ ourplaylist2: WORD_SWAPS } as never), 22.5);
   const at = (t: number) => (op2IsLight(plan, t, false) ? 'P' : 'N');
   assert.equal(at(0.2), 'P');
   assert.equal(at(0.5), 'N');
@@ -126,8 +128,8 @@ test('colours swap on every word: the reference sequence purple, navy, purple, n
   assert.equal(op2IsLight(plan, 0.2, true), false);
 });
 
-test('idle swaps keep the beat while a line holds', () => {
-  const plan = buildOp2Plan(REF, ourplaylist2Settings(null), 22.5);
+test('idle swaps keep the beat while a line holds (opt-in since v11)', () => {
+  const plan = buildOp2Plan(REF, ourplaylist2Settings({ ourplaylist2: WORD_SWAPS } as never), 22.5);
   const held = plan.flips.filter((f) => f > 15.2 && f < 19);
   assert.ok(held.length >= 5, `beat swaps during the cuckoo hold: ${held.length}`);
   for (let i = 1; i < held.length; i++) assert.ok(Math.abs(held[i] - held[i - 1] - 0.55) < 1e-6);
@@ -222,43 +224,42 @@ test('every 2nd line gets its big word with real (long) lyric lines', () => {
   assert.deepEqual(plan.lines.map((l) => l.big), [false, true, false, true, false, true, false, true]);
 });
 
-test('dark strobe: a burst of dark/light flashes on each new line (not the first), at Speed for Burst length', () => {
-  const s = ourplaylist2Settings(null);
+test('strobe (off by default since v11): a burst of gentle flashes on each new line (not the first), at Speed for Burst length', () => {
+  assert.equal(ourplaylist2Settings(null).blackOn, false, 'off by default');
+  const s = ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION, blackOn: true } } as never);
   const PEAK = 0.3;
   assert.equal(s.blackIntensity, 30, 'the dark phase is 30 % dark by default (not solid black)');
-  assert.equal(s.blackRate, 10);
+  assert.equal(s.blackRate, 2);
   assert.equal(s.blackMs, 600);
   const plan = buildOp2Plan(REF, s, 22.5);
   const l1 = plan.lines[1].start;
-  // 10 flashes / s: dark for the first 50 ms of every 100 ms cycle
+  // 2 flashes / s: dark for the first 250 ms of every 500 ms cycle
   assert.equal(op2BlackAlpha(plan, l1 + 0.01, s), PEAK, 'dark phase right as the line lands');
-  assert.equal(op2BlackAlpha(plan, l1 + 0.07, s), 0, 'light phase');
-  assert.equal(op2BlackAlpha(plan, l1 + 0.11, s), PEAK, 'dark again: it keeps flashing');
-  assert.equal(op2BlackAlpha(plan, l1 + 0.51, s), PEAK, 'still flashing inside the 600 ms burst');
+  assert.equal(op2BlackAlpha(plan, l1 + 0.3, s), 0, 'light phase');
+  assert.equal(op2BlackAlpha(plan, l1 + 0.51, s), PEAK, 'dark again inside the 600 ms burst');
   assert.equal(op2BlackAlpha(plan, l1 + 0.61, s), 0, 'burst over');
   let darks = 0;
   for (let k = 0; k < 600; k++) {
     const t = l1 + k / 1000;
     if (op2BlackAlpha(plan, t, s) > 0 && op2BlackAlpha(plan, t - 0.001, s) === 0) darks++;
   }
-  assert.equal(darks, 6, '600 ms at 10 / s = 6 dark flashes');
+  assert.equal(darks, 2, '600 ms at 2 / s = 2 dark flashes');
   assert.equal(op2BlackAlpha(plan, plan.lines[0].start + 0.01, s), 0, 'no strobe before the very first line');
   assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackOn: false }), 0);
   assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackIntensity: 40 }), 0.4, 'intensity = darkness of the dark phase');
   assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackIntensity: 0 }), 0);
-  // faster: 20 / s -> 25 ms dark, 25 ms light
-  assert.equal(op2BlackAlpha(plan, l1 + 0.03, { ...s, blackRate: 20 }), 0);
-  assert.equal(op2BlackAlpha(plan, l1 + 0.055, { ...s, blackRate: 20 }), PEAK);
-  // at 30 fps export and 10 / s, consecutive frames alternate dark/light in a 3-frame rhythm
-  const f0 = Math.ceil(l1 * 30) / 30;
-  const frames = [0, 1, 2, 3, 4, 5].map((i) => op2BlackAlpha(plan, f0 + i / 30, s) > 0);
-  assert.ok(frames.includes(true) && frames.includes(false), `frames flash: ${frames}`);
+  // the fastest allowed: 2.5 / s (under the 3-flash limit) -> 0.2 s dark, 0.2 s light; anything faster is capped
+  assert.equal(OP2_STROBE_RATE_MAX, 2.5);
+  assert.equal(op2BlackAlpha(plan, l1 + 0.25, { ...s, blackRate: 2.5 }), 0);
+  assert.equal(op2BlackAlpha(plan, l1 + 0.41, { ...s, blackRate: 2.5 }), PEAK);
+  assert.equal(op2BlackAlpha(plan, l1 + 0.25, { ...s, blackRate: 20 }), 0, 'a 20 / s request runs at 2.5 / s');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION, blackRate: 20 } } as never).blackRate, 2.5);
   const big = buildOp2Plan(REF, ourplaylist2Settings({ ourplaylist2: { blackWhere: 'big' } }), 22.5);
   assert.equal(big.flashes.length, plan.lines.filter((l) => l.big).reduce((n, l) => n + l.words.length, 0));
 });
 
-test('dark strobe: continuous mode flashes the whole time lyrics are on screen, and nowhere else', () => {
-  const s = ourplaylist2Settings({ ourplaylist2: { blackWhere: 'continuous', blackRate: 4 } });
+test('strobe: continuous mode flashes the whole time lyrics are on screen, and nowhere else', () => {
+  const s = ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION, blackOn: true, blackWhere: 'continuous', blackRate: 2.5 } } as never);
   const PEAK = 0.3;
   const plan = buildOp2Plan(REF, s, 22.5);
   assert.equal(plan.flashes.length, 0);
@@ -266,7 +267,7 @@ test('dark strobe: continuous mode flashes the whole time lyrics are on screen, 
   const lastEnd = plan.lines.reduce((m, l) => Math.max(m, l.end), 0);
   assert.equal(op2BlackAlpha(plan, first - 0.01, s), 0);
   assert.equal(op2BlackAlpha(plan, first + 0.01, s), PEAK);
-  assert.equal(op2BlackAlpha(plan, first + 0.2, s), 0, '4 / s: light from 125 ms to 250 ms');
+  assert.equal(op2BlackAlpha(plan, first + 0.3, s), 0, '2.5 / s: light from 200 ms to 400 ms');
   const mid = (first + lastEnd) / 2;
   const seen = new Set<number>();
   for (let k = 0; k < 40; k++) seen.add(op2BlackAlpha(plan, mid + k * 0.02, s));
@@ -274,20 +275,19 @@ test('dark strobe: continuous mode flashes the whole time lyrics are on screen, 
   assert.equal(op2BlackAlpha(plan, lastEnd + 0.5, s), 0);
 });
 
-test('dark strobe: old saved single-flash settings migrate to a strobe burst, keeping on/off, trigger and darkness', () => {
+test('strobe: old saves migrate (v5 burst, then v11: the old default strobe goes off, speed capped at 2.5 / s)', () => {
   const old = ourplaylist2Settings({ ourplaylist2: { v: 4, blackOn: true, blackWhere: 'both', blackMs: 60, blackIntensity: 70 } });
   assert.equal(old.v, OP2_VERSION);
-  assert.equal(old.blackOn, true);
+  assert.equal(old.blackOn, false, 'v11: the strobe that was on by default goes off');
   assert.equal(old.blackWhere, 'both');
   assert.equal(old.blackIntensity, 70);
   assert.equal(old.blackMs, 600, 'the 60 ms single flash becomes a 600 ms strobe burst');
-  assert.equal(old.blackRate, 10);
+  assert.equal(old.blackRate, 2, 'the old 10 / s default becomes 2 / s');
   const off = ourplaylist2Settings({ ourplaylist2: { v: 4, blackOn: false, blackMs: 200 } });
   assert.equal(off.blackOn, false, 'a switched-off flash stays off');
-  // current-version values are kept and clamped
   const cur = ourplaylist2Settings({ ourplaylist2: { v: 5, blackMs: 1500, blackRate: 99, blackWhere: 'continuous' } });
   assert.equal(cur.blackMs, 1500);
-  assert.equal(cur.blackRate, 30);
+  assert.equal(cur.blackRate, 2.5, 'a changed speed is kept but capped at 2.5 / s');
   assert.equal(cur.blackWhere, 'continuous');
 });
 
@@ -310,17 +310,11 @@ test('a long sung line cut into display chunks: each chunk is its own screen, so
   assert.deepEqual(plan.lines.slice(0, 2).map((l) => l.big), [false, true], 'its second chunk is the big screen');
 });
 
-test('palettes v10: exactly two colours per pair (op2TwoColour.test.ts has the full checks); every removed id maps to a pair', () => {
-  assert.ok(OP2_PALETTES.length >= 30 && OP2_PALETTES.length <= 40, `${OP2_PALETTES.length}`);
+test('palettes v11: exactly two colours per combo (op2Rainbow.test.ts has the full checks); every removed id maps to a combo', () => {
+  assert.ok(OP2_PALETTES.length >= 36 && OP2_PALETTES.length <= 48, `${OP2_PALETTES.length}`);
   for (const p of OP2_PALETTES) {
-    // high contrast between the deep tone and the cream / blush (Dusty Rose on Charcoal Plum is the reference's 5.2:1)
     assert.ok(contrast(p.bgDark, p.bgLight) >= 4.5, `${p.id} dark vs light ${contrast(p.bgDark, p.bgLight).toFixed(1)}`);
-    // muted: no neon, no saturated primaries
-    for (const c of [p.bgDark, p.bgLight]) {
-      const [r, g, b] = hexToRgb(c)!;
-      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-      assert.ok(chroma <= 100, `${p.id} ${c} is muted (chroma ${chroma})`);
-    }
+    assert.ok(hexToRgb(p.bgDark) && hexToRgb(p.bgLight));
   }
   for (let i = 0; i < OP2_PALETTES.length; i++) {
     for (let j = i + 1; j < OP2_PALETTES.length; j++) {
@@ -332,8 +326,11 @@ test('palettes v10: exactly two colours per pair (op2TwoColour.test.ts has the f
   const V8 = ['navy-gold', 'charcoal-mist', 'espresso-cream', 'forest-sage', 'burgundy-blush', 'ink-ice', 'plum-lilac', 'abyss-seafoam', 'olive-butter', 'graphite-bone', 'midnight-periwinkle', 'cocoa-peach', 'oxblood-bone', 'pine-cream', 'slate-blush', 'black-lilac', 'navy-powder', 'wine-rose', 'moss-wheat', 'smoke-quartz', 'teal-coral', 'hunter-lilac', 'espresso-sky', 'ink-bone', 'eggplant-mauve', 'forest-gold', 'charcoal-sand', 'midnight-rose', 'plum-butter', 'bark-mint', 'navy-coral', 'olive-lilac', 'graphite-sage', 'burgundy-butter', 'umber-apricot', 'ink-pistachio', 'black-gold', 'pine-peach', 'wine-sky', 'indigo-peach', 'smoke-mint', 'rust-mist', 'aubergine-sage', 'forest-blush', 'navy-bone', 'olive-blush', 'navy-mint', 'espresso-pistachio', 'black-coral', 'plum-ice', 'teal-butter', 'olive-sky'];
   const V7 = ['ice-navy', 'cyan-navy', 'grey-black', 'white-grey', 'rose-wine', 'rose-dusty-rose', 'coral-rust', 'coral-terracotta', 'peach-terracotta', 'peach-brown', 'sand-brown', 'sand-caramel', 'butter-olive', 'lemon-moss', 'lemon-olive', 'pistachio-sage', 'mint-forest', 'mint-sage', 'seafoam-teal', 'aqua-teal', 'aqua-deep-sea', 'ice-deep-sea', 'ice-dusty-blue', 'powder-denim', 'lavender-dusty-violet', 'lavender-indigo', 'lilac-mauve', 'orchid-plum', 'rose-navy', 'blush-black', 'coral-black', 'coral-navy', 'sand-black', 'sand-navy', 'butter-navy', 'butter-black', 'pistachio-black', 'pistachio-navy', 'mint-black', 'mint-navy', 'seafoam-navy', 'seafoam-black', 'sky-black', 'periwinkle-black', 'lilac-black', 'rose-sky', 'peach-lavender', 'lemon-sky', 'mint-blush', 'periwinkle-butter'];
   const OLD = ['purple', 'red', 'blue', 'green', 'pink', 'orange', 'teal', 'yellow', 'mono', 'lilac', 'mono-white', 'cream', 'cherry', 'lime', 'cyan', 'sky', 'coral', 'violet', 'mint', 'peach', 'rose', 'acid', 'indigo', 'bubblegum', 'wine', 'lavender', 'forest', 'denim', 'citrus', 'grape', 'seafoam', 'flame', 'gold', 'crimson', 'hot-pink'];
-  for (const gone of [...V9, ...V8, ...V7, ...OLD]) {
-    assert.ok(!OP2_PALETTES.some((p) => p.id === gone), `${gone} was removed`);
+  const V10 = ['burgundy-parchment', 'wine-blush', 'plum-dusty-rose', 'plum-blush', 'midnight-blush', 'carbon-blush', 'forest-bone', 'espresso-latte', 'slate-ivory', 'olive-bone', 'oxblood-sand', 'charcoal-oat', 'teal-seafoam', 'navy-blush', 'aubergine-champagne', 'ink-powder', 'smoke-lavender', 'hunter-butter', 'petrol-fog', 'teal-sand', 'navy-sage', 'espresso-rose', 'carbon-bone', 'midnight-champagne', 'spruce-lilac', 'indigo-oat', 'mahogany-champagne', 'oliveblack-blush', 'cocoa-mist', 'burgundy-sage'];
+  const live = new Set(OP2_PALETTES.map((p) => p.id));
+  // v11 brought some old names back as new combos (red, cyan, violet, teal-coral, forest-blush ...): those are the new combo
+  for (const id of [...V9, ...V8, ...V7, ...OLD]) if (live.has(id)) assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8, palette: id } } as never).palette, id);
+  for (const gone of [...V10, ...V9, ...V8, ...V7, ...OLD].filter((id) => !live.has(id))) {
     const to = OP2_PALETTE_ALIASES[gone];
     assert.ok(OP2_PALETTES.some((p) => p.id === to), `${gone} -> ${to} exists`);
     assert.equal(OP2_PALETTE_ALIASES[to], undefined, 'one hop, no chains');
@@ -341,11 +338,10 @@ test('palettes v10: exactly two colours per pair (op2TwoColour.test.ts has the f
     assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8, palette: gone } } as never).palette, to);
   }
   // nearest looks for a few telling ones
-  assert.equal(OP2_PALETTE_ALIASES['navy-gold'], 'midnight-champagne');
-  assert.equal(OP2_PALETTE_ALIASES['espresso-cream'], 'espresso-latte');
-  assert.equal(OP2_PALETTE_ALIASES['charcoal-sand'], 'charcoal-oat');
-  assert.equal(OP2_PALETTE_ALIASES['burgundy-butter'], 'burgundy-parchment');
-  assert.equal(OP2_PALETTE_ALIASES['black-coral'], 'carbon-blush');
+  assert.equal(OP2_PALETTE_ALIASES['espresso-latte'], 'mocha');
+  assert.equal(OP2_PALETTE_ALIASES['carbon-bone'], 'black-white');
+  assert.equal(OP2_PALETTE_ALIASES['midnight-blush'], 'navy-pink');
+  assert.equal(OP2_PALETTE_ALIASES['plum-dusty-rose'], 'rose');
   assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8, palette: 'custom', bgDark: '#F0F0F0', bgLight: '#112233' } } as never).palette, 'custom', 'own colours are kept');
   assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8, palette: 'custom', bgDark: '#F0F0F0', bgLight: '#112233' } } as never).bgLight, '#112233');
 });
@@ -362,7 +358,7 @@ test('tones v10: the background swaps dark <-> light only, text in the other col
   const tones = new Set<string>();
   for (let t = 0; t < 22; t += 0.05) tones.add(op2ToneAt(plan, t, false));
   assert.deepEqual([...tones].sort(), ['dark', 'light']);
-  const c = op2Colors(ourplaylist2Settings(null));
+  const c = op2Colors(ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION, palette: 'ink-parchment' } } as never));
   assert.deepEqual(op2ToneColors(c, 'dark'), { bg: '#1B2A3D', ink: '#EDE3C8' });
   assert.deepEqual(op2ToneColors(c, 'light'), { bg: '#EDE3C8', ink: '#1B2A3D' });
 });

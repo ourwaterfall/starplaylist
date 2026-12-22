@@ -6,7 +6,7 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpFillStyle, type OpUnfilled } from '../utils/ourplaylistShared';
 import { BigFontPicker, DecoControls, LineFontPicker, SYMBOL_THICKNESS_HINT, SpinSlider, SwatchRow, SymbolPaintSeg, SymbolPicker, symbolHasPoints } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
@@ -24,32 +24,66 @@ interface Props {
 export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, onUploadFont }) => {
   const s = ourplaylist2Settings(style);
   const set = (patch: Partial<Ourplaylist2Settings>) => onUpdateStyle({ ourplaylist2: { ...s, ...patch } });
-  const cur = op2Colors(s);
-  // own colours: still exactly two (the text on each is the other one)
-  const setColour = (patch: Partial<Ourplaylist2Settings>) => set({ ...cur, ...patch, palette: 'custom' });
+  // v11: the colours as drawn (after Saturation / Brightness / Hue shift) and the combo's own ones
+  const info = op2ColorInfo(s);
+  const cur = info.colors;
+  const base = info.base;
+  // own colours: still exactly two (the text on each is the other one); edits start from the combo's own colours
+  const setColour = (patch: Partial<Ourplaylist2Settings>) => set({ ...base, ...patch, palette: 'custom' });
+  // the chips show every combo with the current intensity, so what you pick is what you get
+  const chip = (c: { bgDark: string; bgLight: string }) => op2ApplyIntensity(c, s).colors;
+  const intensityTouched = s.darkSat !== 100 || s.darkBright !== 100 || s.lightSat !== 100 || s.lightBright !== 100 || s.hueShift !== 0;
   return (
     <div data-testid="ourplaylist2-section" className="contents">
       <PSection group="colours" testId="op2-colours">
         <PaletteGrid
           label="ourplaylist v2 palette"
-          items={[...OP2_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.bgDark, b: p.bgLight })), { id: 'custom', label: 'Custom', a: cur.bgDark, b: cur.bgLight }]}
+          items={[
+            ...OP2_PALETTES.map((p) => {
+              const c = chip(p);
+              return { id: p.id, label: p.label, a: c.bgDark, b: c.bgLight };
+            }),
+            { id: 'custom', label: 'Custom', a: cur.bgDark, b: cur.bgLight },
+          ]}
           value={s.palette}
           onPick={(id) => set({ palette: id })}
         />
         <div className="grid grid-cols-2 gap-3">
-          <PColor label="Dark colour" value={cur.bgDark} onChange={(v) => setColour({ bgDark: v })} />
-          <PColor label="Light colour" value={cur.bgLight} onChange={(v) => setColour({ bgLight: v })} />
+          <PColor label="Dark colour" value={base.bgDark} onChange={(v) => setColour({ bgDark: v })} />
+          <PColor label="Light colour" value={base.bgLight} onChange={(v) => setColour({ bgLight: v })} />
         </div>
         <p className={panelHint}>Two colours that invert: light text on the dark colour, then dark text on the light colour. The symbols and the watermark take the text colour.</p>
+        <div data-testid="op2-intensity" className="space-y-2">
+          <span className="text-[11px] text-[var(--text-muted)]">Colour intensity (every combo, Custom too)</span>
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Dark saturation" value={s.darkSat} min={OP2_INTENSITY_RANGE.sat[0]} max={OP2_INTENSITY_RANGE.sat[1]} unit="%" onChange={(v) => set({ darkSat: v })} />
+            <PSlider label="Dark brightness" value={s.darkBright} min={OP2_INTENSITY_RANGE.bright[0]} max={OP2_INTENSITY_RANGE.bright[1]} unit="%" onChange={(v) => set({ darkBright: v })} />
+            <PSlider label="Light saturation" value={s.lightSat} min={OP2_INTENSITY_RANGE.sat[0]} max={OP2_INTENSITY_RANGE.sat[1]} unit="%" onChange={(v) => set({ lightSat: v })} />
+            <PSlider label="Light brightness" value={s.lightBright} min={OP2_INTENSITY_RANGE.bright[0]} max={OP2_INTENSITY_RANGE.bright[1]} unit="%" onChange={(v) => set({ lightBright: v })} />
+            <PSlider label="Hue shift (both)" value={s.hueShift} min={OP2_INTENSITY_RANGE.hue[0]} max={OP2_INTENSITY_RANGE.hue[1]} unit="°" onChange={(v) => set({ hueShift: v })} />
+            {intensityTouched && (
+              <button type="button" className={panelBtn} onClick={() => set({ darkSat: 100, darkBright: 100, lightSat: 100, lightBright: 100, hueShift: 0 })}>
+                Reset intensity
+              </button>
+            )}
+          </div>
+          {info.clamped ? (
+            <p data-testid="op2-contrast-warning" className="text-[11px] text-amber-500">
+              These settings would leave only {info.rawContrast.toFixed(1)}:1 contrast, so the two colours were nudged apart to {info.contrast.toFixed(1)}:1 to keep the words readable (minimum {OP2_MIN_ADJUSTED_CONTRAST}:1).
+            </p>
+          ) : (
+            <p className={panelHint}>100 % = the combo as designed. Saturation 0 % = grey, 200 % = extra vivid; Brightness 0 % = black, 200 % = white. Contrast now {info.contrast.toFixed(1)}:1.</p>
+          )}
+        </div>
         <PToggle label="Swap colours on every word / syllable" checked={s.flipOnWords} onChange={(v) => set({ flipOnWords: v })} />
         <PAdvanced>
           <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Beat swaps every" value={s.idleFlipSec} min={0} max={3} step={0.05} digits={2} unit=" s" onChange={(v) => set({ idleFlipSec: v })} />
-            <PSlider label="Flicker (dims both colours)" value={s.flicker} min={0} max={300} unit="%" onChange={(v) => set({ flicker: v })} />
+            <PSlider label="Beat swaps every" value={s.idleFlipSec} min={0} max={3} step={0.05} digits={2} unit=" s" onChange={(v) => set({ idleFlipSec: v > 0 && v < 0.35 ? 0.35 : v })} />
+            <PSlider label="Flicker (dims both colours)" value={s.flicker} min={0} max={100} unit="%" onChange={(v) => set({ flicker: v })} />
           </div>
         </PAdvanced>
         <PToggle label="First word on the dark colour" checked={s.startDark} onChange={(v) => set({ startDark: v })} />
-        <p className={panelHint}>The reference swaps on every word and on the beat (~0.55 s) while a line holds. 0 s = no swaps between words.</p>
+        <p className={panelHint}>By default the colours swap once per screen, in step with the normal / BIG screens. Turn on word swaps for the reference's faster swapping (never more than 3 swaps and back a second). Beat swaps: 0 s = off, otherwise at least 0.35 s apart.</p>
       </PSection>
 
       <PSection group="text" testId="op2-text">
@@ -212,7 +246,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             onChange={(v) => set({ blackWhere: v })}
           />
           <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Speed" value={s.blackRate} min={OP2_STROBE_RATE_MIN} max={OP2_STROBE_RATE_MAX} unit=" /s" onChange={(v) => set({ blackRate: v })} />
+            <PSlider label="Speed" value={s.blackRate} min={OP2_STROBE_RATE_MIN} max={OP2_STROBE_RATE_MAX} step={0.5} digits={1} unit=" /s" onChange={(v) => set({ blackRate: v })} />
             {s.blackMode === 'dim' && <PSlider label="Intensity" value={s.blackIntensity} min={0} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />}
             {s.blackWhere !== 'continuous' && (
               <PSlider label="Burst length" value={s.blackMs} min={OP2_STROBE_BURST_MIN} max={OP2_STROBE_BURST_MAX} step={10} unit=" ms" onChange={(v) => set({ blackMs: v })} />
@@ -222,7 +256,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             {s.blackMode === 'swap' ? 'The two colours swap and swap back' : 'The frame flashes dark and back, at Intensity darkness,'} Speed times a second ({s.blackWhere === 'continuous'
               ? 'the whole time lyrics are on screen'
               : `a ${(s.blackMs / 1000).toFixed(2)} s burst ≈ ${Math.max(1, Math.round((s.blackMs / 1000) * s.blackRate))} flashes as each ${s.blackWhere === 'big' ? 'big word' : s.blackWhere === 'both' ? 'new line or big word' : 'new line'} lands`}).
-            Same in the preview and the export; a 30 fps export shows at most 15 flashes a second.
+            Same in the preview and the export; at most {OP2_STROBE_RATE_MAX} flashes a second (gentle on the eyes, photosensitivity-safe).
           </p>
         </PToggle>
       </PSection>

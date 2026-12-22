@@ -372,7 +372,7 @@ const OURPLAYLIST: Record<string, EffectSetting[]> = {
 };
 
 const OURPLAYLIST2: Record<string, EffectSetting[]> = {
-  flicker: [pct('ourplaylist2.flicker', 'Amount', 1, 300)],
+  flicker: [pct('ourplaylist2.flicker', 'Amount', 1, 100)],
   star: [
     pct('ourplaylist2.symbolSize', 'Size', 30, 800),
     sl('ourplaylist2.symbolPoints', 'Points', 4, 12),
@@ -390,7 +390,7 @@ const OURPLAYLIST2: Record<string, EffectSetting[]> = {
       ['both', 'Both'],
       ['continuous', 'Continuous'],
     ]),
-    sl('ourplaylist2.blackRate', 'Speed', 1, 30, '/s'),
+    sl('ourplaylist2.blackRate', 'Speed (max 2.5 a second)', 1, 2.5, '/s', 0.5, 1),
     when(pct('ourplaylist2.blackIntensity', 'Intensity', 0, 100), isNot('ourplaylist2.blackMode', 'swap')),
     when(sl('ourplaylist2.blackMs', 'Burst length', 40, 3000, 'ms', 10), isNot('ourplaylist2.blackWhere', 'continuous')),
   ],

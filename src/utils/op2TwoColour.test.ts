@@ -37,9 +37,9 @@ const byId = (id: string) => OP2_PALETTES.find((p) => p.id === id);
 
 // ---- the pairs ------------------------------------------------------------------------------------
 
-test('v10 pairs: every combo is exactly two colours (a dark one and a light one), 30+, readable, no look-alikes', () => {
-  assert.equal(OP2_VERSION, 10);
-  assert.ok(OP2_PALETTES.length >= 30, `${OP2_PALETTES.length} pairs`);
+test('pairs: every combo is exactly two colours (a dark one and a light one), readable, no look-alikes', () => {
+  assert.equal(OP2_VERSION, 11);
+  assert.ok(OP2_PALETTES.length >= 36 && OP2_PALETTES.length <= 48, `${OP2_PALETTES.length} pairs`);
   for (const p of OP2_PALETTES) {
     assert.deepEqual(Object.keys(p).sort(), ['bgDark', 'bgLight', 'id', 'label'], `${p.id}: only two colours`);
     assert.match(p.bgDark, /^#[0-9A-F]{6}$/);
@@ -60,29 +60,11 @@ test('v10 pairs: every combo is exactly two colours (a dark one and a light one)
   }
 });
 
-test('v10 pairs: the user\'s reference cards first, colours exact; Ink Navy / Parchment Cream is the default', () => {
-  const want: Array<[string, string, string]> = [
-    ['ink-parchment', '#1B2A3D', '#EDE3C8'],
-    ['burgundy-parchment', '#5C1F2E', '#EDE3C8'],
-    ['wine-blush', '#7A1F3D', '#F2D9DE'],
-    ['plum-dusty-rose', '#2B1B26', '#C97B8B'],
-    ['plum-blush', '#2B1B26', '#F2D9DE'],
-    ['midnight-blush', '#201B31', '#DCB1C2'],
-    ['carbon-blush', '#07060B', '#DCB1C2'],
-  ];
-  want.forEach(([id, d, l], i) => {
-    assert.equal(OP2_PALETTES[i].id, id, `#${i + 1} is ${id}`);
-    assert.deepEqual([OP2_PALETTES[i].bgDark, OP2_PALETTES[i].bgLight], [d, l], id);
-  });
-  // Ink Navy + Burgundy Leather is 1.2:1 - unreadable, left out
-  assert.ok(op2Contrast('#1B2A3D', '#5C1F2E') < 4.5);
-  assert.ok(!OP2_PALETTES.some((p) => p.bgDark === '#1B2A3D' && p.bgLight === '#5C1F2E'));
-  assert.equal(OP2_DEFAULTS.palette, 'ink-parchment');
-  assert.deepEqual(op2Colors(ourplaylist2Settings(null)), { bgDark: '#1B2A3D', bgLight: '#EDE3C8' });
-  // the sheet's dark + light pairs, hex values unchanged
-  for (const [d, l] of [['#1F2E25', '#E8E4D3'], ['#2B1D16', '#E9D8C2'], ['#232B35', '#EFEBE0'], ['#13282B', '#DCE5DA'], ['#151C28', '#D9E0E6'], ['#4A1A24', '#D9DFCC'], ['#2E1E19', '#D8DEE3']]) {
-    assert.ok(OP2_PALETTES.some((p) => p.bgDark === d && p.bgLight === l), `${d} + ${l}`);
-  }
+test('pairs: Ink Navy / Parchment Cream is still there, colours exact; the default is Light Blue', () => {
+  assert.deepEqual([byId('ink-parchment')!.bgDark, byId('ink-parchment')!.bgLight], ['#1B2A3D', '#EDE3C8']);
+  assert.equal(OP2_DEFAULTS.palette, 'light-blue');
+  const lb = byId('light-blue')!;
+  assert.deepEqual(op2Colors(ourplaylist2Settings(null)), { bgDark: lb.bgDark, bgLight: lb.bgLight });
 });
 
 test('v10 settings: no mid tone, no separate text colours, no mid-tone cycle, flicker off, strobe swaps the two colours', () => {
@@ -96,27 +78,30 @@ test('v10 settings: no mid tone, no separate text colours, no mid-tone cycle, fl
 
 // ---- migrations ---------------------------------------------------------------------------------
 
-test('migration: every old palette id moves to a pair in one hop; a save on a new pair keeps it', () => {
+test('migration: every old palette id moves to a combo in one hop; a save on a live combo keeps it', () => {
   for (const [old, to] of Object.entries(OP2_PALETTE_ALIASES)) {
     assert.ok(byId(to), `${old} -> ${to} exists`);
-    assert.equal(byId(old), undefined, `${old} is not a live pair (it would be shadowed)`);
-    for (const v of [6, 8, 9]) assert.equal(ourplaylist2Settings({ ourplaylist2: { v, palette: old } } as never).palette, to, `v${v} ${old}`);
+    assert.equal(byId(old), undefined, `${old} is not a live combo (it would be shadowed)`);
+    for (const v of [6, 8, 9, 10]) assert.equal(ourplaylist2Settings({ ourplaylist2: { v, palette: old } } as never).palette, to, `v${v} ${old}`);
   }
-  // the v9 trios that went: the nearest pair
-  assert.equal(OP2_PALETTE_ALIASES['wine-dusty-rose'], 'wine-blush');
-  assert.equal(OP2_PALETTE_ALIASES['plum-mauve'], 'plum-blush');
-  assert.equal(OP2_PALETTE_ALIASES['pine-parchment'], 'forest-bone');
-  assert.equal(OP2_PALETTE_ALIASES['carbon-bone-oxblood'], 'carbon-bone');
-  assert.equal(OP2_PALETTE_ALIASES['navy-gold'], 'midnight-champagne');
-  assert.equal(OP2_PALETTE_ALIASES['purple'], 'smoke-lavender');
+  // the v10 muted pairs that went: the nearest new combo
+  assert.equal(OP2_PALETTE_ALIASES['wine-blush'], 'cherry');
+  assert.equal(OP2_PALETTE_ALIASES['espresso-latte'], 'mocha');
+  assert.equal(OP2_PALETTE_ALIASES['aubergine-champagne'], 'purple-peach');
+  assert.equal(OP2_PALETTE_ALIASES['petrol-fog'], 'slate');
   for (const p of OP2_PALETTES) {
-    assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 10, palette: p.id } } as never).palette, p.id);
-    assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 9, palette: p.id } } as never).palette, p.id, 'a v9 id that is still a pair keeps it');
+    assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 11, palette: p.id } } as never).palette, p.id);
+    if (p.id !== 'ink-parchment') assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 10, palette: p.id } } as never).palette, p.id, 'an old save on an id that is live keeps it');
   }
-  // untouched old projects: their old default's pair
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 9 } } as never).palette, 'ink-parchment');
+  // the old default (Ink Navy / Parchment, saved as such or never saved) moves to the new default;
+  // picked on v11 it stays
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 10, palette: 'ink-parchment' } } as never).palette, 'light-blue');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 10 } } as never).palette, 'light-blue');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 9 } } as never).palette, 'light-blue');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 11, palette: 'ink-parchment' } } as never).palette, 'ink-parchment');
+  // older untouched projects: their old default's nearest combo
   assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8 } } as never).palette, OP2_PALETTE_ALIASES['navy-gold']);
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 6 } } as never).palette, OP2_PALETTE_ALIASES.purple);
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 6 } } as never).palette, 'purple');
 });
 
 test('migration: a "custom" save that is an old combo (any version) moves to that combo\'s pair', () => {
@@ -133,10 +118,12 @@ test('migration: a "custom" save that is an old combo (any version) moves to tha
   assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 9, palette: 'custom', bgDark: '#1B2A3D', bgLight: '#EDE3C8', textOnMid: '#FFFFFF' } } as never).palette, 'ink-parchment');
   // nothing saved but 'custom': the v9 defaults were on screen -> their pair
   assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 9, palette: 'custom' } } as never).palette, 'ink-parchment');
+  // a v10 'custom' that is exactly a v10 pair (edited and edited back) is that pair's nearest combo
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 10, palette: 'custom', bgDark: '#7A1F3D', bgLight: '#F2D9DE' } } as never).palette, 'cherry');
   // lower-case hex is still the old combo
   assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8, palette: 'custom', bgDark: '#0a1223', bgLight: '#f3c87a' } } as never).palette, OP2_LEGACY_PAIRS['#0A1223/#F3C87A']);
   // the v1 purple / navy look
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 2, palette: 'custom', bgDark: '#00001E', bgLight: '#74429C' } } as never).palette, OP2_PALETTE_ALIASES.purple);
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 2, palette: 'custom', bgDark: '#00001E', bgLight: '#74429C' } } as never).palette, OP2_LEGACY_PAIRS['#00001E/#74429C']);
 });
 
 test('migration: own colours keep their dark + light as the two colours (text = the other one); unreadable ones go to the nearest pair', () => {
@@ -170,7 +157,7 @@ test('migration: saved projects (local / cloud shape, per-style settings) open o
     style: { animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 9, palette: 'custom', bgDark: '#7A1F3D', bgLight: '#F2D9DE', bgMid: '#C97B8B', textOnMid: '#FFFAF8' } },
     styleSettings: {},
   } as Parameters<typeof normalizeProjectStyles>[0]);
-  assert.equal(ourplaylist2Settings(open.style).palette, 'wine-blush');
+  assert.equal(ourplaylist2Settings(open.style).palette, OP2_LEGACY_PAIRS['#7A1F3D/#F2D9DE']);
   // another style open, ourplaylist v2's settings kept aside per style (switching back restores them)
   const aside = normalizeProjectStyles({
     style: { animationStyle: 'kenn-v1' },
@@ -181,7 +168,7 @@ test('migration: saved projects (local / cloud shape, per-style settings) open o
   // the preset (style library / new project) carries no colours of its own: it takes the default pair
   const pre = presetDefaults('ourplaylist-v2');
   assert.deepEqual(Object.keys(pre.ourplaylist2 ?? {}), ['v']);
-  assert.deepEqual(op2Colors(ourplaylist2Settings(pre)), { bgDark: '#1B2A3D', bgLight: '#EDE3C8' });
+  assert.deepEqual(op2Colors(ourplaylist2Settings(pre)), { bgDark: byId('light-blue')!.bgDark, bgLight: byId('light-blue')!.bgLight });
 });
 
 // ---- renders ------------------------------------------------------------------------------------
@@ -258,26 +245,26 @@ function assertTwoColours(used: Set<string>, p: Pick<Op2Palette, 'bgDark' | 'bgL
   assert.deepEqual(bad, [], `${what}: only ${p.bgDark} and ${p.bgLight} are painted (got ${[...used].join(', ')})`);
 }
 
-test('render: every frame of a whole song paints only the pair\'s two colours, for every pair (defaults: strobe on, swap)', () => {
+test('render: every frame of a whole song paints only the pair\'s two colours, for every pair (defaults)', () => {
   for (const p of OP2_PALETTES) assertTwoColours(coloursUsed(p.id), p, p.id);
 });
 
 test('render: strobe (every trigger, continuous), fill options, symbols and own colours stay two-colour', () => {
-  const p = byId('wine-blush')!;
-  for (const blackWhere of ['lines', 'big', 'both', 'continuous']) assertTwoColours(coloursUsed(p.id, { blackWhere, blackRate: 30, blackMs: 3000 }), p, `strobe ${blackWhere}`);
+  const p = byId('cherry')!;
+  for (const blackWhere of ['lines', 'big', 'both', 'continuous']) assertTwoColours(coloursUsed(p.id, { blackOn: true, blackWhere, blackRate: 3, blackMs: 3000 }), p, `strobe ${blackWhere}`);
   assertTwoColours(coloursUsed(p.id, { fillUnfilled: 'dim', fillStyle: 'v2' }), p, 'dim fill (a blend of the two)');
   assertTwoColours(coloursUsed(p.id, { symbolShape: 'heart', symbolFill: 'both', decoOn: true, decoShape: 'sparkle', decoPlacement: 'bleed' }), p, 'other symbols');
   assertTwoColours(coloursUsed(p.id, { endFade: true }, [DUR - 0.3, DUR - 0.1, DUR]), p, 'the end fades into the dark colour');
   const own = { bgDark: '#102030', bgLight: '#F0E0C0' };
   assertTwoColours(coloursUsed('custom', { ...own }), own, 'own colours');
   // the strobe really fires and really swaps: some frames are inverted against their screen
-  const s = ourplaylist2Settings({ ourplaylist2: { blackWhere: 'lines' } } as never);
+  const s = ourplaylist2Settings({ ourplaylist2: { v: 11, blackOn: true, blackWhere: 'lines' } } as never);
   const plan = buildOp2Plan(SONG, s, DUR);
   const flips = Array.from({ length: 300 }, (_, i) => i / 25).filter((t) => op2StrobeSwapped(plan, t, s));
   assert.ok(flips.length > 0, 'the strobe swaps on new lines');
   assert.ok(flips.every((t) => op2ToneAt(plan, t, false, true) !== op2ToneAt(plan, t, false)));
   // dim mode is the one opt-in that darkens (it is a dim, never a new hue)
-  assert.ok(coloursUsed(p.id, { blackMode: 'dim', blackWhere: 'continuous' }).has('#000'), 'dim mode overlays black');
+  assert.ok(coloursUsed(p.id, { blackOn: true, blackMode: 'dim', blackWhere: 'continuous' }).has('#000'), 'dim mode overlays black');
 });
 
 test('render pixels: no pixel is a third colour, only the two and their anti-aliasing (needs @napi-rs/canvas)', (t) => {

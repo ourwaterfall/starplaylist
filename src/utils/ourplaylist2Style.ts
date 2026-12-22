@@ -61,12 +61,21 @@
  * default) only dims; the end fades into the dark colour. 31 pairs from the user's reference cards
  * and the v9 sheet.
  *
+ * v11 (2026-12-22, the user: "most of them look similar ... do all the colors in the rainbow" and
+ * "the preview ... it's flashing like crazy"): 39 full-spectrum two-colour combos (same-hue dark +
+ * light, default Light Blue), Saturation / Brightness for each colour and a Hue shift on every combo
+ * (Custom too), kept >= 3:1. The flashing came from the defaults: a swap-mode strobe at 10 flashes a
+ * second (20 inversions a second) for 0.6 s on every new line, on top of a swap on every word /
+ * syllable and every 0.55 s. Now the colours swap once per screen, the strobe is off by default and
+ * never faster than 2.5 flashes a second, and no two swaps come closer than 1/6 s.
+ *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 import { hexDeltaE } from './colorDedupe';
+import { hexToOklch, oklchRoomFor, oklchToHex } from './op2Oklch';
 import {
   OP_DECO_DEFAULTS,
   OP_SYMBOL_MAX_SIZE,
@@ -118,67 +127,85 @@ export function op2Pair(id: string, label: string, dark: string, light: string):
 }
 
 /**
- * v10 (2026-12-22, the user: "I want these colors and there should only be 2 colors inverting"):
- * 31 two-colour pairs. First the user's reference cards, colours exact (Ink Navy #1B2A3D /
- * Parchment Cream #EDE3C8 / Burgundy Leather #5C1F2E; Wine Red #7A1F3D / Blush Pink #F2D9DE /
- * Dusty Rose #C97B8B / Charcoal Plum #2B1B26; Blush Pink #DCB1C2 / Midnight Navy #201B31 / Carbon
- * #07060B), every readable dark + light pairing they give (Ink Navy + Burgundy is 1.2:1, left out).
- * Then the dark + light of each v9 combo of the swatch sheet, hex values unchanged, without the
- * look-alikes (Pine / Parchment ~ Forest / Bone, Plum / Pale Mauve ~ Charcoal Plum / Blush).
- * Every pair is >= 4.5:1 (WCAG) and no two look alike: checked by tests. Default: Ink Navy /
- * Parchment Cream.
+ * v11 (2026-12-22, the user: "make colors for example light blue, purple/pink, light red ... do all
+ * the colors in the rainbow ... including other unique colors for example cyan, violet"): the muted
+ * v10 pairs (most looked alike) replaced by a full-spectrum set, still exactly two colours that
+ * invert, one dark and one light of the SAME hue family so each combo reads as one clear colour.
+ * Designed in OKLCH (src/utils/op2Oklch.ts): saturated deep darks (L 0.22-0.38) with bright pastel
+ * or bright vivid lights (L 0.67-0.96). Sorted around the colour wheel (red -> orange -> yellow ->
+ * green -> cyan -> blue -> violet -> pink), then two neutrals (Mocha, Slate) and a few aesthetic
+ * cross-hue pairs; Ink Navy & Parchment Cream (the v9/v10 reference look) is kept last.
+ * Every pair is >= 4.5:1 (WCAG) and no two combos are perceptually close: weighted CIEDE2000 >=
+ * OP2_PALETTE_MIN_DE and weighted OKLab >= OP2_PALETTE_MIN_OKLAB, enforced by op2Rainbow.test.ts.
+ * Default: Light Blue.
  */
 export const OP2_PALETTES: Op2Palette[] = [
-  op2Pair('ink-parchment', 'Ink Navy / Parchment Cream', '#1B2A3D', '#EDE3C8'),
-  op2Pair('burgundy-parchment', 'Burgundy Leather / Parchment Cream', '#5C1F2E', '#EDE3C8'),
-  op2Pair('wine-blush', 'Wine Red / Blush Pink', '#7A1F3D', '#F2D9DE'),
-  op2Pair('plum-dusty-rose', 'Charcoal Plum / Dusty Rose', '#2B1B26', '#C97B8B'),
-  op2Pair('plum-blush', 'Charcoal Plum / Blush Pink', '#2B1B26', '#F2D9DE'),
-  op2Pair('midnight-blush', 'Midnight Navy / Blush Pink', '#201B31', '#DCB1C2'),
-  op2Pair('carbon-blush', 'Carbon / Blush Pink', '#07060B', '#DCB1C2'),
-  op2Pair('forest-bone', 'Forest / Bone', '#1F2E25', '#E8E4D3'),
-  op2Pair('espresso-latte', 'Espresso / Latte', '#2B1D16', '#E9D8C2'),
-  op2Pair('slate-ivory', 'Slate / Ivory', '#232B35', '#EFEBE0'),
-  op2Pair('olive-bone', 'Olive / Bone', '#2C2A18', '#ECE4CF'),
-  op2Pair('oxblood-sand', 'Oxblood / Sand', '#3B1014', '#E6D5B8'),
-  op2Pair('charcoal-oat', 'Charcoal / Oat', '#262523', '#E4DCCB'),
-  op2Pair('teal-seafoam', 'Deep Teal / Seafoam Cream', '#13282B', '#DCE5DA'),
-  op2Pair('navy-blush', 'Navy / Blush', '#1C2230', '#EBD4CF'),
-  op2Pair('aubergine-champagne', 'Aubergine / Champagne', '#2A1830', '#EDE0C8'),
-  op2Pair('ink-powder', 'Ink / Powder', '#151C28', '#D9E0E6'),
-  op2Pair('smoke-lavender', 'Smoke / Lavender Grey', '#231F29', '#DDD6E3'),
-  op2Pair('hunter-butter', 'Hunter / Butter', '#1B2A1F', '#EFE3BF'),
-  op2Pair('petrol-fog', 'Petrol / Fog', '#142A33', '#DCE3E3'),
-  op2Pair('teal-sand', 'Deep Teal / Sand', '#102A2E', '#EBD8C6'),
-  op2Pair('navy-sage', 'Navy / Sage', '#1A2333', '#D7DECB'),
-  op2Pair('espresso-rose', 'Espresso / Rose', '#2A1C18', '#EBD2D0'),
-  op2Pair('carbon-bone', 'Carbon / Bone', '#0E0D0F', '#E8E0D0'),
-  op2Pair('midnight-champagne', 'Midnight / Champagne', '#161A2B', '#EDE2C9'),
-  op2Pair('spruce-lilac', 'Spruce / Lilac Grey', '#1E2B2A', '#DCD3E0'),
-  op2Pair('indigo-oat', 'Indigo / Oat', '#1D1F3A', '#E9DFCF'),
-  op2Pair('mahogany-champagne', 'Mahogany / Champagne', '#3A1A14', '#EADFC6'),
-  op2Pair('oliveblack-blush', 'Olive Black / Blush', '#242618', '#EED6CF'),
-  op2Pair('cocoa-mist', 'Cocoa / Mist Blue', '#2E1E19', '#D8DEE3'),
-  op2Pair('burgundy-sage', 'Burgundy / Sage', '#4A1A24', '#D9DFCC'),
+  op2Pair('cherry', 'Cherry', '#410016', '#FED6DA'),
+  op2Pair('red', 'Red', '#4B0003', '#FF5C53'),
+  op2Pair('light-red', 'Light Red', '#751F23', '#FFB4AF'),
+  op2Pair('coral', 'Coral', '#4F1505', '#FF9D82'),
+  op2Pair('orange', 'Orange', '#582900', '#FF8B14'),
+  op2Pair('peach', 'Peach', '#43260A', '#FDDABD'),
+  op2Pair('amber', 'Amber', '#402804', '#FFB334'),
+  op2Pair('gold', 'Gold', '#4D3603', '#F3D173'),
+  op2Pair('yellow', 'Yellow', '#342F03', '#FFF694'),
+  op2Pair('lime', 'Lime', '#2A4000', '#BAF54E'),
+  op2Pair('green', 'Green', '#003909', '#4FCC5B'),
+  op2Pair('mint', 'Mint', '#034A2E', '#B8F9D8'),
+  op2Pair('seafoam', 'Seafoam', '#0A2A23', '#A9DECC'),
+  op2Pair('teal', 'Teal', '#003C38', '#38C9BE'),
+  op2Pair('turquoise', 'Turquoise', '#003030', '#40F5EC'),
+  op2Pair('cyan', 'Cyan', '#003F4B', '#A8F3FF'),
+  op2Pair('light-blue', 'Light Blue', '#00314D', '#A6D8FA'),
+  op2Pair('azure', 'Azure', '#003362', '#60B0FF'),
+  op2Pair('blue', 'Blue', '#000F67', '#628EFF'),
+  op2Pair('periwinkle', 'Periwinkle', '#323570', '#BEC6FF'),
+  op2Pair('indigo', 'Indigo', '#180153', '#E1E1FF'),
+  op2Pair('lavender', 'Lavender', '#4A366B', '#E6DAFE'),
+  op2Pair('violet', 'Violet', '#3B0072', '#B58BF9'),
+  op2Pair('purple', 'Purple', '#3A004D', '#DBA6F3'),
+  op2Pair('plum', 'Plum', '#391836', '#C899C3'),
+  op2Pair('magenta', 'Magenta', '#4E0052', '#EA67E9'),
+  op2Pair('pink', 'Pink', '#6B1346', '#FFB9DC'),
+  op2Pair('fuchsia', 'Fuchsia', '#430023', '#F452A1'),
+  op2Pair('rose', 'Rose', '#511C27', '#F196A4'),
+  op2Pair('mocha', 'Mocha', '#2F1D12', '#C9AF92'),
+  op2Pair('slate', 'Slate', '#28313D', '#B5BBC2'),
+  op2Pair('navy-pink', 'Navy & Pink', '#14213D', '#F7B8D2'),
+  op2Pair('purple-peach', 'Purple & Peach', '#3B1F5E', '#FFD3B0'),
+  op2Pair('teal-coral', 'Teal & Coral', '#0E3B43', '#FFB4A2'),
+  op2Pair('plum-mint', 'Plum & Mint', '#3A1838', '#BDF2D5'),
+  op2Pair('indigo-lemon', 'Indigo & Lemon', '#1F1B4D', '#FFF2A6'),
+  op2Pair('forest-blush', 'Forest & Blush', '#16362A', '#F6CFD6'),
+  op2Pair('black-white', 'Black & White', '#0B0B0B', '#F5F5F5'),
+  op2Pair('ink-parchment', 'Ink Navy & Parchment Cream', '#1B2A3D', '#EDE3C8'),
 ];
 
-/**
- * Removed palette ids and the pair that replaces each (v10): every earlier id (the v9 trios, the v8
- * tonal trios, the v7 light combos and the combos before them) goes straight to one pair, the
- * nearest by the dark and light colours (CIEDE2000), so a saved project keeps roughly its look.
- */
-export const OP2_PALETTE_ALIASES: Readonly<Record<string, string>> = {'navy-gold': 'midnight-champagne', 'charcoal-mist': 'ink-powder', 'espresso-cream': 'espresso-latte', 'forest-sage': 'teal-seafoam', 'burgundy-blush': 'plum-blush', 'ink-ice': 'ink-powder', 'plum-lilac': 'plum-blush', 'abyss-seafoam': 'teal-seafoam', 'olive-butter': 'hunter-butter', 'graphite-bone': 'carbon-bone', 'midnight-periwinkle': 'smoke-lavender', 'cocoa-peach': 'espresso-latte', 'oxblood-bone': 'oxblood-sand', 'pine-cream': 'forest-bone', 'slate-blush': 'navy-blush', 'black-lilac': 'smoke-lavender', 'navy-powder': 'ink-powder', 'wine-rose': 'plum-blush', 'moss-wheat': 'hunter-butter', 'smoke-quartz': 'plum-blush', 'teal-coral': 'teal-sand', 'hunter-lilac': 'spruce-lilac', 'espresso-sky': 'cocoa-mist', 'ink-bone': 'midnight-champagne', 'eggplant-mauve': 'plum-blush', 'forest-gold': 'hunter-butter', 'charcoal-sand': 'charcoal-oat', 'midnight-rose': 'navy-blush', 'plum-butter': 'aubergine-champagne', 'bark-mint': 'burgundy-sage', 'navy-coral': 'navy-blush', 'olive-lilac': 'spruce-lilac', 'graphite-sage': 'teal-seafoam', 'burgundy-butter': 'burgundy-parchment', 'umber-apricot': 'espresso-latte', 'ink-pistachio': 'navy-sage', 'black-gold': 'hunter-butter', 'pine-peach': 'teal-sand', 'wine-sky': 'cocoa-mist', 'indigo-peach': 'indigo-oat', 'smoke-mint': 'navy-sage', 'rust-mist': 'cocoa-mist', 'aubergine-sage': 'burgundy-sage', 'forest-blush': 'oliveblack-blush', 'navy-bone': 'indigo-oat', 'olive-blush': 'oliveblack-blush', 'navy-mint': 'navy-sage', 'espresso-pistachio': 'mahogany-champagne', 'black-coral': 'carbon-blush', 'plum-ice': 'ink-powder', 'teal-butter': 'hunter-butter', 'olive-sky': 'cocoa-mist', 'purple': 'smoke-lavender', 'red': 'plum-blush', 'blue': 'ink-powder', 'green': 'teal-seafoam', 'pink': 'plum-blush', 'orange': 'oxblood-sand', 'teal': 'teal-seafoam', 'yellow': 'hunter-butter', 'mono': 'carbon-bone', 'lilac': 'plum-blush', 'mono-white': 'ink-powder', 'cream': 'espresso-latte', 'cherry': 'plum-blush', 'lime': 'navy-sage', 'cyan': 'ink-powder', 'sky': 'ink-powder', 'coral': 'espresso-latte', 'violet': 'smoke-lavender', 'mint': 'navy-sage', 'peach': 'indigo-oat', 'rose': 'plum-blush', 'acid': 'navy-sage', 'indigo': 'ink-powder', 'bubblegum': 'plum-blush', 'wine': 'plum-blush', 'lavender': 'plum-blush', 'forest': 'teal-seafoam', 'denim': 'ink-powder', 'citrus': 'hunter-butter', 'grape': 'smoke-lavender', 'seafoam': 'navy-sage', 'flame': 'plum-blush', 'gold': 'hunter-butter', 'crimson': 'plum-blush', 'hot-pink': 'plum-blush', 'ice-navy': 'ink-powder', 'cyan-navy': 'ink-powder', 'grey-black': 'ink-powder', 'white-grey': 'carbon-bone', 'rose-wine': 'plum-blush', 'rose-dusty-rose': 'plum-blush', 'coral-rust': 'espresso-latte', 'coral-terracotta': 'plum-blush', 'peach-terracotta': 'oxblood-sand', 'peach-brown': 'espresso-latte', 'sand-brown': 'espresso-latte', 'sand-caramel': 'espresso-latte', 'butter-olive': 'hunter-butter', 'lemon-moss': 'hunter-butter', 'lemon-olive': 'forest-bone', 'pistachio-sage': 'teal-seafoam', 'mint-forest': 'teal-seafoam', 'mint-sage': 'teal-seafoam', 'seafoam-teal': 'teal-seafoam', 'aqua-teal': 'teal-seafoam', 'aqua-deep-sea': 'teal-seafoam', 'ice-deep-sea': 'ink-powder', 'ice-dusty-blue': 'petrol-fog', 'powder-denim': 'ink-powder', 'lavender-dusty-violet': 'smoke-lavender', 'lavender-indigo': 'plum-blush', 'lilac-mauve': 'plum-blush', 'orchid-plum': 'plum-blush', 'rose-navy': 'navy-blush', 'blush-black': 'navy-blush', 'coral-black': 'carbon-blush', 'coral-navy': 'indigo-oat', 'sand-black': 'espresso-latte', 'sand-navy': 'midnight-champagne', 'butter-navy': 'midnight-champagne', 'butter-black': 'hunter-butter', 'pistachio-black': 'navy-sage', 'pistachio-navy': 'navy-sage', 'mint-black': 'burgundy-sage', 'mint-navy': 'navy-sage', 'seafoam-navy': 'navy-sage', 'seafoam-black': 'navy-sage', 'sky-black': 'ink-powder', 'periwinkle-black': 'smoke-lavender', 'lilac-black': 'smoke-lavender', 'rose-sky': 'indigo-oat', 'peach-lavender': 'indigo-oat', 'lemon-sky': 'indigo-oat', 'mint-blush': 'oxblood-sand', 'periwinkle-butter': 'spruce-lilac', 'wine-dusty-rose': 'wine-blush', 'plum-mauve': 'plum-blush', 'aubergine-mauve': 'aubergine-champagne', 'pine-parchment': 'forest-bone', 'smoke-heather': 'smoke-lavender', 'petrol-pewter': 'petrol-fog', 'teal-brick': 'teal-sand', 'navy-lichen': 'navy-sage', 'espresso-mauve': 'espresso-rose', 'carbon-bone-oxblood': 'carbon-bone', 'moss-blush': 'oliveblack-blush'};
+/** Default combo (v11): Light Blue. */
+export const OP2_DEFAULT_PALETTE = 'light-blue';
 
 /**
- * Every combo the style ever had (v1-v9), keyed by its 'DARK/LIGHT' backgrounds, and the v10 pair
- * it now is. Editing any colour of a combo saved it as 'custom' with that combo's backgrounds, so a
- * 'custom' save that still matches one is an old combo, not the user's own colours: it moves to the
- * pair too (v10 migration).
+ * Removed palette ids and the combo that replaces each (v11): every earlier id (the v10 muted pairs,
+ * the v9 trios, the v8 tonal trios, the v7 light combos and the combos before them) goes straight
+ * to the nearest new combo by its dark and light colours (CIEDE2000). Ids that exist in the new set
+ * (e.g. 'red', 'cyan', 'violet', 'ink-parchment') are the new combo of that name, never aliased.
  */
-export const OP2_LEGACY_PAIRS: Readonly<Record<string, string>> = {'#00001E/#74429C': 'smoke-lavender', '#120003/#B0202E': 'plum-blush', '#000A1C/#2F5FC4': 'ink-powder', '#001408/#2F9A55': 'teal-seafoam', '#1A0014/#C2479A': 'plum-blush', '#170800/#D06A1E': 'oxblood-sand', '#001416/#1E8C8C': 'teal-seafoam', '#0E0C00/#C9A818': 'hunter-butter', '#050505/#7A7A7A': 'carbon-bone', '#1C0010/#9B7BD0': 'plum-blush', '#0B0B0D/#D7263D': 'plum-blush', '#0A0A0A/#E9E9E9': 'ink-powder', '#1A120B/#E8D9B5': 'espresso-latte', '#2A0008/#F1E3C8': 'plum-blush', '#0C0008/#FF3EA5': 'plum-blush', '#070A00/#B6F500': 'navy-sage', '#00081A/#22D3EE': 'ink-powder', '#0B0800/#E5B53A': 'hunter-butter', '#02081C/#8EC5FF': 'ink-powder', '#1E0306/#FF7A5C': 'espresso-latte', '#08000F/#8B3DFF': 'smoke-lavender', '#00140C/#7EE8B5': 'navy-sage', '#1A0D06/#FFB38A': 'indigo-oat', '#22030C/#F4A6B8': 'plum-blush', '#1A0033/#D4FF3A': 'navy-sage', '#05031A/#4B3BFF': 'ink-powder', '#00191A/#FF9AD5': 'plum-blush', '#12020A/#7A1035': 'plum-blush', '#0B0820/#C9B8FF': 'plum-blush', '#F1E9D2/#1F4D2E': 'teal-seafoam', '#0A1222/#3E5C8A': 'ink-powder', '#04102A/#FFE14D': 'hunter-butter', '#160626/#6A2C91': 'smoke-lavender', '#1A0618/#A8E6CF': 'navy-sage', '#030A1F/#FF3D2E': 'plum-blush', '#A4C1E0/#D9EAFC': 'ink-powder', '#37D2F2/#CCF8FA': 'ink-powder', '#BDBDBD/#E6E6E6': 'ink-powder', '#6E6E6E/#F7F7F7': 'carbon-bone', '#F4B2C5/#FFE5ED': 'plum-blush', '#926673/#FFE5ED': 'plum-blush', '#FFB6A4/#FFD7CC': 'espresso-latte', '#965447/#FFCBBD': 'plum-blush', '#905A32/#FFF2E9': 'oxblood-sand', '#FFC283/#FFDDBC': 'espresso-latte', '#BAA88B/#FCF4E6': 'espresso-latte', '#846324/#FAD9A2': 'espresso-latte', '#E6D17A/#F0E5B8': 'hunter-butter', '#726B26/#F7F6E7': 'hunter-butter', '#ABAE8E/#EFF1D7': 'forest-bone', '#5A7337/#CFE9B0': 'teal-seafoam', '#B0E299/#D3EEC7': 'teal-seafoam', '#3D784F/#ECF9EF': 'teal-seafoam', '#90B4A5/#D9F7EA': 'teal-seafoam', '#0A796F/#B8F2E9': 'teal-seafoam', '#6CE7ED/#E6FAFA': 'teal-seafoam', '#8AB3BA/#9DEDFA': 'ink-powder', '#0B758A/#E7F9FE': 'petrol-fog', '#456A9C/#BCE1FF': 'ink-powder', '#67609A/#EDEBFF': 'smoke-lavender', '#A9A7C6/#E2DFFF': 'plum-blush', '#84698B/#F6CDFF': 'plum-blush', '#CDAACB/#FCCCF9': 'plum-blush', '#C4A0A9/#FFE5ED': 'navy-blush', '#F7B3AE/#FFF0EF': 'navy-blush', '#C5A296/#FFCDB6': 'carbon-blush', '#FFBB91/#FFE8DB': 'indigo-oat', '#FEC57E/#FEF3E7': 'espresso-latte', '#BDA78C/#FFD6A4': 'midnight-champagne', '#D7C88B/#F9F5E6': 'midnight-champagne', '#B3AB8B/#EEDFA2': 'hunter-butter', '#C7DC88/#EBF2D9': 'navy-sage', '#B2BE93/#D7E6AB': 'navy-sage', '#9AB399/#BFEDBD': 'burgundy-sage', '#A1D7AE/#ECF9EF': 'navy-sage', '#92C4B0/#A9F0D4': 'navy-sage', '#8ED9C5/#D7F7ED': 'navy-sage', '#8EC0D4/#D6F4FF': 'ink-powder', '#AAB6DF/#CBDCFF': 'smoke-lavender', '#D9B9EE/#F6E8FF': 'smoke-lavender', '#8EC5EC/#FFE5ED': 'indigo-oat', '#C2B4EC/#FFF2E9': 'indigo-oat', '#83C9E4/#F2F0D6': 'indigo-oat', '#EDAAA5/#CDF0CC': 'oxblood-sand', '#C9BF83/#D3D9FF': 'spruce-lilac', '#0A1223/#F3C87A': 'midnight-champagne', '#1E2229/#D7E0EA': 'ink-powder', '#21150D/#F6E7C3': 'espresso-latte', '#092012/#C8DBBE': 'teal-seafoam', '#380811/#F4D1D0': 'plum-blush', '#03111E/#CEEFF5': 'ink-powder', '#250D27/#DDCDEB': 'plum-blush', '#011A1C/#BAE6D7': 'teal-seafoam', '#1E1E06/#F5E9B0': 'hunter-butter', '#1B1A18/#EAE4D7': 'carbon-bone', '#0D102E/#C5CAF5': 'smoke-lavender', '#2A140A/#FAD2B4': 'espresso-latte', '#300808/#EADCC9': 'oxblood-sand', '#031B13/#F1EBD5': 'forest-bone', '#250F23/#EFDFC4': 'aubergine-champagne', '#1B2025/#F5D6D2': 'navy-blush', '#0B0B0B/#E2D9F5': 'smoke-lavender', '#051638/#BAD8F4': 'ink-powder', '#011F26/#CEDEE1': 'petrol-fog', '#300015/#F6C0D1': 'plum-blush', '#1A2309/#ECDDB5': 'hunter-butter', '#211A23/#EBD3DD': 'plum-blush', '#011D1F/#F4BBAC': 'teal-sand', '#061E0D/#E0D1EC': 'spruce-lilac', '#012020/#EBD8BA': 'teal-sand', '#211209/#BFD9E8': 'cocoa-mist', '#0D1226/#E9E0CF': 'midnight-champagne', '#240C1D/#DDC1D3': 'plum-blush', '#06152F/#C4D8BF': 'navy-sage', '#062111/#ECC980': 'hunter-butter', '#1B1D20/#EBD3B4': 'charcoal-oat', '#090F27/#ECC5CD': 'navy-blush', '#250D27/#F2E9BB': 'aubergine-champagne', '#27190E/#CCEAD8': 'burgundy-sage', '#05122E/#F6BBA6': 'navy-blush', '#1F210D/#D9CFE7': 'spruce-lilac', '#1B1E1B/#CFD9C0': 'teal-seafoam', '#3C0816/#F3EDC7': 'burgundy-parchment', '#251807/#FCDBB7': 'espresso-latte', '#031222/#DDE7BB': 'navy-sage', '#090909/#EACE8C': 'hunter-butter', '#051D16/#F8D2B9': 'teal-sand', '#320819/#CBE2EE': 'cocoa-mist', '#110E39/#F4D4BA': 'indigo-oat', '#222027/#CDE9DB': 'navy-sage', '#26160E/#EDCAD1': 'espresso-rose', '#3A1406/#D6E0E7': 'cocoa-mist', '#250F23/#CCDEC8': 'burgundy-sage', '#071E10/#F1D2CF': 'oliveblack-blush', '#061431/#E9E4DA': 'indigo-oat', '#1F210A/#F8D5CF': 'oliveblack-blush', '#061431/#CAEFDD': 'navy-sage', '#23140A/#DCE8BB': 'mahogany-champagne', '#0B0B0B/#F6B5A4': 'carbon-blush', '#250D27/#D9E6F5': 'ink-powder', '#012021/#F2EAB8': 'hunter-butter', '#1F210A/#C7E3F1': 'cocoa-mist', '#1B2A3D/#EDE3C8': 'ink-parchment', '#5C1F2E/#EDE3C8': 'burgundy-parchment', '#2B1B26/#F2D9DE': 'plum-blush', '#7A1F3D/#F2D9DE': 'wine-blush', '#07060B/#DCB1C2': 'carbon-blush', '#1F2E25/#E8E4D3': 'forest-bone', '#2B1D16/#E9D8C2': 'espresso-latte', '#232B35/#EFEBE0': 'slate-ivory', '#2C2A18/#ECE4CF': 'olive-bone', '#2D1A2B/#E6D3DC': 'plum-blush', '#3B1014/#E6D5B8': 'oxblood-sand', '#262523/#E4DCCB': 'charcoal-oat', '#13282B/#DCE5DA': 'teal-seafoam', '#1C2230/#EBD4CF': 'navy-blush', '#2A1830/#EDE0C8': 'aubergine-champagne', '#18291F/#EEE6CF': 'forest-bone', '#151C28/#D9E0E6': 'ink-powder', '#231F29/#DDD6E3': 'smoke-lavender', '#1B2A1F/#EFE3BF': 'hunter-butter', '#142A33/#DCE3E3': 'petrol-fog', '#102A2E/#EBD8C6': 'teal-sand', '#1A2333/#D7DECB': 'navy-sage', '#2A1C18/#EBD2D0': 'espresso-rose', '#0E0D0F/#E8E0D0': 'carbon-bone', '#161A2B/#EDE2C9': 'midnight-champagne', '#1E2B2A/#DCD3E0': 'spruce-lilac', '#1D1F3A/#E9DFCF': 'indigo-oat', '#3A1A14/#EADFC6': 'mahogany-champagne', '#242618/#EED6CF': 'oliveblack-blush', '#2E1E19/#D8DEE3': 'cocoa-mist', '#4A1A24/#D9DFCC': 'burgundy-sage'};
+export const OP2_PALETTE_ALIASES: Readonly<Record<string, string>> = {'burgundy-parchment': 'cherry', 'wine-blush': 'cherry', 'plum-dusty-rose': 'rose', 'plum-blush': 'cherry', 'midnight-blush': 'navy-pink', 'carbon-blush': 'navy-pink', 'forest-bone': 'black-white', 'espresso-latte': 'mocha', 'slate-ivory': 'ink-parchment', 'olive-bone': 'black-white', 'oxblood-sand': 'mocha', 'charcoal-oat': 'black-white', 'teal-seafoam': 'black-white', 'navy-blush': 'ink-parchment', 'aubergine-champagne': 'purple-peach', 'ink-powder': 'black-white', 'smoke-lavender': 'black-white', 'hunter-butter': 'ink-parchment', 'petrol-fog': 'slate', 'teal-sand': 'ink-parchment', 'navy-sage': 'ink-parchment', 'espresso-rose': 'mocha', 'carbon-bone': 'black-white', 'midnight-champagne': 'ink-parchment', 'spruce-lilac': 'forest-blush', 'indigo-oat': 'ink-parchment', 'mahogany-champagne': 'peach', 'oliveblack-blush': 'forest-blush', 'cocoa-mist': 'black-white', 'burgundy-sage': 'plum-mint', 'navy-gold': 'ink-parchment', 'charcoal-mist': 'black-white', 'espresso-cream': 'mocha', 'forest-sage': 'black-white', 'burgundy-blush': 'cherry', 'ink-ice': 'black-white', 'plum-lilac': 'cherry', 'abyss-seafoam': 'black-white', 'olive-butter': 'ink-parchment', 'graphite-bone': 'black-white', 'midnight-periwinkle': 'black-white', 'cocoa-peach': 'mocha', 'oxblood-bone': 'mocha', 'pine-cream': 'black-white', 'slate-blush': 'ink-parchment', 'black-lilac': 'black-white', 'navy-powder': 'black-white', 'wine-rose': 'cherry', 'moss-wheat': 'ink-parchment', 'smoke-quartz': 'cherry', 'hunter-lilac': 'forest-blush', 'espresso-sky': 'black-white', 'ink-bone': 'ink-parchment', 'eggplant-mauve': 'cherry', 'forest-gold': 'ink-parchment', 'charcoal-sand': 'black-white', 'midnight-rose': 'ink-parchment', 'plum-butter': 'purple-peach', 'bark-mint': 'plum-mint', 'navy-coral': 'ink-parchment', 'olive-lilac': 'forest-blush', 'graphite-sage': 'black-white', 'burgundy-butter': 'cherry', 'umber-apricot': 'mocha', 'ink-pistachio': 'ink-parchment', 'black-gold': 'ink-parchment', 'pine-peach': 'ink-parchment', 'wine-sky': 'black-white', 'indigo-peach': 'ink-parchment', 'smoke-mint': 'ink-parchment', 'rust-mist': 'black-white', 'aubergine-sage': 'plum-mint', 'navy-bone': 'ink-parchment', 'olive-blush': 'forest-blush', 'navy-mint': 'ink-parchment', 'espresso-pistachio': 'peach', 'black-coral': 'navy-pink', 'plum-ice': 'black-white', 'teal-butter': 'ink-parchment', 'olive-sky': 'black-white', 'mono': 'black-white', 'lilac': 'cherry', 'mono-white': 'black-white', 'cream': 'mocha', 'sky': 'black-white', 'acid': 'ink-parchment', 'bubblegum': 'cherry', 'wine': 'cherry', 'forest': 'black-white', 'denim': 'black-white', 'citrus': 'ink-parchment', 'grape': 'black-white', 'flame': 'cherry', 'crimson': 'cherry', 'hot-pink': 'cherry', 'ice-navy': 'black-white', 'cyan-navy': 'black-white', 'grey-black': 'black-white', 'white-grey': 'black-white', 'rose-wine': 'cherry', 'rose-dusty-rose': 'cherry', 'coral-rust': 'mocha', 'coral-terracotta': 'cherry', 'peach-terracotta': 'mocha', 'peach-brown': 'mocha', 'sand-brown': 'mocha', 'sand-caramel': 'mocha', 'butter-olive': 'ink-parchment', 'lemon-moss': 'ink-parchment', 'lemon-olive': 'black-white', 'pistachio-sage': 'black-white', 'mint-forest': 'black-white', 'mint-sage': 'black-white', 'seafoam-teal': 'black-white', 'aqua-teal': 'black-white', 'aqua-deep-sea': 'black-white', 'ice-deep-sea': 'black-white', 'ice-dusty-blue': 'slate', 'powder-denim': 'black-white', 'lavender-dusty-violet': 'black-white', 'lavender-indigo': 'cherry', 'lilac-mauve': 'cherry', 'orchid-plum': 'cherry', 'rose-navy': 'ink-parchment', 'blush-black': 'ink-parchment', 'coral-black': 'navy-pink', 'coral-navy': 'ink-parchment', 'sand-black': 'mocha', 'sand-navy': 'ink-parchment', 'butter-navy': 'ink-parchment', 'butter-black': 'ink-parchment', 'pistachio-black': 'ink-parchment', 'pistachio-navy': 'ink-parchment', 'mint-black': 'plum-mint', 'mint-navy': 'ink-parchment', 'seafoam-navy': 'ink-parchment', 'seafoam-black': 'ink-parchment', 'sky-black': 'black-white', 'periwinkle-black': 'black-white', 'lilac-black': 'black-white', 'rose-sky': 'ink-parchment', 'peach-lavender': 'ink-parchment', 'lemon-sky': 'ink-parchment', 'mint-blush': 'mocha', 'periwinkle-butter': 'forest-blush', 'wine-dusty-rose': 'cherry', 'plum-mauve': 'cherry', 'aubergine-mauve': 'purple-peach', 'pine-parchment': 'black-white', 'smoke-heather': 'black-white', 'petrol-pewter': 'slate', 'teal-brick': 'ink-parchment', 'navy-lichen': 'ink-parchment', 'espresso-mauve': 'mocha', 'carbon-bone-oxblood': 'black-white', 'moss-blush': 'forest-blush'};
 
-/** Two pairs closer than this (weighted CIEDE2000, see op2PaletteDistance) look the same. */
+/**
+ * Every combo the style ever had (v1-v10), keyed by its 'DARK/LIGHT' colours, and the v11 combo it
+ * now is. Editing any colour of a combo saved it as 'custom' with that combo's colours, so a
+ * 'custom' save that still matches one exactly is an old combo, not the user's own colours: it
+ * moves to the nearest new combo too. Any other custom colours are kept.
+ */
+export const OP2_LEGACY_PAIRS: Readonly<Record<string, string>> = {'#00001E/#74429C': 'violet', '#120003/#B0202E': 'red', '#000A1C/#2F5FC4': 'blue', '#001408/#2F9A55': 'green', '#1A0014/#C2479A': 'fuchsia', '#170800/#D06A1E': 'orange', '#001416/#1E8C8C': 'teal', '#0E0C00/#C9A818': 'amber', '#050505/#7A7A7A': 'slate', '#1C0010/#9B7BD0': 'plum', '#0B0B0D/#D7263D': 'red', '#0A0A0A/#E9E9E9': 'black-white', '#1A120B/#E8D9B5': 'mocha', '#2A0008/#F1E3C8': 'mocha', '#0C0008/#FF3EA5': 'fuchsia', '#070A00/#B6F500': 'lime', '#00081A/#22D3EE': 'light-blue', '#0B0800/#E5B53A': 'amber', '#02081C/#8EC5FF': 'light-blue', '#1E0306/#FF7A5C': 'red', '#08000F/#8B3DFF': 'magenta', '#00140C/#7EE8B5': 'seafoam', '#1A0D06/#FFB38A': 'mocha', '#22030C/#F4A6B8': 'rose', '#1A0033/#D4FF3A': 'indigo-lemon', '#05031A/#4B3BFF': 'blue', '#00191A/#FF9AD5': 'navy-pink', '#12020A/#7A1035': 'fuchsia', '#0B0820/#C9B8FF': 'purple', '#F1E9D2/#1F4D2E': 'teal', '#0A1222/#3E5C8A': 'blue', '#04102A/#FFE14D': 'indigo-lemon', '#160626/#6A2C91': 'fuchsia', '#1A0618/#A8E6CF': 'plum-mint', '#030A1F/#FF3D2E': 'red', '#A4C1E0/#D9EAFC': 'lavender', '#37D2F2/#CCF8FA': 'cyan', '#BDBDBD/#E6E6E6': 'lavender', '#6E6E6E/#F7F7F7': 'slate', '#F4B2C5/#FFE5ED': 'lavender', '#926673/#FFE5ED': 'lavender', '#FFB6A4/#FFD7CC': 'light-red', '#965447/#FFCBBD': 'light-red', '#905A32/#FFF2E9': 'peach', '#FFC283/#FFDDBC': 'gold', '#BAA88B/#FCF4E6': 'gold', '#846324/#FAD9A2': 'gold', '#E6D17A/#F0E5B8': 'gold', '#726B26/#F7F6E7': 'yellow', '#ABAE8E/#EFF1D7': 'mint', '#5A7337/#CFE9B0': 'mint', '#B0E299/#D3EEC7': 'mint', '#3D784F/#ECF9EF': 'mint', '#90B4A5/#D9F7EA': 'mint', '#0A796F/#B8F2E9': 'mint', '#6CE7ED/#E6FAFA': 'mint', '#8AB3BA/#9DEDFA': 'cyan', '#0B758A/#E7F9FE': 'cyan', '#456A9C/#BCE1FF': 'light-blue', '#67609A/#EDEBFF': 'lavender', '#A9A7C6/#E2DFFF': 'lavender', '#84698B/#F6CDFF': 'lavender', '#CDAACB/#FCCCF9': 'lavender', '#C4A0A9/#FFE5ED': 'lavender', '#F7B3AE/#FFF0EF': 'light-red', '#C5A296/#FFCDB6': 'light-red', '#FFBB91/#FFE8DB': 'light-red', '#FEC57E/#FEF3E7': 'gold', '#BDA78C/#FFD6A4': 'gold', '#D7C88B/#F9F5E6': 'mint', '#B3AB8B/#EEDFA2': 'gold', '#C7DC88/#EBF2D9': 'mint', '#B2BE93/#D7E6AB': 'mint', '#9AB399/#BFEDBD': 'mint', '#A1D7AE/#ECF9EF': 'mint', '#92C4B0/#A9F0D4': 'mint', '#8ED9C5/#D7F7ED': 'mint', '#8EC0D4/#D6F4FF': 'cyan', '#AAB6DF/#CBDCFF': 'lavender', '#D9B9EE/#F6E8FF': 'lavender', '#8EC5EC/#FFE5ED': 'lavender', '#C2B4EC/#FFF2E9': 'lavender', '#83C9E4/#F2F0D6': 'mint', '#EDAAA5/#CDF0CC': 'gold', '#C9BF83/#D3D9FF': 'mint', '#0A1223/#F3C87A': 'ink-parchment', '#1E2229/#D7E0EA': 'slate', '#21150D/#F6E7C3': 'mocha', '#092012/#C8DBBE': 'seafoam', '#380811/#F4D1D0': 'cherry', '#03111E/#CEEFF5': 'black-white', '#250D27/#DDCDEB': 'plum', '#011A1C/#BAE6D7': 'seafoam', '#1E1E06/#F5E9B0': 'yellow', '#1B1A18/#EAE4D7': 'black-white', '#0D102E/#C5CAF5': 'indigo', '#2A140A/#FAD2B4': 'peach', '#300808/#EADCC9': 'mocha', '#031B13/#F1EBD5': 'black-white', '#250F23/#EFDFC4': 'purple-peach', '#1B2025/#F5D6D2': 'black-white', '#0B0B0B/#E2D9F5': 'black-white', '#051638/#BAD8F4': 'light-blue', '#011F26/#CEDEE1': 'slate', '#300015/#F6C0D1': 'cherry', '#1A2309/#ECDDB5': 'yellow', '#211A23/#EBD3DD': 'navy-pink', '#011D1F/#F4BBAC': 'teal-coral', '#061E0D/#E0D1EC': 'forest-blush', '#012020/#EBD8BA': 'ink-parchment', '#211209/#BFD9E8': 'black-white', '#0D1226/#E9E0CF': 'ink-parchment', '#240C1D/#DDC1D3': 'plum', '#06152F/#C4D8BF': 'ink-parchment', '#062111/#ECC980': 'yellow', '#1B1D20/#EBD3B4': 'ink-parchment', '#090F27/#ECC5CD': 'navy-pink', '#250D27/#F2E9BB': 'indigo-lemon', '#27190E/#CCEAD8': 'black-white', '#05122E/#F6BBA6': 'purple-peach', '#1F210D/#D9CFE7': 'forest-blush', '#1B1E1B/#CFD9C0': 'black-white', '#3C0816/#F3EDC7': 'plum-mint', '#251807/#FCDBB7': 'peach', '#031222/#DDE7BB': 'ink-parchment', '#090909/#EACE8C': 'mocha', '#051D16/#F8D2B9': 'forest-blush', '#320819/#CBE2EE': 'plum-mint', '#110E39/#F4D4BA': 'purple-peach', '#222027/#CDE9DB': 'black-white', '#26160E/#EDCAD1': 'cherry', '#3A1406/#D6E0E7': 'black-white', '#250F23/#CCDEC8': 'plum-mint', '#071E10/#F1D2CF': 'forest-blush', '#061431/#E9E4DA': 'ink-parchment', '#1F210A/#F8D5CF': 'forest-blush', '#061431/#CAEFDD': 'plum-mint', '#23140A/#DCE8BB': 'black-white', '#0B0B0B/#F6B5A4': 'teal-coral', '#250D27/#D9E6F5': 'indigo', '#012021/#F2EAB8': 'ink-parchment', '#1F210A/#C7E3F1': 'black-white', '#1B2A3D/#EDE3C8': 'ink-parchment', '#5C1F2E/#EDE3C8': 'cherry', '#2B1B26/#F2D9DE': 'cherry', '#7A1F3D/#F2D9DE': 'cherry', '#07060B/#DCB1C2': 'navy-pink', '#1F2E25/#E8E4D3': 'black-white', '#2B1D16/#E9D8C2': 'mocha', '#232B35/#EFEBE0': 'ink-parchment', '#2C2A18/#ECE4CF': 'black-white', '#2D1A2B/#E6D3DC': 'cherry', '#3B1014/#E6D5B8': 'mocha', '#262523/#E4DCCB': 'black-white', '#13282B/#DCE5DA': 'black-white', '#1C2230/#EBD4CF': 'ink-parchment', '#2A1830/#EDE0C8': 'purple-peach', '#18291F/#EEE6CF': 'black-white', '#151C28/#D9E0E6': 'black-white', '#231F29/#DDD6E3': 'black-white', '#1B2A1F/#EFE3BF': 'ink-parchment', '#142A33/#DCE3E3': 'slate', '#102A2E/#EBD8C6': 'ink-parchment', '#1A2333/#D7DECB': 'ink-parchment', '#2A1C18/#EBD2D0': 'mocha', '#0E0D0F/#E8E0D0': 'black-white', '#161A2B/#EDE2C9': 'ink-parchment', '#1E2B2A/#DCD3E0': 'forest-blush', '#1D1F3A/#E9DFCF': 'ink-parchment', '#3A1A14/#EADFC6': 'peach', '#242618/#EED6CF': 'forest-blush', '#2E1E19/#D8DEE3': 'black-white', '#4A1A24/#D9DFCC': 'plum-mint', '#2B1B26/#C97B8B': 'rose', '#201B31/#DCB1C2': 'navy-pink'};
+
+/** Two pairs closer than this (weighted CIEDE2000, see op2PaletteDistance) look the same (migration-era threshold). */
 export const OP2_PALETTE_DUPLICATE = 4;
+/** v11: minimum weighted CIEDE2000 between any two combos (they must look clearly different). */
+export const OP2_PALETTE_MIN_DE = 7.5;
+/** v11: minimum weighted OKLab distance (×100) between any two combos. */
+export const OP2_PALETTE_MIN_OKLAB = 5;
 
 /** How different two pairs look: the dark and the light colour weigh the same (each fills every other screen). */
 export function op2PaletteDistance(a: Pick<Op2Palette, 'bgDark' | 'bgLight'>, b: Pick<Op2Palette, 'bgDark' | 'bgLight'>): number {
@@ -231,9 +258,14 @@ export const OP2_BLACK_WHERE: readonly Op2BlackWhere[] = ['lines', 'big', 'both'
 /** What a strobe flash does: invert the two colours, or dim the frame. */
 export type Op2StrobeMode = 'swap' | 'dim';
 export const OP2_STROBE_MODES: readonly Op2StrobeMode[] = ['swap', 'dim'];
-/** Strobe speed range, flashes per second. Above half the export frame rate the flashes alias (30 fps shows at most 15). */
+/**
+ * Strobe speed range, flashes per second (one flash = a swap and a swap back). v11: at most 2.5 a
+ * second, under the photosensitive-epilepsy limit (WCAG 2.3.1 "three flashes"), leaving room for the
+ * screen swaps (no strobe inversion within 1/3 s of one); it was up to 30 (10 by default), which
+ * strobed the preview about 20 times a second.
+ */
 export const OP2_STROBE_RATE_MIN = 1;
-export const OP2_STROBE_RATE_MAX = 30;
+export const OP2_STROBE_RATE_MAX = 2.5;
 /** Strobe burst length range, ms. */
 export const OP2_STROBE_BURST_MIN = 40;
 export const OP2_STROBE_BURST_MAX = 3000;
@@ -244,6 +276,17 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   /** Own colours ('custom'): the two colours that invert. Text on each is the other one. */
   bgDark: string;
   bgLight: string;
+  /**
+   * v11 colour intensity, applied on top of whichever combo is picked (Custom too), saved with the
+   * project. Saturation: % of the combo's own chroma (0 = grey, 100 = as designed, 200 = twice as
+   * vivid, kept inside sRGB). Brightness: 100 = as designed, 0 = black, 200 = white. Hue shift
+   * turns both colours round the wheel, degrees.
+   */
+  darkSat: number;
+  darkBright: number;
+  lightSat: number;
+  lightBright: number;
+  hueShift: number;
   /** First reveal lands on the dark colour (reference: the first word is on purple). */
   startDark: boolean;
   /** Normal line size, 100 = reference (cap 9.9 % of the height). */
@@ -343,13 +386,18 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   seed: number;
 }
 
-export const OP2_VERSION = 10;
+export const OP2_VERSION = 11;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
-  palette: 'ink-parchment',
-  bgDark: '#1B2A3D',
-  bgLight: '#EDE3C8',
+  palette: 'light-blue',
+  bgDark: '#00314D',
+  bgLight: '#A6D8FA',
+  darkSat: 100,
+  darkBright: 100,
+  lightSat: 100,
+  lightBright: 100,
+  hueShift: 0,
   startDark: false,
   lineSize: 100,
   lineCase: 'lower',
@@ -370,8 +418,10 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   bigMaxWords: 5,
   bigCaps: true,
   reveal: 'syllable',
-  flipOnWords: true,
-  idleFlipSec: 0.55,
+  // v11 (2026-12-22, the user: "fix the preview because it's flashing like crazy"): the colours swap
+  // once per screen (in step with the normal / BIG alternation), not on every word / syllable / beat
+  flipOnWords: false,
+  idleFlipSec: 0,
   flicker: 0,
   holdSec: 4.0,
   symbol: true,
@@ -393,11 +443,12 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   grunge: 0,
   grain: 0,
   endFade: true,
-  blackOn: true,
+  // v11: the strobe is off by default and never faster than 2.5 flashes a second (photosensitivity)
+  blackOn: false,
   blackMode: 'swap',
   blackWhere: 'lines',
   blackMs: 600,
-  blackRate: 10,
+  blackRate: 2,
   blackIntensity: 30,
   wmText: '',
   wmShow: true,
@@ -416,6 +467,17 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   decoShape: 'spike-burst',
   decoPair: 'trbl',
 };
+
+/** Defaults in v10 (an untouched one moves to the v11 default): the Ink Navy / Parchment Cream
+ * pair, swaps on every word + on the beat, a 10 / s strobe on every new line. */
+export const OP2_V10_PALETTE = 'ink-parchment';
+export const OP2_V10_FLIP = { onWords: true, idleSec: 0.55 } as const;
+export const OP2_V10_STROBE = { on: true, rate: 10 } as const;
+
+/** Range of each intensity control (% of the combo's own value; hue shift in degrees). */
+export const OP2_INTENSITY_RANGE = { sat: [0, 200], bright: [0, 200], hue: [-180, 180] } as const;
+/** Below this contrast the two colours are nudged apart (and the panel says so). */
+export const OP2_MIN_ADJUSTED_CONTRAST = 3;
 
 /** Default palette in v9 (Ink Navy / Parchment Cream / Burgundy, now the Ink Navy / Parchment Cream pair). */
 export const OP2_V9_PALETTE = 'ink-parchment';
@@ -541,6 +603,35 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
     if (r.flicker === undefined || r.flicker === OP2_V9_FLICKER) r.flicker = OP2_DEFAULTS.flicker;
     for (const k of ['symbolColorMode', 'fillColorMode', 'decoColorMode']) if (r[k] === 'custom') r[k] = 'ink';
   }
+  if (v < 11) {
+    // v11 (2026-12-22, the user: "most of them look similar ... do all the colors in the rainbow" and
+    // "fix the preview because it's flashing like crazy"): the muted pairs became a full-spectrum
+    // set. An old palette id moves to the nearest new combo (OP2_PALETTE_ALIASES, read by
+    // ourplaylist2Settings); a 'custom' save that is exactly an old combo's colours moves to that
+    // combo's nearest new one; any other own colours are kept. The untouched v10 default (Ink Navy /
+    // Parchment Cream) moves to the new default (Light Blue; Ink Navy stays in the list). The
+    // flashing defaults go: colours swap once per screen (not per word / syllable / beat), the strobe
+    // is off and at most 2.5 flashes a second. Values the user changed are kept (the strobe speed is
+    // capped at 2.5 / s).
+    // the old default (saved as such, or never saved), not an old combo that is nearest to it
+    if (r.palette === undefined && typeof raw.v === 'number') r.palette = OP2_V10_PALETTE;
+    if (r.palette === OP2_V10_PALETTE && (raw.palette === OP2_V10_PALETTE || raw.palette === undefined)) r.palette = OP2_DEFAULTS.palette;
+    if (r.palette === 'custom') {
+      const ok = (x: unknown): x is string => typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x);
+      if (ok(r.bgDark) && ok(r.bgLight)) {
+        const was = OP2_LEGACY_PAIRS[`${r.bgDark.toUpperCase()}/${r.bgLight.toUpperCase()}`];
+        if (was) {
+          r.palette = was;
+          delete r.bgDark;
+          delete r.bgLight;
+        }
+      }
+    }
+    if (r.flipOnWords === undefined || r.flipOnWords === OP2_V10_FLIP.onWords) r.flipOnWords = OP2_DEFAULTS.flipOnWords;
+    if (r.idleFlipSec === undefined || r.idleFlipSec === OP2_V10_FLIP.idleSec) r.idleFlipSec = OP2_DEFAULTS.idleFlipSec;
+    if (r.blackOn === undefined || r.blackOn === OP2_V10_STROBE.on) r.blackOn = OP2_DEFAULTS.blackOn;
+    if (r.blackRate === undefined || r.blackRate === OP2_V10_STROBE.rate) r.blackRate = OP2_DEFAULTS.blackRate;
+  }
   r.v = OP2_VERSION;
   return r;
 }
@@ -561,13 +652,19 @@ function pick<T extends string>(v: unknown, all: readonly T[], d: T): T {
 export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2'> | null | undefined): Ourplaylist2Settings {
   const r = migrateOp2((style?.ourplaylist2 && typeof style.ourplaylist2 === 'object' ? style.ourplaylist2 : {}) as Record<string, unknown>);
   const D = OP2_DEFAULTS;
-  const rawPalette = typeof r.palette === 'string' ? OP2_PALETTE_ALIASES[r.palette] ?? r.palette : '';
+  const isPair = (id: unknown) => OP2_PALETTES.some((p) => p.id === id);
+  const rawPalette = typeof r.palette === 'string' ? (isPair(r.palette) ? r.palette : OP2_PALETTE_ALIASES[r.palette] ?? r.palette) : '';
   const palette = rawPalette === 'custom' || OP2_PALETTES.some((p) => p.id === rawPalette) ? rawPalette : D.palette;
   return {
     v: OP2_VERSION,
     palette,
     bgDark: hex(r.bgDark, D.bgDark),
     bgLight: hex(r.bgLight, D.bgLight),
+    darkSat: num(r.darkSat, OP2_INTENSITY_RANGE.sat[0], OP2_INTENSITY_RANGE.sat[1], D.darkSat),
+    darkBright: num(r.darkBright, OP2_INTENSITY_RANGE.bright[0], OP2_INTENSITY_RANGE.bright[1], D.darkBright),
+    lightSat: num(r.lightSat, OP2_INTENSITY_RANGE.sat[0], OP2_INTENSITY_RANGE.sat[1], D.lightSat),
+    lightBright: num(r.lightBright, OP2_INTENSITY_RANGE.bright[0], OP2_INTENSITY_RANGE.bright[1], D.lightBright),
+    hueShift: num(r.hueShift, OP2_INTENSITY_RANGE.hue[0], OP2_INTENSITY_RANGE.hue[1], D.hueShift),
     startDark: bool(r.startDark, D.startDark),
     lineSize: num(r.lineSize, 40, 250, D.lineSize),
     lineCase: pick(r.lineCase, OP2_LINE_CASES, D.lineCase),
@@ -589,8 +686,9 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     bigCaps: bool(r.bigCaps, D.bigCaps),
     reveal: pick(r.reveal, ['syllable', 'word'] as const, D.reveal),
     flipOnWords: bool(r.flipOnWords, D.flipOnWords),
-    idleFlipSec: num(r.idleFlipSec, 0, 5, D.idleFlipSec),
-    flicker: num(r.flicker, 0, 300, D.flicker),
+    // a beat swap faster than every 1/3 s would strobe (more than 3 inversions + back a second)
+    idleFlipSec: ((x) => (x > 0 ? Math.max(OP2_MIN_IDLE_FLIP, x) : 0))(num(r.idleFlipSec, 0, 5, D.idleFlipSec)),
+    flicker: num(r.flicker, 0, 100, D.flicker),
     holdSec: num(r.holdSec, 0, 10, D.holdSec),
     symbol: bool(r.symbol, D.symbol),
     symbolShape: sanitizeSymbol(r.symbolShape, D.symbolShape),
@@ -629,11 +727,88 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
 }
 
 
-/** The two colours the frame uses: the picked pair's, or the user's own ('custom'). The only colour source of the renderer and the panel. */
-export function op2Colors(s: Pick<Ourplaylist2Settings, 'palette' | 'bgDark' | 'bgLight'>): Op2Colors {
+/** The intensity settings (all optional: missing = the combo as designed). */
+export type Op2Intensity = Partial<Pick<Ourplaylist2Settings, 'darkSat' | 'darkBright' | 'lightSat' | 'lightBright' | 'hueShift'>>;
+
+/** The picked pair's two colours, or the user's own ('custom'), before the intensity controls. */
+export function op2BaseColors(s: Pick<Ourplaylist2Settings, 'palette' | 'bgDark' | 'bgLight'>): Op2Colors {
   const p = OP2_PALETTES.find((x) => x.id === s.palette);
   if (p) return { bgDark: p.bgDark, bgLight: p.bgLight };
   return { bgDark: s.bgDark, bgLight: s.bgLight };
+}
+
+/**
+ * One colour under the intensity controls, in OKLCH: saturation scales the chroma, brightness
+ * moves the lightness toward black (< 100) or white (> 100), the hue shift turns the hue.
+ */
+export function op2AdjustColor(hexIn: string, sat = 100, bright = 100, hue = 0): string {
+  if (sat === 100 && bright === 100 && hue === 0) return hexIn.toUpperCase();
+  const c = hexToOklch(hexIn);
+  const b = (bright - 100) / 100;
+  let l = b >= 0 ? c.l + (1 - c.l) * b : c.l * (1 + b);
+  const chroma = (c.c * Math.max(0, sat)) / 100;
+  const h = c.h + hue;
+  // more saturation than fits at this lightness (a bright pastel at the sRGB edge): give it a little
+  // depth (up to 0.12 L at 200 %) so the boost still shows, instead of clipping back to the same colour
+  if (sat > 100) l = oklchRoomFor(l, chroma, h, 0.12 * Math.min(1, (sat - 100) / 100));
+  return oklchToHex({ l, c: chroma, h });
+}
+
+export interface Op2ColorInfo {
+  /** The two colours the frame uses (after the intensity controls and any contrast nudge). */
+  colors: Op2Colors;
+  /** The combo's own two colours. */
+  base: Op2Colors;
+  /** Contrast of the two colours as drawn. */
+  contrast: number;
+  /** The settings dropped the contrast under OP2_MIN_ADJUSTED_CONTRAST: the colours were nudged apart. */
+  clamped: boolean;
+  /** Contrast the settings alone would give. */
+  rawContrast: number;
+}
+
+const isNeutralIntensity = (s: Op2Intensity) =>
+  (s.darkSat ?? 100) === 100 && (s.darkBright ?? 100) === 100 && (s.lightSat ?? 100) === 100 && (s.lightBright ?? 100) === 100 && (s.hueShift ?? 0) === 0;
+
+/** Colours for a combo / own colours under the intensity controls, kept readable (>= 3:1). */
+export function op2ApplyIntensity(base: Op2Colors, s: Op2Intensity): Omit<Op2ColorInfo, 'base'> {
+  if (isNeutralIntensity(s)) {
+    const k = op2Contrast(base.bgDark, base.bgLight);
+    return { colors: { ...base }, contrast: k, rawContrast: k, clamped: false };
+  }
+  const hue = s.hueShift ?? 0;
+  let dark = op2AdjustColor(base.bgDark, s.darkSat ?? 100, s.darkBright ?? 100, hue);
+  let light = op2AdjustColor(base.bgLight, s.lightSat ?? 100, s.lightBright ?? 100, hue);
+  const rawContrast = op2Contrast(dark, light);
+  let clamped = false;
+  if (rawContrast < OP2_MIN_ADJUSTED_CONTRAST || op2Luminance(dark) >= op2Luminance(light)) {
+    // nudge the dark one darker and the light one lighter (same hue and chroma) until readable; the
+    // dark colour always stays the darker one, so the dark and light screens keep their roles
+    clamped = true;
+    const d = hexToOklch(dark);
+    const l = hexToOklch(light);
+    const ok = () => op2Luminance(dark) < op2Luminance(light) && op2Contrast(dark, light) >= OP2_MIN_ADJUSTED_CONTRAST;
+    for (let i = 1; i <= 120 && !ok(); i++) {
+      const step = 0.01 * i;
+      dark = oklchToHex({ ...d, l: d.l - step });
+      light = oklchToHex({ ...l, l: l.l + step });
+    }
+  }
+  return { colors: { bgDark: dark, bgLight: light }, contrast: op2Contrast(dark, light), rawContrast, clamped };
+}
+
+/** Everything the panel needs to show the colours: as drawn, as designed, and whether they were nudged. */
+export function op2ColorInfo(s: Pick<Ourplaylist2Settings, 'palette' | 'bgDark' | 'bgLight'> & Op2Intensity): Op2ColorInfo {
+  const base = op2BaseColors(s);
+  return { base, ...op2ApplyIntensity(base, s) };
+}
+
+/**
+ * The two colours the frame uses: the picked pair's, or the user's own ('custom'), under the
+ * intensity controls (v11). The only colour source of the renderer, the export and the panel.
+ */
+export function op2Colors(s: Pick<Ourplaylist2Settings, 'palette' | 'bgDark' | 'bgLight'> & Op2Intensity): Op2Colors {
+  return op2ColorInfo(s).colors;
 }
 
 // ---- Measured geometry (fractions of the layout unit; the unit is the height on 16:9) -------------
@@ -850,23 +1025,29 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
 
   // colour swaps: every reveal step, and on the beat while a line holds
   const flips: number[] = [];
+  let lastAll = -Infinity;
   for (const l of out) {
     const times = s.flipOnWords ? l.steps.map((x) => x.t) : [l.start];
     let last = -Infinity;
     for (let k = 0; k < times.length; k++) {
       const t = times[k];
-      if (t - last < 1 / 30) continue; // never two swaps in one frame
+      // v11: never two swaps closer than OP2_MIN_SWAP_GAP (no more than 3 swap-and-back a second)
+      if (t - last < OP2_MIN_SWAP_GAP || t - lastAll < OP2_MIN_SWAP_GAP) continue;
       // idle swaps in the gap before this step
       if (s.idleFlipSec > 0 && Number.isFinite(last)) {
         for (let x = last + s.idleFlipSec; x < t - s.idleFlipSec * 0.6; x += s.idleFlipSec) flips.push(x);
       }
       flips.push(t);
       last = t;
+      lastAll = t;
     }
     // after the last word: on the beat until the line leaves (not right before the next line's first swap)
     const next = out[l.index + 1];
     const stop = next && next.start <= l.end + 1e-6 ? l.end - s.idleFlipSec * 0.6 : l.end - 0.05;
-    if (s.idleFlipSec > 0) for (let x = last + s.idleFlipSec; x < stop; x += s.idleFlipSec) flips.push(x);
+    if (s.idleFlipSec > 0) for (let x = last + s.idleFlipSec; x < stop; x += s.idleFlipSec) {
+      flips.push(x);
+      lastAll = x;
+    }
   }
   flips.sort((a, b) => a - b);
   return { lines: out, flips, flashes: op2FlashTimes(out, s.blackWhere) };
@@ -888,6 +1069,11 @@ export function op2FlashTimes(lines: Op2Line[], where: Op2BlackWhere): number[] 
   out.sort((a, b) => a - b);
   return out;
 }
+
+/** v11: minimum time between two colour swaps, s (1/6 s = at most 3 swap-and-back a second). */
+export const OP2_MIN_SWAP_GAP = 1 / 6;
+/** v11: shortest beat-swap interval, s (a swap and its swap back take 2 of them: <= 1.5 Hz). */
+export const OP2_MIN_IDLE_FLIP = 1 / 3;
 
 /** Share of each strobe cycle that is dark (a square wave: half dark, half light). */
 export const OP2_STROBE_DUTY = 0.5;
@@ -963,7 +1149,37 @@ export function op2ToneColors(c: Op2Colors, tone: Op2Tone): { bg: string; ink: s
 
 /** Is a swap-mode strobe flash inverting the colours at `t`? */
 export function op2StrobeSwapped(plan: Op2Plan, t: number, s: Parameters<typeof op2BlackAlpha>[2] & Partial<Pick<Ourplaylist2Settings, 'blackMode'>>): boolean {
-  return (s.blackMode ?? 'swap') === 'swap' && op2BlackAlpha(plan, t, { ...s, blackIntensity: 100 }) > 0;
+  if (!s.blackOn || (s.blackMode ?? 'swap') !== 'swap') return false;
+  // v11: the line's own swap is the first change of a burst, so the inversions start half a cycle
+  // after it (a burst that started inverted would just undo the swap). Each inversion is a whole
+  // dark phase or nothing: it is dropped when it would come within OP2_MIN_SWAP_GAP of a screen swap
+  // or be cut shorter than that (end of a burst), so the swaps and the strobe together never flip
+  // the frame faster than 3 times and back a second.
+  const rate = Math.min(OP2_STROBE_RATE_MAX, Math.max(OP2_STROBE_RATE_MIN, Number(s.blackRate) || OP2_DEFAULTS.blackRate));
+  const period = 1 / rate;
+  const half = period * OP2_STROBE_DUTY;
+  let base: number;
+  let stop: number;
+  if (s.blackWhere === 'continuous') {
+    const first = plan.lines[0];
+    if (!first) return false;
+    base = first.start;
+    stop = plan.lines.reduce((m, l) => Math.max(m, l.end), first.end);
+  } else {
+    const n = op2FlipCount(plan.flashes, t);
+    if (n === 0) return false;
+    base = plan.flashes[n - 1] + half;
+    // a burst ends at its length, or when the next one starts
+    stop = Math.min(plan.flashes[n - 1] + s.blackMs / 1000, plan.flashes[n] ?? Infinity);
+  }
+  if (t < base || t >= stop) return false;
+  const k = Math.floor((t - base) / period + 1e-9);
+  const p0 = base + k * period;
+  if (t - p0 >= half) return false;
+  const p1 = Math.min(p0 + half, stop);
+  if (p1 - p0 < OP2_MIN_SWAP_GAP - 1e-9) return false;
+  const i = op2FlipCount(plan.flips, p0 - OP2_MIN_SWAP_GAP - 1e-9);
+  return !(i < plan.flips.length && plan.flips[i] <= p1 + OP2_MIN_SWAP_GAP);
 }
 
 export function op2LineAt(plan: Op2Plan, t: number): Op2Line | null {
@@ -1031,9 +1247,10 @@ export function op2Visible(line: Op2Line, t: number): { text: string; part: stri
 /**
  * Flicker period, s. Measured on both references at 60 fps: the whole frame (background, text,
  * star) dims for ~1-2 frames, comes back through a half step and holds at full
- * brightness, about 7.7 times a second (dips ~0.13 s apart).
+ * brightness, about 7.7 times a second (dips ~0.13 s apart). v11: slowed to 3 dips a second (the
+ * photosensitivity limit for anything that flashes); still off by default, at most 100 %.
  */
-export const OP2_DIP_PERIOD = 0.13;
+export const OP2_DIP_PERIOD = 1 / 3;
 
 function dipHash(n: number): number {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
