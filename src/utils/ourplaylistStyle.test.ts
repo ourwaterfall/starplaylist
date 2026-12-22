@@ -46,14 +46,14 @@ const LINES: LyricLine[] = [
 const S = OURPLAYLIST_DEFAULTS;
 const clips = (n: number): OurClip[] => Array.from({ length: n }, (_, i) => ({ id: `c${i}`, kind: 'video' as const, name: `c${i}`, dur: 2 }));
 
-test('preset: exact name, 16:9, Arial Narrow lower case white, blank watermark, settings nested in one field', () => {
+test('preset: exact name, 16:9, Arial Narrow (Font picker) upper case white, blank watermark, settings nested in one field', () => {
   const preset = ANIMATION_STYLES.find((p) => p.id === 'ourplaylist-v1');
   assert.ok(preset);
   assert.equal(preset.label, 'ourplaylist v1');
   const d = presetDefaults('ourplaylist-v1');
   assert.equal(d.aspectRatio, '16:9');
   assert.equal(d.fontFamily, 'Arial Narrow', 'reference font is Arial Narrow (Liberation Sans Narrow fallback)');
-  assert.equal(d.textCase, 'lower');
+  assert.equal(d.textCase, 'upper');
   assert.equal(d.watermarkText, '');
   assert.equal(d.blackFlashEnabled, false, 'the global strobe stays off; the style has its own black flash');
   assert.equal(typeof d.ourplaylist, 'object');
@@ -359,7 +359,7 @@ test('v1 saves migrate the old default font Arial -> Arial Narrow on load; a pic
   const mkP = (style: Record<string, unknown>) => ({ ...createDemoProject(), style: { ...presetDefaults('ourplaylist-v1'), ...style }, styleSettings: {} });
   const n = normalizeProjectStyles(JSON.parse(JSON.stringify(mkP({ fontFamily: 'Arial', ourplaylist: { v: 1, popAmount: 8 } }))));
   assert.equal(n.style.fontFamily, 'Arial Narrow');
-  assert.equal((n.style.ourplaylist as { v: number }).v, 3);
+  assert.equal((n.style.ourplaylist as { v: number }).v, 4);
   assert.equal(ourplaylistSettings(n.style).popAmount, 0);
   const picked = normalizeProjectStyles(JSON.parse(JSON.stringify(mkP({ fontFamily: 'Arial', ourplaylist: { v: 2 } }))));
   assert.equal(picked.style.fontFamily, 'Arial', 'Arial chosen after v2 is kept');

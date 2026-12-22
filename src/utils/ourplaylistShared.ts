@@ -1,0 +1,253 @@
+/**
+ * Shared by ourplaylist v1 and v2: pure (DOM-free, unit-tested) pieces.
+ *  - The big-word font list (12 bundled SIL OFL display faces, see public/fonts/README-fonts.md).
+ *  - Corner decorations (small shapes in two opposite corners that stay put or swap to the other
+ *    two corners on every new line / word).
+ *  - The word fill-in of a big word (the part already sung is filled, the rest outlined / dim).
+ */
+
+// ---- Big-word fonts --------------------------------------------------------------------------------
+
+export interface OpBigFont {
+  id: string;
+  label: string;
+  /** CSS family the @font-face (src/index.css) and the frame harness register it under. */
+  family: string;
+  weight: number;
+  /** Cap height per em, used until the real glyphs are measured. */
+  capEm: number;
+  /** Horizontal squeeze at "Big width 100 %" (Anton is squeezed to 52 % as the reference). */
+  squeeze: number;
+  /** File in public/fonts. */
+  file: string;
+}
+
+/** The 12 big-word faces, best first. Anton (squeezed) is the ourplaylist v2 reference. */
+export const OP_BIG_FONTS: OpBigFont[] = [
+  { id: 'anton', label: 'Anton (reference)', family: 'Op2 Big', weight: 400, capEm: 0.86, squeeze: 0.52, file: 'Anton-Regular.woff' },
+  { id: 'bebas', label: 'Bebas Neue', family: 'OPB Bebas Neue', weight: 400, capEm: 0.7, squeeze: 0.8, file: 'BebasNeue-Regular.woff2' },
+  { id: 'league-gothic', label: 'League Gothic', family: 'League Gothic', weight: 400, capEm: 0.74, squeeze: 0.85, file: 'LeagueGothic-Regular.woff2' },
+  { id: 'oswald', label: 'Oswald Bold', family: 'OPB Oswald', weight: 700, capEm: 0.81, squeeze: 0.7, file: 'Oswald-Bold.woff2' },
+  { id: 'big-shoulders', label: 'Big Shoulders Black', family: 'OPB Big Shoulders', weight: 900, capEm: 0.8, squeeze: 0.75, file: 'BigShouldersDisplay-Black.woff2' },
+  { id: 'six-caps', label: 'Six Caps', family: 'OPB Six Caps', weight: 400, capEm: 0.85, squeeze: 1, file: 'SixCaps-Regular.woff2' },
+  { id: 'teko', label: 'Teko Bold', family: 'OPB Teko', weight: 700, capEm: 0.64, squeeze: 1, file: 'Teko-Bold.woff2' },
+  { id: 'archivo-black', label: 'Archivo Black', family: 'OPB Archivo Black', weight: 400, capEm: 0.69, squeeze: 1, file: 'ArchivoBlack-Regular.woff2' },
+  { id: 'bowlby', label: 'Bowlby One', family: 'OPB Bowlby One', weight: 400, capEm: 0.76, squeeze: 1, file: 'BowlbyOne-Regular.woff2' },
+  { id: 'alfa-slab', label: 'Alfa Slab One', family: 'OPB Alfa Slab One', weight: 400, capEm: 0.78, squeeze: 1, file: 'AlfaSlabOne-Regular.woff2' },
+  { id: 'dela-gothic', label: 'Dela Gothic One', family: 'OPB Dela Gothic One', weight: 400, capEm: 0.74, squeeze: 1, file: 'DelaGothicOne-Regular.woff2' },
+  { id: 'rubik-mono', label: 'Rubik Mono One', family: 'OPB Rubik Mono One', weight: 400, capEm: 0.7, squeeze: 1, file: 'RubikMonoOne-Regular.woff2' },
+];
+
+/** ourplaylist v1's own reference face for the huge first word (the line font, Arial Narrow). */
+export const OP_BIG_FONT_LINE = 'line';
+/** Prefix of a big font the user uploaded ("user:<registered family>"). */
+export const OP_BIG_FONT_USER = 'user:';
+
+export function opBigFontById(id: string): OpBigFont | null {
+  return OP_BIG_FONTS.find((f) => f.id === id) ?? null;
+}
+
+/** Validates a saved big-font choice: a list id, an uploaded family, or `extra` (style-specific ids). */
+export function sanitizeBigFont(v: unknown, d: string, extra: readonly string[] = []): string {
+  if (typeof v !== 'string') return d;
+  if (opBigFontById(v) || extra.includes(v)) return v;
+  if (v.startsWith(OP_BIG_FONT_USER)) {
+    const fam = v.slice(OP_BIG_FONT_USER.length).replace(/"/g, '').trim().slice(0, 80);
+    return fam ? OP_BIG_FONT_USER + fam : d;
+  }
+  return d;
+}
+
+/** Every font load a style needs before its first exported frame (canvas font strings). */
+export function opBigFontLoads(id: string): string[] {
+  const f = opBigFontById(id);
+  if (f) return [`${f.weight} 96px "${f.family}"`];
+  if (id.startsWith(OP_BIG_FONT_USER)) return [`400 96px "${id.slice(OP_BIG_FONT_USER.length)}"`];
+  return [];
+}
+
+/**
+ * Canvas font loads an ourplaylist v1 / v2 project needs before its first frame (the chosen big-word
+ * face, the Onest line fallback and Coolvetica Rg when installed / uploaded). Empty for other styles.
+ */
+export function ourplaylistFontLoads(style: { animationStyle?: string; ourplaylist?: unknown; ourplaylist2?: unknown } | null | undefined): string[] {
+  const id = style?.animationStyle;
+  if (id !== 'ourplaylist-v1' && id !== 'ourplaylist-v2') return [];
+  const raw = (id === 'ourplaylist-v1' ? style?.ourplaylist : style?.ourplaylist2) as { bigFont?: unknown } | undefined;
+  const big = typeof raw?.bigFont === 'string' ? raw.bigFont : id === 'ourplaylist-v1' ? '' : 'anton';
+  return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big)];
+}
+
+// ---- Corner decorations ------------------------------------------------------------------------------
+
+export type OpDecoShape = 'star' | 'star7' | 'sparkle' | 'asterisk' | 'diamond' | 'heart' | 'ring' | 'cross';
+export const OP_DECO_SHAPES: Array<[OpDecoShape, string]> = [
+  ['sparkle', 'Sparkle'],
+  ['star', 'Star'],
+  ['star7', '7-point star'],
+  ['asterisk', 'Asterisk'],
+  ['diamond', 'Diamond'],
+  ['heart', 'Heart'],
+  ['ring', 'Ring'],
+  ['cross', 'Cross'],
+];
+/** 'stay' = always the same corners; 'switch' = jump to the opposite corners on every new line / word. */
+export type OpDecoMode = 'stay' | 'switch';
+/** Which corners (top-left + bottom-right, top-right + bottom-left, or all four). */
+export type OpDecoPair = 'tlbr' | 'trbl' | 'all';
+export type OpDecoSwitchOn = 'line' | 'word';
+/** 'ink' follows the text colour (so it swaps with the background on v2); 'custom' = decoColor. */
+export type OpColorMode = 'ink' | 'custom';
+export type OpCorner = 'tl' | 'tr' | 'bl' | 'br';
+
+export interface OpDecoSettings {
+  decoOn: boolean;
+  decoShape: OpDecoShape;
+  decoMode: OpDecoMode;
+  decoPair: OpDecoPair;
+  decoSwitchOn: OpDecoSwitchOn;
+  /** Size, 100 = 5.5 % of the layout unit (outer radius). */
+  decoSize: number;
+  /** Distance of the shape's centre from the frame edges, % of the layout unit. */
+  decoInset: number;
+  /** Spin, degrees per second (0 = still). The opposite corner spins the other way. */
+  decoSpin: number;
+  decoColorMode: OpColorMode;
+  decoColor: string;
+}
+
+export const OP_DECO_DEFAULTS: OpDecoSettings = {
+  decoOn: true,
+  decoShape: 'sparkle',
+  decoMode: 'switch',
+  decoPair: 'tlbr',
+  decoSwitchOn: 'line',
+  decoSize: 100,
+  decoInset: 9,
+  decoSpin: 30,
+  decoColorMode: 'ink',
+  decoColor: '#FFFFFF',
+};
+
+function num(v: unknown, lo: number, hi: number, d: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
+}
+function hex(v: unknown, d: string): string {
+  return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : d;
+}
+function pick<T extends string>(v: unknown, all: readonly T[], d: T): T {
+  return typeof v === 'string' && (all as readonly string[]).includes(v) ? (v as T) : d;
+}
+
+export function sanitizeDeco(r: Record<string, unknown>, D: OpDecoSettings = OP_DECO_DEFAULTS): OpDecoSettings {
+  return {
+    decoOn: typeof r.decoOn === 'boolean' ? r.decoOn : D.decoOn,
+    decoShape: pick(r.decoShape, OP_DECO_SHAPES.map((x) => x[0]), D.decoShape),
+    decoMode: pick(r.decoMode, ['stay', 'switch'] as const, D.decoMode),
+    decoPair: pick(r.decoPair, ['tlbr', 'trbl', 'all'] as const, D.decoPair),
+    decoSwitchOn: pick(r.decoSwitchOn, ['line', 'word'] as const, D.decoSwitchOn),
+    decoSize: num(r.decoSize, 30, 300, D.decoSize),
+    decoInset: num(r.decoInset, 3, 30, D.decoInset),
+    decoSpin: num(r.decoSpin, -360, 360, D.decoSpin),
+    decoColorMode: pick(r.decoColorMode, ['ink', 'custom'] as const, D.decoColorMode),
+    decoColor: hex(r.decoColor, D.decoColor),
+  };
+}
+
+/** The corners lit at a given switch count (number of lines / words so far). */
+export function opDecoCorners(mode: OpDecoMode, pair: OpDecoPair, switchIndex: number): OpCorner[] {
+  if (pair === 'all') return ['tl', 'tr', 'bl', 'br'];
+  const flip = mode === 'switch' && Math.abs(Math.floor(switchIndex)) % 2 === 1;
+  const a: OpCorner[] = ['tl', 'br'];
+  const b: OpCorner[] = ['tr', 'bl'];
+  return (pair === 'tlbr') !== flip ? a : b;
+}
+
+/** Centre of a corner decoration in frame px. */
+export function opDecoCentre(corner: OpCorner, W: number, H: number, u: number, insetPct: number): [number, number] {
+  const d = (insetPct / 100) * u;
+  return [corner === 'tl' || corner === 'bl' ? d : W - d, corner === 'tl' || corner === 'tr' ? d : H - d];
+}
+
+/** Polygon of a filled shape (centre 0,0, outer radius r), or null for the stroked shapes. */
+export function opDecoPolygon(shape: OpDecoShape, r: number, angle: number): Array<[number, number]> | null {
+  const star = (n: number, inner: number) => {
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i < n * 2; i++) {
+      const rr = i % 2 === 0 ? r : r * inner;
+      const a = angle - Math.PI / 2 + (i * Math.PI) / n;
+      pts.push([Math.cos(a) * rr, Math.sin(a) * rr]);
+    }
+    return pts;
+  };
+  if (shape === 'star') return star(5, 0.45);
+  if (shape === 'star7') return star(7, 0.6);
+  if (shape === 'diamond') return star(2, 0.55);
+  if (shape === 'sparkle') {
+    // 4-point sparkle with concave sides (quadratic curves approximated by points)
+    const pts: Array<[number, number]> = [];
+    const steps = 6;
+    for (let i = 0; i < 4; i++) {
+      const a0 = angle - Math.PI / 2 + (i * Math.PI) / 2;
+      const a1 = a0 + Math.PI / 2;
+      const p0: [number, number] = [Math.cos(a0) * r, Math.sin(a0) * r];
+      const p1: [number, number] = [Math.cos(a1) * r, Math.sin(a1) * r];
+      const am = (a0 + a1) / 2;
+      const c: [number, number] = [Math.cos(am) * r * 0.12, Math.sin(am) * r * 0.12];
+      for (let k = 0; k < steps; k++) {
+        const q = k / steps;
+        pts.push([(1 - q) * (1 - q) * p0[0] + 2 * (1 - q) * q * c[0] + q * q * p1[0], (1 - q) * (1 - q) * p0[1] + 2 * (1 - q) * q * c[1] + q * q * p1[1]]);
+      }
+    }
+    return pts;
+  }
+  if (shape === 'heart') {
+    const pts: Array<[number, number]> = [];
+    const k = r / 18;
+    for (let i = 0; i < 40; i++) {
+      const th = (i / 40) * Math.PI * 2;
+      const x = 16 * Math.sin(th) ** 3;
+      const y = -(13 * Math.cos(th) - 5 * Math.cos(2 * th) - 2 * Math.cos(3 * th) - Math.cos(4 * th)) - 2;
+      const ca = Math.cos(angle);
+      const sa = Math.sin(angle);
+      pts.push([(x * ca - y * sa) * k, (x * sa + y * ca) * k]);
+    }
+    return pts;
+  }
+  return null;
+}
+
+// ---- Word fill-in --------------------------------------------------------------------------------------
+
+/** 'syllable': fills one syllable at a time ("SHA" then "SHADOW"); 'smooth': a continuous sweep over the word's duration. */
+export type OpFillMode = 'syllable' | 'smooth';
+/** How the part not sung yet looks. */
+export type OpUnfilled = 'outline' | 'dim';
+
+/**
+ * How much of a word is filled at `t`: `frac` (0-1) of its width for the smooth sweep, or the filled
+ * leading text for syllables (`prefix`, its width is measured by the renderer). `chunks` are the
+ * word's syllables as cumulative text with their share of the word's time (wordChunks()).
+ */
+export function opFillAt(
+  word: { text: string; start: number; end: number },
+  t: number,
+  mode: OpFillMode,
+  chunks: Array<{ text: string; share: number }>
+): { frac: number; prefix: string | null } {
+  const dur = Math.max(1e-3, word.end - word.start);
+  const p = Math.max(0, Math.min(1, (t - word.start) / dur));
+  if (t >= word.end) return { frac: 1, prefix: null };
+  if (mode === 'smooth') return { frac: p, prefix: null };
+  if (chunks.length <= 1) return { frac: t >= word.start ? 1 : 0, prefix: null };
+  let acc = 0;
+  let prefix = '';
+  for (const c of chunks) {
+    if (p + 1e-6 >= acc) prefix = c.text;
+    acc += c.share;
+  }
+  return { frac: prefix.length / Math.max(1, word.text.length), prefix: prefix || null };
+}
+
+/** Quick fill colours offered next to the colour picker. */
+export const OP_FILL_SWATCHES = ['#FFFFFF', '#F2E6C9', '#FF2D3D', '#FF4FA3', '#FFB000', '#F5E400', '#5CFF7A', '#36E0E0', '#4F8BFF', '#B57BFF', '#111111'];

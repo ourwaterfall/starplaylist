@@ -27,10 +27,15 @@
  *    picture) fades linearly to black over 0.52 s, starting ~0.3 s after the last line.
  *    Between lines with a pause, the text fades out over 0.2 s.
  *
+ * Added on top of the reference (2026-12-21, the user's asks): lines in Coolvetica Rg (Onest
+ * fallback) and in CAPITALS, a choice of 12 fonts for the huge first word, corner decorations
+ * (stay or swap corners) and colour presets.
+ *
  * Everything here is a pure function of time, so the preview and the export draw identical frames.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { splitDisplayLyrics } from './displayLines';
+import { OP_DECO_DEFAULTS, sanitizeBigFont, sanitizeDeco, type OpDecoSettings } from './ourplaylistShared';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -50,7 +55,12 @@ export type OurRevealMode = 'type' | 'fade';
 export type OurBlackFlashWhere = 'lines' | 'end' | 'both';
 export type OurLineLayout = 'recentre' | 'fixed';
 
-export interface OurplaylistSettings {
+/** Line face: Coolvetica Rg (Onest until it is installed / uploaded), or the Font picked above (Arial Narrow, the reference). */
+export type OurLineFont = 'coolvetica' | 'style';
+/** Huge first word face: 'line' = the line face's family as the reference measured it, else an OP_BIG_FONTS id / uploaded font. */
+export const OUR_BIG_FONT_REFERENCE = 'arial-narrow';
+
+export interface OurplaylistSettings extends OpDecoSettings {
   v: number;
   /** Background clips (videos and photos), in order. */
   clips: OurClip[];
@@ -76,6 +86,11 @@ export interface OurplaylistSettings {
   /** Longest line as % of the frame width (longer lines shrink to fit). */
   maxLineWidth: number;
   textColor: string;
+  /** Lines in CAPITALS (default on); off = the Case picker. */
+  smallCaps: boolean;
+  lineFont: OurLineFont;
+  /** Huge first word face: 'arial-narrow' (reference, fitted geometry), an OP_BIG_FONTS id or "user:<family>". */
+  bigFont: string;
   /** Resting text brightness 40-100 % (reference ~80; the line goes to 100 % on its last word). */
   restOpacity: number;
   /** 0-100: the whole line grows taller on its last word (37 = reference, 0 = off). Instant switch. */
@@ -139,7 +154,7 @@ export interface OurplaylistSettings {
   glowColor: string;
 }
 
-export const OURPLAYLIST_VERSION = 3;
+export const OURPLAYLIST_VERSION = 4;
 
 export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   v: OURPLAYLIST_VERSION,
@@ -156,6 +171,9 @@ export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   letterWidth: 100,
   maxLineWidth: 90,
   textColor: '#FFFFFF',
+  smallCaps: true,
+  lineFont: 'coolvetica',
+  bigFont: OUR_BIG_FONT_REFERENCE,
   restOpacity: 100,
   lastWordGrow: 37,
   invert: 0,
@@ -188,9 +206,32 @@ export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   glowRadius: 10,
   glowIntensity: 50,
   glowColor: '#FFFFFF',
+  ...OP_DECO_DEFAULTS,
+  decoColorMode: 'custom',
 };
 
 export const OUR_MAX_CLIPS = 16;
+
+/** One-tap colour looks for the text, the huge word and the corner decorations. */
+export interface OurColourPreset {
+  id: string;
+  label: string;
+  textColor: string;
+  flashColor: string;
+  flashWordColor: string;
+  decoColor: string;
+  glowColor: string;
+}
+export const OUR_COLOUR_PRESETS: OurColourPreset[] = [
+  { id: 'white', label: 'White (reference)', textColor: '#FFFFFF', flashColor: '#F3F3F3', flashWordColor: '#FFFFFF', decoColor: '#FFFFFF', glowColor: '#FFFFFF' },
+  { id: 'cream', label: 'Cream', textColor: '#F2E6C9', flashColor: '#F2E6C9', flashWordColor: '#FFFFFF', decoColor: '#F2E6C9', glowColor: '#F2E6C9' },
+  { id: 'red', label: 'Red', textColor: '#FF2D3D', flashColor: '#FF2D3D', flashWordColor: '#FFFFFF', decoColor: '#FF2D3D', glowColor: '#FF2D3D' },
+  { id: 'pink', label: 'Pink', textColor: '#FF6FB5', flashColor: '#FF6FB5', flashWordColor: '#FFFFFF', decoColor: '#FF6FB5', glowColor: '#FF6FB5' },
+  { id: 'gold', label: 'Gold', textColor: '#FFC93C', flashColor: '#FFC93C', flashWordColor: '#FFFFFF', decoColor: '#FFC93C', glowColor: '#FFC93C' },
+  { id: 'lime', label: 'Lime', textColor: '#C6FF2E', flashColor: '#C6FF2E', flashWordColor: '#FFFFFF', decoColor: '#C6FF2E', glowColor: '#C6FF2E' },
+  { id: 'sky', label: 'Sky', textColor: '#8EC5FF', flashColor: '#8EC5FF', flashWordColor: '#FFFFFF', decoColor: '#8EC5FF', glowColor: '#8EC5FF' },
+  { id: 'lilac', label: 'Lilac', textColor: '#C8A8FF', flashColor: '#C8A8FF', flashWordColor: '#FFFFFF', decoColor: '#C8A8FF', glowColor: '#C8A8FF' },
+];
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 function num(v: unknown, lo: number, hi: number, d: number): number {
@@ -265,13 +306,14 @@ function replaceUntouched(r: Record<string, unknown>, olds: Partial<OurplaylistS
   }
 }
 
-/** Old saves -> v3: replace untouched old defaults (v1: pop, ghost, dim, flash look, black dips; v2: invert, letter width, wash, flash timing). */
+/** Old saves -> v4: replace untouched old defaults (v1: pop, ghost, dim, flash look, black dips; v2: invert, letter width, wash, flash timing). */
 export function migrateOurplaylist(raw: Partial<OurplaylistSettings> | null | undefined): Partial<OurplaylistSettings> {
   const r = { ...(raw ?? {}) } as Record<string, unknown>;
   const v = typeof r.v === 'number' ? r.v : 1;
   if (v >= OURPLAYLIST_VERSION) return r as Partial<OurplaylistSettings>;
   if (v < 2) replaceUntouched(r, OURPLAYLIST_V1_DEFAULTS);
-  replaceUntouched(r, OURPLAYLIST_V2_DEFAULTS);
+  if (v < 3) replaceUntouched(r, OURPLAYLIST_V2_DEFAULTS);
+  // v3 -> v4 only adds settings (Coolvetica lines, capitals, big-word font, corner decorations)
   r.v = OURPLAYLIST_VERSION;
   return r as Partial<OurplaylistSettings>;
 }
@@ -306,6 +348,9 @@ export function ourplaylistSettings(style: Pick<LyricStyleConfig, 'ourplaylist'>
     letterWidth: num(r.letterWidth, 35, 120, D.letterWidth),
     maxLineWidth: num(r.maxLineWidth, 40, 98, D.maxLineWidth),
     textColor: hex(r.textColor, D.textColor),
+    smallCaps: typeof r.smallCaps === 'boolean' ? r.smallCaps : D.smallCaps,
+    lineFont: pick(r.lineFont, ['coolvetica', 'style'] as const, D.lineFont),
+    bigFont: sanitizeBigFont(r.bigFont, D.bigFont, [OUR_BIG_FONT_REFERENCE]),
     restOpacity: num(r.restOpacity, 40, 100, D.restOpacity),
     lastWordGrow: num(r.lastWordGrow, 0, 100, D.lastWordGrow),
     invert: num(r.invert, 0, 100, D.invert),
@@ -338,7 +383,31 @@ export function ourplaylistSettings(style: Pick<LyricStyleConfig, 'ourplaylist'>
     glowRadius: num(r.glowRadius, 0, 80, D.glowRadius),
     glowIntensity: num(r.glowIntensity, 0, 100, D.glowIntensity),
     glowColor: hex(r.glowColor, D.glowColor),
+    ...sanitizeDeco(r as Record<string, unknown>, D),
   };
+}
+
+/** Index of the last line that started at or before t (-1 before the first): keeps the corner decorations put in gaps. */
+export function ourLastLineAt(lines: LyricLine[], t: number): number {
+  let idx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (!validLine(l)) continue;
+    if (l.start <= t) idx = i;
+    else break;
+  }
+  return idx;
+}
+
+/** The corner decorations' swap count at t: lines so far, or words so far (every word of the song). */
+export function ourDecoIndex(lines: LyricLine[], t: number, on: 'line' | 'word'): number {
+  const idx = ourLastLineAt(lines, t);
+  if (idx < 0) return 0;
+  if (on === 'line') return idx;
+  let n = 0;
+  for (let i = 0; i < idx; i++) if (validLine(lines[i])) n += lineWords(lines[i]).length;
+  for (const w of lineWords(lines[idx])) if (w.start <= t) n++;
+  return Math.max(0, n - 1);
 }
 
 /**

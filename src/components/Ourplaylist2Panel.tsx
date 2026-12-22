@@ -6,7 +6,9 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { OP2_PALETTES, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import { OP2_PALETTES, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import { OP_FILL_SWATCHES, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
+import { BigFontPicker, DecoControls, LineFontPicker, SwatchRow } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
@@ -51,7 +53,9 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       <PSection group="text" testId="op2-text">
-        <StyleFontPicker id="op2-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel="Style font" />
+        <LineFontPicker<Op2LineFont> value={s.lineFont} coolvetica="coolvetica" other="condensed" otherLabel="Condensed" onChange={(v) => set({ lineFont: v })} onUploadFont={onUploadFont} />
+        <StyleFontPicker id="op2-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel={s.lineFont === 'coolvetica' ? 'Coolvetica Rg / Onest' : 'Condensed'} />
+        <PToggle label="Small words in CAPITALS" checked={s.smallCaps} onChange={(v) => set({ smallCaps: v })} />
         <span className="text-[11px] text-[var(--text-muted)]">Words come in</span>
         <PSeg<Op2Reveal>
           label="Words come in"
@@ -72,6 +76,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <PSlider label="Word spacing" value={s.wordSpace} min={40} max={300} unit="%" onChange={(v) => set({ wordSpace: v })} />
           </div>
         </PAdvanced>
+        {!s.smallCaps && (
         <div className="space-y-1">
           <label htmlFor="op2-case" className="text-[11px] text-[var(--text-muted)]">
             Letter case (normal lines)
@@ -88,6 +93,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <option value="title">Title Case</option>
           </select>
         </div>
+        )}
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
@@ -109,8 +115,53 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           <PSlider label="Big size" value={s.bigSize} min={30} max={150} unit="%" onChange={(v) => set({ bigSize: v })} />
           <PSlider label="Big width" value={s.bigSqueeze} min={30} max={140} unit="%" onChange={(v) => set({ bigSqueeze: v })} />
         </div>
+        <BigFontPicker id="op2-big-font" value={s.bigFont} onChange={(v) => set({ bigFont: v })} userFonts={userFonts} onUploadFont={onUploadFont} />
         <PToggle label="Big words in CAPITALS" checked={s.bigCaps} onChange={(v) => set({ bigCaps: v })} />
-        <p className={panelHint}>The reference alternates: a normal line, then a short line as big words. Big words always fit the frame width.</p>
+        <p className={panelHint}>The reference alternates: a normal line, then a short line as big words. Big words always fit the frame width; Big width 100 % = the font's own best width.</p>
+      </PSection>
+
+      <PSection group="effects" title="Word fill-in" order={22} testId="op2-fill">
+        <PToggle label="Big word fills in as it is sung" checked={s.fillOn} onChange={(v) => set({ fillOn: v })}>
+          <PSeg<OpFillMode>
+            label="Fill moves"
+            value={s.fillMode}
+            options={[
+              ['syllable', 'By syllable'],
+              ['smooth', 'Smooth sweep'],
+            ]}
+            onChange={(v) => set({ fillMode: v })}
+          />
+          <span className="text-[11px] text-[var(--text-muted)]">Not sung yet</span>
+          <PSeg<OpUnfilled>
+            label="Not sung yet"
+            value={s.fillUnfilled}
+            options={[
+              ['outline', 'Outline'],
+              ['dim', 'Dim'],
+            ]}
+            onChange={(v) => set({ fillUnfilled: v })}
+          />
+          <PSeg<OpColorMode>
+            label="Fill colour"
+            value={s.fillColorMode}
+            options={[
+              ['ink', 'Text colour'],
+              ['custom', 'Own colour'],
+            ]}
+            onChange={(v) => set({ fillColorMode: v })}
+          />
+          {s.fillColorMode === 'custom' && (
+            <>
+              <SwatchRow label="Fill colour swatches" colors={OP_FILL_SWATCHES} value={s.fillColor} onPick={(c) => set({ fillColor: c })} />
+              <PColor label="Fill colour" value={s.fillColor} onChange={(v) => set({ fillColor: v })} />
+            </>
+          )}
+          <p className={panelHint}>While "SHADOW" is sung, "SHA" is filled first and "DOW" fills as it is sung; the rest of the word waits as an outline (or dim).</p>
+        </PToggle>
+      </PSection>
+
+      <PSection group="effects" title="Corner decorations" order={25} testId="op2-deco">
+        <DecoControls s={s} set={set} inkLabel="Text colour" />
       </PSection>
 
       <PSection group="effects" title="Spinning star" order={30} testId="op2-star">
@@ -129,9 +180,10 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
 
       <PSection group="effects" title="Texture & ending" order={40} testId="op2-texture">
         <div className="grid grid-cols-2 gap-3">
-          <PSlider label="Worn print" value={s.grunge} min={0} max={200} unit="%" onChange={(v) => set({ grunge: v })} />
+          <PSlider label="Worn print (specks)" value={s.grunge} min={0} max={200} unit="%" onChange={(v) => set({ grunge: v })} />
           <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
         </div>
+        <p className={panelHint}>Worn print 0 % = clean letters (default). The reference had specks and scratches at 100 %.</p>
         <PToggle label="Fade to black at the end" checked={s.endFade} onChange={(v) => set({ endFade: v })} />
         <div className="flex items-center justify-between gap-2">
           <span className={panelHint}>Worn-print pattern</span>

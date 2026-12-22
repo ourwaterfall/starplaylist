@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { ourplaylistFontLoads } from '../utils/ourplaylistShared';
 import type { LyricProject } from '../types/studio';
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { computeAdaptivePreviewBudget } from '../utils/playbackClock';
@@ -130,6 +131,19 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       active = false;
     };
   }, []);
+
+  // ourplaylist v1 / v2: load the chosen big-word face (and the line faces) up front, repaint when in
+  const ourFontKey = ourplaylistFontLoads(project.style).join('|');
+  useEffect(() => {
+    if (!ourFontKey || typeof document === 'undefined' || !document.fonts?.load) return;
+    let active = true;
+    Promise.allSettled(ourFontKey.split('|').map((f) => document.fonts.load(f))).then(() => {
+      if (active) dirtyRef.current = true;
+    });
+    return () => {
+      active = false;
+    };
+  }, [ourFontKey]);
 
   useEffect(() => {
     canvasExportRef.current = canvasRef.current;

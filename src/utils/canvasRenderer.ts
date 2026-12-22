@@ -356,19 +356,37 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   };
 
   if (style.animationStyle === 'ourplaylist-v2') {
-    // ourplaylist v2: self-contained flat two-colour style (own background, type, star, watermark)
-    drawWithDeepGlow((target) =>
-      renderOurplaylist2Frame({
-        ctx: target,
-        width,
-        height,
-        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-        lyrics: splitDisplayLyrics(heldLyrics),
-        style,
-        durationSec,
-        exporting: opts.renderQuality === 'export',
-      })
-    );
+    // ourplaylist v2: self-contained flat two-colour style (own background, type, star, watermark).
+    // It takes the app's Fractal warp like kenn v1: the frame is drawn offscreen, then warped.
+    const op2Input = {
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: splitDisplayLyrics(heldLyrics),
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+    };
+    drawWithDeepGlow((target) => {
+      const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
+      const sceneCtx = offscreen ? offscreen.getContext('2d') : null;
+      if (offscreen && sceneCtx) {
+        sceneCtx.save();
+        sceneCtx.setTransform(1, 0, 0, 1, 0, 0);
+        sceneCtx.clearRect(0, 0, width, height);
+        renderOurplaylist2Frame({ ...op2Input, ctx: sceneCtx });
+        sceneCtx.restore();
+        renderWarpedFullFrame(
+          target,
+          width,
+          height,
+          offscreen,
+          { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: op2Input.timeSec },
+          warpParams,
+          { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
+        );
+      } else renderOurplaylist2Frame({ ...op2Input, ctx: target });
+    });
     ctx.restore();
     return;
   }

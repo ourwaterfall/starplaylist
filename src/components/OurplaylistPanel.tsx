@@ -10,12 +10,15 @@ import type { UserFont } from '../utils/fontStore';
 import { FONT_OPTIONS } from '../data/presets';
 import {
   OURPLAYLIST_DEFAULTS,
+  OUR_BIG_FONT_REFERENCE,
+  OUR_COLOUR_PRESETS,
   OUR_MAX_CLIPS,
   addClips,
   moveClip,
   ourplaylistSettings,
   removeClip,
   type OurBlackFlashWhere,
+  type OurLineFont,
   type OurClip,
   type OurRevealMode,
   type OurLineLayout,
@@ -24,7 +27,8 @@ import {
 } from '../utils/ourplaylistStyle';
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
-import { PAdvanced, ToggleSection, PSection, CensorToggle, StyleFontPicker, PSlider, PToggle, PColor, PSeg, panelBtn, panelInput } from './styleControls';
+import { PAdvanced, ToggleSection, PSection, CensorToggle, StyleFontPicker, PSlider, PToggle, PColor, PSeg, PaletteGrid, panelBtn, panelInput } from './styleControls';
+import { BigFontPicker, DecoControls, LineFontPicker } from './ourplaylistControls';
 
 interface Props {
   style: LyricStyleConfig;
@@ -234,6 +238,9 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
 
       {/* Text */}
       <PSection group="text" testId="op1-text">
+        <LineFontPicker<OurLineFont> value={s.lineFont} coolvetica="coolvetica" other="style" otherLabel="Font below" onChange={(v) => set({ lineFont: v })} onUploadFont={onUploadFont} />
+        <PToggle label="Small words in CAPITALS" checked={s.smallCaps} onChange={(v) => set({ smallCaps: v })} />
+        <span className="text-[11px] text-[var(--text-muted)]">{s.lineFont === 'coolvetica' ? 'Font (the reference huge first word; an uploaded font also sets the lines)' : 'Font'}</span>
         <div className="flex gap-1.5 min-w-0">
           <select
             aria-label="Font"
@@ -288,7 +295,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           </div>
           <div className="space-y-1 min-w-0">
             <span className="text-[11px] text-[var(--text-muted)] block">Case</span>
-            <select className={select} aria-label="Text case" value={style.textCase} onChange={(e) => onUpdateStyle({ textCase: e.target.value as TextCaseMode })}>
+            <select className={select} aria-label="Text case" disabled={s.smallCaps} value={s.smallCaps ? 'upper' : style.textCase} onChange={(e) => onUpdateStyle({ textCase: e.target.value as TextCaseMode })}>
               <option value="lower">lower case</option>
               <option value="none">As typed</option>
               <option value="upper">UPPER CASE</option>
@@ -309,6 +316,15 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           </div>
         </PAdvanced>
         <p className={hint}>Lyrics use the same font as the watermark. Letter width 100 % = the font as it is; Invert 0 = fully white text (raise it to flip the picture behind the letters). Last-word grow is an instant switch; 0 = every word stays the same size.</p>
+        <PaletteGrid
+          label="ourplaylist v1 colours"
+          items={OUR_COLOUR_PRESETS.map((c) => ({ id: c.id, label: c.label, a: '#111111', b: c.textColor }))}
+          value={OUR_COLOUR_PRESETS.find((c) => c.textColor === s.textColor && c.decoColor === s.decoColor)?.id ?? ''}
+          onPick={(id) => {
+            const c = OUR_COLOUR_PRESETS.find((x) => x.id === id);
+            if (c) set({ textColor: c.textColor, flashColor: c.flashColor, flashWordColor: c.flashWordColor, decoColor: c.decoColor, glowColor: c.glowColor });
+          }}
+        />
         <Color label="Text colour" value={s.textColor} onChange={(v) => set({ textColor: v })} />
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
@@ -340,6 +356,15 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
               <Slider label="Big letter spacing" value={s.flashTracking} min={0} max={60} unit="%" onChange={(v) => set({ flashTracking: v })} />
             </div>
             </PAdvanced>
+            <BigFontPicker
+              id="op1-big-font"
+              label="Big first word font"
+              value={s.bigFont}
+              onChange={(v) => set({ bigFont: v })}
+              userFonts={userFonts}
+              onUploadFont={onUploadFont}
+              extra={[[OUR_BIG_FONT_REFERENCE, 'Reference (Font above, stretched)']]}
+            />
             <div className="grid grid-cols-2 gap-2.5">
               <Color label="Flash colour" value={s.flashColor} onChange={(v) => set({ flashColor: v })} />
               <Color label="Word colour" value={s.flashWordColor} onChange={(v) => set({ flashWordColor: v })} />
@@ -351,6 +376,11 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
             <p className={hint}>Reference: 66 ms (2 frames) near-white wash at 63 % with the big spaced-out word inverted (dark grey); the big word stays 17 ms longer, so at 30 fps it shows a third frame over the new clip only when the word starts in the first half of a frame (about half the lines, as the reference).</p>
           </>
         </ToggleSection>
+      </div>
+
+      {/* Corner decorations */}
+      <div className={box}>
+        <DecoControls s={s} set={set} inkLabel="Text colour" />
       </div>
 
       {/* Black flash */}

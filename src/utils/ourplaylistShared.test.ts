@@ -1,0 +1,164 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import {
+  OP_BIG_FONTS,
+  OP_DECO_DEFAULTS,
+  opBigFontLoads,
+  opDecoCentre,
+  opDecoCorners,
+  opDecoPolygon,
+  opFillAt,
+  ourplaylistFontLoads,
+  sanitizeBigFont,
+  sanitizeDeco,
+  OP_DECO_SHAPES,
+} from './ourplaylistShared';
+import { wordChunks } from './wordChunks';
+import { OP2_DEFAULTS, OP2_VERSION, buildOp2Plan, migrateOp2, op2DecoIndex, op2WordCount, ourplaylist2Settings, OP2_PALETTES } from './ourplaylist2Style';
+import { OURPLAYLIST_DEFAULTS, OUR_COLOUR_PRESETS, ourDecoIndex, ourplaylistSettings } from './ourplaylistStyle';
+import type { LyricLine } from '../types/studio';
+
+const root = new URL('../../', import.meta.url);
+
+test('12 big-word fonts, each bundled (file + OFL licence), registered in index.css and the frame harness', () => {
+  assert.equal(OP_BIG_FONTS.length, 12);
+  assert.equal(new Set(OP_BIG_FONTS.map((f) => f.id)).size, 12);
+  assert.equal(OP_BIG_FONTS[0].id, 'anton', 'the reference face stays first');
+  const css = readFileSync(new URL('src/index.css', root), 'utf8');
+  const harness = readFileSync(new URL('scripts/style-frames/render.ts', root), 'utf8');
+  for (const f of OP_BIG_FONTS) {
+    assert.ok(existsSync(new URL(`public/fonts/${f.file}`, root)), `${f.file} missing`);
+    const lic = f.file.replace(/-[A-Za-z]+\.woff2?$/, '-OFL.txt');
+    assert.ok(existsSync(new URL(`public/fonts/${lic}`, root)), `${lic} missing`);
+    assert.ok(css.includes(`font-family: '${f.family}'`), `${f.family} has no @font-face`);
+    assert.ok(harness.includes(`'${f.family}'`), `${f.family} not registered in the frame harness`);
+    assert.ok(f.squeeze > 0.3 && f.squeeze <= 1 && f.capEm > 0.5 && f.capEm < 1);
+  }
+});
+
+test('big-font choice: list ids and uploaded fonts survive, junk falls back', () => {
+  assert.equal(sanitizeBigFont('bebas', 'anton'), 'bebas');
+  assert.equal(sanitizeBigFont('user:My Font (ab12)', 'anton'), 'user:My Font (ab12)');
+  assert.equal(sanitizeBigFont('user:', 'anton'), 'anton');
+  assert.equal(sanitizeBigFont('comic-sans', 'anton'), 'anton');
+  assert.equal(sanitizeBigFont(42, 'anton'), 'anton');
+  assert.equal(sanitizeBigFont('arial-narrow', 'anton', ['arial-narrow']), 'arial-narrow');
+  assert.deepEqual(opBigFontLoads('oswald'), ['700 96px "OPB Oswald"']);
+  assert.deepEqual(opBigFontLoads('user:Mine'), ['400 96px "Mine"']);
+  assert.deepEqual(opBigFontLoads('arial-narrow'), []);
+});
+
+test('export / preview font loads cover the chosen big font, only for the ourplaylist styles', () => {
+  assert.deepEqual(ourplaylistFontLoads({ animationStyle: 'kenn-v1' }), []);
+  const v2 = ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { bigFont: 'six-caps' } });
+  assert.ok(v2.includes('400 96px "OPB Six Caps"'));
+  assert.ok(v2.some((f) => f.includes('Onest')));
+  assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2' }).includes('400 96px "Op2 Big"'), 'default Anton');
+  assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v1', ourplaylist: { bigFont: 'teko' } }).includes('700 96px "OPB Teko"'));
+});
+
+test('corner decorations: stay keeps the corners, switch swaps to the opposite diagonal each step', () => {
+  assert.deepEqual(opDecoCorners('stay', 'tlbr', 0), ['tl', 'br']);
+  assert.deepEqual(opDecoCorners('stay', 'tlbr', 5), ['tl', 'br']);
+  assert.deepEqual(opDecoCorners('stay', 'trbl', 1), ['tr', 'bl']);
+  assert.deepEqual(opDecoCorners('switch', 'tlbr', 0), ['tl', 'br']);
+  assert.deepEqual(opDecoCorners('switch', 'tlbr', 1), ['tr', 'bl']);
+  assert.deepEqual(opDecoCorners('switch', 'tlbr', 2), ['tl', 'br']);
+  assert.deepEqual(opDecoCorners('switch', 'trbl', 1), ['tl', 'br']);
+  assert.equal(opDecoCorners('switch', 'all', 1).length, 4);
+  const [x, y] = opDecoCentre('br', 1280, 720, 720, 10);
+  assert.equal(x, 1280 - 72);
+  assert.equal(y, 720 - 72);
+  assert.deepEqual(opDecoCentre('tl', 1280, 720, 720, 10), [72, 72]);
+});
+
+test('decoration shapes: filled ones give a closed outline inside their radius', () => {
+  for (const [shape] of OP_DECO_SHAPES) {
+    const poly = opDecoPolygon(shape, 10, 0.3);
+    if (shape === 'ring' || shape === 'cross' || shape === 'asterisk') {
+      assert.equal(poly, null);
+      continue;
+    }
+    assert.ok(poly && poly.length >= 4, shape);
+    for (const [px, py] of poly) assert.ok(Math.hypot(px, py) <= 10.5, `${shape} leaves its radius`);
+  }
+  const d = sanitizeDeco({ decoShape: 'blob', decoSize: 9999, decoMode: 'switch', decoColor: '#ff0000' });
+  assert.equal(d.decoShape, OP_DECO_DEFAULTS.decoShape);
+  assert.equal(d.decoSize, 300);
+  assert.equal(d.decoColor, '#FF0000');
+});
+
+test('fill-in: "SHADOW" fills "SHA" first, then the whole word; smooth sweeps over the word', () => {
+  const w = { text: 'SHADOW', start: 10, end: 11 };
+  const ch = wordChunks('SHADOW');
+  assert.equal(opFillAt(w, 10.1, 'syllable', ch).prefix, 'SHA');
+  assert.equal(opFillAt(w, 10.6, 'syllable', ch).prefix, 'SHADOW');
+  assert.equal(opFillAt(w, 11.5, 'syllable', ch).frac, 1);
+  assert.equal(opFillAt({ text: 'SEE', start: 1, end: 2 }, 1.2, 'syllable', wordChunks('SEE')).frac, 1, 'one syllable fills at once');
+  assert.ok(Math.abs(opFillAt(w, 10.25, 'smooth', ch).frac - 0.25) < 1e-9);
+  assert.equal(opFillAt(w, 9, 'smooth', ch).frac, 0);
+});
+
+const LINES: LyricLine[] = [
+  { id: 'a', start: 0, end: 1, text: 'one two', words: [{ text: 'one', start: 0, end: 0.4 }, { text: 'two', start: 0.5, end: 1 }] },
+  { id: 'b', start: 2, end: 3, text: 'shadow', words: [{ text: 'shadow', start: 2, end: 3 }] },
+  { id: 'c', start: 4, end: 5, text: 'see you', words: [{ text: 'see', start: 4, end: 4.4 }, { text: 'you', start: 4.5, end: 5 }] },
+] as LyricLine[];
+
+test('v2 decoration swap count: lines so far, or words so far across the song', () => {
+  const s = ourplaylist2Settings({ ourplaylist2: {} });
+  const plan = buildOp2Plan(LINES, s, 6);
+  assert.equal(plan.lines[1].wordTimes[0].end, 3);
+  assert.equal(op2WordCount(plan, 0.6), 2);
+  assert.equal(op2WordCount(plan, 4.6), 5);
+  assert.equal(op2DecoIndex(plan, 1.5, 'line'), 0, 'stays put in the gap');
+  assert.equal(op2DecoIndex(plan, 2.1, 'line'), 1);
+  assert.equal(op2DecoIndex(plan, 4.6, 'word'), 4);
+  assert.equal(ourDecoIndex(LINES, 2.1, 'line'), 1);
+  assert.equal(ourDecoIndex(LINES, 4.6, 'word'), 4);
+  assert.equal(ourDecoIndex(LINES, -1, 'word'), 0);
+});
+
+test('v2 defaults: clean letters, Coolvetica capitals, Anton, fill-in and corner decorations on', () => {
+  assert.equal(OP2_VERSION, 2);
+  assert.equal(OP2_DEFAULTS.grunge, 0);
+  assert.equal(OP2_DEFAULTS.smallCaps, true);
+  assert.equal(OP2_DEFAULTS.lineFont, 'coolvetica');
+  assert.equal(OP2_DEFAULTS.bigFont, 'anton');
+  assert.equal(OP2_DEFAULTS.fillOn, true);
+  assert.equal(OP2_DEFAULTS.decoOn, true);
+  assert.ok(OP2_PALETTES.length >= 20);
+  assert.ok(OP2_PALETTES.some((p) => p.id === 'red'), 'the red / black look stays');
+  assert.equal(new Set(OP2_PALETTES.map((p) => p.id)).size, OP2_PALETTES.length);
+});
+
+test('v2 saves from v1: the old worn print goes off, squeezes move to the relative scale, picks stay', () => {
+  const m = migrateOp2({ v: 1, grunge: 100, lineSqueeze: 87, bigSqueeze: 52 });
+  assert.equal(m.grunge, 0);
+  assert.equal(m.lineSqueeze, 100);
+  assert.equal(m.bigSqueeze, 100);
+  assert.equal(migrateOp2({ v: 1, grunge: 150 }).grunge, 150, 'a raised texture is kept');
+  const s = ourplaylist2Settings({ ourplaylist2: { v: 1, grunge: 100, bigSqueeze: 104 } as never });
+  assert.equal(s.grunge, 0);
+  assert.equal(s.bigSqueeze, 200);
+  const cur = ourplaylist2Settings({ ourplaylist2: { v: 2, grunge: 100, bigSqueeze: 52, fillMode: 'smooth', decoMode: 'stay' } as never });
+  assert.equal(cur.grunge, 100, 'v2 saves are not migrated again');
+  assert.equal(cur.bigSqueeze, 52);
+  assert.equal(cur.fillMode, 'smooth');
+  assert.equal(cur.decoMode, 'stay');
+});
+
+test('v1: Coolvetica capitals, the reference big word, decorations and colour presets; v3 saves keep their picks', () => {
+  assert.equal(OURPLAYLIST_DEFAULTS.smallCaps, true);
+  assert.equal(OURPLAYLIST_DEFAULTS.lineFont, 'coolvetica');
+  assert.equal(OURPLAYLIST_DEFAULTS.bigFont, 'arial-narrow');
+  assert.equal(OURPLAYLIST_DEFAULTS.decoOn, true);
+  assert.ok(OUR_COLOUR_PRESETS.length >= 8 && OUR_COLOUR_PRESETS[0].textColor === '#FFFFFF');
+  const s = ourplaylistSettings({ ourplaylist: { v: 3, invert: 100, letterWidth: 71, bigFont: 'bebas', smallCaps: false } as never });
+  assert.equal(s.invert, 100, 'a v3 save is not run through the v2 -> v3 default swap again');
+  assert.equal(s.letterWidth, 71);
+  assert.equal(s.bigFont, 'bebas');
+  assert.equal(s.smallCaps, false);
+  assert.equal(s.v, 4);
+});
