@@ -7,7 +7,7 @@
 import { canvasFontReady } from './fonts';
 import { kennLineFace, type LineFace } from './kennRenderer';
 import type { ScratchCtx } from './scratchCanvas';
-import { OP_BIG_FONT_USER, opBigFontById, opDecoCorners, opDecoPlaceFor, opDecoRadius, opDecoSpin, type OpDecoSettings, type OpRect } from './ourplaylistShared';
+import { OP_BIG_FONT_USER, opBigFontById, opDecoCorners, opDecoNudge, opDecoPlaceFor, opDecoRadius, opDecoSpin, type OpDecoSettings, type OpRect } from './ourplaylistShared';
 import { drawOpSymbol } from './opSymbols';
 
 export type { LineFace };
@@ -102,15 +102,25 @@ export function drawCornerDecos(
   const r = opDecoRadius(d, W, H, u, OP_DECO_R);
   const corners = opDecoCorners(d.decoMode, d.decoPair, switchIndex);
   ctx.save();
-  ctx.globalAlpha = alpha;
+  ctx.globalAlpha = alpha * (d.decoOpacity / 100);
   ctx.globalCompositeOperation = 'source-over';
+  const base = (d.decoRotate * Math.PI) / 180;
   for (const corner of corners) {
     const at = opDecoPlaceFor(d, corner, W, H, u, r, avoid);
     if (at.r < 0.5) continue;
+    const [nx, ny] = opDecoNudge(corner, d.decoOffsetX, d.decoOffsetY, W, H);
     const { angle, flipX } = opDecoSpin(corner, t, d.decoSpin, d.decoMirror);
-    ctx.setTransform(flipX ? -1 : 1, 0, 0, 1, at.x, at.y);
-    ctx.rotate(angle);
-    drawOpSymbol(ctx, d.decoShape, at.r, { color, holeColor });
+    ctx.setTransform(flipX ? -1 : 1, 0, 0, 1, at.x + nx, at.y + ny);
+    ctx.rotate(angle + base);
+    drawOpSymbol(ctx, d.decoShape, at.r, {
+      color,
+      holeColor,
+      weight: d.decoWeight / 100,
+      mode: d.decoFill,
+      fillOpacity: d.decoFillOpacity / 100,
+      glow: d.decoGlow / 100,
+      points: d.decoPoints,
+    });
   }
   ctx.restore();
 }

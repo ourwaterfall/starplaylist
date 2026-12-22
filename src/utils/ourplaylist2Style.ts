@@ -54,7 +54,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
 import { displayChunkMeta } from './displayLines';
-import { sanitizeSymbol } from './opSymbols';
+import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 import { hexDeltaE } from './colorDedupe';
 import {
   OP_DECO_DEFAULTS,
@@ -308,6 +308,23 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   symbolPoints: number;
   /** Distance of the symbol below the centre, % of the reference. */
   symbolDistance: number;
+  /** Sideways offset from the middle, % of the frame's short side (negative = left). */
+  symbolOffsetX: number;
+  /** Thickness, 0-100 %: pen width of outlines / lines (0 = hairline) and arm width of filled stars. */
+  symbolWeight: number;
+  /** Filled, outline only, or both (a soft fill under the outline). */
+  symbolFill: OpSymbolPaintMode;
+  /** Fill opacity in 'both' mode, %. */
+  symbolFillOpacity: number;
+  /** 'ink' = the text colour (swaps with the background), 'custom' = symbolColor. */
+  symbolColorMode: OpColorMode;
+  symbolColor: string;
+  /** Opacity of the bottom symbol, %. */
+  symbolOpacity: number;
+  /** Fixed rotation added to the spin, degrees. */
+  symbolRotate: number;
+  /** Soft glow in the symbol colour, %. */
+  symbolGlow: number;
   /** Grunge print texture on the type, % (100 = reference). */
   grunge: number;
   /** Fine grain over the frame, % (reference has almost none). */
@@ -375,6 +392,16 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   symbolSpin: 24,
   symbolPoints: 7,
   symbolDistance: 100,
+  symbolOffsetX: 0,
+  // 2026-12-22 (the user: "the bottom spinning symbol ... it's too thick"): slim arms, no fat outline
+  symbolWeight: 25,
+  symbolFill: 'fill',
+  symbolFillOpacity: 35,
+  symbolColorMode: 'ink',
+  symbolColor: '#FFFFFF',
+  symbolOpacity: 100,
+  symbolRotate: 0,
+  symbolGlow: 0,
   grunge: 0,
   grain: 0,
   endFade: true,
@@ -546,6 +573,16 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     symbolSpin: num(r.symbolSpin, -720, 720, D.symbolSpin),
     symbolPoints: Math.round(num(r.symbolPoints, 4, 12, D.symbolPoints)),
     symbolDistance: num(r.symbolDistance, 30, 150, D.symbolDistance),
+    symbolOffsetX: num(r.symbolOffsetX, -45, 45, D.symbolOffsetX),
+    symbolWeight: num(r.symbolWeight, 0, 100, D.symbolWeight),
+    // a removed outline shape (star outline, heart outline) opens as its kept shape in outline mode
+    symbolFill: pick(r.symbolFill, OP_SYMBOL_PAINT_MODES, opSymbolWasOutline(r.symbolShape) ? 'outline' : D.symbolFill),
+    symbolFillOpacity: num(r.symbolFillOpacity, 0, 100, D.symbolFillOpacity),
+    symbolColorMode: pick(r.symbolColorMode, ['ink', 'custom'] as const, D.symbolColorMode),
+    symbolColor: hex(r.symbolColor, D.symbolColor),
+    symbolOpacity: num(r.symbolOpacity, 5, 100, D.symbolOpacity),
+    symbolRotate: num(r.symbolRotate, -180, 180, D.symbolRotate),
+    symbolGlow: num(r.symbolGlow, 0, 100, D.symbolGlow),
     grunge: num(r.grunge, 0, 200, D.grunge),
     grain: num(r.grain, 0, 100, D.grain),
     endFade: bool(r.endFade, D.endFade),
