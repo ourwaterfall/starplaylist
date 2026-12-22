@@ -27,6 +27,7 @@ import {
   op2WmX,
   op2WordSteps,
   ourplaylist2Settings,
+  OP2_VERSION,
 } from './ourplaylist2Style';
 import { presetDefaults } from './styleSettings';
 import { cleanStyleForCloudMap } from './lyrics';
@@ -237,7 +238,7 @@ test('dark strobe: continuous mode flashes the whole time lyrics are on screen, 
 
 test('dark strobe: old saved single-flash settings migrate to a strobe burst, keeping on/off, trigger and darkness', () => {
   const old = ourplaylist2Settings({ ourplaylist2: { v: 4, blackOn: true, blackWhere: 'both', blackMs: 60, blackIntensity: 70 } });
-  assert.equal(old.v, 5);
+  assert.equal(old.v, OP2_VERSION);
   assert.equal(old.blackOn, true);
   assert.equal(old.blackWhere, 'both');
   assert.equal(old.blackIntensity, 70);

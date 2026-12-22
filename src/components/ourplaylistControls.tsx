@@ -5,7 +5,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Pause, Upload } from 'lucide-react';
 import type { UserFont } from '../utils/fontStore';
-import { OP_BIG_FONTS, OP_BIG_FONT_USER, OP_SYMBOL_MAX_SIZE, type OpDecoMode, type OpDecoPair, type OpDecoPlacement, type OpDecoSettings, type OpDecoSwitchOn, type OpColorMode } from '../utils/ourplaylistShared';
+import { OP_BIG_FONTS, OP_BIG_FONT_USER, OP_DECO_PEEK_INSET_MAX, OP_SYMBOL_MAX_SIZE, type OpDecoMode, type OpDecoPair, type OpDecoPlacement, type OpDecoSettings, type OpDecoSwitchOn, type OpColorMode } from '../utils/ourplaylistShared';
 import { OP_SYMBOLS, drawOpSymbol } from '../utils/opSymbols';
 import { PColor, PSeg, PSlider, PToggle, panelBtn, panelHint } from './styleControls';
 
@@ -229,6 +229,7 @@ export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDeco
         label="Symbol placement"
         value={s.decoPlacement}
         options={[
+          ['peek', 'Peek'],
           ['bleed', 'Corner bleed'],
           ['inset', 'Inside'],
         ]}
@@ -262,6 +263,7 @@ export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDeco
       <div className="grid grid-cols-2 gap-3">
         <PSlider label="Size" value={s.decoSize} min={30} max={OP_SYMBOL_MAX_SIZE} step={5} unit="%" onChange={(v) => set({ decoSize: v })} />
         {s.decoPlacement === 'inset' && <PSlider label="From the edge" value={s.decoInset} min={3} max={30} unit="%" onChange={(v) => set({ decoInset: v })} />}
+        {s.decoPlacement === 'peek' && <PSlider label="Centre in from the corner" value={s.decoPeek} min={0} max={OP_DECO_PEEK_INSET_MAX} step={0.5} unit="%" onChange={(v) => set({ decoPeek: v })} />}
       </div>
       <SpinSlider
         label="Spin"

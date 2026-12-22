@@ -34,6 +34,7 @@ export const OP_SYMBOLS: OpSymbolInfo[] = [
   { id: 'sparkle8', label: 'Twinkle (8 rays)' },
   { id: 'sparkle-dots', label: 'Sparkle + dots', directional: true },
   { id: 'starburst', label: 'Starburst' },
+  { id: 'spike-burst', label: 'Spiky burst (thin rays)' },
   { id: 'star6', label: 'Six-point star' },
   { id: 'compass', label: 'Compass star' },
   { id: 'star-outline', label: 'Star outline' },
@@ -141,6 +142,31 @@ function sparklePath(c: Ctx, r: number, waist = 0.12, rot = 0, rays = 4) {
   c.closePath();
 }
 
+/** Spike lengths (share of r) of the spiky burst, clockwise from the top; uneven like a hand-cut burst. */
+export const SPIKE_BURST_LENGTHS = [1, 0.72, 0.93, 0.66, 0.97, 0.8, 0.9, 0.7, 0.98, 0.76];
+/** Core radius and spike base half-width (share of r) of the spiky burst. */
+export const SPIKE_BURST_CORE = 0.11;
+export const SPIKE_BURST_BASE = 0.13;
+
+/** Spiky burst outline: thin triangles from the core, tips on SPIKE_BURST_LENGTHS (slightly uneven angles too). */
+function spikeBurstPath(c: Ctx, r: number) {
+  const n = SPIKE_BURST_LENGTHS.length;
+  const jitter = [0, 0.06, -0.04, 0.05, -0.06, 0.03, 0, -0.05, 0.04, -0.03];
+  c.beginPath();
+  for (let i = 0; i < n; i++) {
+    const a = -Math.PI / 2 + ((i + jitter[i]) * 2 * Math.PI) / n;
+    const aPrev = a - Math.PI / n;
+    const ri = r * SPIKE_BURST_BASE;
+    // valley between this spike and the previous one, then the tip
+    const vx = Math.cos(aPrev) * ri;
+    const vy = Math.sin(aPrev) * ri;
+    if (i) c.lineTo(vx, vy);
+    else c.moveTo(vx, vy);
+    c.lineTo(Math.cos(a) * r * SPIKE_BURST_LENGTHS[i], Math.sin(a) * r * SPIKE_BURST_LENGTHS[i]);
+  }
+  c.closePath();
+}
+
 function heartPath(c: Ctx, r: number, dx = 0, dy = 0) {
   // two lobes + point, fits a circle of radius r
   const s = r / 1.05;
@@ -230,6 +256,14 @@ export function traceOpSymbol(c: Ctx, id: string, r: number, paint: SymbolPaint,
       return true;
     case 'starburst':
       starPath(c, 12, r, r * 0.62);
+      paint.fill();
+      return true;
+    case 'spike-burst':
+      // the reference corner burst: a small solid core with 10 long, thin, tapering spikes of
+      // uneven length (the longest reaches r)
+      spikeBurstPath(c, r);
+      paint.fill();
+      circle(c, 0, 0, r * SPIKE_BURST_CORE);
       paint.fill();
       return true;
     case 'star6':
