@@ -134,6 +134,8 @@ export function opCornerIsLeft(c: OpCorner): boolean {
 
 /** Peek: default distance of the centre in from both edges, % of the short side (the reference: ~4.5 %). */
 export const OP_DECO_PEEK_INSET_DEFAULT = 4.5;
+/** Peek: least distance from a side edge to a symbol's centre, as a share of its reach. */
+export const OP_DECO_PEEK_SIDE_IN = 0.62;
 export const OP_DECO_PEEK_INSET_MAX = 20;
 
 export interface OpDecoSettings {
@@ -431,11 +433,17 @@ function shrinkClear(x: number, y: number, want: number, short: number, avoid?: 
  */
 export function opDecoPeekPlace(corner: OpCorner, W: number, H: number, insetPct: number, r: number, avoid?: OpRect | null): { x: number; y: number; r: number } {
   const short = Math.max(1, Math.min(W, H));
-  const [x, y] = opDecoPeekCentre(corner, W, H, insetPct);
+  const [x0, y] = opDecoPeekCentre(corner, W, H, insetPct);
   const side = corner === 'ml' || corner === 'mr';
   const d = Math.min(short / 2, (Math.max(0, insetPct) / 100) * short);
   const maxReach = side ? Math.min(W / 2 - d, H / 3) : short / 2 - d;
   const want = Math.max(0, Math.min(r, Math.max(0, maxReach) / OP_DECO_REACH));
+  // 2026-12-22 (the user: "way too close on each side"): the burst's centre sits at least
+  // OP_DECO_PEEK_SIDE_IN of its reach in from the left / right edge, so most of it shows and it
+  // no longer hugs the side; only the spike tips still run off the frame.
+  const inX = Math.min(W / 2, Math.max(d, want * OP_DECO_REACH * OP_DECO_PEEK_SIDE_IN));
+  const x = opCornerIsLeft(corner) ? inX : W - inX;
+  void x0;
   return { x, y, r: shrinkClear(x, y, want, short, avoid) };
 }
 
