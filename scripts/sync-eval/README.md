@@ -206,3 +206,28 @@ or only one model heard it. Measured but not shipped: snapping every word to voc
 (copied the prompt), decoding at the original speed (no better). All numbers are offline (CPU
 faster-whisper small / medium); the live app uses Groq Whisper large-v3, WhisperX and Gemini, which
 hear better, so live accuracy should be at or above these, but was not measured here (no keys).
+
+## Real clip line-start eval (Dec 2026): `clipSyncEval.ts`
+
+```
+npx tsx scripts/sync-eval/clipSyncEval.ts <data dir> [--baseline <checkout of main>] [--json out.json]
+```
+
+The data dir is not committed (audio and lyrics are copyrighted): `audio16k.wav`, `lrclib.json`,
+`sung.json` (the official lines sung in the clip), `whisper_<model>.json` (faster-whisper word stamps)
+and optionally `before_lines.json` (what the app showed, read off a screen recording). Ground truth =
+faster-whisper `medium.en` word starts aligned onto the sung lines; the pipeline gets `distil-large-v3`
+(as `groq-whisper-plain`) and `small.en` (as `whisperx`) only, so the GT model is never an input.
+
+User's screen recording (slowed ~0.88x edit, 31.5 s, 8 sung lines):
+
+| what | line-start error (mean) | ≤ 200 ms | sung lines shown | wrong lyrics on screen | word-start error |
+|---|---|---|---|---|---|
+| what the app showed (recording) | 793 ms | 13 % | 6 / 8 | 10.3 s | 556 ms |
+| Improve sync on main (official lyrics found) | 537 ms | 25 % | 7 / 8 | 0 s | 198 ms |
+| Improve sync, this change (official lyrics found) | 218 ms | 50 % | 8 / 8 | 0 s | 201 ms |
+| Improve sync on main, no official lyrics | 421 ms | 38 % | 6 / 8 | 7.5 s | 192 ms |
+| Improve sync, this change, no official lyrics | 510 ms | 38 % | 6 / 8 | 2.5 s | 157 ms |
+| plain lyrics spread evenly from 0 s | 1999 ms | 0 % | 8 / 8 | 0 s | 1588 ms |
+
+The ROT13 fixtures (`lyricAccuracyEval.ts`, `improveSyncEval.ts`) give the same numbers as before.

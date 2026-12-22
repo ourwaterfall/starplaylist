@@ -21,6 +21,8 @@
 import { alignTokenSequences, tokenMatch } from './lyricReconcile';
 import { estimateSyllables, normToken, parseSyncedLrc, tokenizeLine } from './syncCore';
 import { cleanCandidateWords, improveSyncLines, flattenWords, type ImproveLine, type ImproveReport, type SyncCandidate } from './improveSync';
+import { forceAlignLyrics, relaxRushedOnVoice, repairTextFromTranscripts, type ForceAlignReport, type RefLyricLine, type TextRepairReport } from './lyricAlign';
+import type { VocalAnalysis } from './audioRefine';
 
 export interface DeepReference {
   lrclib?: { syncedLyrics?: string | null; plainLyrics?: string | null } | null;
@@ -43,6 +45,13 @@ export interface DeepSyncInput<T extends ImproveLine> {
   onsets?: OnsetLike[] | null;
   /** Let the lyric check change words (default true when a reference is given). */
   fixWords?: boolean;
+  /**
+   * Replace lines no timing model heard with what they heard, when there are no official lyrics
+   * (default: same as fixWords, else true).
+   */
+  repairText?: boolean;
+  /** Vocal-band analysis of the track: lets rushed lines be re-laid on the voice when no source answered. */
+  analysis?: Pick<VocalAnalysis, 'energy' | 'hopSec' | 'activeThreshold'> | null;
 }
 
 export interface LyricCheckReport {
@@ -64,6 +73,39 @@ export interface DeepSyncReport {
   lyricCheck: LyricCheckReport;
   timing: ImproveReport;
   snapped: number;
+  /** The official lyrics forced-aligned onto the heard words (replaces the lyric check when applied). */
+  forced?: ForceAlignReport;
+  /** Lines nobody heard replaced by what the timing models heard (no official lyrics). */
+  textRepair?: TextRepairReport;
+  /** Rushed lines re-laid on the voice (no timing source answered). */
+  relaxed?: number;
+}
+
+/** Backing-vocal ad-libs in brackets ("(ooh)", "(light me up)") are not part of the lead line. */
+export function stripAdlibs(text: string): string {
+  return String(text || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** The reference as lines for forced alignment: synced LRC (with times) first, then plain sheets. */
+export function forceAlignReferences(ref: DeepReference | null | undefined): RefLyricLine[][] {
+  const out: RefLyricLine[][] = [];
+  if (ref?.lrclib?.syncedLyrics) {
+    const ls = parseSyncedLrc(ref.lrclib.syncedLyrics)
+      .map((e) => ({ text: stripAdlibs(e.text), time: e.time }))
+      .filter((e) => e.text);
+    if (ls.length) out.push(ls);
+  }
+  for (const t of [ref?.lrclib?.plainLyrics, ref?.referenceText]) {
+    if (!t) continue;
+    const ls = referenceLines(t)
+      .map((text) => ({ text: stripAdlibs(text) }))
+      .filter((l) => l.text);
+    if (ls.length) out.push(ls);
+  }
+  return out;
 }
 
 type Tok = { text: string; line: number };
@@ -498,29 +540,158 @@ function snapWeakWords<T extends ImproveLine>(lines: T[], weak: boolean[], onset
 /* Deep sync                                                                                   */
 /* ------------------------------------------------------------------------------------------ */
 
+/**
+ * How well timed lines agree with what the timing models heard (0..1, F1): a shown word counts
+ * when some model heard a sound-alike word within `tolSec` of its start, a heard word (one two
+ * models agree on, or any when one model listened) counts when a shown word sits on it. Wrong words
+ * and words at the wrong time both lower it; it needs no ground truth.
+ */
+export function heardAgreement(lines: ImproveLine[], cands: SyncCandidate[], tolSec = 0.35): number {
+  const shown = flattenWords(lines);
+  const heard = cands.filter((c) => c.words?.length).map((c) => cleanCandidateWords(c.words));
+  if (!shown.length || !heard.length) return 0;
+  const near = (w: { text: string; start: number }, list: Array<{ text: string; start: number }>) => list.some((x) => Math.abs(x.start - w.start) <= tolSec && tokenMatch(x.text, w.text) >= 0.7);
+  const precision = shown.filter((w) => heard.some((h) => near(w, h))).length / shown.length;
+  // the heard words: those a second model confirms (all of them with one model)
+  const all = heard.flat();
+  const confirmed = heard.length >= 2 ? heard[0].filter((w) => heard.slice(1).some((h) => near(w, h))) : heard[0];
+  const ref = confirmed.length ? confirmed : all;
+  const recall = ref.filter((w) => near(w, shown)).length / ref.length;
+  return precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+}
+
+/** Lines of `want` none of whose words-in-order show up in `have` (half the line's words, in order). */
+export function linesMissingFrom(want: ImproveLine[], have: ImproveLine[]): number {
+  const flat = flattenWords(have).map((w) => normToken(w.text));
+  let missing = 0;
+  let from = 0;
+  for (const l of want) {
+    const toks = tokenizeLine(l.text).map(normToken).filter(Boolean);
+    if (!toks.length) continue;
+    // greedy in-order match from where the previous line was found
+    let k = from;
+    let hit = 0;
+    let firstHit = -1;
+    for (const t of toks) {
+      let q = k;
+      while (q < flat.length && q < k + 6 && flat[q] !== t) q++;
+      if (q < flat.length && flat[q] === t) {
+        hit++;
+        if (firstHit < 0) firstHit = q;
+        k = q + 1;
+      }
+    }
+    if (hit >= Math.ceil(toks.length / 2)) from = k;
+    else missing++;
+  }
+  return missing;
+}
+
+/** Forced alignment must agree with the models clearly better than the lyric check to replace it. */
+export const FORCED_MARGIN = 0.03;
+
 export function deepSyncLines<T extends ImproveLine>(input: DeepSyncInput<T>): { lines: Array<T | ImproveLine>; report: DeepSyncReport } {
   const dur = Math.max(0.1, input.durationSec);
   const cands = input.candidates.filter((c) => c && Array.isArray(c.words) && c.words.length > 0);
   const fix = input.fixWords ?? Boolean(input.reference);
-  const checked = fix ? lyricCheck(input.lines, cands, dur, input.reference) : { lines: input.lines as Array<T | ImproveLine>, report: lyricCheck([], [], dur, null).report };
-  const timed = improveSyncLines(checked.lines as ImproveLine[], cands, { durationSec: dur });
-  let lines = timed.lines as Array<T | ImproveLine>;
-  let snapped = 0;
+  const noCheck = lyricCheck([], [], dur, null).report;
+  const locked = input.lines.some((l) => l.locked);
+  // No timing source answered: keep the words, re-lay lines whose words flash by on the voice.
+  if (!cands.length) {
+    const r = relaxRushedOnVoice(input.lines, input.analysis, dur);
+    return { lines: r.lines, report: { lyricCheck: noCheck, timing: improveSyncLines(r.lines as ImproveLine[], [], { durationSec: dur }).report, snapped: 0, relaxed: r.relaxed } };
+  }
   const sources = new Set(cands.map((c) => c.source));
-  if (input.onsets && input.onsets.length && sources.size >= 2) {
+  const snap = (timed: ReturnType<typeof improveSyncLines>, ls: Array<T | ImproveLine>) => {
+    if (!(input.onsets && input.onsets.length && sources.size >= 2)) return { lines: ls, snapped: 0 };
     // only words fewer than two sources confirmed: what the sources agree on is never moved
     const weak = timed.consensus.map((c) => !(c.agree >= 2 && c.confidence >= 0.75));
-    const r = snapWeakWords(lines as ImproveLine[], weak, input.onsets, dur);
-    lines = r.lines;
-    snapped = r.snapped;
+    return snapWeakWords(ls as ImproveLine[], weak, input.onsets, dur);
+  };
+
+  // A. Lyric check against the official words (when there are any), else lines no model heard
+  //    replaced by what they heard there; then the per-word vote.
+  const checked = fix ? lyricCheck(input.lines, cands, dur, input.reference) : { lines: input.lines as Array<T | ImproveLine>, report: noCheck };
+  let checkedLines = checked.lines;
+  let textRepair: TextRepairReport | undefined;
+  // (not when the official lyrics confirm the current words)
+  if ((input.repairText ?? input.fixWords ?? true) && !checked.report.applied && checked.report.reason !== 'already as sung') {
+    const rep = repairTextFromTranscripts(checkedLines as ImproveLine[], cands, dur);
+    textRepair = rep.report;
+    if (rep.report.applied) checkedLines = rep.lines;
   }
-  return { lines, report: { lyricCheck: checked.report, timing: timed.report, snapped } };
+  const timedA = improveSyncLines(checkedLines as ImproveLine[], cands, { durationSec: dur });
+  const a = snap(timedA, timedA.lines as Array<T | ImproveLine>);
+  const reportA: DeepSyncReport = { lyricCheck: checked.report, timing: timedA.report, snapped: a.snapped, ...(textRepair ? { textRepair } : {}) };
+
+  // B. The official lyrics forced-aligned onto the heard words (synced LRC keeps its line times),
+  //    the vote only fine-tuning. Kept when the models agree with it clearly better than with A.
+  let forced: ForceAlignReport | undefined;
+  if (fix && !locked && input.reference) {
+    for (const ref of forceAlignReferences(input.reference)) {
+      const r = forceAlignLyrics(ref, cands, dur);
+      if (!r) continue;
+      if (!forced || r.report.applied) forced = r.report;
+      if (!r.report.applied || !r.lines.length) continue;
+      const timedB = improveSyncLines(r.lines, cands, { durationSec: dur });
+      const linesB = keepNear(r.lines, timedB.lines, FORCED_HOLD_SEC, dur);
+      const scoreA = heardAgreement(a.lines as ImproveLine[], cands);
+      const scoreB = heardAgreement(linesB, cands);
+      // human line times (synced LRC located on the heard words) win unless the lyric check
+      // clearly agrees better; a plain sheet must clearly beat the lyric check
+      // Synced lyrics located on the heard words (human line times) also win when the lyric check
+      // could not run or left out sung lines they have; otherwise B must clearly agree better.
+      const synced = r.report.reference === 'synced' && (r.report.inliers ?? 0) >= 3;
+      const missing = linesMissingFrom(r.lines, a.lines as ImproveLine[]);
+      const preferB = synced && (!checked.report.applied || missing > 0) && scoreB >= scoreA - FORCED_MARGIN;
+      forced = { ...r.report, applied: preferB || scoreB > scoreA + FORCED_MARGIN };
+      if (!forced.applied) {
+        forced.reason = `the lyric check agrees as well with the heard words (${Math.round(scoreA * 100)}% vs ${Math.round(scoreB * 100)}%)`;
+        break;
+      }
+      return { lines: linesB, report: { lyricCheck: noCheck, timing: timedB.report, snapped: 0, forced } };
+    }
+  }
+  return { lines: a.lines, report: { ...reportA, ...(forced ? { forced } : {}) } };
+}
+
+/**
+ * After forced alignment the vote may only fine-tune: a word the vote moved further than `maxSec`
+ * from its aligned time goes back (the aligned time came from a heard word or the synced line time;
+ * a far move is a vote matched onto the wrong word). Words stay ordered.
+ */
+export const FORCED_HOLD_SEC = 0.25;
+
+function keepNear(aligned: ImproveLine[], voted: ImproveLine[], maxSec: number, durationSec: number): ImproveLine[] {
+  let prev = -Infinity;
+  const out = voted.map((l, li) => {
+    const a = aligned[li];
+    if (!a || a.words.length !== l.words.length) return l;
+    const words = l.words.map((w, k) => {
+      const t = Math.abs(w.start - a.words[k].start) > maxSec ? a.words[k] : w;
+      let s = Math.max(t.start, prev + 0.01);
+      s = Math.min(s, durationSec - 0.06);
+      prev = s;
+      return { ...w, start: s, end: t.end };
+    });
+    for (let k = 0; k < words.length; k++) {
+      const next = k + 1 < words.length ? words[k + 1].start : Infinity;
+      words[k] = { ...words[k], end: Math.max(words[k].start + 0.06, k + 1 < words.length ? next : Math.min(words[k].end, durationSec)) };
+    }
+    return { ...l, words, start: words[0]?.start ?? l.start, end: Math.max(words[words.length - 1]?.end ?? l.end, Math.min(l.end, durationSec)) };
+  });
+  // lines never overlap
+  for (let i = 0; i + 1 < out.length; i++) if (out[i].end > out[i + 1].start) out[i] = { ...out[i], end: Math.max(out[i].words[out[i].words.length - 1]?.start + 0.06, out[i + 1].start) };
+  return out;
 }
 
 /** Plain-English one-liner for the toast. */
 export function describeDeepSync(r: DeepSyncReport): string {
   const parts: string[] = [];
   const lc = r.lyricCheck;
+  if (r.forced?.applied) parts.push(r.forced.reference === 'synced' ? 'lines placed on the official synced lyrics and the heard words' : 'official lyrics placed on the heard words');
+  if (r.textRepair?.applied) parts.push(`${r.textRepair.linesReplaced + r.textRepair.linesAdded} unheard line${r.textRepair.linesReplaced + r.textRepair.linesAdded === 1 ? '' : 's'} replaced by what was sung`);
+  if (r.relaxed) parts.push(`${r.relaxed} rushed line${r.relaxed === 1 ? '' : 's'} spread over the singing`);
   if (lc.applied) {
     const bits = [
       lc.wordsRespelled ? `${lc.wordsRespelled} respelled` : '',

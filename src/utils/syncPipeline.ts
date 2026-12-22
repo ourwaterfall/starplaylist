@@ -12,6 +12,7 @@ import { normalizeLyricLines } from './lyrics';
 import { applyLrcAnchors, fitLrcToClip, impliedLrcScale, lineSimilarity, lineStartMatch, parseSyncedLrc, relaxRushedLines, repairAlignedLines, type LrcEntry, type LrcFit, type RepairReport, type SyncLine } from './syncCore';
 import { reconcileWithReference, refLinesFromLrc, refLinesFromPlain, type RefLine, type ReconcileReport } from './lyricReconcile';
 import { applyRevealLead, refineLinesWithAudio, type VocalAnalysis } from './audioRefine';
+import { relaxRushedOnVoice } from './lyricAlign';
 
 export interface LrclibPayload {
   syncedLyrics?: string | null;
@@ -196,6 +197,9 @@ export function finalizeSyncedLines(params: {
 
   // words fired off faster than anyone sings, then a long wait: spread them over the free time
   lines = relaxRushedLines(lines, dur);
+  // still flashing by (no room in the line's own time): re-lay those lines on the voiced audio
+  // between their neighbours, so an intro / opening never "speeds up" (Dec 2026)
+  if (params.analysis) lines = relaxRushedOnVoice(lines, params.analysis, dur).lines;
 
   const lead = params.revealLeadMs ?? 0;
   if (lead) lines = applyRevealLead(lines, lead, dur);
