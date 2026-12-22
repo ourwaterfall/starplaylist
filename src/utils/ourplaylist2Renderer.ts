@@ -26,7 +26,8 @@ import {
   buildOp2Plan,
   op2Colors,
   op2EndFade,
-  op2ToneDip,
+  op2Dip,
+  op2StrobeSwapped,
   op2DipColor,
   op2DipFactors,
   op2Hash,
@@ -287,11 +288,13 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const plan = ourplaylist2Plan(input.lyrics, s, dur, { mode: fs.mode, sym: finisherText(fs), keepMark: fs.keepMark === true });
   const u = op2Unit(W, H);
   const k = u / 720;
-  // v8: three tones (dark / light / mid), text in the family's other end; the whole frame dips
-  // toward the mid tone on the flicker (the references dim background, text and star together)
-  const tone = op2ToneAt(plan, t, s.startDark, s.toneCycle);
-  const light = tone !== 'dark';
-  const dipF = op2DipFactors(col, op2ToneDip(tone, t, s.flicker));
+  // v10: exactly two colours that invert - light text on the dark screens, dark text on the light
+  // ones. A swap-mode strobe flash inverts them; the flicker (off by default) only dims them.
+  const swapped = s.blackOn && op2StrobeSwapped(plan, t, s);
+  const tone = op2ToneAt(plan, t, s.startDark, swapped);
+  // the watermark's jump follows the screen, not the strobe flashes (it would hop on every flash)
+  const light = op2ToneAt(plan, t, s.startDark) === 'light';
+  const dipF = op2DipFactors(op2Dip(t, s.flicker));
   const toned = op2ToneColors(col, tone);
 
   ctx.save();
@@ -327,13 +330,14 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   }
   if (line) drawLine(ctx, W, H, u, k, t, line, s, style, ink, light, keepOff);
 
-  // the star in the text colour, solid (references: light on the dark frames, dark on the light / mid ones)
+  // the star in the text colour, solid (light on the dark screens, dark on the light ones)
   if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : ink);
   if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid);
   if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
 
-  // dark strobe (bursts on new lines / big words, or continuous): flashing dark over everything
-  const black = op2BlackAlpha(plan, t, s);
+  // dim-mode strobe (bursts on new lines / big words, or continuous): flashing dark over everything
+  // (swap mode inverted the two colours above instead)
+  const black = s.blackMode === 'dim' ? op2BlackAlpha(plan, t, s) : 0;
   if (black > 0.003) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = black;
@@ -342,11 +346,12 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
     ctx.globalAlpha = 1;
   }
 
+  // v10: the end fades into the pair's dark colour (no black: only the two colours)
   const fade = op2EndFade(t, dur, s.endFade);
   if (fade < 1) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1 - fade;
-    ctx.fillStyle = '#000';
+    ctx.fillStyle = col.bgDark;
     ctx.fillRect(0, 0, W, H);
   }
   ctx.restore();

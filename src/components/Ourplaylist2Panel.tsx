@@ -6,7 +6,7 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import { OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpFillStyle, type OpUnfilled } from '../utils/ourplaylistShared';
 import { BigFontPicker, DecoControls, LineFontPicker, SYMBOL_THICKNESS_HINT, SpinSlider, SwatchRow, SymbolPaintSeg, SymbolPicker, symbolHasPoints } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
@@ -25,30 +25,27 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
   const s = ourplaylist2Settings(style);
   const set = (patch: Partial<Ourplaylist2Settings>) => onUpdateStyle({ ourplaylist2: { ...s, ...patch } });
   const cur = op2Colors(s);
+  // own colours: still exactly two (the text on each is the other one)
   const setColour = (patch: Partial<Ourplaylist2Settings>) => set({ ...cur, ...patch, palette: 'custom' });
   return (
     <div data-testid="ourplaylist2-section" className="contents">
       <PSection group="colours" testId="op2-colours">
         <PaletteGrid
           label="ourplaylist v2 palette"
-          items={[...OP2_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.bgDark, b: p.bgLight, c: p.bgMid })), { id: 'custom', label: 'Custom', a: cur.bgDark, b: cur.bgLight, c: cur.bgMid }]}
+          items={[...OP2_PALETTES.map((p) => ({ id: p.id, label: p.label, a: p.bgDark, b: p.bgLight })), { id: 'custom', label: 'Custom', a: cur.bgDark, b: cur.bgLight }]}
           value={s.palette}
           onPick={(id) => set({ palette: id })}
         />
         <div className="grid grid-cols-2 gap-3">
-          <PColor label="Dark background" value={cur.bgDark} onChange={(v) => setColour({ bgDark: v })} />
-          <PColor label="Light background" value={cur.bgLight} onChange={(v) => setColour({ bgLight: v })} />
-          <PColor label="Text on dark" value={cur.textOnDark} onChange={(v) => setColour({ textOnDark: v })} />
-          <PColor label="Text on light" value={cur.textOnLight} onChange={(v) => setColour({ textOnLight: v })} />
-          <PColor label="Mid background" value={cur.bgMid} onChange={(v) => setColour({ bgMid: v })} />
-          <PColor label="Text on mid" value={cur.textOnMid} onChange={(v) => setColour({ textOnMid: v })} />
+          <PColor label="Dark colour" value={cur.bgDark} onChange={(v) => setColour({ bgDark: v })} />
+          <PColor label="Light colour" value={cur.bgLight} onChange={(v) => setColour({ bgLight: v })} />
         </div>
-        <PToggle label="Mid tone in the swaps (dark → light → dark → mid)" checked={s.toneCycle} onChange={(v) => set({ toneCycle: v })} />
+        <p className={panelHint}>Two colours that invert: light text on the dark colour, then dark text on the light colour. The symbols and the watermark take the text colour.</p>
         <PToggle label="Swap colours on every word / syllable" checked={s.flipOnWords} onChange={(v) => set({ flipOnWords: v })} />
         <PAdvanced>
           <div className="grid grid-cols-2 gap-3">
             <PSlider label="Beat swaps every" value={s.idleFlipSec} min={0} max={3} step={0.05} digits={2} unit=" s" onChange={(v) => set({ idleFlipSec: v })} />
-            <PSlider label="Flicker to the mid tone" value={s.flicker} min={0} max={300} unit="%" onChange={(v) => set({ flicker: v })} />
+            <PSlider label="Flicker (dims both colours)" value={s.flicker} min={0} max={300} unit="%" onChange={(v) => set({ flicker: v })} />
           </div>
         </PAdvanced>
         <PToggle label="First word on the dark colour" checked={s.startDark} onChange={(v) => set({ startDark: v })} />
@@ -190,11 +187,21 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         </PToggle>
       </PSection>
 
-      <PSection group="effects" title="Dark strobe" order={24} testId="op2-black">
-        <PToggle label="Dark strobe" checked={s.blackOn} onChange={(v) => set({ blackOn: v })}>
+      <PSection group="effects" title="Strobe" order={24} testId="op2-black">
+        <PToggle label="Strobe" checked={s.blackOn} onChange={(v) => set({ blackOn: v })}>
+          <span className="text-[11px] text-[var(--text-muted)]">Each flash</span>
+          <PSeg<Op2StrobeMode>
+            label="Each strobe flash"
+            value={s.blackMode}
+            options={[
+              ['swap', 'Swaps the two colours'],
+              ['dim', 'Dims'],
+            ]}
+            onChange={(v) => set({ blackMode: v })}
+          />
           <span className="text-[11px] text-[var(--text-muted)]">Strobe on</span>
           <PSeg<Op2BlackWhere>
-            label="Dark strobe on"
+            label="Strobe on"
             value={s.blackWhere}
             options={[
               ['lines', 'New lines'],
@@ -206,13 +213,13 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           />
           <div className="grid grid-cols-2 gap-3">
             <PSlider label="Speed" value={s.blackRate} min={OP2_STROBE_RATE_MIN} max={OP2_STROBE_RATE_MAX} unit=" /s" onChange={(v) => set({ blackRate: v })} />
-            <PSlider label="Intensity" value={s.blackIntensity} min={0} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />
+            {s.blackMode === 'dim' && <PSlider label="Intensity" value={s.blackIntensity} min={0} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />}
             {s.blackWhere !== 'continuous' && (
               <PSlider label="Burst length" value={s.blackMs} min={OP2_STROBE_BURST_MIN} max={OP2_STROBE_BURST_MAX} step={10} unit=" ms" onChange={(v) => set({ blackMs: v })} />
             )}
           </div>
           <p className={panelHint}>
-            The frame flashes dark and light, Speed times a second, at Intensity darkness ({s.blackWhere === 'continuous'
+            {s.blackMode === 'swap' ? 'The two colours swap and swap back' : 'The frame flashes dark and back, at Intensity darkness,'} Speed times a second ({s.blackWhere === 'continuous'
               ? 'the whole time lyrics are on screen'
               : `a ${(s.blackMs / 1000).toFixed(2)} s burst ≈ ${Math.max(1, Math.round((s.blackMs / 1000) * s.blackRate))} flashes as each ${s.blackWhere === 'big' ? 'big word' : s.blackWhere === 'both' ? 'new line or big word' : 'new line'} lands`}).
             Same in the preview and the export; a 30 fps export shows at most 15 flashes a second.
@@ -261,7 +268,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
         </div>
         <p className={panelHint}>Worn print 0 % = clean letters (default). The reference had specks and scratches at 100 %.</p>
-        <PToggle label="Fade to black at the end" checked={s.endFade} onChange={(v) => set({ endFade: v })} />
+        <PToggle label="Fade out at the end (into the dark colour)" checked={s.endFade} onChange={(v) => set({ endFade: v })} />
         <div className="flex items-center justify-between gap-2">
           <span className={panelHint}>Worn-print pattern</span>
           <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>

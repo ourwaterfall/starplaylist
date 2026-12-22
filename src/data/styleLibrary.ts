@@ -184,7 +184,7 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         id: 'ourplaylist-v2',
         version: 'v2',
         description:
-          'A flat purple / navy background that swaps on every word and on the beat, condensed lines in the other colour, short lines as one huge word at a time that fills in as it is sung, sparkles in the corners, a small spinning star and a "- handle -" watermark that jumps under the line.',
+          'Two colours that invert on every word and on the beat (default Ink Navy / Parchment Cream): light lines on the dark colour, dark lines on the light one, short lines as one huge word at a time that fills in as it is sung, sparkles in the corners, a small spinning star and a "- handle -" watermark that jumps under the line.',
         tags: ['colour swap', 'big words', 'word by word', 'star'],
       },
     ],
