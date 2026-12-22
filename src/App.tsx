@@ -3667,6 +3667,30 @@ export default function App() {
     ro.observe(stage);
     return () => ro.disconnect();
   }, [phoneStudioOpen]);
+  // Phones: tapping Lyrics / Style / Track brings that panel into view. On a short screen (an embedded
+  // preview, a small phone) the preview, transport and timeline can fill the whole screen, which left
+  // the settings below the fold with only the tab bar showing.
+  const handleInspectorTabChange = useCallback(
+    (tab: LeftInspectorTab) => {
+      setInspectorTab(tab);
+      if (isDesktopLayout) return;
+      window.requestAnimationFrame(() => {
+        const scroller = phoneScrollRef.current;
+        const tabs = scroller?.querySelector('.inspector-tabs');
+        if (!scroller || !tabs) return;
+        const box = scroller.getBoundingClientRect();
+        const bar = tabs.getBoundingClientRect();
+        const stage = mobileStageRef.current;
+        const pinned = !!stage && window.getComputedStyle(stage).position === 'sticky';
+        const offset = pinned && stage ? stage.getBoundingClientRect().height : 0;
+        const delta = bar.top - box.top - offset;
+        if (delta > 1 && bar.bottom > box.top + box.height * 0.6) {
+          scroller.scrollTo({ top: scroller.scrollTop + delta, behavior: 'smooth' });
+        }
+      });
+    },
+    [isDesktopLayout]
+  );
   const currentThemeMeta = THEMES.find((t) => t.id === preferences.theme) || THEMES[0];
 
   // Studio pieces shared by the desktop (side-by-side) and phone (stacked) layouts.
@@ -3674,7 +3698,7 @@ export default function App() {
     activeProject ? (
       <LyricsInspector
         activeTab={inspectorTab}
-        onTabChange={setInspectorTab}
+        onTabChange={handleInspectorTabChange}
         project={activeProject}
         activeLineId={activeLineId}
         getCurrentTime={getCurrentTime}
