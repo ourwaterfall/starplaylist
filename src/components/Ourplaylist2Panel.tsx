@@ -8,7 +8,7 @@ import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpFillStyle, type OpUnfilled } from '../utils/ourplaylistShared';
-import { BigFontPicker, DecoControls, LineFontPicker, SpinSlider, SwatchRow, SymbolPicker } from './ourplaylistControls';
+import { BigFontPicker, DecoControls, LineFontPicker, SYMBOL_THICKNESS_HINT, SpinSlider, SwatchRow, SymbolPaintSeg, SymbolPicker, symbolHasPoints } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
@@ -226,13 +226,31 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
 
       <PSection group="effects" title="Bottom symbol" order={30} testId="op2-star">
         <PToggle label="Show the bottom symbol" checked={s.symbol} onChange={(v) => set({ symbol: v })}>
-          <SymbolPicker label="Bottom symbol" value={s.symbolShape} points={s.symbolPoints} onChange={(v) => set({ symbolShape: v })} />
+          <SymbolPicker label="Bottom symbol" value={s.symbolShape} points={s.symbolPoints} weight={s.symbolWeight / 100} mode={s.symbolFill} onChange={(v) => set({ symbolShape: v })} />
+          <SymbolPaintSeg label="Bottom symbol paint" value={s.symbolFill} onChange={(v) => set({ symbolFill: v })} />
           <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Thickness" value={s.symbolWeight} min={0} max={100} unit="%" onChange={(v) => set({ symbolWeight: v })} />
             <PSlider label="Size" value={s.symbolSize} min={30} max={OP_SYMBOL_MAX_SIZE} step={5} unit="%" onChange={(v) => set({ symbolSize: v })} />
+            <PSlider label="Opacity" value={s.symbolOpacity} min={5} max={100} unit="%" onChange={(v) => set({ symbolOpacity: v })} />
+            {s.symbolFill === 'both' && <PSlider label="Fill opacity" value={s.symbolFillOpacity} min={0} max={100} unit="%" onChange={(v) => set({ symbolFillOpacity: v })} />}
+            {symbolHasPoints(s.symbolShape) && <PSlider label="Points" value={s.symbolPoints} min={4} max={12} onChange={(v) => set({ symbolPoints: v })} />}
+            <PSlider label="Glow" value={s.symbolGlow} min={0} max={100} unit="%" onChange={(v) => set({ symbolGlow: v })} />
+            <PSlider label="Rotation" value={s.symbolRotate} min={-180} max={180} unit="°" onChange={(v) => set({ symbolRotate: v })} />
             <PSlider label="Distance below" value={s.symbolDistance} min={30} max={150} unit="%" onChange={(v) => set({ symbolDistance: v })} />
+            <PSlider label="Sideways" value={s.symbolOffsetX} min={-45} max={45} step={0.5} unit="%" onChange={(v) => set({ symbolOffsetX: v })} />
           </div>
-          {s.symbolShape === 'star-n' && <PSlider label="Points" value={s.symbolPoints} min={4} max={12} onChange={(v) => set({ symbolPoints: v })} />}
+          <p className={panelHint}>{SYMBOL_THICKNESS_HINT}</p>
           <SpinSlider label="Spin" value={s.symbolSpin} onChange={(v) => set({ symbolSpin: v })} hint="Right = clockwise, left = the other way; the middle of the track is very slow, ⏸ stops it." />
+          <PSeg<OpColorMode>
+            label="Bottom symbol colour"
+            value={s.symbolColorMode}
+            options={[
+              ['ink', 'Text colour'],
+              ['custom', 'Own colour'],
+            ]}
+            onChange={(v) => set({ symbolColorMode: v })}
+          />
+          {s.symbolColorMode === 'custom' && <PColor label="Bottom symbol colour" value={s.symbolColor} onChange={(v) => set({ symbolColor: v })} />}
           <p className={panelHint}>Reference: the 7-point star. Up to 800 %; a big symbol moves up so it always stays inside the frame.</p>
         </PToggle>
       </PSection>

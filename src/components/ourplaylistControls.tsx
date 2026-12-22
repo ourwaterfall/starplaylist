@@ -5,8 +5,8 @@
 import React, { useEffect, useRef } from 'react';
 import { Pause, Upload } from 'lucide-react';
 import type { UserFont } from '../utils/fontStore';
-import { OP_BIG_FONTS, OP_BIG_FONT_USER, OP_DECO_PEEK_INSET_MAX, OP_SYMBOL_MAX_SIZE, type OpDecoMode, type OpDecoPair, type OpDecoPlacement, type OpDecoSettings, type OpDecoSwitchOn, type OpColorMode } from '../utils/ourplaylistShared';
-import { OP_SYMBOLS, drawOpSymbol } from '../utils/opSymbols';
+import { OP_BIG_FONTS, OP_BIG_FONT_USER, OP_DECO_OFFSET_MAX, OP_DECO_PEEK_INSET_MAX, OP_SYMBOL_MAX_SIZE, type OpDecoMode, type OpDecoPair, type OpDecoPlacement, type OpDecoSettings, type OpDecoSwitchOn, type OpColorMode } from '../utils/ourplaylistShared';
+import { OP_SYMBOLS, drawOpSymbol, opSymbolInfo, type OpSymbolPaintMode } from '../utils/opSymbols';
 import { PColor, PSeg, PSlider, PToggle, panelBtn, panelHint } from './styleControls';
 
 const selectCls =
@@ -107,7 +107,7 @@ export function LineFontPicker<T extends string>(p: { value: T; coolvetica: T; o
 }
 
 /** One symbol drawn small on a canvas (picker tiles). */
-function SymbolTile(p: { id: string; points?: number }) {
+function SymbolTile(p: { id: string; points?: number; weight?: number; mode?: OpSymbolPaintMode }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     const cv = ref.current;
@@ -120,13 +120,13 @@ function SymbolTile(p: { id: string; points?: number }) {
     c.setTransform(dpr, 0, 0, dpr, px / 2 * dpr, px / 2 * dpr);
     c.clearRect(-px, -px, px * 2, px * 2);
     const ink = getComputedStyle(cv).color || '#ddd';
-    drawOpSymbol(c, p.id, px * 0.4, { color: ink, points: p.points ?? 7 });
-  }, [p.id, p.points]);
+    drawOpSymbol(c, p.id, px * 0.4, { color: ink, points: p.points ?? 7, weight: p.weight, mode: p.mode });
+  }, [p.id, p.points, p.weight, p.mode]);
   return <canvas ref={ref} aria-hidden="true" className="w-7 h-7 text-[var(--text-primary)]" />;
 }
 
 /** Grid of every symbol (30+), each drawn as it renders; the chosen one is highlighted. */
-export function SymbolPicker(p: { label: string; value: string; onChange: (v: string) => void; points?: number; exclude?: string[] }) {
+export function SymbolPicker(p: { label: string; value: string; onChange: (v: string) => void; points?: number; exclude?: string[]; weight?: number; mode?: OpSymbolPaintMode }) {
   const items = OP_SYMBOLS.filter((x) => !(p.exclude ?? []).includes(x.id));
   const cur = OP_SYMBOLS.find((x) => x.id === p.value);
   return (
@@ -149,13 +149,36 @@ export function SymbolPicker(p: { label: string; value: string; onChange: (v: st
               p.value === x.id ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-[var(--border-subtle)] bg-[var(--bg-input)] hover:border-[var(--border-strong)]'
             }`}
           >
-            <SymbolTile id={x.id} points={p.points} />
+            <SymbolTile id={x.id} points={p.points} weight={p.weight} mode={p.mode} />
           </button>
         ))}
       </div>
     </div>
   );
 }
+
+/** Filled / outline / both. */
+export function SymbolPaintSeg(p: { label: string; value: OpSymbolPaintMode; onChange: (v: OpSymbolPaintMode) => void }) {
+  return (
+    <PSeg<OpSymbolPaintMode>
+      label={p.label}
+      value={p.value}
+      options={[
+        ['fill', 'Filled'],
+        ['outline', 'Outline'],
+        ['both', 'Both'],
+      ]}
+      onChange={p.onChange}
+    />
+  );
+}
+
+/** True when the symbol takes the Points setting. */
+export function symbolHasPoints(id: string): boolean {
+  return opSymbolInfo(id)?.points === true;
+}
+
+export const SYMBOL_THICKNESS_HINT = 'Thickness: 0 % = hairline. It sets the pen of outlines and line symbols, and how slim the arms of filled stars, sparkles and bursts are.';
 
 /** Spin slider position (-100..100) <-> speed (°/s): squared, so the slow speeds get most of the track. */
 export const SPIN_MAX = 360;
@@ -210,7 +233,17 @@ export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDeco
   const swappable = s.decoPair !== 'all' && s.decoPair !== 'sides';
   return (
     <PToggle label="Side & corner symbols" checked={s.decoOn} onChange={(v) => set({ decoOn: v })}>
-      <SymbolPicker label="Side symbol" value={s.decoShape} onChange={(v) => set({ decoShape: v })} />
+      <SymbolPicker label="Side symbol" value={s.decoShape} points={s.decoPoints} weight={s.decoWeight / 100} mode={s.decoFill} onChange={(v) => set({ decoShape: v })} />
+      <SymbolPaintSeg label="Side symbol paint" value={s.decoFill} onChange={(v) => set({ decoFill: v })} />
+      <div className="grid grid-cols-2 gap-3">
+        <PSlider label="Thickness" value={s.decoWeight} min={0} max={100} unit="%" onChange={(v) => set({ decoWeight: v })} />
+        <PSlider label="Opacity" value={s.decoOpacity} min={5} max={100} unit="%" onChange={(v) => set({ decoOpacity: v })} />
+        {s.decoFill === 'both' && <PSlider label="Fill opacity" value={s.decoFillOpacity} min={0} max={100} unit="%" onChange={(v) => set({ decoFillOpacity: v })} />}
+        {symbolHasPoints(s.decoShape) && <PSlider label="Points" value={s.decoPoints} min={3} max={12} onChange={(v) => set({ decoPoints: v })} />}
+        <PSlider label="Glow" value={s.decoGlow} min={0} max={100} unit="%" onChange={(v) => set({ decoGlow: v })} />
+        <PSlider label="Rotation" value={s.decoRotate} min={-180} max={180} unit="°" onChange={(v) => set({ decoRotate: v })} />
+      </div>
+      <p className={panelHint}>{SYMBOL_THICKNESS_HINT}</p>
       <span className="text-[11px] text-[var(--text-muted)]">Where</span>
       <PSeg<OpDecoPair>
         label="Symbol corners"
@@ -264,7 +297,10 @@ export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDeco
         <PSlider label="Size" value={s.decoSize} min={30} max={OP_SYMBOL_MAX_SIZE} step={5} unit="%" onChange={(v) => set({ decoSize: v })} />
         {s.decoPlacement === 'inset' && <PSlider label="From the edge" value={s.decoInset} min={3} max={30} unit="%" onChange={(v) => set({ decoInset: v })} />}
         {s.decoPlacement === 'peek' && <PSlider label="Centre in from the corner" value={s.decoPeek} min={0} max={OP_DECO_PEEK_INSET_MAX} step={0.5} unit="%" onChange={(v) => set({ decoPeek: v })} />}
+        <PSlider label="Nudge sideways" value={s.decoOffsetX} min={-OP_DECO_OFFSET_MAX} max={OP_DECO_OFFSET_MAX} step={0.5} unit="%" onChange={(v) => set({ decoOffsetX: v })} />
+        <PSlider label="Nudge up / down" value={s.decoOffsetY} min={-OP_DECO_OFFSET_MAX} max={OP_DECO_OFFSET_MAX} step={0.5} unit="%" onChange={(v) => set({ decoOffsetY: v })} />
       </div>
+      <p className={panelHint}>Nudge: + moves each symbol toward the middle of the frame, − toward its edge.</p>
       <SpinSlider
         label="Spin"
         value={s.decoSpin}

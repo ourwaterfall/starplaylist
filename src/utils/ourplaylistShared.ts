@@ -6,7 +6,7 @@
  *  - The word fill-in of a big word (the part already sung is filled, the rest outlined / dim).
  */
 
-import { sanitizeSymbol } from './opSymbols';
+import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 
 // ---- Big-word fonts --------------------------------------------------------------------------------
 
@@ -160,6 +160,23 @@ export interface OpDecoSettings {
   decoMirror: boolean;
   decoColorMode: OpColorMode;
   decoColor: string;
+  /** Thickness, 0-100 %: pen width of outlines / lines (0 = hairline) and arm width of filled stars / bursts. */
+  decoWeight: number;
+  /** Filled, outline only, or both (a soft fill under the outline). */
+  decoFill: OpSymbolPaintMode;
+  /** Fill opacity in 'both' mode, %. */
+  decoFillOpacity: number;
+  /** Opacity of the whole symbol, %. */
+  decoOpacity: number;
+  /** Fixed rotation added to the spin, degrees. */
+  decoRotate: number;
+  /** Nudge toward the middle, % of the frame's short side (negative = toward / past the edge). */
+  decoOffsetX: number;
+  decoOffsetY: number;
+  /** Soft glow in the symbol colour, %. */
+  decoGlow: number;
+  /** Points of the rounded star ('star-n'). */
+  decoPoints: number;
 }
 
 export const OP_DECO_DEFAULTS: OpDecoSettings = {
@@ -176,6 +193,15 @@ export const OP_DECO_DEFAULTS: OpDecoSettings = {
   decoMirror: false,
   decoColorMode: 'ink',
   decoColor: '#FFFFFF',
+  decoWeight: 30,
+  decoFill: 'fill',
+  decoFillOpacity: 35,
+  decoOpacity: 100,
+  decoRotate: 0,
+  decoOffsetX: 0,
+  decoOffsetY: 0,
+  decoGlow: 0,
+  decoPoints: 7,
 };
 
 function num(v: unknown, lo: number, hi: number, d: number): number {
@@ -203,7 +229,28 @@ export function sanitizeDeco(r: Record<string, unknown>, D: OpDecoSettings = OP_
     decoMirror: typeof r.decoMirror === 'boolean' ? r.decoMirror : D.decoMirror,
     decoColorMode: pick(r.decoColorMode, ['ink', 'custom'] as const, D.decoColorMode),
     decoColor: hex(r.decoColor, D.decoColor),
+    decoWeight: num(r.decoWeight, 0, 100, D.decoWeight),
+    // a removed outline shape (star outline, heart outline) opens as its kept shape in outline mode
+    decoFill: pick(r.decoFill, OP_SYMBOL_PAINT_MODES, opSymbolWasOutline(r.decoShape) ? 'outline' : D.decoFill),
+    decoFillOpacity: num(r.decoFillOpacity, 0, 100, D.decoFillOpacity),
+    decoOpacity: num(r.decoOpacity, 5, 100, D.decoOpacity),
+    decoRotate: num(r.decoRotate, -180, 180, D.decoRotate),
+    decoOffsetX: num(r.decoOffsetX, -OP_DECO_OFFSET_MAX, OP_DECO_OFFSET_MAX, D.decoOffsetX),
+    decoOffsetY: num(r.decoOffsetY, -OP_DECO_OFFSET_MAX, OP_DECO_OFFSET_MAX, D.decoOffsetY),
+    decoGlow: num(r.decoGlow, 0, 100, D.decoGlow),
+    decoPoints: Math.round(num(r.decoPoints, 3, 12, D.decoPoints)),
   };
+}
+
+/** Largest nudge of a side / corner symbol, % of the short side. */
+export const OP_DECO_OFFSET_MAX = 25;
+
+/** Nudge of a side / corner symbol in px: positive X / Y move it toward the middle of the frame. */
+export function opDecoNudge(corner: OpCorner, offX: number, offY: number, W: number, H: number): [number, number] {
+  const short = Math.min(W, H) / 100;
+  const sx = opCornerIsLeft(corner) ? 1 : -1;
+  const sy = corner === 'ml' || corner === 'mr' ? 0 : corner === 'tl' || corner === 'tr' ? 1 : -1;
+  return [sx * offX * short, (sy === 0 ? -1 : sy) * offY * short];
 }
 
 /** Largest symbol size, % (the size sliders go this far; shapes are kept inside the frame). */

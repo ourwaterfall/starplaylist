@@ -28,8 +28,9 @@ import {
   sanitizeDeco,
   OP_DECO_SHAPES,
   opDecoSpin,
+  opDecoNudge,
 } from './ourplaylistShared';
-import { OP_SYMBOLS, SPIKE_BURST_LENGTHS, sanitizeSymbol, traceOpSymbol } from './opSymbols';
+import { OP_SYMBOLS, OP_SYMBOL_ALIASES, SPIKE_BURST_LENGTHS, SPIKE_BURST_RAYS, opSymbolPen, sanitizeSymbol, traceOpSymbol } from './opSymbols';
 import { wordChunks } from './wordChunks';
 import { OP2_DEFAULTS, OP2_VERSION, OP2_LINE_MAX_W, OP2_STAR_R, buildOp2Plan, op2StarRadius, op2Unit, op2WordGap, migrateOp2, op2DecoIndex, op2WordCount, ourplaylist2Settings, OP2_PALETTES } from './ourplaylist2Style';
 import { OURPLAYLIST_DEFAULTS, OUR_COLOUR_PRESETS, ourDecoIndex, ourplaylistSettings } from './ourplaylistStyle';
@@ -252,12 +253,12 @@ test('side symbols: sides / top / bottom pairs; mirror pair turns left one right
   assert.equal(opDecoSpin('tr', 1, 10, false).screenAngle, -opDecoSpin('tl', 1, 10, false).screenAngle);
 });
 
-test('symbol set: 25+ new symbols beside the original 8, all drawable, valid ids only', () => {
-  assert.ok(OP_SYMBOLS.length - OP_DECO_SHAPES.length - 1 >= 25, `${OP_SYMBOLS.length} symbols`);
+test('symbol set: a curated 20+ set incl. the original 8, all drawable at every weight, valid ids only', () => {
+  assert.ok(OP_SYMBOLS.length >= 20, `${OP_SYMBOLS.length} symbols`);
   assert.equal(new Set(OP_SYMBOLS.map((x) => x.id)).size, OP_SYMBOLS.length);
   for (const [id] of OP_DECO_SHAPES) assert.ok(OP_SYMBOLS.some((x) => x.id === id), id);
   // trace every symbol with a recording fake context: each paints something and stays near its radius
-  for (const sym of OP_SYMBOLS) {
+  for (const sym of OP_SYMBOLS) for (const wt of [0, 0.35, 1]) {
     const pts: Array<[number, number]> = [];
     let painted = 0;
     // current transform [a, b, c, d, e, f] with a save / restore stack
@@ -278,20 +279,27 @@ test('symbol set: 25+ new symbols beside the original 8, all drawable, valid ids
         if (k === 'moveTo' || k === 'lineTo') return rec;
         if (k === 'quadraticCurveTo') return (_a: number, _b: number, x: number, y: number) => rec(x, y);
         if (k === 'bezierCurveTo') return (_a: number, _b: number, _c: number, _d: number, x: number, y: number) => rec(x, y);
-        if (k === 'arc') return (x: number, y: number, rr: number) => (rec(x + rr, y), rec(x - rr, y));
+        if (k === 'arc')
+          return (x: number, y: number, rr: number, a0: number, a1: number, ccw?: boolean) => {
+            // sample the swept arc itself (a partial arc only reaches where it is drawn)
+            let sweep = a1 - a0;
+            if (!ccw && sweep < 0) sweep += Math.PI * 2;
+            if (ccw && sweep > 0) sweep -= Math.PI * 2;
+            for (let i = 0; i <= 24; i++) rec(x + Math.cos(a0 + (sweep * i) / 24) * rr, y + Math.sin(a0 + (sweep * i) / 24) * rr);
+          };
         if (k === 'ellipse') return (x: number, y: number, rx: number) => (rec(x + rx, y), rec(x - rx, y));
         if (k === 'rect') return (x: number, y: number, w: number, h: number) => (rec(x, y), rec(x + w, y + h));
         return () => undefined;
       },
     });
-    const paint = { fill: () => painted++, stroke: () => painted++, hole: () => undefined, holeLine: () => undefined };
-    assert.equal(traceOpSymbol(fake as never, sym.id, 10, paint, 7), true, sym.id);
+    const paint = { area: () => painted++, line: () => painted++ };
+    assert.equal(traceOpSymbol(fake as never, sym.id, 10, paint, 7, wt), true, sym.id);
     assert.ok(painted > 0, `${sym.id} paints`);
     for (const [px, py] of pts) assert.ok(Math.hypot(px, py) <= 13, `${sym.id} stays near its radius (${px.toFixed(1)}, ${py.toFixed(1)})`);
   }
   assert.equal(sanitizeSymbol('nope', 'star-n'), 'star-n');
   assert.equal(sanitizeSymbol('moon', 'star-n'), 'moon');
-  assert.equal(sanitizeDeco({ decoShape: 'butterfly' }).decoShape, 'butterfly');
+  assert.equal(sanitizeDeco({ decoShape: 'butterfly' }).decoShape, 'flower', 'removed symbol -> closest kept one');
 });
 
 test('v2 word gaps: natural spacing (the font space kept to 0.2 - 0.3 em), never spread like justified text', () => {
@@ -450,29 +458,88 @@ test('peek 2026-12-22 (the reference video): big bursts with the centre just ins
   assert.deepEqual(bleed, opDecoBleedPlace('tl', 1280, 720, 50, null));
 });
 
-test('spiky burst: thin long rays of uneven length, a small core, longest ray = r', () => {
+test('spiky burst: even rays alternating long / short, longest = r, the Thickness slider slims the rays', () => {
   assert.ok(OP_SYMBOLS.some((x) => x.id === 'spike-burst'));
   assert.equal(sanitizeSymbol('spike-burst', 'sparkle'), 'spike-burst');
   assert.equal(Math.max(...SPIKE_BURST_LENGTHS), 1);
-  assert.ok(Math.min(...SPIKE_BURST_LENGTHS) >= 0.6 && Math.min(...SPIKE_BURST_LENGTHS) < 0.8, 'uneven lengths');
-  assert.ok(SPIKE_BURST_LENGTHS.length >= 8 && SPIKE_BURST_LENGTHS.length <= 14);
-  const pts: Array<[number, number]> = [];
-  let fills = 0;
-  const fake = new Proxy({} as Record<string, unknown>, {
-    get(_t, k) {
-      if (k === 'moveTo' || k === 'lineTo') return (x: number, y: number) => pts.push([x, y]);
-      if (k === 'arc') return (x: number, y: number, rr: number) => pts.push([x + rr, y]);
-      return () => undefined;
-    },
-  });
-  const ok = traceOpSymbol(fake as never, 'spike-burst', 100, { fill: () => fills++, stroke: () => undefined, hole: () => undefined, holeLine: () => undefined });
-  assert.equal(ok, true);
-  assert.equal(fills, 2, 'rays + core');
-  const radii = pts.map(([x, y]) => Math.hypot(x, y));
-  assert.ok(Math.max(...radii) <= 100 + 1e-6 && Math.max(...radii) > 99);
-  // the valleys between rays sit close to the centre: thin rays
-  const valleys = radii.filter((q) => q < 30);
-  assert.ok(valleys.length >= SPIKE_BURST_LENGTHS.length && Math.max(...valleys) <= 15, 'thin rays from a small core');
+  const trace = (wt: number) => {
+    const pts: Array<[number, number]> = [];
+    let areas = 0;
+    const fake = new Proxy({} as Record<string, unknown>, {
+      get(_t, k) {
+        if (k === 'moveTo' || k === 'lineTo') return (x: number, y: number) => pts.push([x, y]);
+        return () => undefined;
+      },
+    });
+    assert.equal(traceOpSymbol(fake as never, 'spike-burst', 100, { area: () => areas++, line: () => undefined }, 7, wt), true);
+    assert.equal(areas, 1, 'one closed contour');
+    return pts.map(([x, y]) => Math.hypot(x, y));
+  };
+  const thin = trace(0);
+  const thick = trace(1);
+  assert.equal(thin.length, SPIKE_BURST_RAYS * 2);
+  assert.ok(Math.abs(Math.max(...thin) - 100) < 1e-6);
+  assert.ok(Math.max(...thin.filter((q) => q < 40)) < Math.min(...thick.filter((q) => q < 40)), 'thinner rays at 0 %');
+});
+
+test('symbol rebuild: removed symbols map to the closest kept one, keeping every other setting (v1 + v2, corners + bottom)', () => {
+  const kept = new Set(OP_SYMBOLS.map((x) => x.id));
+  for (const [old, a] of Object.entries(OP_SYMBOL_ALIASES)) {
+    assert.ok(!kept.has(old), `${old} is removed`);
+    assert.ok(kept.has(a.to), `${old} -> ${a.to} is kept`);
+    assert.equal(sanitizeSymbol(old, 'star-n'), a.to);
+  }
+  for (const id of ['sparkle-dots', 'moon-star', 'note', 'notes', 'eye', 'atom', 'planet', 'yinyang', 'spiral', 'maltese', 'shuriken', 'pinwheel', 'gem', 'crown', 'flame', 'smiley', 'triangle-eye', 'daisy', 'clover', 'butterfly', 'hearts', 'peace']) {
+    assert.ok(OP_SYMBOL_ALIASES[id], `${id} has a mapping`);
+  }
+  const d = sanitizeDeco({ decoShape: 'moon-star', decoSize: 240, decoSpin: -12, decoPair: 'all', decoColorMode: 'custom', decoColor: '#ff0000' });
+  assert.equal(d.decoShape, 'moon');
+  assert.equal(d.decoSize, 240);
+  assert.equal(d.decoSpin, -12);
+  assert.equal(d.decoPair, 'all');
+  assert.equal(d.decoColor, '#FF0000');
+  assert.equal(d.decoFill, 'fill');
+  // the old outline shapes open as their kept shape in outline mode, unless a mode was saved
+  assert.deepEqual([sanitizeDeco({ decoShape: 'star-outline' }).decoShape, sanitizeDeco({ decoShape: 'star-outline' }).decoFill], ['star-n', 'outline']);
+  assert.equal(sanitizeDeco({ decoShape: 'heart-open', decoFill: 'both' }).decoFill, 'both');
+  const s = ourplaylist2Settings({ ourplaylist2: { v: 8, symbolShape: 'heart-open', symbolSize: 180, symbolSpin: -40, decoShape: 'shuriken', decoSize: 150 } } as never);
+  assert.equal(s.symbolShape, 'heart');
+  assert.equal(s.symbolFill, 'outline');
+  assert.equal(s.symbolSize, 180);
+  assert.equal(s.symbolSpin, -40);
+  assert.equal(s.decoShape, 'compass');
+  assert.equal(s.decoSize, 150);
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8, symbolShape: 'crown' } } as never).symbolShape, 'star');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 8, symbolShape: 'nope' } } as never).symbolShape, 'star-n', 'unknown -> default');
+});
+
+test('symbol look settings: thickness to a hairline, paint modes, opacity, rotation, nudges, glow; sanitised and saved per style', () => {
+  assert.ok(opSymbolPen(0) < 0.01, 'hairline pen at 0 %');
+  assert.ok(opSymbolPen(1) > 0.2 && opSymbolPen(0.5) > opSymbolPen(0.2));
+  const d = sanitizeDeco({});
+  assert.equal(d.decoWeight, 30);
+  assert.equal(d.decoFill, 'fill');
+  assert.equal(d.decoOpacity, 100);
+  const c = sanitizeDeco({ decoWeight: -5, decoFill: 'bogus', decoOpacity: 0, decoRotate: 999, decoOffsetX: 99, decoOffsetY: -99, decoGlow: 300, decoPoints: 40 });
+  assert.equal(c.decoWeight, 0);
+  assert.equal(c.decoFill, 'fill');
+  assert.equal(c.decoOpacity, 5);
+  assert.equal(c.decoRotate, 180);
+  assert.equal(c.decoOffsetX, 25);
+  assert.equal(c.decoOffsetY, -25);
+  assert.equal(c.decoGlow, 100);
+  assert.equal(c.decoPoints, 12);
+  // bottom symbol: noticeably thinner by default, own colour / opacity / rotation / sideways / glow
+  assert.ok(OP2_DEFAULTS.symbolWeight <= 30);
+  const s = ourplaylist2Settings({ ourplaylist2: { v: 8, symbolWeight: 0, symbolFill: 'outline', symbolColorMode: 'custom', symbolColor: '#00ff00', symbolOpacity: 50, symbolRotate: 45, symbolOffsetX: 10, symbolGlow: 20 } } as never);
+  assert.deepEqual(
+    [s.symbolWeight, s.symbolFill, s.symbolColorMode, s.symbolColor, s.symbolOpacity, s.symbolRotate, s.symbolOffsetX, s.symbolGlow],
+    [0, 'outline', 'custom', '#00FF00', 50, 45, 10, 20]
+  );
+  // a nudge moves each corner toward the middle
+  const [tlx, tly] = opDecoNudge('tl', 10, 10, 1000, 500);
+  const [brx, bry] = opDecoNudge('br', 10, 10, 1000, 500);
+  assert.deepEqual([tlx, tly, brx, bry], [50, 50, -50, -50]);
 });
 
 test('v2 v6 corners: defaults match the reference (peek, spiky burst, top-right + bottom-left), untouched saves move, picks stay', () => {

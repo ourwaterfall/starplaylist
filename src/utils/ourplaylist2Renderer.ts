@@ -54,7 +54,7 @@ import {
 import { withResolvedWatermark } from './watermarkCreator';
 import { wordChunks } from './wordChunks';
 import { finisherText, wordFinisherSettings } from './wordFinisher';
-import { opDecoCorners, opDecoPlaceFor, opDecoRadius, opFillSpan, type OpRect } from './ourplaylistShared';
+import { opDecoCorners, opDecoNudge, opDecoPlaceFor, opDecoRadius, opFillSpan, type OpRect } from './ourplaylistShared';
 import { OP_DECO_R, drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
 import { drawOpSymbol } from './opSymbols';
 
@@ -316,8 +316,9 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
     const r = opDecoRadius(s, W, H, u, OP_DECO_R);
     for (const c of opDecoCorners(s.decoMode, s.decoPair, decoIdx)) {
       const at = opDecoPlaceFor(s, c, W, H, u, r, avoid);
+      const [nx, ny] = opDecoNudge(c, s.decoOffsetX, s.decoOffsetY, W, H);
       const rr = at.r * 1.12;
-      keepOff.push({ x0: at.x - rr, y0: at.y - rr, x1: at.x + rr, y1: at.y + rr });
+      keepOff.push({ x0: at.x + nx - rr, y0: at.y + ny - rr, x1: at.x + nx + rr, y1: at.y + ny + rr });
     }
   }
   if (s.symbol) {
@@ -327,7 +328,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   if (line) drawLine(ctx, W, H, u, k, t, line, s, style, ink, light, keepOff);
 
   // the star in the text colour, solid (references: light on the dark frames, dark on the light / mid ones)
-  if (s.symbol) drawStar(ctx, W, H, u, t, s, ink, ink);
+  if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : ink);
   if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid);
   if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
 
@@ -599,16 +600,30 @@ function drawLine(
 function starGeom(W: number, H: number, u: number, s: Ourplaylist2Settings, grow: number): { cx: number; cy: number; r: number } {
   const r = op2StarRadius(W, H, s.symbolSize) * grow;
   const cy = Math.max(r * 1.15, Math.min(H - r * 1.15, H / 2 + OP2_STAR_DY * u * (s.symbolDistance / 100)));
-  return { cx: W / 2, cy, r };
+  const cx = Math.max(r * 1.15, Math.min(W - r * 1.15, W / 2 + (s.symbolOffsetX / 100) * Math.min(W, H)));
+  return { cx, cy, r };
 }
 
-function drawStar(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, t: number, s: Ourplaylist2Settings, fill: string, outline: string): void {
+/**
+ * The spinning bottom symbol: one clean path in its colour (2026-12-22: no more fat outline drawn
+ * around the fill, which made it look thick and blobby), with its own thickness, paint mode,
+ * opacity, rotation and glow.
+ */
+function drawStar(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, t: number, s: Ourplaylist2Settings, color: string): void {
   const grow = op2StarIntro(t);
   if (grow <= 0) return;
   const { cx, cy, r } = starGeom(W, H, u, s, grow);
   ctx.save();
+  ctx.globalAlpha = s.symbolOpacity / 100;
   ctx.setTransform(1, 0, 0, 1, cx, cy);
-  ctx.rotate(op2StarAngle(t, s.symbolSpin));
-  drawOpSymbol(ctx, s.symbolShape, r, { color: fill, outline, outlineWidth: Math.max(1, Math.min(r * 0.26, u * 0.012)), points: s.symbolPoints });
+  ctx.rotate(op2StarAngle(t, s.symbolSpin) + (s.symbolRotate * Math.PI) / 180);
+  drawOpSymbol(ctx, s.symbolShape, r, {
+    color,
+    weight: s.symbolWeight / 100,
+    mode: s.symbolFill,
+    fillOpacity: s.symbolFillOpacity / 100,
+    glow: s.symbolGlow / 100,
+    points: s.symbolPoints,
+  });
   ctx.restore();
 }
