@@ -2,10 +2,11 @@
  * Controls shared by the ourplaylist v1 and v2 panels: the big-word font picker (12 bundled faces +
  * uploaded fonts), the Coolvetica Rg line-font note and the corner decorations.
  */
-import React from 'react';
-import { Upload } from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
+import { Pause, Upload } from 'lucide-react';
 import type { UserFont } from '../utils/fontStore';
-import { OP_BIG_FONTS, OP_BIG_FONT_USER, OP_DECO_SHAPES, type OpDecoMode, type OpDecoPair, type OpDecoSettings, type OpDecoShape, type OpDecoSwitchOn, type OpColorMode } from '../utils/ourplaylistShared';
+import { OP_BIG_FONTS, OP_BIG_FONT_USER, OP_SYMBOL_MAX_SIZE, type OpDecoMode, type OpDecoPair, type OpDecoSettings, type OpDecoSwitchOn, type OpColorMode } from '../utils/ourplaylistShared';
+import { OP_SYMBOLS, drawOpSymbol } from '../utils/opSymbols';
 import { PColor, PSeg, PSlider, PToggle, panelBtn, panelHint } from './styleControls';
 
 const selectCls =
@@ -105,38 +106,130 @@ export function LineFontPicker<T extends string>(p: { value: T; coolvetica: T; o
   );
 }
 
-/** Corner decorations: on/off, shape, stay or swap corners, size, spin, colour. */
+/** One symbol drawn small on a canvas (picker tiles). */
+function SymbolTile(p: { id: string; points?: number }) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const cv = ref.current;
+    const c = cv?.getContext('2d');
+    if (!cv || !c) return;
+    const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+    const px = 28;
+    cv.width = px * dpr;
+    cv.height = px * dpr;
+    c.setTransform(dpr, 0, 0, dpr, px / 2 * dpr, px / 2 * dpr);
+    c.clearRect(-px, -px, px * 2, px * 2);
+    const ink = getComputedStyle(cv).color || '#ddd';
+    drawOpSymbol(c, p.id, px * 0.4, { color: ink, points: p.points ?? 7 });
+  }, [p.id, p.points]);
+  return <canvas ref={ref} aria-hidden="true" className="w-7 h-7 text-[var(--text-primary)]" />;
+}
+
+/** Grid of every symbol (30+), each drawn as it renders; the chosen one is highlighted. */
+export function SymbolPicker(p: { label: string; value: string; onChange: (v: string) => void; points?: number; exclude?: string[] }) {
+  const items = OP_SYMBOLS.filter((x) => !(p.exclude ?? []).includes(x.id));
+  const cur = OP_SYMBOLS.find((x) => x.id === p.value);
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <span className="font-medium text-[var(--text-secondary)]">{p.label}</span>
+        <span className="text-[var(--text-muted)] truncate">{cur?.label ?? p.value}</span>
+      </div>
+      <div role="radiogroup" aria-label={p.label} className="grid grid-cols-8 gap-1 max-h-[164px] overflow-y-auto studio-scroll p-0.5">
+        {items.map((x) => (
+          <button
+            key={x.id}
+            type="button"
+            role="radio"
+            aria-checked={p.value === x.id}
+            aria-label={x.label}
+            title={x.label}
+            onClick={() => p.onChange(x.id)}
+            className={`h-9 rounded-lg border flex items-center justify-center transition-colors ${
+              p.value === x.id ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-[var(--border-subtle)] bg-[var(--bg-input)] hover:border-[var(--border-strong)]'
+            }`}
+          >
+            <SymbolTile id={x.id} points={p.points} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Spin slider position (-100..100) <-> speed (°/s): squared, so the slow speeds get most of the track. */
+export const SPIN_MAX = 360;
+export function spinToPos(v: number): number {
+  const a = Math.min(1, Math.abs(v) / SPIN_MAX);
+  return Math.round(Math.sign(v) * Math.sqrt(a) * 1000) / 10;
+}
+export function posToSpin(p: number): number {
+  const a = Math.min(1, Math.abs(p) / 100);
+  const v = Math.sign(p) * a * a * SPIN_MAX;
+  return Math.abs(v) < 0.05 ? 0 : Math.round(v * 10) / 10;
+}
+
+/**
+ * Spin speed: fine control near zero (half the track is 0-90°/s, the first tenth 0-3.6°/s), a
+ * Stop button, and a direction hint. Negative = the other way.
+ */
+export function SpinSlider(p: { label: string; value: number; onChange: (v: number) => void; hint?: string }) {
+  const v = p.value;
+  const shown = Math.abs(v) < 10 ? v.toFixed(1) : String(Math.round(v));
+  return (
+    <div className="space-y-0.5 min-w-0">
+      <div className="flex items-center justify-between gap-1 text-[11px]">
+        <span className="text-[var(--text-secondary)] font-medium truncate">{p.label}</span>
+        <span className="flex items-center gap-1 shrink-0">
+          <span className="font-mono-time text-[11px] text-[var(--text-primary)] tabular-nums px-1.5 py-px rounded-md bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)]">
+            {v === 0 ? 'stopped' : `${shown}°/s`}
+          </span>
+          <button type="button" className={`${panelBtn} !h-6 !px-1.5`} aria-label={`${p.label}: stop`} title="Stop spinning" onClick={() => p.onChange(0)}>
+            <Pause className="w-3 h-3" />
+          </button>
+        </span>
+      </div>
+      <input
+        type="range"
+        aria-label={p.label}
+        min={-100}
+        max={100}
+        step={0.5}
+        value={spinToPos(v)}
+        onChange={(e) => p.onChange(posToSpin(Number(e.target.value)))}
+        className="w-full studio-slider"
+      />
+      {p.hint && <p className={panelHint}>{p.hint}</p>}
+    </div>
+  );
+}
+
+/** Side / corner symbols: on/off, symbol, where, mirror pair, stay or swap, size (to 800 %), spin, colour. */
 export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDecoSettings>) => void; inkLabel: string }) {
   const { s, set } = p;
+  const swappable = s.decoPair !== 'all' && s.decoPair !== 'sides';
   return (
-    <PToggle label="Decorations in the corners" checked={s.decoOn} onChange={(v) => set({ decoOn: v })}>
-      <div className="space-y-1">
-        <label htmlFor="op-deco-shape" className="text-[11px] text-[var(--text-muted)]">
-          Shape
-        </label>
-        <select id="op-deco-shape" aria-label="Decoration shape" value={s.decoShape} onChange={(e) => set({ decoShape: e.target.value as OpDecoShape })} className={`${selectCls} w-full`}>
-          {OP_DECO_SHAPES.map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-        </select>
-      </div>
-      <span className="text-[11px] text-[var(--text-muted)]">Corners</span>
+    <PToggle label="Side & corner symbols" checked={s.decoOn} onChange={(v) => set({ decoOn: v })}>
+      <SymbolPicker label="Side symbol" value={s.decoShape} onChange={(v) => set({ decoShape: v })} />
+      <span className="text-[11px] text-[var(--text-muted)]">Where</span>
       <PSeg<OpDecoPair>
-        label="Decoration corners"
+        label="Symbol corners"
         value={s.decoPair}
         options={[
-          ['tlbr', '↖ + ↘'],
-          ['trbl', '↗ + ↙'],
-          ['all', 'All four'],
+          ['tlbr', '↖ ↘'],
+          ['trbl', '↗ ↙'],
+          ['sides', '← →'],
+          ['top', '↖ ↗'],
+          ['bottom', '↙ ↘'],
+          ['all', 'All 4'],
         ]}
         onChange={(v) => set({ decoPair: v })}
       />
-      {s.decoPair !== 'all' && (
+      <PToggle label="Mirror: left turns right, right turns left" checked={s.decoMirror} onChange={(v) => set({ decoMirror: v })} />
+      {swappable && (
         <>
           <PSeg<OpDecoMode>
-            label="Decoration motion"
+            label="Symbol motion"
             value={s.decoMode}
             options={[
               ['stay', 'Stay there'],
@@ -158,12 +251,17 @@ export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDeco
         </>
       )}
       <div className="grid grid-cols-2 gap-3">
-        <PSlider label="Size" value={s.decoSize} min={30} max={300} unit="%" onChange={(v) => set({ decoSize: v })} />
+        <PSlider label="Size" value={s.decoSize} min={30} max={OP_SYMBOL_MAX_SIZE} step={5} unit="%" onChange={(v) => set({ decoSize: v })} />
         <PSlider label="From the edge" value={s.decoInset} min={3} max={30} unit="%" onChange={(v) => set({ decoInset: v })} />
-        <PSlider label="Spin" value={s.decoSpin} min={-360} max={360} unit="°/s" onChange={(v) => set({ decoSpin: v })} />
       </div>
+      <SpinSlider
+        label="Spin"
+        value={s.decoSpin}
+        onChange={(v) => set({ decoSpin: v })}
+        hint={s.decoMirror ? 'Slide right: the left symbol turns right and the right one turns left (slide left for the other way). Big symbols stay inside the frame.' : 'The two diagonals spin opposite ways. Negative = the other way.'}
+      />
       <PSeg<OpColorMode>
-        label="Decoration colour"
+        label="Symbol colour"
         value={s.decoColorMode}
         options={[
           ['ink', p.inkLabel],
@@ -171,8 +269,8 @@ export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDeco
         ]}
         onChange={(v) => set({ decoColorMode: v })}
       />
-      {s.decoColorMode === 'custom' && <PColor label="Decoration colour" value={s.decoColor} onChange={(v) => set({ decoColor: v })} />}
-      <p className={panelHint}>Swap corners: the shapes jump to the opposite two corners on every new line (or word). Stay there: they keep their corners.</p>
+      {s.decoColorMode === 'custom' && <PColor label="Symbol colour" value={s.decoColor} onChange={(v) => set({ decoColor: v })} />}
+      <p className={panelHint}>Swap corners: the symbols jump to the other corners on every new line (or word). Stay there: they keep their place.</p>
     </PToggle>
   );
 }

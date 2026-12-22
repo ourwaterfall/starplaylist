@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Ban, ChevronDown, ChevronUp, Download, ExternalLink, Loader2, Play, RotateCcw, Share2, Trash2 } from 'lucide-react';
+import { Ban, ChevronDown, ChevronUp, Copy, Download, ExternalLink, Link2, Loader2, Play, RotateCcw, Share2, Trash2 } from 'lucide-react';
+import { useQueueUi } from './useExportQueue';
 import { exportQueue } from '../../utils/exportQueue/browserQueue';
 import { formatEta, isActiveStatus, statusText, type ExportJob } from '../../utils/exportQueue/queueModel';
 import { formatTimecode } from '../../utils/lyrics';
@@ -19,6 +20,18 @@ export const ExportJobCard: React.FC<{
   const q = exportQueue();
   const [shareError, setShareError] = useState<string | null>(null);
   const embedded = q.isEmbedded();
+  const link = useQueueUi().links[job.id];
+  const [copied, setCopied] = useState(false);
+  const copyLink = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // clipboard blocked (embedded): the link is selectable text right there
+      setShareError('Copy is blocked here: press and hold the link to copy it.');
+    }
+  };
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -88,6 +101,11 @@ export const ExportJobCard: React.FC<{
             </div>
           )}
           {job.status === 'failed' && job.error && <div className="text-[11px] text-[var(--danger)] break-words">{job.error}</div>}
+          {job.status === 'done' && job.result?.fallbackNotes?.length ? (
+            <div className="text-[11px] text-[var(--text-muted)] break-words" title={job.result.fallbackNotes.join('\n')}>
+              Made with a fallback encoder ({job.result.videoEncoder}) after: {job.result.fallbackNotes[0]}
+            </div>
+          ) : null}
           {shareError && <div className="text-[11px] text-[var(--danger)]">{shareError}</div>}
           {job.status === 'done' && embedded && !job.downloaded && (
             <div className="text-[11px] leading-snug text-[var(--text-secondary)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-2" role="note">
@@ -96,6 +114,33 @@ export const ExportJobCard: React.FC<{
           )}
         </div>
       </div>
+      {job.status === 'done' && link && (
+        <div className="mt-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-2 space-y-1.5 text-[11px]" role="status">
+          {link.state === 'uploading' && (
+            <div className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+              <Loader2 className="w-3 h-3 animate-spin" /> Making a download link… {link.pct}%
+            </div>
+          )}
+          {link.state === 'error' && <div className="text-[var(--danger)] break-words">{link.error}</div>}
+          {link.state === 'ready' && (
+            <>
+              <div className="text-[var(--text-secondary)]">Download link (works for 6 hours, in any browser):</div>
+              <a href={link.url} target="_blank" rel="noopener" className="block font-mono-time text-[var(--accent)] break-all select-all underline">
+                {link.url}
+              </a>
+              <div className="flex flex-wrap gap-1.5">
+                <a href={link.url} target="_blank" rel="noopener" className={`${btn} !border-[var(--accent)] !text-[var(--text-primary)]`}>
+                  <Download className="w-3.5 h-3.5" /> Open download
+                </a>
+                <button type="button" className={btn} onClick={() => void copyLink(link.url)}>
+                  <Copy className="w-3.5 h-3.5" /> {copied ? 'Copied' : 'Copy link'}
+                </button>
+              </div>
+              {embedded && <div className="text-[var(--text-muted)]">If nothing downloads, copy the link and paste it into Chrome's address bar.</div>}
+            </>
+          )}
+        </div>
+      )}
       {previewUrl && (
         <video src={previewUrl} controls playsInline className="mt-2.5 w-full max-h-72 rounded-xl bg-black" aria-label="Finished video" />
       )}
@@ -116,6 +161,19 @@ export const ExportJobCard: React.FC<{
             >
               <Share2 className="w-3.5 h-3.5" /> Share
             </button>
+            {(!link || link.state === 'error') && (
+              <button
+                type="button"
+                className={`${btn} ${embedded ? '!border-[var(--accent)] !text-[var(--text-primary)]' : ''}`}
+                title="Upload the video and get an https download link (for when Download does nothing)"
+                onClick={() => {
+                  setShareError(null);
+                  void q.makeDownloadLink(job.id);
+                }}
+              >
+                <Link2 className="w-3.5 h-3.5" /> Download link
+              </button>
+            )}
             <button type="button" className={btn} aria-pressed={Boolean(previewUrl)} onClick={() => void togglePreview()}>
               <Play className="w-3.5 h-3.5" /> {previewUrl ? 'Hide' : 'Watch'}
             </button>

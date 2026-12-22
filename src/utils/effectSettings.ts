@@ -374,11 +374,20 @@ const OURPLAYLIST: Record<string, EffectSetting[]> = {
 const OURPLAYLIST2: Record<string, EffectSetting[]> = {
   flicker: [pct('ourplaylist2.flicker', 'Amount', 1, 300)],
   star: [
-    pct('ourplaylist2.symbolSize', 'Size', 30, 300),
+    pct('ourplaylist2.symbolSize', 'Size', 30, 800),
     sl('ourplaylist2.symbolPoints', 'Points', 4, 12),
     pct('ourplaylist2.symbolDistance', 'Distance below', 30, 150),
   ],
   starSpin: [sl('ourplaylist2.symbolSpin', 'Spin (negative = other way)', -360, 360, '°/s')],
+  blackFlash: [
+    seg('ourplaylist2.blackWhere', 'Flash on', [
+      ['lines', 'New lines'],
+      ['big', 'Big words'],
+      ['both', 'Both'],
+    ]),
+    sl('ourplaylist2.blackMs', 'Length', 17, 400, 'ms'),
+    pct('ourplaylist2.blackIntensity', 'Darkness', 10, 100),
+  ],
   grunge: [pct('ourplaylist2.grunge', 'Amount', 1, 200)],
   grain: [pct('ourplaylist2.grain', 'Amount', 1, 100)],
   watermark: [

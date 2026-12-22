@@ -94,9 +94,46 @@ export interface VideoExportResult {
   elapsedSec: number;
   speed: number;
   frameErrors: number;
+  /** Earlier attempts that failed before this one worked (shown in the job's details / console). */
+  fallbackNotes?: string[];
 }
 
 const abortError = () => new DOMException('Export cancelled', 'AbortError');
+
+/** A step that never finished (a hung hardware encoder, a muxer or worker that stopped answering). */
+export class ExportStallError extends Error {
+  constructor(step: string) {
+    super(`The ${step} stopped responding.`);
+    this.name = 'ExportStallError';
+  }
+}
+
+/**
+ * Resolves / rejects like `p`, but rejects with ExportStallError after `ms`. Android hardware
+ * encoders can stop emitting output (and 'dequeue' events) without ever calling their error
+ * callback; without a bound the render sat at the same percentage forever.
+ */
+export function withTimeout<T>(p: Promise<T>, ms: number, step: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p,
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new ExportStallError(step)), ms);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+function isAbort(err: unknown): boolean {
+  return (err as Error)?.name === 'AbortError';
+}
+
+function errText(err: unknown): string {
+  if (err instanceof Error) return err.message || err.name;
+  if (err && typeof err === 'object' && 'message' in err) return String((err as { message: unknown }).message);
+  return String(err);
+}
 
 /** Yields to the event loop without timers (MessageChannel tasks are not throttled in background tabs). */
 let yieldChannel: MessageChannel | null = null;
@@ -125,6 +162,14 @@ function styleBoostedBitrate(animationStyle: string | undefined, resolution: Par
 
 async function loadExportFonts(project: LyricProject) {
   if (typeof document === 'undefined' || !document.fonts?.load) return;
+  // A font file that never arrives (bad connection) must not hold the export forever: 12 s cap,
+  // after which the fallback faces draw (the preview would show the same fallback).
+  await withTimeout(loadExportFontsInner(project), 12_000, 'font loader').catch((err) => {
+    console.warn('[export] fonts still loading, continuing with what is ready', err);
+  });
+}
+
+async function loadExportFontsInner(project: LyricProject) {
   // Same condensed face as the live preview, so the export matches it frame for frame.
   await Promise.allSettled([
     document.fonts.load('400 48px "Liberation Sans Narrow"'),
@@ -377,9 +422,9 @@ async function decodeWithWebAudio(blob: Blob, sampleRate: number): Promise<Audio
 let aacFallbackRegistered = false;
 
 /** AAC (native, else the WASM add-on loaded only when needed) for MP4; Opus for WebM or as a last resort. */
-async function pickAudioCodec(mb: Mediabunny, container: 'mp4' | 'webm', bitrate: number, sampleRate: number) {
+async function pickAudioCodec(mb: Mediabunny, container: 'mp4' | 'webm', bitrate: number, sampleRate: number, avoidAac = false) {
   const opts = { numberOfChannels: 2, sampleRate, bitrate };
-  if (container === 'mp4') {
+  if (container === 'mp4' && !avoidAac) {
     if (await mb.canEncodeAudio('aac', opts).catch(() => false)) return 'aac' as const;
     if (!aacFallbackRegistered) {
       try {
@@ -459,12 +504,20 @@ async function smokeTest(config: VideoEncoderConfig): Promise<boolean> {
   }
 }
 
-async function pickVideoEncoder(plan: ExportPlan): Promise<{ cand: EncoderCandidate; config: VideoEncoderConfig } | null> {
+/** Identity of an encoder choice (codec + hardware preference), for skipping one that failed mid-render. */
+export function candidateKey(c: EncoderCandidate): string {
+  return `${c.codec}|${c.hardwareAcceleration}`;
+}
+
+async function pickVideoEncoder(plan: ExportPlan, skip: ReadonlySet<string> = new Set()): Promise<{ cand: EncoderCandidate; config: VideoEncoderConfig } | null> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
   for (const cand of encoderCandidates(plan.width, plan.height, plan.fps)) {
+    if (skip.has(candidateKey(cand))) continue;
+    // a hardware H.264 encoder that died mid-render: do not try the same profile family in hardware again
+    if (cand.hardwareAcceleration === 'prefer-hardware' && skip.has('hw-avc')) continue;
     const config = encoderConfig(cand, plan);
     try {
-      const support = await VideoEncoder.isConfigSupported(config);
+      const support = await withTimeout(VideoEncoder.isConfigSupported(config), 8000, 'encoder check');
       if (!support.supported) continue;
     } catch {
       continue;
@@ -494,15 +547,66 @@ export async function exportLyricVideo(opts: VideoExportOptions): Promise<VideoE
   await loadExportFonts(opts.project);
   if (opts.signal?.aborted) throw abortError();
 
+  // Fast path with fallbacks: a device whose hardware encoder (or AAC worker, or muxer) fails or
+  // stalls mid-render gets the next encoder, then the realtime recorder, instead of a failed job.
+  const notes: string[] = [];
   if (!opts.forceRealtime && typeof VideoEncoder !== 'undefined') {
-    const result = await exportWithWebCodecs(opts, startMs);
-    if (result) return result;
+    const attempt: WebCodecsAttempt = { skip: new Set(), avoidAac: false, picked: null, audio: null };
+    for (let n = 0; n < 3; n++) {
+      attempt.picked = null;
+      attempt.audio = null;
+      try {
+        const result = await exportWithWebCodecs(opts, startMs, attempt);
+        if (!result) break; // no WebCodecs encoder works here at all
+        if (result.blob.size < 1024) throw new Error(`The finished file was empty (${result.blob.size} bytes).`);
+        return notes.length ? { ...result, fallbackNotes: notes } : result;
+      } catch (err) {
+        if (isAbort(err) || opts.signal?.aborted) throw abortError();
+        const msg = errText(err);
+        // (read through a cast: TypeScript thinks the reset above still holds after the await)
+        const failed = attempt.picked as EncoderCandidate | null;
+        const failedAudio = attempt.audio as string | null;
+        const where = failed ? `${failed.label}${failedAudio ? ` + ${failedAudio}` : ''}` : 'setup';
+        notes.push(`${where}: ${msg}`);
+        console.warn(`[export] attempt ${n + 1} failed (${where}), trying a fallback`, err);
+        if (!failed) break;
+        const audioish = /audio|aac|opus|worker|sample/i.test(msg);
+        if (audioish && failedAudio === 'aac' && !attempt.avoidAac) attempt.avoidAac = true;
+        else {
+          attempt.skip.add(candidateKey(failed));
+          if (failed.hardwareAcceleration === 'prefer-hardware' && failed.family === 'avc') attempt.skip.add('hw-avc');
+        }
+      }
+    }
   }
   if (opts.signal?.aborted) throw abortError();
-  return exportRealtime(opts, startMs);
+  try {
+    const r = await exportRealtime(opts, startMs);
+    if (r.blob.size < 1024) throw new Error('The recorder produced an empty file.');
+    return notes.length ? { ...r, fallbackNotes: notes } : r;
+  } catch (err) {
+    if (isAbort(err) || opts.signal?.aborted) throw abortError();
+    if (!notes.length) throw err;
+    // say what went wrong on every path, not only the last one
+    throw new Error(`${errText(err)} (earlier: ${notes.join('; ')})`);
+  }
 }
 
-async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): Promise<VideoExportResult | null> {
+interface WebCodecsAttempt {
+  /** Encoder choices that already failed on this device in this export. */
+  skip: Set<string>;
+  /** The AAC encoder failed: use Opus in the MP4 instead. */
+  avoidAac: boolean;
+  /** Filled in by the attempt so a failure can be pinned on it. */
+  picked: EncoderCandidate | null;
+  audio: string | null;
+}
+
+/** Longest a single encoder / muxer step may take before the attempt counts as stalled. */
+const STEP_TIMEOUT_MS = 20_000;
+const FINISH_TIMEOUT_MS = 90_000;
+
+async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number, attempt: WebCodecsAttempt): Promise<VideoExportResult | null> {
   const { project, signal } = opts;
   const mb = await import('mediabunny');
 
@@ -532,14 +636,16 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
   });
 
   // 2) Video encoder: hardware H.264 → any H.264 → VP9 → VP8.
-  const picked = await pickVideoEncoder(plan);
+  const picked = await pickVideoEncoder(plan, attempt.skip);
   if (!picked) {
     streamed?.input.dispose();
     return null;
   }
   const { cand, config } = picked;
+  attempt.picked = cand;
   const hasAudio = Boolean(streamed || pcm);
-  const audioCodec = hasAudio ? await pickAudioCodec(mb, cand.container, plan.audioBitrate, sampleRate) : null;
+  const audioCodec = hasAudio ? await pickAudioCodec(mb, cand.container, plan.audioBitrate, sampleRate, attempt.avoidAac) : null;
+  attempt.audio = audioCodec;
 
   // 3) Output: MP4 (H.264) or WebM (VP9/VP8), written in chunks into Blob parts.
   const sinkBuilder = new ChunkedBlobBuilder();
@@ -655,17 +761,33 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
     if (cancelOutput) await output.cancel().catch(() => undefined);
   };
 
-  await output.start();
+  try {
+    await withTimeout(output.start(), STEP_TIMEOUT_MS, 'video writer');
+  } catch (err) {
+    await cleanup(true);
+    throw err;
+  }
 
   const photos = opts.backdropPhotos ?? null;
   let frameErrors = 0;
   let consecutiveErrors = 0;
   let lastProgressMs = 0;
+  // Waits for the encoder to take a frame off its queue. Polls too, because a 'dequeue' event that
+  // fired before the listener was attached (or never fires on a stalled hardware encoder) used to
+  // leave the render waiting forever.
   const waitDequeue = () =>
     new Promise<void>((resolve) => {
-      if ('ondequeue' in encoder) encoder.addEventListener('dequeue', () => resolve(), { once: true });
-      else void yieldToEventLoop().then(resolve);
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      if ('ondequeue' in encoder) encoder.addEventListener('dequeue', finish, { once: true });
+      setTimeout(finish, 25);
     });
+  let lastEncoderMoveMs = performance.now();
+  let lastQueueSize = 0;
 
   try {
     for (let i = 0; i < plan.totalFrames; i++) {
@@ -673,9 +795,9 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
       if (fatal) throw fatal;
       const t = frameTimeSec(i, plan.fps);
 
-      if (audioFeed && i % plan.fps === 0) await audioFeed.pumpUntil(t + 1.5);
-      const bgVideo = backdrop ? await backdrop.frameAt(t) : null;
-      const ourClipFrame = ourBg ? await ourBg.frameAt(t) : undefined;
+      if (audioFeed && i % plan.fps === 0) await withTimeout(audioFeed.pumpUntil(t + 1.5), STEP_TIMEOUT_MS, 'audio encoder');
+      const bgVideo = backdrop ? await withTimeout(backdrop.frameAt(t), STEP_TIMEOUT_MS, 'background video decoder') : null;
+      const ourClipFrame = ourBg ? await withTimeout(ourBg.frameAt(t), STEP_TIMEOUT_MS, 'background clip decoder') : undefined;
 
       const draw = () =>
         renderLyricFrame({
@@ -716,12 +838,23 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
         if (consecutiveErrors > 60) throw new Error('The renderer keeps failing on this project, so the export stopped.');
       }
 
+      // dev harness only (stripped from production builds): kill the first encoder mid-render
+      if (import.meta.env?.MODE === 'harness' && i === 10 && !attempt.skip.size && (globalThis as { __cadenceExportFault?: string }).__cadenceExportFault === 'die') encoder.close();
       const frame = new VideoFrame(canvas, { timestamp: frameTimestampUs(i, plan.fps), duration: plan.frameDurationUs });
       encoder.encode(frame, { keyFrame: i % plan.keyframeEvery === 0 });
       frame.close();
 
-      while (encoder.encodeQueueSize > 3 && !fatal) await waitDequeue();
-      if (muxPending > 24) await muxChain;
+      lastQueueSize = Number.POSITIVE_INFINITY;
+      while (encoder.encodeQueueSize > 3 && !fatal) {
+        if (encoder.encodeQueueSize < lastQueueSize) lastEncoderMoveMs = performance.now();
+        lastQueueSize = encoder.encodeQueueSize;
+        if (encoder.state === 'closed') throw fatal ?? new Error('The video encoder closed unexpectedly.');
+        if (performance.now() - lastEncoderMoveMs > STEP_TIMEOUT_MS) throw new ExportStallError('video encoder');
+        if (signal?.aborted) throw abortError();
+        await waitDequeue();
+      }
+      lastEncoderMoveMs = performance.now();
+      if (muxPending > 24) await withTimeout(muxChain, STEP_TIMEOUT_MS, 'video writer');
       // Let the UI paint / Cancel register; MessageChannel is not timer-throttled in background.
       await yieldToEventLoop();
       if (opts.pace) await opts.pace();
@@ -746,12 +879,12 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number): P
       etaSec: 0,
       speed: 0,
     });
-    await encoder.flush();
-    await muxChain;
+    await withTimeout(encoder.flush(), FINISH_TIMEOUT_MS, 'video encoder');
+    await withTimeout(muxChain, FINISH_TIMEOUT_MS, 'video writer');
     if (fatal) throw fatal;
-    if (audioFeed) await audioFeed.pumpUntil(Number.POSITIVE_INFINITY);
+    if (audioFeed) await withTimeout(audioFeed.pumpUntil(Number.POSITIVE_INFINITY), FINISH_TIMEOUT_MS, 'audio encoder');
     videoSource.close();
-    await output.finalize();
+    await withTimeout(output.finalize(), FINISH_TIMEOUT_MS, 'video writer');
   } catch (err) {
     await cleanup(true);
     throw err;
@@ -809,7 +942,35 @@ async function exportRealtime(opts: VideoExportOptions, startMs: number): Promis
 
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const audioCtx = new AudioCtx();
-  if (audioCtx.state === 'suspended') await audioCtx.resume().catch(() => undefined);
+  if (audioCtx.state === 'suspended') await withTimeout(audioCtx.resume(), 1500, 'audio').catch(() => undefined);
+  // Android Chrome keeps a new AudioContext paused until the page has had a tap (e.g. a queued
+  // export resumed right after Cadence reopened). Its clock then never moves and the recording
+  // used to wait forever: wait for the next tap instead, and give up with a clear message.
+  if ((audioCtx.state as string) !== 'running' && opts.mediaBlob) {
+    const resumed = await new Promise<boolean>((resolve) => {
+      const tryResume = () => void audioCtx.resume().then(() => audioCtx.state === 'running' && finish(true), () => undefined);
+      const evs = ['pointerdown', 'keydown', 'touchend'] as const;
+      const timer = setTimeout(() => finish(false), 45_000);
+      const onAbort = () => finish(false);
+      function finish(ok: boolean) {
+        clearTimeout(timer);
+        evs.forEach((e) => window.removeEventListener(e, tryResume, true));
+        signal?.removeEventListener('abort', onAbort);
+        resolve(ok);
+      }
+      evs.forEach((e) => window.addEventListener(e, tryResume, true));
+      signal?.addEventListener('abort', onAbort, { once: true });
+      tryResume();
+    });
+    if (signal?.aborted) {
+      await audioCtx.close().catch(() => undefined);
+      throw abortError();
+    }
+    if (!resumed) {
+      await audioCtx.close().catch(() => undefined);
+      throw new Error('The browser kept the sound paused (Cadence needs one tap on the screen first). Tap anywhere, then Retry.');
+    }
+  }
   let decoded: AudioBuffer | null = null;
   if (opts.mediaBlob) {
     try {

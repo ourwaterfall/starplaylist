@@ -6,6 +6,8 @@
  *  - The word fill-in of a big word (the part already sung is filled, the rest outlined / dim).
  */
 
+import { sanitizeSymbol } from './opSymbols';
+
 // ---- Big-word fonts --------------------------------------------------------------------------------
 
 export interface OpBigFont {
@@ -80,7 +82,9 @@ export function ourplaylistFontLoads(style: { animationStyle?: string; ourplayli
 
 // ---- Corner decorations ------------------------------------------------------------------------------
 
-export type OpDecoShape = 'star' | 'star7' | 'sparkle' | 'asterisk' | 'diamond' | 'heart' | 'ring' | 'cross';
+/** A side / corner symbol: any id of the symbol set (src/utils/opSymbols.ts). */
+export type OpDecoShape = string;
+/** The 8 original corner shapes (kept for their polygon helper); the picker offers all of OP_SYMBOL_IDS. */
 export const OP_DECO_SHAPES: Array<[OpDecoShape, string]> = [
   ['sparkle', 'Sparkle'],
   ['star', 'Star'],
@@ -93,12 +97,21 @@ export const OP_DECO_SHAPES: Array<[OpDecoShape, string]> = [
 ];
 /** 'stay' = always the same corners; 'switch' = jump to the opposite corners on every new line / word. */
 export type OpDecoMode = 'stay' | 'switch';
-/** Which corners (top-left + bottom-right, top-right + bottom-left, or all four). */
-export type OpDecoPair = 'tlbr' | 'trbl' | 'all';
+/**
+ * Where the symbols sit: two opposite corners (top-left + bottom-right, top-right + bottom-left),
+ * all four corners, the middle of the left and right edges ('sides'), or the two top / bottom corners.
+ */
+export type OpDecoPair = 'tlbr' | 'trbl' | 'all' | 'sides' | 'top' | 'bottom';
+export const OP_DECO_PAIRS: readonly OpDecoPair[] = ['tlbr', 'trbl', 'all', 'sides', 'top', 'bottom'];
 export type OpDecoSwitchOn = 'line' | 'word';
 /** 'ink' follows the text colour (so it swaps with the background on v2); 'custom' = decoColor. */
 export type OpColorMode = 'ink' | 'custom';
-export type OpCorner = 'tl' | 'tr' | 'bl' | 'br';
+export type OpCorner = 'tl' | 'tr' | 'bl' | 'br' | 'ml' | 'mr';
+
+/** True for the symbols on the left half of the frame. */
+export function opCornerIsLeft(c: OpCorner): boolean {
+  return c === 'tl' || c === 'bl' || c === 'ml';
+}
 
 export interface OpDecoSettings {
   decoOn: boolean;
@@ -112,6 +125,12 @@ export interface OpDecoSettings {
   decoInset: number;
   /** Spin, degrees per second (0 = still). The opposite corner spins the other way. */
   decoSpin: number;
+  /**
+   * Mirror pair: the left-hand symbol turns right (clockwise) and the right-hand one turns left
+   * (anticlockwise), and the right-hand one is drawn mirrored (a moon / note faces inwards on both
+   * sides). Off = the older look: the two diagonals spin opposite ways.
+   */
+  decoMirror: boolean;
   decoColorMode: OpColorMode;
   decoColor: string;
 }
@@ -125,6 +144,7 @@ export const OP_DECO_DEFAULTS: OpDecoSettings = {
   decoSize: 100,
   decoInset: 9,
   decoSpin: 30,
+  decoMirror: false,
   decoColorMode: 'ink',
   decoColor: '#FFFFFF',
 };
@@ -142,31 +162,62 @@ function pick<T extends string>(v: unknown, all: readonly T[], d: T): T {
 export function sanitizeDeco(r: Record<string, unknown>, D: OpDecoSettings = OP_DECO_DEFAULTS): OpDecoSettings {
   return {
     decoOn: typeof r.decoOn === 'boolean' ? r.decoOn : D.decoOn,
-    decoShape: pick(r.decoShape, OP_DECO_SHAPES.map((x) => x[0]), D.decoShape),
+    decoShape: sanitizeSymbol(r.decoShape, D.decoShape),
     decoMode: pick(r.decoMode, ['stay', 'switch'] as const, D.decoMode),
-    decoPair: pick(r.decoPair, ['tlbr', 'trbl', 'all'] as const, D.decoPair),
+    decoPair: pick(r.decoPair, OP_DECO_PAIRS, D.decoPair),
     decoSwitchOn: pick(r.decoSwitchOn, ['line', 'word'] as const, D.decoSwitchOn),
-    decoSize: num(r.decoSize, 30, 300, D.decoSize),
+    decoSize: num(r.decoSize, 30, OP_SYMBOL_MAX_SIZE, D.decoSize),
     decoInset: num(r.decoInset, 3, 30, D.decoInset),
     decoSpin: num(r.decoSpin, -360, 360, D.decoSpin),
+    decoMirror: typeof r.decoMirror === 'boolean' ? r.decoMirror : D.decoMirror,
     decoColorMode: pick(r.decoColorMode, ['ink', 'custom'] as const, D.decoColorMode),
     decoColor: hex(r.decoColor, D.decoColor),
   };
 }
 
+/** Largest symbol size, % (the size sliders go this far; shapes are kept inside the frame). */
+export const OP_SYMBOL_MAX_SIZE = 800;
+
 /** The corners lit at a given switch count (number of lines / words so far). */
 export function opDecoCorners(mode: OpDecoMode, pair: OpDecoPair, switchIndex: number): OpCorner[] {
   if (pair === 'all') return ['tl', 'tr', 'bl', 'br'];
   const flip = mode === 'switch' && Math.abs(Math.floor(switchIndex)) % 2 === 1;
+  if (pair === 'sides') return ['ml', 'mr'];
+  if (pair === 'top' || pair === 'bottom') return (pair === 'top') !== flip ? ['tl', 'tr'] : ['bl', 'br'];
   const a: OpCorner[] = ['tl', 'br'];
   const b: OpCorner[] = ['tr', 'bl'];
   return (pair === 'tlbr') !== flip ? a : b;
 }
 
-/** Centre of a corner decoration in frame px. */
-export function opDecoCentre(corner: OpCorner, W: number, H: number, u: number, insetPct: number): [number, number] {
+/**
+ * Centre of a side / corner symbol in frame px. With `r` (its radius) the centre moves in just far
+ * enough that the whole symbol stays inside the frame (big sizes up to 800 % never get cut off at
+ * the edge); it never crosses the frame's middle.
+ */
+export function opDecoCentre(corner: OpCorner, W: number, H: number, u: number, insetPct: number, r = 0): [number, number] {
   const d = (insetPct / 100) * u;
-  return [corner === 'tl' || corner === 'bl' ? d : W - d, corner === 'tl' || corner === 'tr' ? d : H - d];
+  const dx = Math.min(W / 2, Math.max(d, r * 1.04));
+  const dy = Math.min(H / 2, Math.max(d, r * 1.04));
+  const x = opCornerIsLeft(corner) ? dx : W - dx;
+  const y = corner === 'ml' || corner === 'mr' ? H / 2 : corner === 'tl' || corner === 'tr' ? dy : H - dy;
+  return [x, y];
+}
+
+/**
+ * How the symbol in `corner` turns at `t`: draw it with transform `scale(flipX ? -1 : 1, 1)` then
+ * `rotate(angle)`. `screenAngle` is the resulting turn on screen (clockwise positive).
+ * Mirror pair: left-hand symbols turn right (clockwise for a positive speed); right-hand ones are
+ * their mirror image, so they turn left and face the other way. Otherwise the two diagonals spin
+ * opposite ways (the original look).
+ */
+export function opDecoSpin(corner: OpCorner, t: number, degPerSec: number, mirror: boolean): { angle: number; flipX: boolean; screenAngle: number } {
+  const base = (t * degPerSec * Math.PI) / 180;
+  if (mirror) {
+    const left = opCornerIsLeft(corner);
+    return { angle: base, flipX: !left, screenAngle: left ? base : -base };
+  }
+  const dir = corner === 'tl' || corner === 'br' || corner === 'ml' ? 1 : -1;
+  return { angle: base * dir, flipX: false, screenAngle: base * dir };
 }
 
 /** Polygon of a filled shape (centre 0,0, outer radius r), or null for the stroked shapes. */

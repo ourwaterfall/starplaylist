@@ -27,4 +27,4 @@ export function downloadCountsAsSaved(env: { embedded: boolean }): boolean {
 
 export const EMBEDDED_SAVE_HELP =
   'This preview runs inside AI Studio, which blocks downloads, so Download may do nothing here. ' +
-  'Use Share (Save to Files / Gallery), Open video (then ⋮ → Download), or open Cadence in its own tab and export there.';
+  'Use Download link (a real link that downloads in any browser), Share (Save to Files / Gallery), or open Cadence in its own tab and export there.';

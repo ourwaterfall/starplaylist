@@ -34,7 +34,8 @@ import {
   type QueueState,
 } from './exportQueue/queueModel';
 import { ExportQueueManager, type EnqueueItem, type JobExecutor } from './exportQueue/queueManager';
-import { blobFingerprint, memoryQueueStorage } from './exportQueue/queueStore';
+import { blobFingerprint, memoryQueueStorage, resilientQueueStorage, type QueueStorage } from './exportQueue/queueStore';
+import { ExportStallError, withTimeout } from './videoExport';
 
 function project(over: Partial<LyricProject> = {}): LyricProject {
   return {
@@ -521,4 +522,73 @@ test('a job added while the tab is still taking over the queue is not lost (Expo
   await m.idle();
   assert.equal(getJob(m.getState(), j.id)?.status, 'done');
   assert.deepEqual(rendered, [j.id], 'rendered exactly once');
+});
+
+test('storage that refuses or hangs never blocks the queue: jobs still add, render and keep their file', async () => {
+  const notes: string[] = [];
+  const never = () => new Promise<never>(() => undefined);
+  const refusing: QueueStorage = {
+    loadJobs: async () => {
+      throw new DOMException('denied', 'SecurityError');
+    },
+    putJob: never,
+    putJobs: never,
+    deleteJob: never,
+    putBlob: async () => {
+      throw new DOMException('full', 'QuotaExceededError');
+    },
+    getBlob: never,
+    hasBlob: never,
+    deleteBlob: never,
+    listBlobKeys: never,
+  };
+  const storage = resilientQueueStorage(refusing, (why) => notes.push(why));
+  const exec: JobExecutor = async (job, ctx) => {
+    const media = await ctx.getBlob(job.inputs.mediaKey!);
+    assert.equal(await media?.text(), 'song-bytes');
+    return { blob: new Blob(['video'], { type: 'video/mp4' }), meta };
+  };
+  const m = new ExportQueueManager(storage, exec);
+  await m.becomeOwner();
+  const t0 = Date.now();
+  await m.enqueue([item()]);
+  await m.idle();
+  const [j] = m.getState().jobs;
+  assert.equal(j.status, 'done');
+  assert.equal(await (await m.getOutput(j.id))?.text(), 'video');
+  assert.equal(notes.length, 1, 'the UI is told once that exports last for this session');
+  assert.ok(Date.now() - t0 < 30_000);
+});
+
+test('a tab that loses the runner lock resigns: it stops the job without saving anything about it', async () => {
+  const storage = memoryQueueStorage();
+  let aborted = false;
+  const exec: JobExecutor = (_job, ctx) =>
+    new Promise((_, reject) => {
+      ctx.signal.addEventListener('abort', () => {
+        aborted = true;
+        reject(new DOMException('stop', 'AbortError'));
+      });
+    });
+  const m = new ExportQueueManager(storage, exec);
+  await m.becomeOwner();
+  await m.enqueue([item()]);
+  await tick();
+  const id = m.getState().jobs[0].id;
+  assert.equal(m.getState().jobs[0].status, 'preparing');
+  m.resign();
+  await m.idle();
+  assert.equal(aborted, true);
+  assert.equal(m.isOwner(), false);
+  assert.equal(storage.jobs.get(id)?.status, 'preparing', 'not marked cancelled: the new runner restarts it');
+  // the tab that takes over resumes it from the stored copy
+  const m2 = new ExportQueueManager(storage, async () => ({ blob: new Blob(['v'], { type: 'video/mp4' }), meta }));
+  await m2.becomeOwner();
+  await m2.idle();
+  assert.equal(m2.getState().jobs[0].status, 'done');
+});
+
+test('a step that never answers (stalled hardware encoder) fails with a stall error instead of hanging', async () => {
+  await assert.rejects(withTimeout(new Promise(() => undefined), 20, 'video encoder'), (e: unknown) => e instanceof ExportStallError && /video encoder/.test((e as Error).message));
+  assert.equal(await withTimeout(Promise.resolve(5), 1000, 'x'), 5);
 });

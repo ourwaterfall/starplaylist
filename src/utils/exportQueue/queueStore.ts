@@ -114,12 +114,24 @@ function txDone(tx: IDBTransaction): Promise<void> {
 }
 
 export function indexedDbQueueStorage(): QueueStorage | null {
-  if (typeof indexedDB === 'undefined') return null;
+  try {
+    if (typeof indexedDB === 'undefined' || !indexedDB) return null;
+  } catch {
+    // opaque-origin frames throw SecurityError on merely reading window.indexedDB
+    return null;
+  }
   let dbP: Promise<IDBDatabase> | null = null;
   const db = () => {
     if (!dbP) {
       dbP = new Promise<IDBDatabase>((resolve, reject) => {
-        const req = indexedDB.open(DB_NAME, 1);
+        let req: IDBOpenDBRequest;
+        try {
+          req = indexedDB.open(DB_NAME, 1);
+        } catch (err) {
+          dbP = null;
+          reject(err);
+          return;
+        }
         req.onupgradeneeded = () => {
           const d = req.result;
           if (!d.objectStoreNames.contains(JOBS)) d.createObjectStore(JOBS, { keyPath: 'id' });
@@ -136,6 +148,11 @@ export function indexedDbQueueStorage(): QueueStorage | null {
         req.onerror = () => {
           dbP = null;
           reject(req.error);
+        };
+        // another tab holds an older version open: fail fast instead of waiting (memory fallback)
+        req.onblocked = () => {
+          dbP = null;
+          reject(new DOMException('Export storage is blocked by another tab.', 'InvalidStateError'));
         };
       });
     }
@@ -191,6 +208,109 @@ export function indexedDbQueueStorage(): QueueStorage | null {
       const d = await db();
       const keys = await reqP(d.transaction(BLOBS, 'readonly').objectStore(BLOBS).getAllKeys());
       return keys.map((k) => String(k));
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Resilient storage: IndexedDB with timeouts, falling back to memory
+// ---------------------------------------------------------------------------------------------
+
+class StorageTimeout extends Error {
+  constructor(op: string) {
+    super(`Export storage did not answer (${op}).`);
+    this.name = 'StorageTimeout';
+  }
+}
+
+function bounded<T>(p: Promise<T>, ms: number, op: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p,
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new StorageTimeout(op)), ms);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+/**
+ * IndexedDB as the main store, memory as the safety net. On some phones / embedded previews
+ * IndexedDB refuses (SecurityError, quota) or never answers (a blocked open, a stuck transaction):
+ * every queue step used to wait on it, so "Export now" spun forever and nothing rendered. Now each
+ * call is bounded; a refusal keeps that item in memory (this session only), and a store that hangs
+ * is dropped for the rest of the session. `onDegraded` tells the UI the queue is session-only.
+ */
+export function resilientQueueStorage(primary: QueueStorage, onDegraded?: (reason: string) => void): QueueStorage {
+  const mem = memoryQueueStorage();
+  const SMALL = 8_000;
+  const BIG = 90_000;
+  let dead = false;
+  let warned = false;
+  const degrade = (err: unknown, ms: number) => {
+    // a small step that hangs means the store is stuck; a big file that is slow to write does not
+    if (err instanceof StorageTimeout && ms <= SMALL) dead = true;
+    if (!warned) {
+      warned = true;
+      onDegraded?.(err instanceof Error ? err.message : String(err));
+    }
+  };
+  const tryPrimary = async <T>(op: string, ms: number, fn: () => Promise<T>): Promise<{ ok: true; v: T } | { ok: false }> => {
+    if (dead) return { ok: false };
+    try {
+      return { ok: true, v: await bounded(fn(), ms, op) };
+    } catch (err) {
+      degrade(err, ms);
+      return { ok: false };
+    }
+  };
+  return {
+    async loadJobs() {
+      const r = await tryPrimary('read jobs', SMALL, () => primary.loadJobs());
+      const fromMem = await mem.loadJobs();
+      if (!r.ok) return fromMem;
+      const ids = new Set(fromMem.map((j) => (j as { id?: string }).id));
+      return [...r.v.filter((j) => !ids.has((j as { id?: string }).id)), ...fromMem];
+    },
+    async putJob(job) {
+      const r = await tryPrimary('save job', SMALL, () => primary.putJob(job));
+      if (!r.ok) await mem.putJob(job);
+      else mem.jobs.delete(job.id);
+    },
+    async putJobs(list) {
+      if (!list.length) return;
+      const r = await tryPrimary('save jobs', SMALL, () => primary.putJobs(list));
+      if (!r.ok) await mem.putJobs(list);
+      else for (const j of list) mem.jobs.delete(j.id);
+    },
+    async deleteJob(id) {
+      await mem.deleteJob(id);
+      await tryPrimary('delete job', SMALL, () => primary.deleteJob(id));
+    },
+    async putBlob(key, blob) {
+      const r = await tryPrimary('save file', BIG, () => primary.putBlob(key, blob));
+      if (!r.ok) await mem.putBlob(key, blob);
+    },
+    async getBlob(key) {
+      const m = await mem.getBlob(key);
+      if (m) return m;
+      const r = await tryPrimary('read file', BIG, () => primary.getBlob(key));
+      return r.ok ? r.v : null;
+    },
+    async hasBlob(key) {
+      if (await mem.hasBlob(key)) return true;
+      const r = await tryPrimary('check file', SMALL, () => primary.hasBlob(key));
+      return r.ok ? r.v : false;
+    },
+    async deleteBlob(key) {
+      await mem.deleteBlob(key);
+      await tryPrimary('delete file', SMALL, () => primary.deleteBlob(key));
+    },
+    async listBlobKeys() {
+      const r = await tryPrimary('list files', SMALL, () => primary.listBlobKeys());
+      const m = await mem.listBlobKeys();
+      return Array.from(new Set([...(r.ok ? r.v : []), ...m]));
     },
   };
 }

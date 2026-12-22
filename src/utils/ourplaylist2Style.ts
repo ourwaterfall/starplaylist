@@ -27,15 +27,24 @@
  *  - The last ~0.45 s fades to black.
  *
  * Added on top of the reference (2026-12-21, the user's asks): normal lines in Coolvetica Rg (Onest
- * fallback) and in CAPITALS, a choice of 12 big-word fonts, the big word filling in as it is sung,
+ * fallback), a choice of 12 big-word fonts, the big word filling in as it is sung,
  * corner decorations (stay or swap corners), more palettes and the app's Fractal warp.
+ * v3 (2026-12-22, the user's asks): normal words in lower case by default (the first letter too;
+ * CAPITALS / Letter case still selectable), big words on every 2nd line whatever the line's length
+ * (adjustable 2-6), a black flash on each new line / big word, 30+ symbols for the bottom symbol and
+ * the side / corner symbols (separate pickers, up to 800 %, kept inside the frame), slow spins by
+ * default with fine control near zero, and a mirrored side pair (the left one turns right, the right
+ * one turns left).
  *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
+import { displayChunkMeta } from './displayLines';
+import { sanitizeSymbol } from './opSymbols';
 import {
   OP_DECO_DEFAULTS,
+  OP_SYMBOL_MAX_SIZE,
   sanitizeBigFont,
   sanitizeDeco,
   type OpColorMode,
@@ -92,6 +101,12 @@ export const OP2_WM_PLACES: Op2WmPlace[] = ['jump', 'right', 'centre', 'left'];
 
 /** Face of the normal lines: Coolvetica Rg (Onest until it is installed / uploaded) or the reference condensed grotesk. */
 export type Op2LineFont = 'coolvetica' | 'condensed';
+/** Letter case of the normal (small) lines: all lower case (default since v3, first letter too), CAPITALS, or the shared Letter case. */
+export type Op2LineCase = 'lower' | 'upper' | 'asis';
+export const OP2_LINE_CASES: readonly Op2LineCase[] = ['lower', 'upper', 'asis'];
+/** When the black flash hits: every new line, every big word, or both. */
+export type Op2BlackWhere = 'lines' | 'big' | 'both';
+export const OP2_BLACK_WHERE: readonly Op2BlackWhere[] = ['lines', 'big', 'both'];
 
 export interface Ourplaylist2Settings extends OpDecoSettings {
   v: number;
@@ -104,8 +119,8 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   startDark: boolean;
   /** Normal line size, 100 = reference (cap 9.9 % of the height). */
   lineSize: number;
-  /** Normal lines in CAPITALS (default on); off = the shared Letter case. */
-  smallCaps: boolean;
+  /** Letter case of the normal lines ('lower' = every letter, the first one too). */
+  lineCase: Op2LineCase;
   lineFont: Op2LineFont;
   /** Horizontal squeeze of the line font, % of the face's own width (100 = Coolvetica as drawn, the condensed face at the reference 87 %). */
   lineSqueeze: number;
@@ -124,7 +139,9 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   fillColorMode: OpColorMode;
   fillColor: string;
   bigRule: Op2BigRule;
-  /** Lines with more words than this are never big. */
+  /** 'alternate': every Nth line is a big-word line (2 = every second line, the reference). */
+  bigEvery: number;
+  /** 'short': lines with more words than this are never big. */
   bigMaxWords: number;
   /** Big words in CAPITALS (reference). */
   bigCaps: boolean;
@@ -138,6 +155,9 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   /** How long a finished line stays after its last word ends when nothing follows, s. */
   holdSec: number;
   symbol: boolean;
+  /** Bottom-middle symbol: an id of the symbol set ('star-n' = the reference star with `symbolPoints`). */
+  symbolShape: string;
+  /** % of the reference star (up to 800 %, kept inside the frame). */
   symbolSize: number;
   /** Spin speed in degrees per second (reference 73, clockwise). Negative = anticlockwise. */
   symbolSpin: number;
@@ -149,6 +169,13 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   /** Fine grain over the frame, % (reference has almost none). */
   grain: number;
   endFade: boolean;
+  /** Quick full-frame black flash. */
+  blackOn: boolean;
+  blackWhere: Op2BlackWhere;
+  /** Flash length, ms. */
+  blackMs: number;
+  /** Darkness, % (100 = solid black). */
+  blackIntensity: number;
   wmText: string;
   /** Draw the watermark at all (blank text draws the creator handle; switch this off to hide it). */
   wmShow: boolean;
@@ -160,7 +187,7 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   seed: number;
 }
 
-export const OP2_VERSION = 2;
+export const OP2_VERSION = 3;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -171,7 +198,7 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   textOnLight: '#000226',
   startDark: false,
   lineSize: 100,
-  smallCaps: true,
+  lineCase: 'lower',
   lineFont: 'coolvetica',
   lineSqueeze: 100,
   wordSpace: 130,
@@ -184,6 +211,7 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   fillColorMode: 'ink',
   fillColor: '#FFFFFF',
   bigRule: 'alternate',
+  bigEvery: 2,
   bigMaxWords: 5,
   bigCaps: true,
   reveal: 'syllable',
@@ -192,13 +220,18 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   flicker: 100,
   holdSec: 4.0,
   symbol: true,
+  symbolShape: 'star-n',
   symbolSize: 100,
-  symbolSpin: 73,
+  symbolSpin: 24,
   symbolPoints: 7,
   symbolDistance: 100,
   grunge: 0,
   grain: 0,
   endFade: true,
+  blackOn: true,
+  blackWhere: 'lines',
+  blackMs: 60,
+  blackIntensity: 100,
   wmText: '',
   wmShow: true,
   wmEvery: 3,
@@ -207,7 +240,14 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   wmSize: 100,
   seed: 7,
   ...OP_DECO_DEFAULTS,
+  // v3: slow, mirrored side symbols (the left one turns right, the right one turns left)
+  decoSpin: 8,
+  decoMirror: true,
 };
+
+/** Defaults that were too fast before v3 (the user: "way too fast"). */
+export const OP2_V2_STAR_SPIN = 73;
+export const OP2_V2_DECO_SPIN = 30;
 
 /** Reference squeezes before v2 settings stored them as absolute %, now % of each face's own width. */
 export const OP2_V1_LINE_SQUEEZE = 87;
@@ -221,9 +261,20 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
   const r = { ...raw };
   const v = typeof r.v === 'number' ? r.v : 1;
   if (v >= OP2_VERSION) return r;
-  if (r.grunge === undefined || r.grunge === 100) r.grunge = 0;
-  if (typeof r.lineSqueeze === 'number') r.lineSqueeze = Math.round((r.lineSqueeze / OP2_V1_LINE_SQUEEZE) * 1000) / 10;
-  if (typeof r.bigSqueeze === 'number') r.bigSqueeze = Math.round((r.bigSqueeze / OP2_V1_BIG_SQUEEZE) * 1000) / 10;
+  if (v < 2) {
+    if (r.grunge === undefined || r.grunge === 100) r.grunge = 0;
+    if (typeof r.lineSqueeze === 'number') r.lineSqueeze = Math.round((r.lineSqueeze / OP2_V1_LINE_SQUEEZE) * 1000) / 10;
+    if (typeof r.bigSqueeze === 'number') r.bigSqueeze = Math.round((r.bigSqueeze / OP2_V1_BIG_SQUEEZE) * 1000) / 10;
+  }
+  if (v < 3) {
+    // v3 (the user's asks, 2026-12-22): normal words in lower case (the first letter too), the
+    // untouched old spin speeds slowed down, mirrored side symbols. Changed values are kept.
+    delete r.smallCaps;
+    r.lineCase = 'lower';
+    if (r.symbolSpin === undefined || r.symbolSpin === OP2_V2_STAR_SPIN) r.symbolSpin = OP2_DEFAULTS.symbolSpin;
+    if (r.decoSpin === undefined || r.decoSpin === OP2_V2_DECO_SPIN) r.decoSpin = OP2_DEFAULTS.decoSpin;
+    if (r.decoMirror === undefined) r.decoMirror = true;
+  }
   r.v = OP2_VERSION;
   return r;
 }
@@ -254,7 +305,7 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     textOnLight: hex(r.textOnLight, D.textOnLight),
     startDark: bool(r.startDark, D.startDark),
     lineSize: num(r.lineSize, 40, 250, D.lineSize),
-    smallCaps: bool(r.smallCaps, D.smallCaps),
+    lineCase: pick(r.lineCase, OP2_LINE_CASES, D.lineCase),
     lineFont: pick(r.lineFont, ['coolvetica', 'condensed'] as const, D.lineFont),
     lineSqueeze: num(r.lineSqueeze, 40, 200, D.lineSqueeze),
     wordSpace: num(r.wordSpace, 40, 300, D.wordSpace),
@@ -267,6 +318,7 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     fillColorMode: pick(r.fillColorMode, ['ink', 'custom'] as const, D.fillColorMode),
     fillColor: hex(r.fillColor, D.fillColor),
     bigRule: pick(r.bigRule, OP2_BIG_RULES, D.bigRule),
+    bigEvery: Math.round(num(r.bigEvery, 2, 6, D.bigEvery)),
     bigMaxWords: Math.round(num(r.bigMaxWords, 1, 6, D.bigMaxWords)),
     bigCaps: bool(r.bigCaps, D.bigCaps),
     reveal: pick(r.reveal, ['syllable', 'word'] as const, D.reveal),
@@ -275,13 +327,18 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     flicker: num(r.flicker, 0, 300, D.flicker),
     holdSec: num(r.holdSec, 0, 10, D.holdSec),
     symbol: bool(r.symbol, D.symbol),
-    symbolSize: num(r.symbolSize, 30, 300, D.symbolSize),
+    symbolShape: sanitizeSymbol(r.symbolShape, D.symbolShape),
+    symbolSize: num(r.symbolSize, 30, OP_SYMBOL_MAX_SIZE, D.symbolSize),
     symbolSpin: num(r.symbolSpin, -720, 720, D.symbolSpin),
     symbolPoints: Math.round(num(r.symbolPoints, 4, 12, D.symbolPoints)),
     symbolDistance: num(r.symbolDistance, 30, 150, D.symbolDistance),
     grunge: num(r.grunge, 0, 200, D.grunge),
     grain: num(r.grain, 0, 100, D.grain),
     endFade: bool(r.endFade, D.endFade),
+    blackOn: bool(r.blackOn, D.blackOn),
+    blackWhere: pick(r.blackWhere, OP2_BLACK_WHERE, D.blackWhere),
+    blackMs: num(r.blackMs, 17, 400, D.blackMs),
+    blackIntensity: num(r.blackIntensity, 0, 100, D.blackIntensity),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
     wmShow: bool(r.wmShow, D.wmShow),
     wmEvery: Math.round(num(r.wmEvery, 0, 8, D.wmEvery)),
@@ -361,6 +418,8 @@ export interface Op2Plan {
   lines: Op2Line[];
   /** Colour swap times (sorted). */
   flips: number[];
+  /** Black flash start times (sorted). */
+  flashes: number[];
 }
 
 function cleanWords(line: LyricLine): Array<{ text: string; start: number; end: number }> {
@@ -382,13 +441,19 @@ function cleanWords(line: LyricLine): Array<{ text: string; start: number; end: 
   return out;
 }
 
-/** Whether line `i` (among `count`) with `nWords` words is a big-word line. */
-export function op2IsBig(rule: Op2BigRule, i: number, nWords: number, maxWords: number): boolean {
+/**
+ * Whether line `i` with `nWords` words is a big-word line.
+ * 'alternate': every `every`-th line (2 = the reference: normal, big, normal, big...), whatever its
+ * length (a big line shows one word at a time, so long lines work too; before v3 lines over
+ * `maxWords` words were skipped, so with real lyrics big words almost never came).
+ * 'short': every line of at most `maxWords` words. 'all' / 'none'.
+ */
+export function op2IsBig(rule: Op2BigRule, i: number, nWords: number, maxWords: number, every = 2): boolean {
   if (rule === 'none' || nWords < 1) return false;
-  if (nWords > maxWords) return false;
-  if (rule === 'all' || rule === 'short') return true;
-  // alternate: the reference opens on a normal line, then big, normal, big...
-  return i % 2 === 1;
+  if (rule === 'all') return true;
+  if (rule === 'short') return nWords <= maxWords;
+  const n = Math.max(2, Math.round(every) || 2);
+  return i % n === n - 1;
 }
 
 /** Shortest syllable step, s: a word sung faster than this per step comes in whole. */
@@ -414,11 +479,21 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   const out: Op2Line[] = [];
   let normalCount = 0;
   let stepBase = 0;
+  // Big lines alternate per SUNG line: a long line the app cuts into display chunks (6+ words) is
+  // one line here, so its chunks are all normal or all big words (never "every other chunk").
+  let group = -1;
+  let lastKey = '';
   src.forEach((l) => {
     const words = cleanWords(l);
     if (!words.length) return;
     const idx = out.length;
-    const big = op2IsBig(s.bigRule, idx, words.length, s.bigMaxWords);
+    const meta = displayChunkMeta(l);
+    const key = meta ? `s${meta.sourceIndex}` : `u${idx}`;
+    if (key !== lastKey) {
+      group++;
+      lastKey = key;
+    }
+    const big = op2IsBig(s.bigRule, group, words.length, s.bigMaxWords, s.bigEvery);
     const steps: Op2Step[] = [];
     words.forEach((w, k) => steps.push(...op2WordSteps(w.text, w.start, w.end, s.reveal, k)));
     steps.sort((a, b) => a.t - b.t);
@@ -468,7 +543,36 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
     if (s.idleFlipSec > 0) for (let x = last + s.idleFlipSec; x < stop; x += s.idleFlipSec) flips.push(x);
   }
   flips.sort((a, b) => a - b);
-  return { lines: out, flips };
+  return { lines: out, flips, flashes: op2FlashTimes(out, s.blackWhere) };
+}
+
+/** When the black flash hits: each new line (not the very first), and / or each big word as it lands. */
+export function op2FlashTimes(lines: Op2Line[], where: Op2BlackWhere): number[] {
+  const out: number[] = [];
+  lines.forEach((l, i) => {
+    if ((where === 'lines' || where === 'both') && i > 0) out.push(l.start);
+    if ((where === 'big' || where === 'both') && l.big) {
+      for (const wt of l.wordTimes) {
+        const t = Math.max(l.start, wt.start);
+        if (!(where === 'both' && i > 0 && Math.abs(t - l.start) < 1e-6)) out.push(t);
+      }
+    }
+  });
+  out.sort((a, b) => a - b);
+  return out;
+}
+
+/**
+ * Opacity of the black flash at `t` (0 = none): full `intensity` for `ms` from each flash time.
+ * Every export frame inside that window is black, so a 60 ms flash is 1-2 frames at 30 fps, the
+ * same in the preview.
+ */
+export function op2BlackAlpha(plan: Op2Plan, t: number, s: Pick<Ourplaylist2Settings, 'blackOn' | 'blackMs' | 'blackIntensity'>): number {
+  if (!s.blackOn || s.blackIntensity <= 0 || !plan.flashes.length) return 0;
+  const n = op2FlipCount(plan.flashes, t);
+  if (n === 0) return 0;
+  const since = t - plan.flashes[n - 1];
+  return since >= 0 && since < s.blackMs / 1000 ? Math.min(1, s.blackIntensity / 100) : 0;
 }
 
 /** Number of swaps at or before `t` (binary search). */

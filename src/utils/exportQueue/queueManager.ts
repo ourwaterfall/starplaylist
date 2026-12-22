@@ -169,6 +169,17 @@ export class ExportQueueManager {
     return resumedIds;
   }
 
+  /**
+   * Another tab took over running the queue (this one was frozen / unresponsive and its runner lock
+   * was taken): stop the job in hand without saving anything about it, and become a viewer. The new
+   * runner restarts that job from its stored copy.
+   */
+  resign(): void {
+    if (!this.owner) return;
+    this.owner = false;
+    if (this.current) this.current.controller.abort();
+  }
+
   /** Another tab saved something: owners pick up added jobs, viewers re-read everything. */
   async onRemoteChange(kind: 'changed' | 'added'): Promise<void> {
     if (this.owner && kind !== 'added') return;
@@ -339,6 +350,7 @@ export class ExportQueueManager {
       this.setBusy(true);
       try {
         for (;;) {
+          if (!this.owner) break;
           const job = nextRunnable(this.state);
           if (!job) break;
           await this.runOne(job.id);
@@ -377,6 +389,7 @@ export class ExportQueueManager {
         },
         getBlob: (key) => this.storage.getBlob(key).catch(() => null),
       });
+      if (!this.owner) return; // another tab runs the queue now
       if (controller.signal.aborted || !getJob(this.state, id) || !isActiveStatus(getJob(this.state, id)!.status)) return;
       let outputKey: string | null = outputKeyFor(id);
       try {
@@ -391,6 +404,7 @@ export class ExportQueueManager {
       await this.persist([getJob(done, id)!]);
       this.hooks.onJobFinished?.(getJob(done, id)!);
     } catch (err) {
+      if (!this.owner) return; // resigned: the new runner restarts this job
       const cur = getJob(this.state, id);
       if (!cur) return; // removed while running
       if (controller.signal.aborted || (err as Error)?.name === 'AbortError') {
