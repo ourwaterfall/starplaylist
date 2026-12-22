@@ -1,5 +1,5 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Library, Play } from 'lucide-react';
+import { Library, Play } from 'lucide-react';
 import type { LyricAnimationStyle } from '../../types/studio';
 import { STYLE_FAMILIES, libraryItems, ungroupedPresets } from '../../data/styleLibrary';
 import type { StylePreset } from '../../data/presets';
@@ -56,16 +56,11 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
         type="button"
         onClick={() => openLibrary(null)}
         data-testid="open-style-library"
-        className="group relative w-full h-12 overflow-hidden rounded-2xl border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[linear-gradient(110deg,color-mix(in_srgb,var(--accent)_20%,var(--bg-surface)),var(--bg-surface)_65%)] shadow-[var(--hl)] text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-3 px-3 text-left hover:border-[color-mix(in_srgb,var(--accent)_70%,transparent)] active:scale-[0.99] transition-[border-color,transform] duration-200"
+        className="w-full h-10 rounded-lg border border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[12px] font-semibold text-[var(--text-primary)] flex items-center justify-center gap-2 hover:border-[var(--accent)]"
       >
-        <span className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] ring-1 ring-[color-mix(in_srgb,var(--accent)_35%,transparent)] flex items-center justify-center shrink-0">
-          <Library className="w-4 h-4 text-[var(--accent)]" />
-        </span>
-        <span className="flex-1 min-w-0">
-          Open style library
-          <span className="block text-[11px] font-normal text-[var(--text-muted)] leading-tight">Watch every style in action · examples</span>
-        </span>
-        <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition-[color,transform] duration-200" aria-hidden="true" />
+        <Library className="w-4 h-4 text-[var(--accent)]" />
+        Open style library
+        <span className="text-[10.5px] font-normal text-[var(--text-muted)]">examples</span>
       </button>
 
       <div role="radiogroup" aria-label="Video style presets" className="space-y-2.5">
@@ -74,21 +69,21 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
           return (
             <div
               key={family.id}
-              className={`rounded-2xl border overflow-hidden shadow-[var(--hl)] transition-colors duration-300 ${
-                hasActive ? 'border-[color-mix(in_srgb,var(--accent)_35%,transparent)]' : 'border-[var(--border-subtle)]'
+              className={`rounded-xl border overflow-hidden ${
+                hasActive ? 'border-[var(--accent)]/45' : 'border-[var(--border-subtle)]'
               } bg-[var(--bg-surface)]`}
               data-testid={`picker-family-${family.id}`}
             >
-              <div className="px-3 pt-2.5 pb-2 min-w-0">
+              <div className="px-2.5 pt-2 pb-1.5 min-w-0">
                 <div className="flex items-baseline gap-1.5">
-                  <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--accent)]">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[var(--accent)]">
                     {family.name}
                   </span>
-                  <span className="text-[11px] text-[var(--text-muted)]">
+                  <span className="text-[10px] text-[var(--text-muted)]">
                     {famItems.length} {famItems.length === 1 ? 'style' : 'styles'}
                   </span>
                 </div>
-                <p className="text-xs leading-snug text-[var(--text-secondary)] mt-0.5">{family.tagline}</p>
+                <p className="text-[10.5px] leading-snug text-[var(--text-secondary)] mt-0.5">{family.tagline}</p>
               </div>
               <div className="px-1.5 pb-1.5 space-y-1">
                 {famItems.map((item) => (
@@ -108,7 +103,7 @@ export const GroupedStylePicker: React.FC<GroupedStylePickerProps> = ({ activeId
         })}
         {other.length > 0 && (
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
-            <div className="px-2.5 pt-2 pb-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Other</div>
+            <div className="px-2.5 pt-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Other</div>
             <div className="px-1.5 pb-1.5 space-y-1">
               {other.map((p) => (
                 <StyleRow key={p.id} id={p.id} preset={p} version="" active={p.id === shownId} onSelect={select} />
@@ -138,10 +133,10 @@ const StyleRow: React.FC<{
   onPreview?: (id: LyricAnimationStyle) => void;
 }> = React.memo(({ id, preset, version, active, onSelect, onPreview }) => (
   <div
-    className={`flex items-center rounded-xl border transition-[background-color,border-color,box-shadow] duration-200 ${
+    className={`flex items-center rounded-lg border transition-colors ${
       active
-        ? 'bg-[var(--accent-soft)] border-[color-mix(in_srgb,var(--accent)_60%,transparent)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_10%,transparent)]'
-        : 'bg-[color-mix(in_srgb,var(--text-primary)_2.5%,var(--bg-input))] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]'
+        ? 'bg-[var(--accent-soft)] border-[var(--accent)]'
+        : 'bg-[var(--bg-input)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
     }`}
   >
     <button
@@ -152,7 +147,7 @@ const StyleRow: React.FC<{
       className="min-w-0 flex-1 px-2.5 py-2 text-left flex items-center gap-2.5"
     >
       <span
-        className="w-8 h-8 rounded-lg shrink-0 flex items-center justify-center text-[11px] font-bold ring-1 ring-inset ring-white/10 shadow-[0_1px_2px_rgba(0,0,0,0.3)]"
+        className="w-7 h-7 rounded-md shrink-0 flex items-center justify-center text-[11px] font-bold border border-black/15"
         style={{ backgroundColor: preset.swatchBg, color: preset.swatchFg }}
       >
         Aa
@@ -161,10 +156,10 @@ const StyleRow: React.FC<{
         <span className="flex items-center gap-1.5">
           <span className="text-xs font-semibold truncate text-[var(--text-primary)]">{preset.label}</span>
           {active && (
-            <span className="ui-badge ui-pop !h-[18px] !text-[11px] shrink-0">In use</span>
+            <span className="text-[9.5px] font-semibold px-1 rounded bg-[var(--accent)] text-[var(--accent-ink)] shrink-0">IN USE</span>
           )}
         </span>
-        <span className="text-xs text-[var(--text-muted)] block truncate">{preset.summary}</span>
+        <span className="text-[10.5px] text-[var(--text-muted)] block truncate">{preset.summary}</span>
       </span>
     </button>
     {onPreview && (
@@ -173,7 +168,7 @@ const StyleRow: React.FC<{
         onClick={() => onPreview(id)}
         aria-label={`Watch an example of ${preset.label}`}
         title={version ? `Watch ${preset.label} example` : 'Watch example'}
-        className="w-10 h-10 mr-1 shrink-0 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors"
+        className="w-9 h-9 mr-1 shrink-0 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface-hover)]"
       >
         <Play className="w-3.5 h-3.5" />
       </button>

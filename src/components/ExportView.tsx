@@ -89,9 +89,13 @@ const Chip: React.FC<{ on: boolean; onClick: () => void; children: React.ReactNo
     type="button"
     aria-pressed={on}
     onClick={onClick}
-    className="ui-chip !text-xs"
+    className={`h-8 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 ${
+      on
+        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]'
+        : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+    }`}
   >
-    {on && <Check className="w-3 h-3 text-[var(--accent)] ui-pop" />}
+    {on && <Check className="w-3 h-3" />}
     {children}
   </button>
 );
@@ -305,32 +309,27 @@ export const ExportView: React.FC<ExportViewProps> = ({
 
   return (
     <main className="flex-1 overflow-y-auto studio-scroll">
-      <div className="ui-page !max-w-6xl space-y-6 sm:space-y-8 ui-fade">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="space-y-2 min-w-0">
-            <span className="ui-eyebrow">Render &amp; download</span>
-            <h1 className="ui-page-title">Export</h1>
-            <p className="ui-page-lead truncate">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-8">
+        <div className="pb-6 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">Export</h1>
+            <p className="text-sm text-[var(--text-muted)] mt-1">
               {project.title} · {project.artist} · {formatTimecode(project.durationSec)} · {project.aspectRatio}
             </p>
           </div>
           <button
             type="button"
             onClick={() => exportQueue().openPanel()}
-            className="ui-btn ui-btn-secondary ui-btn-pill !h-10 self-start sm:self-auto"
+            className="self-start sm:self-auto px-3 py-2 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5"
           >
-            <ListVideo className="w-4 h-4 text-[var(--accent)]" />
+            <ListVideo className="w-3.5 h-3.5" />
             Export queue{queueState.jobs.length ? ` (${queueState.jobs.length})` : ''}
           </button>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-4 lg:gap-6 items-start min-w-0">
-          {/* Format list: a swipeable row on phones, a list beside the panel on desktop */}
-          <div
-            className="flex lg:flex-col gap-2 overflow-x-auto lg:overflow-visible no-scrollbar snap-x snap-mandatory -mx-4 px-4 sm:-mx-8 sm:px-8 lg:mx-0 lg:px-0 pb-1 lg:pb-0 min-w-0 lg:sticky lg:top-0"
-            role="listbox"
-            aria-label="Export formats"
-          >
+        <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-6 items-start">
+          {/* Format list */}
+          <div className="space-y-1.5" role="listbox" aria-label="Export formats">
             {FORMAT_OPTIONS.map((opt) => {
               const active = format === opt.id;
               return (
@@ -340,35 +339,28 @@ export const ExportView: React.FC<ExportViewProps> = ({
                   role="option"
                   aria-selected={active}
                   onClick={() => setFormat(opt.id)}
-                  className={`snap-start shrink-0 w-[min(15rem,72vw)] lg:w-full text-left px-3.5 py-3 rounded-2xl border transition-[background-color,border-color,box-shadow] duration-200 flex items-start gap-3 ${
+                  className={`w-full text-left px-3.5 py-3 rounded-lg border transition-colors ${
                     active
-                      ? 'bg-[var(--accent-soft)] border-[color-mix(in_srgb,var(--accent)_55%,transparent)] text-[var(--text-primary)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_10%,transparent)]'
-                      : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]'
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
                   }`}
                 >
-                  <span
-                    aria-hidden="true"
-                    className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                      active ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-[var(--accent-glow)]' : 'bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {opt.id === 'webm' ? <Film className="w-4 h-4" /> : <FileText className="w-4 h-4" />}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-[13px] font-semibold">{opt.label}</span>
-                    <span className="block text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">{opt.desc}</span>
-                  </span>
+                  <div className="text-xs font-semibold flex items-center gap-2">
+                    {opt.id === 'webm' ? <Film className="w-3.5 h-3.5" /> : <FileText className="w-3.5 h-3.5" />}
+                    {opt.label}
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] mt-0.5">{opt.desc}</div>
                 </button>
               );
             })}
           </div>
 
           {/* Format detail / action panel */}
-          <div key={format} className="ui-card ui-fade !rounded-2xl p-4 sm:p-6 space-y-5 min-w-0">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 space-y-5">
             {format === 'webm' ? (
               <>
                 <div>
-                  <h2 className="text-lg font-semibold tracking-[-0.015em]">High-Bitrate Studio Video Render</h2>
+                  <h2 className="text-base font-semibold">High-Bitrate Studio Video Render</h2>
                   <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
                     Renders every frame of the full song into an MP4 with the complete audio, in the background. Queue as many versions as you like; they render one after another while you keep editing, switch projects or leave this screen.
                   </p>
@@ -383,7 +375,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                       id="export-res"
                       value={resolution}
                       onChange={(e) => setResolution(e.target.value as ExportResolution)}
-                      className="ui-field !h-10 text-[13px]"
+                      className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                     >
                       <option value="1080p">1080p Full HD</option>
                       <option value="720p">720p HD (faster, smaller)</option>
@@ -397,7 +389,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                       id="export-fps"
                       value={fps}
                       onChange={(e) => setFps(Number(e.target.value) as ExportFps)}
-                      className="ui-field !h-10 text-[13px]"
+                      className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                     >
                       <option value={24}>24 fps</option>
                       <option value={30}>30 fps</option>
@@ -406,9 +398,9 @@ export const ExportView: React.FC<ExportViewProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-4 rounded-xl bg-[color-mix(in_srgb,var(--text-primary)_3%,var(--bg-input))] ring-1 ring-[var(--border-subtle)] p-4">
+                <div className="space-y-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4">
                   <div className="flex items-center justify-between gap-3 min-h-[20px]">
-                    <span className="ui-eyebrow">Quality &amp; Bitrate</span>
+                    <span className="text-xs font-medium text-[var(--text-primary)]">Quality &amp; Bitrate</span>
                     {!isDefaultQuality && (
                       <button
                         type="button"
@@ -443,7 +435,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                       }}
                       className="w-full studio-slider"
                     />
-                    <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
+                    <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
                       <span>Smaller file (10%)</span>
                       <span>Balanced (55%)</span>
                       <span>Master (100%)</span>
@@ -475,7 +467,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                       }}
                       className="w-full studio-slider"
                     />
-                    <div className="flex justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
+                    <div className="flex justify-between text-[10px] text-[var(--text-muted)] tabular-nums">
                       <span>1.0 Mbps</span>
                       <span>25.0 Mbps</span>
                       <span>50.0 Mbps</span>
@@ -483,7 +475,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-[color-mix(in_srgb,var(--text-primary)_3%,var(--bg-input))] ring-1 ring-[var(--border-subtle)] text-xs text-[var(--text-muted)] space-y-1 tabular-nums leading-relaxed">
+                <div className="p-3.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-muted)] space-y-1 tabular-nums">
                   <div>Output: {dims.width} × {dims.height} · {fps} fps · MP4 (H.264, hardware when available)</div>
                   <div>
                     Video {mbps} Mbps ({qualityLabel}) · Audio AAC 160 kbps · Est. ~{estSizeMb.toFixed(1)} MB
@@ -499,12 +491,12 @@ export const ExportView: React.FC<ExportViewProps> = ({
                   </div>
                 )}
                 {exportError && (
-                  <div role="alert" className="ui-fade p-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger)]/10 text-xs text-[var(--danger)]">
+                  <div role="alert" className="p-3 rounded-md border border-[var(--danger)]/40 bg-[var(--danger)]/10 text-xs text-[var(--danger)]">
                     {exportError}
                   </div>
                 )}
                 {notice && (
-                  <div role="status" className="ui-fade p-3 rounded-xl border border-[var(--success)]/40 bg-[var(--success)]/10 text-xs text-[var(--text-primary)] flex items-center justify-between gap-3">
+                  <div role="status" className="p-3 rounded-md border border-[var(--success)]/40 bg-[var(--success)]/10 text-xs text-[var(--text-primary)] flex items-center justify-between gap-3">
                     <span>{notice}</span>
                     <button type="button" className="shrink-0 text-[11px] font-semibold text-[var(--accent)]" onClick={() => exportQueue().openPanel()}>
                       View queue
@@ -517,7 +509,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                     type="button"
                     disabled={adding !== null}
                     onClick={() => void enqueue([single], 'now')}
-                    className="ui-btn ui-btn-primary ui-btn-lg ui-btn-pill max-sm:flex-1"
+                    className="px-5 py-2.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold hover:opacity-90 inline-flex items-center gap-2 disabled:opacity-60"
                   >
                     {adding === 'now' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
                     Export now
@@ -526,7 +518,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                     type="button"
                     disabled={adding !== null}
                     onClick={() => void enqueue([single], 'queue')}
-                    className="ui-btn ui-btn-secondary ui-btn-lg ui-btn-pill max-sm:flex-1"
+                    className="px-4 py-2.5 rounded-md border border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] inline-flex items-center gap-2 disabled:opacity-60"
                   >
                     {adding === 'queue' ? <Loader2 className="w-4 h-4 animate-spin" /> : <ListPlus className="w-4 h-4" />}
                     Add to queue
@@ -535,7 +527,9 @@ export const ExportView: React.FC<ExportViewProps> = ({
                     type="button"
                     aria-expanded={variantsOpen}
                     onClick={() => setVariantsOpen((o) => !o)}
-                    className={`ui-btn ui-btn-ghost ui-btn-lg ui-btn-pill border !border-dashed !border-[var(--border-strong)] max-sm:w-full ${variantsOpen ? '!border-solid !border-[color-mix(in_srgb,var(--accent)_60%,transparent)] !text-[var(--text-primary)] !bg-[var(--accent-soft)]' : ''}`}
+                    className={`px-4 py-2.5 rounded-md border text-xs font-semibold inline-flex items-center gap-2 ${
+                      variantsOpen ? 'border-[var(--accent)] text-[var(--text-primary)]' : 'border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
                   >
                     <Layers className="w-4 h-4" />
                     Add variants…
@@ -546,7 +540,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                 </p>
 
                 {variantsOpen && (
-                  <div className="ui-sheet rounded-xl bg-[color-mix(in_srgb,var(--text-primary)_3%,var(--bg-input))] ring-1 ring-[var(--border-subtle)] p-4 space-y-3.5">
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4 space-y-3.5">
                     <div>
                       <div className="text-xs font-medium text-[var(--text-primary)]">Export several versions at once</div>
                       <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Tick what you want; one video is queued for every combination. Quality and bitrate come from the settings above.</p>
@@ -602,7 +596,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                         type="button"
                         disabled={adding !== null || variantCount === 0}
                         onClick={() => void enqueue(expandVariants(variantChoice).variants, 'variants')}
-                        className="ui-btn ui-btn-primary ui-btn-pill !h-10"
+                        className="px-4 py-2.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold hover:opacity-90 inline-flex items-center gap-2 disabled:opacity-50"
                       >
                         {adding === 'variants' ? <Loader2 className="w-4 h-4 animate-spin" /> : <ListPlus className="w-4 h-4" />}
                         Add {Math.min(variantCount, MAX_VARIANTS_PER_ADD)} {Math.min(variantCount, MAX_VARIANTS_PER_ADD) === 1 ? 'video' : 'videos'} to queue
@@ -642,9 +636,9 @@ export const ExportView: React.FC<ExportViewProps> = ({
               </>
             ) : (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <h2 className="text-lg font-semibold tracking-[-0.015em]">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-base font-semibold">
                       {FORMAT_OPTIONS.find((f) => f.id === format)?.label}
                     </h2>
                     <p className="text-xs text-[var(--text-muted)] mt-0.5">
@@ -655,7 +649,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                     <button
                       type="button"
                       onClick={handleCopy}
-                      className="ui-btn ui-btn-secondary ui-btn-pill"
+                      className="px-3 py-2 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5"
                     >
                       {copied ? <Check className="w-3.5 h-3.5 text-[var(--success)]" /> : <Copy className="w-3.5 h-3.5" />}
                       {copied ? 'Copied' : 'Copy'}
@@ -663,7 +657,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                     <button
                       type="button"
                       onClick={handleTextDownload}
-                      className="ui-btn ui-btn-primary ui-btn-pill"
+                      className="px-4 py-2 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-medium hover:opacity-90 inline-flex items-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5" />
                       Download
@@ -671,7 +665,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                   </div>
                 </div>
 
-                <pre className="p-4 rounded-xl bg-[var(--bg-input)] ring-1 ring-[var(--border-subtle)] shadow-[inset_0_1px_3px_rgba(0,0,0,0.2)] text-xs leading-relaxed font-mono-time text-[var(--text-secondary)] overflow-auto max-h-[420px] whitespace-pre-wrap studio-scroll">
+                <pre className="p-4 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs font-mono-time text-[var(--text-secondary)] overflow-auto max-h-[380px] whitespace-pre-wrap studio-scroll">
                   {textOutput || 'No lyrics in this project yet.'}
                 </pre>
               </>

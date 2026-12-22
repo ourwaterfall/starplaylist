@@ -18,7 +18,7 @@ export const StyleLibraryHarness: React.FC = () => {
         <div className="p-4 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-medium text-[var(--text-secondary)]">Video style</h3>
-            <span className="text-xs text-[var(--text-muted)]">Each style keeps its own settings</span>
+            <span className="text-[10.5px] text-[var(--text-muted)]">Each style keeps its own settings</span>
           </div>
           <GroupedStylePicker
             activeId={project.style.animationStyle}

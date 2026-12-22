@@ -273,6 +273,15 @@ export function enforceTimingConstraints<T extends SyncLine>(lines: T[], opts: E
     if (!Number.isFinite(f.end)) f.end = f.start + minW * 3;
   }
   // Forward pass: monotonic, no overlap, min duration.
+  // First clamp any runaway word `end` that crosses the next word's valid start so one bad
+  // timestamp can never squash the rest of the song into the final second.
+  for (let k = 0; k < flat.length - 1; k++) {
+    const cur = flat[k];
+    const next = flat[k + 1];
+    if (Number.isFinite(cur.start) && Number.isFinite(next.start) && next.start > cur.start + minW && cur.end > next.start) {
+      cur.end = next.start - gap;
+    }
+  }
   let prevEnd = 0;
   for (let k = 0; k < flat.length; k++) {
     const f = flat[k];

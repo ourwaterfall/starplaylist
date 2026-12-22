@@ -55,7 +55,7 @@ function ClipThumb({ clip }: { clip: OurClip }) {
   return (
     <div className="relative w-16 h-9 shrink-0 rounded overflow-hidden bg-black border border-white/10">
       {src ? <canvas ref={ref} className="w-full h-full block" aria-hidden="true" /> : null}
-      {!src && <span className="absolute inset-0 flex items-center justify-center text-[11px] text-white/50">{status === 'missing' ? 'missing' : 'loading…'}</span>}
+      {!src && <span className="absolute inset-0 flex items-center justify-center text-[9px] text-white/50">{status === 'missing' ? 'missing' : 'loading…'}</span>}
       <span className="absolute left-0.5 bottom-0.5 text-white/80">{clip.kind === 'video' ? <Film className="w-2.5 h-2.5" /> : <ImageIcon className="w-2.5 h-2.5" />}</span>
     </div>
   );
@@ -100,7 +100,7 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
   return (
     <div data-testid="thunder2-section" className="contents">
       <PSection group="background" title="Night video" testId="t2-video" action={
-          <span className="text-xs text-[var(--text-muted)]">
+          <span className="text-[10.5px] text-[var(--text-muted)]">
             {s.clips.length}/{T2_MAX_CLIPS}
           </span>
         }
@@ -129,13 +129,13 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
             }}
           />
         </label>
-        {busy && <p className="text-xs text-[var(--accent)]">{busy}</p>}
-        {error && <p className="text-xs text-red-400">{error}</p>}
+        {busy && <p className="text-[10.5px] text-[var(--accent)]">{busy}</p>}
+        {error && <p className="text-[10.5px] text-red-400">{error}</p>}
         {s.clips.length > 0 && (
           <ul className="space-y-1.5" aria-label="Night clips in order">
             {s.clips.map((c, idx) => (
               <li key={c.id} className="flex items-center gap-2 min-w-0">
-                <span className="w-4 text-[11px] text-[var(--text-muted)] text-right shrink-0">{idx + 1}</span>
+                <span className="w-4 text-[10px] text-[var(--text-muted)] text-right shrink-0">{idx + 1}</span>
                 <ClipThumb clip={c} />
                 <span className="flex-1 min-w-0 text-[11px] text-[var(--text-secondary)] truncate">
                   {c.name || (c.kind === 'video' ? 'video' : 'photo')}

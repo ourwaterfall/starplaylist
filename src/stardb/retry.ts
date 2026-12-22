@@ -5,9 +5,13 @@
 export function isTransientError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? '');
   const code = String((err as { code?: string } | null)?.code || '');
-  if (/permission|insufficient|invalid-argument|failed-precondition|Only the account|unauthenticated|Sign in/i.test(msg + ' ' + code)) {
+  const combined = msg + ' ' + code;
+  if (/unauthenticated|Sign in/i.test(combined)) {
     // a sign-in that lapsed comes back after the user signs in again; keep those queued
-    return /unauthenticated|Sign in/i.test(msg + ' ' + code);
+    return true;
+  }
+  if (/permission|insufficient|invalid-argument|invalid data|unsupported field value|exceeds the maximum|failed-precondition|Only the account|too large/i.test(combined)) {
+    return false;
   }
   return true;
 }

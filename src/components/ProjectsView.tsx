@@ -7,7 +7,6 @@ import {
   Globe,
   Loader2,
   Music2,
-  Play,
   Plus,
   Radio,
   Search,
@@ -140,201 +139,51 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
   return (
     <main className="flex-1 overflow-y-auto studio-scroll">
-      <div className="ui-page space-y-8 ui-fade">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
-          <div className="space-y-2 min-w-0">
-            <span className="ui-eyebrow">Projects</span>
-            <h1 className="ui-page-title">Library &amp; Live Audio Monitor</h1>
-            <p className="ui-page-lead">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-8">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[var(--border-subtle)]">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">Library &amp; Live Audio Monitor</h1>
+            <p className="text-sm text-[var(--text-muted)] mt-1">
               All uploaded audio is saved for everyone to use. Watch the latest uploads live, filter your own files, and edit every song with your own auto-saved settings.
             </p>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 w-full sm:w-auto min-w-0">
-            <div className="relative flex-1 min-w-0 sm:flex-none">
-              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div className="flex items-center gap-3">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 aria-label="Search projects and public songs"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search title, artist, creator"
-                className="ui-field !rounded-full !pl-9 !h-10 w-full lg:!w-64"
+                className="h-9 pl-8 pr-3 w-56 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
             </div>
             <button
               type="button"
               onClick={onNewImport}
-              className="ui-btn ui-btn-primary ui-btn-pill !h-10 shrink-0"
+              className="h-9 px-4 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap shrink-0"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
               Upload audio
             </button>
           </div>
         </div>
 
-        {/* Your projects first: the work you came back for */}
+        {/* Section 1: Live Audio Upload Monitor & Shared Library */}
         <section className="space-y-4">
-          <div className="flex items-end justify-between gap-4">
-            <h2 className="ui-section-title flex items-baseline gap-2">
-              Your projects
-              <span className="text-xs font-medium text-[var(--text-muted)] tabular-nums">{filteredProjects.length}</span>
-            </h2>
-            <p className="text-xs text-[var(--text-muted)] hidden sm:block">
-              Every project and style setting saves automatically to your account across devices.
-            </p>
-          </div>
-
-          {filteredProjects.length === 0 ? (
-            <div className="ui-card ui-empty ui-fade !rounded-2xl">
-              <span className="ui-empty-icon" aria-hidden="true">{search ? <Search className="w-5 h-5" /> : <Music2 className="w-5 h-5" />}</span>
-              <p className="text-[15px] font-semibold text-[var(--text-primary)]">
-                {search ? 'No matching projects' : 'Your library is empty'}
-              </p>
-              <p className="text-xs text-[var(--text-muted)]">
-                {search
-                  ? 'Try a different song title or artist keyword.'
-                  : 'Upload an audio or video file or open any shared song above.'}
-              </p>
-              {!search && (
-                <button
-                  type="button"
-                  onClick={onNewImport}
-                  className="ui-btn ui-btn-primary ui-btn-pill mt-2"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  Upload first track
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 ui-stagger">
-              {filteredProjects.map((proj) => {
-                const isCurrent = proj.id === activeProjectId;
-                const audioReady = proj.sourceType === 'demo' || storedMediaIds.has(proj.id) || Boolean(proj.mediaId);
-                const canPublish = proj.sourceType !== 'demo' && !proj.publicSongId && storedMediaIds.has(proj.id);
-                const isPublishing = publishingProjectId === proj.id;
-                const updatedLabel = formatRelativeTime(proj.updatedAt, nowMs);
-                const bg = proj.style.solidColor?.startsWith('#') ? proj.style.solidColor : '#330704';
-                const fg = proj.style.activeColor?.startsWith('#') ? proj.style.activeColor : '#F8DB9B';
-
-                return (
-                  <article
-                    key={proj.id}
-                    className={`group/card ui-card ui-card-interactive !rounded-2xl overflow-hidden flex flex-col hover:-translate-y-0.5 ${
-                      isCurrent ? '!border-[color-mix(in_srgb,var(--accent)_55%,transparent)] shadow-[0_0_0_3px_var(--accent-soft)]' : ''
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onOpenProject(proj.id)}
-                      aria-label={`Open ${proj.title}`}
-                      className="aspect-video w-full relative overflow-hidden text-left group"
-                      style={{ backgroundColor: bg }}
-                    >
-                      <div
-                        aria-hidden="true"
-                        className="absolute inset-0 opacity-60 transition-transform duration-700 ease-out group-hover:scale-110"
-                        style={{ background: `radial-gradient(70% 90% at 70% 20%, ${fg}33, transparent 60%)` }}
-                      />
-                      <div
-                        className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center font-bold tracking-[-0.03em] text-[28px] opacity-20 select-none pointer-events-none px-4 truncate uppercase transition-transform duration-700 ease-out group-hover:scale-105"
-                        style={{ color: fg }}
-                      >
-                        {proj.title}
-                      </div>
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
-                      {isCurrent && (
-                        <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full bg-black/45 backdrop-blur-md ring-1 ring-white/15 text-[11px] font-semibold text-white">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
-                          Open in studio
-                        </span>
-                      )}
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/15 backdrop-blur-md ring-1 ring-white/25 flex items-center justify-center text-white opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 transition-[opacity,transform] duration-300"
-                      >
-                        <Play className="w-5 h-5 ml-0.5" />
-                      </span>
-                      <div className="absolute inset-x-4 bottom-3.5 text-white">
-                        <div className="text-[15px] font-semibold tracking-[-0.01em] truncate drop-shadow">{proj.title}</div>
-                        {proj.artist && <div className="text-xs text-white/75 truncate">{proj.artist}</div>}
-                      </div>
-                    </button>
-
-                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                      <div className="text-[11px] text-[var(--text-muted)] tabular-nums truncate">
-                        <span>{formatTimecode(proj.durationSec)}</span>
-                        <span aria-hidden="true" className="mx-1">·</span>
-                        <span>{proj.lyrics.length} lines</span>
-                        <span aria-hidden="true" className="mx-1">·</span>
-                        <span className={audioReady ? 'text-[var(--text-secondary)]' : ''}>
-                          {proj.publicSongId
-                            ? 'Shared audio'
-                            : audioReady
-                              ? 'Local audio'
-                              : 'No audio'}
-                        </span>
-                        <span aria-hidden="true" className="mx-1">·</span>
-                        <span className="hidden min-[420px]:inline">Auto-saved {updatedLabel}</span>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {canPublish && (
-                          <button
-                            type="button"
-                            aria-label={`Save ${proj.title} audio for everyone`}
-                            title="Save audio to shared uploads for everyone"
-                            disabled={isPublishing}
-                            onClick={() => onPublishProjectToPublic(proj.id)}
-                            className="proj-act text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-40"
-                          >
-                            {isPublishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          aria-label={`Duplicate ${proj.title}`}
-                          title="Duplicate project"
-                          onClick={() => onDuplicateProject(proj.id)}
-                          className="proj-act text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[color-mix(in_srgb,var(--text-primary)_8%,transparent)]"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${proj.title}`}
-                          title="Delete project"
-                          onClick={() => onDeleteProject(proj.id)}
-                          className="proj-act text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_12%,transparent)]"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* Live Audio Upload Monitor & Shared Library */}
-        <section className="space-y-4 pt-8 border-t border-[var(--border-subtle)]">
-          <div className="ui-card !rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-                  <span className="relative inline-flex w-2.5 h-2.5" aria-hidden="true">
-                    <span className="absolute inset-0 rounded-full bg-[var(--accent)] opacity-60 animate-ping motion-reduce:animate-none" />
-                    <span className="relative w-2.5 h-2.5 rounded-full bg-[var(--accent)]" />
-                  </span>
-                  <Radio className="sr-only" />
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                  <Radio className="w-3.5 h-3.5 text-[var(--accent)] animate-pulse" />
                   Live upload monitor
                 </span>
-                <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
                   · {publicSongs.length} shared {publicSongs.length === 1 ? 'file' : 'files'}
                 </span>
-                <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
                   · {myUploadsCount} uploaded by you
                 </span>
               </div>
@@ -356,10 +205,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               <div
                 role="tablist"
                 aria-label="Filter uploaded audio"
-                className="ui-seg ui-seg-ind"
-                style={{ '--seg-n': 3, '--seg-i': uploadScope === 'all' ? 0 : uploadScope === 'mine' ? 1 : 2 } as React.CSSProperties}
+                className="inline-flex items-center p-0.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"
               >
-                <span className="ui-seg-puck" aria-hidden="true" />
                 {[
                   { id: 'all' as const, label: `All (${publicSongs.length})` },
                   { id: 'mine' as const, label: `Mine (${myUploadsCount})` },
@@ -371,7 +218,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     role="tab"
                     aria-selected={uploadScope === tab.id}
                     onClick={() => setUploadScope(tab.id)}
-                    className="h-9 !px-3 !text-xs whitespace-nowrap"
+                    className={`h-7 px-2.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      uploadScope === tab.id
+                        ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                    }`}
                   >
                     {tab.label}
                   </button>
@@ -382,7 +233,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 aria-label="Sort uploaded audio"
                 value={uploadSort}
                 onChange={(e) => setUploadSort(e.target.value as UploadSort)}
-                className="ui-field !w-auto !h-10 !rounded-full text-xs text-[var(--text-secondary)]"
+                className="h-8 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]"
               >
                 <option value="newest">Latest uploaded</option>
                 <option value="updated">Recently updated</option>
@@ -394,7 +245,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
               <Globe className="w-4 h-4 text-[var(--accent)]" />
-              <h2 className="ui-section-title">
+              <h2 className="text-sm font-semibold tracking-tight">
                 {uploadScope === 'mine' ? 'Files you uploaded' : uploadScope === 'others' ? 'Uploaded by others' : 'All shared audio files'}
               </h2>
               <span className="text-xs text-[var(--text-muted)]">({filteredPublicSongs.length})</span>
@@ -405,9 +256,9 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           </div>
 
           {filteredPublicSongs.length === 0 ? (
-            <div className="ui-card ui-empty ui-fade !rounded-2xl">
-              <span className="ui-empty-icon" aria-hidden="true"><Music2 className="w-5 h-5" /></span>
-              <p className="text-sm font-semibold text-[var(--text-primary)]">
+            <div className="py-10 px-4 text-center space-y-2 border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-surface)]">
+              <Music2 className="w-5 h-5 mx-auto text-[var(--text-muted)]" />
+              <p className="text-xs font-medium text-[var(--text-primary)]">
                 {search
                   ? 'No matching uploaded files'
                   : uploadScope === 'mine'
@@ -416,7 +267,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       ? 'No uploads from other accounts yet'
                       : 'No shared audio files uploaded yet'}
               </p>
-              <p className="text-xs text-[var(--text-muted)] max-w-[44ch] leading-relaxed">
+              <p className="text-xs text-[var(--text-muted)]">
                 {search
                   ? 'Try another title, artist, filename, or uploader name.'
                   : 'Upload any audio or video file to make it available live across every account and device.'}
@@ -425,7 +276,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 <button
                   type="button"
                   onClick={onNewImport}
-                  className="ui-btn ui-btn-primary ui-btn-pill mt-2"
+                  className="mt-2 h-8 px-3.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   Upload audio now
@@ -433,7 +284,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               )}
             </div>
           ) : (
-            <div className="ui-card !rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden ui-stagger">
+            <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
               {filteredPublicSongs.map((song, idx) => {
                 const userEdit = projectByPublicSongId.get(song.id);
                 const isCreator = song.createdBy === currentUserId;
@@ -446,7 +297,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 return (
                   <article
                     key={song.id}
-                    className={`p-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors duration-200 ${
+                    className={`p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
                       userEdit && userEdit.id === activeProjectId
                         ? 'bg-[var(--accent-soft)]/30'
                         : 'hover:bg-[var(--bg-surface-hover)]/45'
@@ -454,7 +305,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   >
                     <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
                       <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
                           isCreator
                             ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
                             : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
@@ -474,12 +325,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             {song.title}
                           </h3>
                           {isLatest && (
-                            <span className="ui-badge shrink-0 uppercase">
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--accent)] shrink-0">
                               Latest
                             </span>
                           )}
                           {isCreator && (
-                            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--text-secondary)] shrink-0">
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[var(--text-secondary)] shrink-0">
                               <UserCheck className="w-3 h-3 text-[var(--accent)]" />
                               You
                             </span>
@@ -520,7 +371,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         type="button"
                         disabled={isLoading}
                         onClick={() => onOpenPublicSong(song)}
-                        className="ui-btn ui-btn-secondary ui-btn-pill !h-9 !text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                        className="h-8 px-3 rounded-md bg-[var(--bg-surface-raised)] border border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
                       >
                         {isLoading ? (
                           <>
@@ -543,14 +394,14 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 setConfirmDeletePublicId(null);
                                 onDeletePublicSong(song.id);
                               }}
-                              className="ui-btn ui-btn-danger ui-btn-pill !h-9 !text-xs"
+                              className="h-8 px-2.5 rounded-md bg-[var(--danger)]/15 border border-[var(--danger)]/50 text-[11px] font-medium text-[var(--danger)]"
                             >
                               Remove
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeletePublicId(null)}
-                              className="ui-btn ui-btn-ghost ui-btn-pill !h-9 !text-xs"
+                              className="h-8 px-2 rounded-md text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                             >
                               Cancel
                             </button>
@@ -561,7 +412,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             aria-label={`Remove public song ${song.title}`}
                             title="Remove from shared uploads"
                             onClick={() => setConfirmDeletePublicId(song.id)}
-                            className="proj-act text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] shrink-0"
+                            className="h-8 w-8 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)] shrink-0"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -576,6 +427,126 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         </section>
 
         {/* Section 2: User's Private Projects & Auto-Saved Settings */}
+        <section className="space-y-4 pt-4 border-t border-[var(--border-subtle)]">
+          <div className="flex items-center justify-between gap-4">
+            <h2 className="text-sm font-semibold tracking-tight">Your projects ({filteredProjects.length})</h2>
+            <p className="text-xs text-[var(--text-muted)] hidden sm:block">
+              Every project and style setting saves automatically to your account across devices.
+            </p>
+          </div>
+
+          {filteredProjects.length === 0 ? (
+            <div className="py-14 text-center space-y-3 border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-surface)]">
+              <p className="text-sm font-medium text-[var(--text-primary)]">
+                {search ? 'No matching projects' : 'Your library is empty'}
+              </p>
+              <p className="text-xs text-[var(--text-muted)]">
+                {search
+                  ? 'Try a different song title or artist keyword.'
+                  : 'Upload an audio or video file or open any shared song above.'}
+              </p>
+              {!search && (
+                <button
+                  type="button"
+                  onClick={onNewImport}
+                  className="px-4 py-2 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-medium hover:opacity-90"
+                >
+                  Upload first track
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {filteredProjects.map((proj) => {
+                const isCurrent = proj.id === activeProjectId;
+                const audioReady = proj.sourceType === 'demo' || storedMediaIds.has(proj.id) || Boolean(proj.mediaId);
+                const canPublish = proj.sourceType !== 'demo' && !proj.publicSongId && storedMediaIds.has(proj.id);
+                const isPublishing = publishingProjectId === proj.id;
+                const updatedLabel = formatRelativeTime(proj.updatedAt, nowMs);
+                const bg = proj.style.solidColor?.startsWith('#') ? proj.style.solidColor : '#330704';
+                const fg = proj.style.activeColor?.startsWith('#') ? proj.style.activeColor : '#F8DB9B';
+
+                return (
+                  <article
+                    key={proj.id}
+                    className={`rounded-xl overflow-hidden border transition-colors bg-[var(--bg-surface)] flex flex-col ${
+                      isCurrent ? 'border-[var(--accent)]' : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenProject(proj.id)}
+                      className="aspect-video w-full relative overflow-hidden text-left group"
+                      style={{ backgroundColor: bg }}
+                    >
+                      <div
+                        className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center font-semibold tracking-tight text-2xl opacity-20 select-none pointer-events-none px-4 truncate uppercase"
+                        style={{ color: fg }}
+                      >
+                        {proj.title}
+                      </div>
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
+                      <div className="absolute inset-x-4 bottom-3.5 text-white">
+                        <div className="text-sm font-semibold truncate">{proj.title}</div>
+                        {proj.artist && <div className="text-xs text-white/75 truncate">{proj.artist}</div>}
+                      </div>
+                    </button>
+
+                    <div className="p-3.5 flex items-center justify-between gap-2">
+                      <div className="text-[11px] text-[var(--text-muted)] tabular-nums truncate">
+                        <span>{formatTimecode(proj.durationSec)}</span>
+                        <span aria-hidden="true" className="mx-1">·</span>
+                        <span>{proj.lyrics.length} lines</span>
+                        <span aria-hidden="true" className="mx-1">·</span>
+                        <span className={audioReady ? 'text-[var(--text-secondary)]' : ''}>
+                          {proj.publicSongId
+                            ? 'Shared audio'
+                            : audioReady
+                              ? 'Local audio'
+                              : 'No audio'}
+                        </span>
+                        <span aria-hidden="true" className="mx-1">·</span>
+                        <span>Auto-saved {updatedLabel}</span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {canPublish && (
+                          <button
+                            type="button"
+                            aria-label={`Save ${proj.title} audio for everyone`}
+                            title="Save audio to shared uploads for everyone"
+                            disabled={isPublishing}
+                            onClick={() => onPublishProjectToPublic(proj.id)}
+                            className="p-1.5 rounded text-[var(--accent)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40"
+                          >
+                            {isPublishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Duplicate ${proj.title}`}
+                          title="Duplicate project"
+                          onClick={() => onDuplicateProject(proj.id)}
+                          className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${proj.title}`}
+                          title="Delete project"
+                          onClick={() => onDeleteProject(proj.id)}
+                          className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </div>
     </main>
   );

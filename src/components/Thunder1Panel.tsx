@@ -351,9 +351,9 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
                 </button>
               )}
             </div>
-            {s.clips[0] && <p className="text-xs text-[var(--text-secondary)] truncate">{s.clips[0].kind === 'video' ? 'Video' : 'Photo'}: {s.clips[0].name || 'background'}</p>}
-            {bgBusy && <p className="text-xs text-[var(--accent)]" role="status">{bgBusy}</p>}
-            {bgError && <p className="text-xs text-red-400">{bgError}</p>}
+            {s.clips[0] && <p className="text-[10.5px] text-[var(--text-secondary)] truncate">{s.clips[0].kind === 'video' ? 'Video' : 'Photo'}: {s.clips[0].name || 'background'}</p>}
+            {bgBusy && <p className="text-[10.5px] text-[var(--accent)]" role="status">{bgBusy}</p>}
+            {bgError && <p className="text-[10.5px] text-red-400">{bgError}</p>}
           </div>
         )}
         {s.bgMode === 'solid' ? (

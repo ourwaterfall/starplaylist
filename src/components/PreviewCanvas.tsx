@@ -291,8 +291,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     const base = ASPECT_BASE[project.aspectRatio] || ASPECT_BASE['16:9'];
     const stageVars = {
       '--stage-ratio': String(base.w / base.h),
-      // compact on phones so the inspector keeps most of the screen (UI size only, same render)
-      '--stage-max-h': project.aspectRatio === '9:16' ? '38dvh' : '32dvh',
+      '--stage-max-h': project.aspectRatio === '9:16' ? '46dvh' : '40dvh',
     } as React.CSSProperties;
     return (
       <div

@@ -1,138 +1,88 @@
-/**
- * Shared UI primitives (the app's design system; styles in index.css under "Shared component
- * classes"). Buttons, icon buttons and segmented controls look and behave the same on every screen,
- * with 44 px touch targets on phones.
- */
 import React from 'react';
 
-type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
-
-export const Button = React.forwardRef<
-  HTMLButtonElement,
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: 'md' | 'lg'; icon?: React.ReactNode }
->(function Button({ variant = 'secondary', size = 'md', icon, className = '', children, type = 'button', ...rest }, ref) {
-  return (
-    <button ref={ref} type={type} className={`ui-btn ui-btn-${variant} ${size === 'lg' ? 'ui-btn-lg' : ''} ${className}`} {...rest}>
-      {icon}
-      {children}
-    </button>
-  );
-});
-
-/** A square icon-only button; `label` is its accessible name and tooltip. */
-export const IconButton = React.forwardRef<
-  HTMLButtonElement,
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string; pressed?: boolean }
->(function IconButton({ label, pressed, className = '', children, type = 'button', ...rest }, ref) {
-  return (
-    <button ref={ref} type={type} aria-label={label} title={label} aria-pressed={pressed} className={`ui-icon-btn ${className}`} {...rest}>
-      {children}
-    </button>
-  );
-});
-
-/** Segmented control (one choice of a few). `role` tablist for tabs, radiogroup for a setting. */
-export function Segmented<T extends string>(p: {
-  value: T;
-  options: Array<{ id: T; label: React.ReactNode; icon?: React.ReactNode; ariaLabel?: string; controls?: string }>;
-  onChange: (v: T) => void;
-  label: string;
-  kind?: 'tabs' | 'radio';
+export interface BrandMarkProps {
+  size?: 'sm' | 'md' | 'lg';
   className?: string;
-  itemClassName?: string;
-}) {
-  const tabs = p.kind === 'tabs';
-  const idx = Math.max(0, p.options.findIndex((o) => o.id === p.value));
+}
+
+const BRAND_SIZE_CLASSES: Record<NonNullable<BrandMarkProps['size']>, string> = {
+  sm: 'w-7 h-7 rounded-lg',
+  md: 'w-8 h-8 rounded-[10px]',
+  lg: 'w-12 h-12 rounded-2xl',
+};
+
+const BAR_SIZE_CLASSES: Record<NonNullable<BrandMarkProps['size']>, string> = {
+  sm: 'w-[2px]',
+  md: 'w-[2.5px]',
+  lg: 'w-[3px]',
+};
+
+/**
+ * Cadence studio brand mark — rhythmic equalizer bars inside an accent badge.
+ */
+export const BrandMark: React.FC<BrandMarkProps> = ({ size = 'md', className = '' }) => {
+  const barW = BAR_SIZE_CLASSES[size];
+  const gap = size === 'lg' ? 'gap-[3px]' : 'gap-[2px]';
   return (
-    <div
-      role={tabs ? 'tablist' : 'radiogroup'}
-      aria-label={p.label}
-      className={`ui-seg ui-seg-ind ${p.className ?? ''}`}
-      style={{ '--seg-n': p.options.length, '--seg-i': idx } as React.CSSProperties}
+    <span
+      aria-hidden="true"
+      className={`inline-flex items-center justify-center shrink-0 bg-[linear-gradient(135deg,var(--accent),color-mix(in_srgb,var(--accent)_68%,#000))] text-[var(--accent-ink)] shadow-[0_6px_18px_color-mix(in_srgb,var(--accent)_32%,transparent)] ring-1 ring-white/15 ${BRAND_SIZE_CLASSES[size]} ${className}`}
     >
-      <span className="ui-seg-puck" aria-hidden="true" />
-      {p.options.map((o) => {
-        const on = o.id === p.value;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            role={tabs ? 'tab' : 'radio'}
-            aria-selected={tabs ? on : undefined}
-            aria-checked={tabs ? undefined : on}
-            aria-controls={o.controls}
-            aria-label={o.ariaLabel}
-            tabIndex={on ? 0 : -1}
-            onClick={() => p.onChange(o.id)}
-            onKeyDown={(e) => {
-              if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-              e.preventDefault();
-              const i = p.options.findIndex((x) => x.id === p.value);
-              const n = p.options[(i + (e.key === 'ArrowRight' ? 1 : p.options.length - 1)) % p.options.length];
-              p.onChange(n.id);
-              (e.currentTarget.parentElement?.querySelectorAll('button')[p.options.indexOf(n)] as HTMLElement | undefined)?.focus();
-            }}
-            className={p.itemClassName}
-          >
-            {o.icon}
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
+      <span className={`inline-flex items-center h-[52%] ${gap}`}>
+        <span className={`${barW} h-[48%] rounded-full bg-current opacity-85`} />
+        <span className={`${barW} h-[92%] rounded-full bg-current`} />
+        <span className={`${barW} h-[66%] rounded-full bg-current opacity-90`} />
+      </span>
+    </span>
   );
+};
+
+export interface PillNavItem<T extends string> {
+  id: T;
+  label: string;
+  icon?: React.ReactNode;
+}
+
+export interface PillNavProps<T extends string> {
+  label: string;
+  value: T;
+  onChange: (value: T) => void;
+  items: Array<PillNavItem<T>>;
+  className?: string;
 }
 
 /**
- * Primary navigation as a pill group: a single raised "puck" glides under the current item
- * (measured, transform + width only). Items keep `aria-current="page"` for the active one.
+ * Primary rounded pill navigation bar used in the Cadence studio header.
  */
-export function PillNav<T extends string>(p: {
-  value: T;
-  items: Array<{ id: T; label: string; icon?: React.ReactNode }>;
-  onChange: (v: T) => void;
-  label: string;
-  className?: string;
-}) {
-  const ref = React.useRef<HTMLElement>(null);
-  const puck = React.useRef<HTMLSpanElement>(null);
-  const place = React.useCallback(() => {
-    const nav = ref.current;
-    const el = nav?.querySelector<HTMLElement>('button[aria-current="page"]');
-    if (!nav || !puck.current) return;
-    if (!el) {
-      puck.current.style.opacity = '0';
-      return;
-    }
-    puck.current.style.opacity = '1';
-    puck.current.style.width = `${el.offsetWidth}px`;
-    puck.current.style.transform = `translateX(${el.offsetLeft}px)`;
-  }, []);
-  React.useLayoutEffect(place, [p.value, place]);
-  React.useEffect(() => {
-    const nav = ref.current;
-    if (!nav || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(place);
-    ro.observe(nav);
-    void document.fonts?.ready.then(place);
-    return () => ro.disconnect();
-  }, [place]);
+export function PillNav<T extends string>({
+  label,
+  value,
+  onChange,
+  items,
+  className = '',
+}: PillNavProps<T>) {
   return (
-    <nav ref={ref} aria-label={p.label} className={`app-nav ${p.className ?? ''}`}>
-      <span ref={puck} className="app-nav-puck" aria-hidden="true" />
-      {p.items.map((it) => {
-        const active = it.id === p.value;
+    <nav
+      aria-label={label}
+      className={`inline-flex items-center gap-0.5 p-1 rounded-full bg-[color-mix(in_srgb,var(--bg-surface)_88%,transparent)] border border-[var(--border-subtle)] ${className}`}
+    >
+      {items.map((item) => {
+        const active = item.id === value;
         return (
           <button
-            key={it.id}
+            key={item.id}
             type="button"
             aria-current={active ? 'page' : undefined}
-            aria-label={it.label}
-            title={it.label}
-            onClick={() => p.onChange(it.id)}
+            aria-label={item.label}
+            onClick={() => onChange(item.id)}
+            className={`inline-flex items-center justify-center gap-2 min-h-[34px] px-2.5 sm:px-3.5 rounded-full text-[13px] font-medium whitespace-nowrap transition-colors shrink-0 ${
+              active
+                ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.28)] ring-1 ring-[var(--border-strong)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[color-mix(in_srgb,var(--text-primary)_5%,transparent)]'
+            }`}
           >
-            {it.icon}
-            <span className="hidden sm:inline">{it.label}</span>
+            {item.icon}
+            <span className="hidden sm:inline">{item.label}</span>
           </button>
         );
       })}
@@ -140,14 +90,58 @@ export function PillNav<T extends string>(p: {
   );
 }
 
-/** The Cadence mark: a lit accent tile with sound lines. */
-export function BrandMark(p: { size?: 'sm' | 'lg' }) {
-  const lg = p.size === 'lg';
+export interface SegmentedOption<T extends string> {
+  id: T;
+  label: React.ReactNode;
+  ariaLabel?: string;
+}
+
+export interface SegmentedProps<T extends string> {
+  label: string;
+  value: T;
+  onChange: (value: T) => void;
+  options: Array<SegmentedOption<T>>;
+  className?: string;
+  itemClassName?: string;
+}
+
+/**
+ * Compact segmented control (e.g. aspect ratio picker in the studio toolbar).
+ */
+export function Segmented<T extends string>({
+  label,
+  value,
+  onChange,
+  options,
+  className = '',
+  itemClassName = '',
+}: SegmentedProps<T>) {
   return (
-    <span className="ui-brand-mark" style={lg ? { width: '2.75rem', height: '2.75rem', borderRadius: '0.85rem' } : undefined} aria-hidden="true">
-      <svg viewBox="0 0 24 24" width={lg ? 22 : 15} height={lg ? 22 : 15} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-        <path d="M5 10v4M9.5 6.5v11M14 9v6M18.5 7.5v9" />
-      </svg>
-    </span>
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className={`inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] ${className}`}
+    >
+      {options.map((opt) => {
+        const active = opt.id === value;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            aria-label={opt.ariaLabel}
+            onClick={() => onChange(opt.id)}
+            className={`inline-flex items-center justify-center h-full px-3 rounded-[6px] text-xs font-medium transition-colors ${
+              active
+                ? 'bg-[var(--bg-surface-raised)] text-[var(--text-primary)] ring-1 ring-[var(--border-strong)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            } ${itemClassName}`}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }

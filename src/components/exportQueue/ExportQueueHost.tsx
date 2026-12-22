@@ -11,12 +11,12 @@ import { ExportJobCard } from './ExportJobCard';
 import { useQueueState, useQueueUi } from './useExportQueue';
 
 const Toggle: React.FC<{ id: string; label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }> = ({ id, label, hint, checked, onChange }) => (
-  <label htmlFor={id} className="flex items-center justify-between gap-3 py-2.5 cursor-pointer">
+  <label htmlFor={id} className="flex items-start justify-between gap-3 py-1.5 cursor-pointer">
     <span className="min-w-0">
-      <span className="block text-[13px] font-medium text-[var(--text-primary)]">{label}</span>
-      {hint && <span className="block text-[11px] text-[var(--text-muted)] leading-snug">{hint}</span>}
+      <span className="block text-xs text-[var(--text-primary)]">{label}</span>
+      {hint && <span className="block text-[10px] text-[var(--text-muted)] leading-snug">{hint}</span>}
     </span>
-    <input id={id} type="checkbox" className="w-4 h-4 accent-[var(--accent)] shrink-0" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    <input id={id} type="checkbox" className="mt-0.5 w-4 h-4 accent-[var(--accent)] shrink-0" checked={checked} onChange={(e) => onChange(e.target.checked)} />
   </label>
 );
 
@@ -60,15 +60,15 @@ export const ExportQueueHost: React.FC = () => {
       {/* thin global progress line while anything renders */}
       {summary.running && (
         <div className="fixed top-0 inset-x-0 h-[2px] z-[70] pointer-events-none bg-transparent" aria-hidden="true">
-          <div className="h-full bg-[linear-gradient(90deg,transparent,var(--accent))] shadow-[0_0_10px_var(--accent)] transition-[width] duration-500 ease-out" style={{ width: `${Math.max(2, summary.running.progressPct)}%` }} />
+          <div className="h-full bg-[var(--accent)] transition-all duration-300" style={{ width: `${Math.max(2, summary.running.progressPct)}%` }} />
         </div>
       )}
 
       {/* toasts */}
       {ui.toasts.length > 0 && (
-        <div className="fixed z-[80] bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] inset-x-3 mx-auto sm:w-[380px] space-y-2" role="status" aria-live="polite">
+        <div className="fixed z-[80] top-[calc(env(safe-area-inset-top)+3.75rem)] right-3 left-3 sm:left-auto sm:w-[360px] space-y-2" role="status" aria-live="polite">
           {ui.toasts.map((t) => (
-            <div key={t.id} className="ui-toast !rounded-2xl !items-start !p-3 !max-w-none">
+            <div key={t.id} className="rounded-lg border shadow-lg p-3 bg-[var(--bg-surface-raised)] border-[var(--border-strong)] flex gap-2.5 items-start">
               {t.tone === 'success' ? (
                 <CheckCircle2 className="w-4 h-4 text-[var(--success)] shrink-0 mt-0.5" />
               ) : t.tone === 'error' ? (
@@ -108,13 +108,12 @@ export const ExportQueueHost: React.FC = () => {
       {/* drawer */}
       {ui.panelOpen && (
         <div className="fixed inset-0 z-[75] flex justify-end items-end sm:items-stretch" role="dialog" aria-modal="true" aria-label="Export queue">
-          <button type="button" aria-label="Close export queue" className="absolute inset-0 ui-scrim" onClick={() => q.closePanel()} />
-          <section className="relative w-full sm:w-[440px] max-h-[88dvh] sm:max-h-none sm:h-full flex flex-col bg-[var(--bg-surface)] border-t sm:border-t-0 sm:border-l border-[var(--border-strong)] rounded-t-[1.75rem] sm:rounded-none shadow-[var(--shadow-lg)] ui-drawer-right pb-[env(safe-area-inset-bottom)]">
-            <div className="ui-grabber sm:hidden" aria-hidden="true" />
-            <header className="px-4 sm:px-5 pt-3 sm:pt-5 pb-3 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
+          <button type="button" aria-label="Close export queue" className="absolute inset-0 bg-black/45" onClick={() => q.closePanel()} />
+          <section className="relative w-full sm:w-[420px] max-h-[88dvh] sm:max-h-none sm:h-full flex flex-col bg-[var(--bg-canvas)] border-t sm:border-t-0 sm:border-l border-[var(--border-strong)] rounded-t-2xl sm:rounded-none shadow-2xl pb-[env(safe-area-inset-bottom)]">
+            <header className="px-4 pt-4 pb-3 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="text-lg font-semibold tracking-[-0.015em] inline-flex items-center gap-2.5">
-                  <span className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center"><ListVideo className="w-4 h-4" /></span> Export queue
+                <h2 className="text-base font-semibold inline-flex items-center gap-2">
+                  <ListVideo className="w-4 h-4 text-[var(--accent)]" /> Export queue
                 </h2>
                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5 tabular-nums">
                   {summary.pending
@@ -124,12 +123,12 @@ export const ExportQueueHost: React.FC = () => {
                       : 'Nothing queued yet'}
                 </p>
               </div>
-              <button type="button" aria-label="Close" className="ui-icon-btn -mr-1.5 -mt-1" onClick={() => q.closePanel()}>
+              <button type="button" aria-label="Close" className="p-1.5 rounded-md hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)]" onClick={() => q.closePanel()}>
                 <X className="w-4 h-4" />
               </button>
             </header>
 
-            <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-4 sm:px-5 py-4 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-4 py-3 space-y-4">
               {!ui.isRunnerTab && (
                 <div className="p-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] text-[var(--text-secondary)]">
                   Cadence is open in another tab, and that tab is doing the rendering. Progress shows here too.
@@ -142,9 +141,9 @@ export const ExportQueueHost: React.FC = () => {
               )}
 
               {jobs.length === 0 ? (
-                <div className="ui-empty ui-fade">
-                  <span className="ui-empty-icon" aria-hidden="true"><ListVideo className="w-5 h-5" /></span>
-                  <p className="text-[15px] font-semibold text-[var(--text-primary)]">No exports yet</p>
+                <div className="text-center py-10 px-4 space-y-2">
+                  <ListVideo className="w-8 h-8 mx-auto text-[var(--text-muted)]" />
+                  <p className="text-sm text-[var(--text-primary)]">No exports yet</p>
                   <p className="text-xs text-[var(--text-muted)] leading-relaxed">
                     On the Export screen, tap <b>Add to queue</b> (or <b>Add variants</b> for several sizes and styles at once). Each one renders in the background while you keep working.
                   </p>
@@ -158,7 +157,7 @@ export const ExportQueueHost: React.FC = () => {
                     <ExportJobCard key={j.id} job={j} canMoveUp={i > 0} canMoveDown={i < waiting.length - 1} highlight={j.id === ui.focusJobId} />
                   ))}
                   {finished.length > 0 && (running.length > 0 || waiting.length > 0) && (
-                    <li className="pt-2 ui-eyebrow" aria-hidden="true">
+                    <li className="pt-1 text-[10px] uppercase tracking-wider text-[var(--text-muted)]" aria-hidden="true">
                       Finished
                     </li>
                   )}
@@ -168,7 +167,7 @@ export const ExportQueueHost: React.FC = () => {
                 </ul>
               )}
 
-              <div className="rounded-2xl bg-[color-mix(in_srgb,var(--text-primary)_3%,var(--bg-input))] ring-1 ring-[var(--border-subtle)] px-3.5 py-2 divide-y divide-[var(--border-subtle)]">
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 divide-y divide-[var(--border-subtle)]">
                 <Toggle id="eq-autodl" label="Download each video when it's ready" hint="Saved to your Downloads while Cadence is on screen; otherwise as soon as you come back." checked={ui.settings.autoDownload} onChange={(v) => q.updateSettings({ autoDownload: v })} />
                 <Toggle id="eq-awake" label="Keep the screen on while exporting" hint="A sleeping screen pauses the render." checked={ui.settings.keepAwake} onChange={(v) => q.updateSettings({ keepAwake: v })} />
                 <div className="py-1.5">
@@ -186,20 +185,20 @@ export const ExportQueueHost: React.FC = () => {
                 </div>
               </div>
 
-              <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+              <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
                 Exports keep going while you edit, switch projects or leave the Export screen. Keep Cadence open for the fastest exports; if you close it or the phone puts the tab to sleep, the browser pauses the work, and unfinished exports resume (from the start of that video) when you come back. Finished videos stay here until you remove them.
               </p>
             </div>
 
             {(readyNotSaved.length > 1 || finished.length > 0) && (
-              <footer className="px-4 sm:px-5 py-3 border-t border-[var(--border-subtle)] flex items-center gap-2">
+              <footer className="px-4 py-3 border-t border-[var(--border-subtle)] flex items-center gap-2">
                 {readyNotSaved.length > 1 && (
-                  <button type="button" onClick={() => void downloadAll()} className="ui-btn ui-btn-primary ui-btn-pill">
+                  <button type="button" onClick={() => void downloadAll()} className="px-3 py-2 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5">
                     <Download className="w-3.5 h-3.5" /> Download all ({readyNotSaved.length})
                   </button>
                 )}
                 {finished.length > 0 && (
-                  <button type="button" onClick={() => q.run({ name: 'clearFinished' })} className="ui-btn ui-btn-secondary ui-btn-pill ml-auto">
+                  <button type="button" onClick={() => q.run({ name: 'clearFinished' })} className="ml-auto px-3 py-2 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
                     Clear finished
                   </button>
                 )}

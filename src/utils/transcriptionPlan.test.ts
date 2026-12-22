@@ -25,9 +25,9 @@ test('shouldUseOriginalFileForUpload keeps compact compressed audio without infl
     shouldUseOriginalFileForUpload({
       fileName: 'song.mp3',
       fileType: 'audio/mpeg',
-      fileSizeBytes: 3 * 1024 * 1024,
-      extractedWavBytes: 12 * 1024 * 1024,
-      durationSec: 160,
+      fileSizeBytes: 1 * 1024 * 1024,
+      extractedWavBytes: 4 * 1024 * 1024,
+      durationSec: 45,
     }),
     true
   );
@@ -42,24 +42,24 @@ test('shouldUseOriginalFileForUpload keeps compact compressed audio without infl
     }),
     false
   );
-  // Long tracks (> 180s) should split into chunks instead of single upload
+  // Tracks longer than the 55s real-time threshold should split into parallel chunks
   assert.equal(
     shouldUseOriginalFileForUpload({
       fileName: 'long.mp3',
       fileType: 'audio/mpeg',
-      fileSizeBytes: 4 * 1024 * 1024,
-      extractedWavBytes: 16 * 1024 * 1024,
-      durationSec: 420,
+      fileSizeBytes: 3 * 1024 * 1024,
+      extractedWavBytes: 12 * 1024 * 1024,
+      durationSec: 160,
     }),
     false
   );
 });
 
 test('buildAudioChunks splits long or heavy audio into overlapping compact segments', () => {
-  const shortChunks = buildAudioChunks({ durationSec: 120, estimatedWavBytes: 3.8 * 1024 * 1024 });
+  const shortChunks = buildAudioChunks({ durationSec: 50, estimatedWavBytes: 1.6 * 1024 * 1024 });
   assert.equal(shortChunks.length, 1);
   assert.equal(shortChunks[0].startSec, 0);
-  assert.equal(shortChunks[0].endSec, 120);
+  assert.equal(shortChunks[0].endSec, 50);
 
   const longChunks = buildAudioChunks({
     durationSec: 450,

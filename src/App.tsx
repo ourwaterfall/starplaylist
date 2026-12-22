@@ -1124,8 +1124,12 @@ export default function App() {
               audioHealedIdsRef.current.add(patched.id);
             }
           } catch (err) {
-            // Non-fatal background sync: StarDB retries it until the audio is safely in the cloud
-            if (isTransientError(err)) starOutbox.enqueue('audio', `audio:${proj.id}`, { projectId: proj.id });
+            // Non-fatal background sync: StarDB retries transient failures until the audio is safely in the cloud
+            if (isTransientError(err)) {
+              starOutbox.enqueue('audio', `audio:${proj.id}`, { projectId: proj.id });
+            } else {
+              audioHealedIdsRef.current.add(proj.id);
+            }
           }
         }
       } catch {

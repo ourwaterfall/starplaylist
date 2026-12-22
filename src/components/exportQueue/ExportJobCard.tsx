@@ -93,7 +93,7 @@ export const ExportJobCard: React.FC<{
                 <div className="h-full rounded-full bg-[linear-gradient(90deg,color-mix(in_srgb,var(--accent)_60%,transparent),var(--accent))] shadow-[0_0_10px_color-mix(in_srgb,var(--accent)_60%,transparent)] transition-[width] duration-500 ease-out" style={{ width: `${active ? job.progressPct : 0}%` }} />
               </div>
               {job.status === 'rendering' && (
-                <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                <div className="text-[10px] text-[var(--text-muted)] tabular-nums">
                   {job.progressPct}% · {formatTimecode(job.mediaSec, true)} / {formatTimecode(job.durationSec, true)} · about {formatEta(job.etaSec)} left
                   {job.speed > 0 ? ` · ${job.speed.toFixed(1)}× realtime` : ''}
                 </div>

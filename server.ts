@@ -21,6 +21,7 @@ import { parseWavHeader, sliceWav } from './src/utils/wavSlice.ts';
 import { buildAlignmentPromptLines, readLyricsKind, verbatimTranscribePrompt, type LyricsReferenceKind } from './src/utils/lyricPrompts.ts';
 import { createPool } from './src/server/presetDb.ts';
 import { createPresetRoutes } from './src/server/presetRoutes.ts';
+import { createProjectRoutes } from './src/server/projectRoutes.ts';
 import { createExportFileRoutes } from './src/server/exportFiles.ts';
 import { mergeWindowTimes, planLineWindows, validateWindowAnswer, type WindowLine } from './src/utils/lineWindowRefine.ts';
 import {
@@ -1362,6 +1363,16 @@ const presetRoutes = createPresetRoutes({
 app.use(presetRoutes.router);
 // prepare the tables at start (idempotent); a failure here is retried on the first request
 if (presetPool) void presetRoutes.ensureReady().then(() => console.log('[db] preset database ready'), () => undefined);
+
+const projectRoutes = createProjectRoutes({
+  db: presetPool,
+  verifyUser: async (req) => {
+    const decoded = await verifyBearerUser(req, false);
+    return { uid: decoded.uid, name: typeof decoded.name === 'string' ? decoded.name : '' };
+  },
+});
+app.use(projectRoutes.router);
+if (presetPool) void projectRoutes.ensureReady().then(() => console.log('[db] project database ready'), () => undefined);
 
 // ---- Song & lyrics providers (Shazam, Genius, LRCLIB) and the user's optional API keys ---------
 // Keys: an environment secret always wins; otherwise the signed-in user's key saved in Settings →

@@ -121,11 +121,11 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
   return (
     <section
       aria-label="Smooth playback timeline scrubber"
-      className="px-3 lg:px-5 py-1.5 lg:py-2.5 shrink-0 border-t border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-surface)_82%,transparent)] flex items-center gap-3 lg:gap-4 select-none"
+      className="px-3 lg:px-5 py-2 lg:py-3 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center gap-2.5 lg:gap-4 select-none"
     >
       <span
         ref={timeLabelRef}
-        className="font-mono-time text-[11px] lg:text-xs text-[var(--text-primary)] tabular-nums w-12 lg:w-14 shrink-0"
+        className="font-mono-time text-[10px] lg:text-[11px] text-[var(--text-primary)] tabular-nums w-11 lg:w-12 shrink-0"
       >
         {formatTimecode(currentTimeRef.current, true)}
       </span>
@@ -165,11 +165,11 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
         <div
           ref={hoverBadgeRef}
           style={{ display: 'none' }}
-          className="absolute -top-8 -translate-x-1/2 px-2 py-1 rounded-md bg-[var(--bg-surface-raised)] border border-[var(--border-strong)] font-mono-time text-[11px] text-[var(--text-primary)] pointer-events-none shadow-[var(--shadow-md)] whitespace-nowrap z-30"
+          className="absolute -top-7 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[var(--bg-surface-raised)] border border-[var(--border-strong)] font-mono-time text-[10px] text-[var(--text-primary)] pointer-events-none shadow-md whitespace-nowrap z-30"
         />
 
         {/* Base smooth track */}
-        <div className="w-full h-1.5 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] relative origin-center transition-transform duration-200 group-hover:scale-y-[1.35] overflow-hidden">
+        <div className="w-full h-1.5 group-hover:h-2 rounded-full bg-[var(--border-strong)]/70 relative transition-[height] duration-150 overflow-hidden">
           {/* Subtle lyric segment shading */}
           {lyrics.map((line) => {
             const left = clamp((line.start / safeDuration) * 100, 0, 100);
@@ -180,7 +180,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
                 key={line.id}
                 style={{ left: `${left}%`, width: `${width}%` }}
                 className={`absolute top-0 bottom-0 transition-opacity ${
-                  isSel ? 'bg-[var(--text-primary)]/20' : 'bg-[var(--text-primary)]/[0.07]'
+                  isSel ? 'bg-[var(--text-primary)]/20' : 'bg-[var(--text-muted)]/15'
                 }`}
               />
             );
@@ -190,7 +190,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
           <div
             ref={progressFillRef}
             style={{ width: `${initialPct}%` }}
-            className="absolute inset-y-0 left-0 rounded-full bg-[linear-gradient(90deg,color-mix(in_srgb,var(--accent)_55%,transparent),var(--accent))] shadow-[0_0_12px_color-mix(in_srgb,var(--accent)_60%,transparent)]"
+            className="absolute inset-y-0 left-0 rounded-full bg-[var(--accent)]"
           />
         </div>
 
@@ -213,8 +213,8 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
               style={{ left: `${left}%` }}
               className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform ${
                 isSel
-                  ? 'w-2 h-2 bg-[var(--text-primary)] scale-110 z-10 shadow-[0_0_0_3px_color-mix(in_srgb,var(--text-primary)_15%,transparent)]'
-                  : 'w-1.5 h-1.5 bg-[var(--text-muted)]/70 hover:bg-[var(--text-primary)] hover:scale-150'
+                  ? 'w-2 h-2 bg-[var(--text-primary)] scale-110 z-10'
+                  : 'w-1.5 h-1.5 bg-[var(--text-muted)]/70 hover:bg-[var(--text-primary)] hover:scale-125'
               }`}
             />
           );
@@ -224,13 +224,13 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
         <div
           ref={thumbRef}
           style={{ left: `${initialPct}%` }}
-          className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white ring-[3px] ring-[var(--accent)] shadow-[0_0_0_6px_color-mix(in_srgb,var(--accent)_18%,transparent),0_2px_6px_rgba(0,0,0,0.5)] pointer-events-none transition-transform duration-150 z-20 ${
+          className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--text-primary)] ring-2 ring-[var(--accent)] shadow-md pointer-events-none transition-transform duration-100 z-20 ${
             isDragging ? 'w-5 h-5 lg:w-4 lg:h-4 scale-110' : 'w-4 h-4 lg:w-3 lg:h-3 group-hover:scale-125'
           }`}
         />
       </div>
 
-      <span className="font-mono-time text-[11px] lg:text-xs text-[var(--text-muted)] tabular-nums w-12 lg:w-14 text-right shrink-0">
+      <span className="font-mono-time text-[10px] lg:text-[11px] text-[var(--text-muted)] tabular-nums w-11 lg:w-12 text-right shrink-0">
         {formatTimecode(safeDuration, true)}
       </span>
     </section>

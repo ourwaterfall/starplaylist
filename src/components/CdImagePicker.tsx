@@ -78,7 +78,7 @@ export const CdImagePicker: React.FC<Props> = ({ testId, source, thumb, preparin
         )}
       </div>
       {preparing && (
-        <div className="text-xs text-[var(--text-secondary)]" role="status" aria-live="polite">
+        <div className="text-[10.5px] text-[var(--text-secondary)]" role="status" aria-live="polite">
           Preparing picture…
         </div>
       )}

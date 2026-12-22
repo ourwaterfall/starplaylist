@@ -38,7 +38,7 @@ export interface AudioChunkSpec {
  */
 export const MAX_TRANSCRIBE_CHUNK_BYTES = 4 * 1024 * 1024;
 /** Target chunk length for long audio so Gemini never truncates output tokens or stalls. */
-export const DEFAULT_CHUNK_DURATION_SEC = 120;
+export const DEFAULT_CHUNK_DURATION_SEC = 55;
 /** Overlap on each boundary so words sung right at a split aren't cut in half. */
 export const CHUNK_OVERLAP_SEC = 4;
 
@@ -76,7 +76,7 @@ export function shouldUseOriginalFileForUpload(params: {
   maxDurationSec?: number;
 }): boolean {
   const maxBytes = params.maxBytes ?? MAX_TRANSCRIBE_CHUNK_BYTES;
-  const maxDurationSec = params.maxDurationSec ?? Math.max(240, DEFAULT_CHUNK_DURATION_SEC + 60);
+  const maxDurationSec = params.maxDurationSec ?? 55;
   if (params.durationSec > maxDurationSec) return false;
   if (params.fileSizeBytes <= 0 || params.fileSizeBytes > maxBytes) return false;
   if (params.fileSizeBytes >= params.extractedWavBytes * 0.92) return false;

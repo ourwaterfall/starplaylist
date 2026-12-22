@@ -2,11 +2,8 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
-import { installSliderFill } from './utils/sliderFill';
 
 const root = createRoot(document.getElementById('root')!);
-// accent fill on every range slider's track (UI only)
-installSliderFill();
 
 // Dev-only style library harness: `import.meta.env.MODE` is fixed at build time, so a normal
 // (production) build drops this branch and the harness entirely.

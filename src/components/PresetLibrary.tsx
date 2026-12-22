@@ -59,7 +59,7 @@ export const PresetLibrary: React.FC<Props> = ({ open, onClose, communityPresets
         <div className="flex items-center gap-2 px-4 sm:px-5 h-16 border-b border-[var(--border-subtle)] shrink-0">
           <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">Preset library</h2>
           <span className="text-[11px] text-[var(--text-muted)]">{communityPresets.length} uploaded by the community</span>
-          <button type="button" onClick={onClose} aria-label="Close preset library" className="ui-icon-btn ml-auto">
+          <button type="button" onClick={onClose} aria-label="Close preset library" className="ml-auto p-2 rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-input)]">
             <X className="w-4 h-4" />
           </button>
         </div>
