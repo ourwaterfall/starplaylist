@@ -23,6 +23,10 @@ if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).g
   document.documentElement.setAttribute('data-theme', new URLSearchParams(location.search).get('theme') || 'amber');
   document.documentElement.classList.add('dark');
   void import('./harness/InspectorHarness').then(({ InspectorHarness }) => root.render(<InspectorHarness />));
+} else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'batch') {
+  document.documentElement.setAttribute('data-theme', new URLSearchParams(location.search).get('theme') || 'amber');
+  document.documentElement.classList.add('dark');
+  void import('./harness/BatchHarness').then(({ BatchHarness }) => root.render(<BatchHarness />));
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'export') {
   void import('./harness/ExportHarness');
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'preview') {

@@ -141,7 +141,7 @@ import { analyzeVocalOnsets, applyRevealLead, type VocalAnalysis } from './utils
 import { runDeepSync } from './utils/deepSyncClient';
 import { mergeWithLockedLines } from './utils/lyricLocks';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
-import { loadSyncSettings, setAppliedRevealLead } from './utils/syncSettings';
+import { loadSyncSettings, saveSyncEffort, setAppliedRevealLead } from './utils/syncSettings';
 import {
   fetchLrclibTrack,
   identifySong,
@@ -162,6 +162,19 @@ import { ExportView } from './components/ExportView';
 import { ExportQueueButton } from './components/exportQueue/ExportQueueButton';
 import { BrandMark, PillNav, Segmented } from './components/ui';
 import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
+import { BatchUploadView } from './components/batch/BatchUploadView';
+import { BatchQueueButton } from './components/batch/BatchQueueButton';
+import { useBatchState } from './components/batch/useBatchQueue';
+import { addFilesToBatch, attachBatchApp } from './utils/batchImport/browserBatch';
+import { summarize as summarizeBatch } from './utils/batchImport/queueModel';
+import { applyStyle, copySettings, type SettingsGroupId } from './utils/settingsCopy';
+import { exportQueue, makeThumbnail } from './utils/exportQueue/browserQueue';
+import type { EnqueueItem } from './utils/exportQueue/queueManager';
+import { blobsForSnapshot, captureMedia, resolveSongBlob, styleLabelOf, variantSnapshot } from './utils/exportQueue/jobInputs';
+import { DEFAULT_EXPORT_QUALITY_PCT, videoBitrate } from './utils/exportPlan';
+import { buildBundle, bundleAudioBlob, bundleFileName, bundleToProject, parseBundle, serializeBundle } from './utils/timingBundle';
+import { saveOrShareFile } from './utils/saveFile';
+import type { SyncEffort } from './utils/syncSettings';
 
 // Apply the device's lyric display settings (hold) before the first frame is drawn.
 loadSyncSettings();
@@ -3181,6 +3194,8 @@ export default function App() {
     () => (apiKeyStatus ? { groq: apiKeyStatus.groq?.available, replicate: apiKeyStatus.replicate?.available, genius: apiKeyStatus.genius?.available } : null),
     [apiKeyStatus]
   );
+  const apiKeyAvailableRef = useRef(apiKeyAvailable);
+  apiKeyAvailableRef.current = apiKeyAvailable;
 
   useEffect(() => {
     setSongMatch(activeProjectId ? loadSongMatch(activeProjectId) : null);
@@ -3498,6 +3513,198 @@ export default function App() {
     },
     [activeProjectId, projects, showToast, user, writeLocalProjectsSnapshot]
   );
+
+  // ---- Batch uploads, settings for many videos, audio + timing files (Dec 2026) -------------
+
+  /**
+   * Saves a project made outside the Import window (a batch upload finishing, an imported audio +
+   * timing file) WITHOUT opening it: audio on this device, the project in the list, then the same
+   * background cloud save + shared audio as a normal import.
+   */
+  const saveProjectQuietly = useCallback(
+    async (newProject: LyricProject, mediaBlob: Blob | null) => {
+      const uid = userRef.current?.uid;
+      if (!uid) throw new Error('Sign in with Google first to save songs.');
+      clearedProjectIdsRef.current.delete(newProject.id);
+      let project = normalizeLocalLoadedProject({ ...newProject, ownerId: uid, styleSettings: newProject.styleSettings ?? {} }, uid);
+      let storedBlob: Blob | null = null;
+      if (mediaBlob) {
+        const media = ensurePlayableBlob(mediaBlob, mediaBlob.type || project.mediaMimeType, project.sourceFileName);
+        storedBlob = media.blob;
+        const savedLocally = await saveLocalMediaBlob(project.id, storedBlob, media.mimeType).catch(() => false);
+        if (savedLocally) setStoredMediaIds((prev) => new Set(prev).add(project.id));
+        project = { ...project, hasLocalAudio: savedLocally, mediaMimeType: media.mimeType };
+      }
+      // functional update: several batch songs can finish at the same moment
+      setProjects((curr) => [project, ...curr.filter((p) => p.id !== project.id)]);
+      setSyncState('saving');
+      void (async () => {
+        let forCloud = project;
+        if (storedBlob) {
+          try {
+            const linked = await shareProjectAsPublicSong(forCloud, storedBlob, uid, userRef.current?.displayName || 'Creator');
+            const live = projectsRef.current.find((p) => p.id === project.id) || forCloud;
+            forCloud = { ...live, ...linked };
+            await saveLocalMediaBlob(forCloud.id, storedBlob, linked.mediaMimeType, linked.mediaId).catch(() => undefined);
+            setProjects((curr) => curr.map((item) => (item.id === forCloud.id ? { ...item, ...linked } : item)));
+          } catch (err) {
+            console.warn('Background public song upload skipped:', err);
+          }
+        }
+        try {
+          const live = projectsRef.current.find((p) => p.id === project.id) || forCloud;
+          await saveCloudProject(uid, { ...live, ...(forCloud.publicSongId ? { publicSongId: forCloud.publicSongId, mediaId: forCloud.mediaId, mediaMimeType: forCloud.mediaMimeType } : {}) });
+          setSyncState('saved');
+        } catch (err) {
+          queueProjectSave(uid, project.id, err);
+          setSyncState('error');
+        }
+      })();
+    },
+    [queueProjectSave, shareProjectAsPublicSong]
+  );
+
+  // The batch queue runs with this account (and waits while signed out).
+  useEffect(() => {
+    if (!user || !authReady) {
+      attachBatchApp(null);
+      return;
+    }
+    attachBatchApp({
+      ownerId: user.uid,
+      defaults: () => ({
+        style: prefsRef.current.defaultStyle,
+        aspectRatio: prefsRef.current.defaultAspectRatio,
+        timingOffsetMs: prefsRef.current.defaultTimingOffsetMs,
+      }),
+      providerPrefs: () => resolveProviderPrefs(prefsRef.current.songProviders),
+      apiKeyStatus: () => apiKeyAvailableRef.current,
+      findProject: (id) => projectsRef.current.find((p) => p.id === id),
+      saveProject: (project, blob) => saveProjectQuietly(project, blob),
+    });
+  }, [user, authReady, saveProjectQuietly]);
+
+  /** Changes several (not necessarily open) projects and saves each of them. */
+  const updateProjectsById = useCallback((ids: Iterable<string>, fn: (p: LyricProject) => LyricProject) => {
+    const set = new Set(ids);
+    const now = Date.now();
+    for (const id of set) dirtyProjectIdsRef.current.add(id);
+    setProjects((list) =>
+      list.map((p) => {
+        if (!set.has(p.id)) return p;
+        const next = fn(p);
+        return next === p ? p : { ...next, updatedAt: now };
+      })
+    );
+  }, []);
+
+  const handleApplyStylesToProjects = useCallback(
+    (choice: Map<string, LyricAnimationStyle>) => {
+      updateProjectsById(choice.keys(), (p) => applyStyle(p, choice.get(p.id)!));
+      showToast(`Style set on ${choice.size} ${choice.size === 1 ? 'video' : 'videos'}`);
+    },
+    [showToast, updateProjectsById]
+  );
+
+  const handleCopySettingsToProjects = useCallback(
+    (fromProjectId: string, toProjectIds: string[], groups: SettingsGroupId[]) => {
+      const from = projectsRef.current.find((p) => p.id === fromProjectId);
+      if (!from) return;
+      updateProjectsById(
+        toProjectIds.filter((id) => id !== fromProjectId),
+        (p) => copySettings(from, p, groups)
+      );
+    },
+    [updateProjectsById]
+  );
+
+  /** Adds finished videos to the background export queue (each in its own style, the default size). */
+  const handleExportProjects = useCallback(
+    async (ids: string[]) => {
+      const q = exportQueue();
+      q.primeNotifications();
+      const res = prefsRef.current.defaultExportResolution;
+      const fps = prefsRef.current.defaultExportFps;
+      const items: EnqueueItem[] = [];
+      let silent = 0;
+      for (const id of ids) {
+        const project = projectsRef.current.find((p) => p.id === id);
+        if (!project) continue;
+        const snap = variantSnapshot(project, { style: null, aspectRatio: project.aspectRatio });
+        const media = await captureMedia(project, null, null, false);
+        if (!media.song) silent++;
+        items.push({
+          snapshot: snap,
+          settings: { aspectRatio: project.aspectRatio, resolution: res, fps, qualityPct: DEFAULT_EXPORT_QUALITY_PCT, videoBitrateBps: videoBitrate(res, fps) },
+          styleLabel: styleLabelOf(snap.style.animationStyle),
+          nameWithStyle: false,
+          thumbnail: makeThumbnail(snap, null),
+          blobs: await blobsForSnapshot(snap, media, new Map()),
+        });
+      }
+      if (!items.length) return;
+      try {
+        await q.add(items, { front: false });
+        showToast(`${items.length} ${items.length === 1 ? 'video' : 'videos'} added to the export queue${silent ? ` (${silent} without a song file)` : ''}`);
+      } catch (err) {
+        showToast(err instanceof Error ? `Could not add to the export queue: ${err.message}` : 'Could not add to the export queue', 'error');
+      }
+    },
+    [showToast]
+  );
+
+  /** "Publish audio + timing": one file with the song and its synced lyrics (and its look). */
+  const handlePublishBundle = useCallback(
+    async (id: string) => {
+      const project = projectsRef.current.find((p) => p.id === id);
+      if (!project) return;
+      try {
+        const { blob } = await resolveSongBlob(project, null);
+        const bundle = await buildBundle(project, blob ? { blob, fileName: project.sourceFileName } : null);
+        const name = bundleFileName(project.title);
+        const file = new File([serializeBundle(bundle)], name, { type: 'application/json' });
+        await saveOrShareFile(file);
+        showToast(bundle.audio ? `"${project.title}" saved as audio + timing (${name})` : `"${project.title}" saved as timing only (no audio on this device)`);
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        showToast(err instanceof Error ? err.message : 'Could not make the audio + timing file', 'error');
+      }
+    },
+    [showToast]
+  );
+
+  const handleImportBundle = useCallback(
+    async (file: File) => {
+      const parsed = parseBundle(await file.text());
+      if (!parsed.ok) {
+        showToast(parsed.error, 'error');
+        return;
+      }
+      const uid = userRef.current?.uid;
+      if (!uid) return;
+      const project = bundleToProject(parsed.bundle, { id: createSafeId('proj'), ownerId: uid, now: Date.now(), fallbackStyle: prefsRef.current.defaultStyle });
+      try {
+        await saveProjectQuietly(project, bundleAudioBlob(parsed.bundle));
+        showToast(`Imported "${project.title}" with its timing${parsed.bundle.audio ? ' and audio' : ' (add its audio file when you open it)'}`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not import that file', 'error');
+      }
+    },
+    [saveProjectQuietly, showToast]
+  );
+
+  /** Files picked together in the Import window go to the batch queue. */
+  const handleBatchFiles = useCallback(async (files: File[], opts: { syncEffort: SyncEffort; languageHint: string }) => {
+    await addFilesToBatch(files, { syncEffort: opts.syncEffort, languageHint: opts.languageHint });
+    setSection('batch');
+  }, []);
+
+  const batchState = useBatchState();
+  const batchLine = useMemo(() => {
+    const s = summarizeBatch(batchState.items);
+    if (s.running + s.waiting === 0) return null;
+    return `Batch upload: ${s.done} of ${s.total} done · ${s.running} working${s.failed ? ` · ${s.failed} failed` : ''}`;
+  }, [batchState.items]);
 
   const handleSignIn = useCallback(async () => {
     setSigningIn(true);
@@ -4242,7 +4449,8 @@ export default function App() {
 
             {/* Zone 3: Signed-in account trigger */}
             <div className="flex items-center shrink-0">
-              {/* Background export queue (reachable from every screen) */}
+              {/* Batch uploads and the background export queue (reachable from every screen) */}
+              <BatchQueueButton onOpen={() => setSection('batch')} active={section === 'batch'} />
               <ExportQueueButton />
               <button
                 type="button"
@@ -4475,6 +4683,29 @@ export default function App() {
           onPublishProjectToPublic={(id) => void handlePublishProjectToPublic(id)}
           onDeletePublicSong={(songId) => void handleDeletePublicSong(songId)}
           onNewImport={() => setImportOpen(true)}
+          onOpenBatch={() => setSection('batch')}
+          onPublishBundle={(id) => void handlePublishBundle(id)}
+          onImportBundle={(file) => void handleImportBundle(file)}
+          batchLine={batchLine}
+        />
+      )}
+
+      {section === 'batch' && user && (
+        <BatchUploadView
+          projects={projects}
+          defaultSyncEffort={loadSyncSettings().syncEffort}
+          onSyncEffortChange={(v) => saveSyncEffort(v)}
+          onOpenProject={(id) => {
+            setActiveProjectId(id);
+            const proj = projectsRef.current.find((p) => p.id === id);
+            setSelectedLineId(proj?.lyrics[0]?.id || null);
+            setSection('studio');
+          }}
+          onApplyStyles={handleApplyStylesToProjects}
+          onCopySettings={handleCopySettingsToProjects}
+          onExportProjects={handleExportProjects}
+          onPublishBundle={handlePublishBundle}
+          onGoToProjects={() => setSection('projects')}
         />
       )}
 
@@ -4523,6 +4754,7 @@ export default function App() {
         defaultTimingOffsetMs={preferences.defaultTimingOffsetMs}
         ownerId={user.uid}
         onProjectCreated={handleProjectCreated}
+        onBatchFiles={handleBatchFiles}
         songProviderPrefs={songProviderPrefs}
         onSongProviderPrefsChange={handleSongProviderPrefsChange}
         apiKeyStatus={apiKeyAvailable}

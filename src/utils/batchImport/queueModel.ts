@@ -1,0 +1,284 @@
+/**
+ * Batch upload queue: the pure rules (Dec 2026).
+ *
+ * The user: "add multiple file uploads ... during those file uploads I have full control and ai works
+ * on all of those audios or video to audio at once and if one fails it retries".
+ *
+ * Every picked audio / video file is one queue item, and becomes its own project when it finishes.
+ * Items run side by side (a concurrency cap, 3 by default), each through the same import pipeline as
+ * the single Import window, with its own lyrics hints, sync effort and video style. A failed try
+ * is retried automatically with exponential backoff (3 tries by default), then waits for a manual
+ * retry; one item failing never stops the others. Nothing here touches the DOM, timers or storage
+ * (see batchQueue.ts for the engine and browserBatch.ts for the app wiring).
+ */
+import type { LyricAnimationStyle } from '../../types/studio';
+import type { SyncEffort } from '../syncSettings';
+import type { SettingsGroupId } from '../settingsCopy';
+
+export type BatchStatus =
+  | 'queued'
+  | 'extracting'
+  | 'transcribing'
+  | 'syncing'
+  | 'saving'
+  | 'done'
+  | 'failed'
+  | 'retrying'
+  | 'paused'
+  | 'cancelled';
+
+/** Statuses of an item the AI is working on right now. */
+export const RUNNING_STATUSES: readonly BatchStatus[] = ['extracting', 'transcribing', 'syncing', 'saving'];
+/** Statuses that still have work ahead (counted as "in progress"). */
+export const PENDING_STATUSES: readonly BatchStatus[] = ['queued', 'retrying', ...RUNNING_STATUSES];
+
+export const STATUS_LABELS: Record<BatchStatus, string> = {
+  queued: 'Queued',
+  extracting: 'Extracting',
+  transcribing: 'Transcribing',
+  syncing: 'Syncing',
+  saving: 'Saving',
+  done: 'Done',
+  failed: 'Failed',
+  retrying: 'Retrying',
+  paused: 'Paused',
+  cancelled: 'Cancelled',
+};
+
+export function isRunning(s: BatchStatus): boolean {
+  return RUNNING_STATUSES.includes(s);
+}
+
+/** Copy settings from another video onto this one when it is made (see settingsCopy.ts). */
+export interface PendingSettingsCopy {
+  /** Project the settings come from. */
+  fromProjectId: string;
+  fromTitle: string;
+  groups: SettingsGroupId[];
+}
+
+/** What the user chose for one file (editable until it finishes). */
+export interface BatchItemOptions {
+  titleHint: string;
+  artistHint: string;
+  languageHint: string;
+  /** Lyrics pasted for this song: aligned instead of a full transcription. */
+  existingLyrics: string;
+  syncEffort: SyncEffort;
+  /** Video style the project opens in; null = the default style for new projects. */
+  styleId: LyricAnimationStyle | null;
+  settingsCopy: PendingSettingsCopy | null;
+}
+
+export interface BatchItem {
+  id: string;
+  fileName: string;
+  fileSize: number;
+  fileType: string;
+  kind: 'audio' | 'video';
+  addedAt: number;
+  /** Position in the queue (lower runs first). */
+  order: number;
+  status: BatchStatus;
+  /** 0-100 for the current try. */
+  progress: number;
+  /** What the AI is doing right now ("Listening to identify the song…"). */
+  stage: string;
+  /** Tries made so far (reset by a manual retry). */
+  attempts: number;
+  /** Last error, shown on the item. */
+  error: string | null;
+  /** When an automatic retry starts (status 'retrying'). */
+  nextRetryAt: number | null;
+  options: BatchItemOptions;
+  /** Small picture of a video's first seconds (data URL); none for audio. */
+  thumb?: string;
+  /** Set when done. */
+  projectId?: string;
+  title?: string;
+  artist?: string;
+  lineCount?: number;
+  wordCount?: number;
+  durationSec?: number;
+  startedAt?: number;
+  finishedAt?: number;
+}
+
+export interface BatchSettings {
+  /** How many songs the AI works on at once (1-4). */
+  concurrency: number;
+  /** Tries per item before it waits for a manual retry (1-5). */
+  maxAttempts: number;
+  /** First automatic retry waits this long; each next one twice as long (with jitter). */
+  baseDelayMs: number;
+  /** Longest wait between tries. */
+  maxDelayMs: number;
+}
+
+export const MIN_CONCURRENCY = 1;
+export const MAX_CONCURRENCY = 4;
+
+export const DEFAULT_BATCH_SETTINGS: BatchSettings = {
+  concurrency: 3,
+  maxAttempts: 3,
+  baseDelayMs: 4000,
+  maxDelayMs: 60_000,
+};
+
+export function sanitizeBatchSettings(raw: unknown): BatchSettings {
+  const v = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof BatchSettings, unknown>>;
+  const num = (x: unknown, d: number, lo: number, hi: number) => {
+    const n = typeof x === 'number' && Number.isFinite(x) ? Math.round(x) : d;
+    return Math.max(lo, Math.min(hi, n));
+  };
+  return {
+    concurrency: num(v.concurrency, DEFAULT_BATCH_SETTINGS.concurrency, MIN_CONCURRENCY, MAX_CONCURRENCY),
+    maxAttempts: num(v.maxAttempts, DEFAULT_BATCH_SETTINGS.maxAttempts, 1, 5),
+    baseDelayMs: num(v.baseDelayMs, DEFAULT_BATCH_SETTINGS.baseDelayMs, 0, 120_000),
+    maxDelayMs: num(v.maxDelayMs, DEFAULT_BATCH_SETTINGS.maxDelayMs, 0, 600_000),
+  };
+}
+
+/**
+ * Wait before try number `attempt + 1` (attempt = tries already failed, from 1): base * 2^(attempt-1),
+ * capped, with +-15 % jitter so several items that failed together do not all retry at once.
+ * A rate limit (HTTP 429 / "quota") waits 3x longer.
+ */
+export function backoffDelayMs(attempt: number, s: Pick<BatchSettings, 'baseDelayMs' | 'maxDelayMs'>, opts: { random?: number; rateLimited?: boolean } = {}): number {
+  const n = Math.max(1, Math.floor(attempt));
+  const raw = s.baseDelayMs * Math.pow(2, n - 1) * (opts.rateLimited ? 3 : 1);
+  const capped = Math.min(s.maxDelayMs, raw);
+  const r = opts.random ?? 0.5;
+  return Math.max(0, Math.round(capped * (0.85 + 0.3 * Math.max(0, Math.min(1, r)))));
+}
+
+/** A failure the provider told us to slow down for. */
+export function isRateLimitError(err: unknown): boolean {
+  const msg = errorMessage(err);
+  return /\b429\b|rate.?limit|too many requests|quota|resource.?exhausted/i.test(msg);
+}
+
+/**
+ * Failures that trying again can't fix (an unsupported or unreadable file). Everything else
+ * (network, a busy or failing AI provider, a timeout) is retried automatically.
+ */
+export function isPermanentError(err: unknown): boolean {
+  if (err && typeof err === 'object' && (err as { permanent?: unknown }).permanent === true) return true;
+  const msg = errorMessage(err);
+  return /unsupported (file|format)|cannot be used|not an audio|no audio track|file (is )?too (large|big)|file (was )?not kept|could not read the file/i.test(msg);
+}
+
+export function errorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message || err.name || 'Something went wrong';
+  if (typeof err === 'string') return err;
+  return 'Something went wrong';
+}
+
+/** Error with a flag: never retried automatically. */
+export class PermanentBatchError extends Error {
+  readonly permanent = true;
+}
+
+/** Items in queue order. */
+export function sortItems(items: readonly BatchItem[]): BatchItem[] {
+  return [...items].sort((a, b) => a.order - b.order || a.addedAt - b.addedAt);
+}
+
+/** Next item allowed to start (queue order), or null. */
+export function nextRunnable(items: readonly BatchItem[]): BatchItem | null {
+  for (const it of sortItems(items)) if (it.status === 'queued') return it;
+  return null;
+}
+
+export function runningCount(items: readonly BatchItem[]): number {
+  return items.filter((i) => isRunning(i.status)).length;
+}
+
+/** Moves one item up / down / to the top of the queue; returns items with new `order`s (0..n-1). */
+export function moveItem(items: readonly BatchItem[], id: string, to: 'up' | 'down' | 'top' | 'bottom'): BatchItem[] {
+  const list = sortItems(items);
+  const i = list.findIndex((x) => x.id === id);
+  if (i < 0) return list;
+  const [it] = list.splice(i, 1);
+  const j = to === 'top' ? 0 : to === 'bottom' ? list.length : to === 'up' ? Math.max(0, i - 1) : Math.min(list.length, i + 1);
+  list.splice(j, 0, it);
+  return list.map((x, k) => (x.order === k ? x : { ...x, order: k }));
+}
+
+/** The pipeline's step -> the item's status. */
+export function statusForStep(step: 'extract' | 'transcribe' | 'search' | 'align'): BatchStatus {
+  if (step === 'extract') return 'extracting';
+  if (step === 'align') return 'syncing';
+  return 'transcribing';
+}
+
+export interface BatchSummary {
+  total: number;
+  done: number;
+  failed: number;
+  running: number;
+  waiting: number;
+  paused: number;
+  cancelled: number;
+  /** Overall progress 0-100 (done items count 100, failed / cancelled are left out). */
+  pct: number;
+}
+
+export function summarize(items: readonly BatchItem[]): BatchSummary {
+  let done = 0, failed = 0, running = 0, waiting = 0, paused = 0, cancelled = 0, sum = 0, counted = 0;
+  for (const it of items) {
+    if (it.status === 'done') done++;
+    else if (it.status === 'failed') failed++;
+    else if (it.status === 'paused') paused++;
+    else if (it.status === 'cancelled') cancelled++;
+    else if (isRunning(it.status)) running++;
+    else waiting++;
+    if (it.status !== 'failed' && it.status !== 'cancelled') {
+      counted++;
+      sum += it.status === 'done' ? 100 : Math.max(0, Math.min(100, it.progress));
+    }
+  }
+  return { total: items.length, done, failed, running, waiting, paused, cancelled, pct: counted ? Math.round(sum / counted) : 0 };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Saving the queue (localStorage JSON; the files themselves are in IndexedDB)
+// ---------------------------------------------------------------------------------------------
+
+export interface PersistedBatch {
+  v: 1;
+  items: BatchItem[];
+  settings: BatchSettings;
+}
+
+const STATUSES: readonly BatchStatus[] = ['queued', 'extracting', 'transcribing', 'syncing', 'saving', 'done', 'failed', 'retrying', 'paused', 'cancelled'];
+
+/**
+ * Reads a saved queue. An item the AI was working on when the page closed (or one waiting for an
+ * automatic retry) is queued again and starts over from the beginning.
+ */
+export function restoreBatch(raw: unknown): PersistedBatch {
+  const v = (raw && typeof raw === 'object' ? raw : {}) as Partial<PersistedBatch>;
+  const items: BatchItem[] = [];
+  for (const r of Array.isArray(v.items) ? v.items : []) {
+    if (!r || typeof r !== 'object' || typeof r.id !== 'string' || typeof r.fileName !== 'string') continue;
+    const status: BatchStatus = STATUSES.includes(r.status) ? r.status : 'queued';
+    const interrupted = isRunning(status) || status === 'retrying';
+    items.push({
+      ...r,
+      status: interrupted ? 'queued' : status,
+      progress: status === 'done' ? 100 : interrupted ? 0 : Number(r.progress) || 0,
+      stage: interrupted ? 'Starting again after the app was reopened' : String(r.stage || ''),
+      nextRetryAt: null,
+      attempts: Number(r.attempts) || 0,
+      error: typeof r.error === 'string' ? r.error : null,
+      order: Number.isFinite(r.order) ? r.order : items.length,
+      options: { ...defaultItemOptions('fastest'), ...(r.options || {}) },
+    });
+  }
+  return { v: 1, items, settings: sanitizeBatchSettings(v.settings) };
+}
+
+export function defaultItemOptions(syncEffort: SyncEffort): BatchItemOptions {
+  return { titleHint: '', artistHint: '', languageHint: '', existingLyrics: '', syncEffort, styleId: null, settingsCopy: null };
+}

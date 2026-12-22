@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { LyricProject, PublicSong } from '../types/studio';
 import { formatTimecode } from '../utils/lyrics';
+import { RecentHistorySection } from './RecentHistorySection';
 
 type UploadScope = 'all' | 'mine' | 'others';
 type UploadSort = 'newest' | 'updated' | 'title';
@@ -52,6 +53,11 @@ interface ProjectsViewProps {
   onPublishProjectToPublic: (id: string) => void;
   onDeletePublicSong: (songId: string) => void;
   onNewImport: () => void;
+  onOpenBatch: () => void;
+  onPublishBundle: (id: string) => void;
+  onImportBundle: (file: File) => void;
+  /** Batch queue progress line, while songs are in the queue. */
+  batchLine?: string | null;
 }
 
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
@@ -69,6 +75,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onPublishProjectToPublic,
   onDeletePublicSong,
   onNewImport,
+  onOpenBatch,
+  onPublishBundle,
+  onImportBundle,
+  batchLine,
 }) => {
   const [search, setSearch] = useState('');
   const [uploadScope, setUploadScope] = useState<UploadScope>('all');
@@ -93,17 +103,6 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     if (publicSongs.length === 0) return null;
     return [...publicSongs].sort((a, b) => (b.createdAt || b.updatedAt) - (a.createdAt || a.updatedAt))[0];
   }, [publicSongs]);
-
-  const filteredProjects = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return projects;
-    return projects.filter(
-      (p) =>
-        p.title.toLowerCase().includes(q) ||
-        p.artist.toLowerCase().includes(q) ||
-        (p.genre || '').toLowerCase().includes(q)
-    );
-  }, [projects, search]);
 
   const filteredPublicSongs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -153,10 +152,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
-                aria-label="Search projects and public songs"
+                aria-label="Search shared songs"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search title, artist, creator"
+                placeholder="Search shared songs"
                 className="h-9 pl-8 pr-3 w-56 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
             </div>
@@ -171,7 +170,26 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           </div>
         </div>
 
+        {/* Your projects: Recent (last 7 days) and History */}
+        <RecentHistorySection
+          projects={projects}
+          activeProjectId={activeProjectId}
+          storedMediaIds={storedMediaIds}
+          publishingProjectId={publishingProjectId}
+          nowMs={nowMs}
+          batchLine={batchLine}
+          onOpenProject={onOpenProject}
+          onDuplicateProject={onDuplicateProject}
+          onDeleteProject={onDeleteProject}
+          onPublishProjectToPublic={onPublishProjectToPublic}
+          onPublishBundle={onPublishBundle}
+          onImportBundle={onImportBundle}
+          onNewImport={onNewImport}
+          onOpenBatch={onOpenBatch}
+        />
+
         {/* Section 1: Live Audio Upload Monitor & Shared Library */}
+        <div className="pt-4 border-t border-[var(--border-subtle)]" />
         <section className="space-y-4">
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1 min-w-0">
@@ -426,127 +444,6 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           )}
         </section>
 
-        {/* Section 2: User's Private Projects & Auto-Saved Settings */}
-        <section className="space-y-4 pt-4 border-t border-[var(--border-subtle)]">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-sm font-semibold tracking-tight">Your projects ({filteredProjects.length})</h2>
-            <p className="text-xs text-[var(--text-muted)] hidden sm:block">
-              Every project and style setting saves automatically to your account across devices.
-            </p>
-          </div>
-
-          {filteredProjects.length === 0 ? (
-            <div className="py-14 text-center space-y-3 border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-surface)]">
-              <p className="text-sm font-medium text-[var(--text-primary)]">
-                {search ? 'No matching projects' : 'Your library is empty'}
-              </p>
-              <p className="text-xs text-[var(--text-muted)]">
-                {search
-                  ? 'Try a different song title or artist keyword.'
-                  : 'Upload an audio or video file or open any shared song above.'}
-              </p>
-              {!search && (
-                <button
-                  type="button"
-                  onClick={onNewImport}
-                  className="px-4 py-2 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-medium hover:opacity-90"
-                >
-                  Upload first track
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {filteredProjects.map((proj) => {
-                const isCurrent = proj.id === activeProjectId;
-                const audioReady = proj.sourceType === 'demo' || storedMediaIds.has(proj.id) || Boolean(proj.mediaId);
-                const canPublish = proj.sourceType !== 'demo' && !proj.publicSongId && storedMediaIds.has(proj.id);
-                const isPublishing = publishingProjectId === proj.id;
-                const updatedLabel = formatRelativeTime(proj.updatedAt, nowMs);
-                const bg = proj.style.solidColor?.startsWith('#') ? proj.style.solidColor : '#330704';
-                const fg = proj.style.activeColor?.startsWith('#') ? proj.style.activeColor : '#F8DB9B';
-
-                return (
-                  <article
-                    key={proj.id}
-                    className={`rounded-xl overflow-hidden border transition-colors bg-[var(--bg-surface)] flex flex-col ${
-                      isCurrent ? 'border-[var(--accent)]' : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onOpenProject(proj.id)}
-                      className="aspect-video w-full relative overflow-hidden text-left group"
-                      style={{ backgroundColor: bg }}
-                    >
-                      <div
-                        className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center font-semibold tracking-tight text-2xl opacity-20 select-none pointer-events-none px-4 truncate uppercase"
-                        style={{ color: fg }}
-                      >
-                        {proj.title}
-                      </div>
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
-                      <div className="absolute inset-x-4 bottom-3.5 text-white">
-                        <div className="text-sm font-semibold truncate">{proj.title}</div>
-                        {proj.artist && <div className="text-xs text-white/75 truncate">{proj.artist}</div>}
-                      </div>
-                    </button>
-
-                    <div className="p-3.5 flex items-center justify-between gap-2">
-                      <div className="text-[11px] text-[var(--text-muted)] tabular-nums truncate">
-                        <span>{formatTimecode(proj.durationSec)}</span>
-                        <span aria-hidden="true" className="mx-1">·</span>
-                        <span>{proj.lyrics.length} lines</span>
-                        <span aria-hidden="true" className="mx-1">·</span>
-                        <span className={audioReady ? 'text-[var(--text-secondary)]' : ''}>
-                          {proj.publicSongId
-                            ? 'Shared audio'
-                            : audioReady
-                              ? 'Local audio'
-                              : 'No audio'}
-                        </span>
-                        <span aria-hidden="true" className="mx-1">·</span>
-                        <span>Auto-saved {updatedLabel}</span>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {canPublish && (
-                          <button
-                            type="button"
-                            aria-label={`Save ${proj.title} audio for everyone`}
-                            title="Save audio to shared uploads for everyone"
-                            disabled={isPublishing}
-                            onClick={() => onPublishProjectToPublic(proj.id)}
-                            className="p-1.5 rounded text-[var(--accent)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40"
-                          >
-                            {isPublishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          aria-label={`Duplicate ${proj.title}`}
-                          title="Duplicate project"
-                          onClick={() => onDuplicateProject(proj.id)}
-                          className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${proj.title}`}
-                          title="Delete project"
-                          onClick={() => onDeleteProject(proj.id)}
-                          className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-surface-hover)]"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
       </div>
     </main>
   );
