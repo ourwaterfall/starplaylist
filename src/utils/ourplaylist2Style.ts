@@ -57,7 +57,6 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
-import { displayChunkMeta } from './displayLines';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 import { hexDeltaE } from './colorDedupe';
 import {
@@ -714,8 +713,9 @@ function cleanWords(line: LyricLine): Array<{ text: string; start: number; end: 
 }
 
 /**
- * Whether line `i` with `nWords` words is a big-word line.
- * 'alternate': every `every`-th line (2 = the reference: normal, big, normal, big...), whatever its
+ * Whether screen `i` (the i-th display line drawn, 0-based) with `nWords` words is a big-word line.
+ * 'alternate': every `every`-th screen (2 = the default and the reference: strictly normal, big,
+ * normal, big... starting with normal), whatever its
  * length (a big line shows one word at a time, so long lines work too; before v3 lines over
  * `maxWords` words were skipped, so with real lyrics big words almost never came).
  * 'short': every line of at most `maxWords` words. 'all' / 'none'.
@@ -764,21 +764,18 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   const out: Op2Line[] = [];
   let normalCount = 0;
   let stepBase = 0;
-  // Big lines alternate per SUNG line: a long line the app cuts into display chunks (6+ words) is
-  // one line here, so its chunks are all normal or all big words (never "every other chunk").
-  let group = -1;
-  let lastKey = '';
+  // Big lines alternate per SCREEN (each display line the viewer sees), normal first: normal, BIG,
+  // normal, BIG... across the whole song. Before 2026-12-22 they alternated per sung line, so a long
+  // line the app cuts into display chunks (6+ words) gave two or three normal screens in a row before
+  // a big one (the user: "normal words and normal words then big words"). Lines with no words are
+  // never drawn and never take a turn; an instrumental gap does not reset the count.
+  let screen = -1;
   src.forEach((l) => {
     const words = cleanWords(l);
     if (!words.length) return;
     const idx = out.length;
-    const meta = displayChunkMeta(l);
-    const key = meta ? `s${meta.sourceIndex}` : `u${idx}`;
-    if (key !== lastKey) {
-      group++;
-      lastKey = key;
-    }
-    const big = op2IsBig(s.bigRule, group, words.length, s.bigMaxWords, s.bigEvery);
+    screen++;
+    const big = op2IsBig(s.bigRule, screen, words.length, s.bigMaxWords, s.bigEvery);
     const steps: Op2Step[] = [];
     if (fin.mode === 'line-end' && fin.sym) {
       const lw = words[words.length - 1];
