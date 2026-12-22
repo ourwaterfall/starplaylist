@@ -2,7 +2,23 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
 import type { SongMatchInfo } from '../utils/songAgentClient';
 import { describeTempo } from '../utils/lyricsAgent';
-import { describeVerification } from '../utils/songVerify';
+import { describeIdentity, type IdConfidence } from '../utils/songIdentify';
+
+const CONF_LABEL: Record<IdConfidence, string> = {
+  verified: 'Verified against the published lyrics',
+  likely: 'Likely (partly verified)',
+  low: 'Low confidence',
+};
+
+/** "genius.com" from a source link (Google grounding links show their redirect host otherwise). */
+function sourceLabel(u: string): string {
+  try {
+    const h = new URL(u).hostname.replace(/^www\./, '');
+    return /vertexaisearch|googleusercontent/.test(h) ? 'web source' : h;
+  } catch {
+    return 'source';
+  }
+}
 
 export interface SongAgentPanelProps {
   match: SongMatchInfo | null;
@@ -37,6 +53,7 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
     setArtist(match?.artist || (/^unknown artist$/i.test(projectArtist) ? '' : projectArtist));
   }, [match, projectTitle, projectArtist]);
 
+  const conf: IdConfidence = match?.confidence || (match?.confirmed ? 'verified' : 'low');
   const otherCandidates = (match?.candidates || []).filter((c) => c.id !== undefined && c.id !== match?.lrclibId).slice(0, 4);
 
   return (
@@ -53,35 +70,52 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
         {busy ? 'Finding song & syncing…' : 'AI: find song + sync'}
       </button>
 
-      {busy && stage && <p className="text-[11px] text-[var(--text-muted)] leading-snug">{stage}</p>}
+      {busy && stage && <p className="text-[11px] text-[var(--text-muted)] leading-snug" aria-live="polite" data-testid="song-agent-stage">{stage}</p>}
 
       {!busy && match && (
         <div className="text-[11px] leading-snug space-y-1" data-testid="song-agent-result">
           <div className="flex items-start gap-1.5">
-            {match.confirmed ? (
+            {conf === 'verified' ? (
               <CheckCircle2 className="w-3.5 h-3.5 text-[var(--success)] shrink-0 mt-px" />
             ) : (
-              <AlertTriangle className="w-3.5 h-3.5 text-[var(--danger)] shrink-0 mt-px" />
+              <AlertTriangle className={`w-3.5 h-3.5 shrink-0 mt-px ${conf === 'likely' ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}`} />
             )}
             <div className="min-w-0">
               <div className="text-[var(--text-primary)] font-medium truncate" data-testid="song-agent-status">
-                {describeVerification(
-                  match.confirmed
-                    ? { status: 'verified', title: match.title, artist: match.artist, source: match.verifiedSource || 'LRCLIB' }
-                    : null
-                )}
+                {match.title ? describeIdentity({ title: match.title, artist: match.artist, confidence: conf }) : 'Song not identified'}
               </div>
-              <div className="text-[var(--text-muted)]">
+              <div className="text-[var(--text-muted)]" data-testid="song-agent-confidence">
                 {[
-                  match.confirmed && typeof match.lyricScore === 'number' ? `${Math.round(match.lyricScore * 100)}% of heard words match` : null,
+                  CONF_LABEL[conf],
+                  match.note || null,
+                  conf === 'verified' && typeof match.lyricScore === 'number' && !match.matchedLines?.length ? `${Math.round(match.lyricScore * 100)}% of heard words match` : null,
                   match.confirmed ? (match.hasSynced ? 'LRCLIB synced lyrics' : match.lrclibId ? 'LRCLIB lyrics' : null) : null,
+                  match.correctedLines ? `${match.correctedLines} lines corrected from the official lyrics${match.officialSource ? ` (${match.officialSource})` : ''}` : null,
                   match.anchoredLines ? `${match.anchoredLines} lines on LRCLIB timing` : null,
                   match.speed && Math.abs(match.speed - 1) >= 0.025 ? describeTempo(match.speed) : null,
-                  match.confirmed ? null : 'no real song matched the audio — know it? enter the title below',
+                  conf === 'low' ? 'know the song? enter the title below to search again' : null,
                 ]
                   .filter(Boolean)
                   .join(' · ')}
               </div>
+              {match.matchedLines && match.matchedLines.length > 0 && (
+                <ul className="mt-1 space-y-0.5 text-[var(--text-muted)]" data-testid="song-agent-matched">
+                  {match.matchedLines.slice(0, 3).map((m, i) => (
+                    <li key={i} className="truncate">
+                      ✓ “{m.published}”
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {match.sources && match.sources.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5" data-testid="song-agent-sources">
+                  {match.sources.slice(0, 4).map((u) => (
+                    <a key={u} href={u} target="_blank" rel="noreferrer noopener" className="text-[var(--accent)] hover:underline truncate max-w-[180px]">
+                      {sourceLabel(u)}
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
           {!editing && (
@@ -90,7 +124,7 @@ export const SongAgentPanel: React.FC<SongAgentPanelProps> = ({
               onClick={() => setEditing(true)}
               className="text-[var(--accent)] hover:underline"
             >
-              {match.confirmed ? 'Wrong song? Correct it' : 'Know the song? Enter it'}
+              {conf === 'verified' ? 'Wrong song? Correct it' : 'Know the song? Enter it'}
             </button>
           )}
         </div>

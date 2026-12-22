@@ -181,20 +181,70 @@ test('every 2nd line gets its big word with real (long) lyric lines', () => {
   assert.deepEqual(plan.lines.map((l) => l.big), [false, true, false, true, false, true, false, true]);
 });
 
-test('black flash: on each new line (not the first) for its length, off when switched off', () => {
+test('dark strobe: a burst of dark/light flashes on each new line (not the first), at Speed for Burst length', () => {
   const s = ourplaylist2Settings(null);
+  assert.equal(s.blackRate, 10);
+  assert.equal(s.blackMs, 600);
   const plan = buildOp2Plan(REF, s, 22.5);
   const l1 = plan.lines[1].start;
-  assert.equal(op2BlackAlpha(plan, l1 + 0.01, s), 1);
-  assert.equal(op2BlackAlpha(plan, l1 + 0.2, s), 0);
-  assert.equal(op2BlackAlpha(plan, plan.lines[0].start + 0.01, s), 0, 'no flash before the very first line');
+  // 10 flashes / s: dark for the first 50 ms of every 100 ms cycle
+  assert.equal(op2BlackAlpha(plan, l1 + 0.01, s), 1, 'dark phase right as the line lands');
+  assert.equal(op2BlackAlpha(plan, l1 + 0.07, s), 0, 'light phase');
+  assert.equal(op2BlackAlpha(plan, l1 + 0.11, s), 1, 'dark again: it keeps flashing');
+  assert.equal(op2BlackAlpha(plan, l1 + 0.51, s), 1, 'still flashing inside the 600 ms burst');
+  assert.equal(op2BlackAlpha(plan, l1 + 0.61, s), 0, 'burst over');
+  let darks = 0;
+  for (let k = 0; k < 600; k++) {
+    const t = l1 + k / 1000;
+    if (op2BlackAlpha(plan, t, s) > 0 && op2BlackAlpha(plan, t - 0.001, s) === 0) darks++;
+  }
+  assert.equal(darks, 6, '600 ms at 10 / s = 6 dark flashes');
+  assert.equal(op2BlackAlpha(plan, plan.lines[0].start + 0.01, s), 0, 'no strobe before the very first line');
   assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackOn: false }), 0);
-  assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackIntensity: 40 }), 0.4);
-  // a frame of a 30 fps export always lands inside a 60 ms flash
-  const f = Math.ceil(l1 * 30) / 30;
-  assert.ok(op2BlackAlpha(plan, f, s) > 0);
+  assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackIntensity: 40 }), 0.4, 'intensity = darkness of the dark phase');
+  assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackIntensity: 0 }), 0);
+  // faster: 20 / s -> 25 ms dark, 25 ms light
+  assert.equal(op2BlackAlpha(plan, l1 + 0.03, { ...s, blackRate: 20 }), 0);
+  assert.equal(op2BlackAlpha(plan, l1 + 0.055, { ...s, blackRate: 20 }), 1);
+  // at 30 fps export and 10 / s, consecutive frames alternate dark/light in a 3-frame rhythm
+  const f0 = Math.ceil(l1 * 30) / 30;
+  const frames = [0, 1, 2, 3, 4, 5].map((i) => op2BlackAlpha(plan, f0 + i / 30, s) > 0);
+  assert.ok(frames.includes(true) && frames.includes(false), `frames flash: ${frames}`);
   const big = buildOp2Plan(REF, ourplaylist2Settings({ ourplaylist2: { blackWhere: 'big' } }), 22.5);
   assert.equal(big.flashes.length, plan.lines.filter((l) => l.big).reduce((n, l) => n + l.words.length, 0));
+});
+
+test('dark strobe: continuous mode flashes the whole time lyrics are on screen, and nowhere else', () => {
+  const s = ourplaylist2Settings({ ourplaylist2: { blackWhere: 'continuous', blackRate: 4 } });
+  const plan = buildOp2Plan(REF, s, 22.5);
+  assert.equal(plan.flashes.length, 0);
+  const first = plan.lines[0].start;
+  const lastEnd = plan.lines.reduce((m, l) => Math.max(m, l.end), 0);
+  assert.equal(op2BlackAlpha(plan, first - 0.01, s), 0);
+  assert.equal(op2BlackAlpha(plan, first + 0.01, s), 1);
+  assert.equal(op2BlackAlpha(plan, first + 0.2, s), 0, '4 / s: light from 125 ms to 250 ms');
+  const mid = (first + lastEnd) / 2;
+  const seen = new Set<number>();
+  for (let k = 0; k < 40; k++) seen.add(op2BlackAlpha(plan, mid + k * 0.02, s));
+  assert.deepEqual([...seen].sort(), [0, 1], 'mid-song still flashing');
+  assert.equal(op2BlackAlpha(plan, lastEnd + 0.5, s), 0);
+});
+
+test('dark strobe: old saved single-flash settings migrate to a strobe burst, keeping on/off, trigger and darkness', () => {
+  const old = ourplaylist2Settings({ ourplaylist2: { v: 4, blackOn: true, blackWhere: 'both', blackMs: 60, blackIntensity: 70 } });
+  assert.equal(old.v, 5);
+  assert.equal(old.blackOn, true);
+  assert.equal(old.blackWhere, 'both');
+  assert.equal(old.blackIntensity, 70);
+  assert.equal(old.blackMs, 600, 'the 60 ms single flash becomes a 600 ms strobe burst');
+  assert.equal(old.blackRate, 10);
+  const off = ourplaylist2Settings({ ourplaylist2: { v: 4, blackOn: false, blackMs: 200 } });
+  assert.equal(off.blackOn, false, 'a switched-off flash stays off');
+  // current-version values are kept and clamped
+  const cur = ourplaylist2Settings({ ourplaylist2: { v: 5, blackMs: 1500, blackRate: 99, blackWhere: 'continuous' } });
+  assert.equal(cur.blackMs, 1500);
+  assert.equal(cur.blackRate, 30);
+  assert.equal(cur.blackWhere, 'continuous');
 });
 
 test('a long sung line cut into display chunks counts once: its chunks are all normal or all big', async () => {

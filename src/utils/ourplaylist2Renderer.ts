@@ -303,7 +303,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? s.decoColor : ink, op2DecoIndex(plan, t, s.decoSwitchOn), 1, bg);
   if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
 
-  // black flash (each new line / big word): a frame or two of black over everything
+  // dark strobe (bursts on new lines / big words, or continuous): flashing dark over everything
   const black = op2BlackAlpha(plan, t, s);
   if (black > 0.003) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);

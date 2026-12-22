@@ -122,13 +122,14 @@ test('v2 decoration swap count: lines so far, or words so far across the song', 
   assert.equal(ourDecoIndex(LINES, -1, 'word'), 0);
 });
 
-test('v2 defaults: clean letters, lower-case Coolvetica lines, Anton, fill-in, slow mirrored side symbols, black flash', () => {
-  assert.equal(OP2_VERSION, 4);
+test('v2 defaults: clean letters, lower-case Coolvetica lines, Anton, fill-in, slow mirrored side symbols, dark strobe', () => {
+  assert.equal(OP2_VERSION, 5);
   assert.equal(OP2_DEFAULTS.grunge, 0);
   assert.equal(OP2_DEFAULTS.lineCase, 'lower');
   assert.ok(OP2_DEFAULTS.symbolSpin <= 30 && OP2_DEFAULTS.decoSpin <= 10, 'slow spins by default');
   assert.equal(OP2_DEFAULTS.decoMirror, true);
   assert.equal(OP2_DEFAULTS.blackOn, true);
+  assert.equal(OP2_DEFAULTS.blackRate, 10, 'strobe speed, flashes per second');
   assert.equal(OP2_DEFAULTS.lineFont, 'coolvetica');
   assert.equal(OP2_DEFAULTS.bigFont, 'anton');
   assert.equal(OP2_DEFAULTS.fillOn, true);
