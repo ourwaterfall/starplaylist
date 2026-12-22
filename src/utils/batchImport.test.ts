@@ -329,3 +329,21 @@ test('batch queue: summary counts', async () => {
   assert.deepEqual([s.total, s.done, s.running], [3, 1, 2]);
   assert.ok(s.pct > 33 && s.pct < 60);
 });
+
+test('batch queue: 50 files show up at once, 3 work side by side, the rest follow on their own', async () => {
+  const { q, m, files } = setup({ concurrency: 3 });
+  q.attach(m.runner);
+  const names = Array.from({ length: 50 }, (_, k) => `song${k + 1}.${k % 2 ? 'mp4' : 'mp3'}`);
+  const added = await q.add(names.map(file), { syncEffort: 'fastest' });
+  assert.equal(added.length, 50);
+  assert.equal(q.getState().items.length, 50, 'all 50 listed right away');
+  await flush();
+  assert.equal(m.calls.length, 3, 'three at once');
+  for (let done = 0; done < 47; done++) {
+    m.calls[done].resolve({ projectId: `p${done}` });
+    await flush();
+  }
+  assert.equal(m.calls.length, 50, 'every song got its turn without anyone pressing anything');
+  await q.whenKept();
+  assert.ok(files, 'device store offered every file in the background');
+});

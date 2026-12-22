@@ -68,7 +68,8 @@ test('server MIME: decoded WAV keeps wav even with the original name; m4a is lab
 });
 
 test('original-file upload: only MP3 / AAC / OGG Vorbis go as-is; m4a, opus and empty-typed files go as WAV', () => {
-  const base = { fileSizeBytes: 3 * MB, extractedWavBytes: 12 * MB, durationSec: 160 };
+  // a part up to 55 s (the chunk length) can go as the original file; longer songs go in WAV parts
+  const base = { fileSizeBytes: 3 * MB, extractedWavBytes: 12 * MB, durationSec: 50 };
   assert.equal(shouldUseOriginalFileForUpload({ ...base, fileName: 'song.mp3', fileType: 'audio/mpeg' }), true);
   assert.equal(shouldUseOriginalFileForUpload({ ...base, fileName: 'song.mp3', fileType: '' }), true);
   assert.equal(shouldUseOriginalFileForUpload({ ...base, fileName: 'voice.m4a', fileType: '' }), false);

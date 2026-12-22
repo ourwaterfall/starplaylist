@@ -488,7 +488,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         try {
           const fallbackResp = await fetch('/api/transcribe', {
             method: 'POST',
-            headers: { Accept: 'application/json' },
+            // the same sign-in as the stream, so the fallback uses the user's own saved AI keys too
+            headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) },
             body: buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
             signal: controller.signal,
           });

@@ -189,16 +189,39 @@ export class BatchQueue {
         ...(meta?.(file) ?? {}),
       });
     });
-    // keep the files first, so a reload right after adding still has them
-    const kept = await Promise.all(added.map((it, k) => this.files.put(it.id, files[k]).catch(() => false)));
-    added.forEach((it, k) => {
-      if (!kept[k]) it.stage = 'Kept for this session only (device storage is full)';
-    });
+    // Show them and start right away (50 videos copied to device storage first could take minutes
+    // and made the app look stuck); the work runs from memory, and each file is kept on the device
+    // one at a time in the background so a reload can still pick the queue up.
     this.memoryFiles = new Map([...this.memoryFiles, ...added.map((it, k) => [it.id, files[k]] as const)]);
     this.items = [...this.items, ...added];
     this.commit();
     this.pump();
+    this.keepOnDevice(added.map((it, k) => [it.id, files[k]] as const));
     return added;
+  }
+
+  private keepChain: Promise<void> = Promise.resolve();
+  /** Saves files to the device store one at a time (never 50 big writes at once). */
+  private keepOnDevice(list: ReadonlyArray<readonly [string, File]>): void {
+    for (const [id, file] of list) {
+      this.keepChain = this.keepChain.then(async () => {
+        if (!this.get(id)) return; // removed meanwhile
+        const ok = await this.files.put(id, file).catch(() => false);
+        if (!this.get(id)) {
+          void this.files.delete(id).catch(() => undefined);
+          return;
+        }
+        if (!ok) {
+          const it = this.get(id);
+          if (it && it.status === 'queued') this.update(id, { stage: 'Kept for this session only (device storage is full)' });
+        }
+      });
+    }
+  }
+
+  /** Resolves once every file added so far has been offered to the device store (tests). */
+  whenKept(): Promise<void> {
+    return this.keepChain;
   }
 
   /** The files of this session (also used when device storage refused to keep one). */
