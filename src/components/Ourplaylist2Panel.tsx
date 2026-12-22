@@ -7,7 +7,7 @@ import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2Colors, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
-import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
+import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpFillStyle, type OpUnfilled } from '../utils/ourplaylistShared';
 import { BigFontPicker, DecoControls, LineFontPicker, SpinSlider, SwatchRow, SymbolPicker } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
@@ -133,15 +133,27 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
 
       <PSection group="effects" title="Word fill-in" order={22} testId="op2-fill">
         <PToggle label="Big word fills in as it is sung" checked={s.fillOn} onChange={(v) => set({ fillOn: v })}>
-          <PSeg<OpFillMode>
-            label="Fill moves"
-            value={s.fillMode}
+          <span className="text-[11px] text-[var(--text-muted)]">Fill style</span>
+          <PSeg<OpFillStyle>
+            label="Fill style"
+            value={s.fillStyle}
             options={[
-              ['syllable', 'By syllable'],
-              ['smooth', 'Smooth sweep'],
+              ['v1', 'v1 · stays filled'],
+              ['v2', 'v2 · syllable only'],
             ]}
-            onChange={(v) => set({ fillMode: v })}
+            onChange={(v) => set({ fillStyle: v })}
           />
+          {s.fillStyle === 'v1' && (
+            <PSeg<OpFillMode>
+              label="Fill moves"
+              value={s.fillMode}
+              options={[
+                ['syllable', 'By syllable'],
+                ['smooth', 'Smooth sweep'],
+              ]}
+              onChange={(v) => set({ fillMode: v })}
+            />
+          )}
           <span className="text-[11px] text-[var(--text-muted)]">Not sung yet</span>
           <PSeg<OpUnfilled>
             label="Not sung yet"
@@ -167,7 +179,11 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
               <PColor label="Fill colour" value={s.fillColor} onChange={(v) => set({ fillColor: v })} />
             </>
           )}
-          <p className={panelHint}>While "SHADOW" is sung, "SHA" is filled first and "DOW" fills as it is sung; the rest of the word waits as an outline (or dim).</p>
+          <p className={panelHint}>
+            {s.fillStyle === 'v2'
+              ? 'v2: only the syllable being sung is filled. While "SHADOW" is sung, "SHA" is filled, then "DOW" is filled and "SHA" goes back to an outline (or dim); once the word is sung it is all outline.'
+              : 'v1 (default): while "SHADOW" is sung, "SHA" is filled first and "DOW" fills as it is sung; what is sung stays filled, the rest waits as an outline (or dim).'}
+          </p>
         </PToggle>
       </PSection>
 

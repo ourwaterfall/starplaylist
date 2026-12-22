@@ -68,6 +68,15 @@ export function opBigFontLoads(id: string): string[] {
   return [];
 }
 
+/** ourplaylist v2's big-word face: Bebas Neue since v7 (a save before v7 still on the old default Anton moves to it, as migrateOp2 does). */
+export const OP2_BIG_FONT_DEFAULT = 'bebas';
+export function op2SavedBigFont(raw: { bigFont?: unknown; v?: unknown } | undefined): string {
+  const f = raw?.bigFont;
+  const v = typeof raw?.v === 'number' ? raw.v : 1;
+  if (typeof f !== 'string' || (v < 7 && f === 'anton')) return OP2_BIG_FONT_DEFAULT;
+  return f;
+}
+
 /**
  * Canvas font loads an ourplaylist v1 / v2 project needs before its first frame (the chosen big-word
  * face, the Onest line fallback and Coolvetica Rg when installed / uploaded). Empty for other styles.
@@ -76,7 +85,7 @@ export function ourplaylistFontLoads(style: { animationStyle?: string; ourplayli
   const id = style?.animationStyle;
   if (id !== 'ourplaylist-v1' && id !== 'ourplaylist-v2') return [];
   const raw = (id === 'ourplaylist-v1' ? style?.ourplaylist : style?.ourplaylist2) as { bigFont?: unknown } | undefined;
-  const big = typeof raw?.bigFont === 'string' ? raw.bigFont : id === 'ourplaylist-v1' ? '' : 'anton';
+  const big = id === 'ourplaylist-v1' ? (typeof raw?.bigFont === 'string' ? raw.bigFont : '') : op2SavedBigFont(raw as { bigFont?: unknown; v?: unknown } | undefined);
   return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big)];
 }
 
@@ -499,6 +508,51 @@ export function opFillAt(
     acc += c.share;
   }
   return { frac: prefix.length / Math.max(1, word.text.length), prefix: prefix || null };
+}
+
+/**
+ * Fill style. 'v1' (default): what has been sung stays filled ("SHA" -> "SHADOW"). 'v2': only the
+ * syllable being sung right now is filled; the syllables already sung go back to unfilled and the
+ * ones still to come wait unfilled ("[SHA]dow" -> "sha[DOW]" -> "shadow"), so the fill moves along
+ * the word marking just the sung part.
+ */
+export type OpFillStyle = 'v1' | 'v2';
+export const OP_FILL_STYLES: readonly OpFillStyle[] = ['v1', 'v2'];
+
+/**
+ * The filled span of a word at `t`, as two leading texts of the word: the fill covers the part from
+ * the end of `from` to the end of `to` (their widths are measured by the renderer), or, when the
+ * prefixes are null, the fractions `fromFrac` - `toFrac` of the word's width (the smooth sweep).
+ * 'v1' is opFillAt (from the start of the word). 'v2' fills only the syllable sung at `t` (by the
+ * syllable timing; the smooth sweep has no syllables, so it uses them too) and nothing before the
+ * word starts or once it has ended.
+ */
+export function opFillSpan(
+  word: { text: string; start: number; end: number },
+  t: number,
+  mode: OpFillMode,
+  chunks: Array<{ text: string; share: number }>,
+  style: OpFillStyle = 'v1'
+): { from: string | null; to: string | null; fromFrac: number; toFrac: number } {
+  if (style !== 'v2') {
+    const f = opFillAt(word, t, mode, chunks);
+    return { from: f.prefix === null ? null : '', to: f.prefix, fromFrac: 0, toFrac: f.frac };
+  }
+  const none = { from: null, to: null, fromFrac: 0, toFrac: 0 };
+  if (!(t >= word.start) || t >= word.end) return none;
+  if (chunks.length <= 1) return { from: null, to: null, fromFrac: 0, toFrac: 1 };
+  const dur = Math.max(1e-3, word.end - word.start);
+  const p = Math.max(0, Math.min(1, (t - word.start) / dur));
+  let acc = 0;
+  let k = 0;
+  chunks.forEach((c, i) => {
+    if (p + 1e-6 >= acc) k = i;
+    acc += c.share;
+  });
+  const n = Math.max(1, word.text.length);
+  const from = k > 0 ? chunks[k - 1].text : '';
+  const to = chunks[k].text;
+  return { from, to, fromFrac: from.length / n, toFrac: to.length / n };
 }
 
 /** Quick fill colours offered next to the colour picker. */

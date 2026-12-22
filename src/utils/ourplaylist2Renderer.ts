@@ -51,7 +51,7 @@ import {
 import { withResolvedWatermark } from './watermarkCreator';
 import { wordChunks } from './wordChunks';
 import { finisherText, wordFinisherSettings } from './wordFinisher';
-import { opDecoCorners, opDecoPlaceFor, opDecoRadius, opFillAt, type OpRect } from './ourplaylistShared';
+import { opDecoCorners, opDecoPlaceFor, opDecoRadius, opFillSpan, type OpRect } from './ourplaylistShared';
 import { OP_DECO_R, drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
 import { drawOpSymbol } from './opSymbols';
 
@@ -437,16 +437,23 @@ function drawLine(
       // fill-in: the whole word is up (outlined / dim) and fills in as it is sung ("SHA" filled, then "DOW")
       const fullW = measure(ctx, font, full) * sq;
       const x = W / 2 - fullW / 2;
-      const wt = line.wordTimes[vis.word] ?? { start: line.start, end: line.doneAt };
-      const fill = opFillAt({ text: rawWord, start: wt.start, end: wt.end }, t, s.fillMode, wordChunks(rawWord));
-      const fillW = fill.prefix ? Math.min(fullW, measure(ctx, font, shown(fill.prefix, mode, style)) * sq) : fill.frac * fullW;
+      const wt = line.wordTimes[vis.word] ?? { start: line.start, end: line.doneAt, sungEnd: line.doneAt };
+      // v1: the sung part stays filled; v2: only the syllable being sung is filled (opFillSpan)
+      // syllables are timed by the voice (the sung end), not by the display hold that keeps the word
+      // up until the next one: before, a held last word filled only its first syllable for seconds
+      const wEnd = Math.min(wt.end, wt.sungEnd ?? wt.end);
+      const span = opFillSpan({ text: rawWord, start: wt.start, end: wEnd }, t, s.fillMode, wordChunks(rawWord), s.fillStyle);
+      const widthOfPrefix = (p: string | null, frac: number) => (p === null ? frac * fullW : p ? Math.min(fullW, measure(ctx, font, shown(p, mode, style)) * sq) : 0);
+      const fromW = widthOfPrefix(span.from, span.fromFrac);
+      const toW = Math.max(fromW, widthOfPrefix(span.to, span.toFrac));
+      const fillsAll = fromW <= 0.5 && toW >= fullW - 0.5;
       const fillCol = s.fillColorMode === 'custom' ? s.fillColor : ink;
       const box = { x0: x - px * 0.1, x1: x + fullW + px * 0.1, top: baseline - cap * 1.12, bottom: baseline + px * 0.08 };
       drawTextLayer(ctx, W, H, box, s.grunge, k, s.seed, line.index, (target, ox, oy) => {
         target.font = font;
         target.textAlign = 'left';
         target.textBaseline = 'alphabetic';
-        if (fillW < fullW - 0.5) {
+        if (!fillsAll) {
           target.save();
           target.setTransform(sq, 0, 0, 1, x + ox, baseline + oy);
           if (s.fillUnfilled === 'dim') {
@@ -462,11 +469,14 @@ function drawLine(
           }
           target.restore();
         }
-        if (fillW > 0.5) {
+        if (toW - fromW > 0.5) {
+          // the filled span (open to the word's edge at either end so the glyph overhang is kept)
+          const left = fromW <= 0.5 ? box.x0 - 2 : x + fromW;
+          const right = toW >= fullW - 0.5 ? box.x1 + 2 : x + toW;
           target.save();
           target.setTransform(1, 0, 0, 1, ox, oy);
           target.beginPath();
-          target.rect(box.x0 - 2, box.top - 2, fillW + (x - box.x0) + 2, box.bottom - box.top + 4);
+          target.rect(left, box.top - 2, right - left, box.bottom - box.top + 4);
           target.clip();
           target.setTransform(sq, 0, 0, 1, x + ox, baseline + oy);
           target.fillStyle = fillCol;

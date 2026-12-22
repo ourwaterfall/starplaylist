@@ -36,6 +36,10 @@
  * default with fine control near zero, and a mirrored side pair (the left one turns right, the right
  * one turns left).
  *
+ * v7 (2026-12-22, the user's asks): the old palettes replaced by 50 light + slightly darker combos
+ * (default Cyan / Navy), big words in Bebas Neue, the dark strobe at 30 %, and a Fill style choice:
+ * v1 (default) keeps what is sung filled, v2 fills only the syllable being sung.
+ *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
@@ -51,6 +55,8 @@ import {
   type OpColorMode,
   type OpDecoSettings,
   type OpFillMode,
+  type OpFillStyle,
+  OP_FILL_STYLES,
   type OpUnfilled,
 } from './ourplaylistShared';
 
@@ -66,51 +72,74 @@ export interface Op2Palette {
 }
 
 /**
- * 'purple' is the reference; the rest keep its contrast (dark ink on the light colour, a brighter
- * tint on the dark one). No two palettes look alike (op2PaletteDistance >= OP2_PALETTE_DUPLICATE,
- * checked by a test): look-alikes that were removed live on in OP2_PALETTE_ALIASES.
+ * v7 (2026-12-22, the user's ask): every earlier combo is gone; these are light colours, each with
+ * a slightly darker partner (the "dark" background is a step deeper, not black). Text is a deep ink
+ * on both (or white on the deeper muted partners), at least 7:1 on the light colour and 4.5:1 on
+ * the darker one (checked by a test). No two look alike (op2PaletteDistance >= OP2_PALETTE_DUPLICATE
+ * and their two swatches differ, checked by a test). Default: Cyan / Navy.
  */
 export const OP2_PALETTES: Op2Palette[] = [
-  { id: 'purple', label: 'Purple / Navy', bgDark: '#00001E', bgLight: '#74429C', textOnDark: '#8F51C4', textOnLight: '#000226' },
-  { id: 'red', label: 'Red / Black', bgDark: '#120003', bgLight: '#B0202E', textOnDark: '#E2384A', textOnLight: '#160004' },
-  { id: 'blue', label: 'Blue / Ink', bgDark: '#000A1C', bgLight: '#2F5FC4', textOnDark: '#4F82EE', textOnLight: '#000A20' },
-  { id: 'green', label: 'Green / Forest', bgDark: '#001408', bgLight: '#2F9A55', textOnDark: '#47C673', textOnLight: '#00160A' },
-  { id: 'pink', label: 'Pink / Plum', bgDark: '#1A0014', bgLight: '#C2479A', textOnDark: '#EE63C0', textOnLight: '#1C0016' },
-  { id: 'orange', label: 'Orange / Brown', bgDark: '#170800', bgLight: '#D06A1E', textOnDark: '#F58A36', textOnLight: '#1A0900' },
-  { id: 'teal', label: 'Teal / Deep sea', bgDark: '#001416', bgLight: '#1E8C8C', textOnDark: '#33BABA', textOnLight: '#001618' },
-  { id: 'yellow', label: 'Yellow / Black', bgDark: '#0E0C00', bgLight: '#C9A818', textOnDark: '#EBCB2E', textOnLight: '#121000' },
-  { id: 'mono', label: 'Grey / Black', bgDark: '#050505', bgLight: '#7A7A7A', textOnDark: '#A8A8A8', textOnLight: '#060606' },
-  { id: 'lilac', label: 'Lilac / Wine', bgDark: '#1C0010', bgLight: '#9B7BD0', textOnDark: '#B898EE', textOnLight: '#1E0012' },
-  { id: 'mono-white', label: 'White / Black', bgDark: '#0A0A0A', bgLight: '#E9E9E9', textOnDark: '#F4F4F4', textOnLight: '#0A0A0A' },
-  { id: 'cream', label: 'Cream / Espresso', bgDark: '#1A120B', bgLight: '#E8D9B5', textOnDark: '#F2E6C9', textOnLight: '#1A120B' },
-  { id: 'cherry', label: 'Cherry / Cream', bgDark: '#2A0008', bgLight: '#F1E3C8', textOnDark: '#FF3B4E', textOnLight: '#7A0014' },
-  { id: 'lime', label: 'Lime / Black', bgDark: '#070A00', bgLight: '#B6F500', textOnDark: '#C6FF2E', textOnLight: '#070A00' },
-  { id: 'cyan', label: 'Cyan / Navy', bgDark: '#00081A', bgLight: '#22D3EE', textOnDark: '#4BE3F7', textOnLight: '#00081A' },
-  { id: 'sky', label: 'Sky / Midnight', bgDark: '#02081C', bgLight: '#8EC5FF', textOnDark: '#A8D3FF', textOnLight: '#02081C' },
-  { id: 'coral', label: 'Coral / Maroon', bgDark: '#1E0306', bgLight: '#FF7A5C', textOnDark: '#FF8F75', textOnLight: '#1E0306' },
-  { id: 'violet', label: 'Violet / Black', bgDark: '#08000F', bgLight: '#8B3DFF', textOnDark: '#A46BFF', textOnLight: '#08000F' },
-  { id: 'mint', label: 'Mint / Forest', bgDark: '#00140C', bgLight: '#7EE8B5', textOnDark: '#95F0C4', textOnLight: '#00140C' },
-  // 2026-12-22: more colours
-  { id: 'peach', label: 'Peach / Cocoa', bgDark: '#1A0D06', bgLight: '#FFB38A', textOnDark: '#FFC4A3', textOnLight: '#1A0D06' },
-  { id: 'rose', label: 'Rose / Burgundy', bgDark: '#22030C', bgLight: '#F4A6B8', textOnDark: '#F7BACA', textOnLight: '#3A0414' },
-  { id: 'acid', label: 'Acid / Purple', bgDark: '#1A0033', bgLight: '#D4FF3A', textOnDark: '#DFFF6B', textOnLight: '#1A0033' },
-  { id: 'indigo', label: 'Indigo / Black', bgDark: '#05031A', bgLight: '#4B3BFF', textOnDark: '#7466FF', textOnLight: '#F1EEFF' },
-  { id: 'bubblegum', label: 'Bubblegum / Teal', bgDark: '#00191A', bgLight: '#FF9AD5', textOnDark: '#FFB3E0', textOnLight: '#00191A' },
-  { id: 'wine', label: 'Wine / Blush', bgDark: '#12020A', bgLight: '#7A1035', textOnDark: '#C23B6A', textOnLight: '#F8D3E0' },
-  { id: 'lavender', label: 'Lavender / Ink', bgDark: '#0B0820', bgLight: '#C9B8FF', textOnDark: '#D8CCFF', textOnLight: '#0B0820' },
-  { id: 'forest', label: 'Forest / Cream', bgDark: '#F1E9D2', bgLight: '#1F4D2E', textOnDark: '#2F6B42', textOnLight: '#F1E9D2' },
-  { id: 'denim', label: 'Denim / Bone', bgDark: '#0A1222', bgLight: '#3E5C8A', textOnDark: '#6B8BC0', textOnLight: '#F2EDE3' },
-  { id: 'citrus', label: 'Citrus / Navy', bgDark: '#04102A', bgLight: '#FFE14D', textOnDark: '#FFE97A', textOnLight: '#04102A' },
-  { id: 'grape', label: 'Grape / Lime', bgDark: '#160626', bgLight: '#6A2C91', textOnDark: '#9A52C9', textOnLight: '#D9FF5A' },
-  { id: 'seafoam', label: 'Seafoam / Plum', bgDark: '#1A0618', bgLight: '#A8E6CF', textOnDark: '#BDEFD9', textOnLight: '#1A0618' },
-  { id: 'flame', label: 'Flame / Navy', bgDark: '#030A1F', bgLight: '#FF3D2E', textOnDark: '#FF6152', textOnLight: '#030A1F' },
+  { id: 'ice-navy', label: 'Ice / Navy', bgDark: '#A4C1E0', bgLight: '#D9EAFC', textOnDark: '#05173F', textOnLight: '#0C2352' },
+  { id: 'cyan-navy', label: 'Cyan / Navy', bgDark: '#37D2F2', bgLight: '#CCF8FA', textOnDark: '#001535', textOnLight: '#012147' },
+  { id: 'grey-black', label: 'Light Grey / Black', bgDark: '#BDBDBD', bgLight: '#E6E6E6', textOnDark: '#000000', textOnLight: '#0A0A0A' },
+  { id: 'white-grey', label: 'White / Grey', bgDark: '#6E6E6E', bgLight: '#F7F7F7', textOnDark: '#FFFFFF', textOnLight: '#141414' },
+  { id: 'rose-wine', label: 'Rose / Wine', bgDark: '#F4B2C5', bgLight: '#FFE5ED', textOnDark: '#320819', textOnLight: '#441125' },
+  { id: 'rose-dusty-rose', label: 'Rose / Dusty rose', bgDark: '#926673', bgLight: '#FFE5ED', textOnDark: '#FFF5F8', textOnLight: '#3D1825' },
+  { id: 'coral-rust', label: 'Coral / Rust', bgDark: '#FFB6A4', bgLight: '#FFD7CC', textOnDark: '#340904', textOnLight: '#46130A' },
+  { id: 'coral-terracotta', label: 'Coral / Terracotta', bgDark: '#965447', bgLight: '#FFCBBD', textOnDark: '#FFF6F3', textOnLight: '#3F1A13' },
+  { id: 'peach-terracotta', label: 'Peach / Terracotta', bgDark: '#905A32', bgLight: '#FFF2E9', textOnDark: '#FFF7F1', textOnLight: '#3C1D04' },
+  { id: 'peach-brown', label: 'Peach / Brown', bgDark: '#FFC283', bgLight: '#FFDDBC', textOnDark: '#301100', textOnLight: '#401B00' },
+  { id: 'sand-brown', label: 'Sand / Brown', bgDark: '#BAA88B', bgLight: '#FCF4E6', textOnDark: '#2B1500', textOnLight: '#3A2000' },
+  { id: 'sand-caramel', label: 'Sand / Caramel', bgDark: '#846324', bgLight: '#FAD9A2', textOnDark: '#FDF8F0', textOnLight: '#362200' },
+  { id: 'butter-olive', label: 'Butter / Olive', bgDark: '#E6D17A', bgLight: '#F0E5B8', textOnDark: '#241900', textOnLight: '#322500' },
+  { id: 'lemon-moss', label: 'Lemon / Moss', bgDark: '#726B26', bgLight: '#F7F6E7', textOnDark: '#FAF9F0', textOnLight: '#2C2700' },
+  { id: 'lemon-olive', label: 'Lemon / Olive', bgDark: '#ABAE8E', bgLight: '#EFF1D7', textOnDark: '#1C1D00', textOnLight: '#282900' },
+  { id: 'pistachio-sage', label: 'Pistachio / Sage', bgDark: '#5A7337', bgLight: '#CFE9B0', textOnDark: '#F6FAF2', textOnLight: '#1E2C07' },
+  { id: 'mint-forest', label: 'Mint / Forest', bgDark: '#B0E299', bgLight: '#D3EEC7', textOnDark: '#092100', textOnLight: '#122E00' },
+  { id: 'mint-sage', label: 'Mint / Sage', bgDark: '#3D784F', bgLight: '#ECF9EF', textOnDark: '#F3FBF4', textOnLight: '#0A2F17' },
+  { id: 'seafoam-teal', label: 'Seafoam / Teal', bgDark: '#90B4A5', bgLight: '#D9F7EA', textOnDark: '#002414', textOnLight: '#00321F' },
+  { id: 'aqua-teal', label: 'Aqua / Teal', bgDark: '#0A796F', bgLight: '#B8F2E9', textOnDark: '#F0FBF9', textOnLight: '#002F2A' },
+  { id: 'aqua-deep-sea', label: 'Aqua / Deep sea', bgDark: '#6CE7ED', bgLight: '#E6FAFA', textOnDark: '#002327', textOnLight: '#003136' },
+  { id: 'ice-deep-sea', label: 'Ice / Deep sea', bgDark: '#8AB3BA', bgLight: '#9DEDFA', textOnDark: '#00222B', textOnLight: '#00303B' },
+  { id: 'ice-dusty-blue', label: 'Ice / Dusty blue', bgDark: '#0B758A', bgLight: '#E7F9FE', textOnDark: '#F0FBFE', textOnLight: '#002D39' },
+  { id: 'powder-denim', label: 'Powder / Denim', bgDark: '#456A9C', bgLight: '#BCE1FF', textOnDark: '#F3F9FF', textOnLight: '#112743' },
+  { id: 'lavender-dusty-violet', label: 'Lavender / Dusty violet', bgDark: '#67609A', bgLight: '#EDEBFF', textOnDark: '#F8F7FF', textOnLight: '#252142' },
+  { id: 'lavender-indigo', label: 'Lavender / Indigo', bgDark: '#A9A7C6', bgLight: '#E2DFFF', textOnDark: '#1A1339', textOnLight: '#261E4B' },
+  { id: 'lilac-mauve', label: 'Lilac / Mauve', bgDark: '#84698B', bgLight: '#F6CDFF', textOnDark: '#FCF6FE', textOnLight: '#331C38' },
+  { id: 'orchid-plum', label: 'Orchid / Plum', bgDark: '#CDAACB', bgLight: '#FCCCF9', textOnDark: '#2B0C2B', textOnLight: '#3A153A' },
+  { id: 'rose-navy', label: 'Rose / Navy', bgDark: '#C4A0A9', bgLight: '#FFE5ED', textOnDark: '#05173F', textOnLight: '#0C2352' },
+  { id: 'blush-black', label: 'Blush / Black', bgDark: '#F7B3AE', bgLight: '#FFF0EF', textOnDark: '#000000', textOnLight: '#111111' },
+  { id: 'coral-black', label: 'Coral / Black', bgDark: '#C5A296', bgLight: '#FFCDB6', textOnDark: '#000000', textOnLight: '#111111' },
+  { id: 'coral-navy', label: 'Coral / Navy', bgDark: '#FFBB91', bgLight: '#FFE8DB', textOnDark: '#05173F', textOnLight: '#0C2352' },
+  { id: 'sand-black', label: 'Sand / Black', bgDark: '#FEC57E', bgLight: '#FEF3E7', textOnDark: '#000000', textOnLight: '#111111' },
+  { id: 'sand-navy', label: 'Sand / Navy', bgDark: '#BDA78C', bgLight: '#FFD6A4', textOnDark: '#05173F', textOnLight: '#0C2352' },
+  { id: 'butter-navy', label: 'Butter / Navy', bgDark: '#D7C88B', bgLight: '#F9F5E6', textOnDark: '#05173F', textOnLight: '#0C2352' },
+  { id: 'butter-black', label: 'Butter / Black', bgDark: '#B3AB8B', bgLight: '#EEDFA2', textOnDark: '#000000', textOnLight: '#111111' },
+  { id: 'pistachio-black', label: 'Pistachio / Black', bgDark: '#C7DC88', bgLight: '#EBF2D9', textOnDark: '#000000', textOnLight: '#111111' },
+  { id: 'pistachio-navy', label: 'Pistachio / Navy', bgDark: '#B2BE93', bgLight: '#D7E6AB', textOnDark: '#05173F', textOnLight: '#0C2352' },
+  { id: 'mint-black', label: 'Mint / Black', bgDark: '#9AB399', bgLight: '#BFEDBD', textOnDark: '#000000', textOnLight: '#111111' },
+  { id: 'mint-navy', label: 'Mint / Navy', bgDark: '#A1D7AE', bgLight: '#ECF9EF', textOnDark: '#05173F', textOnLight: '#0C2352' },
+  { id: 'seafoam-navy', label: 'Seafoam / Navy', bgDark: '#92C4B0', bgLight: '#A9F0D4', textOnDark: '#05173F', textOnLight: '#0C2352' },
+  { id: 'seafoam-black', label: 'Seafoam / Black', bgDark: '#8ED9C5', bgLight: '#D7F7ED', textOnDark: '#000000', textOnLight: '#111111' },
+  { id: 'sky-black', label: 'Sky / Black', bgDark: '#8EC0D4', bgLight: '#D6F4FF', textOnDark: '#000000', textOnLight: '#111111' },
+  { id: 'periwinkle-black', label: 'Periwinkle / Black', bgDark: '#AAB6DF', bgLight: '#CBDCFF', textOnDark: '#000000', textOnLight: '#111111' },
+  { id: 'lilac-black', label: 'Lilac / Black', bgDark: '#D9B9EE', bgLight: '#F6E8FF', textOnDark: '#000000', textOnLight: '#111111' },
+  { id: 'rose-sky', label: 'Rose / Sky', bgDark: '#8EC5EC', bgLight: '#FFE5ED', textOnDark: '#001D37', textOnLight: '#002A49' },
+  { id: 'peach-lavender', label: 'Peach / Lavender', bgDark: '#C2B4EC', bgLight: '#FFF2E9', textOnDark: '#1E1137', textOnLight: '#2B1C48' },
+  { id: 'lemon-sky', label: 'Lemon / Sky', bgDark: '#83C9E4', bgLight: '#F2F0D6', textOnDark: '#002032', textOnLight: '#002D43' },
+  { id: 'mint-blush', label: 'Mint / Blush', bgDark: '#EDAAA5', bgLight: '#CDF0CC', textOnDark: '#340909', textOnLight: '#461212' },
+  { id: 'periwinkle-butter', label: 'Periwinkle / Butter', bgDark: '#C9BF83', bgLight: '#D3D9FF', textOnDark: '#231A00', textOnLight: '#302600' },
 ];
 
 /**
- * Palettes removed as look-alikes (2026-12-22) and the one that replaces each: projects that picked
- * them keep (almost) the same colours.
+ * Palettes that were removed and the new one that replaces each (the nearest look): projects that
+ * picked one move to it. 'purple' was the default before v7, so untouched older projects land on
+ * Lavender / Dusty violet.
  */
-export const OP2_PALETTE_ALIASES: Readonly<Record<string, string>> = { gold: 'yellow', crimson: 'red', 'hot-pink': 'pink' };
+export const OP2_PALETTE_ALIASES: Readonly<Record<string, string>> = { purple: 'lavender-dusty-violet', red: 'coral-terracotta', blue: 'powder-denim', green: 'mint-sage', pink: 'orchid-plum', orange: 'peach-terracotta', teal: 'aqua-teal', yellow: 'butter-olive', mono: 'white-grey', lilac: 'lilac-mauve', 'mono-white': 'grey-black', cream: 'sand-brown', cherry: 'rose-wine', lime: 'pistachio-black', cyan: 'cyan-navy', sky: 'ice-navy', coral: 'coral-rust', violet: 'lavender-dusty-violet', mint: 'mint-navy', peach: 'coral-navy', rose: 'rose-wine', acid: 'pistachio-black', indigo: 'powder-denim', bubblegum: 'rose-wine', wine: 'rose-dusty-rose', lavender: 'lavender-indigo', forest: 'mint-sage', denim: 'powder-denim', citrus: 'butter-olive', grape: 'lavender-dusty-violet', seafoam: 'seafoam-navy', flame: 'coral-terracotta', gold: 'butter-olive', crimson: 'coral-terracotta', 'hot-pink': 'lilac-mauve' };
+
+/** The two swatches (light + darker background) of palettes closer than this (CIEDE2000) read as the same combo. */
+export const OP2_SWATCH_DUPLICATE = 7;
 
 /** Two palettes closer than this (weighted CIEDE2000, see op2PaletteDistance) look the same. */
 export const OP2_PALETTE_DUPLICATE = 10;
@@ -180,6 +209,8 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   /** The big word fills in as it is sung. */
   fillOn: boolean;
   fillMode: OpFillMode;
+  /** v1: what is sung stays filled (cumulative). v2: only the syllable being sung is filled; sung and future parts are unfilled. */
+  fillStyle: OpFillStyle;
   fillUnfilled: OpUnfilled;
   fillColorMode: OpColorMode;
   fillColor: string;
@@ -234,15 +265,15 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   seed: number;
 }
 
-export const OP2_VERSION = 6;
+export const OP2_VERSION = 7;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
-  palette: 'purple',
-  bgDark: '#00001E',
-  bgLight: '#74429C',
-  textOnDark: '#8F51C4',
-  textOnLight: '#000226',
+  palette: 'cyan-navy',
+  bgDark: '#37D2F2',
+  bgLight: '#CCF8FA',
+  textOnDark: '#001535',
+  textOnLight: '#012147',
   startDark: false,
   lineSize: 100,
   lineCase: 'lower',
@@ -251,9 +282,10 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   wordSpace: 100,
   bigSize: 100,
   bigSqueeze: 100,
-  bigFont: 'anton',
+  bigFont: 'bebas',
   fillOn: true,
   fillMode: 'syllable',
+  fillStyle: 'v1',
   fillUnfilled: 'outline',
   fillColorMode: 'ink',
   fillColor: '#FFFFFF',
@@ -279,7 +311,7 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   blackWhere: 'lines',
   blackMs: 600,
   blackRate: 10,
-  blackIntensity: 100,
+  blackIntensity: 30,
   wmText: '',
   wmShow: true,
   wmEvery: 3,
@@ -297,6 +329,11 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   decoShape: 'spike-burst',
   decoPair: 'trbl',
 };
+
+/** Defaults before v7: the old palette, the Anton big words and a solid-black strobe (now 30 %). */
+export const OP2_V6_PALETTE = 'purple';
+export const OP2_V6_BIG_FONT = 'anton';
+export const OP2_V6_BLACK_INTENSITY = 100;
 
 /** v2 corner defaults before v6 (an untouched one moves to the reference look). */
 export const OP2_V5_DECO = { placement: 'bleed', shape: 'sparkle', pair: 'tlbr' } as const;
@@ -355,6 +392,16 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
     if (r.decoShape === undefined || r.decoShape === OP2_V5_DECO.shape) r.decoShape = OP2_DEFAULTS.decoShape;
     if (r.decoPair === undefined || r.decoPair === OP2_V5_DECO.pair) r.decoPair = OP2_DEFAULTS.decoPair;
   }
+  if (v < 7) {
+    // v7 (2026-12-22, the user's asks): every old palette was replaced by light + slightly darker
+    // combos (a saved or untouched old palette moves to its nearest new one via
+    // OP2_PALETTE_ALIASES), big words in Bebas Neue, the dark strobe at 30 % instead of solid black.
+    // Only untouched (missing or old-default) values move.
+    // (an empty object is no save at all: it takes the new defaults)
+    if (r.palette === undefined && typeof raw.v === 'number') r.palette = OP2_V6_PALETTE;
+    if (r.bigFont === undefined || r.bigFont === OP2_V6_BIG_FONT) r.bigFont = OP2_DEFAULTS.bigFont;
+    if (r.blackIntensity === undefined || r.blackIntensity === OP2_V6_BLACK_INTENSITY) r.blackIntensity = OP2_DEFAULTS.blackIntensity;
+  }
   r.v = OP2_VERSION;
   return r;
 }
@@ -395,6 +442,7 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     bigFont: sanitizeBigFont(r.bigFont, D.bigFont),
     fillOn: bool(r.fillOn, D.fillOn),
     fillMode: pick(r.fillMode, ['syllable', 'smooth'] as const, D.fillMode),
+    fillStyle: pick(r.fillStyle, OP_FILL_STYLES, D.fillStyle),
     fillUnfilled: pick(r.fillUnfilled, ['outline', 'dim'] as const, D.fillUnfilled),
     fillColorMode: pick(r.fillColorMode, ['ink', 'custom'] as const, D.fillColorMode),
     fillColor: hex(r.fillColor, D.fillColor),
@@ -507,8 +555,11 @@ export interface Op2Line {
   index: number;
   big: boolean;
   words: string[];
-  /** Each word's sung time (for the fill-in). */
-  wordTimes: Array<{ start: number; end: number }>;
+  /**
+   * Each word's time on screen (for the fill-in). `sungEnd`: when the voice really ends it (the
+   * display hold keeps a word up until the next one starts); fill style v2 follows it.
+   */
+  wordTimes: Array<{ start: number; end: number; sungEnd: number }>;
   /** Reveal steps of all earlier lines (counts words for the corner decorations' "every word" swap). */
   stepBase: number;
   steps: Op2Step[];
@@ -529,15 +580,16 @@ export interface Op2Plan {
   flashes: number[];
 }
 
-function cleanWords(line: LyricLine): Array<{ text: string; start: number; end: number }> {
+function cleanWords(line: LyricLine): Array<{ text: string; start: number; end: number; sungEnd?: number }> {
   const ws = Array.isArray(line?.words) ? line.words : [];
-  const out: Array<{ text: string; start: number; end: number }> = [];
+  const out: Array<{ text: string; start: number; end: number; sungEnd?: number }> = [];
   for (const w of ws) {
     const text = typeof w?.text === 'string' ? w.text.trim() : '';
     if (!text) continue;
     const start = Number.isFinite(w.start) ? w.start : line.start;
     const end = Number.isFinite(w.end) && w.end > start ? w.end : start + 0.3;
-    out.push({ text, start, end });
+    const sung = typeof w.sungEnd === 'number' && Number.isFinite(w.sungEnd) && w.sungEnd > start ? Math.min(end, w.sungEnd) : undefined;
+    out.push({ text, start, end, sungEnd: sung });
   }
   if (!out.length && typeof line?.text === 'string' && line.text.trim()) {
     // a line without word timing: spread its words over the line
@@ -634,7 +686,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
       index: idx,
       big,
       words: words.map((w) => w.text),
-      wordTimes: words.map((w) => ({ start: w.start, end: w.end })),
+      wordTimes: words.map((w) => ({ start: w.start, end: w.end, sungEnd: w.sungEnd ?? w.end })),
       stepBase,
       steps,
       start: steps[0].t,

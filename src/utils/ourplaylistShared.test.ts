@@ -21,6 +21,8 @@ import {
   opDecoCorners,
   opDecoPolygon,
   opFillAt,
+  opFillSpan,
+  OP_FILL_STYLES,
   ourplaylistFontLoads,
   sanitizeBigFont,
   sanitizeDeco,
@@ -68,7 +70,9 @@ test('export / preview font loads cover the chosen big font, only for the ourpla
   const v2 = ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { bigFont: 'six-caps' } });
   assert.ok(v2.includes('400 96px "OPB Six Caps"'));
   assert.ok(v2.some((f) => f.includes('Onest')));
-  assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2' }).includes('400 96px "Op2 Big"'), 'default Anton');
+  assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2' }).includes('400 96px "OPB Bebas Neue"'), 'default Bebas Neue');
+  assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 6, bigFont: 'anton' } }).includes('400 96px "OPB Bebas Neue"'), 'an old save on the old default loads Bebas Neue');
+  assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 7, bigFont: 'anton' } }).includes('400 96px "Op2 Big"'), 'Anton picked now');
   assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v1', ourplaylist: { bigFont: 'teko' } }).includes('700 96px "OPB Teko"'));
 });
 
@@ -114,6 +118,41 @@ test('fill-in: "SHADOW" fills "SHA" first, then the whole word; smooth sweeps ov
   assert.equal(opFillAt(w, 9, 'smooth', ch).frac, 0);
 });
 
+test('fill style v2: only the syllable being sung is filled ("SHA" then "DOW", sung parts go back to unfilled)', () => {
+  const w = { text: 'SHADOW', start: 10, end: 11 };
+  const ch = wordChunks('SHADOW');
+  assert.deepEqual(ch.map((c) => c.text), ['SHA', 'SHADOW']);
+  const at = (t: number) => opFillSpan(w, t, 'syllable', ch, 'v2');
+  assert.deepEqual(at(9.9), { from: null, to: null, fromFrac: 0, toFrac: 0 }, 'nothing before it is sung');
+  assert.deepEqual([at(10.1).from, at(10.1).to], ['', 'SHA'], 'first syllable');
+  assert.deepEqual([at(10.7).from, at(10.7).to], ['SHA', 'SHADOW'], 'second syllable only: SHA is unfilled again');
+  assert.equal(at(11).toFrac - at(11).fromFrac, 0, 'all unfilled once the word is sung');
+  assert.equal(at(12).toFrac, 0);
+  // smooth sweep has no syllables: v2 still steps by syllable
+  assert.deepEqual([opFillSpan(w, 10.7, 'smooth', ch, 'v2').from, opFillSpan(w, 10.7, 'smooth', ch, 'v2').to], ['SHA', 'SHADOW']);
+  // one-syllable word: filled while sung, unfilled after
+  const see = { text: 'SEE', start: 1, end: 2 };
+  assert.equal(opFillSpan(see, 1.5, 'syllable', wordChunks('SEE'), 'v2').toFrac, 1);
+  assert.equal(opFillSpan(see, 2.5, 'syllable', wordChunks('SEE'), 'v2').toFrac, 0);
+  // a long word: exactly one syllable span at a time, moving along the word with no gaps
+  const ex = { text: 'EXTRAORDINARY', start: 0, end: 2.5 };
+  const exCh = wordChunks('EXTRAORDINARY');
+  assert.ok(exCh.length >= 4);
+  const spans: string[] = [];
+  for (let t = 0; t < 2.5; t += 0.01) {
+    const sp = opFillSpan(ex, t, 'syllable', exCh, 'v2');
+    const key = `${sp.from}|${sp.to}`;
+    if (spans[spans.length - 1] !== key) spans.push(key);
+  }
+  assert.equal(spans.length, exCh.length, spans.join(' / '));
+  spans.forEach((k, i) => assert.equal(k, `${i ? exCh[i - 1].text : ''}|${exCh[i].text}`));
+  // v1 (default) is unchanged: cumulative from the start of the word
+  const v1 = opFillSpan(w, 10.7, 'syllable', ch);
+  assert.deepEqual([v1.from, v1.to], ['', 'SHADOW']);
+  assert.deepEqual([opFillSpan(w, 10.25, 'smooth', ch, 'v1').from, opFillSpan(w, 10.25, 'smooth', ch, 'v1').toFrac], [null, 0.25]);
+  assert.deepEqual(OP_FILL_STYLES, ['v1', 'v2']);
+});
+
 const LINES: LyricLine[] = [
   { id: 'a', start: 0, end: 1, text: 'one two', words: [{ text: 'one', start: 0, end: 0.4 }, { text: 'two', start: 0.5, end: 1 }] },
   { id: 'b', start: 2, end: 3, text: 'shadow', words: [{ text: 'shadow', start: 2, end: 3 }] },
@@ -134,8 +173,8 @@ test('v2 decoration swap count: lines so far, or words so far across the song', 
   assert.equal(ourDecoIndex(LINES, -1, 'word'), 0);
 });
 
-test('v2 defaults: clean letters, lower-case Coolvetica lines, Anton, fill-in, slow mirrored side symbols, dark strobe', () => {
-  assert.equal(OP2_VERSION, 6);
+test('v2 defaults: clean letters, lower-case Coolvetica lines, Bebas Neue, fill-in, slow mirrored side symbols, 30 % dark strobe', () => {
+  assert.equal(OP2_VERSION, 7);
   assert.equal(OP2_DEFAULTS.grunge, 0);
   assert.equal(OP2_DEFAULTS.lineCase, 'lower');
   assert.ok(OP2_DEFAULTS.symbolSpin <= 30 && OP2_DEFAULTS.decoSpin <= 10, 'slow spins by default');
@@ -143,11 +182,12 @@ test('v2 defaults: clean letters, lower-case Coolvetica lines, Anton, fill-in, s
   assert.equal(OP2_DEFAULTS.blackOn, true);
   assert.equal(OP2_DEFAULTS.blackRate, 10, 'strobe speed, flashes per second');
   assert.equal(OP2_DEFAULTS.lineFont, 'coolvetica');
-  assert.equal(OP2_DEFAULTS.bigFont, 'anton');
+  assert.equal(OP2_DEFAULTS.bigFont, 'bebas');
+  assert.equal(OP2_DEFAULTS.blackIntensity, 30);
   assert.equal(OP2_DEFAULTS.fillOn, true);
   assert.equal(OP2_DEFAULTS.decoOn, true);
-  assert.ok(OP2_PALETTES.length >= 20);
-  assert.ok(OP2_PALETTES.some((p) => p.id === 'red'), 'the red / black look stays');
+  assert.ok(OP2_PALETTES.length >= 40);
+  assert.ok(OP2_PALETTES.some((p) => p.id === 'grey-black'), 'the light grey / black look');
   assert.equal(new Set(OP2_PALETTES.map((p) => p.id)).size, OP2_PALETTES.length);
 });
 

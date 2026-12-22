@@ -6,6 +6,7 @@ import {
   OP2_PALETTES,
   OP2_PALETTE_ALIASES,
   OP2_PALETTE_DUPLICATE,
+  OP2_SWATCH_DUPLICATE,
   OP2_WM_PLACES,
   buildOp2Plan,
   op2PaletteDistance,
@@ -31,6 +32,20 @@ import {
 } from './ourplaylist2Style';
 import { presetDefaults } from './styleSettings';
 import { cleanStyleForCloudMap } from './lyrics';
+import { hexDeltaE, hexToRgb } from './colorDedupe';
+
+function relLum(h: string): number {
+  const [r, g, b] = hexToRgb(h)!.map((c) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrast(a: string, b: string): number {
+  const x = relLum(a);
+  const y = relLum(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
 
 function timed(text: string, starts: number[], end: number): LyricLine {
   const parts = text.split(' ');
@@ -49,7 +64,7 @@ test('defaults are the reference and saves are sanitised', () => {
   const s = ourplaylist2Settings(null);
   assert.deepEqual(s, OP2_DEFAULTS);
   assert.equal(s.wmText, '', 'watermark is blank by default');
-  assert.equal(s.palette, 'purple');
+  assert.equal(s.palette, 'cyan-navy');
   const bad = ourplaylist2Settings({ ourplaylist2: { lineSize: 9999, bigRule: 'nope', bgDark: 'red', wmText: 'x'.repeat(200), symbolPoints: 2.4 } as never });
   assert.equal(bad.lineSize, 250);
   assert.equal(bad.bigRule, 'alternate');
@@ -58,12 +73,11 @@ test('defaults are the reference and saves are sanitised', () => {
   assert.equal(bad.symbolPoints, 4);
 });
 
-test('reference palette matches the measured colours', () => {
+test('default palette is Cyan / Navy (light cyan, a step deeper cyan, navy text)', () => {
   const p = op2Colors(ourplaylist2Settings(null));
-  assert.equal(p.bgDark, '#00001E');
-  assert.equal(p.bgLight, '#74429C');
-  assert.equal(p.textOnLight, '#000226');
-  assert.equal(p.textOnDark, '#8F51C4');
+  const cyan = OP2_PALETTES.find((x) => x.id === 'cyan-navy')!;
+  assert.deepEqual(p, { bgDark: cyan.bgDark, bgLight: cyan.bgLight, textOnDark: cyan.textOnDark, textOnLight: cyan.textOnLight });
+  assert.equal(OP2_DEFAULTS.bgLight, cyan.bgLight, 'the custom colours start from the default palette');
   for (const x of OP2_PALETTES) assert.match(x.bgLight, /^#[0-9A-F]{6}$/);
   const custom = op2Colors(ourplaylist2Settings({ ourplaylist2: { palette: 'custom', bgLight: '#112233' } }));
   assert.equal(custom.bgLight, '#112233');
@@ -189,15 +203,17 @@ test('every 2nd line gets its big word with real (long) lyric lines', () => {
 
 test('dark strobe: a burst of dark/light flashes on each new line (not the first), at Speed for Burst length', () => {
   const s = ourplaylist2Settings(null);
+  const PEAK = 0.3;
+  assert.equal(s.blackIntensity, 30, 'the dark phase is 30 % dark by default (not solid black)');
   assert.equal(s.blackRate, 10);
   assert.equal(s.blackMs, 600);
   const plan = buildOp2Plan(REF, s, 22.5);
   const l1 = plan.lines[1].start;
   // 10 flashes / s: dark for the first 50 ms of every 100 ms cycle
-  assert.equal(op2BlackAlpha(plan, l1 + 0.01, s), 1, 'dark phase right as the line lands');
+  assert.equal(op2BlackAlpha(plan, l1 + 0.01, s), PEAK, 'dark phase right as the line lands');
   assert.equal(op2BlackAlpha(plan, l1 + 0.07, s), 0, 'light phase');
-  assert.equal(op2BlackAlpha(plan, l1 + 0.11, s), 1, 'dark again: it keeps flashing');
-  assert.equal(op2BlackAlpha(plan, l1 + 0.51, s), 1, 'still flashing inside the 600 ms burst');
+  assert.equal(op2BlackAlpha(plan, l1 + 0.11, s), PEAK, 'dark again: it keeps flashing');
+  assert.equal(op2BlackAlpha(plan, l1 + 0.51, s), PEAK, 'still flashing inside the 600 ms burst');
   assert.equal(op2BlackAlpha(plan, l1 + 0.61, s), 0, 'burst over');
   let darks = 0;
   for (let k = 0; k < 600; k++) {
@@ -211,7 +227,7 @@ test('dark strobe: a burst of dark/light flashes on each new line (not the first
   assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackIntensity: 0 }), 0);
   // faster: 20 / s -> 25 ms dark, 25 ms light
   assert.equal(op2BlackAlpha(plan, l1 + 0.03, { ...s, blackRate: 20 }), 0);
-  assert.equal(op2BlackAlpha(plan, l1 + 0.055, { ...s, blackRate: 20 }), 1);
+  assert.equal(op2BlackAlpha(plan, l1 + 0.055, { ...s, blackRate: 20 }), PEAK);
   // at 30 fps export and 10 / s, consecutive frames alternate dark/light in a 3-frame rhythm
   const f0 = Math.ceil(l1 * 30) / 30;
   const frames = [0, 1, 2, 3, 4, 5].map((i) => op2BlackAlpha(plan, f0 + i / 30, s) > 0);
@@ -222,17 +238,18 @@ test('dark strobe: a burst of dark/light flashes on each new line (not the first
 
 test('dark strobe: continuous mode flashes the whole time lyrics are on screen, and nowhere else', () => {
   const s = ourplaylist2Settings({ ourplaylist2: { blackWhere: 'continuous', blackRate: 4 } });
+  const PEAK = 0.3;
   const plan = buildOp2Plan(REF, s, 22.5);
   assert.equal(plan.flashes.length, 0);
   const first = plan.lines[0].start;
   const lastEnd = plan.lines.reduce((m, l) => Math.max(m, l.end), 0);
   assert.equal(op2BlackAlpha(plan, first - 0.01, s), 0);
-  assert.equal(op2BlackAlpha(plan, first + 0.01, s), 1);
+  assert.equal(op2BlackAlpha(plan, first + 0.01, s), PEAK);
   assert.equal(op2BlackAlpha(plan, first + 0.2, s), 0, '4 / s: light from 125 ms to 250 ms');
   const mid = (first + lastEnd) / 2;
   const seen = new Set<number>();
   for (let k = 0; k < 40; k++) seen.add(op2BlackAlpha(plan, mid + k * 0.02, s));
-  assert.deepEqual([...seen].sort(), [0, 1], 'mid-song still flashing');
+  assert.deepEqual([...seen].sort(), [0, PEAK], 'mid-song still flashing');
   assert.equal(op2BlackAlpha(plan, lastEnd + 0.5, s), 0);
 });
 
@@ -275,8 +292,25 @@ test('a long sung line cut into display chunks counts once: its chunks are all n
   assert.equal(bySource.find(([t]) => t.startsWith('under'))?.[1], true);
 });
 
-test('palettes 2026-12-22: 30+ palettes, no look-alikes, removed look-alikes map to their twin', () => {
-  assert.ok(OP2_PALETTES.length >= 30, `${OP2_PALETTES.length}`);
+test('palettes v7: 40+ light + slightly darker palettes, readable, no look-alikes; every removed palette maps to a new one', () => {
+  assert.ok(OP2_PALETTES.length >= 40, `${OP2_PALETTES.length}`);
+  for (const p of OP2_PALETTES) {
+    // light: the light colour is a pastel; the "dark" one is a step deeper, never near-black
+    assert.ok(relLum(p.bgLight) >= 0.6, `${p.id} light colour is light (${relLum(p.bgLight).toFixed(2)})`);
+    assert.ok(relLum(p.bgDark) >= 0.1 && relLum(p.bgDark) < relLum(p.bgLight), `${p.id} darker colour is only somewhat darker (${relLum(p.bgDark).toFixed(2)})`);
+    assert.ok(hexDeltaE(p.bgLight, p.bgDark) >= 9, `${p.id}: the swap between the two is visible`);
+    assert.ok(contrast(p.bgLight, p.textOnLight) >= 7, `${p.id} text on light ${contrast(p.bgLight, p.textOnLight).toFixed(1)}`);
+    assert.ok(contrast(p.bgDark, p.textOnDark) >= 4.5, `${p.id} text on darker ${contrast(p.bgDark, p.textOnDark).toFixed(1)}`);
+  }
+  // the two swatches the picker shows differ for every pair too
+  for (let i = 0; i < OP2_PALETTES.length; i++) {
+    for (let j = i + 1; j < OP2_PALETTES.length; j++) {
+      const a = OP2_PALETTES[i];
+      const b = OP2_PALETTES[j];
+      const sw = Math.sqrt(0.5 * hexDeltaE(a.bgLight, b.bgLight) ** 2 + 0.5 * hexDeltaE(a.bgDark, b.bgDark) ** 2);
+      assert.ok(sw >= OP2_SWATCH_DUPLICATE, `${a.id} / ${b.id} swatches look the same (${sw.toFixed(1)})`);
+    }
+  }
   assert.equal(new Set(OP2_PALETTES.map((p) => p.id)).size, OP2_PALETTES.length);
   for (let i = 0; i < OP2_PALETTES.length; i++) {
     for (let j = i + 1; j < OP2_PALETTES.length; j++) {
@@ -284,11 +318,18 @@ test('palettes 2026-12-22: 30+ palettes, no look-alikes, removed look-alikes map
       assert.ok(d >= OP2_PALETTE_DUPLICATE, `${OP2_PALETTES[i].id} ~ ${OP2_PALETTES[j].id} (${d.toFixed(1)})`);
     }
   }
-  for (const [gone, to] of Object.entries(OP2_PALETTE_ALIASES)) {
-    assert.ok(!OP2_PALETTES.some((p) => p.id === gone));
+  const OLD = ['purple', 'red', 'blue', 'green', 'pink', 'orange', 'teal', 'yellow', 'mono', 'lilac', 'mono-white', 'cream', 'cherry', 'lime', 'cyan', 'sky', 'coral', 'violet', 'mint', 'peach', 'rose', 'acid', 'indigo', 'bubblegum', 'wine', 'lavender', 'forest', 'denim', 'citrus', 'grape', 'seafoam', 'flame', 'gold', 'crimson', 'hot-pink'];
+  for (const gone of OLD) {
+    assert.ok(!OP2_PALETTES.some((p) => p.id === gone), `${gone} was removed`);
+    const to = OP2_PALETTE_ALIASES[gone];
+    assert.ok(OP2_PALETTES.some((p) => p.id === to), `${gone} -> ${to} exists`);
     assert.equal(ourplaylist2Settings({ ourplaylist2: { palette: gone } } as never).palette, to);
   }
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { palette: 'seafoam' } } as never).palette, 'seafoam');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { palette: 'seafoam-navy' } } as never).palette, 'seafoam-navy');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { palette: 'custom', bgLight: '#112233' } } as never).palette, 'custom', 'own colours are kept');
+  // untouched older projects (no palette saved = the old purple default) move to its nearest new look
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 6 } } as never).palette, OP2_PALETTE_ALIASES.purple);
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 7 } } as never).palette, 'cyan-navy');
 });
 
 test('watermark 2026-12-22: never touches the text, stays inside, off the symbols; Around is seeded per line', () => {
@@ -332,4 +373,40 @@ test('ourplaylist v2: word finisher symbols on the syllable steps (custom marks 
   assert.equal(op2Visible(plan.lines[0], 2.05).text, 'one two three');
   const end = buildOp2Plan([line], { ...OP2_DEFAULTS, bigRule: 'none' } as never, 10, { mode: 'line-end', sym: '*', keepMark: false });
   assert.equal(end.lines[0].words[2], 'three*');
+});
+
+test('v7 saves: the dark strobe at the old solid-black default goes to 30 %, Anton big words go to Bebas Neue, picks stay', () => {
+  const old = ourplaylist2Settings({ ourplaylist2: { v: 6, blackIntensity: 100, bigFont: 'anton' } } as never);
+  assert.equal(old.blackIntensity, 30);
+  assert.equal(old.bigFont, 'bebas');
+  const untouched = ourplaylist2Settings({ ourplaylist2: { v: 5 } } as never);
+  assert.equal(untouched.blackIntensity, 30);
+  assert.equal(untouched.bigFont, 'bebas');
+  const picked = ourplaylist2Settings({ ourplaylist2: { v: 6, blackIntensity: 55, bigFont: 'teko' } } as never);
+  assert.equal(picked.blackIntensity, 55, 'a changed strength is kept');
+  assert.equal(picked.bigFont, 'teko', 'a changed font is kept');
+  const now = ourplaylist2Settings({ ourplaylist2: { v: 7, blackIntensity: 100, bigFont: 'anton' } } as never);
+  assert.equal(now.blackIntensity, 100, 'current saves are not migrated again');
+  assert.equal(now.bigFont, 'anton');
+  assert.equal(OP2_DEFAULTS.fillStyle, 'v1', 'fill style v1 is the default');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { fillStyle: 'v2' } } as never).fillStyle, 'v2');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { fillStyle: 'v9' } } as never).fillStyle, 'v1');
+});
+
+test('fill timing follows the sung end, not the display hold (held words keep sungEnd)', async () => {
+  const { holdLyricsForDisplay } = await import('./displayHold');
+  const raw: LyricLine[] = [
+    { id: 'a', text: 'late night', start: 0, end: 1, words: [{ text: 'late', start: 0, end: 0.4 }, { text: 'night', start: 0.5, end: 1 }] },
+    { id: 'b', text: 'shadow extraordinary', start: 2, end: 5.7, words: [{ text: 'shadow', start: 2, end: 3 }, { text: 'extraordinary', start: 3.2, end: 5.7 }] },
+  ] as LyricLine[];
+  const held = holdLyricsForDisplay(raw, 30);
+  const plan = buildOp2Plan(held, ourplaylist2Settings(null), 30);
+  const big = plan.lines[1];
+  assert.equal(big.big, true);
+  assert.equal(big.wordTimes[0].end, 3.2, 'shadow is held on screen until the next word');
+  assert.equal(big.wordTimes[0].sungEnd, 3, '...but it is sung until 3.0');
+  assert.equal(big.wordTimes[1].sungEnd, 5.7, 'the last word is held to the end of the clip, sung until 5.7');
+  assert.equal(plan.lines[0].wordTimes[0].sungEnd, 0.4);
+  const raw0 = buildOp2Plan(raw, ourplaylist2Settings(null), 30);
+  assert.equal(raw0.lines[1].wordTimes[0].sungEnd, raw0.lines[1].wordTimes[0].end, 'unheld words: sungEnd = end');
 });
