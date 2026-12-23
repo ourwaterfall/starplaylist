@@ -163,11 +163,15 @@ export class BatchQueue {
 
   // ------------------------------------------------------------------ adding
   /**
-   * Adds files to the end of the queue (one item each). `options` applies to every file; the
+   * Adds files to the top of the queue, newest first (one item each). `options` applies to every file; the
    * user can change any item's options afterwards. Returns the new items.
    */
   async add(files: File[], options: Partial<BatchItemOptions> & Pick<BatchItemOptions, 'syncEffort'>, meta?: (file: File) => Partial<Pick<BatchItem, 'thumb' | 'kind'>>): Promise<BatchItem[]> {
-    const base = this.items.reduce((m, i) => Math.max(m, i.order + 1), 0);
+    // Newest on top (the user, 2026-12-22: "place them on the top, most recent to oldest"): the new
+    // files go to the front of the list, in the order they were picked, and everything already
+    // there moves down below them.
+    const base = 0;
+    if (files.length) this.items = this.items.map((i) => ({ ...i, order: i.order + files.length }));
     const added: BatchItem[] = [];
     files.forEach((file, k) => {
       const kind: BatchItem['kind'] = /^video\//.test(file.type) || /\.(mp4|mov|m4v|webm|mkv|avi|3gp)$/i.test(file.name) ? 'video' : 'audio';

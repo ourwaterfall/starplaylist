@@ -347,3 +347,12 @@ test('batch queue: 50 files show up at once, 3 work side by side, the rest follo
   await q.whenKept();
   assert.ok(files, 'device store offered every file in the background');
 });
+
+test('batch queue: the newest files go on top, most recent to oldest', async () => {
+  const { q, m } = setup({ concurrency: 3 });
+  q.attach(m.runner);
+  await q.add(['old1.mp3', 'old2.mp3'].map(file), { syncEffort: 'fastest' });
+  await q.add(['new1.mp4', 'new2.mp4'].map(file), { syncEffort: 'fastest' });
+  const shown = [...q.getState().items].sort((a, b) => a.order - b.order).map((i) => i.fileName);
+  assert.deepEqual(shown, ['new1.mp4', 'new2.mp4', 'old1.mp3', 'old2.mp3']);
+});
