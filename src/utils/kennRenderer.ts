@@ -395,7 +395,7 @@ let ghostCanvas: unknown = null;
 /** v3 ghost: the line's key word in the giant face, huge and faint, behind the small text. */
 function drawGhost(sc: Scene, scene: KennScene): void {
   if (scene.ghost < 0 || !sc.s.ghost || sc.s.ghostAlpha <= 0) return;
-  const text = giantText(smallWord(scene.words[scene.ghost]?.text ?? '', sc.style));
+  const text = giantText(smallWord(scene.words[scene.ghost]?.text ?? '', sc.style), sc.s.giantFollowsCase);
   if (!text) return;
   const key = [text, sc.W, sc.H, sc.fg, sc.s.giantSize].join('|');
   const cache = scratchCanvas('kenn-ghost', sc.W, sc.H);
@@ -468,8 +468,9 @@ function drawStack(sc: Scene, scene: KennScene): void {
 }
 
 function drawKaraoke(sc: Scene, scene: KennScene): void {
-  const all = scene.words.map((w) => smallWord(w.text, sc.style).toUpperCase());
-  const fin = finisherShown(sc, scene.words, true);
+  const caps = !sc.s.giantFollowsCase;
+  const all = scene.words.map((w) => (caps ? smallWord(w.text, sc.style).toUpperCase() : smallWord(w.text, sc.style)));
+  const fin = finisherShown(sc, scene.words, caps);
   const cur = currentWord(scene, sc.t);
   const cap = KENN_KARA_CAP * sc.u * (sc.s.textSize / 100);
   let px = cap / sc.face.cap;
@@ -526,7 +527,7 @@ interface GiantGeom {
 }
 
 function giantGeom(sc: Scene, scene: KennScene): GiantGeom {
-  const text = giantText(scene.words.map((w) => smallWord(w.text, sc.style)).join(' ')) || giantText(scene.words.map((w) => w.text).join(' '));
+  const text = giantText(scene.words.map((w) => smallWord(w.text, sc.style)).join(' '), sc.s.giantFollowsCase) || giantText(scene.words.map((w) => w.text).join(' '), sc.s.giantFollowsCase);
   const cap = Math.min(KENN_GIANT_CAP * sc.H, 0.62 * sc.W) * (sc.s.giantSize / 100);
   const px = cap / LG_CAP;
   const ink = setFont(sc.c, KENN_GIANT_STACK, 400, px, 0);
@@ -668,7 +669,7 @@ function drawScript(sc: Scene, scene: KennScene): void {
 /** Squeeze flash: the scene's first word in the giant face, blown up past the frame and squeezed into a column. */
 function drawSqueeze(sc: Scene, scene: KennScene, line: number): void {
   const word = smallWord(scene.words[0]?.text ?? '', sc.style);
-  const text = scene.kind === 'giant' ? giantText(word) : word.replace(/[^\p{L}\p{N}']/gu, '');
+  const text = scene.kind === 'giant' ? giantText(word, sc.s.giantFollowsCase) : word.replace(/[^\p{L}\p{N}']/gu, '');
   if (!text) return;
   const cap = KENN_SQUEEZE_CAP * sc.H;
   const px = cap / LG_CAP;

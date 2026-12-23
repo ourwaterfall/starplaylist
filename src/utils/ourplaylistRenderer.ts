@@ -220,6 +220,8 @@ interface TextCtx {
   fitK: number;
   cy: number;
   words: Array<{ text: string; start: number }>;
+  /** The line's first word as the huge flash word draws it (its own case rule). */
+  flashText: string;
   glowPx: number;
 }
 
@@ -289,10 +291,17 @@ function fillGlyphs(ctx: CanvasRenderingContext2D, text: string, x: number, y: n
   ctx.fillText(text, x, y);
 }
 
-function displayWord(t: string, style: LyricStyleConfig, s: Pick<OurplaylistSettings, 'smallCaps'>): string {
-  const cased = applyTextCase(t, s.smallCaps ? 'upper' : style.textCase ?? 'lower');
+/** A lyric word as drawn: the style's own case (OurplaylistSettings.textCase), then the censor. */
+export function ourDisplayWord(t: string, style: Pick<LyricStyleConfig, 'blurProfanity'>, s: Pick<OurplaylistSettings, 'textCase'>): string {
+  const cased = applyTextCase(t, s.textCase);
   return shouldBlurLyricWord(cased, style.blurProfanity !== false) ? maskCurseWord(cased) : cased;
 }
+
+/** The huge flash word: the lines' case when flashFollowsCase, else CAPITALS (the reference). */
+export function ourFlashWord(t: string, style: Pick<LyricStyleConfig, 'blurProfanity'>, s: Pick<OurplaylistSettings, 'textCase' | 'flashFollowsCase'>): string {
+  return ourDisplayWord(t, style, { textCase: s.flashFollowsCase ? s.textCase : 'upper' });
+}
+const displayWord = ourDisplayWord;
 
 /**
  * Returns the ink box of the line drawn (for the watermark). Every word of a line is drawn at the
@@ -456,14 +465,14 @@ function drawFlashWordFace(tc: TextCtx, word: string, alpha: number, u: number, 
 
 function drawState(tc: TextCtx, st: OurTextState, alpha: number, t: number): { left: number; right: number; top: number; bottom: number } | null {
   if (st.phase === 'flash') {
-    drawFlashWord(tc, tc.words[0]?.text ?? '', !st.plain, alpha);
+    drawFlashWord(tc, tc.flashText, !st.plain, alpha);
     return null;
   }
   if (st.phase === 'text') {
     // tail frame: the huge word (no wash) is still up with the small line. It is drawn last with its
     // difference blend, as the reference: white over the clip, the small word under it turns black.
     const box = drawLineState(tc, st, alpha * st.alpha, t, true, tc.s.reveal === 'fade');
-    if (st.tail) drawFlashWord(tc, tc.words[0]?.text ?? '', false, alpha);
+    if (st.tail) drawFlashWord(tc, tc.flashText, false, alpha);
     return box;
   }
   return null;
@@ -508,7 +517,8 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
   let box: { left: number; right: number; top: number; bottom: number } | null = null;
   if (st.phase !== 'none') {
     const line = lines[st.lineIndex];
-    const words = lineWords(line).map((w) => ({ ...w, text: displayWord(w.text, style, s) }));
+    const rawWords = lineWords(line);
+    const words = rawWords.map((w) => ({ ...w, text: displayWord(w.text, style, s) }));
     const u = ourUnit(W, H);
     const vEm = OUR_TEXT_VEM * u * (s.textSize / 100);
     const lf = ourLineFont(ctx, style, s);
@@ -530,12 +540,13 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
       fitK,
       cy: H * ((style.verticalPosition ?? 50) / 100),
       words,
+      flashText: rawWords[0] ? ourFlashWord(rawWords[0].text, style, s) : '',
       glowPx: s.glowRadius * (H / 720),
     };
     const ghost = s.reveal === 'type' && st.phase === 'text' ? ourGhostState(lines, t, s, s.ghostMs / 1000) : null;
     if (ghost) {
       // optional overlap frame (reference): the old layout stays drawn at full strength with the new one
-      const prevTc = ghost.prev.lineIndex === st.lineIndex ? tc : { ...tc, words: lineWords(lines[ghost.prev.lineIndex]).map((w) => ({ ...w, text: displayWord(w.text, style, s) })) };
+      const prevTc = ghost.prev.lineIndex === st.lineIndex ? tc : { ...tc, words: lineWords(lines[ghost.prev.lineIndex]).map((w) => ({ ...w, text: displayWord(w.text, style, s) })), flashText: '' };
       if (ghost.prev.phase === 'text') drawLineState(prevTc, ghost.prev, ghost.prev.alpha, t, false, false);
     }
     box = drawState(tc, st, 1, t);

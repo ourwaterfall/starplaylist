@@ -107,6 +107,7 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont,
           </div>
         </PAdvanced>
         <PToggle label="Lines start in lower case" checked={s.lowerFirst} onChange={(v) => set({ lowerFirst: v })} />
+        <PToggle label="Giant words follow case" checked={s.giantFollowsCase} onChange={(v) => set({ giantFollowsCase: v })} />
         <PToggle label="Faint giant word behind lines" checked={s.ghost} onChange={(v) => set({ ghost: v })} />
         {s.ghost && (
           <PAdvanced label="Ghost fine-tuning">

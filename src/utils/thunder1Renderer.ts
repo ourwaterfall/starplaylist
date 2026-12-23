@@ -50,6 +50,7 @@ import {
 } from './thunder1Case';
 import { canvasFontReady } from './fonts';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
+import { applyTextCase } from './lyrics';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
 import { drawableSize, registry, type Drawable } from './ourplaylistMedia';
 import { drawBgHint } from './bgHint';
@@ -177,13 +178,16 @@ const phraseCache = new Map<string, PhraseLayout>();
 
 function phraseLayout(ctx: CanvasRenderingContext2D, line: LyricLine, font: string, ps: Thunder1Settings, maxRowW: number, blur: boolean): PhraseLayout {
   const words = thunder1Words(line);
-  const key = `${line.id}|${font}|${ps.maxChars}|${maxRowW.toFixed(0)}|${blur ? 1 : 0}|${words.map((w) => `${w.text}@${w.start.toFixed(3)}`).join(' ')}`;
+  const key = `${line.id}|${font}|${ps.textCase}|${ps.maxChars}|${maxRowW.toFixed(0)}|${blur ? 1 : 0}|${words.map((w) => `${w.text}@${w.start.toFixed(3)}`).join(' ')}`;
   const hit = phraseCache.get(key);
   if (hit) return hit;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.font = font;
-  const texts = words.map((w) => (blur && shouldBlurLyricWord(w.text, true) ? maskCurseWord(w.text) : w.text));
+  const texts = words.map((w) => {
+    const cased = applyTextCase(w.text, ps.textCase);
+    return blur && shouldBlurLyricWord(cased, true) ? maskCurseWord(cased) : cased;
+  });
   const widths = texts.map((s) => ctx.measureText(s).width);
   const spaceW = ctx.measureText(' ').width;
   ctx.restore();

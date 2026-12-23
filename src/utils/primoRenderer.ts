@@ -37,6 +37,7 @@ import {
 import { PRIMO_STICKER_PAD, getPrimoCaseBody, getPrimoCaseLid, getPrimoDisc, getPrimoSticker, primoArtRes, type PrimoDiscSource } from './primoCase';
 import { ARIAL_NARROW_STACK, canvasFontReady } from './fonts';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
+import { applyTextCase } from './lyrics';
 import type { PreparedPhoto } from './photoBackdrop';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
 import { finisherDrawText, finisherSymbol, typingFinisherFor, type TypingFinisher } from './wordFinisher';
@@ -87,13 +88,16 @@ const phraseCache = new Map<string, PhraseLayout>();
 
 function phraseLayout(ctx: CanvasRenderingContext2D, line: LyricLine, font: string, widthK: number, ps: PrimoSettings, maxRowW: number, blur: boolean): PhraseLayout {
   const words = primoWords(line);
-  const key = `${line.id}|${font}|${widthK}|${ps.maxChars}|${maxRowW.toFixed(0)}|${blur ? 1 : 0}|${words.map((w) => `${w.text}@${w.start.toFixed(3)}`).join(' ')}`;
+  const key = `${line.id}|${font}|${widthK}|${ps.textCase}|${ps.maxChars}|${maxRowW.toFixed(0)}|${blur ? 1 : 0}|${words.map((w) => `${w.text}@${w.start.toFixed(3)}`).join(' ')}`;
   const hit = phraseCache.get(key);
   if (hit) return hit;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.font = font;
-  const texts = words.map((w) => (blur && shouldBlurLyricWord(w.text, true) ? maskCurseWord(w.text) : w.text));
+  const texts = words.map((w) => {
+    const cased = applyTextCase(w.text, ps.textCase);
+    return blur && shouldBlurLyricWord(cased, true) ? maskCurseWord(cased) : cased;
+  });
   const m = (s: string) => ctx.measureText(s).width * widthK;
   const widths = texts.map(m);
   const spaceW = m(' ');
@@ -186,7 +190,7 @@ function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; 
     const y = baseOf(w.row);
     // word finisher ("typing"): the sung word is drawn in syllable steps ("per-" -> "perfect-" ->
     // "perfection") from its left edge, in the finished word's laid-out slot (rows never re-flow)
-    const text = o.full || !tc.fin ? w.text : finisherDrawText(tc.fin, w.raw, w.start, w.end, t, (r) => (tc.blur && shouldBlurLyricWord(r, true) ? maskCurseWord(r) : r), tc.finSym) ?? w.text;
+    const text = o.full || !tc.fin ? w.text : finisherDrawText(tc.fin, w.raw, w.start, w.end, t, (r) => { const c = applyTextCase(r, tc.ps.textCase); return tc.blur && shouldBlurLyricWord(c, true) ? maskCurseWord(c) : c; }, tc.finSym) ?? w.text;
     // vertical smear while the block slides up (the reference's motion blur on a new row)
     if (vs > 0.02) {
       // copies trailing below (where the block came from) and a few just above: a long streak

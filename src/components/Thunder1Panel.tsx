@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { RefreshCw, Trash2, Upload } from 'lucide-react';
-import type { LyricStyleConfig } from '../types/studio';
+import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import {
   THUNDER1_DEFAULTS,
   THUNDER1_LOOKS,
@@ -146,7 +146,7 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
       </PSection>
 
       {/* ---- Lyrics ---- */}
-      <PSection group="text" title="Lyrics" testId="t1-lyrics" action={<ResetBtn keys={['font', 'textColor', 'textSize', 'lineSpacing', 'maxChars', 'maxWidth', 'maxRows', 'align', 'textX', 'textY', 'glow', 'glowColor', 'revealMs', 'holdSec']} label="Lyrics" />}>
+      <PSection group="text" title="Lyrics" testId="t1-lyrics" action={<ResetBtn keys={['font', 'textCase', 'textColor', 'textSize', 'lineSpacing', 'maxChars', 'maxWidth', 'maxRows', 'align', 'textX', 'textY', 'glow', 'glowColor', 'revealMs', 'holdSec']} label="Lyrics" />}>
         <div className="space-y-1">
           <Label>Font</Label>
           <PSeg<Thunder1Font>
@@ -160,6 +160,17 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
             onChange={(v) => set({ font: v })}
           />
           <p className={panelHint}>Arial Narrow (the free look-alike Liberation Sans Narrow on devices without it).</p>
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="t1-case" className="text-[11px] text-[var(--text-muted)]">
+            Letter case
+          </label>
+          <select id="t1-case" data-testid="t1-case" value={s.textCase} onChange={(e) => set({ textCase: e.target.value as TextCaseMode })} className={panelInput}>
+            <option value="none">As written</option>
+            <option value="lower">lower case</option>
+            <option value="upper">UPPER CASE</option>
+            <option value="title">Title Case</option>
+          </select>
         </div>
         <Row>
           <PColor label="Text colour" value={s.textColor} onChange={(v) => set({ textColor: v })} />

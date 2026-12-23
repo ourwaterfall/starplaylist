@@ -118,6 +118,8 @@ export interface KennSettings {
   soloChance: number;
   /** v3: small lines start in lower case (the pronoun I stays). */
   lowerFirst: boolean;
+  /** Giant words and the outline-caps lines use the Letter case too (off = always CAPITALS, the reference). */
+  giantFollowsCase: boolean;
   /** v3: faint giant copy of the key word behind small lines. */
   ghost: boolean;
   ghostChance: number;
@@ -214,6 +216,7 @@ export const KENN_DEFAULTS: KennSettings = {
   wmSize: 100,
   soloChance: 40,
   lowerFirst: true,
+  giantFollowsCase: false,
   ghost: true,
   ghostChance: 45,
   ghostAlpha: 11,
@@ -283,6 +286,7 @@ export function kennSettings(style: Pick<LyricStyleConfig, 'kenn'> | null | unde
     wmSize: num(r.wmSize, 40, 250, D.wmSize),
     soloChance: num(r.soloChance, 0, 100, D.soloChance),
     lowerFirst: bool(r.lowerFirst, D.lowerFirst),
+    giantFollowsCase: bool(r.giantFollowsCase, D.giantFollowsCase),
     ghost: bool(r.ghost, D.ghost),
     ghostChance: num(r.ghostChance, 0, 100, D.ghostChance),
     ghostAlpha: num(r.ghostAlpha, 0, 60, D.ghostAlpha),
@@ -433,9 +437,8 @@ const STOP = new Set(
 );
 
 /** Letters of a word for giant display: upper case, punctuation and apostrophes dropped (DONT FORGET). */
-export function giantText(text: string): string {
-  return text
-    .toUpperCase()
+export function giantText(text: string, keepCase = false): string {
+  return (keepCase ? text : text.toUpperCase())
     .replace(/[’'`]/g, '')
     .replace(/[^\p{L}\p{N}\s-]/gu, '')
     .trim();
