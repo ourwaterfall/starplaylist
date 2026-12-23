@@ -55,7 +55,7 @@ test('runAddMissingWords: asks the server for each stretch, adds the agreed word
     // times are from the stretch start (the stretch starts 2 s before the singing)
     return new Response(JSON.stringify({ results: [{ source: 'groq-whisper', lines: [{ text: 'aunque se caiga el cielo', start: 2, end: 4, words: sing('aunque se caiga el cielo', 2) }] }], skipped: [{ source: 'whisperx', reason: 'needs REPLICATE_API_TOKEN' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
   }) as unknown as typeof fetch;
-  const r = await runAddMissingWords({ lines, audioBuffer: {} as AudioBuffer, durationSec: 20, vocalPhrases: phrases, fetchImpl, encode: async () => new Blob([new Uint8Array(4)]), local: null });
+  const r = await runAddMissingWords({ lines, audioBuffer: {} as AudioBuffer, durationSec: 20, vocalPhrases: phrases, fetchImpl, encode: async () => new Blob([new Uint8Array(4)]), local: null, mode: 'gaps' });
   assert.deepEqual(calls, ['/api/fill-missing']);
   assert.equal(r.wordsAdded, 5);
   assert.deepEqual(r.models, ['groq-whisper']);
@@ -65,7 +65,50 @@ test('runAddMissingWords: asks the server for each stretch, adds the agreed word
   // nothing from the server: on-device Whisper fills it
   const empty = (async () => new Response(JSON.stringify({ results: [], skipped: [] }), { status: 200, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
   const local = (async () => ({ lines: [{ text: 'aunque se caiga', start: 2, end: 3.2, words: sing('aunque se caiga', 2) }] })) as never;
-  const r2 = await runAddMissingWords({ lines, audioBuffer: {} as AudioBuffer, durationSec: 20, vocalPhrases: phrases, fetchImpl: empty, encode: async () => new Blob([new Uint8Array(4)]), local });
+  const r2 = await runAddMissingWords({ lines, audioBuffer: {} as AudioBuffer, durationSec: 20, vocalPhrases: phrases, fetchImpl: empty, encode: async () => new Blob([new Uint8Array(4)]), local, mode: 'gaps' });
   assert.deepEqual(r2.models, ['local-whisper']);
   assert.equal(r2.wordsAdded, 3);
+});
+
+// 2026-12-23 user clip: "it inside, don't fake that s-." held for 4 s while more is sung
+test('full listen: words the lyrics lack are added in time even when a stretched word covers the gap (no vocal phrases needed)', async () => {
+  const held = line('a', 'put it inside dont fake that s', 1.6);
+  held.words[held.words.length - 1].end = 7; // last word held over the missing words
+  held.end = 7;
+  const after = line('b', 'shake that s', 8.0);
+  const heardAll = [...sing('put it inside dont fake that s', 1.6), ...sing('break it down and take it slow', 4.6), ...sing('shake that s', 8.0)];
+  const reply = { results: [
+    { source: 'gemini-agent', lines: [{ text: 'x', start: 0, end: 9, words: heardAll }] },
+    { source: 'groq-whisper', lines: [{ text: 'x', start: 0, end: 9, words: heardAll.map((w) => ({ ...w, start: w.start + 0.05 })) }] },
+  ], skipped: [] };
+  let posts = 0;
+  const fetchImpl = (async () => { posts++; return new Response(JSON.stringify(reply)); }) as unknown as typeof fetch;
+  const r = await runAddMissingWords({ lines: [held, after], audioBuffer: {} as AudioBuffer, durationSec: 10, vocalPhrases: undefined, fetchImpl, encode: async () => new Blob([new Uint8Array(4)]), local: null });
+  assert.equal(posts, 1);
+  assert.equal(r.wordsAdded, 7, JSON.stringify(r.lines.map((l) => l.text)));
+  const all = r.lines.flatMap((l) => l.words);
+  // never doubled, in order, never overlapping
+  assert.equal(all.filter((w) => w.text === 'shake').length, 1);
+  for (let i = 1; i < all.length; i++) assert.ok(all[i].start >= all[i - 1].start && all[i - 1].end <= all[i].start + 0.05, `${all[i - 1].text} ${all[i].text}`);
+  assert.ok(r.lines.some((l) => /break it down and take it slow/.test(l.text)));
+});
+
+test('full listen: a word only one of two models heard between lyric words is not added', async () => {
+  const lines = [line('a', 'shake that thing', 0)];
+  const reply = { results: [
+    { source: 'groq-whisper', lines: [{ text: 'x', start: 0, end: 2, words: sing('shake that big thing', 0, 0.3) }] },
+    { source: 'whisperx', lines: [{ text: 'x', start: 0, end: 2, words: sing('shake that thing', 0) }] },
+  ] };
+  const fetchImpl = (async () => new Response(JSON.stringify(reply))) as unknown as typeof fetch;
+  const r = await runAddMissingWords({ lines, audioBuffer: {} as AudioBuffer, durationSec: 3, vocalPhrases: undefined, fetchImpl, encode: async () => new Blob([new Uint8Array(4)]), local: null });
+  assert.equal(r.wordsAdded, 0);
+});
+
+test('listenWindows: long audio in overlapping ~40 s parts, each second kept once', async () => {
+  const { listenWindows } = await import('./missingWords');
+  const w = listenWindows(185);
+  assert.ok(w.length >= 5);
+  assert.equal(w[0].keepFrom, 0);
+  assert.equal(w[w.length - 1].keepTo, 185);
+  for (let i = 1; i < w.length; i++) assert.ok(Math.abs(w[i].keepFrom - w[i - 1].keepTo) < 1e-9);
 });

@@ -859,14 +859,17 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // that still has no words - whole lines or the missing half of one - is heard by every model
   // with a key at once and the agreed words are added. Existing words never move; a failure keeps
   // the lyrics as they are.
-  if (cleanedLines.length && !controller.signal.aborted && extracted.energyHints?.vocalPhrases?.length) {
+  // Fastest: only the stretches with no words; Powerful / Ultra Max: the whole song is heard again
+  const fullListen = syncEffort !== 'fastest';
+  if (cleanedLines.length && !controller.signal.aborted && (fullListen || extracted.energyHints?.vocalPhrases?.length)) {
     try {
       const fill = await withTimeout(
         runAddMissingWords({
           lines: cleanedLines,
           audioBuffer: extracted.audioBuffer,
           durationSec: extracted.durationSec,
-          vocalPhrases: extracted.energyHints.vocalPhrases,
+          vocalPhrases: extracted.energyHints?.vocalPhrases,
+          mode: fullListen ? 'full' : 'gaps',
           fileName: selectedFile.name,
           title: agentTitle,
           artist: agentArtist,
