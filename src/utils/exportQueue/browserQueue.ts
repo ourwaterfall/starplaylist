@@ -70,6 +70,8 @@ export interface QueueUiState {
   memoryOnly: boolean;
   /** Download links made for finished videos (by job id). */
   links: Record<string, DownloadLinkState>;
+  /** Finished videos waiting for one tap on the "Save video" bar (the browser blocked the auto save). */
+  saveReady: string[];
 }
 
 /** A finished video's https download link (made on the app's server; see src/server/exportFiles.ts). */
@@ -111,6 +113,7 @@ class BrowserExportQueue {
       isRunnerTab: true,
       memoryOnly: !idb,
       links: {},
+      saveReady: [],
     };
     this.manager = new ExportQueueManager(storage, (job, ctx) => this.execute(job, ctx), {
       onJobFinished: (job) => this.onJobFinished(job),
@@ -333,8 +336,15 @@ class BrowserExportQueue {
       if (this.isEmbedded()) {
         // A download without a tap inside the sandboxed preview is always dropped: make a real
         // download link right away (opens in a new tab / any browser) and say how to save it.
-        this.toast({ jobId: job.id, tone: 'info', title: 'Save your video', body: EMBEDDED_SAVE_HELP });
-        void this.makeDownloadLink(job.id);
+        // Auto download (2026-12-23): the link opens by itself when the browser allows it, else the
+        // "Save video" bar asks for the one tap browsers need (no toast wall of text).
+        void this.makeDownloadLink(job.id).then((l) => {
+          if (l.state !== 'ready') {
+            this.toast({ jobId: job.id, tone: 'info', title: 'Save your video', body: EMBEDDED_SAVE_HELP });
+            return;
+          }
+          if (!this.openSaveLink(job.id, l.url)) this.setUi({ saveReady: Array.from(new Set([...this.ui.saveReady, job.id])) });
+        });
       } else {
         this.pendingDownloads.add(job.id);
         void this.flushPendingDownloads();
@@ -479,6 +489,40 @@ class BrowserExportQueue {
     } catch (err) {
       return setLink({ state: 'error', error: err instanceof Error && err.message ? err.message : 'Could not make a download link.' });
     }
+  }
+
+  /** Opens the https download link (downloads the file). False when the browser blocked it. */
+  openSaveLink(id: string, url: string): boolean {
+    let w: Window | null = null;
+    try {
+      w = window.open(url, '_blank');
+    } catch {
+      w = null;
+    }
+    if (!w) return false;
+    try {
+      w.opener = null;
+    } catch {
+      /* cross-origin */
+    }
+    this.manager.run({ name: 'markDownloaded', id });
+    this.setUi({ saveReady: this.ui.saveReady.filter((x) => x !== id) });
+    return true;
+  }
+
+  /** The "Save video" bar's tap: download now (direct file when allowed, else the link). */
+  async saveNow(id: string): Promise<void> {
+    const l = this.ui.links[id];
+    if (l?.state === 'ready' && this.openSaveLink(id, l.url)) return;
+    if (!this.isEmbedded()) {
+      if (await this.download(id)) this.setUi({ saveReady: this.ui.saveReady.filter((x) => x !== id) });
+      return;
+    }
+    this.openPanel(id);
+  }
+
+  dismissSave(id: string) {
+    this.setUi({ saveReady: this.ui.saveReady.filter((x) => x !== id) });
   }
 
   /** Cadence runs inside another page (the AI Studio preview), where downloads are blocked. */
