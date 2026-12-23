@@ -130,7 +130,7 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'natlus', ui: ['src/components/NatlusPanel.tsx'], internal: { v: VERSION } },
   { field: 'evx', ui: ['src/components/EvxPanel.tsx'], internal: { v: VERSION } },
   { field: 'ourplaylist', ui: ['src/components/OurplaylistPanel.tsx', OP_CONTROLS], internal: {} },
-  { field: 'ourplaylist2', ui: ['src/components/Ourplaylist2Panel.tsx', OP_CONTROLS], internal: { v: VERSION } },
+  { field: 'ourplaylist2', ui: ['src/components/Ourplaylist2Panel.tsx', OP_CONTROLS], internal: { v: VERSION, fillStyle: 'old Fill style (v2 un-filled sung syllables); since v13 the fill follows the reveal steps and never un-fills, so it is no longer read' } },
   { field: 'primo', ui: ['src/components/PrimoPanel.tsx'], internal: { v: VERSION, caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE } },
   { field: 'riri3', ui: ['src/components/Riri3Panel.tsx'], internal: { v: VERSION } },
   { field: 'riri', ui: [INSPECTOR], internal: { camV: VERSION, cdImageId: CD_IMAGE } },

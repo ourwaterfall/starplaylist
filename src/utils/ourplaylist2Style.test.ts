@@ -108,7 +108,8 @@ test('big lines alternate (normal first) on every 2nd line, long lines too; shor
   assert.equal(op2IsBig('short', 1, 6, 5), false);
   assert.equal(op2IsBig('short', 0, 2, 3), true);
   assert.equal(op2IsBig('none', 1, 1, 5), false);
-  const plan = buildOp2Plan(REF, ourplaylist2Settings(null), 22.5);
+  // (lines up to 6 words on the normal screen: the pre-v13 split)
+  const plan = buildOp2Plan(REF, ourplaylist2Settings({ ourplaylist2: { normalMaxWords: 6 } } as never), 22.5);
   assert.deepEqual(plan.lines.map((l) => l.big), [false, true, false, true, false]);
 });
 
@@ -149,7 +150,7 @@ test('words come in by syllable when there is time, whole otherwise', () => {
 });
 
 test('normal lines show the words so far, big lines one word', () => {
-  const plan = buildOp2Plan(REF, ourplaylist2Settings({ ourplaylist2: { reveal: 'word' } }), 22.5);
+  const plan = buildOp2Plan(REF, ourplaylist2Settings({ ourplaylist2: { reveal: 'word', normalMaxWords: 6 } } as never), 22.5);
   const l0 = op2LineAt(plan, 0.7)!;
   assert.equal(op2Visible(l0, 0.7).text, "I'll, I'll, I'll");
   const l1 = op2LineAt(plan, 2.8)!;
@@ -162,7 +163,7 @@ test('normal lines show the words so far, big lines one word', () => {
 });
 
 test('watermark: every 3rd normal line, jumps with the colour', () => {
-  const plan = buildOp2Plan(REF, ourplaylist2Settings(null), 22.5);
+  const plan = buildOp2Plan(REF, ourplaylist2Settings({ ourplaylist2: { normalMaxWords: 6 } } as never), 22.5);
   assert.deepEqual(plan.lines.map((l) => l.wm), [false, false, false, false, true]);
   assert.equal(op2WmLabel('  ourplaylist ', true), '- ourplaylist -');
   assert.equal(op2WmLabel('', true), '');
@@ -220,8 +221,15 @@ test('every 2nd line gets its big word with real (long) lyric lines', () => {
     return { id: `x${i}`, text: words.join(' '), start: i * 4, end: i * 4 + 3.5, words: words.map((w, k) => ({ text: w, start: i * 4 + k * 0.3, end: i * 4 + k * 0.3 + 0.28 })) } as LyricLine;
   };
   const lines = Array.from({ length: 8 }, (_, i) => long(i));
-  const plan = buildOp2Plan(lines, ourplaylist2Settings(null), 40);
+  // lines that fit the normal screen alternate normal / BIG
+  const short = lines.map((l) => ({ ...l, words: l.words!.slice(0, 4) }) as LyricLine);
+  const plan = buildOp2Plan(short, ourplaylist2Settings(null), 40);
   assert.deepEqual(plan.lines.map((l) => l.big), [false, true, false, true, false, true, false, true]);
+  // v13 default (4): each 10-word line is a 4-word normal screen + its 6 words big, then the next line
+  const v13 = buildOp2Plan(lines, ourplaylist2Settings(null), 40);
+  assert.equal(v13.lines.length, 16);
+  assert.deepEqual(v13.lines.map((l) => l.big), Array.from({ length: 16 }, (_, i) => i % 2 === 1));
+  assert.deepEqual(v13.lines.map((l) => l.words.length), Array.from({ length: 16 }, (_, i) => (i % 2 ? 6 : 4)));
 });
 
 test('strobe (off by default since v11): a burst of gentle flashes on each new line (not the first), at Speed for Burst length', () => {

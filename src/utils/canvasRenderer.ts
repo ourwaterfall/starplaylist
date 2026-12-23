@@ -362,7 +362,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       width,
       height,
       timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-      lyrics: splitDisplayLyrics(heldLyrics),
+      // v13: ourplaylist v2 splits each lyric line itself (at most `normalMaxWords` words on the
+      // normal screen, the rest of the line on a big screen), so it takes the whole lines
+      lyrics: heldLyrics,
       style,
       durationSec,
       exporting: opts.renderQuality === 'export',

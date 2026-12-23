@@ -175,7 +175,7 @@ test('v2 decoration swap count: lines so far, or words so far across the song', 
 });
 
 test('v2 defaults: clean letters, lower-case Coolvetica lines, Bebas Neue, fill-in, slow mirrored side symbols, gentle strobe off', () => {
-  assert.equal(OP2_VERSION, 12);
+  assert.equal(OP2_VERSION, 13);
   assert.equal(OP2_DEFAULTS.grunge, 0);
   assert.equal(OP2_DEFAULTS.lineCase, 'lower');
   assert.ok(OP2_DEFAULTS.symbolSpin <= 30 && OP2_DEFAULTS.decoSpin <= 10, 'slow spins by default');
