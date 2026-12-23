@@ -172,7 +172,8 @@ function drawBigWord(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, k
   const fit = vibeyBigFit(natW, W, H, s);
   const px = fit.cap / VIBEY_FONT.big.cap;
   const wpx = natW * fit.cap * fit.sx;
-  const cy = centerY(H, 0.51, s);
+  // cap centre 0.517 H: the reference ink sits at 101..643 px at 720p
+  const cy = centerY(H, 0.517, s);
   const base = cy + fit.cap / 2;
   let dx = 0;
   let dy = 0;
@@ -250,7 +251,7 @@ function drawScriptWord(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg
 /** One condensed word alone, centred and still. */
 function drawSingle(ctx: Ctx, W: number, H: number, seg: VibeySeg, k: number, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
   const txt = lineText(seg.words[k].text, s, style);
-  const F = VIBEY_FONT.stack;
+  const F = VIBEY_FONT.single;
   const S = Math.min(W, H);
   const perEm = (measure(ctx, fontStr(F.weight, REF, F.family), txt) / REF) * F.squeeze;
   let em = 0.204 * S * (s.singleSize / 100);
@@ -276,7 +277,7 @@ function drawStack(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: 
   const font100 = fontStr(F.weight, REF, F.family);
   const texts = seg.words.map((w) => lineText(w.text, s, style));
   const wordW = texts.map((x) => (measure(ctx, font100, x) / REF) * F.squeeze); // per em
-  const spaceW = (measure(ctx, font100, ' ') / REF) * F.squeeze;
+  const spaceW = (measure(ctx, font100, ' ') / REF) * F.squeeze * 0.6;
   const rowW = rows.map((r) => r.reduce((a, i, j) => a + wordW[i] + (j ? spaceW : 0), 0));
   const pitch = 0.89;
   const rate = s.stackZoom / 100;
@@ -288,12 +289,12 @@ function drawStack(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: 
   em0 = Math.min(em0, (0.9 * H) / (hPerEm * zEnd), (0.9 * W) / (wPerEm * zEnd));
   const z = vibeyStackZoom(t - seg.start, rate);
   const em = em0 * z;
-  // rows ease in (0.12 s) so the block re-centres smoothly as it grows
+  // rows ease in (0.08 s) so the block re-centres smoothly as it grows
   let nEff = 0;
-  for (const r of rows) nEff += smoothstep((t - seg.words[r[0]].start) / 0.12);
+  for (const r of rows) nEff += smoothstep((t - seg.words[r[0]].start) / 0.08);
   nEff = Math.max(1, nEff);
-  const blockH = ((nEff - 1) * pitch + F.asc + F.desc) * em;
-  const cy = centerY(H, 0.487, s);
+  const blockH = ((nEff - 1) * pitch + F.asc) * em;
+  const cy = centerY(H, 0.493, s);
   const top = cy - blockH / 2;
   ctx.save();
   ctx.font = fontStr(F.weight, em, F.family);
@@ -305,7 +306,8 @@ function drawStack(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: 
     // the row's visible width eases as its words land (no jump when "i" joins "why")
     let visW = 0;
     r.forEach((i, j) => {
-      const k = smoothstep((t - seg.words[i].start) / 0.1);
+      // a row's first word is centred at once; a word joining it glides the row over 0.1 s
+      const k = j === 0 ? (seg.words[i].start <= t + 1e-9 ? 1 : 0) : smoothstep((t - seg.words[i].start) / 0.1);
       visW += (wordW[i] + (j ? spaceW : 0)) * k;
     });
     const base = top + F.asc * em + ri * pitch * em;
@@ -330,14 +332,15 @@ function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
   const F = italic ? VIBEY_FONT.italic : VIBEY_FONT.line;
   const S = Math.min(W, H);
   const font100 = fontStr(F.weight, REF, F.family, italic);
+  const track = `${(F.tracking * REF).toFixed(2)}px`;
   const texts = seg.words.map((w) => lineText(w.text, s, style));
-  const wordW = texts.map((x) => measure(ctx, font100, x) / REF);
+  const wordW = texts.map((x) => measure(ctx, font100, x, track) / REF);
   const spaceW = measure(ctx, font100, ' ') / REF;
   const fullW = wordW.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, texts.length - 1);
   const amount = s.lineZoom / 100;
   const dur = Math.min(8, Math.max(0.2, seg.until - seg.start));
   const zEnd = vibeyLineZoom(dur, amount);
-  let em0 = (italic ? 0.07 * (s.italicSize / 100) : 0.0765 * (s.lineSize / 100)) * S;
+  let em0 = (italic ? 0.0685 * (s.italicSize / 100) : 0.0735 * (s.lineSize / 100)) * S;
   em0 = Math.min(em0, (0.9 * W) / (fullW * zEnd));
   const z = vibeyLineZoom(t - seg.start, amount);
   // visible width (continuous: a typing word counts by its typed fraction, a new word eases in)
@@ -345,7 +348,8 @@ function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
   texts.forEach((_, i) => {
     const w = seg.words[i];
     if (w.start > t + 1e-9) return;
-    const f = italic ? smoothstep((t - w.start) / 0.08) : vibeyTypedFraction({ ...w, text: texts[i] }, t, s.typeCps);
+    // italic: the first word is centred at once, a later word glides the line over 0.08 s
+    const f = italic ? (i === 0 ? 1 : smoothstep((t - w.start) / 0.08)) : vibeyTypedFraction({ ...w, text: texts[i] }, t, s.typeCps);
     visW += (wordW[i] + (i ? spaceW : 0)) * f;
   });
   const cy = centerY(H, 0.503, s);
@@ -353,9 +357,17 @@ function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
   ctx.translate(W / 2, cy);
   ctx.scale(z, z);
   ctx.font = fontStr(F.weight, em0, F.family, italic);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(F.tracking * em0).toFixed(3)}px`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = p.text;
+  // italic: a hair of stroke in the text colour gives the reference's heavier bold italic
+  const stroke = 'stroke' in F ? F.stroke * em0 : 0;
+  if (stroke > 0) {
+    ctx.strokeStyle = p.text;
+    ctx.lineWidth = stroke;
+    ctx.lineJoin = 'round';
+  }
   const base = (F.asc * em0) / 2;
   let x = -(visW * em0) / 2;
   texts.forEach((txt, i) => {
@@ -363,9 +375,11 @@ function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
     if (w.start > t + 1e-9) return;
     if (i) x += spaceW * em0;
     const shown = italic ? txt : Array.from(txt).slice(0, vibeyTypedLetters({ ...w, text: txt }, t, s.typeCps)).join('');
+    if (stroke > 0) ctx.strokeText(shown, x, base);
     ctx.fillText(shown, x, base);
     x += wordW[i] * em0;
   });
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   ctx.restore();
 }
 
@@ -383,7 +397,8 @@ function drawFade(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
     const font = fontStr(F.weight, em, F.family);
     wordW = texts.map((x) => measure(ctx, font, x, trackOf(em)));
     space = measure(ctx, font, ' ') + F.wordGap * em;
-    rows = vibeyWrapRows(wordW, space, 0.86 * W, s.fadeRows);
+    // the reference wraps at ~4.6 em ("all this / a - up in / my jeans"), never wider than the frame
+    rows = vibeyWrapRows(wordW, space, Math.min(0.86 * W, 4.8 * em), s.fadeRows, texts.map((x) => Array.from(x.replace(/[^\p{L}\p{N}]/gu, '')).length === 1 && /\p{L}/u.test(x)));
     if (rows) break;
     em *= 0.92;
   }

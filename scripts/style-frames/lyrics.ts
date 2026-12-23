@@ -135,8 +135,24 @@ export const OP2_CREEP_LYRICS: LyricLine[] = [
   timed('now', [7.1], 8.4),
 ];
 
+
+// vibey v1: the reference clip 1000033422's lyric, word starts timed from the frames where each word lands (30 fps)
+export const VIBEY1_LYRICS: LyricLine[] = [
+  timed('booty so big work lord', [3.167, 3.567, 4.067, 4.6, 5.0], 5.68),
+  timed('have mercy works', [5.7, 6.0, 6.4], 6.62),
+  timed('why i keep bossing like i do?', [6.633, 6.8, 6.9, 7.0, 7.467, 7.6, 7.8], 8.28),
+  timed('why i keep flossing like i do?', [8.3, 8.533, 8.667, 8.8, 9.367, 9.467, 9.667], 10.18),
+  timed('why i keep saucing like i do?', [10.2, 10.3, 10.467, 10.667, 11.133, 11.3, 11.533], 12.04),
+  timed('why i keep costing like i do?', [12.067, 12.2, 12.3, 12.5, 13.0, 13.2, 13.4], 13.88),
+  timed('all this a \u2013 up in my jeans', [13.9, 14.067, 14.333, 14.5, 14.75, 15.0, 15.2, 15.4], 15.78),
+  timed("you can't get up in between", [15.8, 15.967, 16.2, 16.4, 16.667, 16.867], 17.54),
+  timed('you tryna get a piece of me', [17.567, 17.733, 17.9, 18.2, 18.433, 18.733, 18.9], 19.34),
+  timed('i can teach you a couple things', [19.367, 19.6, 19.933, 20.1, 20.4, 20.6, 20.8], 21.8),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'op2creep') return OP2_CREEP_LYRICS;
+  if (name === 'vibey1') return VIBEY1_LYRICS;
   if (name === 'finisher') return FINISHER_LYRICS;
   if (name === 'opfill') return OPFILL_LYRICS;
   if (name === 'nat') return NAT_LYRICS;

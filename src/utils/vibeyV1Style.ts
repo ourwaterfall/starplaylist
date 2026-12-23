@@ -22,10 +22,11 @@
  *    102 on 18..202 -> 0.457), with the word in a script (Italianno) across it, ~64 % of the big
  *    word's width, its centre 0.048 H above the cap centre and 1 % right. The script colour comes
  *    from the colour combo. The first script word right after a plain big word zooms in from 4.3x to
- *    1x around the frame centre in 8 frames (ease-out quad: 2.30x, 1.80x, 1.35x, 1.23x, 1.07x, 1x).
+ *    1x around the frame centre in 9 frames (ease-out quad; reference 2.30x, 1.80x, 1.35x, 1.23x, 1.07x, 1x).
  *  - TYPE + ZOOM: a bold rounded sans line (Onest 700) builds word by word, centred, and zooms in:
  *    scale 1 + 0.315 (1 - e^(-t / 0.24 s)) + 0.07 t (fits 1.23 / 1.34 / 1.37 at 0.27 / 0.67 / 0.9 s);
- *    ascender 0.054 H at the start (0.074 H after the zoom). Here letters type in one by one.
+ *    ascender 0.054 H at the start (0.074 H after the zoom), Onest 800 at -0.025 em. Here letters
+ *    type in one by one.
  *  - STACK: condensed lower case (League Gothic, 88 % width) one word or a short pair per row
  *    ("why i / keep / bossing / like / i do?"), rows 0.89 em apart, the block centred and growing
  *    linearly +60 % per second (em 0.093 S at the first word).
@@ -91,9 +92,10 @@ export function vibeyMix(a: string, b: string, k: number): string {
 
 /**
  * One combo: the text is the other background colour (lifted a touch on dark), the ghost word is the
- * text tinted `tint` of the way towards the script accent.
+ * text tinted `tint` of the way towards the script accent (a light tint, so the script stays legible
+ * where it crosses the giant word).
  */
-function combo(id: string, label: string, dark: string, light: string, scriptOnDark: string, scriptOnLight: string, tint = 0.3): VibeyCombo {
+function combo(id: string, label: string, dark: string, light: string, scriptOnDark: string, scriptOnLight: string, tint = 0.12): VibeyCombo {
   const textOnDark = vibeyMix(light, '#FFFFFF', 0.04);
   const textOnLight = dark;
   return {
@@ -121,10 +123,10 @@ export const VIBEY_COMBOS: VibeyCombo[] = [
   combo('carbon-lemon', 'Carbon / Lemon', '#111111', '#F0EBA0', '#F5E663', '#6E5A00'),
   combo('navy-coral', 'Navy / Coral', '#0D1530', '#F2C9BC', '#FF7A5C', '#C2410C'),
   combo('teal-mint', 'Deep teal / Mint', '#06201F', '#CBE8DF', '#3FE0C5', '#0F766E'),
-  combo('charcoal-bone-red', 'Charcoal / Bone, red script', '#151515', '#E8E4DC', '#E63946', '#C1121F', 0.18),
+  combo('charcoal-bone-red', 'Charcoal / Bone, red script', '#151515', '#E8E4DC', '#E63946', '#C1121F', 0.1),
   combo('plum-peach', 'Plum / Peach', '#22102A', '#F3D5C0', '#FFB38A', '#9D3C72'),
   combo('olive-linen', 'Olive / Linen', '#1B1C10', '#E6E1CB', '#C9D46C', '#5E6B12'),
-  combo('concrete-orange', 'Concrete / Orange', '#1F1F1F', '#CFCFCF', '#FF6B00', '#D45500', 0.2),
+  combo('concrete-orange', 'Concrete / Orange', '#1F1F1F', '#CFCFCF', '#FF6B00', '#D45500', 0.1),
   combo('burgundy-gold', 'Burgundy / Gold', '#2A0A10', '#EAD9AE', '#E8C25A', '#8C1C2C'),
   combo('denim-powder', 'Denim / Powder, yellow script', '#101C33', '#C9D6EA', '#F4D35E', '#1D4E89'),
   combo('brick-terracotta', 'Brick / Terracotta', '#3A0F05', '#F0B79A', '#FFD08A', '#8F2D0B'),
@@ -134,11 +136,11 @@ export const VIBEY_COMBOS: VibeyCombo[] = [
   combo('black-fuchsia', 'Black / Fuchsia', '#0D0610', '#F9D3EC', '#FF3DB8', '#B0127A'),
   combo('abyss-aqua', 'Abyss / Aqua', '#031621', '#CDEBF2', '#4CC9F0', '#0A6C8A'),
   combo('mocha-lavender', 'Mocha / Lavender, gold script', '#241A17', '#E6E0F2', '#F2C14E', '#7A5A12'),
-  combo('black-white-acid', 'Black / White, acid script', '#0A0A0A', '#EDEDED', '#D4FF3A', '#3D7A00', 0.15),
+  combo('black-white-acid', 'Black / White, acid script', '#0A0A0A', '#EDEDED', '#D4FF3A', '#3D7A00', 0.06),
   combo('night-tangerine', 'Night / Tangerine', '#0F0E1A', '#F6D2A8', '#FF8C32', '#B8520A'),
   combo('moss-clay', 'Moss / Clay', '#17190F', '#E3C9B5', '#D97B4F', '#5C6B2E'),
   combo('indigo-cream', 'Indigo / Cream, gold script', '#120E33', '#F1E9CF', '#FFD166', '#3D2C8D'),
-  combo('cherry-snow', 'Cherry / Snow', '#3D0010', '#FFF5F5', '#FFC2CC', '#E0002A', 0.2),
+  combo('cherry-snow', 'Cherry / Snow', '#3D0010', '#FFF5F5', '#FFC2CC', '#E0002A', 0.1),
   combo('cobalt-sun', 'Cobalt / Sun', '#0A1F66', '#FFE9A8', '#FFD23F', '#0A3FD1'),
 ];
 
@@ -260,12 +262,12 @@ export const VIBEY_V1_DEFAULTS: VibeyV1Settings = {
   lineCase: 'lower',
   slideWords: 4,
   slideAfterGapSec: 0,
-  slideSec: 0.27,
+  slideSec: 0.24,
   scriptZoom: 'afterBig',
   scriptZoomFrom: 430,
-  scriptZoomSec: 0.27,
-  bigSize: 75,
-  bigWidth: 47,
+  scriptZoomSec: 0.3,
+  bigSize: 73,
+  bigWidth: 50,
   ghostOpacity: 46,
   ghostSize: 105,
   scriptFont: 'italianno',
@@ -439,10 +441,13 @@ export const smoothstep = (u: number) => {
   const x = clamp01(u);
   return x * x * (3 - 2 * x);
 };
-/** Slide progress (0..1): half linear, half smoothstep (matched on the four reference slides). */
+/**
+ * Slide progress (0..1): a light ease-out, 1 - (1 - u)^1.25 (reference BOOTY / SO over 0.24 s:
+ * 0.23 / 0.46 / 0.60 / 0.77 at u 0.14 / 0.42 / 0.56 / 0.69), coming to rest without a bump.
+ */
 export function vibeySlideProgress(u: number): number {
   const x = clamp01(u);
-  return 0.5 * x + 0.5 * smoothstep(x);
+  return 1 - Math.pow(1 - x, 1.25);
 }
 
 /** Direction of the n-th sliding word: 0 left, 1 top, 2 right, 3 bottom (the reference order). */
@@ -511,7 +516,9 @@ export function vibeyStarAt(t: number, introEnd: number, W: number, H: number): 
   // frame just before the first word; other lengths and frame sizes are scaled to it
   const tr = Math.max(0, t) * (3.15 / Math.max(0.3, introEnd));
   const r = (rEnd / 1248) * (333 * tr + 8.1 * tr * tr * tr);
-  const rotDeg = -9 + 91 * Math.sqrt(tr);
+  // -9 + 91 deg * sqrt(t) up to 1.47 s (matched to 101 deg there), then easing to a stop (~111 deg)
+  const T1 = 1.47;
+  const rotDeg = tr <= T1 ? -9 + 91 * Math.sqrt(tr) : -9 + 91 * Math.sqrt(T1) + (45.5 / Math.sqrt(T1)) * 0.25 * (1 - Math.exp(-(tr - T1) / 0.25));
   return { r, rot: (rotDeg * Math.PI) / 180, covered: r * VIBEY_STAR_INNER >= halfDiag };
 }
 
@@ -842,9 +849,10 @@ export function vibeyTypedFraction(word: Pick<VibeyWord, 'text' | 'start' | 'end
 /** Font metrics of the bundled faces (fractions of the em, read from the font files). */
 export const VIBEY_FONT = {
   big: { family: '"OPB Bebas Neue", "Bebas Neue", Impact, sans-serif', weight: 400, cap: 0.7 },
-  line: { family: '"Onest", "Cadence Arial", Arial, sans-serif', weight: 700, asc: 0.708, desc: 0.243 },
-  italic: { family: '"VibeyV1 Italic", "Cadence Arial", Arial, sans-serif', weight: 700, asc: 0.725, desc: 0.208 },
-  stack: { family: '"League Gothic", "Oswald", Impact, sans-serif', weight: 400, asc: 0.735, desc: 0.195, squeeze: 0.88 },
+  line: { family: '"Onest", "Cadence Arial", Arial, sans-serif', weight: 800, asc: 0.708, desc: 0.243, tracking: -0.025 },
+  italic: { family: '"VibeyV1 Italic", "Cadence Arial", Arial, sans-serif', weight: 700, asc: 0.725, desc: 0.208, tracking: -0.045, stroke: 0.035 },
+  stack: { family: '"League Gothic", "Oswald", Impact, sans-serif', weight: 400, asc: 0.735, desc: 0.195, squeeze: 0.92 },
+  single: { family: '"League Gothic", "Oswald", Impact, sans-serif', weight: 400, asc: 0.735, squeeze: 0.88 },
   fade: { family: '"VibeyV1 Fade", Georgia, serif', weight: 700, asc: 0.75, desc: 0.239, tracking: 0.035, wordGap: 0.2 },
   script: { asc: 0.621 },
 } as const;
@@ -875,30 +883,54 @@ export function vibeyBigFit(natW: number, W: number, H: number, s: Pick<VibeyV1S
   return { cap, sx };
 }
 
-/** Wraps word widths into at most `maxRows` balanced rows no wider than maxW (greedy); null = does not fit. */
-export function vibeyWrapRows(widths: number[], space: number, maxW: number, maxRows: number): number[][] | null {
-  if (!widths.length) return [];
-  const total = widths.reduce((a, b) => a + b, 0) + space * (widths.length - 1);
-  // aim for even rows: target width = total / needed rows
-  const need = Math.max(1, Math.min(maxRows, Math.ceil(total / maxW - 1e-9)));
-  const target = Math.min(maxW, total / need + space);
-  const rows: number[][] = [];
-  let cur: number[] = [];
-  let curW = 0;
-  for (let i = 0; i < widths.length; i++) {
-    const add = cur.length ? space + widths[i] : widths[i];
-    if (cur.length && (curW + add > maxW + 1e-6 || (curW + add > target * 1.08 && rows.length < need - 1))) {
-      rows.push(cur);
-      cur = [i];
-      curW = widths[i];
-    } else {
-      cur.push(i);
-      curW += add;
+/**
+ * Wraps word widths into at most `maxRows` rows no wider than maxW: the fewest rows that fit, then
+ * the most even split (least squared deviation from the mean row), never ending a row (but the last)
+ * on a one-letter word ("all this / a - up in / my jeans", not "all this a / - up in").
+ * `short[i]` marks those words. null = it does not fit.
+ */
+export function vibeyWrapRows(widths: number[], space: number, maxW: number, maxRows: number, short: boolean[] = []): number[][] | null {
+  const n = widths.length;
+  if (!n) return [];
+  if (widths.some((w) => w > maxW + 1e-6)) return null;
+  const rowW = (a: number, b: number) => {
+    let w = 0;
+    for (let i = a; i < b; i++) w += widths[i] + (i > a ? space : 0);
+    return w;
+  };
+  const total = rowW(0, n);
+  for (let rows = Math.max(1, Math.ceil(total / maxW - 1e-9)); rows <= Math.min(maxRows, n); rows++) {
+    const mean = total / rows;
+    // best[k][i]: cost of putting words 0..i-1 into k rows
+    const best: number[][] = Array.from({ length: rows + 1 }, () => new Array(n + 1).fill(Infinity));
+    const from: number[][] = Array.from({ length: rows + 1 }, () => new Array(n + 1).fill(-1));
+    best[0][0] = 0;
+    for (let k = 1; k <= rows; k++) {
+      for (let i = 1; i <= n; i++) {
+        for (let a = k - 1; a < i; a++) {
+          if (!Number.isFinite(best[k - 1][a])) continue;
+          const w = rowW(a, i);
+          if (w > maxW + 1e-6) continue;
+          const widow = i < n && short[i - 1] ? 1e9 : 0;
+          const c = best[k - 1][a] + (w - mean) * (w - mean) + widow;
+          if (c < best[k][i]) {
+            best[k][i] = c;
+            from[k][i] = a;
+          }
+        }
+      }
     }
-    if (widths[i] > maxW + 1e-6) return null;
+    if (!Number.isFinite(best[rows][n])) continue;
+    const out: number[][] = [];
+    let i = n;
+    for (let k = rows; k > 0; k--) {
+      const a = from[k][i];
+      out.unshift(Array.from({ length: i - a }, (_, x) => a + x));
+      i = a;
+    }
+    return out;
   }
-  if (cur.length) rows.push(cur);
-  return rows.length <= maxRows ? rows : null;
+  return null;
 }
 
 export function vibeyFontPxScale(W: number, H: number): number {
@@ -909,7 +941,7 @@ export function vibeyFontPxScale(W: number, H: number): number {
 export const VIBEY_V1_FONT_LOADS: readonly string[] = [
   '400 96px "OPB Bebas Neue"',
   '400 96px "Thunder Script"',
-  '700 48px "Onest"',
+  '800 48px "Onest"',
   '600 48px "Onest"',
   '700 48px "VibeyV1 Italic"',
   '400 96px "League Gothic"',

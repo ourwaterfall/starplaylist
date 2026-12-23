@@ -171,16 +171,16 @@ test('the first four big words slide in from left, top, right, bottom', () => {
   assert.deepEqual(gap.segs.flatMap((g) => g.words).map((w) => w.slide), [0, undefined, 1, undefined]);
 });
 
-test('slide: from fully off-screen to rest, half linear half smoothstep (measured 0.13 / 0.37 / 0.57 / 0.83)', () => {
+test('slide: from fully off-screen to rest with a light ease-out (measured 0.23 / 0.46 / 0.60 / 0.77)', () => {
   assert.equal(vibeySlideProgress(0), 0);
   assert.equal(vibeySlideProgress(1), 1);
   const meas: Array<[number, number]> = [
-    [1 / 7, 0.13],
-    [3 / 7, 0.37],
-    [4 / 7, 0.57],
-    [6 / 7, 0.83],
+    [0.139, 0.225],
+    [0.416, 0.455],
+    [0.555, 0.597],
+    [0.694, 0.767],
   ];
-  for (const [u, p] of meas) assert.ok(Math.abs(vibeySlideProgress(u) - p) < 0.08, `${u}: ${vibeySlideProgress(u)}`);
+  for (const [u, p] of meas) assert.ok(Math.abs(vibeySlideProgress(u) - p) < 0.07, `${u}: ${vibeySlideProgress(u)}`);
   let prev = -1;
   for (let u = 0; u <= 1; u += 0.01) {
     const p = vibeySlideProgress(u);
@@ -205,11 +205,11 @@ test('script zoom-in: 4.3x down to 1x, ease-out (reference 2.30 / 1.80 / 1.35 / 
   assert.ok(Math.abs(vibeyScriptZoomScale(0, 4.3) - 4.3) < 1e-9);
   assert.equal(vibeyScriptZoomScale(1, 4.3), 1);
   const meas: Array<[number, number]> = [
-    [3 / 8, 2.3],
-    [4 / 8, 1.8],
-    [5 / 8, 1.35],
-    [6 / 8, 1.23],
-    [7 / 8, 1.07],
+    [4 / 9, 2.3],
+    [5 / 9, 1.8],
+    [6 / 9, 1.35],
+    [7 / 9, 1.23],
+    [8 / 9, 1.07],
   ];
   for (const [u, z] of meas) assert.ok(Math.abs(vibeyScriptZoomScale(u, 4.3) - z) < 0.35, `${u}: ${vibeyScriptZoomScale(u, 4.3)} vs ${z}`);
   // only the first script word right after a plain big word zooms (reference: LORD after WORK)
@@ -276,17 +276,23 @@ test('big words fit every aspect ratio', () => {
     for (const natW of [0.6, 1.2, 2.5, 4.5]) {
       const f = vibeyBigFit(natW, W, H, s);
       assert.ok(natW * f.cap * f.sx <= W * 0.94 + 1e-6, `${W}x${H} ${natW}`);
-      assert.ok(f.cap <= H * 0.75 + 1e-6);
-      assert.ok(f.sx >= 0.47 * 0.85 - 1e-9);
+      assert.ok(f.cap <= (H * s.bigSize) / 100 + 1e-6);
+      assert.ok(f.sx >= (s.bigWidth / 100) * 0.85 - 1e-9);
     }
   }
-  // the reference "WORK" at 720p: cap 75 % of the height, unsqueezed beyond 47 %
+  // the reference "WORK" at 720p: ink 542 px tall (cap 73 % + Bebas' overshoot), 657 px wide
   const work = vibeyBigFit(2.534, 960, 720, s);
-  assert.ok(Math.abs(work.cap - 540) < 1);
-  assert.ok(Math.abs(2.534 * work.cap * work.sx - 643) < 15, 'WORK ~657 px wide like the reference');
+  assert.ok(Math.abs(work.cap - 525.6) < 1);
+  assert.ok(Math.abs(2.534 * work.cap * work.sx - 657) < 15, 'WORK ~657 px wide like the reference');
 });
 
 test('fade rows wrap into at most 3 rows inside the width', () => {
+  // the reference block: all this / a - up in / my jeans (never a row ending on "a")
+  const ref = ['all', 'this', 'a', '\u2013', 'up', 'in', 'my', 'jeans'];
+  const rw = [129, 217, 37, 30, 112, 60, 110, 233];
+  const short = ref.map((w) => w.length === 1 && /\p{L}/u.test(w));
+  const r3 = vibeyWrapRows(rw, 50, 531, 3, short)!;
+  assert.deepEqual(r3.map((r) => r.map((i) => ref[i]).join(' ')), ['all this', 'a \u2013 up in', 'my jeans']);
   const widths = [120, 210, 60, 40, 90, 80, 100, 200];
   const rows = vibeyWrapRows(widths, 40, 500, 3)!;
   assert.ok(rows.length <= 3);
