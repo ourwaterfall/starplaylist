@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
-import type { LyricStyleConfig } from '../types/studio';
+import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { PRIMO_DEFAULTS, primoSettings, type PrimoCaseLook, type PrimoReveal, type PrimoSettings, type PrimoSpinDir, type PrimoWmFont } from '../utils/primoStyle';
 import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { CdImagePicker } from './CdImagePicker';
@@ -71,8 +71,19 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
       </PSection>
 
       {/* ---- Lyrics ---- */}
-      <PSection group="text" title="Lyrics" testId="primo-lyrics" action={<ResetBtn keys={['textColor', 'textSize', 'textWidth', 'weight', 'lineSpacing', 'maxChars', 'maxRows', 'textX', 'textY', 'reveal', 'revealMs', 'recentre', 'vSmear', 'hSmear', 'holdSec']} label="Lyrics" />}>
+      <PSection group="text" title="Lyrics" testId="primo-lyrics" action={<ResetBtn keys={['textCase', 'textColor', 'textSize', 'textWidth', 'weight', 'lineSpacing', 'maxChars', 'maxRows', 'textX', 'textY', 'reveal', 'revealMs', 'recentre', 'vSmear', 'hSmear', 'holdSec']} label="Lyrics" />}>
         <p className={panelHint}>Arial Narrow (the free Liberation Sans Narrow on phones without it), white, left aligned, word by word.</p>
+        <div className="space-y-1">
+          <label htmlFor="primo-case" className="text-[11px] text-[var(--text-muted)]">
+            Letter case
+          </label>
+          <select id="primo-case" data-testid="primo-case" value={s.textCase} onChange={(e) => set({ textCase: e.target.value as TextCaseMode })} className={panelInput}>
+            <option value="none">As written</option>
+            <option value="lower">lower case</option>
+            <option value="upper">UPPER CASE</option>
+            <option value="title">Title Case</option>
+          </select>
+        </div>
         <Row>
           <PColor label="Text colour" value={s.textColor} onChange={(v) => set({ textColor: v })} />
           <PColor label="Background" value={s.bgColor} onChange={(v) => set({ bgColor: v })} />

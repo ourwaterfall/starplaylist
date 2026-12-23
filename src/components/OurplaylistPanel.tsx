@@ -239,7 +239,6 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
       {/* Text */}
       <PSection group="text" testId="op1-text">
         <LineFontPicker<OurLineFont> value={s.lineFont} coolvetica="coolvetica" other="style" otherLabel="Font below" onChange={(v) => set({ lineFont: v })} onUploadFont={onUploadFont} />
-        <PToggle label="Small words in CAPITALS" checked={s.smallCaps} onChange={(v) => set({ smallCaps: v })} />
         <span className="text-[11px] text-[var(--text-muted)]">{s.lineFont === 'coolvetica' ? 'Font (the reference huge first word; an uploaded font also sets the lines)' : 'Font'}</span>
         <div className="flex gap-1.5 min-w-0">
           <select
@@ -295,9 +294,9 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           </div>
           <div className="space-y-1 min-w-0">
             <span className="text-[11px] text-[var(--text-muted)] block">Case</span>
-            <select className={select} aria-label="Text case" disabled={s.smallCaps} value={s.smallCaps ? 'upper' : style.textCase} onChange={(e) => onUpdateStyle({ textCase: e.target.value as TextCaseMode })}>
+            <select className={select} aria-label="Text case" data-testid="op1-case" value={s.textCase} onChange={(e) => set({ textCase: e.target.value as TextCaseMode })}>
+              <option value="none">As written</option>
               <option value="lower">lower case</option>
-              <option value="none">As typed</option>
               <option value="upper">UPPER CASE</option>
               <option value="title">Title Case</option>
             </select>
@@ -307,6 +306,9 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           <Slider label="Position" value={style.verticalPosition ?? 50} min={15} max={88} unit="%" onChange={(v) => onUpdateStyle({ verticalPosition: v })} />
           <Slider label="Last-word grow" value={s.lastWordGrow} min={0} max={100} unit="%" onChange={(v) => set({ lastWordGrow: v })} />
         </div>
+        {s.flashOn && (
+          <Toggle label="Flash word follows case" checked={s.flashFollowsCase} onChange={(v) => set({ flashFollowsCase: v })} />
+        )}
         <PAdvanced>
           <div className="grid grid-cols-2 gap-2.5">
             <Slider label="Words per line" value={s.maxWords} min={2} max={12} onChange={(v) => set({ maxWords: v })} />
@@ -315,7 +317,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
             <Slider label="Invert vs background" value={s.invert} min={0} max={100} unit="%" onChange={(v) => set({ invert: v })} />
           </div>
         </PAdvanced>
-        <p className={hint}>Lyrics use the same font as the watermark. Letter width 100 % = the font as it is; Invert 0 = fully white text (raise it to flip the picture behind the letters). Last-word grow is an instant switch; 0 = every word stays the same size.</p>
+        <p className={hint}>Lyrics use the same font as the watermark. Letter width 100 % = the font as it is; Invert 0 = fully white text (raise it to flip the picture behind the letters). Last-word grow is an instant switch; 0 = every word stays the same size. Case sets the lines and the last-word grow; the huge flash word stays in CAPITALS (the reference) unless Flash word follows case is on.</p>
         <PaletteGrid
           label="ourplaylist v1 colours"
           items={OUR_COLOUR_PRESETS.map((c) => ({ id: c.id, label: c.label, a: '#111111', b: c.textColor }))}

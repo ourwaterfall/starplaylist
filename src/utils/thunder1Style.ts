@@ -21,7 +21,7 @@
  *   (the background fades up over 0.3 s); the end fades to black.
  * Every setting is nested in ONE style field (`style.thunder1`) for the Firestore 80-key style cap.
  */
-import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import type { LyricLine, LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { THUNDER1_SHAKE_FPS, THUNDER1_SHAKE_X, THUNDER1_SHAKE_Y } from '../data/thunder1Camera';
 import { ARIAL_NARROW_STACK } from './fonts';
 import { sanitizeClips, type OurClip } from './ourplaylistStyle';
@@ -45,6 +45,8 @@ export interface Thunder1Settings {
   // lyrics
   font: Thunder1Font;
   textColor: string;
+  /** Letter case of the lyrics (this style's own; 'none' = as written, the look before it existed). */
+  textCase: TextCaseMode;
   /** Lyric em size, design px at 1080p. */
   textSize: number;
   /** Row pitch as a multiple of the em. */
@@ -132,6 +134,7 @@ export const THUNDER1_DEFAULTS: Thunder1Settings = {
   look: 'v2',
   font: 'cond',
   textColor: '#FFFFFF',
+  textCase: 'none',
   textSize: 147,
   lineSpacing: 1.16,
   maxChars: 15,
@@ -243,6 +246,7 @@ export function normalizeThunder1(raw: unknown): Thunder1Settings {
     look: pick(r.look, THUNDER1_LOOK_IDS, d.look),
     font: pick(r.font, ['cond', 'brush', 'round'] as const, d.font),
     textColor: hex(r.textColor, d.textColor),
+    textCase: pick(r.textCase, ['none', 'lower', 'upper', 'title'] as const, d.textCase),
     textSize: num(r.textSize, d.textSize, 40, 260),
     lineSpacing: num(r.lineSpacing, d.lineSpacing, 0.85, 2),
     maxChars: Math.round(num(r.maxChars, d.maxChars, 0, 40)),

@@ -209,7 +209,8 @@ test('v2 saves from v1: the old worn print goes off, squeezes move to the relati
 });
 
 test('v1: Coolvetica capitals, the reference big word, decorations and colour presets; v3 saves keep their picks', () => {
-  assert.equal(OURPLAYLIST_DEFAULTS.smallCaps, true);
+  assert.equal(OURPLAYLIST_DEFAULTS.textCase, 'upper');
+  assert.equal(OURPLAYLIST_DEFAULTS.flashFollowsCase, false);
   assert.equal(OURPLAYLIST_DEFAULTS.lineFont, 'coolvetica');
   assert.equal(OURPLAYLIST_DEFAULTS.bigFont, 'arial-narrow');
   assert.equal(OURPLAYLIST_DEFAULTS.decoOn, true);
@@ -218,8 +219,9 @@ test('v1: Coolvetica capitals, the reference big word, decorations and colour pr
   assert.equal(s.invert, 100, 'a v3 save is not run through the v2 -> v3 default swap again');
   assert.equal(s.letterWidth, 71);
   assert.equal(s.bigFont, 'bebas');
-  assert.equal(s.smallCaps, false);
-  assert.equal(s.v, 4);
+  assert.equal(s.textCase, 'lower', 'v3 with CAPITALS off kept the (missing) shared case -> lower');
+  assert.equal(s.flashFollowsCase, true);
+  assert.equal(s.v, 5);
 });
 
 test('v2 saves -> v3: lower case lines, untouched fast spins slowed, mirrored side symbols; own picks kept', () => {

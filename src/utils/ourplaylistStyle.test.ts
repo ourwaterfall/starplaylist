@@ -359,7 +359,7 @@ test('v1 saves migrate the old default font Arial -> Arial Narrow on load; a pic
   const mkP = (style: Record<string, unknown>) => ({ ...createDemoProject(), style: { ...presetDefaults('ourplaylist-v1'), ...style }, styleSettings: {} });
   const n = normalizeProjectStyles(JSON.parse(JSON.stringify(mkP({ fontFamily: 'Arial', ourplaylist: { v: 1, popAmount: 8 } }))));
   assert.equal(n.style.fontFamily, 'Arial Narrow');
-  assert.equal((n.style.ourplaylist as { v: number }).v, 4);
+  assert.equal((n.style.ourplaylist as { v: number }).v, 5);
   assert.equal(ourplaylistSettings(n.style).popAmount, 0);
   const picked = normalizeProjectStyles(JSON.parse(JSON.stringify(mkP({ fontFamily: 'Arial', ourplaylist: { v: 2 } }))));
   assert.equal(picked.style.fontFamily, 'Arial', 'Arial chosen after v2 is kept');

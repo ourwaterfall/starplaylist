@@ -4,7 +4,7 @@
  * Measured frame by frame on the reference clip (1000032695, 1280x720, 30 fps, 14.3 s):
  *  - Lyrics (v3, 2026-12-20, the user's call): plain FULLY WHITE text in the style's font exactly as
  *    the watermark draws it (Arial Narrow, Liberation Sans Narrow fallback, at its own width, no
- *    outline), lower case, centred, vertical em 106 px at 720 p. The centre of a tall letter sits on
+ *    outline), centred (case: the style's own Case picker, CAPITALS by default since v4), vertical em 106 px at 720 p. The centre of a tall letter sits on
  *    the frame's middle. (The reference itself reads at ~71 % width and difference-blended; both stay
  *    available: Letter width and Invert sliders.)
  *  - Word type reveal: each word appears on the frame its sound starts at its final size, no fade, no
@@ -33,7 +33,7 @@
  *
  * Everything here is a pure function of time, so the preview and the export draw identical frames.
  */
-import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import type { LyricLine, LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { splitDisplayLyrics } from './displayLines';
 import { OP_DECO_DEFAULTS, sanitizeBigFont, sanitizeDeco, type OpDecoSettings } from './ourplaylistShared';
 
@@ -86,8 +86,14 @@ export interface OurplaylistSettings extends OpDecoSettings {
   /** Longest line as % of the frame width (longer lines shrink to fit). */
   maxLineWidth: number;
   textColor: string;
-  /** Lines in CAPITALS (default on); off = the Case picker. */
-  smallCaps: boolean;
+  /**
+   * Letter case of every lyric this style draws: the lines, the last-word grow and (with
+   * flashFollowsCase) the huge flash word. v5; replaces v4's smallCaps switch, which forced
+   * CAPITALS and greyed out the Case picker. Default 'upper' (the reference look).
+   */
+  textCase: TextCaseMode;
+  /** The huge white flash word uses textCase too; off = always CAPITALS (the reference). */
+  flashFollowsCase: boolean;
   lineFont: OurLineFont;
   /** Huge first word face: 'arial-narrow' (reference, fitted geometry), an OP_BIG_FONTS id or "user:<family>". */
   bigFont: string;
@@ -154,7 +160,7 @@ export interface OurplaylistSettings extends OpDecoSettings {
   glowColor: string;
 }
 
-export const OURPLAYLIST_VERSION = 4;
+export const OURPLAYLIST_VERSION = 5;
 
 export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   v: OURPLAYLIST_VERSION,
@@ -171,7 +177,8 @@ export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   letterWidth: 100,
   maxLineWidth: 90,
   textColor: '#FFFFFF',
-  smallCaps: true,
+  textCase: 'upper',
+  flashFollowsCase: false,
   lineFont: 'coolvetica',
   bigFont: OUR_BIG_FONT_REFERENCE,
   restOpacity: 100,
@@ -307,13 +314,28 @@ function replaceUntouched(r: Record<string, unknown>, olds: Partial<OurplaylistS
 }
 
 /** Old saves -> v4: replace untouched old defaults (v1: pop, ghost, dim, flash look, black dips; v2: invert, letter width, wash, flash timing). */
-export function migrateOurplaylist(raw: Partial<OurplaylistSettings> | null | undefined): Partial<OurplaylistSettings> {
+export const OUR_TEXT_CASES: readonly TextCaseMode[] = ['none', 'lower', 'upper', 'title'];
+
+/**
+ * Brings an old saved block up to date. `globalCase` is the style's shared textCase, which v4 read
+ * when its "CAPITALS" switch (smallCaps) was off.
+ */
+export function migrateOurplaylist(raw: Partial<OurplaylistSettings> | null | undefined, globalCase?: TextCaseMode | null): Partial<OurplaylistSettings> {
   const r = { ...(raw ?? {}) } as Record<string, unknown>;
   const v = typeof r.v === 'number' ? r.v : 1;
   if (v >= OURPLAYLIST_VERSION) return r as Partial<OurplaylistSettings>;
   if (v < 2) replaceUntouched(r, OURPLAYLIST_V1_DEFAULTS);
   if (v < 3) replaceUntouched(r, OURPLAYLIST_V2_DEFAULTS);
   // v3 -> v4 only adds settings (Coolvetica lines, capitals, big-word font, corner decorations)
+  if (v < 5) {
+    // v4 -> v5: the case is this style's own setting. Keep the look the save had: smallCaps (default
+    // on) forced CAPITALS everywhere; off, lines and the flash word both used the shared case (v4
+    // fell back to lower case when it was missing).
+    const caps = r.smallCaps !== false;
+    if (!OUR_TEXT_CASES.includes(r.textCase as TextCaseMode)) r.textCase = caps ? 'upper' : OUR_TEXT_CASES.includes(globalCase as TextCaseMode) ? globalCase : 'lower';
+    if (typeof r.flashFollowsCase !== 'boolean') r.flashFollowsCase = !caps;
+    delete r.smallCaps;
+  }
   r.v = OURPLAYLIST_VERSION;
   return r as Partial<OurplaylistSettings>;
 }
@@ -326,8 +348,8 @@ export function isLegacyOurplaylist(raw: unknown): boolean {
 }
 
 /** The style's settings with every field validated; missing fields use the defaults. */
-export function ourplaylistSettings(style: Pick<LyricStyleConfig, 'ourplaylist'> | null | undefined): OurplaylistSettings {
-  const r = migrateOurplaylist(style?.ourplaylist as Partial<OurplaylistSettings> | undefined);
+export function ourplaylistSettings(style: (Pick<LyricStyleConfig, 'ourplaylist'> & Partial<Pick<LyricStyleConfig, 'textCase'>>) | null | undefined): OurplaylistSettings {
+  const r = migrateOurplaylist(style?.ourplaylist as Partial<OurplaylistSettings> | undefined, style?.textCase);
   const D = OURPLAYLIST_DEFAULTS;
   return {
     v: OURPLAYLIST_VERSION,
@@ -348,7 +370,8 @@ export function ourplaylistSettings(style: Pick<LyricStyleConfig, 'ourplaylist'>
     letterWidth: num(r.letterWidth, 35, 120, D.letterWidth),
     maxLineWidth: num(r.maxLineWidth, 40, 98, D.maxLineWidth),
     textColor: hex(r.textColor, D.textColor),
-    smallCaps: typeof r.smallCaps === 'boolean' ? r.smallCaps : D.smallCaps,
+    textCase: pick(r.textCase, OUR_TEXT_CASES, D.textCase),
+    flashFollowsCase: typeof r.flashFollowsCase === 'boolean' ? r.flashFollowsCase : D.flashFollowsCase,
     lineFont: pick(r.lineFont, ['coolvetica', 'style'] as const, D.lineFont),
     bigFont: sanitizeBigFont(r.bigFont, D.bigFont, [OUR_BIG_FONT_REFERENCE]),
     restOpacity: num(r.restOpacity, 40, 100, D.restOpacity),

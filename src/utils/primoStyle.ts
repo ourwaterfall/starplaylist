@@ -20,7 +20,7 @@
  *   frame; the outro plays it backwards.
  * Every setting is nested in ONE style field (`style.primo`) for the Firestore 80-key style cap.
  */
-import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import type { LyricLine, LyricStyleConfig, TextCaseMode } from '../types/studio';
 import {
   PRIMO_CAM_DX,
   PRIMO_CAM_DY,
@@ -43,6 +43,8 @@ export interface PrimoSettings {
   v: number;
   // lyrics
   textColor: string;
+  /** Letter case of the lyrics (this style's own; 'none' = as written, the look before it existed). */
+  textCase: TextCaseMode;
   /** Lyric size in design px (em) at 1080p. */
   textSize: number;
   /** Horizontal squeeze / stretch of the lyric font, percent. */
@@ -128,6 +130,7 @@ export interface PrimoSettings {
 export const PRIMO_DEFAULTS: PrimoSettings = {
   v: 2,
   textColor: '#FFFFFF',
+  textCase: 'none',
   textSize: 155,
   textWidth: 100,
   weight: 2,
@@ -198,6 +201,7 @@ export function normalizePrimo(raw: unknown): PrimoSettings {
   return {
     v: 2,
     textColor: hex(r.textColor, d.textColor),
+    textCase: pick(r.textCase, ['none', 'lower', 'upper', 'title'] as const, d.textCase),
     textSize: pre2 ? Math.max(size, d.textSize) : size,
     textWidth: num(r.textWidth, d.textWidth, 60, 140),
     weight: num(r.weight, d.weight, 0, 8),

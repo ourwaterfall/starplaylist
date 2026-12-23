@@ -174,7 +174,7 @@ function normalizeStyleObject(raw: unknown, legacy: boolean): LyricStyleConfig {
   // the reference is Arial Narrow. Move the untouched old defaults (font + nested settings) to v2.
   if (id === 'ourplaylist-v1' && isLegacyOurplaylist(obj.ourplaylist)) {
     if (merged.fontFamily === 'Arial' && !merged.customFontFamily) merged.fontFamily = 'Arial Narrow';
-    merged.ourplaylist = migrateOurplaylist(obj.ourplaylist as Partial<OurplaylistSettings>);
+    merged.ourplaylist = migrateOurplaylist(obj.ourplaylist as Partial<OurplaylistSettings>, merged.textCase);
   }
   if (!Array.isArray(merged.backgroundPhotoIds)) merged.backgroundPhotoIds = [];
   return merged;
