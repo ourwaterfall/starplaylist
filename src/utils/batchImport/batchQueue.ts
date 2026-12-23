@@ -94,7 +94,17 @@ export interface BatchState {
 interface Active {
   token: number;
   ctrl: AbortController;
+  watch?: unknown;
 }
+
+/**
+ * Watchdog (2026-12-23: songs sat for 10+ minutes and none came out). A try that reports nothing
+ * for STALL_MS, or runs past its whole-try cap, is stopped and retried, so no song can hold a slot
+ * (and the songs queued behind it) forever.
+ */
+export const STALL_MS = 4 * 60_000;
+export const MAX_TRY_MS: Record<'fastest' | 'powerful', number> = { fastest: 14 * 60_000, powerful: 22 * 60_000 };
+const WATCH_EVERY_MS = 15_000;
 
 let idSeq = 0;
 
@@ -365,10 +375,32 @@ export class BatchQueue {
       startedAt: this.now(),
     });
     const current = () => this.active.get(item.id)?.token === token;
+    const startedAt = this.now();
+    let lastReport = startedAt;
+    const cap = item.options.syncEffort === 'powerful' ? MAX_TRY_MS.powerful : MAX_TRY_MS.fastest;
+    const watch = () => {
+      const a = this.active.get(item.id);
+      if (!a || a.token !== token) return;
+      const now = this.now();
+      const stalled = now - lastReport >= STALL_MS;
+      if (stalled || now - startedAt >= cap) {
+        this.active.delete(item.id);
+        ctrl.abort();
+        this.fail(
+          item.id,
+          new Error(stalled ? `No progress for ${Math.round(STALL_MS / 60_000)} min, so this try was stopped` : `This try ran past ${Math.round(cap / 60_000)} min, so it was stopped`)
+        );
+        this.pump();
+        return;
+      }
+      a.watch = this.setTimer(watch, WATCH_EVERY_MS);
+    };
+    this.active.get(item.id)!.watch = this.setTimer(watch, WATCH_EVERY_MS);
     const ctx: RunContext = {
       signal: ctrl.signal,
       report: (r) => {
         if (!current()) return;
+        lastReport = this.now();
         const patch: Partial<BatchItem> = {};
         if (r.status && isRunning(r.status)) patch.status = r.status;
         if (typeof r.progress === 'number' && Number.isFinite(r.progress)) {
@@ -386,7 +418,7 @@ export class BatchQueue {
         if (!file) throw Object.assign(new Error('The file was not kept on this device. Remove it and add it again.'), { permanent: true });
         const out = await runner(this.get(item.id) ?? item, file, ctx);
         if (!current()) return;
-        this.active.delete(item.id);
+        this.endActive(item.id);
         this.update(item.id, {
           status: 'done',
           progress: 100,
@@ -405,13 +437,19 @@ export class BatchQueue {
         const done = this.get(item.id);
         if (done) this.onSettled?.(done);
       } catch (err) {
-        if (!current()) return; // paused / cancelled / removed: that action already set the status
-        this.active.delete(item.id);
+        if (!current()) return; // paused / cancelled / removed / watchdog: that already set the status
+        this.endActive(item.id);
         this.fail(item.id, err);
       } finally {
         this.pump();
       }
     })();
+  }
+
+  private endActive(id: string): void {
+    const a = this.active.get(id);
+    if (a?.watch != null) this.clearTimer(a.watch);
+    this.active.delete(id);
   }
 
   private fail(id: string, err: unknown): void {
@@ -462,6 +500,7 @@ export class BatchQueue {
   private stop(id: string): void {
     const a = this.active.get(id);
     if (a) {
+      if (a.watch != null) this.clearTimer(a.watch);
       this.active.delete(id);
       a.ctrl.abort();
     }
