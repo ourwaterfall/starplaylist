@@ -124,7 +124,7 @@ test('random spots: never off frame, never on the star, never the same spot twic
         const w = 80 + r() * 200;
         spots = kind === 'v1big' ? op2Wm1BigSpots(word, w, 20, 6, 'around', false) : op2Wm1NormalSpots(text, w, 14, 4, 8, word.baseline + 25);
       }
-      const inp = { spots, mode: 'random', seed: 3, slot, prevId: prev, W, H, margin: M, avoid: [star], text, pad: 6 };
+      const inp: Parameters<typeof op2WmChoose>[0] = { spots, mode: 'random', seed: 3, slot, prevId: prev, W, H, margin: M, avoid: [star], text, pad: 6 };
       const a = op2WmChoose(inp);
       assert.deepEqual(op2WmChoose(inp), a, 'deterministic');
       assert.ok(a.box.x0 >= M - 1e-6 && a.box.x1 <= W - M + 1e-6 && a.box.y0 >= M - 1e-6 && a.box.y1 <= H - M + 1e-6, `${kind} slot ${slot} on frame`);
