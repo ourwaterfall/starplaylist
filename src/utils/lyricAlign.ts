@@ -92,7 +92,9 @@ export function pickTranscript(cands: SyncCandidate[]): { source: string; words:
 
 /** For each transcript word: did another source hear it too (sound-alike within 0.7 s)? */
 function confirmedBy(words: TimedWord[], source: string, cands: SyncCandidate[]): boolean[] {
-  const others = cands.filter((c) => c.source !== source && c.words?.length).map((c) => cleanCandidateWords(c.words));
+  // confirmation must come from another model (not the same one run again, not the sheet's own timing)
+  const fam = modelFamily(source);
+  const others = cands.filter((c) => modelFamily(c.source) !== fam && !/^gemini-(words|closeup)/.test(c.source) && c.words?.length).map((c) => cleanCandidateWords(c.words));
   if (!others.length) return words.map(() => true);
   return words.map((w) => others.some((o) => o.some((x) => Math.abs(x.start - w.start) <= 0.7 && tokenMatch(x.text, w.text) >= 0.6)));
 }
@@ -122,13 +124,21 @@ export const HEARD_LINE_SHARE = 0.6;
  * Needs a real disagreement: at least 3 heard words in the replaced stretch, most of them confirmed
  * by a second source when two or more listened.
  */
+/** groq-whisper-plain → groq-whisper; gemini-words-b → gemini-words. */
+export function modelFamily(source: string): string {
+  return String(source || '').replace(/-(plain|focus|b|c|retry)$/i, '');
+}
+
 export function repairTextFromTranscripts<T extends ImproveLine>(lines: T[], cands: SyncCandidate[], durationSec: number): { lines: Array<T | ImproveLine>; report: TextRepairReport } {
   const none = (reason: string, source?: string) => ({ lines: lines as Array<T | ImproveLine>, report: { applied: false, reason, source, linesReplaced: 0, linesAdded: 0, linesBefore: lines.length, linesAfter: lines.length } });
   const pick = pickTranscript(cands);
   if (!pick) return none('no transcript');
   const tw = pick.words.filter((w) => w.start < durationSec + 0.5);
   if (tw.length < 3) return none('transcript too short', pick.source);
-  const sources = new Set(cands.filter((c) => c.words?.length).map((c) => c.source));
+  // independent LISTENERS: the same model run twice (groq-whisper, -plain, -focus) hears the same
+  // made-up words, and Gemini word sync only times the current sheet - neither confirms new text
+  // (2026-12-23: three Groq passes "agreed" on a hallucinated caption and replaced the lyrics)
+  const sources = new Set(cands.filter((c) => c.words?.length && !/^gemini-(words|closeup)/.test(c.source)).map((c) => modelFamily(c.source)));
   const multi = sources.size >= 2;
   if (!multi) return none('one timing model only', pick.source);
   const ok = confirmedBy(tw, pick.source, cands);
