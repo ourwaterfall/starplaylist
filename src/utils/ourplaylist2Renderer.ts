@@ -23,6 +23,12 @@ import {
   OP2_WM_EM,
   OP2_WM_DROP,
   OP2_WM_INSET,
+  OP2_WM2,
+  op2StretchAt,
+  op2Wm2Layout,
+  op2Wm2On,
+  op2WordComplete,
+  op2FillProgress,
   buildOp2Plan,
   op2Colors,
   op2EndFade,
@@ -55,7 +61,7 @@ import {
 import { withResolvedWatermark } from './watermarkCreator';
 import { wordChunks } from './wordChunks';
 import { finisherText, wordFinisherSettings } from './wordFinisher';
-import { opDecoCorners, opDecoNudge, opDecoPlaceFor, opDecoRadius, opFillSpan, type OpRect } from './ourplaylistShared';
+import { opDecoCorners, opDecoNudge, opDecoPlaceFor, opDecoRadius, type OpRect } from './ourplaylistShared';
 import { OP_DECO_R, drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
 import { drawOpSymbol } from './opSymbols';
 
@@ -114,7 +120,7 @@ function linesSig(lines: LyricLine[]): string {
 
 export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec: number, fin?: Op2Finisher): Op2Plan {
   const f = fin ?? { mode: 'none', sym: '', keepMark: false };
-  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.holdSec, s.wmEvery, Math.round(durationSec * 10), f.mode, f.sym, f.keepMark].join('/');
+  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.holdSec, s.wmEvery, s.normalMaxWords, Math.round(durationSec * 10), f.mode, f.sym, f.keepMark].join('/');
   if (lastPlan && lastPlan.key === key) return lastPlan.plan;
   const plan = buildOp2Plan(lines, s, durationSec, f);
   lastPlan = { key, plan };
@@ -214,6 +220,65 @@ function paintRuns(runs: Run[], font: string, squeeze: number, baseline: number,
       target.fillText(r.text, 0, 0);
     }
   };
+}
+
+/** Runs stretched by `st` about each run's centre and the line's cap middle `cy` (v13 first-word stretch). */
+function paintStretched(runs: Run[], font: string, squeeze: number, baseline: number, color: string, cy: number, st: { sx: number; sy: number }) {
+  return (target: Target, ox: number, oy: number) => {
+    target.font = font;
+    target.fillStyle = color;
+    target.textAlign = 'left';
+    target.textBaseline = 'alphabetic';
+    for (const r of runs) {
+      const w = target.measureText(r.text).width * squeeze;
+      const cx = r.x + w / 2;
+      target.setTransform(squeeze * st.sx, 0, 0, st.sy, cx + (r.x - cx) * st.sx + ox, cy + (baseline - cy) * st.sy + oy);
+      target.fillText(r.text, 0, 0);
+    }
+  };
+}
+
+/** A box stretched by `st` about (cx, cy). */
+function stretchBox(b: { x0: number; x1: number; top: number; bottom: number }, cx: number, cy: number, st: { sx: number; sy: number }) {
+  return { x0: cx + (b.x0 - cx) * st.sx, x1: cx + (b.x1 - cx) * st.sx, top: cy + (b.top - cy) * st.sy, bottom: cy + (b.bottom - cy) * st.sy };
+}
+
+/**
+ * Watermark v2 (v13): the handle laid over a big word on a band in the background colour, on every
+ * Nth big word, while that word is complete (OP2_WM2 for the reference measurements).
+ */
+function drawWm2(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  t: number,
+  line: Op2Line,
+  word: number,
+  s: Ourplaylist2Settings,
+  ink: string,
+  bg: string,
+  box: { x0: number; x1: number; top: number; baseline: number },
+  cap: number
+): void {
+  if (s.wmMode !== 'v2' || !line.big) return;
+  const label = s.wmText.trim();
+  if (!label) return;
+  if (!op2Wm2On(line.bigWordBase + word, s.wmBigEvery) || !op2WordComplete(line, t)) return;
+  const hCap = OP2_WM2.cap * cap * (s.wmSize / 100);
+  const em = hCap / 0.716;
+  const font = `700 ${em.toFixed(2)}px ${ARIAL_STACK}`;
+  const w = measure(ctx, font, label);
+  const at = op2Wm2Layout({ ...box, top: box.baseline - cap }, w, hCap, W);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = bg;
+  ctx.fillRect(at.band.x0, at.band.y0, at.band.x1 - at.band.x0, at.band.y1 - at.band.y0);
+  ctx.font = font;
+  ctx.fillStyle = ink;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(label, at.x, at.y);
+  ctx.restore();
 }
 
 /**
@@ -328,7 +393,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
     const st = starGeom(W, H, u, s, 1);
     keepOff.push({ x0: st.cx - st.r * 1.1, y0: st.cy - st.r * 1.1, x1: st.cx + st.r * 1.1, y1: st.cy + st.r * 1.1 });
   }
-  if (line) drawLine(ctx, W, H, u, k, t, line, s, style, ink, light, keepOff);
+  if (line) drawLine(ctx, W, H, u, k, t, line, s, style, ink, light, keepOff, bg);
 
   // the star in the text colour, solid (light on the dark screens, dark on the light ones)
   if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : ink);
@@ -418,10 +483,15 @@ function drawLine(
   style: LyricStyleConfig,
   ink: string,
   light: boolean,
-  keepOff: Op2Box[] = []
+  keepOff: Op2Box[] = [],
+  bg = '#000000'
 ): void {
   const vis = op2Visible(line, t);
   if (!vis.text) return;
+  // v13: the first word of a normal line (and of a big screen with "Also on big words") comes in
+  // stretched for a couple of frames, scaled about its centre and the line's cap middle
+  const st = line.big && !s.stretchBig ? { sx: 1, sy: 1 } : op2StretchAt(s, line.start, t);
+  const stretching = st.sx !== 1 || st.sy !== 1;
   const maxW = W * OP2_MAX_W;
   if (line.big) {
     const mode = s.bigCaps ? 'upper' : s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
@@ -446,15 +516,12 @@ function drawLine(
       // fill-in: the whole word is up (outlined / dim) and fills in as it is sung ("SHA" filled, then "DOW")
       const fullW = measure(ctx, font, full) * sq;
       const x = W / 2 - fullW / 2;
-      const wt = line.wordTimes[vis.word] ?? { start: line.start, end: line.doneAt, sungEnd: line.doneAt };
-      // v1: the sung part stays filled; v2: only the syllable being sung is filled (opFillSpan)
-      // syllables are timed by the voice (the sung end), not by the display hold that keeps the word
-      // up until the next one: before, a held last word filled only its first syllable for seconds
-      const wEnd = Math.min(wt.end, wt.sungEnd ?? wt.end);
-      const span = opFillSpan({ text: rawWord, start: wt.start, end: wEnd }, t, s.fillMode, wordChunks(rawWord), s.fillStyle);
-      const widthOfPrefix = (p: string | null, frac: number) => (p === null ? frac * fullW : p ? Math.min(fullW, measure(ctx, font, shown(p, mode, style)) * sq) : 0);
-      const fromW = widthOfPrefix(span.from, span.fromFrac);
-      const toW = Math.max(fromW, widthOfPrefix(span.to, span.toFrac));
+      // v13 (2026-12-23 fix): the fill follows the word's own reveal steps (op2FillProgress): plain
+      // words are full at once, the filled part only grows, and a finished word stays full
+      const fp = op2FillProgress(line, vis.word, t, s.fillMode);
+      const widthOf = (p: string) => (p ? Math.min(fullW, measure(ctx, font, shown(p, mode, style)) * sq) : 0);
+      const fromW = 0;
+      const toW = fp.prefix === null ? fullW : widthOf(fp.prefix) + (fp.next !== null ? (widthOf(fp.next) - widthOf(fp.prefix)) * fp.p : 0);
       const fillsAll = fromW <= 0.5 && toW >= fullW - 0.5;
       const fillCol = s.fillColorMode === 'custom' ? s.fillColor : ink;
       const box = { x0: x - px * 0.1, x1: x + fullW + px * 0.1, top: baseline - cap * 1.12, bottom: baseline + px * 0.08 };
@@ -493,16 +560,19 @@ function drawLine(
           target.restore();
         }
       });
+      drawWm2(ctx, W, t, line, vis.word, s, ink, bg, { x0: x, x1: x + fullW, top: baseline - cap, baseline }, cap);
       return;
     }
     const pw = measure(ctx, font, part) * sq;
     const x = W / 2 - pw / 2;
+    const bigBox = { x0: x - px * 0.1, x1: x + pw + px * 0.1, top: baseline - cap * 1.12, bottom: baseline + px * 0.08 };
     drawTextLayer(
       ctx, W, H,
-      { x0: x - px * 0.1, x1: x + pw + px * 0.1, top: baseline - cap * 1.12, bottom: baseline + px * 0.08 },
+      stretching && vis.word === 0 ? stretchBox(bigBox, W / 2, baseline - cap / 2, st) : bigBox,
       s.grunge, k, s.seed, line.index,
-      paintRuns([{ text: part, x }], font, sq, baseline, ink)
+      stretching && vis.word === 0 ? paintStretched([{ text: part, x }], font, sq, baseline, ink, baseline - cap / 2, st) : paintRuns([{ text: part, x }], font, sq, baseline, ink)
     );
+    drawWm2(ctx, W, t, line, vis.word, s, ink, bg, { x0: x, x1: x + pw, top: baseline - cap, baseline }, cap);
     return;
   }
 
@@ -545,15 +615,26 @@ function drawLine(
     runs.push({ text: w, x });
     x += measure(ctx, font, w) * sq;
   });
-  drawTextLayer(
-    ctx, W, H,
-    { x0: x0 - px * 0.1, x1: x0 + visW + px * 0.1, top: baseline - px * 0.95, bottom: baseline + px * 0.3 },
-    s.grunge, k, s.seed, line.index,
-    paintRuns(runs, font, sq, baseline, ink)
-  );
+  const lineBox = { x0: x0 - px * 0.1, x1: x0 + visW + px * 0.1, top: baseline - px * 0.95, bottom: baseline + px * 0.3 };
+  if (stretching && runs.length) {
+    // only the first word stretches; any word already in with it stays as it is
+    const r0 = runs[0];
+    const w0 = measure(ctx, font, r0.text) * sq;
+    const cy = baseline - cap / 2;
+    const box0 = stretchBox({ x0: r0.x - px * 0.1, x1: r0.x + w0 + px * 0.1, top: lineBox.top, bottom: lineBox.bottom }, r0.x + w0 / 2, cy, st);
+    const box = { x0: Math.min(lineBox.x0, box0.x0), x1: Math.max(lineBox.x1, box0.x1), top: Math.min(lineBox.top, box0.top), bottom: Math.max(lineBox.bottom, box0.bottom) };
+    const rest = paintRuns(runs.slice(1), font, sq, baseline, ink);
+    const first = paintStretched([r0], font, sq, baseline, ink, cy, st);
+    drawTextLayer(ctx, W, H, box, s.grunge, k, s.seed, line.index, (target, ox, oy) => {
+      first(target, ox, oy);
+      rest(target, ox, oy);
+    });
+  } else {
+    drawTextLayer(ctx, W, H, lineBox, s.grunge, k, s.seed, line.index, paintRuns(runs, font, sq, baseline, ink));
+  }
 
-  // watermark under the finished line
-  if (line.wm && vis.complete) {
+  // watermark under the finished line (Watermark v1)
+  if (s.wmMode !== 'v2' && line.wm && vis.complete) {
     const label = op2WmLabel(s.wmText, s.wmDashes);
     if (!label) return;
     const em = OP2_WM_EM * u * (s.wmSize / 100) * Math.min(1, cap / (OP2_LINE_CAP * u * (s.lineSize / 100)));

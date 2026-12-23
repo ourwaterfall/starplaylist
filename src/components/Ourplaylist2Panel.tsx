@@ -8,8 +8,8 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
-import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpFillStyle, type OpUnfilled } from '../utils/ourplaylistShared';
+import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Op2WmMode, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
 import { BigFontPicker, DecoControls, LineFontPicker, SYMBOL_THICKNESS_HINT, SpinSlider, SwatchRow, SymbolPaintSeg, SymbolPicker, symbolHasPoints } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker, PickItem } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
@@ -158,6 +158,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           ]}
           onChange={(v) => set({ bigRule: v })}
         />
+        <PSlider label="Most words on a normal line" value={s.normalMaxWords} min={1} max={6} unit=" words" onChange={(v) => set({ normalMaxWords: v })} />
         <div className="grid grid-cols-2 gap-3">
           {s.bigRule === 'alternate' && <PSlider label="Big on every" value={s.bigEvery} min={2} max={6} unit={s.bigEvery === 2 ? 'nd line' : s.bigEvery === 3 ? 'rd line' : 'th line'} onChange={(v) => set({ bigEvery: v })} />}
           {s.bigRule === 'short' && <PSlider label="Big only up to" value={s.bigMaxWords} min={1} max={6} unit=" words" onChange={(v) => set({ bigMaxWords: v })} />}
@@ -166,32 +167,31 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         </div>
         <BigFontPicker id="op2-big-font" value={s.bigFont} onChange={(v) => set({ bigFont: v })} userFonts={userFonts} onUploadFont={onUploadFont} />
         <PToggle label="Big words in CAPITALS" checked={s.bigCaps} onChange={(v) => set({ bigCaps: v })} />
-        <p className={panelHint}>Every other (default): every 2nd line comes in as big words, one huge word at a time, however long the line is. Big words always fit the frame width; Big width 100 % = the font's own best width.</p>
+        <p className={panelHint}>Every other (default): every 2nd line comes in as big words, one huge word at a time, however long the line is. A lyric line longer than "Most words on a normal line" (4) shows its first words as a normal line and the rest as big words, then the next line starts normal again. Big words always fit the frame width; Big width 100 % = the font's own best width.</p>
+      </PSection>
+
+      <PSection group="effects" title="First-word stretch" order={21} testId="op2-stretch">
+        <PToggle label="Stretch the first word of each line" checked={s.stretchOn} onChange={(v) => set({ stretchOn: v })}>
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Stretch intensity" value={s.stretchIntensity} min={0} max={200} unit="%" onChange={(v) => set({ stretchIntensity: v })} />
+            <PSlider label="Stretch length" value={s.stretchFrames} min={1} max={8} unit={s.stretchFrames === 1 ? ' frame' : ' frames'} onChange={(v) => set({ stretchFrames: v })} />
+          </div>
+          <PToggle label="Also on the first big word" checked={s.stretchBig} onChange={(v) => set({ stretchBig: v })} />
+          <p className={panelHint}>The first word of every normal line comes in stretched tall for a split second, then snaps back. 100 % = the reference (5.3x as tall, 1.8x as wide, 2 frames); 0 % = off.</p>
+        </PToggle>
       </PSection>
 
       <PSection group="effects" title="Word fill-in" order={22} testId="op2-fill">
         <PToggle label="Big word fills in as it is sung" checked={s.fillOn} onChange={(v) => set({ fillOn: v })}>
-          <span className="text-[11px] text-[var(--text-muted)]">Fill style</span>
-          <PSeg<OpFillStyle>
-            label="Fill style"
-            value={s.fillStyle}
+          <PSeg<OpFillMode>
+            label="Fill moves"
+            value={s.fillMode}
             options={[
-              ['v1', 'v1 · stays filled'],
-              ['v2', 'v2 · syllable only'],
+              ['syllable', 'By syllable'],
+              ['smooth', 'Smooth sweep'],
             ]}
-            onChange={(v) => set({ fillStyle: v })}
+            onChange={(v) => set({ fillMode: v })}
           />
-          {s.fillStyle === 'v1' && (
-            <PSeg<OpFillMode>
-              label="Fill moves"
-              value={s.fillMode}
-              options={[
-                ['syllable', 'By syllable'],
-                ['smooth', 'Smooth sweep'],
-              ]}
-              onChange={(v) => set({ fillMode: v })}
-            />
-          )}
           <span className="text-[11px] text-[var(--text-muted)]">Not sung yet</span>
           <PSeg<OpUnfilled>
             label="Not sung yet"
@@ -218,9 +218,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             </>
           )}
           <p className={panelHint}>
-            {s.fillStyle === 'v2'
-              ? 'v2: only the syllable being sung is filled. While "SHADOW" is sung, "SHA" is filled, then "DOW" is filled and "SHA" goes back to an outline (or dim); once the word is sung it is all outline.'
-              : 'v1 (default): while "SHADOW" is sung, "SHA" is filled first and "DOW" fills as it is sung; what is sung stays filled, the rest waits as an outline (or dim).'}
+            Only words that come in by syllables (syllable reveal or a word finisher) fill in: "CXN" fills, then "CXNNI", then the whole word, and it stays filled until the line ends. Plain one-step words just appear filled.
           </p>
         </PToggle>
       </PSection>
@@ -320,25 +318,54 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       <PSection group="watermark" testId="op2-watermark">
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="ourplaylist v2 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
-        <span className="text-[11px] text-[var(--text-muted)]">Where it sits (never on the lyrics; "Around" picks a different tidy spot for each line)</span>
-        <PSeg<Op2WmPlace>
-          label="Watermark place"
-          value={s.wmPlace}
+        <PSeg<Op2WmMode>
+          label="Watermark style"
+          value={s.wmMode}
           options={[
-            ['jump', 'Jumps'],
-            ['right', 'End'],
-            ['centre', 'Centre'],
-            ['left', 'Start'],
-            ['around', 'Around'],
+            ['v1', 'Watermark v1'],
+            ['v2', 'Watermark v2'],
           ]}
-          onChange={(v) => set({ wmPlace: v })}
+          onChange={(v) => set({ wmMode: v })}
         />
-        <div className="grid grid-cols-2 gap-3">
-          <PSlider label="On every Nth line" value={s.wmEvery} min={0} max={8} onChange={(v) => set({ wmEvery: v })} />
-          <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
-        </div>
-        <PToggle label='Dashes around it ("- handle -")' checked={s.wmDashes} onChange={(v) => set({ wmDashes: v })} />
-        <p className={panelHint}>Shows under a finished normal line. "Jumps" = the reference: under the end of the line on the dark colour, further in on the light one. 0 = never.</p>
+        {s.wmMode === 'v2' ? (
+          <>
+            <PSeg<'1' | '2' | '3' | '4'>
+              label="Watermark v2 on"
+              value={String(s.wmBigEvery) as '1' | '2' | '3' | '4'}
+              options={[
+                ['1', 'Every big word'],
+                ['2', 'Every 2'],
+                ['3', 'Every 3'],
+                ['4', 'Every 4'],
+              ]}
+              onChange={(v) => set({ wmBigEvery: Number(v) })}
+            />
+            <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
+            <p className={panelHint}>Watermark v2: the handle sits over a finished big word on a band of the background colour, in the text colour (the reference). Every 4 = the default.</p>
+          </>
+        ) : (
+          <>
+            <span className="text-[11px] text-[var(--text-muted)]">Where it sits (never on the lyrics; "Around" picks a different tidy spot for each line)</span>
+            <PSeg<Op2WmPlace>
+              label="Watermark place"
+              value={s.wmPlace}
+              options={[
+                ['jump', 'Jumps'],
+                ['right', 'End'],
+                ['centre', 'Centre'],
+                ['left', 'Start'],
+                ['around', 'Around'],
+              ]}
+              onChange={(v) => set({ wmPlace: v })}
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <PSlider label="On every Nth line" value={s.wmEvery} min={0} max={8} onChange={(v) => set({ wmEvery: v })} />
+              <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
+            </div>
+            <PToggle label='Dashes around it ("- handle -")' checked={s.wmDashes} onChange={(v) => set({ wmDashes: v })} />
+            <p className={panelHint}>Shows under a finished normal line. "Jumps" = the reference: under the end of the line on the dark colour, further in on the light one. 0 = never.</p>
+          </>
+        )}
         </PToggle>
       </PSection>
     </div>

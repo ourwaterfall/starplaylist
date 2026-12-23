@@ -308,6 +308,7 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   fillOn: boolean;
   fillMode: OpFillMode;
   /** v1: what is sung stays filled (cumulative). v2: only the syllable being sung is filled; sung and future parts are unfilled. */
+  /** No longer read since v13 (2026-12-23): the fill follows the reveal steps and never un-fills (op2FillProgress). Kept so old saves round-trip. */
   fillStyle: OpFillStyle;
   fillUnfilled: OpUnfilled;
   fillColorMode: OpColorMode;
@@ -383,10 +384,30 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   wmDashes: boolean;
   wmPlace: Op2WmPlace;
   wmSize: number;
+  /**
+   * v13: 'v1' = the handle tucked under every Nth finished normal line (jumps with the colour);
+   * 'v2' = the handle laid OVER a big word on a knock-out band (reference 1000033386 "CXNNIBAL").
+   */
+  wmMode: Op2WmMode;
+  /** v13, Watermark v2: on every Nth big word (1-4). */
+  wmBigEvery: number;
+  /** v13: most words on a normal line (1-6, reference 4); the rest of that lyric line goes big. */
+  normalMaxWords: number;
+  /** v13: the first word of each normal line comes in stretched (reference 1000033386). */
+  stretchOn: boolean;
+  /** v13: stretch amount, % of the reference (0 = off; 100 = 5.28x tall, 1.83x wide). */
+  stretchIntensity: number;
+  /** v13: how many frames (at 30 fps) the stretch holds before it snaps back (reference 2). */
+  stretchFrames: number;
+  /** v13: also stretch the first big word of each big screen (the reference does it on most). */
+  stretchBig: boolean;
   seed: number;
 }
 
-export const OP2_VERSION = 12;
+export type Op2WmMode = 'v1' | 'v2';
+export const OP2_WM_MODES: readonly Op2WmMode[] = ['v1', 'v2'];
+
+export const OP2_VERSION = 13;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -456,6 +477,15 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   wmDashes: true,
   wmPlace: 'jump',
   wmSize: 100,
+  wmMode: 'v1',
+  // reference 1000033386: the handle on 1 of 9 big words in 20 s (the 5th), so not every word: the
+  // sparsest choice of the selector
+  wmBigEvery: 4,
+  normalMaxWords: 4,
+  stretchOn: true,
+  stretchIntensity: 100,
+  stretchFrames: 2,
+  stretchBig: false,
   seed: 7,
   ...OP_DECO_DEFAULTS,
   // v3: slow, mirrored side symbols (the left one turns right, the right one turns left)
@@ -639,6 +669,12 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
     r.decoGlow = 0;
     r.symbolGlow = 0;
   }
+  if (v < 13) {
+    // v13 (2026-12-23, the user's asks from reference 1000033386): Watermark v2 (handle over a big
+    // word), the first-word stretch, at most 4 words on a normal line (the rest goes big). Old saves
+    // keep Watermark v1 (the placement they had); the new keys take their defaults.
+    if (r.wmMode === undefined) r.wmMode = 'v1';
+  }
   r.v = OP2_VERSION;
   return r;
 }
@@ -728,6 +764,13 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     wmDashes: bool(r.wmDashes, D.wmDashes),
     wmPlace: pick(r.wmPlace, OP2_WM_PLACES, D.wmPlace),
     wmSize: num(r.wmSize, 40, 250, D.wmSize),
+    wmMode: pick(r.wmMode, OP2_WM_MODES, D.wmMode),
+    wmBigEvery: Math.round(num(r.wmBigEvery, 1, 4, D.wmBigEvery)),
+    normalMaxWords: Math.round(num(r.normalMaxWords, 1, 6, D.normalMaxWords)),
+    stretchOn: bool(r.stretchOn, D.stretchOn),
+    stretchIntensity: num(r.stretchIntensity, 0, 200, D.stretchIntensity),
+    stretchFrames: Math.round(num(r.stretchFrames, 1, 8, D.stretchFrames)),
+    stretchBig: bool(r.stretchBig, D.stretchBig),
     seed: Math.round(num(r.seed, 0, 99999, D.seed)),
     ...sanitizeDeco(r, D),
   };
@@ -893,6 +936,8 @@ export interface Op2Line {
   wordTimes: Array<{ start: number; end: number; sungEnd: number }>;
   /** Reveal steps of all earlier lines (counts words for the corner decorations' "every word" swap). */
   stepBase: number;
+  /** v13: big words on all earlier screens (Watermark v2 every-N count). */
+  bigWordBase: number;
   steps: Op2Step[];
   start: number;
   /** When the line leaves the screen. */
@@ -989,41 +1034,79 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   // a big one (the user: "normal words and normal words then big words"). Lines with no words are
   // never drawn and never take a turn; an instrumental gap does not reset the count.
   let screen = -1;
+  let prevStepT = -Infinity;
+  let bigWordBase = 0;
+  const maxNormal = Math.max(1, Math.min(6, Math.round(s.normalMaxWords ?? 6)));
   src.forEach((l) => {
-    const words = cleanWords(l);
-    if (!words.length) return;
-    const idx = out.length;
-    screen++;
-    const big = op2IsBig(s.bigRule, screen, words.length, s.bigMaxWords, s.bigEvery);
-    const steps: Op2Step[] = [];
+    const all = cleanWords(l);
+    if (!all.length) return;
     if (fin.mode === 'line-end' && fin.sym) {
-      const lw = words[words.length - 1];
+      const lw = all[all.length - 1];
       lw.text = (lw.text.replace(/[,.;:]+$/, '') || lw.text) + fin.sym;
     }
-    const typing = fin.mode === 'typing' && Boolean(fin.sym);
-    words.forEach((w, k) => steps.push(...op2WordSteps(w.text, w.start, w.end, typing ? 'syllable' : s.reveal, k, typing ? fin.sym : '', typing && fin.keepMark)));
-    // reveal steps in word order, never earlier than the step before: a word whose time is out of
-    // order never shows up before (or pulls in) the words sung ahead of it
-    for (let k = 1; k < steps.length; k++) if (steps[k].t < steps[k - 1].t) steps[k].t = steps[k - 1].t;
-    const lastEnd = Math.max(words[words.length - 1].end, l.end ?? 0);
-    let wm = false;
-    if (!big) {
-      normalCount++;
-      wm = s.wmEvery > 0 && normalCount % s.wmEvery === 0;
+    // v13 (2026-12-23, the user): a normal screen shows at most `normalMaxWords` words (4); the
+    // rest of that lyric line goes to a big screen (one huge word at a time), then the next lyric
+    // line opens the next normal screen. Lines that fit keep the normal / BIG alternation.
+    screen++;
+    const chunks: Array<{ words: typeof all; big: boolean }> = [];
+    if (op2IsBig(s.bigRule, screen, all.length, s.bigMaxWords, s.bigEvery) || all.length <= maxNormal) {
+      chunks.push({ words: all, big: op2IsBig(s.bigRule, screen, all.length, s.bigMaxWords, s.bigEvery) });
+    } else if (s.bigRule === 'none') {
+      for (let i = 0; i < all.length; i += maxNormal) chunks.push({ words: all.slice(i, i + maxNormal), big: false });
+    } else {
+      chunks.push({ words: all.slice(0, maxNormal), big: false });
+      chunks.push({ words: all.slice(maxNormal), big: true });
+      // the overflow took the big turn: the next screen is a normal one
+      if (s.bigRule === 'alternate') {
+        const n = Math.max(2, Math.round(s.bigEvery) || 2);
+        screen = Math.floor(screen / n) * n + n - 1;
+      }
     }
-    out.push({
-      index: idx,
-      big,
-      words: words.map((w) => w.text),
-      wordTimes: words.map((w) => ({ start: w.start, end: w.end, sungEnd: w.sungEnd ?? w.end })),
-      stepBase,
-      steps,
-      start: steps[0].t,
-      end: lastEnd + s.holdSec,
-      doneAt: steps[steps.length - 1].t,
-      wm,
+    chunks.forEach((c, ci) => {
+      const words = c.words;
+      const big = c.big;
+      const idx = out.length;
+      const steps: Op2Step[] = [];
+      const typing = fin.mode === 'typing' && Boolean(fin.sym);
+      // syllable steps are timed by the voice (the sung end), not by the display hold that keeps a
+      // word up until the next one (a held word would otherwise sit on its first syllable for seconds)
+      words.forEach((w, k) => steps.push(...op2WordSteps(w.text, w.start, w.sungEnd ?? w.end, typing ? 'syllable' : s.reveal, k, typing ? fin.sym : '', typing && fin.keepMark)));
+      // reveal steps in word order, never earlier than the step before: a word whose time is out of
+      // order never shows up before (or pulls in) the words sung ahead of it
+      for (let k = 1; k < steps.length; k++) if (steps[k].t < steps[k - 1].t) steps[k].t = steps[k - 1].t;
+      if (s.flipOnWords) {
+        // every reveal step swaps the colours (2026-12-23 fix): steps that land almost together (two
+        // words sung at once, a word finisher syllable right on the next word, a line right after
+        // the last one) are spread to OP2_MIN_REVEAL_GAP so each one gets its own swap on screen,
+        // its text and its colours changing on the same frame
+        for (let k = 0; k < steps.length; k++) {
+          const floor = (k ? steps[k - 1].t : prevStepT) + OP2_MIN_REVEAL_GAP;
+          if (steps[k].t < floor) steps[k].t = floor;
+        }
+        prevStepT = steps[steps.length - 1].t;
+      }
+      const lastEnd = ci === chunks.length - 1 ? Math.max(words[words.length - 1].end, l.end ?? 0) : words[words.length - 1].end;
+      let wm = false;
+      if (!big) {
+        normalCount++;
+        wm = s.wmEvery > 0 && normalCount % s.wmEvery === 0;
+      }
+      out.push({
+        index: idx,
+        big,
+        words: words.map((w) => w.text),
+        wordTimes: words.map((w) => ({ start: w.start, end: w.end, sungEnd: w.sungEnd ?? w.end })),
+        stepBase,
+        bigWordBase,
+        steps,
+        start: steps[0].t,
+        end: lastEnd + s.holdSec,
+        doneAt: steps[steps.length - 1].t,
+        wm,
+      });
+      stepBase += words.length;
+      if (big) bigWordBase += words.length;
     });
-    stepBase += words.length;
   });
   // a line leaves when the next one starts
   for (let i = 0; i + 1 < out.length; i++) out[i].end = Math.min(out[i].end, out[i + 1].start);
@@ -1038,8 +1121,13 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
     let last = -Infinity;
     for (let k = 0; k < times.length; k++) {
       const t = times[k];
-      // v11: never two swaps closer than OP2_MIN_SWAP_GAP (no more than 3 swap-and-back a second)
-      if (t - last < OP2_MIN_SWAP_GAP || t - lastAll < OP2_MIN_SWAP_GAP) continue;
+      // v11: once-per-screen swaps never closer than OP2_MIN_SWAP_GAP (no more than 3 swap-and-back
+      // a second). With "Swap colours on every word / syllable" EVERY reveal step swaps: each word,
+      // each syllable, each word finisher step ("per-" -> "perfect-" -> "perfection") and each big
+      // word (before 2026-12-23 steps under 1/6 s apart were dropped, so the finisher's quick
+      // syllable steps changed the text without inverting the colours, symbol and watermark). The
+      // steps are already at least OP2_MIN_REVEAL_GAP apart (above).
+      if (!s.flipOnWords && (t - last < OP2_MIN_SWAP_GAP || t - lastAll < OP2_MIN_SWAP_GAP)) continue;
       // idle swaps in the gap before this step
       if (s.idleFlipSec > 0 && Number.isFinite(last)) {
         for (let x = last + s.idleFlipSec; x < t - s.idleFlipSec * 0.6; x += s.idleFlipSec) flips.push(x);
@@ -1081,6 +1169,11 @@ export function op2FlashTimes(lines: Op2Line[], where: Op2BlackWhere): number[] 
 export const OP2_MIN_SWAP_GAP = 1 / 6;
 /** v11: shortest beat-swap interval, s (a swap and its swap back take 2 of them: <= 1.5 Hz). */
 export const OP2_MIN_IDLE_FLIP = 1 / 3;
+/**
+ * Shortest time between two reveal steps when every step swaps the colours, s (~2.7 frames at 30
+ * fps, the same as OP2_MIN_STEP): each step, and so each swap, stays on screen for 2+ frames.
+ */
+export const OP2_MIN_REVEAL_GAP = 0.09;
 
 /** Share of each strobe cycle that is dark (a square wave: half dark, half light). */
 export const OP2_STROBE_DUTY = 0.5;
@@ -1454,4 +1547,107 @@ export function op2Hash(seed: number, a: number, b = 0): number {
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   h ^= h >>> 16;
   return ((h >>> 0) % 100000) / 100000;
+}
+
+// ---- v13: first-word stretch and Watermark v2 (reference 1000033386, 1280x720 @ 30 fps) ------------
+
+/**
+ * Measured on reference 1000033386: the first word of each line ("i", frames 133-134 and 354-355)
+ * comes in 5.28x as tall and 1.83x as wide as it then sits (bbox 22x391 px vs 12x74 px), scaled
+ * about the word's centre and the line's cap middle (the frame centre; fitted anchor y 357-358 of
+ * 720), held for exactly 2 frames with no easing, then cut to normal on the 3rd frame. The big
+ * screens' first word does the same (CXN at frames 271-272 / 299-300 / 492-493: 2.32x wide, taller
+ * than the frame).
+ */
+export const OP2_STRETCH_REF = { sy: 5.28, sx: 1.83, frames: 2, fps: 30, bigSx: 2.32 } as const;
+
+/** Stretch factors at `t` for a line that started at `start` ([1, 1] = none). */
+export function op2StretchAt(
+  s: Pick<Ourplaylist2Settings, 'stretchOn' | 'stretchIntensity' | 'stretchFrames'>,
+  start: number,
+  t: number
+): { sx: number; sy: number } {
+  const k = s.stretchOn ? Math.max(0, s.stretchIntensity) / 100 : 0;
+  const dt = t - start;
+  if (k <= 0 || dt < -1e-6 || dt >= s.stretchFrames / OP2_STRETCH_REF.fps - 1e-6) return { sx: 1, sy: 1 };
+  return { sx: 1 + (OP2_STRETCH_REF.sx - 1) * k, sy: 1 + (OP2_STRETCH_REF.sy - 1) * k };
+}
+
+/**
+ * Watermark v2, measured on reference 1000033386 (frames 511-519, "CXNNIBAL" with "@willlyricsss"):
+ *  - the handle in a bold grotesk (Arial / Helvetica Bold like), in the TEXT colour, laid over the
+ *    big word on a band in the BACKGROUND colour that cuts through the big letters;
+ *  - handle cap (ascender) height 65 px = 0.171 of the big word's cap (380 px); x-height 0.74 of it;
+ *  - baseline at 0.548 of the big word's cap height down from its top (y 397 in 189-568);
+ *  - band from 1.43 caps above the baseline to 0.62 below (y 304-437), ~0.1 cap past the text at
+ *    each end (x 209-712 around the handle at 210-700);
+ *  - the handle's centre 0.16 of the word's width left of the word's centre (x 455 vs 639);
+ *  - shown with the big word's COMPLETE step (not its syllable steps) until the next word.
+ */
+export const OP2_WM2 = { cap: 0.171, baseline: 0.548, bandUp: 1.43, bandDown: 0.62, padX: 0.1, shift: -0.16 } as const;
+
+/** Is Watermark v2 on big word `globalBigIndex` (0-based count of big words so far)? */
+export function op2Wm2On(globalBigIndex: number, every: number): boolean {
+  const n = Math.max(1, Math.min(4, Math.round(every) || 1));
+  return globalBigIndex % n === n - 1;
+}
+
+/** Whether `line`'s current step at `t` is the complete step of the word shown (Watermark v2 timing). */
+export function op2WordComplete(line: Op2Line, t: number): boolean {
+  let k = -1;
+  for (let i = 0; i < line.steps.length; i++) if (line.steps[i].t <= t) k = i;
+  if (k < 0) return false;
+  const w = line.steps[k].w;
+  return k === line.steps.length - 1 || line.steps[k + 1].w !== w;
+}
+
+/**
+ * Where Watermark v2 sits over a big word of box `word` (x0..x1, cap top..baseline): the handle's
+ * left / baseline and the knock-out band, kept inside the frame width.
+ */
+export function op2Wm2Layout(word: { x0: number; x1: number; top: number; baseline: number }, handleW: number, handleCap: number, W: number) {
+  const capH = word.baseline - word.top;
+  const cx = (word.x0 + word.x1) / 2 + OP2_WM2.shift * (word.x1 - word.x0);
+  const pad = OP2_WM2.padX * handleCap;
+  let x = cx - handleW / 2;
+  x = Math.max(pad, Math.min(W - pad - handleW, x));
+  const y = word.top + OP2_WM2.baseline * capH;
+  return { x, y, band: { x0: x - pad, x1: x + handleW + pad, y0: y - OP2_WM2.bandUp * handleCap, y1: y + OP2_WM2.bandDown * handleCap } };
+}
+
+// ---- v13: word fill-in from the reveal steps ---------------------------------------------------------
+
+/**
+ * How much of big word `w` of `line` is filled at `t` (2026-12-23 fix). The fill follows the word's
+ * own reveal steps (its syllable chunks / word finisher steps, the same steps the text and the
+ * colour swaps follow), so:
+ *  - a word with one step (no chunks: a plain word) is simply full from the moment it shows;
+ *  - the filled part only grows: the syllables reached so far ("CXN" -> "CXNNI" -> "CXNNIBAL"),
+ *    with 'smooth' sweeping from one step's syllables to the next one's over the step;
+ *  - from its last step on (and so at the end of the line) the word is full.
+ * `prefix`: the filled leading text (null = the whole word), `next` + `p`: the smooth sweep towards
+ * the next step's text. Before 2026-12-23 the fill ran on the word's sung timing instead (opFillSpan):
+ * with Fill style v2 a word filled only while sung and went back to unfilled after it, one-syllable
+ * words filled whole and then emptied, a word held past its sung end ended the line unfilled, and
+ * the fill was out of step with the reveal steps (which the colour-swap spacing can move).
+ */
+export function op2FillProgress(line: Op2Line, w: number, t: number, mode: 'syllable' | 'smooth' = 'syllable'): { prefix: string | null; next: string | null; p: number } {
+  const full = { prefix: null, next: null, p: 1 };
+  const word = line.words[w] ?? '';
+  const steps = line.steps.filter((x) => x.w === w);
+  if (steps.length <= 1) return t >= (steps[0]?.t ?? -Infinity) ? full : { prefix: '', next: null, p: 0 };
+  let k = -1;
+  for (let i = 0; i < steps.length; i++) if (steps[i].t <= t) k = i;
+  if (k < 0) return { prefix: '', next: null, p: 0 };
+  if (k === steps.length - 1) return full;
+  const common = (part: string) => {
+    let i = 0;
+    while (i < part.length && i < word.length && part[i] === word[i]) i++;
+    return word.slice(0, i);
+  };
+  const cur = common(steps[k].part);
+  if (mode !== 'smooth') return { prefix: cur, next: null, p: 0 };
+  const nxt = k + 1 === steps.length - 1 ? word : common(steps[k + 1].part);
+  const span = Math.max(1e-3, steps[k + 1].t - steps[k].t);
+  return { prefix: cur, next: nxt, p: Math.max(0, Math.min(1, (t - steps[k].t) / span)) };
 }

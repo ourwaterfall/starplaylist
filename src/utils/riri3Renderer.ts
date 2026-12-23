@@ -278,6 +278,27 @@ function layoutFor(ctx: CanvasRenderingContext2D, p: Riri3Phrase, style: LyricSt
   return lay;
 }
 
+/**
+ * The finisher step a word draws at `t` when the plan spaced its steps (`steps`: when each of the
+ * schedule's texts shows), through the same case / mask rules as finisherDrawText; null = the word
+ * as laid out.
+ */
+function riri3StepText(raw: string, start: number, end: number, steps: number[], t: number, style: LyricStyleConfig, sym: string): string | null {
+  const fin = wordFinisherSettings(style);
+  const sched = typingSchedule(raw, start, end, sym, fin.keepMark);
+  if (!sched || sched.texts.length !== steps.length) return null;
+  let i = -1;
+  for (let k = 0; k < steps.length; k++) if (t >= steps[k]) i = k;
+  if (i < 0) return null;
+  const at = steps[i] + 1e-9;
+  const timed = (r: string, a: number, b: number, tt: number) => {
+    void r; void a; void b; void tt;
+    if (i === sched.texts.length - 1 && !fin.keepMark) return null;
+    return sched.texts[i];
+  };
+  return finisherDrawText(timed, raw, start, end, at, (r) => wordText(r, style), sym);
+}
+
 /** What each word draws: the laid-out text, or the word finisher's step ("per-") in its slot. */
 function drawnTexts(lay: Layout, p: Riri3Phrase, count: number, t: number, style: LyricStyleConfig, fin: TypingFinisher | null): string[] {
   if (!fin) return lay.texts;
@@ -285,7 +306,7 @@ function drawnTexts(lay: Layout, p: Riri3Phrase, count: number, t: number, style
   let out: string[] | null = null;
   for (let i = 0; i < Math.min(count, p.words.length); i++) {
     const w = p.words[i];
-    const shown = finisherDrawText(fin, w.text, w.start, w.end ?? Number.NaN, t, (r) => wordText(r, style), sym);
+    const shown = w.steps ? riri3StepText(w.text, w.start, w.end ?? Number.NaN, w.steps, t, style, sym) : finisherDrawText(fin, w.text, w.start, w.end ?? Number.NaN, t, (r) => wordText(r, style), sym);
     if (shown == null) continue;
     if (!out) out = lay.texts.slice();
     out[i] = shown;
