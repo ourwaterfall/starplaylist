@@ -133,8 +133,8 @@ replace a font a video style asks for.
 
 ## vibey v1 also uses
 
-- Bebas Neue (`BebasNeue-Regular.woff2`, already bundled) for the giant words, squeezed to 47 %
-  width by default to match the reference's proportions.
+- Bebas Neue (`BebasNeue-Regular.woff2`, already bundled) for the giant words, squeezed to 50 %
+  width by default (the reference letters measure ~47 %; Big word width setting).
 - Italianno (`Italianno-Regular.woff2`, already bundled) as the default script face.
 - League Gothic (88 % width) for stacks and single words, Onest 700 for typed lines and Liberation
   Sans Bold (slanted) for italic lines, all already bundled.
