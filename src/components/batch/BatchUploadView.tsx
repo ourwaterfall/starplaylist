@@ -314,7 +314,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
                 }}
                 className="mt-1 w-full h-10 sm:h-9 px-2 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
               >
-                {(['fastest', 'powerful'] as SyncEffort[]).map((e) => (
+                {(['fastest', 'powerful', 'max'] as SyncEffort[]).map((e) => (
                   <option key={e} value={e}>
                     {SYNC_EFFORT_LABELS[e].title} ({SYNC_EFFORT_LABELS[e].sub})
                   </option>
@@ -496,7 +496,8 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
             >
               <option value="">Effort…</option>
               <option value="fastest">Fastest</option>
-              <option value="powerful">Most powerful</option>
+              <option value="powerful">Powerful</option>
+              <option value="max">Ultra Max</option>
             </select>
             <IconBtn label="Clear selection" onClick={() => setSelected(new Set())}>
               <X className="w-4 h-4" />
@@ -718,7 +719,7 @@ const ItemOptions: React.FC<{ item: BatchItem }> = ({ item: it }) => {
       <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
         Effort
         <div role="radiogroup" aria-label="Sync effort" className="inline-flex p-0.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)]">
-          {(['fastest', 'powerful'] as SyncEffort[]).map((e) => (
+          {(['fastest', 'powerful', 'max'] as SyncEffort[]).map((e) => (
             <button
               key={e}
               type="button"

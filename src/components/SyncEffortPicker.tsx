@@ -1,9 +1,9 @@
 import React from 'react';
-import { Gauge, Zap } from 'lucide-react';
-import { estimateSyncSeconds, formatApproxDuration, powerfulExtraSeconds, SYNC_EFFORT_LABELS, type SyncEffort } from '../utils/syncSettings';
+import { Crown, Gauge, Zap } from 'lucide-react';
+import { estimateSyncSeconds, formatApproxDuration, maxExtraSeconds, powerfulExtraSeconds, SYNC_EFFORT_LABELS, type SyncEffort } from '../utils/syncSettings';
 
 /**
- * The two-way sync effort choice (Dec 2026): "Fastest (normal effort)" or "Most powerful (3x
+ * The sync effort choice (Dec 2026): "Fastest (normal effort)", "Powerful (3x effort)" or "Ultra Max (10x effort)"; was "Most powerful (3x
  * effort)". Shown when audio is imported and in the sync settings; the choice is remembered on
  * this device. `durationSec` (when known) turns the estimate into real numbers for this clip.
  */
@@ -27,13 +27,20 @@ export const SyncEffortPicker: React.FC<{
       icon: <Gauge className="w-4 h-4" />,
       hint: extra !== null ? `Every model + deep sync · ${formatApproxDuration(extra)} more` : 'Every model + deep sync · about 3x as long',
     },
+    {
+      id: 'max',
+      icon: <Crown className="w-4 h-4" />,
+      hint: known
+        ? `Double song check, close-up on every line, 2 deep-sync rounds · ${formatApproxDuration(maxExtraSeconds(durationSec))} more`
+        : 'Double song check, close-up on every line, 2 deep-sync rounds · about 10x as long',
+    },
   ];
   return (
     <div>
       <div className="text-xs font-medium text-[var(--text-secondary)] mb-1.5" id="sync-effort-label">
         {label}
       </div>
-      <div role="radiogroup" aria-labelledby="sync-effort-label" className="grid grid-cols-2 gap-2">
+      <div role="radiogroup" aria-labelledby="sync-effort-label" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         {opts.map((o) => {
           const on = value === o.id;
           const L = SYNC_EFFORT_LABELS[o.id];

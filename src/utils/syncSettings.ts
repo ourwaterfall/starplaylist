@@ -15,12 +15,26 @@ export type SyncQuality = 'fast' | 'precise';
  *    button (every timing model on the mix and the vocal-focus copy, the official lyrics as a lyric
  *    check, per-word vote, weak-word onset snap). About 3x the work.
  */
-export type SyncEffort = 'fastest' | 'powerful';
-export const SYNC_EFFORTS: readonly SyncEffort[] = ['fastest', 'powerful'];
+/*
+ *  - 'max' (Ultra Max, 2026-12-23, the user: "the strongest mode ... 10x effort ... takes its full
+ *    time to get everything perfect: the song name, artist, lyrics, timing, syncing, words"):
+ *    a longer listen to identify the song plus a second identification on another part when the
+ *    first is unsure; the full transcription of every part (never the instant shortcut); up to 8
+ *    gap repairs; deep sync WITH the close-up pass on every line; then a second deep-sync round on
+ *    its own result, kept only when it is at least as good. 'powerful' is unchanged (renamed
+ *    "Powerful").
+ */
+export type SyncEffort = 'fastest' | 'powerful' | 'max';
+export const SYNC_EFFORTS: readonly SyncEffort[] = ['fastest', 'powerful', 'max'];
 export const SYNC_EFFORT_LABELS: Record<SyncEffort, { title: string; sub: string }> = {
   fastest: { title: 'Fastest', sub: 'normal effort' },
-  powerful: { title: 'Most powerful', sub: '3x effort' },
+  powerful: { title: 'Powerful', sub: '3x effort' },
+  max: { title: 'Ultra Max', sub: '10x effort' },
 };
+/** Ultra Max: how much more work than the normal sync. */
+export const SYNC_MAX_FACTOR = 10;
+/** Deep sync runs after the normal sync (Powerful and Ultra Max). */
+export const effortRunsDeepSync = (e: SyncEffort): boolean => e !== 'fastest';
 /** How much more work the powerful mode does than the normal sync. */
 export const SYNC_POWERFUL_FACTOR = 3;
 
@@ -85,12 +99,12 @@ function effortFields(r: Partial<SyncSettings>): Pick<SyncSettings, 'syncEffort'
     : r.deepSyncOnImport === false
       ? 'fastest'
       : DEFAULT_SYNC_SETTINGS.syncEffort;
-  return { syncEffort: effort, deepSyncOnImport: effort === 'powerful' };
+  return { syncEffort: effort, deepSyncOnImport: effortRunsDeepSync(effort) };
 }
 
 /** A settings patch that sets the effort (keeps the legacy flag in step). */
 export function syncEffortPatch(effort: SyncEffort): Pick<SyncSettings, 'syncEffort' | 'deepSyncOnImport'> {
-  return { syncEffort: effort, deepSyncOnImport: effort === 'powerful' };
+  return { syncEffort: effort, deepSyncOnImport: effortRunsDeepSync(effort) };
 }
 
 /**
@@ -102,10 +116,15 @@ export function syncEffortPatch(effort: SyncEffort): Pick<SyncSettings, 'syncEff
 export function estimateSyncSeconds(durationSec: number, effort: SyncEffort): number {
   const d = Number.isFinite(durationSec) && durationSec > 0 ? Math.min(durationSec, 60 * 60) : 180;
   const normal = 15 + d * 0.35;
-  return Math.round(effort === 'powerful' ? normal * SYNC_POWERFUL_FACTOR : normal);
+  return Math.round(effort === 'max' ? normal * SYNC_MAX_FACTOR : effort === 'powerful' ? normal * SYNC_POWERFUL_FACTOR : normal);
 }
 
-/** Extra time 'Most powerful' adds over 'Fastest' for this clip (s). */
+/** Extra time Ultra Max adds over Fastest for this clip (s). */
+export function maxExtraSeconds(durationSec: number): number {
+  return estimateSyncSeconds(durationSec, 'max') - estimateSyncSeconds(durationSec, 'fastest');
+}
+
+/** Extra time 'Powerful' adds over 'Fastest' for this clip (s). */
 export function powerfulExtraSeconds(durationSec: number): number {
   return estimateSyncSeconds(durationSec, 'powerful') - estimateSyncSeconds(durationSec, 'fastest');
 }

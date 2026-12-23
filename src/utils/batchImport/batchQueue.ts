@@ -103,7 +103,7 @@ interface Active {
  * (and the songs queued behind it) forever.
  */
 export const STALL_MS = 6 * 60_000;
-export const MAX_TRY_MS: Record<'fastest' | 'powerful', number> = { fastest: 25 * 60_000, powerful: 40 * 60_000 };
+export const MAX_TRY_MS: Record<'fastest' | 'powerful' | 'max', number> = { fastest: 25 * 60_000, powerful: 40 * 60_000, max: 80 * 60_000 };
 const WATCH_EVERY_MS = 15_000;
 
 let idSeq = 0;
@@ -377,7 +377,7 @@ export class BatchQueue {
     const current = () => this.active.get(item.id)?.token === token;
     const startedAt = this.now();
     let lastReport = startedAt;
-    const cap = item.options.syncEffort === 'powerful' ? MAX_TRY_MS.powerful : MAX_TRY_MS.fastest;
+    const cap = MAX_TRY_MS[item.options.syncEffort] ?? MAX_TRY_MS.fastest;
     const watch = () => {
       const a = this.active.get(item.id);
       if (!a || a.token !== token) return;

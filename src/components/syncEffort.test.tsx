@@ -64,11 +64,25 @@ test('time estimate: Most powerful is about 3x the normal sync, extra time grows
 test('picker: "Fastest (normal effort)" and "Most powerful (3x effort)", the chosen one checked, extra time shown', () => {
   const html = renderToStaticMarkup(<SyncEffortPicker value="powerful" onChange={() => undefined} durationSec={180} />);
   assert.ok(html.includes('Fastest') && html.includes('(normal effort)'));
-  assert.ok(html.includes('Most powerful') && html.includes('(3x effort)'));
+  assert.ok(html.includes('Powerful') && html.includes('(3x effort)') && html.includes('Ultra Max') && html.includes('(10x effort)'));
   assert.match(html, /role="radio" aria-checked="true"[^>]*data-effort="powerful"/);
   assert.match(html, /role="radio" aria-checked="false"[^>]*data-effort="fastest"/);
   assert.ok(html.includes(`${formatApproxDuration(powerfulExtraSeconds(180))} more`), 'extra time for this clip');
   const unknown = renderToStaticMarkup(<SyncEffortPicker value="fastest" onChange={() => undefined} />);
   assert.ok(unknown.includes('about 3x as long'));
   assert.match(unknown, /aria-checked="true"[^>]*data-effort="fastest"/);
+});
+
+test('Ultra Max: a third effort, about 10x the normal sync, runs deep sync, and old saves keep their choice', async () => {
+  const m = await import('../utils/syncSettings');
+  assert.deepEqual([...m.SYNC_EFFORTS], ['fastest', 'powerful', 'max']);
+  assert.equal(m.SYNC_EFFORT_LABELS.powerful.title, 'Powerful');
+  assert.equal(m.SYNC_EFFORT_LABELS.max.title, 'Ultra Max');
+  assert.equal(m.estimateSyncSeconds(180, 'max'), Math.round((15 + 180 * 0.35) * 10));
+  assert.ok(m.estimateSyncSeconds(180, 'max') > m.estimateSyncSeconds(180, 'powerful'));
+  assert.deepEqual(m.syncEffortPatch('max'), { syncEffort: 'max', deepSyncOnImport: true });
+  assert.equal(m.sanitizeSyncSettings({ syncEffort: 'max' }).syncEffort, 'max');
+  assert.equal(m.sanitizeSyncSettings({ syncEffort: 'powerful' }).syncEffort, 'powerful');
+  const q = await import('../utils/batchImport/batchQueue');
+  assert.ok(q.MAX_TRY_MS.max > q.MAX_TRY_MS.powerful);
 });
