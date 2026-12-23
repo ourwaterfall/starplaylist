@@ -353,13 +353,13 @@ const OURPLAYLIST: Record<string, EffectSetting[]> = {
     pct('ourplaylist.flashTracking', 'Big letter spacing', 0, 60),
   ],
   blackFlash: [
-    seg('ourplaylist.blackWhere', 'Where', [
+    seg('ourplaylist.blackWhen', 'When', [
       ['lines', 'Between lines'],
-      ['end', 'At the end'],
-      ['both', 'Both'],
+      ['words', 'Each word'],
+      ['white', 'On white flash'],
     ]),
-    when(sl('ourplaylist.blackMs', 'Length', 17, 500, 'ms'), isNot('ourplaylist.blackWhere', 'end')),
-    when(pct('ourplaylist.blackIntensity', 'Darkness'), isNot('ourplaylist.blackWhere', 'end')),
+    sl('ourplaylist.blackMs', 'Speed (length)', 17, 500, 'ms'),
+    pct('ourplaylist.blackIntensity', 'Intensity'),
   ],
   glow: [sl('ourplaylist.glowRadius', 'Radius', 0, 80), pct('ourplaylist.glowIntensity', 'Intensity'), col('ourplaylist.glowColor', 'Colour')],
   grow: [pct('ourplaylist.lastWordGrow', 'Amount', 1, 100)],
