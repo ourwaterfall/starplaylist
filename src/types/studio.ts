@@ -10,6 +10,7 @@ import type { Thunder2Settings } from '../utils/thunder2Style';
 import type { Riri3Settings } from '../utils/riri3Style';
 import type { Thunder1Settings } from '../utils/thunder1Style';
 import type { VibeyV1Settings } from '../utils/vibeyV1Style';
+import type { RincvzV1Settings } from '../utils/rincvzV1Style';
 export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
@@ -66,7 +67,8 @@ export type LyricAnimationStyle =
   | 'ourplaylist-v2'
   | 'thunderclouds-v2'
   | 'thunderclouds-v1'
-  | 'vibey-v1';
+  | 'vibey-v1'
+  | 'rincvz-v1';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -481,6 +483,8 @@ export interface LyricStyleConfig {
   riri3?: Partial<Riri3Settings>;
   /** vibey v1 settings (nested in ONE field for the Firestore 80-key cap; see vibeyV1Style.ts). */
   vibeyV1?: Partial<VibeyV1Settings>;
+  /** rincvz v1 settings (nested in ONE field for the Firestore 80-key cap; see rincvzV1Style.ts). */
+  rincvzV1?: Partial<RincvzV1Settings>;
   /** Word finisher (nested in one field, see WordFinisherSettings). Missing = off. */
   finisher?: Partial<WordFinisherSettings>;
   /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */

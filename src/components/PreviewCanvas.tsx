@@ -4,6 +4,7 @@ import { onSyllableTimingChange } from '../utils/syllableTiming';
 import React, { useEffect, useRef } from 'react';
 import { ourplaylistFontLoads } from '../utils/ourplaylistShared';
 import { vibeyV1FontLoads } from '../utils/vibeyV1Style';
+import { rincvzV1FontLoads } from '../utils/rincvzV1Style';
 import type { LyricProject } from '../types/studio';
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { computeAdaptivePreviewBudget } from '../utils/playbackClock';
@@ -158,7 +159,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
 
   // ourplaylist v1 / v2: load the chosen big-word face (and the line faces) up front, repaint when in
   // (vibey v1: its big / script / line / stack / fade faces the same way)
-  const ourFontKey = [...ourplaylistFontLoads(project.style), ...vibeyV1FontLoads(project.style)].join('|');
+  const ourFontKey = [...ourplaylistFontLoads(project.style), ...vibeyV1FontLoads(project.style), ...rincvzV1FontLoads(project.style)].join('|');
   useEffect(() => {
     if (!ourFontKey || typeof document === 'undefined' || !document.fonts?.load) return;
     let active = true;

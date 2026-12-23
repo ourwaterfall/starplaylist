@@ -23,6 +23,7 @@ import { thunder1Settings } from './thunder1Style';
 import { thunder2Settings } from './thunder2Style';
 import { riri3Settings } from './riri3Style';
 import { vibeyV1Settings } from './vibeyV1Style';
+import { rincvzV1Settings } from './rincvzV1Style';
 import { ourplaylist2Settings } from './ourplaylist2Style';
 import { ourplaylistSettings } from './ourplaylistStyle';
 import { ririSettings } from './ririStyle';
@@ -44,6 +45,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   thunder2: (s) => thunder2Settings(s) as unknown as Obj,
   riri3: (s) => riri3Settings(s) as unknown as Obj,
   vibeyV1: (s) => vibeyV1Settings(s) as unknown as Obj,
+  rincvzV1: (s) => rincvzV1Settings(s) as unknown as Obj,
   ourplaylist2: (s) => ourplaylist2Settings(s) as unknown as Obj,
   ourplaylist: (s) => ourplaylistSettings(s) as unknown as Obj,
   riri: (s) => ririSettings(s) as unknown as Obj,
@@ -294,6 +296,20 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('watermark', 'Watermark', 'Shows your handle by the words.', 'thunder2.wmShow'),
     toggle('wmOnDark', 'Watermark on flips', 'Also show the handle on the black flips.', 'thunder2.wmOnDark'),
   ],
+  'rincvz-v1': [
+    toggle('flip', 'Colour cut on every syllable', 'Navy and blue-grey swap on every word and syllable.', 'rincvzV1.flip'),
+    toggle('holdFlips', 'Cuts on the beat while a line holds', 'The colours keep swapping on the beat after a line is sung.', 'rincvzV1.holdFlips'),
+    amount('line', 'Typed lines', 'A small bold line typing in syllable by syllable ("No~", "Nobo~").', 'rincvzV1.wLine', 60),
+    amount('ghost', 'Syllable ghost', 'The sung word huge and see-through behind the small line.', 'rincvzV1.wGhost', 45),
+    amount('big', 'Big words', 'Giant condensed capitals, one word at a time, syllable by syllable.', 'rincvzV1.wBig', 55),
+    amount('fill', 'Big word fill-in', 'A giant outlined word, the syllable being sung filled in.', 'rincvzV1.wFill', 45),
+    toggle('tilde', 'Syllable "~"', 'A "~" after a word that is still being sung.', 'rincvzV1.tilde'),
+    amount('distress', 'Distressed letters', 'Pin holes in the letters and specks of dust around them.', 'rincvzV1.distress', 100),
+    amount('scratch', 'Hair scratches', 'Thin film scratches drifting over the frame.', 'rincvzV1.scratch', 100),
+    amount('wobble', 'Wobbly giant letters', 'The giant letters waver slightly, like printed ink.', 'rincvzV1.wobble', 100),
+    amount('glitch', 'Break-up before cuts', 'Now and then the frame before a cut breaks into slices.', 'rincvzV1.glitch', 30),
+    toggle('watermark', 'Watermark', 'Your handle, small, under the end of a finished line.', 'rincvzV1.wmShow'),
+  ],
   'vibey-v1': [
     toggle('flipOnWords', 'Colour swap on words', 'The two colours swap on every word.', 'vibeyV1.flipOnWords'),
     amount('flicker', 'Flicker', 'A faint frame-to-frame brightness flicker.', 'vibeyV1.flicker', 60),
@@ -461,6 +477,7 @@ const KEEP_NESTED: Record<string, string[]> = {
   thunder2: ['wmText', 'clips', 'customFont'],
   riri3: ['wmText', 'bgMediaId', 'bgMediaKind', 'bgMediaName'],
   vibeyV1: ['wmText'],
+  rincvzV1: ['wmText', 'seed'],
   ourplaylist2: ['wmText'],
   ourplaylist: ['clips', 'cutPoints'],
   riri: ['cdImageId'],
@@ -492,6 +509,10 @@ export function resetStyleLook(style: Style): Style {
     }
     if (field === 'riri3' && typeof src.font === 'string' && src.font.startsWith('custom:')) kept.font = src.font;
     if (field === 'vibeyV1' && typeof src.scriptFont === 'string' && src.scriptFont.startsWith('custom:')) kept.scriptFont = src.scriptFont;
+    if (field === 'rincvzV1') {
+      if (typeof src.smallFont === 'string' && src.smallFont.startsWith('custom:')) kept.smallFont = src.smallFont;
+      if (typeof src.bigFont === 'string' && src.bigFont.startsWith('custom:')) kept.bigFont = src.bigFont;
+    }
     if (Object.keys(kept).length === 0) continue;
     out[field] = { ...((out[field] as Obj) ?? {}), ...kept };
   }

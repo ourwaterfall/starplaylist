@@ -16,6 +16,7 @@ import { OURPLAYLIST_DEFAULTS } from '../utils/ourplaylistStyle';
 import { PRIMO_DEFAULTS } from '../utils/primoStyle';
 import { RIRI3_DEFAULTS } from '../utils/riri3Style';
 import { VIBEY_V1_DEFAULTS } from '../utils/vibeyV1Style';
+import { RINCVZ_V1_DEFAULTS } from '../utils/rincvzV1Style';
 import { RIRI_DEFAULTS } from '../utils/ririStyle';
 import { THUNDER1_DEFAULTS } from '../utils/thunder1Style';
 import { THUNDER2_DEFAULTS } from '../utils/thunder2Style';
@@ -41,6 +42,7 @@ const DEFAULTS: Record<string, object> = {
   primo: PRIMO_DEFAULTS,
   riri3: RIRI3_DEFAULTS,
   vibeyV1: VIBEY_V1_DEFAULTS,
+  rincvzV1: RINCVZ_V1_DEFAULTS,
   riri: RIRI_DEFAULTS,
   thunder1: THUNDER1_DEFAULTS,
   thunder2: THUNDER2_DEFAULTS,
@@ -97,7 +99,7 @@ test('the Effects quick-switch card is gone and every style panel is built from 
   const insp = read('src/components/LyricsInspector.tsx');
   assert.ok(!insp.includes('StyleEffectsCard'), 'the simplified Effects card is back in the Style tab');
   assert.ok(/<SettingsHost[\s>]/.test(insp), 'Style tab is not organised in sections');
-  for (const f of ['Kenn', 'Natlus', 'Evx', 'Ourplaylist', 'Ourplaylist2', 'Primo', 'Riri3', 'Thunder1', 'Thunder2', 'VibeyV1']) {
+  for (const f of ['Kenn', 'Natlus', 'Evx', 'Ourplaylist', 'Ourplaylist2', 'Primo', 'Riri3', 'Thunder1', 'Thunder2', 'VibeyV1', 'RincvzV1']) {
     const src = read(`src/components/${f}Panel.tsx`);
     assert.ok(src.includes('<PSection'), `${f}Panel has no sections`);
     assert.ok(!src.includes('className={panelBox}'), `${f}Panel still has an unsectioned box`);
@@ -114,6 +116,7 @@ const INTERFACES: Record<string, [string, string]> = {
   primo: ['src/utils/primoStyle.ts', 'PrimoSettings'],
   riri3: ['src/utils/riri3Style.ts', 'Riri3Settings'],
   vibeyV1: ['src/utils/vibeyV1Style.ts', 'VibeyV1Settings'],
+  rincvzV1: ['src/utils/rincvzV1Style.ts', 'RincvzV1Settings'],
   riri: ['src/types/studio.ts', 'RiriSettings'],
   thunder1: ['src/utils/thunder1Style.ts', 'Thunder1Settings'],
   thunder2: ['src/utils/thunder2Style.ts', 'Thunder2Settings'],
@@ -139,7 +142,7 @@ test('every key of each nested settings interface has a default (so Reset, prese
 
 test('Deep glow (shown for every style) is applied to the self-contained styles too', () => {
   const src = read('src/utils/canvasRenderer.ts');
-  for (const fn of ['renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderPrimoFrame']) {
+  for (const fn of ['renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderRincvzV1Frame', 'renderPrimoFrame']) {
     assert.ok(new RegExp(`drawWithDeepGlow\\(\\(target\\) =>\\s*${fn}\\(\\{\\s*ctx: target`).test(src), `${fn} is drawn without Deep glow`);
   }
   for (const fn of ['renderEvxFrame', 'renderNatlusFrame', 'renderKennFrame']) {
