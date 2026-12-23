@@ -95,6 +95,7 @@ import { presetDefaults } from '../utils/styleSettings';
 import { formatApproxDuration, loadSyncSettings, powerfulExtraSeconds, REVEAL_LEAD_MAX_MS, saveSyncSettings, syncEffortPatch, SYNC_SETTINGS_EVENT, type SyncSettings } from '../utils/syncSettings';
 import { SyncEffortPicker } from './SyncEffortPicker';
 import { PAdvanced, PSection, Reveal, SettingsHost, ToggleSection, WatermarkTextField } from './styleControls';
+import { RaindropsSection } from './RaindropsSection';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
@@ -3715,6 +3716,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               </ToggleSection>
             </PSection>
+
+          {/* Raindrops on glass (every style): over the whole finished frame */}
+          <RaindropsSection style={style} onUpdateStyle={onUpdateStyle} />
 
           {/* Advanced: put the whole look back to the reference (keeps your own text, photos, clips, font) */}
           <PSection group="advanced" title="Reset look" order={90} testId="reset-look" keywords="reset effects defaults reference">

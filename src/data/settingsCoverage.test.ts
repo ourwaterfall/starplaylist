@@ -23,6 +23,7 @@ import { ILHAM_V1_GLOW_DEFAULTS, ILHAM_V2_DEFAULTS, ILHAM_V2_NEW_DEFAULTS, RIRI_
 import { FRACTAL_RIDGES_DEFAULTS } from '../utils/fractalRidges';
 import { DEEP_GLOW_DEFAULTS } from '../utils/deepGlow';
 import { WORD_FINISHER_DEFAULTS } from '../utils/wordFinisher';
+import { RAINDROP_DEFAULTS } from '../utils/raindrops';
 
 const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
 
@@ -47,6 +48,7 @@ const DEFAULTS: Record<string, object> = {
   'ilhamFx.fractal': FRACTAL_RIDGES_DEFAULTS,
   deepGlow: DEEP_GLOW_DEFAULTS,
   finisher: WORD_FINISHER_DEFAULTS,
+  raindrops: RAINDROP_DEFAULTS,
 };
 
 function styleConfigKeys(): Set<string> {
@@ -83,8 +85,9 @@ test('every top-level setting a renderer reads is exposed in that style\'s panel
     const missing = [...reads].filter((k) => !exposed.has(k) && !(k in TOP_LEVEL_INTERNAL) && !(fam.unused && k in fam.unused));
     assert.deepEqual(missing, [], `${name}: renderer reads ${missing.join(', ')} but its panel has no control`);
     const ui = fam.ui.map(read).join('\n');
-    // the shared controls live in styleControls.tsx (CensorToggle / StyleFontPicker) and the inspector
-    const shared = read('src/components/styleControls.tsx') + read('src/components/LyricsInspector.tsx');
+    // the shared controls live in styleControls.tsx (CensorToggle / StyleFontPicker), the inspector and
+    // RaindropsSection.tsx (Raindrops on glass, every style)
+    const shared = read('src/components/styleControls.tsx') + read('src/components/LyricsInspector.tsx') + read('src/components/RaindropsSection.tsx');
     const unwritten = fam.exposed.filter((k) => keys.has(k) && !writes(ui, k) && !writes(shared, k));
     assert.deepEqual(unwritten, [], `${name}: listed as exposed but nothing writes ${unwritten.join(', ')}`);
   }
@@ -118,6 +121,7 @@ const INTERFACES: Record<string, [string, string]> = {
   'ilhamFx.fractal': ['src/utils/fractalRidges.ts', 'FractalRidgesSettings'],
   deepGlow: ['src/types/studio.ts', 'DeepGlowSettings'],
   finisher: ['src/types/studio.ts', 'WordFinisherSettings'],
+  raindrops: ['src/types/studio.ts', 'RaindropSettings'],
 };
 
 test('every key of each nested settings interface has a default (so Reset, presets and export carry it)', () => {

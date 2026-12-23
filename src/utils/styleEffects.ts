@@ -29,6 +29,7 @@ import { ririSettings } from './ririStyle';
 import { ilhamFxSettings } from './ilhamFx';
 import { normalizeDeepGlow } from './deepGlow';
 import { wordFinisherSettings } from './wordFinisher';
+import { raindropSettings } from './raindrops';
 
 type Style = LyricStyleConfig;
 type Obj = Record<string, unknown>;
@@ -49,6 +50,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   ilhamFx: (s) => ilhamFxSettings(s) as unknown as Obj,
   deepGlow: (s) => normalizeDeepGlow(s.deepGlow) as unknown as Obj,
   finisher: (s) => wordFinisherSettings(s) as unknown as Obj,
+  raindrops: (s) => raindropSettings(s) as unknown as Obj,
 };
 
 export interface EffectPart {
@@ -174,8 +176,16 @@ const CLASSIC: StyleEffect[] = [
   FINISHER,
 ];
 
-/** Every style's effect switches, in the order they show. */
-export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
+/** Raindrops on glass: a shared post effect over the whole frame of every style (raindrops.ts). */
+const RAIN: StyleEffect = {
+  id: 'rain',
+  label: 'Raindrops on glass',
+  hint: 'Rain running down a window in front of the whole video.',
+  parts: [{ path: 'raindrops.enabled', off: false, on: true }],
+};
+
+/** Each style's own effect switches (the shared ones every style has are added below). */
+const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
   'kinetic-flip': CLASSIC,
   editorial: CLASSIC,
   'boxed-narrow': [
@@ -385,6 +395,11 @@ export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> 
     FINISHER,
   ],
 };
+
+/** Every style's effect switches, in the order they show (Raindrops on glass last, on every style). */
+export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = Object.fromEntries(
+  Object.entries(OWN_EFFECTS).map(([id, list]) => [id, [...(list ?? []), RAIN]])
+) as Partial<Record<LyricAnimationStyle, StyleEffect[]>>;
 
 export function effectsFor(id: LyricAnimationStyle | string | undefined): StyleEffect[] {
   return (id && STYLE_EFFECTS[id as LyricAnimationStyle]) || [];

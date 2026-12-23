@@ -301,6 +301,56 @@ export interface IlhamFxSettings {
  * Deep Glow settings, kept NESTED in one field (`style.deepGlow`) so Firestore's
  * 80-key style map limit is strictly respected across all 5 styles.
  */
+export type RaindropQuality = 'half' | 'full';
+
+/**
+ * "Raindrops on glass" (every style), kept NESTED in one field (`style.raindrops`) for the
+ * Firestore 80-key style map cap. Missing fields use RAINDROP_DEFAULTS (raindrops.ts); off by default.
+ */
+export interface RaindropSettings {
+  enabled: boolean;
+  /** 0 - 100: how much rain (also brings in the second, smaller drop layer). */
+  amount: number;
+  /** 0 - 300 %: how fast drops run. */
+  speed: number;
+  /** 0 - 100 %: share of drops that stick to the glass, then slide. */
+  stick: number;
+  /** 40 - 250 %: drop size. */
+  size: number;
+  /** 0 - 300 %: how strongly drops bend the picture behind them. */
+  refraction: number;
+  /** 0 - 100 %: light on the drops' upper-left rims. */
+  rim: number;
+  /** 0 - 100 %: specular highlight on each drop. */
+  specular: number;
+  /** 0 - 100: blur seen through the drops. */
+  blurMin: number;
+  /** 0 - 100: blur of the misted glass between drops. */
+  blurMax: number;
+  /** 0 - 100 %: how clear the streaks behind sliding drops are. */
+  trailClarity: number;
+  /** 0 - 100 %: small still condensation drops. */
+  condensation: number;
+  /** 0 - 100 %: lightning flash strength (0 = off). */
+  lightning: number;
+  /** 0 - 100 %: how often lightning strikes. */
+  lightningRate: number;
+  /** 0 - 100 %: fog tint on the misted glass. */
+  fog: number;
+  /** Fog tint colour (#RRGGBB). */
+  tint: string;
+  /** Drop field resolution: 'half' is faster on phones. */
+  quality: RaindropQuality;
+  /** 0 - 999: a different drop pattern. */
+  seed: number;
+  /** A wiper clears the glass every `wipeEvery` seconds. */
+  autoWipe: boolean;
+  /** 2 - 30 s between wipes. */
+  wipeEvery: number;
+  /** 0.5 - 20 s for the drops to come back after a wipe. */
+  wipeFade: number;
+}
+
 export interface DeepGlowSettings {
   enabled: boolean;
   /** 0 - 2000: tight clean halo at low values, full-frame soft bloom at high values. */
@@ -435,6 +485,8 @@ export interface LyricStyleConfig {
   finisher?: Partial<WordFinisherSettings>;
   /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */
   deepGlow?: Partial<DeepGlowSettings>;
+  /** Raindrops on glass over the whole frame, every style (nested on purpose, see RaindropSettings). */
+  raindrops?: Partial<RaindropSettings>;
   /** ilham v1 glow / ilham v2 settings (nested on purpose, see IlhamFxSettings). */
   ilhamFx?: Partial<IlhamFxSettings>;
   /** ourplaylist v1 settings (nested in ONE field for the Firestore 80-key cap; see ourplaylistStyle.ts). */

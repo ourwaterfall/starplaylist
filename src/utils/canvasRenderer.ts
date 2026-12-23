@@ -28,6 +28,7 @@ import { applyWordFinisher, finisherSlotGlyphs, finisherStepTimes, invertBeatInd
 import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
+import { applyRaindrops, raindropSettings } from './raindrops';
 import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
 import { applyDeepGlowToCanvas, getDeepGlowFromStyle, isDeepGlowActive } from './deepGlow';
 import type { PreparedPhoto } from './photoBackdrop';
@@ -279,7 +280,20 @@ function safeLineWords(
   });
 }
 
+/**
+ * Draws one frame of the active style at `currentTimeSec`, then the shared post effects that sit
+ * over the finished frame of every style (Raindrops on glass). A pure function of time.
+ */
 export function renderLyricFrame(opts: RenderFrameOptions) {
+  renderStyleFrame(opts);
+  // Raindrops on glass (every style, off by default): over the whole composed frame, lyrics,
+  // background and watermark included, like rain on a window in front of the video. Its own time
+  // base is the media time, so the preview and the export match frame for frame.
+  const rain = raindropSettings(opts.style);
+  if (rain.enabled) applyRaindrops(opts.ctx, opts.width, opts.height, opts.currentTimeSec, rain);
+}
+
+function renderStyleFrame(opts: RenderFrameOptions) {
   const {
     ctx,
     width,

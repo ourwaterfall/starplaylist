@@ -47,7 +47,7 @@ const WARP_KEYS = [
   'fractalWarpScreenSpace',
 ];
 /** Shared by every style (Deep glow section, Word finisher where the style has it). */
-const SHARED = ['deepGlow', 'blurProfanity', 'customFontFamily'];
+const SHARED = ['deepGlow', 'raindrops', 'blurProfanity', 'customFontFamily'];
 
 export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   classic: {
@@ -129,6 +129,8 @@ const CD_IMAGE = 'set with the CD image picker (Upload / Remove), stored on this
 
 export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'kenn', ui: ['src/components/KennPanel.tsx'], internal: { v: VERSION } },
+  // Raindrops on glass: shared by every style (one section in the Style tab)
+  { field: 'raindrops', ui: ['src/components/RaindropsSection.tsx'], internal: {} },
   { field: 'natlus', ui: ['src/components/NatlusPanel.tsx'], internal: { v: VERSION } },
   { field: 'evx', ui: ['src/components/EvxPanel.tsx'], internal: { v: VERSION } },
   { field: 'ourplaylist', ui: ['src/components/OurplaylistPanel.tsx', OP_CONTROLS], internal: {} },

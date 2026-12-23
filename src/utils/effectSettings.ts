@@ -13,6 +13,7 @@ import { DEEP_GLOW_MAX_EXPOSURE, DEEP_GLOW_MAX_RADIUS, DEEP_GLOW_MAX_SMOOTH, DEE
 import { RIDGE_WIDTH_MAX, RIDGE_WIDTH_MIN } from './fractalRidges';
 import { FX_FADE_OUT_MAX } from './ilhamFx';
 import { SYMBOL_OPTIONS } from '../data/presets';
+import { RAINDROP_SLIDERS } from './raindrops';
 
 type Style = LyricStyleConfig;
 
@@ -142,6 +143,23 @@ const RIDGES: EffectSetting[] = [
 const FX_GLOW: EffectSetting[] = [sl('ilhamFx.glow', 'Strength', 1, 100), sl('ilhamFx.glowSize', 'Size', 0, 100)];
 const FX_FADE: EffectSetting[] = [sl('ilhamFx.fadeOut', 'Fade length', 0.05, FX_FADE_OUT_MAX, ' s', 0.05, 2)];
 
+const RAIN: EffectSetting[] = [
+  ...RAINDROP_SLIDERS.filter((r) => r.key !== 'wipeEvery' && r.key !== 'wipeFade').map((r) =>
+    r.key === 'lightningRate'
+      ? when(sl(`raindrops.${r.key}`, r.label, r.min, r.max, r.unit ?? '', r.step, r.digits), (st: Style) => Number(readPath(st, 'raindrops.lightning')) > 0)
+      : sl(`raindrops.${r.key}`, r.label, r.min, r.max, r.unit ?? '', r.step, r.digits)
+  ),
+  col('raindrops.tint', 'Fog tint'),
+  tg('raindrops.autoWipe', 'Auto wipe'),
+  ...RAINDROP_SLIDERS.filter((r) => r.key === 'wipeEvery' || r.key === 'wipeFade').map((r) =>
+    when(sl(`raindrops.${r.key}`, r.label, r.min, r.max, r.unit ?? '', r.step, r.digits), truthy('raindrops.autoWipe'))
+  ),
+  seg('raindrops.quality', 'Quality', [
+    ['half', 'Half res (phones)'],
+    ['full', 'Full res'],
+  ]),
+];
+
 /** Shared effect ids that mean the same thing on every style that has them. */
 const SHARED: Record<string, EffectSetting[]> = {
   finisher: FINISHER,
@@ -150,6 +168,7 @@ const SHARED: Record<string, EffectSetting[]> = {
   watermark: WATERMARK,
   ridges: RIDGES,
   fadeOut: FX_FADE,
+  rain: RAIN,
 };
 
 // ---- per-style ------------------------------------------------------------------------------------
