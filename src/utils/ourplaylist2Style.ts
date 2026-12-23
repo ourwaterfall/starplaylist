@@ -1068,7 +1068,9 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
       const idx = out.length;
       const steps: Op2Step[] = [];
       const typing = fin.mode === 'typing' && Boolean(fin.sym);
-      words.forEach((w, k) => steps.push(...op2WordSteps(w.text, w.start, w.end, typing ? 'syllable' : s.reveal, k, typing ? fin.sym : '', typing && fin.keepMark)));
+      // syllable steps are timed by the voice (the sung end), not by the display hold that keeps a
+      // word up until the next one (a held word would otherwise sit on its first syllable for seconds)
+      words.forEach((w, k) => steps.push(...op2WordSteps(w.text, w.start, w.sungEnd ?? w.end, typing ? 'syllable' : s.reveal, k, typing ? fin.sym : '', typing && fin.keepMark)));
       // reveal steps in word order, never earlier than the step before: a word whose time is out of
       // order never shows up before (or pulls in) the words sung ahead of it
       for (let k = 1; k < steps.length; k++) if (steps[k].t < steps[k - 1].t) steps[k].t = steps[k - 1].t;

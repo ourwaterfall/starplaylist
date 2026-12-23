@@ -228,3 +228,17 @@ test('fill-in in the renderer: "cannibal" fills by its syllables and stays full;
   assert.equal(op2FillProgress(big, 1, upStep.t + 1e-3).prefix, null);
   assert.equal(op2FillProgress(big, 0, upStep.t - 1e-3).prefix, null, 'cannibal full before up comes');
 });
+
+test('fill-in / syllable steps follow the voice: a word held on screen past its sung end is full by its sung end', () => {
+  // the display hold stretches "tonight" to 4.0 s; it is sung 3.2-3.63 s
+  const l = { id: 'h', text: 'who knocks tonight', start: 2.3, end: 4, words: [
+    { text: 'who', start: 2.3, end: 2.75, sungEnd: 2.73 },
+    { text: 'knocks', start: 2.75, end: 3.2, sungEnd: 3.18 },
+    { text: 'tonight', start: 3.2, end: 4.0, sungEnd: 3.63 },
+  ] } as LyricLine;
+  const plan = buildOp2Plan([l], S({ bigRule: 'all' }), 6, { mode: 'typing', sym: '-', keepMark: false });
+  const big = plan.lines[0];
+  const st = big.steps.filter((x) => x.w === 2);
+  assert.ok(st[st.length - 1].t <= 3.63, `last step at ${st[st.length - 1].t}`);
+  assert.equal(op2FillProgress(big, 2, 3.63).prefix, null, 'full once sung');
+});
