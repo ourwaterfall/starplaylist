@@ -182,7 +182,12 @@ export async function consumeTranscriptionStreamResponse(
       return;
     }
     if (frame.event === 'error') {
-      throw new Error(typeof data.error === 'string' ? data.error : 'AI transcription failed.');
+      // status / retryAfterSec (Dec 2026) let the caller tell a busy / rate-limited AI from a real failure
+      throw Object.assign(new Error(typeof data.error === 'string' ? data.error : 'AI transcription failed.'), {
+        ...(typeof data.status === 'number' ? { status: data.status } : {}),
+        ...(typeof data.retryAfterSec === 'number' ? { retryAfterSec: data.retryAfterSec } : {}),
+        ...(typeof data.code === 'string' ? { code: data.code } : {}),
+      });
     }
     if (frame.event === 'result') {
       resultEnvelope = data as unknown as StreamResultEnvelope;

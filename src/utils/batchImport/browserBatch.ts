@@ -18,7 +18,8 @@ import { applyStyle, copySettings } from '../settingsCopy';
 import { ByteBudget } from './byteBudget';
 import { BatchQueue, type BatchPersist, type BatchRunner, type FileStore } from './batchQueue';
 import { withTimeout } from '../stepTimeout';
-import { PermanentBatchError, statusForStep, type BatchItem, type PersistedBatch } from './queueModel';
+import { MAX_FILES_PER_UPLOAD, PermanentBatchError, statusForStep, type BatchItem, type PersistedBatch } from './queueModel';
+import { isPermanentAiError } from '../aiErrors';
 
 export interface BatchAppHandlers {
   ownerId: string;
@@ -197,6 +198,9 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
         defaultAspectRatio: d.aspectRatio,
         defaultTimingOffsetMs: d.timingOffsetMs,
         signal: ctx.signal,
+        // The same queue item always makes the same project (Dec 2026): a retry, or a run that
+        // starts again after a reload, replaces its project instead of adding a duplicate.
+        projectId: batchProjectId(item.id),
       },
       {
         onProgress: (p) => ctx.report({ progress: p }),
@@ -230,10 +234,22 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       wordCount: res.wordCount,
       durationSec: project.durationSec,
     };
+  } catch (err) {
+    // a missing / refused AI key or a content refusal: retrying the item can't help
+    if (!(err instanceof PermanentBatchError) && isPermanentAiError(err)) {
+      throw new PermanentBatchError(err instanceof Error ? err.message : String(err));
+    }
+    throw err;
   } finally {
     release();
   }
 };
+
+/** The project id a queue item saves to (stable across retries and reloads). */
+export function batchProjectId(itemId: string): string {
+  const clean = itemId.replace(/[^a-zA-Z0-9_-]/g, '').replace(/^batch_/, '').slice(0, 100);
+  return `proj_b_${clean || 'item'}`;
+}
 
 let instance: BatchQueue | null = null;
 
@@ -249,7 +265,16 @@ export function attachBatchApp(next: BatchAppHandlers | null): void {
   handlers = next;
   if (next) batchQueue().attach(pipelineRunner);
   else batchQueue().detach();
+  if (!flushHooked && typeof window !== 'undefined') {
+    flushHooked = true;
+    // progress is saved every 2 s; write the latest before the page goes away
+    window.addEventListener('pagehide', () => batchQueue().flush());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') batchQueue().flush();
+    });
+  }
 }
+let flushHooked = false;
 
 /** A small first-frame picture of a video (best effort, ~120 px wide JPEG data URL). */
 export function videoThumbnail(file: File, widthPx = 120): Promise<string | null> {
@@ -296,21 +321,62 @@ export function videoThumbnail(file: File, widthPx = 120): Promise<string | null
   });
 }
 
-// Phones only have a handful of video decoders: making 50 thumbnails at once starved the songs
-// being worked on. Thumbnails are made one at a time, after the work has started.
-let thumbChain: Promise<void> = Promise.resolve();
+export interface AddFilesResult {
+  added: BatchItem[];
+  /** Files past the 50 a single pick can add. */
+  overLimit: number;
+  /** Files that are not audio or video (left out). */
+  unsupported: string[];
+}
 
-/** Adds files to the queue, with a video's thumbnail filled in shortly after. */
-export async function addFilesToBatch(files: File[], options: Parameters<BatchQueue['add']>[1]): Promise<BatchItem[]> {
+/** What a pick of `files` will add: supported files first-come, at most 50. Pure. */
+export function planBatchAdd<F extends { name: string; type: string; size: number }>(files: F[], limit = MAX_FILES_PER_UPLOAD): { take: F[]; overLimit: number; unsupported: string[] } {
+  const unsupported: string[] = [];
+  const ok: F[] = [];
+  for (const f of files) {
+    if (classifyMediaFile(f).ok) ok.push(f);
+    else unsupported.push(f.name);
+  }
+  return { take: ok.slice(0, limit), overLimit: Math.max(0, ok.length - limit), unsupported };
+}
+
+/** One short note about files a pick left out (or null when it took them all). */
+export function describeSkippedFiles(r: Pick<AddFilesResult, 'overLimit' | 'unsupported'>): string | null {
+  const parts: string[] = [];
+  if (r.overLimit) parts.push(`Up to ${MAX_FILES_PER_UPLOAD} files can be added at once, so the first ${MAX_FILES_PER_UPLOAD} were added. Add the other ${r.overLimit} next.`);
+  if (r.unsupported.length) parts.push(`${r.unsupported.length === 1 ? `"${r.unsupported[0]}" is` : `${r.unsupported.length} files are`} not audio or video and ${r.unsupported.length === 1 ? 'was' : 'were'} left out.`);
+  return parts.length ? parts.join(' ') : null;
+}
+
+// Video thumbnails are made one at a time, after the files are queued: 50 videos opened at once
+// would load 50 video decoders on a phone.
+const thumbJobs: Array<() => Promise<void>> = [];
+let thumbBusy = false;
+function pumpThumbs(): void {
+  if (thumbBusy) return;
+  const job = thumbJobs.shift();
+  if (!job) return;
+  thumbBusy = true;
+  void job().finally(() => {
+    thumbBusy = false;
+    pumpThumbs();
+  });
+}
+
+/** Adds files to the queue (at most 50 per pick), with video thumbnails filled in one by one. */
+export async function addFilesToBatch(files: File[], options: Parameters<BatchQueue['add']>[1]): Promise<AddFilesResult> {
   const q = batchQueue();
-  const added = await q.add(files, options);
+  const plan = planBatchAdd(files);
+  const added = plan.take.length ? await q.add(plan.take, options) : [];
   added.forEach((it, k) => {
     if (it.kind !== 'video') return;
-    thumbChain = thumbChain.then(async () => {
-      if (!q.get(it.id)) return;
-      const thumb = await videoThumbnail(files[k]);
-      if (thumb && q.get(it.id)) q.patchDisplay(it.id, { thumb });
+    const f = plan.take[k];
+    thumbJobs.push(async () => {
+      if (!q.get(it.id)) return; // removed meanwhile
+      const thumb = await videoThumbnail(f, 96);
+      if (thumb) q.patchDisplay(it.id, { thumb });
     });
   });
-  return added;
+  pumpThumbs();
+  return { added, overLimit: plan.overLimit, unsupported: plan.unsupported };
 }

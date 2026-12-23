@@ -11,6 +11,13 @@
 import { NonSseFallbackError, type StreamResultEnvelope } from './transcribeStream';
 import { isNetworkFetchError, isRetryableHttpStatus } from './transcriptionPlan';
 
+/** How long to wait before asking the AI again: longer for a rate limit, what the server said when it said. */
+export function retryWaitMs(status: number, attempt: number, retryAfterHeader?: string | null, retryAfterSec?: number): number {
+  const said = Number(retryAfterSec) || Number(retryAfterHeader) || 0;
+  if (status === 429) return Math.min(30_000, Math.max(said * 1000, 4000 * (attempt + 1)));
+  return Math.min(8000, Math.max(said * 1000, 900 * (attempt + 1)));
+}
+
 export interface TranscribeDeps {
   fetch: (url: string, init: RequestInit) => Promise<Response>;
   /** A fresh request body each try (a FormData can only be sent once). */
@@ -164,11 +171,18 @@ async function unary(d: TranscribeDeps, t0: number): Promise<StreamResultEnvelop
       }
       const payload = early;
       if (!resp.ok) {
-        const e = new Error(payload?.error || `AI transcription failed (HTTP ${resp.status}).`);
-        if (isRetryableHttpStatus(resp.status) && attempt < tries - 1 && !pastDeadline(d, t0)) {
+        const info = payload as (StreamResultEnvelope & { error?: string; retryable?: boolean; retryAfterSec?: number; code?: string }) | null;
+        const e = Object.assign(new Error(payload?.error || `AI transcription failed (HTTP ${resp.status}).`), {
+          status: resp.status,
+          code: info?.code,
+          permanent: info?.retryable === false,
+        });
+        // the server says asking again will not help (missing / refused key, bad file): stop now
+        if (isRetryableHttpStatus(resp.status) && info?.retryable !== false && attempt < tries - 1 && !pastDeadline(d, t0)) {
           lastErr = e;
-          d.onLabel?.(`Server busy, retrying (${attempt + 2}/${tries})…`);
-          await d.sleep((resp.status === 429 ? 3000 : 1200) * (attempt + 1));
+          const wait = retryWaitMs(resp.status, attempt, resp.headers.get('retry-after'), info?.retryAfterSec);
+          d.onLabel?.(resp.status === 429 ? `The AI is busy: waiting ${Math.ceil(wait / 1000)} s, then trying again (${attempt + 2}/${tries})…` : `Server busy, retrying (${attempt + 2}/${tries})…`);
+          await d.sleep(wait);
           continue;
         }
         throw e;
@@ -187,6 +201,7 @@ async function unary(d: TranscribeDeps, t0: number): Promise<StreamResultEnvelop
     } catch (err) {
       if (d.signal.aborted) throw err;
       lastErr = err;
+      if ((err as { permanent?: boolean })?.permanent) throw err;
       if (isTransientTranscribeError(err) && attempt < tries - 1 && !pastDeadline(d, t0)) {
         d.onLabel?.(`Connection dropped, retrying (${attempt + 2}/${tries})…`);
         await d.sleep(1200 * (attempt + 1));
@@ -210,6 +225,10 @@ export async function transcribeResilient(d: TranscribeDeps): Promise<StreamResu
         const resp = tapBody(resp0, poke);
         if (!resp.ok) {
           const ct = (resp.headers.get('content-type') || '').toLowerCase();
+          if (ct.includes('json')) {
+            const peek = (await resp.clone().json().catch(() => null)) as { error?: string; retryable?: boolean; code?: string } | null;
+            if (peek?.retryable === false && peek.error) throw Object.assign(new Error(peek.error), { status: resp.status, code: peek.code, permanent: true });
+          }
           if (resp.status === 404 || resp.status === 405 || resp.status === 501 || isRetryableHttpStatus(resp.status) || ct.includes('text/html')) return null;
           const p = (await resp.json().catch(() => ({}))) as { error?: string };
           throw new Error(p.error || `AI transcription failed (HTTP ${resp.status}).`);
@@ -220,6 +239,7 @@ export async function transcribeResilient(d: TranscribeDeps): Promise<StreamResu
       return out;
     } catch (err) {
       if (d.signal.aborted) throw err;
+      if ((err as { permanent?: boolean })?.permanent) throw err;
       if (err instanceof NonSseFallbackError) return await unary(d, t0);
       if (isTransientTranscribeError(err)) {
         // a timed-out stream goes straight to the one-shot request (no second long wait)

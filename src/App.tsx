@@ -102,6 +102,7 @@ import {
   listCloudProjects,
   listCommunityPresets,
   listPublicSongs,
+  isCloudStorageMissing,
   listenCloudProjects,
   listenPublicSongs,
   presetApi,
@@ -169,7 +170,7 @@ import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
 import { BatchUploadView } from './components/batch/BatchUploadView';
 import { BatchQueueButton } from './components/batch/BatchQueueButton';
 import { useBatchState } from './components/batch/useBatchQueue';
-import { addFilesToBatch, attachBatchApp } from './utils/batchImport/browserBatch';
+import { addFilesToBatch, attachBatchApp, describeSkippedFiles } from './utils/batchImport/browserBatch';
 import { summarize as summarizeBatch } from './utils/batchImport/queueModel';
 import { applyStyle, copySettings, type SettingsGroupId } from './utils/settingsCopy';
 import { exportQueue, makeThumbnail } from './utils/exportQueue/browserQueue';
@@ -743,7 +744,7 @@ export default function App() {
         if (pendingProjectSavesRef.current.size === 0) setSyncState('saved');
       })
       .catch(() => {
-        setSyncState('error');
+        setSyncState(isCloudStorageMissing() ? 'local' : 'error');
       });
   }, []);
 
@@ -774,7 +775,7 @@ export default function App() {
       } catch (err) {
         pendingProjectSavesRef.current.set(snapshot.id, latest);
         queueProjectSave(activeUid, snapshot.id, err);
-        setSyncState('error');
+        setSyncState(isCloudStorageMissing() ? 'local' : 'error');
       } finally {
         inFlightProjectSavesRef.current.delete(snapshot.id);
       }
@@ -1219,7 +1220,7 @@ export default function App() {
           }
         }
       } catch {
-        setSyncState('error');
+        setSyncState(isCloudStorageMissing() ? 'local' : 'error');
       }
     };
     // DEV-ONLY (`vite --mode harness`, /?harness=app): the whole studio with a local demo project and
@@ -1356,7 +1357,7 @@ export default function App() {
         });
       },
       () => {
-        setSyncState('error');
+        setSyncState(isCloudStorageMissing() ? 'local' : 'error');
       }
     );
 
@@ -1446,7 +1447,7 @@ export default function App() {
         prefsFailureShownRef.current = false;
         setSyncState('saved');
       } catch (err) {
-        setSyncState('error');
+        setSyncState(isCloudStorageMissing() ? 'local' : 'error');
         // keep trying in the background (the outbox survives reloads) instead of giving up
         starOutbox.enqueue('prefs', `prefs:${user.uid}`, { uid: user.uid }, Date.now(), { keep: true });
         // No toast: the header dot reads "Sync paused" and the outbox keeps retrying quietly.
@@ -2547,7 +2548,7 @@ export default function App() {
             showToast(`"${live.title}" saved permanently to cloud`);
           }
         } catch {
-          setSyncState('error');
+          setSyncState(isCloudStorageMissing() ? 'local' : 'error');
         }
       })();
     },
@@ -2632,7 +2633,7 @@ export default function App() {
       window.setTimeout(() => setJustSavedFlash(false), 1800);
       showToast('Project & audio saved permanently to cloud');
     } catch (err) {
-      setSyncState('error');
+      setSyncState(isCloudStorageMissing() ? 'local' : 'error');
       const msg = err instanceof Error ? err.message : '';
       showToast(
         msg && !/permission|insufficient/i.test(msg)
@@ -3706,7 +3707,7 @@ export default function App() {
           setSyncState('saved');
         } catch (err) {
           queueProjectSave(uid, project.id, err);
-          setSyncState('error');
+          setSyncState(isCloudStorageMissing() ? 'local' : 'error');
         }
       })();
     },
@@ -3844,9 +3845,11 @@ export default function App() {
 
   /** Files picked together in the Import window go to the batch queue. */
   const handleBatchFiles = useCallback(async (files: File[], opts: { syncEffort: SyncEffort; languageHint: string }) => {
-    await addFilesToBatch(files, { syncEffort: opts.syncEffort, languageHint: opts.languageHint });
+    const r = await addFilesToBatch(files, { syncEffort: opts.syncEffort, languageHint: opts.languageHint });
+    const note = describeSkippedFiles(r);
+    if (note) showToast(note, r.added.length ? 'info' : 'error');
     setSection('batch');
-  }, []);
+  }, [showToast]);
 
   const batchState = useBatchState();
   const batchLine = useMemo(() => {
@@ -4283,7 +4286,9 @@ export default function App() {
 
   const syncLabel = !user
     ? 'Local save'
-    : syncState === 'saving'
+    : syncState === 'local' && isCloudStorageMissing()
+      ? 'Saved on this device'
+      : syncState === 'saving'
       ? 'Auto-saving…'
       : syncState === 'error'
         ? 'Sync paused'

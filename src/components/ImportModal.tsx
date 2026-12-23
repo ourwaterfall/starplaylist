@@ -737,7 +737,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   <Upload className="w-6 h-6 mx-auto text-[var(--text-secondary)]" />
                   <div className="text-sm font-medium">Drop your song or music video here</div>
                   <div className="text-xs text-[var(--text-muted)]">{SUPPORTED_HINT}</div>
-                  {onBatchFiles && <div className="text-[11px] text-[var(--text-muted)]">Pick several at once and the AI syncs them all side by side.</div>}
+                  {onBatchFiles && <div className="text-[11px] text-[var(--text-muted)]">Pick up to 50 at once: 3 are synced at a time and the rest follow.</div>}
                 </div>
               )}
             </div>
