@@ -6,6 +6,7 @@ import { normalizeProjectStyles, presetDefaults, resetActiveStyle, switchProject
 import { sanitizeProjectForCloud } from './lyrics';
 import {
   OURPLAYLIST_DEFAULTS,
+  OURPLAYLIST_VERSION,
   addClips,
   bgAt,
   bgCutTimes,
@@ -69,9 +70,10 @@ test('preset: exact name, 16:9, Arial Narrow (Font picker) upper case white, bla
   assert.equal(s.textColor, '#FFFFFF');
   assert.equal(s.restOpacity, 100, 'never dimmed');
   assert.equal(s.lineLayout, 'recentre', 'reference re-centres per word');
-  assert.equal(s.blackOn, true);
-  assert.equal(s.endFadeSec, 0.52);
-  assert.equal(s.blackWhere, 'end', 'reference has only the end fade');
+  assert.equal(s.blackOn, false, 'reference: no black flash between lines');
+  assert.equal(s.blackWhen, 'lines');
+  assert.equal(s.endFadeSec, 0.52, 'reference has only the end fade');
+  assert.equal(s.textShadow.preset, 'none', 'no text shadow by default');
   assert.deepEqual(s.clips, []);
 });
 
@@ -191,14 +193,15 @@ test('grow factors match the measured reference (1.37x tall, ~1.045x wide)', () 
 });
 
 test('black flash: dips before each line after the first, end fade only when asked', () => {
-  const on = { ...S, blackWhere: 'both' as const };
+  const on = { ...S, blackOn: true, blackWhen: 'lines' as const, blackMs: 40 };
   assert.equal(blackFlashAlpha(LINES, 52 / 30 - 0.02, on, { endFade: true, durationSec: 5 }), 0.9);
   assert.equal(blackFlashAlpha(LINES, 8 / 30 - 0.02, on, { endFade: true, durationSec: 5 }), 0, 'not before the first line');
   assert.equal(blackFlashAlpha(LINES, 1.0, on, { endFade: true, durationSec: 5 }), 0);
   const end = LINES[2].end + 0.3 + 0.55 + 0.01;
   assert.equal(blackFlashAlpha(LINES, end, on, { endFade: true, durationSec: 5 }), 1);
   assert.equal(blackFlashAlpha(LINES, end, on, { endFade: false, durationSec: 5 }), 0, 'paused preview never sits on black');
-  assert.equal(blackFlashAlpha(LINES, 52 / 30 - 0.02, { ...on, blackWhere: 'end' }, { endFade: true, durationSec: 5 }), 0);
+  assert.equal(blackFlashAlpha(LINES, end, { ...on, blackOn: false }, { endFade: true, durationSec: 5 }), 1, 'end fade is its own setting');
+  assert.equal(blackFlashAlpha(LINES, end, { ...on, endFadeSec: 0 }, { endFade: true, durationSec: 5 }), 0, 'end fade 0 = off');
   assert.equal(blackFlashAlpha(LINES, 52 / 30 - 0.02, { ...on, blackOn: false }, { endFade: true, durationSec: 5 }), 0);
 });
 
@@ -322,20 +325,23 @@ test('v1 saves migrate: untouched old defaults move to the current look, user ch
   assert.equal(s.flashWordColor, '#FFFFFF');
   assert.equal(s.flashWordOpacity, 100);
   assert.equal(s.flashMs, 66.6);
-  assert.equal(s.blackWhere, 'end');
+  assert.equal(s.blackOn, false, 'untouched v1 dips -> the reference: end fade only');
+  assert.equal(s.endFadeSec, 0.52);
   assert.equal(s.glowOn, false);
   assert.equal(s.glowRadius, 25, 'user value kept');
   assert.equal(s.textSize, 120, 'user value kept');
   const custom = ourplaylistSettings({ ourplaylist: { v: 1, popAmount: 20, blackWhere: 'lines' } as never });
   assert.equal(custom.popAmount, 20, 'a pop the user chose is kept');
-  assert.equal(custom.blackWhere, 'lines');
+  assert.equal(custom.blackOn, true, 'dips between lines the user chose are kept');
+  assert.equal(custom.blackWhen, 'lines');
+  assert.equal(custom.endFadeSec, 0, 'Where = Line changes had no end fade');
   const v2 = ourplaylistSettings({ ourplaylist: { v: 2, popAmount: 8, glowOn: true } as never });
   assert.equal(v2.popAmount, 8, 'v1-only migrations never touch v2 values');
   assert.equal(v2.glowOn, true);
 });
 
 test('v2 saves migrate: untouched invert 100 / letter width 71 / wash / flash timing move to v3, user changes are kept', () => {
-  const full = { ...OURPLAYLIST_DEFAULTS, v: 2, invert: 100, letterWidth: 71, flashColor: '#D7D7D7', flashOpacity: 72, flashMs: 65, flashTailMs: 33, endFadeSec: 0.55, textSize: 130 };
+  const full = { ...OURPLAYLIST_DEFAULTS, blackOn: true, blackWhere: 'end', v: 2, invert: 100, letterWidth: 71, flashColor: '#D7D7D7', flashOpacity: 72, flashMs: 65, flashTailMs: 33, endFadeSec: 0.55, textSize: 130 };
   const s = ourplaylistSettings({ ourplaylist: full as never });
   assert.equal(s.invert, 0);
   assert.equal(s.letterWidth, 100);
@@ -359,7 +365,7 @@ test('v1 saves migrate the old default font Arial -> Arial Narrow on load; a pic
   const mkP = (style: Record<string, unknown>) => ({ ...createDemoProject(), style: { ...presetDefaults('ourplaylist-v1'), ...style }, styleSettings: {} });
   const n = normalizeProjectStyles(JSON.parse(JSON.stringify(mkP({ fontFamily: 'Arial', ourplaylist: { v: 1, popAmount: 8 } }))));
   assert.equal(n.style.fontFamily, 'Arial Narrow');
-  assert.equal((n.style.ourplaylist as { v: number }).v, 5);
+  assert.equal((n.style.ourplaylist as { v: number }).v, OURPLAYLIST_VERSION);
   assert.equal(ourplaylistSettings(n.style).popAmount, 0);
   const picked = normalizeProjectStyles(JSON.parse(JSON.stringify(mkP({ fontFamily: 'Arial', ourplaylist: { v: 2 } }))));
   assert.equal(picked.style.fontFamily, 'Arial', 'Arial chosen after v2 is kept');

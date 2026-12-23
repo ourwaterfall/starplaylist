@@ -5,7 +5,7 @@ import { ourDisplayWord, ourFlashWord } from './ourplaylistRenderer';
 
 test('ourplaylist v1: the Case picker drives lines, last-word grow (same words) and, when asked, the flash word', () => {
   const style = { blurProfanity: false };
-  for (const [mode, want] of [['lower', 'hello world'], ['upper', 'HELLO WORLD'], ['title', 'HeLLo World'], ['none', 'heLLo World']] as const) {
+  for (const [mode, want] of [['lower', 'hello world'], ['upper', 'HELLO WORLD'], ['title', 'Hello World'], ['none', 'heLLo World']] as const) {
     const s = ourplaylistSettings({ ourplaylist: { v: OURPLAYLIST_VERSION, textCase: mode } });
     assert.equal(s.textCase, mode);
     assert.equal('heLLo World'.split(' ').map((w) => ourDisplayWord(w, style, s)).join(' '), want);

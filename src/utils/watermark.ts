@@ -6,6 +6,7 @@
  * The text box defaults to blank everywhere; blank draws the style's creator handle
  * (watermarkCreator.ts). Watermark mode 'off' hides it.
  */
+import { ShadowSpriteCache, buildShadowSprite, drawShadowSprite, type ResolvedTextShadow } from './textShadow';
 import type { LyricStyleConfig, WatermarkPosition } from '../types/studio';
 import { computeWatermarkSpawnLayout, type WatermarkInkBounds } from './lyrics';
 import { sharedWatermarkText } from './watermarkCreator';
@@ -282,6 +283,8 @@ export interface DrawWatermarkInput {
   scale?: number;
   /** Soft dark shadow for legibility over photos / video. */
   shadow?: boolean;
+  /** The style's Text shadow for the watermark (replaces `shadow` when set; see textShadow.ts). */
+  textShadow?: ResolvedTextShadow | null;
   /** Typing rhythm + cursor shape ('ilham' = measured on the ilham v1 reference). */
   typingProfile?: TypingProfile;
 }
@@ -352,11 +355,29 @@ export function drawStyleWatermark(i: DrawWatermarkInput): boolean {
     return false;
   }
 
+  // Snap to whole pixels: crisper glyphs and no sub-pixel shimmer as the text grows.
+  const lx = Math.round(left);
+  const ly = Math.round(y);
+  const profile = i.typingProfile ?? 'default';
+  const typingState = typing ? computeTypingState(i.timeSec, text, profile) : null;
+  const shown = !typingState ? text : typingState.visibleChars > 0 ? Array.from(text).slice(0, typingState.visibleChars).join('') : '';
+  const ilham = profile === 'ilham';
+  const caret = typingState?.cursorOn
+    ? (() => {
+        const shownW = shown ? measureCached(ctx, font, shown) : 0;
+        // ilham reference: a tall thin caret (~1.4x the text size) set ~0.3 em after the text.
+        const cw = Math.max(1, Math.round(wmPx * (ilham ? 0.08 : 0.09)));
+        const ch = Math.round(wmPx * (ilham ? 1.4 : 1.25));
+        return { x: Math.round(lx + shownW + wmPx * (ilham ? 0.3 : 0.12)), y: Math.round(ly - ch / 2), w: cw, h: ch };
+      })()
+    : null;
+  if (i.textShadow && (shown || caret)) drawWatermarkShadow(ctx, i.textShadow, { font, shown, lx, ly, wmPx, caret, cx: left + fullW / 2, cy: y, scaleK }, opacity * alpha);
+
   ctx.globalAlpha = opacity * alpha;
   ctx.fillStyle = i.color;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  if (i.shadow) {
+  if (i.shadow && !i.textShadow) {
     ctx.shadowColor = 'rgba(0,0,0,0.55)';
     ctx.shadowBlur = wmPx * 0.3;
   }
@@ -365,25 +386,43 @@ export function drawStyleWatermark(i: DrawWatermarkInput): boolean {
     ctx.scale(scaleK, scaleK);
     ctx.translate(-(left + fullW / 2), -y);
   }
-  // Snap to whole pixels: crisper glyphs and no sub-pixel shimmer as the text grows.
-  const lx = Math.round(left);
-  const ly = Math.round(y);
-  if (!typing) {
-    ctx.fillText(text, lx, ly);
-  } else {
-    const profile = i.typingProfile ?? 'default';
-    const state = computeTypingState(i.timeSec, text, profile);
-    const shown = state.visibleChars > 0 ? Array.from(text).slice(0, state.visibleChars).join('') : '';
-    if (shown) ctx.fillText(shown, lx, ly);
-    if (state.cursorOn) {
-      const shownW = shown ? measureCached(ctx, font, shown) : 0;
-      // ilham reference: a tall thin caret (~1.4x the text size) set ~0.3 em after the text.
-      const ilham = profile === 'ilham';
-      const cw = Math.max(1, Math.round(wmPx * (ilham ? 0.08 : 0.09)));
-      const ch = Math.round(wmPx * (ilham ? 1.4 : 1.25));
-      ctx.fillRect(Math.round(lx + shownW + wmPx * (ilham ? 0.3 : 0.12)), Math.round(ly - ch / 2), cw, ch);
-    }
-  }
+  if (shown) ctx.fillText(shown, lx, ly);
+  if (caret) ctx.fillRect(caret.x, caret.y, caret.w, caret.h);
   ctx.restore();
   return true;
+}
+
+const wmShadowCache = new ShadowSpriteCache(4);
+
+/** The watermark's Text shadow: a tiny cached sprite (rebuilt only while the watermark moves or types). */
+function drawWatermarkShadow(
+  ctx: CanvasRenderingContext2D,
+  r: ResolvedTextShadow,
+  g: { font: string; shown: string; lx: number; ly: number; wmPx: number; caret: { x: number; y: number; w: number; h: number } | null; cx: number; cy: number; scaleK: number },
+  alpha: number
+): void {
+  const tw = g.shown ? measureCached(ctx, g.font, g.shown) : 0;
+  const right = Math.max(g.lx + tw, g.caret ? g.caret.x + g.caret.w : 0);
+  const half = Math.max(g.wmPx * 0.8, g.caret ? g.caret.h / 2 : 0);
+  const map = (px: number, py: number) => ({ x: g.cx + (px - g.cx) * g.scaleK, y: g.cy + (py - g.cy) * g.scaleK });
+  const a = map(g.lx, g.ly - half);
+  const b = map(right, g.ly + half);
+  const key = [g.shown, g.font, g.lx, g.ly, g.scaleK.toFixed(3), g.caret ? `${g.caret.x},${g.caret.h}` : '', r.key].join('|');
+  const sp = wmShadowCache.get(key, () =>
+    buildShadowSprite({ left: a.x, top: a.y, right: b.x, bottom: b.y }, r, (c) => {
+      c.save();
+      c.font = g.font;
+      c.textAlign = 'left';
+      c.textBaseline = 'middle';
+      if (g.scaleK !== 1) {
+        c.translate(g.cx, g.cy);
+        c.scale(g.scaleK, g.scaleK);
+        c.translate(-g.cx, -g.cy);
+      }
+      if (g.shown) c.fillText(g.shown, g.lx, g.ly);
+      if (g.caret) c.fillRect(g.caret.x, g.caret.y, g.caret.w, g.caret.h);
+      c.restore();
+    })
+  );
+  if (sp) drawShadowSprite(ctx, sp, r.alpha * alpha);
 }

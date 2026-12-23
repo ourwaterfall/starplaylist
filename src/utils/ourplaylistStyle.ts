@@ -36,6 +36,7 @@
 import type { LyricLine, LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { splitDisplayLyrics } from './displayLines';
 import { OP_DECO_DEFAULTS, sanitizeBigFont, sanitizeDeco, type OpDecoSettings } from './ourplaylistShared';
+import { TEXT_SHADOW_DEFAULTS, sanitizeTextShadow, type TextShadowSettings } from './textShadow';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -52,7 +53,10 @@ export interface OurClip {
 
 export type OurSwitchMode = 'line' | 'lines' | 'interval' | 'beat' | 'manual';
 export type OurRevealMode = 'type' | 'fade';
+/** v5 and older: where the black dips went ('end' = only the end fade). Kept for the migration. */
 export type OurBlackFlashWhere = 'lines' | 'end' | 'both';
+/** v6: when the black flash fires. 'white' = straight after the white flash (a white-black strobe). */
+export type OurBlackFlashWhen = 'lines' | 'words' | 'white';
 export type OurLineLayout = 'recentre' | 'fixed';
 
 /** Line face: Coolvetica Rg (Onest until it is installed / uploaded), or the Font picked above (Arial Narrow, the reference). */
@@ -134,12 +138,12 @@ export interface OurplaylistSettings extends OpDecoSettings {
   /** Overlap frame: the old layout stays drawn with the new one this long (0 = hard cut, default). */
   ghostMs: number;
 
-  /** Black flash. */
+  /** Black flash (v6; off by default = the reference). */
   blackOn: boolean;
-  blackWhere: OurBlackFlashWhere;
-  /** Dip-to-black length before each line, ms. */
+  blackWhen: OurBlackFlashWhen;
+  /** Speed: how long each black flash stays, ms. */
   blackMs: number;
-  /** 0-100 darkness of the dip. */
+  /** Intensity: 0-100 darkness of the flash. */
   blackIntensity: number;
   /** End: picture fades to black over this many seconds after the last line (0 = off). */
   endFadeSec: number;
@@ -158,9 +162,12 @@ export interface OurplaylistSettings extends OpDecoSettings {
   /** 0-100 glow strength. */
   glowIntensity: number;
   glowColor: string;
+
+  /** Text shadow for the lyrics and the watermark (shared setting, textShadow.ts; None by default). */
+  textShadow: TextShadowSettings;
 }
 
-export const OURPLAYLIST_VERSION = 5;
+export const OURPLAYLIST_VERSION = 6;
 
 export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   v: OURPLAYLIST_VERSION,
@@ -199,9 +206,9 @@ export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   popAmount: 0,
   popMs: 110,
   ghostMs: 0,
-  blackOn: true,
-  blackWhere: 'end',
-  blackMs: 40,
+  blackOn: false,
+  blackWhen: 'lines',
+  blackMs: 50,
   blackIntensity: 90,
   endFadeSec: 0.52,
   saturation: 0,
@@ -213,6 +220,7 @@ export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   glowRadius: 10,
   glowIntensity: 50,
   glowColor: '#FFFFFF',
+  textShadow: { ...TEXT_SHADOW_DEFAULTS },
   ...OP_DECO_DEFAULTS,
   decoColorMode: 'custom',
 };
@@ -276,7 +284,7 @@ export function sanitizeClips(raw: unknown): OurClip[] {
  * Version-1 defaults (PR #36). Saves from v1 that still hold one of these untouched values move to
  * the re-measured v2 look; anything the user changed is kept.
  */
-export const OURPLAYLIST_V1_DEFAULTS: Partial<OurplaylistSettings> = {
+export const OURPLAYLIST_V1_DEFAULTS: Partial<OurplaylistSettings> & { blackWhere?: OurBlackFlashWhere } = {
   letterWidth: 59,
   restOpacity: 82,
   flashColor: '#FFFFFF',
@@ -305,7 +313,7 @@ export const OURPLAYLIST_V2_DEFAULTS: Partial<OurplaylistSettings> = {
   endFadeSec: 0.55,
 };
 
-function replaceUntouched(r: Record<string, unknown>, olds: Partial<OurplaylistSettings>): void {
+function replaceUntouched(r: Record<string, unknown>, olds: Record<string, unknown>): void {
   for (const [k, old] of Object.entries(olds)) {
     const cur = r[k];
     const same = typeof old === 'string' && typeof cur === 'string' ? old.toUpperCase() === cur.toUpperCase() : cur === old;
@@ -335,6 +343,18 @@ export function migrateOurplaylist(raw: Partial<OurplaylistSettings> | null | un
     if (!OUR_TEXT_CASES.includes(r.textCase as TextCaseMode)) r.textCase = caps ? 'upper' : OUR_TEXT_CASES.includes(globalCase as TextCaseMode) ? globalCase : 'lower';
     if (typeof r.flashFollowsCase !== 'boolean') r.flashFollowsCase = !caps;
     delete r.smallCaps;
+  }
+  if (v < 6) {
+    // v5 -> v6: one "Black flash" switch held both the dips (Where: lines / both) and the end fade
+    // (Where: end / both, on by default). Split them, keeping the look: the end fade is its own
+    // slider (0 = off), the black flash keeps firing between lines only when it did before.
+    const on = r.blackOn !== false;
+    const where = (['lines', 'end', 'both'] as const).includes(r.blackWhere as OurBlackFlashWhere) ? (r.blackWhere as OurBlackFlashWhere) : 'end';
+    if (!on || where === 'lines') r.endFadeSec = 0;
+    r.blackOn = on && where !== 'end';
+    if (!(['lines', 'words', 'white'] as const).includes(r.blackWhen as OurBlackFlashWhen)) r.blackWhen = 'lines';
+    if (typeof r.blackMs !== 'number') r.blackMs = 40; // the v5 default length
+    delete r.blackWhere;
   }
   r.v = OURPLAYLIST_VERSION;
   return r as Partial<OurplaylistSettings>;
@@ -392,8 +412,8 @@ export function ourplaylistSettings(style: (Pick<LyricStyleConfig, 'ourplaylist'
     popAmount: num(r.popAmount, 0, 40, D.popAmount),
     popMs: num(r.popMs, 30, 600, D.popMs),
     ghostMs: num(r.ghostMs, 0, 150, D.ghostMs),
-    blackOn: r.blackOn !== false,
-    blackWhere: pick(r.blackWhere, ['lines', 'end', 'both'] as const, D.blackWhere),
+    blackOn: typeof r.blackOn === 'boolean' ? r.blackOn : D.blackOn,
+    blackWhen: pick(r.blackWhen, ['lines', 'words', 'white'] as const, D.blackWhen),
     blackMs: num(r.blackMs, 17, 500, D.blackMs),
     blackIntensity: num(r.blackIntensity, 0, 100, D.blackIntensity),
     endFadeSec: num(r.endFadeSec, 0, 3, D.endFadeSec),
@@ -406,6 +426,7 @@ export function ourplaylistSettings(style: (Pick<LyricStyleConfig, 'ourplaylist'
     glowRadius: num(r.glowRadius, 0, 80, D.glowRadius),
     glowIntensity: num(r.glowIntensity, 0, 100, D.glowIntensity),
     glowColor: hex(r.glowColor, D.glowColor),
+    textShadow: sanitizeTextShadow(r.textShadow),
     ...sanitizeDeco(r as Record<string, unknown>, D),
   };
 }
@@ -628,29 +649,50 @@ export function fadeAlpha(ageSec: number): number {
 
 // ---- Black flash -------------------------------------------------------------------------------
 
-/** Line starts (except the very first) get a short dip to black right before their flash. */
+/**
+ * Black flash (v6) and the end fade, as the darkness (0-1) of a black fill over the whole frame.
+ * - 'lines': a dip right before each line (not the first): the new line lands out of black.
+ * - 'words': a dip right before each word (not the song's very first word).
+ * - 'white': straight after each line's white flash (a white-black strobe); lines without a wash
+ *   (white flash off, or the plain first line) get it at the line start instead.
+ * Each flash holds `blackMs` at `blackIntensity`. The end fade (endFadeSec > 0) runs whatever the
+ * switch says, and only while playing / exporting.
+ */
 export function blackFlashAlpha(
   lines: LyricLine[],
   t: number,
-  s: Pick<OurplaylistSettings, 'blackOn' | 'blackWhere' | 'blackMs' | 'blackIntensity' | 'endFadeSec'>,
+  s: Pick<OurplaylistSettings, 'blackOn' | 'blackWhen' | 'blackMs' | 'blackIntensity' | 'endFadeSec'> & Partial<Pick<OurplaylistSettings, 'flashOn' | 'flashMs' | 'firstLinePlain'>>,
   opts: { endFade: boolean; durationSec: number }
 ): number {
-  if (!s.blackOn) return 0;
   let a = 0;
-  const peak = s.blackIntensity / 100;
-  if (s.blackWhere !== 'end') {
+  if (s.blackOn && s.blackIntensity > 0) {
+    const peak = s.blackIntensity / 100;
     const dur = s.blackMs / 1000;
     const first = firstValidIndex(lines);
-    for (let i = first + 1; i < lines.length; i++) {
+    const inWin = (from: number) => t >= from && t < from + dur;
+    for (let i = Math.max(0, first); i < lines.length; i++) {
       const l = lines[i];
       if (!validLine(l)) continue;
-      if (l.start - dur > t) break;
-      if (t >= l.start - dur && t < l.start) {
-        a = Math.max(a, peak);
+      if (l.start - dur > t + 1) break;
+      if (l.end + 2 < t) continue;
+      if (s.blackWhen === 'lines') {
+        if (i !== first && inWin(l.start - dur)) a = peak;
+      } else if (s.blackWhen === 'words') {
+        const ws = lineWords(l);
+        for (let k = 0; k < ws.length; k++) {
+          if (i === first && k === 0) continue;
+          const at = k === 0 ? l.start : ws[k].start;
+          if (inWin(at - dur)) a = peak;
+        }
+      } else {
+        const washed = s.flashOn !== false && !(s.firstLinePlain !== false && i === first);
+        const at = washed ? l.start + (s.flashMs ?? 66.6) / 1000 : l.start;
+        if (inWin(at)) a = peak;
       }
+      if (a > 0) break;
     }
   }
-  if (s.blackWhere !== 'lines' && opts.endFade && s.endFadeSec > 0) {
+  if (opts.endFade && s.endFadeSec > 0) {
     let last: LyricLine | null = null;
     for (let i = lines.length - 1; i >= 0; i--) if (validLine(lines[i])) { last = lines[i]; break; }
     if (last) {

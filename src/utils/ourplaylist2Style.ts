@@ -75,6 +75,7 @@ import { AUTO_INVERT_MODES, SMART_BEATS_PER_INVERT, SMART_BEAT_OFFSET_MS, smartB
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
+import { TEXT_SHADOW_DEFAULTS, sanitizeTextShadow, type TextShadowSettings } from './textShadow';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 import { hexDeltaE } from './colorDedupe';
 import { hexToOklch, oklchRoomFor, oklchToHex } from './op2Oklch';
@@ -435,6 +436,8 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   wm2AnimMs: number;
   /** v14: seed of the random watermark spots (Re-roll). */
   wmSeed: number;
+  /** Text shadow for the lyrics and the watermark (shared setting, textShadow.ts; None by default). */
+  textShadow: TextShadowSettings;
 }
 
 export type Op2WmMode = 'v1' | 'v2';
@@ -554,6 +557,7 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   wm2Anim: 'none',
   wm2AnimMs: 300,
   wmSeed: 1,
+  textShadow: { ...TEXT_SHADOW_DEFAULTS },
   ...OP_DECO_DEFAULTS,
   // v3: slow, mirrored side symbols (the left one turns right, the right one turns left)
   decoSpin: 8,
@@ -868,6 +872,7 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     wm2Anim: pick(r.wm2Anim, OP2_WM_ANIMS, D.wm2Anim),
     wm2AnimMs: Math.round(num(r.wm2AnimMs, 80, 1000, D.wm2AnimMs)),
     wmSeed: Math.round(num(r.wmSeed, 0, 99999, D.wmSeed)),
+    textShadow: sanitizeTextShadow(r.textShadow),
     ...sanitizeDeco(r, D),
   };
 }
