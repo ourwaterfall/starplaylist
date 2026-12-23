@@ -341,6 +341,23 @@ const VIBEY1: Record<string, EffectSetting[]> = {
   watermark: [pct('vibeyV1.wmSize', 'Size', 40, 250)],
 };
 
+const RINCVZ1: Record<string, EffectSetting[]> = {
+  line: [pct('rincvzV1.wLine', 'How often', 1, 100), pct('rincvzV1.smallSize', 'Size', 40, 250)],
+  ghost: [pct('rincvzV1.wGhost', 'How often', 1, 100), pct('rincvzV1.ghostOpacity', 'Giant word opacity', 5, 100)],
+  big: [pct('rincvzV1.wBig', 'How often', 1, 100), pct('rincvzV1.bigSize', 'Height', 20, 90), pct('rincvzV1.bigWidth', 'Letter width', 50, 200)],
+  fill: [
+    pct('rincvzV1.wFill', 'How often', 1, 100),
+    pct('rincvzV1.fillFrom', 'Lands at', 100, 400),
+    sl('rincvzV1.fillSec', 'Snap time', 0.03, 0.6, ' s', 0.01, 2),
+    pct('rincvzV1.outlineWidth', 'Outline width', 30, 400),
+  ],
+  distress: [pct('rincvzV1.distress', 'Amount', 1, 300)],
+  scratch: [pct('rincvzV1.scratch', 'Amount', 1, 400)],
+  wobble: [pct('rincvzV1.wobble', 'Amount', 1, 300)],
+  glitch: [pct('rincvzV1.glitch', 'Share of cuts', 1, 100)],
+  watermark: [pct('rincvzV1.wmSize', 'Size', 40, 300), sl('rincvzV1.wmEverySec', 'Again after (0 = once)', 0, 120, ' s', 1, 0)],
+};
+
 const RIRI3: Record<string, EffectSetting[]> = {
   glitch: [
     seg('riri3.glitch', 'When', [
@@ -526,6 +543,7 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'thunderclouds-v2': THUNDER2,
   'riri-v3': RIRI3,
   'vibey-v1': VIBEY1,
+  'rincvz-v1': RINCVZ1,
   'ourplaylist-v1': OURPLAYLIST,
   'ourplaylist-v2': OURPLAYLIST2,
   'kenn-v1': KENN,
@@ -561,6 +579,9 @@ export const NO_SETTINGS = new Set<string>([
   'thunderclouds-v2:videoMono',
   'riri-v3:flipOnWords',
   'vibey-v1:flipOnWords',
+  'rincvz-v1:flip',
+  'rincvz-v1:holdFlips',
+  'rincvz-v1:tilde',
   'ourplaylist-v2:flipOnWords',
   'primo-v1:sticker',
   'primo-v1:intro',

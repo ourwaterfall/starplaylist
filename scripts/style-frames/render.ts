@@ -75,7 +75,9 @@ const media = {
   backdropPhotos: discImg ? [{ id: 'harness_photo', sharp: discImg, soft: discImg, width: discImg.width, height: discImg.height }] : null,
   backdropVideo: bgImg,
 };
-const renderLyricFrame = (o: Record<string, unknown>) => renderRaw({ ...media, ...o } as never);
+// BEATS_JSON=/path/beats.json: the song's beats (s), for styles that cut on the beat (rincvz v1 holds)
+const beatsOpt = process.env.BEATS_JSON ? { beats: JSON.parse((await import('node:fs')).readFileSync(process.env.BEATS_JSON, 'utf8')) as number[] } : {};
+const renderLyricFrame = (o: Record<string, unknown>) => renderRaw({ ...media, ...beatsOpt, ...o } as never);
 if (process.env.RAW_OUT) {
   // raw RGBA frames at 1280x720 for ffmpeg (RAW_OUT=/tmp/x.rgba ... then ffmpeg -f rawvideo -pix_fmt rgba -s 1280x720)
   const { openSync, writeSync, closeSync } = await import('node:fs');

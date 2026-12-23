@@ -13,6 +13,7 @@ import { audioKey } from './audioKey';
 
 export { audioKey };
 import { ourplaylist2Settings } from './ourplaylist2Style';
+import { rincvzV1Settings } from './rincvzV1Style';
 
 const LS_PREFIX = 'cadence-beats-v1:';
 const mem = new Map<string, BeatTrackResult | null>();
@@ -20,6 +21,11 @@ const pending = new Map<string, Promise<BeatTrackResult | null>>();
 
 /** Does this style need the song's beats (ourplaylist v2 with Auto invert 'Smart', the default)? */
 export function styleNeedsBeats(style: LyricStyleConfig | null | undefined): boolean {
+  // rincvz v1: the background keeps cutting on the beat while a line holds
+  if (style?.animationStyle === 'rincvz-v1') {
+    const r = rincvzV1Settings(style);
+    return r.holdFlips && r.flip;
+  }
   if (!style || style.animationStyle !== 'ourplaylist-v2') return false;
   // the resolved setting, not the raw save: Smart is the default (v15) and old saves migrate to it
   // without 'invertMode' written in them
