@@ -12,6 +12,7 @@ import { encodeAudioSliceToWav, extractAudioAndWaveform } from './audioExtract';
 import { createSafeId, formatTimecode, MAX_LYRIC_LINES, normalizeLyricLines, snapLinesToAudioOnsets } from './lyrics';
 import { consumeTranscriptionStreamResponse, type StreamResultEnvelope } from './transcribeStream';
 import { transcribeResilient } from './transcribeRequest';
+import { runPool, transcribeConcurrency } from './runPool';
 import { droppedHeardLines, findUncoveredVocalSpans, linesFromRepair } from './lyricCoverage';
 import {
   buildAudioChunks,
@@ -505,48 +506,44 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   const chunkOutputs: Array<{ chunk: AudioChunkSpec; lines: RawAlignedLine[] }> = [];
   let bestMeta: StreamResultEnvelope['result'] | undefined;
 
-  for (const chunk of chunks) {
-    if (controller.signal.aborted) return null;
-
-    let uploadBlob: Blob;
-    let uploadMime: string;
+  // Parts run side by side (2026-12-22, was one after another): about 2-3x faster on a full song.
+  // A part that still fails after all its retries no longer fails the song - its stretch is left
+  // uncovered and the gap repair below transcribes it again; only all parts failing is an error.
+  const prepPart = async (chunk: AudioChunkSpec): Promise<{ blob: Blob; mime: string }> => {
     if (useOriginalCompressed) {
-      uploadBlob = selectedFile;
       // never guess "MP3" for an empty type: an .m4a / .aac from an Android picker is not MP3
-      uploadMime = geminiAudioMime(selectedFile.type, selectedFile.name) || 'audio/mpeg';
-    } else if (chunks.length === 1 && extracted.extractedWavBlob.size <= MAX_TRANSCRIBE_CHUNK_BYTES) {
-      uploadBlob = extracted.extractedWavBlob;
-      uploadMime = 'audio/wav';
-    } else {
-      setStageLabel(
-        chunks.length > 1
-          ? `Preparing part ${chunk.index + 1} of ${chunks.length}…`
-          : 'Optimizing audio for reliable upload…'
-      );
-      const safeRate = Math.max(
-        8000,
-        Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, chunk.durationSec * 2)))
-      );
-      uploadBlob = await encodeAudioSliceToWav(extracted.audioBuffer, chunk.startSec, chunk.endSec, safeRate);
-      uploadMime = 'audio/wav';
+      return { blob: selectedFile, mime: geminiAudioMime(selectedFile.type, selectedFile.name) || 'audio/mpeg' };
     }
-
-    if (controller.signal.aborted) return null;
-
-    const env = await transcribeChunkWithFallback(uploadBlob, uploadMime, chunk);
-    if (!env?.result) {
-      throw new Error('The AI stream ended without returning synced lyrics. Please try again.');
-    }
-
-    if (!bestMeta || (env.result.isIdentified && !bestMeta.isIdentified)) {
-      bestMeta = env.result;
-    }
+    if (chunks.length === 1 && extracted.extractedWavBlob.size <= MAX_TRANSCRIBE_CHUNK_BYTES) return { blob: extracted.extractedWavBlob, mime: 'audio/wav' };
+    const safeRate = Math.max(8000, Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, chunk.durationSec * 2))));
+    return { blob: await encodeAudioSliceToWav(extracted.audioBuffer, chunk.startSec, chunk.endSec, safeRate), mime: 'audio/wav' };
+  };
+  if (chunks.length > 1) setStageLabel(`Transcribing ${chunks.length} parts at once…`);
+  const partResults = await runPool(
+    chunks.map((chunk) => async () => {
+      if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      const { blob, mime } = await prepPart(chunk);
+      const env = await transcribeChunkWithFallback(blob, mime, chunk);
+      if (!env?.result) throw new Error('The AI stream ended without returning synced lyrics.');
+      return { chunk, env };
+    }),
+    transcribeConcurrency()
+  );
+  if (controller.signal.aborted) return null;
+  for (const r of partResults) {
+    if (r.status !== 'fulfilled') continue;
+    const { chunk, env } = r.value;
+    if (!env.result) continue;
+    if (!bestMeta || (env.result.isIdentified && !bestMeta.isIdentified)) bestMeta = env.result;
     if (!streamLrclib && env.lrclib) streamLrclib = env.lrclib;
-    chunkOutputs.push({
-      chunk,
-      lines: (env.result.lines || []) as RawAlignedLine[],
-    });
+    chunkOutputs.push({ chunk, lines: (env.result.lines || []) as RawAlignedLine[] });
   }
+  if (!chunkOutputs.length) {
+    const first = partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
+    throw first?.reason instanceof Error ? first.reason : new Error('The AI could not transcribe this song. Please try again.');
+  }
+  const failedParts = partResults.filter((r) => r.status === 'rejected').length;
+  if (failedParts) console.warn(`${failedParts} part(s) failed; the gap repair fills their stretch.`);
 
   if (controller.signal.aborted) return null;
 
@@ -562,28 +559,32 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   const gapSpans = findUncoveredVocalSpans(alignedLines, extracted.energyHints?.vocalPhrases, extracted.durationSec, {
     maxSpans: syncEffort === 'powerful' ? 4 : 3,
   });
-  for (let k = 0; k < gapSpans.length; k++) {
-    if (controller.signal.aborted) return null;
-    const span = gapSpans[k];
-    const spec: AudioChunkSpec = {
-      index: REPAIR_PART + k,
-      startSec: Number(span.start.toFixed(3)),
-      endSec: Number(span.end.toFixed(3)),
-      coreStartSec: Number(span.start.toFixed(3)),
-      coreEndSec: Number(span.end.toFixed(3)),
-      durationSec: Number((span.end - span.start).toFixed(3)),
-    };
-    try {
-      setStageLabel(`Filling in missed lyrics (${k + 1}/${gapSpans.length})…`);
+  if (gapSpans.length) setStageLabel(`Filling in missed lyrics (${gapSpans.length} ${gapSpans.length === 1 ? 'stretch' : 'stretches'})…`);
+  const repairs = await runPool(
+    gapSpans.map((span, k) => async () => {
+      const spec: AudioChunkSpec = {
+        index: REPAIR_PART + k,
+        startSec: Number(span.start.toFixed(3)),
+        endSec: Number(span.end.toFixed(3)),
+        coreStartSec: Number(span.start.toFixed(3)),
+        coreEndSec: Number(span.end.toFixed(3)),
+        durationSec: Number((span.end - span.start).toFixed(3)),
+      };
       const rate = Math.max(8000, Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, spec.durationSec * 2))));
       const blob = await encodeAudioSliceToWav(extracted.audioBuffer, spec.startSec, spec.endSec, rate);
       const env = await transcribeChunkWithFallback(blob, 'audio/wav', spec);
-      const found = linesFromRepair((env?.result?.lines || []) as RawAlignedLine[], span, alignedLines.map((l) => ({ text: String(l.text || ''), start: Number(l.start), end: Number(l.end) })), extracted.durationSec);
-      if (found.length) alignedLines = [...alignedLines, ...found].sort((a, b) => Number(a.start) - Number(b.start)).slice(0, MAX_LYRIC_LINES);
-    } catch (err) {
-      if (controller.signal.aborted) return null;
-      console.warn('Gap repair skipped:', err instanceof Error ? err.message : String(err));
+      return { span, lines: (env?.result?.lines || []) as RawAlignedLine[] };
+    }),
+    transcribeConcurrency()
+  );
+  if (controller.signal.aborted) return null;
+  for (const r of repairs) {
+    if (r.status !== 'fulfilled') {
+      console.warn('Gap repair skipped:', r.reason instanceof Error ? r.reason.message : String(r.reason));
+      continue;
     }
+    const found = linesFromRepair(r.value.lines, r.value.span, alignedLines.map((l) => ({ text: String(l.text || ''), start: Number(l.start), end: Number(l.end) })), extracted.durationSec);
+    if (found.length) alignedLines = [...alignedLines, ...found].sort((a, b) => Number(a.start) - Number(b.start)).slice(0, MAX_LYRIC_LINES);
   }
   // Verified song: its real words replace misheard ones (same word count only, so every word
   // keeps exactly the time the sync gave it).

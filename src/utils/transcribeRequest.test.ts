@@ -99,3 +99,38 @@ test('cancelling stops right away', async () => {
   await assert.rejects(transcribeResilient(d), (e: Error) => e.name === 'AbortError');
   assert.equal(calls.length, 0);
 });
+
+test('watchdog: a request that hangs is dropped and the one-shot request takes over (never stuck)', async () => {
+  const hang = (_u: string) => new Promise<Response>(() => undefined);
+  const calls: string[] = [];
+  const env = await transcribeResilient({
+    fetch: (url, init) => {
+      calls.push(url);
+      if (url === '/api/transcribe-stream')
+        return new Promise<Response>((_, rej) => (init.signal as AbortSignal).addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))));
+      return Promise.resolve(ok(result));
+    },
+    body: () => 'x',
+    authHeaders: async () => ({}),
+    consumeStream: async () => ({}),
+    signal: new AbortController().signal,
+    sleep: async () => undefined,
+    attemptTimeoutMs: 30,
+  });
+  void hang;
+  assert.equal(env.result?.title, 'Again');
+  assert.deepEqual(calls, ['/api/transcribe-stream', '/api/transcribe'], 'a timed-out stream goes straight to the fallback');
+});
+
+test('deadline: no new tries after the time budget, the part fails cleanly instead of looping', async () => {
+  let t = 0;
+  const { d, calls } = deps(Array.from({ length: 10 }, () => () => Promise.reject(new TypeError('network error'))), {
+    now: () => t,
+    deadlineMs: 1000,
+    sleep: async () => {
+      t += 800;
+    },
+  });
+  await assert.rejects(transcribeResilient(d), /network error/);
+  assert.ok(calls.length <= 4, `stopped after ${calls.length} tries`);
+});
