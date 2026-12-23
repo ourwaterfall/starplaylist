@@ -4,6 +4,7 @@
  * blurred echo copies of the cluster at the frame edges (depth of field), "..." in gaps, and a
  * small "@natlusmd" handle next to the words. Timing and layout come from natlusStyle.ts (pure).
  */
+import { syllableTimingKey } from './syllableTiming';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
@@ -33,7 +34,7 @@ import {
   natWordMotions,
   natConverge,
   natConvergeLeft,
-  syllableDelay,
+  natSyllableDelay,
   syllableSplit,
   type NatLayout,
   type NatPhrase,
@@ -62,14 +63,18 @@ const layoutCache = new WeakMap<NatPlan, Map<string, NatLayout>>();
 
 function linesSig(lines: LyricLine[]): string {
   let sig = `${lines.length}`;
-  for (const l of lines) sig += `|${l?.start}:${l?.end}:${l?.text}:${l?.words?.length ?? 0}`;
+  for (const l of lines) {
+    sig += `|${l?.start}:${l?.end}:${l?.text}:${l?.words?.length ?? 0}`;
+    // word times: the plan's syllable flips follow them
+    for (const w of l?.words ?? []) sig += `,${w?.start}:${w?.sungEnd ?? w?.end}`;
+  }
   return sig;
 }
 
 let lastPlan: { key: string; plan: NatPlan } | null = null;
 
 export function natlusPlan(lines: LyricLine[], s: NatlusSettings, durationSec: number): NatPlan {
-  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.autoInvert, s.invertBy, Math.round(durationSec * 10)].join('/');
+  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.autoInvert, s.invertBy, s.syllables, s.syllables ? syllableTimingKey() : '', Math.round(durationSec * 10)].join('/');
   const hit = planCache.get(lines);
   if (hit && hit.key === key) return hit.plan;
   // the renderer gets a new display-lines array every frame: reuse the last plan when its content
@@ -249,8 +254,9 @@ function drawCluster(c: ScratchCtx, lay: NatLayout, p: NatPhrase, t: number, u: 
       c.rect(x0, y0, x1 - x0, y1 - y0);
       c.clip();
     }
-    const split = b.word >= 0 && s.syllables ? syllableSplit(b.text, w.end - w.start) : 0;
-    const age2 = age - syllableDelay(w.end - w.start);
+    const delay = b.word >= 0 && s.syllables ? natSyllableDelay(b.text, w.start, w.end) : -1;
+    const split = delay > 0 ? syllableSplit(b.text, w.end - w.start) : 0;
+    const age2 = age - delay;
     if (split > 0 && age2 < 0.35) {
       const chars = Array.from(b.text);
       const head = chars.slice(0, split).join('');

@@ -19,6 +19,7 @@
  *    the outro is the same played backwards
  *  - instrumental gaps: "." ".." "..." stepping every ~1.07 s in the lyric font
  */
+import { syllableSteps } from './syllableTiming';
 import type { LyricLine, LyricStyleConfig, RiriOrnament, RiriPlayerStyle, RiriSettings } from '../types/studio';
 import { wordFadeAlpha } from './wordFade';
 import {
@@ -626,6 +627,8 @@ export interface RiriWord {
   text: string;
   start: number;
   end: number;
+  /** When the voice ends the word (display hold aside): chunk steps follow it. */
+  sungEnd?: number;
   /** Full word to lay out with while a word finisher shows part of it. */
   layout?: string;
 }
@@ -662,6 +665,7 @@ export function ririWords(line: LyricLine): RiriWord[] {
       text: String(w.text).trim(),
       start: w.start,
       end: Math.max(w.start, w.end),
+      sungEnd: Math.max(w.start, Number.isFinite(w.sungEnd) ? (w.sungEnd as number) : w.end),
       ...(w.layoutText ? { layout: String(w.layoutText).trim() } : {}),
     }));
   }
@@ -703,7 +707,11 @@ export function splitChunks(word: string): string[] {
   return chunks.length > 1 ? chunks : [word];
 }
 
-/** Reveal units of a phrase: one per word, or one per chunk for long words (spread over ~40% of it). */
+/**
+ * Reveal units of a phrase: one per word, or one per chunk for long words, timed by the shared
+ * syllable timing (syllableTiming.ts) inside the word's sung span (before 2026-12-23: evenly over
+ * ~45 % of the word, at least 0.12 s, which could run past a short word into the next one).
+ */
 export function buildRiriUnits(words: RiriWord[]): RiriUnit[] {
   const out: RiriUnit[] = [];
   words.forEach((w, wi) => {
@@ -712,8 +720,18 @@ export function buildRiriUnits(words: RiriWord[]): RiriUnit[] {
       out.push({ word: wi, text: w.text, start: w.start });
       return;
     }
-    const dur = Math.max(0.12, Math.min(0.8, (w.end - w.start) * 0.45));
-    chunks.forEach((c, ci) => out.push({ word: wi, text: c, start: w.start + (dur * ci) / chunks.length }));
+    const cum: string[] = [];
+    chunks.reduce((acc, c) => {
+      cum.push(acc + c);
+      return acc + c;
+    }, '');
+    const st = syllableSteps(cum, w.start, w.sungEnd ?? w.end);
+    // a dropped chunk rides in with the next one shown (units of a word still concatenate to it)
+    let from = 0;
+    st.idx.forEach((ci, k) => {
+      out.push({ word: wi, text: chunks.slice(from, ci + 1).join(''), start: st.times[k] });
+      from = ci + 1;
+    });
   });
   return out;
 }

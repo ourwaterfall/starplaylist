@@ -9,6 +9,7 @@
  * The disc picture is the style's first background photo (backgroundPhotoIds[0]), so the existing
  * export path (which already passes the prepared photos) needs no change.
  */
+import { syllableTimingKey } from './syllableTiming';
 import type { LyricLine, LyricStyleConfig, RiriSettings } from '../types/studio';
 import {
   RIRI_PIVOT,
@@ -129,7 +130,7 @@ function phraseLayout(
   left: number = RIRI_TEXT.left
 ): PhraseLayout {
   const words = ririWords(line);
-  const key = `${line.id}|${font}|${widthK}|${blurProfanity ? 1 : 0}|${maxRowW.toFixed(1)}|${left}|${words.map((w) => `${w.text}@${w.start.toFixed(3)}`).join(' ')}`;
+  const key = `${line.id}|${font}|${widthK}|${blurProfanity ? 1 : 0}|${maxRowW.toFixed(1)}|${left}|${words.map((w) => `${w.text}@${w.start.toFixed(3)}-${(w.sungEnd ?? w.end).toFixed(3)}`).join(' ')}|${syllableTimingKey()}`;
   const hit = phraseCache.get(key);
   if (hit) return hit;
   ctx.save();

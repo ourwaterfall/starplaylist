@@ -34,6 +34,7 @@ import { drawDarkFlash } from './darkFlash';
 import { displayChunkMeta, splitDisplayLyrics } from './displayLines';
 import { heldDisplayLyrics } from './displayHold';
 import { activeBeatsFor } from './beatStore';
+import { noteVocalLyrics } from './vocalOnsetStore';
 import { wordFadeIn } from './wordFade';
 import { renderOurplaylistFrame } from './ourplaylistRenderer';
 import { ourDisplayLines, ourplaylistSettings } from './ourplaylistStyle';
@@ -291,6 +292,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   // (capped for long instrumentals, through the end of the clip after the last line), and words
   // shorter than a frame still get on screen. Display only; the lyric data is untouched.
   const heldLyrics = heldDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [], durationSec);
+  // 'Follow vocals' syllable timing calibrates the song's vocal onsets against these words (cached)
+  noteVocalLyrics(opts.lyrics);
   // Every style shows at most 6 words per on-screen line: long lines are cut into balanced chunks
   // that follow the words' own timing (display only; the lyric data is untouched).
   // Word finisher (every style): "per-" while a word types, or a mark after each line's last word.

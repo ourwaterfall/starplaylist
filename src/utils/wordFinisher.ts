@@ -3,8 +3,9 @@
  *
  *  - "typing" (While typing): a word being sung is finished in 1-4 readable steps cut at its
  *    syllables ("per-" -> "perfect-" -> "perfection"; "noth-" -> "nothing"; "I" -> "I"), never
- *    letter by letter. The step count follows the English syllable estimate (wordChunks.ts), and the
- *    steps are timed across the word's sung time by syllable share. With "Keep mark on finished
+ *    letter by letter. The step count follows the English syllable estimate (wordChunks.ts); the step
+ *    times come from the ONE shared syllable timing (syllableTiming.ts: inside the word's sung span,
+ *    by syllable length or snapped to the vocals). With "Keep mark on finished
  *    word" the finished word keeps the mark ("perfection-"). Words not reached yet are untouched.
  *  - "line-end" (End of line): the symbol follows the last word of every line ("nothing~").
  *
@@ -17,6 +18,7 @@
  */
 import type { LyricLine, LyricStyleConfig, WordFinisherSettings, WordFinisherSymbol } from '../types/studio';
 import { wordChunks } from './wordChunks';
+import { SYLLABLE_MIN_STEP, syllableSteps, syllableTimingKey } from './syllableTiming';
 
 export const WORD_FINISHER_DEFAULTS: WordFinisherSettings = { mode: 'none', symbol: '-', custom: '', keepMark: false };
 export const WORD_FINISHER_SYMBOLS: readonly WordFinisherSymbol[] = ['-', '~', '…', '—', 'custom'];
@@ -39,39 +41,31 @@ export function finisherText(f: WordFinisherSettings): string {
   return f.symbol === 'custom' ? f.custom : f.symbol;
 }
 
-/**
- * How long a word takes to finish: its sung length (0.3 s per step when it has none), at least
- * 0.07 s per step so every step shows for a few frames, at most 0.5 s per step + 0.2 s so a word
- * held into a long pause still completes while it is sung.
- */
-export function typingDuration(start: number, end: number, steps = 2): number {
-  const n = Math.max(1, steps);
-  const d = Number.isFinite(end) && end > start ? end - start : 0.3 * n;
-  return Math.max(0.07 * n, Math.min(0.5 * n + 0.2, d));
-}
-
 /** The steps of one word: display text and start time of each (the last one is the finished word). */
 export interface TypingSchedule {
   texts: string[];
   times: number[];
 }
 
-/** Schedule for a word, or null when it has a single step (short / one-syllable words). */
-export function typingSchedule(text: string, start: number, end: number, sym: string, keepMark = false): TypingSchedule | null {
+/**
+ * Schedule for a word, or null when it has a single step (short / one-syllable words, or a word sung
+ * too fast for two steps of `minGap`). Steps come from the shared syllable timing
+ * (syllableTiming.ts): inside the word's sung span, the full word no later than its end.
+ */
+export function typingSchedule(text: string, start: number, end: number, sym: string, keepMark = false, minGap = SYLLABLE_MIN_STEP): TypingSchedule | null {
   if (!sym || !Number.isFinite(start)) return null;
   const chunks = wordChunks(text);
   if (chunks.length <= 1) return null;
-  const dur = typingDuration(start, end, chunks.length);
-  const texts: string[] = [];
-  const times: number[] = [];
-  let acc = 0;
-  chunks.forEach((c, i) => {
-    const last = i === chunks.length - 1;
-    texts.push(last ? (keepMark ? finishedWithMark(c.text, sym) : c.text) : c.text + sym);
-    times.push(start + dur * acc);
-    acc += c.share;
-  });
-  return { texts, times };
+  const st = syllableSteps(
+    chunks.map((c) => c.text),
+    start,
+    end,
+    { minGap, shares: chunks.map((c) => c.share) }
+  );
+  if (st.idx.length <= 1) return null;
+  const last = chunks.length - 1;
+  const texts = st.idx.map((i) => (i === last ? (keepMark ? finishedWithMark(chunks[i].text, sym) : chunks[i].text) : chunks[i].text + sym));
+  return { texts, times: st.times };
 }
 
 /** The finished word with the mark: trailing , . ; : are replaced, ! ? are kept before it. */
@@ -174,7 +168,7 @@ export function applyWordFinisher(lyrics: LyricLine[], t: number, style: Pick<Ly
   }
   // typing: per-word step schedules (cached per lyrics array + settings), then the state at t
   const keep = f.keepMark;
-  const schedKey = sym + (keep ? '|k' : '|-');
+  const schedKey = sym + (keep ? '|k' : '|-') + '|' + syllableTimingKey();
   let sched = scheduleCache.get(lyrics);
   if (!sched || sched.key !== schedKey) {
     sched = {
@@ -258,7 +252,7 @@ export function typingFinisherFor(style: Pick<LyricStyleConfig, 'finisher'> | nu
   const f = wordFinisherSettings(style);
   const sym = finisherText(f);
   if (f.mode !== 'typing' || !sym) return null;
-  const key = sym + (f.keepMark ? '|k' : '|-');
+  const key = sym + (f.keepMark ? '|k' : '|-') + '|' + syllableTimingKey();
   const hit = fnCache.get(key);
   if (hit) return hit;
   // schedules per word (text + timing), bounded
@@ -333,7 +327,7 @@ export function invertBeatIndex(
   const f = wordFinisherSettings(style);
   const sym = finisherText(f);
   const typing = f.mode === 'typing' && Boolean(sym);
-  const key = typing ? sym + (f.keepMark ? '|k' : '|-') : 'words';
+  const key = typing ? sym + (f.keepMark ? '|k' : '|-') + '|' + syllableTimingKey() : 'words';
   let c = beatCache.get(lyrics);
   if (!c || c.key !== key) {
     // prefix[li][wi] = beats before word wi of line li; prefix[li][n] = beats through the line

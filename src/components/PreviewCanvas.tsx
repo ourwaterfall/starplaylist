@@ -1,4 +1,6 @@
 import { onActiveBeats } from '../utils/beatStore';
+import { onActiveVocalOnsets } from '../utils/vocalOnsetStore';
+import { onSyllableTimingChange } from '../utils/syllableTiming';
 import React, { useEffect, useRef } from 'react';
 import { ourplaylistFontLoads } from '../utils/ourplaylistShared';
 import type { LyricProject } from '../types/studio';
@@ -62,6 +64,18 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       }),
     []
   );
+  // syllable timing changed, or the song's vocal onsets arrived ('Follow vocals'): redraw the steps
+  useEffect(() => {
+    const dirty = () => {
+      dirtyRef.current = true;
+    };
+    const a = onActiveVocalOnsets(dirty);
+    const b = onSyllableTimingChange(dirty);
+    return () => {
+      a();
+      b();
+    };
+  }, []);
   // covered by the style library: skip drawing, redraw when it closes
   useEffect(
     () =>
