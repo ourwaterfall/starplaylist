@@ -150,7 +150,29 @@ export const VIBEY1_LYRICS: LyricLine[] = [
   timed('i can teach you a couple things', [19.367, 19.6, 19.933, 20.1, 20.4, 20.6, 20.8], 21.8),
 ];
 
+/** Words with their own start / end (end = sung end, for syllable timing), the line held until `lineEnd`. */
+function wordsAt(text: string, spans: Array<[number, number]>, lineEnd: number): LyricLine {
+  const parts = text.split(' ');
+  const ws = parts.map((w, i) => ({ text: w, start: spans[i][0], end: spans[i][1] }));
+  return { id: `l${spans[0][0]}`, text, start: spans[0][0], end: lineEnd, words: ws } as unknown as LyricLine;
+}
+
+// rincvz v1: the reference clip 1000033478's lyric, word starts from the frames where each word / syllable
+// lands (29.94 fps); multi-syllable words end where the shared syllable timing puts their syllable steps
+// closest to the reference ("Har" 0.10 / "vey" 0.70 -> end 1.185)
+export const RINCVZ1_LYRICS: LyricLine[] = [
+  wordsAt('Harvey', [[0.1, 1.185]], 1.7),
+  wordsAt('Nobody knows what I see', [[1.7, 2.61], [2.61, 3.01], [3.01, 3.44], [3.44, 4.04], [4.04, 4.6]], 5.14),
+  wordsAt("Everyone thinks I'm crazy", [[5.14, 5.91], [6.05, 6.38], [6.38, 6.88], [6.88, 7.965]], 8.52),
+  wordsAt('Crazy for you, oh boy', [[8.52, 9.15], [9.15, 9.39], [9.39, 9.79], [9.79, 10.22], [10.22, 10.8]], 13.56),
+  wordsAt('Harvey', [[13.56, 14.645]], 15.23),
+  wordsAt('Nobody knows what I see', [[15.23, 16.13], [16.13, 16.57], [16.57, 16.97], [16.97, 17.6], [17.6, 18.1]], 18.64),
+  wordsAt("Nobody knows I'm waiting", [[18.64, 19.54], [19.54, 19.94], [19.94, 20.37], [20.37, 21.575]], 21.91),
+  wordsAt('Waiting for you to call', [[21.91, 22.71], [22.71, 22.91], [22.91, 23.31], [23.31, 23.75], [23.75, 24.3]], 24.7),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'rincvz1') return RINCVZ1_LYRICS;
   if (name === 'op2creep') return OP2_CREEP_LYRICS;
   if (name === 'vibey1') return VIBEY1_LYRICS;
   if (name === 'finisher') return FINISHER_LYRICS;
