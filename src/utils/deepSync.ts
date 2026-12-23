@@ -18,6 +18,7 @@
  * Locked lines keep their words and times. Pure and deterministic; measured offline by
  * scripts/sync-eval/lyricAccuracyEval.ts.
  */
+import { grewPastHeard } from './sungSection';
 import { dropHallucinatedWords, isHallucinationText } from './whisperHallucination';
 import { alignTokenSequences, tokenMatch } from './lyricReconcile';
 import { estimateSyllables, normToken, parseSyncedLrc, tokenizeLine } from './syncCore';
@@ -677,7 +678,10 @@ export function keepTheLyrics<T extends ImproveLine>(
   const nAfter = count(result.lines as ImproveLine[]);
   const fake = (result.lines as ImproveLine[]).some((l) => isHallucinationText(l.text)) && !before.some((l) => isHallucinationText(l.text));
   const lost = nBefore >= 6 && nAfter < nBefore * 0.7;
-  if (!fake && !lost) return result;
+  // only what is sung (2026-12-23): a result far longer than the lines it started from means the
+  // song's other lyrics were pulled into the clip
+  const grew = grewPastHeard(before as ImproveLine[], result.lines as ImproveLine[]);
+  if (!fake && !lost && !grew) return result;
   const timed = improveSyncLines(before as ImproveLine[], cands, { durationSec });
   return {
     lines: timed.lines,

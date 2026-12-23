@@ -37,6 +37,7 @@ import { type LrclibPayload } from './syncPipeline';
 import { finalizeWithOfficialLyrics } from './syncEngineV3';
 import { runDeepSync, runDeepSyncUltra } from './deepSyncClient';
 import { runAddMissingWords } from './missingWordsClient';
+import { countWords, grewPastHeard, sungPartOfLyrics } from './sungSection';
 import { analyzeVocalOnsets, applyRevealLead, mixToMono } from './audioRefine';
 import { loadSyncSettings, setAppliedRevealLead, type SyncEffort } from './syncSettings';
 import { describeVerification } from './songVerify';
@@ -726,8 +727,11 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // keeps exactly the time the sync gave it).
   // Official lyrics (verified or likely song) correct misheard words line by line; every word
   // keeps the time the audio gave it, and no line that is not sung is added.
-  const verifiedText =
+  const verifiedFull =
     agentConfidence !== 'low' ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || '' : '';
+  // Only what is sung (2026-12-23): a clip uses just the part of the official lyrics it sings
+  // (judged from what was heard), never the whole song's lines.
+  const verifiedText = verifiedFull ? sungPartOfLyrics(verifiedFull, alignedLines.map((l) => String(l.text || '')).join('\n')) || '' : '';
   // (Dec 2026) the whole transcript is reconciled with the official lyrics in order inside the
   // v3 engine (finalizeWithOfficialLyrics); the line-by-line merge is only its fallback.
 
@@ -817,6 +821,21 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           extracted.energyHints.vocalPhrases
         )
       : normalizedLines;
+
+  // Only what is sung (2026-12-23): when the steps after listening (official lyrics, LRCLIB anchors,
+  // deep sync) left far more words than the audio was heard singing, the song's other lyrics were
+  // crammed in: go back to what was heard (spellings from the sung part of the official lyrics).
+  if (alignedLines.length && grewPastHeard(alignedLines, cleanedLines)) {
+    console.warn(`Kept only the sung lyrics: ${countWords(cleanedLines)} words after sync vs ${countWords(alignedLines)} heard.`);
+    const heardOnly = verifiedText ? mergeOfficialIntoTimedLines(alignedLines, verifiedText).lines : alignedLines;
+    cleanedLines = snapLinesToAudioOnsets(
+      normalizeLyricLines(heardOnly, extracted.durationSec),
+      extracted.energyHints?.energyOnsets || [],
+      extracted.durationSec,
+      0.12,
+      extracted.energyHints?.vocalPhrases
+    );
+  }
 
   // Never lose a heard line (2026-12-22): a line the AI heard that the steps after it (official
   // lyrics reconcile, deep sync) dropped - its time not covered and its words nowhere near - is put

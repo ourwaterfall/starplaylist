@@ -77,6 +77,7 @@ import {
 import { runStageOne } from './src/utils/songPipeline.ts';
 import { buildShazamSamples } from './src/utils/shazamSignature.ts';
 import { transcriptToParsed, type ModelTranscript } from './src/utils/transcriptionModels.ts';
+import { sungPartOfLyrics } from './src/utils/sungSection.ts';
 import {
   cleanShazamSamples,
   createSongProviderRoutes,
@@ -1722,7 +1723,10 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
         : 'user_lyrics_plus_alignment'
       : 'gemini_helium_direct';
 
-    if (!verbatimTranscript || draftOnly) {
+    // Only what is sung (2026-12-23): lyrics given for the song are checked against what the clip
+    // really sings, so a short clip never gets the whole song's lines.
+    const cutGivenLyrics = Boolean(existingLyrics) && !draftOnly && !videoReferenceUsed;
+    if (!verbatimTranscript || draftOnly || cutGivenLyrics) {
       try {
         const transcribeInteraction = await runTimed(
           withModelFallback(TRANSCRIBE_MODELS, (model) => audioAi.interactions.create({
@@ -1744,7 +1748,14 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
           null
         );
         const text = transcribeInteraction?.output_text?.trim();
-        if (text && text.length > 0) {
+        if (text && text.length > 0 && cutGivenLyrics) {
+          const sung = sungPartOfLyrics(existingLyrics, text);
+          if (sung) verbatimTranscript = sung;
+          else if (lyricsKind === 'verified') {
+            verbatimTranscript = text;
+            transcriptKind = 'transcript';
+          }
+        } else if (text && text.length > 0) {
           verbatimTranscript = text;
           transcriptKind = 'transcript';
           stageUsed = 'two_stage_transcribe_plus_alignment';
@@ -1767,7 +1778,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       energySummaryText,
       verbatimTranscript,
       referenceKind: transcriptKind,
-      officialLyrics: earlyLrclib?.plainLyrics || undefined,
+      officialLyrics: (verbatimTranscript ? sungPartOfLyrics(earlyLrclib?.plainLyrics, verbatimTranscript) : earlyLrclib?.plainLyrics) || undefined,
       videoReferenceUsed,
     });
 
@@ -2027,7 +2038,10 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         : 'user_lyrics_agent_alignment'
       : 'helium_agent_direct';
 
-    if (existingLyrics && !draftOnly) {
+    // Only what is sung (2026-12-23): lyrics given for the song are checked against what the clip
+    // really sings (a blind listen first), so a short clip never gets the whole song's lines.
+    const cutGivenLyricsStream = Boolean(existingLyrics) && !draftOnly && !videoReferenceUsed;
+    if (existingLyrics && !draftOnly && !cutGivenLyricsStream) {
       sendEvent('stage', {
         step: 'transcribe',
         status: 'done',
@@ -2067,7 +2081,14 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
           null
         );
         const text = transcribeInteraction?.output_text?.trim();
-        if (text && text.length > 0) {
+        const sungGiven = text && cutGivenLyricsStream ? sungPartOfLyrics(existingLyrics, text) : null;
+        if (sungGiven) {
+          verbatimTranscript = sungGiven;
+          sendEvent('stage', { step: 'transcribe', status: 'done', label: 'Using only the lyrics sung in this audio', progress: 48 });
+        } else if (text && text.length > 0 && cutGivenLyricsStream && lyricsKind !== 'verified') {
+          // the user's own lyrics did not line up with the listen: keep them as given
+          sendEvent('stage', { step: 'transcribe', status: 'done', label: 'Using your provided lyrics as reference', progress: 48 });
+        } else if (text && text.length > 0) {
           verbatimTranscript = text;
           transcriptKind = 'transcript';
           stageUsed = 'agent_transcribe_search_align';
@@ -2328,7 +2349,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       referenceKind: transcriptKind,
       webVerifiedNotes,
       webNotesVerified,
-      officialLyrics: earlyLrclib?.plainLyrics || undefined,
+      officialLyrics: (verbatimTranscript ? sungPartOfLyrics(earlyLrclib?.plainLyrics, verbatimTranscript) : earlyLrclib?.plainLyrics) || undefined,
       videoReferenceUsed,
     });
 
@@ -3616,7 +3637,8 @@ app.post('/api/ai-resync', upload.single('audio'), async (req, res) => {
           : null;
 
     // 1. Expert editor pass.
-    const prompt = buildAiResyncPrompt({ durationSec, lines, officialLyrics: lrclib?.plainLyrics || undefined, titleHint, artistHint });
+    // only the part of the song these lines sing (never the whole song's lyrics for a clip)
+    const prompt = buildAiResyncPrompt({ durationSec, lines, officialLyrics: sungPartOfLyrics(lrclib?.plainLyrics, lines.map((l) => l.text).join('\n')) || undefined, titleHint, artistHint });
     const base64Audio = file.buffer.toString('base64');
     const interaction = await retryWithFallback(HELIUM_MODELS, 'AI Resync', (model) =>
       withSamplingFallback('high', (generation_config) =>
