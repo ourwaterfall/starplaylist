@@ -140,6 +140,7 @@ import { finalizeSyncV3, finalizeWithOfficialLyrics } from './utils/syncEngineV3
 import { analyzeVocalOnsets, applyRevealLead, type VocalAnalysis } from './utils/audioRefine';
 import { runDeepSync, runDeepSyncUltra } from './utils/deepSyncClient';
 import { runAddMissingWords } from './utils/missingWordsClient';
+import { grewPastHeard, sungPartOfLyrics } from './utils/sungSection';
 import { mergeWithLockedLines } from './utils/lyricLocks';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
 import { loadSyncSettings, saveSyncEffort, setAppliedRevealLead } from './utils/syncSettings';
@@ -3303,11 +3304,14 @@ export default function App() {
           if (activeProject.language) form.append('languageHint', activeProject.language);
           // Words: the verified song's real lyrics when found; otherwise the agent's own transcript
           // (already web-checked for misheard words) instead of transcribing twice.
-          const wording = confirmed && verifiedText ? verifiedText : found.transcript;
+          // Only what is sung (2026-12-23): just the part of the real lyrics this audio sings
+          // (judged from the agent's own listen), never the whole song for a clip.
+          const sungVerified = confirmed && verifiedText ? (found.transcript ? sungPartOfLyrics(verifiedText, found.transcript) : verifiedText) : null;
+          const wording = sungVerified || found.transcript;
           if (wording) {
             form.append('existingLyrics', wording.slice(0, 15000));
             // The agent's own transcript can cover only part of the song: the server still listens to all of it.
-            form.append('lyricsSource', confirmed && verifiedText ? 'verified' : 'draft');
+            form.append('lyricsSource', sungVerified ? 'verified' : 'draft');
           }
           // Never let the sync step adopt a song name nobody verified.
           form.append('verifiedOnly', 'true');
@@ -3388,6 +3392,10 @@ export default function App() {
         }
         const rawLines = env.result?.lines || [];
         if (rawLines.length === 0) throw new Error('The AI could not hear any sung lyrics in this audio.');
+        // only the sung part of the official lyrics corrects / anchors these lines (2026-12-23)
+        const heardText = found.transcript || rawLines.map((l) => String(l.text || '')).join('\n');
+        const sungReference = confirmed && verifiedText ? sungPartOfLyrics(verifiedText, heardText) : null;
+        const sungOfficial = officialText ? sungPartOfLyrics(officialText, heardText) : null;
         // Verified song: its real words replace misheard ones (same word count only, so every
         // word keeps exactly the time the sync gave it).
         // Official lyrics fix misheard words line by line; every sung word keeps its time from the audio.
@@ -3404,8 +3412,8 @@ export default function App() {
             rawLines,
             durationSec: effectiveDur,
             lrclib: (confirmed ? lrclib : null) || env.lrclib || null,
-            referenceText: confirmed ? verifiedText : null,
-            officialText: officialText || null,
+            referenceText: sungReference,
+            officialText: sungOfficial,
             speedHint: (env.result as { playbackSpeed?: number } | undefined)?.playbackSpeed ?? null,
             analysis,
             revealLeadMs: syncPrefs.revealLeadMs,
@@ -3413,6 +3421,10 @@ export default function App() {
           (ls, text) => mergeOfficialIntoTimedLines(ls as Parameters<typeof mergeOfficialIntoTimedLines>[0], text)
         );
         const finalized = withOfficial.result;
+        // far more words than were heard: the song's other lines got crammed in - keep what was heard
+        if (grewPastHeard(rawLines, finalized.lines)) {
+          finalized.lines = normalizeLyricLines(sungOfficial ? mergeOfficialIntoTimedLines(rawLines as Parameters<typeof mergeOfficialIntoTimedLines>[0], sungOfficial).lines : rawLines, effectiveDur);
+        }
         const correctedLines = withOfficial.correctedLines || finalized.report.reconcile?.wordsRespelled || 0;
         if (finalized.lines.length === 0) throw new Error('The AI returned no usable lyric timing.');
 
@@ -4004,7 +4016,8 @@ export default function App() {
           const r = await fetch(`https://lrclib.net/api/get/${known.lrclibId}`, { signal: ctrl.signal });
           window.clearTimeout(t);
           const j = (await r.json().catch(() => null)) as { plainLyrics?: string | null } | null;
-          officialLyrics = String(j?.plainLyrics || '');
+          // only the part these lyrics sing (never the whole song for a clip)
+          officialLyrics = sungPartOfLyrics(String(j?.plainLyrics || ''), before.map((l) => l.text).join('\n')) || '';
         } catch {
           officialLyrics = '';
         }

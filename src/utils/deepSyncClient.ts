@@ -11,6 +11,8 @@
  * Nothing here throws for a missing key: sources that cannot run are listed in `skipped`, and when
  * no source answers the caller keeps its lines (`changed: false`).
  */
+import { grewPastHeard, sungPartOfLyrics } from './sungSection';
+import { mergeFilledLines } from './missingWords';
 import type { LyricLine } from '../types/studio';
 import { analyzeVocalOnsets, type VocalOnset } from './audioRefine';
 import { deepSyncLines, describeDeepSync, type DeepReference, type DeepSyncReport } from './deepSync';
@@ -103,6 +105,29 @@ async function postImprove(form: FormData, label: string, signal?: AbortSignal, 
 const toJson = (ls: ImproveLine[]) =>
   JSON.stringify(ls.map((l) => ({ text: l.text, start: l.start, end: l.end, locked: Boolean(l.locked), words: (l.words || []).map((w) => ({ text: w.text, start: w.start, end: w.end })) })));
 
+/**
+ * Only what is sung (2026-12-23): the official lyrics used for the lyric check are cut down to the
+ * part these lines sing. A clip never gets the whole song; a full-song upload keeps everything
+ * (including LRCLIB's line times). Nothing usable: no reference (the heard words stay).
+ */
+export function onlySungReference(ref: DeepReference, heard: string): DeepReference {
+  const lr = ref.lrclib;
+  let lrclib: DeepReference['lrclib'] = null;
+  if (lr && (lr.plainLyrics || lr.syncedLyrics)) {
+    const plain =
+      lr.plainLyrics ||
+      String(lr.syncedLyrics || '')
+        .split(/\r?\n/)
+        .map((l) => l.replace(/\[[^\]]*\]/g, '').trim())
+        .filter(Boolean)
+        .join('\n');
+    const cut = sungPartOfLyrics(plain, heard);
+    lrclib = cut === null ? null : cut === plain.trim() ? lr : { ...lr, plainLyrics: cut, syncedLyrics: null };
+  }
+  const referenceText = ref.referenceText ? sungPartOfLyrics(ref.referenceText, heard) : null;
+  return { lrclib, referenceText };
+}
+
 export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): Promise<DeepSyncOutcome> {
   const stage = (label: string, p: number) => run.onStage?.(label, p);
   const none = (summary: string, skipped: DeepSyncOutcome['skipped'] = []): DeepSyncOutcome => ({ changed: false, lines: run.lines, report: null, sources: [], skipped, summary });
@@ -129,13 +154,25 @@ export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): P
   const candidates = (gathered.candidates || []).filter((c) => Array.isArray(c.words) && c.words.length > 0);
   const skipped = gathered.skipped || [];
   if (!candidates.length) return none(`no timing source answered${skipped.length ? ` (${skipped.map((x) => `${x.source}: ${x.reason}`).join('; ')})` : ''}`, skipped);
-  const reference: DeepReference = {
-    lrclib: gathered.reference || run.lrclib || null,
-    referenceText: run.referenceText || null,
-  };
+  // Lyrics crammed in (2026-12-23): when the lines hold far more words than ANY model heard in this
+  // audio (the whole song's lyrics squeezed into a clip), rebuild them from what the models heard;
+  // the vote below then times them. Never with locked lines.
+  let lines = run.lines as ImproveLine[];
+  const heardMost = candidates.reduce((best, c) => (c.words.length > best.words.length ? c : best), candidates[0]);
+  if (!lines.some((l) => l.locked) && grewPastHeard([{ words: heardMost.words }], lines)) {
+    const rebuilt = mergeFilledLines([], [{ words: heardMost.words.map((w) => ({ text: w.text, start: w.start, end: w.end })) }], run.durationSec).lines;
+    if (rebuilt.length) {
+      stage(`Kept only the lyrics sung in this audio (${countLyricWords(rebuilt)} of ${countLyricWords(lines)} words)…`, 0.56);
+      lines = rebuilt as ImproveLine[];
+    }
+  }
+  const reference: DeepReference = onlySungReference(
+    { lrclib: gathered.reference || run.lrclib || null, referenceText: run.referenceText || null },
+    lines.map((l) => String(l.text || '')).join('\n')
+  );
   const hasRef = Boolean(reference.lrclib?.syncedLyrics || reference.lrclib?.plainLyrics || reference.referenceText);
   stage(`Voting across ${candidates.length} timings…`, 0.58);
-  const first = deepSyncLines({ lines: run.lines, candidates, durationSec: run.durationSec, reference: hasRef ? reference : null, onsets: focus?.onsets ?? null });
+  const first = deepSyncLines({ lines, candidates, durationSec: run.durationSec, reference: hasRef ? reference : null, onsets: focus?.onsets ?? null });
   let all = candidates;
   if (!run.skipCloseUp) {
     stage('Close-up pass on every line…', 0.66);
