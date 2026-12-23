@@ -297,6 +297,7 @@ export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> 
     amount('stack', 'Stacked words', 'Condensed words stacking up in rows.', 'vibeyV1.wStack', 45),
     amount('single', 'Single words', 'One condensed word at a time, centred.', 'vibeyV1.wSingle', 40),
     amount('italic', 'Italic lines', 'A bold italic line building word by word.', 'vibeyV1.wItalic', 40),
+    amount('italicTilt', 'Italic evx tilt', 'Italic rows alternate flat and evxlyrics-style 3D tilt.', 'vibeyV1.italicTilt', 100),
     amount('fade', 'Fading rows', 'Soft serif rows fading in word by word.', 'vibeyV1.wFade', 45),
     toggle('watermark', 'Watermark', 'Shows your handle at the bottom.', 'vibeyV1.wmShow'),
     WARP,

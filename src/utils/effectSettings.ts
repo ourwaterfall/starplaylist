@@ -337,6 +337,7 @@ const VIBEY1: Record<string, EffectSetting[]> = {
   stack: [pct('vibeyV1.wStack', 'How often', 1, 100), pct('vibeyV1.stackZoom', 'Growth per second', 0, 200)],
   single: [pct('vibeyV1.wSingle', 'How often', 1, 100), pct('vibeyV1.singleSize', 'Size', 40, 200)],
   italic: [pct('vibeyV1.wItalic', 'How often', 1, 100), pct('vibeyV1.italicSize', 'Size', 40, 200)],
+  italicTilt: [pct('vibeyV1.italicTilt', 'Tilt', 1, 200)],
   fade: [pct('vibeyV1.wFade', 'How often', 1, 100), sl('vibeyV1.fadeSec', 'Fade time', 0.05, 1.5, ' s', 0.01, 2), pct('vibeyV1.fadeBlur', 'Blur', 0, 300)],
   watermark: [pct('vibeyV1.wmSize', 'Size', 40, 250)],
 };
