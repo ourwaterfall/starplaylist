@@ -150,7 +150,17 @@ export const VIBEY1_LYRICS: LyricLine[] = [
   timed('i can teach you a couple things', [19.367, 19.6, 19.933, 20.1, 20.4, 20.6, 20.8], 21.8),
 ];
 
+// vibey v1 fade / italic checks: a line too long for the reference 3-row wrap (1000033474) and a
+// 7-word italic line (1000033476), then two short lines
+export const VIBEYFIX_LYRICS: LyricLine[] = [
+  timed("i'm covering my ears like", [1.0, 1.3, 1.6, 1.9, 2.2], 3.2),
+  timed("new messiah 'cause your theories catch fire", [3.3, 3.55, 3.85, 4.2, 4.45, 4.8, 5.05], 6.0),
+  timed('ever since you left me', [6.1, 6.35, 6.6, 6.85, 7.1], 7.9),
+  timed('i keep on burning', [8.0, 8.3, 8.6, 8.9], 9.8),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'vibeyfix') return VIBEYFIX_LYRICS;
   if (name === 'op2creep') return OP2_CREEP_LYRICS;
   if (name === 'vibey1') return VIBEY1_LYRICS;
   if (name === 'finisher') return FINISHER_LYRICS;
