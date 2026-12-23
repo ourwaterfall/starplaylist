@@ -42,6 +42,7 @@
  * and the export match frame for frame.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { VIBEY_SYMBOL_IDS } from './vibeySymbols';
 
 export const VIBEY_V1_VERSION = 1;
 export const VIBEY_V1_FPS = 30;
@@ -52,6 +53,57 @@ export type VibeyOnly = 'auto' | VibeyEffect;
 export type VibeyScriptZoom = 'afterBig' | 'always' | 'off';
 export type VibeyLineCase = 'lower' | 'asis';
 export type VibeyScriptFont = 'italianno' | 'allison' | 'sacramento' | string; // 'custom:<family>'
+
+// ---- intro animations (drawn by vibeyIntro.ts) --------------------------------------------------------
+
+export const VIBEY_INTRO_ANIMS = [
+  { id: 'reference', label: 'Grow & turn (reference)' },
+  { id: 'grow', label: 'Straight grow' },
+  { id: 'pop', label: 'Pop, then zoom' },
+  { id: 'spin', label: 'Spin zoom' },
+  { id: 'drop', label: 'Drop & bounce' },
+  { id: 'heartbeat', label: 'Heartbeat' },
+  { id: 'swirl', label: 'Swirl in' },
+  { id: 'flip', label: 'Coin flip' },
+  { id: 'burst', label: 'Burst' },
+  { id: 'rain', label: 'Symbol rain' },
+  { id: 'tunnel', label: 'Tunnel' },
+  { id: 'orbit', label: 'Orbit & merge' },
+  { id: 'kaleido', label: 'Kaleidoscope' },
+  { id: 'glitch', label: 'Glitch' },
+  { id: 'flicker', label: 'Neon flicker' },
+  { id: 'elastic', label: 'Elastic' },
+  { id: 'squash', label: 'Hop, squash & stretch' },
+  { id: 'focus', label: 'Blur to focus' },
+  { id: 'slide', label: 'Slide in' },
+  { id: 'draw', label: 'Draw on' },
+] as const;
+export type VibeyIntroAnim = (typeof VIBEY_INTRO_ANIMS)[number]['id'];
+export const VIBEY_INTRO_ANIM_IDS: readonly string[] = VIBEY_INTRO_ANIMS.map((a) => a.id);
+
+/** Word entries for big, script and single words (the reference hard-cuts each word in). */
+export const VIBEY_WORD_INS = [
+  { id: 'cut', label: 'Hard cut (reference)' },
+  { id: 'fadeUp', label: 'Fade up' },
+  { id: 'pop', label: 'Pop' },
+  { id: 'blur', label: 'Blur in' },
+  { id: 'zoomFar', label: 'Zoom from far' },
+  { id: 'drop', label: 'Drop & bounce' },
+  { id: 'rise', label: 'Rise from below' },
+  { id: 'spin', label: 'Spin in' },
+  { id: 'slideL', label: 'Slide from left' },
+  { id: 'slideR', label: 'Slide from right' },
+  { id: 'stretch', label: 'Stretch' },
+  { id: 'elastic', label: 'Elastic' },
+  { id: 'flicker', label: 'Flicker on' },
+  { id: 'glitch', label: 'Glitch' },
+  { id: 'wipe', label: 'Wipe reveal' },
+] as const;
+export type VibeyWordIn = (typeof VIBEY_WORD_INS)[number]['id'];
+export const VIBEY_WORD_IN_IDS: readonly string[] = VIBEY_WORD_INS.map((a) => a.id);
+
+/** How several chosen intro symbols are used: the main one is the first (copies cycle) or picked at random. */
+export type VibeyIntroMix = 'cycle' | 'random';
 
 // ---- colour combos -------------------------------------------------------------------------------
 
@@ -166,6 +218,19 @@ export interface VibeyV1Settings {
 
   /** Star intro before the first lyric (reference: yes). */
   intro: boolean;
+  /** Intro animation (vibeyIntro.ts; 'reference' = the measured star grow & turn). */
+  introAnim: VibeyIntroAnim;
+  /** Intro symbols (vibeySymbols.ts ids); the first is the main one unless introMix is 'random'. */
+  introSymbols: string[];
+  introMix: VibeyIntroMix;
+  /** Intro length, s (0 = the whole lead-in before the first word, the reference). */
+  introSec: number;
+  /** Symbol size before it zooms, % (intros that show it first). */
+  introSize: number;
+  /** How big, script and single words come in. */
+  wordIn: VibeyWordIn;
+  /** Seconds a word entry takes. */
+  wordInSec: number;
 
   /** Only one effect for every line ('auto' = the mix). */
   only: VibeyOnly;
@@ -249,6 +314,13 @@ export const VIBEY_V1_DEFAULTS: VibeyV1Settings = {
   flipOnWords: true,
   flicker: 60,
   intro: true,
+  introAnim: 'reference',
+  introSymbols: ['star5'],
+  introMix: 'cycle',
+  introSec: 0,
+  introSize: 100,
+  wordIn: 'cut',
+  wordInSec: 0.25,
   only: 'auto',
   wBig: 60,
   wScript: 40,
@@ -293,6 +365,9 @@ export const VIBEY_V1_DEFAULTS: VibeyV1Settings = {
 /** Slider ranges (the panel and the clamping read the same table). */
 export const VIBEY_V1_SPEC = {
   flicker: { min: 0, max: 300, step: 1 },
+  introSec: { min: 0, max: 10, step: 0.1 },
+  introSize: { min: 40, max: 250, step: 1 },
+  wordInSec: { min: 0.08, max: 1, step: 0.01 },
   wBig: { min: 0, max: 100, step: 1 },
   wScript: { min: 0, max: 100, step: 1 },
   wType: { min: 0, max: 100, step: 1 },
@@ -337,6 +412,12 @@ const num = (v: unknown, k: VibeyNumKey, d: number) => {
 };
 const oneOf = <T extends string>(v: unknown, list: readonly T[], d: T): T => (typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : d);
 
+/** Known symbol ids, no repeats, at most 16; none left = the default. */
+const symbolList = (v: unknown, d: string[]): string[] => {
+  const out = Array.isArray(v) ? Array.from(new Set(v.filter((x): x is string => typeof x === 'string' && VIBEY_SYMBOL_IDS.includes(x)))).slice(0, 16) : [];
+  return out.length ? out : [...d];
+};
+
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function vibeyV1Settings(style: Pick<LyricStyleConfig, 'vibeyV1'> | null | undefined): VibeyV1Settings {
   const r = (style?.vibeyV1 && typeof style.vibeyV1 === 'object' ? style.vibeyV1 : {}) as Record<string, unknown>;
@@ -357,6 +438,13 @@ export function vibeyV1Settings(style: Pick<LyricStyleConfig, 'vibeyV1'> | null 
     flipOnWords: bool(r.flipOnWords, D.flipOnWords),
     flicker: num(r.flicker, 'flicker', D.flicker),
     intro: bool(r.intro, D.intro),
+    introAnim: oneOf(r.introAnim, VIBEY_INTRO_ANIM_IDS as readonly VibeyIntroAnim[], D.introAnim),
+    introSymbols: symbolList(r.introSymbols, D.introSymbols),
+    introMix: oneOf(r.introMix, ['cycle', 'random'] as const, D.introMix),
+    introSec: num(r.introSec, 'introSec', D.introSec),
+    introSize: num(r.introSize, 'introSize', D.introSize),
+    wordIn: oneOf(r.wordIn, VIBEY_WORD_IN_IDS as readonly VibeyWordIn[], D.wordIn),
+    wordInSec: num(r.wordInSec, 'wordInSec', D.wordInSec),
     only: oneOf(r.only, ['auto', ...VIBEY_EFFECTS] as const, D.only),
     wBig: num(r.wBig, 'wBig', D.wBig),
     wScript: num(r.wScript, 'wScript', D.wScript),
@@ -990,4 +1078,95 @@ export function vibeyV1FontLoads(style: Pick<LyricStyleConfig, 'animationStyle' 
   const s = vibeyV1Settings(style);
   const extra = s.scriptFont === 'allison' ? ['400 96px "Allison"'] : s.scriptFont === 'sacramento' ? ['400 96px "Thunder1 Hand"'] : s.scriptFont.startsWith('custom:') ? [`400 96px "${s.scriptFont.slice(7).replace(/"/g, '')}"`] : [];
   return [...VIBEY_V1_FONT_LOADS, ...extra];
+}
+
+// ---- word entries ------------------------------------------------------------------------------------------
+
+export interface VibeyWordInPose {
+  /** Offset in word heights. */
+  dx: number;
+  dy: number;
+  scale: number;
+  sx: number;
+  sy: number;
+  /** Radians. */
+  rot: number;
+  alpha: number;
+  /** Blur, in word heights. */
+  blur: number;
+  /** Share of the word shown from the left (wipe), 1 = all. */
+  reveal: number;
+  /** Colour-split offset, in word heights (glitch). */
+  split: number;
+}
+
+export const VIBEY_POSE_REST: VibeyWordInPose = { dx: 0, dy: 0, scale: 1, sx: 1, sy: 1, rot: 0, alpha: 1, blur: 0, reveal: 1, split: 0 };
+
+/**
+ * A word's pose `dt` seconds after it lands, for the chosen entry (`sec` long). Pure: the same time
+ * gives the same pose; every entry is exactly at rest from `sec` on, and none moves before the word.
+ * `n` = the word's own index (seeds the flicker and glitch).
+ */
+export function vibeyWordInAt(kind: VibeyWordIn | string, dt: number, sec: number, n = 0): VibeyWordInPose {
+  if (kind === 'cut' || dt >= sec || dt < 0) return VIBEY_POSE_REST;
+  const u = clamp01(dt / Math.max(0.01, sec));
+  const out = (p: Partial<VibeyWordInPose>): VibeyWordInPose => ({ ...VIBEY_POSE_REST, ...p });
+  const eo = 1 - Math.pow(1 - u, 3);
+  switch (kind) {
+    case 'fadeUp':
+      return out({ dy: 0.25 * (1 - eo), alpha: smoothstep(u * 1.3) });
+    case 'pop': {
+      const k = 2.2;
+      const v = u - 1;
+      return out({ scale: Math.max(0, 1 + (k + 1) * v * v * v + k * v * v), alpha: smoothstep(u * 5) });
+    }
+    case 'blur':
+      return out({ blur: 0.12 * (1 - eo), alpha: 0.6 * eo + 0.4 * smoothstep(u * 2), scale: 1.06 - 0.06 * eo });
+    case 'zoomFar':
+      return out({ scale: 0.15 + 0.85 * eo, alpha: smoothstep(u * 3) });
+    case 'drop': {
+      // ball bounce down into place (three hops)
+      const n2 = 7.5625;
+      const d = 2.75;
+      let b: number;
+      if (u < 1 / d) b = n2 * u * u;
+      else if (u < 2 / d) b = n2 * (u - 1.5 / d) * (u - 1.5 / d) + 0.75;
+      else if (u < 2.5 / d) b = n2 * (u - 2.25 / d) * (u - 2.25 / d) + 0.9375;
+      else b = n2 * (u - 2.625 / d) * (u - 2.625 / d) + 0.984375;
+      return out({ dy: -1.2 * (1 - b) });
+    }
+    case 'rise':
+      return out({ dy: 1.1 * (1 - eo), reveal: 1, alpha: smoothstep(u * 2.5) });
+    case 'spin':
+      return out({ rot: -Math.PI * 0.9 * (1 - eo), scale: 0.3 + 0.7 * eo, alpha: smoothstep(u * 3) });
+    case 'slideL':
+      return out({ dx: -2.2 * (1 - eo), alpha: smoothstep(u * 3) });
+    case 'slideR':
+      return out({ dx: 2.2 * (1 - eo), alpha: smoothstep(u * 3) });
+    case 'stretch': {
+      // tall and thin, squashes past rest, settles
+      const w = Math.exp(-5 * u) * Math.cos(u * 3 * Math.PI) * (1 - u);
+      const sy = 1 + 0.55 * w;
+      return out({ sy, sx: 1 / Math.max(0.4, sy) });
+    }
+    case 'elastic': {
+      const c = (2 * Math.PI) / 3;
+      const e = Math.pow(2, -10 * u) * Math.sin((u * 10 - 0.75) * c) + 1 - Math.pow(2, -10) * Math.sin(9.25 * c) * u;
+      return out({ scale: Math.max(0, e) });
+    }
+    case 'flicker': {
+      const f = Math.floor(dt * 30 + 1e-6);
+      const on = vibeyHash(n + 1, 97, f) < 0.25 + 0.75 * u;
+      return out({ alpha: on ? 1 : 0.12 });
+    }
+    case 'glitch': {
+      const f = Math.floor(dt * 30 + 1e-6);
+      const a = (1 - u) * 0.12;
+      return out({ dx: (vibeyHash(n + 1, 101, f) - 0.5) * a, split: a * (0.5 + vibeyHash(n + 1, 103, f)), sx: 1 + (vibeyHash(n + 1, 107, f) - 0.5) * a });
+    }
+    case 'wipe':
+      return out({ reveal: eo });
+    default:
+      return VIBEY_POSE_REST;
+  }
 }

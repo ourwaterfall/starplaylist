@@ -559,18 +559,37 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     // vibey v1: self-contained (two colours cutting on every word, star intro, big / script / typed /
     // stacked / single / italic / fading lyric moves). It cuts long lines itself, so it reads the
     // held lines as they are.
-    drawWithDeepGlow((target) =>
-      renderVibeyV1Frame({
-        ctx: target,
-        width,
-        height,
-        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-        lyrics: heldLyrics,
-        style,
-        durationSec,
-        exporting: opts.renderQuality === 'export',
-      })
-    );
+    // It takes the app's Fractal warp like ourplaylist v2: the whole frame (intro symbols and lyrics
+    // included) is drawn offscreen, then warped. Off (the default) draws straight to the target.
+    const vibeyInput = {
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: heldLyrics,
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+    };
+    drawWithDeepGlow((target) => {
+      const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
+      const sceneCtx = offscreen ? offscreen.getContext('2d') : null;
+      if (offscreen && sceneCtx) {
+        sceneCtx.save();
+        sceneCtx.setTransform(1, 0, 0, 1, 0, 0);
+        sceneCtx.clearRect(0, 0, width, height);
+        renderVibeyV1Frame({ ...vibeyInput, ctx: sceneCtx });
+        sceneCtx.restore();
+        renderWarpedFullFrame(
+          target,
+          width,
+          height,
+          offscreen,
+          { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: vibeyInput.timeSec },
+          warpParams,
+          { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
+        );
+      } else renderVibeyV1Frame({ ...vibeyInput, ctx: target });
+    });
     ctx.restore();
     return;
   }

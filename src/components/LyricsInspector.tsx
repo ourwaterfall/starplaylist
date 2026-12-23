@@ -3179,9 +3179,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </PSection>
             )}
 
-            {((!isRiri && !isFx && !isOwnPanel) || isKenn || isOurplaylist2) && (
+            {((!isRiri && !isFx && !isOwnPanel) || isKenn || isOurplaylist2 || isVibeyV1) && (
             <>
-{/* 6. Fractal Warp (Alight Motion–style distortion; also on kenn v1 for its watery look and ourplaylist v2) */}
+{/* 6. Fractal Warp (Alight Motion–style distortion; also on kenn v1 for its watery look, ourplaylist v2 and vibey v1) */}
             <PSection group="effects" title="Fractal warp" order={80} testId="fractal-warp-section" keywords="distortion water">
               <ToggleSection
                 label="Fractal warp"

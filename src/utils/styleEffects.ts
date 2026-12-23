@@ -287,7 +287,8 @@ export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> 
   'vibey-v1': [
     toggle('flipOnWords', 'Colour swap on words', 'The two colours swap on every word.', 'vibeyV1.flipOnWords'),
     amount('flicker', 'Flicker', 'A faint frame-to-frame brightness flicker.', 'vibeyV1.flicker', 60),
-    toggle('intro', 'Star intro', 'A star grows to fill the screen before the first word.', 'vibeyV1.intro'),
+    toggle('intro', 'Symbol intro', 'A symbol animates in and fills the screen before the first word.', 'vibeyV1.intro'),
+    toggle('wordIn', 'Word entry', 'Big, script and single words animate in instead of cutting.', 'vibeyV1.wordIn', 'pop', 'cut'),
     amount('big', 'Big words', 'Giant capitals filling the frame, one word at a time.', 'vibeyV1.wBig', 60),
     amount('slide', 'Slide-in words', 'The first big words slide in from the sides.', 'vibeyV1.slideWords', 4),
     amount('script', 'Script words', 'A script word over a see-through giant word.', 'vibeyV1.wScript', 40),
@@ -298,6 +299,7 @@ export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> 
     amount('italic', 'Italic lines', 'A bold italic line building word by word.', 'vibeyV1.wItalic', 40),
     amount('fade', 'Fading rows', 'Soft serif rows fading in word by word.', 'vibeyV1.wFade', 45),
     toggle('watermark', 'Watermark', 'Shows your handle at the bottom.', 'vibeyV1.wmShow'),
+    WARP,
   ],
   'riri-v3': [
     toggle('flipOnWords', 'Colour swap on words', 'Navy and mint swap on every word.', 'riri3.flipOnWords'),
