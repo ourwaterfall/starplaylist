@@ -1,4 +1,5 @@
 import { MAX_WAVEFORM_PEAKS } from './lyrics';
+import { loadMediabunny } from './moduleLoad';
 import { describeDecodeFailure } from './uploadMedia';
 
 export interface AudioEnergyHints {
@@ -230,7 +231,7 @@ function decodeWithContext(ctx: BaseAudioContext, data: ArrayBuffer): Promise<Au
 async function decodeWithMediabunny(file: Blob, ctx: BaseAudioContext): Promise<AudioBuffer | null> {
   let mb: typeof import('mediabunny');
   try {
-    mb = await import('mediabunny');
+    mb = await loadMediabunny();
   } catch {
     return null;
   }
