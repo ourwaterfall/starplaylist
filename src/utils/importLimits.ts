@@ -6,8 +6,8 @@ export const STEP_LIMITS = {
   videoScanMs: 35_000,
   /** Shazam fingerprints (optional) */
   shazamMs: 20_000,
-  /** find-song agent (optional: lyrics then come from the audio) */
-  identifyMs: 90_000,
+  /** find-song agent, which normally takes up to ~2.5 min (optional: lyrics then come from the audio) */
+  identifyMs: 200_000,
   /** deep sync after the lyrics are made (optional: the synced lyrics are kept) */
-  deepSyncMs: 150_000,
+  deepSyncMs: 240_000,
 } as const;

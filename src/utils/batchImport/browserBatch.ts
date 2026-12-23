@@ -201,6 +201,7 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       {
         onProgress: (p) => ctx.report({ progress: p }),
         onStage: (s) => ctx.report({ stage: s }),
+        onAlive: () => ctx.report({}),
         onStep: (id, status) => {
           if (status === 'active') ctx.report({ status: statusForStep(id) });
           // the heavy decode is over: let the next song read its audio

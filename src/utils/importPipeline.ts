@@ -12,7 +12,7 @@ import { encodeAudioSliceToWav, extractAudioAndWaveform } from './audioExtract';
 import { createSafeId, formatTimecode, MAX_LYRIC_LINES, normalizeLyricLines, snapLinesToAudioOnsets } from './lyrics';
 import { consumeTranscriptionStreamResponse, type StreamResultEnvelope } from './transcribeStream';
 import { transcribeResilient } from './transcribeRequest';
-import { runPool, transcribeConcurrency } from './runPool';
+import { runPool, transcribeConcurrency, withAiSlot } from './runPool';
 import { STEP_LIMITS } from './importLimits';
 import { childController, withTimeout } from './stepTimeout';
 import { findSungSection, instantResultOk, lyricLines } from './instantSync';
@@ -102,6 +102,8 @@ export interface ImportPipelineHooks {
   onThought?: (text: string) => void;
   onSearchQueries?: (queries: string[]) => void;
   onWordProgress?: (wp: WordProgressState) => void;
+  /** The server sent something (keepalives too): the song is alive, even with no new lines yet. */
+  onAlive?: () => void;
 }
 
 export interface ImportPipelineResult {
@@ -495,13 +497,14 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     const partPrefix = partLabel(chunk.index);
     const includeExistingLyrics = chunks.length === 1 && chunk.index < REPAIR_PART;
 
-    return await transcribeResilient({
+    return await withAiSlot(() => transcribeResilient({
       fetch: (url, init) => fetch(url, init),
       body: () => buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
       authHeaders: () => providerAuthHeaders(),
       consumeStream: (resp) => consumeTranscriptionStreamResponse(resp, makeSseHandler(chunk.index)),
       signal: controller.signal,
       sleep: sleepAbortable,
+      onAlive: () => hooks.onAlive?.(),
       onLabel: (l) => setStageLabel(`${partPrefix}${l}`),
       onUnaryStart: () => {
         updateStep('transcribe', 'active', `${partPrefix}Transcribing & syncing via direct pass`);
@@ -513,7 +516,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         updateStep('transcribe', 'done', `${partPrefix}Vocal transcript complete`);
         updateStep('align', 'done', `${partPrefix}Precision word-level timing complete`);
       },
-    });
+    }), { signal: controller.signal, onWait: () => hooks.onAlive?.() });
   };
 
   const chunkOutputs: Array<{ chunk: AudioChunkSpec; lines: RawAlignedLine[] }> = [];
@@ -561,7 +564,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         if (agentArtist) form.append('artistHint', agentArtist);
         if (agentLrclib?.id) form.append('lrclibId', String(agentLrclib.id));
         const watchdog = new AbortController();
-        const timer = window.setTimeout(() => watchdog.abort(), 120_000);
+        const timer = window.setTimeout(() => watchdog.abort(), 200_000);
         const onAbort = () => watchdog.abort();
         controller.signal.addEventListener('abort', onAbort, { once: true });
         try {
