@@ -7,6 +7,7 @@
 import { canvasFontReady } from './fonts';
 import { kennLineFace, type LineFace } from './kennRenderer';
 import type { ScratchCtx } from './scratchCanvas';
+import { opApplyPose, opFlipPose } from './opSymbolFlip';
 import { OP_BIG_FONT_USER, opBigFontById, opDecoCorners, opDecoNudge, opDecoPlaceFor, opDecoRadius, opDecoSpin, type OpDecoSettings, type OpRect } from './ourplaylistShared';
 import { drawOpSymbol } from './opSymbols';
 
@@ -96,7 +97,8 @@ export function drawCornerDecos(
   switchIndex: number,
   alpha = 1,
   holeColor?: string,
-  avoid?: OpRect | null
+  avoid?: OpRect | null,
+  flipTimes?: readonly number[]
 ): void {
   if (!d.decoOn || alpha <= 0.003) return;
   const r = opDecoRadius(d, W, H, u, OP_DECO_R);
@@ -109,9 +111,12 @@ export function drawCornerDecos(
     const at = opDecoPlaceFor(d, corner, W, H, u, r, avoid);
     if (at.r < 0.5) continue;
     const [nx, ny] = opDecoNudge(corner, d.decoOffsetX, d.decoOffsetY, W, H);
-    const { angle, flipX } = opDecoSpin(corner, t, d.decoSpin, d.decoMirror);
-    ctx.setTransform(flipX ? -1 : 1, 0, 0, 1, at.x + nx, at.y + ny);
-    ctx.rotate(angle + base);
+    const { flipX } = opDecoSpin(corner, t, d.decoSpin, d.decoMirror);
+    // screen angle with no step flips (the left / right pair's own mirror is flipX)
+    const phi0 = (x: number) => (flipX ? -1 : 1) * (opDecoSpin(corner, x, d.decoSpin, d.decoMirror).angle + base);
+    // ourplaylist v2 'Mirror symbols on each step': one mirror per reveal step (opSymbolFlip.ts)
+    const pose = flipTimes && flipTimes.length ? opFlipPose(flipTimes, t, phi0, d.decoShape, d.decoPoints) : { phi: phi0(t), count: 0 };
+    opApplyPose(ctx, at.x + nx, at.y + ny, pose.phi, flipX !== (pose.count % 2 === 1));
     drawOpSymbol(ctx, d.decoShape, at.r, {
       color,
       holeColor,

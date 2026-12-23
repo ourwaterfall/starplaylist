@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { isDistFresh, resolveDistFile } from './staticServe.ts';
+import { isDistFresh, isStaticAssetPath, resolveDistFile } from './staticServe.ts';
 
 test('resolveDistFile blocks path traversal and malformed escapes', () => {
   const base = path.resolve('/tmp/sample-dist');
@@ -34,4 +34,13 @@ test('isDistFresh detects stale vs fresh dist builds', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('isStaticAssetPath keeps missing assets out of the SPA index.html fallback', () => {
+  assert.equal(isStaticAssetPath('/assets/index-old.js'), true);
+  assert.equal(isStaticAssetPath('/fonts/ui/missing.woff2'), true);
+  assert.equal(isStaticAssetPath('/style-thumbs/missing.webp'), true);
+  assert.equal(isStaticAssetPath('/'), false);
+  assert.equal(isStaticAssetPath('/settings'), false);
+  assert.equal(isStaticAssetPath('/editor/abc'), false);
 });

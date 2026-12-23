@@ -213,7 +213,11 @@ function frame(style: LyricStyleConfig, lyrics: LyricLine[], t: number, dur = 16
   const api: Record<string, unknown> = {
     fillRect: (x: number, y: number, w: number, h: number) => rects.push({ fill: String(props.fillStyle).toUpperCase(), x, y, w, h }),
     fillText: (text: string, x: number, y: number) => texts.push({ text, x: x + tf[4], y: y + tf[5], alpha: Number(props.globalAlpha) }),
-    setTransform: (...m: number[]) => (tf = m.length === 6 ? m : [1, 0, 0, 1, 0, 0]),
+    setTransform: (...m: number[]) => {
+      tf = m.length === 6 ? m : [1, 0, 0, 1, 0, 0];
+      // v16: symbols are mirrored with an x-scale of -1 in their own transform (opApplyPose)
+      if (m.length === 6 && m[0] === -1) scales.push(-1);
+    },
     translate: (x: number, y: number) => ((tf[4] += x), (tf[5] += y)),
     scale: (x: number) => scales.push(x),
     measureText: (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 7, actualBoundingBoxDescent: 2, actualBoundingBoxLeft: 0, actualBoundingBoxRight: s.length * 5 }),
@@ -359,8 +363,8 @@ test('mirror: one toggle per reveal step (= one colour swap per step), never two
   }
 });
 
-test('mirror: the renderer flips the symbol with scale(-1, 1) on odd steps and the spin angle stays continuous', () => {
-  const style = { ...presetDefaults('ourplaylist-v2'), ourplaylist2: { v: 14, flipOnWords: true, symbol: true } } as LyricStyleConfig;
+test('mirror: the renderer flips the symbol with an x-scale of -1 on odd steps', () => {
+  const style = { ...presetDefaults('ourplaylist-v2'), ourplaylist2: { v: 14, flipOnWords: true, symbol: true, decoOn: false } } as LyricStyleConfig;
   const plan = buildOp2Plan(FAST, ourplaylist2Settings(style), 8);
   const t1 = plan.mirrors[0] + 0.01;
   const t2 = plan.mirrors[1] + 0.01;

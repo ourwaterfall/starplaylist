@@ -3,6 +3,7 @@
  * flips with the text always the opposite colour, dark crushed night-video sections, and a small
  * serif watermark by the words. Timeline and numbers: thunder2Style.ts (pure, unit-tested).
  */
+import { syllableTimingKey } from './syllableTiming';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { splitDisplayLyrics } from './displayLines';
@@ -77,7 +78,7 @@ function kickFonts(): void {
 let planCache: { lyrics: LyricLine[] | null; key: string; plan: T2Plan } | null = null;
 
 function planFor(lyrics: LyricLine[], s: Thunder2Settings, textCase: LyricStyleConfig['textCase']): T2Plan {
-  const key = [s.reveal, s.sections, s.flipLines, s.videoLines, s.startWithFlip, s.flipChance, s.flipOnText, s.holdFlipSec, s.minFlipSec, s.seed, s.wmSpot, s.wmBgChance, textCase].join('|');
+  const key = [s.reveal, s.sections, s.flipLines, s.videoLines, s.startWithFlip, s.flipChance, s.flipOnText, s.holdFlipSec, s.minFlipSec, s.seed, s.wmSpot, s.wmBgChance, textCase, s.reveal === 'syllable' ? syllableTimingKey() : ''].join('|');
   if (planCache && planCache.lyrics === lyrics && planCache.key === key) return planCache.plan;
   const lines = splitDisplayLyrics(lyrics, T2_MAX_WORDS);
   const plan = buildT2Plan(lines, s, (x) => applyTextCase(x, textCase ?? 'none'));

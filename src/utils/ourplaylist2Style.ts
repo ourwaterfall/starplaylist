@@ -71,9 +71,11 @@
  *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
+import { opFlipPose, type OpFlipPose } from './opSymbolFlip';
 import { AUTO_INVERT_MODES, SMART_BEATS_PER_INVERT, SMART_BEAT_OFFSET_MS, smartBeatFlips, sungWindows, type AutoInvertMode } from './smartInvert';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
+import { syllableSteps } from './syllableTiming';
 import { TEXT_SHADOW_DEFAULTS, sanitizeTextShadow, type TextShadowSettings } from './textShadow';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 import { hexDeltaE } from './colorDedupe';
@@ -326,9 +328,9 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   /** Colours swap on every reveal step (derived from `invertMode`: 'step' and 'smart'). */
   flipOnWords: boolean;
   /**
-   * v14 Auto invert: 'screen' = once per screen (the default since v11), 'step' = on every word /
+   * v14 Auto invert: 'screen' = once per screen (the default v11-v14), 'step' = on every word /
    * syllable step, 'smart' = every step while lyrics are sung and on the beat of the song whenever
-   * none are (intro, instrumental gaps, outro).
+   * none are (intro, instrumental gaps, outro) - the default since v15.
    */
   invertMode: AutoInvertMode;
   /** v14 Smart: shift the beats, ms (-100..100). */
@@ -461,7 +463,7 @@ export const OP2_WM_ANIM_LABELS: Record<Op2WmAnim, string> = {
   wipe: 'Mask wipe',
 };
 
-export const OP2_VERSION = 14;
+export const OP2_VERSION = 15;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -493,10 +495,12 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   bigMaxWords: 5,
   bigCaps: true,
   reveal: 'syllable',
-  // v11 (2026-12-22, the user: "fix the preview because it's flashing like crazy"): the colours swap
-  // once per screen (in step with the normal / BIG alternation), not on every word / syllable / beat
-  flipOnWords: false,
-  invertMode: 'screen',
+  // v15 (2026-12-23, the user: "on syllable / word-finisher steps the auto invert must still count"):
+  // Smart - every word / syllable / finisher step inverts the background, text, watermark and
+  // symbols while lyrics are sung, and the song's beats do it in the intro, gaps and outro. (v11-v14
+  // swapped once per screen, so syllable steps never inverted; Per screen stays selectable.)
+  flipOnWords: true,
+  invertMode: 'smart',
   beatOffsetMs: 0,
   beatsPerInvert: 1,
   idleFlipSec: 0,
@@ -572,6 +576,8 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
  * pair, swaps on every word + on the beat, a 10 / s strobe on every new line. */
 export const OP2_V10_PALETTE = 'ink-parchment';
 export const OP2_V10_FLIP = { onWords: true, idleSec: 0.55 } as const;
+/** The word-swap switch's default from v11 to v14 (once per screen). */
+export const OP2_V14_FLIP_ON_WORDS = false;
 export const OP2_V10_STROBE = { on: true, rate: 10 } as const;
 
 /** Range of each intensity control (% of the combo's own value; hue shift in degrees). */
@@ -727,7 +733,7 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
         }
       }
     }
-    if (r.flipOnWords === undefined || r.flipOnWords === OP2_V10_FLIP.onWords) r.flipOnWords = OP2_DEFAULTS.flipOnWords;
+    if (r.flipOnWords === undefined || r.flipOnWords === OP2_V10_FLIP.onWords) r.flipOnWords = OP2_V14_FLIP_ON_WORDS;
     if (r.idleFlipSec === undefined || r.idleFlipSec === OP2_V10_FLIP.idleSec) r.idleFlipSec = OP2_DEFAULTS.idleFlipSec;
     if (r.blackOn === undefined || r.blackOn === OP2_V10_STROBE.on) r.blackOn = OP2_DEFAULTS.blackOn;
     if (r.blackRate === undefined || r.blackRate === OP2_V10_STROBE.rate) r.blackRate = OP2_DEFAULTS.blackRate;
@@ -754,8 +760,41 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
     if (r.wm2Place === undefined && typeof raw.v === 'number') r.wm2Place = 'reference';
     if (r.wm2Size === undefined && typeof r.wmSize === 'number') r.wm2Size = r.wmSize;
   }
+  if (v < 15) {
+    // v15 (2026-12-23, the user: the auto invert must work on the symbols and the text, and on
+    // syllable / word-finisher steps it must still count): every save that inverted once per screen
+    // (the v11-v14 default 'Per screen', or the old word-swap switch off) moves to Smart, which
+    // inverts on every reveal step while lyrics are sung and on the beat in the gaps. A save already
+    // on Every step or Smart keeps it. One-time: once saved at v15, Per screen can be picked again.
+    if (op2V14InvertMode(r) === 'screen') {
+      r.invertMode = 'smart';
+      r.flipOnWords = true;
+    }
+  }
   r.v = OP2_VERSION;
   return r;
+}
+
+/**
+ * The Auto invert mode of a (migrated) save: its mode, unless an older control set only the
+ * word-swap switch against it (Effects "Colour swap on words": on = Every step, off = Per screen).
+ * No mode and no switch = the default.
+ */
+export function op2ResolveInvertMode(r: Record<string, unknown>, d: AutoInvertMode): AutoInvertMode {
+  const fallback: AutoInvertMode = r.flipOnWords === true ? 'step' : r.flipOnWords === false ? 'screen' : d;
+  const m = pick(r.invertMode, AUTO_INVERT_MODES, fallback);
+  if (r.flipOnWords === true && m === 'screen') return 'step';
+  if (r.flipOnWords === false && m !== 'screen') return 'screen';
+  return m;
+}
+
+/** What a pre-v15 save resolved to under v14 (its default was 'Per screen'). */
+function op2V14InvertMode(r: Record<string, unknown>): AutoInvertMode {
+  const fallback: AutoInvertMode = r.flipOnWords === true ? 'step' : 'screen';
+  const m = pick(r.invertMode, AUTO_INVERT_MODES, fallback);
+  if (r.flipOnWords === true && m === 'screen') return 'step';
+  if (r.flipOnWords === false && m !== 'screen') return 'screen';
+  return m;
 }
 
 function num(v: unknown, lo: number, hi: number, d: number): number {
@@ -809,11 +848,7 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     reveal: pick(r.reveal, ['syllable', 'word'] as const, D.reveal),
     // Auto invert: the mode, unless an older control set only the word-swap switch against it
     // (Effects "Colour swap on words": on = Every step, off = Per screen)
-    ...((m: AutoInvertMode) => ({ invertMode: m, flipOnWords: m !== 'screen' }))(
-      ((m: AutoInvertMode) => (r.flipOnWords === true && m === 'screen' ? 'step' : r.flipOnWords === false && m !== 'screen' ? 'screen' : m))(
-        pick(r.invertMode, AUTO_INVERT_MODES, bool(r.flipOnWords, D.flipOnWords) ? 'step' : 'screen')
-      )
-    ),
+    ...((m: AutoInvertMode) => ({ invertMode: m, flipOnWords: m !== 'screen' }))(op2ResolveInvertMode(r, D.invertMode)),
     beatOffsetMs: Math.round(num(r.beatOffsetMs, -SMART_BEAT_OFFSET_MS, SMART_BEAT_OFFSET_MS, D.beatOffsetMs)),
     beatsPerInvert: SMART_BEATS_PER_INVERT.includes(Math.round(Number(r.beatsPerInvert))) ? Math.round(Number(r.beatsPerInvert)) : D.beatsPerInvert,
     // a beat swap faster than every 1/3 s would strobe (more than 3 inversions + back a second)
@@ -1106,16 +1141,18 @@ export function op2WordSteps(text: string, start: number, end: number, reveal: O
   const whole = [{ t: start, w, part: keepMark && sym ? text + sym : text }];
   if (reveal === 'word' && !sym) return [{ t: start, w, part: text }];
   const chunks = wordChunks(text);
-  const dur = Math.max(0, end - start);
-  if (chunks.length <= 1 || dur / chunks.length < OP2_MIN_STEP) return sym ? whole : [{ t: start, w, part: text }];
-  const out: Op2Step[] = [];
-  let acc = 0;
-  chunks.forEach((c, i) => {
-    const last = i === chunks.length - 1;
-    out.push({ t: start + acc * dur, w, part: last ? (keepMark && sym ? c.text + sym : c.text) : c.text + sym });
-    acc += c.share;
-  });
-  return out;
+  if (chunks.length <= 1) return sym ? whole : [{ t: start, w, part: text }];
+  // the shared syllable timing (syllableTiming.ts): inside [start, end], OP2_MIN_STEP apart, a word
+  // sung too fast for its steps drops the middle ones (or comes in whole)
+  const st = syllableSteps(
+    chunks.map((c) => c.text),
+    start,
+    end,
+    { minGap: OP2_MIN_STEP, shares: chunks.map((c) => c.share) }
+  );
+  if (st.idx.length <= 1) return sym ? whole : [{ t: start, w, part: text }];
+  const last = chunks.length - 1;
+  return st.idx.map((i, k) => ({ t: st.times[k], w, part: i === last ? (keepMark && sym ? chunks[i].text + sym : chunks[i].text) : chunks[i].text + sym }));
 }
 
 /** Word finisher as ourplaylist v2 draws it: the symbol after each syllable step, or after each line's last word. */
@@ -1245,7 +1282,16 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
       const typing = fin.mode === 'typing' && Boolean(fin.sym);
       // syllable steps are timed by the voice (the sung end), not by the display hold that keeps a
       // word up until the next one (a held word would otherwise sit on its first syllable for seconds)
-      words.forEach((w, k) => steps.push(...op2WordSteps(w.text, w.start, w.sungEnd ?? w.end, typing ? 'syllable' : s.reveal, k, typing ? fin.sym : '', typing && fin.keepMark)));
+      // 2026-12-23: each word's steps are timed from where its first step can really land (after the
+      // step before it, + OP2_MIN_REVEAL_GAP with per-step swaps) to its sung end, so the spacing below
+      // never pushes a syllable late past its word (it used to drift into the next word)
+      let floorT = Math.max(lastStepT, s.flipOnWords ? prevStepT + OP2_MIN_REVEAL_GAP : Number.NEGATIVE_INFINITY);
+      words.forEach((w, k) => {
+        const st0 = Math.max(w.start, floorT);
+        const ws = op2WordSteps(w.text, st0, Math.max(st0, w.sungEnd ?? w.end), typing ? 'syllable' : s.reveal, k, typing ? fin.sym : '', typing && fin.keepMark);
+        steps.push(...ws);
+        floorT = Math.max(floorT, ws[ws.length - 1].t + (s.flipOnWords ? OP2_MIN_REVEAL_GAP : 0));
+      });
       // reveal steps in word order, never earlier than the step before: a word whose time is out of
       // order never shows up before (or pulls in) the words sung ahead of it
       for (let k = 1; k < steps.length; k++) if (steps[k].t < steps[k - 1].t) steps[k].t = steps[k - 1].t;
@@ -2144,4 +2190,19 @@ export function op2MirrorCount(plan: Op2Plan, t: number): number {
 /** Is the spinning symbol mirrored at `t` (an odd number of reveal steps so far, 'Mirror symbol on each step')? */
 export function op2Mirrored(plan: Op2Plan, t: number, on: boolean): boolean {
   return on && op2MirrorCount(plan, t) % 2 === 1;
+}
+
+/**
+ * When the symbols (the spinning star and the corner symbols) mirror, 'Mirror symbols on each
+ * step': every reveal step (word, syllable, word-finisher step, big word, stretch frame) and, in
+ * Every step / Smart, every colour invert (Smart's beat inverts in the gaps too). Empty when off.
+ */
+export function op2SymbolFlipTimes(plan: Op2Plan, on: boolean): readonly number[] {
+  return on ? plan.mirrors ?? [] : [];
+}
+
+/** The spinning star's pose at `t` after the step flips in `times` (screen angle + flip count). */
+export function op2StarPose(times: readonly number[], t: number, s: Pick<Ourplaylist2Settings, 'symbolSpin' | 'symbolRotate' | 'symbolShape' | 'symbolPoints'>): OpFlipPose {
+  const phi0 = (x: number) => op2StarAngle(x, s.symbolSpin) + (s.symbolRotate * Math.PI) / 180;
+  return opFlipPose(times, t, phi0, s.symbolShape, s.symbolPoints);
 }

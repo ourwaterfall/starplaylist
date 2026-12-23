@@ -1,4 +1,5 @@
 import { setActiveAudio } from './utils/beatStore';
+import { setActiveVocalAudio } from './utils/vocalOnsetStore';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
@@ -1471,6 +1472,8 @@ export default function App() {
       activeMediaBlobRef.current = normalized.blob;
       // the song whose beats the 'Smart' auto invert follows (worked out only when a style asks)
       setActiveAudio(normalized.blob);
+      // ...and whose vocal onsets 'Follow vocals' syllable timing snaps to (worked out only when needed)
+      setActiveVocalAudio(normalized.blob);
 
       const audioEl = audioElRef.current;
       if (!audioEl) {

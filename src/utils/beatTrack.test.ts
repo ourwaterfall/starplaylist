@@ -130,10 +130,12 @@ test('Smart: beat offset, beats per invert, fallback grid when there are no beat
   // Every step / Per screen: no beat flips at all in the gaps
   const step = buildOp2Plan(SONG, S({ invertMode: 'step' }), DUR, undefined, BEATS);
   assert.ok(!step.flips.some((f) => f < 7.9 || (f > 13 && f < 20)));
-  assert.equal(S({ invertMode: 'screen' }).flipOnWords, false);
+  assert.equal(S({ v: 15, invertMode: 'screen' }).flipOnWords, false);
   // old saves: the word-swap switch maps onto the mode
   assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 13, flipOnWords: true } } as never).invertMode, 'step');
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 13 } } as never).invertMode, 'screen');
+  // v15: a save that inverted once per screen moves to Smart (the new default); Per screen can be picked again at v15
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 13 } } as never).invertMode, 'smart');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 15, invertMode: 'screen', flipOnWords: false } } as never).invertMode, 'screen');
 });
 
 test('smartBeatFlips: drops beats near a step and inside sung stretches; merges short pauses; beats only when Smart is on', () => {
@@ -142,6 +144,10 @@ test('smartBeatFlips: drops beats near a step and inside sung stretches; merges 
   const f = smartBeatFlips(w, { beats: [1, 1.5, 3, 6, 6.5, 7, 9.5, 11], durationSec: 12, stepFlips: [6.95] });
   assert.deepEqual(f, [1, 1.5, 6, 6.5, 11]);
   assert.equal(styleNeedsBeats({ animationStyle: 'ourplaylist-v2', ourplaylist2: { invertMode: 'smart' } } as never), true);
-  assert.equal(styleNeedsBeats({ animationStyle: 'ourplaylist-v2', ourplaylist2: { invertMode: 'step' } } as never), false);
+  assert.equal(styleNeedsBeats({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 15, invertMode: 'step' } } as never), false);
+  assert.equal(styleNeedsBeats({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 15, invertMode: 'screen', flipOnWords: false } } as never), false);
+  // v15: read from the resolved settings - the default and migrated old saves (no 'invertMode' in them) are Smart
+  assert.equal(styleNeedsBeats({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 15 } } as never), true);
+  assert.equal(styleNeedsBeats({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 14, invertMode: 'screen', flipOnWords: false } } as never), true);
   assert.equal(styleNeedsBeats({ animationStyle: 'kinetic-flip' } as never), false);
 });

@@ -29,8 +29,9 @@ test('typing: a word being sung finishes in syllable steps with the mark, then r
   const at = (t: number) => applyWordFinisher(L, t, st)[0].words[2].text;
   assert.equal(at(1.39), 'perfect', 'not reached yet: untouched');
   assert.equal(at(1.4), 'per-');
-  assert.equal(at(1.75), 'per-');
-  assert.equal(at(1.8), 'perfect', 'second (last) step: the finished word');
+  // shared syllable timing, syllable length (no audio here): "per" 1.2 vs "fect" 1.3 x 1.1 (held final)
+  assert.equal(at(1.76), 'per-');
+  assert.equal(at(1.77), 'perfect', 'second (last) step: the finished word');
   assert.equal(at(2.5), 'perfect');
   assert.equal(applyWordFinisher(L, 1.6, st)[0].text.endsWith('per-'), true, 'line text follows the words');
   // layout text is the finished word at every step, before and after
@@ -60,18 +61,18 @@ test('typing: keep mark on finished word', () => {
   assert.equal(wordFinisherSettings({ finisher: { mode: 'typing' } }).keepMark, false, 'off by default');
 });
 
-test('typing schedule: 1-5 steps timed by syllable share across the sung word', () => {
+test('typing schedule: 1-5 steps timed by syllable length across the sung word', () => {
   const s = typingSchedule('perfection', 10, 11.2, '-')!;
   assert.deepEqual(s.texts, ['per-', 'perfect-', 'perfection']);
-  assert.deepEqual(s.times.map((x) => +x.toFixed(3)), [10, 10.4, 10.8]);
+  assert.deepEqual(s.times.map((x) => +x.toFixed(2)), [10, 10.39, 10.81]);
   assert.equal(typingSchedule('I', 0, 1, '-'), null);
   assert.equal(typingSchedule('the', 0, 1, '-'), null);
   const ex = typingSchedule('extraordinary', 0, 2, '~')!;
   assert.deepEqual(ex.texts, ['ex~', 'extra~', 'extraor~', 'extraordi~', 'extraordinary']);
   assert.equal(ex.texts[ex.texts.length - 1], 'extraordinary');
-  // a word held into a long gap still finishes while it is sung (<= 0.5 s per step + 0.2 s)
+  // a word held into a long gap sings its first syllable at a natural rate and holds the last one
   const held = typingSchedule('nothing', 0, 8, '-')!;
-  assert.ok(held.times[1] <= 0.6, String(held.times[1]));
+  assert.ok(held.times[1] <= 0.8, String(held.times[1]));
   // monotonic, every middle step is a prefix + mark, never the whole word with a mark
   let prev = 0;
   for (let t = 0; t < 1.3; t += 0.01) {

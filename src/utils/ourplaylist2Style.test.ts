@@ -134,7 +134,7 @@ test('idle swaps keep the beat while a line holds (opt-in since v11)', () => {
   const held = plan.flips.filter((f) => f > 15.2 && f < 19);
   assert.ok(held.length >= 5, `beat swaps during the cuckoo hold: ${held.length}`);
   for (let i = 1; i < held.length; i++) assert.ok(Math.abs(held[i] - held[i - 1] - 0.55) < 1e-6);
-  const none = buildOp2Plan(REF, ourplaylist2Settings({ ourplaylist2: { idleFlipSec: 0 } }), 22.5);
+  const none = buildOp2Plan(REF, ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION, invertMode: 'screen', flipOnWords: false, idleFlipSec: 0 } } as never), 22.5);
   assert.equal(none.flips.filter((f) => f > 15.2 && f < 19).length, 0);
   assert.equal(op2FlipCount([1, 2, 3], 2), 2);
   assert.equal(op2FlipCount([], 2), 0);
@@ -409,7 +409,10 @@ test('ourplaylist v2: word finisher symbols on the syllable steps (custom marks 
   const line = { id: 'x', text: 'a b c', start: 1, end: 3, words: [{ text: 'one', start: 1, end: 1.5 }, { text: 'two', start: 2, end: 2.4 }, { text: 'three', start: 1.6, end: 2.8 }] } as unknown as LyricLine;
   const plan = buildOp2Plan([line], { ...OP2_DEFAULTS, bigRule: 'none' } as never, 10);
   assert.equal(op2Visible(plan.lines[0], 1.7).text, 'one');
-  assert.equal(op2Visible(plan.lines[0], 2.05).text, 'one two three');
+  // (v15 default Smart: each step inverts, so 'three' - pulled up to 'two' - comes OP2_MIN_REVEAL_GAP after it)
+  assert.equal(op2Visible(plan.lines[0], 2.1).text, 'one two three');
+  const perScreen = buildOp2Plan([line], { ...OP2_DEFAULTS, invertMode: 'screen', flipOnWords: false, bigRule: 'none' } as never, 10);
+  assert.equal(op2Visible(perScreen.lines[0], 2.05).text, 'one two three');
   const end = buildOp2Plan([line], { ...OP2_DEFAULTS, bigRule: 'none' } as never, 10, { mode: 'line-end', sym: '*', keepMark: false });
   assert.equal(end.lines[0].words[2], 'three*');
 });

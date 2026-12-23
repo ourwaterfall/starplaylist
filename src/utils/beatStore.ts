@@ -8,60 +8,34 @@
  * fails the result is null and the styles fall back to the fixed 0.55 s grid.
  */
 import type { LyricStyleConfig } from '../types/studio';
-import { ourplaylistSettings } from './ourplaylistStyle';
 import { BEAT_SR, trackBeats, type BeatTrackResult } from './beatTrack';
+import { audioKey } from './audioKey';
+
+export { audioKey };
+import { ourplaylist2Settings } from './ourplaylist2Style';
 
 const LS_PREFIX = 'cadence-beats-v1:';
 const mem = new Map<string, BeatTrackResult | null>();
 const pending = new Map<string, Promise<BeatTrackResult | null>>();
-const keyOf = new WeakMap<Blob, Promise<string>>();
 
-/** Does this style need the song's beats (ourplaylist v2 Auto invert 'Smart'; ourplaylist v1 black flash on the beat)? */
+/** Does this style need the song's beats (ourplaylist v2 Auto invert 'Smart', the default; ourplaylist v1 black flash on the beat)? */
 export function styleNeedsBeats(style: LyricStyleConfig | null | undefined): boolean {
   if (!style) return false;
   if (style.animationStyle === 'ourplaylist-v1') {
     // ourplaylist v1 black flash On beat, or Continuous locked to the beat
-    const o = ourplaylistSettings(style);
-    return o.blackOn && (o.blackWhen === 'beat' || (o.blackWhen === 'continuous' && o.blackSync));
+    // read the raw save (importing ourplaylistStyle here makes an import cycle); both beat modes are
+    // only ever set by the user, so an absent field means no beats are needed
+    const o = (style as { ourplaylist?: { blackOn?: unknown; blackWhen?: unknown; blackSync?: unknown } }).ourplaylist;
+    if (!o || o.blackOn !== true) return false;
+    const when = o.blackWhen ?? 'continuous';
+    return when === 'beat' || (when === 'continuous' && o.blackSync === true);
   }
   if (style.animationStyle !== 'ourplaylist-v2') return false;
-  const o = (style as { ourplaylist2?: { invertMode?: unknown } }).ourplaylist2;
-  return !!o && o.invertMode === 'smart';
+  // the resolved setting, not the raw save: Smart is the default (v15) and old saves migrate to it
+  // without 'invertMode' written in them
+  return ourplaylist2Settings(style).invertMode === 'smart';
 }
 
-async function sha256Hex(buf: ArrayBuffer): Promise<string> {
-  const c = globalThis.crypto?.subtle;
-  if (c) {
-    const d = await c.digest('SHA-256', buf);
-    return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  // tiny FNV-1a fallback
-  const u = new Uint8Array(buf);
-  let h = 0x811c9dc5;
-  for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 0x01000193);
-  return (h >>> 0).toString(16);
-}
-
-/** Hash of the file (size + its first and last 512 KB): the cache key. */
-export function audioKey(blob: Blob): Promise<string> {
-  let p = keyOf.get(blob);
-  if (!p) {
-    p = (async () => {
-      const cut = 512 * 1024;
-      const parts = blob.size <= cut * 2 ? [blob] : [blob.slice(0, cut), blob.slice(blob.size - cut)];
-      const bufs = await Promise.all(parts.map((b) => b.arrayBuffer()));
-      const all = new Uint8Array(bufs.reduce((n, b) => n + b.byteLength, 0));
-      let o = 0;
-      for (const b of bufs) {
-        all.set(new Uint8Array(b), o);
-        o += b.byteLength;
-      }
-      return `${blob.size}-${await sha256Hex(all.buffer)}`;
-    })();
-    keyOf.set(blob, p);
-  }
-  return p;
-}
 
 function readLs(key: string): BeatTrackResult | null | undefined {
   try {

@@ -168,3 +168,27 @@ test('without official lyrics, lines come from pauses / segments', () => {
   const seg = wordsToLines({ ...heard, segments: [{ text: 'a', start: 0, end: 1.95 }] });
   assert.equal(seg[0].text, 'twinkle twinkle little star');
 });
+
+test('parseGroqVerbose falls back to spreading timed non-silent segments when words are empty', () => {
+  const t = parseGroqVerbose({
+    text: 'Hello bright world',
+    words: [],
+    segments: [
+      { start: 1.0, end: 2.5, text: 'Hello bright world' },
+      { start: 3.0, end: 4.0, text: 'quiet', no_speech_prob: 0.95 },
+    ],
+  });
+  assert.deepEqual(t.words.map((w) => w.text), ['Hello', 'bright', 'world']);
+  assert.equal(t.words[0].start, 1.0);
+  assert.ok(Math.abs(t.words[2].end - 2.5) < 1e-9);
+});
+
+test('parseGeminiTranscribe falls back to timed segments when word_info offsets are missing', () => {
+  const t = parseGeminiTranscribe({
+    steps: [{ content: [{ type: 'text', text: 'sing along now' }] }],
+    segments: [{ text: 'sing along now', start_offset: '2.0s', end_offset: '3.5s' }],
+  });
+  assert.deepEqual(t.words.map((w) => w.text), ['sing', 'along', 'now']);
+  assert.equal(t.words[0].start, 2.0);
+  assert.ok(Math.abs(t.words[2].end - 3.5) < 1e-9);
+});

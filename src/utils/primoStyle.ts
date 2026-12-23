@@ -519,6 +519,8 @@ export interface PrimoWord {
   text: string;
   start: number;
   end: number;
+  /** When the voice ends the word (display hold aside): syllable steps follow it. */
+  sungEnd?: number;
 }
 
 export function primoWords(line: LyricLine | null | undefined): PrimoWord[] {
@@ -529,7 +531,7 @@ export function primoWords(line: LyricLine | null | undefined): PrimoWord[] {
     (w) => w && String(w.text || '').trim().length > 0 && Number.isFinite(w.start) && Number.isFinite(w.end)
   );
   if (ws.length > 0) {
-    return ws.map((w) => ({ text: String(w.text).trim(), start: w.start, end: Math.max(w.start, w.end) }));
+    return ws.map((w) => ({ text: String(w.text).trim(), start: w.start, end: Math.max(w.start, w.end), sungEnd: Math.max(w.start, Number.isFinite(w.sungEnd) ? (w.sungEnd as number) : w.end) }));
   }
   const parts = String(line.text || '').split(/\s+/).filter(Boolean);
   const span = Math.max(0.05, safeEnd - safeStart) / Math.max(1, parts.length);

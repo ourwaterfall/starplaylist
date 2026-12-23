@@ -461,15 +461,18 @@ export function buildRiri3Plan(lines: LyricLine[], s: Riri3Settings, durationSec
       // the text from them, so the text and the colours change on the same frame
       let prev = Number.NEGATIVE_INFINITY;
       p.words.forEach((w, j) => {
-        const raw = syllableSteps ? syllableSteps(w.text, w.start, w.end ?? Number.NaN).filter((st) => st > w.start + 1e-3) : [];
         const lead = j === 0 && p.glitchIn ? delay : 0;
         const startEv = Math.max(w.start + lead, prev + RIRI3_MIN_REVEAL_GAP);
         if (j > 0) w.start = startEv - lead;
         prev = j === 0 ? w.start + lead : startEv;
+        // syllable steps from the shared timing on the word's (spaced) start and sung end, so the
+        // renderer (which reads the same start) draws the same steps and none leaks past the word
+        const raw = syllableSteps ? syllableSteps(w.text, w.start, w.end ?? Number.NaN).filter((st) => st > w.start + 1e-3) : [];
+        const wEnd = Number.isFinite(w.end) ? (w.end as number) : Number.POSITIVE_INFINITY;
         const ev: number[] = [prev];
         const steps = [w.start];
         for (const st of raw) {
-          const at = Math.max(st, prev + RIRI3_MIN_REVEAL_GAP);
+          const at = Math.min(Math.max(st, prev + RIRI3_MIN_REVEAL_GAP), Math.max(prev, wEnd));
           steps.push(at);
           ev.push(at);
           prev = at;

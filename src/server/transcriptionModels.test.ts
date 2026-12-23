@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeWav16, transcribeGeminiTranscribe1, transcribeGroqWhisper, transcribeWhisperx, wavTo16kMonoChunks } from './transcriptionModels.ts';
+import { encodeWav16, toIso639_1, transcribeGeminiTranscribe1, transcribeGroqWhisper, transcribeWhisperx, wavTo16kMonoChunks } from './transcriptionModels.ts';
 
 type Call = { url: string; init?: RequestInit };
 function mockFetch(handler: (url: string, init?: RequestInit) => { status?: number; json: unknown; headers?: Record<string, string> }) {
@@ -96,5 +96,31 @@ test('OpenRouter Whisper: OpenAI-compatible multipart to OpenRouter, words come 
   assert.equal(calls[0].url, 'https://openrouter.ai/api/v1/audio/transcriptions');
   assert.equal(calls[0].model, 'openai/whisper-large-v3');
   assert.equal(t.model, 'openrouter-whisper');
+  assert.equal(t.words.length, 2);
+});
+
+test('toIso639_1 maps 3-letter ISO-639-2 codes to 2-letter codes and drops unknown 3-letter codes', () => {
+  assert.equal(toIso639_1('eng'), 'en');
+  assert.equal(toIso639_1('en-US'), 'en');
+  assert.equal(toIso639_1('fra'), 'fr');
+  assert.equal(toIso639_1('tgl'), 'tl');
+  assert.equal(toIso639_1('zzz'), '');
+  assert.equal(toIso639_1(undefined), '');
+});
+
+test('Groq Whisper normalizes eng → en and retries once without language on HTTP 400 unsupported language', async () => {
+  let attempt = 0;
+  const { f, calls } = mockFetch((_url, init) => {
+    attempt++;
+    const lang = (init?.body as FormData).get('language');
+    if (attempt === 1) {
+      assert.equal(lang, 'en');
+      return { status: 400, json: { error: { message: 'unsupported language: en' } } };
+    }
+    assert.equal(lang, null);
+    return { json: { text: 'hello world', words: [{ word: 'hello', start: 0.1, end: 0.4 }, { word: 'world', start: 0.5, end: 0.9 }] } };
+  });
+  const t = await transcribeGroqWhisper({ audio: wav, mimeType: 'audio/wav', apiKey: 'gsk_x', language: 'eng', fetchFn: f });
+  assert.equal(calls.length, 2);
   assert.equal(t.words.length, 2);
 });

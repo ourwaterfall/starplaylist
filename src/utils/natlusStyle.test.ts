@@ -24,7 +24,7 @@ import {
   entryOffset,
   entryAlpha,
   syllableSplit,
-  syllableDelay,
+  natSyllableDelay,
   type NatlusSettings,
 } from './natlusStyle';
 
@@ -217,7 +217,11 @@ test('word entry: a strobing slide out from behind an edge (measured 30 fps patt
   assert.equal(syllableSplit('sensitive', 1), 5);
   assert.equal(syllableSplit('mind', 1), 0);
   assert.equal(syllableSplit('courtney', 0.3), 0, 'too quick to split');
-  assert.ok(syllableDelay(1) >= 0.2 && syllableDelay(1) <= 0.6);
+  // second chunk from the shared syllable timing: inside the word, the first chunk up >= 0.2 s
+  const d = natSyllableDelay('courtney', 5, 6);
+  assert.ok(d >= 0.2 && d <= 0.8, String(d));
+  assert.equal(natSyllableDelay('courtney', 5, 5.3), -1, 'too quick to split');
+  assert.equal(natSyllableDelay('mind', 5, 6), -1);
 });
 
 test('v1 saves move to the measured motion; flips land just before a phrase', () => {
