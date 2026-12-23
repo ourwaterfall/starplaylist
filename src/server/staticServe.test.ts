@@ -40,6 +40,7 @@ test('isStaticAssetPath keeps missing assets out of the SPA index.html fallback'
   assert.equal(isStaticAssetPath('/assets/index-old.js'), true);
   assert.equal(isStaticAssetPath('/fonts/ui/missing.woff2'), true);
   assert.equal(isStaticAssetPath('/style-thumbs/missing.webp'), true);
+  assert.equal(isStaticAssetPath('/src/main.tsx'), true);
   assert.equal(isStaticAssetPath('/'), false);
   assert.equal(isStaticAssetPath('/settings'), false);
   assert.equal(isStaticAssetPath('/editor/abc'), false);
