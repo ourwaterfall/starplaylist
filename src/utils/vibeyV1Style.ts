@@ -37,19 +37,46 @@
  *    3 centred rows laid out for the whole line; each word fades in where it will sit (0.22 s,
  *    starting blurred), the background holds. Ascender 0.115 H, rows 0.905 em apart.
  *
- * Which line gets which effect is decided here, deterministically from the lyrics, the weights and
- * the seed (see vibeyPickEffect). Everything is a pure function of the lyrics + time, so the preview
+ * Which line gets which effect is decided by the effect director (vibeyDirector.ts: Automatic, or the
+ * user's Custom order and per-line pins), deterministically from the lyrics, the enabled effects, the
+ * seed and (when known) the song's beats. Nine more effects recreated from a 2nd reference video
+ * (1000032824) sit beside these seven; every effect keeps a landed word at or above the readable
+ * minimum (vibeyMinTextPx). Everything is a pure function of the lyrics + time, so the preview
  * and the export match frame for frame.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { VIBEY_SYMBOL_IDS } from './vibeySymbols';
+import { VIBEY_ALL_EFFECTS, VIBEY_ORIG_EFFECTS, vibeyDirect, vibeyPartKey, vibeyTextHash, type VibeyPartInfo, type VibeyPin } from './vibeyDirector';
 
 export const VIBEY_V1_VERSION = 1;
 export const VIBEY_V1_FPS = 30;
 
-export type VibeyEffect = 'big' | 'script' | 'type' | 'stack' | 'single' | 'italic' | 'fade';
-export const VIBEY_EFFECTS: VibeyEffect[] = ['big', 'script', 'type', 'stack', 'single', 'italic', 'fade'];
+/**
+ * The first seven are vibey v1's own; the rest are recreated from the 2nd reference video
+ * (1000032824: motion-blur slams, outline + fill stacks, scattered words, corner stacks with a
+ * sideways tag, word builds, caps builds with a giant flash, slit bands, letter stutters and letter
+ * fades). vibeyDirector.ts decides which one each line gets.
+ */
+export type VibeyEffect =
+  | 'big'
+  | 'script'
+  | 'type'
+  | 'stack'
+  | 'single'
+  | 'italic'
+  | 'fade'
+  | 'slam'
+  | 'outline'
+  | 'scatter'
+  | 'corner'
+  | 'build'
+  | 'caps'
+  | 'band'
+  | 'stutter'
+  | 'spell';
+export const VIBEY_EFFECTS: VibeyEffect[] = VIBEY_ALL_EFFECTS;
 export type VibeyOnly = 'auto' | VibeyEffect;
+export type VibeyDirectorMode = 'auto' | 'custom';
 export type VibeyScriptZoom = 'afterBig' | 'always' | 'off';
 export type VibeyLineCase = 'lower' | 'asis';
 export type VibeyScriptFont = 'italianno' | 'allison' | 'sacramento' | string; // 'custom:<family>'
@@ -234,6 +261,30 @@ export interface VibeyV1Settings {
 
   /** Only one effect for every line ('auto' = the mix). */
   only: VibeyOnly;
+  /** Effect director: 'auto' (AI director picks per line, the default) or 'custom' (your order + pins). */
+  director: VibeyDirectorMode;
+  /** Share of the 2nd-video effects in Automatic, % (50 = half and half). */
+  refMix: number;
+  /** Custom order: effect ids used in turn, cycling. */
+  order: string[];
+  /** Lines pinned to a specific effect (both modes). */
+  pins: VibeyPin[];
+  /** Let the song's beats steer the director and the stutter (when they are known). */
+  audioCues: boolean;
+  /** 2nd-video effect weights (0 = off). */
+  wSlam: number;
+  wOutline: number;
+  wScatter: number;
+  wCorner: number;
+  wBuild: number;
+  wCaps: number;
+  wBand: number;
+  wStutter: number;
+  wSpell: number;
+  /** Size of the 2nd-video effects, %. */
+  refSize: number;
+  /** Seconds between letter-stutter steps (when there are no beats). */
+  stutterSec: number;
   /** How often each effect is picked (0 = never). */
   wBig: number;
   wScript: number;
@@ -322,6 +373,22 @@ export const VIBEY_V1_DEFAULTS: VibeyV1Settings = {
   wordIn: 'cut',
   wordInSec: 0.25,
   only: 'auto',
+  director: 'auto',
+  refMix: 50,
+  order: [],
+  pins: [],
+  audioCues: true,
+  wSlam: 50,
+  wOutline: 50,
+  wScatter: 50,
+  wCorner: 50,
+  wBuild: 50,
+  wCaps: 50,
+  wBand: 50,
+  wStutter: 50,
+  wSpell: 50,
+  refSize: 100,
+  stutterSec: 0.3,
   wBig: 60,
   wScript: 40,
   wType: 55,
@@ -375,6 +442,18 @@ export const VIBEY_V1_SPEC = {
   wSingle: { min: 0, max: 100, step: 1 },
   wItalic: { min: 0, max: 100, step: 1 },
   wFade: { min: 0, max: 100, step: 1 },
+  refMix: { min: 0, max: 100, step: 1 },
+  wSlam: { min: 0, max: 100, step: 1 },
+  wOutline: { min: 0, max: 100, step: 1 },
+  wScatter: { min: 0, max: 100, step: 1 },
+  wCorner: { min: 0, max: 100, step: 1 },
+  wBuild: { min: 0, max: 100, step: 1 },
+  wCaps: { min: 0, max: 100, step: 1 },
+  wBand: { min: 0, max: 100, step: 1 },
+  wStutter: { min: 0, max: 100, step: 1 },
+  wSpell: { min: 0, max: 100, step: 1 },
+  refSize: { min: 60, max: 160, step: 1 },
+  stutterSec: { min: 0.12, max: 1, step: 0.01 },
   scriptInBig: { min: 0, max: 100, step: 1 },
   maxWords: { min: 3, max: 14, step: 1 },
   slideWords: { min: 0, max: 20, step: 1 },
@@ -446,6 +525,28 @@ export function vibeyV1Settings(style: Pick<LyricStyleConfig, 'vibeyV1'> | null 
     wordIn: oneOf(r.wordIn, VIBEY_WORD_IN_IDS as readonly VibeyWordIn[], D.wordIn),
     wordInSec: num(r.wordInSec, 'wordInSec', D.wordInSec),
     only: oneOf(r.only, ['auto', ...VIBEY_EFFECTS] as const, D.only),
+    // an old save that forced one effect opens in Custom (where that setting lives now)
+    director: oneOf(r.director, ['auto', 'custom'] as const, typeof r.only === 'string' && r.only !== 'auto' && VIBEY_EFFECTS.includes(r.only as VibeyEffect) ? 'custom' : D.director),
+    refMix: num(r.refMix, 'refMix', D.refMix),
+    order: Array.isArray(r.order) ? r.order.filter((x): x is string => typeof x === 'string' && VIBEY_EFFECTS.includes(x as VibeyEffect)).slice(0, 64) : [...D.order],
+    pins: Array.isArray(r.pins)
+      ? r.pins
+          .filter((p): p is VibeyPin => Boolean(p) && typeof p === 'object' && Number.isInteger((p as VibeyPin).i) && (p as VibeyPin).i >= 0 && typeof (p as VibeyPin).fx === 'string' && VIBEY_EFFECTS.includes((p as VibeyPin).fx as VibeyEffect))
+          .map((p) => ({ i: p.i, t: typeof p.t === 'string' ? p.t.slice(0, 40) : '', fx: p.fx }))
+          .slice(0, 300)
+      : [],
+    audioCues: bool(r.audioCues, D.audioCues),
+    wSlam: num(r.wSlam, 'wSlam', D.wSlam),
+    wOutline: num(r.wOutline, 'wOutline', D.wOutline),
+    wScatter: num(r.wScatter, 'wScatter', D.wScatter),
+    wCorner: num(r.wCorner, 'wCorner', D.wCorner),
+    wBuild: num(r.wBuild, 'wBuild', D.wBuild),
+    wCaps: num(r.wCaps, 'wCaps', D.wCaps),
+    wBand: num(r.wBand, 'wBand', D.wBand),
+    wStutter: num(r.wStutter, 'wStutter', D.wStutter),
+    wSpell: num(r.wSpell, 'wSpell', D.wSpell),
+    refSize: num(r.refSize, 'refSize', D.refSize),
+    stutterSec: num(r.stutterSec, 'stutterSec', D.stutterSec),
     wBig: num(r.wBig, 'wBig', D.wBig),
     wScript: num(r.wScript, 'wScript', D.wScript),
     wType: num(r.wType, 'wType', D.wType),
@@ -646,7 +747,22 @@ export interface VibeySeg {
   until: number;
   /** Stack: word indexes per row. */
   rows?: number[][];
+  /** Why the director picked the effect (panel). */
+  reason?: string;
+  /** The user pinned this line's effect. */
+  pinned?: boolean;
+  /** Energy the director read (0..1). */
+  energy?: number;
+  /** Letter stutter: from time t the held last word shows letters [a, b) (the background swaps on each). */
+  stutter?: Array<{ t: number; a: number; b: number }>;
+  /** Letter stutter: the word fades out from here to `until` (a pause follows). */
+  fadeFrom?: number;
+  /** Caps build: the word that flashes giant as it lands. */
+  flash?: number;
 }
+
+/** Effects whose background swaps on every word (the others hold one colour for the whole line). */
+export const VIBEY_SWAP_EACH_WORD: ReadonlySet<VibeyEffect> = new Set<VibeyEffect>(['big', 'script', 'single', 'stack', 'type', 'italic', 'slam', 'scatter', 'stutter']);
 
 export interface VibeyPlan {
   segs: VibeySeg[];
@@ -663,8 +779,26 @@ export const VIBEY_HOLD_SEC = 1.0;
 /** Shortest lead-in that still plays the star (a shorter one starts on the dark colour). */
 export const VIBEY_INTRO_MIN_SEC = 0.6;
 
-function weightOf(s: VibeyV1Settings, e: VibeyEffect): number {
+export function vibeyWeightOf(s: VibeyV1Settings, e: VibeyEffect): number {
   switch (e) {
+    case 'slam':
+      return s.wSlam;
+    case 'outline':
+      return s.wOutline;
+    case 'scatter':
+      return s.wScatter;
+    case 'corner':
+      return s.wCorner;
+    case 'build':
+      return s.wBuild;
+    case 'caps':
+      return s.wCaps;
+    case 'band':
+      return s.wBand;
+    case 'stutter':
+      return s.wStutter;
+    case 'spell':
+      return s.wSpell;
     case 'big':
       return s.wBig;
     case 'script':
@@ -714,9 +848,9 @@ export function vibeyPickEffect(s: VibeyV1Settings, i: number, nWords: number, s
   if (s.only !== 'auto') return s.only;
   let best: VibeyEffect | null = null;
   let bestScore = -1;
-  for (let k = 0; k < VIBEY_EFFECTS.length; k++) {
-    const e = VIBEY_EFFECTS[k];
-    const w = weightOf(s, e);
+  for (let k = 0; k < VIBEY_ORIG_EFFECTS.length; k++) {
+    const e = VIBEY_ORIG_EFFECTS[k];
+    const w = vibeyWeightOf(s, e);
     if (w <= 0) continue;
     let score = w * vibeyShapeFit(e, nWords, secPerWord) * (0.35 + vibeyHash(s.seed, i, k + 1));
     if (e === prev) score *= 0.02;
@@ -763,10 +897,79 @@ export function vibeyStackRows(words: string[]): number[][] {
 }
 
 /**
+ * Caps build: the word that flashes giant as it lands, the longest-sung long word (never the first
+ * of a short line; the reference flashes FIGHT in "I'MMA FIGHT A MAN TONIGHT").
+ */
+export function vibeyFlashWord(texts: string[], durs: number[]): number {
+  let best = -1;
+  let bestScore = -1;
+  texts.forEach((t, i) => {
+    const len = t.replace(/[^\p{L}\p{N}]/gu, '').length;
+    if (len < 3) return;
+    const score = len * Math.max(0.1, durs[i] ?? 0.2) * (i === 0 && texts.length > 2 ? 0.6 : 1);
+    if (score > bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  });
+  return best < 0 ? texts.length - 1 : best;
+}
+
+/**
+ * Letter stutter steps after the word lands at t0, up to t1: every `every` s, or on the beats when
+ * given. Each step shows a run of the word's letters [a, b): one letter, a prefix or a suffix, now and
+ * then the whole word (reference: A, MAN, A, MA, A, AN), never the same run twice in a row.
+ */
+export function vibeyStutterSteps(word: string, t0: number, t1: number, every: number, beats: number[] | null, seed: number): Array<{ t: number; a: number; b: number }> {
+  const n = Array.from(word).length;
+  const out: Array<{ t: number; a: number; b: number }> = [];
+  if (t1 - t0 < 0.2 || n < 1) return out;
+  const times: number[] = [];
+  if (beats && beats.length) {
+    for (const b of beats) if (b > t0 + 0.15 && b < t1) times.push(b);
+  }
+  if (times.length < 2) {
+    times.length = 0;
+    for (let t = t0 + Math.max(0.12, every); t < t1 - 1e-6; t += Math.max(0.12, every)) times.push(t);
+  }
+  let pa = 0;
+  let pb = n;
+  times.slice(0, 16).forEach((t, k) => {
+    let a = 0;
+    let b = n;
+    if (n > 1) {
+      for (let tries = 0; tries < 6; tries++) {
+        const h = vibeyHash(seed, k, tries);
+        const kind = Math.floor(h * 4);
+        if (kind === 0) {
+          a = Math.floor(vibeyHash(seed, k, 50 + tries) * n);
+          b = a + 1;
+        } else if (kind === 1) {
+          a = 0;
+          b = 1 + Math.floor(vibeyHash(seed, k, 60 + tries) * (n - 1));
+        } else if (kind === 2) {
+          a = 1 + Math.floor(vibeyHash(seed, k, 70 + tries) * (n - 1));
+          b = n;
+        } else {
+          a = 0;
+          b = n;
+        }
+        if (a !== pa || b !== pb) break;
+      }
+    }
+    if (out.length && times[k] - out[out.length - 1].t < VIBEY_MIN_GAP) return;
+    out.push({ t, a, b });
+    pa = a;
+    pb = b;
+  });
+  return out;
+}
+
+/**
  * Builds the plan: each lyric line (cut to maxWords) becomes one segment with its effect; the
  * colour-swap steps are every word's (spaced) start, a fade block counting once.
  */
-export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationSec = 0): VibeyPlan {
+export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationSec = 0, beats?: number[] | null): VibeyPlan {
   type Raw = { text: string; start: number; end: number; holdEnd?: number };
   const parts: Raw[][] = [];
   const sorted = (Array.isArray(lines) ? lines : []).filter((l) => l && typeof l.start === 'number' && Number.isFinite(l.start)).slice().sort((a, b) => a.start - b.start);
@@ -792,22 +995,50 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
     for (const c of chunkWords(words, Math.max(3, s.maxWords))) if (c.length) parts.push(c);
   }
 
+  // the director: which effect each part gets (seeded by the lyric itself + the style seed)
+  const info: VibeyPartInfo[] = parts.map((ws, i) => {
+    const prevEnd = i > 0 ? parts[i - 1][parts[i - 1].length - 1].end : Number.NEGATIVE_INFINITY;
+    const next = parts[i + 1];
+    const last = ws[ws.length - 1];
+    const holdTo = Math.min(next ? next[0].start : Number.POSITIVE_INFINITY, Math.max(last.end + VIBEY_HOLD_SEC, last.holdEnd ?? Number.NEGATIVE_INFINITY));
+    return {
+      n: ws.length,
+      start: ws[0].start,
+      end: last.end,
+      gapBefore: ws[0].start - prevEnd,
+      gapAfter: next ? next[0].start - last.end : Number.POSITIVE_INFINITY,
+      lastHold: holdTo - last.start,
+      key: vibeyPartKey(ws.map((w) => w.text)),
+      words: ws.map((w) => w.text),
+      starts: ws.map((w) => w.start),
+    };
+  });
+  const useBeats = s.audioCues && Array.isArray(beats) && beats.length > 4 ? beats : null;
+  const weights: Record<string, number> = {};
+  for (const e of VIBEY_EFFECTS) weights[e] = vibeyWeightOf(s, e);
+  const lyricSeed = vibeyTextHash(info.map((p) => p.key).join('|'));
+  const directions = vibeyDirect(info, {
+    mode: s.director,
+    only: s.director === 'custom' ? s.only : 'auto',
+    weights,
+    refMix: s.refMix,
+    order: s.order,
+    pins: s.pins,
+    seed: (lyricSeed ^ Math.imul(s.seed + 1, 0x9e3779b1)) >>> 0,
+    beats: useBeats,
+  });
+
   const segs: VibeySeg[] = [];
-  let prev: VibeyEffect | null = null;
-  let prev2: VibeyEffect | null = null;
   let lastReveal = Number.NEGATIVE_INFINITY;
   parts.forEach((ws, i) => {
-    const span = Math.max(0.05, ws[ws.length - 1].end - ws[0].start);
-    const effect = vibeyPickEffect(s, i, ws.length, span / ws.length, prev, prev2);
-    prev2 = prev;
-    prev = effect;
+    const effect = directions[i].effect;
     const words: VibeyWord[] = ws.map((w) => {
       const start = Math.max(w.start, lastReveal + VIBEY_MIN_GAP);
       lastReveal = start;
       return { text: w.text, start, end: Math.max(start + 0.05, w.end) };
     });
-    if (effect === 'fade') {
-      // the block's words keep their own times (they fade, nothing swaps on them)
+    if (!VIBEY_SWAP_EACH_WORD.has(effect)) {
+      // the block's words keep their own times (nothing swaps on them)
       words.forEach((w, j) => (w.start = j === 0 ? w.start : Math.max(ws[j].start, words[0].start)));
       lastReveal = words[0].start;
     }
@@ -818,7 +1049,11 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
       words,
       start: words[0].start,
       until: Math.max(words[words.length - 1].end + VIBEY_HOLD_SEC, last.holdEnd ?? Number.NEGATIVE_INFINITY),
+      reason: directions[i].reason,
+      energy: directions[i].energy,
     };
+    if (directions[i].pinned) seg.pinned = true;
+    if (effect === 'caps') seg.flash = vibeyFlashWord(words.map((w) => w.text), words.map((w) => w.end - w.start));
     if (effect === 'stack') seg.rows = vibeyStackRows(words.map((w) => w.text));
     if (effect === 'big') words.forEach((w, j) => (w.script = ws.length > 1 && vibeyHash(s.seed, i * 31 + j, 7) * 100 < s.scriptInBig));
     if (effect === 'script') words.forEach((w) => (w.script = true));
@@ -828,6 +1063,17 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
     const next = segs[i + 1];
     if (next) segs[i].until = Math.min(Math.max(segs[i].until, segs[i].start + 0.1), next.start);
     else if (durationSec > 0) segs[i].until = Math.max(segs[i].until, durationSec + 1);
+  }
+  // letter stutter: the held last word steps through its letters (on the beats when known)
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    if (seg.effect !== 'stutter') continue;
+    const w = seg.words[seg.words.length - 1];
+    const end = Math.min(seg.until, w.start + 6);
+    const gapAfter = (segs[i + 1]?.start ?? Number.POSITIVE_INFINITY) - w.end;
+    if (gapAfter >= 0.6 && end - w.start > 1.2) seg.fadeFrom = Math.max(w.start + 0.6, end - 0.7);
+    const stepEnd = (seg.fadeFrom ?? end) - 0.08;
+    seg.stutter = vibeyStutterSteps(w.text, w.start, stepEnd, s.stutterSec, useBeats, s.seed + i * 13);
   }
 
   // slides: the first N big words of the video, then (optionally) the first after a long pause
@@ -860,8 +1106,9 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
   const steps: number[] = [];
   if (s.flipOnWords) {
     for (const seg of segs) {
-      if (seg.effect === 'fade') steps.push(seg.start);
+      if (!VIBEY_SWAP_EACH_WORD.has(seg.effect)) steps.push(seg.start);
       else for (const w of seg.words) steps.push(w.start);
+      for (const st of seg.stutter ?? []) steps.push(st.t);
     }
   } else {
     for (const seg of segs) steps.push(seg.start);
@@ -1036,18 +1283,36 @@ export function vibeyIsShortWord(text: string): boolean {
  * word wins when it costs at most 3 more steps than the first that fits at all, so a narrow (9:16)
  * frame shrinks a little rather than ending a row on "a" ("all this / a - up in / my jeans").
  */
-export function vibeyFadeLayout(wEm: number[], spaceEm: number, W: number, em0: number, maxRows: number, short: boolean[] = []): { em: number; rows: number[][] } {
+export function vibeyFadeLayout(wEm: number[], spaceEm: number, W: number, em0: number, maxRows: number, short: boolean[] = [], minEm = 0): { em: number; rows: number[][] } {
   const fit = (strict: boolean) => {
     let em = em0;
     for (let tries = 0; tries < 24; tries++) {
       const rows = vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, Math.min(0.86 * W, 4.8 * em), maxRows, short, strict);
       if (rows) return { em, rows };
       em *= 0.92;
+      if (em < minEm) break;
     }
     return null;
   };
   const soft = fit(false);
-  if (!soft) return { em: em0 * Math.pow(0.92, 24), rows: [wEm.map((_, i) => i)] };
+  if (!soft) {
+    // A long line never fits the reference's narrow block (its width is 4.8 em, so shrinking alone can
+    // never make it fit; this used to end at 13 % of the size, unreadable). Keep the block's width
+    // fixed, shrink only down to the readable minimum, then use more rows.
+    const boxW = Math.min(0.86 * W, 4.8 * em0);
+    const floor = Math.max(minEm, em0 * 0.5);
+    for (let rows = maxRows; rows <= Math.max(maxRows, 6); rows++) {
+      let em = em0;
+      while (em >= floor - 1e-9) {
+        const r = vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, boxW, rows, short, false) ?? vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, 0.9 * W, rows, short, false);
+        if (r) return { em, rows: r };
+        em *= 0.94;
+      }
+    }
+    // a single word wider than the frame at the minimum: one word per row at the size that fits
+    const widest = Math.max(...wEm, 1e-3);
+    return { em: Math.max(minEm, Math.min(em0, (0.9 * W) / widest)), rows: wEm.map((_, i) => [i]) };
+  }
   if (!short.some(Boolean)) return soft;
   const strict = fit(true);
   return strict && strict.em >= soft.em * Math.pow(0.92, 3) - 1e-9 ? strict : soft;
@@ -1059,6 +1324,16 @@ export function vibeyFadeLayout(wEm: number[], spaceEm: number, W: number, em0: 
  */
 export function vibeyFontPxScale(W: number, H: number): number {
   return Math.min(H, Math.max(W, H * 0.75));
+}
+
+/**
+ * The smallest a lyric letter may be drawn once it has landed: its cap / ascender height at least
+ * 5 % of the size unit (vibeyFontPxScale: 5 % of the height in 4:3 and 16:9, 3.75 % of the height
+ * = 6.7 % of the width in 9:16). Every effect sizes itself to stay at or above this.
+ */
+export const VIBEY_MIN_TEXT = 0.05;
+export function vibeyMinTextPx(W: number, H: number): number {
+  return VIBEY_MIN_TEXT * vibeyFontPxScale(W, H);
 }
 
 /** Every face vibey v1 draws with (the preview, the library and the export wait for these). */

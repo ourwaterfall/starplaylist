@@ -21,7 +21,14 @@ import {
   type VibeyOnly,
   type VibeyScriptZoom,
   type VibeyV1Settings,
+  type VibeyDirectorMode,
+  VIBEY_V1_DEFAULTS,
+  buildVibeyPlan,
 } from '../utils/vibeyV1Style';
+import { VIBEY_EFFECT_INFO, vibeyEffectInfo, vibeyPartKey, vibeyPinTag } from '../utils/vibeyDirector';
+import { heldDisplayLyrics } from '../utils/displayHold';
+import { activeBeatsFor } from '../utils/beatStore';
+import type { LyricLine } from '../types/studio';
 import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
@@ -87,6 +94,9 @@ const SymbolGrid: React.FC<{ value: string[]; onChange: (ids: string[]) => void 
 
 interface Props {
   style: LyricStyleConfig;
+  /** The project's lyric and length (the per-line effect list). */
+  lyrics?: LyricLine[];
+  durationSec?: number;
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
   userFonts?: UserFont[];
   onUploadFont?: (file: File) => void;
@@ -97,9 +107,23 @@ const FONT_ACCEPT = '.ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/wof
 
 const Grid: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="grid grid-cols-2 gap-3">{children}</div>;
 
-export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [], onUploadFont }) => {
+export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [], onUploadFont, lyrics, durationSec = 0 }) => {
   const s = vibeyV1Settings(style);
   const set = (patch: Partial<VibeyV1Settings>) => onUpdateStyle({ vibeyV1: { ...s, ...patch } });
+  const weights = s as unknown as Record<string, number>;
+  const weightOn = (id: string) => (weights[vibeyEffectInfo(id)?.weightKey ?? ''] ?? 0) > 0;
+  /** Switching an effect back on restores its default weight. */
+  const onWeight = (k: string) => {
+    const d = (VIBEY_V1_DEFAULTS as unknown as Record<string, number>)[k];
+    return typeof d === 'number' && d > 0 ? d : 50;
+  };
+  // the same plan the preview and the export draw (held lines, the song's beats), for the per-line list
+  const beats = activeBeatsFor(style);
+  const parts = React.useMemo(
+    () => (Array.isArray(lyrics) && lyrics.length ? buildVibeyPlan(heldDisplayLyrics(lyrics, durationSec), s, durationSec, beats).segs : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lyrics, durationSec, beats, JSON.stringify(style.vibeyV1 ?? {})]
+  );
   const cur = vibeyColors(s);
   const custom = (patch: Partial<VibeyV1Settings>) => set({ ...cur, ...patch, combo: 'custom' });
 
@@ -138,38 +162,154 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
         {sl('flicker', 'Flicker', '%')}
       </PSection>
 
-      {/* ---------------- effect mix ---------------- */}
-      <PSection group="effects" title="Effect mix" order={10} testId="vibeyv1-mix" keywords="big script typed stack single italic fade frequency">
-        <span className="text-[11px] text-[var(--text-muted)]">Effect for every line</span>
-        <select aria-label="Effect for every line" value={s.only} onChange={(e) => set({ only: e.target.value as VibeyOnly })} className={selectCls}>
-          <option value="auto">Mix (picked per line)</option>
-          <option value="big">Big words only</option>
-          <option value="script">Script words only</option>
-          <option value="type">Typed lines only</option>
-          <option value="stack">Stacks only</option>
-          <option value="single">Single words only</option>
-          <option value="italic">Italic lines only</option>
-          <option value="fade">Fading rows only</option>
-        </select>
-        {s.only === 'auto' && (
+      {/* ---------------- effect director ---------------- */}
+      <PSection group="effects" title="Effect director" order={10} testId="vibeyv1-mix" keywords="effects order director automatic custom shuffle random big script typed stack single italic fade slam outline scatter corner build caps band stutter spell">
+        <PSeg<VibeyDirectorMode>
+          label="Who places the effects"
+          value={s.director}
+          options={[
+            ['auto', 'Automatic (AI)'],
+            ['custom', 'Custom order'],
+          ]}
+          onChange={(v) => set({ director: v, ...(v === 'auto' ? { only: 'auto' as VibeyOnly } : {}) })}
+        />
+        {s.director === 'auto' ? (
           <>
-            <p className={panelHint}>How often each effect is picked (0 = never). Short punchy lines lean to big and script words, long lines to typed, italic and fading rows; the same line never gets the same effect twice in a row.</p>
-            <Grid>
-              {sl('wBig', 'Big words')}
-              {sl('wScript', 'Script words')}
-              {sl('wType', 'Typed lines')}
-              {sl('wStack', 'Stacks')}
-              {sl('wSingle', 'Single words')}
-              {sl('wItalic', 'Italic lines')}
-              {sl('wFade', 'Fading rows')}
-              {sl('scriptInBig', 'Script inside big lines', '%')}
-            </Grid>
+            <p className={panelHint}>
+              The director picks an effect for every line from the ones switched on below, in a new order for each song: calm effects for long lines, big hits for short punchy lines, choruses and section starts, never the same effect twice in a row. The preview and the export always match.
+            </p>
+            {sl('refMix', '2nd-video effects in the mix', '%')}
+            {tg('audioCues', "Follow the song's beats")}
+            <div>
+              <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })} data-testid="vibeyv1-shuffle">
+                <Shuffle className="w-3 h-3" /> Shuffle
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className={panelHint}>Tap effects to build your order: line 1 gets the first, line 2 the next, and so on, starting over at the end. Leave it empty to let the director fill every line you have not picked yourself.</p>
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Your effect order" data-testid="vibeyv1-order">
+              {s.order.length === 0 && <span className="text-[11px] text-[var(--text-muted)]">No order yet: the director fills in.</span>}
+              {s.order.map((id, i) => (
+                <button
+                  key={`${id}-${i}`}
+                  type="button"
+                  title="Remove from the order"
+                  aria-label={`Step ${i + 1}: ${vibeyEffectInfo(id)?.label ?? id}, tap to remove`}
+                  onClick={() => set({ order: s.order.filter((_, k) => k !== i) })}
+                  className={`h-7 px-2 rounded-md border text-[10.5px] ${weightOn(id) ? 'border-[var(--accent)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-muted)] line-through'}`}
+                >
+                  {i + 1}. {vibeyEffectInfo(id)?.label ?? id} ×
+                </button>
+              ))}
+            </div>
+            <span className="block text-[11px] text-[var(--text-muted)]">Add to the order</span>
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Add an effect to the order">
+              {VIBEY_EFFECT_INFO.filter((e) => weightOn(e.id)).map((e) => (
+                <button key={e.id} type="button" onClick={() => set({ order: [...s.order, e.id].slice(0, 64) })} className="h-7 px-2 rounded-md border border-[var(--border-subtle)] text-[10.5px] text-[var(--text-secondary)]">
+                  + {e.label}
+                </button>
+              ))}
+            </div>
+            {s.order.length > 0 && (
+              <div>
+                <button type="button" className={panelBtn} onClick={() => set({ order: [] })}>
+                  Clear order
+                </button>
+              </div>
+            )}
+            <span className="block text-[11px] text-[var(--text-muted)]">Effect for every line</span>
+            <select aria-label="Effect for every line" value={s.only} onChange={(e) => set({ only: e.target.value as VibeyOnly })} className={selectCls}>
+              <option value="auto">Off (use the order above)</option>
+              {VIBEY_EFFECT_INFO.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.label} only
+                </option>
+              ))}
+            </select>
           </>
         )}
-        <Grid>{sl('maxWords', 'Most words per line')}</Grid>
-        <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
-          <Shuffle className="w-3 h-3" /> New mix
-        </button>
+
+        <span className="block text-[11px] text-[var(--text-muted)]">Effects (switched-off effects are never used)</span>
+        {(['orig', 'ref'] as const).map((fam) => (
+          <div key={fam} className="space-y-1 min-w-0">
+            <span className="block text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">{fam === 'orig' ? 'vibey v1' : 'From the 2nd video'}</span>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+              {VIBEY_EFFECT_INFO.filter((e) => e.family === fam).map((e) => (
+                <PToggle key={e.id} label={e.label} hint={e.hint} checked={weightOn(e.id)} onChange={(v) => set({ [e.weightKey]: v ? onWeight(e.weightKey) : 0 } as Partial<VibeyV1Settings>)} />
+              ))}
+            </div>
+          </div>
+        ))}
+
+        {parts.length > 0 && (
+          <details className="min-w-0" data-testid="vibeyv1-lines">
+            <summary className="cursor-pointer text-[11px] text-[var(--text-secondary)]">Effect per line ({parts.length})</summary>
+            <p className={`${panelHint} pt-1`}>Pick an effect for a line to lock it (works in both modes). "Auto" shows what the {s.director === 'auto' ? 'director' : 'order'} chose and why.</p>
+            <div className="mt-1 space-y-1 max-h-72 overflow-y-auto pr-1">
+              {parts.map((g) => {
+                const pin = s.pins.find((p) => p.i === g.index);
+                const key = vibeyPartKey(g.words.map((w) => w.text));
+                const pinValid = pin && (!pin.t || pin.t === vibeyPinTag(key)) && weightOn(pin.fx);
+                return (
+                  <div key={g.index} className="grid grid-cols-[1fr_9.5rem] gap-1.5 items-center min-w-0">
+                    <span className="truncate text-[11px] text-[var(--text-secondary)]" title={g.reason}>
+                      {g.index + 1}. {g.words.map((w) => w.text).join(' ')}
+                    </span>
+                    <select
+                      aria-label={`Effect for line ${g.index + 1}`}
+                      value={pinValid ? pin!.fx : 'auto'}
+                      onChange={(e) => {
+                        const rest = s.pins.filter((p) => p.i !== g.index);
+                        set({ pins: e.target.value === 'auto' ? rest : [...rest, { i: g.index, t: vibeyPinTag(key), fx: e.target.value }] });
+                      }}
+                      className="h-7 px-1.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[10.5px] text-[var(--text-primary)] min-w-0"
+                    >
+                      <option value="auto">Auto: {vibeyEffectInfo(g.effect)?.label ?? g.effect}</option>
+                      {VIBEY_EFFECT_INFO.filter((e) => weightOn(e.id)).map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {e.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })}
+            </div>
+            {s.pins.length > 0 && (
+              <div className="mt-1">
+                <button type="button" className={panelBtn} onClick={() => set({ pins: [] })}>
+                  Unlock all lines
+                </button>
+              </div>
+            )}
+          </details>
+        )}
+
+        <PAdvanced label="How often (advanced)">
+          <p className={panelHint}>Leans the director towards an effect (50 = neutral, 0 = off). Short punchy lines still lean to big words and script words, long lines to typed, italic and fading rows.</p>
+          <Grid>
+            {sl('wBig', 'Big words')}
+            {sl('wScript', 'Script words')}
+            {sl('wType', 'Typed lines')}
+            {sl('wStack', 'Stacks')}
+            {sl('wSingle', 'Single words')}
+            {sl('wItalic', 'Italic lines')}
+            {sl('wFade', 'Fading rows')}
+            {sl('wSlam', 'Motion-blur slam')}
+            {sl('wOutline', 'Outline + fill stack')}
+            {sl('wScatter', 'Scattered words')}
+            {sl('wCorner', 'Corner stack')}
+            {sl('wBuild', 'Word build')}
+            {sl('wCaps', 'Caps build + flash')}
+            {sl('wBand', 'Slit band')}
+            {sl('wStutter', 'Letter stutter')}
+            {sl('wSpell', 'Letter fade')}
+            {sl('scriptInBig', 'Script inside big lines', '%')}
+            {sl('maxWords', 'Most words per line')}
+          </Grid>
+        </PAdvanced>
       </PSection>
 
       {/* ---------------- intro + motion ---------------- */}
@@ -229,6 +369,7 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
           {sl('stackZoom', 'Stack growth / s', '%')}
           {sl('fadeSec', 'Word fade', ' s', 2)}
           {sl('fadeBlur', 'Fade blur', '%')}
+          {sl('stutterSec', 'Letter stutter step', ' s', 2)}
         </Grid>
         <span className="text-[11px] text-[var(--text-muted)]">Script zoom-in</span>
         <PSeg<VibeyScriptZoom>
@@ -300,7 +441,7 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
           onChange={(v) => set({ lineCase: v })}
         />
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
-        <p className={panelHint}>Big words are Bebas Neue capitals; typed lines Onest, stacks League Gothic, italic lines bold italic sans, fading rows Fraunces Soft.</p>
+        <p className={panelHint}>Big words are Bebas Neue capitals; typed lines Onest, stacks League Gothic, italic lines bold italic sans, fading rows Fraunces Soft. The 2nd-video effects use these same faces. Every effect keeps lyrics at a readable size (never below about 5 % of the frame).</p>
       </PSection>
 
       {/* ---------------- sizes ---------------- */}
@@ -317,6 +458,7 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
           {sl('singleSize', 'Single word size', '%')}
           {sl('fadeSize', 'Fading rows size', '%')}
           {sl('fadeRows', 'Most fading rows')}
+          {sl('refSize', '2nd-video effects size', '%')}
           {sl('textY', 'Height on screen', '%')}
         </Grid>
       </PSection>

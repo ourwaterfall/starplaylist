@@ -175,6 +175,7 @@ export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'rincvz1') return RINCVZ1_LYRICS;
   if (name === 'op2creep') return OP2_CREEP_LYRICS;
   if (name === 'vibey1') return VIBEY1_LYRICS;
+  if (name === 'star') return STAR_LYRICS;
   if (name === 'finisher') return FINISHER_LYRICS;
   if (name === 'opfill') return OPFILL_LYRICS;
   if (name === 'nat') return NAT_LYRICS;
@@ -185,3 +186,26 @@ export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'thunder1-amethyst') return THUNDER1_AMETHYST_LYRICS;
   return name === 'op2' ? OP2_LYRICS : name === 'thunder' ? THUNDER_LYRICS : name === 'vibey' ? VIBEY_LYRICS : name === 'dhan' ? DHAN_LYRICS : DEFAULT_LYRICS;
 }
+
+// vibey v1 small-text check: the lyric of a vibey v1 export where the long line rendered tiny
+// (1000033481, 960x720), word starts read from its scene cuts
+function starLine(text: string, starts: number[], end: number): LyricLine {
+  const parts = text.split(' ');
+  const words = parts.map((w, i) => ({ text: w, start: starts[i], end: i + 1 < parts.length ? starts[i + 1] : end }));
+  return { id: `s${starts[0]}`, text, start: starts[0], end, words } as unknown as LyricLine;
+}
+export const STAR_LYRICS: LyricLine[] = [
+  starLine('you should lower your expectations', [0.6, 1.167, 1.533, 1.7, 2.1], 3.4),
+  starLine("i'm no quick-curl barbie", [3.483, 3.767, 4.133, 4.883], 6.3),
+  starLine('i was never cut out for prom queen', [6.35, 6.6, 6.85, 7.1, 7.35, 7.6, 7.85, 8.2], 8.6),
+  starLine('if i get more pretty', [8.683, 8.867, 9.2, 9.467, 9.883], 11.0),
+  starLine('do you think he will like me?', [11.083, 11.167, 11.433, 11.75, 11.983, 12.45, 12.967], 13.7),
+  starLine('dishes breaking', [14.2, 14.7], 15.6),
+  starLine("i'm breaking dishes up in here", [15.8, 16.2, 16.6, 17.0, 17.3, 17.6], 18.3),
+  starLine('all night', [18.5, 19.0], 20.0),
+  starLine("i ain't gon stop until", [20.2, 20.5, 20.8, 21.2, 21.7], 22.6),
+  starLine('i see police lights', [22.8, 23.0, 23.5, 24.0], 25.0),
+  starLine("i'mma fight a man tonight", [25.2, 25.6, 25.9, 26.1, 26.5], 27.4),
+  starLine("i'mma fight a man tonight", [27.5, 27.9, 28.2, 28.4, 28.8], 29.6),
+  starLine('a man', [29.8, 30.2], 32.6),
+];

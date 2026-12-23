@@ -1734,7 +1734,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </PSection>
             )}
             {isRiri3 && <Riri3Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
-            {isVibeyV1 && <VibeyV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
+            {isVibeyV1 && <VibeyV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} lyrics={project.lyrics} durationSec={project.durationSec} />}
             {isRincvzV1 && <RincvzV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isThunder1 && (
               <React.Suspense fallback={<div className="order-[1000] pt-4 text-[11px] text-[var(--text-muted)]">Loading settings…</div>}>

@@ -42,6 +42,9 @@ GlobalFonts.registerFromPath(F + 'Italianno-Regular.woff2', 'Thunder Script');
 GlobalFonts.registerFromPath(F + 'CormorantGaramond-Bold.woff2', 'Thunder Serif');
 // thunderclouds v1
 GlobalFonts.registerFromPath(F + 'Sacramento-Regular.ttf', 'Thunder1 Hand');
+// vibey v1 fading rows / italic lines
+GlobalFonts.registerFromPath(F + 'FrauncesSoft-Bold.woff2', 'VibeyV1 Fade');
+GlobalFonts.registerFromPath(F + 'LiberationSans-Bold.woff2', 'VibeyV1 Italic');
 // primo v1 handle
 GlobalFonts.registerFromPath(F + 'CedarvilleCursive-Regular.ttf', 'Primo Hand');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
