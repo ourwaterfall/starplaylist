@@ -31,6 +31,7 @@ import {
   vibeyFadeLayout,
   vibeyFontPxScale,
   vibeyIsShortWord,
+  VIBEY_SWAP_EACH_WORD,
   type VibeyEffect,
 } from './vibeyV1Style';
 
@@ -110,7 +111,8 @@ test('the script colour follows the chosen combo; custom colours are used for "c
 });
 
 test('plan is deterministic, covers every word, and the colours swap on every word', () => {
-  const s = S();
+  // vibey v1's own effects only (the 2nd-video mix is covered in vibeyDirector.test.ts)
+  const s = S({ refMix: 0 });
   const p1 = buildVibeyPlan(REF, s, 23);
   const p2 = buildVibeyPlan(REF, s, 23);
   assert.deepEqual(p1, p2);
@@ -122,7 +124,7 @@ test('plan is deterministic, covers every word, and the colours swap on every wo
   assert.equal(vibeyBgLight(p1, s, 3.2), false);
   assert.equal(vibeyBgLight(p1, s, 3.6), true);
   // steps: each word once, a fade block once
-  const fades = p1.segs.filter((g) => g.effect === 'fade');
+  const fades = p1.segs.filter((g) => !VIBEY_SWAP_EACH_WORD.has(g.effect));
   const words = p1.segs.reduce((a, g) => a + g.words.length, 0);
   assert.equal(p1.steps.length, words - fades.reduce((a, g) => a + g.words.length - 1, 0));
   for (let i = 1; i < p1.steps.length; i++) assert.ok(p1.steps[i] - p1.steps[i - 1] >= 1 / 24 - 1e-9, 'two swaps never share a frame');
@@ -133,7 +135,7 @@ test('plan is deterministic, covers every word, and the colours swap on every wo
 });
 
 test('effects vary like the reference: big words for short punchy lines, never the same twice in a row', () => {
-  const s = S();
+  const s = S({ refMix: 0 });
   const lines: LyricLine[] = [];
   for (let i = 0; i < 60; i++) {
     const n = 1 + (i * 7) % 8;
@@ -161,7 +163,7 @@ test('effects vary like the reference: big words for short punchy lines, never t
   assert.ok(noBig.segs.every((g) => g.effect !== 'big'));
   assert.ok(buildVibeyPlan(lines, S({ only: 'fade' }), 300).segs.every((g) => g.effect === 'fade'));
   // another seed gives another mix
-  const other = buildVibeyPlan(lines, S({ seed: 4242 }), 300);
+  const other = buildVibeyPlan(lines, S({ seed: 4242, refMix: 0 }), 300);
   assert.notDeepEqual(other.segs.map((g) => g.effect), plan.segs.map((g) => g.effect));
   assert.equal(vibeyPickEffect(S({ only: 'stack' }), 0, 5, 0.3, null, null), 'stack');
 });

@@ -14,6 +14,7 @@ import { audioKey } from './audioKey';
 export { audioKey };
 import { ourplaylist2Settings } from './ourplaylist2Style';
 import { rincvzV1Settings } from './rincvzV1Style';
+import { vibeyV1Settings } from './vibeyV1Style';
 
 const LS_PREFIX = 'cadence-beats-v1:';
 const mem = new Map<string, BeatTrackResult | null>();
@@ -25,6 +26,11 @@ export function styleNeedsBeats(style: LyricStyleConfig | null | undefined): boo
   if (style?.animationStyle === 'rincvz-v1') {
     const r = rincvzV1Settings(style);
     return r.holdFlips && r.flip;
+  }
+  // vibey v1: the Automatic effect director (and the letter stutter) read the beats
+  if (style?.animationStyle === 'vibey-v1') {
+    const v = vibeyV1Settings(style);
+    return v.audioCues && (v.director === 'auto' || v.wStutter > 0);
   }
   if (!style || style.animationStyle !== 'ourplaylist-v2') return false;
   // the resolved setting, not the raw save: Smart is the default (v15) and old saves migrate to it

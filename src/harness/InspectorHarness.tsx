@@ -9,13 +9,19 @@ import type { LyricAnimationStyle, LyricProject, LyricStyleConfig } from '../typ
 import { createDemoProject } from '../data/presets';
 import { switchProjectStyle } from '../utils/styleSettings';
 import { LyricsInspector } from '../components/LyricsInspector';
+import { lyricSet } from '../../scripts/style-frames/lyrics';
 
 const noop = () => {};
 
 export const InspectorHarness: React.FC = () => {
   const q = new URLSearchParams(location.search);
   const style = (q.get('style') || 'kinetic-flip') as LyricAnimationStyle;
-  const [project, setProject] = useState<LyricProject>(() => switchProjectStyle(createDemoProject(), style));
+  // &lyrics=<set>: a sample lyric from scripts/style-frames/lyrics.ts (panels that list the lines)
+  const lyricName = q.get('lyrics');
+  const [project, setProject] = useState<LyricProject>(() => {
+    const p = switchProjectStyle(createDemoProject(), style);
+    return lyricName ? { ...p, lyrics: lyricSet(lyricName), durationSec: 34 } : p;
+  });
   const onUpdateStyle = (patch: Partial<LyricStyleConfig>) => setProject((p) => ({ ...p, style: { ...p.style, ...patch } }));
   return (
     <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">

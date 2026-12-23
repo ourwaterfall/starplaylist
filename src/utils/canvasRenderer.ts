@@ -591,6 +591,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       style,
       durationSec,
       exporting: opts.renderQuality === 'export',
+      // the effect director and the letter stutter follow the song's beats when they are known
+      beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
     };
     drawWithDeepGlow((target) => {
       const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
