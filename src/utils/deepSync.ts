@@ -18,6 +18,7 @@
  * Locked lines keep their words and times. Pure and deterministic; measured offline by
  * scripts/sync-eval/lyricAccuracyEval.ts.
  */
+import { dropHallucinatedWords, isHallucinationText } from './whisperHallucination';
 import { alignTokenSequences, tokenMatch } from './lyricReconcile';
 import { estimateSyllables, normToken, parseSyncedLrc, tokenizeLine } from './syncCore';
 import { cleanCandidateWords, improveSyncLines, flattenWords, type ImproveLine, type ImproveReport, type SyncCandidate } from './improveSync';
@@ -592,7 +593,11 @@ export const FORCED_MARGIN = 0.03;
 
 export function deepSyncLines<T extends ImproveLine>(input: DeepSyncInput<T>): { lines: Array<T | ImproveLine>; report: DeepSyncReport } {
   const dur = Math.max(0.1, input.durationSec);
-  const cands = input.candidates.filter((c) => c && Array.isArray(c.words) && c.words.length > 0);
+  // made-up captions ("Subtítulos por la comunidad…", "thank you for listening") never vote (2026-12-23)
+  const cands = input.candidates
+    .filter((c) => c && Array.isArray(c.words))
+    .map((c) => ({ ...c, words: dropHallucinatedWords(c.words) }))
+    .filter((c) => c.words.length > 0);
   const fix = input.fixWords ?? Boolean(input.reference);
   const noCheck = lyricCheck([], [], dur, null).report;
   const locked = input.lines.some((l) => l.locked);
@@ -652,7 +657,32 @@ export function deepSyncLines<T extends ImproveLine>(input: DeepSyncInput<T>): {
       return { lines: linesB, report: { lyricCheck: noCheck, timing: timedB.report, snapped: 0, forced } };
     }
   }
-  return { lines: a.lines, report: { ...reportA, ...(forced ? { forced } : {}) } };
+  const out = { lines: a.lines, report: { ...reportA, ...(forced ? { forced } : {}) } };
+  return keepTheLyrics(input.lines, out, cands, dur);
+}
+
+/**
+ * Improve sync never loses the lyrics (2026-12-23, the user: it "removes all the words" instead of
+ * improving them). When the result dropped many of the words, or shows a made-up caption, the
+ * user's own words are kept and only their timing is improved.
+ */
+export function keepTheLyrics<T extends ImproveLine>(
+  before: T[],
+  result: { lines: Array<T | ImproveLine>; report: DeepSyncReport },
+  cands: SyncCandidate[],
+  durationSec: number
+): { lines: Array<T | ImproveLine>; report: DeepSyncReport } {
+  const count = (ls: ReadonlyArray<ImproveLine>) => ls.reduce((n, l) => n + (l.words?.length || String(l.text || '').split(/\s+/).filter(Boolean).length), 0);
+  const nBefore = count(before);
+  const nAfter = count(result.lines as ImproveLine[]);
+  const fake = (result.lines as ImproveLine[]).some((l) => isHallucinationText(l.text)) && !before.some((l) => isHallucinationText(l.text));
+  const lost = nBefore >= 6 && nAfter < nBefore * 0.7;
+  if (!fake && !lost) return result;
+  const timed = improveSyncLines(before as ImproveLine[], cands, { durationSec });
+  return {
+    lines: timed.lines,
+    report: { lyricCheck: { ...result.report.lyricCheck, applied: false, reason: 'kept your lyrics: the models did not hear them clearly' }, timing: timed.report, snapped: 0 },
+  };
 }
 
 /**

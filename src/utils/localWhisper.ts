@@ -3,6 +3,7 @@
  * job at a time (phones have little memory), shared by every song.
  */
 import { transcriptToParsed, type ModelTranscript } from './transcriptionModels';
+import { dropHallucinatedWords, isHallucinationText } from './whisperHallucination';
 
 export const LOCAL_WHISPER_MODEL = 'onnx-community/whisper-base_timestamped';
 
@@ -23,7 +24,8 @@ export function chunksToTranscript(chunks: ReadonlyArray<{ text: string; timesta
     if (!Number.isFinite(en) || en <= s) en = s + 0.35;
     words.push({ text: w, start: s + offsetSec, end: en + offsetSec });
   }
-  return { model: 'local-whisper', text: text.trim() || words.map((w) => w.text).join(' '), words, segments: [] };
+  const kept = dropHallucinatedWords(words);
+  return { model: 'local-whisper', text: kept.map((w) => w.text).join(' ') || (isHallucinationText(text) ? '' : text.trim()), words: kept, segments: [] };
 }
 
 /** 16 kHz mono samples of [startSec, endSec) of a decoded song. */

@@ -12,6 +12,7 @@
 import { alignWords } from './songIdentify.ts';
 import { lyricWords } from './songVerify.ts';
 import { stripSectionHeaders } from './songProviders.ts';
+import { dropHallucinatedWords, isHallucinationText, isSilentSegment } from './whisperHallucination.ts';
 
 export interface ModelWord {
   text: string;
@@ -120,12 +121,16 @@ export function parseGroqVerbose(json: unknown): ModelTranscript {
           .map((w) => ({ text: String(w.word).trim(), start: parseOffset(w.start), end: parseOffset(w.end) }))
       )
     : [];
-  const segments = Array.isArray(j.segments)
-    ? (j.segments as Array<Record<string, unknown>>)
-        .filter((s) => typeof s.text === 'string' && String(s.text).trim())
-        .map((s) => ({ text: String(s.text).trim(), start: Number(s.start) || 0, end: Number(s.end) || Number(s.start) || 0 }))
-    : [];
-  return { model: 'groq-whisper', text: typeof j.text === 'string' ? j.text.trim() : '', words, segments, language: typeof j.language === 'string' ? j.language : undefined };
+  const rawSegs = Array.isArray(j.segments) ? (j.segments as Array<Record<string, unknown>>) : [];
+  // made-up captions and silent stretches (2026-12-23): their words are not lyrics
+  const silent = rawSegs.filter((x) => isSilentSegment(x)).map((x) => ({ start: Number(x.start) || 0, end: Number(x.end) || Number(x.start) || 0 }));
+  const inSilent = (w: { start: number; end: number }) => silent.some((x) => (w.start + w.end) / 2 >= x.start - 0.05 && (w.start + w.end) / 2 <= x.end + 0.05);
+  const segments = rawSegs
+    .filter((x) => typeof x.text === 'string' && String(x.text).trim() && !isSilentSegment(x))
+    .map((x) => ({ text: String(x.text).trim(), start: Number(x.start) || 0, end: Number(x.end) || Number(x.start) || 0 }));
+  const keptWords = dropHallucinatedWords(words.filter((w) => !inSilent(w)));
+  const text = segments.length || !rawSegs.length ? (rawSegs.length ? segments.map((x) => x.text).join(' ') : isHallucinationText(String(j.text || '')) ? '' : String(j.text || '').trim()) : '';
+  return { model: 'groq-whisper', text, words: keptWords, segments, language: typeof j.language === 'string' ? j.language : undefined };
 }
 
 /** Replicate WhisperX prediction output: { segments:[{start,end,text,words:[{word,start,end,score}]}], detected_language }. */
@@ -136,6 +141,7 @@ export function parseWhisperxOutput(json: unknown): ModelTranscript {
   const raw: Array<{ text: string; start: number | null; end: number | null; confidence?: number }> = [];
   const segments: ModelSegment[] = [];
   for (const s of segs) {
+    if (isSilentSegment(s)) continue; // a made-up caption, not singing
     const st = parseOffset(s.start) ?? 0;
     const en = parseOffset(s.end) ?? st;
     if (typeof s.text === 'string' && s.text.trim()) segments.push({ text: s.text.trim(), start: st, end: en });
@@ -154,7 +160,7 @@ export function parseWhisperxOutput(json: unknown): ModelTranscript {
   return {
     model: 'whisperx',
     text: segments.map((s) => s.text).join('\n'),
-    words: fillMissingTimes(raw),
+    words: dropHallucinatedWords(fillMissingTimes(raw)),
     segments,
     language: typeof out.detected_language === 'string' ? out.detected_language : undefined,
   };
@@ -298,7 +304,9 @@ export function wordsToLines(t: ModelTranscript, officialText?: string): TimedLi
 }
 
 /** The `parsed` shape the existing sync pipeline / client expects. */
-export function transcriptToParsed(t: ModelTranscript, params: { officialLyrics?: string; title?: string; artist?: string }) {
+export function transcriptToParsed(t0: ModelTranscript, params: { officialLyrics?: string; title?: string; artist?: string }) {
+  // every model's words are cleaned of made-up captions before they become lines (2026-12-23)
+  const t = { ...t0, words: dropHallucinatedWords(t0.words) };
   const lines = wordsToLines(t, params.officialLyrics);
   return {
     title: params.title || '',
