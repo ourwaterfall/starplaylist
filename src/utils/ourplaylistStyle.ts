@@ -146,7 +146,7 @@ export interface OurplaylistSettings extends OpDecoSettings {
   /** Black flash (off by default = the reference). v7: hard-cut strobe frames, never a fade. */
   blackOn: boolean;
   blackWhen: OurBlackFlashWhen;
-  /** Continuous: flashes per second (0.5-12). */
+  /** Continuous: flashes per second (0.5-15; 15/s is 1 frame on, 1 off at 30 fps). */
   blackRate: number;
   /** Continuous: lock the strobe to the song's beats (each beat split into ~Speed flashes). */
   blackSync: boolean;
@@ -684,7 +684,7 @@ export function fadeAlpha(ageSec: number): number {
 // ---- Black flash (v7: hard-cut strobe) ----------------------------------------------------------
 
 export const OUR_BLACK_RATE_MIN = 0.5;
-export const OUR_BLACK_RATE_MAX = 12;
+export const OUR_BLACK_RATE_MAX = 15;
 /** Frame grid the preview quantises the strobe to (the export uses its own fps). */
 export const OUR_PREVIEW_FPS = 30;
 /** Beat grid used when the song's beats are not known (no audio / not analysed yet), s. */

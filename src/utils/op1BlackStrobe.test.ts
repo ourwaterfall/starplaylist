@@ -92,11 +92,19 @@ test('hard cut: every frame is exactly 0 or the intensity (no fade, no ramp), ea
 });
 
 test('a strobe faster than its flash length never merges into solid black (one clear frame between flashes)', () => {
-  const s = { ...ON, blackRate: 12, blackFrames: 6, endFadeSec: 0 };
+  const s = { ...ON, blackRate: 15, blackFrames: 6, endFadeSec: 0 };
   const a = frames(s, 24);
   const r = runs(a);
-  assert.ok(r.length >= 12 * (DUR - 1), `${r.length} flashes`);
+  // 15/s cannot fit on a 24 fps grid with a clear frame between flashes; it still strobes hard
+  assert.ok(r.length >= 9 * (DUR - 1), `${r.length} flashes`);
   for (let i = 1; i < r.length; i++) assert.ok(r[i][0] > r[i - 1][0] + r[i - 1][1] - 1 + 1, 'gap of at least one frame');
+});
+
+test('max speed 15/s: at 30 fps every flash lands (1 frame on, 1 off)', () => {
+  const s = { ...ON, blackRate: 15, blackFrames: 1, endFadeSec: 0 };
+  const r = runs(frames(s, 30));
+  assert.ok(r.length >= 15 * (DUR - 1) - 2, `${r.length} flashes`);
+  assert.ok(r.every(([, n]) => n === 1));
 });
 
 test('export determinism: same frames every run, and the flashes land at the same times at 24/30/60 fps', () => {
