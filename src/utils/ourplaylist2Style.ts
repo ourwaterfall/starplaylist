@@ -71,6 +71,7 @@
  *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
+import { AUTO_INVERT_MODES, SMART_BEATS_PER_INVERT, SMART_BEAT_OFFSET_MS, smartBeatFlips, sungWindows, type AutoInvertMode } from './smartInvert';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
@@ -321,8 +322,18 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   /** Big words in CAPITALS (reference). */
   bigCaps: boolean;
   reveal: Op2Reveal;
-  /** Colours swap on every reveal step. */
+  /** Colours swap on every reveal step (derived from `invertMode`: 'step' and 'smart'). */
   flipOnWords: boolean;
+  /**
+   * v14 Auto invert: 'screen' = once per screen (the default since v11), 'step' = on every word /
+   * syllable step, 'smart' = every step while lyrics are sung and on the beat of the song whenever
+   * none are (intro, instrumental gaps, outro).
+   */
+  invertMode: AutoInvertMode;
+  /** v14 Smart: shift the beats, ms (-100..100). */
+  beatOffsetMs: number;
+  /** v14 Smart: invert on every Nth beat (1, 2, 4). */
+  beatsPerInvert: number;
   /** While a line holds, the colours keep swapping every this many seconds (0 = off). */
   idleFlipSec: number;
   /**
@@ -482,6 +493,9 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   // v11 (2026-12-22, the user: "fix the preview because it's flashing like crazy"): the colours swap
   // once per screen (in step with the normal / BIG alternation), not on every word / syllable / beat
   flipOnWords: false,
+  invertMode: 'screen',
+  beatOffsetMs: 0,
+  beatsPerInvert: 1,
   idleFlipSec: 0,
   flicker: 0,
   holdSec: 4.0,
@@ -789,7 +803,15 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     bigMaxWords: Math.round(num(r.bigMaxWords, 1, 6, D.bigMaxWords)),
     bigCaps: bool(r.bigCaps, D.bigCaps),
     reveal: pick(r.reveal, ['syllable', 'word'] as const, D.reveal),
-    flipOnWords: bool(r.flipOnWords, D.flipOnWords),
+    // Auto invert: the mode, unless an older control set only the word-swap switch against it
+    // (Effects "Colour swap on words": on = Every step, off = Per screen)
+    ...((m: AutoInvertMode) => ({ invertMode: m, flipOnWords: m !== 'screen' }))(
+      ((m: AutoInvertMode) => (r.flipOnWords === true && m === 'screen' ? 'step' : r.flipOnWords === false && m !== 'screen' ? 'screen' : m))(
+        pick(r.invertMode, AUTO_INVERT_MODES, bool(r.flipOnWords, D.flipOnWords) ? 'step' : 'screen')
+      )
+    ),
+    beatOffsetMs: Math.round(num(r.beatOffsetMs, -SMART_BEAT_OFFSET_MS, SMART_BEAT_OFFSET_MS, D.beatOffsetMs)),
+    beatsPerInvert: SMART_BEATS_PER_INVERT.includes(Math.round(Number(r.beatsPerInvert))) ? Math.round(Number(r.beatsPerInvert)) : D.beatsPerInvert,
     // a beat swap faster than every 1/3 s would strobe (more than 3 inversions + back a second)
     idleFlipSec: ((x) => (x > 0 ? Math.max(OP2_MIN_IDLE_FLIP, x) : 0))(num(r.idleFlipSec, 0, 5, D.idleFlipSec)),
     flicker: num(r.flicker, 0, 100, D.flicker),
@@ -1168,7 +1190,7 @@ export function op2SplitLine(
   return { chunks, screen: lastBig ? base + k - 1 : base + k - 2 };
 }
 
-export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec = 0, fin: Op2Finisher = { mode: 'none', sym: '', keepMark: false }): Op2Plan {
+export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec = 0, fin: Op2Finisher = { mode: 'none', sym: '', keepMark: false }, beats: number[] | null = null): Op2Plan {
   const src = (Array.isArray(lines) ? lines : []).filter((l) => l && Number.isFinite(l.start)).slice().sort((a, b) => a.start - b.start);
   const out: Op2Line[] = [];
   let normalCount = 0;
@@ -1280,8 +1302,8 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
       // syllable steps changed the text without inverting the colours, symbol and watermark). The
       // steps are already at least OP2_MIN_REVEAL_GAP apart (above).
       if (!s.flipOnWords && (t - last < OP2_MIN_SWAP_GAP || t - lastAll < OP2_MIN_SWAP_GAP)) continue;
-      // idle swaps in the gap before this step
-      if (s.idleFlipSec > 0 && Number.isFinite(last)) {
+      // idle swaps in the gap before this step (not in Smart: no beat swaps while lyrics are sung)
+      if (s.idleFlipSec > 0 && s.invertMode !== 'smart' && Number.isFinite(last)) {
         for (let x = last + s.idleFlipSec; x < t - s.idleFlipSec * 0.6; x += s.idleFlipSec) flips.push(x);
       }
       flips.push(t);
@@ -1291,12 +1313,21 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
     // after the last word: on the beat until the line leaves (not right before the next line's first swap)
     const next = out[l.index + 1];
     const stop = next && next.start <= l.end + 1e-6 ? l.end - s.idleFlipSec * 0.6 : l.end - 0.05;
-    if (s.idleFlipSec > 0) for (let x = last + s.idleFlipSec; x < stop; x += s.idleFlipSec) {
+    if (s.idleFlipSec > 0 && s.invertMode !== 'smart') for (let x = last + s.idleFlipSec; x < stop; x += s.idleFlipSec) {
       flips.push(x);
       lastAll = x;
     }
   }
+  // v14 Smart auto invert: on the beat wherever no lyrics are sung (smartInvert.ts)
+  if (s.invertMode === 'smart') {
+    const windows = sungWindows(out.map((l) => ({ start: l.start, sungEnd: Math.max(l.doneAt, ...l.wordTimes.map((w) => w.sungEnd)) })));
+    flips.push(...smartBeatFlips(windows, { beats, durationSec, offsetMs: s.beatOffsetMs, every: s.beatsPerInvert, stepFlips: flips, minGap: OP2_MIN_REVEAL_GAP }));
+  }
   flips.sort((a, b) => a - b);
+  if (s.invertMode !== 'screen') {
+    // per-step inversion (Every step / Smart): the symbol mirrors exactly when the colours invert
+    return { lines: out, flips, flashes: op2FlashTimes(out, s.blackWhere), mirrors: flips.slice() };
+  }
   // v14: the spinning symbol mirrors once on every reveal step (steps are >= OP2_MIN_REVEAL_GAP apart)
   // (one toggle per step; steps closer than OP2_MIN_REVEAL_GAP - only possible with 'Swap colours on
   // every word / syllable' off, which spaces them - share one toggle, so two never cancel on a frame)

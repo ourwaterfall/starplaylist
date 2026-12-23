@@ -14,6 +14,7 @@ import { BigFontPicker, DecoControls, LineFontPicker, SYMBOL_THICKNESS_HINT, Spi
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker, PickItem } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
+import type { AutoInvertMode } from '../utils/smartInvert';
 
 const WM_TARGETS: Array<[Op2WmTarget, string]> = [
   ['normal', 'Normal words'],
@@ -123,7 +124,34 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <p className={panelHint}>100 % = the combo as designed. Saturation 0 % = grey, 200 % = extra vivid; Brightness 0 % = black, 200 % = white. Contrast now {info.contrast.toFixed(1)}:1.</p>
           )}
         </div>
-        <PToggle label="Swap colours on every word / syllable" checked={s.flipOnWords} onChange={(v) => set({ flipOnWords: v })} />
+        <PSeg<AutoInvertMode>
+          label="Auto invert"
+          value={s.invertMode}
+          options={[
+            ['screen', 'Per screen'],
+            ['step', 'Every step'],
+            ['smart', 'Smart'],
+          ]}
+          onChange={(v) => set({ invertMode: v, flipOnWords: v !== 'screen' })}
+        />
+        {s.invertMode === 'smart' && (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <PSlider label="Beat offset" value={s.beatOffsetMs} min={-100} max={100} step={5} unit=" ms" onChange={(v) => set({ beatOffsetMs: v })} />
+              <PSeg<'1' | '2' | '4'>
+                label="Beats per invert"
+                value={String(s.beatsPerInvert) as '1' | '2' | '4'}
+                options={[
+                  ['1', '1'],
+                  ['2', '2'],
+                  ['4', '4'],
+                ]}
+                onChange={(v) => set({ beatsPerInvert: Number(v) })}
+              />
+            </div>
+            <p className={panelHint}>Smart: every word / syllable step while lyrics are sung; on the beat of the song whenever none are (intro, instrumental breaks, outro). The beats are worked out from your audio once; without audio a steady 0.55 s pulse is used.</p>
+          </>
+        )}
         <PAdvanced>
           <div className="grid grid-cols-2 gap-3">
             <PSlider label="Beat swaps every" value={s.idleFlipSec} min={0} max={3} step={0.05} digits={2} unit=" s" onChange={(v) => set({ idleFlipSec: v > 0 && v < 0.35 ? 0.35 : v })} />

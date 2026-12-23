@@ -1,3 +1,4 @@
+import { onActiveBeats } from '../utils/beatStore';
 import React, { useEffect, useRef } from 'react';
 import { ourplaylistFontLoads } from '../utils/ourplaylistShared';
 import type { LyricProject } from '../types/studio';
@@ -49,6 +50,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   useEffect(
     () =>
       onMovingBackdropUpdate(() => {
+        dirtyRef.current = true;
+      }),
+    []
+  );
+  // the song's beats arrived (Smart auto invert): draw with them
+  useEffect(
+    () =>
+      onActiveBeats(() => {
         dirtyRef.current = true;
       }),
     []

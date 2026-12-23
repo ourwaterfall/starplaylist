@@ -83,6 +83,8 @@ export interface Ourplaylist2FrameInput {
   style: LyricStyleConfig;
   durationSec?: number;
   exporting?: boolean;
+  /** Beat times of the song (Smart auto invert); null = the fixed fallback grid. */
+  beats?: number[] | null;
 }
 
 /**
@@ -118,6 +120,11 @@ function lineFont(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, s: Our
 
 let lastPlan: { key: string; plan: Op2Plan } | null = null;
 
+function beatsSig(b: number[] | null): string {
+  if (!b || !b.length) return 'grid';
+  return `${b.length}:${b[0]}:${b[b.length >> 1]}:${b[b.length - 1]}`;
+}
+
 function linesSig(lines: LyricLine[]): string {
   let sig = `${lines.length}`;
   for (const l of lines) {
@@ -127,11 +134,11 @@ function linesSig(lines: LyricLine[]): string {
   return sig;
 }
 
-export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec: number, fin?: Op2Finisher): Op2Plan {
+export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec: number, fin?: Op2Finisher, beats: number[] | null = null): Op2Plan {
   const f = fin ?? { mode: 'none', sym: '', keepMark: false };
-  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.holdSec, s.wmEvery, s.normalMaxWords, Math.round(durationSec * 10), f.mode, f.sym, f.keepMark].join('/');
+  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.invertMode, s.beatOffsetMs, s.beatsPerInvert, s.invertMode === 'smart' ? beatsSig(beats) : '', s.holdSec, s.wmEvery, s.normalMaxWords, Math.round(durationSec * 10), f.mode, f.sym, f.keepMark].join('/');
   if (lastPlan && lastPlan.key === key) return lastPlan.plan;
-  const plan = buildOp2Plan(lines, s, durationSec, f);
+  const plan = buildOp2Plan(lines, s, durationSec, f, beats);
   lastPlan = { key, plan };
   return plan;
 }
@@ -321,7 +328,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const col = op2Colors(s);
   const dur = input.durationSec ?? 0;
   const fs = wordFinisherSettings(style);
-  const plan = ourplaylist2Plan(input.lyrics, s, dur, { mode: fs.mode, sym: finisherText(fs), keepMark: fs.keepMark === true });
+  const plan = ourplaylist2Plan(input.lyrics, s, dur, { mode: fs.mode, sym: finisherText(fs), keepMark: fs.keepMark === true }, input.beats ?? null);
   const u = op2Unit(W, H);
   const k = u / 720;
   // v10: exactly two colours that invert - light text on the dark screens, dark text on the light

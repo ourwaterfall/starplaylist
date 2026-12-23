@@ -17,6 +17,7 @@ import { ourplaylistFontLoads } from './ourplaylistShared';
 import { prepareThunder2Export } from './thunder2Export';
 import { prepareThunder1Export } from './thunder1Export';
 import { renderLyricFrame } from './canvasRenderer';
+import { ensureBeats, styleNeedsBeats } from './beatStore';
 import { preloadThunder1 } from './thunder1Lazy';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
@@ -80,6 +81,8 @@ export interface VideoExportOptions {
    * the user is touching the screen, so a background render never makes the app feel stuck.
    */
   pace?: () => Promise<void> | void;
+  /** Beat times of the song (Smart auto invert), worked out before the first frame (same cache as the preview). */
+  beats?: number[] | null;
 }
 
 export interface VideoExportResult {
@@ -547,6 +550,8 @@ export async function exportLyricVideo(opts: VideoExportOptions): Promise<VideoE
   });
   await loadExportFonts(opts.project);
   if (opts.signal?.aborted) throw abortError();
+  // Smart auto invert: the song's beats, from the same per-file cache as the preview (identical times)
+  if (opts.beats === undefined) opts = { ...opts, beats: styleNeedsBeats(opts.project.style) ? ((await ensureBeats(opts.mediaBlob).catch(() => null))?.beats ?? null) : null };
 
   // Fast path with fallbacks: a device whose hardware encoder (or AAC worker, or muxer) fails or
   // stalls mid-render gets the next encoder, then the realtime recorder, instead of a failed job.
@@ -814,6 +819,7 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number, at
           style: project.style,
           timingOffsetMs: project.timingOffsetMs,
           waveformPeaks: project.waveformPeaks,
+          beats: opts.beats ?? null,
           previewScale: 1,
           fastSample: false,
           renderQuality: 'export',
@@ -1059,6 +1065,7 @@ async function exportRealtime(opts: VideoExportOptions, startMs: number): Promis
         style: project.style,
         timingOffsetMs: project.timingOffsetMs,
         waveformPeaks: project.waveformPeaks,
+        beats: opts.beats ?? null,
         previewScale: 1,
         fastSample: false,
         renderQuality: 'export',

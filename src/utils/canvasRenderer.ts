@@ -33,6 +33,7 @@ import type { PreparedPhoto } from './photoBackdrop';
 import { drawDarkFlash } from './darkFlash';
 import { displayChunkMeta, splitDisplayLyrics } from './displayLines';
 import { heldDisplayLyrics } from './displayHold';
+import { activeBeatsFor } from './beatStore';
 import { wordFadeIn } from './wordFade';
 import { renderOurplaylistFrame } from './ourplaylistRenderer';
 import { ourDisplayLines, ourplaylistSettings } from './ourplaylistStyle';
@@ -69,6 +70,8 @@ export interface RenderFrameOptions {
   backdropPhotos?: PreparedPhoto[] | null;
   frequencyData?: Uint8Array | null;
   waveformPeaks?: number[];
+  /** Beat times of the song (Smart auto invert); undefined = the editor's song (beatStore), null = none. */
+  beats?: number[] | null;
   previewScale?: number;
   fastSample?: boolean;
   renderQuality?: RenderQuality;
@@ -368,6 +371,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       style,
       durationSec,
       exporting: opts.renderQuality === 'export',
+      beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
     };
     drawWithDeepGlow((target) => {
       const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
