@@ -69,6 +69,7 @@ import {
 } from './ourplaylist2Style';
 import { withResolvedWatermark } from './watermarkCreator';
 import { wordChunks } from './wordChunks';
+import { syllableTimingKey } from './syllableTiming';
 import { finisherText, wordFinisherSettings } from './wordFinisher';
 import { opDecoCorners, opDecoNudge, opDecoPlaceFor, opDecoRadius, type OpRect } from './ourplaylistShared';
 import { OP_DECO_R, drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
@@ -130,14 +131,14 @@ function linesSig(lines: LyricLine[]): string {
   let sig = `${lines.length}`;
   for (const l of lines) {
     sig += `|${l?.start}:${l?.end}:${l?.text}`;
-    for (const w of l?.words ?? []) sig += `,${w?.start}`;
+    for (const w of l?.words ?? []) sig += `,${w?.start}:${w?.sungEnd ?? w?.end}`;
   }
   return sig;
 }
 
 export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec: number, fin?: Op2Finisher, beats: number[] | null = null): Op2Plan {
   const f = fin ?? { mode: 'none', sym: '', keepMark: false };
-  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.invertMode, s.beatOffsetMs, s.beatsPerInvert, s.invertMode === 'smart' ? beatsSig(beats) : '', s.holdSec, s.wmEvery, s.normalMaxWords, Math.round(durationSec * 10), f.mode, f.sym, f.keepMark].join('/');
+  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.invertMode, s.beatOffsetMs, s.beatsPerInvert, s.invertMode === 'smart' ? beatsSig(beats) : '', s.holdSec, s.wmEvery, s.normalMaxWords, Math.round(durationSec * 10), f.mode, f.sym, f.keepMark, syllableTimingKey()].join('/');
   if (lastPlan && lastPlan.key === key) return lastPlan.plan;
   const plan = buildOp2Plan(lines, s, durationSec, f, beats);
   lastPlan = { key, plan };

@@ -6,6 +6,7 @@
  *  - The word fill-in of a big word (the part already sung is filled, the rest outlined / dim).
  */
 
+import { syllableStepAt, syllableSteps } from './syllableTiming';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 
 // ---- Big-word fonts --------------------------------------------------------------------------------
@@ -586,13 +587,17 @@ export function opFillAt(
   if (t >= word.end) return { frac: 1, prefix: null };
   if (mode === 'smooth') return { frac: p, prefix: null };
   if (chunks.length <= 1) return { frac: t >= word.start ? 1 : 0, prefix: null };
-  let acc = 0;
-  let prefix = '';
-  for (const c of chunks) {
-    if (p + 1e-6 >= acc) prefix = c.text;
-    acc += c.share;
-  }
+  // syllables at the shared syllable timing (syllableTiming.ts)
+  const k = opSyllableAt(word, t, chunks);
+  const prefix = k < 0 ? '' : chunks[k].text;
   return { frac: prefix.length / Math.max(1, word.text.length), prefix: prefix || null };
+}
+
+/** Index of the syllable chunk being sung at `t` (shared syllable timing), -1 before the word. */
+export function opSyllableAt(word: { start: number; end: number }, t: number, chunks: Array<{ text: string; share: number }>): number {
+  const st = syllableSteps(chunks.map((c) => c.text), word.start, word.end, { shares: chunks.map((c) => c.share) });
+  const i = syllableStepAt(st, t + 1e-6);
+  return i < 0 ? -1 : st.idx[i];
 }
 
 /**
@@ -626,14 +631,7 @@ export function opFillSpan(
   const none = { from: null, to: null, fromFrac: 0, toFrac: 0 };
   if (!(t >= word.start) || t >= word.end) return none;
   if (chunks.length <= 1) return { from: null, to: null, fromFrac: 0, toFrac: 1 };
-  const dur = Math.max(1e-3, word.end - word.start);
-  const p = Math.max(0, Math.min(1, (t - word.start) / dur));
-  let acc = 0;
-  let k = 0;
-  chunks.forEach((c, i) => {
-    if (p + 1e-6 >= acc) k = i;
-    acc += c.share;
-  });
+  const k = Math.max(0, opSyllableAt(word, t, chunks));
   const n = Math.max(1, word.text.length);
   const from = k > 0 ? chunks[k - 1].text : '';
   const to = chunks[k].text;

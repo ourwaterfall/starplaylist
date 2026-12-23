@@ -75,6 +75,8 @@ interface PlacedWord {
   raw: string;
   start: number;
   end: number;
+  /** Sung end (syllable steps follow the voice, not the display hold). */
+  sung: number;
   row: number;
   x: number;
 }
@@ -108,7 +110,7 @@ function phraseLayout(ctx: CanvasRenderingContext2D, line: LyricLine, font: stri
     let x = 0;
     idxs.forEach((wi, k) => {
       if (k > 0) x += spaceW;
-      placed[wi] = { text: texts[wi], raw: words[wi].text, start: words[wi].start, end: words[wi].end, row: r, x };
+      placed[wi] = { text: texts[wi], raw: words[wi].text, start: words[wi].start, end: words[wi].end, sung: words[wi].sungEnd ?? words[wi].end, row: r, x };
       x += widths[wi];
     });
   });
@@ -190,7 +192,7 @@ function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; 
     const y = baseOf(w.row);
     // word finisher ("typing"): the sung word is drawn in syllable steps ("per-" -> "perfect-" ->
     // "perfection") from its left edge, in the finished word's laid-out slot (rows never re-flow)
-    const text = o.full || !tc.fin ? w.text : finisherDrawText(tc.fin, w.raw, w.start, w.end, t, (r) => { const c = applyTextCase(r, tc.ps.textCase); return tc.blur && shouldBlurLyricWord(c, true) ? maskCurseWord(c) : c; }, tc.finSym) ?? w.text;
+    const text = o.full || !tc.fin ? w.text : finisherDrawText(tc.fin, w.raw, w.start, w.sung, t, (r) => { const c = applyTextCase(r, tc.ps.textCase); return tc.blur && shouldBlurLyricWord(c, true) ? maskCurseWord(c) : c; }, tc.finSym) ?? w.text;
     // vertical smear while the block slides up (the reference's motion blur on a new row)
     if (vs > 0.02) {
       // copies trailing below (where the block came from) and a few just above: a long streak

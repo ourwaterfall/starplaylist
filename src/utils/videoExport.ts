@@ -18,6 +18,8 @@ import { prepareThunder2Export } from './thunder2Export';
 import { prepareThunder1Export } from './thunder1Export';
 import { renderLyricFrame } from './canvasRenderer';
 import { ensureBeats, styleNeedsBeats } from './beatStore';
+import { pinVocalOnsetsForExport } from './vocalOnsetStore';
+import { getSyllableTimingSettings } from './syllableTiming';
 import { preloadThunder1 } from './thunder1Lazy';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
@@ -536,6 +538,21 @@ async function pickVideoEncoder(plan: ExportPlan, skip: ReadonlySet<string> = ne
 // ---------------------------------------------------------------------------------------------
 
 export async function exportLyricVideo(opts: VideoExportOptions): Promise<VideoExportResult> {
+  // 'Follow vocals' syllable timing: the same cached vocal onsets the preview snaps to, fixed for the
+  // whole render (identical syllable steps in preview and export)
+  // (usually already cached by the preview; else worked out in a worker while 'preparing' shows)
+  if (getSyllableTimingSettings().mode === 'vocals') {
+    opts.onProgress?.({ phase: 'preparing', framesDone: 0, totalFrames: 0, pct: 0, mediaSec: 0, durationSec: opts.project.durationSec, elapsedSec: 0, etaSec: null, speed: 0 });
+  }
+  const release = getSyllableTimingSettings().mode === 'vocals' ? await pinVocalOnsetsForExport(opts.mediaBlob) : null;
+  try {
+    return await exportLyricVideoPinned(opts);
+  } finally {
+    release?.();
+  }
+}
+
+async function exportLyricVideoPinned(opts: VideoExportOptions): Promise<VideoExportResult> {
   const startMs = performance.now();
   opts.onProgress?.({
     phase: 'preparing',

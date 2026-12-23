@@ -10,6 +10,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { finisherDrawText, finisherSymbol, finisherText, typingFinisherFor, typingSchedule, wordFinisherSettings, type TypingFinisher } from './wordFinisher';
+import { syllableTimingKey } from './syllableTiming';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { ARIAL_NARROW_STACK, ARIAL_STACK, canvasFontReady } from './fonts';
 import { gifFrameAt, gifFramesFor, previewVideoFor } from './movingBackdrop';
@@ -64,7 +65,7 @@ function planFor(lyrics: LyricLine[], s: Riri3Settings, durationSec: number, sty
   const fin = wordFinisherSettings(style);
   const sym = fin.mode === 'typing' ? finisherText(fin) : '';
   const steps = sym ? (text: string, start: number, end: number) => typingSchedule(text, start, end, sym, fin.keepMark)?.times.slice(1) ?? [] : undefined;
-  const key = [sym, fin.keepMark, s.videoMode, s.colourLines, s.videoLines, s.maxWords, s.italicChance, s.seed, s.glitch, s.glitchFrames, s.glitchAfterGapSec, s.flipOnWords, s.idleFlipSec, s.wmEvery, Math.round(durationSec * 10)].join('|');
+  const key = [sym, fin.keepMark, sym ? syllableTimingKey() : '', s.videoMode, s.colourLines, s.videoLines, s.maxWords, s.italicChance, s.seed, s.glitch, s.glitchFrames, s.glitchAfterGapSec, s.flipOnWords, s.idleFlipSec, s.wmEvery, Math.round(durationSec * 10)].join('|');
   if (planCache && planCache.lyrics === lyrics && planCache.key === key) return planCache.plan;
   const plan = buildRiri3Plan(lyrics, s, durationSec, steps);
   planCache = { lyrics, key, plan };

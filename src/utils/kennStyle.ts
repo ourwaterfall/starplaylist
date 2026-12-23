@@ -53,6 +53,7 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
+import { syllableStepAt, syllableSteps } from './syllableTiming';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -865,20 +866,17 @@ export function outlineChunk(sc: Pick<KennScene, 'words' | 'start'>, t: number, 
 }
 
 /**
- * The leading part of `word` that is lit at `t`: whole syllables (wordChunks), each lit when its
- * share of the word's sung time starts; the first one as soon as the word starts.
+ * The leading part of `word` that is lit at `t`: whole syllables (wordChunks), each lit at its step
+ * of the shared syllable timing (syllableTiming.ts: inside the word's sung span, by syllable length
+ * or the vocals); the first one as soon as the word starts.
  */
 export function syllablePrefixAt(word: string, start: number, end: number, t: number): string {
   if (t < start) return '';
   const chunks = wordChunks(word);
-  const dur = Math.max(1e-3, (Number.isFinite(end) ? end : start + 0.3 * chunks.length) - start);
-  let acc = 0;
-  let lit = '';
-  for (const c of chunks) {
-    if (t + 1e-6 >= start + acc * dur) lit = c.text;
-    acc += c.share;
-  }
-  return lit || word;
+  if (chunks.length <= 1) return word;
+  const st = syllableSteps(chunks.map((c) => c.text), start, end, { shares: chunks.map((c) => c.share) });
+  const i = syllableStepAt(st, t + 1e-6);
+  return i < 0 ? word : chunks[st.idx[i]].text;
 }
 
 // ---- Timing curves ------------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import { isFontFamilyAvailable } from '../utils/fonts';
+import { SyllableTimingControls } from './SyllableTimingControls';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -925,6 +926,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       ? `The mark follows the last word of every line, e.g. "nothing${finisherText(finisher) || '~'}".`
                       : 'Add a mark to words as they appear (off keeps the style as it is).'}
                 </p>
+                <SyllableTimingControls />
               </div>
   );
 
@@ -1687,6 +1689,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isKenn && <KennPanel style={style} onUpdateStyle={onUpdateStyle} onUploadFont={onUploadFont} userFonts={userFonts} />}
             {isNatlus && <NatlusPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isThunder2 && <Thunder2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
+            {(isNatlus || isThunder2) && (
+              <PSection group="effects" title="Syllable timing" order={70} testId="syllable-timing-section" keywords="syllable sync vocals offset">
+                <SyllableTimingControls />
+              </PSection>
+            )}
             {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isEvx && (
               <PSection group="effects" title="Word finisher" order={70} testId="finisher-section" keywords="dash hyphen syllable">

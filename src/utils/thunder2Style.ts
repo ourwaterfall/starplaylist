@@ -34,6 +34,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash01 } from './kennStyle';
 import { wordChunks } from './wordChunks';
+import { syllableSteps } from './syllableTiming';
 import type { OurClip } from './ourplaylistStyle';
 
 // ---- Settings ----------------------------------------------------------------------------------
@@ -409,7 +410,8 @@ function lineWords(line: LyricLine): Array<{ text: string; start: number; end: n
   const ws = Array.isArray(line.words) ? line.words.filter((w) => w && typeof w.text === 'string' && w.text.trim()) : [];
   let out: Array<{ text: string; start: number; end: number }>;
   if (ws.length && ws.every((w) => Number.isFinite(w.start))) {
-    out = ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start), end: Number.isFinite(w.end) ? w.end : Number.NaN }));
+    // the sung end (not the display hold): syllables are timed by the voice
+    out = ws.map((w) => ({ text: w.text.trim(), start: Math.max(line.start, w.start), end: Number.isFinite(w.sungEnd ?? w.end) ? (w.sungEnd ?? w.end) : Number.NaN }));
   } else {
     const parts = (line.text || '').split(/\s+/).filter(Boolean);
     const span = Math.max(0.05, line.end - line.start);
@@ -424,6 +426,9 @@ function lineWords(line: LyricLine): Array<{ text: string; start: number; end: n
   return out;
 }
 
+/** Shortest time a piece shows, s (~2 frames); closer pieces merge. */
+export const T2_MIN_PIECE_SEC = 0.06;
+
 /** Pieces of a line in time order (syllables / words / whole line). */
 export function t2Pieces(line: LyricLine, reveal: T2Reveal, applyCase: (s: string) => string = (x) => x): T2Step[] {
   const words = lineWords(line).map((w) => ({ ...w, text: applyCase(w.text) }));
@@ -432,13 +437,16 @@ export function t2Pieces(line: LyricLine, reveal: T2Reveal, applyCase: (s: strin
   const pieces: Piece[] = [];
   words.forEach((w, wi) => {
     const chunks = reveal === 'syllable' ? wordChunks(w.text) : [{ text: w.text, share: 1 }];
-    let acc = 0;
-    // the sung time of a word, capped so a long held note still shows its pieces early
-    const span = Math.min(Math.max(0.05, w.end - w.start), 0.6);
-    chunks.forEach((c, ci) => {
-      const last = ci === chunks.length - 1;
-      pieces.push({ t: w.start + acc * span, word: wi, text: last ? c.text : `${c.text.replace(/[-–]+$/, '')}-`, last });
-      acc += c.share;
+    // the shared syllable timing (syllableTiming.ts) over the word's sung span: before 2026-12-23 the
+    // pieces were spread evenly over min(sung time, 0.6 s), so a held word ran ahead of the voice
+    const st = chunks.length > 1
+      ? syllableSteps(chunks.map((c) => c.text), w.start, w.end, { minGap: T2_MIN_PIECE_SEC, shares: chunks.map((c) => c.share) })
+      : { idx: [0], times: [w.start] };
+    const lastIdx = chunks.length - 1;
+    st.idx.forEach((ci, k) => {
+      const c = chunks[ci];
+      const last = ci === lastIdx;
+      pieces.push({ t: st.times[k], word: wi, text: last ? c.text : `${c.text.replace(/[-–]+$/, '')}-`, last });
     });
   });
   // a piece never shows for less than ~2 frames: merge pieces that come too close together
@@ -450,7 +458,7 @@ export function t2Pieces(line: LyricLine, reveal: T2Reveal, applyCase: (s: strin
     const text = [...done, p.text].join(' ');
     if (p.last) done.push(p.text);
     const prev = out[out.length - 1];
-    if (prev && p.t - prev.t < 0.06) {
+    if (prev && p.t - prev.t < T2_MIN_PIECE_SEC - 1e-9) {
       prev.text = text;
     } else out.push({ t: p.t, text });
   }

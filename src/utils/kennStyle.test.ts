@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { syllableSteps } from './syllableTiming';
 import assert from 'node:assert/strict';
 import type { LyricLine, LyricProject } from '../types/studio';
 import { ANIMATION_STYLES, createDemoProject } from '../data/presets';
@@ -224,8 +225,11 @@ test('outline giant words light up syllable by syllable and stay lit (SHA, then 
   const sh = { words: [{ text: 'shadow', start: 2, end: 3 }], start: 2 };
   assert.equal(outlineChunk(sh, 1.99, 'SHADOW'), null, 'all outlined before it is sung');
   assert.deepEqual(outlineChunk(sh, 2, 'SHADOW'), [0, 3], 'SHA lit the moment it is sung, DOW still an outline');
-  assert.deepEqual(outlineChunk(sh, 2.49, 'SHADOW'), [0, 3]);
-  assert.deepEqual(outlineChunk(sh, 2.5, 'SHADOW'), [0, 6], 'DOW lights on its own syllable; SHA stays lit');
+  // DOW at the shared syllable timing (syllable length: "sha" 1.4 vs "dow" 1.65 x 1.2 -> 2.414 s)
+  const dow = syllableSteps(['sha', 'shadow'], 2, 3).times[1];
+  assert.ok(dow > 2.3 && dow < 2.5, String(dow));
+  assert.deepEqual(outlineChunk(sh, dow - 0.01, 'SHADOW'), [0, 3]);
+  assert.deepEqual(outlineChunk(sh, dow, 'SHADOW'), [0, 6], 'DOW lights on its own syllable; SHA stays lit');
   const sc = { words: [{ text: 'immaturity', start: 8.88, end: 10.2 }], start: 8.88 };
   let prev = 0;
   for (let t = 8.88; t < 10.3; t += 0.02) {

@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyWordFinisher, invertBeatIndex, typingSchedule } from './wordFinisher';
-import { buildNatPlan, natFlipCount, NATLUS_DEFAULTS, syllableDelay } from './natlusStyle';
+import { buildNatPlan, natFlipCount, NATLUS_DEFAULTS, natSyllableDelay } from './natlusStyle';
 import { buildRiri3Plan, riri3Settings } from './riri3Style';
 
 const line = (id: string, words: Array<[string, number, number]>): LyricLine =>
@@ -43,7 +43,8 @@ test('natlusmd / evx "Invert by: Word": a word split into syllables flips again 
   const withSyl = buildNatPlan(ls, { ...base, syllables: true });
   const without = buildNatPlan(ls, { ...base, syllables: false });
   assert.equal(withSyl.flips.length, without.flips.length + 1);
-  const t2 = 1.4 + syllableDelay(1.0);
+  const t2 = 1.4 + natSyllableDelay('courtney', 1.4, 2.4);
+  assert.ok(t2 > 1.4 + 0.2 - 1e-9 && t2 <= 2.4 - 0.2 + 1e-9, 'second chunk inside the word');
   assert.ok(withSyl.flips.some((f) => Math.abs(f - t2) < 1e-6));
   assert.notEqual(natFlipCount(withSyl, t2 - 0.01) % 2, natFlipCount(withSyl, t2 + 0.01) % 2);
   // per line (the reference) is unchanged

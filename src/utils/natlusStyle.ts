@@ -33,6 +33,7 @@
  *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
+import { syllableSteps } from './syllableTiming';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash01 } from './kennStyle';
 
@@ -390,8 +391,8 @@ export function buildNatPlan(lines: LyricLine[], s: NatPlanSettings, durationSec
       // ("cour" -> "courtney") flips again when its second syllable chunk lands
       if (s.syllables) {
         for (const w of p.words) {
-          const d = w.end - w.start;
-          if (Number.isFinite(d) && syllableSplit(w.text, d) > 0) flips.push(w.start + syllableDelay(d));
+          const dl = natSyllableDelay(w.text, w.start, w.end);
+          if (dl > 0) flips.push(w.start + dl);
         }
       }
     }
@@ -635,9 +636,23 @@ export function syllableSplit(text: string, durSec: number): number {
   return Math.max(2, Math.min(ch.length - 2, mid));
 }
 
-/** When the second syllable chunk of a word comes in (s after the word's start). */
-export function syllableDelay(durSec: number): number {
-  return Math.min(0.6, Math.max(0.2, durSec * 0.45));
+/** Shortest time the first syllable chunk shows before the second lands, s (its entry plays first). */
+export const NAT_SYLLABLE_MIN_GAP = 0.2;
+
+/**
+ * When the second syllable chunk of a word comes in, s after the word's start, or -1 when the word
+ * comes in whole. From the shared syllable timing (syllableTiming.ts) over the word's sung span:
+ * before 2026-12-23 it was a fixed 45 % of the word clamped to 0.2-0.6 s, so the second chunk could
+ * land after the word had ended (into the next word).
+ */
+export function natSyllableDelay(text: string, start: number, end: number): number {
+  const d = end - start;
+  if (!Number.isFinite(d)) return -1;
+  const split = syllableSplit(text, d);
+  if (split <= 0) return -1;
+  const head = Array.from(text).slice(0, split).join('');
+  const st = syllableSteps([head, text], start, end, { minGap: NAT_SYLLABLE_MIN_GAP });
+  return st.idx.length > 1 ? st.times[1] - start : -1;
 }
 
 // ---- Cluster layout (pure: the text measurer is passed in) ---------------------------------------

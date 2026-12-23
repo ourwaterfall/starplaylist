@@ -74,6 +74,7 @@
 import { AUTO_INVERT_MODES, SMART_BEATS_PER_INVERT, SMART_BEAT_OFFSET_MS, smartBeatFlips, sungWindows, type AutoInvertMode } from './smartInvert';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
+import { syllableSteps } from './syllableTiming';
 import { TEXT_SHADOW_DEFAULTS, sanitizeTextShadow, type TextShadowSettings } from './textShadow';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 import { hexDeltaE } from './colorDedupe';
@@ -1106,16 +1107,18 @@ export function op2WordSteps(text: string, start: number, end: number, reveal: O
   const whole = [{ t: start, w, part: keepMark && sym ? text + sym : text }];
   if (reveal === 'word' && !sym) return [{ t: start, w, part: text }];
   const chunks = wordChunks(text);
-  const dur = Math.max(0, end - start);
-  if (chunks.length <= 1 || dur / chunks.length < OP2_MIN_STEP) return sym ? whole : [{ t: start, w, part: text }];
-  const out: Op2Step[] = [];
-  let acc = 0;
-  chunks.forEach((c, i) => {
-    const last = i === chunks.length - 1;
-    out.push({ t: start + acc * dur, w, part: last ? (keepMark && sym ? c.text + sym : c.text) : c.text + sym });
-    acc += c.share;
-  });
-  return out;
+  if (chunks.length <= 1) return sym ? whole : [{ t: start, w, part: text }];
+  // the shared syllable timing (syllableTiming.ts): inside [start, end], OP2_MIN_STEP apart, a word
+  // sung too fast for its steps drops the middle ones (or comes in whole)
+  const st = syllableSteps(
+    chunks.map((c) => c.text),
+    start,
+    end,
+    { minGap: OP2_MIN_STEP, shares: chunks.map((c) => c.share) }
+  );
+  if (st.idx.length <= 1) return sym ? whole : [{ t: start, w, part: text }];
+  const last = chunks.length - 1;
+  return st.idx.map((i, k) => ({ t: st.times[k], w, part: i === last ? (keepMark && sym ? chunks[i].text + sym : chunks[i].text) : chunks[i].text + sym }));
 }
 
 /** Word finisher as ourplaylist v2 draws it: the symbol after each syllable step, or after each line's last word. */
@@ -1245,7 +1248,16 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
       const typing = fin.mode === 'typing' && Boolean(fin.sym);
       // syllable steps are timed by the voice (the sung end), not by the display hold that keeps a
       // word up until the next one (a held word would otherwise sit on its first syllable for seconds)
-      words.forEach((w, k) => steps.push(...op2WordSteps(w.text, w.start, w.sungEnd ?? w.end, typing ? 'syllable' : s.reveal, k, typing ? fin.sym : '', typing && fin.keepMark)));
+      // 2026-12-23: each word's steps are timed from where its first step can really land (after the
+      // step before it, + OP2_MIN_REVEAL_GAP with per-step swaps) to its sung end, so the spacing below
+      // never pushes a syllable late past its word (it used to drift into the next word)
+      let floorT = Math.max(lastStepT, s.flipOnWords ? prevStepT + OP2_MIN_REVEAL_GAP : Number.NEGATIVE_INFINITY);
+      words.forEach((w, k) => {
+        const st0 = Math.max(w.start, floorT);
+        const ws = op2WordSteps(w.text, st0, Math.max(st0, w.sungEnd ?? w.end), typing ? 'syllable' : s.reveal, k, typing ? fin.sym : '', typing && fin.keepMark);
+        steps.push(...ws);
+        floorT = Math.max(floorT, ws[ws.length - 1].t + (s.flipOnWords ? OP2_MIN_REVEAL_GAP : 0));
+      });
       // reveal steps in word order, never earlier than the step before: a word whose time is out of
       // order never shows up before (or pulls in) the words sung ahead of it
       for (let k = 1; k < steps.length; k++) if (steps[k].t < steps[k - 1].t) steps[k].t = steps[k - 1].t;
