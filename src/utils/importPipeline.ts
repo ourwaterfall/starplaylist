@@ -13,6 +13,7 @@ import { createSafeId, formatTimecode, MAX_LYRIC_LINES, normalizeLyricLines, sna
 import { consumeTranscriptionStreamResponse, type StreamResultEnvelope } from './transcribeStream';
 import { transcribeResilient } from './transcribeRequest';
 import { runPool, transcribeConcurrency } from './runPool';
+import { findSungSection, instantResultOk, lyricLines } from './instantSync';
 import { droppedHeardLines, findUncoveredVocalSpans, linesFromRepair } from './lyricCoverage';
 import {
   buildAudioChunks,
@@ -518,37 +519,94 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     const safeRate = Math.max(8000, Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, chunk.durationSec * 2))));
     return { blob: await encodeAudioSliceToWav(extracted.audioBuffer, chunk.startSec, chunk.endSec, safeRate), mime: 'audio/wav' };
   };
-  if (chunks.length > 1) setStageLabel(`Transcribing ${chunks.length} parts at once…`);
-  const partResults = await runPool(
-    chunks.map((chunk) => async () => {
-      if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
-      const { blob, mime } = await prepPart(chunk);
-      const env = await transcribeChunkWithFallback(blob, mime, chunk);
-      if (!env?.result) throw new Error('The AI stream ended without returning synced lyrics.');
-      return { chunk, env };
-    }),
-    transcribeConcurrency()
-  );
-  if (controller.signal.aborted) return null;
-  for (const r of partResults) {
-    if (r.status !== 'fulfilled') continue;
-    const { chunk, env } = r.value;
-    if (!env.result) continue;
-    if (!bestMeta || (env.result.isIdentified && !bestMeta.isIdentified)) bestMeta = env.result;
-    if (!streamLrclib && env.lrclib) streamLrclib = env.lrclib;
-    chunkOutputs.push({ chunk, lines: (env.result.lines || []) as RawAlignedLine[] });
+  // Instant sync (2026-12-22): the song is known and its real lyrics are in hand, so the clip's
+  // part of the lyrics is found from what the agent heard and only those lines are word-timed
+  // against this audio in one request - no full transcription. Falls back to the parts below when
+  // the part cannot be placed or the timing does not check out.
+  let instantLines: RawAlignedLine[] | null = null;
+  const instantText = agentConfidence !== 'low' ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || '' : '';
+  if (instantText && !resolvedRef.lyrics && !controller.signal.aborted) {
+    const heardAll = extracted.durationSec <= 92; // the agent listened to the first 90 s
+    const lrcDur = Number(agentFound?.lrclib?.duration) || 0;
+    const fullSong = lrcDur > 0 && Math.abs(extracted.durationSec - lrcDur) / lrcDur < 0.08;
+    const section = heardAll ? findSungSection(instantText, agentFound?.transcript || '') : null;
+    const sectionLines = section ? section.lines : fullSong ? lyricLines(instantText) : [];
+    if (sectionLines.length >= 2) {
+      try {
+        setStageLabel(`Song found: syncing its ${sectionLines.length} lines to your audio…`);
+        updateStep('transcribe', 'active', `Using the real lyrics (${sectionLines.length} lines)`);
+        updateStep('align', 'active', 'Timing every word to the vocals');
+        const rate = Math.max(8000, Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, extracted.durationSec * 2))));
+        const audio = extracted.extractedWavBlob.size <= MAX_TRANSCRIBE_CHUNK_BYTES ? extracted.extractedWavBlob : await encodeAudioSliceToWav(extracted.audioBuffer, 0, extracted.durationSec, rate);
+        const form = new FormData();
+        form.append('audio', audio, `${selectedFile.name.replace(/\.[^.]+$/, '')}.wav`);
+        form.append('mimeType', 'audio/wav');
+        form.append('lyricsText', sectionLines.join('\n'));
+        form.append('durationSec', String(extracted.durationSec));
+        form.append('fileName', selectedFile.name);
+        form.append('quality', syncEffort === 'powerful' ? 'precise' : 'fast');
+        if (agentTitle) form.append('titleHint', agentTitle);
+        if (agentArtist) form.append('artistHint', agentArtist);
+        if (agentLrclib?.id) form.append('lrclibId', String(agentLrclib.id));
+        const watchdog = new AbortController();
+        const timer = window.setTimeout(() => watchdog.abort(), 120_000);
+        const onAbort = () => watchdog.abort();
+        controller.signal.addEventListener('abort', onAbort, { once: true });
+        try {
+          const resp = await fetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal: watchdog.signal });
+          const data = (await resp.json().catch(() => null)) as { result?: { lines?: RawAlignedLine[] }; lrclib?: LrclibPayload | null } | null;
+          const got = (data?.result?.lines || []) as RawAlignedLine[];
+          if (resp.ok && instantResultOk(got, sectionLines.length, extracted.durationSec)) {
+            instantLines = got;
+            bestMeta = { title: agentTitle || undefined, artist: agentArtist || undefined, isIdentified: true, lines: got } as StreamResultEnvelope['result'];
+            if (data?.lrclib) streamLrclib = data.lrclib;
+            updateStep('transcribe', 'done', `Real lyrics: ${sectionLines.length} lines`);
+            updateStep('align', 'done', 'Every word timed to the vocals');
+          } else console.warn('Instant sync did not check out; transcribing instead.');
+        } finally {
+          window.clearTimeout(timer);
+          controller.signal.removeEventListener('abort', onAbort);
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return null;
+        console.warn('Instant sync skipped:', err instanceof Error ? err.message : String(err));
+      }
+    }
   }
-  if (!chunkOutputs.length) {
-    const first = partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
-    throw first?.reason instanceof Error ? first.reason : new Error('The AI could not transcribe this song. Please try again.');
+  if (!instantLines) {
+    if (chunks.length > 1) setStageLabel(`Transcribing ${chunks.length} parts at once…`);
+    const partResults = await runPool(
+      chunks.map((chunk) => async () => {
+        if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+        const { blob, mime } = await prepPart(chunk);
+        const env = await transcribeChunkWithFallback(blob, mime, chunk);
+        if (!env?.result) throw new Error('The AI stream ended without returning synced lyrics.');
+        return { chunk, env };
+      }),
+      transcribeConcurrency()
+    );
+    if (controller.signal.aborted) return null;
+    for (const r of partResults) {
+      if (r.status !== 'fulfilled') continue;
+      const { chunk, env } = r.value;
+      if (!env.result) continue;
+      if (!bestMeta || (env.result.isIdentified && !bestMeta.isIdentified)) bestMeta = env.result;
+      if (!streamLrclib && env.lrclib) streamLrclib = env.lrclib;
+      chunkOutputs.push({ chunk, lines: (env.result.lines || []) as RawAlignedLine[] });
+    }
+    if (!chunkOutputs.length) {
+      const first = partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
+      throw first?.reason instanceof Error ? first.reason : new Error('The AI could not transcribe this song. Please try again.');
+    }
+    const failedParts = partResults.filter((r) => r.status === 'rejected').length;
+    if (failedParts) console.warn(`${failedParts} part(s) failed; the gap repair fills their stretch.`);
   }
-  const failedParts = partResults.filter((r) => r.status === 'rejected').length;
-  if (failedParts) console.warn(`${failedParts} part(s) failed; the gap repair fills their stretch.`);
 
   if (controller.signal.aborted) return null;
 
-  let alignedLines =
-    chunkOutputs.length === 1
+  let alignedLines = instantLines
+    ? instantLines.slice(0, MAX_LYRIC_LINES)
+    : chunkOutputs.length === 1
       ? (chunkOutputs[0].lines || []).slice(0, MAX_LYRIC_LINES)
       : mergeChunkTranscriptionLines(chunkOutputs, extracted.durationSec, MAX_LYRIC_LINES);
 
