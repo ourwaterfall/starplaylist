@@ -12,6 +12,7 @@ import { encodeAudioSliceToWav, extractAudioAndWaveform } from './audioExtract';
 import { createSafeId, formatTimecode, MAX_LYRIC_LINES, normalizeLyricLines, snapLinesToAudioOnsets } from './lyrics';
 import { consumeTranscriptionStreamResponse, type StreamResultEnvelope } from './transcribeStream';
 import { transcribeResilient } from './transcribeRequest';
+import { droppedHeardLines, findUncoveredVocalSpans, linesFromRepair } from './lyricCoverage';
 import {
   buildAudioChunks,
   isNetworkFetchError,
@@ -363,7 +364,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       if (usingVideoLyrics) form.append('videoReferenceUsed', 'true');
     }
     const chunkHints =
-      chunks.length > 1
+      chunks.length > 1 || chunk.startSec > 0 || chunk.endSec < extracted.durationSec - 0.05
         ? sliceEnergyHintsForChunk(extracted.energyHints, chunk.startSec, chunk.endSec)
         : extracted.energyHints;
     if (chunkHints) {
@@ -385,6 +386,9 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       );
     });
 
+  // parts transcribed again to fill a gap (see the coverage repair below) are numbered from here
+  const REPAIR_PART = 1000;
+  const partLabel = (idx: number) => (idx >= REPAIR_PART ? 'Filling in missed lyrics: ' : chunks.length > 1 ? `Part ${idx + 1}/${chunks.length}: ` : '');
   const mapChunkProgress = (chunkIdx: number, localPct: number) => {
     const span = 72 / Math.max(1, chunks.length);
     const mapped = Math.round(24 + chunkIdx * span + (Math.max(0, Math.min(100, localPct)) / 100) * span);
@@ -392,7 +396,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   };
 
   const makeSseHandler = (chunkIdx: number) => (eventName: string, data: Record<string, unknown>) => {
-    const partPrefix = chunks.length > 1 ? `Part ${chunkIdx + 1}/${chunks.length}: ` : '';
+    const partPrefix = partLabel(chunkIdx);
     if (eventName === 'stage') {
       const step = data.step as AgentStepId | undefined;
       const status = data.status as AgentStepStatus | undefined;
@@ -474,8 +478,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     mimeType: string,
     chunk: AudioChunkSpec
   ): Promise<StreamResultEnvelope> => {
-    const partPrefix = chunks.length > 1 ? `Part ${chunk.index + 1}/${chunks.length}: ` : '';
-    const includeExistingLyrics = chunks.length === 1;
+    const partPrefix = partLabel(chunk.index);
+    const includeExistingLyrics = chunks.length === 1 && chunk.index < REPAIR_PART;
 
     return await transcribeResilient({
       fetch: (url, init) => fetch(url, init),
@@ -546,10 +550,41 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
 
   if (controller.signal.aborted) return null;
 
-  const alignedLines =
+  let alignedLines =
     chunkOutputs.length === 1
       ? (chunkOutputs[0].lines || []).slice(0, MAX_LYRIC_LINES)
       : mergeChunkTranscriptionLines(chunkOutputs, extracted.durationSec, MAX_LYRIC_LINES);
+
+  // Coverage repair (2026-12-22, the user: "near the end it stops the lyrics ... a lot of missing
+  // lyrics"): where the audio clearly has singing but no line was returned - most often the end of
+  // the song or a line lost at a split - that stretch alone is transcribed again and what it hears
+  // is added. A failed repair never fails the import.
+  const gapSpans = findUncoveredVocalSpans(alignedLines, extracted.energyHints?.vocalPhrases, extracted.durationSec, {
+    maxSpans: syncEffort === 'powerful' ? 4 : 3,
+  });
+  for (let k = 0; k < gapSpans.length; k++) {
+    if (controller.signal.aborted) return null;
+    const span = gapSpans[k];
+    const spec: AudioChunkSpec = {
+      index: REPAIR_PART + k,
+      startSec: Number(span.start.toFixed(3)),
+      endSec: Number(span.end.toFixed(3)),
+      coreStartSec: Number(span.start.toFixed(3)),
+      coreEndSec: Number(span.end.toFixed(3)),
+      durationSec: Number((span.end - span.start).toFixed(3)),
+    };
+    try {
+      setStageLabel(`Filling in missed lyrics (${k + 1}/${gapSpans.length})…`);
+      const rate = Math.max(8000, Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, spec.durationSec * 2))));
+      const blob = await encodeAudioSliceToWav(extracted.audioBuffer, spec.startSec, spec.endSec, rate);
+      const env = await transcribeChunkWithFallback(blob, 'audio/wav', spec);
+      const found = linesFromRepair((env?.result?.lines || []) as RawAlignedLine[], span, alignedLines.map((l) => ({ text: String(l.text || ''), start: Number(l.start), end: Number(l.end) })), extracted.durationSec);
+      if (found.length) alignedLines = [...alignedLines, ...found].sort((a, b) => Number(a.start) - Number(b.start)).slice(0, MAX_LYRIC_LINES);
+    } catch (err) {
+      if (controller.signal.aborted) return null;
+      console.warn('Gap repair skipped:', err instanceof Error ? err.message : String(err));
+    }
+  }
   // Verified song: its real words replace misheard ones (same word count only, so every word
   // keeps exactly the time the sync gave it).
   // Official lyrics (verified or likely song) correct misheard words line by line; every word
@@ -623,7 +658,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     v3Ok = finalized.lines.length > 0;
   }
   const normalizedLines = normalizeLyricLines(mergedLines, extracted.durationSec);
-  const cleanedLines = v3Ok
+  let cleanedLines = v3Ok
     ? finalized.lines
     : extracted.energyHints?.energyOnsets?.length || extracted.energyHints?.vocalPhrases?.length
       ? snapLinesToAudioOnsets(
@@ -634,6 +669,25 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           extracted.energyHints.vocalPhrases
         )
       : normalizedLines;
+
+  // Never lose a heard line (2026-12-22): a line the AI heard that the steps after it (official
+  // lyrics reconcile, deep sync) dropped - its time not covered and its words nowhere near - is put
+  // back with its own timing, when the audio has singing there.
+  {
+    const heard = normalizeLyricLines(alignedLines, extracted.durationSec);
+    const phrases = extracted.energyHints?.vocalPhrases || [];
+    const sung = (l: { start: number; end: number }) => {
+      if (!phrases.length) return true;
+      let v = 0;
+      for (const p of phrases) v += Math.max(0, Math.min(p.end, l.end) - Math.max(p.start, l.start));
+      return v >= 0.35 * Math.max(0.3, l.end - l.start);
+    };
+    const lost = droppedHeardLines(cleanedLines, heard).filter(sung);
+    if (lost.length) {
+      console.info(`Restored ${lost.length} heard line(s) a later step dropped.`);
+      cleanedLines = [...cleanedLines, ...lost].sort((a, b) => a.start - b.start);
+    }
+  }
 
   const wordCount = cleanedLines.reduce(
     (sum, ln) => sum + (ln.words?.length || ln.text.trim().split(/\s+/).filter(Boolean).length),

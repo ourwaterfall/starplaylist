@@ -14,6 +14,8 @@ export interface RawAlignedWord {
   end?: number;
 }
 
+import { isBoundaryDuplicate } from './lyricCoverage';
+
 export interface RawAlignedLine {
   text?: string;
   section?: string;
@@ -40,7 +42,11 @@ export const MAX_TRANSCRIBE_CHUNK_BYTES = 4 * 1024 * 1024;
 /** Target chunk length for long audio so Gemini never truncates output tokens or stalls. */
 export const DEFAULT_CHUNK_DURATION_SEC = 55;
 /** Overlap on each boundary so words sung right at a split aren't cut in half. */
-export const CHUNK_OVERLAP_SEC = 4;
+/**
+ * 12 s (2026-12-22, was 4): each part hears 6 s past both of its edges, so a line sung across a
+ * split is heard whole by the part that keeps it (4 s cut long lines in half and they were lost).
+ */
+export const CHUNK_OVERLAP_SEC = 12;
 
 /** 25x increase from the original 300-line limit. */
 export const GENERATION_MAX_LINES = 7500;
@@ -104,11 +110,15 @@ export function buildAudioChunks(params: {
   const duration = Math.max(1, Number.isFinite(params.durationSec) ? params.durationSec : 1);
   const maxBytes = params.maxChunkBytes ?? MAX_TRANSCRIBE_CHUNK_BYTES;
   const maxDur = Math.max(20, params.maxChunkDurationSec ?? DEFAULT_CHUNK_DURATION_SEC);
-  const overlap = Math.max(0, Math.min(8, params.overlapSec ?? CHUNK_OVERLAP_SEC));
+  const overlap = Math.max(0, Math.min(16, params.overlapSec ?? CHUNK_OVERLAP_SEC));
 
   const bytesPerSec = params.estimatedWavBytes > 0 ? params.estimatedWavBytes / duration : 32000;
   const safeDurByBytes = Math.max(20, Math.floor((maxBytes * 0.92) / Math.max(1, bytesPerSec)));
-  const chunkCoreSec = Math.min(maxDur, safeDurByBytes);
+  const maxCore = Math.min(maxDur, safeDurByBytes);
+  // equal parts (2026-12-22): a song of 2:10 in 55 s parts used to end on a 20 s scrap with no
+  // context, where the AI often heard nothing - the lyrics stopped before the end
+  const parts = Math.max(1, Math.ceil((duration - 0.1) / maxCore));
+  const chunkCoreSec = parts > 1 ? Math.min(maxCore, duration / parts + 0.01) : maxCore;
 
   if (duration <= chunkCoreSec + overlap * 1.5 && params.estimatedWavBytes <= maxBytes) {
     return [
@@ -128,8 +138,10 @@ export function buildAudioChunks(params: {
   let idx = 0;
   while (coreStart < duration - 0.1) {
     const coreEnd = Math.min(duration, coreStart + chunkCoreSec);
-    const startSec = idx === 0 ? 0 : Math.max(0, coreStart - overlap * 0.5);
-    const endSec = coreEnd >= duration - 0.1 ? duration : Math.min(duration, coreEnd + overlap * 0.5);
+    // the context around the core must still fit the upload size
+    const side = Math.max(0, Math.min(overlap * 0.5, (safeDurByBytes - (coreEnd - coreStart)) / 2));
+    const startSec = idx === 0 ? 0 : Math.max(0, coreStart - side);
+    const endSec = coreEnd >= duration - 0.1 ? duration : Math.min(duration, coreEnd + side);
     chunks.push({
       index: idx,
       startSec: Number(startSec.toFixed(3)),
@@ -200,6 +212,7 @@ export function mergeChunkTranscriptionLines(
     start: number;
     end: number;
     words?: Array<{ text: string; start: number; end: number }>;
+    part: number;
   }> = [];
 
   for (const { chunk, lines } of chunkOutputs) {
@@ -223,10 +236,20 @@ export function mergeChunkTranscriptionLines(
       const prev = merged[merged.length - 1];
       if (
         prev &&
+        prev.part !== chunk.index && // a quick repeat in one part ("oh oh", "oh oh") is sung twice
         Math.abs(prev.start - globalStart) < 2.2 &&
         normalizeComparableText(prev.text) === comparable
       ) {
         continue;
+      }
+      // the same line heard by two neighbouring parts (often cut short by one of them): keep the
+      // fuller one. Repeats inside one part (a chorus) are never merged.
+      const twin = merged.findIndex(
+        (m) => m.part !== chunk.index && Math.abs(m.start - globalStart) < 5 && isBoundaryDuplicate(m, { text, start: globalStart, end: globalEnd })
+      );
+      if (twin >= 0) {
+        if (text.split(/\s+/).length <= merged[twin].text.split(/\s+/).length) continue;
+        merged.splice(twin, 1);
       }
 
       const words = Array.isArray(raw.words)
@@ -249,12 +272,13 @@ export function mergeChunkTranscriptionLines(
         start: Number(globalStart.toFixed(3)),
         end: Number(globalEnd.toFixed(3)),
         words: words && words.length > 0 ? words : undefined,
+        part: chunk.index,
       });
     }
   }
 
   merged.sort((a, b) => a.start - b.start);
-  return merged.slice(0, maxLines);
+  return merged.slice(0, maxLines).map(({ part: _p, ...l }) => l);
 }
 
 /**
