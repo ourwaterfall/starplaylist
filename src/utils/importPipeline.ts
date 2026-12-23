@@ -36,6 +36,7 @@ import { identifySong, providerMatchFields, saveSongMatch, type IdentifiedSong, 
 import { type LrclibPayload } from './syncPipeline';
 import { finalizeWithOfficialLyrics } from './syncEngineV3';
 import { runDeepSync, runDeepSyncUltra } from './deepSyncClient';
+import { runAddMissingWords } from './missingWordsClient';
 import { analyzeVocalOnsets, applyRevealLead, mixToMono } from './audioRefine';
 import { loadSyncSettings, setAppliedRevealLead, type SyncEffort } from './syncSettings';
 import { describeVerification } from './songVerify';
@@ -833,6 +834,43 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     if (lost.length) {
       console.info(`Restored ${lost.length} heard line(s) a later step dropped.`);
       cleanedLines = [...cleanedLines, ...lost].sort((a, b) => a.start - b.start);
+    }
+  }
+
+  // Add missing words, automatically (2026-12-23, the user: "sometimes it does half"): singing
+  // that still has no words - whole lines or the missing half of one - is heard by every model
+  // with a key at once and the agreed words are added. Existing words never move; a failure keeps
+  // the lyrics as they are.
+  if (cleanedLines.length && !controller.signal.aborted && extracted.energyHints?.vocalPhrases?.length) {
+    try {
+      const fill = await withTimeout(
+        runAddMissingWords({
+          lines: cleanedLines,
+          audioBuffer: extracted.audioBuffer,
+          durationSec: extracted.durationSec,
+          vocalPhrases: extracted.energyHints.vocalPhrases,
+          fileName: selectedFile.name,
+          title: agentTitle,
+          artist: agentArtist,
+          officialLyrics: verifiedText || undefined,
+          language: languageHint.trim() || undefined,
+          maxSpans: syncEffort === 'max' ? 12 : syncEffort === 'powerful' ? 8 : 4,
+          signal: controller.signal,
+          onStage: (label) => {
+            setStageLabel(`Adding missing words: ${label.charAt(0).toLowerCase()}${label.slice(1)}`);
+            hooks.onAlive?.();
+          },
+        }),
+        STEP_LIMITS.fillMissingMs * (syncEffort === 'max' ? 2 : 1),
+        'Add missing words'
+      );
+      if (fill.wordsAdded) {
+        console.info(`Added ${fill.wordsAdded} missing word(s) with ${fill.models.join(', ')}.`);
+        cleanedLines = normalizeLyricLines(fill.lines as typeof cleanedLines, extracted.durationSec);
+      }
+    } catch (err) {
+      if (controller.signal.aborted) throw err;
+      console.warn('Add missing words skipped:', err instanceof Error ? err.message : String(err));
     }
   }
 

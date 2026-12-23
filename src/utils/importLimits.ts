@@ -10,4 +10,6 @@ export const STEP_LIMITS = {
   identifyMs: 200_000,
   /** deep sync after the lyrics are made (optional: the synced lyrics are kept) */
   deepSyncMs: 240_000,
+  /** add missing words after the sync (optional: the lyrics are kept as they are) */
+  fillMissingMs: 150_000,
 } as const;

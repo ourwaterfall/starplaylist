@@ -304,6 +304,11 @@ interface LyricsInspectorProps {
   songAgentBusy?: boolean;
   songAgentStage?: string;
   onAiFindAndSync?: (override?: SongRunOverride) => void;
+  /** Add missing words: singing with no words gets them from every model (2026-12-23). */
+  onAddMissingWords?: () => void;
+  missingBusy?: boolean;
+  missingStage?: string;
+  missingProgress?: number;
   /** Song / lyrics provider and transcription-model choice. */
   songProviderPrefs?: SongProviderPrefs;
   onSongProviderPrefsChange?: (next: SongProviderPrefs) => void;
@@ -381,6 +386,10 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   songAgentBusy = false,
   songAgentStage = '',
   onAiFindAndSync,
+  onAddMissingWords,
+  missingBusy = false,
+  missingStage = '',
+  missingProgress = 0,
   songProviderPrefs,
   onSongProviderPrefsChange,
   apiKeyStatus = null,
@@ -1085,6 +1094,34 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   onProviderPrefsChange={onSongProviderPrefsChange}
                   keyStatus={apiKeyStatus}
                 />
+                {onAddMissingWords && (
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      data-testid="add-missing-words"
+                      disabled={missingBusy || improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia}
+                      onClick={() => onAddMissingWords()}
+                      title="Finds every stretch where singing has no words (whole missing lines and missing halves of lines). Every AI model with a key listens to each one at once and the answer they agree on is added; on-device Whisper is the backup. Existing words never move. One undo step."
+                      className="ui-btn ui-btn-secondary w-full !rounded-xl !text-[13px]"
+                    >
+                      <Wand2 className={`w-4 h-4 ${missingBusy ? 'animate-pulse' : ''}`} />
+                      {missingBusy ? 'Adding missing words…' : 'Add missing words'}
+                    </button>
+                    {missingBusy ? (
+                      <div role="status" aria-live="polite" className="ui-fade mt-2 rounded-xl border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[var(--accent-soft)] px-3 py-2.5">
+                        <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-[var(--text-primary)]">
+                          <span className="truncate">{missingStage || 'Listening…'}</span>
+                          <span className="font-mono-time text-[11px] text-[var(--text-muted)] shrink-0">{Math.round(missingProgress * 100)}%</span>
+                        </div>
+                        <div className="mt-2 h-1 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] overflow-hidden" aria-hidden="true">
+                          <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-500 ease-out" style={{ width: `${Math.max(4, Math.round(missingProgress * 100))}%` }} />
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-[var(--text-muted)]">Auto: every available model fills in words the sync left out. Existing words stay put.</p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

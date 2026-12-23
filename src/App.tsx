@@ -139,6 +139,7 @@ import { decodeForAnalysis, type LrclibPayload } from './utils/syncPipeline';
 import { finalizeSyncV3, finalizeWithOfficialLyrics } from './utils/syncEngineV3';
 import { analyzeVocalOnsets, applyRevealLead, type VocalAnalysis } from './utils/audioRefine';
 import { runDeepSync, runDeepSyncUltra } from './utils/deepSyncClient';
+import { runAddMissingWords } from './utils/missingWordsClient';
 import { mergeWithLockedLines } from './utils/lyricLocks';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
 import { loadSyncSettings, saveSyncEffort, setAppliedRevealLead } from './utils/syncSettings';
@@ -3980,6 +3981,78 @@ export default function App() {
     }
   }, [activeProject, aiResyncBusy, improveBusy, isRefining, loadActiveAudioForAgent, pushHistory, showToast, songAgentBusy, updateActiveProject]);
 
+  // Add missing words (2026-12-23): singing with no words gets them from every model at once.
+  const [missingBusy, setMissingBusy] = useState(false);
+  const [missingStage, setMissingStage] = useState('');
+  const [missingProgress, setMissingProgress] = useState(0);
+  const handleAddMissingWords = useCallback(async () => {
+    if (!activeProject || missingBusy || improveBusy || aiResyncBusy || songAgentBusy || isRefining) return;
+    const projectId = activeProject.id;
+    const before = activeProject.lyrics;
+    setMissingBusy(true);
+    setMissingProgress(0.03);
+    setMissingStage('Finding where words are missing…');
+    try {
+      const audio = await loadActiveAudioForAgent();
+      if (!audio.audioBuffer) throw new Error('This project has no audio in this browser. Import the song first.');
+      const known = loadSongMatch(projectId);
+      let officialLyrics = '';
+      if (known?.lrclibId && (known.confirmed || known.confidence === 'likely')) {
+        try {
+          const ctrl = new AbortController();
+          const t = window.setTimeout(() => ctrl.abort(), 5000);
+          const r = await fetch(`https://lrclib.net/api/get/${known.lrclibId}`, { signal: ctrl.signal });
+          window.clearTimeout(t);
+          const j = (await r.json().catch(() => null)) as { plainLyrics?: string | null } | null;
+          officialLyrics = String(j?.plainLyrics || '');
+        } catch {
+          officialLyrics = '';
+        }
+      }
+      const hints = (() => {
+        try {
+          return JSON.parse(audio.energyHints || '{}') as { vocalPhrases?: Array<{ start: number; end: number }> };
+        } catch {
+          return {};
+        }
+      })();
+      const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
+      const outcome = await runAddMissingWords({
+        lines: before,
+        audioBuffer: audio.audioBuffer,
+        durationSec: effectiveDur,
+        vocalPhrases: hints.vocalPhrases,
+        fileName: activeProject.sourceFileName || 'track.wav',
+        title: known?.confirmed ? known.title : activeProject.title,
+        artist: known?.confirmed ? known.artist : activeProject.artist,
+        officialLyrics,
+        onStage: (label, p) => {
+          setMissingStage(label);
+          setMissingProgress((cur) => Math.max(cur, p));
+        },
+      });
+      if (!outcome.spans) {
+        showToast('No missing words found: every stretch of singing already has its words.');
+        return;
+      }
+      if (!outcome.wordsAdded) {
+        throw new Error(`The models found no new words in ${outcome.spans} ${outcome.spans === 1 ? 'stretch' : 'stretches'}${outcome.skipped.length ? ` (${outcome.skipped.slice(0, 3).join('; ')})` : ''}. Your lyrics were not changed.`);
+      }
+      const nextLyrics = normalizeLyricLines(outcome.lines as LyricLine[], effectiveDur);
+      pushHistory(before);
+      clearedProjectIdsRef.current.delete(projectId);
+      updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: nextLyrics } : p));
+      setMissingProgress(1);
+      showToast(`Added ${outcome.wordsAdded} missing ${outcome.wordsAdded === 1 ? 'word' : 'words'}${outcome.linesAdded ? ` (${outcome.linesAdded} new ${outcome.linesAdded === 1 ? 'line' : 'lines'})` : ''} with ${outcome.models.join(', ') || 'the AI'} (Undo to go back)`);
+    } catch (err) {
+      showToast(formatFetchErrorMessage(err, 'Add missing words'), 'error');
+    } finally {
+      setMissingBusy(false);
+      setMissingStage('');
+      setMissingProgress(0);
+    }
+  }, [activeProject, aiResyncBusy, improveBusy, isRefining, loadActiveAudioForAgent, missingBusy, pushHistory, showToast, songAgentBusy, updateActiveProject]);
+
   const handleTriggerRefine = useCallback(() => {
     void handleRefineWithAi();
   }, [handleRefineWithAi]);
@@ -4146,6 +4219,10 @@ export default function App() {
         songAgentBusy={songAgentBusy}
         songAgentStage={songAgentStage}
         onAiFindAndSync={(override) => void handleAiFindAndSync(override)}
+        onAddMissingWords={() => void handleAddMissingWords()}
+        missingBusy={missingBusy}
+        missingStage={missingStage}
+        missingProgress={missingProgress}
         songProviderPrefs={songProviderPrefs}
         onSongProviderPrefsChange={handleSongProviderPrefsChange}
         apiKeyStatus={apiKeyAvailable}
