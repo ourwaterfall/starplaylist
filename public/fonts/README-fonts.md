@@ -148,6 +148,18 @@ replace a font a video style asks for.
 - Licence: SIL Open Font License 1.1, no Reserved Font Name (see `Fraunces-OFL.txt`).
 - Source: https://github.com/google/fonts/tree/main/ofl/fraunces
 
+## Abril Fatface (vibey v1 big serif words, outline stacks, letter stutter)
+
+- File: `AbrilFatface-Regular.woff2` — the upstream `AbrilFatface-Regular.ttf` from google/fonts,
+  re-wrapped as WOFF2 with fontTools (no glyph edits, no subsetting).
+- Chosen for the red / black reference clip (1000032824: "DISHES / BREAKING", "ALL NIGHT", "POLICE
+  LIGHTS", "MAN") after rendering Abril Fatface, Gloock, Smythe, Oranienbaum, Stint Ultra Condensed,
+  Limelight, Bigshot One, DM Serif Display and others against it: squeezed to ~55 % width it matches the
+  reference's heavy condensed display serif (thick stems, flared serifs) at its cap height (0.70 em).
+- Licence: SIL Open Font License 1.1, Reserved Font Names "Abril" and "Abril Fatface" (see
+  `AbrilFatface-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/abrilfatface
+
 ## vibey v1 also uses
 
 - Bebas Neue (`BebasNeue-Regular.woff2`, already bundled) for the giant words, squeezed to 50 %

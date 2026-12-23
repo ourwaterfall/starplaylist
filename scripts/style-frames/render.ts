@@ -39,6 +39,10 @@ GlobalFonts.registerFromPath(F + 'DelaGothicOne-Regular.woff2', 'OPB Dela Gothic
 GlobalFonts.registerFromPath(F + 'RubikMonoOne-Regular.woff2', 'OPB Rubik Mono One');
 // thunderclouds v2
 GlobalFonts.registerFromPath(F + 'Italianno-Regular.woff2', 'Thunder Script');
+// vibey v1
+GlobalFonts.registerFromPath(F + 'AbrilFatface-Regular.woff2', 'VibeyV1 Serif');
+GlobalFonts.registerFromPath(F + 'LiberationSans-Bold.woff2', 'VibeyV1 Italic');
+GlobalFonts.registerFromPath(F + 'FrauncesSoft-Bold.woff2', 'VibeyV1 Fade');
 GlobalFonts.registerFromPath(F + 'CormorantGaramond-Bold.woff2', 'Thunder Serif');
 // thunderclouds v1
 GlobalFonts.registerFromPath(F + 'Sacramento-Regular.ttf', 'Thunder1 Hand');

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { LyricLine } from '../types/studio';
-import { VIBEY_EFFECT_INFO, VIBEY_REF_EFFECTS, VIBEY_REF3_EFFECTS, vibeyEnergies, vibeyPartKey, vibeyPinTag } from './vibeyDirector';
+import { VIBEY_EFFECT_INFO, VIBEY_REF_EFFECTS, VIBEY_REF3_EFFECTS, VIBEY_RED_PASS_EFFECTS, vibeyEnergies, vibeyPartKey, vibeyPinTag } from './vibeyDirector';
 import { buildVibeyPlan, vibeySegAt, vibeyV1Settings, vibeyWordAt, type VibeyEffect } from './vibeyV1Style';
 
 function timed(text: string, starts: number[], end: number): LyricLine {
@@ -33,7 +33,7 @@ const VERSE = [
 const CHORUS = ['all night', "i ain't gon stop until", 'police lights', "i'mma fight a man tonight", 'a man', 'all night'];
 const SONG = song([...VERSE, ...CHORUS, ...VERSE.map((l) => l + ' again'), ...CHORUS, ...CHORUS].map((l) => l.split(' ')));
 // the 3rd-video effects count with the 2nd-video ones in the mix slider
-const REF = new Set<string>([...VIBEY_REF_EFFECTS, ...VIBEY_REF3_EFFECTS]);
+const REF = new Set<string>([...VIBEY_REF_EFFECTS, ...VIBEY_REF3_EFFECTS, ...VIBEY_RED_PASS_EFFECTS]);
 
 test('automatic director: deterministic, never the same effect twice in a row, only enabled effects', () => {
   const s = S();
@@ -165,5 +165,5 @@ test('every effect has a label, a family and a weight setting', () => {
     assert.ok(e.label && e.hint);
   }
   const all: VibeyEffect[] = VIBEY_EFFECT_INFO.map((e) => e.id);
-  assert.equal(new Set(all).size, 18);
+  assert.equal(new Set(all).size, 24);
 });

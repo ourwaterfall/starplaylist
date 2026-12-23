@@ -1706,6 +1706,15 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
 }
 
 @font-face {
+  /* vibey v1 big serif words (red reference): Abril Fatface (SIL OFL), squeezed by the renderer */
+  font-family: 'VibeyV1 Serif';
+  src: url('/fonts/AbrilFatface-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   /* vibey v1 italic lines: Liberation Sans Bold (SIL OFL, metric-identical to Arial Bold), slanted by
      the browser. Bundled file only (no local Arial), so every device draws the same letters. */
   font-family: 'VibeyV1 Italic';

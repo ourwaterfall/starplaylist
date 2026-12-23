@@ -202,6 +202,22 @@ export const VIBEYFIX_LYRICS: LyricLine[] = [
   timed('i keep on burning', [8.0, 8.3, 8.6, 8.9], 9.8),
 ];
 
+// vibey v1, red / black reference clip 1000032824 (30 fps): word starts read from the frames where
+// each word lands. "a man" holds to the end (MAN sung until ~20.5 s, then the letter stutter).
+export const VIBEY_RED_LYRICS: LyricLine[] = [
+  timed('dishes breaking', [0.467, 1.167], 2.08),
+  timed('dishes breaking dishes', [2.1, 2.967, 3.8], 4.15),
+  timed("i'm breaking dishes up in here", [4.167, 4.367, 4.933, 5.5, 5.767, 6.067], 6.66),
+  timed('all night', [6.7, 7.167], 8.5),
+  timed("I ain't gon stop until", [8.567, 8.9, 9.167, 9.367, 9.733], 10.3),
+  timed('i see', [10.367, 10.567], 10.95),
+  timed('police lights', [10.967, 11.533], 12.85),
+  timed("i'mma fight a man tonight", [12.867, 13.4, 13.7, 13.95, 14.633], 15.18),
+  timed("i'mma fight a man tonight", [15.2, 15.633, 16.1, 16.3, 16.867], 17.42),
+  timed("i'mma fight a man", [17.433, 17.967, 18.25, 18.45], 19.45),
+  { ...timed('a man', [19.467, 19.667], 24.8), words: [{ text: 'a', start: 19.467, end: 19.667 }, { text: 'man', start: 19.667, end: 24.8, sungEnd: 20.5 }] } as unknown as LyricLine,
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'vibey3') return VIBEY3_LYRICS;
   if (name === 'ilham4') return ILHAM4_LYRICS;
@@ -210,6 +226,7 @@ export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'op2creep') return OP2_CREEP_LYRICS;
   if (name === 'vibey1') return VIBEY1_LYRICS;
   if (name === 'star') return STAR_LYRICS;
+  if (name === 'vibeyred') return VIBEY_RED_LYRICS;
   if (name === 'finisher') return FINISHER_LYRICS;
   if (name === 'opfill') return OPFILL_LYRICS;
   if (name === 'nat') return NAT_LYRICS;

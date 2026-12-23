@@ -4,10 +4,17 @@
  * controls per row at most).
  */
 import React from 'react';
-import { Shuffle, Upload } from 'lucide-react';
+import { ChevronDown, RotateCcw, Shuffle, Upload } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
 import {
   VIBEY_COMBOS,
+  VIBEY_PRESETS,
+  vibeyApplyPreset,
+  vibeyPresetOf,
+  vibeyWeightOf,
+  type VibeyEffect,
+  type VibeyFlashOn,
+  type VibeySerifIn,
   VIBEY_INTRO_ANIMS,
   VIBEY_WORD_INS,
   type VibeyIntroMix,
@@ -93,6 +100,59 @@ const SymbolGrid: React.FC<{ value: string[]; onChange: (ids: string[]) => void 
   );
 };
 
+const GROUPS = [
+  { id: 'big', label: 'Big words' },
+  { id: 'lines', label: 'Lines' },
+  { id: 'words', label: 'One word at a time' },
+] as const;
+/** Where an effect came from (shown under its name). */
+const FAMILY_NOTE: Record<'orig' | 'ref' | 'ref3' | 'red', string> = {
+  orig: '',
+  ref: '(2nd video)',
+  ref3: '(3rd video)',
+  red: '(red / black video, 2nd pass)',
+};
+
+/** One effect: an on / off switch, how often (in the mix) and its own settings behind a tap. */
+const EffectCard: React.FC<{
+  id: string;
+  label: string;
+  hint: string;
+  on: boolean;
+  weight: number;
+  showWeight: boolean;
+  onToggle: (v: boolean) => void;
+  onWeight: (v: number) => void;
+  children: React.ReactNode;
+}> = ({ id, label, hint, on, weight, showWeight, onToggle, onWeight, children }) => {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <div data-testid={`vibeyv1-fx-${id}`} className={`rounded-lg border px-2.5 py-2 space-y-2 ${on ? 'border-[var(--border-strong)]' : 'border-[var(--border-subtle)] opacity-70'}`}>
+      <div className="flex items-start gap-2">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label={`${label} on`}
+          onClick={() => onToggle(!on)}
+          className={`mt-0.5 shrink-0 w-9 h-5 rounded-full relative transition-colors ${on ? 'bg-[var(--accent)]' : 'bg-[var(--bg-input)] border border-[var(--border-subtle)]'}`}
+        >
+          <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all ${on ? 'left-[18px]' : 'left-0.5'}`} />
+        </button>
+        <div className="flex-1 min-w-0">
+          <div className="text-xs text-[var(--text-primary)]">{label}</div>
+          <div className={panelHint}>{hint}</div>
+        </div>
+        <button type="button" aria-expanded={open} aria-label={`${label} settings`} onClick={() => setOpen(!open)} className="shrink-0 h-7 w-7 rounded-md border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-secondary)]">
+          <ChevronDown className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </button>
+      </div>
+      {on && showWeight && <PSlider label={`${label}: how often`} value={weight} min={0} max={100} step={1} onChange={onWeight} />}
+      {open && <div className="space-y-2.5 pt-1 border-t border-[var(--border-subtle)]">{children}</div>}
+    </div>
+  );
+};
+
 interface Props {
   style: LyricStyleConfig;
   /** The project's lyric and length (the per-line effect list). */
@@ -112,7 +172,7 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
   const s = vibeyV1Settings(style);
   const set = (patch: Partial<VibeyV1Settings>) => onUpdateStyle({ vibeyV1: { ...s, ...patch } });
   const weights = s as unknown as Record<string, number>;
-  const weightOn = (id: string) => (weights[vibeyEffectInfo(id)?.weightKey ?? ''] ?? 0) > 0;
+  const weightOn = (id: string) => vibeyWeightOf(s, id as VibeyEffect) > 0;
   /** Switching an effect back on restores its default weight. */
   const onWeight = (k: string) => {
     const d = (VIBEY_V1_DEFAULTS as unknown as Record<string, number>)[k];
@@ -133,6 +193,197 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
     return <PSlider key={k} label={label} value={s[k]} min={sp.min} max={sp.max} step={sp.step} unit={unit} digits={digits} onChange={(v) => set({ [k]: v } as Partial<VibeyV1Settings>)} />;
   };
   const tg = (k: keyof VibeyV1Settings, label: string) => <PToggle key={k} label={label} checked={Boolean(s[k])} onChange={(v) => set({ [k]: v } as Partial<VibeyV1Settings>)} />;
+
+  const preset = vibeyPresetOf(s);
+  const seg = <T extends string>(k: keyof VibeyV1Settings, label: string, options: Array<[T, string]>) => (
+    <React.Fragment key={k}>
+      <span className="text-[11px] text-[var(--text-muted)]">{label}</span>
+      <PSeg<T> label={label} value={s[k] as T} options={options} onChange={(v) => set({ [k]: v } as Partial<VibeyV1Settings>)} />
+    </React.Fragment>
+  );
+  /** Each effect's own settings (shown when its card is opened). */
+  const effectSettings = (id: VibeyEffect): React.ReactNode => {
+    switch (id) {
+      case 'big':
+        return (
+          <>
+            <Grid>
+              {sl('bigSize', 'Height', '%')}
+              {sl('bigWidth', 'Letter width', '%')}
+              {sl('slideWords', 'Slide in first words')}
+              {sl('slideSec', 'Slide time', ' s', 2)}
+              {sl('slideAfterGapSec', 'Also slide after a pause of', ' s', 1)}
+            </Grid>
+            <label htmlFor="vibeyv1-word-in" className="text-[11px] text-[var(--text-muted)]">
+              Word entry (big, script and single words)
+            </label>
+            <select id="vibeyv1-word-in" value={s.wordIn} onChange={(e) => set({ wordIn: e.target.value as VibeyWordIn })} className={selectCls}>
+              {VIBEY_WORD_INS.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+            {s.wordIn !== 'cut' && <Grid>{sl('wordInSec', 'Entry time', ' s', 2)}</Grid>}
+          </>
+        );
+      case 'serif':
+        return (
+          <>
+            {seg<VibeySerifIn>('serifIn', 'Coming in', [
+              ['mix', 'Blur / smear'],
+              ['blur', 'Blur'],
+              ['smear', 'Smear'],
+              ['cut', 'Cut'],
+            ])}
+            <Grid>
+              {sl('serifSize', 'Height', '%')}
+              {sl('serifWidth', 'Letter width', '%')}
+              {sl('serifInSec', 'Entry time', ' s', 2)}
+            </Grid>
+            <p className={panelHint}>Height, width and entry also set the outline + band, held-word stutter and flash words.</p>
+          </>
+        );
+      case 'script':
+        return (
+          <>
+            <Grid>
+              {sl('scriptInBig', 'Inside big-word lines', '%')}
+              {sl('ghostOpacity', 'Giant word opacity', '%')}
+              {sl('ghostSize', 'Giant word size', '%')}
+              {sl('scriptSize', 'Script size', '%')}
+            </Grid>
+            {seg<VibeyScriptZoom>('scriptZoom', 'Script zoom-in', [
+              ['afterBig', 'After a big word'],
+              ['always', 'Every script word'],
+              ['off', 'Off'],
+            ])}
+            <Grid>
+              {sl('scriptZoomFrom', 'Zoom starts at', '%')}
+              {sl('scriptZoomSec', 'Zoom time', ' s', 2)}
+            </Grid>
+          </>
+        );
+      case 'redOutline':
+        return tg('outlineBanner', 'Third word in a band across the middle');
+      case 'redStutter':
+        return <Grid>{sl('redStutterSec', 'Beat', ' s', 2)}</Grid>;
+      case 'stutter':
+        return (
+          <Grid>
+            {sl('stutterSec', 'Step (no beats)', ' s', 2)}
+            {sl('refSize', '2nd-video effects size', '%')}
+          </Grid>
+        );
+      case 'slam':
+      case 'outline':
+      case 'scatter':
+      case 'corner':
+      case 'build':
+      case 'caps':
+      case 'band':
+      case 'spell':
+        return (
+          <>
+            <Grid>{sl('refSize', '2nd-video effects size', '%')}</Grid>
+            <p className={panelHint}>The size is shared by every 2nd-video effect.</p>
+          </>
+        );
+      case 'natlus':
+        return (
+          <>
+            {tg('natNarrow', 'Arial Narrow for these lines')}
+            {tg('natEcho', 'Blurred echo copies at the edges')}
+            <Grid>
+              {sl('natSize', 'Word size', '%')}
+              {sl('natSpread', 'Spread', '%')}
+              {sl('natDrift', 'Slide & glide', '%')}
+            </Grid>
+            <p className={panelHint}>Font upload and the colour flip are under Random words & camera focus.</p>
+          </>
+        );
+      case 'camera':
+        return (
+          <Grid>
+            {sl('camZoom', 'Zoom', '%')}
+            {sl('camPanSec', 'Glide to next word', ' s', 2)}
+            {sl('camOutSec', 'Zoom out', ' s', 2)}
+            {sl('camSize', 'Text size', '%')}
+          </Grid>
+        );
+      case 'words':
+        return (
+          <>
+            <Grid>
+              {sl('wordsSize', 'Size', '%')}
+              {sl('wordsFadeSec', 'First word fade', ' s', 2)}
+              {sl('stretch', 'Stretch-snap words', '%')}
+            </Grid>
+            {tg('capsRepeat', 'Repeated line in CAPS')}
+            {seg<VibeyFlashOn>('flashOn', 'Flash frames (giant word for one frame)', [
+              ['caps', 'On CAPS lines'],
+              ['all', 'Every line'],
+              ['off', 'Off'],
+            ])}
+          </>
+        );
+      case 'type':
+        return (
+          <>
+            <Grid>
+              {sl('lineSize', 'Size', '%')}
+              {sl('typeCps', 'Letters / s')}
+              {sl('lineZoom', 'Zoom-in', '%')}
+            </Grid>
+            {tg('oneRow', 'Long lines: one row at a time')}
+          </>
+        );
+      case 'italic':
+        return (
+          <>
+            <Grid>
+              {sl('italicSize', 'Size', '%')}
+              {sl('italicTilt', 'evx tilt (0 = off)', '%')}
+            </Grid>
+            <p className={panelHint}>With one row at a time on (Typed lines), italic rows alternate flat and on a turning 3D plane like evxlyrics.</p>
+          </>
+        );
+      case 'fade':
+        return (
+          <Grid>
+            {sl('fadeSize', 'Size', '%')}
+            {sl('fadeRows', 'Most rows')}
+            {sl('fadeSec', 'Word fade', ' s', 2)}
+            {sl('fadeBlur', 'Fade blur', '%')}
+          </Grid>
+        );
+      case 'walk':
+        return (
+          <>
+            <Grid>{sl('walkSpan', 'Spread across', '%')}</Grid>
+            <p className={panelHint}>Uses the word-by-word size.</p>
+          </>
+        );
+      case 'single':
+        return <Grid>{sl('singleSize', 'Size', '%')}</Grid>;
+      case 'stack':
+        return (
+          <Grid>
+            {sl('stackSize', 'Size', '%')}
+            {sl('stackZoom', 'Growth / s', '%')}
+          </Grid>
+        );
+      case 'left':
+        return (
+          <>
+            <Grid>{sl('leftSize', 'Size', '%')}</Grid>
+            {tg('sidePanel', 'Last word turned in a side panel (4+ words)')}
+          </>
+        );
+      default:
+        return null;
+    }
+  };
 
   return (
     <div data-testid="vibeyv1-section" className="contents">
@@ -163,8 +414,39 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
         {sl('flicker', 'Flicker', '%')}
       </PSection>
 
-      {/* ---------------- effect director ---------------- */}
-      <PSection group="effects" title="Effect director" order={10} testId="vibeyv1-mix" keywords="effects order director automatic custom shuffle random big script typed stack single italic fade slam outline scatter corner build caps band stutter spell">
+      {/* ---------------- effects: presets, director, picker ---------------- */}
+      <PSection
+        group="effects"
+        title="Effects"
+        order={10}
+        testId="vibeyv1-mix"
+        keywords="effects picker preset director automatic custom order shuffle random reset big serif script typed stack single italic fade slam outline scatter corner build caps band stutter spell natlusmd camera word line scattered left side panel frequency"
+      >
+        <span className="text-[11px] text-[var(--text-muted)]">Presets</span>
+        <div role="group" aria-label="vibey v1 effect presets" data-testid="vibeyv1-presets" className="grid grid-cols-2 gap-1.5">
+          {VIBEY_PRESETS.map((pr) => (
+            <button
+              key={pr.id}
+              type="button"
+              title={pr.hint}
+              aria-pressed={preset === pr.id}
+              onClick={() => onUpdateStyle({ vibeyV1: vibeyApplyPreset(s, pr.id) })}
+              className={`min-h-9 px-2 py-1.5 rounded-md border text-left text-[11px] leading-tight ${preset === pr.id ? 'border-[var(--accent)] bg-[var(--bg-input)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
+            >
+              {pr.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-1.5 flex-wrap">
+          <button type="button" className={panelBtn} data-testid="vibeyv1-reset-effects" onClick={() => onUpdateStyle({ vibeyV1: vibeyApplyPreset(s, 'default') })}>
+            <RotateCcw className="w-3 h-3" /> Reset all effects
+          </button>
+          <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })} data-testid="vibeyv1-shuffle">
+            <Shuffle className="w-3 h-3" /> Shuffle
+          </button>
+        </div>
+        <p className={panelHint}>Switch each effect on or off, set how often it plays and open its settings. Reset puts every effect back to the default mix (your watermark, fonts and locked lines stay).</p>
+
         <PSeg<VibeyDirectorMode>
           label="Who places the effects"
           value={s.director}
@@ -181,15 +463,10 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
             </p>
             {sl('refMix', '2nd-video effects in the mix', '%')}
             {tg('audioCues', "Follow the song's beats")}
-            <div>
-              <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })} data-testid="vibeyv1-shuffle">
-                <Shuffle className="w-3 h-3" /> Shuffle
-              </button>
-            </div>
           </>
         ) : (
           <>
-            <p className={panelHint}>Tap effects to build your order: line 1 gets the first, line 2 the next, and so on, starting over at the end. Leave it empty to let the director fill every line you have not picked yourself.</p>
+            <p className={panelHint}>Tap effects to build your order: line 1 gets the first, line 2 the next, and so on, starting over at the end (repeats allowed). Leave it empty to let the director fill every line you have not picked yourself.</p>
             <div className="flex flex-wrap gap-1" role="group" aria-label="Your effect order" data-testid="vibeyv1-order">
               {s.order.length === 0 && <span className="text-[11px] text-[var(--text-muted)]">No order yet: the director fills in.</span>}
               {s.order.map((id, i) => (
@@ -232,15 +509,29 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
           </>
         )}
 
-        <span className="block text-[11px] text-[var(--text-muted)]">Effects (switched-off effects are never used)</span>
-        {(['orig', 'ref', 'ref3'] as const).map((fam) => (
-          <div key={fam} className="space-y-1 min-w-0">
-            <span className="block text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">{fam === 'orig' ? 'vibey v1' : fam === 'ref' ? 'From the 2nd video' : 'From the 3rd video'}</span>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-              {VIBEY_EFFECT_INFO.filter((e) => e.family === fam).map((e) => (
-                <PToggle key={e.id} label={e.label} hint={e.hint} checked={weightOn(e.id)} onChange={(v) => set({ [e.weightKey]: v ? onWeight(e.weightKey) : 0 } as Partial<VibeyV1Settings>)} />
-              ))}
-            </div>
+        {GROUPS.map((g) => (
+          <div key={g.id} className="space-y-1.5 pt-1" data-testid={`vibeyv1-group-${g.id}`}>
+            <span className="block text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">{g.label}</span>
+            {VIBEY_EFFECT_INFO.filter((e) => e.group === g.id).map((e) => (
+              <EffectCard
+                key={e.id}
+                id={e.id}
+                label={e.label}
+                hint={`${e.hint} ${FAMILY_NOTE[e.family]}`}
+                on={weightOn(e.id)}
+                weight={weights[e.weightKey] ?? 0}
+                showWeight={s.only === 'auto' && (s.director === 'auto' || s.order.length === 0)}
+                onToggle={(v) =>
+                  set({
+                    fxOff: v ? s.fxOff.filter((x) => x !== e.id) : [...s.fxOff.filter((x) => x !== e.id), e.id],
+                    ...(v && (weights[e.weightKey] ?? 0) <= 0 ? { [e.weightKey]: onWeight(e.weightKey) } : {}),
+                  } as Partial<VibeyV1Settings>)
+                }
+                onWeight={(v) => set({ [e.weightKey]: v } as Partial<VibeyV1Settings>)}
+              >
+                {effectSettings(e.id)}
+              </EffectCard>
+            ))}
           </div>
         ))}
 
@@ -309,10 +600,19 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
             {sl('wSpell', 'Letter fade')}
             {sl('wNatlus', 'Random words (natlusmd)')}
             {sl('wCamera', 'Camera focus')}
+            {sl('wWords', 'Word-by-word line')}
+            {sl('wWalk', 'Scattered words (in place)')}
+            {sl('wSerif', 'Big serif words')}
+            {sl('wRedOutline', 'Outline + filled + band')}
+            {sl('wLeft', 'Left stack + side panel')}
+            {sl('wRedStutter', 'Held-word stutter')}
             {sl('scriptInBig', 'Script inside big lines', '%')}
             {sl('maxWords', 'Most words per line')}
           </Grid>
         </PAdvanced>
+        <PToggle label="Hold the colours through a line" checked={s.lineHold} onChange={(v) => set({ lineHold: v })}>
+          <p className={panelHint}>Lines that build up (typed, word-by-word, stacks, outline) keep one background; one-word-at-a-time effects still swap on every word. Off: every word swaps.</p>
+        </PToggle>
       </PSection>
 
       {/* ---------------- 3rd-video effects ---------------- */}
@@ -344,8 +644,8 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
         <p className={panelHint}>The camera follows the sung word and zooms back out when the next line uses another effect.</p>
       </PSection>
 
-      {/* ---------------- intro + motion ---------------- */}
-      <PSection group="motion" testId="vibeyv1-motion" keywords="intro star symbol moon heart slide zoom typing entry">
+      {/* ---------------- intro + ending ---------------- */}
+      <PSection group="motion" testId="vibeyv1-motion" keywords="intro star symbol moon heart zoom ending fade out">
         {tg('intro', 'Symbol intro before the first word')}
         {s.intro && (
           <>
@@ -381,54 +681,7 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
             </Grid>
           </>
         )}
-        <label htmlFor="vibeyv1-word-in" className="text-[11px] text-[var(--text-muted)]">
-          Word entry (big, script and single words)
-        </label>
-        <select id="vibeyv1-word-in" value={s.wordIn} onChange={(e) => set({ wordIn: e.target.value as VibeyWordIn })} className={selectCls}>
-          {VIBEY_WORD_INS.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.label}
-            </option>
-          ))}
-        </select>
-        {s.wordIn !== 'cut' && <Grid>{sl('wordInSec', 'Entry time', ' s', 2)}</Grid>}
-        <Grid>
-          {sl('slideWords', 'Slide in first big words')}
-          {sl('slideSec', 'Slide time', ' s', 2)}
-          {sl('slideAfterGapSec', 'Also slide after a pause of', ' s', 1)}
-          {sl('typeCps', 'Typing, letters / s')}
-          {sl('lineZoom', 'Line zoom-in', '%')}
-          {sl('stackZoom', 'Stack growth / s', '%')}
-          {sl('fadeSec', 'Word fade', ' s', 2)}
-          {sl('fadeBlur', 'Fade blur', '%')}
-          {sl('stutterSec', 'Letter stutter step', ' s', 2)}
-        </Grid>
-        <PToggle label="Long lines: one row at a time" checked={s.oneRow} onChange={(v) => set({ oneRow: v })}>
-          <p className={panelHint}>A typed or italic line too long for one row is cut into rows that replace each other, so only one line is on screen. Off: the rows stack up.</p>
-        </PToggle>
-        {s.oneRow && (
-          <>
-            <Grid>{sl('italicTilt', 'Italic evx tilt (0 = off)', '%')}</Grid>
-            <p className={panelHint}>Italic lines alternate: a flat row typed in word by word, then a row on a turning 3D plane like evxlyrics. A 4+ word italic line always plays both.</p>
-          </>
-        )}
-        <span className="text-[11px] text-[var(--text-muted)]">Script zoom-in</span>
-        <PSeg<VibeyScriptZoom>
-          label="Script zoom-in"
-          value={s.scriptZoom}
-          options={[
-            ['afterBig', 'After a big word'],
-            ['always', 'Every script word'],
-            ['off', 'Off'],
-          ]}
-          onChange={(v) => set({ scriptZoom: v })}
-        />
-        <PAdvanced>
-          <Grid>
-            {sl('scriptZoomFrom', 'Zoom starts at', '%')}
-            {sl('scriptZoomSec', 'Zoom time', ' s', 2)}
-          </Grid>
-        </PAdvanced>
+        <Grid>{sl('outroSec', 'Fade to black at the end (0 = off)', ' s', 1)}</Grid>
       </PSection>
 
       {/* ---------------- text ---------------- */}
@@ -482,26 +735,13 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
           onChange={(v) => set({ lineCase: v })}
         />
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
-        <p className={panelHint}>Big words are Bebas Neue capitals; typed lines Onest, stacks League Gothic, italic lines bold italic sans, fading rows Fraunces Soft. The 2nd-video effects use these same faces. Every effect keeps lyrics at a readable size (never below about 5 % of the frame).</p>
+        <p className={panelHint}>Big words are Bebas Neue capitals, serif words Abril Fatface; typed lines Onest, word-by-word lines and italic lines a bold grotesk, stacks League Gothic, fading rows and the left stack Fraunces Soft. The 2nd-video effects use these same faces. Every effect keeps lyrics at a readable size (never below about 5 % of the frame).</p>
       </PSection>
 
       {/* ---------------- sizes ---------------- */}
-      <PSection group="layout" testId="vibeyv1-layout" keywords="size width height">
-        <Grid>
-          {sl('bigSize', 'Big word height', '%')}
-          {sl('bigWidth', 'Big letter width', '%')}
-          {sl('ghostSize', 'Giant word size', '%')}
-          {sl('ghostOpacity', 'Giant word opacity', '%')}
-          {sl('scriptSize', 'Script size', '%')}
-          {sl('lineSize', 'Typed line size', '%')}
-          {sl('italicSize', 'Italic line size', '%')}
-          {sl('stackSize', 'Stack size', '%')}
-          {sl('singleSize', 'Single word size', '%')}
-          {sl('fadeSize', 'Fading rows size', '%')}
-          {sl('fadeRows', 'Most fading rows')}
-          {sl('refSize', '2nd-video effects size', '%')}
-          {sl('textY', 'Height on screen', '%')}
-        </Grid>
+      <PSection group="layout" testId="vibeyv1-layout" keywords="size height position">
+        <Grid>{sl('textY', 'Height on screen', '%')}</Grid>
+        <p className={panelHint}>Each effect's own size is in its settings under Effects.</p>
       </PSection>
 
       {/* ---------------- watermark ---------------- */}

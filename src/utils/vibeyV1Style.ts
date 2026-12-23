@@ -62,14 +62,22 @@ import { VIBEY_ALL_EFFECTS, VIBEY_ORIG_EFFECTS, vibeyDirect, vibeyPartKey, vibey
  * (natInvertBy, was every word) and blurred echo copies sit at the edges (natEcho). Older saves move
  * to the new look (the old one was the bug being fixed).
  */
-export const VIBEY_V1_VERSION = 3;
+/**
+ * v4 (2026-12-24): six more effects from a second pass over the red / black clip (word-by-word
+ * lines, scattered words in place, big serif words, outline + filled + band, left stack + side
+ * panel, held-word letter stutter), an Effects picker (on / off without losing how often, presets,
+ * Reset all) and the ending fade. Saves made before keep the mix they had (the six start off there).
+ */
+export const VIBEY_V1_VERSION = 4;
 export const VIBEY_V1_FPS = 30;
 
 /**
  * The first seven are vibey v1's own; the rest are recreated from the 2nd reference video
  * (1000032824: motion-blur slams, outline + fill stacks, scattered words, corner stacks with a
  * sideways tag, word builds, caps builds with a giant flash, slit bands, letter stutters and letter
- * fades). vibeyDirector.ts decides which one each line gets.
+ * fades). Six more come from a second pass over the same red / black clip (word-by-word lines,
+ * in-place scattered words, big serif words, outline + filled + band, a left stack with a side panel,
+ * a held-word letter stutter). vibeyDirector.ts decides which one each line gets.
  */
 export type VibeyEffect =
   | 'big'
@@ -89,12 +97,24 @@ export type VibeyEffect =
   | 'stutter'
   | 'spell'
   | 'natlus'
-  | 'camera';
+  | 'camera'
+  | 'words'
+  | 'walk'
+  | 'serif'
+  | 'redOutline'
+  | 'left'
+  | 'redStutter';
 export const VIBEY_EFFECTS: VibeyEffect[] = VIBEY_ALL_EFFECTS;
 export type VibeyOnly = 'auto' | VibeyEffect;
 export type VibeyDirectorMode = 'auto' | 'custom';
 /** Random words (natlusmd): flip the colours once per line (natlusmd v1) or on every word. */
 export type VibeyNatInvertBy = 'line' | 'word';
+/** The effects of the second pass over the red / black reference clip (1000032824). */
+export const VIBEY_RED_EFFECTS: VibeyEffect[] = ['words', 'walk', 'serif', 'redOutline', 'left', 'redStutter'];
+/** Effects that show one word at a time: they keep swapping on every word even with "Hold colours through a line". */
+export const VIBEY_WORD_EFFECTS: readonly VibeyEffect[] = ['big', 'script', 'single', 'serif', 'walk', 'redStutter', 'slam', 'scatter', 'stutter'];
+export type VibeySerifIn = 'mix' | 'blur' | 'smear' | 'cut';
+export type VibeyFlashOn = 'caps' | 'all' | 'off';
 export type VibeyScriptZoom = 'afterBig' | 'always' | 'off';
 export type VibeyLineCase = 'lower' | 'asis';
 export type VibeyScriptFont = 'italianno' | 'allison' | 'sacramento' | string; // 'custom:<family>'
@@ -122,6 +142,7 @@ export const VIBEY_INTRO_ANIMS = [
   { id: 'focus', label: 'Blur to focus' },
   { id: 'slide', label: 'Slide in' },
   { id: 'draw', label: 'Draw on' },
+  { id: 'zoomStar', label: 'Fast zoom from black (red reference)' },
 ] as const;
 export type VibeyIntroAnim = (typeof VIBEY_INTRO_ANIMS)[number]['id'];
 export const VIBEY_INTRO_ANIM_IDS: readonly string[] = VIBEY_INTRO_ANIMS.map((a) => a.id);
@@ -192,9 +213,9 @@ export function vibeyMix(a: string, b: string, k: number): string {
  * text tinted `tint` of the way towards the script accent (a light tint, so the script stays legible
  * where it crosses the giant word).
  */
-function combo(id: string, label: string, dark: string, light: string, scriptOnDark: string, scriptOnLight: string, tint = 0.12): VibeyCombo {
-  const textOnDark = vibeyMix(light, '#FFFFFF', 0.04);
-  const textOnLight = dark;
+function combo(id: string, label: string, dark: string, light: string, scriptOnDark: string, scriptOnLight: string, tint = 0.12, text?: { onDark: string; onLight: string }): VibeyCombo {
+  const textOnDark = text?.onDark ?? vibeyMix(light, '#FFFFFF', 0.04);
+  const textOnLight = text?.onLight ?? dark;
   return {
     id,
     label,
@@ -239,6 +260,8 @@ export const VIBEY_COMBOS: VibeyCombo[] = [
   combo('indigo-cream', 'Indigo / Cream, gold script', '#120E33', '#F1E9CF', '#FFD166', '#3D2C8D'),
   combo('cherry-snow', 'Cherry / Snow', '#3D0010', '#FFF5F5', '#FFC2CC', '#E0002A', 0.1),
   combo('cobalt-sun', 'Cobalt / Sun', '#0A1F66', '#FFE9A8', '#FFD23F', '#0A3FD1'),
+  // the red / black reference clip 1000032824: background 96 / 22 (red channel), text 92 on black, 23 on red
+  combo('blood-black', 'Blood / Black (red reference)', '#160000', '#600000', '#C21A1A', '#1A0000', 0.1, { onDark: '#5E0000', onLight: '#170000' }),
 ];
 
 // ---- settings ---------------------------------------------------------------------------------------
@@ -334,6 +357,42 @@ export interface VibeyV1Settings {
   wSingle: number;
   wItalic: number;
   wFade: number;
+  /** Word-by-word line, scattered words, big serif words, outline + filled, left stack, letter stutter. */
+  wWords: number;
+  wWalk: number;
+  wSerif: number;
+  wRedOutline: number;
+  wLeft: number;
+  wRedStutter: number;
+  /** Effects switched off in the Effects picker (their how-often values are kept). */
+  fxOff: string[];
+  /** Hold the colours through a line (typed / stacked / outline lines); one-word-at-a-time effects
+   * still swap on every word (red reference). Off: every word swaps (vibey reference). */
+  lineHold: boolean;
+  /** Word-by-word line / scattered words: size %, word fade-in s, stretch-snap chance %. */
+  wordsSize: number;
+  wordsFadeSec: number;
+  stretch: number;
+  /** One-frame flashes of the new word as a giant serif word: on CAPS lines, every line, never. */
+  flashOn: VibeyFlashOn;
+  /** A word-by-word line that repeats the line before comes back in CAPS (reference). */
+  capsRepeat: boolean;
+  /** Scattered words: width of the invisible line they sit on, % of the frame. */
+  walkSpan: number;
+  /** Big serif words: cap height % of the frame, letter width % of Abril Fatface's own. */
+  serifSize: number;
+  serifWidth: number;
+  serifIn: VibeySerifIn;
+  serifInSec: number;
+  /** Outline + filled: third and later words in a band across the middle. */
+  outlineBanner: boolean;
+  /** Left stack size % and the final word in a side panel. */
+  leftSize: number;
+  sidePanel: boolean;
+  /** Held-word letter stutter beat, s. */
+  redStutterSec: number;
+  /** Fade to black over the last N s of the video (0 = off; red reference 1.7). */
+  outroSec: number;
   /** Chance (%) that a word in a big-word line gets the script + transparent look. */
   scriptInBig: number;
   /** Lines longer than this are cut into balanced parts. */
@@ -455,6 +514,29 @@ export const VIBEY_V1_DEFAULTS: VibeyV1Settings = {
   wSingle: 40,
   wItalic: 40,
   wFade: 45,
+  wWords: 45,
+  wWalk: 35,
+  wSerif: 45,
+  wRedOutline: 35,
+  wLeft: 35,
+  wRedStutter: 25,
+  fxOff: [],
+  lineHold: false,
+  wordsSize: 100,
+  wordsFadeSec: 0.1,
+  stretch: 25,
+  flashOn: 'caps',
+  capsRepeat: true,
+  walkSpan: 75,
+  serifSize: 70,
+  serifWidth: 55,
+  serifIn: 'mix',
+  serifInSec: 0.15,
+  outlineBanner: true,
+  leftSize: 100,
+  sidePanel: true,
+  redStutterSec: 0.3,
+  outroSec: 0,
   scriptInBig: 15,
   maxWords: 8,
   lineCase: 'lower',
@@ -524,6 +606,22 @@ export const VIBEY_V1_SPEC = {
   camSize: { min: 40, max: 200, step: 1 },
   refSize: { min: 60, max: 160, step: 1 },
   stutterSec: { min: 0.12, max: 1, step: 0.01 },
+  wWords: { min: 0, max: 100, step: 1 },
+  wWalk: { min: 0, max: 100, step: 1 },
+  wSerif: { min: 0, max: 100, step: 1 },
+  wRedOutline: { min: 0, max: 100, step: 1 },
+  wLeft: { min: 0, max: 100, step: 1 },
+  wRedStutter: { min: 0, max: 100, step: 1 },
+  wordsSize: { min: 40, max: 250, step: 1 },
+  wordsFadeSec: { min: 0, max: 0.6, step: 0.01 },
+  stretch: { min: 0, max: 100, step: 1 },
+  walkSpan: { min: 30, max: 95, step: 1 },
+  serifSize: { min: 30, max: 95, step: 1 },
+  serifWidth: { min: 30, max: 110, step: 1 },
+  serifInSec: { min: 0.05, max: 0.6, step: 0.01 },
+  leftSize: { min: 40, max: 200, step: 1 },
+  redStutterSec: { min: 0.1, max: 1, step: 0.01 },
+  outroSec: { min: 0, max: 5, step: 0.1 },
   scriptInBig: { min: 0, max: 100, step: 1 },
   maxWords: { min: 3, max: 14, step: 1 },
   slideWords: { min: 0, max: 20, step: 1 },
@@ -561,6 +659,12 @@ const num = (v: unknown, k: VibeyNumKey, d: number) => {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(sp.max, Math.max(sp.min, v)) : d;
 };
 const oneOf = <T extends string>(v: unknown, list: readonly T[], d: T): T => (typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : d);
+
+/** Known effect ids, no repeats, at most `max`. */
+const effectList = (v: unknown, max: number): string[] => {
+  const ok = Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && (VIBEY_EFFECTS as string[]).includes(x)) : [];
+  return Array.from(new Set(ok)).slice(0, max);
+};
 
 /** Known symbol ids, no repeats, at most 16; none left = the default. */
 const symbolList = (v: unknown, d: string[]): string[] => {
@@ -637,6 +741,29 @@ export function vibeyV1Settings(style: Pick<LyricStyleConfig, 'vibeyV1'> | null 
     wSingle: num(r.wSingle, 'wSingle', D.wSingle),
     wItalic: num(r.wItalic, 'wItalic', D.wItalic),
     wFade: num(r.wFade, 'wFade', D.wFade),
+    wWords: num(r.wWords, 'wWords', D.wWords),
+    wWalk: num(r.wWalk, 'wWalk', D.wWalk),
+    wSerif: num(r.wSerif, 'wSerif', D.wSerif),
+    wRedOutline: num(r.wRedOutline, 'wRedOutline', D.wRedOutline),
+    wLeft: num(r.wLeft, 'wLeft', D.wLeft),
+    wRedStutter: num(r.wRedStutter, 'wRedStutter', D.wRedStutter),
+    fxOff: effectList(r.fxOff, VIBEY_EFFECTS.length),
+    lineHold: bool(r.lineHold, D.lineHold),
+    wordsSize: num(r.wordsSize, 'wordsSize', D.wordsSize),
+    wordsFadeSec: num(r.wordsFadeSec, 'wordsFadeSec', D.wordsFadeSec),
+    stretch: num(r.stretch, 'stretch', D.stretch),
+    flashOn: oneOf(r.flashOn, ['caps', 'all', 'off'] as const, D.flashOn),
+    capsRepeat: bool(r.capsRepeat, D.capsRepeat),
+    walkSpan: num(r.walkSpan, 'walkSpan', D.walkSpan),
+    serifSize: num(r.serifSize, 'serifSize', D.serifSize),
+    serifWidth: num(r.serifWidth, 'serifWidth', D.serifWidth),
+    serifIn: oneOf(r.serifIn, ['mix', 'blur', 'smear', 'cut'] as const, D.serifIn),
+    serifInSec: num(r.serifInSec, 'serifInSec', D.serifInSec),
+    outlineBanner: bool(r.outlineBanner, D.outlineBanner),
+    leftSize: num(r.leftSize, 'leftSize', D.leftSize),
+    sidePanel: bool(r.sidePanel, D.sidePanel),
+    redStutterSec: num(r.redStutterSec, 'redStutterSec', D.redStutterSec),
+    outroSec: num(r.outroSec, 'outroSec', D.outroSec),
     scriptInBig: num(r.scriptInBig, 'scriptInBig', D.scriptInBig),
     maxWords: Math.round(num(r.maxWords, 'maxWords', D.maxWords)),
     lineCase: oneOf(r.lineCase, ['lower', 'asis'] as const, D.lineCase),
@@ -691,6 +818,10 @@ export function migrateVibeyV1(raw: Record<string, unknown>): Record<string, unk
   }
   // v2 -> v3: random-words lines take the natlusmd v1 look (words stay, flip once per line, echo);
   // nothing to keep: the v2 look was the bug (only the newest word seemed to stay)
+  if (v < 4) {
+    // v3 -> v4: the six red-reference second-pass effects start off for older saves
+    for (const k of ['wWords', 'wWalk', 'wSerif', 'wRedOutline', 'wLeft', 'wRedStutter']) if (r[k] === undefined) r[k] = 0;
+  }
   r.v = VIBEY_V1_VERSION;
   return r;
 }
@@ -842,6 +973,20 @@ export interface VibeyWord {
   slide?: VibeySlideDir;
   /** Script word that zooms in. */
   zoom?: boolean;
+  /** Word-by-word line: a one-frame giant flash of the word / a tall stretch snapping into place. */
+  flash?: boolean;
+  stretch?: boolean;
+  /** Big serif words: how it comes in. */
+  entry?: 'blur' | 'smear' | 'cut';
+  /** Left stack: the final word, turned in the side panel. */
+  panel?: boolean;
+}
+
+/** Letter stutter: from `t` the word shows letters [a, b) (re-centred). */
+export interface VibeyBeat {
+  t: number;
+  a: number;
+  b: number;
 }
 
 export interface VibeySeg {
@@ -871,10 +1016,35 @@ export interface VibeySeg {
   camOut?: boolean;
   /** Italic: how many italic segments came before it (alternates the flat / tilted rows). */
   alt?: number;
+  /** Word-by-word line in capitals (a repeated line). */
+  caps?: boolean;
+  /** When the lyric line ends (its last word's hold), before any hold past it. */
+  lineEnd?: number;
+  /** Letter stutter beats of the last word. */
+  beats?: VibeyBeat[];
+  /** Left stack: the side panel sweeps across the frame, done at this time (the line's end). */
+  wipe?: number;
 }
 
 /** Effects whose background swaps on every word (the others hold one colour for the whole line). */
-export const VIBEY_SWAP_EACH_WORD: ReadonlySet<VibeyEffect> = new Set<VibeyEffect>(['big', 'script', 'single', 'stack', 'type', 'italic', 'slam', 'scatter', 'stutter']);
+export const VIBEY_SWAP_EACH_WORD: ReadonlySet<VibeyEffect> = new Set<VibeyEffect>([
+  'big',
+  'script',
+  'single',
+  'stack',
+  'type',
+  'italic',
+  'slam',
+  'scatter',
+  'stutter',
+  // the red-reference second pass swaps on every word too ("Hold colours through a line" calms the line ones)
+  'words',
+  'walk',
+  'serif',
+  'redOutline',
+  'left',
+  'redStutter',
+]);
 
 /**
  * Does this effect's background swap on every word with these settings? Random words (natlusmd)
@@ -900,8 +1070,22 @@ export const VIBEY_HOLD_SEC = 1.0;
 /** Shortest lead-in that still plays the star (a shorter one starts on the dark colour). */
 export const VIBEY_INTRO_MIN_SEC = 0.6;
 
+/** How often an effect is picked (0 = never; also 0 while it is switched off in the Effects picker, which keeps its value). */
 export function vibeyWeightOf(s: VibeyV1Settings, e: VibeyEffect): number {
+  if (s.fxOff.includes(e)) return 0;
   switch (e) {
+    case 'words':
+      return s.wWords;
+    case 'walk':
+      return s.wWalk;
+    case 'serif':
+      return s.wSerif;
+    case 'redOutline':
+      return s.wRedOutline;
+    case 'left':
+      return s.wLeft;
+    case 'redStutter':
+      return s.wRedStutter;
     case 'slam':
       return s.wSlam;
     case 'outline':
@@ -960,6 +1144,18 @@ export function vibeyShapeFit(effect: VibeyEffect, nWords: number, secPerWord: n
       return n <= 2 ? 0.5 : n <= 8 ? 1.0 : 0.9;
     case 'italic':
       return n <= 2 ? 0.3 : n <= 8 ? 1.0 : 0.9;
+    case 'words':
+      return n <= 2 ? 0.7 : n <= 9 ? 1.0 : 0.8;
+    case 'walk':
+      return (n < 3 ? 0.25 : n <= 8 ? 1.1 : 0.4) * (secPerWord < 0.15 ? 0.5 : 1);
+    case 'serif':
+      return (n <= 2 ? 2.0 : n <= 4 ? 1.3 : n <= 6 ? 0.6 : 0.25) * (secPerWord >= 0.25 ? 1.2 : secPerWord < 0.15 ? 0.5 : 1);
+    case 'redOutline':
+      return n === 2 ? 2.0 : n === 3 ? 1.5 : n === 1 ? 0.2 : n <= 5 ? 0.5 : 0;
+    case 'left':
+      return n < 2 ? 0 : n <= 6 ? 1.2 : 0.3;
+    case 'redStutter':
+      return (n <= 2 ? 1.6 : n <= 3 ? 0.6 : 0) * (secPerWord >= 0.5 ? 1.5 : 1);
     default:
       return n <= 2 ? 0.2 : n <= 9 ? 1.2 : 0.8;
   }
@@ -986,6 +1182,11 @@ export function vibeyPickEffect(s: VibeyV1Settings, i: number, nWords: number, s
     }
   }
   return best ?? 'type';
+}
+
+/** The effects that are on (how often > 0, not switched off), in picker order. */
+export function vibeyEffectsOn(s: VibeyV1Settings): VibeyEffect[] {
+  return VIBEY_EFFECTS.filter((e) => vibeyWeightOf(s, e) > 0);
 }
 
 /** Splits long lines into parts of at most `maxWords` words (balanced). */
@@ -1156,8 +1357,15 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
   const segs: VibeySeg[] = [];
   let lastReveal = Number.NEGATIVE_INFINITY;
   let italics = 0;
+  let serifs = 0;
+  let flashes = 0;
+  let stretches = 0;
+  let prevText = '';
   parts.forEach((ws, i) => {
     const effect = directions[i].effect;
+    const norm = ws.map((w) => w.text.toLowerCase().replace(/[^\p{L}\p{N}' ]/gu, '')).join(' ');
+    const repeated = norm === prevText;
+    prevText = norm;
     const words: VibeyWord[] = ws.map((w) => {
       const start = Math.max(w.start, lastReveal + VIBEY_MIN_GAP);
       lastReveal = start;
@@ -1177,11 +1385,31 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
       until: Math.max(words[words.length - 1].end + VIBEY_HOLD_SEC, last.holdEnd ?? Number.NEGATIVE_INFINITY),
       reason: directions[i].reason,
       energy: directions[i].energy,
+      lineEnd: last.holdEnd,
     };
     if (directions[i].pinned) seg.pinned = true;
     if (effect === 'caps') seg.flash = vibeyFlashWord(words.map((w) => w.text), words.map((w) => w.end - w.start));
     if (effect === 'stack') seg.rows = vibeyStackRows(words.map((w) => w.text));
     if (effect === 'italic') seg.alt = italics++;
+    if (effect === 'words') {
+      seg.caps = s.capsRepeat && repeated;
+      // spread evenly rather than by chance: two of every three eligible words flash ("FIGHT",
+      // "MAN", not "TONIGHT"); one in every (100 / stretch) eligible words stretch-snaps, the first
+      // one included ("breaking")
+      words.forEach((w, j) => {
+        const letters = Array.from(w.text.replace(/[^\p{L}\p{N}]/gu, '')).length;
+        const canFlash = j > 0 && letters >= 3 && (s.flashOn === 'all' || (s.flashOn === 'caps' && seg.caps === true));
+        w.flash = canFlash && flashes++ % 3 !== 2;
+        if (!w.flash && j > 0 && letters >= 5 && s.stretch > 0) w.stretch = stretches++ % Math.max(1, Math.round(100 / s.stretch)) === 0;
+      });
+    }
+    if (effect === 'serif' || effect === 'redStutter') {
+      words.forEach((w) => {
+        const k = serifs++;
+        w.entry = s.serifIn === 'mix' ? (k % 2 === 0 ? 'blur' : 'smear') : s.serifIn;
+      });
+    }
+    if (effect === 'left' && s.sidePanel && words.length >= 4) words[words.length - 1].panel = true;
     if (effect === 'big') words.forEach((w, j) => (w.script = ws.length > 1 && vibeyHash(s.seed, i * 31 + j, 7) * 100 < s.scriptInBig));
     if (effect === 'script') words.forEach((w) => (w.script = true));
     segs.push(seg);
@@ -1207,6 +1435,32 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
     if (gapAfter >= 0.6 && end - w.start > 1.2) seg.fadeFrom = Math.max(w.start + 0.6, end - 0.7);
     const stepEnd = (seg.fadeFrom ?? end) - 0.08;
     seg.stutter = vibeyStutterSteps(w.text, w.start, stepEnd, s.stutterSec, useBeats, s.seed + i * 13);
+  }
+
+  // held-word letter stutter beats (the last word, once it has been sung) and the left stack's wipe out
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    if (seg.effect === 'left' && seg.words.some((w) => w.panel) && segs[i + 1] && segs[i + 1].start - seg.until < 1e-6) {
+      // the sweep ends with the line (reference: 10.30 s, the next line at 10.37 s), never before its last word has shown a while
+      const lineEnd = Math.min(seg.until, Math.max(seg.lineEnd ?? seg.until, seg.words[seg.words.length - 1].start + 0.3));
+      seg.wipe = lineEnd;
+    }
+    if (seg.effect !== 'redStutter') continue;
+    const w = seg.words[seg.words.length - 1];
+    const letters = Array.from(w.text.replace(/[^\p{L}\p{N}']/gu, '')).length;
+    const beat = Math.max(0.1, s.redStutterSec);
+    const beats: VibeyBeat[] = [];
+    // reference: MAN lands at 19.67, the first beat at 20.53 (~0.86 s), then 6 beats ~0.3 s apart
+    let t = w.start + Math.max(2 * beat, Math.min(Math.max(0.35, w.end - w.start), 0.86));
+    for (let k = 0; k < 6 && t + 0.6 * beat < seg.until; k++, t += beat * (0.75 + 0.5 * vibeyHash(s.seed, seg.index, 61 + k))) {
+      if (letters < 2) beats.push({ t, a: 0, b: Math.max(1, letters) });
+      else {
+        const len = 1 + Math.floor(vibeyHash(s.seed, seg.index * 13 + k, 67) * (letters - 1));
+        const a = Math.floor(vibeyHash(s.seed, seg.index * 13 + k, 71) * (letters - len + 1));
+        beats.push({ t, a, b: a + len });
+      }
+    }
+    if (beats.length) seg.beats = beats;
   }
 
   // slides: the first N big words of the video, then (optionally) the first after a long pause
@@ -1239,9 +1493,10 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
   const steps: number[] = [];
   if (s.flipOnWords) {
     for (const seg of segs) {
-      if (!vibeySwapsEachWord(seg.effect, s)) steps.push(seg.start);
+      if (!vibeySwapsEachWord(seg.effect, s) || (s.lineHold && !VIBEY_WORD_EFFECTS.includes(seg.effect))) steps.push(seg.start);
       else for (const w of seg.words) steps.push(w.start);
       for (const st of seg.stutter ?? []) steps.push(st.t);
+      for (const b of seg.beats ?? []) steps.push(b.t);
     }
   } else {
     for (const seg of segs) steps.push(seg.start);
@@ -1249,7 +1504,7 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
   steps.sort((a, b) => a - b);
 
   const first = segs[0]?.start ?? 0;
-  const introEnd = s.intro && first >= VIBEY_INTRO_MIN_SEC ? first : 0;
+  const introEnd = s.intro && first >= (s.introAnim === 'zoomStar' ? 0.25 : VIBEY_INTRO_MIN_SEC) ? first : 0;
   return { segs, steps, introEnd };
 }
 
@@ -1535,6 +1790,7 @@ export const VIBEY_V1_FONT_LOADS: readonly string[] = [
   '700 48px "VibeyV1 Fade"',
   // Random words (natlusmd): Arial Narrow where the device has it, else the bundled look-alike
   '400 96px "Liberation Sans Narrow"',
+  '400 96px "VibeyV1 Serif"',
 ];
 
 /** Font loads for a style's chosen script face (an uploaded one included). */
@@ -2027,4 +2283,220 @@ export function vibeyCameraAt(
   }
   const zoom = 1 + (zWant - 1) * f;
   return { x: C.x + (tx - C.x) * f, y: C.y + (ty - C.y) * f, zoom, focus: f };
+}
+
+// ---- red / black reference effects (clip 1000032824, 720x405 inside a 720x1280 frame, 30 fps) --------------
+//
+// Measured frame by frame (sizes are fractions of the 405 px picture height H unless said otherwise):
+//  - Background 96 / 22 (red channel), text 23 on red and ~92 on black; a frame-to-frame flicker of
+//    the red (90..101). Intro: an upright regular five-point star (inner radius 0.38) on black, tip
+//    radius 55 px at the first frame, growing 1.1x, 1.4x, then ~1.3x a frame until it covers the
+//    frame in red at 0.37 s; the first word fades in at 0.47 s.
+//  - WORD-BY-WORD LINE: a small bold grotesk (Arial / Helvetica Bold look) centred at 0.53 H,
+//    ascender 0.08 H, words landing one by one (the first fading in over 0.1 s); "breaking" lands
+//    stretched ~7x tall for two frames, then snaps. A repeated line comes back in CAPS and two of its
+//    words flash for ONE frame as a giant condensed serif word on the other colour ("FIGHT", "MAN").
+//    The colours hold through the line. Short lines set bigger ("i see", ascender 0.23 H).
+//  - OUTLINE + FILLED: "DISHES" outline-only (stroke 0.009 H), cap 0.35 H, centred at 0.30 H; then
+//    "BREAKING" filled, cap 0.47 H under it, coming down with a vertical smear (2-3 frames); then a
+//    band across the middle (0.39..0.62 H, dark, thin red rules drawing in from the left in 2 frames)
+//    with the next word sliding in from the left, blurred, in 3 frames.
+//  - SCATTERED WORDS: "i'm / breaking / dishes / up / in / here" one at a time, each alone where it
+//    sits in the line laid across ~75 % of the width (centres 0.15 .. 0.80 W), colours swapping on
+//    every word.
+//  - BIG SERIF WORDS: heavy condensed serif capitals (Abril Fatface squeezed to ~55 %), cap 0.70 H,
+//    centred at 0.49 H, at most ~0.9 W wide; in by a blur + small zoom (0.8 -> 1, 4 frames, "ALL") or
+//    a vertical smear dropping from above (5 frames, "NIGHT"), colours swapping per word.
+//  - LEFT STACK: soft bold serif rows from the top left ("I ain't / gon / STOP"), words fading in
+//    (0.2 s), a later row rising in blurred, the last row in CAPS ~1.9x; the final word ("until") turned
+//    90° in a dark panel (the right 18 %) sliding in from the right with a smear (4 frames); at the
+//    end the panel sweeps across the whole frame (3 frames) into the next line.
+//  - LETTER STUTTER: a held word ("MAN") cuts to parts of itself ("A", "MA", "A", "AN") every ~0.3 s,
+//    re-centred, colours swapping each beat. Ends by fading to black over the last 1.7 s.
+
+/** Duration of the one-frame flash and the stretch-snap (s). */
+export const VIBEY_FLASH_SEC = 1 / 30;
+export const VIBEY_STRETCH_SEC = 2 / 30;
+
+/** Vertical stretch of a "stretch-snap" word dt s after it lands (1 = at rest). */
+export function vibeyStretchAt(dt: number): number {
+  if (dt < 0 || dt >= VIBEY_STRETCH_SEC) return 1;
+  // reference "breaking": about 12x tall about its middle, top at the frame's top edge
+  return dt < VIBEY_STRETCH_SEC / 2 ? 12 : 11;
+}
+
+/** Word fade-in (0..1) of the word-by-word line; the first word only (later words cut in). */
+export function vibeyWordsAlpha(dt: number, sec: number): number {
+  if (dt < 0) return 0;
+  if (sec <= 0 || dt >= sec) return 1;
+  return smoothstep(dt / sec);
+}
+
+export interface VibeySerifPose {
+  /** Offset (fraction of the frame height) and scale. */
+  dy: number;
+  scale: number;
+  /** Gaussian blur as a fraction of the cap height. */
+  blur: number;
+  /** Vertical smear: the word is drawn from dy to dy + smear (fraction of the frame height). */
+  smear: number;
+}
+
+/**
+ * Big serif word entry `dt` s after it lands. blur: from 0.8x and blurred to sharp (ALL: 0.78, 0.95,
+ * 1.02, 1 with blur 6, 5, 3, 0 px at a 282 px cap); smear: dropping from about one frame height
+ * above, the motion smeared over the last frame (NIGHT: top third smeared, then most of the word,
+ * then sharp by the 5th frame). Exactly at rest from `sec` on.
+ */
+export function vibeySerifEntry(kind: 'blur' | 'smear' | 'cut', dt: number, sec: number): VibeySerifPose {
+  const rest = { dy: 0, scale: 1, blur: 0, smear: 0 };
+  if (kind === 'cut' || dt < 0 || dt >= sec) return rest;
+  const u = clamp01(dt / Math.max(0.02, sec));
+  if (kind === 'blur') {
+    const e = 1 - Math.pow(1 - u, 2.2);
+    return { dy: 0, scale: 0.78 + 0.22 * e + 0.05 * Math.sin(Math.PI * e) * (1 - u), blur: 0.024 * Math.pow(1 - u, 1.3), smear: 0 };
+  }
+  // smear: the word comes down from 0.45 H above (bottom edge at 0.40 / 0.62 / 0.82 H on its first
+  // three frames, NIGHT) trailing a long streak up towards the top of the frame
+  const k = 1 - u;
+  return { dy: -0.45 * k * k, scale: 1, blur: 0, smear: 0.6 * Math.pow(k, 1.3) };
+}
+
+/** Banner (outline + filled): rule reveal 0..1 and the word's slide offset (fraction of W) at dt s. */
+export function vibeyBannerAt(dt: number): { rules: number; dx: number; smear: number } {
+  if (dt < 0) return { rules: 0, dx: -1, smear: 0 };
+  const r = clamp01(dt / (2 / 30));
+  const u = clamp01(dt / 0.09);
+  const pos = (x: number) => -0.45 * Math.pow(1 - clamp01(x), 2.6);
+  const prev = pos(u - 1 / 30 / 0.09);
+  return { rules: 1 - Math.pow(1 - r, 2), dx: u >= 1 ? 0 : pos(u), smear: u >= 1 ? 0 : Math.max(0, pos(u) - prev) };
+}
+
+/** Side panel slide (fraction of the panel width still off-screen) and smear, dt s after the word. */
+export function vibeyPanelAt(dt: number): { off: number; smear: number } {
+  if (dt < 0) return { off: 1, smear: 0 };
+  const pos = (x: number) => Math.pow(1 - clamp01(x / 0.13), 2.3);
+  return { off: pos(dt), smear: dt >= 0.13 ? 0 : Math.max(0, pos(dt - 1 / 30) - pos(dt)) };
+}
+
+/** The panel's sweep across the frame in the last 0.1 s of a left stack (0 = not yet, 1 = covers). */
+export const VIBEY_WIPE_SEC = 0.13;
+export function vibeyWipeAt(t: number, until: number): number {
+  const u = (t - (until - VIBEY_WIPE_SEC)) / VIBEY_WIPE_SEC;
+  return u <= 0 ? 0 : u >= 1 ? 1 : u * u;
+}
+
+/**
+ * Left stack rows: a 1-2 letter word joins the next ("I ain't"), the others one per row; at most
+ * `maxRows` rows (4, the reference; later words join the last rows). The renderer allows more rows
+ * when a long line would otherwise go below the readable minimum. The side-panel word is left out. Returns word indexes per
+ * row; the last row is the big CAPS row.
+ */
+export function vibeyLeftRows(words: string[], panel: boolean, maxRows = 4): number[][] {
+  const n = panel ? words.length - 1 : words.length;
+  const len = (w: string) => Array.from(w.replace(/[^\p{L}\p{N}']/gu, '')).length;
+  const rows: number[][] = [];
+  for (let i = 0; i < n; i++) {
+    const cur = rows[rows.length - 1];
+    if (cur && cur.length === 1 && len(words[cur[0]]) <= 2 && i < n - 1) cur.push(i);
+    else rows.push([i]);
+  }
+  while (rows.length > Math.max(2, maxRows)) {
+    // merge the shortest neighbouring pair (never into the last, big row)
+    let best = 0;
+    let bestW = Infinity;
+    for (let r = 0; r < rows.length - 2; r++) {
+      const w = [...rows[r], ...rows[r + 1]].reduce((a, i) => a + len(words[i]) + 1, 0);
+      if (w < bestW) {
+        bestW = w;
+        best = r;
+      }
+    }
+    rows.splice(best, 2, [...rows[best], ...rows[best + 1]]);
+  }
+  return rows;
+}
+
+/** Brightness kept by the ending fade at t (1 = none), over the last `sec` s of the video. */
+export function vibeyOutroAt(t: number, durationSec: number, sec: number): number {
+  if (sec <= 0 || durationSec <= 0) return 1;
+  const end = durationSec - 0.1;
+  return clamp01((end - t) / sec);
+}
+
+/** The stutter beat on screen at t (-1 = the whole word). */
+export function vibeyBeatAt(beats: VibeyBeat[] | undefined, t: number): number {
+  if (!beats) return -1;
+  let k = -1;
+  for (let i = 0; i < beats.length; i++) if (beats[i].t <= t + 1e-9) k = i;
+  return k;
+}
+
+// ---- presets (Effects picker) --------------------------------------------------------------------------------
+
+export interface VibeyPreset {
+  id: string;
+  label: string;
+  hint: string;
+  patch: Partial<VibeyV1Settings>;
+}
+
+/** Everything else of the reference look switched off, keeping the given effects on. */
+const onlyOn = (ids: VibeyEffect[]): string[] => VIBEY_EFFECTS.filter((e) => !ids.includes(e));
+
+export const VIBEY_PRESETS: VibeyPreset[] = [
+  { id: 'default', label: 'Full mix (default)', hint: 'Every effect, picked per line.', patch: {} },
+  { id: 'original', label: 'vibey original', hint: 'The first reference: espresso / greige, big, script, typed, stacks, fades.', patch: { fxOff: onlyOn([...VIBEY_ORIG_EFFECTS]) } },
+  {
+    id: 'red',
+    label: 'Red night (red / black video)',
+    hint: 'The red / black reference: star zoom, word-by-word lines, outline + filled serif, scattered words, left stack, held-word stutter, in turn.',
+    patch: {
+      combo: 'blood-black',
+      startLight: true,
+      lineHold: true,
+      introAnim: 'zoomStar',
+      introSymbols: ['star5sharp'],
+      introSec: 0.46,
+      flicker: 300,
+      fxOff: onlyOn([...VIBEY_RED_EFFECTS]),
+      director: 'custom',
+      order: ['words', 'redOutline', 'walk', 'serif', 'left', 'words', 'serif', 'words', 'words', 'words', 'redStutter'],
+      outroSec: 1.7,
+      maxWords: 8,
+    },
+  },
+  {
+    id: 'bold',
+    label: 'Big & bold',
+    hint: 'Only giant words: big, serif, script, slam, both outline looks and both stutters.',
+    patch: { fxOff: onlyOn(['big', 'serif', 'script', 'slam', 'outline', 'redOutline', 'stutter', 'redStutter']) },
+  },
+  {
+    id: 'lines',
+    label: 'Calm lines',
+    hint: 'Whole lines only: word-by-word, word build, typed, italic and fading rows, no colour swap per word.',
+    patch: { fxOff: onlyOn(['words', 'build', 'type', 'italic', 'fade']), lineHold: true, flicker: 30 },
+  },
+  { id: 'words', label: 'One word at a time', hint: 'Scattered, single, big and serif words, swapping colours on every word.', patch: { fxOff: onlyOn(['walk', 'scatter', 'single', 'big', 'serif']) } },
+];
+
+/** Settings kept when a preset or Reset is applied (what the user typed or uploaded). */
+const KEEP: Array<keyof VibeyV1Settings> = ['wmText', 'wmShow', 'wmSize', 'scriptFont', 'pins'];
+
+/** The settings with a preset applied: every effect setting back to the defaults, then the preset. */
+export function vibeyApplyPreset(cur: VibeyV1Settings, id: string): VibeyV1Settings {
+  const p = VIBEY_PRESETS.find((x) => x.id === id) ?? VIBEY_PRESETS[0];
+  const keep: Partial<VibeyV1Settings> = {};
+  for (const k of KEEP) (keep as Record<string, unknown>)[k] = cur[k];
+  return { ...VIBEY_V1_DEFAULTS, ...p.patch, ...keep, v: VIBEY_V1_VERSION };
+}
+
+/** Which preset the settings match exactly (effect-wise), or null. */
+export function vibeyPresetOf(cur: VibeyV1Settings): string | null {
+  for (const p of VIBEY_PRESETS) {
+    const want = vibeyApplyPreset(cur, p.id);
+    if (JSON.stringify(want) === JSON.stringify(cur)) return p.id;
+  }
+  return null;
 }

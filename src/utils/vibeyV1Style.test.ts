@@ -91,8 +91,11 @@ test('25+ colour combos, combo #1 is the reference, no near-duplicates', () => {
   for (const c of VIBEY_COMBOS) {
     for (const k of ['dark', 'light', 'textOnDark', 'textOnLight', 'scriptOnDark', 'scriptOnLight', 'ghostOnDark', 'ghostOnLight'] as const) assert.match(c[k], /^#[0-9A-F]{6}$/, `${c.id}.${k}`);
     // readable: text and script stand off their background
-    assert.ok(hexDeltaE(c.dark, c.textOnDark) > 40 && hexDeltaE(c.light, c.textOnLight) > 40, `${c.id} text contrast`);
-    assert.ok(hexDeltaE(c.dark, c.scriptOnDark) > 25 && hexDeltaE(c.light, c.scriptOnLight) > 25, `${c.id} script contrast`);
+    // the red reference (1000032824) is deliberately dim: text 92 on 22 and 23 on 96 (red channel)
+    const tf = c.id === 'blood-black' ? 18 : 40;
+    const sf = c.id === 'blood-black' ? 18 : 25;
+    assert.ok(hexDeltaE(c.dark, c.textOnDark) > tf && hexDeltaE(c.light, c.textOnLight) > tf, `${c.id} text contrast`);
+    assert.ok(hexDeltaE(c.dark, c.scriptOnDark) > sf && hexDeltaE(c.light, c.scriptOnLight) > sf, `${c.id} script contrast`);
   }
   for (let i = 0; i < VIBEY_COMBOS.length; i++) {
     for (let j = i + 1; j < VIBEY_COMBOS.length; j++) {
@@ -170,6 +173,20 @@ test('effects vary like the reference: big words for short punchy lines, never t
   assert.notDeepEqual(other.segs.map((g) => g.effect), plan.segs.map((g) => g.effect));
   assert.equal(vibeyPickEffect(S({ only: 'stack' }), 0, 5, 0.3, null, null), 'stack');
 });
+
+test('the red-pass effects join the default mix (they count as 2nd-video effects for the slider)', () => {
+  const lines: LyricLine[] = [];
+  for (let i = 0; i < 60; i++) {
+    const n = 1 + (i * 7) % 8;
+    const words = Array.from({ length: n }, (_, k) => `w${k}`).join(' ');
+    lines.push(timed(words, Array.from({ length: n }, (_, k) => i * 4 + k * 0.3), i * 4 + n * 0.3 + 0.2));
+  }
+  const red = ['words', 'walk', 'serif', 'redOutline', 'left', 'redStutter'];
+  const used = new Set(buildVibeyPlan(lines, S({ refMix: 100 }), 300).segs.map((g) => g.effect));
+  assert.ok(red.filter((e) => used.has(e as VibeyEffect)).length >= 3, [...used].join(','));
+  assert.ok(buildVibeyPlan(lines, S({ refMix: 0 }), 300).segs.every((g) => !red.includes(g.effect)));
+});
+
 
 test('the first four big words slide in from left, top, right, bottom', () => {
   const plan = buildVibeyPlan(REF, S({ only: 'big', scriptInBig: 0 }), 23);
