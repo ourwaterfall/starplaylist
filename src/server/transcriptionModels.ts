@@ -190,7 +190,7 @@ export async function transcribeOpenAiWhisper(
           if (prompt) form.append('prompt', prompt);
           const lang = shortLang(input.language);
           if (lang) form.append('language', lang);
-          const resp = await f(api.url, { method: 'POST', headers: { Authorization: `Bearer ${input.apiKey}` }, body: form, signal });
+          const resp = await f(api.url, { method: 'POST', headers: input.apiKey ? { Authorization: `Bearer ${input.apiKey}` } : {}, body: form, signal });
           if (resp.status === 429 && attempt < 2) {
             const ra = Number(resp.headers.get('retry-after')) || 3;
             await new Promise((r) => setTimeout(r, Math.min(15, ra) * 1000));
@@ -333,4 +333,124 @@ export async function transcribeWhisperx(input: TranscribeInput & { apiKey: stri
       throw err;
     }
   });
+}
+
+/* ------------------------- Free extra listeners (2026-12-23, not Gemini) ------------------------- */
+
+const cleanWord = (t: unknown) => String(t ?? '').replace(/\s+/g, ' ').trim();
+const asTranscript = (tag: string, words: Array<{ text: string; start: number; end: number; confidence?: number }>, language?: string): ModelTranscript => {
+  const ws = words.filter((w) => w.text && Number.isFinite(w.start) && Number.isFinite(w.end)).map((w) => ({ ...w, end: Math.max(w.end, w.start + 0.05) }));
+  return { model: tag, text: ws.map((w) => w.text).join(' '), words: ws, segments: [], language };
+};
+
+/** OVH AI Endpoints Whisper large-v3: free, no key (anonymous, about 2 requests a minute per IP). */
+export async function transcribeOvhWhisper(input: TranscribeInput & { apiKey?: string }): Promise<ModelTranscript> {
+  return transcribeOpenAiWhisper(
+    { ...input, apiKey: input.apiKey || '' },
+    { url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/audio/transcriptions', model: 'whisper-large-v3', label: 'OVH Whisper', tag: 'ovh-whisper' }
+  );
+}
+
+/** Deepgram Nova-3 (free $200 credit, no card): word timestamps, song words as key terms. */
+export async function transcribeDeepgram(input: TranscribeInput & { apiKey: string }): Promise<ModelTranscript> {
+  const f = input.fetchFn || fetch;
+  const q = new URLSearchParams({ model: 'nova-3', smart_format: 'true', punctuate: 'true' });
+  const lang = shortLang(input.language);
+  if (lang) q.set('language', lang);
+  else q.set('detect_language', 'true');
+  for (const t of buildCustomVocabulary({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics }, 40)) if (/^[\p{L}\p{N}' -]{2,40}$/u.test(t)) q.append('keyterm', t);
+  const json = (await withTimeout(
+    async (signal) => {
+      const resp = await f(`https://api.deepgram.com/v1/listen?${q.toString()}`, {
+        method: 'POST',
+        headers: { Authorization: `Token ${input.apiKey}`, 'Content-Type': input.mimeType || 'audio/wav' },
+        body: new Uint8Array(input.audio),
+        signal,
+      });
+      if (!resp.ok) throw await readError(resp, 'Deepgram');
+      return resp.json();
+    },
+    120_000,
+    'Deepgram',
+    input.signal
+  )) as { results?: { channels?: Array<{ detected_language?: string; alternatives?: Array<{ words?: Array<{ word?: string; punctuated_word?: string; start?: number; end?: number; confidence?: number }> }> }> } };
+  const ch = json.results?.channels?.[0];
+  const words = (ch?.alternatives?.[0]?.words || []).map((w) => ({ text: cleanWord(w.punctuated_word || w.word), start: Number(w.start), end: Number(w.end), confidence: w.confidence }));
+  const t = asTranscript('deepgram', words, ch?.detected_language);
+  if (!t.words.length) throw new Error('Deepgram returned no words.');
+  return t;
+}
+
+/** ElevenLabs Scribe (free monthly allowance): word timestamps, strong on sung vocals. */
+export async function transcribeElevenLabs(input: TranscribeInput & { apiKey: string }): Promise<ModelTranscript> {
+  const f = input.fetchFn || fetch;
+  const run = async (model: string) =>
+    withTimeout(
+      async (signal) => {
+        const form = new FormData();
+        form.append('model_id', model);
+        form.append('file', new Blob([new Uint8Array(input.audio)], { type: input.mimeType || 'audio/wav' }), input.fileName || 'audio.wav');
+        form.append('timestamps_granularity', 'word');
+        form.append('tag_audio_events', 'false');
+        const lang = shortLang(input.language);
+        if (lang) form.append('language_code', lang);
+        const resp = await f('https://api.elevenlabs.io/v1/speech-to-text', { method: 'POST', headers: { 'xi-api-key': input.apiKey }, body: form, signal });
+        if (!resp.ok) throw await readError(resp, 'ElevenLabs Scribe');
+        return resp.json();
+      },
+      150_000,
+      'ElevenLabs Scribe',
+      input.signal
+    );
+  let json: { language_code?: string; words?: Array<{ text?: string; start?: number; end?: number; type?: string; logprob?: number }> };
+  try {
+    json = (await run('scribe_v2')) as typeof json;
+  } catch (err) {
+    if ((err as { status?: number }).status === 400 || (err as { status?: number }).status === 422) json = (await run('scribe_v1')) as typeof json;
+    else throw err;
+  }
+  const words = (json.words || []).filter((w) => (w.type || 'word') === 'word').map((w) => ({ text: cleanWord(w.text), start: Number(w.start), end: Number(w.end) }));
+  const t = asTranscript('elevenlabs-scribe', words, json.language_code);
+  if (!t.words.length) throw new Error('ElevenLabs Scribe returned no words.');
+  return t;
+}
+
+/** AssemblyAI (free $50 credit, no card): upload, start, poll; word timestamps in ms. */
+export async function transcribeAssemblyAi(input: TranscribeInput & { apiKey: string; pollMs?: number }): Promise<ModelTranscript> {
+  const f = input.fetchFn || fetch;
+  const base = 'https://api.assemblyai.com/v2';
+  return withTimeout(
+    async (signal) => {
+      const up = await f(`${base}/upload`, { method: 'POST', headers: { authorization: input.apiKey, 'Content-Type': 'application/octet-stream' }, body: new Uint8Array(input.audio), signal });
+      if (!up.ok) throw await readError(up, 'AssemblyAI upload');
+      const { upload_url } = (await up.json()) as { upload_url?: string };
+      if (!upload_url) throw new Error('AssemblyAI did not accept the audio.');
+      const lang = shortLang(input.language);
+      const vocab = buildCustomVocabulary({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics }, 100).filter((t) => t.length <= 6 * 8);
+      const start = await f(`${base}/transcript`, {
+        method: 'POST',
+        headers: { authorization: input.apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audio_url: upload_url, punctuate: true, format_text: true, ...(lang ? { language_code: lang } : { language_detection: true }), ...(vocab.length ? { word_boost: vocab.slice(0, 100) } : {}) }),
+        signal,
+      });
+      if (!start.ok) throw await readError(start, 'AssemblyAI');
+      const { id } = (await start.json()) as { id?: string };
+      if (!id) throw new Error('AssemblyAI did not start the transcript.');
+      for (;;) {
+        await new Promise((r) => setTimeout(r, input.pollMs ?? 2500));
+        const r = await f(`${base}/transcript/${id}`, { headers: { authorization: input.apiKey }, signal });
+        if (!r.ok) throw await readError(r, 'AssemblyAI');
+        const j = (await r.json()) as { status?: string; error?: string; language_code?: string; words?: Array<{ text?: string; start?: number; end?: number; confidence?: number }> };
+        if (j.status === 'error') throw new Error(`AssemblyAI: ${String(j.error || 'failed').slice(0, 200)}`);
+        if (j.status === 'completed') {
+          const t = asTranscript('assemblyai', (j.words || []).map((w) => ({ text: cleanWord(w.text), start: Number(w.start) / 1000, end: Number(w.end) / 1000, confidence: w.confidence })), j.language_code);
+          if (!t.words.length) throw new Error('AssemblyAI returned no words.');
+          return t;
+        }
+      }
+    },
+    180_000,
+    'AssemblyAI',
+    input.signal
+  );
 }

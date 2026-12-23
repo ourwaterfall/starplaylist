@@ -243,5 +243,7 @@ export async function consumeTranscriptionStreamResponse(
     throw new NonSseFallbackError('No SSE events were received from the transcription stream.');
   }
 
-  throw new Error('The AI stream ended without returning synced lyrics. Please try again.');
+  // the stream closed before its result (a proxy cut it, or the server stopped): the caller
+  // falls back to the one-shot request, then to the free listeners (2026-12-23)
+  throw new NonSseFallbackError('The AI stream ended without returning synced lyrics.');
 }

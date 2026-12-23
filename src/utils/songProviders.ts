@@ -35,7 +35,7 @@ export const AUTO_IDENTIFY_ORDER: ProviderId[] = ['shazam', 'genius', 'lrclib', 
 /** Auto order for the song's actual lyrics (synced LRCLIB first). */
 export const AUTO_LYRICS_ORDER: ProviderId[] = ['lrclib', 'genius', 'shazam', 'gemini'];
 
-export type TranscriptionModelId = 'gemini' | 'gemini-transcribe-1' | 'groq-whisper' | 'openrouter-whisper' | 'whisperx' | 'local-whisper';
+export type TranscriptionModelId = 'gemini' | 'gemini-transcribe-1' | 'groq-whisper' | 'openrouter-whisper' | 'whisperx' | 'local-whisper' | 'deepgram' | 'assemblyai' | 'elevenlabs-scribe' | 'ovh-whisper';
 
 export interface TranscriptionModelInfo {
   id: TranscriptionModelId;
@@ -45,7 +45,7 @@ export interface TranscriptionModelInfo {
   needsKey: ApiKeyProvider | null;
 }
 
-export type ApiKeyProvider = 'groq' | 'replicate' | 'genius' | 'openrouter' | 'sambanova';
+export type ApiKeyProvider = 'groq' | 'replicate' | 'genius' | 'openrouter' | 'sambanova' | 'deepgram' | 'assemblyai' | 'elevenlabs';
 
 export const API_KEY_ENV: Record<ApiKeyProvider, string> = {
   groq: 'GROQ_API_KEY',
@@ -53,6 +53,9 @@ export const API_KEY_ENV: Record<ApiKeyProvider, string> = {
   genius: 'GENIUS_ACCESS_TOKEN',
   openrouter: 'OPENROUTER_API_KEY',
   sambanova: 'SAMBANOVA_API_KEY',
+  deepgram: 'DEEPGRAM_API_KEY',
+  assemblyai: 'ASSEMBLYAI_API_KEY',
+  elevenlabs: 'ELEVENLABS_API_KEY',
 };
 
 export const TRANSCRIPTION_MODELS: TranscriptionModelInfo[] = [
@@ -60,6 +63,10 @@ export const TRANSCRIPTION_MODELS: TranscriptionModelInfo[] = [
   { id: 'gemini-transcribe-1', label: 'Gemini Transcribe 1', detail: 'Verbatim, word timestamps, song words as vocabulary', needsKey: null },
   { id: 'groq-whisper', label: 'Groq Whisper large-v3', detail: 'Whisper with word + segment timestamps (needs GROQ_API_KEY)', needsKey: 'groq' },
   { id: 'openrouter-whisper', label: 'OpenRouter Whisper large-v3', detail: 'Whisper with word timestamps through OpenRouter (needs OPENROUTER_API_KEY)', needsKey: 'openrouter' },
+  { id: 'elevenlabs-scribe', label: 'ElevenLabs Scribe (free monthly)', detail: 'Very strong on sung vocals, word timestamps (needs ELEVENLABS_API_KEY; free plan, no card)', needsKey: 'elevenlabs' },
+  { id: 'deepgram', label: 'Deepgram Nova-3 (free $200 credit)', detail: 'Word timestamps, song words as key terms (needs DEEPGRAM_API_KEY; no card)', needsKey: 'deepgram' },
+  { id: 'assemblyai', label: 'AssemblyAI (free $50 credit)', detail: 'Word timestamps, word boost from the song (needs ASSEMBLYAI_API_KEY; no card)', needsKey: 'assemblyai' },
+  { id: 'ovh-whisper', label: 'OVH Whisper large-v3 (free, no key)', detail: 'Free Whisper with word timestamps, no sign-up; slow limit of about 2 requests a minute', needsKey: null },
   { id: 'local-whisper', label: 'On-device Whisper (free, no limits)', detail: 'Runs on this phone / computer: no key, no quota (first use downloads the model, ~80 MB)', needsKey: null },
   { id: 'whisperx', label: 'WhisperX (large-v3 + alignment)', detail: 'Forced-aligned word timestamps on Replicate (needs REPLICATE_API_TOKEN)', needsKey: 'replicate' },
 ];
@@ -529,4 +536,4 @@ export const PIPELINE_STAGES = [
  * When the default Gemini transcription fails (quota, rate limit, outage) the server tries these
  * in turn, each only when its key is set (2026-12-23: "make sure it always works").
  */
-export const TRANSCRIPTION_FALLBACKS: TranscriptionModelId[] = ['groq-whisper', 'openrouter-whisper'];
+export const TRANSCRIPTION_FALLBACKS: TranscriptionModelId[] = ['groq-whisper', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'ovh-whisper'];

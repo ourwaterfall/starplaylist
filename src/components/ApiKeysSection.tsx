@@ -5,6 +5,9 @@ import type { ApiKeyProvider } from '../utils/songProviders';
 const KEYS: Array<{ id: ApiKeyProvider; label: string; env: string; help: string; link: string }> = [
   { id: 'groq', label: 'Groq', env: 'GROQ_API_KEY', help: 'Turns on the Groq Whisper large-v3 transcription model.', link: 'https://console.groq.com/keys' },
   { id: 'openrouter', label: 'OpenRouter', env: 'OPENROUTER_API_KEY', help: 'Turns on OpenRouter Whisper large-v3, also the backup when Gemini is out of quota.', link: 'https://openrouter.ai/settings/keys' },
+  { id: 'elevenlabs', label: 'ElevenLabs (free)', env: 'ELEVENLABS_API_KEY', help: 'Turns on ElevenLabs Scribe, very strong on sung vocals (free plan, about 30 min a month).', link: 'https://elevenlabs.io/app/settings/api-keys' },
+  { id: 'deepgram', label: 'Deepgram (free $200)', env: 'DEEPGRAM_API_KEY', help: 'Turns on Deepgram Nova-3 (free $200 credit, no card).', link: 'https://console.deepgram.com/' },
+  { id: 'assemblyai', label: 'AssemblyAI (free $50)', env: 'ASSEMBLYAI_API_KEY', help: 'Turns on AssemblyAI (free $50 credit, no card).', link: 'https://www.assemblyai.com/app/api-keys' },
   { id: 'sambanova', label: 'SambaNova', env: 'SAMBANOVA_API_KEY', help: 'Saved for SambaNova models (SambaNova no longer offers speech-to-text, so it does not make lyrics).', link: 'https://cloud.sambanova.ai/apis' },
   { id: 'replicate', label: 'Replicate', env: 'REPLICATE_API_TOKEN', help: 'Turns on WhisperX (large-v3 + forced alignment).', link: 'https://replicate.com/account/api-tokens' },
   { id: 'genius', label: 'Genius (optional)', env: 'GENIUS_ACCESS_TOKEN', help: 'Adds the official Genius API and annotations. Genius works without it.', link: 'https://genius.com/api-clients' },

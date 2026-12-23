@@ -89,7 +89,7 @@ import {
   shazamRecognize,
 } from './src/server/songProviders.ts';
 import { createApiKeyRoutes, createApiKeyStore } from './src/server/apiKeys.ts';
-import { transcribeGeminiTranscribe1, transcribeGroqWhisper, transcribeOpenRouterWhisper, transcribeWhisperx } from './src/server/transcriptionModels.ts';
+import { transcribeAssemblyAi, transcribeDeepgram, transcribeElevenLabs, transcribeGeminiTranscribe1, transcribeGroqWhisper, transcribeOpenRouterWhisper, transcribeOvhWhisper, transcribeWhisperx } from './src/server/transcriptionModels.ts';
 
 dotenv.config();
 
@@ -1329,7 +1329,7 @@ async function runPickedTranscription(params: {
 }): Promise<{ parsed: ReturnType<typeof transcriptToParsed>; transcript: ModelTranscript } | { error: string } | null> {
   const info = TRANSCRIPTION_MODELS.find((m) => m.id === params.model);
   if (!info || info.id === 'gemini' || info.id === 'local-whisper') return null;
-  const key = info.needsKey ? await apiKeyStore.resolve(info.needsKey, params.uid) : process.env.GEMINI_API_KEY;
+  const key = info.needsKey ? await apiKeyStore.resolve(info.needsKey, params.uid) : info.id === 'ovh-whisper' ? 'anonymous' : process.env.GEMINI_API_KEY;
   if (!key) return { error: `${info.label} needs ${info.needsKey ? API_KEY_ENV[info.needsKey] : 'a key'} — using the default Gemini transcription instead.` };
   const common = {
     audio: params.audio,
@@ -1350,7 +1350,15 @@ async function runPickedTranscription(params: {
           ? await transcribeGroqWhisper(common)
           : info.id === 'openrouter-whisper'
             ? await transcribeOpenRouterWhisper(common)
-            : await transcribeWhisperx(common);
+            : info.id === 'deepgram'
+              ? await transcribeDeepgram(common)
+              : info.id === 'assemblyai'
+                ? await transcribeAssemblyAi(common)
+                : info.id === 'elevenlabs-scribe'
+                  ? await transcribeElevenLabs(common)
+                  : info.id === 'ovh-whisper'
+                    ? await transcribeOvhWhisper({ ...common, apiKey: '' })
+                    : await transcribeWhisperx(common);
     const parsed = transcriptToParsed(transcript, { officialLyrics: params.officialLyrics, title: params.title, artist: params.artist });
     if (parsed.lines.length === 0) return { error: `${info.label} heard no sung words — using the default Gemini transcription instead.` };
     return { parsed, transcript };
@@ -3506,7 +3514,7 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
         .map((l) => l.replace(/\[[^\]]*\]/g, '').trim())
         .filter(Boolean)
         .join('\n');
-    for (const model of ['groq-whisper', 'whisperx', 'gemini-transcribe-1'] as const) {
+    for (const model of ['groq-whisper', 'whisperx', 'gemini-transcribe-1', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'ovh-whisper'] as const) {
       // Whisper: the official lyrics as its prompt / vocabulary when found, else none; Gemini reads
       // the current lines as a text hint (it does not copy them the way a Whisper prompt does)
       const prompt = model === 'gemini-transcribe-1' ? refPlain || officialLyrics : refPlain;
@@ -3571,7 +3579,7 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
     const artist = String(req.body.artistHint || '').trim().slice(0, 160);
     const officialLyrics = String(req.body.officialLyrics || '').slice(0, 20000);
     const language = String(req.body.language || '').slice(0, 20);
-    const models = ['gemini-transcribe-1', 'groq-whisper', 'openrouter-whisper', 'whisperx'] as const;
+    const models = ['gemini-transcribe-1', 'groq-whisper', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'whisperx', 'ovh-whisper'] as const;
     const results: Array<{ source: string; lines: unknown[] }> = [];
     const skipped: Array<{ source: string; reason: string }> = [];
     // the lyrics already in the project for this stretch (times relative to it): the agent pass

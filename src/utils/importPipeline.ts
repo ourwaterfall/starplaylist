@@ -672,6 +672,39 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       if (!streamLrclib && env.lrclib) streamLrclib = env.lrclib;
       chunkOutputs.push({ chunk, lines: (env.result.lines || []) as RawAlignedLine[] });
     }
+    if (!chunkOutputs.length && !controller.signal.aborted) {
+      // Last resort (2026-12-23): the Gemini sync gave nothing back, so the free listeners
+      // (Groq / ElevenLabs / Deepgram / AssemblyAI / OVH Whisper, the lyric agent, on-device
+      // Whisper) hear the whole song and their words become the lyrics.
+      try {
+        setStageLabel('Gemini did not answer: the free models are listening to the whole song…');
+        const free = await withTimeout(
+          runAddMissingWords({
+            lines: [],
+            audioBuffer: extracted.audioBuffer,
+            durationSec: extracted.durationSec,
+            vocalPhrases: extracted.energyHints?.vocalPhrases,
+            fileName: selectedFile.name,
+            title: agentTitle,
+            artist: agentArtist,
+            language: languageHint.trim() || undefined,
+            mode: 'full',
+            retries: 1,
+            signal: controller.signal,
+            onStage: (label) => {
+              setStageLabel(`Free models: ${label.charAt(0).toLowerCase()}${label.slice(1)}`);
+              hooks.onAlive?.();
+            },
+          }),
+          STEP_LIMITS.fillMissingMs,
+          'Free models'
+        );
+        if (free.wordsAdded) chunkOutputs.push({ chunk: chunks[0], lines: free.lines.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words })) as RawAlignedLine[] });
+      } catch (err) {
+        if (controller.signal.aborted) return null;
+        console.warn('Free models backup failed:', err instanceof Error ? err.message : String(err));
+      }
+    }
     if (!chunkOutputs.length) {
       const first = partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
       throw first?.reason instanceof Error ? first.reason : new Error('The AI could not transcribe this song. Please try again.');
