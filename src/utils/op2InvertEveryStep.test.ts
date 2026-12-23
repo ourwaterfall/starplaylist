@@ -145,6 +145,8 @@ function frameParts(st: LyricStyleConfig, t: number, beats: number[] | null = BE
       if (e === 0 && f === 0) return;
       // the star: centred near the bottom middle; the corner symbols: near a corner; else text / watermark
       seg = Math.abs(e - W / 2) < W * 0.05 && f > H * 0.55 && Math.abs(a) === 1 ? 'star' : (e < W * 0.25 || e > W * 0.75) && (f < H * 0.2 || f > H * 0.8) ? 'deco' : 'text';
+      // v16: the star is drawn mirrored with an x-scale of -1 in its own transform (opApplyPose)
+      if (seg === 'star' && a === -1) starMirrored = true;
     },
     scale: (x: number) => {
       if (seg === 'star' && x === -1) starMirrored = true;

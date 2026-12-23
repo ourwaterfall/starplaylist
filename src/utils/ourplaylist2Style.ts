@@ -71,6 +71,7 @@
  *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
+import { opFlipPose, type OpFlipPose } from './opSymbolFlip';
 import { AUTO_INVERT_MODES, SMART_BEATS_PER_INVERT, SMART_BEAT_OFFSET_MS, smartBeatFlips, sungWindows, type AutoInvertMode } from './smartInvert';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
@@ -2177,4 +2178,19 @@ export function op2MirrorCount(plan: Op2Plan, t: number): number {
 /** Is the spinning symbol mirrored at `t` (an odd number of reveal steps so far, 'Mirror symbol on each step')? */
 export function op2Mirrored(plan: Op2Plan, t: number, on: boolean): boolean {
   return on && op2MirrorCount(plan, t) % 2 === 1;
+}
+
+/**
+ * When the symbols (the spinning star and the corner symbols) mirror, 'Mirror symbols on each
+ * step': every reveal step (word, syllable, word-finisher step, big word, stretch frame) and, in
+ * Every step / Smart, every colour invert (Smart's beat inverts in the gaps too). Empty when off.
+ */
+export function op2SymbolFlipTimes(plan: Op2Plan, on: boolean): readonly number[] {
+  return on ? plan.mirrors ?? [] : [];
+}
+
+/** The spinning star's pose at `t` after the step flips in `times` (screen angle + flip count). */
+export function op2StarPose(times: readonly number[], t: number, s: Pick<Ourplaylist2Settings, 'symbolSpin' | 'symbolRotate' | 'symbolShape' | 'symbolPoints'>): OpFlipPose {
+  const phi0 = (x: number) => op2StarAngle(x, s.symbolSpin) + (s.symbolRotate * Math.PI) / 180;
+  return opFlipPose(times, t, phi0, s.symbolShape, s.symbolPoints);
 }

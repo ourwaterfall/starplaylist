@@ -363,7 +363,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           </div>
           <p className={panelHint}>{SYMBOL_THICKNESS_HINT}</p>
           <SpinSlider label="Spin" value={s.symbolSpin} onChange={(v) => set({ symbolSpin: v })} hint="Right = clockwise, left = the other way; the middle of the track is very slow, ⏸ stops it." />
-          <PToggle label="Mirror symbol on each step" checked={s.mirrorOnSteps} onChange={(v) => set({ mirrorOnSteps: v })} />
+          <PToggle label="Mirror symbols on each step" checked={s.mirrorOnSteps} onChange={(v) => set({ mirrorOnSteps: v })} hint="The bottom star and the corner symbols flip on every word, syllable and word-finisher step (and on every beat invert in Smart); symmetric stars jump half a point so the flip always shows." />
           <PSeg<OpColorMode>
             label="Bottom symbol colour"
             value={s.symbolColorMode}
