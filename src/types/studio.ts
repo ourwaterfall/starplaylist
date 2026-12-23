@@ -128,6 +128,12 @@ export interface LyricWord {
    */
   layoutText?: string;
   /**
+   * Display only (never saved): when each step of a word finisher ("per-", "perfect-", "perfection")
+   * starts, exactly the times the shown text changes. Auto invert counts these, so the colours (and
+   * the symbol) flip on the same frame as the text.
+   */
+  finisherSteps?: readonly number[];
+  /**
    * Display only (never saved): the word's sung end when the display hold (displayHold.ts) keeps it
    * on screen longer; syllable typing and syllable splits follow the sung time, not the hold.
    */
