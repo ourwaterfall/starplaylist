@@ -44,6 +44,11 @@ import {
   op2EndFade,
   op2Dip,
   op2StrobeSwapped,
+  op2ScriptShows,
+  op2FlipCount,
+  op2ScriptColor,
+  OP2_SCRIPT_STACK,
+  OP2_STROBE_PREVIEW_FPS,
   op2DipColor,
   op2DipFactors,
   op2Hash,
@@ -88,6 +93,8 @@ export interface Ourplaylist2FrameInput {
   exporting?: boolean;
   /** Beat times of the song (Smart auto invert); null = the fixed fallback grid. */
   beats?: number[] | null;
+  /** Export frame rate: the strobe runs on its whole frames (undefined = the preview's 30 fps grid). */
+  fps?: number;
 }
 
 /**
@@ -284,7 +291,7 @@ function drawTextLayer(
     const sp = op2ShadowCache.get(sk, () =>
       buildShadowSprite({ left: box.x0, top: box.top, right: box.x1, bottom: box.bottom }, shadow.r, (c, ox, oy) => paint(c as Target, ox, oy), { absolute: true })
     );
-    if (sp) drawShadowSprite(ctx, sp, shadow.r.alpha);
+    if (sp) drawShadowSprite(ctx, sp, shadow.r.alpha * ctx.globalAlpha);
   }
   const pad = 4;
   const bx = Math.max(0, Math.floor(box.x0 - pad));
@@ -348,7 +355,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const k = u / 720;
   // v10: exactly two colours that invert - light text on the dark screens, dark text on the light
   // ones. A swap-mode strobe flash inverts them; the flicker (off by default) only dims them.
-  const swapped = s.blackOn && op2StrobeSwapped(plan, t, s);
+  const strobeFps = input.fps ?? OP2_STROBE_PREVIEW_FPS;
+  const swapped = s.blackOn && op2StrobeSwapped(plan, t, s, strobeFps);
   const tone = op2ToneAt(plan, t, s.startDark, swapped);
   const dipF = op2DipFactors(op2Dip(t, s.flicker));
   const toned = op2ToneColors(col, tone);
@@ -366,7 +374,9 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const line = op2LineAt(plan, t);
   const { avoid, decoIdx } = decoState(ctx, W, H, u, plan, s, style, t);
   if (line) {
-    drawLine(ctx, W, H, u, k, t, line, s, style, ink);
+    // v16 Script overlay colour: the text colour, or the own colour (inverting only with 'Follow invert')
+    const inverted = (op2FlipCount(plan.flips, t) % 2 === 1) !== swapped;
+    drawLine(ctx, W, H, u, k, t, line, s, style, ink, op2ScriptColor(s, ink, inverted));
     drawWatermarks(ctx, W, H, u, t, plan, line, s, style, ink, bg);
   }
 
@@ -380,7 +390,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
 
   // dim-mode strobe (bursts on new lines / big words, or continuous): flashing dark over everything
   // (swap mode inverted the two colours above instead)
-  const black = s.blackMode === 'dim' ? op2BlackAlpha(plan, t, s) : 0;
+  const black = s.blackMode === 'dim' ? op2BlackAlpha(plan, t, s, strobeFps) : 0;
   if (black > 0.003) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = black;
@@ -459,7 +469,8 @@ function drawLine(
   line: Op2Line,
   s: Ourplaylist2Settings,
   style: LyricStyleConfig,
-  ink: string
+  ink: string,
+  scriptCol: string = ink
 ): void {
   const vis = op2Visible(line, t);
   if (!vis.text) return;
@@ -469,8 +480,96 @@ function drawLine(
   // stretched for a couple of frames, scaled about its centre and the line's cap middle
   const st = line.big && !s.stretchBig ? { sx: 1, sy: 1 } : op2StretchAt(s, line.start, t);
   const stretching = st.sx !== 1 || st.sy !== 1;
-  const maxW = W * OP2_MAX_W;
   if (line.big) {
+    // v16 Script overlay: the block word drops to 'Background word opacity', the script goes on top
+    const script = op2ScriptShows(s, line.bigLine ?? -1, vis.word, line.words.length);
+    if (!script) {
+      drawBigWord(ctx, W, H, u, k, t, line, s, style, ink, vis, st, stretching, shadowFor);
+      return;
+    }
+    ctx.save();
+    ctx.globalAlpha *= s.scriptBgOpacity / 100;
+    const g = drawBigWord(ctx, W, H, u, k, t, line, s, style, ink, vis, st, stretching, shadowFor);
+    ctx.restore();
+    if (g) drawScript(ctx, W, g, s, style, vis.part, scriptCol, stretching && vis.word === 0 ? st : null);
+    return;
+  }
+  drawNormalLine(ctx, W, H, u, k, t, line, s, style, ink, vis, st, stretching, shadowFor);
+}
+
+type Op2Vis = ReturnType<typeof op2Visible>;
+type ShadowFor = (key: string) => { r: ResolvedTextShadow; key: string } | null;
+
+/** v16 Script overlay: the word (as far as it is sung) in Italianno, centred over the block word. */
+function drawScript(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  g: { baseline: number; cap: number },
+  s: Ourplaylist2Settings,
+  style: LyricStyleConfig,
+  part: string,
+  color: string,
+  st: { sx: number; sy: number } | null
+): void {
+  const text = shown(part, 'none', style);
+  if (!text) return;
+  const geo = op2ScriptGeom(ctx, W, g, s, text);
+  ctx.save();
+  const cy = g.baseline - g.cap / 2;
+  if (st) {
+    // the first-word stretch (big words with "Also on big words"): the same scale, same centre
+    ctx.translate(W / 2, cy);
+    ctx.scale(st.sx, st.sy);
+    ctx.translate(-W / 2, -cy);
+  }
+  ctx.translate(geo.cx, geo.cy);
+  if (s.scriptRotate) ctx.rotate((s.scriptRotate * Math.PI) / 180);
+  ctx.font = geo.font;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(text, 0, geo.baselineDy);
+  ctx.restore();
+}
+
+/** Script size and place: centred on the block word's cap middle (+ the nudge), never wider than the frame. */
+export function op2ScriptGeom(ctx: CanvasRenderingContext2D, W: number, g: { baseline: number; cap: number }, s: Ourplaylist2Settings, text: string) {
+  // Italianno's x-height is ~0.24 em and its capitals ~0.5 em: 1.25 caps of the block word keeps the
+  // script as tall as the block word's middle, like a signature across it
+  let px = g.cap * 1.25 * (s.scriptSize / 100);
+  const fontAt = (p: number) => `400 ${p.toFixed(2)}px ${OP2_SCRIPT_STACK}`;
+  const w = measure(ctx, fontAt(px), text);
+  const maxW = W * 0.94;
+  if (w > maxW) px *= maxW / w;
+  return {
+    font: fontAt(px),
+    px,
+    cx: W / 2 + (s.scriptOffsetX / 100) * g.cap,
+    cy: g.baseline - g.cap / 2 + (s.scriptOffsetY / 100) * g.cap,
+    // the script's visual middle (between x-height and baseline, ~0.15 em up) on the centre point
+    baselineDy: px * 0.15,
+  };
+}
+
+/** The big word (block letters), as before v16. Returns its baseline and cap height. */
+function drawBigWord(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  u: number,
+  k: number,
+  t: number,
+  line: Op2Line,
+  s: Ourplaylist2Settings,
+  style: LyricStyleConfig,
+  ink: string,
+  vis: Op2Vis,
+  st: { sx: number; sy: number },
+  stretching: boolean,
+  shadowFor: ShadowFor
+): { baseline: number; cap: number } | null {
+  const maxW = W * OP2_MAX_W;
+  {
     const mode = s.bigCaps ? 'upper' : s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
     const rawWord = line.words[vis.word] ?? vis.text;
     const full = shown(rawWord, mode, style);
@@ -510,7 +609,7 @@ function drawLine(
           target.save();
           target.setTransform(sq, 0, 0, 1, x + ox, baseline + oy);
           if (s.fillUnfilled === 'dim') {
-            target.globalAlpha = 0.3;
+            target.globalAlpha *= 0.3;
             target.fillStyle = ink;
             target.fillText(full, 0, 0);
           } else {
@@ -537,7 +636,7 @@ function drawLine(
           target.restore();
         }
       }, shadowFor(['fill', full, font, x.toFixed(1), baseline.toFixed(1), toW.toFixed(1), s.fillUnfilled].join('|')));
-      return;
+      return { baseline, cap };
     }
     const pw = measure(ctx, font, part) * sq;
     const x = W / 2 - pw / 2;
@@ -549,8 +648,28 @@ function drawLine(
       stretching && vis.word === 0 ? paintStretched([{ text: part, x }], font, sq, baseline, ink, baseline - cap / 2, st) : paintRuns([{ text: part, x }], font, sq, baseline, ink),
       shadowFor(['big', part, font, x.toFixed(1), baseline.toFixed(1), vis.word === 0 ? `${st.sx.toFixed(3)},${st.sy.toFixed(3)}` : ''].join('|'))
     );
-    return;
+    return { baseline, cap };
   }
+}
+
+/** A normal line (words so far, centred). */
+function drawNormalLine(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  u: number,
+  k: number,
+  t: number,
+  line: Op2Line,
+  s: Ourplaylist2Settings,
+  style: LyricStyleConfig,
+  ink: string,
+  vis: Op2Vis,
+  st: { sx: number; sy: number },
+  stretching: boolean,
+  shadowFor: ShadowFor
+): void {
+  const maxW = W * OP2_MAX_W;
 
   // normal line: words so far, centred (re-centred as it grows), size fixed by the whole line
   const lf = lineFont(ctx, style, s);

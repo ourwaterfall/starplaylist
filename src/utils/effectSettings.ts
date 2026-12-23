@@ -390,7 +390,7 @@ const OURPLAYLIST2: Record<string, EffectSetting[]> = {
       ['both', 'Both'],
       ['continuous', 'Continuous'],
     ]),
-    sl('ourplaylist2.blackRate', 'Speed (max 2.5 a second)', 1, 2.5, '/s', 0.5, 1),
+    sl('ourplaylist2.blackRate', 'Speed (up to 15 a second; 12 at 24 fps)', 1, 15, '/s', 0.5, 1),
     when(pct('ourplaylist2.blackIntensity', 'Intensity', 0, 100), isNot('ourplaylist2.blackMode', 'swap')),
     when(sl('ourplaylist2.blackMs', 'Burst length', 40, 3000, 'ms', 10), isNot('ourplaylist2.blackWhere', 'continuous')),
   ],

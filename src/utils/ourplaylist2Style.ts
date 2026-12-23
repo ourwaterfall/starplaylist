@@ -263,16 +263,31 @@ export const OP2_BLACK_WHERE: readonly Op2BlackWhere[] = ['lines', 'big', 'both'
 export type Op2StrobeMode = 'swap' | 'dim';
 export const OP2_STROBE_MODES: readonly Op2StrobeMode[] = ['swap', 'dim'];
 /**
- * Strobe speed range, flashes per second (one flash = a swap and a swap back). v11: at most 2.5 a
- * second, under the photosensitive-epilepsy limit (WCAG 2.3.1 "three flashes"), leaving room for the
- * screen swaps (no strobe inversion within 1/3 s of one); it was up to 30 (10 by default), which
- * strobed the preview about 20 times a second.
+ * Strobe speed range, flashes per second (one flash = a swap and a swap back, or a dark and a light
+ * phase). v11 capped it at 2.5 (photosensitivity); v16 (2026-12-23, the user: "the strobe speed is
+ * too slow, make the max like 15/s") goes up to 15, drawn frame-exact (op2StrobePhase): at 30 fps 15 /
+ * s is 1 frame on, 1 frame off; at 24 fps the speed is capped at 12 / s (half the frame rate) so there
+ * is always at least one clear frame between two flashes. The default stays 2 / s.
  */
 export const OP2_STROBE_RATE_MIN = 1;
-export const OP2_STROBE_RATE_MAX = 2.5;
+export const OP2_STROBE_RATE_MAX = 15;
+/** Frame grid the preview's strobe is drawn on (the export uses its own frame rate). */
+export const OP2_STROBE_PREVIEW_FPS = 30;
 /** Strobe burst length range, ms. */
 export const OP2_STROBE_BURST_MIN = 40;
 export const OP2_STROBE_BURST_MAX = 3000;
+
+/** v16 Script overlay: which big-word lines get it (every one, every other one starting with the first, none). */
+export type Op2ScriptLines = 'all' | 'alternate' | 'none';
+export const OP2_SCRIPT_LINES: readonly Op2ScriptLines[] = ['all', 'alternate', 'none'];
+/** Which words of such a line: all of them, the first N, or the last N (N = scriptCount, 1-4). */
+export type Op2ScriptWords = 'all' | 'first' | 'last';
+export const OP2_SCRIPT_WORDS: readonly Op2ScriptWords[] = ['all', 'first', 'last'];
+/** Script colour: own colour (default red) or the text colour (inverts with every step). */
+export type Op2ScriptColorMode = 'custom' | 'ink';
+/** Script face: Italianno, bundled for thunderclouds v2 as "Thunder Script" (public/fonts, SIL OFL). */
+export const OP2_SCRIPT_STACK = '"Thunder Script", "Italianno", "Great Vibes", "Snell Roundhand", cursive';
+export const OP2_SCRIPT_FONT_LOAD = '400 96px "Thunder Script"';
 
 export interface Ourplaylist2Settings extends OpDecoSettings {
   v: number;
@@ -418,6 +433,30 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   seed: number;
   /** v14: the spinning symbol mirrors (flips left-right) on every reveal step, its spin carrying on. */
   mirrorOnSteps: boolean;
+  /**
+   * v16 Script overlay (big words): the big word again in the Italianno script, in front of it and
+   * centred over it (a signature over block type), while the block word behind drops to
+   * `scriptBgOpacity`. Off by default (existing projects do not change).
+   */
+  scriptOn: boolean;
+  scriptColorMode: Op2ScriptColorMode;
+  /** Own script colour (default red). */
+  scriptColor: string;
+  /** Own colour only: inverts (RGB) on the inverted screens, with the text. Off: stays the chosen colour. */
+  scriptFollowInvert: boolean;
+  /** Script size, % (100 = about as wide as a mid-length block word). */
+  scriptSize: number;
+  /** Background (block) word opacity under the script, %. */
+  scriptBgOpacity: number;
+  /** Script tilt, degrees (0 = level). */
+  scriptRotate: number;
+  /** Script nudge, % of the big word's cap height (0 = centred on it). */
+  scriptOffsetX: number;
+  scriptOffsetY: number;
+  scriptLines: Op2ScriptLines;
+  scriptWords: Op2ScriptWords;
+  /** First / last how many words (1-4). */
+  scriptCount: number;
   /** v14, Watermark v1: shows on finished normal lines, big words, or both. */
   wmTarget: Op2WmTarget;
   /** v14, Watermark v1: on every Nth big word (1-4) when it shows on big words. */
@@ -463,7 +502,7 @@ export const OP2_WM_ANIM_LABELS: Record<Op2WmAnim, string> = {
   wipe: 'Mask wipe',
 };
 
-export const OP2_VERSION = 15;
+export const OP2_VERSION = 16;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -549,6 +588,18 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   stretchBig: false,
   seed: 7,
   mirrorOnSteps: true,
+  scriptOn: false,
+  scriptColorMode: 'custom',
+  scriptColor: '#E10600',
+  scriptFollowInvert: false,
+  scriptSize: 100,
+  scriptBgOpacity: 50,
+  scriptRotate: 0,
+  scriptOffsetX: 0,
+  scriptOffsetY: 0,
+  scriptLines: 'all',
+  scriptWords: 'all',
+  scriptCount: 1,
   wmTarget: 'normal',
   wm1BigEvery: 3,
   wmAnim: 'none',
@@ -771,6 +822,14 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
       r.flipOnWords = true;
     }
   }
+  if (v < 16) {
+    // v16 (2026-12-23, the user: "the NORMAL words - still it doesn't invert the symbols at all"): a
+    // symbol / corner symbol / fill colour saved as 'custom' with exactly one of the two colours of
+    // the pair (the text hex picked by hand, or a copied hex) never inverts: it stays that one colour
+    // on every screen, and vanishes on the screens of that colour. Such saves go back to "follow the
+    // text colour" (op2FixFrozenInk, run once the colours are resolved). Any other own colour is kept.
+    r[OP2_INK_FIX] = true;
+  }
   r.v = OP2_VERSION;
   return r;
 }
@@ -810,13 +869,31 @@ function pick<T extends string>(v: unknown, all: readonly T[], d: T): T {
   return typeof v === 'string' && (all as readonly string[]).includes(v) ? (v as T) : d;
 }
 
+/** Marks a save from before v16 for op2FixFrozenInk (never stored: ourplaylist2Settings drops it). */
+export const OP2_INK_FIX = '__op2InkFix';
+
+/**
+ * v16: a 'custom' symbol / corner symbol / fill colour that is one of the pair's two colours (as
+ * picked, or as drawn after the intensity controls) follows the text again ('ink'), so it inverts
+ * with the text on every step. Only for saves from before v16 (see migrateOp2).
+ */
+export function op2FixFrozenInk(s: Ourplaylist2Settings): Ourplaylist2Settings {
+  const info = op2ColorInfo(s);
+  const pair = new Set([info.base.bgDark, info.base.bgLight, info.colors.bgDark, info.colors.bgLight].map((c) => c.toUpperCase()));
+  const out = { ...s };
+  if (out.symbolColorMode === 'custom' && pair.has(out.symbolColor.toUpperCase())) out.symbolColorMode = 'ink';
+  if (out.decoColorMode === 'custom' && pair.has(out.decoColor.toUpperCase())) out.decoColorMode = 'ink';
+  if (out.fillColorMode === 'custom' && pair.has(out.fillColor.toUpperCase())) out.fillColorMode = 'ink';
+  return out;
+}
+
 export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2'> | null | undefined): Ourplaylist2Settings {
   const r = migrateOp2((style?.ourplaylist2 && typeof style.ourplaylist2 === 'object' ? style.ourplaylist2 : {}) as Record<string, unknown>);
   const D = OP2_DEFAULTS;
   const isPair = (id: unknown) => OP2_PALETTES.some((p) => p.id === id);
   const rawPalette = typeof r.palette === 'string' ? (isPair(r.palette) ? r.palette : OP2_PALETTE_ALIASES[r.palette] ?? r.palette) : '';
   const palette = rawPalette === 'custom' || OP2_PALETTES.some((p) => p.id === rawPalette) ? rawPalette : D.palette;
-  return {
+  const out: Ourplaylist2Settings = {
     v: OP2_VERSION,
     palette,
     bgDark: hex(r.bgDark, D.bgDark),
@@ -895,6 +972,18 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     stretchBig: bool(r.stretchBig, D.stretchBig),
     seed: Math.round(num(r.seed, 0, 99999, D.seed)),
     mirrorOnSteps: bool(r.mirrorOnSteps, D.mirrorOnSteps),
+    scriptOn: bool(r.scriptOn, D.scriptOn),
+    scriptColorMode: pick(r.scriptColorMode, ['custom', 'ink'] as const, D.scriptColorMode),
+    scriptColor: hex(r.scriptColor, D.scriptColor),
+    scriptFollowInvert: bool(r.scriptFollowInvert, D.scriptFollowInvert),
+    scriptSize: num(r.scriptSize, 40, 200, D.scriptSize),
+    scriptBgOpacity: num(r.scriptBgOpacity, 0, 100, D.scriptBgOpacity),
+    scriptRotate: num(r.scriptRotate, -20, 20, D.scriptRotate),
+    scriptOffsetX: num(r.scriptOffsetX, -60, 60, D.scriptOffsetX),
+    scriptOffsetY: num(r.scriptOffsetY, -60, 60, D.scriptOffsetY),
+    scriptLines: pick(r.scriptLines, OP2_SCRIPT_LINES, D.scriptLines),
+    scriptWords: pick(r.scriptWords, OP2_SCRIPT_WORDS, D.scriptWords),
+    scriptCount: Math.round(num(r.scriptCount, 1, 4, D.scriptCount)),
     wmTarget: pick(r.wmTarget, OP2_WM_TARGETS, D.wmTarget),
     wm1BigEvery: Math.round(num(r.wm1BigEvery, 1, 4, D.wm1BigEvery)),
     wmAnim: pick(r.wmAnim, OP2_WM_ANIMS, D.wmAnim),
@@ -909,6 +998,7 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     textShadow: sanitizeTextShadow(r.textShadow),
     ...sanitizeDeco(r, D),
   };
+  return r[OP2_INK_FIX] === true ? op2FixFrozenInk(out) : out;
 }
 
 
@@ -1063,6 +1153,8 @@ export interface Op2Step {
 export interface Op2Line {
   index: number;
   big: boolean;
+  /** v16: 0-based count of this big screen among the big screens (-1 on normal lines; Script overlay 'every other'). */
+  bigLine?: number;
   words: string[];
   /**
    * Each word's time on screen (for the fill-in). `sungEnd`: when the voice really ends it (the
@@ -1142,6 +1234,11 @@ export function op2WordSteps(text: string, start: number, end: number, reveal: O
   if (reveal === 'word' && !sym) return [{ t: start, w, part: text }];
   const chunks = wordChunks(text);
   if (chunks.length <= 1) return sym ? whole : [{ t: start, w, part: text }];
+  // 2026-12-23: a word with no time left (its first step was pushed to / past its sung end by the
+  // steps before it) comes in whole. syllableSteps reads end <= start as "no end known" and spread
+  // the syllables over ~0.3 s each, so the word finished late and pushed every later word with it
+  // (improveSync fixture: a word sung at 0.06 s shown at 0.48 s).
+  if (!(end - start >= OP2_MIN_STEP)) return sym ? whole : [{ t: start, w, part: text }];
   // the shared syllable timing (syllableTiming.ts): inside [start, end], OP2_MIN_STEP apart, a word
   // sung too fast for its steps drops the middle ones (or comes in whole)
   const st = syllableSteps(
@@ -1246,6 +1343,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   let prevStepT = -Infinity;
   let lastStepT = -Infinity;
   let bigWordBase = 0;
+  let bigLines = 0;
   const maxNormal = Math.max(1, Math.min(6, Math.round(s.normalMaxWords ?? 6)));
   src.forEach((l) => {
     const words0 = cleanWords(l);
@@ -1318,6 +1416,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
       out.push({
         index: idx,
         big,
+        bigLine: big ? bigLines++ : -1,
         words: words.map((w) => w.text),
         wordTimes: words.map((w) => ({ start: w.start, end: w.end, sungEnd: w.sungEnd ?? w.end })),
         stepBase,
@@ -1412,15 +1511,18 @@ export const OP2_MIN_SWAP_GAP = 1 / 6;
 /** v11: shortest beat-swap interval, s (a swap and its swap back take 2 of them: <= 1.5 Hz). */
 export const OP2_MIN_IDLE_FLIP = 1 / 3;
 /**
- * Shortest time between two reveal steps when every step swaps the colours, s (~2.7 frames at 30
- * fps, the same as OP2_MIN_STEP): each step, and so each swap, stays on screen for 2+ frames.
+ * Shortest time between two reveal steps when every step swaps the colours, s: one frame at 24 fps
+ * (the slowest export), so each step's swap gets a frame of its own at 24 / 30 / 60 fps and two
+ * swaps never land on one frame (where they would cancel). 2026-12-23: was 0.09 s (~2.7 frames),
+ * which delayed words sung almost together by up to 0.09 s EACH (3-4 quick words: 0.2-0.3 s late);
+ * now spacing delays a word by at most one frame per word sung at the same instant.
  */
-export const OP2_MIN_REVEAL_GAP = 0.09;
+export const OP2_MIN_REVEAL_GAP = 1 / 24;
 
 /** Share of each strobe cycle that is dark (a square wave: half dark, half light). */
 export const OP2_STROBE_DUTY = 0.5;
 
-/** Is the strobe in its dark phase `sinceStart` seconds after it started, at `rate` flashes / s? */
+/** Is the strobe in its dark phase `sinceStart` seconds after it started, at `rate` flashes / s? (continuous time) */
 export function op2StrobeDark(sinceStart: number, rate: number): boolean {
   if (!(sinceStart >= 0) || !(rate > 0)) return false;
   const phase = sinceStart * rate;
@@ -1429,33 +1531,67 @@ export function op2StrobeDark(sinceStart: number, rate: number): boolean {
   return frac < OP2_STROBE_DUTY || frac > 1 - 1e-9;
 }
 
+/** The strobe speed actually drawn at `fps`: the setting, within range, never above half the frame rate. */
+export function op2StrobeRate(rate: unknown, fps: number = OP2_STROBE_PREVIEW_FPS): number {
+  const f = fps > 0 && Number.isFinite(fps) ? fps : OP2_STROBE_PREVIEW_FPS;
+  const r = Math.min(OP2_STROBE_RATE_MAX, Math.max(OP2_STROBE_RATE_MIN, Number(rate) || OP2_DEFAULTS.blackRate));
+  return Math.min(r, f / 2);
+}
+
+/**
+ * v16: the strobe on whole frames. Frame `f` after the strobe started (f = 0 is its first frame)
+ * falls in cycle `k`; cycle k starts on frame ceil(k * fps / rate), so the flashes keep the exact
+ * average speed, and each cycle of `len` frames (>= 2, as rate <= fps / 2) has `on` = ceil(len / 2)
+ * frames in its first (dark / inverted) part and len - on >= 1 clear frames after it.
+ * Returns the cycle, the frame inside it and the cycle's frame counts; null before the start.
+ */
+export function op2StrobePhase(sinceStart: number, rate: number, fps: number = OP2_STROBE_PREVIEW_FPS): { k: number; at: number; len: number; on: number; start: number } | null {
+  if (!(sinceStart >= -1e-9)) return null;
+  const F = fps > 0 && Number.isFinite(fps) ? fps : OP2_STROBE_PREVIEW_FPS;
+  const r = op2StrobeRate(rate, F);
+  const f = Math.max(0, Math.floor(sinceStart * F + 1e-6));
+  const per = F / r;
+  const k = Math.floor((f + 1e-9) / per);
+  const start = Math.ceil(k * per - 1e-9);
+  const next = Math.ceil((k + 1) * per - 1e-9);
+  const len = Math.max(2, next - start);
+  return { k, at: f - start, len, on: Math.ceil(len / 2), start };
+}
+
+/** Dark phase of the frame-exact strobe (op2StrobePhase): the first part of every cycle. */
+export function op2StrobeDarkFrame(sinceStart: number, rate: number, fps: number = OP2_STROBE_PREVIEW_FPS): boolean {
+  const p = op2StrobePhase(sinceStart, rate, fps);
+  return !!p && p.at < p.on;
+}
+
 /**
  * Opacity of the dark strobe at `t` (0 = light phase / off). After each trigger (new line, big
  * word) the frame flashes dark/light at `blackRate` flashes per second for `blackMs`; in
  * 'continuous' mode it flashes the whole time lyrics are on screen. The dark phase is
- * `blackIntensity` % black. The preview and the export both draw it through this one function.
+ * `blackIntensity` % black. The preview and the export both draw it through this one function, on
+ * whole frames of `fps` (v16; the preview on a 30 fps grid).
  */
 export function op2BlackAlpha(
   plan: Op2Plan,
   t: number,
-  s: Pick<Ourplaylist2Settings, 'blackOn' | 'blackMs' | 'blackIntensity'> & Partial<Pick<Ourplaylist2Settings, 'blackRate' | 'blackWhere'>>
+  s: Pick<Ourplaylist2Settings, 'blackOn' | 'blackMs' | 'blackIntensity'> & Partial<Pick<Ourplaylist2Settings, 'blackRate' | 'blackWhere'>>,
+  fps: number = OP2_STROBE_PREVIEW_FPS
 ): number {
   if (!s.blackOn || s.blackIntensity <= 0) return 0;
-  const rate = Math.min(OP2_STROBE_RATE_MAX, Math.max(OP2_STROBE_RATE_MIN, Number(s.blackRate) || OP2_DEFAULTS.blackRate));
   const peak = Math.min(1, s.blackIntensity / 100);
   if (s.blackWhere === 'continuous') {
     const first = plan.lines[0];
     if (!first) return 0;
     const last = plan.lines.reduce((m, l) => Math.max(m, l.end), first.end);
     if (t < first.start || t > last) return 0;
-    return op2StrobeDark(t - first.start, rate) ? peak : 0;
+    return op2StrobeDarkFrame(t - first.start, s.blackRate ?? OP2_DEFAULTS.blackRate, fps) ? peak : 0;
   }
   if (!plan.flashes.length) return 0;
   const n = op2FlipCount(plan.flashes, t);
   if (n === 0) return 0;
   const since = t - plan.flashes[n - 1];
   if (since < 0 || since >= s.blackMs / 1000) return 0;
-  return op2StrobeDark(since, rate) ? peak : 0;
+  return op2StrobeDarkFrame(since, s.blackRate ?? OP2_DEFAULTS.blackRate, fps) ? peak : 0;
 }
 
 /** Number of swaps at or before `t` (binary search). */
@@ -1490,19 +1626,24 @@ export function op2ToneColors(c: Op2Colors, tone: Op2Tone): { bg: string; ink: s
 }
 
 /** Is a swap-mode strobe flash inverting the colours at `t`? */
-export function op2StrobeSwapped(plan: Op2Plan, t: number, s: Parameters<typeof op2BlackAlpha>[2] & Partial<Pick<Ourplaylist2Settings, 'blackMode'>>): boolean {
+export function op2StrobeSwapped(
+  plan: Op2Plan,
+  t: number,
+  s: Parameters<typeof op2BlackAlpha>[2] & Partial<Pick<Ourplaylist2Settings, 'blackMode'>>,
+  fps: number = OP2_STROBE_PREVIEW_FPS
+): boolean {
   if (!s.blackOn || (s.blackMode ?? 'swap') !== 'swap') return false;
-  // v11: the line's own swap is the first change of a burst, so the inversions start half a cycle
-  // after it (a burst that started inverted would just undo the swap). Each inversion is a whole
-  // dark phase or nothing: it is dropped when it would come within OP2_MIN_SWAP_GAP of a screen swap
-  // or be cut shorter than that (end of a burst), so the swaps and the strobe together never flip
-  // the frame faster than 3 times and back a second.
-  const rate = Math.min(OP2_STROBE_RATE_MAX, Math.max(OP2_STROBE_RATE_MIN, Number(s.blackRate) || OP2_DEFAULTS.blackRate));
-  const period = 1 / rate;
-  const half = period * OP2_STROBE_DUTY;
+  // v16: on whole frames (op2StrobePhase), up to 15 / s. In a burst the line's own swap is the
+  // first change, so each cycle shows the new colours first and inverts in its second part (at
+  // 15 / s and 30 fps: line, inverted, line, inverted...); in 'continuous' the first part inverts.
+  // Each inversion is a whole phase or nothing: it is dropped when it would be cut by the end of
+  // its burst, or when a screen swap (a reveal step, a beat) lands inside it or on the frame right
+  // before / after it, so a step's own swap always shows for at least one frame and is never undone.
+  const F = fps > 0 && Number.isFinite(fps) ? fps : OP2_STROBE_PREVIEW_FPS;
   let base: number;
   let stop: number;
-  if (s.blackWhere === 'continuous') {
+  const cont = s.blackWhere === 'continuous';
+  if (cont) {
     const first = plan.lines[0];
     if (!first) return false;
     base = first.start;
@@ -1510,18 +1651,22 @@ export function op2StrobeSwapped(plan: Op2Plan, t: number, s: Parameters<typeof 
   } else {
     const n = op2FlipCount(plan.flashes, t);
     if (n === 0) return false;
-    base = plan.flashes[n - 1] + half;
+    base = plan.flashes[n - 1];
     // a burst ends at its length, or when the next one starts
     stop = Math.min(plan.flashes[n - 1] + s.blackMs / 1000, plan.flashes[n] ?? Infinity);
   }
   if (t < base || t >= stop) return false;
-  const k = Math.floor((t - base) / period + 1e-9);
-  const p0 = base + k * period;
-  if (t - p0 >= half) return false;
-  const p1 = Math.min(p0 + half, stop);
-  if (p1 - p0 < OP2_MIN_SWAP_GAP - 1e-9) return false;
-  const i = op2FlipCount(plan.flips, p0 - OP2_MIN_SWAP_GAP - 1e-9);
-  return !(i < plan.flips.length && plan.flips[i] <= p1 + OP2_MIN_SWAP_GAP);
+  const p = op2StrobePhase(t - base, s.blackRate ?? OP2_DEFAULTS.blackRate, F);
+  if (!p) return false;
+  const invFrom = cont ? 0 : p.on;
+  const invTo = cont ? p.on : p.len;
+  if (p.at < invFrom || p.at >= invTo) return false;
+  const p0 = base + (p.start + invFrom) / F;
+  const p1 = base + (p.start + invTo) / F;
+  if (p1 > stop + 1e-6) return false;
+  const gap = 1 / F;
+  const i = op2FlipCount(plan.flips, p0 - gap + 1e-6);
+  return !(i < plan.flips.length && plan.flips[i] < p1 + gap - 1e-6);
 }
 
 export function op2LineAt(plan: Op2Plan, t: number): Op2Line | null {
@@ -2205,4 +2350,32 @@ export function op2SymbolFlipTimes(plan: Op2Plan, on: boolean): readonly number[
 export function op2StarPose(times: readonly number[], t: number, s: Pick<Ourplaylist2Settings, 'symbolSpin' | 'symbolRotate' | 'symbolShape' | 'symbolPoints'>): OpFlipPose {
   const phi0 = (x: number) => op2StarAngle(x, s.symbolSpin) + (s.symbolRotate * Math.PI) / 180;
   return opFlipPose(times, t, phi0, s.symbolShape, s.symbolPoints);
+}
+
+// ---- v16 Script overlay (big words) -----------------------------------------------------------------
+
+/** Does word `w` (0-based) of big screen `bigLine` (0-based among big screens) with `n` words get the script? */
+export function op2ScriptShows(s: Pick<Ourplaylist2Settings, 'scriptOn' | 'scriptLines' | 'scriptWords' | 'scriptCount'>, bigLine: number, w: number, n: number): boolean {
+  if (!s.scriptOn || s.scriptLines === 'none' || bigLine < 0 || w < 0 || w >= n) return false;
+  if (s.scriptLines === 'alternate' && bigLine % 2 === 1) return false;
+  const c = Math.max(1, Math.min(4, Math.round(s.scriptCount) || 1));
+  if (s.scriptWords === 'first') return w < c;
+  if (s.scriptWords === 'last') return w >= n - c;
+  return true;
+}
+
+/** RGB inverse of a #RRGGBB colour. */
+export function op2InvertHex(h: string): string {
+  const v = parseInt(h.slice(1), 16);
+  return '#' + (0xffffff - v).toString(16).padStart(6, '0').toUpperCase();
+}
+
+/**
+ * The script colour at a moment: the text colour ('ink', inverts with every step), or the own colour,
+ * which stays put unless 'Follow invert' is on (then its RGB inverse on the inverted screens:
+ * `inverted` = an odd number of swaps so far, strobe included).
+ */
+export function op2ScriptColor(s: Pick<Ourplaylist2Settings, 'scriptColorMode' | 'scriptColor' | 'scriptFollowInvert'>, ink: string, inverted: boolean): string {
+  if (s.scriptColorMode === 'ink') return ink;
+  return s.scriptFollowInvert && inverted ? op2InvertHex(s.scriptColor) : s.scriptColor;
 }

@@ -73,6 +73,8 @@ export interface RenderFrameOptions {
   waveformPeaks?: number[];
   /** Beat times of the song (Smart auto invert); undefined = the editor's song (beatStore), null = none. */
   beats?: number[] | null;
+  /** Export frame rate (styles that snap effects to whole frames); undefined = live preview. */
+  fps?: number;
   previewScale?: number;
   fastSample?: boolean;
   renderQuality?: RenderQuality;
@@ -375,6 +377,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       durationSec,
       exporting: opts.renderQuality === 'export',
       beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
+      fps: opts.fps,
     };
     drawWithDeepGlow((target) => {
       const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;

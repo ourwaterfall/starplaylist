@@ -9,7 +9,7 @@
  * keeps drawing with the syllable-length timing until it lands. Never blocks the UI. When decoding
  * fails the result is null and syllables keep the syllable-length timing.
  */
-import { audioKey } from './beatStore';
+import { audioKey } from './audioKey';
 import type { LyricLine } from '../types/studio';
 import { ONSET_SR, vocalCalibration, vocalOnsetEnvelope, type VocalCalibration, type VocalOnsets } from './vocalOnsets';
 
