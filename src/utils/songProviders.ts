@@ -35,7 +35,7 @@ export const AUTO_IDENTIFY_ORDER: ProviderId[] = ['shazam', 'genius', 'lrclib', 
 /** Auto order for the song's actual lyrics (synced LRCLIB first). */
 export const AUTO_LYRICS_ORDER: ProviderId[] = ['lrclib', 'genius', 'shazam', 'gemini'];
 
-export type TranscriptionModelId = 'gemini' | 'gemini-transcribe-1' | 'groq-whisper' | 'whisperx';
+export type TranscriptionModelId = 'gemini' | 'gemini-transcribe-1' | 'groq-whisper' | 'openrouter-whisper' | 'whisperx' | 'local-whisper';
 
 export interface TranscriptionModelInfo {
   id: TranscriptionModelId;
@@ -45,18 +45,22 @@ export interface TranscriptionModelInfo {
   needsKey: ApiKeyProvider | null;
 }
 
-export type ApiKeyProvider = 'groq' | 'replicate' | 'genius';
+export type ApiKeyProvider = 'groq' | 'replicate' | 'genius' | 'openrouter' | 'sambanova';
 
 export const API_KEY_ENV: Record<ApiKeyProvider, string> = {
   groq: 'GROQ_API_KEY',
   replicate: 'REPLICATE_API_TOKEN',
   genius: 'GENIUS_ACCESS_TOKEN',
+  openrouter: 'OPENROUTER_API_KEY',
+  sambanova: 'SAMBANOVA_API_KEY',
 };
 
 export const TRANSCRIPTION_MODELS: TranscriptionModelInfo[] = [
   { id: 'gemini', label: 'Gemini (default)', detail: 'The current Gemini transcription + word sync', needsKey: null },
   { id: 'gemini-transcribe-1', label: 'Gemini Transcribe 1', detail: 'Verbatim, word timestamps, song words as vocabulary', needsKey: null },
   { id: 'groq-whisper', label: 'Groq Whisper large-v3', detail: 'Whisper with word + segment timestamps (needs GROQ_API_KEY)', needsKey: 'groq' },
+  { id: 'openrouter-whisper', label: 'OpenRouter Whisper large-v3', detail: 'Whisper with word timestamps through OpenRouter (needs OPENROUTER_API_KEY)', needsKey: 'openrouter' },
+  { id: 'local-whisper', label: 'On-device Whisper (free, no limits)', detail: 'Runs on this phone / computer: no key, no quota (first use downloads the model, ~80 MB)', needsKey: null },
   { id: 'whisperx', label: 'WhisperX (large-v3 + alignment)', detail: 'Forced-aligned word timestamps on Replicate (needs REPLICATE_API_TOKEN)', needsKey: 'replicate' },
 ];
 
@@ -520,3 +524,9 @@ export const PIPELINE_STAGES = [
   { id: 'process', label: 'Stage 2 · Prepare the audio and lines' },
   { id: 'sync', label: 'Stage 3 · Word timing and sync' },
 ] as const;
+
+/**
+ * When the default Gemini transcription fails (quota, rate limit, outage) the server tries these
+ * in turn, each only when its key is set (2026-12-23: "make sure it always works").
+ */
+export const TRANSCRIPTION_FALLBACKS: TranscriptionModelId[] = ['groq-whisper', 'openrouter-whisper'];

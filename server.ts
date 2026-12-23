@@ -64,6 +64,8 @@ import {
 import {
   LRCLIB_USER_AGENT,
   PROVIDER_LABELS,
+  API_KEY_ENV,
+  TRANSCRIPTION_FALLBACKS,
   TRANSCRIPTION_MODELS,
   identifyOrder,
   lyricsOrder,
@@ -85,7 +87,7 @@ import {
   shazamRecognize,
 } from './src/server/songProviders.ts';
 import { createApiKeyRoutes, createApiKeyStore } from './src/server/apiKeys.ts';
-import { transcribeGeminiTranscribe1, transcribeGroqWhisper, transcribeWhisperx } from './src/server/transcriptionModels.ts';
+import { transcribeGeminiTranscribe1, transcribeGroqWhisper, transcribeOpenRouterWhisper, transcribeWhisperx } from './src/server/transcriptionModels.ts';
 
 dotenv.config();
 
@@ -1324,9 +1326,9 @@ async function runPickedTranscription(params: {
   onStage: (label: string) => void;
 }): Promise<{ parsed: ReturnType<typeof transcriptToParsed>; transcript: ModelTranscript } | { error: string } | null> {
   const info = TRANSCRIPTION_MODELS.find((m) => m.id === params.model);
-  if (!info || info.id === 'gemini') return null;
+  if (!info || info.id === 'gemini' || info.id === 'local-whisper') return null;
   const key = info.needsKey ? await apiKeyStore.resolve(info.needsKey, params.uid) : process.env.GEMINI_API_KEY;
-  if (!key) return { error: `${info.label} needs ${info.needsKey === 'groq' ? 'GROQ_API_KEY' : info.needsKey === 'replicate' ? 'REPLICATE_API_TOKEN' : 'a key'} — using the default Gemini transcription instead.` };
+  if (!key) return { error: `${info.label} needs ${info.needsKey ? API_KEY_ENV[info.needsKey] : 'a key'} — using the default Gemini transcription instead.` };
   const common = {
     audio: params.audio,
     mimeType: params.mimeType,
@@ -1344,7 +1346,9 @@ async function runPickedTranscription(params: {
         ? await transcribeGeminiTranscribe1({ ...common, uploadLarge: uploadAudioForTranscribe })
         : info.id === 'groq-whisper'
           ? await transcribeGroqWhisper(common)
-          : await transcribeWhisperx(common);
+          : info.id === 'openrouter-whisper'
+            ? await transcribeOpenRouterWhisper(common)
+            : await transcribeWhisperx(common);
     const parsed = transcriptToParsed(transcript, { officialLyrics: params.officialLyrics, title: params.title, artist: params.artist });
     if (parsed.lines.length === 0) return { error: `${info.label} heard no sung words — using the default Gemini transcription instead.` };
     return { parsed, transcript };
@@ -1366,6 +1370,45 @@ async function runPickedTranscription(params: {
           : `${info.label} failed (${msg.slice(0, 140)}) — using the default Gemini transcription instead.`;
     return { error: friendly };
   }
+}
+
+/**
+ * Backup lyrics when the default Gemini transcription can't run (no key, quota, rate limit, an
+ * outage): Groq Whisper, then OpenRouter Whisper, each only when its key is set (2026-12-23,
+ * "make sure it always works"). Returns the parsed result in the shape the sync pipeline uses, or
+ * null when no backup is set up or every backup failed too.
+ */
+async function transcriptionBackup(req: express.Request, onStage?: (label: string) => void): Promise<{ result: unknown; model: TranscriptionModelId } | null> {
+  const file = req.file;
+  if (!file?.buffer?.length) return null;
+  const fileName = String(req.body?.fileName || file.originalname || 'track').slice(0, 200);
+  const mimeType = normalizeMimeType(req.body?.mimeType || file.mimetype, fileName);
+  const durationSec = Math.max(1, Math.min(7200, Number(req.body?.durationSec) || 180));
+  const uid = await optionalUid(req).catch(() => null);
+  const picked = String(req.body?.transcriptionModel || 'gemini');
+  for (const model of TRANSCRIPTION_FALLBACKS) {
+    if (model === picked) continue;
+    const info = TRANSCRIPTION_MODELS.find((m) => m.id === model);
+    if (!info?.needsKey || !(await apiKeyStore.resolve(info.needsKey, uid))) continue;
+    onStage?.(`Gemini is unavailable - making the lyrics with ${info.label}…`);
+    const out = await runPickedTranscription({
+      model,
+      uid,
+      audio: file.buffer,
+      mimeType,
+      fileName,
+      title: String(req.body?.titleHint || '').slice(0, 160),
+      artist: String(req.body?.artistHint || '').slice(0, 160),
+      officialLyrics: String(req.body?.existingLyrics || '').slice(0, 15000),
+      language: String(req.body?.languageHint || '').slice(0, 40),
+      onStage: (l) => onStage?.(l),
+    }).catch(() => null);
+    if (out && 'parsed' in out) {
+      const parsed = postProcessAlignedResult(out.parsed, durationSec) as { syncMeta?: object };
+      return { result: { ...parsed, syncMeta: { ...(parsed.syncMeta || {}), transcriptionModel: model, backupFor: 'gemini' } }, model };
+    }
+  }
+  return null;
 }
 
 const app = express();
@@ -1626,6 +1669,11 @@ app.post('/api/detect-video-lyrics', express.json({ limit: '6mb' }), async (req,
 app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
   try {
     if (!process.env.GEMINI_API_KEY) {
+      const backup = await transcriptionBackup(req);
+      if (backup) {
+        res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}` });
+        return;
+      }
       res.status(500).json({
         error: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
       });
@@ -1791,13 +1839,23 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     const { status, message } = getReadableApiError(err);
     if (status === 429 || status === 504) console.info('Transcribe API fallback/limit:', status, message);
     else console.error('Transcribe API error:', message);
-    res.status(status).json({ error: message });
+    const backup = res.headersSent ? null : await transcriptionBackup(req).catch(() => null);
+    if (backup && !res.headersSent) {
+      res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}` });
+      return;
+    }
+    if (!res.headersSent) res.status(status).json({ error: message });
   }
 });
 
 // Streaming free-tier AI agent: transcribe -> web search & verify -> high-thinking precision alignment
 app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
   if (!process.env.GEMINI_API_KEY) {
+    const backup = await transcriptionBackup(req);
+    if (backup) {
+      res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}` });
+      return;
+    }
     res.status(500).json({
       error: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
     });
@@ -2487,6 +2545,14 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     const { status, message } = getReadableApiError(err);
     if (status === 429 || status === 504) console.info('Transcribe stream fallback/limit:', status, message);
     else console.error('Transcribe stream API error:', message);
+    if (!clientClosed) {
+      const backup = await transcriptionBackup(req, (label) => sendEvent('stage', { step: 'transcribe', status: 'active', label, progress: 30 })).catch(() => null);
+      if (backup && !clientClosed) {
+        sendEvent('result', { result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}`, sources: [], searchQueries: [], thoughtSummary: '', progress: 100 });
+        if (!res.writableEnded) res.end();
+        return;
+      }
+    }
     sendEvent('error', { error: message });
     if (!res.writableEnded) res.end();
   } finally {

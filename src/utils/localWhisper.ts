@@ -1,0 +1,100 @@
+/**
+ * Client for the on-device Whisper worker: free, unlimited, no key (2026-12-23). One model, one
+ * job at a time (phones have little memory), shared by every song.
+ */
+import { transcriptToParsed, type ModelTranscript } from './transcriptionModels';
+
+export const LOCAL_WHISPER_MODEL = 'onnx-community/whisper-base_timestamped';
+
+/** Word chunks from transformers.js → the app's common transcript. Pure (tested). */
+export function chunksToTranscript(chunks: ReadonlyArray<{ text: string; timestamp: [number, number | null] }>, offsetSec = 0, text = ''): ModelTranscript {
+  const words = [] as ModelTranscript['words'];
+  for (let i = 0; i < chunks.length; i++) {
+    const c = chunks[i];
+    const w = String(c.text || '').trim();
+    if (!w) continue;
+    const s = Number(c.timestamp?.[0]);
+    if (!Number.isFinite(s)) continue;
+    let en = Number(c.timestamp?.[1]);
+    if (!Number.isFinite(en) || en <= s) {
+      const next = chunks.slice(i + 1).find((x) => String(x.text || '').trim());
+      en = Number(next?.timestamp?.[0]);
+    }
+    if (!Number.isFinite(en) || en <= s) en = s + 0.35;
+    words.push({ text: w, start: s + offsetSec, end: en + offsetSec });
+  }
+  return { model: 'local-whisper', text: text.trim() || words.map((w) => w.text).join(' '), words, segments: [] };
+}
+
+/** 16 kHz mono samples of [startSec, endSec) of a decoded song. */
+export async function to16kMono(buf: AudioBuffer, startSec: number, endSec: number): Promise<Float32Array> {
+  const len = Math.max(1, Math.round((endSec - startSec) * 16000));
+  const Ctx = (globalThis as unknown as { OfflineAudioContext: typeof OfflineAudioContext }).OfflineAudioContext;
+  const ctx = new Ctx(1, len, 16000);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(ctx.destination);
+  src.start(0, Math.max(0, startSec), Math.max(0.01, endSec - startSec));
+  const out = await ctx.startRendering();
+  return out.getChannelData(0).slice();
+}
+
+let worker: Worker | null = null;
+let seq = 0;
+let chain: Promise<unknown> = Promise.resolve();
+
+function getWorker(): Worker {
+  if (!worker) worker = new Worker(new URL('../workers/localWhisper.worker.ts', import.meta.url), { type: 'module' });
+  return worker;
+}
+
+export function localWhisperSupported(): boolean {
+  return typeof Worker !== 'undefined' && typeof OfflineAudioContext !== 'undefined' && typeof WebAssembly !== 'undefined';
+}
+
+/** Transcribes one stretch of the song on this device; times are seconds from `startSec` (like a server part). */
+export function transcribeLocally(params: {
+  audioBuffer: AudioBuffer;
+  startSec: number;
+  endSec: number;
+  language?: string;
+  officialLyrics?: string;
+  title?: string;
+  artist?: string;
+  signal?: AbortSignal;
+  onProgress?: (label: string) => void;
+}): Promise<ReturnType<typeof transcriptToParsed>> {
+  const job = chain.then(async () => {
+    if (params.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const audio = await to16kMono(params.audioBuffer, params.startSec, params.endSec);
+    const w = getWorker();
+    const id = ++seq;
+    const res = await new Promise<{ text: string; chunks: Array<{ text: string; timestamp: [number, number | null] }> }>((resolve, reject) => {
+      const onAbort = () => {
+        w.removeEventListener('message', onMsg);
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      const onMsg = (e: MessageEvent) => {
+        const d = e.data as { id: number; type: string; stage?: string; pct?: number; error?: string; text?: string; chunks?: [] };
+        if (d.id !== id) return;
+        if (d.type === 'progress') {
+          params.onProgress?.(d.stage === 'download' ? `Downloading the on-device model… ${d.pct ?? 0}%` : 'Listening on this device…');
+          return;
+        }
+        w.removeEventListener('message', onMsg);
+        params.signal?.removeEventListener('abort', onAbort);
+        if (d.type === 'done') resolve({ text: d.text || '', chunks: d.chunks || [] });
+        else reject(new Error(`On-device Whisper failed: ${d.error || 'unknown error'}`));
+      };
+      w.addEventListener('message', onMsg);
+      params.signal?.addEventListener('abort', onAbort, { once: true });
+      const lang = (params.language || '').trim().slice(0, 2).toLowerCase();
+      w.postMessage({ id, audio, language: /^[a-z]{2}$/.test(lang) ? lang : undefined, model: LOCAL_WHISPER_MODEL }, [audio.buffer]);
+    });
+    const t = chunksToTranscript(res.chunks, 0, res.text);
+    if (!t.words.length) throw new Error('On-device Whisper heard no sung words.');
+    return transcriptToParsed(t, { officialLyrics: params.officialLyrics, title: params.title, artist: params.artist });
+  });
+  chain = job.catch(() => undefined);
+  return job;
+}

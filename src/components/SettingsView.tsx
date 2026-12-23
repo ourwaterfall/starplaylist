@@ -285,7 +285,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="ui-card !rounded-2xl p-4 sm:p-5">
             <SongProviderPicker
               prefs={songProviders}
-              keys={keys ? { groq: keys.groq?.available, replicate: keys.replicate?.available, genius: keys.genius?.available } : null}
+              keys={keys ? { groq: keys.groq?.available, replicate: keys.replicate?.available, genius: keys.genius?.available, openrouter: keys.openrouter?.available, sambanova: keys.sambanova?.available } : null}
               onChange={(next) => {
                 saveLocalProviderPrefs(next);
                 onUpdatePreferences({ songProviders: next });
