@@ -115,7 +115,7 @@ test('watchdog: a request that hangs is dropped and the one-shot request takes o
     consumeStream: async () => ({}),
     signal: new AbortController().signal,
     sleep: async () => undefined,
-    attemptTimeoutMs: 30,
+    idleTimeoutMs: 30,
   });
   void hang;
   assert.equal(env.result?.title, 'Again');
@@ -133,4 +133,43 @@ test('deadline: no new tries after the time budget, the part fails cleanly inste
   });
   await assert.rejects(transcribeResilient(d), /network error/);
   assert.ok(calls.length <= 4, `stopped after ${calls.length} tries`);
+});
+
+test('watchdog: a slow stream that keeps sending (keepalives) is NOT cut off; only silence is', async () => {
+  const enc = new TextEncoder();
+  let alive = 0;
+  const slowStream = () => {
+    let n = 0;
+    const body = new ReadableStream<Uint8Array>({
+      async pull(c) {
+        await new Promise((r) => setTimeout(r, 15));
+        if (n++ < 8) c.enqueue(enc.encode(': keepalive\n\n'));
+        else c.close();
+      },
+    });
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  const calls: string[] = [];
+  const env = await transcribeResilient({
+    fetch: async (url) => {
+      calls.push(url);
+      return slowStream();
+    },
+    body: () => 'x',
+    authHeaders: async () => ({}),
+    consumeStream: async (resp) => {
+      const r = resp.body!.getReader();
+      while (!(await r.read()).done) {
+        /* read it all */
+      }
+      return { result: { title: 'Slow but fine', lines: [] } } as never;
+    },
+    signal: new AbortController().signal,
+    sleep: async () => undefined,
+    idleTimeoutMs: 60, // each keepalive comes every ~15 ms; the whole stream takes ~135 ms
+    onAlive: () => alive++,
+  });
+  assert.equal((env.result as { title?: string })?.title, 'Slow but fine');
+  assert.deepEqual(calls, ['/api/transcribe-stream'], 'no fallback, no retry');
+  assert.ok(alive >= 8, `alive pokes: ${alive}`);
 });

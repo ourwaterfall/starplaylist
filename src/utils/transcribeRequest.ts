@@ -25,39 +25,97 @@ export interface TranscribeDeps {
   /** Tries of the one-shot request (default 4). */
   unaryTries?: number;
   /**
-   * Watchdog (2026-12-22, the user: "never staying stuck"): one try that has not finished after
-   * this long is dropped and counts as a dropped connection, so the next try / the fallback runs.
-   * Default 150 s (a 55 s part normally takes 15-60 s).
+   * Watchdog. 2026-12-23 fix: the 150 s whole-try limit of 2026-12-22 cut off healthy streams
+   * (a part can take minutes when several run at once), so every part failed and nothing finished.
+   * Now a stream is only dropped when it goes SILENT: the server sends a keepalive every 5 s, so
+   * `idleTimeoutMs` (default 90 s) with no bytes means the connection is really dead.
+   * `attemptTimeoutMs` is only a far backstop for one try (default 12 min).
    */
   attemptTimeoutMs?: number;
-  /** No new try starts after this long in total (default 6 min): the part fails and the song goes on. */
+  /** No bytes for this long = dead connection (default 90 s; waiting for the first answer: 3 min). */
+  idleTimeoutMs?: number;
+  /** The one-shot request sends nothing until it is done, so it gets a whole-try limit (default 8 min). */
+  unaryTimeoutMs?: number;
+  /** No new try starts after this long in total (default 15 min): the part fails and the song goes on. */
   deadlineMs?: number;
+  /** Called whenever the server sends something (keepalives too): the song is alive. */
+  onAlive?: () => void;
   /** Clock (tests). */
   now?: () => number;
 }
 
-/** A fetch whose request and body read are cut off after `ms` (or when `outer` aborts). */
-async function withWatchdog<T>(d: TranscribeDeps, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const ms = d.attemptTimeoutMs ?? 150_000;
+/**
+ * Runs one try with a silence watchdog and a whole-try backstop. `run` gets `poke`, which it calls
+ * whenever bytes arrive; the silence limit is `firstMs` until the first poke and `idleMs` after it.
+ */
+async function withWatchdog<T>(
+  d: TranscribeDeps,
+  run: (signal: AbortSignal, poke: () => void) => Promise<T>,
+  limits: { totalMs: number; idleMs: number; firstMs: number }
+): Promise<T> {
   const ctrl = new AbortController();
-  let timedOut = false;
+  let timedOut = '';
   const onOuter = () => ctrl.abort();
   if (d.signal.aborted) ctrl.abort();
   d.signal.addEventListener('abort', onOuter, { once: true });
-  const timer = setTimeout(() => {
-    timedOut = true;
+  const total = setTimeout(() => {
+    timedOut = `ran past ${Math.round(limits.totalMs / 1000)} s`;
     ctrl.abort();
-  }, ms);
+  }, limits.totalMs);
+  let idle: ReturnType<typeof setTimeout> | null = null;
+  const arm = (ms: number) => {
+    if (idle) clearTimeout(idle);
+    idle = setTimeout(() => {
+      timedOut = `went silent for ${Math.round(ms / 1000)} s`;
+      ctrl.abort();
+    }, ms);
+  };
+  arm(limits.firstMs);
+  const poke = () => {
+    if (ctrl.signal.aborted) return;
+    arm(limits.idleMs);
+    try {
+      d.onAlive?.();
+    } catch {
+      /* ignore */
+    }
+  };
   try {
-    return await run(ctrl.signal);
+    return await run(ctrl.signal, poke);
   } catch (err) {
-    if (timedOut && !d.signal.aborted) throw new Error(`The transcription request timed out after ${Math.round(ms / 1000)} s.`);
+    if (timedOut && !d.signal.aborted) throw new Error(`The transcription request timed out (${timedOut}).`);
     throw err;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(total);
+    if (idle) clearTimeout(idle);
     d.signal.removeEventListener('abort', onOuter);
   }
 }
+
+/** The same response, with `poke` called on every chunk of its body. */
+function tapBody(resp: Response, poke: () => void): Response {
+  if (!resp.body || typeof TransformStream === 'undefined') return resp;
+  try {
+    const tap = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, c) {
+        poke();
+        c.enqueue(chunk);
+      },
+    });
+    return new Response(resp.body.pipeThrough(tap), { status: resp.status, statusText: resp.statusText, headers: resp.headers });
+  } catch {
+    return resp;
+  }
+}
+
+const streamLimits = (d: TranscribeDeps) => {
+  const idle = d.idleTimeoutMs ?? 90_000;
+  return { totalMs: d.attemptTimeoutMs ?? 12 * 60_000, idleMs: idle, firstMs: Math.max(idle, d.idleTimeoutMs ? idle : 180_000) };
+};
+const unaryLimits = (d: TranscribeDeps) => {
+  const t = d.unaryTimeoutMs ?? d.attemptTimeoutMs ?? 8 * 60_000;
+  return { totalMs: t, idleMs: t, firstMs: t };
+};
 
 const aborted = () => new DOMException('Aborted', 'AbortError');
 
@@ -73,7 +131,7 @@ async function headers(d: TranscribeDeps, accept: string): Promise<Record<string
   return { Accept: accept, ...auth };
 }
 
-const pastDeadline = (d: TranscribeDeps, t0: number) => (d.now ?? Date.now)() - t0 > (d.deadlineMs ?? 360_000);
+const pastDeadline = (d: TranscribeDeps, t0: number) => (d.now ?? Date.now)() - t0 > (d.deadlineMs ?? 15 * 60_000);
 
 async function unary(d: TranscribeDeps, t0: number): Promise<StreamResultEnvelope> {
   d.onUnaryStart?.();
@@ -83,11 +141,15 @@ async function unary(d: TranscribeDeps, t0: number): Promise<StreamResultEnvelop
     if (d.signal.aborted) throw aborted();
     try {
       const h = await headers(d, 'application/json');
-      const { resp, payload: early } = await withWatchdog(d, async (signal) => {
-        const r = await d.fetch('/api/transcribe', { method: 'POST', headers: h, body: d.body(), signal });
-        const isHtml = (r.headers.get('content-type') || '').toLowerCase().includes('text/html');
-        return { resp: r, payload: isHtml ? null : ((await r.json().catch(() => null)) as (StreamResultEnvelope & { error?: string }) | null) };
-      });
+      const { resp, payload: early } = await withWatchdog(
+        d,
+        async (signal) => {
+          const r = await d.fetch('/api/transcribe', { method: 'POST', headers: h, body: d.body(), signal });
+          const isHtml = (r.headers.get('content-type') || '').toLowerCase().includes('text/html');
+          return { resp: r, payload: isHtml ? null : ((await r.json().catch(() => null)) as (StreamResultEnvelope & { error?: string }) | null) };
+        },
+        unaryLimits(d)
+      );
       const ct = (resp.headers.get('content-type') || '').toLowerCase();
       if (ct.includes('text/html')) {
         // a sign-in / proxy page instead of the API: usually a blip in the preview proxy
@@ -142,8 +204,10 @@ export async function transcribeResilient(d: TranscribeDeps): Promise<StreamResu
     if (d.signal.aborted) throw aborted();
     try {
       const h = await headers(d, 'text/event-stream, application/json');
-      const out = await withWatchdog(d, async (signal) => {
-        const resp = await d.fetch('/api/transcribe-stream', { method: 'POST', headers: h, body: d.body(), signal });
+      const out = await withWatchdog(d, async (signal, poke) => {
+        const resp0 = await d.fetch('/api/transcribe-stream', { method: 'POST', headers: h, body: d.body(), signal });
+        poke();
+        const resp = tapBody(resp0, poke);
         if (!resp.ok) {
           const ct = (resp.headers.get('content-type') || '').toLowerCase();
           if (resp.status === 404 || resp.status === 405 || resp.status === 501 || isRetryableHttpStatus(resp.status) || ct.includes('text/html')) return null;
@@ -151,7 +215,7 @@ export async function transcribeResilient(d: TranscribeDeps): Promise<StreamResu
           throw new Error(p.error || `AI transcription failed (HTTP ${resp.status}).`);
         }
         return await d.consumeStream(resp);
-      });
+      }, streamLimits(d));
       if (out === null) return await unary(d, t0);
       return out;
     } catch (err) {

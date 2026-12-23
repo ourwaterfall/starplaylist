@@ -364,13 +364,13 @@ test('watchdog: a song stuck with no progress is stopped and retried, so the son
   await flush();
   assert.equal(m.calls.length, 1);
   m.calls[0].ctx.report({ progress: 10, stage: 'Transcribing' });
-  await t.advance(3 * 60_000);
+  await t.advance(5 * 60_000);
   assert.equal(m.calls.length, 1, 'still within the stall limit');
   await t.advance(70_000);
   // stopped: it waits for a retry and the next song has the slot
   const stuck = q.getState().items.find((i) => i.fileName === 'stuck.mp3')!;
   assert.ok(['retrying', 'queued'].includes(stuck.status), stuck.status);
-  assert.match(stuck.error || '', /No progress for 4 min/);
+  assert.match(stuck.error || '', /No progress for 6 min/);
   assert.equal(m.calls.length, 2);
   assert.equal(m.calls[1].item.fileName, 'next.mp3');
 });
@@ -380,13 +380,13 @@ test('watchdog: a song that keeps reporting but never ends is stopped at its who
   q.attach(m.runner);
   await q.add([file('long.mp3')], { syncEffort: 'fastest' });
   await flush();
-  for (let k = 0; k < 15; k++) {
+  for (let k = 0; k < 26; k++) {
     m.calls[0].ctx.report({ stage: `step ${k}` });
     await t.advance(60_000);
   }
   const it = q.getState().items[0];
   assert.equal(it.status, 'failed');
-  assert.match(it.error || '', /past 14 min/);
+  assert.match(it.error || '', /past 25 min/);
 });
 
 test('watchdog: a finished song leaves no timer behind', async () => {

@@ -27,3 +27,43 @@ export function transcribeConcurrency(): number {
   const mem = nav?.deviceMemory ?? 8;
   return phone && mem < 4 ? 2 : 3;
 }
+
+/**
+ * Slots for AI requests shared by every song (2026-12-23). With 3 songs at once and 3 parts each,
+ * 9 requests hit the AI together and it slowed everything down (rate limits). At most
+ * `AI_SLOTS` run at once across all songs; a song waiting for one calls `onWait` every 20 s so
+ * the queue knows it is alive.
+ */
+export const AI_SLOTS = 4;
+let aiBusy = 0;
+const aiWaiters: Array<() => void> = [];
+
+export async function withAiSlot<T>(run: () => Promise<T>, opts: { signal?: AbortSignal; onWait?: () => void } = {}): Promise<T> {
+  if (aiBusy >= AI_SLOTS) {
+    await new Promise<void>((resolve, reject) => {
+      const tick = setInterval(() => opts.onWait?.(), 20_000);
+      const go = () => {
+        clearInterval(tick);
+        opts.signal?.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        clearInterval(tick);
+        const i = aiWaiters.indexOf(go);
+        if (i >= 0) aiWaiters.splice(i, 1);
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      if (opts.signal?.aborted) return onAbort();
+      opts.signal?.addEventListener('abort', onAbort, { once: true });
+      aiWaiters.push(go);
+    });
+  }
+  aiBusy++;
+  try {
+    return await run();
+  } finally {
+    aiBusy--;
+    const next = aiWaiters.shift();
+    if (next) next();
+  }
+}

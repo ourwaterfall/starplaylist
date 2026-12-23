@@ -102,8 +102,8 @@ interface Active {
  * for STALL_MS, or runs past its whole-try cap, is stopped and retried, so no song can hold a slot
  * (and the songs queued behind it) forever.
  */
-export const STALL_MS = 4 * 60_000;
-export const MAX_TRY_MS: Record<'fastest' | 'powerful', number> = { fastest: 14 * 60_000, powerful: 22 * 60_000 };
+export const STALL_MS = 6 * 60_000;
+export const MAX_TRY_MS: Record<'fastest' | 'powerful', number> = { fastest: 25 * 60_000, powerful: 40 * 60_000 };
 const WATCH_EVERY_MS = 15_000;
 
 let idSeq = 0;
