@@ -8,11 +8,12 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
-import { finisherDrawText, finisherSymbol, typingFinisherFor } from './wordFinisher';
+import { finisherDrawText, finisherSymbol, finisherText, typingFinisherFor, typingSchedule, wordFinisherSettings } from './wordFinisher';
+import { syllableTimingKey } from './syllableTiming';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { canvasFontReady, formatCanvasFontStack } from './fonts';
 import { newCanvas, scratchCanvas, setLetterSpacing, type ScratchCtx } from './scratchCanvas';
-import { NAT_DOT_GAP, NAT_DOT_R, phraseAlpha, wordIn, type NatPhrase, type NatPlan } from './natlusStyle';
+import { NAT_DOT_GAP, NAT_DOT_R, NAT_FLIP_MIN_GAP, phraseAlpha, wordIn, type NatPhrase, type NatPlan } from './natlusStyle';
 import {
   EVX_ECHO_ALPHA,
   EVX_ECHO_BOT,
@@ -63,10 +64,32 @@ function linesSig(lines: LyricLine[]): string {
   return sig;
 }
 
-export function evxPlan(lines: LyricLine[], s: EvxSettings, durationSec: number): NatPlan {
-  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.midFlipSec, s.autoInvert, s.invertBy, Math.round(durationSec * 10)].join('/');
+export function evxPlan(lines: LyricLine[], s: EvxSettings, durationSec: number, style?: Pick<LyricStyleConfig, 'finisher'> | null): NatPlan {
+  // 'Invert by: Word' with the word finisher ("typing", drawn when words come in without a fade):
+  // every finisher step ("per-" -> "perfect-" -> "perfection") inverts too, on the step's own frame
+  const fin = wordFinisherSettings(style);
+  const sym = s.autoInvert && s.invertBy === 'word' && s.fadeMs <= 0 && fin.mode === 'typing' ? finisherText(fin) : '';
+  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.midFlipSec, s.autoInvert, s.invertBy, Math.round(durationSec * 10), sym, sym ? `${fin.keepMark}|${syllableTimingKey()}` : ''].join('/');
   if (lastPlan && lastPlan.key === key) return lastPlan.plan;
-  const plan = buildEvxPlan(lines, s, durationSec);
+  let plan = buildEvxPlan(lines, s, durationSec);
+  if (sym) {
+    // the same schedule the renderer draws the steps by (finisherDrawText: the word's text, start, end)
+    const extra: number[] = [];
+    for (const p of plan.phrases) {
+      if (p.kind !== 'words') continue;
+      for (const w of p.words) {
+        const sc = typingSchedule(w.text, w.start, Number.isFinite(w.end) ? (w.end as number) : Number.NaN, sym, fin.keepMark);
+        if (sc) for (const x of sc.times) if (x > w.start) extra.push(x);
+      }
+    }
+    if (extra.length) {
+      const all = [...plan.flips, ...extra].sort((a, b) => a - b);
+      // two flips on one frame would cancel out
+      const flips: number[] = [];
+      for (const f of all) if (!flips.length || f - flips[flips.length - 1] >= NAT_FLIP_MIN_GAP) flips.push(f);
+      plan = { ...plan, flips };
+    }
+  }
   lastPlan = { key, plan };
   return plan;
 }
@@ -352,7 +375,7 @@ export function renderEvxFrame(i: EvxFrameInput): void {
   TRACK_EM = s.bold ? -0.025 : -0.01;
   const col = evxColors(s);
   const lines = Array.isArray(i.lyrics) ? i.lyrics : [];
-  const plan = evxPlan(lines, s, i.durationSec ?? 0);
+  const plan = evxPlan(lines, s, i.durationSec ?? 0, style);
   const u = evxUnit(W, H);
   const light = evxBgLight(plan, t);
   const bg = light ? col.bgLight : col.bgDark;

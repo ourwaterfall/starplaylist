@@ -6,7 +6,8 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
-import { finisherDrawText, finisherSymbol, typingFinisherFor, type TypingFinisher } from './wordFinisher';
+import { finisherDrawText, finisherSymbol, finisherText, typingFinisherFor, typingSchedule, wordFinisherSettings, type TypingFinisher } from './wordFinisher';
+import { syllableTimingKey } from './syllableTiming';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { KENN_GIANT_STACK, KENN_SCRIPT_STACK, KENN_TEXT_STACK } from './fonts';
 import { drawGrain, scratchCanvas, setLetterSpacing, type ScratchCtx } from './scratchCanvas';
@@ -187,11 +188,16 @@ let lastPlan: { key: string; plan: KennPlan } | null = null;
  * The scene plan, cached. The renderer gets a fresh display-lines array every frame, so besides the
  * per-array cache the last plan is kept by content key: the plan is built once per change, not per frame.
  */
-export function kennPlan(lines: LyricLine[], s: KennSettings): KennPlan {
-  const key = planKey(lines, s);
+export function kennPlan(lines: LyricLine[], s: KennSettings, style?: Pick<LyricStyleConfig, 'finisher'> | null): KennPlan {
+  // word finisher ("typing"): each step flips too, timed exactly as the renderer draws the step
+  // (finisherDrawText -> typingFinisherFor: the word's own text, start and end)
+  const fin = wordFinisherSettings(style);
+  const sym = fin.mode === 'typing' ? finisherText(fin) : '';
+  const steps = sym ? (text: string, start: number, end: number) => typingSchedule(text, start, Number.isFinite(end) ? end : Number.NaN, sym, fin.keepMark)?.times.slice(1) ?? [] : undefined;
+  const key = planKey(lines, s) + '/' + (sym ? `${sym}|${fin.keepMark}|${syllableTimingKey()}` : '');
   const hit = planCache.get(lines);
   if (hit && hit.key === key) return hit.plan;
-  const plan = lastPlan && lastPlan.key === key ? lastPlan.plan : buildKennPlan(lines, s);
+  const plan = lastPlan && lastPlan.key === key ? lastPlan.plan : buildKennPlan(lines, s, steps);
   lastPlan = { key, plan };
   planCache.set(lines, { key, plan });
   return plan;
@@ -759,7 +765,7 @@ export function renderKennFrame(i: KennFrameInput): void {
   const t = i.timeSec;
   const s = withResolvedWatermark(kennSettings(style), style);
   const lines = Array.isArray(i.lyrics) ? i.lyrics : [];
-  const plan = kennPlan(lines, s);
+  const plan = kennPlan(lines, s, style);
   const u = kennUnit(W, H);
   const flipOff = s.flip === 'off';
   const light = kennBgLight(plan, t, flipOff);

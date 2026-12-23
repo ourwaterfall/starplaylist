@@ -664,7 +664,12 @@ function smallKind(seg: Segment, idx: number, s: KennSettings, prev: KennKind | 
 }
 
 /** Builds the scene plan (pure). Lines are the on-screen lines (already split to at most ~6 words). */
-export function buildKennPlan(lines: LyricLine[], s: KennSettings): KennPlan {
+/**
+ * `steps` (word finisher "typing"): the later step times of a word ("perfect-", "perfection" after
+ * "per-"), each one a flip too on scenes that flip per word, so the colours invert on the same frame
+ * the finisher changes the word.
+ */
+export function buildKennPlan(lines: LyricLine[], s: KennSettings, steps?: (text: string, start: number, end: number) => number[]): KennPlan {
   const segs: Segment[] = [];
   lines.forEach((line, li) => {
     if (!line || !Number.isFinite(line.start) || !Number.isFinite(line.end) || typeof line.text !== 'string') return;
@@ -777,7 +782,11 @@ export function buildKennPlan(lines: LyricLine[], s: KennSettings): KennPlan {
   for (const sc of scenes) {
     if (s.flip === 'off') break;
     if (s.flip === 'scene' || sc.kind === 'giant' || sc.kind === 'karaoke' || sc.kind === 'thin') flips.push(sc.start);
-    else for (const w of sc.words) flips.push(w.start);
+    else
+      for (const w of sc.words) {
+        flips.push(w.start);
+        if (steps) for (const x of steps(w.text, w.start, w.end)) if (x > w.start) flips.push(x);
+      }
   }
   flips.sort((a, b) => a - b);
   // merge flips closer than one frame at 60 fps (two words at the same instant flip once)
