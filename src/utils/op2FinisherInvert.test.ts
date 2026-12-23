@@ -85,8 +85,8 @@ test('ourplaylist v2: the typing finisher steps are all in the plan, each one a 
   assert.equal(plan.lines[0].steps[0].t, 0.5);
 });
 
-test('ourplaylist v2: swapping once per screen (the default) is unchanged by a finisher', () => {
-  const s = ourplaylist2Settings(null);
+test('ourplaylist v2: swapping once per screen (Per screen, the v11-v14 default) is unchanged by a finisher', () => {
+  const s = ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION, invertMode: 'screen', flipOnWords: false } } as never);
   for (const fin of Object.values(FIN)) {
     const plan = buildOp2Plan(SONG, s, DUR, fin);
     assert.deepEqual(plan.flips, plan.lines.map((l) => l.start));

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { LyricLine } from '../types/studio';
 import { alignCandidate, buildConsensus, describeImprove, flattenWords, improveSyncLines, MIN_WORD_SEC, type ImproveLine, type SyncCandidate } from './improveSync';
-import { buildOp2Plan, OP2_DEFAULTS } from './ourplaylist2Style';
+import { buildOp2Plan, OP2_DEFAULTS, OP2_MIN_REVEAL_GAP } from './ourplaylist2Style';
 import { heldDisplayLyrics } from './displayHold';
 import { splitDisplayLyrics } from './displayLines';
 
@@ -143,12 +143,23 @@ test('the ourplaylist v2 renderer shows each word exactly when its time says (ti
   const r = improveSyncLines(fx.lines, [small, medium], { durationSec: fx.durationSec });
   const lyrics = r.lines.map((l, i) => ({ ...l, id: `L${i}` })) as LyricLine[];
   const display = splitDisplayLyrics(heldDisplayLyrics(lyrics, fx.durationSec));
-  const plan = buildOp2Plan(display, OP2_DEFAULTS, fx.durationSec);
-  const shown: number[] = [];
-  for (const l of plan.lines) for (let w = 0; w < l.words.length; w++) shown.push(l.steps.find((s) => s.w === w)!.t);
   const sung = flattenWords(r.lines).map((w) => w.start);
-  assert.equal(shown.length, sung.length);
-  shown.forEach((t, j) => assert.ok(Math.abs(t - sung[j]) <= 0.06, `word ${j}: shown ${t} sung ${sung[j]}`));
+  const shownBy = (s: typeof OP2_DEFAULTS) => {
+    const plan = buildOp2Plan(display, s, fx.durationSec);
+    const shown: number[] = [];
+    for (const l of plan.lines) for (let w = 0; w < l.words.length; w++) shown.push(l.steps.find((x) => x.w === w)!.t);
+    assert.equal(shown.length, sung.length);
+    return shown;
+  };
+  // Per screen: exactly on time
+  shownBy({ ...OP2_DEFAULTS, invertMode: 'screen', flipOnWords: false }).forEach((t, j) => assert.ok(Math.abs(t - sung[j]) <= 0.06, `word ${j}: shown ${t} sung ${sung[j]}`));
+  // the default (Smart, every step inverts): on time, except words sung almost together, which are
+  // spread OP2_MIN_REVEAL_GAP apart so each one gets its own inversion on screen
+  const st = shownBy(OP2_DEFAULTS);
+  st.forEach((t, j) => {
+    assert.ok(t >= sung[j] - 0.06, `word ${j}: shown ${t} before sung ${sung[j]}`);
+    assert.ok(t <= Math.max(sung[j] + 0.06, (st[j - 1] ?? -Infinity) + OP2_MIN_REVEAL_GAP + 1e-6), `word ${j}: shown ${t} sung ${sung[j]}`);
+  });
 });
 
 /* ---- Dec 2026: deep sync hardening ---- */

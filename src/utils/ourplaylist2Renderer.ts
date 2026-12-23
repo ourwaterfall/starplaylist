@@ -27,7 +27,8 @@ import {
   op2StretchAt,
   OP2_WM1_BIG_EM,
   OP2_WM2_NORMAL_CAP,
-  op2Mirrored,
+  op2StarPose,
+  op2SymbolFlipTimes,
   op2Wm1BigSpots,
   op2Wm1NormalSpots,
   op2Wm2Spots,
@@ -52,7 +53,6 @@ import {
   op2ToneColors,
   op2LastLineAt,
   op2LineAt,
-  op2StarAngle,
   op2StarIntro,
   op2StarRadius,
   op2WordGap,
@@ -74,6 +74,7 @@ import { finisherText, wordFinisherSettings } from './wordFinisher';
 import { opDecoCorners, opDecoNudge, opDecoPlaceFor, opDecoRadius, type OpRect } from './ourplaylistShared';
 import { OP_DECO_R, drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
 import { drawOpSymbol } from './opSymbols';
+import { opApplyPose } from './opSymbolFlip';
 import { ShadowSpriteCache, buildShadowSprite, drawShadowSprite, resolveTextShadow, type ResolvedTextShadow } from './textShadow';
 
 export interface Ourplaylist2FrameInput {
@@ -370,8 +371,11 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   }
 
   // the star in the text colour, solid (light on the dark screens, dark on the light ones)
-  if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : ink, op2Mirrored(plan, t, s.mirrorOnSteps));
-  if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid);
+  // v16 'Mirror symbols on each step': the star AND the corner symbols mirror once on every reveal
+  // step (and on every Smart beat invert), visibly (opSymbolFlip.ts)
+  const flipTimes = op2SymbolFlipTimes(plan, s.mirrorOnSteps);
+  if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : ink, flipTimes);
+  if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid, flipTimes);
   if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
 
   // dim-mode strobe (bursts on new lines / big words, or continuous): flashing dark over everything
@@ -913,17 +917,16 @@ function starGeom(W: number, H: number, u: number, s: Ourplaylist2Settings, grow
  * around the fill, which made it look thick and blobby), with its own thickness, paint mode,
  * opacity, rotation and glow.
  */
-function drawStar(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, t: number, s: Ourplaylist2Settings, color: string, mirrored = false): void {
+function drawStar(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, t: number, s: Ourplaylist2Settings, color: string, flipTimes: readonly number[] = []): void {
   const grow = op2StarIntro(t);
   if (grow <= 0) return;
   const { cx, cy, r } = starGeom(W, H, u, s, grow);
   ctx.save();
   ctx.globalAlpha = s.symbolOpacity / 100;
-  ctx.setTransform(1, 0, 0, 1, cx, cy);
-  // v14: 'Mirror symbol on each step' flips it left-right on every reveal step; the spin angle runs
-  // on continuously underneath (never reset), so between steps it turns smoothly
-  if (mirrored) ctx.scale(-1, 1);
-  ctx.rotate(op2StarAngle(t, s.symbolSpin) + (s.symbolRotate * Math.PI) / 180);
+  // v16: one visible mirror per reveal step (a symmetric star turns half a point: points -> gaps);
+  // the spin runs on underneath at the same speed and direction (opSymbolFlip.ts)
+  const pose = op2StarPose(flipTimes, t, s);
+  opApplyPose(ctx, cx, cy, pose.phi, pose.count % 2 === 1);
   drawOpSymbol(ctx, s.symbolShape, r, {
     color,
     weight: s.symbolWeight / 100,

@@ -250,8 +250,8 @@ function transitions(s: Ourplaylist2Settings): number[] {
 }
 const maxPerSecond = (ts: number[]) => ts.reduce((m, t) => Math.max(m, ts.filter((x) => x >= t && x < t + 1).length), 0);
 
-test('flashing: by default the colours swap once per screen, in step with normal / BIG (never per word or syllable)', () => {
-  const s = ourplaylist2Settings(null);
+test('flashing: Per screen (the v11-v14 default, still selectable) swaps once per screen, in step with normal / BIG (never per word or syllable)', () => {
+  const s = S({ invertMode: 'screen', flipOnWords: false });
   assert.equal(s.flipOnWords, false);
   assert.equal(s.idleFlipSec, 0);
   assert.equal(s.blackOn, false);
@@ -270,13 +270,16 @@ test('flashing: the old v10 defaults strobed ~20 times a second; nothing can go 
   // what the user's recording showed: swap strobe at 10 / s for 600 ms on every new line + swaps on every word
   const v10 = ourplaylist2Settings({ ourplaylist2: { v: 10, flipOnWords: true, idleFlipSec: 0.55, blackOn: true, blackRate: 10 } } as never);
   assert.equal(v10.blackOn, false, 'the old default strobe goes off');
-  assert.equal(v10.flipOnWords, false, 'and the per-word swaps');
+  // (v11 turned its per-word swaps off; v15 moved every once-per-screen save to Smart: one
+  // inversion per reveal step, never closer than OP2_MIN_REVEAL_GAP, the strobe still off)
+  assert.equal(v10.invertMode, 'smart', 'v15: inverts on every step');
   // every flashing option at its fastest, one at a time and all together
   // (2026-12-23: with "Swap colours on every word / syllable" switched on, every reveal step swaps,
   // checked below and in op2FinisherInvert.test.ts; the strobe stays capped)
   const fastest: Array<Record<string, unknown>> = [
-    { blackOn: true, blackRate: 30, blackWhere: 'continuous' },
-    { blackOn: true, blackRate: 30, blackWhere: 'both', blackMs: 3000 },
+    // (the strobe on top of Per screen; the step inversions are checked below)
+    { invertMode: 'screen', flipOnWords: false, blackOn: true, blackRate: 30, blackWhere: 'continuous' },
+    { invertMode: 'screen', flipOnWords: false, blackOn: true, blackRate: 30, blackWhere: 'both', blackMs: 3000 },
   ];
   for (const o of fastest) {
     const s = S(o);
@@ -287,7 +290,7 @@ test('flashing: the old v10 defaults strobed ~20 times a second; nothing can go 
     for (let i = 1; i < tr.length; i++) assert.ok(tr[i] - tr[i - 1] >= 1 / 6 - 1 / 60 - 1e-9, `${JSON.stringify(o)}: flips ${tr[i - 1].toFixed(3)} -> ${tr[i].toFixed(3)}`);
   }
   // switched on, the strobe really flashes (gently): extra inversions between the screen swaps
-  const on = S({ blackOn: true });
+  const on = S({ invertMode: 'screen', flipOnWords: false, blackOn: true });
   const plan = buildOp2Plan(SONG, on, DUR);
   assert.ok(transitions(on).length > plan.lines.length, 'the strobe adds flashes when switched on');
   // per-word swaps (opt-in): one swap on every reveal step, each on screen 2+ frames; beat swaps
