@@ -12,6 +12,7 @@
  *  - Export: frames are decoded by timestamp with mediabunny for the clip on screen only (one
  *    decoder at a time), scaled to what the export needs (see videoExport.ts).
  */
+import { loadMediabunny } from './moduleLoad';
 import { createAssetId, deleteAsset, loadAsset, saveAsset } from './assetStore';
 import { notifyMovingBackdropUpdate } from './movingBackdrop';
 import { disposePhoto, preparePhoto, type PreparedPhoto } from './photoBackdrop';
@@ -43,7 +44,7 @@ export function isImageFile(f: { type?: string; name?: string }): boolean {
 
 async function probeVideo(blob: Blob): Promise<{ w: number; h: number; dur: number } | null> {
   try {
-    const mb = await import('mediabunny');
+    const mb = await loadMediabunny();
     const input = new mb.Input({ source: new mb.BlobSource(blob), formats: mb.ALL_FORMATS });
     try {
       const track = await input.getPrimaryVideoTrack();
@@ -78,7 +79,7 @@ function probeWithElement(blob: Blob): Promise<{ w: number; h: number; dur: numb
 /** Re-encodes a video to ≤ 1280 px H.264 MP4 without audio; null when this browser cannot. */
 async function downscaleVideo(blob: Blob, w: number, h: number, onProgress?: (p: number) => void): Promise<Blob | null> {
   try {
-    const mb = await import('mediabunny');
+    const mb = await loadMediabunny();
     const target = clipTargetSize(w, h, CLIP_MAX_EDGE);
     const input = new mb.Input({ source: new mb.BlobSource(blob), formats: mb.ALL_FORMATS });
     const out = new mb.BufferTarget();
@@ -386,7 +387,7 @@ export interface ExportClipFrames {
  * fresh timestamp iterator; frames inside a segment come in increasing time order.
  */
 export async function createExportClipFrames(width: number, height: number, fps: number, segTimes: (segKey: number) => number[]): Promise<ExportClipFrames> {
-  const mb = await import('mediabunny');
+  const mb = await loadMediabunny();
   const inputs = new Map<string, { input: InstanceType<typeof mb.Input>; sink: InstanceType<typeof mb.CanvasSink>; first: number } | null>();
   let cur: { key: number; iter: AsyncGenerator<unknown, void, unknown>; last: Drawable | null } | null = null;
 

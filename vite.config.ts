@@ -31,7 +31,9 @@ export default defineConfig(() => {
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'firebase/app', 'firebase/auth'],
+      // mediabunny + its AAC add-on are only imported on demand; listing them here stops Vite from
+      // discovering them mid-session and re-bundling (which broke export with HMR off).
+      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'firebase/app', 'firebase/auth', 'mediabunny', '@mediabunny/aac-encoder'],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],

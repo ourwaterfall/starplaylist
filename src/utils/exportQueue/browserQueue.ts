@@ -19,6 +19,10 @@ import type { LyricProject } from '../../types/studio';
 import type { PreparedPhoto } from '../photoBackdrop';
 import { downloadCountsAsSaved, EMBEDDED_SAVE_HELP, isEmbeddedFrame } from './saveSupport';
 import { uploadForDownloadLink } from './downloadLink';
+// Loaded with the app, never on demand: an on-demand load failed in the AI Studio preview with
+// "Failed to fetch dynamically imported module .../videoExport.ts".
+import { exportLyricVideo } from '../videoExport';
+import { isModuleLoadError, reloadForFreshCode, warmExportModules } from '../moduleLoad';
 
 // ---------------------------------------------------------------------------------------------
 // Settings
@@ -95,6 +99,7 @@ class BrowserExportQueue {
   private progressPostAt = new Map<string, number>();
 
   constructor() {
+    if (typeof window !== 'undefined') warmExportModules();
     const idb = indexedDbQueueStorage();
     // IndexedDB with bounded waits and a memory safety net: a store that refuses or hangs must never
     // stop a video from being added, rendered or saved (it then lasts for this session only).
@@ -274,7 +279,6 @@ class BrowserExportQueue {
     const inputs = await loadJobInputs(job, ctx.getBlob, ctx.signal);
     try {
       if (ctx.signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
-      const { exportLyricVideo } = await import('../videoExport');
       const { width, height } = getExportDimensions(job.settings.aspectRatio, job.settings.resolution);
       const result = await exportLyricVideo({
         project: job.snapshot,
@@ -290,6 +294,11 @@ class BrowserExportQueue {
         signal: ctx.signal,
         onProgress: (p) => ctx.onProgress(p),
         pace: () => this.pace(),
+      }).catch((err: unknown) => {
+        // The page's code went stale (preview server restarted). Reload once with fresh code; the
+        // job is still marked as running, so the queue resumes it from the start after the reload.
+        if (isModuleLoadError(err) && reloadForFreshCode()) return new Promise<never>(() => undefined);
+        throw err;
       });
       const { blob, ...meta } = result;
       return {

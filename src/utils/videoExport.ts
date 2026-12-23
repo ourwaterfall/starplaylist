@@ -12,6 +12,7 @@
  * Fallback (no WebCodecs encoder): realtime MediaRecorder capture, ended by the audio's own `ended`
  * event, waiting for the final chunk, with the missing WebM Duration patched in afterwards.
  */
+import { loadAacEncoder, loadMediabunny } from './moduleLoad';
 import { ourplaylistFontLoads } from './ourplaylistShared';
 import { prepareThunder2Export } from './thunder2Export';
 import { prepareThunder1Export } from './thunder1Export';
@@ -235,7 +236,7 @@ interface BackdropFrames {
 
 /** Decodes the background video by timestamp with mediabunny (WebCodecs), scaled down to what the export needs. */
 async function mediabunnyBackdrop(blob: Blob, plan: ExportPlan): Promise<BackdropFrames | null> {
-  const mb = await import('mediabunny');
+  const mb = await loadMediabunny();
   const input = new mb.Input({ source: new mb.BlobSource(blob), formats: mb.ALL_FORMATS });
   try {
     const track = await input.getPrimaryVideoTrack();
@@ -428,7 +429,7 @@ async function pickAudioCodec(mb: Mediabunny, container: 'mp4' | 'webm', bitrate
     if (await mb.canEncodeAudio('aac', opts).catch(() => false)) return 'aac' as const;
     if (!aacFallbackRegistered) {
       try {
-        const { registerAacEncoder } = await import('@mediabunny/aac-encoder');
+        const { registerAacEncoder } = await loadAacEncoder();
         registerAacEncoder();
         aacFallbackRegistered = true;
       } catch {
@@ -608,7 +609,7 @@ const FINISH_TIMEOUT_MS = 90_000;
 
 async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number, attempt: WebCodecsAttempt): Promise<VideoExportResult | null> {
   const { project, signal } = opts;
-  const mb = await import('mediabunny');
+  const mb = await loadMediabunny();
 
   // 1) Audio: its full length decides the video length.
   const sampleRate = 48_000;
