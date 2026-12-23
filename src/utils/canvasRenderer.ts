@@ -72,6 +72,8 @@ export interface RenderFrameOptions {
   waveformPeaks?: number[];
   /** Beat times of the song (Smart auto invert); undefined = the editor's song (beatStore), null = none. */
   beats?: number[] | null;
+  /** Export frame rate (styles that snap effects to whole frames); undefined = live preview. */
+  fps?: number;
   previewScale?: number;
   fastSample?: boolean;
   renderQuality?: RenderQuality;
@@ -642,6 +644,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       isPlaying: Boolean(opts.isPlaying),
       exporting: opts.renderQuality === 'export',
       clipFrame: opts.ourClipFrame,
+      beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
+      fps: opts.fps,
+      shiftSec: (timingOffsetMs || 0) / 1000,
       fallbackVideo: opts.backdropVideo ?? null,
       fallbackImage: opts.backdropImage ?? null,
     });

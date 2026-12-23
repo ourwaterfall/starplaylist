@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { LyricLine } from '../types/studio';
-import { OURPLAYLIST_DEFAULTS, OURPLAYLIST_VERSION, blackFlashAlpha, migrateOurplaylist, ourplaylistSettings } from './ourplaylistStyle';
+import { OURPLAYLIST_VERSION, migrateOurplaylist, ourplaylistSettings } from './ourplaylistStyle';
 import { ourDisplayWord, ourFlashWord, ourTitleCase } from './ourplaylistRenderer';
 import { ourplaylist2Settings } from './ourplaylist2Style';
 import {
@@ -17,16 +16,6 @@ import {
   textShadowVisible,
 } from './textShadow';
 
-const mk = (id: string, words: Array<[string, number]>, end: number): LyricLine => {
-  const ws = words.map(([text, start], i) => ({ text, start, end: words[i + 1]?.[1] ?? end }));
-  return { id, text: ws.map((w) => w.text).join(' '), start: ws[0].start, end, words: ws };
-};
-const LINES: LyricLine[] = [
-  mk('a', [['let', 1], ['me', 1.5], ['show', 2]], 2.5),
-  mk('b', [['break', 3], ['that', 3.5], ['back', 4]], 4.5),
-];
-const ON = { ...OURPLAYLIST_DEFAULTS, blackOn: true, blackMs: 50, blackIntensity: 80, endFadeSec: 0 };
-const opts = { endFade: true, durationSec: 8 };
 
 // ---- Case -------------------------------------------------------------------------------------------
 
@@ -52,61 +41,19 @@ test('case: a picked case survives save -> reload (normalisation never re-forces
   assert.deepEqual(migrateOurplaylist(saved, 'upper'), saved, 'a current block passes through untouched');
 });
 
-// ---- Black flash ------------------------------------------------------------------------------------
+// ---- Black flash: see op1BlackStrobe.test.ts (v7 hard-cut strobe) ----------------------------------
 
-test('black flash: off by default; fresh / reference look unchanged (end fade only)', () => {
-  const d = ourplaylistSettings({});
-  assert.equal(d.blackOn, false);
-  assert.equal(blackFlashAlpha(LINES, 2.98, d, opts), 0);
-  assert.ok(d.endFadeSec > 0);
-});
-
-test('black flash: between lines = right before each line after the first', () => {
-  const s = { ...ON, blackWhen: 'lines' as const };
-  assert.equal(blackFlashAlpha(LINES, 2.97, s, opts), 0.8);
-  assert.equal(blackFlashAlpha(LINES, 3.0, s, opts), 0);
-  assert.equal(blackFlashAlpha(LINES, 0.97, s, opts), 0, 'never before the first line');
-  assert.equal(blackFlashAlpha(LINES, 1.47, s, opts), 0, 'not on words');
-});
-
-test('black flash: each word = right before every word except the very first one', () => {
-  const s = { ...ON, blackWhen: 'words' as const };
-  assert.equal(blackFlashAlpha(LINES, 0.97, s, opts), 0);
-  assert.equal(blackFlashAlpha(LINES, 1.47, s, opts), 0.8);
-  assert.equal(blackFlashAlpha(LINES, 3.97, s, opts), 0.8);
-  assert.equal(blackFlashAlpha(LINES, 2.97, s, opts), 0.8, 'line starts too');
-  assert.equal(blackFlashAlpha(LINES, 1.2, s, opts), 0);
-});
-
-test('black flash: on the white flash = straight after the wash; plain first line / flash off = at the line start', () => {
-  const s = { ...ON, blackWhen: 'white' as const, flashOn: true, flashMs: 66.6, firstLinePlain: true };
-  assert.equal(blackFlashAlpha(LINES, 3.0 + 0.0666 + 0.01, s, opts), 0.8);
-  assert.equal(blackFlashAlpha(LINES, 3.01, s, opts), 0, 'the white wash itself stays white');
-  assert.equal(blackFlashAlpha(LINES, 1.01, s, opts), 0.8, 'plain first line: at its start');
-  assert.equal(blackFlashAlpha(LINES, 3.01, { ...s, flashOn: false }, opts), 0.8);
-});
-
-test('black flash: speed = length, intensity = darkness, end fade independent', () => {
-  const s = { ...ON, blackWhen: 'lines' as const, blackMs: 200, blackIntensity: 35 };
-  assert.equal(blackFlashAlpha(LINES, 2.85, s, opts), 0.35);
-  assert.equal(blackFlashAlpha(LINES, 2.75, s, opts), 0);
-  const end = 4.5 + 0.3 + 0.6;
-  assert.equal(blackFlashAlpha(LINES, end, { ...s, blackOn: false, endFadeSec: 0.5 }, opts), 1);
-});
-
-test('black flash v5 -> v6 migration keeps every save looking the same', () => {
+test('black flash v5 -> v6 -> v7 migration keeps each save choice', () => {
   const fresh = ourplaylistSettings({ ourplaylist: { v: 5 } as never });
   assert.equal(fresh.blackOn, false, 'v5 default (Where: End fade) had no dips');
   assert.equal(fresh.endFadeSec, 0.52);
   const both = ourplaylistSettings({ ourplaylist: { v: 5, blackOn: true, blackWhere: 'both', blackMs: 80, blackIntensity: 60, endFadeSec: 1 } as never });
-  assert.deepEqual([both.blackOn, both.blackWhen, both.blackMs, both.blackIntensity, both.endFadeSec], [true, 'lines', 80, 60, 1]);
+  assert.deepEqual([both.blackOn, both.blackWhen, both.blackFrames, both.blackIntensity, both.endFadeSec], [true, 'lines', 2, 60, 1]);
   const lines = ourplaylistSettings({ ourplaylist: { v: 5, blackWhere: 'lines' } as never });
-  assert.deepEqual([lines.blackOn, lines.endFadeSec, lines.blackMs], [true, 0, 40]);
+  assert.deepEqual([lines.blackOn, lines.endFadeSec, lines.blackFrames, lines.blackIntensity], [true, 0, 1, 100]);
   const off = ourplaylistSettings({ ourplaylist: { v: 5, blackOn: false, blackWhere: 'both' } as never });
-  assert.deepEqual([off.blackOn, off.endFadeSec], [false, 0]);
+  assert.deepEqual([off.blackOn, off.endFadeSec, off.blackWhen], [false, 0, 'continuous']);
   assert.ok(!('blackWhere' in migrateOurplaylist({ v: 5, blackWhere: 'both' } as never)));
-  // frames: an old "both" save dips exactly where it used to
-  assert.equal(blackFlashAlpha(LINES, 2.97, both, opts), 0.6);
 });
 
 // ---- Text shadow ------------------------------------------------------------------------------------

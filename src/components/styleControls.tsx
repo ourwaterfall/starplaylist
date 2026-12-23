@@ -210,14 +210,14 @@ export function PColor(p: { label: string; value: string; onChange: (v: string) 
   );
 }
 
-export function PSeg<T extends string>(p: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string }) {
+export function PSeg<T extends string>(p: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string; /** Buttons per row (wraps the rest); default all on one row. */ cols?: number }) {
   const pick = usePick(p.label);
   if (pick.hidden) return null;
   const seg = (
     <div
       {...(pick.captions ? {} : pick.attrs)}
       className="grid gap-1 p-0.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)]"
-      style={{ gridTemplateColumns: `repeat(${p.options.length}, minmax(0, 1fr))` }}
+      style={{ gridTemplateColumns: `repeat(${p.cols ?? p.options.length}, minmax(0, 1fr))` }}
       role="radiogroup"
       aria-label={p.label}
     >

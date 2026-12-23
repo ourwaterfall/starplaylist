@@ -296,7 +296,7 @@ export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> 
   ],
   'ourplaylist-v1': [
     toggle('flash', 'White flash', 'A white flash and huge first word on each line.', 'ourplaylist.flashOn'),
-    toggle('blackFlash', 'Black flash', 'A quick black flash between lines, on each word or after the white flash.', 'ourplaylist.blackOn'),
+    toggle('blackFlash', 'Black flash', 'Hard black strobe: continuous, lines, words, after white flash or on beat.', 'ourplaylist.blackOn'),
     toggle('glow', 'Text glow', 'Glow around the words.', 'ourplaylist.glowOn'),
     amount('grow', 'Last-word grow', 'The last word grows a little.', 'ourplaylist.lastWordGrow', 37),
     amount('pop', 'Word pop', 'Words pop in slightly bigger.', 'ourplaylist.popAmount', 8),

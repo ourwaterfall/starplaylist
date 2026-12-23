@@ -17,7 +17,14 @@ import {
   OUR_FLASH_VEM,
   OUR_TEXT_VEM,
   bgAt,
-  blackFlashAlpha,
+  OUR_PREVIEW_FPS,
+  ourEndFadeAlpha,
+  ourStrobeAlpha,
+  ourStrobeCatchUp,
+  ourStrobeEvents,
+  ourStrobePlan,
+  type OurStrobeMemo,
+  type OurStrobePlan,
   buildBgSchedule,
   clipListKey,
   fadeAlpha,
@@ -58,6 +65,29 @@ export interface OurplaylistFrameInput {
   /** Fallbacks when no clip is added: the project's own video, or an image backdrop. */
   fallbackVideo?: HTMLVideoElement | null;
   fallbackImage?: HTMLImageElement | HTMLCanvasElement | null;
+  /** Song beats (black flash On beat / Continuous synced to beat); null = fixed grid. */
+  beats?: number[] | null;
+  /** Frame rate the black flash snaps to: the export's fps; preview = OUR_PREVIEW_FPS. */
+  fps?: number;
+  /** Timing offset in s (lyric time + shift = video time), so flash frames follow the video's frames. */
+  shiftSec?: number;
+}
+
+// ---- black flash plan cache ------------------------------------------------------------------------
+
+const strobeCache = new WeakMap<LyricLine[], { key: string; plan: OurStrobePlan }>();
+function beatsKey(b: number[] | null | undefined): string {
+  if (!b || !b.length) return '-';
+  return `${b.length}:${b[0]}:${b[b.length >> 1]}:${b[b.length - 1]}`;
+}
+export function ourStrobePlanFor(lines: LyricLine[], s: OurplaylistSettings, durationSec: number, fps: number, shiftSec: number, beats: number[] | null): OurStrobePlan {
+  const usesBeats = s.blackWhen === 'beat' || (s.blackWhen === 'continuous' && s.blackSync);
+  const key = [s.blackOn, s.blackWhen, s.blackRate, s.blackSync, s.blackFrames, s.blackIntensity, s.endFadeSec, s.flashOn, s.flashMs, s.firstLinePlain, durationSec.toFixed(3), fps, shiftSec, usesBeats ? beatsKey(beats) : ''].join('/');
+  const hit = strobeCache.get(lines);
+  if (hit && hit.key === key) return hit.plan;
+  const plan = ourStrobePlan(ourStrobeEvents(lines, s, durationSec, beats), s, fps, shiftSec);
+  strobeCache.set(lines, { key, plan });
+  return plan;
 }
 
 // ---- schedule cache ------------------------------------------------------------------------------
@@ -517,6 +547,7 @@ function drawState(tc: TextCtx, st: OurTextState, alpha: number, t: number): { l
 // ---- preview flash guarantee ---------------------------------------------------------------------
 
 const previewFlash: OurFlashMemo = { lastT: Number.NEGATIVE_INFINITY, shownStart: Number.NaN };
+const previewStrobe: OurStrobeMemo = { lastT: Number.NEGATIVE_INFINITY, shown: Number.NaN };
 
 // ---- frame ---------------------------------------------------------------------------------------
 
@@ -548,6 +579,19 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
   ctx.restore();
 
   const lines = i.lyrics;
+  // black flash: a hard cut to black for whole frames (0 or Intensity, never a fade)
+  let strobe = 0;
+  if (s.blackOn && s.blackIntensity > 0) {
+    const fps = i.fps && i.fps > 0 ? i.fps : OUR_PREVIEW_FPS;
+    const plan = ourStrobePlanFor(lines, s, i.durationSec, fps, i.shiftSec ?? 0, i.beats ?? null);
+    strobe = i.exporting ? ourStrobeAlpha(plan, t) : ourStrobeCatchUp(plan, t, i.isPlaying, previewStrobe);
+  }
+  const fillBlack = (a: number) => {
+    ctx.fillStyle = a >= 0.999 ? '#000' : `rgba(0,0,0,${a.toFixed(3)})`;
+    ctx.fillRect(0, 0, W, H);
+  };
+  // Keep lyrics visible: the black frame goes under the text, so the white words stay on screen
+  if (strobe > 0 && s.blackKeepText) fillBlack(strobe);
   let st = ourTextState(lines, t, s);
   if (!i.exporting) st = flashCatchUp(lines, st, t, s, i.isPlaying, previewFlash);
   let box: { left: number; right: number; top: number; bottom: number } | null = null;
@@ -612,9 +656,8 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
     // watermark is decoration only
   }
 
-  const black = blackFlashAlpha(lines, t, s, { endFade: i.exporting || i.isPlaying, durationSec: i.durationSec });
-  if (black > 0.003) {
-    ctx.fillStyle = `rgba(0,0,0,${black.toFixed(3)})`;
-    ctx.fillRect(0, 0, W, H);
-  }
+  if (strobe > 0 && !s.blackKeepText) fillBlack(strobe);
+  // end fade to black: its own setting, only while playing / exporting (never part of the flash)
+  const fade = i.exporting || i.isPlaying ? ourEndFadeAlpha(lines, t, s) : 0;
+  if (fade > 0.003) fillBlack(fade);
 }

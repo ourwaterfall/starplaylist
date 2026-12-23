@@ -8,6 +8,7 @@
  * fails the result is null and the styles fall back to the fixed 0.55 s grid.
  */
 import type { LyricStyleConfig } from '../types/studio';
+import { ourplaylistSettings } from './ourplaylistStyle';
 import { BEAT_SR, trackBeats, type BeatTrackResult } from './beatTrack';
 
 const LS_PREFIX = 'cadence-beats-v1:';
@@ -15,9 +16,15 @@ const mem = new Map<string, BeatTrackResult | null>();
 const pending = new Map<string, Promise<BeatTrackResult | null>>();
 const keyOf = new WeakMap<Blob, Promise<string>>();
 
-/** Does this style need the song's beats (ourplaylist v2 with Auto invert 'Smart')? */
+/** Does this style need the song's beats (ourplaylist v2 Auto invert 'Smart'; ourplaylist v1 black flash on the beat)? */
 export function styleNeedsBeats(style: LyricStyleConfig | null | undefined): boolean {
-  if (!style || style.animationStyle !== 'ourplaylist-v2') return false;
+  if (!style) return false;
+  if (style.animationStyle === 'ourplaylist-v1') {
+    // ourplaylist v1 black flash On beat, or Continuous locked to the beat
+    const o = ourplaylistSettings(style);
+    return o.blackOn && (o.blackWhen === 'beat' || (o.blackWhen === 'continuous' && o.blackSync));
+  }
+  if (style.animationStyle !== 'ourplaylist-v2') return false;
   const o = (style as { ourplaylist2?: { invertMode?: unknown } }).ourplaylist2;
   return !!o && o.invertMode === 'smart';
 }

@@ -354,12 +354,17 @@ const OURPLAYLIST: Record<string, EffectSetting[]> = {
   ],
   blackFlash: [
     seg('ourplaylist.blackWhen', 'When', [
+      ['continuous', 'Continuous'],
       ['lines', 'Between lines'],
       ['words', 'Each word'],
       ['white', 'On white flash'],
+      ['beat', 'On beat'],
     ]),
-    sl('ourplaylist.blackMs', 'Speed (length)', 17, 500, 'ms'),
+    when(sl('ourplaylist.blackRate', 'Speed', 0.5, 12, '/s', 0.5, 1), is('ourplaylist.blackWhen', 'continuous')),
+    when(tg('ourplaylist.blackSync', 'Sync to beat'), is('ourplaylist.blackWhen', 'continuous')),
+    sl('ourplaylist.blackFrames', 'Flash length', 1, 6, ' frames', 1),
     pct('ourplaylist.blackIntensity', 'Intensity'),
+    tg('ourplaylist.blackKeepText', 'Keep lyrics visible over flash'),
   ],
   glow: [sl('ourplaylist.glowRadius', 'Radius', 0, 80), pct('ourplaylist.glowIntensity', 'Intensity'), col('ourplaylist.glowColor', 'Colour')],
   grow: [pct('ourplaylist.lastWordGrow', 'Amount', 1, 100)],
