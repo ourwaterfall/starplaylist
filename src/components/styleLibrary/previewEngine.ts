@@ -18,6 +18,7 @@ import { presetDefaults } from '../../utils/styleSettings';
 import { BACKDROP_PRESETS } from '../../data/presets';
 import { preparePhoto, type PreparedPhoto } from '../../utils/photoBackdrop';
 import { onMovingBackdropUpdate } from '../../utils/movingBackdrop';
+import { VIBEY_V1_FONT_LOADS } from '../../utils/vibeyV1Style';
 
 // ---------------------------------------------------------------------------------------------
 // Shared example media (lazy, loaded once): fonts + bundled backdrop photos
@@ -66,6 +67,8 @@ const FONT_LOADS = [
   '400 96px "Thunder Script"',
   '700 32px "Thunder Serif"',
   '400 64px "Thunder1 Hand"',
+  // vibey v1 (Bebas big words, Fraunces Soft fade rows, slanted Liberation Sans Bold lines)
+  ...VIBEY_V1_FONT_LOADS,
 ];
 
 export function loadLibraryMedia(): Promise<LibraryMedia> {

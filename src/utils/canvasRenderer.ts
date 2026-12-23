@@ -49,6 +49,7 @@ import { renderEvxFrame } from './evxRenderer';
 import { renderOurplaylist2Frame } from './ourplaylist2Renderer';
 import { renderThunder2Frame } from './thunder2Renderer';
 import { renderRiri3Frame } from './riri3Renderer';
+import { renderVibeyV1Frame } from './vibeyV1Renderer';
 import { renderThunder1Lazy } from './thunder1Lazy';
 import { sharedWatermarkText } from './watermarkCreator';
 
@@ -547,6 +548,26 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         isPlaying: Boolean(opts.isPlaying),
         clipFrame: opts.ourClipFrame,
         bgHint: Boolean(opts.bgHint) && opts.renderQuality !== 'export',
+      })
+    );
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'vibey-v1') {
+    // vibey v1: self-contained (two colours cutting on every word, star intro, big / script / typed /
+    // stacked / single / italic / fading lyric moves). It cuts long lines itself, so it reads the
+    // held lines as they are.
+    drawWithDeepGlow((target) =>
+      renderVibeyV1Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
       })
     );
     ctx.restore();

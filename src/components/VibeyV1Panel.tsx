@@ -1,0 +1,227 @@
+/**
+ * vibey v1 settings (Style tab). Every knob lives in `style.vibeyV1` (one Firestore field). Ranges
+ * come from VIBEY_V1_SPEC so the panel and the clamping agree. Laid out for a 360 px phone (two
+ * controls per row at most).
+ */
+import React from 'react';
+import { Shuffle, Upload } from 'lucide-react';
+import type { LyricStyleConfig } from '../types/studio';
+import {
+  VIBEY_COMBOS,
+  VIBEY_V1_SPEC,
+  vibeyColors,
+  vibeyV1Settings,
+  type VibeyLineCase,
+  type VibeyNumKey,
+  type VibeyOnly,
+  type VibeyScriptZoom,
+  type VibeyV1Settings,
+} from '../utils/vibeyV1Style';
+import type { UserFont } from '../utils/fontStore';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
+import { creatorHandle } from '../utils/watermarkCreator';
+
+interface Props {
+  style: LyricStyleConfig;
+  onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
+  userFonts?: UserFont[];
+  onUploadFont?: (file: File) => void;
+}
+
+const selectCls = 'w-full h-9 px-2.5 rounded-[10px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-primary)]';
+const FONT_ACCEPT = '.ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2';
+
+const Grid: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="grid grid-cols-2 gap-3">{children}</div>;
+
+export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [], onUploadFont }) => {
+  const s = vibeyV1Settings(style);
+  const set = (patch: Partial<VibeyV1Settings>) => onUpdateStyle({ vibeyV1: { ...s, ...patch } });
+  const cur = vibeyColors(s);
+  const custom = (patch: Partial<VibeyV1Settings>) => set({ ...cur, ...patch, combo: 'custom' });
+
+  const sl = (k: VibeyNumKey, label: string, unit = '', digits?: number) => {
+    const sp = VIBEY_V1_SPEC[k];
+    return <PSlider key={k} label={label} value={s[k]} min={sp.min} max={sp.max} step={sp.step} unit={unit} digits={digits} onChange={(v) => set({ [k]: v } as Partial<VibeyV1Settings>)} />;
+  };
+  const tg = (k: keyof VibeyV1Settings, label: string) => <PToggle key={k} label={label} checked={Boolean(s[k])} onChange={(v) => set({ [k]: v } as Partial<VibeyV1Settings>)} />;
+
+  return (
+    <div data-testid="vibeyv1-section" className="contents">
+      {/* ---------------- colours ---------------- */}
+      <PSection group="colours" title={`Colour combos (${VIBEY_COMBOS.length})`} testId="vibeyv1-colours" keywords="palette combo script colour">
+        <PaletteGrid
+          label="vibey v1 colour combos"
+          items={[
+            ...VIBEY_COMBOS.map((c) => ({ id: c.id, label: c.label, a: c.dark, b: c.light, c: c.scriptOnDark })),
+            { id: 'custom', label: 'Custom', a: cur.dark, b: cur.light, c: cur.scriptOnDark },
+          ]}
+          value={s.combo}
+          onPick={(id) => set({ combo: id })}
+        />
+        <p className={panelHint}>Each combo is a dark / light pair, the text in the other colour, and its own script colour.</p>
+        <Grid>
+          <PColor label="Dark" value={cur.dark} onChange={(v) => custom({ dark: v })} />
+          <PColor label="Light" value={cur.light} onChange={(v) => custom({ light: v })} />
+          <PColor label="Text on dark" value={cur.textOnDark} onChange={(v) => custom({ textOnDark: v })} />
+          <PColor label="Text on light" value={cur.textOnLight} onChange={(v) => custom({ textOnLight: v })} />
+          <PColor label="Script on dark" value={cur.scriptOnDark} onChange={(v) => custom({ scriptOnDark: v })} />
+          <PColor label="Script on light" value={cur.scriptOnLight} onChange={(v) => custom({ scriptOnLight: v })} />
+          <PColor label="Giant word on dark" value={cur.ghostOnDark} onChange={(v) => custom({ ghostOnDark: v })} />
+          <PColor label="Giant word on light" value={cur.ghostOnLight} onChange={(v) => custom({ ghostOnLight: v })} />
+        </Grid>
+        {tg('flipOnWords', 'Swap colours on every word')}
+        {tg('startLight', 'First word on the light colour')}
+        {sl('flicker', 'Flicker', '%')}
+      </PSection>
+
+      {/* ---------------- effect mix ---------------- */}
+      <PSection group="effects" title="Effect mix" order={10} testId="vibeyv1-mix" keywords="big script typed stack single italic fade frequency">
+        <span className="text-[11px] text-[var(--text-muted)]">Effect for every line</span>
+        <select aria-label="Effect for every line" value={s.only} onChange={(e) => set({ only: e.target.value as VibeyOnly })} className={selectCls}>
+          <option value="auto">Mix (picked per line)</option>
+          <option value="big">Big words only</option>
+          <option value="script">Script words only</option>
+          <option value="type">Typed lines only</option>
+          <option value="stack">Stacks only</option>
+          <option value="single">Single words only</option>
+          <option value="italic">Italic lines only</option>
+          <option value="fade">Fading rows only</option>
+        </select>
+        {s.only === 'auto' && (
+          <>
+            <p className={panelHint}>How often each effect is picked (0 = never). Short punchy lines lean to big and script words, long lines to typed, italic and fading rows; the same line never gets the same effect twice in a row.</p>
+            <Grid>
+              {sl('wBig', 'Big words')}
+              {sl('wScript', 'Script words')}
+              {sl('wType', 'Typed lines')}
+              {sl('wStack', 'Stacks')}
+              {sl('wSingle', 'Single words')}
+              {sl('wItalic', 'Italic lines')}
+              {sl('wFade', 'Fading rows')}
+              {sl('scriptInBig', 'Script inside big lines', '%')}
+            </Grid>
+          </>
+        )}
+        <Grid>{sl('maxWords', 'Most words per line')}</Grid>
+        <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
+          <Shuffle className="w-3 h-3" /> New mix
+        </button>
+      </PSection>
+
+      {/* ---------------- intro + motion ---------------- */}
+      <PSection group="motion" testId="vibeyv1-motion" keywords="intro star slide zoom typing">
+        {tg('intro', 'Star intro before the first word')}
+        <Grid>
+          {sl('slideWords', 'Slide in first big words')}
+          {sl('slideSec', 'Slide time', ' s', 2)}
+          {sl('slideAfterGapSec', 'Also slide after a pause of', ' s', 1)}
+          {sl('typeCps', 'Typing, letters / s')}
+          {sl('lineZoom', 'Line zoom-in', '%')}
+          {sl('stackZoom', 'Stack growth / s', '%')}
+          {sl('fadeSec', 'Word fade', ' s', 2)}
+          {sl('fadeBlur', 'Fade blur', '%')}
+        </Grid>
+        <span className="text-[11px] text-[var(--text-muted)]">Script zoom-in</span>
+        <PSeg<VibeyScriptZoom>
+          label="Script zoom-in"
+          value={s.scriptZoom}
+          options={[
+            ['afterBig', 'After a big word'],
+            ['always', 'Every script word'],
+            ['off', 'Off'],
+          ]}
+          onChange={(v) => set({ scriptZoom: v })}
+        />
+        <PAdvanced>
+          <Grid>
+            {sl('scriptZoomFrom', 'Zoom starts at', '%')}
+            {sl('scriptZoomSec', 'Zoom time', ' s', 2)}
+          </Grid>
+        </PAdvanced>
+      </PSection>
+
+      {/* ---------------- text ---------------- */}
+      <PSection group="text" testId="vibeyv1-text" keywords="font script bebas italianno fraunces">
+        <div className="space-y-1 min-w-0">
+          <label htmlFor="vibeyv1-script-font" className="text-[11px] text-[var(--text-muted)]">
+            Script font
+          </label>
+          <div className="flex gap-1.5">
+            <select id="vibeyv1-script-font" value={s.scriptFont} onChange={(e) => set({ scriptFont: e.target.value })} className={`${selectCls} flex-1 min-w-0`}>
+              <option value="italianno">Italianno (reference)</option>
+              <option value="allison">Allison</option>
+              <option value="sacramento">Sacramento</option>
+              {userFonts.length > 0 && (
+                <optgroup label="Your fonts">
+                  {userFonts.map((f) => (
+                    <option key={f.id} value={`custom:${f.family}`}>
+                      {f.label} (uploaded)
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {s.scriptFont.startsWith('custom:') && !userFonts.some((f) => `custom:${f.family}` === s.scriptFont) && <option value={s.scriptFont}>Uploaded font (not on this device)</option>}
+            </select>
+            {onUploadFont && (
+              <label className={`${panelBtn} shrink-0 cursor-pointer`}>
+                <Upload className="w-3 h-3" /> Upload
+                <input
+                  type="file"
+                  accept={FONT_ACCEPT}
+                  aria-label="Upload a script font for vibey v1"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) onUploadFont(f);
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        </div>
+        <span className="text-[11px] text-[var(--text-muted)]">Lines</span>
+        <PSeg<VibeyLineCase>
+          label="Line letter case"
+          value={s.lineCase}
+          options={[
+            ['lower', 'lower case'],
+            ['asis', 'As written'],
+          ]}
+          onChange={(v) => set({ lineCase: v })}
+        />
+        <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
+        <p className={panelHint}>Big words are Bebas Neue capitals; typed lines Onest, stacks League Gothic, italic lines bold italic sans, fading rows Fraunces Soft.</p>
+      </PSection>
+
+      {/* ---------------- sizes ---------------- */}
+      <PSection group="layout" testId="vibeyv1-layout" keywords="size width height">
+        <Grid>
+          {sl('bigSize', 'Big word height', '%')}
+          {sl('bigWidth', 'Big letter width', '%')}
+          {sl('ghostSize', 'Giant word size', '%')}
+          {sl('ghostOpacity', 'Giant word opacity', '%')}
+          {sl('scriptSize', 'Script size', '%')}
+          {sl('lineSize', 'Typed line size', '%')}
+          {sl('italicSize', 'Italic line size', '%')}
+          {sl('stackSize', 'Stack size', '%')}
+          {sl('singleSize', 'Single word size', '%')}
+          {sl('fadeSize', 'Fading rows size', '%')}
+          {sl('fadeRows', 'Most fading rows')}
+          {sl('textY', 'Height on screen', '%')}
+        </Grid>
+      </PSection>
+
+      {/* ---------------- watermark ---------------- */}
+      <PSection group="watermark" testId="vibeyv1-watermark">
+        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
+          <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="vibey v1 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
+          <Grid>{sl('wmSize', 'Size', '%')}</Grid>
+          <p className={panelHint}>Small, at the bottom, in the text colour.</p>
+        </PToggle>
+      </PSection>
+    </div>
+  );
+};
+
+export default VibeyV1Panel;
