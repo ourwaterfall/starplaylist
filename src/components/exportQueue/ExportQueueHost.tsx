@@ -64,6 +64,28 @@ export const ExportQueueHost: React.FC = () => {
         </div>
       )}
 
+      {/* one-tap save: shown when the browser blocked the automatic download */}
+      {ui.saveReady.length > 0 && (() => {
+        const id = ui.saveReady[0];
+        const job = state.jobs.find((j) => j.id === id);
+        if (!job || job.status !== 'done' || job.downloaded) return null;
+        return (
+          <div className="fixed z-[85] inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] sm:left-auto sm:w-[380px] rounded-2xl border border-[var(--accent)] bg-[var(--bg-surface-raised)] shadow-[var(--shadow-lg)] p-3 flex items-center gap-3" role="status" aria-live="polite">
+            <CheckCircle2 className="w-5 h-5 text-[var(--success)] shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold text-[var(--text-primary)]">Video ready</div>
+              <div className="text-[11px] text-[var(--text-secondary)] truncate">{job.projectTitle}</div>
+            </div>
+            <button type="button" className="ui-btn-primary px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-1.5" onClick={() => void q.saveNow(id)}>
+              <Download className="w-4 h-4" /> Save video
+            </button>
+            <button type="button" aria-label="Dismiss" className="text-[var(--text-muted)]" onClick={() => q.dismissSave(id)}>
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        );
+      })()}
+
       {/* toasts */}
       {ui.toasts.length > 0 && (
         <div className="fixed z-[80] top-[calc(env(safe-area-inset-top)+3.75rem)] right-3 left-3 sm:left-auto sm:w-[360px] space-y-2" role="status" aria-live="polite">
