@@ -2762,6 +2762,16 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     />
                     Bounce
                   </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer" title="The symbol flips on every word and every word-finisher step (per- → perfect~ → perfection); symmetric shapes turn half a point so the flip always shows.">
+                    <input
+                      type="checkbox"
+                      checked={style.symbolMirrorOnSteps !== false}
+                      onChange={(e) => onUpdateStyle({ symbolMirrorOnSteps: e.target.checked })}
+                      className="accent-[var(--accent)] w-3.5 h-3.5 rounded"
+                      aria-label="Mirror symbols on each step"
+                    />
+                    Mirror symbols on each step
+                  </label>
                 </div>
               </div>
 

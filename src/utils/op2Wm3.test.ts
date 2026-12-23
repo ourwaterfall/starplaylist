@@ -17,6 +17,7 @@ import {
   op2EaseOut,
   op2LineAt,
   op2MirrorCount,
+  OP2_VERSION,
   op2Mirrored,
   op2ToneAt,
   op2Visible,
@@ -370,6 +371,7 @@ test('mirror: the renderer flips the symbol with an x-scale of -1 on odd steps',
   const t2 = plan.mirrors[1] + 0.01;
   assert.ok(frame(style, FAST, t1, 8).scales.includes(-1), 'mirrored after the first step');
   assert.ok(!frame(style, FAST, t2, 8).scales.includes(-1), 'back after the second');
-  const off = { ...style, ourplaylist2: { ...(style.ourplaylist2 as object), mirrorOnSteps: false } } as LyricStyleConfig;
+  // switched off in a current save (an older save is switched back on once, v17)
+  const off = { ...style, ourplaylist2: { ...(style.ourplaylist2 as object), v: OP2_VERSION, mirrorOnSteps: false } } as LyricStyleConfig;
   assert.ok(!frame(off, FAST, t1, 8).scales.includes(-1), 'toggle off');
 });

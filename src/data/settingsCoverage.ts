@@ -59,7 +59,7 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
       'fontFamily', 'fontSize', 'normalTextSize', 'fontWeight', 'lineSpacing', 'textCase', 'verticalPosition', 'bigWordSize', 'textSheen',
       'activeColor', 'accentColor', 'solidColor', 'gradientFrom',
       'autoInvertEnabled', 'invertMode', 'blackFlashEnabled', 'blackFlashPattern', 'blackFlashIntensity', 'blackFlashSpeed',
-      'bottomSymbol', 'symbolSize', 'symbolSpin', 'symbolBeatBounce',
+      'bottomSymbol', 'symbolSize', 'symbolSpin', 'symbolBeatBounce', 'symbolMirrorOnSteps',
       'boxedNarrowMotionBlurEnabled', 'boxedNarrowMotionBlur', 'boxedNarrowMotionBlurBlend', 'boxedNarrowMotionBlurDirection', 'boxedNarrowMotionBlurSamples',
       ...WATERMARK_KEYS, ...WARP_KEYS, 'finisher',
     ],

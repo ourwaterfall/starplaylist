@@ -11,7 +11,8 @@ import {
   splitKineticMatch,
   shouldShowWatermark,
 } from './lyrics';
-import { drawBottomSymbol } from './canvasSymbols';
+import { bottomSymbolFlipShape, drawBottomSymbol } from './canvasSymbols';
+import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import {
   isWebGLWarpAvailable,
@@ -23,7 +24,7 @@ import {
 import { sampleWaveformEnergy } from './playbackClock';
 import { renderIlhamFrame } from './ilhamRenderer';
 import { renderRiriFrame } from './ririRenderer';
-import { applyWordFinisher, finisherSlotGlyphs, invertBeatIndex, lineEndFinisherLyrics, lineLayoutText } from './wordFinisher';
+import { applyWordFinisher, finisherSlotGlyphs, finisherStepTimes, invertBeatIndex, lineEndFinisherLyrics, lineLayoutText } from './wordFinisher';
 import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
@@ -794,15 +795,30 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     if (!hasSymbol) return;
     const basePx = (style.symbolSize ?? 30) * (Math.min(width, height) / 720);
     const spin = style.symbolSpin !== false;
-    const angle = spin
-      ? symbolId === 'heart' ||
-        symbolId === 'crown' ||
-        symbolId === 'music-note' ||
-        symbolId === 'flame' ||
-        symbolId === 'butterfly'
-        ? Math.sin(currentTimeSec * 2.1) * 0.24
-        : currentTimeSec * 1.15
-      : 0;
+    const wobbles =
+      symbolId === 'heart' || symbolId === 'crown' || symbolId === 'music-note' || symbolId === 'flame' || symbolId === 'butterfly';
+    // angle at clock time `ct` (the symbol's own spin / wobble)
+    const angleAt = (ct: number) => (spin ? (wobbles ? Math.sin(ct * 2.1) * 0.24 : ct * 1.15) : 0);
+    let angle = angleAt(currentTimeSec);
+    // 'Mirror symbols on each step' (default on, 2026-12-23): the symbol mirrors once on every step
+    // the text takes - each word, and each word-finisher step ("per-" -> "perfect~" -> "perfection")
+    // - on the very frame the step shows (finisherStepTimes: the clock the finisher draws by). A
+    // left / right shape flips left-right; a symmetric one turns by half a point so the flip shows.
+    let mirrored = false;
+    if (style.symbolMirrorOnSteps !== false && lyrics.length) {
+      const shape = bottomSymbolFlipShape(symbolId);
+      const offset = currentTimeSec - adjustedTime;
+      // the step count is the auto invert's own (invertBeatIndex: the steps on screen at t, of the line
+      // on screen), so the symbol flips on the frame the text changes, never a frame ahead at a line
+      // change, and always together with a by-word colour invert; between lines: every step so far
+      const times = finisherStepTimes(lyrics, style, false);
+      const count = active.line
+        ? invertBeatIndex(lyrics, active.lineIndex, Math.max(0, active.wordIndex >= 0 ? active.wordIndex : 0), adjustedTime, style) + 1
+        : flipCountAt(times, adjustedTime);
+      const pose = flipPoseWith(times, adjustedTime, (x) => angleAt(x + offset), shape.directional, shape.period, count);
+      angle = pose.phi;
+      mirrored = pose.count % 2 === 1;
+    }
 
     let bassBoost = 0;
     if (style.symbolBeatBounce !== false) {
@@ -834,7 +850,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       symbolColor,
       angle,
       1 + bassBoost,
-      symbolOutlined
+      symbolOutlined,
+      mirrored
     );
   };
 

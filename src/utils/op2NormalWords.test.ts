@@ -81,7 +81,7 @@ test('v16: a custom symbol / corner / fill colour equal to one of the pair (froz
   assert.equal(red.symbolColor, '#FF3366');
   const now = ourplaylist2Settings({ ourplaylist2: { ...USER, v: OP2_VERSION, symbolColorMode: 'custom', symbolColor: '#222222' } } as never);
   assert.equal(now.symbolColorMode, 'custom');
-  assert.equal(OP2_VERSION, 16);
+  assert.equal(OP2_VERSION, 17);
 });
 
 test('a word with no time left comes in whole; spacing delays a word by at most one 24 fps frame per word sung with it', () => {
