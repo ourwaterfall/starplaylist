@@ -120,6 +120,19 @@ export function parseGeminiTranscribe(json: unknown): ModelTranscript {
   if (raw.length === 0 && Array.isArray(j.words)) {
     for (const w of j.words as Array<Record<string, unknown>>) pushWord(w);
   }
+  if (raw.length === 0 && Array.isArray(j.segments)) {
+    for (const s of j.segments as Array<Record<string, unknown>>) {
+      const segText = typeof s.text === 'string' ? s.text.trim() : '';
+      const st = parseOffset(s.start_offset ?? s.startOffset ?? s.start_time ?? s.startTime ?? s.start);
+      const en = parseOffset(s.end_offset ?? s.endOffset ?? s.end_time ?? s.endTime ?? s.end);
+      if (!segText || st === null || en === null || en <= st) continue;
+      if (!text) texts.push(segText);
+      const toks = segText.split(/\s+/).filter(Boolean);
+      toks.forEach((tok, k) => {
+        raw.push({ text: tok, start: st + ((en - st) * k) / toks.length, end: st + ((en - st) * (k + 1)) / toks.length });
+      });
+    }
+  }
   if (!text) text = texts.join('\n').trim();
   const timed = raw.filter((w) => w.start !== null || w.end !== null);
   return { model: 'gemini-transcribe-1', text, words: timed.length ? fillMissingTimes(raw) : [], segments: [], language };
@@ -142,7 +155,18 @@ export function parseGroqVerbose(json: unknown): ModelTranscript {
   const segments = rawSegs
     .filter((x) => typeof x.text === 'string' && String(x.text).trim() && !isSilentSegment(x))
     .map((x) => ({ text: String(x.text).trim(), start: Number(x.start) || 0, end: Number(x.end) || Number(x.start) || 0 }));
-  const keptWords = dropHallucinatedWords(words.filter((w) => !inSilent(w)));
+  let keptWords = dropHallucinatedWords(words.filter((w) => !inSilent(w)));
+  if (keptWords.length === 0 && segments.length > 0) {
+    const spread: Array<{ text: string; start: number | null; end: number | null }> = [];
+    for (const seg of segments) {
+      if (seg.end <= seg.start) continue;
+      const toks = seg.text.split(/\s+/).filter(Boolean);
+      toks.forEach((tok, k) => {
+        spread.push({ text: tok, start: seg.start + ((seg.end - seg.start) * k) / toks.length, end: seg.start + ((seg.end - seg.start) * (k + 1)) / toks.length });
+      });
+    }
+    if (spread.length > 0) keptWords = dropHallucinatedWords(fillMissingTimes(spread));
+  }
   const text = segments.length || !rawSegs.length ? (rawSegs.length ? segments.map((x) => x.text).join(' ') : isHallucinationText(String(j.text || '')) ? '' : String(j.text || '').trim()) : '';
   return { model: 'groq-whisper', text, words: keptWords, segments, language: typeof j.language === 'string' ? j.language : undefined };
 }

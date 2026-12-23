@@ -46,6 +46,21 @@
           if (btn) btn.style.display = 'inline-block';
           if (stopSpinner && ring) ring.style.display = 'none';
         }
+        function tryOneShotReload() {
+          try {
+            var key = 'cadence:code-reload-at';
+            var last = Number(sessionStorage.getItem(key) || 0);
+            var now = Date.now();
+            if (!Number.isFinite(last) || now - last >= 60000) {
+              sessionStorage.setItem(key, String(now));
+              window.location.reload();
+              return true;
+            }
+          } catch (e) {
+            /* restricted iframe or private mode */
+          }
+          return false;
+        }
         var timer = setTimeout(function () {
           showBootError('Taking longer than expected to load.', false);
         }, 8000);
@@ -54,7 +69,15 @@
           if (!label || !ev) return;
           var target = ev.target;
           if (target && target.tagName === 'SCRIPT' && target.src) {
+            var sameOrigin = false;
+            try {
+              sameOrigin = new URL(target.src, window.location.href).origin === window.location.origin;
+            } catch (e) {
+              sameOrigin = true;
+            }
+            if (!sameOrigin) return;
             clearTimeout(timer);
+            if (tryOneShotReload()) return;
             showBootError('Failed to load app script. Tap Reload to try again.', true);
             return;
           }
@@ -69,6 +92,9 @@
           var reason = ev.reason;
           var msg = reason && reason.message ? reason.message : String(reason || '');
           if (!msg || /WebSocket|ResizeObserver/i.test(msg)) return;
+          if (/Failed to fetch dynamically imported module|Importing a module script failed|Outdated Optimize Dep|Unable to preload CSS|Failed to load module script/i.test(msg)) {
+            if (tryOneShotReload()) return;
+          }
           clearTimeout(timer);
           showBootError('Could not start preview: ' + msg, true);
         });

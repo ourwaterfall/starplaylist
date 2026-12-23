@@ -1266,12 +1266,15 @@ function shazamSamplesFromWav(buf: Buffer) {
   }
 }
 
+let geniusUrlContextCooldownUntil = 0;
+
 /**
  * Genius blocks some servers (Cloudflare). Then Gemini reads the same genius.com page with its URL
  * context tool (from Google's side) and copies the lyrics as shown. Best effort: '' when it cannot.
  */
 async function geminiReadLyricsPage(url: string): Promise<string> {
   if (!process.env.GEMINI_API_KEY) return '';
+  if (Date.now() < geniusUrlContextCooldownUntil) return '';
   try {
     const resp = await withModelFallback(
       HELIUM_MODELS,
@@ -1298,7 +1301,14 @@ async function geminiReadLyricsPage(url: string): Promise<string> {
     );
     return String(resp.text || '').trim().slice(0, 30000);
   } catch (err) {
-    console.warn('Genius page via Gemini URL context failed:', err instanceof Error ? err.message : String(err));
+    const msg = err instanceof Error ? err.message : String(err);
+    const isQuota = /\b429\b|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(msg);
+    if (isQuota) {
+      geniusUrlContextCooldownUntil = Date.now() + 30 * 60_000;
+      console.info('Genius page via Gemini URL context skipped: Gemini quota reached (paused for 30 min).');
+    } else {
+      console.warn('Genius page via Gemini URL context failed:', msg.slice(0, 200));
+    }
     return '';
   }
 }
@@ -1368,7 +1378,7 @@ async function runPickedTranscription(params: {
     const isExpectedLimit =
       status === 402 ||
       status === 429 ||
-      /insufficient credit|rate limit|throttled|skipped — account has insufficient credit/i.test(msg);
+      /insufficient credit|rate limit|throttled|skipped — account has insufficient credit|returned no word timestamps|heard no sung words/i.test(msg);
     if (!isExpectedLimit) {
       console.warn(`${info.label} failed:`, msg);
     }
@@ -1377,7 +1387,9 @@ async function runPickedTranscription(params: {
         ? `${info.label} has no Replicate credit left — using default transcription instead.`
         : status === 429 || /throttled|rate limit/i.test(msg)
           ? `${info.label} is temporarily rate-limited — using default transcription instead.`
-          : `${info.label} failed (${msg.slice(0, 140)}) — using the default Gemini transcription instead.`;
+          : /returned no word timestamps|heard no sung words/i.test(msg)
+            ? `${info.label} found no timed sung words — using default transcription instead.`
+            : `${info.label} failed (${msg.slice(0, 140)}) — using the default Gemini transcription instead.`;
     return { error: friendly };
   }
 }

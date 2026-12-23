@@ -93,6 +93,11 @@ function sendFileMaybeGzip(req: Request, res: Response, filePath: string, cacheC
   res.sendFile(filePath);
 }
 
+/** True when a request path targets a static asset directory that must 404 instead of falling back to index.html. */
+export function isStaticAssetPath(reqPath: string): boolean {
+  return /^\/(?:assets|fonts|style-thumbs)\//.test(reqPath);
+}
+
 /**
  * Serves a built `dist/` bundle with gzip compression on JS/CSS/HTML/SVG/JSON and long-lived
  * cache headers on hashed `/assets/*` and `/fonts/*` so mobile reloads stay tiny and avoid
@@ -102,7 +107,7 @@ export function mountGzipStaticDist(app: Express, distPath: string): void {
   app.get('/assets/*', (req, res, next) => {
     const filePath = resolveDistFile(distPath, req.path);
     if (!filePath) {
-      next();
+      res.status(400).type('text/plain').send('Invalid asset path.');
       return;
     }
     const ext = path.extname(filePath).toLowerCase();
@@ -112,7 +117,7 @@ export function mountGzipStaticDist(app: Express, distPath: string): void {
     }
     fs.stat(filePath, (err, st) => {
       if (err || !st.isFile()) {
-        next();
+        res.status(404).setHeader('Cache-Control', 'no-store').type('text/plain').send('Asset not found.');
         return;
       }
       sendFileMaybeGzip(req, res, filePath, IMMUTABLE_ASSETS_CACHE);
@@ -131,6 +136,10 @@ export function mountGzipStaticDist(app: Express, distPath: string): void {
   );
 
   app.get('*', (req, res) => {
-    sendFileMaybeGzip(req, res, path.join(distPath, 'index.html'), 'no-cache');
+    if (isStaticAssetPath(req.path)) {
+      res.status(404).setHeader('Cache-Control', 'no-store').type('text/plain').send('Asset not found.');
+      return;
+    }
+    sendFileMaybeGzip(req, res, path.join(distPath, 'index.html'), 'no-cache, must-revalidate');
   });
 }

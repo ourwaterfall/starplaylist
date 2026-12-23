@@ -4,6 +4,12 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 import { installSliderFill } from './utils/sliderFill';
 import { installTilt } from './utils/tilt';
+import { reloadForFreshCode } from './utils/moduleLoad';
+
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  reloadForFreshCode();
+});
 
 const root = createRoot(document.getElementById('root')!);
 // interface polish only (no app state): ice fill on range sliders, soft 3D tilt on [data-tilt] cards

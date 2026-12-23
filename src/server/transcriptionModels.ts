@@ -98,7 +98,29 @@ export function encodeWav16(samples: Float32Array, rate: number): Buffer {
   return b;
 }
 
-const shortLang = (l?: string) => (l ? (/^[a-z]{2,3}/i.exec(l.trim())?.[0] || '').toLowerCase() : '');
+const ISO_639_2_TO_1: Record<string, string> = {
+  ara: 'ar', bul: 'bg', cat: 'ca', ces: 'cs', cze: 'cs', cym: 'cy', wel: 'cy',
+  dan: 'da', deu: 'de', ger: 'de', ell: 'el', gre: 'el', eng: 'en', spa: 'es',
+  est: 'et', fas: 'fa', per: 'fa', fin: 'fi', fra: 'fr', fre: 'fr', heb: 'he',
+  hin: 'hi', hrv: 'hr', hun: 'hu', hye: 'hy', arm: 'hy', ind: 'id', isl: 'is',
+  ice: 'is', ita: 'it', jpn: 'ja', kat: 'ka', geo: 'ka', kaz: 'kk', kor: 'ko',
+  lit: 'lt', lav: 'lv', mkd: 'mk', mac: 'mk', msa: 'ms', may: 'ms', nld: 'nl',
+  dut: 'nl', nor: 'no', pol: 'pl', por: 'pt', ron: 'ro', rum: 'ro', rus: 'ru',
+  slk: 'sk', slo: 'sk', slv: 'sl', srp: 'sr', swe: 'sv', swa: 'sw', tam: 'ta',
+  tel: 'te', tgl: 'tl', tha: 'th', tur: 'tr', ukr: 'uk', urd: 'ur', vie: 'vi',
+  zho: 'zh', chi: 'zh',
+};
+
+/** Normalizes BCP-47 / ISO-639-2 codes (e.g. "en-US", "eng") to 2-letter ISO-639-1; unknown 3-letter codes become ''. */
+export function toIso639_1(l?: string): string {
+  if (!l) return '';
+  const tag = l.trim().toLowerCase().split(/[-_]/)[0] || '';
+  if (/^[a-z]{2}$/.test(tag)) return tag;
+  if (/^[a-z]{3}$/.test(tag)) return ISO_639_2_TO_1[tag] || '';
+  return '';
+}
+
+const shortLang = toIso639_1;
 
 /* ------------------------------------ Gemini Transcribe 1 ------------------------------------ */
 
@@ -179,6 +201,8 @@ export async function transcribeOpenAiWhisper(
   for (const p of pieces) {
     const json = await withTimeout(
       async (signal) => {
+        let sendLang = toIso639_1(input.language);
+        let droppedLang = false;
         for (let attempt = 0; ; attempt++) {
           const form = new FormData();
           form.append('file', new Blob([new Uint8Array(p.wav)], { type: p.mime }), p.name);
@@ -188,15 +212,22 @@ export async function transcribeOpenAiWhisper(
           form.append('timestamp_granularities[]', 'segment');
           form.append('temperature', '0');
           if (prompt) form.append('prompt', prompt);
-          const lang = shortLang(input.language);
-          if (lang) form.append('language', lang);
+          if (sendLang) form.append('language', sendLang);
           const resp = await f(api.url, { method: 'POST', headers: input.apiKey ? { Authorization: `Bearer ${input.apiKey}` } : {}, body: form, signal });
           if (resp.status === 429 && attempt < 2) {
             const ra = Number(resp.headers.get('retry-after')) || 3;
             await new Promise((r) => setTimeout(r, Math.min(15, ra) * 1000));
             continue;
           }
-          if (!resp.ok) throw await readError(resp, api.label);
+          if (!resp.ok) {
+            const err = await readError(resp, api.label);
+            if (resp.status === 400 && sendLang && !droppedLang && /unsupported language|invalid.*language/i.test(err.message)) {
+              sendLang = '';
+              droppedLang = true;
+              continue;
+            }
+            throw err;
+          }
           return resp.json();
         }
       },
