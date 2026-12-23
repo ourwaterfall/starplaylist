@@ -160,3 +160,59 @@ export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): P
     summary: [describeImprove(report.timing), extra].filter(Boolean).join(' · '),
   };
 }
+
+/** Words in a set of lines (timed words, else the text's words). */
+export function countLyricWords(ls: ReadonlyArray<{ words?: ReadonlyArray<unknown>; text?: string }>): number {
+  return ls.reduce((n, l) => n + (Array.isArray(l.words) && l.words.length ? l.words.length : String(l.text || '').split(/\s+/).filter(Boolean).length), 0);
+}
+
+/**
+ * Ultra Max deep sync (2026-12-23): round 1 is the full deep sync with the close-up pass on every
+ * line; round 2 has every model listen again to round 1's result (a second, independent vote on
+ * the corrected lines). Round 2 is kept only when it changed something and kept at least 90% of
+ * the words; otherwise round 1 stands. A failed round 2 never loses round 1.
+ */
+export async function runDeepSyncUltra<T extends ImproveLine>(run: DeepSyncRun<T>, opts: { roundMs?: number } = {}): Promise<DeepSyncOutcome> {
+  // each round has its own time budget and its own abort (linked to the caller's), so a slow round
+  // 2 is stopped and round 1 is kept instead of the whole run timing out
+  const round = async (lines: T[], label: string, p0: number): Promise<DeepSyncOutcome> => {
+    const ctrl = new AbortController();
+    const onAbort = () => ctrl.abort();
+    run.signal?.addEventListener('abort', onAbort, { once: true });
+    if (run.signal?.aborted) ctrl.abort();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const work = runDeepSync({ ...run, lines, skipCloseUp: false, signal: ctrl.signal, onStage: (l, p) => run.onStage?.(`${label} · ${l}`, p0 + p * 0.5) });
+      if (!opts.roundMs) return await work;
+      return await Promise.race([
+        work,
+        new Promise<never>((_, rej) => {
+          timer = setTimeout(() => {
+            ctrl.abort();
+            rej(new Error(`${label} ran past ${Math.round(opts.roundMs! / 1000)} s`));
+          }, opts.roundMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      run.signal?.removeEventListener('abort', onAbort);
+    }
+  };
+  const r1 = await round(run.lines, 'Round 1 of 2', 0);
+  if (!r1.changed || !r1.lines.length || run.signal?.aborted) return r1;
+  try {
+    const r2 = await round(r1.lines as unknown as T[], 'Round 2 of 2', 0.5);
+    if (r2.changed && r2.lines.length && countLyricWords(r2.lines) >= countLyricWords(r1.lines) * 0.9) {
+      return {
+        ...r2,
+        sources: Array.from(new Set([...r1.sources, ...r2.sources])),
+        skipped: [...r1.skipped, ...r2.skipped],
+        summary: `Ultra Max, 2 rounds · ${r2.summary || r1.summary}`,
+      };
+    }
+  } catch (err) {
+    if (run.signal?.aborted) throw err;
+    console.warn('Ultra Max round 2 skipped:', err instanceof Error ? err.message : String(err));
+  }
+  return { ...r1, summary: `Ultra Max · ${r1.summary}` };
+}

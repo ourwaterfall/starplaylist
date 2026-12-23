@@ -15,6 +15,7 @@ import {
   Scissors,
   Shuffle,
   Sparkles,
+  Crown,
   Trash2,
   Upload,
   Wand2,
@@ -289,7 +290,7 @@ interface LyricsInspectorProps {
   /** 0..1 while AI Resync runs. */
   aiResyncProgress?: number;
   /** Improve sync: every model times the whole song, votes, close-up pass, polish (~3x a normal sync). One undo step. */
-  onImproveSync?: () => void;
+  onImproveSync?: (effort: 'powerful' | 'max') => void;
   improveBusy?: boolean;
   improveStage?: string;
   /** 0..1 while Improve sync runs. */
@@ -1000,16 +1001,35 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 
             {onImproveSync && (
               <div className="mb-3">
-                <button
-                  type="button"
-                  disabled={improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
-                  onClick={() => onImproveSync()}
-                  title="Improve sync: every timing model listens to the whole song (about 3x the work of a normal sync), they vote on each word, sections that run early or late are corrected, each line gets a close-up pass, then a final polish. Words and lines are never added or removed; locked lines stay exactly. One undo step."
-                  className="ui-btn ui-btn-primary w-full !rounded-xl !text-[13px]"
-                >
-                  <Sparkles className={`w-4 h-4 ${improveBusy ? 'animate-pulse' : ''}`} />
-                  {improveBusy ? 'Improving sync…' : 'Improve sync'}
-                </button>
+                <div className="text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">Improve sync: pick a mode</div>
+                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Improve sync mode">
+                  <button
+                    type="button"
+                    data-improve="powerful"
+                    disabled={improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
+                    onClick={() => onImproveSync('powerful')}
+                    title="Powerful (3x effort): every timing model listens to the whole song, they vote on each word, each line gets a close-up pass, then a final polish. Locked lines stay exactly. One undo step."
+                    className="ui-btn ui-btn-primary w-full !rounded-xl !text-[13px] flex-col !h-auto py-2"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Sparkles className={`w-4 h-4 ${improveBusy ? 'animate-pulse' : ''}`} /> Powerful
+                    </span>
+                    <span className="text-[10px] font-medium opacity-80">3x effort</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-improve="max"
+                    disabled={improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
+                    onClick={() => onImproveSync('max')}
+                    title="Ultra Max (10x effort): everything Powerful does, then a second full round where every model listens again to the corrected lines. Takes longest; kept only when it keeps your words. Locked lines stay exactly. One undo step."
+                    className="ui-btn ui-btn-primary w-full !rounded-xl !text-[13px] flex-col !h-auto py-2"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Crown className="w-4 h-4" /> Ultra Max
+                    </span>
+                    <span className="text-[10px] font-medium opacity-80">10x effort · 2 rounds</span>
+                  </button>
+                </div>
                 {improveBusy ? (
                   <div role="status" aria-live="polite" className="ui-fade mt-2 rounded-xl border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[var(--accent-soft)] px-3 py-2.5">
                     <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-[var(--text-primary)]">
@@ -1024,7 +1044,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 ) : null}
                 {!improveBusy && (
                   <p className="mt-1 text-[11px] text-[var(--text-muted)]" data-testid="improve-effort">
-                    Powerful (3x effort){project.durationSec > 0 ? ` · ${formatApproxDuration(powerfulExtraSeconds(project.durationSec))} longer than a normal sync` : ''}
+                    Powerful (3x effort){project.durationSec > 0 ? ` · about ${formatApproxDuration(powerfulExtraSeconds(project.durationSec)).replace(/^about /, '')} longer than a normal sync` : ''} · Ultra Max (10x effort, two rounds) takes about twice as long as Powerful
                   </p>
                 )}
                 {improveBusy ? null : improveSummary ? (
