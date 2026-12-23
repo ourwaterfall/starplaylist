@@ -14,6 +14,7 @@ import { BigFontPicker, DecoControls, LineFontPicker, SYMBOL_THICKNESS_HINT, Spi
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker, PickItem } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { TextShadowControls } from './textShadowControls';
 import type { AutoInvertMode } from '../utils/smartInvert';
 
 const WM_TARGETS: Array<[Op2WmTarget, string]> = [
@@ -295,6 +296,10 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             Only words that come in by syllables (syllable reveal or a word finisher) fill in: "CXN" fills, then "CXNNI", then the whole word, and it stays filled until the line ends. Plain one-step words just appear filled.
           </p>
         </PToggle>
+      </PSection>
+
+      <PSection group="effects" title="Text shadow" order={23} testId="op2-shadow-section" keywords="drop shadow glow long shadow watermark">
+        <TextShadowControls value={s.textShadow} onChange={(v) => set({ textShadow: v })} testId="op2-shadow" />
       </PSection>
 
       <PSection group="effects" title="Strobe" order={24} testId="op2-black">
