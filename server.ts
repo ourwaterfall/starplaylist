@@ -23,7 +23,7 @@ import { createPool } from './src/server/presetDb.ts';
 import { createPresetRoutes } from './src/server/presetRoutes.ts';
 import { createProjectRoutes } from './src/server/projectRoutes.ts';
 import { createExportFileRoutes } from './src/server/exportFiles.ts';
-import { isDistFresh, mountGzipStaticDist } from './src/server/staticServe.ts';
+import { ensureFreshDist, isDistFresh, mountGzipStaticDist } from './src/server/staticServe.ts';
 import { mergeWindowTimes, planLineWindows, validateWindowAnswer, type WindowLine } from './src/utils/lineWindowRefine.ts';
 import {
   buildLyricsSyncSnippet,
@@ -3970,16 +3970,38 @@ app.use((err: unknown, req: express.Request, res: express.Response, _next: expre
 
 async function start() {
   const distPath = path.resolve(__dirname, 'dist');
-  const useDist = isProd ? fs.existsSync(distPath) : isDistFresh(__dirname, distPath);
-  if (useDist) {
+  const distIndex = path.join(distPath, 'index.html');
+  const alreadyFresh = isProd ? fs.existsSync(distIndex) : isDistFresh(__dirname, distPath);
+
+  if (alreadyFresh) {
     mountGzipStaticDist(app, distPath);
   } else {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true, allowedHosts: true },
-      appType: 'spa',
+    const staticRouter = express.Router();
+    let ready = false;
+    const prep = (async () => {
+      const rebuilt = await ensureFreshDist(__dirname, distPath);
+      if (rebuilt) {
+        mountGzipStaticDist(staticRouter, distPath);
+      } else {
+        const { createServer: createViteServer } = await import('vite');
+        const vite = await createViteServer({
+          server: { middlewareMode: true, allowedHosts: true },
+          appType: 'spa',
+        });
+        staticRouter.use(vite.middlewares);
+      }
+      ready = true;
+    })().catch((err) => {
+      console.error('Failed to prepare frontend bundle:', err);
+      ready = true;
     });
-    app.use(vite.middlewares);
+    app.use((req, res, next) => {
+      if (ready) {
+        staticRouter(req, res, next);
+        return;
+      }
+      void prep.then(() => staticRouter(req, res, next));
+    });
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {

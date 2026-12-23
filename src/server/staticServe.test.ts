@@ -31,6 +31,20 @@ test('isDistFresh detects stale vs fresh dist builds', () => {
 
     fs.utimesSync(srcFile, now + 10, now + 10);
     assert.equal(isDistFresh(dir, distDir), false);
+
+    // Public asset updates invalidate dist/, except chat screenshots under public/assets/aistudio
+    fs.utimesSync(srcFile, now - 10, now - 10);
+    assert.equal(isDistFresh(dir, distDir), true);
+    const aistudioDir = path.join(dir, 'public/assets/aistudio');
+    fs.mkdirSync(aistudioDir, { recursive: true });
+    const shot = path.join(aistudioDir, 'shot.jpg');
+    fs.writeFileSync(shot, 'img');
+    fs.utimesSync(shot, now + 20, now + 20);
+    assert.equal(isDistFresh(dir, distDir), true);
+    const font = path.join(dir, 'public/font.woff2');
+    fs.writeFileSync(font, 'font');
+    fs.utimesSync(font, now + 20, now + 20);
+    assert.equal(isDistFresh(dir, distDir), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
