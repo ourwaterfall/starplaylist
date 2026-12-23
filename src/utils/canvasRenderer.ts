@@ -28,6 +28,9 @@ import { applyWordFinisher, finisherSlotGlyphs, finisherStepTimes, invertBeatInd
 import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
+import { raindropSettings } from './raindrops';
+import { applyRain } from './rain/applyRain';
+import { beginTextFrame, watchText } from './rain/textIsolation';
 import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
 import { applyDeepGlowToCanvas, getDeepGlowFromStyle, isDeepGlowActive } from './deepGlow';
 import type { PreparedPhoto } from './photoBackdrop';
@@ -280,7 +283,25 @@ function safeLineWords(
   });
 }
 
+/**
+ * Draws one frame of the active style at `currentTimeSec`, then the shared post effects that sit
+ * over the finished frame of every style (Raindrops v1 / v2 / v3). A pure function of time.
+ */
 export function renderLyricFrame(opts: RenderFrameOptions) {
+  // know which canvases hold text (cached word sprites too) before anything is drawn, so
+  // "keep lyrics sharp" can leave every bit of text out of the rain
+  watchText(opts.ctx);
+  beginTextFrame();
+  renderStyleFrame(opts);
+  // Raindrops (every style, off by default): v1 over the whole composed frame like rain on a
+  // window in front of the video; v2 / v3 (and v1 with "keep lyrics sharp") rain over the frame
+  // drawn without its lyrics and put the lyrics back on top. Their time base is the media time,
+  // so the preview and the export match frame for frame.
+  const rain = raindropSettings(opts.style);
+  if (rain.enabled) applyRain(opts.ctx, opts.width, opts.height, opts.currentTimeSec, rain, (ctx) => renderStyleFrame({ ...opts, ctx: ctx as CanvasRenderingContext2D }));
+}
+
+function renderStyleFrame(opts: RenderFrameOptions) {
   const {
     ctx,
     width,

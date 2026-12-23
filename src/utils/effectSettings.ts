@@ -13,6 +13,7 @@ import { DEEP_GLOW_MAX_EXPOSURE, DEEP_GLOW_MAX_RADIUS, DEEP_GLOW_MAX_SMOOTH, DEE
 import { RIDGE_WIDTH_MAX, RIDGE_WIDTH_MIN } from './fractalRidges';
 import { FX_FADE_OUT_MAX } from './ilhamFx';
 import { SYMBOL_OPTIONS } from '../data/presets';
+import { RAINDROP_SLIDERS, RAINDROP_V2_SLIDERS, RAINDROP_V3_SLIDERS, RAINDROP_VERSIONS, type RaindropSlider } from './raindrops';
 
 type Style = LyricStyleConfig;
 
@@ -142,6 +143,36 @@ const RIDGES: EffectSetting[] = [
 const FX_GLOW: EffectSetting[] = [sl('ilhamFx.glow', 'Strength', 1, 100), sl('ilhamFx.glowSize', 'Size', 0, 100)];
 const FX_FADE: EffectSetting[] = [sl('ilhamFx.fadeOut', 'Fade length', 0.05, FX_FADE_OUT_MAX, ' s', 0.05, 2)];
 
+const isV1 = (st: Style) => readPath(st, 'raindrops.version') === 'v1';
+const rainSl = (r: RaindropSlider) => sl(`raindrops.${r.key}`, r.label, r.min, r.max, r.unit ?? '', r.step, r.digits);
+const RAIN: EffectSetting[] = [
+  seg('raindrops.version', 'Version', RAINDROP_VERSIONS),
+  // Raindrops v1
+  ...RAINDROP_SLIDERS.filter((r) => r.key !== 'wipeEvery' && r.key !== 'wipeFade' && r.key !== 'seed').map((r) =>
+    r.key === 'lightningRate'
+      ? when(rainSl(r), (st: Style) => isV1(st) && Number(readPath(st, 'raindrops.lightning')) > 0)
+      : when(rainSl(r), isV1)
+  ),
+  when(col('raindrops.tint', 'Fog tint'), isV1),
+  when(tg('raindrops.autoWipe', 'Auto wipe'), isV1),
+  ...RAINDROP_SLIDERS.filter((r) => r.key === 'wipeEvery' || r.key === 'wipeFade').map((r) =>
+    when(rainSl(r), (st: Style) => isV1(st) && Boolean(readPath(st, 'raindrops.autoWipe')))
+  ),
+  // Raindrops v2 / v3
+  ...RAINDROP_V2_SLIDERS.map((r) => when(rainSl(r), is('raindrops.version', 'v2'))),
+  ...RAINDROP_V3_SLIDERS.map((r) => when(rainSl(r), is('raindrops.version', 'v3'))),
+  rainSl(RAINDROP_SLIDERS.find((r) => r.key === 'seed') as RaindropSlider),
+  seg('raindrops.lyricsSharp', 'Keep lyrics sharp', [
+    ['auto', 'Auto'],
+    ['on', 'On'],
+    ['off', 'Off'],
+  ]),
+  seg('raindrops.quality', 'Quality', [
+    ['half', 'Half res (phones)'],
+    ['full', 'Full res'],
+  ]),
+];
+
 /** Shared effect ids that mean the same thing on every style that has them. */
 const SHARED: Record<string, EffectSetting[]> = {
   finisher: FINISHER,
@@ -150,6 +181,7 @@ const SHARED: Record<string, EffectSetting[]> = {
   watermark: WATERMARK,
   ridges: RIDGES,
   fadeOut: FX_FADE,
+  rain: RAIN,
 };
 
 // ---- per-style ------------------------------------------------------------------------------------

@@ -203,10 +203,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
         const timeChanged = Math.abs(mediaTime - lastRenderedMediaTime) > 0.002;
         const warpActive = Boolean(p.style.fractalWarpEnabled && (p.style.fractalWarpMagnitude ?? 0) > 0);
         const deepGlowActive = Boolean(p.style.deepGlow?.enabled && (p.style.deepGlow.exposure ?? 1) > 0 && (p.style.deepGlow.radius ?? 0) > 0);
+        const rainActive = p.style.raindrops?.enabled === true;
         const budget = computeAdaptivePreviewBudget(
           lastFrameCostMsRef.current,
           previewScaleRef.current,
-          warpActive || deepGlowActive || p.style.animationStyle === 'ilham-v1-glow' || p.style.animationStyle === 'ilham-v2' || p.style.animationStyle === 'riri-v2' ||
+          warpActive || deepGlowActive || rainActive || p.style.animationStyle === 'ilham-v1-glow' || p.style.animationStyle === 'ilham-v2' || p.style.animationStyle === 'riri-v2' ||
             // layered styles (offscreen text layer, smear / echo blur passes)
             p.style.animationStyle === 'kenn-v1' || p.style.animationStyle === 'natlusmd-v1' || p.style.animationStyle === 'evxlyrics-v1'
         );
