@@ -9,7 +9,7 @@ import express from 'express';
 import type { Queryable } from './presetDb.ts';
 import { API_KEY_ENV, type ApiKeyProvider } from '../utils/songProviders.ts';
 
-export const API_KEY_PROVIDERS: ApiKeyProvider[] = ['groq', 'replicate', 'genius'];
+export const API_KEY_PROVIDERS: ApiKeyProvider[] = ['groq', 'replicate', 'genius', 'openrouter', 'sambanova'];
 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS user_api_keys (
   owner_id TEXT NOT NULL,
@@ -55,6 +55,8 @@ const KEY_SHAPE: Record<ApiKeyProvider, RegExp> = {
   groq: /^[A-Za-z0-9_\-]{20,200}$/,
   replicate: /^[A-Za-z0-9_\-]{20,200}$/,
   genius: /^[A-Za-z0-9_\-]{20,200}$/,
+  openrouter: /^[A-Za-z0-9_\-]{20,200}$/,
+  sambanova: /^[A-Za-z0-9_\-]{20,200}$/,
 };
 
 export function createApiKeyStore(db: Queryable | null) {

@@ -151,6 +151,19 @@ export async function transcribeGeminiTranscribe1(
 
 /** Groq whisper-large-v3 (OpenAI-compatible). Big uploads are cut into ≤ 24 MB 16 kHz mono WAV pieces. */
 export async function transcribeGroqWhisper(input: TranscribeInput & { apiKey: string }): Promise<ModelTranscript> {
+  return transcribeOpenAiWhisper(input, { url: 'https://api.groq.com/openai/v1/audio/transcriptions', model: 'whisper-large-v3', label: 'Groq Whisper', tag: 'groq-whisper' });
+}
+
+/** OpenRouter's Whisper large-v3 (OpenAI-compatible multipart, word timestamps). */
+export async function transcribeOpenRouterWhisper(input: TranscribeInput & { apiKey: string }): Promise<ModelTranscript> {
+  return transcribeOpenAiWhisper(input, { url: 'https://openrouter.ai/api/v1/audio/transcriptions', model: 'openai/whisper-large-v3', label: 'OpenRouter Whisper', tag: 'openrouter-whisper' });
+}
+
+/** Any OpenAI-compatible Whisper endpoint with verbose_json word timestamps. */
+export async function transcribeOpenAiWhisper(
+  input: TranscribeInput & { apiKey: string },
+  api: { url: string; model: string; label: string; tag: string }
+): Promise<ModelTranscript> {
   const f = input.fetchFn || fetch;
   const LIMIT = 24 * 1024 * 1024;
   let pieces: Array<{ wav: Buffer; offsetSec: number; mime: string; name: string }>;
@@ -162,14 +175,14 @@ export async function transcribeGroqWhisper(input: TranscribeInput & { apiKey: s
     pieces = chunks.map((c, i) => ({ wav: c.wav, offsetSec: c.offsetSec, mime: 'audio/wav', name: `part${i + 1}.wav` }));
   }
   const prompt = buildWhisperPrompt({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics });
-  const merged: ModelTranscript = { model: 'groq-whisper', text: '', words: [], segments: [] };
+  const merged: ModelTranscript = { model: api.tag, text: '', words: [], segments: [] };
   for (const p of pieces) {
     const json = await withTimeout(
       async (signal) => {
         for (let attempt = 0; ; attempt++) {
           const form = new FormData();
           form.append('file', new Blob([new Uint8Array(p.wav)], { type: p.mime }), p.name);
-          form.append('model', 'whisper-large-v3');
+          form.append('model', api.model);
           form.append('response_format', 'verbose_json');
           form.append('timestamp_granularities[]', 'word');
           form.append('timestamp_granularities[]', 'segment');
@@ -177,18 +190,18 @@ export async function transcribeGroqWhisper(input: TranscribeInput & { apiKey: s
           if (prompt) form.append('prompt', prompt);
           const lang = shortLang(input.language);
           if (lang) form.append('language', lang);
-          const resp = await f('https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${input.apiKey}` }, body: form, signal });
+          const resp = await f(api.url, { method: 'POST', headers: { Authorization: `Bearer ${input.apiKey}` }, body: form, signal });
           if (resp.status === 429 && attempt < 2) {
             const ra = Number(resp.headers.get('retry-after')) || 3;
             await new Promise((r) => setTimeout(r, Math.min(15, ra) * 1000));
             continue;
           }
-          if (!resp.ok) throw await readError(resp, 'Groq Whisper');
+          if (!resp.ok) throw await readError(resp, api.label);
           return resp.json();
         }
       },
       120_000,
-      'Groq Whisper',
+      api.label,
       input.signal
     );
     const t = parseGroqVerbose(json);
@@ -197,7 +210,7 @@ export async function transcribeGroqWhisper(input: TranscribeInput & { apiKey: s
     merged.words.push(...t.words.map((w) => ({ ...w, start: w.start + p.offsetSec, end: w.end + p.offsetSec })));
     merged.segments.push(...t.segments.map((s) => ({ ...s, start: s.start + p.offsetSec, end: s.end + p.offsetSec })));
   }
-  if (merged.words.length === 0) throw new Error('Groq Whisper returned no word timestamps.');
+  if (merged.words.length === 0) throw new Error(`${api.label} returned no word timestamps.`);
   return merged;
 }
 

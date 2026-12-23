@@ -14,6 +14,7 @@ import { consumeTranscriptionStreamResponse, type StreamResultEnvelope } from '.
 import { transcribeResilient } from './transcribeRequest';
 import { runPool, transcribeConcurrency, withAiSlot } from './runPool';
 import { STEP_LIMITS } from './importLimits';
+import { localWhisperSupported, transcribeLocally } from './localWhisper';
 import { childController, withTimeout } from './stepTimeout';
 import { findSungSection, instantResultOk, lyricLines } from './instantSync';
 import { droppedHeardLines, findUncoveredVocalSpans, linesFromRepair } from './lyricCoverage';
@@ -496,7 +497,29 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   ): Promise<StreamResultEnvelope> => {
     const partPrefix = partLabel(chunk.index);
     const includeExistingLyrics = chunks.length === 1 && chunk.index < REPAIR_PART;
+    // On-device Whisper (2026-12-23): picked in settings, or the backup when the server can't make
+    // this part's lyrics (no key, quota, outage) - free, no limits, nothing leaves the device.
+    const onDevice = async (): Promise<StreamResultEnvelope> => {
+      setStageLabel(`${partPrefix}Making the lyrics on this device…`);
+      const parsed = await transcribeLocally({
+        audioBuffer: extracted.audioBuffer,
+        startSec: chunk.startSec,
+        endSec: chunk.endSec,
+        language: languageHint,
+        officialLyrics: includeExistingLyrics ? resolvedRef.lyrics || '' : '',
+        title: agentTitle,
+        artist: agentArtist,
+        signal: controller.signal,
+        onProgress: (l) => {
+          setStageLabel(`${partPrefix}${l}`);
+          hooks.onAlive?.();
+        },
+      });
+      return { result: parsed as unknown as StreamResultEnvelope['result'] } as StreamResultEnvelope;
+    };
+    if (providerPrefs.transcription === 'local-whisper' && localWhisperSupported()) return await onDevice();
 
+    try {
     return await withAiSlot(() => transcribeResilient({
       fetch: (url, init) => fetch(url, init),
       body: () => buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
@@ -517,6 +540,11 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         updateStep('align', 'done', `${partPrefix}Precision word-level timing complete`);
       },
     }), { signal: controller.signal, onWait: () => hooks.onAlive?.() });
+    } catch (err) {
+      if (controller.signal.aborted || !localWhisperSupported()) throw err;
+      console.warn('Server transcription failed; using on-device Whisper:', err instanceof Error ? err.message : String(err));
+      return await onDevice();
+    }
   };
 
   const chunkOutputs: Array<{ chunk: AudioChunkSpec; lines: RawAlignedLine[] }> = [];

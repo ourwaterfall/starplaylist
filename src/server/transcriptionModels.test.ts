@@ -84,3 +84,17 @@ test('a provider error surfaces with its status', async () => {
   const { f } = mockFetch(() => ({ status: 401, json: { error: { message: 'Invalid API Key' } } }));
   await assert.rejects(transcribeGroqWhisper({ audio: wav, mimeType: 'audio/wav', apiKey: 'bad', fetchFn: f }), /HTTP 401 — Invalid API Key/);
 });
+
+test('OpenRouter Whisper: OpenAI-compatible multipart to OpenRouter, words come back timed', async () => {
+  const { transcribeOpenRouterWhisper } = await import('./transcriptionModels.ts');
+  const calls: Array<{ url: string; model: unknown }> = [];
+  const f = (async (url: string, init: RequestInit) => {
+    calls.push({ url, model: (init.body as FormData).get('model') });
+    return new Response(JSON.stringify({ text: 'hello there', words: [{ word: 'hello', start: 0.5, end: 0.9 }, { word: 'there', start: 1, end: 1.4 }], segments: [{ text: 'hello there', start: 0.5, end: 1.4 }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as unknown as typeof fetch;
+  const t = await transcribeOpenRouterWhisper({ audio: Buffer.from('RIFF'), mimeType: 'audio/wav', apiKey: 'k', fetchFn: f });
+  assert.equal(calls[0].url, 'https://openrouter.ai/api/v1/audio/transcriptions');
+  assert.equal(calls[0].model, 'openai/whisper-large-v3');
+  assert.equal(t.model, 'openrouter-whisper');
+  assert.equal(t.words.length, 2);
+});
