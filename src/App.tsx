@@ -4071,17 +4071,18 @@ export default function App() {
         title: known?.confirmed ? known.title : activeProject.title,
         artist: known?.confirmed ? known.artist : activeProject.artist,
         officialLyrics,
+        mode: 'full',
         onStage: (label, p) => {
           setMissingStage(label);
           setMissingProgress((cur) => Math.max(cur, p));
         },
       });
-      if (!outcome.spans) {
-        showToast('No missing words found: every stretch of singing already has its words.');
-        return;
+      if (!outcome.models.length) {
+        throw new Error(`No model could listen right now${outcome.skipped.length ? ` (${outcome.skipped.slice(0, 3).join('; ')})` : ''}. Your lyrics were not changed.`);
       }
       if (!outcome.wordsAdded) {
-        throw new Error(`The models found no new words in ${outcome.spans} ${outcome.spans === 1 ? 'stretch' : 'stretches'}${outcome.skipped.length ? ` (${outcome.skipped.slice(0, 3).join('; ')})` : ''}. Your lyrics were not changed.`);
+        showToast(`Every model listened to the whole song (${outcome.models.join(', ')}): no sung words are missing from your lyrics.`);
+        return;
       }
       const nextLyrics = normalizeLyricLines(outcome.lines as LyricLine[], effectiveDur);
       pushHistory(before);

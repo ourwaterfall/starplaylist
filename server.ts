@@ -3574,8 +3574,58 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
     const models = ['gemini-transcribe-1', 'groq-whisper', 'openrouter-whisper', 'whisperx'] as const;
     const results: Array<{ source: string; lines: unknown[] }> = [];
     const skipped: Array<{ source: string; reason: string }> = [];
-    await Promise.all(
-      models.map(async (model) => {
+    // the lyrics already in the project for this stretch (times relative to it): the agent pass
+    // reads them and writes back the COMPLETE lyrics for the stretch
+    let knownLines: Array<{ text: string; start: number; end: number }> = [];
+    try {
+      const lj = JSON.parse(String(req.body.linesJson || '[]')) as Array<{ text?: unknown; start?: unknown; end?: unknown }>;
+      if (Array.isArray(lj)) knownLines = lj.filter((l) => l && typeof l.text === 'string' && String(l.text).trim()).slice(0, 120).map((l) => ({ text: String(l.text).trim().slice(0, 300), start: Number(l.start) || 0, end: Number(l.end) || 0 }));
+    } catch {
+      knownLines = [];
+    }
+    const stretchSec = Math.max(1, Math.min(600, Number(req.body.durationSec) || 40));
+    // Agent pass (2026-12-23, the user: "uses the agents to find the missing words and adds them"):
+    // the expert lyric editor hears the stretch with the lines it already has, writes every word
+    // that is sung (the missing ones included), then the word pass times each word.
+    const agentPass = async (): Promise<void> => {
+      if (!process.env.GEMINI_API_KEY) {
+        skipped.push({ source: 'gemini-agent', reason: 'no Gemini key on the server' });
+        return;
+      }
+      try {
+        const prompt = `${buildAiResyncPrompt({ durationSec: stretchSec, lines: knownLines, officialLyrics: officialLyrics || undefined, titleHint: title, artistHint: artist })}\n\nIMPORTANT: the lyric lines above are INCOMPLETE - words and whole lines are missing. Write EVERY word sung in this audio, in order, including the ones missing above, each line timed where it is sung. Do not add words that are not sung here.`;
+        const interaction = await retryWithFallback(HELIUM_MODELS, 'Fill missing agent', (model) =>
+          withSamplingFallback('high', (generation_config) =>
+            ai.interactions.create({
+              model,
+              system_instruction:
+                'You are an expert human lyric editor and karaoke timer. You listen to the vocals and write every sung word, spelled correctly, timed exactly where it is sung in THIS audio. You output only JSON matching the schema.',
+              input: [
+                { type: 'audio', data: file.buffer.toString('base64'), mime_type: mimeType },
+                { type: 'text', text: prompt },
+              ],
+              generation_config: generationConfigFor(model, generation_config),
+              response_format: { type: 'text', mime_type: 'application/json', schema: LYRICS_ALIGNMENT_SCHEMA },
+              store: false,
+            })
+          )
+        );
+        const raw = interaction.output_text;
+        if (!raw) throw new Error('no answer');
+        const edited = JSON.parse(sanitizeJsonString(raw));
+        let lines = ((postProcessAlignedResult(edited, stretchSec) as { lines?: Array<{ text: string; start: number; end: number }> }).lines || []) as unknown[];
+        if (lines.length) {
+          const synced = await geminiWordSync({ audio: file.buffer, mimeType, lines: lines as Array<{ text: string; start: number; end: number }>, durationSec: stretchSec, quality: 'precise' }).catch(() => null);
+          if (synced?.lines?.length) lines = synced.lines as unknown[];
+          results.push({ source: 'gemini-agent', lines });
+        } else skipped.push({ source: 'gemini-agent', reason: 'heard no words' });
+      } catch (err) {
+        skipped.push({ source: 'gemini-agent', reason: err instanceof Error ? err.message.slice(0, 140) : 'failed' });
+      }
+    };
+    await Promise.all([
+      runTimed(agentPass(), 110_000, undefined).then(() => undefined),
+      ...models.map(async (model) => {
         const r = await runTimed(
           runPickedTranscription({ model, uid, audio: file.buffer, mimeType, fileName, title, artist, officialLyrics, language, onStage: () => undefined }),
           75_000,
@@ -3584,8 +3634,8 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
         if (!r) skipped.push({ source: model, reason: 'not available' });
         else if ('error' in r) skipped.push({ source: model, reason: r.error.replace(/ — using the default Gemini transcription instead\.?/, '').replace(/ — using default transcription instead\.?/, '') });
         else results.push({ source: model, lines: r.parsed.lines as unknown[] });
-      })
-    );
+      }),
+    ]);
     res.json({ results, skipped });
   } catch (err) {
     const { status, message } = getReadableApiError(err);

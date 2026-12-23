@@ -138,3 +138,131 @@ export function mergeFilledLines<T extends ExistingLine>(existing: ReadonlyArray
   out.sort((a, b) => a.start - b.start);
   return { lines: out, wordsAdded, linesAdded };
 }
+
+/** Whole-audio windows for the full listen: ~`win` s each, `overlap` s shared at the edges. */
+export function listenWindows(durationSec: number, win = 40, overlap = 3): Array<{ start: number; end: number; keepFrom: number; keepTo: number }> {
+  const dur = Math.max(0, durationSec);
+  if (dur <= win + 5) return [{ start: 0, end: dur, keepFrom: 0, keepTo: dur }];
+  const n = Math.ceil((dur - overlap) / (win - overlap));
+  const step = (dur - overlap) / n;
+  const out: Array<{ start: number; end: number; keepFrom: number; keepTo: number }> = [];
+  for (let i = 0; i < n; i++) {
+    const start = i * step;
+    const end = Math.min(dur, start + step + overlap);
+    out.push({ start, end, keepFrom: i === 0 ? 0 : start + overlap / 2, keepTo: i === n - 1 ? dur : end - overlap / 2 });
+  }
+  return out;
+}
+
+/**
+ * Every heard word that the lyrics do not have yet, found by lining the heard words up with the
+ * lyric words in order (so a word sung twice is added twice, and lyrics timed badly are still
+ * recognised). A word is added only where `supported` says enough models heard it (a word in a
+ * stretch with no lyric word near it needs one model; one between existing words needs two when
+ * two or more answered). Returns the heard words to add, on the song's timeline.
+ */
+export function wordsToAdd(existing: ReadonlyArray<ExistingLine>, heard: ReadonlyArray<FillWord>, supported: (w: FillWord) => number, modelsAnswered: number): FillWord[] {
+  const have = existing.flatMap((l) => l.words || []).slice().sort((a, b) => a.start - b.start);
+  const h = heard.slice().sort((a, b) => a.start - b.start);
+  if (!h.length) return [];
+  if (!have.length) return h.filter((w) => supported(w) >= 1);
+  const ops = alignWordOps(h.map((w) => w.text), have.map((w) => w.text));
+  const out: FillWord[] = [];
+  for (const op of ops) {
+    if (op.kind !== 'extra') continue;
+    const w = h[op.h];
+    // a matching lyric word close in time: already there
+    if (have.some((x) => Math.abs(x.start - w.start) <= 0.6 && tokenMatch(x.text, w.text) >= 0.7)) continue;
+    const nearest = have.reduce((d, x) => Math.min(d, Math.abs(x.start - w.start), Math.abs(x.end - w.start)), Infinity);
+    const need = nearest > 1.2 || modelsAnswered < 2 ? 1 : 2;
+    if (supported(w) >= need) out.push(w);
+  }
+  return out;
+}
+
+/** Order-keeping word alignment: 'same' (matched / misspelled) or 'extra' (heard, not in lyrics). */
+function alignWordOps(heard: string[], lyric: string[]): Array<{ kind: 'same' | 'extra' | 'missing'; h: number; o: number }> {
+  const n = heard.length;
+  const m = lyric.length;
+  const eq = (a: string, b: string) => tokenMatch(a, b) >= 0.7;
+  const D: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = 0; i <= n; i++) D[i][0] = i;
+  for (let j = 0; j <= m; j++) D[0][j] = j;
+  for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) D[i][j] = Math.min(D[i - 1][j - 1] + (eq(heard[i - 1], lyric[j - 1]) ? 0 : 1), D[i - 1][j] + 1, D[i][j - 1] + 1);
+  const ops: Array<{ kind: 'same' | 'extra' | 'missing'; h: number; o: number }> = [];
+  let i = n;
+  let j = m;
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && D[i][j] === D[i - 1][j - 1] + (eq(heard[i - 1], lyric[j - 1]) ? 0 : 1)) {
+      ops.push({ kind: 'same', h: i - 1, o: j - 1 });
+      i--;
+      j--;
+    } else if (i > 0 && D[i][j] === D[i - 1][j] + 1) {
+      ops.push({ kind: 'extra', h: i - 1, o: -1 });
+      i--;
+    } else {
+      ops.push({ kind: 'missing', h: -1, o: j - 1 });
+      j--;
+    }
+  }
+  return ops.reverse();
+}
+
+/**
+ * Adds words (already chosen by wordsToAdd) to the lyrics: a word inside a line's time joins that
+ * line; a lyric word stretched over the new word's time is shortened so words never overlap;
+ * the rest become new lines split at pauses. Locked lines are never touched.
+ */
+export function insertWords<T extends ExistingLine>(existing: ReadonlyArray<T>, add: ReadonlyArray<FillWord>, durationSec: number): { lines: Array<T | ExistingLine>; wordsAdded: number; linesAdded: number } {
+  const out: Array<T | ExistingLine> = existing.map((l) => ({ ...l, words: [...(l.words || [])] }));
+  let wordsAdded = 0;
+  let linesAdded = 0;
+  const leftover: FillWord[] = [];
+  const joinLine = (host: T | ExistingLine, w: FillWord) => {
+    host.words = [...host.words, w].sort((a, b) => a.start - b.start);
+    host.text = host.words.map((x) => x.text).join(' ');
+    host.start = Math.min(host.start, host.words[0].start);
+    host.end = Math.max(...host.words.map((x) => x.end));
+    wordsAdded++;
+  };
+  for (const raw of add.slice().sort((a, b) => a.start - b.start)) {
+    const w = { text: raw.text, start: Math.max(0, raw.start), end: Math.min(durationSec, Math.max(raw.end, raw.start + 0.12)) };
+    if (w.start >= durationSec) continue;
+    // a lyric word held over this time (a stretched last word) ends where the new word starts
+    for (const l of out) {
+      if (l.locked) continue;
+      for (const x of l.words) if (x.start < w.start && x.end > w.start) x.end = Math.max(x.start + 0.08, w.start - 0.02);
+      if (l.words.length) l.end = Math.max(...l.words.map((x) => x.end));
+    }
+    // inside a line (between its first and last word): the missing word of that line
+    const host = out.find((l) => l.words.length && w.start > l.words[0].start && w.start < l.words[l.words.length - 1].start);
+    if (host?.locked) continue;
+    if (host) joinLine(host, w);
+    else leftover.push(w);
+  }
+  // runs of leftover words: one or two right at a line's edge finish that line; longer runs are lines
+  const runs: FillWord[][] = [];
+  for (const w of leftover) {
+    const r = runs[runs.length - 1];
+    if (r && w.start - r[r.length - 1].end <= 1.0 && r.length < 9) r.push(w);
+    else runs.push([w]);
+  }
+  for (const r of runs) {
+    if (r.length <= 2) {
+      const a = r[0];
+      const z = r[r.length - 1];
+      const edge = out.find((l) => !l.locked && l.words.length && ((a.start - l.words[l.words.length - 1].end <= 0.4 && a.start >= l.words[l.words.length - 1].start) || (l.words[0].start - z.end <= 0.4 && z.start <= l.words[0].start)));
+      if (edge) {
+        for (const w of r) joinLine(edge, w);
+        continue;
+      }
+    }
+    out.push({ id: newId(), text: r.map((x) => x.text).join(' '), start: r[0].start, end: r[r.length - 1].end, words: r });
+    linesAdded++;
+    wordsAdded += r.length;
+  }
+  out.sort((a, b) => a.start - b.start);
+  return { lines: out, wordsAdded, linesAdded };
+}
+
+export const heardWordsOf = (ls: ReadonlyArray<FillLine>): FillWord[] => dropHallucinatedWords(flatWords(ls.filter((l) => !isHallucinationText(String(l.text || '')))));
