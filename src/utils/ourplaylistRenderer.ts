@@ -39,6 +39,7 @@ import {
 } from './ourplaylistStyle';
 import { drawableSize, registry, type Drawable } from './ourplaylistMedia';
 import { drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
+import { ShadowSpriteCache, buildShadowSprite, drawShadowSprite, resolveTextShadow, type ResolvedTextShadow } from './textShadow';
 
 export interface OurplaylistFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -223,7 +224,11 @@ interface TextCtx {
   /** The line's first word as the huge flash word draws it (its own case rule). */
   flashText: string;
   glowPx: number;
+  /** Text shadow for the lines in pixels (null = none). */
+  shadow: ResolvedTextShadow | null;
 }
+
+const lineShadowCache = new ShadowSpriteCache(8);
 
 // ---- text layer -----------------------------------------------------------------------------------
 
@@ -285,15 +290,17 @@ function compositeTextLayer(ctx: CanvasRenderingContext2D, layer: CanvasImageSou
   }
 }
 
-/** Glyphs of one word in the text colour: the plain face, exactly as the watermark draws it (no outline). */
-function fillGlyphs(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, alpha: number): void {
-  ctx.fillStyle = rgba(color, alpha);
-  ctx.fillText(text, x, y);
+/**
+ * Title Case that also works on lyrics typed in CAPITALS ("BREAK" -> "Break", "don't" -> "Don't"):
+ * lower case, then a capital at the start of each word / after a hyphen, slash or opening mark.
+ */
+export function ourTitleCase(t: string): string {
+  return t.toLowerCase().replace(/(^|[\s\-/(\["“‘¿¡])(\p{L})/gu, (_m, p: string, c: string) => p + c.toUpperCase());
 }
 
 /** A lyric word as drawn: the style's own case (OurplaylistSettings.textCase), then the censor. */
 export function ourDisplayWord(t: string, style: Pick<LyricStyleConfig, 'blurProfanity'>, s: Pick<OurplaylistSettings, 'textCase'>): string {
-  const cased = applyTextCase(t, s.textCase);
+  const cased = s.textCase === 'title' ? ourTitleCase(t) : applyTextCase(t, s.textCase);
   return shouldBlurLyricWord(cased, style.blurProfanity !== false) ? maskCurseWord(cased) : cased;
 }
 
@@ -315,59 +322,88 @@ function drawLineState(tc: TextCtx, st: OurTextState, alpha: number, t: number, 
   const n = Math.min(st.visible, tc.words.length);
   if (n <= 0 || alpha <= 0.003) return null;
   const glowOn = s.glowOn && s.glowIntensity > 0 && tc.glowPx > 0.5;
-  const layer = s.invert > 0.1 || glowOn ? textLayer(W, H) : null;
-  const ctx = layer ?? tc.ctx;
   const g = st.grown ? growFactors(s.lastWordGrow) : { x: 1, y: 1 };
   const lw = s.letterWidth / 100;
   const sx = lw * g.x * tc.fitK;
   const sy = g.y * tc.fitK;
-  ctx.save();
-  ctx.font = font;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
   const fixed = s.lineLayout === 'fixed';
   const laidOut = fixed ? tc.words.length : n;
   const texts = tc.words.slice(0, laidOut).map((w) => w.text);
-  const space = ctx.measureText(' ').width;
-  const widths = texts.map((x) => ctx.measureText(x).width);
+  tc.ctx.save();
+  tc.ctx.font = font;
+  const space = tc.ctx.measureText(' ').width;
+  const widths = texts.map((x) => tc.ctx.measureText(x).width);
+  tc.ctx.restore();
   const total = widths.reduce((a, b) => a + b, 0) + space * (laidOut - 1);
   const base = OUR_ASCENDER_EM * vEm * 0.5; // baseline below the tall-letter centre
-  ctx.translate(W / 2, cy);
-  ctx.scale(sx, sy);
   const restA = s.restOpacity / 100;
   const glowAmt = s.glowOn ? s.glowIntensity / 100 : 0;
+  // per word: x, alpha factor (fade reveal), pop scale
+  const xs: number[] = [];
+  const wordA: number[] = [];
+  const pops: number[] = [];
   let x = -total / 2;
   for (let k = 0; k < n; k++) {
-    const w = tc.words[k];
-    let a = alpha * restA;
+    let a = 1;
     let pop = 1;
     if (k === n - 1) {
       const age = t - st.since;
-      if (revealFade) a *= fadeAlpha(age + 1e-3);
+      if (revealFade) a = fadeAlpha(age + 1e-3);
       else if (withPop) pop = popScale(age, s.popAmount, s.popMs);
     }
-    if (pop !== 1) {
-      ctx.save();
-      const cxw = x + widths[k] / 2;
-      ctx.translate(cxw, 0);
-      ctx.scale(pop, pop);
-      ctx.translate(-cxw, 0);
-      fillGlyphs(ctx, w.text, x, base, s.textColor, a);
-      ctx.restore();
-    } else {
-      fillGlyphs(ctx, w.text, x, base, s.textColor, a);
-    }
+    xs.push(x);
+    wordA.push(a);
+    pops.push(pop);
     x += widths[k] + space;
   }
-  ctx.restore();
-  if (layer && layerCanvas) compositeTextLayer(tc.ctx, layerCanvas as CanvasImageSource, W, H, s.invert / 100, tc.glowPx, s.glowColor, glowAmt);
   const halfW = (total / 2) * sx;
-  return {
+  const box = {
     left: W / 2 - halfW,
     right: W / 2 + halfW,
     top: cy - base * sy,
     bottom: cy + base * sy + 0.21 * vEm * sy,
   };
+  /** Paints the visible words in frame coordinates on `c` (fill style set by the caller). */
+  const paintWords = (c: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, colorAlpha: ((a: number) => void) | null) => {
+    c.save();
+    c.font = font;
+    c.textAlign = 'left';
+    c.textBaseline = 'alphabetic';
+    c.translate(W / 2, cy);
+    c.scale(sx, sy);
+    for (let k = 0; k < n; k++) {
+      const text = tc.words[k].text;
+      if (colorAlpha) colorAlpha(wordA[k]);
+      else c.globalAlpha = wordA[k];
+      const pop = pops[k];
+      if (pop !== 1) {
+        c.save();
+        const cxw = xs[k] + widths[k] / 2;
+        c.translate(cxw, 0);
+        c.scale(pop, pop);
+        c.translate(-cxw, 0);
+      }
+      c.fillText(text, xs[k], base);
+      if (pop !== 1) c.restore();
+    }
+    c.restore();
+  };
+
+  // Text shadow: one cached sprite per text state, drawn under the words (never under the glyphs).
+  const sh = tc.shadow;
+  if (sh) {
+    const key = [W, H, font, sx.toFixed(4), sy.toFixed(4), cy.toFixed(1), texts.join('\u0001'), n, pops[n - 1].toFixed(2), wordA[n - 1].toFixed(1), sh.key].join('|');
+    const sp = lineShadowCache.get(key, () => buildShadowSprite(box, sh, (c) => paintWords(c, null)));
+    if (sp) drawShadowSprite(tc.ctx, sp, sh.alpha * alpha);
+  }
+
+  const layer = s.invert > 0.1 || glowOn ? textLayer(W, H) : null;
+  const ctx = layer ?? tc.ctx;
+  paintWords(ctx, (a) => {
+    ctx.fillStyle = rgba(s.textColor, alpha * restA * a);
+  });
+  if (layer && layerCanvas) compositeTextLayer(tc.ctx, layerCanvas as CanvasImageSource, W, H, s.invert / 100, tc.glowPx, s.glowColor, glowAmt);
+  return box;
 }
 
 /**
@@ -542,6 +578,7 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
       words,
       flashText: rawWords[0] ? ourFlashWord(rawWords[0].text, style, s) : '',
       glowPx: s.glowRadius * (H / 720),
+      shadow: s.textShadow.lyrics ? resolveTextShadow(s.textShadow, u) : null,
     };
     const ghost = s.reveal === 'type' && st.phase === 'text' ? ourGhostState(lines, t, s, s.ghostMs / 1000) : null;
     if (ghost) {
@@ -569,6 +606,7 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
       fontWeight: wmFont.weight,
       block: box ? { ...box, centerX: (box.left + box.right) / 2, centerY: (box.top + box.bottom) / 2 } : null,
       shadow: true,
+      textShadow: s.textShadow.watermark ? resolveTextShadow(s.textShadow, Math.min(W, H)) : null,
     });
   } catch {
     // watermark is decoration only

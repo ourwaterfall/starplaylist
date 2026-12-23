@@ -17,7 +17,7 @@ import {
   moveClip,
   ourplaylistSettings,
   removeClip,
-  type OurBlackFlashWhere,
+  type OurBlackFlashWhen,
   type OurLineFont,
   type OurClip,
   type OurRevealMode,
@@ -29,6 +29,7 @@ import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistM
 import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
 import { PAdvanced, ToggleSection, PSection, CensorToggle, StyleFontPicker, PSlider, PToggle, PColor, PSeg, PaletteGrid, panelBtn, panelInput } from './styleControls';
 import { BigFontPicker, DecoControls, LineFontPicker } from './ourplaylistControls';
+import { TextShadowControls } from './textShadowControls';
 
 interface Props {
   style: LyricStyleConfig;
@@ -294,7 +295,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           </div>
           <div className="space-y-1 min-w-0">
             <span className="text-[11px] text-[var(--text-muted)] block">Case</span>
-            <select className={select} aria-label="Text case" data-testid="op1-case" value={s.textCase} onChange={(e) => set({ textCase: e.target.value as TextCaseMode })}>
+            <select className={select} aria-label="Text case" data-testid="op1-case" value={s.textCase} onChange={(e) => set({ textCase: e.target.value as TextCaseMode, flashFollowsCase: true })}>
               <option value="none">As written</option>
               <option value="lower">lower case</option>
               <option value="upper">UPPER CASE</option>
@@ -317,7 +318,7 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
             <Slider label="Invert vs background" value={s.invert} min={0} max={100} unit="%" onChange={(v) => set({ invert: v })} />
           </div>
         </PAdvanced>
-        <p className={hint}>Lyrics use the same font as the watermark. Letter width 100 % = the font as it is; Invert 0 = fully white text (raise it to flip the picture behind the letters). Last-word grow is an instant switch; 0 = every word stays the same size. Case sets the lines and the last-word grow; the huge flash word stays in CAPITALS (the reference) unless Flash word follows case is on.</p>
+        <p className={hint}>Lyrics use the same font as the watermark. Letter width 100 % = the font as it is; Invert 0 = fully white text (raise it to flip the picture behind the letters). Last-word grow is an instant switch; 0 = every word stays the same size. Case sets every lyric word: the lines, the last-word grow and the huge flash word (switch Flash word follows case off to keep only the flash word in CAPITALS, the reference).</p>
         <PaletteGrid
           label="ourplaylist v1 colours"
           items={OUR_COLOUR_PRESETS.map((c) => ({ id: c.id, label: c.label, a: '#111111', b: c.textColor }))}
@@ -389,15 +390,16 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
       <div className={box}>
         <ToggleSection label="Black flash" checked={s.blackOn} onChange={(v) => set({ blackOn: v })}>
           <>
-            <Seg<OurBlackFlashWhere> label="Where" value={s.blackWhere} options={[['lines', 'Line changes'], ['end', 'End fade'], ['both', 'Both']]} onChange={(v) => set({ blackWhere: v })} />
-            <p className={hint}>Reference: no black between lines; only the end fade (0.52 s to full black, text and picture together).</p>
+            <Seg<OurBlackFlashWhen> label="When" value={s.blackWhen} options={[['lines', 'Between lines'], ['words', 'Each word'], ['white', 'On white flash']]} onChange={(v) => set({ blackWhen: v })} />
             <div className="grid grid-cols-2 gap-2.5">
-              {s.blackWhere !== 'end' && <Slider label="Length" value={s.blackMs} min={17} max={500} unit="ms" onChange={(v) => set({ blackMs: v })} />}
-              {s.blackWhere !== 'end' && <Slider label="Darkness" value={s.blackIntensity} min={0} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />}
-              {s.blackWhere !== 'lines' && <Slider label="End fade" value={s.endFadeSec} min={0} max={3} step={0.05} digits={2} unit="s" onChange={(v) => set({ endFadeSec: v })} />}
+              <Slider label="Speed (length)" value={s.blackMs} min={17} max={500} unit="ms" onChange={(v) => set({ blackMs: v })} />
+              <Slider label="Intensity" value={s.blackIntensity} min={0} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />
             </div>
+            <p className={hint}>A quick black frame over everything. Between lines / Each word: right before the line or word lands. On white flash: straight after each white flash (a white-black strobe). Shorter = snappier; at 30 fps one frame is 33 ms.</p>
           </>
         </ToggleSection>
+        <Slider label="End fade to black" value={s.endFadeSec} min={0} max={3} step={0.05} digits={2} unit="s" onChange={(v) => set({ endFadeSec: v })} />
+        <p className={hint}>Reference: no black between lines, only the end fade (0.52 s). End fade 0 = off.</p>
       </div>
 
       {/* Glow */}
@@ -419,6 +421,10 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           Reset effects (keeps your clips)
         </button>
       </div>
+      </PSection>
+
+      <PSection group="effects" title="Text shadow" order={60} testId="op1-shadow-section" keywords="drop shadow glow long shadow watermark">
+        <TextShadowControls value={s.textShadow} onChange={(v) => set({ textShadow: v })} testId="op1-shadow" />
       </PSection>
     </div>
   );

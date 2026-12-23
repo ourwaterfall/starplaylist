@@ -33,7 +33,7 @@ import { OP_DECO_PEEK_SHOW_IN,
 import { OP_SYMBOLS, OP_SYMBOL_ALIASES, SPIKE_BURST_LENGTHS, SPIKE_BURST_RAYS, opSymbolPen, sanitizeSymbol, traceOpSymbol } from './opSymbols';
 import { wordChunks } from './wordChunks';
 import { OP2_DEFAULTS, OP2_VERSION, OP2_LINE_MAX_W, OP2_STAR_R, buildOp2Plan, op2StarRadius, op2Unit, op2WordGap, migrateOp2, op2DecoIndex, op2WordCount, ourplaylist2Settings, OP2_PALETTES } from './ourplaylist2Style';
-import { OURPLAYLIST_DEFAULTS, OUR_COLOUR_PRESETS, ourDecoIndex, ourplaylistSettings } from './ourplaylistStyle';
+import { OURPLAYLIST_DEFAULTS, OURPLAYLIST_VERSION, OUR_COLOUR_PRESETS, ourDecoIndex, ourplaylistSettings } from './ourplaylistStyle';
 import type { LyricLine } from '../types/studio';
 
 const root = new URL('../../', import.meta.url);
@@ -221,7 +221,7 @@ test('v1: Coolvetica capitals, the reference big word, decorations and colour pr
   assert.equal(s.bigFont, 'bebas');
   assert.equal(s.textCase, 'lower', 'v3 with CAPITALS off kept the (missing) shared case -> lower');
   assert.equal(s.flashFollowsCase, true);
-  assert.equal(s.v, 5);
+  assert.equal(s.v, OURPLAYLIST_VERSION);
 });
 
 test('v2 saves -> v3: lower case lines, untouched fast spins slowed, mirrored side symbols; own picks kept', () => {

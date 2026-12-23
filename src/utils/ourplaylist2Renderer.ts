@@ -73,6 +73,7 @@ import { finisherText, wordFinisherSettings } from './wordFinisher';
 import { opDecoCorners, opDecoNudge, opDecoPlaceFor, opDecoRadius, type OpRect } from './ourplaylistShared';
 import { OP_DECO_R, drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
 import { drawOpSymbol } from './opSymbols';
+import { ShadowSpriteCache, buildShadowSprite, drawShadowSprite, resolveTextShadow, type ResolvedTextShadow } from './textShadow';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -272,8 +273,17 @@ function drawTextLayer(
   k: number,
   seed: number,
   lineIdx: number,
-  paint: (target: Target, ox: number, oy: number) => void
+  paint: (target: Target, ox: number, oy: number) => void,
+  shadow?: { r: ResolvedTextShadow; key: string } | null
 ): void {
+  if (shadow) {
+    // Text shadow: one cached sprite per text state, under the text (never under the glyphs)
+    const sk = [W, H, Math.round(box.x0), Math.round(box.top), Math.round(box.x1), Math.round(box.bottom), shadow.key, shadow.r.key].join('|');
+    const sp = op2ShadowCache.get(sk, () =>
+      buildShadowSprite({ left: box.x0, top: box.top, right: box.x1, bottom: box.bottom }, shadow.r, (c, ox, oy) => paint(c as Target, ox, oy), { absolute: true })
+    );
+    if (sp) drawShadowSprite(ctx, sp, shadow.r.alpha);
+  }
   const pad = 4;
   const bx = Math.max(0, Math.floor(box.x0 - pad));
   const by = Math.max(0, Math.floor(box.top - pad));
@@ -306,6 +316,9 @@ function drawTextLayer(
   target.restore();
   if (layer) ctx.drawImage(layer.canvas as CanvasImageSource, 0, 0, bw, bh, bx, by, bw, bh);
 }
+
+const op2ShadowCache = new ShadowSpriteCache(8);
+const op2WmShadowCache = new ShadowSpriteCache(6);
 
 // ---- frame -----------------------------------------------------------------------------------------
 
@@ -445,6 +458,8 @@ function drawLine(
 ): void {
   const vis = op2Visible(line, t);
   if (!vis.text) return;
+  const shR = s.textShadow.lyrics ? resolveTextShadow(s.textShadow, u) : null;
+  const shadowFor = (key: string) => (shR ? { r: shR, key } : null);
   // v13: the first word of a normal line (and of a big screen with "Also on big words") comes in
   // stretched for a couple of frames, scaled about its centre and the line's cap middle
   const st = line.big && !s.stretchBig ? { sx: 1, sy: 1 } : op2StretchAt(s, line.start, t);
@@ -516,7 +531,7 @@ function drawLine(
           target.fillText(full, 0, 0);
           target.restore();
         }
-      });
+      }, shadowFor(['fill', full, font, x.toFixed(1), baseline.toFixed(1), toW.toFixed(1), s.fillUnfilled].join('|')));
       return;
     }
     const pw = measure(ctx, font, part) * sq;
@@ -526,7 +541,8 @@ function drawLine(
       ctx, W, H,
       stretching && vis.word === 0 ? stretchBox(bigBox, W / 2, baseline - cap / 2, st) : bigBox,
       s.grunge, k, s.seed, line.index,
-      stretching && vis.word === 0 ? paintStretched([{ text: part, x }], font, sq, baseline, ink, baseline - cap / 2, st) : paintRuns([{ text: part, x }], font, sq, baseline, ink)
+      stretching && vis.word === 0 ? paintStretched([{ text: part, x }], font, sq, baseline, ink, baseline - cap / 2, st) : paintRuns([{ text: part, x }], font, sq, baseline, ink),
+      shadowFor(['big', part, font, x.toFixed(1), baseline.toFixed(1), vis.word === 0 ? `${st.sx.toFixed(3)},${st.sy.toFixed(3)}` : ''].join('|'))
     );
     return;
   }
@@ -583,9 +599,9 @@ function drawLine(
     drawTextLayer(ctx, W, H, box, s.grunge, k, s.seed, line.index, (target, ox, oy) => {
       first(target, ox, oy);
       rest(target, ox, oy);
-    });
+    }, shadowFor(['line', runs.map((r) => `${r.text}@${r.x.toFixed(1)}`).join(' '), font, baseline.toFixed(1), `${st.sx.toFixed(3)},${st.sy.toFixed(3)}`].join('|')));
   } else {
-    drawTextLayer(ctx, W, H, lineBox, s.grunge, k, s.seed, line.index, paintRuns(runs, font, sq, baseline, ink));
+    drawTextLayer(ctx, W, H, lineBox, s.grunge, k, s.seed, line.index, paintRuns(runs, font, sq, baseline, ink), shadowFor(['line', runs.map((r) => `${r.text}@${r.x.toFixed(1)}`).join(' '), font, baseline.toFixed(1)].join('|')));
   }
 }
 
@@ -830,12 +846,12 @@ function drawWatermarks(ctx: CanvasRenderingContext2D, W: number, H: number, u: 
     const p = op2WmAnimProgress(t, x.t0, x.t1, ms, anim);
     if (p <= 0) continue;
     const r = resolveWm(ctx, W, H, u, plan, s, style, label, i);
-    if (r) paintWm(ctx, r, label, anim, p, ink, bg);
+    if (r) paintWm(ctx, r, label, anim, p, ink, bg, s.textShadow.watermark ? resolveTextShadow(s.textShadow, u) : null);
   }
 }
 
 /** One watermark at animation progress `p` (1 = fully in). Positions stay sub-pixel (no snapping, no jitter). */
-function paintWm(ctx: CanvasRenderingContext2D, r: WmResolved, label: string, anim: Op2WmAnim, p: number, ink: string, bg: string): void {
+function paintWm(ctx: CanvasRenderingContext2D, r: WmResolved, label: string, anim: Op2WmAnim, p: number, ink: string, bg: string, shadow: ResolvedTextShadow | null = null): void {
   const { spot, font, em } = r;
   const cover = spot.band ?? r.textBox;
   ctx.save();
@@ -863,6 +879,19 @@ function paintWm(ctx: CanvasRenderingContext2D, r: WmResolved, label: string, an
   }
   const text = anim === 'type' && p < 1 ? Array.from(label).slice(0, Math.ceil(Array.from(label).length * p - 1e-6)).join('') : label;
   ctx.font = font;
+  if (shadow && text) {
+    // Text shadow (cached sprite in frame px, drawn through the animation's transform)
+    const tw = ctx.measureText(text).width;
+    const sp = op2WmShadowCache.get([text, font, spot.x.toFixed(1), spot.y.toFixed(1), shadow.key].join('|'), () =>
+      buildShadowSprite({ left: spot.x, top: spot.y - em * 1.05, right: spot.x + tw, bottom: spot.y + em * 0.3 }, shadow, (c) => {
+        c.font = font;
+        c.textAlign = 'left';
+        c.textBaseline = 'alphabetic';
+        c.fillText(text, spot.x, spot.y);
+      })
+    );
+    if (sp) drawShadowSprite(ctx, sp, shadow.alpha * ctx.globalAlpha);
+  }
   ctx.fillStyle = ink;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
