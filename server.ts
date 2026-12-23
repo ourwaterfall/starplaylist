@@ -3529,6 +3529,49 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
   }
 });
 
+/**
+ * Add missing words (2026-12-23): one stretch of the song where words are missing, heard by EVERY
+ * model with a key at once (Gemini Transcribe 1, Groq Whisper, OpenRouter Whisper, WhisperX).
+ * Answers each model's lines (times from the stretch start); the client picks the one the others
+ * agree with most. Made-up captions are already removed by transcriptToParsed.
+ */
+app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
+  try {
+    const file = req.file;
+    if (!file || !file.buffer) {
+      res.status(400).json({ error: 'Attach the audio stretch.' });
+      return;
+    }
+    const uid = await optionalUid(req);
+    const fileName = String(req.body.fileName || file.originalname || 'part.wav').slice(0, 200);
+    const mimeType = normalizeMimeType(req.body.mimeType || file.mimetype, fileName);
+    const title = String(req.body.titleHint || '').trim().slice(0, 160);
+    const artist = String(req.body.artistHint || '').trim().slice(0, 160);
+    const officialLyrics = String(req.body.officialLyrics || '').slice(0, 20000);
+    const language = String(req.body.language || '').slice(0, 20);
+    const models = ['gemini-transcribe-1', 'groq-whisper', 'openrouter-whisper', 'whisperx'] as const;
+    const results: Array<{ source: string; lines: unknown[] }> = [];
+    const skipped: Array<{ source: string; reason: string }> = [];
+    await Promise.all(
+      models.map(async (model) => {
+        const r = await runTimed(
+          runPickedTranscription({ model, uid, audio: file.buffer, mimeType, fileName, title, artist, officialLyrics, language, onStage: () => undefined }),
+          75_000,
+          { error: 'timed out' } as Awaited<ReturnType<typeof runPickedTranscription>>
+        );
+        if (!r) skipped.push({ source: model, reason: 'not available' });
+        else if ('error' in r) skipped.push({ source: model, reason: r.error.replace(/ — using the default Gemini transcription instead\.?/, '').replace(/ — using default transcription instead\.?/, '') });
+        else results.push({ source: model, lines: r.parsed.lines as unknown[] });
+      })
+    );
+    res.json({ results, skipped });
+  } catch (err) {
+    const { status, message } = getReadableApiError(err);
+    console.error('Fill missing API error:', message);
+    res.status(status).json({ error: message });
+  }
+});
+
 app.post('/api/ai-resync', upload.single('audio'), async (req, res) => {
   try {
     if (!process.env.GEMINI_API_KEY) {
