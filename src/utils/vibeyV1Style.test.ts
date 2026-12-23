@@ -327,6 +327,15 @@ test('the segment and word on screen at a time', () => {
   assert.equal(vibeySegAt(plan, 400), -1);
 });
 
+test('the size unit: the short side, but 3/4 of the height in portrait', async () => {
+  const { vibeyFontPxScale } = await import('./vibeyV1Style');
+  assert.equal(vibeyFontPxScale(1920, 1080), 1080);
+  assert.equal(vibeyFontPxScale(960, 720), 720);
+  assert.equal(vibeyFontPxScale(1080, 1080), 1080);
+  assert.equal(vibeyFontPxScale(1080, 1350), 1080);
+  assert.equal(vibeyFontPxScale(1080, 1920), 1440);
+});
+
 test('font loads: the bundled faces, plus an uploaded script face', () => {
   assert.deepEqual(vibeyV1FontLoads({ animationStyle: 'kenn-v1' }), []);
   const l = vibeyV1FontLoads({ animationStyle: 'vibey-v1', vibeyV1: { scriptFont: 'custom:My Hand' } });

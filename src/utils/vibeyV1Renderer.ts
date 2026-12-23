@@ -18,6 +18,7 @@ import {
   vibeyBigFit,
   vibeyColors,
   vibeyFadeAt,
+  vibeyFontPxScale,
   vibeyHash,
   vibeyIntroPaper,
   vibeyLineZoom,
@@ -252,7 +253,7 @@ function drawScriptWord(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg
 function drawSingle(ctx: Ctx, W: number, H: number, seg: VibeySeg, k: number, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
   const txt = lineText(seg.words[k].text, s, style);
   const F = VIBEY_FONT.single;
-  const S = Math.min(W, H);
+  const S = vibeyFontPxScale(W, H);
   const perEm = (measure(ctx, fontStr(F.weight, REF, F.family), txt) / REF) * F.squeeze;
   let em = 0.204 * S * (s.singleSize / 100);
   if (perEm * em > 0.88 * W) em = (0.88 * W) / perEm;
@@ -272,7 +273,7 @@ function drawSingle(ctx: Ctx, W: number, H: number, seg: VibeySeg, k: number, s:
 /** Condensed rows stacking up, the block centred and growing. */
 function drawStack(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
   const F = VIBEY_FONT.stack;
-  const S = Math.min(W, H);
+  const S = vibeyFontPxScale(W, H);
   const rows = seg.rows ?? seg.words.map((_, i) => [i]);
   const font100 = fontStr(F.weight, REF, F.family);
   const texts = seg.words.map((w) => lineText(w.text, s, style));
@@ -330,28 +331,39 @@ function drawStack(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: 
 /** Type + zoom line (letters typing in) or the italic line (whole words), centred, zooming in. */
 function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint, italic: boolean) {
   const F = italic ? VIBEY_FONT.italic : VIBEY_FONT.line;
-  const S = Math.min(W, H);
+  const S = vibeyFontPxScale(W, H);
   const font100 = fontStr(F.weight, REF, F.family, italic);
   const track = `${(F.tracking * REF).toFixed(2)}px`;
   const texts = seg.words.map((w) => lineText(w.text, s, style));
   const wordW = texts.map((x) => measure(ctx, font100, x, track) / REF);
   const spaceW = measure(ctx, font100, ' ') / REF;
-  const fullW = wordW.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, texts.length - 1);
   const amount = s.lineZoom / 100;
   const dur = Math.min(8, Math.max(0.2, seg.until - seg.start));
   const zEnd = vibeyLineZoom(dur, amount);
-  let em0 = (italic ? 0.0685 * (s.italicSize / 100) : 0.0735 * (s.lineSize / 100)) * S;
-  em0 = Math.min(em0, (0.9 * W) / (fullW * zEnd));
+  const want = (italic ? 0.0685 * (s.italicSize / 100) : 0.0735 * (s.lineSize / 100)) * S;
+  // one row like the reference while it fits the frame at its full zoom; a narrow (portrait) frame
+  // wraps the line into up to 3 balanced rows rather than shrinking it to a sliver
+  const short = texts.map((x) => Array.from(x.replace(/[^\p{L}\p{N}]/gu, '')).length === 1 && /\p{L}/u.test(x));
+  const fullW = wordW.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, texts.length - 1);
+  let em0 = Math.min(want, (0.9 * W) / (fullW * zEnd));
+  let rows: number[][] = [texts.map((_, i) => i)];
+  if (em0 < want * 0.7 && texts.length > 1) {
+    let e = want;
+    for (let tries = 0; tries < 30; tries++) {
+      const r = vibeyWrapRows(wordW, spaceW, (0.9 * W) / (e * zEnd), 3, short);
+      if (r) {
+        rows = r;
+        em0 = e;
+        break;
+      }
+      e *= 0.94;
+    }
+  }
   const z = vibeyLineZoom(t - seg.start, amount);
-  // visible width (continuous: a typing word counts by its typed fraction, a new word eases in)
-  let visW = 0;
-  texts.forEach((_, i) => {
-    const w = seg.words[i];
-    if (w.start > t + 1e-9) return;
-    // italic: the first word is centred at once, a later word glides the line over 0.08 s
-    const f = italic ? (i === 0 ? 1 : smoothstep((t - w.start) / 0.08)) : vibeyTypedFraction({ ...w, text: texts[i] }, t, s.typeCps);
-    visW += (wordW[i] + (i ? spaceW : 0)) * f;
-  });
+  const pitch = 1.18;
+  let nEff = 0;
+  for (const r of rows) nEff += seg.words[r[0]].start <= t + 1e-9 ? (r === rows[0] ? 1 : smoothstep((t - seg.words[r[0]].start) / 0.08)) : 0;
+  nEff = Math.max(1, nEff);
   const cy = centerY(H, 0.503, s);
   ctx.save();
   ctx.translate(W / 2, cy);
@@ -368,16 +380,31 @@ function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
     ctx.lineWidth = stroke;
     ctx.lineJoin = 'round';
   }
-  const base = (F.asc * em0) / 2;
-  let x = -(visW * em0) / 2;
-  texts.forEach((txt, i) => {
-    const w = seg.words[i];
-    if (w.start > t + 1e-9) return;
-    if (i) x += spaceW * em0;
-    const shown = italic ? txt : Array.from(txt).slice(0, vibeyTypedLetters({ ...w, text: txt }, t, s.typeCps)).join('');
-    if (stroke > 0) ctx.strokeText(shown, x, base);
-    ctx.fillText(shown, x, base);
-    x += wordW[i] * em0;
+  // the asc..baseline block of the rows shown so far is centred (one row: as the reference)
+  const top = -(((nEff - 1) * pitch + F.asc) * em0) / 2;
+  rows.forEach((r, ri) => {
+    if (seg.words[r[0]].start > t + 1e-9) return;
+    // visible width (continuous: a typing word counts by its typed fraction; italic: a row's first
+    // word is centred at once, a later word glides the row over 0.08 s)
+    let visW = 0;
+    r.forEach((i, j) => {
+      const w = seg.words[i];
+      if (w.start > t + 1e-9) return;
+      const f = italic ? (j === 0 ? 1 : smoothstep((t - w.start) / 0.08)) : vibeyTypedFraction({ ...w, text: texts[i] }, t, s.typeCps);
+      visW += (wordW[i] + (j ? spaceW : 0)) * f;
+    });
+    const base = top + F.asc * em0 + ri * pitch * em0;
+    let x = -(visW * em0) / 2;
+    r.forEach((i, j) => {
+      const w = seg.words[i];
+      if (w.start > t + 1e-9) return;
+      if (j) x += spaceW * em0;
+      const txt = texts[i];
+      const shown = italic ? txt : Array.from(txt).slice(0, vibeyTypedLetters({ ...w, text: txt }, t, s.typeCps)).join('');
+      if (stroke > 0) ctx.strokeText(shown, x, base);
+      ctx.fillText(shown, x, base);
+      x += wordW[i] * em0;
+    });
   });
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   ctx.restore();
@@ -386,7 +413,7 @@ function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
 /** Up to 3 serif rows laid out for the whole line; each word fades in (blurred at first) in place. */
 function drawFade(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
   const F = VIBEY_FONT.fade;
-  const S = Math.min(W, H);
+  const S = vibeyFontPxScale(W, H);
   const texts = seg.words.map((w) => lineText(w.text, s, style));
   let em = 0.154 * S * (s.fadeSize / 100);
   let rows: number[][] | null = null;
@@ -442,7 +469,7 @@ function drawWatermark(ctx: Ctx, W: number, H: number, s: VibeyV1Settings, style
   const r = withResolvedWatermark(s, style);
   const txt = r.wmText.trim();
   if (!txt) return;
-  const S = Math.min(W, H);
+  const S = vibeyFontPxScale(W, H);
   const px = 0.03 * S * (s.wmSize / 100);
   ctx.save();
   ctx.globalAlpha = 0.85;

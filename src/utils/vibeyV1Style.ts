@@ -933,8 +933,12 @@ export function vibeyWrapRows(widths: number[], space: number, maxW: number, max
   return null;
 }
 
+/**
+ * The size unit of the lyric faces: the short side (the reference is 4:3), except in a portrait frame,
+ * where it grows to 3/4 of the height so lines stay readable (they wrap into rows instead).
+ */
 export function vibeyFontPxScale(W: number, H: number): number {
-  return Math.min(W, H);
+  return Math.min(H, Math.max(W, H * 0.75));
 }
 
 /** Every face vibey v1 draws with (the preview, the library and the export wait for these). */
