@@ -8,12 +8,59 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Op2WmMode, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Op2WmMode, type Op2WmTarget, type Op2Wm2Place, type Op2WmAnim, OP2_WM_ANIMS, OP2_WM_ANIM_LABELS, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
 import { BigFontPicker, DecoControls, LineFontPicker, SYMBOL_THICKNESS_HINT, SpinSlider, SwatchRow, SymbolPaintSeg, SymbolPicker, symbolHasPoints } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker, PickItem } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
+import type { AutoInvertMode } from '../utils/smartInvert';
+
+const WM_TARGETS: Array<[Op2WmTarget, string]> = [
+  ['normal', 'Normal words'],
+  ['big', 'Big words'],
+  ['both', 'Both'],
+];
+const BIG_EVERY: Array<['1' | '2' | '3' | '4', string]> = [
+  ['1', 'Every'],
+  ['2', '2nd'],
+  ['3', '3rd'],
+  ['4', '4th'],
+];
+
+/** Watermark entry / exit animation picker (a list: 8 choices do not fit one row at 360 px) and its length. */
+function WmAnimControls(p: { label: string; anim: Op2WmAnim; ms: number; onAnim: (v: Op2WmAnim) => void; onMs: (v: number) => void }) {
+  return (
+    <PickItem label={p.label}>
+      <div className="grid grid-cols-2 gap-3 items-end">
+        <label className="block min-w-0 space-y-1">
+          <span className="block text-[11px] text-[var(--text-muted)]">Animation</span>
+          <select aria-label={p.label} className={`${panelInput} w-full`} value={p.anim} onChange={(e) => p.onAnim(e.target.value as Op2WmAnim)}>
+            {OP2_WM_ANIMS.map((a) => (
+              <option key={a} value={a}>
+                {OP2_WM_ANIM_LABELS[a]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {p.anim !== 'none' ? <PSlider label="Duration" value={p.ms} min={80} max={1000} step={10} unit=" ms" onChange={p.onMs} /> : <span />}
+      </div>
+    </PickItem>
+  );
+}
+
+function RerollRow(p: { onReroll: () => void }) {
+  return (
+    <PickItem label="Watermark spots">
+      <div className="flex items-center justify-between gap-2">
+        <span className={panelHint}>Random spots pattern</span>
+        <button type="button" className={panelBtn} onClick={p.onReroll}>
+          <Shuffle className="w-3 h-3" /> Re-roll
+        </button>
+      </div>
+    </PickItem>
+  );
+}
 
 interface Props {
   style: LyricStyleConfig;
@@ -77,7 +124,34 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <p className={panelHint}>100 % = the combo as designed. Saturation 0 % = grey, 200 % = extra vivid; Brightness 0 % = black, 200 % = white. Contrast now {info.contrast.toFixed(1)}:1.</p>
           )}
         </div>
-        <PToggle label="Swap colours on every word / syllable" checked={s.flipOnWords} onChange={(v) => set({ flipOnWords: v })} />
+        <PSeg<AutoInvertMode>
+          label="Auto invert"
+          value={s.invertMode}
+          options={[
+            ['screen', 'Per screen'],
+            ['step', 'Every step'],
+            ['smart', 'Smart'],
+          ]}
+          onChange={(v) => set({ invertMode: v, flipOnWords: v !== 'screen' })}
+        />
+        {s.invertMode === 'smart' && (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <PSlider label="Beat offset" value={s.beatOffsetMs} min={-100} max={100} step={5} unit=" ms" onChange={(v) => set({ beatOffsetMs: v })} />
+              <PSeg<'1' | '2' | '4'>
+                label="Beats per invert"
+                value={String(s.beatsPerInvert) as '1' | '2' | '4'}
+                options={[
+                  ['1', '1'],
+                  ['2', '2'],
+                  ['4', '4'],
+                ]}
+                onChange={(v) => set({ beatsPerInvert: Number(v) })}
+              />
+            </div>
+            <p className={panelHint}>Smart: every word / syllable step while lyrics are sung; on the beat of the song whenever none are (intro, instrumental breaks, outro). The beats are worked out from your audio once; without audio a steady 0.55 s pulse is used.</p>
+          </>
+        )}
         <PAdvanced>
           <div className="grid grid-cols-2 gap-3">
             <PSlider label="Beat swaps every" value={s.idleFlipSec} min={0} max={3} step={0.05} digits={2} unit=" s" onChange={(v) => set({ idleFlipSec: v > 0 && v < 0.35 ? 0.35 : v })} />
@@ -284,6 +358,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           </div>
           <p className={panelHint}>{SYMBOL_THICKNESS_HINT}</p>
           <SpinSlider label="Spin" value={s.symbolSpin} onChange={(v) => set({ symbolSpin: v })} hint="Right = clockwise, left = the other way; the middle of the track is very slow, ⏸ stops it." />
+          <PToggle label="Mirror symbol on each step" checked={s.mirrorOnSteps} onChange={(v) => set({ mirrorOnSteps: v })} />
           <PSeg<OpColorMode>
             label="Bottom symbol colour"
             value={s.symbolColorMode}
@@ -329,23 +404,31 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         />
         {s.wmMode === 'v2' ? (
           <>
-            <PSeg<'1' | '2' | '3' | '4'>
-              label="Watermark v2 on"
-              value={String(s.wmBigEvery) as '1' | '2' | '3' | '4'}
+            <PSeg<Op2WmTarget> label="Watermark v2 shows on" value={s.wm2Target} options={WM_TARGETS} onChange={(v) => set({ wm2Target: v })} />
+            <PSeg<Op2Wm2Place>
+              label="Watermark v2 placement"
+              value={s.wm2Place}
               options={[
-                ['1', 'Every big word'],
-                ['2', 'Every 2'],
-                ['3', 'Every 3'],
-                ['4', 'Every 4'],
+                ['reference', 'Reference spot'],
+                ['random', 'Random spots'],
               ]}
-              onChange={(v) => set({ wmBigEvery: Number(v) })}
+              onChange={(v) => set({ wm2Place: v })}
             />
-            <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
-            <p className={panelHint}>Watermark v2: the handle sits over a finished big word on a band of the background colour, in the text colour (the reference). Every 4 = the default.</p>
+            {s.wm2Target !== 'normal' && (
+              <PSeg<'1' | '2' | '3' | '4'> label="Watermark v2 on big words" value={String(s.wmBigEvery) as '1' | '2' | '3' | '4'} options={BIG_EVERY} onChange={(v) => set({ wmBigEvery: Number(v) })} />
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              {s.wm2Target !== 'big' && <PSlider label="On every Nth line (v2)" value={s.wm2Every} min={1} max={8} onChange={(v) => set({ wm2Every: v })} />}
+              <PSlider label="Size (v2)" value={s.wm2Size} min={40} max={250} unit="%" onChange={(v) => set({ wm2Size: v })} />
+            </div>
+            <WmAnimControls label="Watermark v2 animation" anim={s.wm2Anim} ms={s.wm2AnimMs} onAnim={(v) => set({ wm2Anim: v })} onMs={(v) => set({ wm2AnimMs: v })} />
+            {s.wm2Place === 'random' && <RerollRow onReroll={() => set({ wmSeed: (s.wmSeed + 1 + Math.floor(Math.random() * 9998)) % 99999 })} />}
+            <p className={panelHint}>The handle on a band of the background colour cut through the letters, in the text colour. Reference spot = the measured spot every time; Random spots = a shuffled set of tidy spots (upper / middle / lower band x left / centre / right edge, plus the reference), never the same twice in a row.</p>
           </>
         ) : (
           <>
-            <span className="text-[11px] text-[var(--text-muted)]">Where it sits (never on the lyrics; "Around" picks a different tidy spot for each line)</span>
+            <PSeg<Op2WmTarget> label="Watermark v1 shows on" value={s.wmTarget} options={WM_TARGETS} onChange={(v) => set({ wmTarget: v })} />
+            <span className="text-[11px] text-[var(--text-muted)]">Where it sits (never on the lyrics)</span>
             <PSeg<Op2WmPlace>
               label="Watermark place"
               value={s.wmPlace}
@@ -354,16 +437,21 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
                 ['right', 'End'],
                 ['centre', 'Centre'],
                 ['left', 'Start'],
-                ['around', 'Around'],
+                ['around', 'Random'],
               ]}
               onChange={(v) => set({ wmPlace: v })}
             />
+            {s.wmTarget !== 'normal' && (
+              <PSeg<'1' | '2' | '3' | '4'> label="Watermark v1 on big words" value={String(s.wm1BigEvery) as '1' | '2' | '3' | '4'} options={BIG_EVERY} onChange={(v) => set({ wm1BigEvery: Number(v) })} />
+            )}
             <div className="grid grid-cols-2 gap-3">
-              <PSlider label="On every Nth line" value={s.wmEvery} min={0} max={8} onChange={(v) => set({ wmEvery: v })} />
+              {s.wmTarget !== 'big' && <PSlider label="On every Nth line" value={s.wmEvery} min={0} max={8} onChange={(v) => set({ wmEvery: v })} />}
               <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
             </div>
             <PToggle label='Dashes around it ("- handle -")' checked={s.wmDashes} onChange={(v) => set({ wmDashes: v })} />
-            <p className={panelHint}>Shows under a finished normal line. "Jumps" = the reference: under the end of the line on the dark colour, further in on the light one. 0 = never.</p>
+            <WmAnimControls label="Watermark v1 animation" anim={s.wmAnim} ms={s.wmAnimMs} onAnim={(v) => set({ wmAnim: v })} onMs={(v) => set({ wmAnimMs: v })} />
+            {s.wmPlace === 'around' && <RerollRow onReroll={() => set({ wmSeed: (s.wmSeed + 1 + Math.floor(Math.random() * 9998)) % 99999 })} />}
+            <p className={panelHint}>"Jumps" = the reference: under the end of a finished normal line on the dark colour, further in on the light one. On big words it sits under the word, lined up with its edges. Random = a different tidy spot each time (shuffled, never the same twice in a row). 0 = never.</p>
           </>
         )}
         </PToggle>

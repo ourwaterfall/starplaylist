@@ -16,6 +16,7 @@
  * that contains the time, so an overlap would hide the next line's start).
  */
 import type { LyricLine, LyricWord } from '../types/studio';
+import { stripLineTags, tagWordIndexes } from './lyricTags';
 
 export interface DisplayHoldSettings {
   /** Longest a line stays after its sung end when the next line is further away (s). 0 = no hold. */
@@ -156,7 +157,31 @@ export function orderLyricsForDisplay(lines: LyricLine[], minWordSec = DEFAULT_D
 export function holdLyricsForDisplay(input: LyricLine[], durationSec: number, settings: DisplayHoldSettings = current): LyricLine[] {
   if (!Array.isArray(input) || input.length === 0) return Array.isArray(input) ? input : [];
   const s = settings;
-  const lines = orderLyricsForDisplay(input, s.minWordSec);
+  const ordered = orderLyricsForDisplay(input, s.minWordSec);
+  // non-lyric tags ("[music]", "(applause)", "♪") are never shown (lyricTags.ts): dropped here, and
+  // where one starts the line before stops holding (its time is a gap, not more of that line)
+  const barriers: number[] = [];
+  let tagged = false;
+  const lines: LyricLine[] = [];
+  for (const l of ordered) {
+    if (!valid(l)) {
+      lines.push(l);
+      continue;
+    }
+    const st = stripLineTags(l);
+    if (st === l) {
+      lines.push(l);
+      continue;
+    }
+    tagged = true;
+    const ws = Array.isArray(l.words) ? l.words : [];
+    if (ws.length) {
+      const tags = tagWordIndexes(ws);
+      ws.forEach((w, i) => tags.has(i) && Number.isFinite(w?.start) && barriers.push(w.start));
+    } else barriers.push(l.start);
+    if (st) lines.push(st);
+  }
+  barriers.sort((a, b) => a - b);
   // next line start for each line, in time order (lines are normally sorted; be safe)
   const order = lines.map((l, i) => i).filter((i) => valid(lines[i])).sort((a, b) => lines[a].start - lines[b].start || a - b);
   const nextStart = new Map<number, number>();
@@ -172,13 +197,19 @@ export function holdLyricsForDisplay(input: LyricLine[], durationSec: number, se
     nextStart.set(i, n);
   }
   const dur = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : Number.POSITIVE_INFINITY;
-  let changed = false;
+  let changed = tagged;
   const out = lines.map((line, i) => {
     if (!valid(line)) return line;
     const ws = Array.isArray(line.words) ? line.words : [];
     const lastWordEnd = ws.reduce((m, w) => (w && Number.isFinite(w.end) ? Math.max(m, w.end) : m), line.start);
     const sungEnd = Math.max(line.end, line.start, lastWordEnd);
-    const next = nextStart.get(i) ?? Number.POSITIVE_INFINITY;
+    let next = nextStart.get(i) ?? Number.POSITIVE_INFINITY;
+    for (const b of barriers) {
+      if (b >= sungEnd - 1e-6) {
+        next = Math.min(next, Math.max(b, sungEnd));
+        break;
+      }
+    }
     let end = sungEnd;
     if (Number.isFinite(next)) {
       // hold up to the next line, at most maxHoldSec past the sung end; never into the next line
@@ -196,7 +227,7 @@ export function holdLyricsForDisplay(input: LyricLine[], durationSec: number, se
     changed = true;
     return { ...line, end, words: held.words };
   });
-  return changed ? out : lines;
+  return changed ? out : ordered;
 }
 
 const CACHE = new WeakMap<LyricLine[], { sig: string; out: LyricLine[] }>();
