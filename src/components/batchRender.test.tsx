@@ -70,5 +70,5 @@ test('recent / history section and the import window', () => {
     <ImportModal open onClose={noop} defaultStyle={DEFAULT_STYLE_CONFIG} defaultAspectRatio="16:9" defaultTimingOffsetMs={0} ownerId="u" onProjectCreated={async () => undefined} onBatchFiles={noop} />
   );
   assert.match(modal, /<input[^>]*type="file"[^>]*multiple=""/);
-  assert.match(modal, /Pick several at once/);
+  assert.match(modal, /Pick up to 50 at once/);
 });

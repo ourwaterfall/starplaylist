@@ -93,11 +93,17 @@ test('batch queue: runs at most `concurrency` songs at once, in queue order, and
   assert.equal(m.calls.length, 4);
   assert.equal(q.get('it1')?.status, 'done');
   assert.equal(q.get('it1')?.projectId, 'p1');
-  // concurrency can be raised while running
+  // asking for more than the cap (3 at once) is clamped: nothing extra starts
   q.setSettings({ concurrency: 4 });
+  assert.equal(q.getState().settings.concurrency, 3);
+  await flush();
+  assert.equal(m.calls.length, 4);
+  assert.equal(summarize(q.getState().items).running, 3);
+  // the next one starts when a slot frees up
+  m.calls[1].resolve({ projectId: 'p2' });
   await flush();
   assert.equal(m.calls.length, 5);
-  assert.equal(summarize(q.getState().items).running, 4);
+  assert.equal(summarize(q.getState().items).running, 3);
 });
 
 test('batch queue: nothing starts before the app attaches its runner (restored queue waits)', async () => {

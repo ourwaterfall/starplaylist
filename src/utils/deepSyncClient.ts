@@ -13,6 +13,7 @@
  */
 import { grewPastHeard, sungPartOfLyrics } from './sungSection';
 import { mergeFilledLines } from './missingWords';
+import { humanizeAiError, isQuietSkipReason } from './aiErrors';
 import type { LyricLine } from '../types/studio';
 import { analyzeVocalOnsets, type VocalOnset } from './audioRefine';
 import { deepSyncLines, describeDeepSync, type DeepReference, type DeepSyncReport } from './deepSync';
@@ -82,8 +83,12 @@ async function postImprove(form: FormData, label: string, signal?: AbortSignal, 
       if (ct.includes('text/html')) throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
       const payload = (await resp.json().catch(() => ({}))) as GatherPayload;
       if (!resp.ok) {
-        if (isRetryableHttpStatus(resp.status) && attempt < 2) {
-          await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));
+        const info = payload as GatherPayload & { retryable?: boolean; retryAfterSec?: number };
+        if (isRetryableHttpStatus(resp.status) && info.retryable !== false && attempt < 2) {
+          // a rate limit waits what the server said (or longer), not under a second
+          const wait = resp.status === 429 ? Math.min(30_000, Math.max((Number(info.retryAfterSec) || Number(resp.headers.get('retry-after')) || 0) * 1000, 4000 * (attempt + 1))) : 900 * (attempt + 1);
+          if (resp.status === 429) onRetry?.(attempt + 2);
+          await new Promise((r) => setTimeout(r, wait));
           continue;
         }
         throw new Error(payload.error || `${label} failed (HTTP ${resp.status}).`);
@@ -100,6 +105,23 @@ async function postImprove(form: FormData, label: string, signal?: AbortSignal, 
     }
   }
   return {};
+}
+
+/**
+ * Why nothing could time the song, in plain words. Optional models without a key ("not
+ * available") are not failures and are never listed (Dec 2026: the toast used to read like
+ * "no timing source answered (groq: not available; whisperx: not available; gemini-words: {json})").
+ */
+export function describeNoTiming(skipped: Array<{ source: string; reason: string }>): string {
+  const real = skipped.filter((x) => !isQuietSkipReason(x.reason));
+  if (!real.length) {
+    return skipped.some((x) => /gemini/i.test(x.source)) ? 'the AI is not set up on this server yet (no Gemini key)' : 'no AI model could time this song right now';
+  }
+  const h = humanizeAiError(real[0].reason);
+  if (h.code !== 'unknown') return h.message.replace(/\.$/, '').replace(/^./, (c) => c.toLowerCase());
+  // short readable reasons from our own server ("needs GROQ_API_KEY") are kept; provider JSON never is
+  const readable = real.filter((x) => x.reason.length <= 160 && !/[{}[\]]/.test(x.reason)).map((x) => `${x.source}: ${x.reason}`);
+  return readable.length ? `no timing source answered (${readable.join('; ')})` : 'no AI model could time this song right now; please try again in a minute';
 }
 
 const toJson = (ls: ImproveLine[]) =>
@@ -153,7 +175,7 @@ export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): P
   const gathered = await postImprove(g, 'Improve sync', run.signal, (n) => stage(`Reconnecting (${n}/3)…`, 0.2));
   const candidates = (gathered.candidates || []).filter((c) => Array.isArray(c.words) && c.words.length > 0);
   const skipped = gathered.skipped || [];
-  if (!candidates.length) return none(`no timing source answered${skipped.length ? ` (${skipped.map((x) => `${x.source}: ${x.reason}`).join('; ')})` : ''}`, skipped);
+  if (!candidates.length) return none(describeNoTiming(skipped), skipped);
   // Lyrics crammed in (2026-12-23): when the lines hold far more words than ANY model heard in this
   // audio (the whole song's lyrics squeezed into a clip), rebuild them from what the models heard;
   // the vote below then times them. Never with locked lines.

@@ -152,6 +152,7 @@ async function apiJson<T>(
   }
   if (!resp.ok) {
     const msg = typeof json.error === 'string' ? json.error : `Request failed (HTTP ${resp.status}).`;
+    if (resp.status === 503 && /not configured|not set up|DATABASE_URL/i.test(msg)) cloudStorageMissing = true;
     const err = new Error(msg) as Error & { status?: number; code?: string };
     err.status = resp.status;
     if (resp.status === 401) err.code = 'unauthenticated';
@@ -159,7 +160,18 @@ async function apiJson<T>(
     else if (resp.status >= 500) err.code = 'unavailable';
     throw err;
   }
+  cloudStorageMissing = false;
   return json as T;
+}
+
+/**
+ * True when the server answered that its project database is not set up (no DATABASE_URL).
+ * Projects then live on this device only; that is a setup state, not a sync error to warn about
+ * every 30 s (Dec 2026).
+ */
+let cloudStorageMissing = false;
+export function isCloudStorageMissing(): boolean {
+  return cloudStorageMissing;
 }
 
 function pollResource<T>(

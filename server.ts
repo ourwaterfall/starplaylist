@@ -32,6 +32,9 @@ import {
   type StreamedLyricLine,
 } from './src/utils/songSearch.ts';
 import { serverAudioMime } from './src/utils/uploadMedia.ts';
+import { humanizeAiError } from './src/utils/aiErrors.ts';
+import { parseModelJson } from './src/utils/modelJson.ts';
+import { disableInteractionsSdkRetries } from './src/server/sdkRetries.ts';
 import { buildModelChain, generationConfigFor, isLastResortModel, usualModels, withModelFallback } from './src/utils/modelFallback.ts';
 import {
   applyGroundedCorrections,
@@ -151,6 +154,9 @@ const audioAi = new GoogleGenAI({
     },
   },
 });
+
+disableInteractionsSdkRetries(ai);
+disableInteractionsSdkRetries(audioAi);
 
 // Model chains for lyrics work: primary model first, fast Gemini 3.5 Flash Lite immediately on
 // 404/429/500/503/timeout, then Gemini 3.8 Flash as the last resort. Stage 1 transcribe only tries gemini-3.5-transcribe so any timeout
@@ -381,47 +387,24 @@ const LYRICS_ALIGNMENT_SCHEMA = {
   required: ['title', 'artist', 'genre', 'language', 'mood', 'bpm', 'isIdentified', 'lines'],
 } as const;
 
-function sanitizeJsonString(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith('```')) {
-    return trimmed
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/, '')
-      .trim();
-  }
-  return trimmed;
+/** Sends a readable AI failure (with Retry-After for a rate limit). */
+function sendAiError(res: express.Response, err: unknown, label: string): void {
+  const h = humanizeAiError(err);
+  console.warn(`${label}: ${h.code} (${err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)})`);
+  if (res.headersSent) return;
+  if (h.retryAfterSec) res.setHeader('Retry-After', String(h.retryAfterSec));
+  res.status(h.status).json({ error: h.message, code: h.code, retryable: h.retryable, ...(h.retryAfterSec ? { retryAfterSec: h.retryAfterSec } : {}) });
 }
 
+/** Readable status + message for an AI failure (plain words; see src/utils/aiErrors.ts). */
 function getReadableApiError(err: unknown): { status: number; message: string } {
-  const raw = err instanceof Error ? err.message : String(err);
-  if (/API_KEY_INVALID|invalid api key/i.test(raw)) {
-    return {
-      status: 400,
-      message: 'Your Gemini API key looks invalid. Please check it in Settings > Secrets.',
-    };
-  }
-  if (/PERMISSION_DENIED|403/i.test(raw)) {
-    return {
-      status: 403,
-      message: 'Permission denied by the Gemini API. Please verify your API key in Settings > Secrets.',
-    };
-  }
-  if (/RESOURCE_EXHAUSTED|429|quota/i.test(raw)) {
-    return {
-      status: 429,
-      message: 'Gemini API rate limit or quota reached. Please wait a moment and try again, or check your billing tier in Settings > Secrets.',
-    };
-  }
-  if (/timed? ?out|timeout|DEADLINE_EXCEEDED|aborted|ETIMEDOUT|ECONNRESET/i.test(raw)) {
-    return {
-      status: 504,
-      message: 'The transcription service timed out waiting for the AI model. Please try again.',
-    };
-  }
-  return {
-    status: 500,
-    message: raw.length > 260 ? `${raw.slice(0, 260)}...` : raw || 'Failed to transcribe audio.',
-  };
+  const h = humanizeAiError(err);
+  return { status: h.status, message: h.message };
+}
+
+/** The answer every AI route gives when the server has no Gemini key. */
+function noGeminiKey(res: express.Response): void {
+  sendAiError(res, new Error('GEMINI_API_KEY is not configured on the server.'), 'AI route');
 }
 
 /**
@@ -828,7 +811,7 @@ async function geminiWordSync(params: {
     const text = interaction.output_text;
     if (!text) return [];
     try {
-      const parsed = JSON.parse(sanitizeJsonString(text)) as { words?: IndexedWordTime[] };
+      const parsed = parseModelJson(text) as { words?: IndexedWordTime[] };
       return Array.isArray(parsed.words) ? parsed.words : [];
     } catch {
       return [];
@@ -986,7 +969,7 @@ async function geminiLineWindowPass(params: {
     if (!text) return;
     let parsed: unknown;
     try {
-      parsed = JSON.parse(sanitizeJsonString(text));
+      parsed = parseModelJson(text);
     } catch {
       return;
     }
@@ -1434,7 +1417,13 @@ async function transcriptionBackup(req: express.Request, onStage?: (label: strin
 }
 
 const app = express();
-app.use(express.json({ limit: '2mb' }));
+// One JSON body parser, sized per route: the routes that take big JSON (video contact sheets,
+// Shazam fingerprints, whole projects) used to be cut off at 2 MB by a global parser that ran
+// before their own larger limit, which answered "request entity too large" (Dec 2026).
+const smallJson = express.json({ limit: '2mb' });
+const largeJsonBody = express.json({ limit: '8mb' });
+const LARGE_JSON_ROUTES = /^\/api\/(detect-video-lyrics|providers\/shazam|projects\/|public-songs\/|presets|community-presets|preferences)/;
+app.use((req, res, next) => (LARGE_JSON_ROUTES.test(req.path) ? largeJsonBody(req, res, next) : smallJson(req, res, next)));
 
 // ---- Presets, community presets and preferences: Postgres (Neon) -----------------------------
 // Everything here lives in the database named by DATABASE_URL (see src/server/presetDb.ts). No
@@ -1541,7 +1530,7 @@ const VISION_MODELS = buildModelChain('gemini-3.5-flash-lite', 'gemini-helium');
 app.post('/api/detect-video-lyrics', express.json({ limit: '6mb' }), async (req, res) => {
   try {
     if (!process.env.GEMINI_API_KEY) {
-      res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+      noGeminiKey(res);
       return;
     }
 
@@ -1652,7 +1641,7 @@ app.post('/api/detect-video-lyrics', express.json({ limit: '6mb' }), async (req,
       lines?: Array<{ text?: unknown; approxTimeSec?: unknown }>;
     } = {};
     try {
-      parsed = JSON.parse(sanitizeJsonString(rawText));
+      parsed = parseModelJson(rawText);
     } catch {
       parsed = {};
     }
@@ -1696,9 +1685,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
         res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}` });
         return;
       }
-      res.status(500).json({
-        error: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
-      });
+      noGeminiKey(res);
       return;
     }
 
@@ -1841,7 +1828,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
 
     let parsed: unknown;
     try {
-      parsed = postProcessAlignedResult(JSON.parse(sanitizeJsonString(rawOutput)), durationSec);
+      parsed = postProcessAlignedResult(parseModelJson(rawOutput), durationSec);
     } catch {
       res.status(502).json({ error: 'Could not parse AI timing output. Please try transcribing again.' });
       return;
@@ -1876,7 +1863,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}` });
       return;
     }
-    if (!res.headersSent) res.status(status).json({ error: message });
+    sendAiError(res, err, 'Transcribe API error');
   }
 });
 
@@ -1888,9 +1875,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}` });
       return;
     }
-    res.status(500).json({
-      error: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
-    });
+    noGeminiKey(res);
     return;
   }
 
@@ -2505,7 +2490,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
 
     let parsed: unknown;
     try {
-      parsed = postProcessAlignedResult(JSON.parse(sanitizeJsonString(rawOutput)), durationSec);
+      parsed = postProcessAlignedResult(parseModelJson(rawOutput), durationSec);
     } catch {
       sendEvent('error', {
         error: 'Could not parse AI timing output. Please try transcribing again.',
@@ -2595,7 +2580,8 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         return;
       }
     }
-    sendEvent('error', { error: message });
+    const h = humanizeAiError(err);
+    sendEvent('error', { error: h.message, status: h.status, code: h.code, retryable: h.retryable, ...(h.retryAfterSec ? { retryAfterSec: h.retryAfterSec } : {}) });
     if (!res.writableEnded) res.end();
   } finally {
     clearInterval(heartbeatTimer);
@@ -2691,7 +2677,7 @@ async function geminiIdentifySong(params: {
     );
     const raw = (interaction as { output_text?: string }).output_text;
     if (!raw) return null;
-    const j = JSON.parse(sanitizeJsonString(raw)) as Record<string, unknown>;
+    const j = parseModelJson(raw) as Record<string, unknown>;
     return {
       title: String(j.title || '').trim().slice(0, 160),
       artist: String(j.artist || '').trim().slice(0, 160),
@@ -2963,7 +2949,7 @@ async function officialLyricsFromDatabase(title: string, artist: string, transcr
  */
 app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
   if (!process.env.GEMINI_API_KEY) {
-    res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+    noGeminiKey(res);
     return;
   }
   const file = req.file;
@@ -3224,9 +3210,9 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
       transcript: outTranscript.slice(0, 8000),
     });
   } catch (err) {
-    const { status, message } = getReadableApiError(err);
-    console.error('Identify song API error:', message);
-    finish(status, { error: message });
+    const h = humanizeAiError(err);
+    console.warn(`Identify song API error: ${h.code} (${err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)})`);
+    finish(h.status, { error: h.message, code: h.code, retryable: h.retryable });
   }
 });
 
@@ -3252,7 +3238,7 @@ app.get('/api/lrclib', async (req, res) => {
 app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
   try {
     if (!process.env.GEMINI_API_KEY) {
-      res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+      noGeminiKey(res);
       return;
     }
 
@@ -3338,13 +3324,11 @@ app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
         res.status(502).json({ error: 'Empty response while refining timing.' });
         return;
       }
-      result = postProcessAlignedResult(JSON.parse(sanitizeJsonString(rawOutput)), durationSec);
+      result = postProcessAlignedResult(parseModelJson(rawOutput), durationSec);
     }
     res.json({ result, lrclib: await lrclibPromise, quality });
   } catch (err) {
-    const { status, message } = getReadableApiError(err);
-    console.error('Refine timing API error:', message);
-    res.status(status).json({ error: message });
+    sendAiError(res, err, 'Refine timing API error');
   }
 });
 
@@ -3565,9 +3549,7 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
     await Promise.all(jobs);
     res.json({ candidates, skipped, reference });
   } catch (err) {
-    const { status, message } = getReadableApiError(err);
-    console.error('Improve sync API error:', message);
-    res.status(status).json({ error: message });
+    sendAiError(res, err, 'Improve sync API error');
   }
 });
 
@@ -3632,7 +3614,7 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
         );
         const raw = interaction.output_text;
         if (!raw) throw new Error('no answer');
-        const edited = JSON.parse(sanitizeJsonString(raw));
+        const edited = parseModelJson(raw);
         let lines = ((postProcessAlignedResult(edited, stretchSec) as { lines?: Array<{ text: string; start: number; end: number }> }).lines || []) as unknown[];
         if (lines.length) {
           const synced = await geminiWordSync({ audio: file.buffer, mimeType, lines: lines as Array<{ text: string; start: number; end: number }>, durationSec: stretchSec, quality: 'precise' }).catch(() => null);
@@ -3667,7 +3649,7 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
 app.post('/api/ai-resync', upload.single('audio'), async (req, res) => {
   try {
     if (!process.env.GEMINI_API_KEY) {
-      res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+      noGeminiKey(res);
       return;
     }
     const file = req.file;
@@ -3732,7 +3714,7 @@ app.post('/api/ai-resync', upload.single('audio'), async (req, res) => {
       res.status(502).json({ error: 'The AI returned nothing for this song. Try again in a moment.' });
       return;
     }
-    const edited = JSON.parse(sanitizeJsonString(rawOutput)) as { lines?: Array<{ text: string; section?: string; start: number; end: number }>; playbackSpeed?: number };
+    const edited = parseModelJson(rawOutput) as { lines?: Array<{ text: string; section?: string; start: number; end: number }>; playbackSpeed?: number };
     let result: unknown = postProcessAlignedResult(edited, durationSec);
     const editedLines = (result as { lines?: Array<{ text: string; section?: string; start: number; end: number }> }).lines || [];
 
@@ -3751,9 +3733,7 @@ app.post('/api/ai-resync', upload.single('audio'), async (req, res) => {
       lrclib,
     });
   } catch (err) {
-    const { status, message } = getReadableApiError(err);
-    console.error('AI Resync API error:', message);
-    res.status(status).json({ error: message });
+    sendAiError(res, err, 'AI Resync API error');
   }
 });
 
@@ -3964,8 +3944,19 @@ app.use((err: unknown, req: express.Request, res: express.Response, _next: expre
     res.status(400).json({ error: `Upload error: ${err.message}` });
     return;
   }
+  // body-parser errors carry their own status (413 too large, 400 bad JSON)
+  const bodyStatus = Number((err as { status?: unknown; statusCode?: unknown })?.status ?? (err as { statusCode?: unknown })?.statusCode);
+  if ((err as { type?: unknown })?.type === 'entity.too.large' || bodyStatus === 413) {
+    res.status(413).json({ error: 'That upload is too large for the server. Try a shorter clip or a compressed MP3 / M4A.' });
+    return;
+  }
+  if (bodyStatus >= 400 && bodyStatus < 500) {
+    res.status(bodyStatus).json({ error: 'The request could not be read. Please try again.' });
+    return;
+  }
   const message = err instanceof Error ? err.message : 'Unexpected server error.';
-  res.status(500).json({ error: message });
+  console.error('Server error:', message);
+  res.status(500).json({ error: 'Something went wrong on the server. Please try again.' });
 });
 
 async function start() {
