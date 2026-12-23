@@ -3472,10 +3472,37 @@ export default function App() {
             });
           }
         } catch (streamErr) {
+          // stream cut off / failed: the one-shot request, then the free listeners (2026-12-23)
+          const freeListen = async (why: unknown): Promise<typeof env> => {
+            if (!audio.audioBuffer) throw why;
+            setSongAgentStage('Gemini did not answer: the free models are listening to the whole song…');
+            const effDur = Math.max(activeProject.durationSec, audio.durationSec);
+            const free = await runAddMissingWords({
+              lines: [],
+              audioBuffer: audio.audioBuffer,
+              durationSec: effDur,
+              vocalPhrases: undefined,
+              fileName: activeProject.sourceFileName || 'track.wav',
+              title: confirmed ? songTitle : '',
+              artist: confirmed ? songArtist : '',
+              officialLyrics: officialText || undefined,
+              language: activeProject.language,
+              mode: 'full',
+              retries: 1,
+              onStage: (l) => setSongAgentStage(`Free models: ${l.charAt(0).toLowerCase()}${l.slice(1)}`),
+            });
+            if (!free.wordsAdded) throw why;
+            return { result: { lines: free.lines.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words })) } };
+          };
           if (isNetworkFetchError(streamErr) || (streamErr instanceof Error && streamErr.name === 'NonSseFallbackError')) {
-            env = await runAgentUnary();
+            try {
+              env = await runAgentUnary();
+              if (!env?.result?.lines?.length) env = await freeListen(new Error('The AI returned no lyrics.'));
+            } catch (unaryErr) {
+              env = await freeListen(unaryErr);
+            }
           } else {
-            throw streamErr;
+            env = await freeListen(streamErr);
           }
         }
         const rawLines = env.result?.lines || [];

@@ -126,7 +126,9 @@ export const HEARD_LINE_SHARE = 0.6;
  */
 /** groq-whisper-plain → groq-whisper; gemini-words-b → gemini-words. */
 export function modelFamily(source: string): string {
-  return String(source || '').replace(/-(plain|focus|b|c|retry)$/i, '');
+  const base = String(source || '').replace(/-(plain|focus|b|c|retry)$/i, '');
+  // the same Whisper large-v3 weights on another host hear the same made-up words (2026-12-23)
+  return /^(groq|openrouter|ovh)-whisper$/i.test(base) ? 'whisper-large-v3' : base;
 }
 
 export function repairTextFromTranscripts<T extends ImproveLine>(lines: T[], cands: SyncCandidate[], durationSec: number): { lines: Array<T | ImproveLine>; report: TextRepairReport } {
