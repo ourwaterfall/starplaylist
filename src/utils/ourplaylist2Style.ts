@@ -402,12 +402,52 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   /** v13: also stretch the first big word of each big screen (the reference does it on most). */
   stretchBig: boolean;
   seed: number;
+  /** v14: the spinning symbol mirrors (flips left-right) on every reveal step, its spin carrying on. */
+  mirrorOnSteps: boolean;
+  /** v14, Watermark v1: shows on finished normal lines, big words, or both. */
+  wmTarget: Op2WmTarget;
+  /** v14, Watermark v1: on every Nth big word (1-4) when it shows on big words. */
+  wm1BigEvery: number;
+  /** v14, Watermark v1: entry / exit animation and its length, ms. */
+  wmAnim: Op2WmAnim;
+  wmAnimMs: number;
+  /** v14, Watermark v2: shows over big words, normal lines, or both. */
+  wm2Target: Op2WmTarget;
+  /** v14, Watermark v2: on every Nth normal line when it shows on normal lines. */
+  wm2Every: number;
+  /** v14, Watermark v2: the reference spot every time, or a shuffled set of tidy spots. */
+  wm2Place: Op2Wm2Place;
+  /** v14, Watermark v2: its own size, % (v13 shared Size with v1). */
+  wm2Size: number;
+  wm2Anim: Op2WmAnim;
+  wm2AnimMs: number;
+  /** v14: seed of the random watermark spots (Re-roll). */
+  wmSeed: number;
 }
 
 export type Op2WmMode = 'v1' | 'v2';
 export const OP2_WM_MODES: readonly Op2WmMode[] = ['v1', 'v2'];
+/** v14: which lyrics carry the watermark. */
+export type Op2WmTarget = 'normal' | 'big' | 'both';
+export const OP2_WM_TARGETS: readonly Op2WmTarget[] = ['normal', 'big', 'both'];
+/** v14: Watermark v2 placement. */
+export type Op2Wm2Place = 'reference' | 'random';
+export const OP2_WM2_PLACES: readonly Op2Wm2Place[] = ['reference', 'random'];
+/** v14: watermark entry / exit animations ('none' = a cut, as the references). */
+export type Op2WmAnim = 'none' | 'fade' | 'slide-up' | 'slide-side' | 'scale' | 'blur' | 'type' | 'wipe';
+export const OP2_WM_ANIMS: readonly Op2WmAnim[] = ['none', 'fade', 'slide-up', 'slide-side', 'scale', 'blur', 'type', 'wipe'];
+export const OP2_WM_ANIM_LABELS: Record<Op2WmAnim, string> = {
+  none: 'None (cut)',
+  fade: 'Fade',
+  'slide-up': 'Slide up',
+  'slide-side': 'Slide from side',
+  scale: 'Scale in',
+  blur: 'Blur in',
+  type: 'Type on',
+  wipe: 'Mask wipe',
+};
 
-export const OP2_VERSION = 13;
+export const OP2_VERSION = 14;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -487,6 +527,18 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   stretchFrames: 2,
   stretchBig: false,
   seed: 7,
+  mirrorOnSteps: true,
+  wmTarget: 'normal',
+  wm1BigEvery: 3,
+  wmAnim: 'none',
+  wmAnimMs: 300,
+  wm2Target: 'big',
+  wm2Every: 3,
+  wm2Place: 'random',
+  wm2Size: 100,
+  wm2Anim: 'none',
+  wm2AnimMs: 300,
+  wmSeed: 1,
   ...OP_DECO_DEFAULTS,
   // v3: slow, mirrored side symbols (the left one turns right, the right one turns left)
   decoSpin: 8,
@@ -675,6 +727,15 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
     // keep Watermark v1 (the placement they had); the new keys take their defaults.
     if (r.wmMode === undefined) r.wmMode = 'v1';
   }
+  if (v < 14) {
+    // v14 (2026-12-23): each watermark keeps its own settings. Saves from before keep their look:
+    // v1 on normal lines only; v2 on big words at the reference spot (v13 had only that spot), cut
+    // in / out, with the Size they shared with v1. The symbol mirror on each step is new (on).
+    if (r.wmTarget === undefined) r.wmTarget = 'normal';
+    if (r.wm2Target === undefined) r.wm2Target = 'big';
+    if (r.wm2Place === undefined && typeof raw.v === 'number') r.wm2Place = 'reference';
+    if (r.wm2Size === undefined && typeof r.wmSize === 'number') r.wm2Size = r.wmSize;
+  }
   r.v = OP2_VERSION;
   return r;
 }
@@ -772,6 +833,18 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     stretchFrames: Math.round(num(r.stretchFrames, 1, 8, D.stretchFrames)),
     stretchBig: bool(r.stretchBig, D.stretchBig),
     seed: Math.round(num(r.seed, 0, 99999, D.seed)),
+    mirrorOnSteps: bool(r.mirrorOnSteps, D.mirrorOnSteps),
+    wmTarget: pick(r.wmTarget, OP2_WM_TARGETS, D.wmTarget),
+    wm1BigEvery: Math.round(num(r.wm1BigEvery, 1, 4, D.wm1BigEvery)),
+    wmAnim: pick(r.wmAnim, OP2_WM_ANIMS, D.wmAnim),
+    wmAnimMs: Math.round(num(r.wmAnimMs, 80, 1000, D.wmAnimMs)),
+    wm2Target: pick(r.wm2Target, OP2_WM_TARGETS, D.wm2Target),
+    wm2Every: Math.round(num(r.wm2Every, 1, 8, D.wm2Every)),
+    wm2Place: pick(r.wm2Place, OP2_WM2_PLACES, D.wm2Place),
+    wm2Size: num(r.wm2Size, 40, 250, D.wm2Size),
+    wm2Anim: pick(r.wm2Anim, OP2_WM_ANIMS, D.wm2Anim),
+    wm2AnimMs: Math.round(num(r.wm2AnimMs, 80, 1000, D.wm2AnimMs)),
+    wmSeed: Math.round(num(r.wmSeed, 0, 99999, D.wmSeed)),
     ...sanitizeDeco(r, D),
   };
 }
@@ -954,6 +1027,8 @@ export interface Op2Plan {
   flips: number[];
   /** Black flash start times (sorted). */
   flashes: number[];
+  /** v14: reveal step times (sorted): the spinning symbol mirrors on each one ('Mirror symbol on each step'). */
+  mirrors: number[];
 }
 
 function cleanWords(line: LyricLine): Array<{ text: string; start: number; end: number; sungEnd?: number }> {
@@ -1023,6 +1098,76 @@ export interface Op2Finisher {
   keepMark: boolean;
 }
 
+/** v14: a gap this long (s) between two words of one lyric line cuts it into two lines (a merged verse). */
+export const OP2_LINE_GAP_SPLIT = 2;
+
+/** A word that is only punctuation / symbols ("...", "…", "♪"): an instrumental marker. */
+export function op2IsMarkerWord(text: string): boolean {
+  return !/[\p{L}\p{N}]/u.test(text);
+}
+
+/** The words of one lyric line cut at every gap of OP2_LINE_GAP_SPLIT s or more (sung start to previous end). */
+export function op2SplitAtGaps<T extends { start: number; end: number; sungEnd?: number }>(words: T[]): T[][] {
+  const out: T[][] = [];
+  let cur: T[] = [];
+  for (const w of words) {
+    const prev = cur[cur.length - 1];
+    if (prev && w.start - (prev.sungEnd ?? prev.end) >= OP2_LINE_GAP_SPLIT) {
+      out.push(cur);
+      cur = [];
+    }
+    cur.push(w);
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+/**
+ * v14: how one lyric line of `n` words on screen turn `screen` is shown, and the screen counter after
+ * it. Root cause of "stuck in big words for the rest of the song" (2026-12-23): v13 put EVERY word
+ * after the 4th of a lyric line on one big screen, and a long line landing on a big turn went big as
+ * a whole, with no limit either way. A lyric line holding a whole verse (merged lines, an import
+ * without line breaks, 'Add missing words' filling a long stretch) then showed big words one at a
+ * time for minutes, and normal lines never came back. Now a long line is cut into screens that keep
+ * the normal / BIG alternation: normal screens of at most `maxNormal` words, big screens of at most
+ * 2 x `maxNormal` words (a 10-word line is still 4 normal + 6 big), so a normal screen always comes
+ * back within 2 x `maxNormal` big words. A long line starts on a normal screen unless its turn is a
+ * big one (two normal screens in a row was the 2026-12-22 complaint), and the next line takes the
+ * turn after its last screen.
+ * 'all' keeps every screen big and 'none' every screen normal (both the user's choice), cut into
+ * `maxNormal`-word screens; 'short' lines (<= its max) are big, longer ones alternate from normal.
+ */
+export function op2SplitLine(
+  rule: Op2BigRule,
+  screen: number,
+  n: number,
+  bigMaxWords: number,
+  every: number,
+  maxNormal: number
+): { chunks: Array<{ n: number; big: boolean }>; screen: number } {
+  const m = Math.max(1, Math.min(6, Math.round(maxNormal) || 4));
+  const turnBig = op2IsBig(rule, screen, n, bigMaxWords, every);
+  if (n <= m || (rule === 'short' && turnBig)) return { chunks: [{ n, big: turnBig }], screen };
+  const chunks: Array<{ n: number; big: boolean }> = [];
+  if (rule === 'all' || rule === 'none') {
+    for (let i = 0; i < n; i += m) chunks.push({ n: Math.min(m, n - i), big: rule === 'all' });
+    return { chunks, screen };
+  }
+  let big = rule === 'alternate' && turnBig;
+  for (let i = 0; i < n; ) {
+    const take = Math.min(big ? 2 * m : m, n - i);
+    chunks.push({ n: take, big });
+    i += take;
+    big = !big;
+  }
+  if (rule !== 'alternate') return { chunks, screen };
+  // the next line takes the turn after the last screen: normal after a big one, big after a normal one
+  const k = Math.max(2, Math.round(every) || 2);
+  const lastBig = chunks[chunks.length - 1].big;
+  const base = Math.floor(screen / k) * k;
+  return { chunks, screen: lastBig ? base + k - 1 : base + k - 2 };
+}
+
 export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec = 0, fin: Op2Finisher = { mode: 'none', sym: '', keepMark: false }): Op2Plan {
   const src = (Array.isArray(lines) ? lines : []).filter((l) => l && Number.isFinite(l.start)).slice().sort((a, b) => a.start - b.start);
   const out: Op2Line[] = [];
@@ -1035,32 +1180,35 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   // never drawn and never take a turn; an instrumental gap does not reset the count.
   let screen = -1;
   let prevStepT = -Infinity;
+  let lastStepT = -Infinity;
   let bigWordBase = 0;
   const maxNormal = Math.max(1, Math.min(6, Math.round(s.normalMaxWords ?? 6)));
   src.forEach((l) => {
-    const all = cleanWords(l);
-    if (!all.length) return;
+    const words0 = cleanWords(l);
+    if (!words0.length) return;
     if (fin.mode === 'line-end' && fin.sym) {
-      const lw = all[all.length - 1];
+      const lw = words0[words0.length - 1];
       lw.text = (lw.text.replace(/[,.;:]+$/, '') || lw.text) + fin.sym;
     }
-    // v13 (2026-12-23, the user): a normal screen shows at most `normalMaxWords` words (4); the
-    // rest of that lyric line goes to a big screen (one huge word at a time), then the next lyric
-    // line opens the next normal screen. Lines that fit keep the normal / BIG alternation.
-    screen++;
-    const chunks: Array<{ words: typeof all; big: boolean }> = [];
-    if (op2IsBig(s.bigRule, screen, all.length, s.bigMaxWords, s.bigEvery) || all.length <= maxNormal) {
-      chunks.push({ words: all, big: op2IsBig(s.bigRule, screen, all.length, s.bigMaxWords, s.bigEvery) });
-    } else if (s.bigRule === 'none') {
-      for (let i = 0; i < all.length; i += maxNormal) chunks.push({ words: all.slice(i, i + maxNormal), big: false });
-    } else {
-      chunks.push({ words: all.slice(0, maxNormal), big: false });
-      chunks.push({ words: all.slice(maxNormal), big: true });
-      // the overflow took the big turn: the next screen is a normal one
-      if (s.bigRule === 'alternate') {
-        const n = Math.max(2, Math.round(s.bigEvery) || 2);
-        screen = Math.floor(screen / n) * n + n - 1;
+    // v14 (2026-12-23, the user: "stuck in big-word mode for the rest of the song"): see op2SplitLine.
+    // A lyric line merged across a gap (a whole verse in one line, from an import or 'Add missing
+    // words') is cut at its gaps into lines of its own; each one starts on a normal screen.
+    const chunks: Array<{ words: typeof words0; big: boolean }> = [];
+    for (const all of op2SplitAtGaps(words0)) {
+      // a line of only punctuation ("...", "♪") is shown as a normal screen and takes no turn
+      const marker = all.every((w) => op2IsMarkerWord(w.text));
+      if (marker) {
+        chunks.push({ words: all, big: false });
+        continue;
       }
+      screen++;
+      const plan = op2SplitLine(s.bigRule, screen, all.length, s.bigMaxWords, s.bigEvery, maxNormal);
+      let at = 0;
+      for (const c of plan.chunks) {
+        chunks.push({ words: all.slice(at, at + c.n), big: c.big });
+        at += c.n;
+      }
+      screen = plan.screen;
     }
     chunks.forEach((c, ci) => {
       const words = c.words;
@@ -1074,6 +1222,9 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
       // reveal steps in word order, never earlier than the step before: a word whose time is out of
       // order never shows up before (or pulls in) the words sung ahead of it
       for (let k = 1; k < steps.length; k++) if (steps[k].t < steps[k - 1].t) steps[k].t = steps[k - 1].t;
+      // v14: never before the previous screen's last step either (a line whose words are timed
+      // before the line ahead of it would break the time order every lookup relies on)
+      for (const st of steps) if (st.t < lastStepT) st.t = lastStepT;
       if (s.flipOnWords) {
         // every reveal step swaps the colours (2026-12-23 fix): steps that land almost together (two
         // words sung at once, a word finisher syllable right on the next word, a line right after
@@ -1106,6 +1257,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
       });
       stepBase += words.length;
       if (big) bigWordBase += words.length;
+      lastStepT = steps[steps.length - 1].t;
     });
   });
   // a line leaves when the next one starts
@@ -1145,7 +1297,15 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
     }
   }
   flips.sort((a, b) => a - b);
-  return { lines: out, flips, flashes: op2FlashTimes(out, s.blackWhere) };
+  // v14: the spinning symbol mirrors once on every reveal step (steps are >= OP2_MIN_REVEAL_GAP apart)
+  // (one toggle per step; steps closer than OP2_MIN_REVEAL_GAP - only possible with 'Swap colours on
+  // every word / syllable' off, which spaces them - share one toggle, so two never cancel on a frame)
+  const all: number[] = [];
+  for (const l of out) for (const st of l.steps) all.push(st.t);
+  all.sort((a, b) => a - b);
+  const mirrors: number[] = [];
+  for (const x of all) if (!mirrors.length || x - mirrors[mirrors.length - 1] >= OP2_MIN_REVEAL_GAP - 1e-9) mirrors.push(x);
+  return { lines: out, flips, flashes: op2FlashTimes(out, s.blackWhere), mirrors };
 }
 
 /** When a strobe burst starts: each new line (not the very first), and / or each big word as it lands. 'continuous' has no burst starts. */
@@ -1650,4 +1810,302 @@ export function op2FillProgress(line: Op2Line, w: number, t: number, mode: 'syll
   const nxt = k + 1 === steps.length - 1 ? word : common(steps[k + 1].part);
   const span = Math.max(1e-3, steps[k + 1].t - steps[k].t);
   return { prefix: cur, next: nxt, p: Math.max(0, Math.min(1, (t - steps[k].t) / span)) };
+}
+
+// ---- v14: watermark targets, tidy random spots and entry / exit animations ----------------------
+
+/** Ease-out cubic on [0, 1] (clamped): fast start, soft landing, no overshoot. */
+export function op2EaseOut(x: number): number {
+  const c = Math.max(0, Math.min(1, x));
+  return 1 - (1 - c) ** 3;
+}
+
+/**
+ * How far a watermark shown over [t0, t1) is "in" at `t` (0 = gone, 1 = fully in). Ease-out cubic
+ * over `ms` on the way in, and the same curve mirrored on the way out (it ends exactly at t1); the
+ * animation never takes more than half the time it is on screen. 'none' is a cut (the references).
+ */
+export function op2WmAnimProgress(t: number, t0: number, t1: number, ms: number, anim: Op2WmAnim): number {
+  if (!(t >= t0) || !(t < t1)) return 0;
+  if (anim === 'none') return 1;
+  const d = Math.max(1e-3, Math.min(ms / 1000, (t1 - t0) / 2));
+  return Math.min(op2EaseOut((t - t0) / d), op2EaseOut((t1 - t) / d));
+}
+
+/** One time a watermark shows: on a finished normal line, or on a finished big word. */
+export interface Op2WmInst {
+  kind: 'normal' | 'big';
+  /** Count of earlier watermarks of the same kind (the shuffle-bag position). */
+  slot: number;
+  line: number;
+  /** Word of the big screen (-1 on a normal line). */
+  word: number;
+  t0: number;
+  t1: number;
+}
+
+/** Shows on this target? */
+export function op2WmTargets(target: Op2WmTarget, kind: 'normal' | 'big'): boolean {
+  return target === 'both' || target === kind;
+}
+
+/**
+ * Every watermark of the song, in time order, for the watermark style in use: Watermark v1 on every
+ * `wmEvery`-th finished normal line and / or every `wm1BigEvery`-th finished big word; Watermark v2
+ * on every `wmBigEvery`-th big word and / or every `wm2Every`-th normal line. A big word carries it
+ * from its complete step until the next word (or the screen leaves), a normal line from its last
+ * step until it leaves. Instrumental marker lines ("...") never carry it and are not counted.
+ */
+export function op2WmInstances(
+  plan: Op2Plan,
+  s: Pick<Ourplaylist2Settings, 'wmMode' | 'wmTarget' | 'wm2Target' | 'wmEvery' | 'wm1BigEvery' | 'wmBigEvery' | 'wm2Every'>
+): Op2WmInst[] {
+  const v2 = s.wmMode === 'v2';
+  const target = v2 ? s.wm2Target : s.wmTarget;
+  const everyN = v2 ? s.wm2Every : s.wmEvery;
+  const everyB = v2 ? s.wmBigEvery : s.wm1BigEvery;
+  const out: Op2WmInst[] = [];
+  let ordinal = 0;
+  let nSlot = 0;
+  let bSlot = 0;
+  for (const line of plan.lines) {
+    if (!line.big) {
+      if (line.words.every(op2IsMarkerWord)) continue;
+      ordinal++;
+      if (op2WmTargets(target, 'normal') && everyN > 0 && ordinal % everyN === 0 && line.end > line.doneAt) {
+        out.push({ kind: 'normal', slot: nSlot++, line: line.index, word: -1, t0: line.doneAt, t1: line.end });
+      }
+      continue;
+    }
+    if (!op2WmTargets(target, 'big')) continue;
+    for (let w = 0; w < line.words.length; w++) {
+      if (!op2Wm2On(line.bigWordBase + w, everyB)) continue;
+      let t0 = NaN;
+      let t1 = line.end;
+      for (const st of line.steps) {
+        if (st.w === w) t0 = st.t;
+        else if (st.w > w) {
+          t1 = Math.min(t1, st.t);
+          break;
+        }
+      }
+      if (Number.isFinite(t0) && t1 > t0) out.push({ kind: 'big', slot: bSlot++, line: line.index, word: w, t0, t1 });
+    }
+  }
+  return out;
+}
+
+/** The watermarks of one line (sorted by time). */
+export function op2WmInstancesOf(all: Op2WmInst[], lineIndex: number): Op2WmInst[] {
+  return all.filter((x) => x.line === lineIndex);
+}
+
+const bagMemo = new Map<string, number[]>();
+
+/**
+ * Shuffle-bag order of `n` spots for bag `bag` (seeded Fisher-Yates): every spot once per bag, so
+ * the spots spread evenly, and a bag never opens on the spot the last one closed on.
+ */
+export function op2WmBag(seed: number, bag: number, n: number, salt = 0): number[] {
+  const key = `${seed}|${bag}|${n}|${salt}`;
+  const hit = bagMemo.get(key);
+  if (hit) return hit;
+  const p = Array.from({ length: n }, (_, i) => i);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(op2Hash(seed, 5000 + salt * 7919 + bag, i) * (i + 1));
+    [p[i], p[j]] = [p[j], p[i]];
+  }
+  if (bag > 0 && n > 1) {
+    const prev = op2WmBag(seed, bag - 1, n, salt);
+    if (p[0] === prev[n - 1]) [p[0], p[1]] = [p[1], p[0]];
+  }
+  if (bagMemo.size > 4000) bagMemo.clear();
+  bagMemo.set(key, p);
+  return p;
+}
+
+/** Candidate order for watermark `slot` of `n` spots: its bag's pick first, then the rest of the bag in turn. */
+export function op2WmBagOrder(seed: number, slot: number, n: number, salt = 0): number[] {
+  if (n <= 0) return [];
+  const bag = Math.floor(slot / n);
+  const pos = slot % n;
+  const p = op2WmBag(seed, bag, n, salt);
+  return [...p.slice(pos), ...p.slice(0, pos)];
+}
+
+/** A place a watermark can take: the handle's left / baseline and everything it covers (its band on v2). */
+export interface Op2WmPos {
+  id: string;
+  x: number;
+  y: number;
+  /** What it covers (text box, or the band on Watermark v2). */
+  box: Op2Box;
+  /** Watermark v2's knock-out band. */
+  band?: Op2Box;
+  /** Which side it slides in from ('Slide from side'). */
+  side: -1 | 0 | 1;
+}
+
+export interface Op2WmChooseInput {
+  spots: Op2WmPos[];
+  /** 'random' = shuffle-bag by slot; otherwise the id of the fixed spot to try first. */
+  mode: 'random' | string;
+  seed: number;
+  slot: number;
+  /** Spot the previous watermark of this kind took (never repeated in 'random'). */
+  prevId?: string | null;
+  W: number;
+  H: number;
+  /** Safe margin, px. */
+  margin: number;
+  /** Must stay clear of these (the spinning star, the corner symbols). */
+  avoid?: Op2Box[];
+  /** Must stay clear of this too (the lyric itself, for Watermark v1) with `pad`. */
+  text?: Op2Box | null;
+  pad?: number;
+  salt?: number;
+}
+
+/** Is spot `sp` inside the frame's safe area and clear of what it must avoid? */
+export function op2WmSpotFits(sp: Op2WmPos, p: Pick<Op2WmChooseInput, 'W' | 'H' | 'margin' | 'avoid' | 'text' | 'pad'>): boolean {
+  const b = sp.box;
+  const m = p.margin;
+  if (b.x0 < m - 1e-6 || b.x1 > p.W - m + 1e-6 || b.y0 < m - 1e-6 || b.y1 > p.H - m + 1e-6) return false;
+  const pad = p.pad ?? 0;
+  if (p.text && boxesOverlap(b, { x0: p.text.x0 - pad * 0.999, y0: p.text.y0 - pad * 0.999, x1: p.text.x1 + pad * 0.999, y1: p.text.y1 + pad * 0.999 })) return false;
+  for (const a of p.avoid ?? []) if (boxesOverlap(b, a)) return false;
+  return true;
+}
+
+/**
+ * Picks the spot: in 'random' the slot's shuffle-bag pick, else the next one of the bag that fits,
+ * never the previous watermark's spot; a fixed mode its own spot first, then the others in order.
+ * When nothing fits, the first candidate is moved inside the safe area (never off frame).
+ */
+export function op2WmChoose(p: Op2WmChooseInput): Op2WmPos & { fitted: boolean } {
+  const n = p.spots.length;
+  let order: number[];
+  if (p.mode === 'random') order = op2WmBagOrder(p.seed, p.slot, n, p.salt ?? 0);
+  else {
+    const f = Math.max(0, p.spots.findIndex((x) => x.id === p.mode));
+    order = [f, ...p.spots.map((_, i) => i).filter((i) => i !== f)];
+  }
+  const random = p.mode === 'random';
+  for (const i of order) {
+    const sp = p.spots[i];
+    if (random && p.prevId && sp.id === p.prevId && n > 1) continue;
+    if (op2WmSpotFits(sp, p)) return { ...sp, fitted: true };
+  }
+  const first = p.spots[order[0]];
+  if (!first) return { id: 'none', x: 0, y: 0, box: { x0: 0, y0: 0, x1: 0, y1: 0 }, side: 0, fitted: false };
+  // nothing fits: keep the first candidate on screen
+  const b = first.box;
+  const dx = Math.max(p.margin - b.x0, Math.min(0, p.W - p.margin - b.x1));
+  const dy = Math.max(p.margin - b.y0, Math.min(0, p.H - p.margin - b.y1));
+  const mv = (r: Op2Box): Op2Box => ({ x0: r.x0 + dx, x1: r.x1 + dx, y0: r.y0 + dy, y1: r.y1 + dy });
+  return { ...first, x: first.x + dx, y: first.y + dy, box: mv(b), band: first.band ? mv(first.band) : undefined, fitted: false };
+}
+
+/** Rows of Watermark v2's band through the letters (handle baseline, share of the word's cap from its top). */
+export const OP2_WM2_ROWS = { upper: 0.33, middle: OP2_WM2.baseline, lower: 0.8 } as const;
+/** Watermark v2 on a normal line: handle cap height, share of the line's cap (the big-word 0.171 would be a speck). */
+export const OP2_WM2_NORMAL_CAP = 0.3;
+
+/**
+ * Watermark v2's spots over a word / line of box `word` (x0..x1, cap top..baseline): the reference
+ * spot ('ref': middle row, 0.16 of the width left of centre) and a 3 x 3 grid: upper / middle / lower
+ * band through the letters x left edge / centre / right edge (the band flush with the word's edges).
+ * Each band always covers the whole handle; rows move inside the letters when the handle is large.
+ */
+export function op2Wm2Spots(word: { x0: number; x1: number; top: number; baseline: number }, handleW: number, handleCap: number, W: number, margin = 0): Op2WmPos[] {
+  const capH = Math.max(1, word.baseline - word.top);
+  const pad = OP2_WM2.padX * handleCap;
+  const up = OP2_WM2.bandUp * handleCap;
+  const down = OP2_WM2.bandDown * handleCap;
+  const lo = word.top + up + 0.03 * capH;
+  const hi = word.baseline - down - 0.03 * capH;
+  const rowY = (f: number) => (lo > hi ? (word.top + word.baseline) / 2 + (up - down) / 2 : Math.max(lo, Math.min(hi, word.top + f * capH)));
+  const cx = (word.x0 + word.x1) / 2;
+  const clampX = (x: number) => Math.max(margin + pad, Math.min(W - margin - pad - handleW, x));
+  const cols: Array<[string, number, -1 | 0 | 1]> = [
+    ['left', word.x0 + pad, -1],
+    ['centre', cx - handleW / 2, 0],
+    ['right', word.x1 - pad - handleW, 1],
+  ];
+  const mk = (id: string, x0: number, y: number, side: -1 | 0 | 1): Op2WmPos => {
+    const x = clampX(x0);
+    const band = { x0: x - pad, x1: x + handleW + pad, y0: y - up, y1: y + down };
+    return { id, x, y, box: band, band, side };
+  };
+  const out: Op2WmPos[] = [mk('ref', cx + OP2_WM2.shift * (word.x1 - word.x0) - handleW / 2, rowY(OP2_WM2_ROWS.middle), -1)];
+  for (const [rk, f] of Object.entries(OP2_WM2_ROWS)) for (const [ck, x, side] of cols) out.push(mk(`${rk}-${ck}`, x, rowY(f), side));
+  return out;
+}
+
+/** Watermark v1 on a big word: em (font size), share of the big word's cap height. */
+export const OP2_WM1_BIG_EM = 0.11;
+/** Gap between a big word and Watermark v1 above / under it, share of the big word's cap. */
+export const OP2_WM1_BIG_GAP = 0.1;
+
+/**
+ * Watermark v1's spots around a big word (x0..x1, cap top..baseline, ink bottom `bottom`): under or
+ * above it, flush with its left edge, centred, or flush with its right edge. `under` (first) is the
+ * Watermark place setting's own x under the word ('jump' moves inside on light screens).
+ */
+export function op2Wm1BigSpots(
+  word: { x0: number; x1: number; top: number; baseline: number; bottom: number },
+  w: number,
+  ascent: number,
+  descent: number,
+  place: Op2WmPlace,
+  light: boolean
+): Op2WmPos[] {
+  const cap = Math.max(1, word.baseline - word.top);
+  const gap = OP2_WM1_BIG_GAP * cap;
+  const below = word.bottom + gap + ascent;
+  const above = word.top - gap - descent;
+  const cx = (word.x0 + word.x1) / 2;
+  const mk = (id: string, x: number, y: number, side: -1 | 0 | 1): Op2WmPos => ({ id, x, y, box: { x0: x, x1: x + w, y0: y - ascent, y1: y + descent }, side });
+  const underX = place === 'around' ? cx - w / 2 : op2WmX(place, light, word.x0, word.x1, w, 0);
+  return [
+    mk('under', underX, below, underX + w / 2 < cx - 1 ? -1 : underX + w / 2 > cx + 1 ? 1 : 0),
+    mk('below-left', word.x0, below, -1),
+    mk('below-centre', cx - w / 2, below, 0),
+    mk('below-right', word.x1 - w, below, 1),
+    mk('above-left', word.x0, above, -1),
+    mk('above-centre', cx - w / 2, above, 0),
+    mk('above-right', word.x1 - w, above, 1),
+  ];
+}
+
+/**
+ * Watermark v1's random spots around a finished normal line (the 'Random spots' place): under or
+ * above it at its left edge / centre / right edge, or beside it, kept `pad` clear of the line.
+ */
+export function op2Wm1NormalSpots(text: Op2Box, w: number, ascent: number, descent: number, pad: number, minBaseline: number): Op2WmPos[] {
+  const below = Math.max(minBaseline, text.y1 + pad + ascent);
+  const above = text.y0 - pad - descent;
+  const midY = (text.y0 + text.y1) / 2 + (ascent - descent) / 2;
+  const cx = (text.x0 + text.x1) / 2;
+  const mk = (id: string, x: number, y: number, side: -1 | 0 | 1): Op2WmPos => ({ id, x, y, box: { x0: x, x1: x + w, y0: y - ascent, y1: y + descent }, side });
+  return [
+    mk('below-left', text.x0, below, -1),
+    mk('below-centre', cx - w / 2, below, 0),
+    mk('below-right', text.x1 - w, below, 1),
+    mk('above-left', text.x0, above, -1),
+    mk('above-centre', cx - w / 2, above, 0),
+    mk('above-right', text.x1 - w, above, 1),
+    mk('beside-right', text.x1 + pad * 1.5, midY, 1),
+    mk('beside-left', text.x0 - pad * 1.5 - w, midY, -1),
+  ];
+}
+
+/** Count of reveal steps up to `t` (the symbol's mirror count). */
+export function op2MirrorCount(plan: Op2Plan, t: number): number {
+  return op2FlipCount(plan.mirrors ?? [], t);
+}
+
+/** Is the spinning symbol mirrored at `t` (an odd number of reveal steps so far, 'Mirror symbol on each step')? */
+export function op2Mirrored(plan: Op2Plan, t: number, on: boolean): boolean {
+  return on && op2MirrorCount(plan, t) % 2 === 1;
 }
