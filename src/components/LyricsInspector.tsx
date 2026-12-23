@@ -1024,7 +1024,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 ) : null}
                 {!improveBusy && (
                   <p className="mt-1 text-[11px] text-[var(--text-muted)]" data-testid="improve-effort">
-                    Most powerful (3x effort){project.durationSec > 0 ? ` · ${formatApproxDuration(powerfulExtraSeconds(project.durationSec))} longer than a normal sync` : ''}
+                    Powerful (3x effort){project.durationSec > 0 ? ` · ${formatApproxDuration(powerfulExtraSeconds(project.durationSec))} longer than a normal sync` : ''}
                   </p>
                 )}
                 {improveBusy ? null : improveSummary ? (
@@ -3847,7 +3847,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   onChange={(v) => updateSyncSettings(syncEffortPatch(v))}
                   durationSec={project.durationSec}
                 />
-                <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">Fastest runs the normal sync. Most powerful adds deep sync (the Improve sync pipeline: every model, isolated vocals, official lyrics check).</p>
+                <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">Fastest runs the normal sync. Powerful adds deep sync (every model, isolated vocals, official lyrics check). Ultra Max double-checks the song, transcribes every part in full, adds a close-up pass on every line and a second deep-sync round.</p>
               </div>
 
               <div className="space-y-2">

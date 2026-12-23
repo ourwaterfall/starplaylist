@@ -3,7 +3,7 @@
  * Import window and the batch upload queue (Dec 2026). Moved here unchanged from ImportModal's
  * "Transcribe & sync lyrics": extract audio (video -> audio), scan a video for on-screen lyrics,
  * identify the song + real lyrics, transcribe in chunks (stream, then direct fallback, 3 tries),
- * v3 engine, deep sync on "Most powerful", build the project. Everything the window showed while it
+ * v3 engine, deep sync on "Powerful" / "Ultra Max", build the project. Everything the window showed while it
  * ran is reported through `hooks`; nothing here touches React state.
  *
  * Returns null when `signal` was aborted; throws on a failure.
@@ -265,7 +265,9 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     updateStep('search', 'active', 'Listening to identify the song…');
     setStageLabel('Listening to the song, searching the web and verifying its lyrics…');
     // up to 90 s: more sung lines to search and verify with (12 kHz mono WAV ≈ 2 MB)
-    const idClipEnd = Math.min(extracted.durationSec, 90);
+    // Ultra Max listens to up to 150 s (more sung lines to identify and verify with)
+    const ultra = syncEffort === 'max';
+    const idClipEnd = Math.min(extracted.durationSec, ultra ? 150 : 90);
     const idBlob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, idClipEnd, 12000);
     // Stage 1 starts with Shazam: fingerprints of the whole decoded song (the audio is not sent to Shazam)
     const shazamSamples =
@@ -292,8 +294,39 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         setStageLabel(label);
         updateStep('search', 'active', label);
       },
-    }), STEP_LIMITS.identifyMs, 'Song search', () => idRun.ctrl.abort()).finally(idRun.done);
+    }), STEP_LIMITS.identifyMs * (ultra ? 2 : 1), 'Song search', () => idRun.ctrl.abort()).finally(idRun.done);
     if (controller.signal.aborted) return null;
+    // Ultra Max: an unsure answer gets a second, independent identification on another part of the
+    // song (the middle, where the chorus usually is); the more confident answer wins.
+    const rank = (f: IdentifiedSong | null) => {
+      const c = f?.identity?.confidence || (f?.confirmed ? 'verified' : 'low');
+      return c === 'verified' ? 3 : c === 'likely' ? 2 : f?.identity ? 1 : 0;
+    };
+    if (ultra && rank(agentFound) < 3 && extracted.durationSec > 40 && !controller.signal.aborted) {
+      try {
+        setStageLabel('Ultra Max: double-checking the song on another part…');
+        const from = Math.max(0, Math.min(extracted.durationSec - 90, extracted.durationSec * 0.35));
+        const to = Math.min(extracted.durationSec, from + 120);
+        const second = await withTimeout(identifySong({
+          shazamSamples,
+          providerPrefs,
+          audio: await encodeAudioSliceToWav(extracted.audioBuffer, from, to, 12000),
+          durationSec: to - from,
+          fullDurationSec: extracted.durationSec,
+          fileName: selectedFile.name,
+          titleHint: effectiveTitleHint || agentFound?.identity?.title || undefined,
+          artistHint: effectiveArtistHint || agentFound?.identity?.artist || undefined,
+          languageHint: languageHint.trim() || undefined,
+          existingLyrics: resolvedRef.lyrics || undefined,
+          signal: controller.signal,
+          onStage: (_s, label) => label && setStageLabel(`Ultra Max: ${label.charAt(0).toLowerCase()}${label.slice(1)}`),
+        }), STEP_LIMITS.identifyMs, 'Second song check');
+        // the second answer is from a later part: its transcript does not start at 0 s
+        if (rank(second) > rank(agentFound)) agentFound = { ...second, transcript: agentFound?.transcript && rank(agentFound) > 0 ? agentFound.transcript : '' } as IdentifiedSong;
+      } catch (e2) {
+        console.warn('Ultra Max second song check skipped:', e2 instanceof Error ? e2.message : String(e2));
+      }
+    }
     // "Verified: Artist – Title", "Likely: …" or "Best guess (low confidence): …" — never blank.
     const label = agentFound.identity ? describeIdentity(agentFound.identity) : describeVerification(agentFound.confirmed ? agentFound.verification : null);
     const why = agentFound.identity?.note ? ` — ${agentFound.identity.note}` : '';
@@ -568,7 +601,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // the part cannot be placed or the timing does not check out.
   let instantLines: RawAlignedLine[] | null = null;
   const instantText = agentConfidence !== 'low' ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || '' : '';
-  if (instantText && !resolvedRef.lyrics && !controller.signal.aborted) {
+  // (Ultra Max never takes the shortcut: every part is transcribed, then reconciled with the lyrics)
+  if (instantText && !resolvedRef.lyrics && syncEffort !== 'max' && !controller.signal.aborted) {
     const heardAll = extracted.durationSec <= 92; // the agent listened to the first 90 s
     const lrcDur = Number(agentFound?.lrclib?.duration) || 0;
     const fullSong = lrcDur > 0 && Math.abs(extracted.durationSec - lrcDur) / lrcDur < 0.08;
@@ -587,7 +621,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         form.append('lyricsText', sectionLines.join('\n'));
         form.append('durationSec', String(extracted.durationSec));
         form.append('fileName', selectedFile.name);
-        form.append('quality', syncEffort === 'powerful' ? 'precise' : 'fast');
+        form.append('quality', syncEffort !== 'fastest' ? 'precise' : 'fast');
         if (agentTitle) form.append('titleHint', agentTitle);
         if (agentArtist) form.append('artistHint', agentArtist);
         if (agentLrclib?.id) form.append('lrclibId', String(agentLrclib.id));
@@ -658,7 +692,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // the song or a line lost at a split - that stretch alone is transcribed again and what it hears
   // is added. A failed repair never fails the import.
   const gapSpans = findUncoveredVocalSpans(alignedLines, extracted.energyHints?.vocalPhrases, extracted.durationSec, {
-    maxSpans: syncEffort === 'powerful' ? 4 : 3,
+    maxSpans: syncEffort === 'max' ? 8 : syncEffort === 'powerful' ? 4 : 3,
   });
   if (gapSpans.length) setStageLabel(`Filling in missed lyrics (${gapSpans.length} ${gapSpans.length === 1 ? 'stretch' : 'stretches'})…`);
   const repairs = await runPool(
@@ -699,8 +733,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   const res = bestMeta || {};
   // AI agent, step 3+4: repair, then anchor lines on LRCLIB's human timestamps; the tempo of a
   // sped-up / nightcore / slowed upload is detected from the line times and scaled.
-  // the effort picked in this window decides deep sync (Most powerful) or not (Fastest)
-  const syncPrefs = { ...loadSyncSettings(), syncEffort, deepSyncOnImport: syncEffort === 'powerful' };
+  // the effort picked in this window decides deep sync (Powerful / Ultra Max) or not (Fastest)
+  const syncPrefs = { ...loadSyncSettings(), syncEffort, deepSyncOnImport: syncEffort !== 'fastest' };
   // v3 engine on every import: audio-checked timing candidates, real-lyrics reconcile, polish.
   // The old onset snap below is only the fallback when v3 has nothing usable.
   let importAnalysis: ReturnType<typeof analyzeVocalOnsets> | null = null;
@@ -734,8 +768,10 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     try {
       setStageLabel('Deep sync: listening with every model…');
       const deepRun = childController(controller.signal);
-      const deep = await withTimeout(runDeepSync({
-        audio: extracted.extractedWavBlob.size <= MAX_TRANSCRIBE_CHUNK_BYTES ? extracted.extractedWavBlob : await encodeAudioSliceToWav(extracted.audioBuffer, 0, extracted.durationSec, Math.max(8000, Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, extracted.durationSec * 2))))),
+      const ultraDeep = syncEffort === 'max';
+      const deepAudio = extracted.extractedWavBlob.size <= MAX_TRANSCRIBE_CHUNK_BYTES ? extracted.extractedWavBlob : await encodeAudioSliceToWav(extracted.audioBuffer, 0, extracted.durationSec, Math.max(8000, Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, extracted.durationSec * 2)))));
+      let deep = await withTimeout(runDeepSync({
+        audio: deepAudio,
         audioBuffer: extracted.audioBuffer,
         durationSec: extracted.durationSec,
         fileName: selectedFile.name,
@@ -745,10 +781,38 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         lrclib: agentLrclib || streamLrclib || null,
         referenceText: verifiedText || null,
         lines: finalized.lines,
-        skipCloseUp: true,
+        // Ultra Max: the close-up pass on every line too
+        skipCloseUp: !ultraDeep,
         signal: deepRun.ctrl.signal,
-        onStage: (label) => setStageLabel(`Deep sync: ${label.charAt(0).toLowerCase()}${label.slice(1)}`),
-      }), STEP_LIMITS.deepSyncMs, 'Deep sync', () => deepRun.ctrl.abort()).finally(deepRun.done);
+        onStage: (label) => setStageLabel(`${ultraDeep ? 'Ultra Max round 1' : 'Deep sync'}: ${label.charAt(0).toLowerCase()}${label.slice(1)}`),
+      }), STEP_LIMITS.deepSyncMs * (ultraDeep ? 2 : 1), 'Deep sync', () => deepRun.ctrl.abort()).finally(ultraDeep ? () => undefined : deepRun.done);
+      // Ultra Max round 2: every model listens again to the round-1 result; kept only when it keeps
+      // the words (the deep sync's own guard) - a failed round 2 keeps round 1.
+      if (ultraDeep && deep.changed && deep.lines.length && !controller.signal.aborted) {
+        try {
+          const round2 = await withTimeout(runDeepSync({
+            audio: deepAudio,
+            audioBuffer: extracted.audioBuffer,
+            durationSec: extracted.durationSec,
+            fileName: selectedFile.name,
+            title: effectiveTitleHint || agentTitle || '',
+            artist: effectiveArtistHint || agentArtist || '',
+            lrclibId: agentLrclib?.id,
+            lrclib: agentLrclib || streamLrclib || null,
+            referenceText: verifiedText || null,
+            lines: deep.lines as typeof finalized.lines,
+            skipCloseUp: false,
+            signal: deepRun.ctrl.signal,
+            onStage: (label) => setStageLabel(`Ultra Max round 2: ${label.charAt(0).toLowerCase()}${label.slice(1)}`),
+          }), STEP_LIMITS.deepSyncMs * 2, 'Ultra Max round 2', () => deepRun.ctrl.abort());
+          const words = (ls: ReadonlyArray<{ words?: unknown[]; text?: string }>) => ls.reduce((n, l) => n + (Array.isArray(l.words) ? l.words.length : 0), 0);
+          if (round2.changed && round2.lines.length && words(round2.lines) >= words(deep.lines) * 0.9) deep = round2;
+        } catch (e2) {
+          if (controller.signal.aborted) throw e2;
+          console.warn('Ultra Max round 2 skipped:', e2 instanceof Error ? e2.message : String(e2));
+        }
+      }
+      if (ultraDeep) deepRun.done();
       if (deep.changed && deep.lines.length) {
         const dl = normalizeLyricLines(deep.lines, extracted.durationSec);
         finalized.lines = syncPrefs.revealLeadMs ? applyRevealLead(dl, syncPrefs.revealLeadMs, extracted.durationSec) : dl;
