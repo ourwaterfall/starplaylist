@@ -28,8 +28,11 @@ import {
   vibeySlideOffset,
   vibeySlideProgress,
   vibeyStackZoom,
+  vibeyMix,
   vibeyStarAt,
   vibeyStarPoints,
+  vibeyWordInAt,
+  VIBEY_POSE_REST,
   vibeyTypedFraction,
   vibeyTypedLetters,
   vibeyV1Settings,
@@ -44,6 +47,9 @@ import {
   type VibeyV1Settings,
 } from './vibeyV1Style';
 import { withResolvedWatermark } from './watermarkCreator';
+import { vibeyIntroFrame, type VibeyIntroItem } from './vibeyIntro';
+import { vibeySymbol, vibeySymbolGeo, type VibeySymbolDef } from './vibeySymbols';
+import type { VibeyWordInPose } from './vibeyV1Style';
 
 export interface VibeyV1FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -130,23 +136,124 @@ function paintFor(c: VibeyColors, light: boolean): Paint {
 
 // ---- pieces --------------------------------------------------------------------------------------------
 
-function drawIntro(ctx: Ctx, W: number, H: number, t: number, plan: VibeyPlan, c: VibeyColors) {
-  const star = vibeyStarAt(t, plan.introEnd, W, H);
-  if (star.covered) {
+/** Traces a symbol's outline (unit box) as the current path. */
+function traceSymbol(ctx: Ctx, sym: VibeySymbolDef) {
+  ctx.beginPath();
+  for (const c of sym.cmds) {
+    if (c[0] === 'M') ctx.moveTo(c[1], c[2]);
+    else if (c[0] === 'L') ctx.lineTo(c[1], c[2]);
+    else if (c[0] === 'C') ctx.bezierCurveTo(c[1], c[2], c[3], c[4], c[5], c[6]);
+    else ctx.closePath();
+  }
+}
+
+/** RGB-split colours of the glitch intro / word entry, leaning on the ink. */
+const splitA = (ink: string) => vibeyMix(ink, '#FF2D55', 0.85);
+const splitB = (ink: string) => vibeyMix(ink, '#00E5FF', 0.85);
+
+function drawIntroItem(ctx: Ctx, it: VibeyIntroItem, S: number, colours: { ink: string; paper: string }) {
+  if (it.alpha <= 0.001 || it.scale <= 0.05) return;
+  const sym = vibeySymbol(it.sym);
+  const colour = it.ink === 'paper' ? colours.paper : it.ink === 'accentA' ? splitA(colours.ink) : it.ink === 'accentB' ? splitB(colours.ink) : colours.ink;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, it.alpha);
+  if (it.blur > 0.4 && 'filter' in ctx) ctx.filter = `blur(${it.blur.toFixed(2)}px)`;
+  ctx.translate(it.x, it.y);
+  ctx.rotate(it.rot);
+  ctx.scale(it.scale * it.sx, it.scale * it.sy);
+  traceSymbol(ctx, sym);
+  if (it.trace !== undefined && it.trace < 1 + 1e-9 && (it.fill ?? 1) < 1) {
+    // "draw on": the outline traced so far, then the fill fading in
+    const len = vibeySymbolGeo(sym).perimeter;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = Math.max(0.035, (0.006 * S) / Math.max(1e-3, it.scale));
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    if ('setLineDash' in ctx) {
+      ctx.setLineDash([len * it.trace, len * 2]);
+      ctx.lineDashOffset = 0;
+    }
+    if (it.trace > 0) ctx.stroke();
+    if ('setLineDash' in ctx) ctx.setLineDash([]);
+    if ((it.fill ?? 0) > 0) {
+      ctx.globalAlpha = Math.min(1, it.alpha) * (it.fill ?? 0);
+      ctx.fillStyle = colour;
+      ctx.fill(sym.rule);
+    }
+  } else {
+    ctx.fillStyle = colour;
+    ctx.fill(sym.rule);
+  }
+  if (it.blur > 0.4 && 'filter' in ctx) ctx.filter = 'none';
+  ctx.restore();
+}
+
+/** The intro: paper, then the chosen symbols animating in, until the main one covers the frame. */
+function drawIntro(ctx: Ctx, W: number, H: number, t: number, plan: VibeyPlan, c: VibeyColors, s: VibeyV1Settings) {
+  const paper = vibeyIntroPaper(c);
+  const dur = s.introSec > 0 ? Math.min(s.introSec, plan.introEnd) : plan.introEnd;
+  const t0 = plan.introEnd - dur;
+  ctx.fillStyle = paper;
+  ctx.fillRect(0, 0, W, H);
+  if (t < t0) return;
+  const f = vibeyIntroFrame({ anim: s.introAnim, symbols: s.introSymbols, mix: s.introMix, seed: s.seed, size: s.introSize }, t - t0, dur, W, H);
+  if (f.covered) {
     ctx.fillStyle = c.dark;
     ctx.fillRect(0, 0, W, H);
     return;
   }
-  ctx.fillStyle = vibeyIntroPaper(c);
-  ctx.fillRect(0, 0, W, H);
-  if (star.r <= 0.2) return;
-  const pts = vibeyStarPoints(W / 2, H / 2, star.r, star.rot);
-  ctx.beginPath();
-  ctx.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-  ctx.closePath();
-  ctx.fillStyle = c.dark;
-  ctx.fill();
+  if (s.introAnim === 'reference' && f.items.length === 1 && f.items[0].sym === 'star5') {
+    // the reference star, drawn from its corner points exactly as it always was
+    const star = vibeyStarAt(t - t0, dur, W, H);
+    const pts = vibeyStarPoints(W / 2, H / 2, star.r, star.rot);
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.fillStyle = c.dark;
+    ctx.fill();
+    return;
+  }
+  const S = Math.min(W, H);
+  for (const it of f.items) drawIntroItem(ctx, it, S, { ink: c.dark, paper });
+}
+
+/**
+ * Draws a word with its entry pose about (cx, cy); h = the word's height, wordW its width (px). `draw(colour)` draws
+ * it at rest in the given colour (undefined = its own).
+ */
+function withPose(ctx: Ctx, pose: VibeyWordInPose, cx: number, cy: number, h: number, wordW: number, ink: string, draw: (colour?: string) => void) {
+  if (pose.alpha <= 0.001 || pose.scale <= 0.001 || pose.reveal <= 0) return;
+  ctx.save();
+  if (pose.reveal < 1) {
+    ctx.beginPath();
+    // wipe: left to right across the word (a touch wider for its edges)
+    const x0 = cx - wordW / 2 - 0.05 * h;
+    ctx.rect(x0 - 1e5, -1e5, 1e5 + (wordW + 0.1 * h) * pose.reveal, 2e5);
+    ctx.clip();
+  }
+  ctx.translate(cx + pose.dx * h, cy + pose.dy * h);
+  ctx.rotate(pose.rot);
+  ctx.scale(pose.scale * pose.sx, pose.scale * pose.sy);
+  ctx.translate(-cx, -cy);
+  const blur = pose.blur * h;
+  if (blur > 0.4 && 'filter' in ctx) ctx.filter = `blur(${blur.toFixed(2)}px)`;
+  if (pose.split > 0.002) {
+    const d = pose.split * h;
+    ctx.globalAlpha = 0.75 * pose.alpha;
+    ctx.save();
+    ctx.translate(-d, 0);
+    draw(splitA(ink));
+    ctx.restore();
+    ctx.save();
+    ctx.translate(d, 0);
+    draw(splitB(ink));
+    ctx.restore();
+  }
+  ctx.globalAlpha = pose.alpha;
+  draw();
+  if (blur > 0.4 && 'filter' in ctx) ctx.filter = 'none';
+  ctx.restore();
 }
 
 function drawFlicker(ctx: Ctx, W: number, H: number, t: number, s: VibeyV1Settings, light: boolean) {
@@ -188,15 +295,21 @@ function drawBigWord(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, k
       dy = o.dy;
     }
   }
-  ctx.save();
-  ctx.translate(W / 2 + dx, base + dy);
-  ctx.scale(fit.sx, 1);
-  ctx.font = fontStr(400, px, fam);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = p.text;
-  ctx.fillText(txt, 0, 0);
-  ctx.restore();
+  const paint = (colour?: string) => {
+    ctx.save();
+    ctx.translate(W / 2 + dx, base + dy);
+    ctx.scale(fit.sx, 1);
+    ctx.font = fontStr(400, px, fam);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = colour ?? p.text;
+    ctx.fillText(txt, 0, 0);
+    ctx.restore();
+  };
+  // a sliding word keeps its slide; any other word takes the chosen entry
+  const pose = w.slide !== undefined ? null : vibeyWordInAt(s.wordIn, t - w.start, s.wordInSec, seg.index * 31 + k);
+  if (pose && pose !== VIBEY_POSE_REST) withPose(ctx, pose, W / 2, base - fit.cap / 2, fit.cap, wpx, p.text, paint);
+  else paint();
 }
 
 /** Transparent big word + the same word in script across it (maybe zooming in). */
@@ -221,38 +334,46 @@ function drawScriptWord(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg
   const sCy = cy - 0.064 * fit.cap;
   const sBase = sCy + (VIBEY_FONT.script.asc * em) / 2;
 
-  ctx.save();
-  if (w.zoom) {
-    const u = (t - w.start) / Math.max(0.05, s.scriptZoomSec);
-    if (u < 1) {
-      const z = vibeyScriptZoomScale(u, s.scriptZoomFrom / 100);
-      ctx.translate(W / 2, H / 2);
-      ctx.scale(z, z);
-      ctx.translate(-W / 2, -H / 2);
+  const paintScript = (colour?: string) => {
+    ctx.save();
+    if (w.zoom) {
+      const u = (t - w.start) / Math.max(0.05, s.scriptZoomSec);
+      if (u < 1) {
+        const z = vibeyScriptZoomScale(u, s.scriptZoomFrom / 100);
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(z, z);
+        ctx.translate(-W / 2, -H / 2);
+      }
     }
+    // the transparent giant word
+    ctx.save();
+    ctx.globalAlpha *= s.ghostOpacity / 100;
+    ctx.translate(W / 2, base);
+    ctx.scale(fit.sx, 1);
+    ctx.font = fontStr(400, px, fam);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = colour ?? p.ghost;
+    ctx.fillText(big, 0, 0);
+    ctx.restore();
+    // the script word across it
+    ctx.font = fontStr(400, em, sFam);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = colour ?? p.script;
+    ctx.fillText(script, W / 2 + 0.008 * W, sBase);
+    ctx.restore();
+  };
+  const pose = w.zoom ? VIBEY_POSE_REST : vibeyWordInAt(s.wordIn, t - w.start, s.wordInSec, seg.index * 31 + k);
+  if (pose !== VIBEY_POSE_REST) {
+    withPose(ctx, pose, W / 2, cy, fit.cap, Math.max(ghostW, em * sNat), p.text, paintScript);
+    return;
   }
-  // the transparent giant word
-  ctx.save();
-  ctx.globalAlpha = s.ghostOpacity / 100;
-  ctx.translate(W / 2, base);
-  ctx.scale(fit.sx, 1);
-  ctx.font = fontStr(400, px, fam);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = p.ghost;
-  ctx.fillText(big, 0, 0);
-  ctx.restore();
-  // the script word across it
-  ctx.font = fontStr(400, em, sFam);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = p.script;
-  ctx.fillText(script, W / 2 + 0.008 * W, sBase);
-  ctx.restore();
+  paintScript();
 }
 
 /** One condensed word alone, centred and still. */
-function drawSingle(ctx: Ctx, W: number, H: number, seg: VibeySeg, k: number, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+function drawSingle(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, k: number, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
   const txt = lineText(seg.words[k].text, s, style);
   const F = VIBEY_FONT.single;
   const S = vibeyFontPxScale(W, H);
@@ -261,15 +382,20 @@ function drawSingle(ctx: Ctx, W: number, H: number, seg: VibeySeg, k: number, s:
   if (perEm * em > 0.88 * W) em = (0.88 * W) / perEm;
   const cy = centerY(H, 0.505, s);
   const base = cy + (F.asc * em) / 2;
-  ctx.save();
-  ctx.translate(W / 2, base);
-  ctx.scale(F.squeeze, 1);
-  ctx.font = fontStr(F.weight, em, F.family);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = p.text;
-  ctx.fillText(txt, 0, 0);
-  ctx.restore();
+  const paint = (colour?: string) => {
+    ctx.save();
+    ctx.translate(W / 2, base);
+    ctx.scale(F.squeeze, 1);
+    ctx.font = fontStr(F.weight, em, F.family);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = colour ?? p.text;
+    ctx.fillText(txt, 0, 0);
+    ctx.restore();
+  };
+  const pose = vibeyWordInAt(s.wordIn, t - seg.words[k].start, s.wordInSec, seg.index * 31 + k);
+  if (pose !== VIBEY_POSE_REST) withPose(ctx, pose, W / 2, cy, F.asc * em, perEm * em, p.text, paint);
+  else paint();
 }
 
 /** Condensed rows stacking up, the block centred and growing. */
@@ -496,7 +622,7 @@ export function renderVibeyV1Frame(o: VibeyV1FrameInput) {
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
   if (plan.introEnd > 0 && t < plan.introEnd) {
-    drawIntro(ctx, W, H, t, plan, c);
+    drawIntro(ctx, W, H, t, plan, c, s);
     ctx.restore();
     return;
   }
@@ -519,7 +645,7 @@ export function renderVibeyV1Frame(o: VibeyV1FrameInput) {
       }
       case 'single': {
         const k = vibeyWordAt(seg, t);
-        if (k >= 0) drawSingle(ctx, W, H, seg, k, s, style, p);
+        if (k >= 0) drawSingle(ctx, W, H, t, seg, k, s, style, p);
         break;
       }
       case 'stack':

@@ -8,6 +8,11 @@ import { Shuffle, Upload } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
 import {
   VIBEY_COMBOS,
+  VIBEY_INTRO_ANIMS,
+  VIBEY_WORD_INS,
+  type VibeyIntroMix,
+  type VibeyWordIn,
+  type VibeyIntroAnim,
   VIBEY_V1_SPEC,
   vibeyColors,
   vibeyV1Settings,
@@ -20,6 +25,65 @@ import {
 import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { VIBEY_SYMBOLS, vibeySymbolPathData } from '../utils/vibeySymbols';
+
+/** Path data of every intro symbol, built once (the picker's live icons). */
+const SYMBOL_ICONS = VIBEY_SYMBOLS.map((sym) => ({ id: sym.id, label: sym.label, rule: sym.rule, d: vibeySymbolPathData(sym) }));
+
+/**
+ * Intro symbol grid: live vector icons. "One" mode: a tap picks that symbol. "Several" mode: taps add
+ * or remove (at least one stays); the first picked is the main symbol unless the mix is random.
+ */
+const SymbolGrid: React.FC<{ value: string[]; onChange: (ids: string[]) => void }> = ({ value, onChange }) => {
+  const [several, setSeveral] = React.useState(value.length > 1);
+  const pick = (id: string) => {
+    if (!several) return onChange([id]);
+    if (value.includes(id)) {
+      if (value.length > 1) onChange(value.filter((x) => x !== id));
+    } else onChange([...value, id].slice(0, 16));
+  };
+  return (
+    <div className="space-y-1.5 min-w-0">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] text-[var(--text-muted)]">Intro symbol{several ? `s (${value.length})` : ''}</span>
+        <PSeg<'one' | 'several'>
+          label="Pick one or several intro symbols"
+          value={several ? 'several' : 'one'}
+          options={[
+            ['one', 'One'],
+            ['several', 'Several'],
+          ]}
+          onChange={(v) => {
+            setSeveral(v === 'several');
+            if (v === 'one' && value.length > 1) onChange([value[0]]);
+          }}
+        />
+      </div>
+      <div role="group" aria-label="vibey v1 intro symbols" data-testid="vibeyv1-symbols" className="grid grid-cols-6 gap-1 max-h-56 overflow-y-auto pr-1">
+        {SYMBOL_ICONS.map((ic) => {
+          const on = value.includes(ic.id);
+          const n = value.indexOf(ic.id);
+          return (
+            <button
+              key={ic.id}
+              type="button"
+              aria-pressed={on}
+              aria-label={ic.label}
+              title={ic.label}
+              onClick={() => pick(ic.id)}
+              className={`relative h-11 rounded-md border flex items-center justify-center ${on ? 'border-[var(--accent)] bg-[var(--bg-input)]' : 'border-[var(--border-subtle)]'}`}
+            >
+              <svg viewBox="-1.12 -1.12 2.24 2.24" className="w-7 h-7" aria-hidden="true">
+                <path d={ic.d} fillRule={ic.rule} fill="currentColor" className={on ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'} />
+              </svg>
+              {several && on && <span className="absolute top-0 right-0.5 text-[9px] text-[var(--accent)]">{n + 1}</span>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
 
 interface Props {
   style: LyricStyleConfig;
@@ -109,8 +173,53 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
       </PSection>
 
       {/* ---------------- intro + motion ---------------- */}
-      <PSection group="motion" testId="vibeyv1-motion" keywords="intro star slide zoom typing">
-        {tg('intro', 'Star intro before the first word')}
+      <PSection group="motion" testId="vibeyv1-motion" keywords="intro star symbol moon heart slide zoom typing entry">
+        {tg('intro', 'Symbol intro before the first word')}
+        {s.intro && (
+          <>
+            <label htmlFor="vibeyv1-intro-anim" className="text-[11px] text-[var(--text-muted)]">
+              Intro animation
+            </label>
+            <select id="vibeyv1-intro-anim" value={s.introAnim} onChange={(e) => set({ introAnim: e.target.value as VibeyIntroAnim })} className={selectCls}>
+              {VIBEY_INTRO_ANIMS.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+            <SymbolGrid value={s.introSymbols} onChange={(ids) => set({ introSymbols: ids })} />
+            {s.introSymbols.length > 1 && (
+              <>
+                <span className="text-[11px] text-[var(--text-muted)]">With several symbols</span>
+                <PSeg<VibeyIntroMix>
+                  label="Intro symbol order"
+                  value={s.introMix}
+                  options={[
+                    ['cycle', 'In order'],
+                    ['random', 'Random'],
+                  ]}
+                  onChange={(v) => set({ introMix: v })}
+                />
+                <p className={panelHint}>In order: the first is the one that fills the screen. Burst, rain, orbit, kaleidoscope and tunnel show all of them; New mix reshuffles a random pick.</p>
+              </>
+            )}
+            <Grid>
+              {sl('introSec', 'Intro length (0 = auto)', ' s', 1)}
+              {sl('introSize', 'Symbol size', '%')}
+            </Grid>
+          </>
+        )}
+        <label htmlFor="vibeyv1-word-in" className="text-[11px] text-[var(--text-muted)]">
+          Word entry (big, script and single words)
+        </label>
+        <select id="vibeyv1-word-in" value={s.wordIn} onChange={(e) => set({ wordIn: e.target.value as VibeyWordIn })} className={selectCls}>
+          {VIBEY_WORD_INS.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.label}
+            </option>
+          ))}
+        </select>
+        {s.wordIn !== 'cut' && <Grid>{sl('wordInSec', 'Entry time', ' s', 2)}</Grid>}
         <Grid>
           {sl('slideWords', 'Slide in first big words')}
           {sl('slideSec', 'Slide time', ' s', 2)}

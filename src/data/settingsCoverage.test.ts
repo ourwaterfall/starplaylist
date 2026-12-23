@@ -135,7 +135,7 @@ test('every key of each nested settings interface has a default (so Reset, prese
 
 test('Deep glow (shown for every style) is applied to the self-contained styles too', () => {
   const src = read('src/utils/canvasRenderer.ts');
-  for (const fn of ['renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderVibeyV1Frame', 'renderPrimoFrame']) {
+  for (const fn of ['renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderPrimoFrame']) {
     assert.ok(new RegExp(`drawWithDeepGlow\\(\\(target\\) =>\\s*${fn}\\(\\{\\s*ctx: target`).test(src), `${fn} is drawn without Deep glow`);
   }
   for (const fn of ['renderEvxFrame', 'renderNatlusFrame', 'renderKennFrame']) {
@@ -143,6 +143,8 @@ test('Deep glow (shown for every style) is applied to the self-contained styles 
   }
   // ourplaylist v2 (like kenn v1) draws inside drawWithDeepGlow, warped or straight onto its target
   assert.ok(/drawWithDeepGlow\(\(target\) => \{[\s\S]{0,1200}renderOurplaylist2Frame\(\{ \.\.\.op2Input, ctx: target \}\)/.test(src), 'renderOurplaylist2Frame is drawn without Deep glow');
+  // vibey v1 (like ourplaylist v2) draws inside drawWithDeepGlow, warped or straight onto its target
+  assert.ok(/drawWithDeepGlow\(\(target\) => \{[\s\S]{0,1200}renderVibeyV1Frame\(\{ \.\.\.vibeyInput, ctx: target \}\)/.test(src), 'renderVibeyV1Frame is drawn without Deep glow');
 });
 
 test('classic-style controls only show for the style that draws them', () => {

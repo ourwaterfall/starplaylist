@@ -320,6 +320,8 @@ const THUNDER2: Record<string, EffectSetting[]> = {
 
 const VIBEY1: Record<string, EffectSetting[]> = {
   flicker: [pct('vibeyV1.flicker', 'Amount', 1, 300)],
+  intro: [sl('vibeyV1.introSec', 'Intro length (0 = whole lead-in)', 0, 10, ' s', 0.1, 1), pct('vibeyV1.introSize', 'Symbol size', 40, 250)],
+  wordIn: [sl('vibeyV1.wordInSec', 'Entry time', 0.08, 1, ' s', 0.01, 2)],
   big: [pct('vibeyV1.wBig', 'How often', 1, 100), pct('vibeyV1.bigSize', 'Height', 30, 95), pct('vibeyV1.bigWidth', 'Letter width', 30, 110)],
   slide: [sl('vibeyV1.slideWords', 'First words', 1, 20), sl('vibeyV1.slideSec', 'Slide time', 0.1, 1, ' s', 0.01, 2), sl('vibeyV1.slideAfterGapSec', 'Also after a pause of', 0, 10, ' s', 0.1, 1)],
   script: [pct('vibeyV1.wScript', 'How often', 1, 100), pct('vibeyV1.scriptInBig', 'Inside big-word lines'), pct('vibeyV1.ghostOpacity', 'Giant word opacity', 5, 100), pct('vibeyV1.scriptSize', 'Script size', 40, 200)],
@@ -559,7 +561,6 @@ export const NO_SETTINGS = new Set<string>([
   'thunderclouds-v2:videoMono',
   'riri-v3:flipOnWords',
   'vibey-v1:flipOnWords',
-  'vibey-v1:intro',
   'ourplaylist-v2:flipOnWords',
   'primo-v1:sticker',
   'primo-v1:intro',
