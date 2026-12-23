@@ -80,18 +80,39 @@ export interface OpFlipPose {
  * no flips (spin + fixed rotation, already in screen terms).
  */
 export function opFlipPose(times: readonly number[], t: number, phi0: (t: number) => number, id: string, points = 7): OpFlipPose {
-  const directional = opSymbolDirectional(id);
-  const half = opSymbolPeriod(id, points) / 2;
+  return flipPoseWith(times, t, phi0, opSymbolDirectional(id), opSymbolPeriod(id, points));
+}
+
+/**
+ * The same pose for any symbol set (the app's bottom symbol, riri v3's planet): `directional` = it
+ * has a left and a right (true horizontal flip), else it turns by half of `period` (0 = round: only
+ * the x-scale sign toggles). `limit` caps how many of `times` count (default: those <= t), for a
+ * renderer whose own step counter decides (it then still toggles exactly once per step).
+ */
+export function flipPoseWith(times: readonly number[], t: number, phi0: (t: number) => number, directional: boolean, period: number, limit = Number.POSITIVE_INFINITY): OpFlipPose {
+  const half = period / 2;
   let c = 0;
   let k = 0;
   for (const x of times) {
-    if (x > t + 1e-9) break;
+    if (k >= limit || (limit === Number.POSITIVE_INFINITY && x > t + 1e-9)) break;
     // directional: mirror the pose at the flip horizontally (rot(p).M -> M.rot(p).M = rot(-p));
     // symmetric: the mirror about the between-points axis = half a point step on screen
     c = directional ? -c - 2 * phi0(x) : c + half;
     k++;
   }
   return { phi: phi0(t) + c, count: k };
+}
+
+/** How many of the sorted `times` are <= t (binary search). */
+export function flipCountAt(times: readonly number[], t: number): number {
+  let lo = 0;
+  let hi = times.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] <= t + 1e-9) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 /**

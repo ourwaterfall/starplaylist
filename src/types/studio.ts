@@ -364,6 +364,8 @@ export interface LyricStyleConfig {
   symbolSize?: number; // 16 - 68
   symbolSpin?: boolean;
   symbolBeatBounce?: boolean;
+  /** Bottom symbol mirrors on every word and word-finisher step (default on; false = off). */
+  symbolMirrorOnSteps?: boolean;
   autoInvertEnabled?: boolean;
   invertMode?: InvertMode;
   blackFlashEnabled?: boolean;

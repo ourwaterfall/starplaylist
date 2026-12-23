@@ -138,6 +138,8 @@ export interface Riri3Settings {
   symbolClockwise: boolean;
   /** Rise in from below at the start (reference: yes). */
   symbolRise: boolean;
+  /** The planet mirrors (flips left-right) on every word and word-finisher step (default on). */
+  mirrorOnSteps: boolean;
 
   /** Watermark handle, blank by default (the user types theirs). */
   wmText: string;
@@ -192,6 +194,7 @@ export const RIRI3_DEFAULTS: Riri3Settings = {
   symbolSpeed: 86,
   symbolClockwise: false,
   symbolRise: true,
+  mirrorOnSteps: true,
   wmText: '',
   wmShow: true,
   wmEvery: 3,
@@ -281,6 +284,7 @@ export function riri3Settings(style: Pick<LyricStyleConfig, 'riri3'> | null | un
     symbolSpeed: num(r.symbolSpeed, 'symbolSpeed', D.symbolSpeed),
     symbolClockwise: bool(r.symbolClockwise, D.symbolClockwise),
     symbolRise: bool(r.symbolRise, D.symbolRise),
+    mirrorOnSteps: bool(r.mirrorOnSteps, D.mirrorOnSteps),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
     wmShow: bool(r.wmShow, D.wmShow),
     wmEvery: Math.round(num(r.wmEvery, 'wmEvery', D.wmEvery)),
@@ -352,6 +356,12 @@ export interface Riri3Plan {
    * their first word on mint).
    */
   anchor: number;
+  /**
+   * When the planet symbol mirrors ('Mirror symbols on each step'): every reveal event - each word
+   * and each word-finisher step ("per-" -> "perfect~" -> "perfection") - at the time the renderer
+   * shows it (sorted, one per instant).
+   */
+  mirrors: number[];
 }
 
 /** How long a line stays after its last word when the next is not right behind it. */
@@ -484,6 +494,20 @@ export function buildRiri3Plan(lines: LyricLine[], s: Riri3Settings, durationSec
       });
     }
   }
+  // the planet mirrors on every reveal event, on the time the text shows it: with per-word swaps the
+  // spaced events above (the renderer draws the steps from w.start / w.steps), else each word's start
+  // (+ the glitch-in frame) and its finisher's own steps
+  const mirrorsRaw: number[] = [];
+  for (const p of phrases) {
+    p.words.forEach((w, j) => {
+      const lead = j === 0 && p.glitchIn ? delay : 0;
+      const ev = w.steps ? [w.steps[0] + lead, ...w.steps.slice(1)] : [w.start + lead, ...(syllableSteps ? syllableSteps(w.text, w.start, w.end ?? Number.NaN).filter((st) => st > w.start + 1e-3) : [])];
+      for (const e of ev) if (Number.isFinite(e) && (e < p.until - 1e-6 || j === 0)) mirrorsRaw.push(e);
+    });
+  }
+  mirrorsRaw.sort((a, b) => a - b);
+  const mirrors: number[] = [];
+  for (const x of mirrorsRaw) if (!mirrors.length || x - mirrors[mirrors.length - 1] > 1e-6) mirrors.push(x);
   if (s.idleFlipSec > 0) {
     const step = s.idleFlipSec;
     const gaps: Array<[number, number, boolean]> = [];
@@ -514,7 +538,7 @@ export function buildRiri3Plan(lines: LyricLine[], s: Riri3Settings, durationSec
     const ft = first.glitchIn ? first.start + delay : first.start;
     anchor = riri3FlipCount(flips, ft + 1e-9);
   }
-  return { phrases, flips, anchor };
+  return { phrases, flips, anchor, mirrors };
 }
 
 /**

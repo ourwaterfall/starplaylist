@@ -40,6 +40,7 @@ import {
 import { drawableSize, registry, type Drawable } from './ourplaylistMedia';
 import { drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
 import { ShadowSpriteCache, buildShadowSprite, drawShadowSprite, resolveTextShadow, type ResolvedTextShadow } from './textShadow';
+import { finisherStepTimes } from './wordFinisher';
 
 export interface OurplaylistFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -590,7 +591,9 @@ export function renderOurplaylistFrame(i: OurplaylistFrameInput): void {
   }
 
   // corner decorations (stay put, or swap to the opposite corners every line / word)
-  if (s.decoOn) drawCornerDecos(ctx, W, H, ourUnit(W, H), t, s, s.decoColorMode === 'custom' ? s.decoColor : s.textColor, ourDecoIndex(lines, t, s.decoSwitchOn));
+  // 'Mirror symbols on each step': one mirror per word / word-finisher step, on the frame it shows
+  // (finisherStepTimes: the clock the finisher draws "per-" -> "perfect~" -> "perfection" by)
+  if (s.decoOn) drawCornerDecos(ctx, W, H, ourUnit(W, H), t, s, s.decoColorMode === 'custom' ? s.decoColor : s.textColor, ourDecoIndex(lines, t, s.decoSwitchOn), 1, undefined, undefined, s.mirrorOnSteps ? finisherStepTimes(lines, style) : undefined);
 
   // watermark (blank text draws the creator handle; Off hides it)
   const wmFont = ourLineFont(ctx, style, s);

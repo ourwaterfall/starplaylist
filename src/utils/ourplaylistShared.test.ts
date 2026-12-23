@@ -175,7 +175,7 @@ test('v2 decoration swap count: lines so far, or words so far across the song', 
 });
 
 test('v2 defaults: clean letters, lower-case Coolvetica lines, Bebas Neue, fill-in, slow mirrored side symbols, gentle strobe off', () => {
-  assert.equal(OP2_VERSION, 16);
+  assert.equal(OP2_VERSION, 17);
   assert.equal(OP2_DEFAULTS.invertMode, 'smart', 'v15: every step inverts while sung, beats in the gaps');
   assert.equal(OP2_DEFAULTS.grunge, 0);
   assert.equal(OP2_DEFAULTS.lineCase, 'lower');

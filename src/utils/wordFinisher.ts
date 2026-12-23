@@ -381,3 +381,48 @@ export function invertBeatIndex(
   for (const r of row) for (const x of r) if (x <= t) shown++;
   return base + Math.max(0, shown - 1);
 }
+
+const stepTimesCache = new WeakMap<LyricLine[], { key: string; times: number[] }>();
+
+/**
+ * Every time the text on screen changes, song-wide and sorted: each word-finisher step ("per-" ->
+ * "perfect~" -> "perfection") of a word that types in by syllables, else the word's start (a line
+ * with no word timings: its start, once per word). The same clock the finisher draws by
+ * (wordStepTimes, the steps invertBeatIndex counts, one entry per step it counts), so a symbol that
+ * mirrors once per entry (2026-12-23, the user: "symbol mirror invert ... on word finishers rather
+ * than waiting for a full word") flips on the very frame a step shows, together with the colour
+ * invert. `dedupe`: steps at the same instant count once (two flips on one frame would cancel).
+ * `lyrics`: the display lyrics (before or after applyWordFinisher).
+ */
+export function finisherStepTimes(lyrics: LyricLine[], style: Pick<LyricStyleConfig, 'finisher'> | null | undefined, dedupe = true): readonly number[] {
+  if (!Array.isArray(lyrics) || !lyrics.length) return [];
+  const f = wordFinisherSettings(style);
+  const sym = finisherText(f);
+  const typing = f.mode === 'typing' && Boolean(sym);
+  const key = (typing ? sym + (f.keepMark ? '|k' : '|-') + '|' + syllableTimingKey() : 'words') + (dedupe ? '|d' : '|a');
+  const hit = stepTimesCache.get(lyrics);
+  if (hit && hit.key === key) return hit.times;
+  const all: number[] = [];
+  for (const line of lyrics) {
+    const ws = Array.isArray(line?.words) && line.words.length ? line.words : null;
+    if (!ws) {
+      const n = Math.max(1, String(line?.text ?? '').trim().split(/\s+/).filter(Boolean).length);
+      if (Number.isFinite(line?.start)) for (let k = 0; k < n; k++) all.push(line.start);
+      continue;
+    }
+    for (const w of ws) {
+      const st = wordStepTimes(w, sym, f.keepMark === true, typing).filter((x) => Number.isFinite(x));
+      if (st.length) all.push(...st);
+      else if (Number.isFinite(line?.start)) all.push(line.start);
+    }
+  }
+  all.sort((a, b) => a - b);
+  let times = all;
+  if (dedupe) {
+    times = [];
+    for (const x of all) if (!times.length || x - times[times.length - 1] > 1e-6) times.push(x);
+  }
+  // one cache entry per lyrics array (the renderers ask for one kind each)
+  stepTimesCache.set(lyrics, { key, times });
+  return times;
+}

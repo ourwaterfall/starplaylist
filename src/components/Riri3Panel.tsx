@@ -253,6 +253,7 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
           </Grid>
           {tg('symbolClockwise', 'Spin clockwise')}
           {tg('symbolRise', 'Rise in at the start')}
+          {tg('mirrorOnSteps', 'Mirror symbols on each step')}
         </PToggle>
       </PSection>
 

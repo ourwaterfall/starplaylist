@@ -9,6 +9,7 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
+import { flipPoseWith } from './opSymbolFlip';
 import { finisherDrawText, finisherSymbol, finisherText, typingFinisherFor, typingSchedule, wordFinisherSettings, type TypingFinisher } from './wordFinisher';
 import { syllableTimingKey } from './syllableTiming';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
@@ -228,11 +229,14 @@ function symbolStrokes(ctx: CanvasRenderingContext2D) {
  * The planet symbol centred at (cx, cy), planet radius R px. On a light background the lines are
  * light with a dark outline (as measured), elsewhere plain light lines.
  */
-export function drawRiri3Symbol(ctx: CanvasRenderingContext2D, cx: number, cy: number, R: number, angle: number, line: string, outline: string | null, lwPx: number, outlineK = 1) {
+export function drawRiri3Symbol(ctx: CanvasRenderingContext2D, cx: number, cy: number, R: number, angle: number, line: string, outline: string | null, lwPx: number, outlineK = 1, mirrored = false) {
   if (!(R > 0.5)) return;
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.rotate(angle);
+  // mirrored: x-scale -1 about its own centre (the moon swaps sides); scale(-1,1).rotate(-a) is the
+  // mirrored planet at screen angle a
+  if (mirrored) ctx.scale(-1, 1);
+  ctx.rotate(mirrored ? -angle : angle);
   ctx.scale(R, R);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -428,7 +432,10 @@ export function renderRiri3Frame(o: Riri3FrameInput): void {
     const y = (H * s.symbolY) / 100 + riri3SymbolRise(s, t) * H;
     // dark outline always (it only shows on the light colour, like the reference: there the lines
     // read as double dark lines with the background colour between them)
-    drawRiri3Symbol(ctx, W / 2, y, R, riri3SymbolAngle(s, t), light && s.outline > 0 ? bgFill : s.symbolColor, s.outline > 0 ? col.textOnLight : null, lw, s.outline / 100);
+    // 'Mirror symbols on each step' (default on): the planet flips left-right on every word and
+    // word-finisher step ("per-" -> "perfect~" -> "perfection"), its spin carrying on (opSymbolFlip.ts)
+    const pose = s.mirrorOnSteps ? flipPoseWith(plan.mirrors ?? [], t, (x) => riri3SymbolAngle(s, x), true, Math.PI * 2) : { phi: riri3SymbolAngle(s, t), count: 0 };
+    drawRiri3Symbol(ctx, W / 2, y, R, pose.phi, light && s.outline > 0 ? bgFill : s.symbolColor, s.outline > 0 ? col.textOnLight : null, lw, s.outline / 100, pose.count % 2 === 1);
   }
   ctx.restore();
 }

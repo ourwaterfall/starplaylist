@@ -502,7 +502,7 @@ export const OP2_WM_ANIM_LABELS: Record<Op2WmAnim, string> = {
   wipe: 'Mask wipe',
 };
 
-export const OP2_VERSION = 16;
+export const OP2_VERSION = 17;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -829,6 +829,13 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
     // on every screen, and vanishes on the screens of that colour. Such saves go back to "follow the
     // text colour" (op2FixFrozenInk, run once the colours are resolved). Any other own colour is kept.
     r[OP2_INK_FIX] = true;
+  }
+  if (v < 17) {
+    // v17 (2026-12-23, the user: "symbol mirror invert ... on word finishers rather than waiting for
+    // a full word"): 'Mirror symbols on each step' is on for every save made before, so the star and
+    // the corner symbols flip on each word / syllable / word-finisher step. One-time: once saved at
+    // v17 it can be switched off again.
+    r.mirrorOnSteps = true;
   }
   r.v = OP2_VERSION;
   return r;
