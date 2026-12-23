@@ -317,6 +317,11 @@ export interface Riri3Word {
   start: number;
   /** Sung end (word finisher timing). */
   end?: number;
+  /**
+   * Word finisher ("typing", per-word swaps on): when each of its steps shows ("per-", "perfect-",
+   * "perfection"), spaced like the colour swaps. Absent: the finisher's own schedule.
+   */
+  steps?: number[];
   italic: boolean;
 }
 
@@ -450,9 +455,29 @@ export function buildRiri3Plan(lines: LyricLine[], s: Riri3Settings, durationSec
   if (s.flipOnWords) {
     for (const p of phrases) {
       if (p.video) continue;
+      // every reveal event (each word, each word finisher syllable step "per-" -> "perfect-" ->
+      // "perfection") is spaced to RIRI3_MIN_REVEAL_GAP so it lands on its own frame and takes its
+      // own swap; the plan keeps the spaced times (word.start, word.steps) and the renderer draws
+      // the text from them, so the text and the colours change on the same frame
+      let prev = Number.NEGATIVE_INFINITY;
       p.words.forEach((w, j) => {
-        flips.push(j === 0 && p.glitchIn ? w.start + delay : w.start);
-        if (syllableSteps) for (const st of syllableSteps(w.text, w.start, w.end ?? Number.NaN)) if (st > w.start + 1e-3) flips.push(st);
+        const raw = syllableSteps ? syllableSteps(w.text, w.start, w.end ?? Number.NaN).filter((st) => st > w.start + 1e-3) : [];
+        const lead = j === 0 && p.glitchIn ? delay : 0;
+        const startEv = Math.max(w.start + lead, prev + RIRI3_MIN_REVEAL_GAP);
+        if (j > 0) w.start = startEv - lead;
+        prev = j === 0 ? w.start + lead : startEv;
+        const ev: number[] = [prev];
+        const steps = [w.start];
+        for (const st of raw) {
+          const at = Math.max(st, prev + RIRI3_MIN_REVEAL_GAP);
+          steps.push(at);
+          ev.push(at);
+          prev = at;
+        }
+        if (raw.length) w.steps = steps;
+        // a step after the screen has gone is never seen: it takes no swap (it used to cancel the
+        // next screen's swap)
+        for (const e of ev) if (e < p.until - 1e-6 || j === 0) flips.push(e);
       });
     }
   }
@@ -488,6 +513,14 @@ export function buildRiri3Plan(lines: LyricLine[], s: Riri3Settings, durationSec
   }
   return { phrases, flips, anchor };
 }
+
+/**
+ * Shortest time between two reveal events when every one swaps the colours (s): one frame at 24 fps,
+ * so at 24 fps and up two events never fall on the same frame (where their two swaps cancelled out:
+ * before 2026-12-23 a word finisher's last syllable step, stretched to at least 0.07 s a step, often
+ * landed on the next word's frame and the new text showed with no inversion).
+ */
+export const RIRI3_MIN_REVEAL_GAP = 1 / 24;
 
 /** Number of colour swaps at or before t (binary search). */
 export function riri3FlipCount(flips: number[], t: number): number {

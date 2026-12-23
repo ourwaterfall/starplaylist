@@ -989,6 +989,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   // a big one (the user: "normal words and normal words then big words"). Lines with no words are
   // never drawn and never take a turn; an instrumental gap does not reset the count.
   let screen = -1;
+  let prevStepT = -Infinity;
   src.forEach((l) => {
     const words = cleanWords(l);
     if (!words.length) return;
@@ -1005,6 +1006,17 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
     // reveal steps in word order, never earlier than the step before: a word whose time is out of
     // order never shows up before (or pulls in) the words sung ahead of it
     for (let k = 1; k < steps.length; k++) if (steps[k].t < steps[k - 1].t) steps[k].t = steps[k - 1].t;
+    if (s.flipOnWords) {
+      // every reveal step swaps the colours (2026-12-23 fix): steps that land almost together (two
+      // words sung at once, a word finisher syllable right on the next word, a line right after
+      // the last one) are spread to OP2_MIN_REVEAL_GAP so each one gets its own swap on screen,
+      // its text and its colours changing on the same frame
+      for (let k = 0; k < steps.length; k++) {
+        const floor = (k ? steps[k - 1].t : prevStepT) + OP2_MIN_REVEAL_GAP;
+        if (steps[k].t < floor) steps[k].t = floor;
+      }
+      prevStepT = steps[steps.length - 1].t;
+    }
     const lastEnd = Math.max(words[words.length - 1].end, l.end ?? 0);
     let wm = false;
     if (!big) {
@@ -1038,8 +1050,13 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
     let last = -Infinity;
     for (let k = 0; k < times.length; k++) {
       const t = times[k];
-      // v11: never two swaps closer than OP2_MIN_SWAP_GAP (no more than 3 swap-and-back a second)
-      if (t - last < OP2_MIN_SWAP_GAP || t - lastAll < OP2_MIN_SWAP_GAP) continue;
+      // v11: once-per-screen swaps never closer than OP2_MIN_SWAP_GAP (no more than 3 swap-and-back
+      // a second). With "Swap colours on every word / syllable" EVERY reveal step swaps: each word,
+      // each syllable, each word finisher step ("per-" -> "perfect-" -> "perfection") and each big
+      // word (before 2026-12-23 steps under 1/6 s apart were dropped, so the finisher's quick
+      // syllable steps changed the text without inverting the colours, symbol and watermark). The
+      // steps are already at least OP2_MIN_REVEAL_GAP apart (above).
+      if (!s.flipOnWords && (t - last < OP2_MIN_SWAP_GAP || t - lastAll < OP2_MIN_SWAP_GAP)) continue;
       // idle swaps in the gap before this step
       if (s.idleFlipSec > 0 && Number.isFinite(last)) {
         for (let x = last + s.idleFlipSec; x < t - s.idleFlipSec * 0.6; x += s.idleFlipSec) flips.push(x);
@@ -1081,6 +1098,11 @@ export function op2FlashTimes(lines: Op2Line[], where: Op2BlackWhere): number[] 
 export const OP2_MIN_SWAP_GAP = 1 / 6;
 /** v11: shortest beat-swap interval, s (a swap and its swap back take 2 of them: <= 1.5 Hz). */
 export const OP2_MIN_IDLE_FLIP = 1 / 3;
+/**
+ * Shortest time between two reveal steps when every step swaps the colours, s (~2.7 frames at 30
+ * fps, the same as OP2_MIN_STEP): each step, and so each swap, stays on screen for 2+ frames.
+ */
+export const OP2_MIN_REVEAL_GAP = 0.09;
 
 /** Share of each strobe cycle that is dark (a square wave: half dark, half light). */
 export const OP2_STROBE_DUTY = 0.5;

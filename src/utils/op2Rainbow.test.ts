@@ -16,6 +16,7 @@ import {
   OP2_DEFAULTS,
   OP2_DIP_PERIOD,
   OP2_MIN_ADJUSTED_CONTRAST,
+  OP2_MIN_REVEAL_GAP,
   OP2_PALETTES,
   OP2_PALETTE_MIN_DE,
   OP2_PALETTE_MIN_OKLAB,
@@ -271,8 +272,9 @@ test('flashing: the old v10 defaults strobed ~20 times a second; nothing can go 
   assert.equal(v10.blackOn, false, 'the old default strobe goes off');
   assert.equal(v10.flipOnWords, false, 'and the per-word swaps');
   // every flashing option at its fastest, one at a time and all together
+  // (2026-12-23: with "Swap colours on every word / syllable" switched on, every reveal step swaps,
+  // checked below and in op2FinisherInvert.test.ts; the strobe stays capped)
   const fastest: Array<Record<string, unknown>> = [
-    { flipOnWords: true, idleFlipSec: 0.05 },
     { blackOn: true, blackRate: 30, blackWhere: 'continuous' },
     { blackOn: true, blackRate: 30, blackWhere: 'both', blackMs: 3000 },
   ];
@@ -288,8 +290,14 @@ test('flashing: the old v10 defaults strobed ~20 times a second; nothing can go 
   const on = S({ blackOn: true });
   const plan = buildOp2Plan(SONG, on, DUR);
   assert.ok(transitions(on).length > plan.lines.length, 'the strobe adds flashes when switched on');
-  const words = buildOp2Plan(SONG, S({ flipOnWords: true, idleFlipSec: 0.05 }), DUR).flips;
-  for (let i = 1; i < words.length; i++) assert.ok(words[i] - words[i - 1] >= 1 / 6 - 1e-9, `swaps ${words[i - 1].toFixed(3)} -> ${words[i].toFixed(3)}`);
+  // per-word swaps (opt-in): one swap on every reveal step, each on screen 2+ frames; beat swaps
+  // keep 1/6 s from everything
+  const wp = buildOp2Plan(SONG, S({ flipOnWords: true, idleFlipSec: 0.05 }), DUR);
+  const words = wp.flips;
+  for (let i = 1; i < words.length; i++) assert.ok(words[i] - words[i - 1] >= OP2_MIN_REVEAL_GAP - 1e-9, `swaps ${words[i - 1].toFixed(3)} -> ${words[i].toFixed(3)}`);
+  const stepTimes = wp.lines.flatMap((l) => l.steps.map((x) => x.t));
+  for (const t of stepTimes) assert.ok(words.some((f) => Math.abs(f - t) < 1e-9), `a swap on the step at ${t.toFixed(3)}`);
+  for (const f of words) if (!stepTimes.some((t) => Math.abs(f - t) < 1e-9)) assert.ok(stepTimes.every((t) => Math.abs(f - t) >= 1 / 6 - 1e-9), `beat swap ${f.toFixed(3)} near a step`);
   assert.ok(1 / OP2_DIP_PERIOD <= 3 + 1e-9, 'the flicker dips at most 3 times a second');
   assert.equal(S({ flicker: 300 }).flicker, 100, 'and at most the reference depth');
 });
