@@ -1,5 +1,5 @@
 /**
- * WebGL2 renderer for "Raindrops on glass" (see raindrops.ts for the credits and the shared maths;
+ * WebGL2 renderer for Raindrops v1 ("Raindrops on glass"; see raindrops.ts for the credits and the shared maths;
  * the GLSL below mirrors raindropField / lightning / wipeFactor there line for line).
  *
  * Pass 1 (field): lens height + trail of every drop at full or half resolution into an RGBA8

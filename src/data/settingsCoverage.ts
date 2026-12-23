@@ -130,7 +130,7 @@ const CD_IMAGE = 'set with the CD image picker (Upload / Remove), stored on this
 
 export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'kenn', ui: ['src/components/KennPanel.tsx'], internal: { v: VERSION } },
-  // Raindrops on glass: shared by every style (one section in the Style tab)
+  // Raindrops v1 / v2 / v3: shared by every style (one section in the Style tab)
   { field: 'raindrops', ui: ['src/components/RaindropsSection.tsx'], internal: {} },
   { field: 'natlus', ui: ['src/components/NatlusPanel.tsx'], internal: { v: VERSION } },
   { field: 'evx', ui: ['src/components/EvxPanel.tsx'], internal: { v: VERSION } },

@@ -88,7 +88,7 @@ test('every top-level setting a renderer reads is exposed in that style\'s panel
     assert.deepEqual(missing, [], `${name}: renderer reads ${missing.join(', ')} but its panel has no control`);
     const ui = fam.ui.map(read).join('\n');
     // the shared controls live in styleControls.tsx (CensorToggle / StyleFontPicker), the inspector and
-    // RaindropsSection.tsx (Raindrops on glass, every style)
+    // RaindropsSection.tsx (Raindrops v1 / v2 / v3, every style)
     const shared = read('src/components/styleControls.tsx') + read('src/components/LyricsInspector.tsx') + read('src/components/RaindropsSection.tsx');
     const unwritten = fam.exposed.filter((k) => keys.has(k) && !writes(ui, k) && !writes(shared, k));
     assert.deepEqual(unwritten, [], `${name}: listed as exposed but nothing writes ${unwritten.join(', ')}`);

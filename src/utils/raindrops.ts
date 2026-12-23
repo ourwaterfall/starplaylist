@@ -1,5 +1,7 @@
 /**
- * "Raindrops on glass": a post effect laid over the finished frame of EVERY video style.
+ * "Raindrops v1" (shown as "Raindrops on glass" before versions existed): a post effect laid over
+ * the finished frame of EVERY video style. This file also holds the settings of every version
+ * (v1 / v2 / v3, one nested `style.raindrops` key); v2 and v3 live in ./rain/.
  *
  * Credit: the look and the techniques (grid-placed drops with a stick-then-slide sawtooth, two drop
  * layers with the second at 1.85x scale, static condensation drops, refraction from finite-difference
@@ -20,11 +22,11 @@
  *  - Canvas 2D / CPU (below): the same field at a lower resolution, two blur levels made by
  *    down / up scaling, composited per pixel. Used when WebGL2 is unavailable (and in node harnesses).
  */
-import type { LyricStyleConfig, RaindropSettings, RaindropQuality } from '../types/studio';
+import type { LyricStyleConfig, RaindropSettings, RaindropQuality, RaindropVersion, RaindropLyricsSharp } from '../types/studio';
 import { scratchCanvas } from './scratchCanvas';
 import { renderRaindropsGl } from './raindropsGl';
 
-export type { RaindropSettings, RaindropQuality };
+export type { RaindropSettings, RaindropQuality, RaindropVersion, RaindropLyricsSharp };
 
 /** Off by default, so no style's reference look changes. */
 export const RAINDROP_DEFAULTS: RaindropSettings = {
@@ -49,6 +51,36 @@ export const RAINDROP_DEFAULTS: RaindropSettings = {
   autoWipe: false,
   wipeEvery: 8,
   wipeFade: 4,
+  // v1 stays the default version, so every video saved before v2 / v3 existed looks the same
+  version: 'v1',
+  lyricsSharp: 'auto',
+  v2Amount: 55,
+  v2Size: 100,
+  v2Speed: 100,
+  v2Blur: 45,
+  v2Refraction: 100,
+  v2Drizzle: 50,
+  v2Mood: 35,
+  v3Amount: 50,
+  v3Size: 100,
+  v3Speed: 100,
+  v3Blur: 60,
+  v3Refraction: 100,
+  v3Mist: 100,
+  v3Droplets: 50,
+};
+
+/** Every version, in the order the picker shows them. */
+export const RAINDROP_VERSIONS: Array<[RaindropVersion, string]> = [
+  ['v1', 'Raindrops v1'],
+  ['v2', 'Raindrops v2'],
+  ['v3', 'Raindrops v3'],
+];
+
+export const RAINDROP_VERSION_HINTS: Record<RaindropVersion, string> = {
+  v1: 'Shader rain on a misted window: drops slide and stick, condensation, lightning, wiper.',
+  v2: 'Big round drops that act like little lenses, run down with trails, over a fine drizzle.',
+  v3: 'raindrop-fx: small drops that merge and run, misted glass the drops wipe clean.',
 };
 
 export interface RaindropSlider {
@@ -83,6 +115,28 @@ export const RAINDROP_SLIDERS: RaindropSlider[] = [
   { key: 'wipeFade', label: 'Drops come back in', min: 0.5, max: 20, unit: ' s', step: 0.5, digits: 1 },
 ];
 
+/** Raindrops v2 sliders. */
+export const RAINDROP_V2_SLIDERS: RaindropSlider[] = [
+  { key: 'v2Amount', label: 'Rain amount', min: 0, max: 100, unit: '%' },
+  { key: 'v2Size', label: 'Drop size', min: 40, max: 250, unit: '%', step: 5 },
+  { key: 'v2Speed', label: 'Speed', min: 10, max: 300, unit: '%', step: 5 },
+  { key: 'v2Blur', label: 'Background blur', min: 0, max: 100 },
+  { key: 'v2Refraction', label: 'Refraction', min: 0, max: 300, unit: '%', step: 5 },
+  { key: 'v2Drizzle', label: 'Drizzle', min: 0, max: 100, unit: '%', hint: 'Fine still droplets the drops wipe away.' },
+  { key: 'v2Mood', label: 'Rainy colour', min: 0, max: 100, unit: '%', hint: 'Cool, slightly grey grade of the background.' },
+];
+
+/** Raindrops v3 sliders. */
+export const RAINDROP_V3_SLIDERS: RaindropSlider[] = [
+  { key: 'v3Amount', label: 'Rain amount', min: 0, max: 100, unit: '%' },
+  { key: 'v3Size', label: 'Drop size', min: 40, max: 250, unit: '%', step: 5 },
+  { key: 'v3Speed', label: 'Speed', min: 10, max: 300, unit: '%', step: 5 },
+  { key: 'v3Blur', label: 'Background blur', min: 0, max: 100 },
+  { key: 'v3Refraction', label: 'Refraction', min: 0, max: 300, unit: '%', step: 5 },
+  { key: 'v3Mist', label: 'Mist', min: 0, max: 100, unit: '%', hint: 'The glass mists up again behind the drops.' },
+  { key: 'v3Droplets', label: 'Droplets', min: 0, max: 100, unit: '%', hint: 'Tiny droplets the drops wipe away.' },
+];
+
 const num = (v: unknown, d: number, lo: number, hi: number) => {
   const n = typeof v === 'number' && Number.isFinite(v) ? v : d;
   return Math.max(lo, Math.min(hi, n));
@@ -94,9 +148,12 @@ export function raindropSettings(style: Pick<LyricStyleConfig, 'raindrops'> | un
   const D = RAINDROP_DEFAULTS;
   const out: RaindropSettings = { ...D };
   out.enabled = r.enabled === true;
-  for (const s of RAINDROP_SLIDERS) {
+  for (const s of [...RAINDROP_SLIDERS, ...RAINDROP_V2_SLIDERS, ...RAINDROP_V3_SLIDERS]) {
     (out as unknown as Record<string, number>)[s.key] = num(r[s.key], D[s.key] as number, s.min, s.max);
   }
+  // saves from before versions existed have no `version`: they are v1 (the look they were made with)
+  out.version = r.version === 'v2' || r.version === 'v3' ? r.version : 'v1';
+  out.lyricsSharp = r.lyricsSharp === 'on' || r.lyricsSharp === 'off' ? r.lyricsSharp : 'auto';
   out.tint = typeof r.tint === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.tint) ? r.tint : D.tint;
   out.quality = r.quality === 'full' ? 'full' : 'half';
   out.autoWipe = r.autoWipe === true;
@@ -106,6 +163,16 @@ export function raindropSettings(style: Pick<LyricStyleConfig, 'raindrops'> | un
 
 export function isRaindropsActive(s: RaindropSettings): boolean {
   return s.enabled;
+}
+
+/** Whether the lyrics are kept out of the rain ('auto': v1 no, as it always was; v2 / v3 yes). */
+export function keepsLyricsSharp(s: Pick<RaindropSettings, 'version' | 'lyricsSharp'>): boolean {
+  return s.lyricsSharp === 'on' || (s.lyricsSharp === 'auto' && s.version !== 'v1');
+}
+
+/** Display name of the active version ("Raindrops v1"). */
+export function raindropVersionLabel(v: RaindropVersion): string {
+  return (RAINDROP_VERSIONS.find((x) => x[0] === v) ?? RAINDROP_VERSIONS[0])[1];
 }
 
 // ---- shared maths (mirrored line for line in raindropsGl.ts) ------------------------------------
@@ -338,13 +405,13 @@ export function setRaindropsCpuOnly(v: boolean): void {
  * Lays raindrops-on-glass over the frame already drawn in ctx (0,0,width,height). Deterministic in
  * timeSec. Returns which renderer ran.
  */
-export function applyRaindrops(ctx: Ctx2D, width: number, height: number, timeSec: number, s: RaindropSettings): 'gpu' | 'cpu' | 'none' {
+export function applyRaindrops(ctx: Ctx2D, width: number, height: number, timeSec: number, s: RaindropSettings, cpuOnly = false): 'gpu' | 'cpu' | 'none' {
   if (!s.enabled || width < 8 || height < 8) return 'none';
   const W = Math.round(width);
   const H = Math.round(height);
   const f = rainFrame(s, W, H, Math.max(0, timeSec));
   const src = (ctx as { canvas?: unknown }).canvas as HTMLCanvasElement | OffscreenCanvas | undefined;
-  if (!forceCpu && src && src.width === W && src.height === H) {
+  if (!forceCpu && !cpuOnly && src && src.width === W && src.height === H) {
     const out = renderRaindropsGl(src, f);
     if (out) {
       ctx.save();

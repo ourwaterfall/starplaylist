@@ -304,9 +304,13 @@ export interface IlhamFxSettings {
  * 80-key style map limit is strictly respected across all 5 styles.
  */
 export type RaindropQuality = 'half' | 'full';
+/** v1: shader rain on glass (the original effect). v2: big lens drops with trails (KiraKiraAyu/RainEffect look). v3: raindrop-fx (SardineFish). */
+export type RaindropVersion = 'v1' | 'v2' | 'v3';
+/** 'auto' = off for v1 (its original look), on for v2 / v3. */
+export type RaindropLyricsSharp = 'auto' | 'on' | 'off';
 
 /**
- * "Raindrops on glass" (every style), kept NESTED in one field (`style.raindrops`) for the
+ * Raindrops v1 / v2 / v3 (every style; v1 was called "Raindrops on glass"), kept NESTED in one field (`style.raindrops`) for the
  * Firestore 80-key style map cap. Missing fields use RAINDROP_DEFAULTS (raindrops.ts); off by default.
  */
 export interface RaindropSettings {
@@ -351,6 +355,38 @@ export interface RaindropSettings {
   wipeEvery: number;
   /** 0.5 - 20 s for the drops to come back after a wipe. */
   wipeFade: number;
+  /** Which rain: 'v1' (default; every save from before versions existed), 'v2' or 'v3'. */
+  version: RaindropVersion;
+  /** Keep the lyrics out of the rain (never blurred, bent or covered). */
+  lyricsSharp: RaindropLyricsSharp;
+  /** Raindrops v2: how much rain 0 - 100. */
+  v2Amount: number;
+  /** Raindrops v2: drop size 40 - 250 %. */
+  v2Size: number;
+  /** Raindrops v2: rain speed 10 - 300 %. */
+  v2Speed: number;
+  /** Raindrops v2: background blur 0 - 100. */
+  v2Blur: number;
+  /** Raindrops v2: refraction through the drops 0 - 300 %. */
+  v2Refraction: number;
+  /** Raindrops v2: fine drizzle 0 - 100. */
+  v2Drizzle: number;
+  /** Raindrops v2: rainy colour grade 0 - 100. */
+  v2Mood: number;
+  /** Raindrops v3: how much rain 0 - 100. */
+  v3Amount: number;
+  /** Raindrops v3: drop size 40 - 250 %. */
+  v3Size: number;
+  /** Raindrops v3: rain speed 10 - 300 %. */
+  v3Speed: number;
+  /** Raindrops v3: background blur 0 - 100 (60 = raindrop-fx's 3 steps). */
+  v3Blur: number;
+  /** Raindrops v3: refraction through the drops 0 - 300 %. */
+  v3Refraction: number;
+  /** Raindrops v3: mist on the glass 0 - 100. */
+  v3Mist: number;
+  /** Raindrops v3: tiny droplets 0 - 100. */
+  v3Droplets: number;
 }
 
 export interface DeepGlowSettings {
@@ -489,7 +525,7 @@ export interface LyricStyleConfig {
   finisher?: Partial<WordFinisherSettings>;
   /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */
   deepGlow?: Partial<DeepGlowSettings>;
-  /** Raindrops on glass over the whole frame, every style (nested on purpose, see RaindropSettings). */
+  /** Raindrops v1 / v2 / v3 over the frame, every style (nested on purpose, see RaindropSettings). */
   raindrops?: Partial<RaindropSettings>;
   /** ilham v1 glow / ilham v2 settings (nested on purpose, see IlhamFxSettings). */
   ilhamFx?: Partial<IlhamFxSettings>;

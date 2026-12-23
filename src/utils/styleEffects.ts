@@ -178,11 +178,11 @@ const CLASSIC: StyleEffect[] = [
   FINISHER,
 ];
 
-/** Raindrops on glass: a shared post effect over the whole frame of every style (raindrops.ts). */
+/** Raindrops (v1 / v2 / v3): a shared post effect over the frame of every style (raindrops.ts, rain/). */
 const RAIN: StyleEffect = {
   id: 'rain',
-  label: 'Raindrops on glass',
-  hint: 'Rain running down a window in front of the whole video.',
+  label: 'Raindrops',
+  hint: 'Rain on a window in front of the video (Raindrops v1, v2 or v3).',
   parts: [{ path: 'raindrops.enabled', off: false, on: true }],
 };
 
@@ -412,7 +412,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
   ],
 };
 
-/** Every style's effect switches, in the order they show (Raindrops on glass last, on every style). */
+/** Every style's effect switches, in the order they show (Raindrops last, on every style). */
 export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = Object.fromEntries(
   Object.entries(OWN_EFFECTS).map(([id, list]) => [id, [...(list ?? []), RAIN]])
 ) as Partial<Record<LyricAnimationStyle, StyleEffect[]>>;

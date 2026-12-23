@@ -3721,7 +3721,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </ToggleSection>
             </PSection>
 
-          {/* Raindrops on glass (every style): over the whole finished frame */}
+          {/* Raindrops v1 / v2 / v3 (every style): over the finished frame */}
           <RaindropsSection style={style} onUpdateStyle={onUpdateStyle} />
 
           {/* Advanced: put the whole look back to the reference (keeps your own text, photos, clips, font) */}
