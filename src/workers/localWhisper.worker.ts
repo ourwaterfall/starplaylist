@@ -15,12 +15,21 @@ let loadedModel = '';
 async function load(model: string, post: (m: unknown) => void) {
   if (asr && loadedModel === model) return asr;
   const hasGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
+  let lastPct = -1;
+  let lastProgressAt = 0;
   const make = (device: 'webgpu' | 'wasm') =>
     pipeline('automatic-speech-recognition', model, {
       device,
       dtype: device === 'webgpu' ? 'fp32' : 'q8',
       progress_callback: (p: { status?: string; progress?: number; file?: string }) => {
-        if (p.status === 'progress' && typeof p.progress === 'number') post({ type: 'progress', stage: 'download', pct: Math.round(p.progress) });
+        if (p.status !== 'progress' || typeof p.progress !== 'number') return;
+        const pct = Math.max(0, Math.min(100, Math.round(p.progress)));
+        const now = Date.now();
+        if (pct === lastPct) return;
+        if (pct < 100 && now - lastProgressAt < 150) return;
+        lastPct = pct;
+        lastProgressAt = now;
+        post({ type: 'progress', stage: 'download', pct });
       },
     });
   let p: unknown;

@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { isDistFresh, resolveDistFile } from './staticServe.ts';
+
+test('resolveDistFile blocks path traversal and malformed escapes', () => {
+  const base = path.resolve('/tmp/sample-dist');
+  assert.equal(resolveDistFile(base, '/assets/index.js'), path.join(base, 'assets/index.js'));
+  assert.equal(resolveDistFile(base, '/../../etc/passwd'), null);
+  assert.equal(resolveDistFile(base, '/%E0%A4%A'), null);
+});
+
+test('isDistFresh detects stale vs fresh dist builds', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cadence-dist-test-'));
+  try {
+    const srcDir = path.join(dir, 'src');
+    const distDir = path.join(dir, 'dist');
+    fs.mkdirSync(srcDir);
+    fs.mkdirSync(distDir);
+    const srcFile = path.join(srcDir, 'App.tsx');
+    const distIndex = path.join(distDir, 'index.html');
+
+    fs.writeFileSync(srcFile, 'export {}');
+    fs.writeFileSync(distIndex, '<!doctype html>');
+    const now = Date.now() / 1000;
+    fs.utimesSync(srcFile, now - 10, now - 10);
+    fs.utimesSync(distIndex, now, now);
+    assert.equal(isDistFresh(dir, distDir), true);
+
+    fs.utimesSync(srcFile, now + 10, now + 10);
+    assert.equal(isDistFresh(dir, distDir), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

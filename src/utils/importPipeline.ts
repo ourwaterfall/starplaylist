@@ -547,7 +547,6 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         signal: controller.signal,
         onProgress: (l) => {
           setStageLabel(`${partPrefix}${l}`);
-          hooks.onAlive?.();
         },
       });
       return { result: parsed as unknown as StreamResultEnvelope['result'] } as StreamResultEnvelope;

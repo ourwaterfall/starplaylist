@@ -155,7 +155,11 @@ export function loadSyncSettings(): SyncSettings {
 export function saveSyncSettings(next: SyncSettings): void {
   const clean = sanitizeSyncSettings(next);
   setDisplayHoldSettings({ maxHoldSec: clean.holdMaxSec, holdThroughEnd: clean.holdThroughEnd });
-  storage()?.setItem(KEY, JSON.stringify(clean));
+  try {
+    storage()?.setItem(KEY, JSON.stringify(clean));
+  } catch {
+    /* storage full or blocked in this frame */
+  }
   // other open panels (the import window, the sync settings) pick the change up
   try {
     if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') window.dispatchEvent(new CustomEvent(SYNC_SETTINGS_EVENT, { detail: clean }));

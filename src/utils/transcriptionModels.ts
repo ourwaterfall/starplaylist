@@ -92,6 +92,15 @@ export function parseGeminiTranscribe(json: unknown): ModelTranscript {
   const raw: Array<{ text: string; start: number | null; end: number | null }> = [];
   let text = typeof j.output_text === 'string' ? j.output_text : '';
   let language: string | undefined;
+  const pushWord = (w: Record<string, unknown>) => {
+    const token = typeof w.text === 'string' ? w.text.trim() : typeof w.word === 'string' ? w.word.trim() : '';
+    if (!token) return;
+    if (!language && typeof w.language_code === 'string') language = w.language_code;
+    if (!language && typeof w.languageCode === 'string') language = w.languageCode;
+    const start = parseOffset(w.start_offset ?? w.startOffset ?? w.start_time ?? w.startTime ?? w.start);
+    const end = parseOffset(w.end_offset ?? w.endOffset ?? w.end_time ?? w.endTime ?? w.end);
+    raw.push({ text: token, start, end });
+  };
   const steps = Array.isArray(j.steps) ? (j.steps as Array<Record<string, unknown>>) : Array.isArray(j.outputs) ? [{ content: j.outputs }] : [];
   const texts: string[] = [];
   for (const step of steps) {
@@ -100,11 +109,16 @@ export function parseGeminiTranscribe(json: unknown): ModelTranscript {
       if (typeof c.text === 'string') texts.push(c.text);
       const anns = Array.isArray(c.annotations) ? (c.annotations as Array<Record<string, unknown>>) : [];
       for (const a of anns) {
-        if (a.type !== 'word_info' || typeof a.text !== 'string' || !a.text.trim()) continue;
-        if (!language && typeof a.language_code === 'string') language = a.language_code;
-        raw.push({ text: a.text.trim(), start: parseOffset(a.start_offset), end: parseOffset(a.end_offset) });
+        if (a.type !== 'word_info' && a.type !== 'word') continue;
+        pushWord(a);
+      }
+      if (Array.isArray(c.words)) {
+        for (const w of c.words as Array<Record<string, unknown>>) pushWord(w);
       }
     }
+  }
+  if (raw.length === 0 && Array.isArray(j.words)) {
+    for (const w of j.words as Array<Record<string, unknown>>) pushWord(w);
   }
   if (!text) text = texts.join('\n').trim();
   const timed = raw.filter((w) => w.start !== null || w.end !== null);

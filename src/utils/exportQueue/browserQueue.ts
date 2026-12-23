@@ -117,12 +117,20 @@ class BrowserExportQueue {
     };
     this.manager = new ExportQueueManager(storage, (job, ctx) => this.execute(job, ctx), {
       onJobFinished: (job) => this.onJobFinished(job),
-      onPersisted: (kind) => this.bc?.postMessage({ type: 'persisted', kind }),
+      onPersisted: (kind) => this.postChannel({ type: 'persisted', kind }),
       onProgress: (id, p) => this.postProgress(id, p),
       onBusyChange: (b) => this.onBusyChange(b),
-      forward: (cmd) => this.bc?.postMessage({ type: 'cmd', cmd }),
+      forward: (cmd) => this.postChannel({ type: 'cmd', cmd }),
       log: (msg, err) => console.warn(`[export queue] ${msg}`, err ?? ''),
     });
+  }
+
+  private postChannel(msg: unknown): void {
+    try {
+      this.bc?.postMessage(msg);
+    } catch {
+      /* channel closed or restricted in this frame */
+    }
   }
 
   // ----- startup -----
@@ -154,18 +162,29 @@ class BrowserExportQueue {
     listenForOpenQueue(() => this.openPanel());
     if (notificationPermission() === 'granted') void registerQueueServiceWorker();
 
-    if (typeof BroadcastChannel !== 'undefined') {
-      this.bc = new BroadcastChannel('cadence-export-queue');
-      this.bc.onmessage = (e: MessageEvent) => {
-        const m = e.data as { type: string; kind?: 'changed' | 'added'; id?: string; p?: ProgressUpdate; cmd?: QueueCommand };
-        if (m.type === 'heartbeat' || m.type === 'progress') this.lastRunnerSignal = performance.now();
-        if (m.type === 'persisted' && m.kind) void this.manager.onRemoteChange(m.kind);
-        else if (m.type === 'progress' && m.id && m.p) this.manager.onRemoteProgress(m.id, m.p);
-        else if (m.type === 'cmd' && m.cmd && this.manager.isOwner()) this.manager.run(m.cmd);
-      };
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        this.bc = new BroadcastChannel('cadence-export-queue');
+        this.bc.onmessage = (e: MessageEvent) => {
+          const m = e.data as { type?: string; kind?: 'changed' | 'added'; id?: string; p?: ProgressUpdate; cmd?: QueueCommand } | null;
+          if (!m || typeof m !== 'object') return;
+          if (m.type === 'heartbeat' || m.type === 'progress') this.lastRunnerSignal = performance.now();
+          if (m.type === 'persisted' && m.kind) void this.manager.onRemoteChange(m.kind);
+          else if (m.type === 'progress' && m.id && m.p) this.manager.onRemoteProgress(m.id, m.p);
+          else if (m.type === 'cmd' && m.cmd && this.manager.isOwner()) this.manager.run(m.cmd);
+        };
+      }
+    } catch {
+      // Restricted iframes / privacy WebViews throw SecurityError on BroadcastChannel
+      this.bc = null;
     }
 
-    const locks = (navigator as Navigator & { locks?: LockManager }).locks;
+    let locks: LockManager | undefined;
+    try {
+      locks = (navigator as Navigator & { locks?: LockManager }).locks;
+    } catch {
+      locks = undefined;
+    }
     void this.manager.load().then(() => {
       if (locks?.request && this.bc) {
         const LOCK = 'cadence-export-queue-runner';
@@ -222,7 +241,7 @@ class BrowserExportQueue {
 
   private watchRunner() {
     if (this.manager.isOwner()) {
-      this.bc?.postMessage({ type: 'heartbeat' });
+      this.postChannel({ type: 'heartbeat' });
       return;
     }
     if (!this.stealLock || document.visibilityState !== 'visible') return;
@@ -306,7 +325,7 @@ class BrowserExportQueue {
     const now = performance.now();
     if (now - (this.progressPostAt.get(id) ?? 0) < 700 && p.phase === 'rendering') return;
     this.progressPostAt.set(id, now);
-    this.bc.postMessage({ type: 'progress', id, p });
+    this.postChannel({ type: 'progress', id, p });
   }
 
   // ----- finishing -----

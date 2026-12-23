@@ -166,11 +166,12 @@ function pollResource<T>(
   load: () => Promise<T>,
   onUpdate: (value: T) => void,
   onError?: (err: Error) => void,
-  intervalMs = 30_000
+  intervalMs = 60_000
 ): () => void {
   let stopped = false;
-  const run = () => {
+  const run = (force = false) => {
     if (stopped) return;
+    if (!force && typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     load()
       .then((val) => {
         if (!stopped) onUpdate(val);
@@ -179,10 +180,10 @@ function pollResource<T>(
         if (!stopped && onError && err instanceof Error) onError(err);
       });
   };
-  run();
-  const timer = window.setInterval(run, intervalMs);
+  run(true);
+  const timer = window.setInterval(() => run(false), intervalMs);
   const onFocus = () => {
-    if (document.visibilityState === 'visible') run();
+    if (document.visibilityState === 'visible') run(false);
   };
   document.addEventListener('visibilitychange', onFocus);
   return () => {
@@ -207,7 +208,7 @@ export function listenCloudProjects(
   onUpdate: (projects: LyricProject[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  return pollResource(() => listCloudProjects(uid), onUpdate, onError, 30_000);
+  return pollResource(() => listCloudProjects(uid), onUpdate, onError, 60_000);
 }
 
 export async function saveCloudProject(uid: string, project: LyricProject): Promise<void> {
@@ -471,7 +472,7 @@ export function listenPublicSongs(
   onUpdate: (songs: PublicSong[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  return pollResource(() => listPublicSongs(), onUpdate, onError, 30_000);
+  return pollResource(() => listPublicSongs(), onUpdate, onError, 60_000);
 }
 
 export async function publishPublicSong(

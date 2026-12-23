@@ -921,7 +921,12 @@ export default function App() {
       setPreferences(localPrefs);
       if (localPresets.length > 0) setStylePresets(localPresets);
       if (localProjects.length > 0) {
-        const savedActive = localStorage.getItem(lsActiveIdKey(nextUser.uid));
+        let savedActive: string | null = null;
+        try {
+          savedActive = localStorage.getItem(lsActiveIdKey(nextUser.uid));
+        } catch {
+          savedActive = null;
+        }
         const activeId = localProjects.find((p) => p.id === savedActive)?.id || localProjects[0].id;
         setProjects(localProjects);
         setActiveProjectId(activeId);
@@ -1077,7 +1082,12 @@ export default function App() {
         }
 
         const nextList = Array.from(merged.values()).sort((a, b) => b.updatedAt - a.updatedAt);
-        const savedActive = localStorage.getItem(lsActiveIdKey(nextUser.uid));
+        let savedActive: string | null = null;
+        try {
+          savedActive = localStorage.getItem(lsActiveIdKey(nextUser.uid));
+        } catch {
+          savedActive = null;
+        }
         const resolvedActiveId =
           nextList.find((p) => p.id === (activeProjectIdRef.current || savedActive))?.id || nextList[0].id;
         nextList.forEach((p) => {
@@ -1222,7 +1232,9 @@ export default function App() {
         // not reachable right now: keep what is shown; saves wait in the outbox
       }
     };
-    const presetTimer = window.setInterval(() => void refreshPresets(), 30_000);
+    const presetTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshPresets();
+    }, 60_000);
     const onPresetFocus = () => {
       if (document.visibilityState === 'visible') void refreshPresets();
     };
@@ -1299,6 +1311,18 @@ export default function App() {
   useEffect(() => {
     let stopped = false;
     let failures = 0;
+    let timer: number | undefined;
+    const schedule = (delayMs: number) => {
+      if (stopped) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (document.visibilityState === 'visible') {
+          void load();
+        } else {
+          schedule(60_000);
+        }
+      }, delayMs);
+    };
     const load = async () => {
       try {
         const list = await listCommunityPresets();
@@ -1306,6 +1330,7 @@ export default function App() {
         failures = 0;
         setCommunityPresets(list);
         setCommunityError(null);
+        schedule(60_000);
       } catch (err) {
         if (stopped) return;
         failures += 1;
@@ -1318,17 +1343,18 @@ export default function App() {
               : 'Could not load community presets right now. Retrying.'
           );
         }
+        const backoff = Math.min(5 * 60_000, 30_000 * Math.pow(2, Math.min(failures - 1, 4)));
+        schedule(backoff);
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), 20_000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') void load();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       stopped = true;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
@@ -2892,7 +2918,9 @@ export default function App() {
       }
     };
     void run();
-    const timer = setInterval(() => void run(), 20_000);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void run();
+    }, 45_000);
     const onOnline = () => void run();
     window.addEventListener('online', onOnline);
     return () => {
@@ -3187,6 +3215,10 @@ export default function App() {
   );
   const [apiKeyStatus, setApiKeyStatus] = useState<KeyStatus | null>(null);
   useEffect(() => {
+    if (!user?.uid) {
+      setApiKeyStatus(null);
+      return undefined;
+    }
     let alive = true;
     void fetchKeyStatus().then((k) => {
       if (alive) setApiKeyStatus(k);

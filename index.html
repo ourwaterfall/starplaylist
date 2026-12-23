@@ -18,9 +18,62 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.cdnfonts.com/css/coolvetica" rel="stylesheet" />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=JetBrains+Mono:wght@400;500;600&family=Oswald:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Syne:wght@500;600;700;800&display=swap" rel="stylesheet" />
+    <style>
+      html, body, #root { margin: 0; padding: 0; height: 100%; background: #000; color: #f2f7fc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      #cadence-boot { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; box-sizing: border-box; text-align: center; background: radial-gradient(90% 55% at 50% -12%, rgba(77,179,255,0.12), transparent 62%), #000; }
+      #cadence-boot-ring { width: 34px; height: 34px; border-radius: 999px; border: 2px solid rgba(124,200,255,0.2); border-top-color: #7cc8ff; animation: cadence-spin 0.9s linear infinite; }
+      #cadence-boot-label { margin: 0; font-size: 13px; color: #a9b7c8; letter-spacing: 0.01em; max-width: 320px; line-height: 1.45; }
+      #cadence-boot-reload { display: none; margin-top: 4px; padding: 10px 20px; border-radius: 999px; border: 0; background: #7cc8ff; color: #02111c; font-size: 13px; font-weight: 600; cursor: pointer; }
+      @keyframes cadence-spin { to { transform: rotate(360deg); } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="cadence-boot" role="status" aria-live="polite">
+        <div id="cadence-boot-ring" aria-hidden="true"></div>
+        <p id="cadence-boot-label">Loading Cadence…</p>
+        <button id="cadence-boot-reload" type="button" onclick="window.location.reload()">Reload</button>
+      </div>
+    </div>
+    <script>
+      (function () {
+        function showBootError(msg, stopSpinner) {
+          var label = document.getElementById('cadence-boot-label');
+          var btn = document.getElementById('cadence-boot-reload');
+          var ring = document.getElementById('cadence-boot-ring');
+          if (!label) return;
+          label.textContent = msg;
+          if (btn) btn.style.display = 'inline-block';
+          if (stopSpinner && ring) ring.style.display = 'none';
+        }
+        var timer = setTimeout(function () {
+          showBootError('Taking longer than expected to load.', false);
+        }, 8000);
+        window.addEventListener('error', function (ev) {
+          var label = document.getElementById('cadence-boot-label');
+          if (!label || !ev) return;
+          var target = ev.target;
+          if (target && target.tagName === 'SCRIPT' && target.src) {
+            clearTimeout(timer);
+            showBootError('Failed to load app script. Tap Reload to try again.', true);
+            return;
+          }
+          var msg = ev.message || '';
+          if (!msg || /WebSocket|ResizeObserver/i.test(msg)) return;
+          clearTimeout(timer);
+          showBootError('Could not start preview: ' + msg, true);
+        }, true);
+        window.addEventListener('unhandledrejection', function (ev) {
+          var label = document.getElementById('cadence-boot-label');
+          if (!label || !ev) return;
+          var reason = ev.reason;
+          var msg = reason && reason.message ? reason.message : String(reason || '');
+          if (!msg || /WebSocket|ResizeObserver/i.test(msg)) return;
+          clearTimeout(timer);
+          showBootError('Could not start preview: ' + msg, true);
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

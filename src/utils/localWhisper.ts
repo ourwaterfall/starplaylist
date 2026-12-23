@@ -76,11 +76,20 @@ export function transcribeLocally(params: {
         w.removeEventListener('message', onMsg);
         reject(new DOMException('Aborted', 'AbortError'));
       };
+      let lastLabel = '';
+      let lastEmitAt = 0;
       const onMsg = (e: MessageEvent) => {
         const d = e.data as { id: number; type: string; stage?: string; pct?: number; error?: string; text?: string; chunks?: [] };
         if (d.id !== id) return;
         if (d.type === 'progress') {
-          params.onProgress?.(d.stage === 'download' ? `Downloading the on-device model… ${d.pct ?? 0}%` : 'Listening on this device…');
+          const pct = Math.max(0, Math.min(100, Math.round(d.pct ?? 0)));
+          const label = d.stage === 'download' ? `Downloading the on-device model… ${pct}%` : 'Listening on this device…';
+          const now = Date.now();
+          if (label === lastLabel) return;
+          if (d.stage === 'download' && pct < 100 && now - lastEmitAt < 150) return;
+          lastLabel = label;
+          lastEmitAt = now;
+          params.onProgress?.(label);
           return;
         }
         w.removeEventListener('message', onMsg);

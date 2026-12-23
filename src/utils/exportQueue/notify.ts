@@ -15,8 +15,12 @@ export const OPEN_QUEUE_HASH = '#export-queue';
 type Perm = NotificationPermission | 'unsupported';
 
 export function notificationPermission(): Perm {
-  if (typeof Notification === 'undefined') return 'unsupported';
-  return Notification.permission;
+  try {
+    if (typeof Notification === 'undefined') return 'unsupported';
+    return Notification.permission;
+  } catch {
+    return 'unsupported';
+  }
 }
 
 /** Must be called from a tap (browsers ignore permission prompts without one). */
@@ -88,11 +92,26 @@ export function listenForOpenQueue(open: () => void): () => void {
   const onMsg = (e: MessageEvent) => {
     if ((e.data as { type?: string })?.type === OPEN_QUEUE_MESSAGE) open();
   };
-  const sw = typeof navigator !== 'undefined' && 'serviceWorker' in navigator ? navigator.serviceWorker : null;
-  sw?.addEventListener('message', onMsg);
-  if (location.hash === OPEN_QUEUE_HASH) {
-    open();
-    history.replaceState(null, '', location.href.split('#')[0]);
+  let sw: ServiceWorkerContainer | null = null;
+  try {
+    sw = typeof navigator !== 'undefined' && 'serviceWorker' in navigator ? navigator.serviceWorker : null;
+    sw?.addEventListener('message', onMsg);
+  } catch {
+    sw = null;
   }
-  return () => sw?.removeEventListener('message', onMsg);
+  try {
+    if (location.hash === OPEN_QUEUE_HASH) {
+      open();
+      history.replaceState(null, '', location.href.split('#')[0]);
+    }
+  } catch {
+    /* restricted history/location in iframe */
+  }
+  return () => {
+    try {
+      sw?.removeEventListener('message', onMsg);
+    } catch {
+      /* ignore */
+    }
+  };
 }

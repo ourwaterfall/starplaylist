@@ -515,10 +515,16 @@ export class BatchQueue {
     }
   }
 
+  private notifying = false;
+  private pendingNotify = false;
+
   private update(id: string, patch: Partial<BatchItem>): void {
+    const keys = Object.keys(patch) as Array<keyof BatchItem>;
+    if (keys.length === 0) return;
     let changed = false;
     this.items = this.items.map((i) => {
       if (i.id !== id) return i;
+      if (!keys.some((k) => !Object.is(i[k], patch[k]))) return i;
       changed = true;
       return { ...i, ...patch };
     });
@@ -536,7 +542,22 @@ export class BatchQueue {
     } catch {
       /* storage full: the queue still works for this session */
     }
-    for (const fn of this.listeners) fn(this.snapshot);
+    if (this.notifying) {
+      this.pendingNotify = true;
+      return;
+    }
+    this.notifying = true;
+    try {
+      for (const fn of this.listeners) fn(this.snapshot);
+    } finally {
+      this.notifying = false;
+      if (this.pendingNotify) {
+        this.pendingNotify = false;
+        queueMicrotask(() => {
+          for (const fn of this.listeners) fn(this.snapshot);
+        });
+      }
+    }
   }
 }
 

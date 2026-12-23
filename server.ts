@@ -23,6 +23,7 @@ import { createPool } from './src/server/presetDb.ts';
 import { createPresetRoutes } from './src/server/presetRoutes.ts';
 import { createProjectRoutes } from './src/server/projectRoutes.ts';
 import { createExportFileRoutes } from './src/server/exportFiles.ts';
+import { isDistFresh, mountGzipStaticDist } from './src/server/staticServe.ts';
 import { mergeWindowTimes, planLineWindows, validateWindowAnswer, type WindowLine } from './src/utils/lineWindowRefine.ts';
 import {
   buildLyricsSyncSnippet,
@@ -3898,21 +3899,17 @@ app.use((err: unknown, req: express.Request, res: express.Response, _next: expre
 });
 
 async function start() {
-  if (!isProd) {
+  const distPath = path.resolve(__dirname, 'dist');
+  const useDist = isProd ? fs.existsSync(distPath) : isDistFresh(__dirname, distPath);
+  if (useDist) {
+    mountGzipStaticDist(app, distPath);
+  } else {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
-    const distPath = path.resolve(__dirname, 'dist');
-    if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath));
-      app.get('*', (_req, res) => {
-        res.sendFile(path.join(distPath, 'index.html'));
-      });
-    }
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {
