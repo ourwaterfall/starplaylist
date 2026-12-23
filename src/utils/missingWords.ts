@@ -162,14 +162,20 @@ export function listenWindows(durationSec: number, win = 40, overlap = 3): Array
  * two or more answered). Returns the heard words to add, on the song's timeline.
  */
 export function wordsToAdd(existing: ReadonlyArray<ExistingLine>, heard: ReadonlyArray<FillWord>, supported: (w: FillWord) => number, modelsAnswered: number): FillWord[] {
-  const have = existing.flatMap((l) => l.words || []).slice().sort((a, b) => a.start - b.start);
   const h = heard.slice().sort((a, b) => a.start - b.start);
   if (!h.length) return [];
+  // only lyric words near the heard ones take part (a chorus sung again at the end must not be
+  // matched onto the same words earlier in the song)
+  const lo = h[0].start - 3;
+  const hi = h[h.length - 1].end + 3;
+  const have = existing.flatMap((l) => l.words || []).filter((w) => w.start >= lo && w.start <= hi).sort((a, b) => a.start - b.start);
   if (!have.length) return h.filter((w) => supported(w) >= 1);
   const ops = alignWordOps(h.map((w) => w.text), have.map((w) => w.text));
   const out: FillWord[] = [];
   for (const op of ops) {
-    if (op.kind !== 'extra') continue;
+    // a "match" more than 3 s away is the same word sung another time
+    const far = op.kind === 'same' && Math.abs(h[op.h].start - have[op.o].start) > 3;
+    if (op.kind !== 'extra' && !far) continue;
     const w = h[op.h];
     // a matching lyric word close in time: already there
     if (have.some((x) => Math.abs(x.start - w.start) <= 0.6 && tokenMatch(x.text, w.text) >= 0.7)) continue;
@@ -266,3 +272,33 @@ export function insertWords<T extends ExistingLine>(existing: ReadonlyArray<T>, 
 }
 
 export const heardWordsOf = (ls: ReadonlyArray<FillLine>): FillWord[] => dropHallucinatedWords(flatWords(ls.filter((l) => !isHallucinationText(String(l.text || '')))));
+
+/**
+ * Where the lyrics stop or break off while the audio goes on (2026-12-23, the user: "it's doing
+ * half the lyrics then ... no lyrics after, it's still uncompleted"): the stretch after the last
+ * word to the end of the audio, and holes of 3.5 s or more between words (a held word counts for
+ * at most 1.2 s). With vocal phrases from the audio analysis a range needs 1 s of singing in it;
+ * without them every range is checked (a lyric clip is singing nearly all the way).
+ */
+export function unfinishedRanges(lines: ReadonlyArray<ExistingLine>, durationSec: number, vocalPhrases?: ReadonlyArray<Span>): Span[] {
+  const dur = Math.max(0, durationSec);
+  const ws = lines.flatMap((l) => (l.words?.length ? l.words : [{ text: l.text, start: l.start, end: l.end }])).filter((w) => Number.isFinite(w.start)).sort((a, b) => a.start - b.start);
+  const out: Span[] = [];
+  if (!ws.length) return dur > 1 ? [{ start: 0, end: dur }] : [];
+  let reach = 0;
+  const holes: Span[] = [];
+  if (ws[0].start > 4) holes.push({ start: 0, end: ws[0].start });
+  for (const w of ws) {
+    if (w.start - reach >= 3.5 && reach > 0) holes.push({ start: reach, end: w.start });
+    reach = Math.max(reach, w.start + Math.min(Math.max(0.1, w.end - w.start), 1.2));
+  }
+  if (dur - reach >= 2.5) holes.push({ start: reach, end: dur });
+  const sung = (r: Span) => {
+    if (!vocalPhrases?.length) return true;
+    let v = 0;
+    for (const p of vocalPhrases) v += Math.max(0, Math.min(p.end, r.end) - Math.max(p.start, r.start));
+    return v >= 1;
+  };
+  for (const h of holes) if (sung(h)) out.push({ start: Math.max(0, h.start - 2), end: Math.min(dur, h.end + (h.end < dur ? 2 : 0)) });
+  return out;
+}

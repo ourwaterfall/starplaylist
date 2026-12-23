@@ -112,3 +112,32 @@ test('listenWindows: long audio in overlapping ~40 s parts, each second kept onc
   assert.equal(w[w.length - 1].keepTo, 185);
   for (let i = 1; i < w.length; i++) assert.ok(Math.abs(w[i].keepFrom - w[i - 1].keepTo) < 1e-9);
 });
+
+test('finish to the end: lyrics that stop half-way get the rest, a repeated chorus included', async () => {
+  const { unfinishedRanges } = await import('./missingWords');
+  const { finishLyricsToEnd } = await import('./missingWordsClient');
+  const lines = [line('a', 'nobody knows what i see', 0), line('b', 'everyone thinks im crazy', 2.5)];
+  // audio is 12 s; lyrics stop at ~4 s
+  const ranges = unfinishedRanges(lines, 12, undefined);
+  assert.equal(ranges.length, 1);
+  assert.ok(ranges[0].start < 4.5 && ranges[0].end === 12, JSON.stringify(ranges));
+  const tail = [...sing('nobody knows what i see', 5), ...sing('nobody knows im waiting', 8)];
+  let posts = 0;
+  const fetchImpl = (async () => {
+    posts++;
+    // the first ask gets nothing; asked again it answers
+    if (posts === 1) return new Response(JSON.stringify({ results: [], skipped: [{ source: 'gemini-agent', reason: 'busy' }] }));
+    return new Response(JSON.stringify({ results: [{ source: 'groq-whisper', lines: [{ text: 'x', start: 0, end: 9, words: tail.map((w) => ({ ...w, start: w.start - ranges[0].start, end: w.end - ranges[0].start })) }] }] }));
+  }) as unknown as typeof fetch;
+  const r = await finishLyricsToEnd({ lines, audioBuffer: {} as AudioBuffer, durationSec: 12, vocalPhrases: undefined, fetchImpl, encode: async () => new Blob([new Uint8Array(4)]), local: null });
+  assert.equal(posts, 2);
+  assert.equal(r!.wordsAdded, 9, JSON.stringify(r!.lines.map((l) => l.text)));
+  assert.ok(r!.lines[r!.lines.length - 1].end > 9);
+});
+
+test('finish to the end: nothing to do when the lyrics already reach the end or the rest has no singing', async () => {
+  const { unfinishedRanges } = await import('./missingWords');
+  const lines = [line('a', 'nobody knows what i see', 0)];
+  assert.equal(unfinishedRanges(lines, 3, undefined).length, 0);
+  assert.equal(unfinishedRanges(lines, 12, [{ start: 0, end: 2 }]).length, 0);
+});

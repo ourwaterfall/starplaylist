@@ -6,7 +6,7 @@
 import { encodeAudioSliceToWav } from './audioExtract';
 import { localWhisperSupported, transcribeLocally } from './localWhisper';
 import type { Span } from './lyricCoverage';
-import { findMissingSpans, heardWordsOf, insertWords, listenWindows, mergeFilledLines, pickBestFill, wordsToAdd, type ExistingLine, type FillLine, type FillWord } from './missingWords';
+import { findMissingSpans, heardWordsOf, unfinishedRanges, insertWords, listenWindows, mergeFilledLines, pickBestFill, wordsToAdd, type ExistingLine, type FillLine, type FillWord } from './missingWords';
 import { tokenMatch } from './lyricReconcile';
 import { providerAuthHeaders } from './providerClient';
 import { runPool } from './runPool';
@@ -35,6 +35,10 @@ export interface AddMissingRun<T extends ExistingLine> {
   mode?: 'full' | 'gaps';
   /** Windows heard at once (default 2). */
   parallel?: number;
+  /** Full listen only over these ranges of the audio (default: all of it). */
+  ranges?: ReadonlyArray<Span>;
+  /** Asks again when a part got no answer (default 0). */
+  retries?: number;
   /** test seam */
   fetchImpl?: typeof fetch;
   encode?: (buf: AudioBuffer, from: number, to: number) => Promise<Blob>;
@@ -58,7 +62,9 @@ export async function runAddMissingWords<T extends ExistingLine>(run: AddMissing
 /** Full listen (see AddMissingRun.mode). */
 async function runFullListen<T extends ExistingLine>(run: AddMissingRun<T>): Promise<AddMissingOutcome<T>> {
   const stage = (l: string, p: number) => run.onStage?.(l, p);
-  const windows = listenWindows(run.durationSec);
+  const windows = (run.ranges?.length ? run.ranges : [{ start: 0, end: run.durationSec }]).flatMap((r) =>
+    listenWindows(Math.max(0, r.end - r.start)).map((w) => ({ start: w.start + r.start, end: w.end + r.start, keepFrom: w.keepFrom + r.start, keepTo: w.keepTo + r.start }))
+  );
   if (!windows.length || run.durationSec < 0.5) return { lines: run.lines, spans: 0, wordsAdded: 0, linesAdded: 0, models: [], skipped: [] };
   const doFetch = run.fetchImpl ?? ((u: RequestInfo | URL, i?: RequestInit) => fetch(u, i));
   const encode = run.encode ?? ((b: AudioBuffer, f: number, t: number) => encodeAudioSliceToWav(b, f, t, 16000));
@@ -75,6 +81,8 @@ async function runFullListen<T extends ExistingLine>(run: AddMissingRun<T>): Pro
           .map((w) => ({ text: w.text, start: w.start + win.start, end: w.end + win.start }))
           .filter((w) => w.start >= win.keepFrom && w.start < win.keepTo && w.start < run.durationSec);
       let answers: Array<{ source: string; words: FillWord[] }> = [];
+      for (let attempt = 0; attempt <= (run.retries ?? 0) && !answers.length; attempt++) {
+      if (attempt) stage(`Asking again for ${win.start.toFixed(0)}-${win.end.toFixed(0)} s…`, 0.5);
       try {
         const form = new FormData();
         form.append('audio', await encode(run.audioBuffer, win.start, win.end), 'part.wav');
@@ -97,6 +105,7 @@ async function runFullListen<T extends ExistingLine>(run: AddMissingRun<T>): Pro
       } catch (err) {
         if (run.signal?.aborted) throw err;
         skipped.add(`server: ${err instanceof Error ? err.message.slice(0, 120) : 'failed'}`);
+      }
       }
       if (!answers.length && local) {
         try {
@@ -207,4 +216,17 @@ async function runGaps<T extends ExistingLine>(run: AddMissingRun<T>): Promise<A
   stage('Adding the words…', 0.94);
   const merged = mergeFilledLines(run.lines, all, run.durationSec);
   return { lines: merged.lines, spans: spans.length, wordsAdded: merged.wordsAdded, linesAdded: merged.linesAdded, models: Array.from(used), skipped: Array.from(skipped) };
+}
+
+/**
+ * Finish the lyrics to the end (2026-12-23): when the lyrics stop part-way (or break off for a
+ * while) and the audio goes on, every model and the lyric agent hear just those parts (asked twice
+ * when one gets no answer) and the words sung there are added with their times. Nothing to finish:
+ * null.
+ */
+export async function finishLyricsToEnd<T extends ExistingLine>(run: Omit<AddMissingRun<T>, 'mode' | 'ranges'>): Promise<AddMissingOutcome<T> | null> {
+  const ranges = unfinishedRanges(run.lines, run.durationSec, run.vocalPhrases);
+  if (!ranges.length) return null;
+  run.onStage?.(`The lyrics stop before the audio ends: listening to ${ranges.length === 1 ? 'that part' : `${ranges.length} parts`} again…`, 0.05);
+  return runFullListen({ ...run, ranges, retries: run.retries ?? 1 });
 }

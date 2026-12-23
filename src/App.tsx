@@ -139,7 +139,7 @@ import { decodeForAnalysis, type LrclibPayload } from './utils/syncPipeline';
 import { finalizeSyncV3, finalizeWithOfficialLyrics } from './utils/syncEngineV3';
 import { analyzeVocalOnsets, applyRevealLead, type VocalAnalysis } from './utils/audioRefine';
 import { runDeepSync, runDeepSyncUltra } from './utils/deepSyncClient';
-import { runAddMissingWords } from './utils/missingWordsClient';
+import { finishLyricsToEnd, runAddMissingWords } from './utils/missingWordsClient';
 import { grewPastHeard, sungPartOfLyrics } from './utils/sungSection';
 import { mergeWithLockedLines } from './utils/lyricLocks';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
@@ -183,6 +183,62 @@ loadSyncSettings();
 
 const LEGACY_LS_PROJECTS_KEY = 'cadence_projects_v2';
 const LEGACY_LS_PREFS_KEY = 'cadence_preferences_v2';
+/** The verified song's whole official lyrics (LRCLIB), or '' (5 s at most). */
+async function fetchKnownOfficial(projectId: string): Promise<string> {
+  const known = loadSongMatch(projectId);
+  if (!known?.lrclibId || !(known.confirmed || known.confidence === 'likely')) return '';
+  try {
+    const ctrl = new AbortController();
+    const t = window.setTimeout(() => ctrl.abort(), 5000);
+    const r = await fetch(`https://lrclib.net/api/get/${known.lrclibId}`, { signal: ctrl.signal });
+    window.clearTimeout(t);
+    const j = (await r.json().catch(() => null)) as { plainLyrics?: string | null } | null;
+    return String(j?.plainLyrics || '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Finish to the end (2026-12-23): after any sync, when the lyrics stop part-way while the audio
+ * goes on, the unfinished parts are heard again by every model and the words are added. Returns
+ * the lines (unchanged when nothing was missing or nothing answered) and how many words it added.
+ */
+async function completeLyricsToEnd(
+  projectId: string,
+  lines: LyricLine[],
+  audio: { audioBuffer?: AudioBuffer; energyHints?: string },
+  durationSec: number,
+  meta: { title?: string; artist?: string; fileName?: string; language?: string },
+  onStage?: (label: string) => void
+): Promise<{ lines: LyricLine[]; wordsAdded: number }> {
+  if (!audio.audioBuffer || !lines.length) return { lines, wordsAdded: 0 };
+  let vocalPhrases: Array<{ start: number; end: number }> | undefined;
+  try {
+    vocalPhrases = (JSON.parse(audio.energyHints || '{}') as { vocalPhrases?: Array<{ start: number; end: number }> }).vocalPhrases;
+  } catch {
+    vocalPhrases = undefined;
+  }
+  try {
+    const out = await finishLyricsToEnd({
+      lines,
+      audioBuffer: audio.audioBuffer,
+      durationSec,
+      vocalPhrases,
+      officialLyrics: (await fetchKnownOfficial(projectId)) || undefined,
+      title: meta.title,
+      artist: meta.artist,
+      fileName: meta.fileName,
+      language: meta.language,
+      onStage: (l) => onStage?.(l),
+    });
+    if (!out || !out.wordsAdded) return { lines, wordsAdded: 0 };
+    return { lines: normalizeLyricLines(out.lines as LyricLine[], durationSec), wordsAdded: out.wordsAdded };
+  } catch {
+    return { lines, wordsAdded: 0 };
+  }
+}
+
 const lsProjectsKey = (uid: string) => `cadence_projects_v3_${uid}`;
 const lsActiveIdKey = (uid: string) => `cadence_active_project_v3_${uid}`;
 const lsPrefsKey = (uid: string) => `cadence_preferences_v3_${uid}`;
@@ -3459,6 +3515,11 @@ export default function App() {
         }
         const correctedLines = withOfficial.correctedLines || finalized.report.reconcile?.wordsRespelled || 0;
         if (finalized.lines.length === 0) throw new Error('The AI returned no usable lyric timing.');
+        // finish to the end: lyrics that stop part-way get the rest from every model (2026-12-23)
+        {
+          const done = await completeLyricsToEnd(projectId, finalized.lines as LyricLine[], audio, effectiveDur, { title: songTitle, artist: songArtist, fileName: activeProject.sourceFileName, language: activeProject.language }, (l) => setSongAgentStage(l));
+          if (done.wordsAdded) finalized.lines = done.lines;
+        }
 
         pushHistory();
         clearedProjectIdsRef.current.delete(projectId);
@@ -3910,7 +3971,12 @@ export default function App() {
           durationSec: effectiveDur,
           scopeIds: scopeLineId ? [scopeLineId] : null,
         });
-        const nextLyrics = normalizeLyricLines(merged.lines, effectiveDur);
+        let nextLyrics = normalizeLyricLines(merged.lines, effectiveDur);
+        // finish to the end: lyrics that stop part-way get the rest from every model
+        if (!scopeLineId) {
+          const done = await completeLyricsToEnd(projectId, nextLyrics, audio, effectiveDur, { title: known?.title || activeProject.title, artist: known?.artist || activeProject.artist, fileName: activeProject.sourceFileName, language: activeProject.language }, (l) => setAiResyncStage(l));
+          nextLyrics = done.lines;
+        }
         pushHistory(before);
         clearedProjectIdsRef.current.delete(projectId);
         updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: nextLyrics } : p));
@@ -4007,7 +4073,9 @@ export default function App() {
       const led = syncPrefs.revealLeadMs ? applyRevealLead(finalLines, syncPrefs.revealLeadMs, effectiveDur) : finalLines;
       // locked lines stay exactly as they were (the reveal lead must not move them either)
       const kept = led.length === before.length ? led.map((l, i) => (before[i]?.locked ? before[i] : l)) : led;
-      const nextLyrics = normalizeLyricLines(kept, effectiveDur);
+      
+      const done = await completeLyricsToEnd(projectId, normalizeLyricLines(kept, effectiveDur), audio, effectiveDur, { title: known?.title || activeProject.title, artist: known?.artist || activeProject.artist, fileName: activeProject.sourceFileName, language: activeProject.language }, (l) => setImproveStage(l));
+      const nextLyrics = done.lines;
       pushHistory(before);
       clearedProjectIdsRef.current.delete(projectId);
       updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: nextLyrics } : p));
@@ -4077,7 +4145,15 @@ export default function App() {
           setMissingProgress((cur) => Math.max(cur, p));
         },
       });
-      if (!outcome.models.length) {
+      // then the parts where the lyrics still stop before the audio does are heard again (asked twice)
+      {
+        const done = await completeLyricsToEnd(projectId, normalizeLyricLines(outcome.lines as LyricLine[], effectiveDur), audio, effectiveDur, { title: known?.confirmed ? known.title : activeProject.title, artist: known?.confirmed ? known.artist : activeProject.artist, fileName: activeProject.sourceFileName, language: activeProject.language }, (l) => setMissingStage(l));
+        if (done.wordsAdded) {
+          outcome.lines = done.lines;
+          outcome.wordsAdded += done.wordsAdded;
+        }
+      }
+      if (!outcome.models.length && !outcome.wordsAdded) {
         throw new Error(`No model could listen right now${outcome.skipped.length ? ` (${outcome.skipped.slice(0, 3).join('; ')})` : ''}. Your lyrics were not changed.`);
       }
       if (!outcome.wordsAdded) {

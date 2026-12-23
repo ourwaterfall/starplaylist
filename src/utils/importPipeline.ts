@@ -36,7 +36,7 @@ import { identifySong, providerMatchFields, saveSongMatch, type IdentifiedSong, 
 import { type LrclibPayload } from './syncPipeline';
 import { finalizeWithOfficialLyrics } from './syncEngineV3';
 import { runDeepSync, runDeepSyncUltra } from './deepSyncClient';
-import { runAddMissingWords } from './missingWordsClient';
+import { finishLyricsToEnd, runAddMissingWords } from './missingWordsClient';
 import { countWords, grewPastHeard, sungPartOfLyrics } from './sungSection';
 import { analyzeVocalOnsets, applyRevealLead, mixToMono } from './audioRefine';
 import { loadSyncSettings, setAppliedRevealLead, type SyncEffort } from './syncSettings';
@@ -892,6 +892,41 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     } catch (err) {
       if (controller.signal.aborted) throw err;
       console.warn('Add missing words skipped:', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // Finish to the end (2026-12-23, every effort): lyrics that stop part-way while the audio goes
+  // on get the rest heard again by every model and the lyric agent (each part asked twice), with
+  // the song's WHOLE official lyrics as the vocabulary (the sung-part cut can end too early).
+  if (cleanedLines.length && !controller.signal.aborted) {
+    try {
+      const fin = await withTimeout(
+        finishLyricsToEnd({
+          lines: cleanedLines,
+          audioBuffer: extracted.audioBuffer,
+          durationSec: extracted.durationSec,
+          vocalPhrases: extracted.energyHints?.vocalPhrases,
+          fileName: selectedFile.name,
+          title: agentTitle,
+          artist: agentArtist,
+          officialLyrics: verifiedFull || undefined,
+          language: languageHint.trim() || undefined,
+          signal: controller.signal,
+          onStage: (label) => {
+            setStageLabel(`Finishing the lyrics: ${label.charAt(0).toLowerCase()}${label.slice(1)}`);
+            hooks.onAlive?.();
+          },
+        }),
+        STEP_LIMITS.fillMissingMs,
+        'Finish the lyrics'
+      );
+      if (fin?.wordsAdded) {
+        console.info(`Finished the lyrics: ${fin.wordsAdded} word(s) added after they stopped.`);
+        cleanedLines = normalizeLyricLines(fin.lines as typeof cleanedLines, extracted.durationSec);
+      }
+    } catch (err) {
+      if (controller.signal.aborted) throw err;
+      console.warn('Finish the lyrics skipped:', err instanceof Error ? err.message : String(err));
     }
   }
 
