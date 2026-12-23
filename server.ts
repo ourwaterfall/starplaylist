@@ -408,6 +408,12 @@ function getReadableApiError(err: unknown): { status: number; message: string } 
       message: 'Gemini API rate limit or quota reached. Please wait a moment and try again, or check your billing tier in Settings > Secrets.',
     };
   }
+  if (/timed? ?out|timeout|DEADLINE_EXCEEDED|aborted|ETIMEDOUT|ECONNRESET/i.test(raw)) {
+    return {
+      status: 504,
+      message: 'The transcription service timed out waiting for the AI model. Please try again.',
+    };
+  }
   return {
     status: 500,
     message: raw.length > 260 ? `${raw.slice(0, 260)}...` : raw || 'Failed to transcribe audio.',
@@ -1019,13 +1025,18 @@ async function runWithRetry<T>(fn: () => Promise<T>, attempts = 2): Promise<T> {
     } catch (err) {
       lastError = err;
       const msg = err instanceof Error ? err.message : '';
-      const retryable = /503|500|502|504|429|timeout|timed? ?out|temporar|overloaded/i.test(msg);
+      // Never retry quota/429 or timeouts on the same model — advance straight to the next model
+      const isQuota = /\b429\b|RESOURCE_EXHAUSTED|quota|rate limit/i.test(msg);
+      const isTimeout = /timed? ?out|timeout|DEADLINE_EXCEEDED|aborted|ETIMEDOUT/i.test(msg);
+      const retryable = !isQuota && !isTimeout && /503|500|502|504|temporar|overloaded/i.test(msg);
       if (!retryable || i === attempts - 1) throw err;
       await new Promise((resolve) => setTimeout(resolve, 600 * (i + 1)));
     }
   }
   throw lastError;
 }
+
+let streamAlignLastResortCooldownUntil = 0;
 
 interface SearchSource {
   url: string;
@@ -1713,7 +1724,7 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     });
 
     const alignmentInteraction = await retryWithFallback(HELIUM_MODELS, 'Lyrics alignment', (model) =>
-      withSamplingFallback('high', (generation_config) =>
+      withSamplingFallback(isLastResortModel(model) ? 'low' : 'medium', (generation_config) =>
         ai.interactions.create({
           model,
           system_instruction:
@@ -1778,7 +1789,8 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     });
   } catch (err) {
     const { status, message } = getReadableApiError(err);
-    console.error('Transcribe API error:', message);
+    if (status === 429 || status === 504) console.info('Transcribe API fallback/limit:', status, message);
+    else console.error('Transcribe API error:', message);
     res.status(status).json({ error: message });
   }
 });
@@ -2262,40 +2274,52 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       videoReferenceUsed,
     });
 
-    const alignStream = await retryWithFallback(HELIUM_MODELS, 'Stream alignment', (model) =>
-      withSamplingFallback('high', (generation_config) =>
-        runTimedOrThrow(
-          ai.interactions.create({
-            model,
-            system_instruction:
-              'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
-              'Your word-level timestamps are famous for zero drift and exact syllable onset synchronization against the raw audio waveform and vocal-band phrase markers. ' +
-              'Always respond with valid JSON conforming strictly to the provided schema.',
-            input: [
-              {
-                type: 'audio',
-                data: base64Audio,
-                mime_type: mimeType,
-              },
-              {
+    const alignStream = await retryWithFallback(HELIUM_MODELS, 'Stream alignment', async (model) => {
+      const lastResort = isLastResortModel(model);
+      if (lastResort && Date.now() < streamAlignLastResortCooldownUntil) {
+        throw new Error(`Stream alignment (${model}) timed out recently — cooling down`);
+      }
+      try {
+        return await withSamplingFallback(lastResort ? 'low' : 'medium', (generation_config) =>
+          runTimedOrThrow(
+            ai.interactions.create({
+              model,
+              system_instruction:
+                'You are an elite mastering engineer and broadcast LRC/TTML karaoke timing specialist. ' +
+                'Your word-level timestamps are famous for zero drift and exact syllable onset synchronization against the raw audio waveform and vocal-band phrase markers. ' +
+                'Always respond with valid JSON conforming strictly to the provided schema.',
+              input: [
+                {
+                  type: 'audio',
+                  data: base64Audio,
+                  mime_type: mimeType,
+                },
+                {
+                  type: 'text',
+                  text: alignPromptLines.join('\n'),
+                },
+              ],
+              generation_config: generationConfigFor(model, generation_config),
+              response_format: {
                 type: 'text',
-                text: alignPromptLines.join('\n'),
+                mime_type: 'application/json',
+                schema: LYRICS_ALIGNMENT_SCHEMA,
               },
-            ],
-            generation_config: generationConfigFor(model, generation_config),
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: LYRICS_ALIGNMENT_SCHEMA,
-            },
-            stream: true,
-            store: false,
-          }),
-          24_000,
-          `Stream alignment (${model})`
-        )
-      )
-    );
+              stream: true,
+              store: false,
+            }),
+            lastResort ? 40_000 : 35_000,
+            `Stream alignment (${model})`
+          )
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (lastResort && /timed? ?out|timeout|DEADLINE_EXCEEDED|aborted|ETIMEDOUT/i.test(msg)) {
+          streamAlignLastResortCooldownUntil = Date.now() + 2 * 60_000;
+        }
+        throw err;
+      }
+    });
 
     const outputParts: string[] = [];
     let streamedChars = 0;
@@ -2460,8 +2484,9 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     });
     res.end();
   } catch (err) {
-    const { message } = getReadableApiError(err);
-    console.error('Transcribe stream API error:', message);
+    const { status, message } = getReadableApiError(err);
+    if (status === 429 || status === 504) console.info('Transcribe stream fallback/limit:', status, message);
+    else console.error('Transcribe stream API error:', message);
     sendEvent('error', { error: message });
     if (!res.writableEnded) res.end();
   } finally {
@@ -2521,33 +2546,41 @@ async function geminiIdentifySong(params: {
   fileName: string;
 }): Promise<{ title: string; artist: string; confidence: number; tempo: string; heardLyrics: string } | null> {
   try {
-    const interaction = await withModelFallback(HELIUM_MODELS, (model) =>
-      runTimedOrThrow(
-        ai.interactions.create({
-          model,
-          input: [
-            { type: 'audio', data: params.base64Audio, mime_type: params.mimeType },
-            {
-              type: 'text',
-              text: [
-                'Identify the song in this audio. It may be a sped-up, nightcore, slowed or pitched edit of a released song, or a short clip from the middle of it.',
-                'Name the ORIGINAL song and its original artist. Do not invent: if you do not recognise it, return empty title and artist with low confidence.',
-                params.titleHint ? `The user says the title is: "${params.titleHint}".` : '',
-                params.artistHint ? `The user says the artist is: "${params.artistHint}".` : '',
-                params.fileName ? `File name: "${params.fileName}".` : '',
-                'Also write down the first sung lines you hear, verbatim.',
-              ]
-                .filter(Boolean)
-                .join('\n'),
-            },
-          ],
-          generation_config: generationConfigFor(model, { thinking_level: 'low' }),
-          response_format: { type: 'text', mime_type: 'application/json', schema: SONG_ID_SCHEMA },
-          store: false,
-        } as never),
-        12_000,
-        `Song identify (${model})`
-      ), 'Song identify');
+    // Fast optional audio hint: stick to primary + lite models (skip slow gemini-3.8-flash here)
+    const interaction = await withModelFallback(
+      usualModels(HELIUM_MODELS),
+      (model) =>
+        runTimedOrThrow(
+          ai.interactions.create({
+            model,
+            input: [
+              { type: 'audio', data: params.base64Audio, mime_type: params.mimeType },
+              {
+                type: 'text',
+                text: [
+                  'Identify the song in this audio. It may be a sped-up, nightcore, slowed or pitched edit of a released song, or a short clip from the middle of it.',
+                  'Name the ORIGINAL song and its original artist. Do not invent: if you do not recognise it, return empty title and artist with low confidence.',
+                  params.titleHint ? `The user says the title is: "${params.titleHint}".` : '',
+                  params.artistHint ? `The user says the artist is: "${params.artistHint}".` : '',
+                  params.fileName ? `File name: "${params.fileName}".` : '',
+                  'Also write down the first sung lines you hear, verbatim.',
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
+              },
+            ],
+            generation_config: generationConfigFor(model, { thinking_level: 'low' }),
+            response_format: { type: 'text', mime_type: 'application/json', schema: SONG_ID_SCHEMA },
+            store: false,
+          } as never),
+          16_000,
+          `Song identify (${model})`
+        ),
+      'Song identify',
+      (msg) => {
+        if (!/\b429\b|RESOURCE_EXHAUSTED|quota|timed? ?out/i.test(msg)) console.warn(msg);
+      }
+    );
     const raw = (interaction as { output_text?: string }).output_text;
     if (!raw) return null;
     const j = JSON.parse(sanitizeJsonString(raw)) as Record<string, unknown>;
@@ -2559,7 +2592,10 @@ async function geminiIdentifySong(params: {
       heardLyrics: String(j.heardLyrics || '').trim().slice(0, 4000),
     };
   } catch (err) {
-    console.warn('Song identify (audio) failed:', err instanceof Error ? err.message : String(err));
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/\b429\b|RESOURCE_EXHAUSTED|quota|timed? ?out/i.test(msg)) {
+      console.warn('Song identify (audio) failed:', msg);
+    }
     return null;
   }
 }
