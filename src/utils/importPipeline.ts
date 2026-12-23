@@ -35,7 +35,7 @@ import { classifyMediaFile, geminiAudioMime } from './uploadMedia';
 import { identifySong, providerMatchFields, saveSongMatch, type IdentifiedSong, type SongMatchInfo } from './songAgentClient';
 import { type LrclibPayload } from './syncPipeline';
 import { finalizeWithOfficialLyrics } from './syncEngineV3';
-import { runDeepSync } from './deepSyncClient';
+import { runDeepSync, runDeepSyncUltra } from './deepSyncClient';
 import { analyzeVocalOnsets, applyRevealLead, mixToMono } from './audioRefine';
 import { loadSyncSettings, setAppliedRevealLead, type SyncEffort } from './syncSettings';
 import { describeVerification } from './songVerify';
@@ -770,7 +770,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       const deepRun = childController(controller.signal);
       const ultraDeep = syncEffort === 'max';
       const deepAudio = extracted.extractedWavBlob.size <= MAX_TRANSCRIBE_CHUNK_BYTES ? extracted.extractedWavBlob : await encodeAudioSliceToWav(extracted.audioBuffer, 0, extracted.durationSec, Math.max(8000, Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, extracted.durationSec * 2)))));
-      let deep = await withTimeout(runDeepSync({
+      const deepArgs = {
         audio: deepAudio,
         audioBuffer: extracted.audioBuffer,
         durationSec: extracted.durationSec,
@@ -781,38 +781,18 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         lrclib: agentLrclib || streamLrclib || null,
         referenceText: verifiedText || null,
         lines: finalized.lines,
-        // Ultra Max: the close-up pass on every line too
-        skipCloseUp: !ultraDeep,
         signal: deepRun.ctrl.signal,
-        onStage: (label) => setStageLabel(`${ultraDeep ? 'Ultra Max round 1' : 'Deep sync'}: ${label.charAt(0).toLowerCase()}${label.slice(1)}`),
-      }), STEP_LIMITS.deepSyncMs * (ultraDeep ? 2 : 1), 'Deep sync', () => deepRun.ctrl.abort()).finally(ultraDeep ? () => undefined : deepRun.done);
-      // Ultra Max round 2: every model listens again to the round-1 result; kept only when it keeps
-      // the words (the deep sync's own guard) - a failed round 2 keeps round 1.
-      if (ultraDeep && deep.changed && deep.lines.length && !controller.signal.aborted) {
-        try {
-          const round2 = await withTimeout(runDeepSync({
-            audio: deepAudio,
-            audioBuffer: extracted.audioBuffer,
-            durationSec: extracted.durationSec,
-            fileName: selectedFile.name,
-            title: effectiveTitleHint || agentTitle || '',
-            artist: effectiveArtistHint || agentArtist || '',
-            lrclibId: agentLrclib?.id,
-            lrclib: agentLrclib || streamLrclib || null,
-            referenceText: verifiedText || null,
-            lines: deep.lines as typeof finalized.lines,
-            skipCloseUp: false,
-            signal: deepRun.ctrl.signal,
-            onStage: (label) => setStageLabel(`Ultra Max round 2: ${label.charAt(0).toLowerCase()}${label.slice(1)}`),
-          }), STEP_LIMITS.deepSyncMs * 2, 'Ultra Max round 2', () => deepRun.ctrl.abort());
-          const words = (ls: ReadonlyArray<{ words?: unknown[]; text?: string }>) => ls.reduce((n, l) => n + (Array.isArray(l.words) ? l.words.length : 0), 0);
-          if (round2.changed && round2.lines.length && words(round2.lines) >= words(deep.lines) * 0.9) deep = round2;
-        } catch (e2) {
-          if (controller.signal.aborted) throw e2;
-          console.warn('Ultra Max round 2 skipped:', e2 instanceof Error ? e2.message : String(e2));
-        }
-      }
-      if (ultraDeep) deepRun.done();
+      };
+      // Powerful: one deep sync, no close-up (unchanged). Ultra Max: close-up on every line, then a
+      // second round on its own result (runDeepSyncUltra), with twice the time per round.
+      const deep = await withTimeout(
+        ultraDeep
+          ? runDeepSyncUltra({ ...deepArgs, onStage: (label) => setStageLabel(`Ultra Max: ${label}`) }, { roundMs: STEP_LIMITS.deepSyncMs * 2 })
+          : runDeepSync({ ...deepArgs, skipCloseUp: true, onStage: (label) => setStageLabel(`Deep sync: ${label.charAt(0).toLowerCase()}${label.slice(1)}`) }),
+        STEP_LIMITS.deepSyncMs * (ultraDeep ? 5 : 1),
+        'Deep sync',
+        () => deepRun.ctrl.abort()
+      ).finally(deepRun.done);
       if (deep.changed && deep.lines.length) {
         const dl = normalizeLyricLines(deep.lines, extracted.durationSec);
         finalized.lines = syncPrefs.revealLeadMs ? applyRevealLead(dl, syncPrefs.revealLeadMs, extracted.durationSec) : dl;

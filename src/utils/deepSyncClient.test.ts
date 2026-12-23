@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeFocusAudio, runDeepSync } from './deepSyncClient';
+import { countLyricWords, makeFocusAudio, runDeepSync, runDeepSyncUltra } from './deepSyncClient';
 
 const lines = [
   { text: "Terranova I'll find you", start: 0, end: 3.4, words: "Terranova I'll find you".split(' ').map((t, k) => ({ text: t, start: k * 0.8, end: k * 0.8 + 0.6 })) },
@@ -58,4 +58,68 @@ test('makeFocusAudio: null without audio, a WAV + onsets with it', () => {
   for (let i = SR / 2; i < SR; i++) ch[i] = 0.3 * Math.sin((2 * Math.PI * 300 * i) / SR);
   const r = makeFocusAudio({ numberOfChannels: 1, sampleRate: SR, getChannelData: () => ch });
   assert.ok(r && r.wav.size > 44 && Array.isArray(r.onsets));
+});
+
+test('Ultra Max: two full rounds, both with the close-up pass, round 2 listens to the round-1 lines', async () => {
+  const heard = (d: number) => lines.flatMap((l) => l.words.map((w) => ({ text: w.text, start: w.start + d, end: w.end + d })));
+  const f = stubFetch((form) => (form.get('stage') === 'closeup' ? { candidates: [{ source: 'gemini-closeup', words: heard(0.11) }] } : { candidates: [{ source: 'groq-whisper', words: heard(0.1) }, { source: 'whisperx', words: heard(0.12) }], skipped: [] }));
+  const stages: string[] = [];
+  try {
+    const out = await runDeepSyncUltra({ audio: new Blob([new Uint8Array(10)], { type: 'audio/wav' }), durationSec: 8, fileName: 'a.wav', lines, onStage: (l) => stages.push(l) });
+    const kinds = f.calls.map((c) => c.get('stage'));
+    assert.deepEqual(kinds, ['gather', 'closeup', 'gather', 'closeup']);
+    // round 2 got round 1's (moved) lines, not the originals
+    const r2Lines = JSON.parse(String(f.calls[2].get('linesJson')));
+    assert.ok(Math.abs(r2Lines[0].words[0].start - 0) > 0.05, 'round 2 starts from the round-1 timing');
+    assert.equal(out.changed, true);
+    assert.match(out.summary, /^Ultra Max/);
+    assert.equal(countLyricWords(out.lines), countLyricWords(lines));
+    assert.ok(stages.some((s) => s.startsWith('Round 1 of 2')) && stages.some((s) => s.startsWith('Round 2 of 2')));
+  } finally {
+    f.restore();
+  }
+});
+
+test('Ultra Max: a failing round 2 keeps round 1 (never worse than one round)', async () => {
+  const heard = (d: number) => lines.flatMap((l) => l.words.map((w) => ({ text: w.text, start: w.start + d, end: w.end + d })));
+  let n = 0;
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async (_u: unknown, init?: { body?: unknown }) => {
+    n++;
+    const form = init?.body as FormData;
+    if (n > 2) return new Response(JSON.stringify({ error: 'boom' }), { status: 400, headers: { 'content-type': 'application/json' } });
+    const body = form.get('stage') === 'closeup' ? { candidates: [] } : { candidates: [{ source: 'groq-whisper', words: heard(0.1) }, { source: 'whisperx', words: heard(0.12) }] };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    const out = await runDeepSyncUltra({ audio: new Blob([new Uint8Array(10)], { type: 'audio/wav' }), durationSec: 8, fileName: 'a.wav', lines });
+    assert.equal(out.changed, true);
+    assert.match(out.summary, /^Ultra Max · /);
+    assert.equal(countLyricWords(out.lines), countLyricWords(lines));
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
+test('Ultra Max: a slow round 2 is stopped at its time budget and round 1 is kept', async () => {
+  const heard = (d: number) => lines.flatMap((l) => l.words.map((w) => ({ text: w.text, start: w.start + d, end: w.end + d })));
+  let n = 0;
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async (_u: unknown, init?: { body?: unknown; signal?: AbortSignal }) => {
+    n++;
+    const form = init?.body as FormData;
+    if (n > 2)
+      return await new Promise<Response>((_, rej) => init?.signal?.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+    const body = form.get('stage') === 'closeup' ? { candidates: [] } : { candidates: [{ source: 'groq-whisper', words: heard(0.1) }, { source: 'whisperx', words: heard(0.12) }] };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    const t0 = Date.now();
+    const out = await runDeepSyncUltra({ audio: new Blob([new Uint8Array(10)], { type: 'audio/wav' }), durationSec: 8, fileName: 'a.wav', lines }, { roundMs: 300 });
+    assert.ok(Date.now() - t0 < 5000);
+    assert.equal(out.changed, true);
+    assert.equal(countLyricWords(out.lines), countLyricWords(lines));
+  } finally {
+    globalThis.fetch = orig;
+  }
 });

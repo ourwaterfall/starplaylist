@@ -138,7 +138,7 @@ import { communityStyleWithCreator, communityToSavedPreset } from './utils/commu
 import { decodeForAnalysis, type LrclibPayload } from './utils/syncPipeline';
 import { finalizeSyncV3, finalizeWithOfficialLyrics } from './utils/syncEngineV3';
 import { analyzeVocalOnsets, applyRevealLead, type VocalAnalysis } from './utils/audioRefine';
-import { runDeepSync } from './utils/deepSyncClient';
+import { runDeepSync, runDeepSyncUltra } from './utils/deepSyncClient';
 import { mergeWithLockedLines } from './utils/lyricLocks';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
 import { loadSyncSettings, saveSyncEffort, setAppliedRevealLead } from './utils/syncSettings';
@@ -3906,7 +3906,7 @@ export default function App() {
   const [improveProgress, setImproveProgress] = useState(0);
   const [improveSummary, setImproveSummary] = useState<{ projectId: string; text: string } | null>(null);
 
-  const handleImproveSync = useCallback(async () => {
+  const handleImproveSync = useCallback(async (effort: 'powerful' | 'max' = 'powerful') => {
     if (!activeProject || improveBusy || aiResyncBusy || songAgentBusy || isRefining) return;
     const projectId = activeProject.id;
     const before = activeProject.lyrics;
@@ -3931,7 +3931,10 @@ export default function App() {
       // Deep sync (Dec 2026): vocal-focus audio + every model + the official lyrics (lyric check)
       // + per-word vote + close-up + final vote; see src/utils/deepSyncClient.ts.
       startCreep(0.55, ['Whisper models are timing every word…', 'Timing the isolated vocals too…', 'Gemini is timing every word (two passes)…', 'Waiting for the slowest model…']);
-      const outcome = await runDeepSync({
+      // Powerful = the deep sync below exactly as before; Ultra Max = two full rounds (runDeepSyncUltra)
+      const run = effort === 'max' ? runDeepSyncUltra : runDeepSync;
+      if (effort === 'max') setImproveStage('Ultra Max: round 1 of 2…');
+      const outcome = await run({
         audio: audio.blob,
         audioBuffer: audio.audioBuffer,
         durationSec: effectiveDur,
@@ -4133,7 +4136,7 @@ export default function App() {
         aiResyncBusy={aiResyncBusy}
         aiResyncStage={aiResyncStage}
         aiResyncProgress={aiResyncProgress}
-        onImproveSync={() => void handleImproveSync()}
+        onImproveSync={(effort) => void handleImproveSync(effort)}
         improveBusy={improveBusy}
         improveStage={improveStage}
         improveProgress={improveProgress}
