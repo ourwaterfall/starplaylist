@@ -9,17 +9,19 @@
  */
 import type { LyricStyleConfig } from '../types/studio';
 import { BEAT_SR, trackBeats, type BeatTrackResult } from './beatTrack';
+import { ourplaylist2Settings } from './ourplaylist2Style';
 
 const LS_PREFIX = 'cadence-beats-v1:';
 const mem = new Map<string, BeatTrackResult | null>();
 const pending = new Map<string, Promise<BeatTrackResult | null>>();
 const keyOf = new WeakMap<Blob, Promise<string>>();
 
-/** Does this style need the song's beats (ourplaylist v2 with Auto invert 'Smart')? */
+/** Does this style need the song's beats (ourplaylist v2 with Auto invert 'Smart', the default)? */
 export function styleNeedsBeats(style: LyricStyleConfig | null | undefined): boolean {
   if (!style || style.animationStyle !== 'ourplaylist-v2') return false;
-  const o = (style as { ourplaylist2?: { invertMode?: unknown } }).ourplaylist2;
-  return !!o && o.invertMode === 'smart';
+  // the resolved setting, not the raw save: Smart is the default (v15) and old saves migrate to it
+  // without 'invertMode' written in them
+  return ourplaylist2Settings(style).invertMode === 'smart';
 }
 
 async function sha256Hex(buf: ArrayBuffer): Promise<string> {

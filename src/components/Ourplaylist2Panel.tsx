@@ -159,7 +159,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           </div>
         </PAdvanced>
         <PToggle label="First word on the dark colour" checked={s.startDark} onChange={(v) => set({ startDark: v })} />
-        <p className={panelHint}>By default the colours swap once per screen, in step with the normal / BIG screens. Turn on word swaps for the reference's faster swapping (never more than 3 swaps and back a second). Beat swaps: 0 s = off, otherwise at least 0.35 s apart.</p>
+        <p className={panelHint}>By default (Smart) the background, text, watermark and symbols invert on every word, syllable and word-finisher step while lyrics are sung, and on the beat in the gaps. Per screen swaps only once per screen, in step with the normal / BIG screens. Beat swaps: 0 s = off, otherwise at least 0.35 s apart.</p>
       </PSection>
 
       <PSection group="text" testId="op2-text">
