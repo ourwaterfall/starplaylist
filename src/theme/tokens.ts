@@ -111,6 +111,24 @@ export const ambient = {
   maxDpr: 1.5,
 } as const;
 
+/**
+ * The 3D ice star (src/components/ui/CrystalScene.tsx, WebGL): pixel-ratio caps and a ceiling on
+ * the fragments drawn per frame, so a phone with a 3× screen still draws at most ~0.6 MP.
+ */
+export const crystal = {
+  maxDprPhone: 1.75,
+  maxDprDesktop: 1.5,
+  maxPixels: 640_000,
+} as const;
+
+/** Spring curves for micro-interactions (CSS linear() approximations of a damped spring). */
+export const springs = {
+  /** quick, one small overshoot: presses, toggles, the nav puck */
+  snappy: 'linear(0, 0.42 12%, 0.86 26%, 1.04 38%, 1.07 46%, 1.03 60%, 0.995 78%, 1)',
+  /** softer, for panels and cards */
+  soft: 'linear(0, 0.25 10%, 0.62 24%, 0.9 40%, 1.02 55%, 1.015 70%, 1)',
+} as const;
+
 /** Every CSS custom property the Black Ice theme sets, with its value (checked against index.css). */
 export const blackIceCssVars: Record<string, string> = {
   '--bg-canvas': surfaces.canvas,

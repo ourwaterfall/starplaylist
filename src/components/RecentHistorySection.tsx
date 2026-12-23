@@ -3,6 +3,7 @@ import { Clock, Copy, FileUp, History, Layers, Loader2, PackageOpen, Search, Sha
 import type { LyricProject } from '../types/studio';
 import { formatTimecode } from '../utils/lyrics';
 import { ANIMATION_STYLES } from '../data/presets';
+import { CoverArt } from './ui/CoverArt';
 import {
   describeTimeLeft,
   filterAndSort,
@@ -224,9 +225,7 @@ export const RecentHistorySection: React.FC<RecentHistorySectionProps> = ({
             return (
               <article key={proj.id} data-project={proj.id} data-tilt className={`rounded-xl overflow-hidden border bg-[var(--bg-surface)] flex flex-col shadow-[var(--hl)] hover:shadow-[var(--shadow-md)] ${proj.id === activeProjectId ? 'border-[var(--accent)] shadow-[0_0_30px_-12px_var(--accent)]' : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'}`}>
                 <button type="button" onClick={() => onOpenProject(proj.id)} className="aspect-[16/7] w-full relative overflow-hidden text-left" style={{ backgroundColor: bg }} aria-label={`Open ${proj.title}`}>
-                  <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center font-semibold text-2xl opacity-20 select-none pointer-events-none px-4 truncate uppercase" style={{ color: fg }}>
-                    {proj.title}
-                  </div>
+                  <CoverArt title={proj.title} bg={bg} fg={fg} peaks={proj.waveformPeaks} />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
                   <span className="absolute top-2 left-2 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-black/45 text-white/90">{styleName(proj.style.animationStyle)}</span>
                   <div className="absolute inset-x-3 bottom-2.5 text-white">
@@ -259,8 +258,8 @@ export const RecentHistorySection: React.FC<RecentHistorySectionProps> = ({
                 {g.items.map((proj) => (
                   <div key={proj.id} data-project={proj.id} className="p-2.5 flex items-center gap-2.5">
                     <button type="button" onClick={() => onOpenProject(proj.id)} className="flex-1 min-w-0 flex items-center gap-2.5 text-left" aria-label={`Open ${proj.title}`}>
-                      <span className="w-10 h-10 rounded-lg shrink-0 flex items-center justify-center text-[10px] font-bold uppercase" style={{ background: proj.style.solidColor?.startsWith('#') ? proj.style.solidColor : '#330704', color: proj.style.activeColor?.startsWith('#') ? proj.style.activeColor : '#F8DB9B' }}>
-                        {(proj.title || '?').slice(0, 2)}
+                      <span className="relative w-10 h-10 rounded-lg shrink-0 overflow-hidden ring-1 ring-[var(--border-subtle)]">
+                        <CoverArt size="thumb" title={proj.title} bg={proj.style.solidColor?.startsWith('#') ? proj.style.solidColor : '#330704'} fg={proj.style.activeColor?.startsWith('#') ? proj.style.activeColor : '#F8DB9B'} />
                       </span>
                       <span className="min-w-0">
                         <span className="block text-[13px] font-semibold truncate">{proj.title}</span>

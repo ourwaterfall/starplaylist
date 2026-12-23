@@ -1,0 +1,719 @@
+/* =============================================================================================
+   Black Ice · 3D & motion layer (interface only)
+   ---------------------------------------------------------------------------------------------
+   Loaded after index.css (src/main.tsx). Everything here dresses the app's chrome: nothing is read
+   by the lyric-video renderer, so no video colour, glow or font can come from this file.
+   Springs are CSS linear() curves (src/theme/tokens.ts → springs). Reduced motion: index.css
+   already stops every animation / transition; the 3D scenes and view transitions check it in JS.
+   ============================================================================================= */
+
+:root {
+  --spring-snappy: linear(0, 0.42 12%, 0.86 26%, 1.04 38%, 1.07 46%, 1.03 60%, 0.995 78%, 1);
+  --spring-soft: linear(0, 0.25 10%, 0.62 24%, 0.9 40%, 1.02 55%, 1.015 70%, 1);
+  /* a 160×160 tile of film grain (fractal noise), drawn once by the browser */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.75 0 0 0 0 0.9 0 0 0 0 1 0 0 0 0.55 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ---------- Depth: grain + light falloff behind every screen ---------------------------------- */
+.app-shell::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(120% 85% at 50% 18%, transparent 55%, rgba(0, 0, 0, 0.55) 100%),
+    var(--grain);
+  background-size: 100% 100%, 160px 160px;
+  opacity: 0.2;
+}
+[data-theme="paper"] .app-shell::after {
+  opacity: 0.08;
+}
+
+/* ---------- The 3D ice star (CrystalScene) ------------------------------------------------- */
+.crystal-scene {
+  position: relative;
+  display: block;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.crystal-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  animation: crystal-in 900ms var(--ease-out) both;
+}
+.crystal-fallback {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46%;
+  height: 46%;
+  transform: translate(-50%, -50%) rotate(-8deg);
+  filter: drop-shadow(0 18px 30px color-mix(in srgb, var(--accent-strong) 45%, transparent));
+}
+.crystal-halo {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: 70%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 26%, transparent), color-mix(in srgb, var(--accent-strong) 8%, transparent) 55%, transparent);
+  filter: blur(8px);
+  animation: halo-breathe 6s ease-in-out infinite;
+}
+.crystal-scene[data-variant="badge"] .crystal-halo {
+  width: 85%;
+}
+@keyframes crystal-in {
+  from { opacity: 0; transform: scale(0.85) translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes halo-breathe {
+  0%, 100% { opacity: 0.75; transform: translate(-50%, -50%) scale(1); }
+  50% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
+}
+
+/* Sign-in hero: the star floats over a glass "disc" with an orbit ring under it */
+.auth-crystal {
+  position: relative;
+  width: min(78vw, 340px);
+  aspect-ratio: 1;
+  margin: 0 auto;
+}
+.auth-crystal .crystal-scene {
+  position: absolute;
+  inset: 0;
+}
+.auth-crystal::before {
+  /* the floor: an ice ellipse catching the star's light */
+  content: '';
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: 14%;
+  height: 14%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 30%, transparent), transparent);
+  filter: blur(6px);
+}
+.auth-crystal::after {
+  content: '';
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: 15%;
+  height: 17%;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--accent-hover) 22%, transparent);
+  box-shadow: 0 0 24px -6px color-mix(in srgb, var(--accent) 50%, transparent), inset 0 0 18px -8px color-mix(in srgb, var(--accent) 60%, transparent);
+  animation: orbit-tilt 9s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes orbit-tilt {
+  0%, 100% { transform: perspective(500px) rotateX(8deg) rotateZ(-2deg); }
+  50% { transform: perspective(500px) rotateX(-6deg) rotateZ(2deg); }
+}
+
+/* Page-header star (Projects, Batch): sits to the right of the title, behind nothing */
+.page-crystal {
+  width: 132px;
+  height: 132px;
+  flex-shrink: 0;
+  margin: -14px -8px -18px 0;
+}
+@media (max-width: 639.98px) {
+  .page-crystal {
+    position: absolute;
+    right: -6px;
+    top: -18px;
+    width: 112px;
+    height: 112px;
+    margin: 0;
+    opacity: 0.95;
+  }
+}
+
+/* ---------- Brand mark: the cut-glass star in an ice tile ------------------------------------ */
+.ui-brand-mark {
+  overflow: hidden;
+  isolation: isolate;
+}
+.ui-brand-star {
+  width: 66%;
+  height: 66%;
+  transition: transform 700ms var(--spring-soft);
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.35));
+}
+a:hover > .ui-brand-mark .ui-brand-star,
+.ui-brand-mark:hover .ui-brand-star {
+  transform: rotate(72deg) scale(1.06);
+}
+.ui-brand-sheen {
+  position: absolute;
+  inset: -40%;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, 0.75) 50%, transparent 60%);
+  transform: translateX(-70%);
+  animation: brand-sheen 7s var(--ease-out) 1.2s infinite;
+  mix-blend-mode: soft-light;
+}
+@keyframes brand-sheen {
+  0% { transform: translateX(-70%); }
+  14%, 100% { transform: translateX(70%); }
+}
+
+/* ---------- Screen changes: a short 3D swing (View Transitions; src/utils/viewTransition.ts) -- */
+/* named only while a change runs (html.vt-active), so the page never becomes its own stacking
+   context the rest of the time (a full-screen sheet inside it must still cover the top bar) */
+html.vt-active .app-topbar ~ main.flex-1,
+html.vt-active .app-topbar ~ div.flex-1 {
+  view-transition-name: cadence-page;
+}
+/* the rest of the screen (top bar, background) changes at once, underneath the moving page */
+::view-transition-old(root) {
+  display: none;
+}
+::view-transition-new(root) {
+  animation: none;
+}
+::view-transition-group(cadence-page) {
+  animation-duration: 460ms;
+  animation-timing-function: var(--ease-out);
+}
+::view-transition-old(cadence-page) {
+  animation: vt-out-fwd 300ms var(--ease-out) both;
+  transform-origin: 50% 40%;
+}
+::view-transition-new(cadence-page) {
+  animation: vt-in-fwd 520ms var(--spring-soft) both;
+  transform-origin: 50% 40%;
+}
+html[data-vt-dir="back"]::view-transition-old(cadence-page) {
+  animation-name: vt-out-back;
+}
+html[data-vt-dir="back"]::view-transition-new(cadence-page) {
+  animation-name: vt-in-back;
+}
+@keyframes vt-out-fwd {
+  to { opacity: 0; transform: perspective(1400px) translateX(-5%) rotateY(9deg) scale(0.95); filter: blur(2px); }
+}
+@keyframes vt-in-fwd {
+  from { opacity: 0; transform: perspective(1400px) translateX(7%) rotateY(-10deg) scale(0.96); }
+}
+@keyframes vt-out-back {
+  to { opacity: 0; transform: perspective(1400px) translateX(5%) rotateY(-9deg) scale(0.95); filter: blur(2px); }
+}
+@keyframes vt-in-back {
+  from { opacity: 0; transform: perspective(1400px) translateX(-7%) rotateY(10deg) scale(0.96); }
+}
+
+/* ---------- Inspector tabs (Lyrics / Style / Track): the panel turns in from its side ---------- */
+.inspector-tabs + div > * {
+  animation: tab-in-next 420ms var(--spring-soft) backwards;
+  transform-origin: 50% 0;
+}
+[data-tab-dir="prev"] > .inspector-tabs + div > * {
+  animation-name: tab-in-prev;
+}
+[data-tab-dir="none"] > .inspector-tabs + div > * {
+  animation: none;
+}
+@keyframes tab-in-next {
+  from { opacity: 0; transform: perspective(900px) translateX(28px) rotateY(-7deg); }
+}
+@keyframes tab-in-prev {
+  from { opacity: 0; transform: perspective(900px) translateX(-28px) rotateY(7deg); }
+}
+
+/* ---------- Spring micro-interactions ------------------------------------------------------- */
+@layer components {
+  .ui-btn,
+  .ui-icon-btn,
+  .proj-act,
+  .lyr-tool {
+    transition-property: background-color, border-color, color, transform, box-shadow, filter, opacity;
+    transition-duration: var(--dur-fast), var(--dur-fast), var(--dur-fast), 420ms, var(--dur-base), var(--dur-fast), var(--dur-fast);
+    transition-timing-function: var(--ease-out), var(--ease-out), var(--ease-out), var(--spring-snappy), var(--ease-out), var(--ease-out), var(--ease-out);
+  }
+  .ui-btn:active:not(:disabled),
+  .ui-icon-btn:active:not(:disabled),
+  .proj-act:active:not(:disabled),
+  .lyr-tool:active:not(:disabled) {
+    transition-duration: var(--dur-fast), var(--dur-fast), var(--dur-fast), 90ms, var(--dur-base), var(--dur-fast), var(--dur-fast);
+    transition-timing-function: var(--ease-out);
+  }
+  .ui-btn:active:not(:disabled) {
+    transform: translateY(1px) scale(0.96);
+  }
+  /* primary buttons: a light sweeps across on hover */
+  .ui-btn-primary {
+    overflow: hidden;
+    isolation: isolate;
+  }
+  .ui-btn-primary::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, 0.45) 50%, transparent 65%);
+    transform: translateX(-110%);
+  }
+  .ui-btn-primary:hover:not(:disabled)::after {
+    transform: translateX(110%);
+    transition: transform 750ms var(--ease-out);
+  }
+  .ui-chip {
+    transition: transform 380ms var(--spring-snappy), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+  .ui-chip:active {
+    transform: scale(0.95);
+    transition-duration: 90ms;
+  }
+}
+
+/* nav + segmented pucks: a springy slide */
+.app-nav > .app-nav-puck {
+  transition: transform 560ms var(--spring-soft), width 560ms var(--spring-soft), opacity var(--dur-base) var(--ease-out);
+}
+.ui-seg-ind > .ui-seg-puck {
+  transition: transform 520ms var(--spring-soft);
+}
+.app-nav > button[aria-current="page"] svg {
+  animation: nav-pop 520ms var(--spring-snappy);
+}
+@keyframes nav-pop {
+  0% { transform: scale(0.7) rotate(-12deg); }
+  100% { transform: none; }
+}
+
+/* switches: the knob overshoots a little; a pressed knob stretches like a real one */
+input[type="checkbox"]:not(.native-check):not(.ui-check) {
+  transition: background-color var(--dur-base) var(--ease-out), background-position 420ms var(--spring-snappy),
+    background-size 220ms var(--ease-out), border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
+}
+input[type="checkbox"]:not(.native-check):not(.ui-check):active:not(:disabled) {
+  background-size: 28px 22px;
+}
+input[type="checkbox"].ui-check:checked {
+  animation: tick-pop 360ms var(--spring-snappy);
+}
+@keyframes tick-pop {
+  0% { transform: scale(0.75); }
+  100% { transform: none; }
+}
+
+/* sliders: the thumb grabs (grows) with a spring and lets go softly */
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  transition: transform 380ms var(--spring-snappy), box-shadow var(--dur-base) var(--ease-out);
+}
+input[type="range"].studio-slider:active::-webkit-slider-thumb {
+  transform: scale(1.28);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 22%, transparent), 0 2px 10px rgba(0, 0, 0, 0.6);
+}
+
+/* play: a ring ripples out on every press */
+.play-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  opacity: 0;
+}
+.play-btn:active::after {
+  opacity: 1;
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  transition: none;
+}
+.play-btn:not(:active)::after {
+  box-shadow: 0 0 0 16px color-mix(in srgb, var(--accent) 0%, transparent);
+  transition: box-shadow 600ms var(--ease-out), opacity 600ms var(--ease-out);
+}
+.play-btn {
+  transition: transform 420ms var(--spring-snappy), box-shadow var(--dur-base) var(--ease-out), filter var(--dur-fast) var(--ease-out);
+}
+.play-btn:active {
+  transition-duration: 90ms;
+}
+
+/* toasts spring in */
+.ui-toast {
+  animation: ui-toast-spring 520ms var(--spring-snappy) both;
+}
+@keyframes ui-toast-spring {
+  from { opacity: 0; transform: translateY(18px) scale(0.9); }
+}
+
+/* ---------- Page titles: words settle in, the ice word catches the light -------------------- */
+.ui-page-title,
+.ui-display {
+  animation: title-in 700ms var(--ease-out) both;
+}
+.ui-page-title em,
+.ui-display em {
+  background-image: linear-gradient(100deg, var(--accent-hover) 0%, var(--accent) 35%, #ffffff 48%, var(--accent) 60%, var(--accent-strong) 100%);
+  background-size: 250% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: ice-sweep 2.4s var(--ease-out) 300ms both;
+  padding-right: 0.08em;
+}
+[data-theme="paper"] .ui-page-title em,
+[data-theme="paper"] .ui-display em {
+  -webkit-text-fill-color: currentColor;
+  background: none;
+}
+@keyframes title-in {
+  from { opacity: 0; transform: translateY(10px); filter: blur(6px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes ice-sweep {
+  from { background-position: 100% 0; }
+  to { background-position: 0% 0; }
+}
+
+/* ---------- Cards with depth: style library, recent projects -------------------------------- */
+/* stacked sheets peek out under each card (a "deck" of looks), the card lifts toward you on hover,
+   its thumbnail sits a little forward with a glass sheen */
+[data-testid^="library-card-"],
+[data-testid="recent-list"] > article {
+  box-shadow:
+    var(--hl),
+    0 6px 0 -3px color-mix(in srgb, var(--bg-surface-raised) 92%, var(--accent) 8%),
+    0 6px 0 -2px color-mix(in srgb, var(--accent-hover) 10%, transparent),
+    0 12px 0 -7px color-mix(in srgb, var(--bg-surface) 85%, transparent),
+    0 22px 34px -22px rgba(0, 0, 0, 0.95);
+  margin-bottom: 8px;
+  translate: 0 0;
+  transition: transform 500ms var(--ease-out), translate 520ms var(--spring-soft), box-shadow 360ms var(--ease-out), border-color var(--dur-base) var(--ease-out);
+  animation: card-deal 620ms var(--spring-soft) backwards;
+  animation-delay: calc(min(var(--deal, 0), 10) * 45ms);
+}
+@media (hover: hover) {
+  [data-testid^="library-card-"]:hover,
+  [data-testid="recent-list"] > article:hover {
+    translate: 0 -5px;
+    box-shadow:
+      var(--hl),
+      0 8px 0 -3px color-mix(in srgb, var(--bg-surface-raised) 90%, var(--accent) 10%),
+      0 8px 0 -2px color-mix(in srgb, var(--accent-hover) 16%, transparent),
+      0 16px 0 -7px color-mix(in srgb, var(--bg-surface) 85%, transparent),
+      0 30px 44px -22px rgba(0, 0, 0, 0.95),
+      0 0 40px -18px color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+}
+[data-testid^="library-card-"] > button:first-child,
+[data-testid="recent-list"] > article > button:first-child {
+  transform: translateZ(18px);
+}
+[data-testid^="library-card-"] > button:first-child::after,
+[data-testid="recent-list"] > article > button:first-child::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.14) 46%, transparent 60%);
+  transform: translateX(-100%);
+  transition: transform 900ms var(--ease-out);
+  z-index: 3;
+}
+[data-testid^="library-card-"]:hover > button:first-child::after,
+[data-testid="recent-list"] > article:hover > button:first-child::after {
+  transform: translateX(100%);
+}
+/* the card that's in use: its edge light slowly travels around it */
+[data-testid^="library-card-"].border-\[var\(--accent\)\] {
+  animation: card-deal 620ms var(--spring-soft) backwards, in-use-glow 3.2s ease-in-out 700ms infinite;
+}
+@keyframes in-use-glow {
+  0%, 100% { border-color: var(--accent); }
+  50% { border-color: var(--accent-hover); }
+}
+:nth-child(1 of [data-testid^="library-card-"]), [data-testid="recent-list"] > :nth-child(1) { --deal: 0; }
+:nth-child(2 of [data-testid^="library-card-"]), [data-testid="recent-list"] > :nth-child(2) { --deal: 1; }
+:nth-child(3 of [data-testid^="library-card-"]), [data-testid="recent-list"] > :nth-child(3) { --deal: 2; }
+:nth-child(4 of [data-testid^="library-card-"]), [data-testid="recent-list"] > :nth-child(4) { --deal: 3; }
+:nth-child(5 of [data-testid^="library-card-"]), [data-testid="recent-list"] > :nth-child(5) { --deal: 4; }
+:nth-child(6 of [data-testid^="library-card-"]), [data-testid="recent-list"] > :nth-child(6) { --deal: 5; }
+:nth-child(n + 7 of [data-testid^="library-card-"]), [data-testid="recent-list"] > :nth-child(n + 7) { --deal: 6; }
+@keyframes card-deal {
+  from { opacity: 0; transform: perspective(900px) translateY(26px) rotateX(14deg) scale(0.96); }
+}
+/* history rows rise one after another */
+[data-testid="history-list"] [data-project] {
+  animation: ui-rise 420ms var(--ease-out) backwards;
+}
+
+/* ---------- Generated cover art (CoverArt) -------------------------------------------------- */
+.cover-art {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(70% 90% at var(--cv-ax) var(--cv-ay), color-mix(in srgb, var(--cv-bg) 85%, white 15%), transparent 70%),
+    radial-gradient(60% 80% at var(--cv-bx) var(--cv-by), color-mix(in srgb, var(--cv-fg) 45%, transparent), transparent 70%),
+    linear-gradient(160deg, color-mix(in srgb, var(--cv-bg) 55%, black), #02050a 85%);
+}
+.cover-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: var(--grain);
+  background-size: 120px 120px;
+  opacity: 0.35;
+  mix-blend-mode: overlay;
+  pointer-events: none;
+}
+.cover-art-star {
+  position: absolute;
+  aspect-ratio: 1;
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 22px color-mix(in srgb, var(--cv-fg) 35%, transparent));
+  opacity: 0.92;
+  transition: transform 700ms var(--spring-soft);
+}
+.cover-art-star > svg {
+  width: 100%;
+  height: 100%;
+}
+article:hover .cover-art-star {
+  transform: translate(-50%, -50%) rotate(20deg) scale(1.06) !important;
+}
+.cover-art-wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 30%;
+  height: 34%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px;
+  opacity: 0.5;
+  -webkit-mask-image: linear-gradient(90deg, transparent, black 15%, black 85%, transparent);
+  mask-image: linear-gradient(90deg, transparent, black 15%, black 85%, transparent);
+}
+.cover-art-wave > i {
+  flex: 1 1 0;
+  min-width: 1px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #ffffff, color-mix(in srgb, var(--cv-fg) 70%, transparent));
+}
+.cover-art[data-size="thumb"] {
+  border-radius: inherit;
+}
+.cover-art[data-size="thumb"] .cover-art-star {
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.6));
+}
+
+/* ---------- Batch queue: progress rings, a light travelling round songs being worked on ------- */
+.progress-ring {
+  position: absolute;
+  inset: -6px;
+  width: calc(100% + 12px);
+  height: calc(100% + 12px);
+  transform: rotate(-90deg);
+  pointer-events: none;
+  overflow: visible;
+}
+.progress-ring circle {
+  fill: none;
+  stroke-width: 3.5;
+  vector-effect: non-scaling-stroke;
+}
+.progress-ring-track {
+  stroke: color-mix(in srgb, var(--accent-hover) 12%, transparent);
+}
+.progress-ring-fill {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 80%, transparent));
+  transition: stroke-dashoffset 700ms var(--spring-soft), stroke 300ms var(--ease-out);
+}
+.progress-ring[data-state="spin"] {
+  animation: ring-spin 1.4s linear infinite;
+}
+.progress-ring[data-state="done"] .progress-ring-fill {
+  stroke: var(--success);
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--success) 70%, transparent));
+}
+.progress-ring[data-state="done"] {
+  animation: ring-done 700ms var(--spring-snappy);
+}
+.progress-ring[data-state="failed"] .progress-ring-fill {
+  stroke: var(--danger);
+}
+@keyframes ring-spin {
+  to { transform: rotate(270deg); }
+}
+@keyframes ring-done {
+  0% { scale: 0.85; }
+  100% { scale: 1; }
+}
+.batch-thumb {
+  position: relative;
+  overflow: visible !important;
+}
+/* with a ring round it the thumbnail turns into a disc, like a record being pressed */
+.batch-thumb:has(> .progress-ring) {
+  border-radius: 999px !important;
+  transform: scale(0.88);
+}
+.batch-thumb > img {
+  border-radius: inherit;
+}
+
+@property --edge-a {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+li[data-batch-item] {
+  position: relative;
+  animation: ui-rise 420ms var(--ease-out) backwards;
+}
+li[data-batch-item]:is([data-status="extracting"], [data-status="transcribing"], [data-status="syncing"], [data-status="saving"])::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: conic-gradient(from var(--edge-a), transparent 0deg, transparent 250deg, var(--accent) 320deg, var(--accent-hover) 345deg, transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: edge-run 2.6s linear infinite;
+}
+li[data-batch-item][data-status="done"] {
+  animation: ui-rise 420ms var(--ease-out) backwards, done-flash 900ms var(--ease-out);
+}
+@keyframes edge-run {
+  to { --edge-a: 360deg; }
+}
+@keyframes done-flash {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 45%, transparent); }
+  100% { box-shadow: 0 0 0 12px color-mix(in srgb, var(--success) 0%, transparent); }
+}
+/* overall batch progress: the filled part shimmers while work goes on */
+[role="progressbar"][aria-label="Batch progress"] > div {
+  background-image: linear-gradient(90deg, var(--accent-strong), var(--accent-hover) 50%, var(--accent-strong));
+  background-size: 200% 100%;
+  animation: bar-flow 2.2s linear infinite;
+  box-shadow: 0 0 12px -2px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+@keyframes bar-flow {
+  to { background-position: -200% 0; }
+}
+
+/* ---------- Empty states: the icon floats in 3D with a sparkle orbiting it ------------------- */
+.ui-empty-icon {
+  animation: empty-float 5.5s ease-in-out infinite;
+  transform-style: preserve-3d;
+}
+.ui-empty-icon::after {
+  content: '';
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  top: 50%;
+  left: 50%;
+  margin: -3.5px;
+  background: var(--accent-hover);
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+  filter: drop-shadow(0 0 4px var(--accent));
+  animation: sparkle-orbit 4s linear infinite;
+}
+@keyframes empty-float {
+  0%, 100% { transform: perspective(300px) rotateX(10deg) rotateY(-8deg) translateY(0); }
+  50% { transform: perspective(300px) rotateX(4deg) rotateY(8deg) translateY(-5px); }
+}
+@keyframes sparkle-orbit {
+  from { transform: rotate(0deg) translateX(34px) rotate(0deg) scale(1); }
+  50% { transform: rotate(180deg) translateX(34px) rotate(-180deg) scale(0.6); }
+  to { transform: rotate(360deg) translateX(34px) rotate(-360deg) scale(1); }
+}
+
+/* skeletons: a diagonal ice sheen */
+.ui-skeleton::after {
+  background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--accent-hover) 14%, transparent) 50%, transparent 80%);
+}
+
+/* ---------- Timeline: waveform, played part lit, a glowing playhead -------------------------- */
+.wave-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.wave-played {
+  will-change: clip-path;
+}
+
+/* ---------- Celebration burst layer (src/utils/celebrate.ts) -------------------------------- */
+.celebrate-layer {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 200;
+  pointer-events: none;
+}
+
+/* ---------- Reduced motion: the extras stand still ----------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .ui-brand-sheen,
+  .crystal-halo,
+  .auth-crystal::after,
+  li[data-batch-item]::before {
+    animation: none !important;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+/* sign-in hero layout: the star sits to the right of "Lyrics, in motion." (no extra height on a phone) */
+.auth-crystal-wrap {
+  position: absolute;
+  right: -24px;
+  top: -44px;
+  width: 215px;
+  pointer-events: auto;
+}
+@media (max-width: 639.98px) {
+  .auth-crystal::after {
+    display: none;
+  }
+}
+.auth-crystal-wrap .auth-crystal {
+  width: 100%;
+}
+@media (min-width: 640px) {
+  .auth-crystal-wrap {
+    right: 0;
+    top: -40px;
+    width: 300px;
+  }
+}
+@media (min-width: 1024px) {
+  .auth-crystal-wrap {
+    right: -48px;
+    top: -120px;
+    width: 300px;
+  }
+}

@@ -14,6 +14,14 @@ import them).
 | 3D background maths | `src/utils/ambientField.ts` |
 | Card tilt (one delegated listener) | `src/utils/tilt.ts`, installed in `src/main.tsx` |
 | Slider ice fill (`--fill`) | `src/utils/sliderFill.ts`, installed in `src/main.tsx` |
+| 3D ice star (raw WebGL 1, no library) | `src/utils/crystal3d.ts` (maths + drawing), `src/components/ui/CrystalScene.tsx` (frame loop, fallback `StarGlyph`) |
+| Pointer / phone-tilt parallax for the 3D scenes | `src/utils/parallax.ts` |
+| Screen-change 3D swing (View Transitions) | `src/utils/viewTransition.ts`, CSS in `src/styles/motion3d.css` |
+| Springs, grain, tab / nav / toast / card motion | `src/styles/motion3d.css` (imported in `src/main.tsx`), `springs` in `src/theme/tokens.ts` |
+| Waveform timeline (mirrored bars, played part in ice) | `src/components/WaveformTimeline.tsx` (`resamplePeaks`) |
+| Generated cover art (stable per song) | `src/components/ui/CoverArt.tsx` |
+| Batch progress rings | `src/components/ui/ProgressRing.tsx` (used in `BatchUploadView`) |
+| Celebration burst | `src/utils/celebrate.ts`, `src/components/ui/CelebrationHost.tsx` (mounted once at the root) |
 | Interface fonts (self-hosted, OFL) | `public/fonts/ui/` (see `public/fonts/README-fonts.md`) |
 
 ## Colour
@@ -48,6 +56,34 @@ structure.
 - 3D: the ambient field (a rolling wave of points in perspective) behind every screen; the preview
   sits on a plinth (perspective floor grid + light pool + glass rim); `[data-tilt]` cards lean up to
   5° toward a mouse (touch gets a press-in); dialogs tip in.
+
+- Springs: `--spring-snappy` (presses, toggles, the nav puck) and `--spring-soft` (panels, cards)
+  are CSS `linear()` approximations of a damped spring; the same curves are in `springs`
+  (`src/theme/tokens.ts`).
+- Screen changes swing in 3D (forward / back by nav order) with the browser's View Transitions
+  (Chrome / Android Chrome); elsewhere, with reduced motion, or while one is running, the change is
+  instant. Inspector tabs slide in from the side they come from.
+- Ice star: the brand star as a faceted glass solid (two passes, back then front faces, faked
+  refraction with three IORs, Fresnel rim) with orbiting sparkles / shards and ice dust; follows the
+  pointer or the phone's tilt (no permission prompt is ever shown).
+- Waveform timeline: mirrored bars from the song's peaks, played part in the ice gradient with its
+  glow drawn once into the canvas (moving the playhead never re-blurs).
+- Cover art: a generated cover per song (FNV-1a hash of the title, so it never changes).
+- Batch items show a progress ring over the thumbnail (spinning while the length is unknown, a tick
+  when done, red when failed).
+- Celebration: a one-second burst (≤ 64 particles, one short-lived canvas, gone after ~1.3 s) when a
+  video export finishes or the last song of a batch finishes syncing.
+
+## Performance rules for the 3D star and the celebration
+
+- Star: pixel ratio ≤ 1.75 on phones / 1.5 on computers and ≤ 640,000 pixels per frame
+  (`crystal` in `src/theme/tokens.ts`); drops itself to 30 fps if the device can't hold 60;
+  moves only while on screen, the tab is visible, nothing is exporting, the 3D setting is on and
+  motion is not reduced / data saver is off; otherwise one still frame. A lost WebGL context or no
+  WebGL shows the flat `StarGlyph`.
+- Celebration is skipped with reduced motion, data saver, a hidden tab, or while a video renders.
+- None of it is ever drawn into a video: `src/theme/motion3d.test.tsx` checks the renderers never
+  import the 3D / motion modules.
 
 ## Performance rules for the ambient field
 

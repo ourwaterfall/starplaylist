@@ -38,6 +38,7 @@ import { MEDIA_FILE_ACCEPT } from '../../utils/uploadMedia';
 import { SYNC_EFFORT_LABELS, type SyncEffort } from '../../utils/syncSettings';
 import { formatTimecode } from '../../utils/lyrics';
 import { useBatchState } from './useBatchQueue';
+import { ProgressRing } from '../ui/ProgressRing';
 
 export interface BatchUploadViewProps {
   projects: LyricProject[];
@@ -574,8 +575,9 @@ const BatchItemCard: React.FC<{
     >
       <div className="p-2.5 sm:p-3 flex gap-2.5 items-start">
         <input type="checkbox" checked={selected} onChange={onToggle} aria-label={`Select ${it.fileName}`} className="ui-check mt-3" />
-        <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-lg overflow-hidden shrink-0 bg-[var(--bg-input)] flex items-center justify-center border border-[var(--border-subtle)]">
+        <div className="batch-thumb w-14 h-14 sm:w-16 sm:h-16 rounded-lg overflow-hidden shrink-0 bg-[var(--bg-input)] flex items-center justify-center border border-[var(--border-subtle)]">
           {it.thumb ? <img src={it.thumb} alt="" className="w-full h-full object-cover" /> : it.kind === 'video' ? <Film className="w-5 h-5 text-[var(--text-muted)]" /> : <FileAudio className="w-5 h-5 text-[var(--text-muted)]" />}
+          {(pendingWork || done || it.status === 'failed') && <ProgressRing value={running && it.progress > 0 ? it.progress : running ? undefined : done ? 100 : it.progress} done={done} failed={it.status === 'failed'} />}
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-[13px] font-semibold truncate" title={it.fileName}>

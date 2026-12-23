@@ -20,7 +20,66 @@ interface WaveformTimelineProps {
  * Sleek smooth playback slider with direct-DOM playhead updates (0 React re-renders during playback)
  * and throttled audio seeks while scrubbing so sound never stutters or cuts out.
  */
+/** Peaks resampled to `bars` heights in 0..1 (max per bucket, normalised to the loudest). */
+export function resamplePeaks(peaks: number[] | undefined, bars: number): number[] {
+  if (!peaks || peaks.length === 0 || bars <= 0) return [];
+  const out = new Array<number>(bars).fill(0);
+  const per = peaks.length / bars;
+  let top = 0;
+  for (let i = 0; i < bars; i++) {
+    const from = Math.floor(i * per);
+    const to = Math.max(from + 1, Math.floor((i + 1) * per));
+    let m = 0;
+    for (let j = from; j < to && j < peaks.length; j++) m = Math.max(m, Math.abs(peaks[j] || 0));
+    out[i] = m;
+    top = Math.max(top, m);
+  }
+  return top > 0 ? out.map((v) => v / top) : out;
+}
+
+/** Draws mirrored waveform bars into a canvas sized to its box (interface only). */
+function drawWave(canvas: HTMLCanvasElement, peaks: number[] | undefined, played: boolean) {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (!w || !h) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const step = 3;
+  const bars = resamplePeaks(peaks, Math.floor(w / step));
+  if (!bars.length) return;
+  const cs = getComputedStyle(canvas);
+  if (played) {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, cs.getPropertyValue('--accent-hover').trim() || '#BFE6FF');
+    g.addColorStop(0.5, cs.getPropertyValue('--accent').trim() || '#7CC8FF');
+    g.addColorStop(1, cs.getPropertyValue('--accent-strong').trim() || '#4DB3FF');
+    ctx.fillStyle = g;
+    // the glow is drawn once here (not a CSS filter), so moving the playhead never re-blurs it
+    ctx.shadowColor = cs.getPropertyValue('--accent').trim() || '#7CC8FF';
+    ctx.shadowBlur = 6;
+  } else {
+    ctx.fillStyle = cs.getPropertyValue('--text-muted').trim() || '#7F8C9D';
+    ctx.globalAlpha = 0.38;
+  }
+  const mid = h / 2;
+  for (let i = 0; i < bars.length; i++) {
+    // a gentle curve so quiet parts still show a little
+    const v = Math.max(0.08, Math.pow(bars[i], 0.8));
+    const bh = Math.max(2, v * (h - 2));
+    ctx.beginPath();
+    ctx.roundRect?.(i * step, mid - bh / 2, 2, bh, 1);
+    if (!ctx.roundRect) ctx.rect(i * step, mid - bh / 2, 2, bh);
+    ctx.fill();
+  }
+}
+
 export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
+  peaks,
   durationSec,
   currentTimeRef,
   subscribeTime,
@@ -35,6 +94,8 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
   const thumbRef = useRef<HTMLDivElement>(null);
   const timeLabelRef = useRef<HTMLSpanElement>(null);
   const hoverBadgeRef = useRef<HTMLDivElement>(null);
+  const waveDimRef = useRef<HTMLCanvasElement>(null);
+  const wavePlayedRef = useRef<HTMLCanvasElement>(null);
   const isDraggingRef = useRef(false);
   const lastAudioSeekMsRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -46,6 +107,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
       const pct = clamp((t / safeDuration) * 100, 0, 100);
       if (progressFillRef.current) progressFillRef.current.style.width = `${pct}%`;
       if (thumbRef.current) thumbRef.current.style.left = `${pct}%`;
+      if (wavePlayedRef.current) wavePlayedRef.current.style.clipPath = `inset(0 ${(100 - pct).toFixed(3)}% 0 0)`;
       if (timeLabelRef.current) timeLabelRef.current.textContent = formatTimecode(t, true);
       if (trackRef.current) trackRef.current.setAttribute('aria-valuenow', String(Number(t.toFixed(1))));
     };
@@ -53,6 +115,22 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
     applyVisualTime(currentTimeRef.current);
     return subscribeTime(applyVisualTime);
   }, [currentTimeRef, safeDuration, subscribeTime]);
+
+  const hasWave = !!peaks && peaks.length > 1;
+  useEffect(() => {
+    const dim = waveDimRef.current;
+    const lit = wavePlayedRef.current;
+    if (!hasWave || !dim || !lit) return undefined;
+    const draw = () => {
+      drawWave(dim, peaks, false);
+      drawWave(lit, peaks, true);
+    };
+    draw();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(draw);
+    ro.observe(dim);
+    return () => ro.disconnect();
+  }, [hasWave, peaks]);
 
   const computePctFromClientX = (clientX: number) => {
     const rect = trackRef.current?.getBoundingClientRect();
@@ -168,8 +246,16 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
           className="absolute -top-7 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[var(--bg-surface-raised)] border border-[var(--border-strong)] font-mono-time text-[10px] text-[var(--text-primary)] pointer-events-none shadow-md whitespace-nowrap z-30"
         />
 
+        {/* Waveform of the song (from its peaks): dim, with the played part lit in ice */}
+        {hasWave && (
+          <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-8 lg:h-7 pointer-events-none" aria-hidden="true">
+            <canvas ref={waveDimRef} className="wave-layer" />
+            <canvas ref={wavePlayedRef} className="wave-layer wave-played" style={{ clipPath: `inset(0 ${100 - initialPct}% 0 0)` }} />
+          </div>
+        )}
+
         {/* Base smooth track */}
-        <div className="w-full h-1.5 group-hover:h-2 rounded-full bg-[var(--border-strong)]/70 relative transition-[height] duration-150 overflow-hidden">
+        <div className={`w-full ${hasWave ? 'h-[3px] group-hover:h-1 opacity-80' : 'h-1.5 group-hover:h-2'} rounded-full bg-[var(--border-strong)]/70 relative transition-[height] duration-150 overflow-hidden`}>
           {/* Subtle lyric segment shading */}
           {lyrics.map((line) => {
             const left = clamp((line.start / safeDuration) * 100, 0, 100);
