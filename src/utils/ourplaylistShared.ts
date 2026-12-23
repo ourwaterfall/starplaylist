@@ -87,7 +87,9 @@ export function ourplaylistFontLoads(style: { animationStyle?: string; ourplayli
   if (id !== 'ourplaylist-v1' && id !== 'ourplaylist-v2') return [];
   const raw = (id === 'ourplaylist-v1' ? style?.ourplaylist : style?.ourplaylist2) as { bigFont?: unknown } | undefined;
   const big = id === 'ourplaylist-v1' ? (typeof raw?.bigFont === 'string' ? raw.bigFont : '') : op2SavedBigFont(raw as { bigFont?: unknown; v?: unknown } | undefined);
-  return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big)];
+  // v16 Script overlay on ourplaylist v2 big words: Italianno ("Thunder Script", src/index.css)
+  const script = id === 'ourplaylist-v2' && (raw as { scriptOn?: unknown } | undefined)?.scriptOn === true ? ['400 96px "Thunder Script"'] : [];
+  return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big), ...script];
 }
 
 // ---- Corner decorations ------------------------------------------------------------------------------

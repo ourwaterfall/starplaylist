@@ -277,6 +277,18 @@ export const OP2_STROBE_PREVIEW_FPS = 30;
 export const OP2_STROBE_BURST_MIN = 40;
 export const OP2_STROBE_BURST_MAX = 3000;
 
+/** v16 Script overlay: which big-word lines get it (every one, every other one starting with the first, none). */
+export type Op2ScriptLines = 'all' | 'alternate' | 'none';
+export const OP2_SCRIPT_LINES: readonly Op2ScriptLines[] = ['all', 'alternate', 'none'];
+/** Which words of such a line: all of them, the first N, or the last N (N = scriptCount, 1-4). */
+export type Op2ScriptWords = 'all' | 'first' | 'last';
+export const OP2_SCRIPT_WORDS: readonly Op2ScriptWords[] = ['all', 'first', 'last'];
+/** Script colour: own colour (default red) or the text colour (inverts with every step). */
+export type Op2ScriptColorMode = 'custom' | 'ink';
+/** Script face: Italianno, bundled for thunderclouds v2 as "Thunder Script" (public/fonts, SIL OFL). */
+export const OP2_SCRIPT_STACK = '"Thunder Script", "Italianno", "Great Vibes", "Snell Roundhand", cursive';
+export const OP2_SCRIPT_FONT_LOAD = '400 96px "Thunder Script"';
+
 export interface Ourplaylist2Settings extends OpDecoSettings {
   v: number;
   palette: string;
@@ -421,6 +433,30 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   seed: number;
   /** v14: the spinning symbol mirrors (flips left-right) on every reveal step, its spin carrying on. */
   mirrorOnSteps: boolean;
+  /**
+   * v16 Script overlay (big words): the big word again in the Italianno script, in front of it and
+   * centred over it (a signature over block type), while the block word behind drops to
+   * `scriptBgOpacity`. Off by default (existing projects do not change).
+   */
+  scriptOn: boolean;
+  scriptColorMode: Op2ScriptColorMode;
+  /** Own script colour (default red). */
+  scriptColor: string;
+  /** Own colour only: inverts (RGB) on the inverted screens, with the text. Off: stays the chosen colour. */
+  scriptFollowInvert: boolean;
+  /** Script size, % (100 = about as wide as a mid-length block word). */
+  scriptSize: number;
+  /** Background (block) word opacity under the script, %. */
+  scriptBgOpacity: number;
+  /** Script tilt, degrees (0 = level). */
+  scriptRotate: number;
+  /** Script nudge, % of the big word's cap height (0 = centred on it). */
+  scriptOffsetX: number;
+  scriptOffsetY: number;
+  scriptLines: Op2ScriptLines;
+  scriptWords: Op2ScriptWords;
+  /** First / last how many words (1-4). */
+  scriptCount: number;
   /** v14, Watermark v1: shows on finished normal lines, big words, or both. */
   wmTarget: Op2WmTarget;
   /** v14, Watermark v1: on every Nth big word (1-4) when it shows on big words. */
@@ -552,6 +588,18 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   stretchBig: false,
   seed: 7,
   mirrorOnSteps: true,
+  scriptOn: false,
+  scriptColorMode: 'custom',
+  scriptColor: '#E10600',
+  scriptFollowInvert: false,
+  scriptSize: 100,
+  scriptBgOpacity: 50,
+  scriptRotate: 0,
+  scriptOffsetX: 0,
+  scriptOffsetY: 0,
+  scriptLines: 'all',
+  scriptWords: 'all',
+  scriptCount: 1,
   wmTarget: 'normal',
   wm1BigEvery: 3,
   wmAnim: 'none',
@@ -924,6 +972,18 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     stretchBig: bool(r.stretchBig, D.stretchBig),
     seed: Math.round(num(r.seed, 0, 99999, D.seed)),
     mirrorOnSteps: bool(r.mirrorOnSteps, D.mirrorOnSteps),
+    scriptOn: bool(r.scriptOn, D.scriptOn),
+    scriptColorMode: pick(r.scriptColorMode, ['custom', 'ink'] as const, D.scriptColorMode),
+    scriptColor: hex(r.scriptColor, D.scriptColor),
+    scriptFollowInvert: bool(r.scriptFollowInvert, D.scriptFollowInvert),
+    scriptSize: num(r.scriptSize, 40, 200, D.scriptSize),
+    scriptBgOpacity: num(r.scriptBgOpacity, 0, 100, D.scriptBgOpacity),
+    scriptRotate: num(r.scriptRotate, -20, 20, D.scriptRotate),
+    scriptOffsetX: num(r.scriptOffsetX, -60, 60, D.scriptOffsetX),
+    scriptOffsetY: num(r.scriptOffsetY, -60, 60, D.scriptOffsetY),
+    scriptLines: pick(r.scriptLines, OP2_SCRIPT_LINES, D.scriptLines),
+    scriptWords: pick(r.scriptWords, OP2_SCRIPT_WORDS, D.scriptWords),
+    scriptCount: Math.round(num(r.scriptCount, 1, 4, D.scriptCount)),
     wmTarget: pick(r.wmTarget, OP2_WM_TARGETS, D.wmTarget),
     wm1BigEvery: Math.round(num(r.wm1BigEvery, 1, 4, D.wm1BigEvery)),
     wmAnim: pick(r.wmAnim, OP2_WM_ANIMS, D.wmAnim),
@@ -1093,6 +1153,8 @@ export interface Op2Step {
 export interface Op2Line {
   index: number;
   big: boolean;
+  /** v16: 0-based count of this big screen among the big screens (-1 on normal lines; Script overlay 'every other'). */
+  bigLine?: number;
   words: string[];
   /**
    * Each word's time on screen (for the fill-in). `sungEnd`: when the voice really ends it (the
@@ -1281,6 +1343,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   let prevStepT = -Infinity;
   let lastStepT = -Infinity;
   let bigWordBase = 0;
+  let bigLines = 0;
   const maxNormal = Math.max(1, Math.min(6, Math.round(s.normalMaxWords ?? 6)));
   src.forEach((l) => {
     const words0 = cleanWords(l);
@@ -1353,6 +1416,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
       out.push({
         index: idx,
         big,
+        bigLine: big ? bigLines++ : -1,
         words: words.map((w) => w.text),
         wordTimes: words.map((w) => ({ start: w.start, end: w.end, sungEnd: w.sungEnd ?? w.end })),
         stepBase,
@@ -2286,4 +2350,32 @@ export function op2SymbolFlipTimes(plan: Op2Plan, on: boolean): readonly number[
 export function op2StarPose(times: readonly number[], t: number, s: Pick<Ourplaylist2Settings, 'symbolSpin' | 'symbolRotate' | 'symbolShape' | 'symbolPoints'>): OpFlipPose {
   const phi0 = (x: number) => op2StarAngle(x, s.symbolSpin) + (s.symbolRotate * Math.PI) / 180;
   return opFlipPose(times, t, phi0, s.symbolShape, s.symbolPoints);
+}
+
+// ---- v16 Script overlay (big words) -----------------------------------------------------------------
+
+/** Does word `w` (0-based) of big screen `bigLine` (0-based among big screens) with `n` words get the script? */
+export function op2ScriptShows(s: Pick<Ourplaylist2Settings, 'scriptOn' | 'scriptLines' | 'scriptWords' | 'scriptCount'>, bigLine: number, w: number, n: number): boolean {
+  if (!s.scriptOn || s.scriptLines === 'none' || bigLine < 0 || w < 0 || w >= n) return false;
+  if (s.scriptLines === 'alternate' && bigLine % 2 === 1) return false;
+  const c = Math.max(1, Math.min(4, Math.round(s.scriptCount) || 1));
+  if (s.scriptWords === 'first') return w < c;
+  if (s.scriptWords === 'last') return w >= n - c;
+  return true;
+}
+
+/** RGB inverse of a #RRGGBB colour. */
+export function op2InvertHex(h: string): string {
+  const v = parseInt(h.slice(1), 16);
+  return '#' + (0xffffff - v).toString(16).padStart(6, '0').toUpperCase();
+}
+
+/**
+ * The script colour at a moment: the text colour ('ink', inverts with every step), or the own colour,
+ * which stays put unless 'Follow invert' is on (then its RGB inverse on the inverted screens:
+ * `inverted` = an odd number of swaps so far, strobe included).
+ */
+export function op2ScriptColor(s: Pick<Ourplaylist2Settings, 'scriptColorMode' | 'scriptColor' | 'scriptFollowInvert'>, ink: string, inverted: boolean): string {
+  if (s.scriptColorMode === 'ink') return ink;
+  return s.scriptFollowInvert && inverted ? op2InvertHex(s.scriptColor) : s.scriptColor;
 }
