@@ -118,3 +118,23 @@ replace a font a video style asks for.
   Source: https://github.com/vercel/geist-font
 - `InstrumentSerif-Regular-latin.woff2`, `InstrumentSerif-Italic-latin.woff2` — Instrument Serif,
   the display face for page titles. SIL OFL 1.1. Source: https://github.com/Instrument/instrument-serif
+
+## Fraunces Soft Bold (vibey v1 fading rows)
+
+- File: `FrauncesSoft-Bold.woff2` — a static instance of the upstream variable font
+  `Fraunces[SOFT,WONK,opsz,wght].ttf` from google/fonts at wght 700, opsz 72, SOFT 100, WONK 0,
+  subset to Latin and re-wrapped as WOFF2 (fontTools instancer + pyftsubset; no glyph edits).
+- Chosen after rendering Fraunces (600 / 650 / 700 / 800 at opsz 72 and 144), Young Serif and
+  Gloock against the reference's rounded serif ("all this / a - up in / my jeans"): soft ball
+  terminals, double-storey "a", curved "t" top; at 700 / opsz 72 "all" sets within 1.5 % of the
+  reference width at the same ascender height (the renderer adds 0.035 em tracking).
+- Licence: SIL Open Font License 1.1, no Reserved Font Name (see `Fraunces-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/fraunces
+
+## vibey v1 also uses
+
+- Bebas Neue (`BebasNeue-Regular.woff2`, already bundled) for the giant words, squeezed to 47 %
+  width by default to match the reference's proportions.
+- Italianno (`Italianno-Regular.woff2`, already bundled) as the default script face.
+- League Gothic (88 % width) for stacks and single words, Onest 700 for typed lines and Liberation
+  Sans Bold (slanted) for italic lines, all already bundled.

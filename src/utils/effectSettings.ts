@@ -318,6 +318,27 @@ const THUNDER2: Record<string, EffectSetting[]> = {
   ],
 };
 
+const VIBEY1: Record<string, EffectSetting[]> = {
+  flicker: [pct('vibeyV1.flicker', 'Amount', 1, 300)],
+  big: [pct('vibeyV1.wBig', 'How often', 1, 100), pct('vibeyV1.bigSize', 'Height', 30, 95), pct('vibeyV1.bigWidth', 'Letter width', 30, 110)],
+  slide: [sl('vibeyV1.slideWords', 'First words', 1, 20), sl('vibeyV1.slideSec', 'Slide time', 0.1, 1, ' s', 0.01, 2), sl('vibeyV1.slideAfterGapSec', 'Also after a pause of', 0, 10, ' s', 0.1, 1)],
+  script: [pct('vibeyV1.wScript', 'How often', 1, 100), pct('vibeyV1.scriptInBig', 'Inside big-word lines'), pct('vibeyV1.ghostOpacity', 'Giant word opacity', 5, 100), pct('vibeyV1.scriptSize', 'Script size', 40, 200)],
+  scriptZoom: [
+    seg('vibeyV1.scriptZoom', 'When', [
+      ['afterBig', 'After a big word'],
+      ['always', 'Every script word'],
+    ]),
+    pct('vibeyV1.scriptZoomFrom', 'Starts at', 110, 800),
+    sl('vibeyV1.scriptZoomSec', 'Zoom time', 0.1, 1, ' s', 0.01, 2),
+  ],
+  type: [pct('vibeyV1.wType', 'How often', 1, 100), sl('vibeyV1.typeCps', 'Letters per second', 5, 120), pct('vibeyV1.lineZoom', 'Zoom', 0, 300)],
+  stack: [pct('vibeyV1.wStack', 'How often', 1, 100), pct('vibeyV1.stackZoom', 'Growth per second', 0, 200)],
+  single: [pct('vibeyV1.wSingle', 'How often', 1, 100), pct('vibeyV1.singleSize', 'Size', 40, 200)],
+  italic: [pct('vibeyV1.wItalic', 'How often', 1, 100), pct('vibeyV1.italicSize', 'Size', 40, 200)],
+  fade: [pct('vibeyV1.wFade', 'How often', 1, 100), sl('vibeyV1.fadeSec', 'Fade time', 0.05, 1.5, ' s', 0.01, 2), pct('vibeyV1.fadeBlur', 'Blur', 0, 300)],
+  watermark: [pct('vibeyV1.wmSize', 'Size', 40, 250)],
+};
+
 const RIRI3: Record<string, EffectSetting[]> = {
   glitch: [
     seg('riri3.glitch', 'When', [
@@ -502,6 +523,7 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'thunderclouds-v1': THUNDER1,
   'thunderclouds-v2': THUNDER2,
   'riri-v3': RIRI3,
+  'vibey-v1': VIBEY1,
   'ourplaylist-v1': OURPLAYLIST,
   'ourplaylist-v2': OURPLAYLIST2,
   'kenn-v1': KENN,
@@ -536,6 +558,8 @@ export const NO_SETTINGS = new Set<string>([
   'thunderclouds-v2:flipOnText',
   'thunderclouds-v2:videoMono',
   'riri-v3:flipOnWords',
+  'vibey-v1:flipOnWords',
+  'vibey-v1:intro',
   'ourplaylist-v2:flipOnWords',
   'primo-v1:sticker',
   'primo-v1:intro',

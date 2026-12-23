@@ -22,6 +22,7 @@ import { primoSettings } from './primoStyle';
 import { thunder1Settings } from './thunder1Style';
 import { thunder2Settings } from './thunder2Style';
 import { riri3Settings } from './riri3Style';
+import { vibeyV1Settings } from './vibeyV1Style';
 import { ourplaylist2Settings } from './ourplaylist2Style';
 import { ourplaylistSettings } from './ourplaylistStyle';
 import { ririSettings } from './ririStyle';
@@ -41,6 +42,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   thunder1: (s) => thunder1Settings(s) as unknown as Obj,
   thunder2: (s) => thunder2Settings(s) as unknown as Obj,
   riri3: (s) => riri3Settings(s) as unknown as Obj,
+  vibeyV1: (s) => vibeyV1Settings(s) as unknown as Obj,
   ourplaylist2: (s) => ourplaylist2Settings(s) as unknown as Obj,
   ourplaylist: (s) => ourplaylistSettings(s) as unknown as Obj,
   riri: (s) => ririSettings(s) as unknown as Obj,
@@ -282,6 +284,21 @@ export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> 
     toggle('watermark', 'Watermark', 'Shows your handle by the words.', 'thunder2.wmShow'),
     toggle('wmOnDark', 'Watermark on flips', 'Also show the handle on the black flips.', 'thunder2.wmOnDark'),
   ],
+  'vibey-v1': [
+    toggle('flipOnWords', 'Colour swap on words', 'The two colours swap on every word.', 'vibeyV1.flipOnWords'),
+    amount('flicker', 'Flicker', 'A faint frame-to-frame brightness flicker.', 'vibeyV1.flicker', 60),
+    toggle('intro', 'Star intro', 'A star grows to fill the screen before the first word.', 'vibeyV1.intro'),
+    amount('big', 'Big words', 'Giant capitals filling the frame, one word at a time.', 'vibeyV1.wBig', 60),
+    amount('slide', 'Slide-in words', 'The first big words slide in from the sides.', 'vibeyV1.slideWords', 4),
+    amount('script', 'Script words', 'A script word over a see-through giant word.', 'vibeyV1.wScript', 40),
+    toggle('scriptZoom', 'Script zoom-in', 'A script word zooms in after a big word.', 'vibeyV1.scriptZoom', 'afterBig', 'off'),
+    amount('type', 'Typed lines', 'Lines typing in letter by letter, zooming in.', 'vibeyV1.wType', 55),
+    amount('stack', 'Stacked words', 'Condensed words stacking up in rows.', 'vibeyV1.wStack', 45),
+    amount('single', 'Single words', 'One condensed word at a time, centred.', 'vibeyV1.wSingle', 40),
+    amount('italic', 'Italic lines', 'A bold italic line building word by word.', 'vibeyV1.wItalic', 40),
+    amount('fade', 'Fading rows', 'Soft serif rows fading in word by word.', 'vibeyV1.wFade', 45),
+    toggle('watermark', 'Watermark', 'Shows your handle at the bottom.', 'vibeyV1.wmShow'),
+  ],
   'riri-v3': [
     toggle('flipOnWords', 'Colour swap on words', 'Navy and mint swap on every word.', 'riri3.flipOnWords'),
     toggle('flicker', 'Light flicker', 'The light colour flickers.', 'riri3.flicker'),
@@ -426,6 +443,7 @@ const KEEP_NESTED: Record<string, string[]> = {
   thunder1: ['wmText', 'stickerText', 'clips', 'cdImageId'],
   thunder2: ['wmText', 'clips', 'customFont'],
   riri3: ['wmText', 'bgMediaId', 'bgMediaKind', 'bgMediaName'],
+  vibeyV1: ['wmText'],
   ourplaylist2: ['wmText'],
   ourplaylist: ['clips', 'cutPoints'],
   riri: ['cdImageId'],
@@ -456,6 +474,7 @@ export function resetStyleLook(style: Style): Style {
       if (!isEmpty(v) && !same(v, ref[k])) kept[k] = Array.isArray(v) ? v.map((x) => (x && typeof x === 'object' ? { ...(x as Obj) } : x)) : v;
     }
     if (field === 'riri3' && typeof src.font === 'string' && src.font.startsWith('custom:')) kept.font = src.font;
+    if (field === 'vibeyV1' && typeof src.scriptFont === 'string' && src.scriptFont.startsWith('custom:')) kept.scriptFont = src.scriptFont;
     if (Object.keys(kept).length === 0) continue;
     out[field] = { ...((out[field] as Obj) ?? {}), ...kept };
   }

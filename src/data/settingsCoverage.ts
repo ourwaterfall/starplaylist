@@ -101,6 +101,7 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   'ourplaylist-v2': { styles: ['ourplaylist-v2'], renderers: ['src/utils/ourplaylist2Renderer.ts'], ui: ['src/components/Ourplaylist2Panel.tsx', OP_CONTROLS, INSPECTOR], exposed: [...SHARED, 'textCase', 'ourplaylist2', ...WARP_KEYS] },
   'primo-v1': { styles: ['primo-v1'], renderers: ['src/utils/primoRenderer.ts'], ui: ['src/components/PrimoPanel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'primo', 'finisher'] },
   'riri-v3': { styles: ['riri-v3'], renderers: ['src/utils/riri3Renderer.ts'], ui: ['src/components/Riri3Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'textCase', 'riri3', 'finisher'] },
+  'vibey-v1': { styles: ['vibey-v1'], renderers: ['src/utils/vibeyV1Renderer.ts'], ui: ['src/components/VibeyV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'vibeyV1'] },
   'thunderclouds-v1': { styles: ['thunderclouds-v1'], renderers: ['src/utils/thunder1Renderer.ts'], ui: ['src/components/Thunder1Panel.tsx'], exposed: ['deepGlow', 'blurProfanity', 'thunder1'] },
   'thunderclouds-v2': { styles: ['thunderclouds-v2'], renderers: ['src/utils/thunder2Renderer.ts'], ui: ['src/components/Thunder2Panel.tsx'], exposed: ['deepGlow', 'textCase', 'thunder2'] },
 };
@@ -134,6 +135,7 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'primo', ui: ['src/components/PrimoPanel.tsx'], internal: { v: VERSION, caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE } },
   { field: 'riri3', ui: ['src/components/Riri3Panel.tsx'], internal: { v: VERSION } },
   { field: 'riri', ui: [INSPECTOR], internal: { camV: VERSION, cdImageId: CD_IMAGE } },
+  { field: 'vibeyV1', ui: ['src/components/VibeyV1Panel.tsx'], internal: { v: VERSION } },
   { field: 'thunder1', ui: ['src/components/Thunder1Panel.tsx'], internal: { caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE, look: 'records the last Look button pressed (informational, not read when drawing)' } },
   { field: 'thunder2', ui: ['src/components/Thunder2Panel.tsx'], internal: { v: VERSION } },
   { field: 'ilhamFx', ui: [INSPECTOR], internal: { motionRev: VERSION, bgDesat: 'kept for old saves; no renderer reads it' } },

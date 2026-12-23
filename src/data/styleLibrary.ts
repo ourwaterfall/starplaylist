@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
 
 /**
  * WATERMARK CREATORS: the handle each family's styles draw when the watermark text box is left
@@ -25,6 +25,7 @@ export const FAMILY_CREATORS: Record<StyleFamilyId, string> = {
   primo: '@primo',
   // the kenn v1 reference credit (the style's own default before creator handles existed)
   kenn: '@Ken lyrics',
+  vibey: '@vibey',
   natlusmd: '@natlusmd',
   evxlyrics: '@evxlyrics',
   thunderclouds: '@thunderclouds',
@@ -108,6 +109,22 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Navy / ice-blue colours flipping every word, lines typing on or one word at a time, giant League Gothic words with echo, build, outline fill and split, red script and faint giant ghost words behind.',
         tags: ['poster', 'giant words', 'two colour', 'outline'],
+      },
+    ],
+  },
+  {
+    id: 'vibey',
+    name: 'vibey',
+    creator: FAMILY_CREATORS.vibey,
+    tagline: 'Two flat colours cutting on every word, giant words, script and a mix of lyric moves',
+    exampleId: 'vibe',
+    styles: [
+      {
+        id: 'vibey-v1',
+        version: 'v1',
+        description:
+          'A star grows to fill the screen, then espresso / greige (or 27 other combos) cut on every word: giant Bebas Neue words that slide in at first, script words over a see-through giant word, lines typing in and zooming, condensed stacks, single words, italic lines and soft serif rows fading in.',
+        tags: ['big words', 'script', 'two colour', 'star intro', 'typing', 'fade'],
       },
     ],
   },
@@ -315,7 +332,7 @@ export function matchesLibraryQuery(item: StyleLibraryItem, query: string): bool
 // ---------------------------------------------------------------------------------------------
 // Example lyrics (original lines written for the library, not from any song)
 
-export type StyleExampleId = 'neon' | 'poster' | 'drift' | 'flash' | 'night' | 'disc';
+export type StyleExampleId = 'neon' | 'poster' | 'drift' | 'flash' | 'night' | 'disc' | 'vibe';
 
 export interface StyleExample {
   title: string;
@@ -383,6 +400,18 @@ export const STYLE_EXAMPLES: Record<StyleExampleId, StyleExample> = {
       'we were made for this~',
       'stay until the morning breaks',
       'FOREVER~',
+    ],
+  },
+  vibe: {
+    title: 'Velvet Static',
+    artist: 'Example',
+    lines: [
+      'so BIG~',
+      'have mercy on the night',
+      'why i keep on dancing like i do',
+      'all this gold up in my jeans',
+      'LORD~',
+      'you cannot get in between',
     ],
   },
   disc: {
