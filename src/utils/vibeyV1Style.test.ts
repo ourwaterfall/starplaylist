@@ -28,6 +28,9 @@ import {
   vibeyV1Settings,
   vibeyWordAt,
   vibeyWrapRows,
+  vibeyFadeLayout,
+  vibeyFontPxScale,
+  vibeyIsShortWord,
   type VibeyEffect,
 } from './vibeyV1Style';
 
@@ -340,4 +343,34 @@ test('font loads: the bundled faces, plus an uploaded script face', () => {
   assert.deepEqual(vibeyV1FontLoads({ animationStyle: 'kenn-v1' }), []);
   const l = vibeyV1FontLoads({ animationStyle: 'vibey-v1', vibeyV1: { scriptFont: 'custom:My Hand' } });
   assert.ok(l.some((f) => f.includes('OPB Bebas Neue')) && l.some((f) => f.includes('VibeyV1 Fade')) && l.some((f) => f.includes('"My Hand"')));
+});
+
+test('fade layout: no row ends on "a" at 4:3 or in a portrait frame (Fraunces widths)', () => {
+  // Fraunces Soft Bold widths in em (measured in Chromium at 100 px, tracking 0.035 em), space + word gap
+  const ref = ['all', 'this', 'a', '\u2013', 'up', 'in', 'my', 'jeans'];
+  const wEm = [1.265, 1.92, 0.575, 0.555, 1.27, 0.99, 1.53, 2.605];
+  const spaceEm = 0.19 + 0.2;
+  const short = ref.map(vibeyIsShortWord);
+  assert.deepEqual(short, [false, false, true, false, false, false, false, false]);
+  const text = (rows: number[][]) => rows.map((r) => r.map((i) => ref[i]).join(' '));
+  for (const [W, H] of [[960, 720], [1440, 1080], [720, 1280], [1080, 1920], [1080, 1350], [1080, 1080], [1920, 1080]]) {
+    const S = vibeyFontPxScale(W, H);
+    const em0 = 0.154 * S;
+    const { em, rows } = vibeyFadeLayout(wEm, spaceEm, W, em0, 3, short);
+    const label = `${W}x${H}`;
+    assert.ok(rows.length <= 3, label);
+    assert.deepEqual(rows.flat(), ref.map((_, i) => i), label);
+    for (const r of rows.slice(0, -1)) assert.ok(!short[r[r.length - 1]], `${label}: ${text(rows).join(' / ')}`);
+    const maxW = Math.min(0.86 * W, 4.8 * em);
+    for (const r of rows) assert.ok(r.reduce((a, i, j) => a + wEm[i] * em + (j ? spaceEm * em : 0), 0) <= maxW + 1e-6, label);
+    assert.deepEqual(text(rows), ['all this', 'a \u2013 up in', 'my jeans'], label);
+    assert.ok(em >= em0 * 0.6, `${label}: not shrunk to a sliver`);
+  }
+  // nothing short: same as the plain wrap
+  const plain = vibeyFadeLayout([1, 1, 1], 0.4, 960, 110, 3, [false, false, false]);
+  assert.equal(plain.em, 110);
+  assert.deepEqual(plain.rows, [[0, 1, 2]]);
+  // a short word that cannot avoid the row end at any sane size still lays out (last resort)
+  const forced = vibeyFadeLayout([4, 0.5, 4], 0.4, 960, 110, 3, [false, true, false]);
+  assert.equal(forced.rows.flat().length, 3);
 });

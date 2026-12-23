@@ -35,6 +35,8 @@ import {
   vibeyV1Settings,
   vibeyWordAt,
   vibeyWrapRows,
+  vibeyFadeLayout,
+  vibeyIsShortWord,
   smoothstep,
   type VibeyColors,
   type VibeyPlan,
@@ -343,7 +345,7 @@ function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
   const want = (italic ? 0.0685 * (s.italicSize / 100) : 0.0735 * (s.lineSize / 100)) * S;
   // one row like the reference while it fits the frame at its full zoom; a narrow (portrait) frame
   // wraps the line into up to 3 balanced rows rather than shrinking it to a sliver
-  const short = texts.map((x) => Array.from(x.replace(/[^\p{L}\p{N}]/gu, '')).length === 1 && /\p{L}/u.test(x));
+  const short = texts.map(vibeyIsShortWord);
   const fullW = wordW.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, texts.length - 1);
   let em0 = Math.min(want, (0.9 * W) / (fullW * zEnd));
   let rows: number[][] = [texts.map((_, i) => i)];
@@ -415,21 +417,18 @@ function drawFade(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
   const F = VIBEY_FONT.fade;
   const S = vibeyFontPxScale(W, H);
   const texts = seg.words.map((w) => lineText(w.text, s, style));
-  let em = 0.154 * S * (s.fadeSize / 100);
-  let rows: number[][] | null = null;
-  let wordW: number[] = [];
-  let space = 0;
   const trackOf = (e: number) => `${(F.tracking * e).toFixed(3)}px`;
-  for (let tries = 0; tries < 24; tries++) {
-    const font = fontStr(F.weight, em, F.family);
-    wordW = texts.map((x) => measure(ctx, font, x, trackOf(em)));
-    space = measure(ctx, font, ' ') + F.wordGap * em;
-    // the reference wraps at ~4.6 em ("all this / a - up in / my jeans"), never wider than the frame
-    rows = vibeyWrapRows(wordW, space, Math.min(0.86 * W, 4.8 * em), s.fadeRows, texts.map((x) => Array.from(x.replace(/[^\p{L}\p{N}]/gu, '')).length === 1 && /\p{L}/u.test(x)));
-    if (rows) break;
-    em *= 0.92;
-  }
-  if (!rows) rows = [texts.map((_, i) => i)];
+  // widths in em, measured at the starting size (widths scale with the size, tracking included)
+  const em0 = 0.154 * S * (s.fadeSize / 100);
+  const font0 = fontStr(F.weight, em0, F.family);
+  const wEm = texts.map((x) => measure(ctx, font0, x, trackOf(em0)) / em0);
+  const spaceEm = measure(ctx, font0, ' ') / em0 + F.wordGap;
+  const layout = vibeyFadeLayout(wEm, spaceEm, W, em0, s.fadeRows, texts.map(vibeyIsShortWord));
+  const em = layout.em;
+  const rows = layout.rows;
+  const fontE = fontStr(F.weight, em, F.family);
+  const wordW = texts.map((x) => measure(ctx, fontE, x, trackOf(em)));
+  const space = measure(ctx, fontE, ' ') + F.wordGap * em;
   const pitch = 0.905 * em;
   const blockH = F.asc * em + (rows.length - 1) * pitch;
   const cy = centerY(H, 0.494, s);

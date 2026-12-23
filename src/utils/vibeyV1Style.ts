@@ -887,9 +887,10 @@ export function vibeyBigFit(natW: number, W: number, H: number, s: Pick<VibeyV1S
  * Wraps word widths into at most `maxRows` rows no wider than maxW: the fewest rows that fit, then
  * the most even split (least squared deviation from the mean row), never ending a row (but the last)
  * on a one-letter word ("all this / a - up in / my jeans", not "all this a / - up in").
- * `short[i]` marks those words. null = it does not fit.
+ * `short[i]` marks those words. null = it does not fit. `strict`: a row ending on a short word is
+ * never allowed (null instead); otherwise it is only the last resort.
  */
-export function vibeyWrapRows(widths: number[], space: number, maxW: number, maxRows: number, short: boolean[] = []): number[][] | null {
+export function vibeyWrapRows(widths: number[], space: number, maxW: number, maxRows: number, short: boolean[] = [], strict = false): number[][] | null {
   const n = widths.length;
   if (!n) return [];
   if (widths.some((w) => w > maxW + 1e-6)) return null;
@@ -911,7 +912,9 @@ export function vibeyWrapRows(widths: number[], space: number, maxW: number, max
           if (!Number.isFinite(best[k - 1][a])) continue;
           const w = rowW(a, i);
           if (w > maxW + 1e-6) continue;
-          const widow = i < n && short[i - 1] ? 1e9 : 0;
+          const isWidow = i < n && Boolean(short[i - 1]);
+          if (strict && isWidow) continue;
+          const widow = isWidow ? 1e9 : 0;
           const c = best[k - 1][a] + (w - mean) * (w - mean) + widow;
           if (c < best[k][i]) {
             best[k][i] = c;
@@ -931,6 +934,35 @@ export function vibeyWrapRows(widths: number[], space: number, maxW: number, max
     return out;
   }
   return null;
+}
+
+/** A one-letter word ("a", "i"): a fade row never ends on one. */
+export function vibeyIsShortWord(text: string): boolean {
+  return Array.from(text.replace(/[^\p{L}\p{N}]/gu, '')).length === 1 && /\p{L}/u.test(text);
+}
+
+/**
+ * Lays out a fade block: word widths and the space in em (measured at 1 px = 1 em), the frame width,
+ * the starting em in px and the most rows. Shrinks 8 % a step until the rows fit the wrap width
+ * (min(0.86 W, 4.8 em), the reference wraps at ~4.6 em). A layout with no row ending on a one-letter
+ * word wins when it costs at most 3 more steps than the first that fits at all, so a narrow (9:16)
+ * frame shrinks a little rather than ending a row on "a" ("all this / a - up in / my jeans").
+ */
+export function vibeyFadeLayout(wEm: number[], spaceEm: number, W: number, em0: number, maxRows: number, short: boolean[] = []): { em: number; rows: number[][] } {
+  const fit = (strict: boolean) => {
+    let em = em0;
+    for (let tries = 0; tries < 24; tries++) {
+      const rows = vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, Math.min(0.86 * W, 4.8 * em), maxRows, short, strict);
+      if (rows) return { em, rows };
+      em *= 0.92;
+    }
+    return null;
+  };
+  const soft = fit(false);
+  if (!soft) return { em: em0 * Math.pow(0.92, 24), rows: [wEm.map((_, i) => i)] };
+  if (!short.some(Boolean)) return soft;
+  const strict = fit(true);
+  return strict && strict.em >= soft.em * Math.pow(0.92, 3) - 1e-9 ? strict : soft;
 }
 
 /**
