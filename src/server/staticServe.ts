@@ -75,27 +75,45 @@ export function resolveDistFile(distPath: string, reqPath: string): string | nul
   return full;
 }
 
+const gzipCache = new Map<string, { mtimeMs: number; size: number; body: Buffer; etag: string }>();
+
 function sendFileMaybeGzip(req: Request, res: Response, filePath: string, cacheControl: string): void {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = GZIP_TYPES[ext];
   res.setHeader('Cache-Control', cacheControl);
   if (contentType && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Encoding', 'gzip');
-    res.setHeader('Vary', 'Accept-Encoding');
-    const stream = fs.createReadStream(filePath).pipe(zlib.createGzip({ level: 6 }));
-    stream.on('error', () => {
-      if (!res.headersSent) res.status(500).end();
-    });
-    stream.pipe(res);
-    return;
+    try {
+      const st = fs.statSync(filePath);
+      let entry = gzipCache.get(filePath);
+      if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
+        const raw = fs.readFileSync(filePath);
+        const body = zlib.gzipSync(raw, { level: 6 });
+        const etag = `W/"${body.length.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+        if (gzipCache.size > 64) gzipCache.clear();
+        entry = { mtimeMs: st.mtimeMs, size: st.size, body, etag };
+        gzipCache.set(filePath, entry);
+      }
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('ETag', entry.etag);
+      if (req.headers['if-none-match'] === entry.etag) {
+        res.status(304).end();
+        return;
+      }
+      res.setHeader('Content-Length', String(entry.body.length));
+      res.end(entry.body);
+      return;
+    } catch {
+      /* fall back to sendFile below */
+    }
   }
   res.sendFile(filePath);
 }
 
-/** True when a request path targets a static asset directory that must 404 instead of falling back to index.html. */
+/** True when a request path targets a static asset or dev-source directory that must 404 instead of falling back to index.html. */
 export function isStaticAssetPath(reqPath: string): boolean {
-  return /^\/(?:assets|fonts|style-thumbs)\//.test(reqPath);
+  return /^\/(?:assets|fonts|style-thumbs|src)\//.test(reqPath);
 }
 
 /**
@@ -140,6 +158,6 @@ export function mountGzipStaticDist(app: Express, distPath: string): void {
       res.status(404).setHeader('Cache-Control', 'no-store').type('text/plain').send('Asset not found.');
       return;
     }
-    sendFileMaybeGzip(req, res, path.join(distPath, 'index.html'), 'no-cache, must-revalidate');
+    sendFileMaybeGzip(req, res, path.join(distPath, 'index.html'), 'no-store, no-cache, must-revalidate');
   });
 }
