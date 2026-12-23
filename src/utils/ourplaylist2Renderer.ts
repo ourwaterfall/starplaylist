@@ -44,6 +44,7 @@ import {
   op2EndFade,
   op2Dip,
   op2StrobeSwapped,
+  OP2_STROBE_PREVIEW_FPS,
   op2DipColor,
   op2DipFactors,
   op2Hash,
@@ -88,6 +89,8 @@ export interface Ourplaylist2FrameInput {
   exporting?: boolean;
   /** Beat times of the song (Smart auto invert); null = the fixed fallback grid. */
   beats?: number[] | null;
+  /** Export frame rate: the strobe runs on its whole frames (undefined = the preview's 30 fps grid). */
+  fps?: number;
 }
 
 /**
@@ -348,7 +351,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const k = u / 720;
   // v10: exactly two colours that invert - light text on the dark screens, dark text on the light
   // ones. A swap-mode strobe flash inverts them; the flicker (off by default) only dims them.
-  const swapped = s.blackOn && op2StrobeSwapped(plan, t, s);
+  const strobeFps = input.fps ?? OP2_STROBE_PREVIEW_FPS;
+  const swapped = s.blackOn && op2StrobeSwapped(plan, t, s, strobeFps);
   const tone = op2ToneAt(plan, t, s.startDark, swapped);
   const dipF = op2DipFactors(op2Dip(t, s.flicker));
   const toned = op2ToneColors(col, tone);
@@ -380,7 +384,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
 
   // dim-mode strobe (bursts on new lines / big words, or continuous): flashing dark over everything
   // (swap mode inverted the two colours above instead)
-  const black = s.blackMode === 'dim' ? op2BlackAlpha(plan, t, s) : 0;
+  const black = s.blackMode === 'dim' ? op2BlackAlpha(plan, t, s, strobeFps) : 0;
   if (black > 0.003) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = black;

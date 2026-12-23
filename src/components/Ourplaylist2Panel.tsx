@@ -337,7 +337,8 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             {s.blackMode === 'swap' ? 'The two colours swap and swap back' : 'The frame flashes dark and back, at Intensity darkness,'} Speed times a second ({s.blackWhere === 'continuous'
               ? 'the whole time lyrics are on screen'
               : `a ${(s.blackMs / 1000).toFixed(2)} s burst ≈ ${Math.max(1, Math.round((s.blackMs / 1000) * s.blackRate))} flashes as each ${s.blackWhere === 'big' ? 'big word' : s.blackWhere === 'both' ? 'new line or big word' : 'new line'} lands`}).
-            Same in the preview and the export; at most {OP2_STROBE_RATE_MAX} flashes a second (gentle on the eyes, photosensitivity-safe).
+            Same in the preview and the export, on whole frames: up to {OP2_STROBE_RATE_MAX} flashes a second (at 30 fps that is 1 frame on, 1 frame off; a 24 fps export caps it at 12 / s so there is always at least one clear frame between flashes).
+            {s.blackRate > 3 ? ' Fast strobes can affect viewers with photosensitive epilepsy.' : ''}
           </p>
         </PToggle>
       </PSection>

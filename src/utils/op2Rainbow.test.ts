@@ -266,7 +266,7 @@ test('flashing: Per screen (the v11-v14 default, still selectable) swaps once pe
   assert.ok(tr.length <= plan.lines.length, `${tr.length} luminance flips for ${plan.lines.length} screens`);
 });
 
-test('flashing: the old v10 defaults strobed ~20 times a second; nothing can go past 3 flashes (6 flips) in any second now', () => {
+test('flashing: the old v10 defaults strobed ~20 times a second and go off; v16 the strobe goes up to 15 / s, frame-exact, never two flips on one frame', () => {
   // what the user's recording showed: swap strobe at 10 / s for 600 ms on every new line + swaps on every word
   const v10 = ourplaylist2Settings({ ourplaylist2: { v: 10, flipOnWords: true, idleFlipSec: 0.55, blackOn: true, blackRate: 10 } } as never);
   assert.equal(v10.blackOn, false, 'the old default strobe goes off');
@@ -285,9 +285,11 @@ test('flashing: the old v10 defaults strobed ~20 times a second; nothing can go 
     const s = S(o);
     assert.ok(s.blackRate <= OP2_STROBE_RATE_MAX);
     const tr = transitions(s);
+    // v16 (the user: "make the max like 15/s"): a 30 / s request runs at 15 / s = 30 flips a second at most,
+    // on the 30 fps preview grid each inverted / clear phase is a whole frame (never shorter)
     const n = maxPerSecond(tr);
-    assert.ok(n <= 6, `${JSON.stringify(o)}: ${n} flips in a second`);
-    for (let i = 1; i < tr.length; i++) assert.ok(tr[i] - tr[i - 1] >= 1 / 6 - 1 / 60 - 1e-9, `${JSON.stringify(o)}: flips ${tr[i - 1].toFixed(3)} -> ${tr[i].toFixed(3)}`);
+    assert.ok(n <= 30 + 1, `${JSON.stringify(o)}: ${n} flips in a second`);
+    for (let i = 1; i < tr.length; i++) assert.ok(tr[i] - tr[i - 1] >= 1 / 30 - 1 / 60 - 1e-9, `${JSON.stringify(o)}: flips ${tr[i - 1].toFixed(3)} -> ${tr[i].toFixed(3)}`);
   }
   // switched on, the strobe really flashes (gently): extra inversions between the screen swaps
   const on = S({ invertMode: 'screen', flipOnWords: false, blackOn: true });
