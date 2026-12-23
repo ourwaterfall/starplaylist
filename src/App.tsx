@@ -1277,10 +1277,13 @@ export default function App() {
       () => undefined
     );
 
-    // This account's presets from the database: read again every 30 s and when the tab comes
-    // back, so a preset saved on another device shows up here too.
+    // This account's presets from the database: read again every 2 min and when the tab comes
+    // back (with a 30s cooldown so quick app switches on mobile don't burst the preview proxy).
     let presetsStopped = false;
-    const refreshPresets = async () => {
+    let lastPresetFetchAt = Date.now();
+    const refreshPresets = async (force = false) => {
+      if (!force && Date.now() - lastPresetFetchAt < 30_000) return;
+      lastPresetFetchAt = Date.now();
       try {
         const list = await presetApi.listPresets();
         if (presetsStopped || userRef.current?.uid !== user.uid) return;
@@ -1291,10 +1294,10 @@ export default function App() {
       }
     };
     const presetTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void refreshPresets();
-    }, 60_000);
+      if (document.visibilityState === 'visible') void refreshPresets(true);
+    }, 120_000);
     const onPresetFocus = () => {
-      if (document.visibilityState === 'visible') void refreshPresets();
+      if (document.visibilityState === 'visible') void refreshPresets(false);
     };
     document.addEventListener('visibilitychange', onPresetFocus);
     const unsubPresets = () => {
@@ -1364,31 +1367,35 @@ export default function App() {
     };
   }, [authReady, user, showToast, publishMergedPresets]);
 
-  // Community preset library: everybody's uploads, for everybody (signed in or not). Read from the
-  // database every 20 s and when the tab comes back.
+  // Community preset library: only poll while signed in (the sign-in screen doesn't show it),
+  // every 2 min with a 30s focus cooldown to avoid tripping preview-proxy rate limits.
   useEffect(() => {
+    if (!authReady || !user) return;
     let stopped = false;
     let failures = 0;
+    let lastLoadAt = 0;
     let timer: number | undefined;
     const schedule = (delayMs: number) => {
       if (stopped) return;
       if (timer !== undefined) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         if (document.visibilityState === 'visible') {
-          void load();
+          void load(true);
         } else {
-          schedule(60_000);
+          schedule(120_000);
         }
       }, delayMs);
     };
-    const load = async () => {
+    const load = async (force = false) => {
+      if (!force && Date.now() - lastLoadAt < 30_000) return;
+      lastLoadAt = Date.now();
       try {
         const list = await listCommunityPresets();
         if (stopped) return;
         failures = 0;
         setCommunityPresets(list);
         setCommunityError(null);
-        schedule(60_000);
+        schedule(120_000);
       } catch (err) {
         if (stopped) return;
         failures += 1;
@@ -1401,13 +1408,13 @@ export default function App() {
               : 'Could not load community presets right now. Retrying.'
           );
         }
-        const backoff = Math.min(5 * 60_000, 30_000 * Math.pow(2, Math.min(failures - 1, 4)));
+        const backoff = Math.min(5 * 60_000, 60_000 * Math.pow(2, Math.min(failures - 1, 3)));
         schedule(backoff);
       }
     };
-    void load();
+    void load(true);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void load();
+      if (document.visibilityState === 'visible') void load(false);
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -1415,7 +1422,7 @@ export default function App() {
       if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, []);
+  }, [authReady, user]);
 
   // Ref stamp for last confirmed cloud save of active project
   const lastSavedStampRef = useRef<string>('');

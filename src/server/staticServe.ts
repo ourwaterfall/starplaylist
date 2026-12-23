@@ -13,7 +13,7 @@ const GZIP_TYPES: Record<string, string> = {
 };
 
 const IMMUTABLE_ASSETS_CACHE = 'public, max-age=31536000, immutable';
-const STATIC_MEDIA_CACHE = 'public, max-age=86400';
+const STATIC_MEDIA_CACHE = 'public, max-age=604800';
 
 function newestSourceMtimeMs(dir: string, skipDirs: Set<string> = new Set()): number {
   let latest = 0;
@@ -189,7 +189,7 @@ export function mountGzipStaticDist(app: Express | Router, distPath: string): vo
       res.status(404).setHeader('Cache-Control', 'no-store').type('text/plain').send('Asset not found.');
       return;
     }
-    sendFileMaybeGzip(req, res, path.join(distPath, 'index.html'), 'no-store, no-cache, must-revalidate');
+    sendFileMaybeGzip(req, res, path.join(distPath, 'index.html'), 'no-cache, must-revalidate');
   });
 
   (app as Router).use(router);

@@ -166,17 +166,28 @@ function pollResource<T>(
   load: () => Promise<T>,
   onUpdate: (value: T) => void,
   onError?: (err: Error) => void,
-  intervalMs = 60_000
+  intervalMs = 120_000
 ): () => void {
   let stopped = false;
+  let lastRunAt = 0;
+  let pauseUntil = 0;
+  const minFocusGapMs = Math.min(30_000, Math.floor(intervalMs / 2));
   const run = (force = false) => {
     if (stopped) return;
-    if (!force && typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    const now = Date.now();
+    if (now < pauseUntil) return;
+    if (!force) {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (now - lastRunAt < minFocusGapMs) return;
+    }
+    lastRunAt = now;
     load()
       .then((val) => {
         if (!stopped) onUpdate(val);
       })
       .catch((err) => {
+        const status = err && typeof err === 'object' && 'status' in err ? Number((err as { status?: unknown }).status) : 0;
+        if (status === 429) pauseUntil = Date.now() + 120_000;
         if (!stopped && onError && err instanceof Error) onError(err);
       });
   };
@@ -208,7 +219,7 @@ export function listenCloudProjects(
   onUpdate: (projects: LyricProject[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  return pollResource(() => listCloudProjects(uid), onUpdate, onError, 60_000);
+  return pollResource(() => listCloudProjects(uid), onUpdate, onError, 120_000);
 }
 
 export async function saveCloudProject(uid: string, project: LyricProject): Promise<void> {
