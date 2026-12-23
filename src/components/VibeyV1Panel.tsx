@@ -403,6 +403,15 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
           {sl('fadeBlur', 'Fade blur', '%')}
           {sl('stutterSec', 'Letter stutter step', ' s', 2)}
         </Grid>
+        <PToggle label="Long lines: one row at a time" checked={s.oneRow} onChange={(v) => set({ oneRow: v })}>
+          <p className={panelHint}>A typed or italic line too long for one row is cut into rows that replace each other, so only one line is on screen. Off: the rows stack up.</p>
+        </PToggle>
+        {s.oneRow && (
+          <>
+            <Grid>{sl('italicTilt', 'Italic evx tilt (0 = off)', '%')}</Grid>
+            <p className={panelHint}>Italic lines alternate: a flat row typed in word by word, then a row on a turning 3D plane like evxlyrics. A 4+ word italic line always plays both.</p>
+          </>
+        )}
         <span className="text-[11px] text-[var(--text-muted)]">Script zoom-in</span>
         <PSeg<VibeyScriptZoom>
           label="Script zoom-in"

@@ -43,6 +43,10 @@ import {
   vibeyFadeLayout,
   vibeyIsShortWord,
   vibeyMinTextPx,
+  vibeyItalicRowTilts,
+  vibeyRowAt,
+  vibeySplitTwo,
+  VIBEY_EVX_TILT_SEC,
   smoothstep,
   vibeyCameraAt,
   vibeyNatFrame,
@@ -58,6 +62,7 @@ import {
   type VibeyV1Settings,
 } from './vibeyV1Style';
 import { withResolvedWatermark } from './watermarkCreator';
+import { EVX_FOCAL, evxProject, evxTilt, type EvxTilt } from './evxStyle';
 import { vibeyIntroFrame, type VibeyIntroItem } from './vibeyIntro';
 import { vibeySymbol, vibeySymbolGeo, type VibeySymbolDef } from './vibeySymbols';
 import type { VibeyWordInPose } from './vibeyV1Style';
@@ -483,7 +488,13 @@ function drawStack(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: 
   ctx.restore();
 }
 
-/** Type + zoom line (letters typing in) or the italic line (whole words), centred, zooming in. */
+/**
+ * Type + zoom line (letters typing in) or the italic line (whole words), centred, zooming in.
+ * A line too long for one row at the reference size is cut into balanced rows; with "one row at a
+ * time" (default) each row replaces the last, restarting the zoom, otherwise rows stack up.
+ * Italic lines with the evx tilt alternate a flat row and a row on an evxlyrics-style turned plane
+ * (evxTilt / evxProject, shared with evxlyrics v1); a 4+ word italic line always makes both.
+ */
 function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint, italic: boolean) {
   const F = italic ? VIBEY_FONT.italic : VIBEY_FONT.line;
   const S = vibeyFontPxScale(W, H);
@@ -496,10 +507,12 @@ function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
   const dur = Math.min(8, Math.max(0.2, seg.until - seg.start));
   const zEnd = vibeyLineZoom(dur, amount);
   const want = (italic ? 0.0685 * (s.italicSize / 100) : 0.0735 * (s.lineSize / 100)) * S;
+  const tiltOn = s.oneRow && italic && s.italicTilt > 0;
   // one row like the reference while it fits the frame at its full zoom; a narrow (portrait) frame
   // wraps the line into up to 3 balanced rows rather than shrinking it to a sliver
   const short = texts.map(vibeyIsShortWord);
-  const fullW = wordW.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, texts.length - 1);
+  const rowWidth = (r: number[]) => r.reduce((a, i, j) => a + wordW[i] + (j ? spaceW : 0), 0);
+  const fullW = rowWidth(texts.map((_, i) => i));
   const minEm = vibeyMinTextPx(W, H) / F.asc;
   // a long line (wider than ~3/4 of the frame at its size) goes onto balanced rows at full size
   // and keeps its zoom, instead of one thin row; otherwise it zooms in less rather than starting small
@@ -512,14 +525,17 @@ function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
       }
     }
   }
+  let rows: number[][] = [texts.map((_, i) => i)];
+  // evx alternation: a 4+ word italic line is always a flat row, then a tilted one
+  if (tiltOn && texts.length >= 4) rows = vibeySplitTwo(wordW, spaceW, short);
+  const widest = Math.max(...rows.map(rowWidth));
   let amt = amount;
-  if (fullW * want * zEnd > 0.9 * W && zEnd > 1) {
-    const zFit = (0.9 * W) / (fullW * want);
+  if (widest * want * zEnd > 0.9 * W && zEnd > 1) {
+    const zFit = (0.9 * W) / (widest * want);
     amt = zFit > 1 ? amount * Math.min(1, (zFit - 1) / (zEnd - 1)) : 0;
   }
   const zEndEff = vibeyLineZoom(dur, amt);
-  let em0 = Math.min(want, (0.9 * W) / (fullW * zEndEff));
-  let rows: number[][] = [texts.map((_, i) => i)];
+  let em0 = Math.min(want, (0.9 * W) / (widest * zEndEff));
   // wrap into balanced rows rather than shrinking a long line much below its size
   if (em0 < Math.max(want * 0.85, minEm) && texts.length > 1) {
     let e = want;
@@ -528,7 +544,7 @@ function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
       e = want;
       for (let tries = 0; tries < 40; tries++) {
         const r = vibeyWrapRows(wordW, spaceW, (0.9 * W) / (e * zEndEff), maxRows, short);
-        if (r) {
+        if (r && (!tiltOn || r.length > 1 || texts.length < 4)) {
           rows = r;
           em0 = e;
           done = true;
@@ -543,7 +559,11 @@ function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: V
   drawLineRows(ctx, W, H, t, seg, s, p, italic, F, texts, wordW, spaceW, em0, rows, amt);
 }
 
-/** Draws a typed / italic line's rows (em0 at zoom 1), centred, zooming in by `amt`. */
+/**
+ * Draws a typed / italic line's rows (em0 at zoom 1), centred, zooming in by `amt`. With "one row at
+ * a time" (oneRow) each row replaces the last as a fresh line (its own zoom from its first word), and
+ * italic rows alternate flat and on an evxlyrics-style tilted plane (italicTilt).
+ */
 function drawLineRows(
   ctx: Ctx,
   W: number,
@@ -561,31 +581,24 @@ function drawLineRows(
   rows: number[][],
   amt: number
 ) {
-  const z = vibeyLineZoom(t - seg.start, amt);
+  const oneRow = s.oneRow;
+  const tiltOn = oneRow && italic && s.italicTilt > 0;
+  const rowWidth = (r: number[]) => r.reduce((a, i, j) => a + wordW[i] + (j ? spaceW : 0), 0);
+  const rowStarts = rows.map((r) => seg.words[r[0]].start);
+  const cur = oneRow ? vibeyRowAt(rowStarts, t) : -1;
+  if (oneRow && cur < 0) return;
+  const z = vibeyLineZoom(t - (oneRow ? rowStarts[cur] : seg.start), amt);
   const pitch = 1.18;
   let nEff = 0;
-  for (const r of rows) nEff += seg.words[r[0]].start <= t + 1e-9 ? (r === rows[0] ? 1 : smoothstep((t - seg.words[r[0]].start) / 0.08)) : 0;
+  if (oneRow) nEff = 1;
+  else for (const r of rows) nEff += seg.words[r[0]].start <= t + 1e-9 ? (r === rows[0] ? 1 : smoothstep((t - seg.words[r[0]].start) / 0.08)) : 0;
   nEff = Math.max(1, nEff);
   const cy = centerY(H, 0.503, s);
-  ctx.save();
-  ctx.translate(W / 2, cy);
-  ctx.scale(z, z);
-  ctx.font = fontStr(F.weight, em0, F.family, italic);
-  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(F.tracking * em0).toFixed(3)}px`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = p.text;
   // italic: a hair of stroke in the text colour gives the reference's heavier bold italic
   const stroke = 'stroke' in F ? F.stroke * em0 : 0;
-  if (stroke > 0) {
-    ctx.strokeStyle = p.text;
-    ctx.lineWidth = stroke;
-    ctx.lineJoin = 'round';
-  }
   // the asc..baseline block of the rows shown so far is centred (one row: as the reference)
   const top = -(((nEff - 1) * pitch + F.asc) * em0) / 2;
-  rows.forEach((r, ri) => {
-    if (seg.words[r[0]].start > t + 1e-9) return;
+  const visWOf = (r: number[]) => {
     // visible width (continuous: a typing word counts by its typed fraction; italic: a row's first
     // word is centred at once, a later word glides the row over 0.08 s)
     let visW = 0;
@@ -595,21 +608,127 @@ function drawLineRows(
       const f = italic ? (j === 0 ? 1 : smoothstep((t - w.start) / 0.08)) : vibeyTypedFraction({ ...w, text: texts[i] }, t, s.typeCps);
       visW += (wordW[i] + (j ? spaceW : 0)) * f;
     });
-    const base = top + F.asc * em0 + ri * pitch * em0;
-    let x = -(visW * em0) / 2;
-    r.forEach((i, j) => {
-      const w = seg.words[i];
-      if (w.start > t + 1e-9) return;
-      if (j) x += spaceW * em0;
-      const txt = texts[i];
-      const shown = italic ? txt : Array.from(txt).slice(0, vibeyTypedLetters({ ...w, text: txt }, t, s.typeCps)).join('');
-      if (stroke > 0) ctx.strokeText(shown, x, base);
-      ctx.fillText(shown, x, base);
-      x += wordW[i] * em0;
+    return visW;
+  };
+  /** Draws the rows (in line space: origin at the line centre, 1 unit = 1 px before the zoom). */
+  const paint = (c: Ctx) => {
+    c.font = fontStr(F.weight, em0, F.family, italic);
+    if ('letterSpacing' in c) c.letterSpacing = `${(F.tracking * em0).toFixed(3)}px`;
+    c.textAlign = 'left';
+    c.textBaseline = 'alphabetic';
+    c.fillStyle = p.text;
+    if (stroke > 0) {
+      c.strokeStyle = p.text;
+      c.lineWidth = stroke;
+      c.lineJoin = 'round';
+    }
+    rows.forEach((r, ri) => {
+      if (seg.words[r[0]].start > t + 1e-9) return;
+      if (oneRow && ri !== cur) return;
+      const base = top + F.asc * em0 + (oneRow ? 0 : ri) * pitch * em0;
+      let x = -(visWOf(r) * em0) / 2;
+      r.forEach((i, j) => {
+        const w = seg.words[i];
+        if (w.start > t + 1e-9) return;
+        if (j) x += spaceW * em0;
+        const txt = texts[i];
+        const shown = italic ? txt : Array.from(txt).slice(0, vibeyTypedLetters({ ...w, text: txt }, t, s.typeCps)).join('');
+        if (stroke > 0) c.strokeText(shown, x, base);
+        c.fillText(shown, x, base);
+        x += wordW[i] * em0;
+      });
     });
-  });
-  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    if ('letterSpacing' in c) c.letterSpacing = '0px';
+  };
+  if (tiltOn && vibeyItalicRowTilts(cur, rows.length, seg.alt ?? 0)) {
+    const rowEnd = cur + 1 < rows.length ? rowStarts[cur + 1] : seg.until;
+    if (drawTiltedRow(ctx, W, H, cy, z, em0, F.asc, 'desc' in F ? F.desc : 0.25, rowWidth(rows[cur]) * em0, t - rowStarts[cur], rowEnd - rowStarts[cur], s.italicTilt, paint)) return;
+  }
+  ctx.save();
+  ctx.translate(W / 2, cy);
+  ctx.scale(z, z);
+  paint(ctx);
   ctx.restore();
+}
+
+/**
+ * Draws one italic row on an evxlyrics v1 style turned plane: the row is painted flat into a scratch
+ * canvas, then mapped through the same perspective as evxlyrics (evxTilt's turn: starts flat at the
+ * row's first word, gathers speed, keeps drifting to the cut) in narrow vertical strips, the near
+ * side bigger. A row that would leave the frame at its full turn is scaled down a little. Returns
+ * false when no scratch canvas can be made (the row is then drawn flat).
+ */
+function drawTiltedRow(
+  ctx: Ctx,
+  W: number,
+  H: number,
+  cy: number,
+  z: number,
+  em0: number,
+  asc: number,
+  desc: number,
+  rowPx: number,
+  age: number,
+  rowSec: number,
+  tiltPct: number,
+  paint: (c: Ctx) => void
+): boolean {
+  // the band the row occupies on the flat plane (screen px), with room for the italic overhang
+  // (the row's baseline sits asc / 2 em below the line centre, see drawLine)
+  const y0 = Math.floor(cy - (asc * 0.5 + 0.4) * em0 * z);
+  const y1 = Math.ceil(cy + (asc * 0.5 + desc + 0.4) * em0 * z);
+  const bh = Math.max(2, y1 - y0);
+  const sc = scratchCanvas('vibey-evx-row', W, bh);
+  if (!sc) return false;
+  const c = sc.ctx as Ctx;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, sc.canvas.width, sc.canvas.height);
+  c.globalAlpha = 1;
+  c.filter = 'none';
+  c.translate(W / 2, cy - y0);
+  c.scale(z, z);
+  paint(c);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  const tilt: EvxTilt = evxTilt({ tilt: tiltPct, tiltEvery: 1, tiltSec: VIBEY_EVX_TILT_SEC, tiltSide: 'right' }, 0, age, rowSec);
+  const focal = EVX_FOCAL * Math.max(W, H);
+  // the whole row's width (a word still gliding in is drawn at its full width), plus the italic overhang
+  const half = (rowPx * z) / 2 + 0.5 * em0 * z;
+  const xa = Math.max(0, Math.floor(W / 2 - half));
+  const xb = Math.min(W, Math.ceil(W / 2 + half));
+  if (xb - xa < 1) return true;
+  // keep the turned row inside the frame (the near side grows): scale about the frame centre
+  const proj0 = (x: number, y: number) => evxProject(tilt, focal, x - W / 2, y - H / 2);
+  let span = 0;
+  for (const [x, y] of [
+    [xa, y0],
+    [xb, y0],
+    [xa, y1],
+    [xb, y1],
+  ])
+    span = Math.max(span, Math.abs(proj0(x, y)[0]));
+  const fit = Math.min(1, (0.47 * W) / Math.max(1e-6, span));
+  const proj = (x: number, y: number): [number, number] => {
+    const [qx, qy] = evxProject(tilt, focal, (x - W / 2) * fit, (y - H / 2) * fit);
+    return [W / 2 + qx, H / 2 + qy];
+  };
+  const n = Math.min(160, Math.max(4, Math.ceil((xb - xa) / 4)));
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  for (let i = 0; i < n; i++) {
+    // strips overlap 1.5 px so no hairline of background shows between them
+    const ov = n > 1 ? 1.5 : 0;
+    const sx0 = Math.max(0, xa + ((xb - xa) * i) / n - (i > 0 ? ov : 0));
+    const sx1 = Math.min(W, xa + ((xb - xa) * (i + 1)) / n + (i < n - 1 ? ov : 0));
+    const sw = sx1 - sx0;
+    if (sw <= 0) continue;
+    const o = proj(sx0, y0);
+    const ex = proj(sx1, y0);
+    const ey = proj(sx0, y0 + bh);
+    ctx.setTransform((ex[0] - o[0]) / sw, (ex[1] - o[1]) / sw, (ey[0] - o[0]) / bh, (ey[1] - o[1]) / bh, o[0], o[1]);
+    ctx.drawImage(sc.canvas as CanvasImageSource, sx0, 0, sw, bh, 0, 0, sw, bh);
+  }
+  ctx.restore();
+  return true;
 }
 
 /** Up to 3 serif rows laid out for the whole line; each word fades in (blurred at first) in place. */

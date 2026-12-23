@@ -32,7 +32,9 @@
  *    linearly +60 % per second (em 0.093 S at the first word).
  *  - SINGLE: one condensed word at a time, centred, still (ascender 0.15 H).
  *  - ITALIC: a bold italic sans line (Arial Bold Italic look; Liberation Sans Bold slanted) building
- *    word by word with the same zoom as TYPE, em 0.07 S at the start.
+ *    word by word with the same zoom as TYPE, em 0.07 S at the start. A line too long for one row
+ *    plays one row at a time (oneRow); with the italic evx tilt on, rows alternate flat and on an
+ *    evxlyrics v1 turned plane (a 4+ word italic line always splits into the two).
  *  - FADE: a soft rounded serif (Fraunces Soft Bold, the closest OFL face to the reference) in up to
  *    3 centred rows laid out for the whole line; each word fades in where it will sit (0.22 s,
  *    starting blurred), the background holds. Ascender 0.115 H, rows 0.905 em apart.
@@ -369,6 +371,12 @@ export interface VibeyV1Settings {
   /** Zoom of type / italic lines, % of the reference zoom. */
   lineZoom: number;
   italicSize: number;
+  /** Long typed / italic lines: one row at a time, each replacing the last (on), or rows stacking up
+   * (the old look). */
+  oneRow: boolean;
+  /** Italic lines alternate a flat row with an evxlyrics-style tilted row (the plane turns in 3D
+   * as in evxlyrics v1): tilt strength, % of evxlyrics' reference turn (0 = off, all rows flat). */
+  italicTilt: number;
   stackSize: number;
   /** Stack growth, % per second (reference 60). */
   stackZoom: number;
@@ -466,6 +474,8 @@ export const VIBEY_V1_DEFAULTS: VibeyV1Settings = {
   typeCps: 36,
   lineZoom: 100,
   italicSize: 100,
+  oneRow: true,
+  italicTilt: 100,
   stackSize: 100,
   stackZoom: 60,
   singleSize: 100,
@@ -530,6 +540,7 @@ export const VIBEY_V1_SPEC = {
   typeCps: { min: 5, max: 120, step: 1 },
   lineZoom: { min: 0, max: 300, step: 1 },
   italicSize: { min: 40, max: 200, step: 1 },
+  italicTilt: { min: 0, max: 200, step: 1 },
   stackSize: { min: 40, max: 200, step: 1 },
   stackZoom: { min: 0, max: 200, step: 1 },
   singleSize: { min: 40, max: 200, step: 1 },
@@ -646,6 +657,8 @@ export function vibeyV1Settings(style: Pick<LyricStyleConfig, 'vibeyV1'> | null 
     typeCps: num(r.typeCps, 'typeCps', D.typeCps),
     lineZoom: num(r.lineZoom, 'lineZoom', D.lineZoom),
     italicSize: num(r.italicSize, 'italicSize', D.italicSize),
+    oneRow: bool(r.oneRow, D.oneRow),
+    italicTilt: num(r.italicTilt, 'italicTilt', D.italicTilt),
     stackSize: num(r.stackSize, 'stackSize', D.stackSize),
     stackZoom: num(r.stackZoom, 'stackZoom', D.stackZoom),
     singleSize: num(r.singleSize, 'singleSize', D.singleSize),
@@ -856,6 +869,8 @@ export interface VibeySeg {
   camIn?: boolean;
   /** Camera focus: the camera zooms back out at the end (the next line uses another effect). */
   camOut?: boolean;
+  /** Italic: how many italic segments came before it (alternates the flat / tilted rows). */
+  alt?: number;
 }
 
 /** Effects whose background swaps on every word (the others hold one colour for the whole line). */
@@ -1140,6 +1155,7 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
 
   const segs: VibeySeg[] = [];
   let lastReveal = Number.NEGATIVE_INFINITY;
+  let italics = 0;
   parts.forEach((ws, i) => {
     const effect = directions[i].effect;
     const words: VibeyWord[] = ws.map((w) => {
@@ -1165,6 +1181,7 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
     if (directions[i].pinned) seg.pinned = true;
     if (effect === 'caps') seg.flash = vibeyFlashWord(words.map((w) => w.text), words.map((w) => w.end - w.start));
     if (effect === 'stack') seg.rows = vibeyStackRows(words.map((w) => w.text));
+    if (effect === 'italic') seg.alt = italics++;
     if (effect === 'big') words.forEach((w, j) => (w.script = ws.length > 1 && vibeyHash(s.seed, i * 31 + j, 7) * 100 < s.scriptInBig));
     if (effect === 'script') words.forEach((w) => (w.script = true));
     segs.push(seg);
@@ -1400,38 +1417,93 @@ export function vibeyIsShortWord(text: string): boolean {
  * frame shrinks a little rather than ending a row on "a" ("all this / a - up in / my jeans").
  */
 export function vibeyFadeLayout(wEm: number[], spaceEm: number, W: number, em0: number, maxRows: number, short: boolean[] = [], minEm = 0): { em: number; rows: number[][] } {
-  const fit = (strict: boolean) => {
+  // `wrapEm`: the wrap width in em (the reference 4.8). Shrinking cannot help a line that is longer
+  // than maxRows x wrapEm (widths and the wrap width shrink together), so such a line (or a long
+  // word) gets a wider wrap instead of being shrunk to a sliver; never below the readable minimum.
+  const fit = (strict: boolean, wrapEm: number) => {
     let em = em0;
     for (let tries = 0; tries < 24; tries++) {
-      const rows = vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, Math.min(0.86 * W, 4.8 * em), maxRows, short, strict);
+      const rows = vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, Math.min(0.86 * W, wrapEm * em), maxRows, short, strict);
       if (rows) return { em, rows };
       em *= 0.92;
       if (em < minEm) break;
     }
     return null;
   };
-  const soft = fit(false);
-  if (!soft) {
-    // A long line never fits the reference's narrow block (its width is 4.8 em, so shrinking alone can
-    // never make it fit; this used to end at 13 % of the size, unreadable). Keep the block's width
-    // fixed, shrink only down to the readable minimum, then use more rows.
-    const boxW = Math.min(0.86 * W, 4.8 * em0);
-    const floor = Math.max(minEm, em0 * 0.5);
-    for (let rows = maxRows; rows <= Math.max(maxRows, 6); rows++) {
-      let em = em0;
-      while (em >= floor - 1e-9) {
-        const r = vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, boxW, rows, short, false) ?? vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, 0.9 * W, rows, short, false);
-        if (r) return { em, rows: r };
-        em *= 0.94;
-      }
-    }
-    // a single word wider than the frame at the minimum: one word per row at the size that fits
-    const widest = Math.max(...wEm, 1e-3);
-    return { em: Math.max(minEm, Math.min(em0, (0.9 * W) / widest)), rows: wEm.map((_, i) => [i]) };
+  const best = (wrapEm: number) => {
+    const soft = fit(false, wrapEm);
+    if (!soft || !short.some(Boolean)) return soft;
+    const strict = fit(true, wrapEm);
+    return strict && strict.em >= soft.em * Math.pow(0.92, 3) - 1e-9 ? strict : soft;
+  };
+  // the reference wrap first (unchanged look for every line that fits it), then wider ones
+  for (const wrapEm of VIBEY_FADE_WRAP_EM) {
+    const r = best(wrapEm);
+    if (r) return r;
   }
-  if (!short.some(Boolean)) return soft;
-  const strict = fit(true);
-  return strict && strict.em >= soft.em * Math.pow(0.92, 3) - 1e-9 ? strict : soft;
+  // Still no fit at the readable minimum, even in the widest wrap (this used to end at 13 % of the
+  // size, unreadable): keep the block's width fixed, shrink only down to the readable minimum, then
+  // use more rows.
+  const boxW = Math.min(0.86 * W, 4.8 * em0);
+  const floor = Math.max(minEm, em0 * 0.5);
+  for (let rows = maxRows; rows <= Math.max(maxRows, 6); rows++) {
+    let em = em0;
+    while (em >= floor - 1e-9) {
+      const r = vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, boxW, rows, short, false) ?? vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, 0.9 * W, rows, short, false);
+      if (r) return { em, rows: r };
+      em *= 0.94;
+    }
+  }
+  // a single word wider than the frame at the minimum: one word per row at the size that fits
+  const widest = Math.max(...wEm, 1e-3);
+  return { em: Math.max(minEm, Math.min(em0, (0.9 * W) / widest)), rows: wEm.map((_, i) => [i]) };
+}
+
+/** Fade wrap widths tried in turn (em): the reference 4.8, then wider, then the frame (0.86 W) only. */
+export const VIBEY_FADE_WRAP_EM = [4.8, 5.6, 6.6, 8, Infinity] as const;
+
+/**
+ * Splits a line into two rows of about equal width (word indexes), never ending the first row on a
+ * one-letter word when another split exists. Widths and the space in any one unit.
+ */
+export function vibeySplitTwo(widths: number[], space: number, short: boolean[] = []): number[][] {
+  const n = widths.length;
+  if (n < 2) return [widths.map((_, i) => i)];
+  const total = widths.reduce((a, b) => a + b, 0) + space * (n - 1);
+  let bestK = 1;
+  let bestCost = Infinity;
+  let left = 0;
+  for (let k = 1; k < n; k++) {
+    left += widths[k - 1] + (k > 1 ? space : 0);
+    const right = total - left - space;
+    const cost = Math.abs(left - right) + (short[k - 1] ? 1e9 : 0);
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestK = k;
+    }
+  }
+  return [Array.from({ length: bestK }, (_, i) => i), Array.from({ length: n - bestK }, (_, i) => bestK + i)];
+}
+
+/**
+ * Which row of a typed / italic line is on screen with "one row at a time": the last row whose first
+ * word has landed (-1 = none yet). `rowStarts` = each row's first word start.
+ */
+export function vibeyRowAt(rowStarts: number[], t: number): number {
+  let k = -1;
+  for (let i = 0; i < rowStarts.length; i++) if (rowStarts[i] <= t + 1e-9) k = i;
+  return k;
+}
+
+/** Tilt time (s) of the italic evx rows: as evxlyrics v1's turn, a little quicker for a single row. */
+export const VIBEY_EVX_TILT_SEC = 0.9;
+
+/**
+ * Italic "evx" alternation: does row `row` of an italic line tilt? A line split into rows alternates
+ * flat, tilted, flat...; a one-row line alternates with the italic lines before it (`alt`).
+ */
+export function vibeyItalicRowTilts(row: number, rows: number, alt: number): boolean {
+  return rows > 1 ? row % 2 === 1 : alt % 2 === 1;
 }
 
 /**
