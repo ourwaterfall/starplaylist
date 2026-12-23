@@ -147,7 +147,7 @@ test('batch queue: a failure retries with exponential backoff (3 tries), then wa
   assert.equal(q.get('it1')?.attempts, 3);
   assert.match(q.get('it1')?.stage || '', /after 3 tries/);
   assert.ok(settled.includes('it1:failed'));
-  assert.equal(t.pending(), 0);
+  assert.equal(t.pending(), q.getState().items.filter((i) => ['extracting', 'transcribing', 'syncing', 'saving'].includes(i.status)).length, 'only the watchdogs of songs still running');
   // manual retry: fresh tries
   q.retryNow('it1');
   await flush();
@@ -172,7 +172,7 @@ test('batch queue: retry now skips the wait; permanent errors are not retried', 
   q.retryNow('it1');
   await flush();
   assert.equal(q.get('it1')?.status, 'extracting');
-  assert.equal(t.pending(), 0, 'the retry timer is cleared');
+  assert.equal(t.pending(), 1, 'the retry timer is cleared (only its watchdog is left)');
   assert.ok(isPermanentError(new Error('Unsupported file format')));
   assert.ok(!isPermanentError(new Error('HTTP 503')));
 });
@@ -355,4 +355,47 @@ test('batch queue: the newest files go on top, most recent to oldest', async () 
   await q.add(['new1.mp4', 'new2.mp4'].map(file), { syncEffort: 'fastest' });
   const shown = [...q.getState().items].sort((a, b) => a.order - b.order).map((i) => i.fileName);
   assert.deepEqual(shown, ['new1.mp4', 'new2.mp4', 'old1.mp3', 'old2.mp3']);
+});
+
+test('watchdog: a song stuck with no progress is stopped and retried, so the songs behind it start', async () => {
+  const { q, t, m } = setup({ concurrency: 1 });
+  q.attach(m.runner);
+  await q.add(['stuck.mp3', 'next.mp3'].map(file), { syncEffort: 'fastest' });
+  await flush();
+  assert.equal(m.calls.length, 1);
+  m.calls[0].ctx.report({ progress: 10, stage: 'Transcribing' });
+  await t.advance(3 * 60_000);
+  assert.equal(m.calls.length, 1, 'still within the stall limit');
+  await t.advance(70_000);
+  // stopped: it waits for a retry and the next song has the slot
+  const stuck = q.getState().items.find((i) => i.fileName === 'stuck.mp3')!;
+  assert.ok(['retrying', 'queued'].includes(stuck.status), stuck.status);
+  assert.match(stuck.error || '', /No progress for 4 min/);
+  assert.equal(m.calls.length, 2);
+  assert.equal(m.calls[1].item.fileName, 'next.mp3');
+});
+
+test('watchdog: a song that keeps reporting but never ends is stopped at its whole-try cap', async () => {
+  const { q, t, m } = setup({ concurrency: 1, maxAttempts: 1 });
+  q.attach(m.runner);
+  await q.add([file('long.mp3')], { syncEffort: 'fastest' });
+  await flush();
+  for (let k = 0; k < 15; k++) {
+    m.calls[0].ctx.report({ stage: `step ${k}` });
+    await t.advance(60_000);
+  }
+  const it = q.getState().items[0];
+  assert.equal(it.status, 'failed');
+  assert.match(it.error || '', /past 14 min/);
+});
+
+test('watchdog: a finished song leaves no timer behind', async () => {
+  const { q, t, m } = setup({ concurrency: 1 });
+  q.attach(m.runner);
+  await q.add([file('ok.mp3')], { syncEffort: 'fastest' });
+  await flush();
+  m.calls[0].resolve({ projectId: 'p1' });
+  await flush();
+  assert.equal(q.getState().items[0].status, 'done');
+  assert.equal(t.pending(), 0);
 });

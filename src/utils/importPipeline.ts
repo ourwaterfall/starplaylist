@@ -13,6 +13,8 @@ import { createSafeId, formatTimecode, MAX_LYRIC_LINES, normalizeLyricLines, sna
 import { consumeTranscriptionStreamResponse, type StreamResultEnvelope } from './transcribeStream';
 import { transcribeResilient } from './transcribeRequest';
 import { runPool, transcribeConcurrency } from './runPool';
+import { STEP_LIMITS } from './importLimits';
+import { childController, withTimeout } from './stepTimeout';
 import { findSungSection, instantResultOk, lyricLines } from './instantSync';
 import { droppedHeardLines, findUncoveredVocalSpans, linesFromRepair } from './lyricCoverage';
 import {
@@ -202,11 +204,16 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       })()
     : Promise.resolve(null);
 
-  const extracted = await extractAudioAndWaveform(selectedFile, (pct, label) => {
-    setProgress(Math.round(pct * 0.22));
-    setStageLabel(label);
-    updateStep('extract', 'active', label);
-  });
+  // a decoder that never answers (seen on phones) fails the try so the queue retries it
+  const extracted = await withTimeout(
+    extractAudioAndWaveform(selectedFile, (pct, label) => {
+      setProgress(Math.round(pct * 0.22));
+      setStageLabel(label);
+      updateStep('extract', 'active', label);
+    }),
+    STEP_LIMITS.extractMs,
+    'Reading the audio'
+  );
 
   if (controller.signal.aborted) return null;
 
@@ -223,7 +230,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   if (shouldScanVideoLyrics) {
     setStageLabel('Checking video frames for on-screen lyrics…');
     updateStep('transcribe', 'active', 'Scanning video frames for on-screen lyrics…');
-    videoDetection = await videoScanPromise;
+    videoDetection = await withTimeout(videoScanPromise, STEP_LIMITS.videoScanMs, 'Video frame scan').catch(() => null);
     if (controller.signal.aborted) return null;
   }
 
@@ -258,8 +265,13 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     const idClipEnd = Math.min(extracted.durationSec, 90);
     const idBlob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, idClipEnd, 12000);
     // Stage 1 starts with Shazam: fingerprints of the whole decoded song (the audio is not sent to Shazam)
-    const shazamSamples = identifyOrder(providerPrefs).includes('shazam') || lyricsOrder(providerPrefs).includes('shazam') ? await shazamSamplesFromAudioBuffer(extracted.audioBuffer) : [];
-    agentFound = await identifySong({
+    const shazamSamples =
+      identifyOrder(providerPrefs).includes('shazam') || lyricsOrder(providerPrefs).includes('shazam')
+        ? await withTimeout(shazamSamplesFromAudioBuffer(extracted.audioBuffer), STEP_LIMITS.shazamMs, 'Fingerprinting').catch(() => [])
+        : [];
+    // capped: a slow song search is skipped and the lyrics come from the audio instead
+    const idRun = childController(controller.signal);
+    agentFound = await withTimeout(identifySong({
       shazamSamples,
       providerPrefs,
       audio: idBlob,
@@ -271,13 +283,13 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       languageHint: languageHint.trim() || undefined,
       // lyrics the user pasted / the video shows are searched with too
       existingLyrics: resolvedRef.lyrics || undefined,
-      signal: controller.signal,
+      signal: idRun.ctrl.signal,
       onStage: (_stage, label) => {
         if (!label) return;
         setStageLabel(label);
         updateStep('search', 'active', label);
       },
-    });
+    }), STEP_LIMITS.identifyMs, 'Song search', () => idRun.ctrl.abort()).finally(idRun.done);
     if (controller.signal.aborted) return null;
     // "Verified: Artist – Title", "Likely: …" or "Best guess (low confidence): …" — never blank.
     const label = agentFound.identity ? describeIdentity(agentFound.identity) : describeVerification(agentFound.confirmed ? agentFound.verification : null);
@@ -690,7 +702,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   if (v3Ok && syncPrefs.deepSyncOnImport && !controller.signal.aborted) {
     try {
       setStageLabel('Deep sync: listening with every model…');
-      const deep = await runDeepSync({
+      const deepRun = childController(controller.signal);
+      const deep = await withTimeout(runDeepSync({
         audio: extracted.extractedWavBlob.size <= MAX_TRANSCRIBE_CHUNK_BYTES ? extracted.extractedWavBlob : await encodeAudioSliceToWav(extracted.audioBuffer, 0, extracted.durationSec, Math.max(8000, Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, extracted.durationSec * 2))))),
         audioBuffer: extracted.audioBuffer,
         durationSec: extracted.durationSec,
@@ -702,9 +715,9 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         referenceText: verifiedText || null,
         lines: finalized.lines,
         skipCloseUp: true,
-        signal: controller.signal,
+        signal: deepRun.ctrl.signal,
         onStage: (label) => setStageLabel(`Deep sync: ${label.charAt(0).toLowerCase()}${label.slice(1)}`),
-      });
+      }), STEP_LIMITS.deepSyncMs, 'Deep sync', () => deepRun.ctrl.abort()).finally(deepRun.done);
       if (deep.changed && deep.lines.length) {
         const dl = normalizeLyricLines(deep.lines, extracted.durationSec);
         finalized.lines = syncPrefs.revealLeadMs ? applyRevealLead(dl, syncPrefs.revealLeadMs, extracted.durationSec) : dl;

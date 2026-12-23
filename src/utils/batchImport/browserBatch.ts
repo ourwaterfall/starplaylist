@@ -17,6 +17,7 @@ import { classifyMediaFile } from '../uploadMedia';
 import { applyStyle, copySettings } from '../settingsCopy';
 import { ByteBudget } from './byteBudget';
 import { BatchQueue, type BatchPersist, type BatchRunner, type FileStore } from './batchQueue';
+import { withTimeout } from '../stepTimeout';
 import { PermanentBatchError, statusForStep, type BatchItem, type PersistedBatch } from './queueModel';
 
 export interface BatchAppHandlers {
@@ -218,7 +219,8 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       if (from) project = copySettings(from, project, live.settingsCopy.groups);
     }
     if (live.styleId) project = applyStyle(project, live.styleId);
-    await h.saveProject(project, res.mediaBlob);
+    // the project is in the list at once; a device store that never answers can't hold the slot
+    await withTimeout(h.saveProject(project, res.mediaBlob), 90_000, 'Saving the project');
     return {
       projectId: project.id,
       title: project.title,
