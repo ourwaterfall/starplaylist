@@ -11,7 +11,8 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { canvasFontReady, formatCanvasFontStack } from './fonts';
-import { layoutCluster, natUnit, type NatLayout } from './natlusStyle';
+import { NAT_ECHO_A, NAT_ECHO_B, NAT_ECHO_BLUR, natSyllableDelay, syllableSplit } from './natlusStyle';
+import { scratchCanvas } from './scratchCanvas';
 import {
   VIBEY_FONT,
   buildVibeyPlan,
@@ -44,10 +45,12 @@ import {
   vibeyMinTextPx,
   smoothstep,
   vibeyCameraAt,
-  vibeyNatDir,
-  vibeyNatGlide,
-  vibeyNatSlide,
-  VIBEY_NAT_FADE_SEC,
+  vibeyNatFrame,
+  vibeyNatLayout,
+  vibeyNatUnit,
+  VIBEY_NAT_ECHO_ALPHA,
+  VIBEY_NAT_ECHO_BLUR_K,
+  type VibeyNatLayout,
   type VibeyCamPoint,
   type VibeyColors,
   type VibeyPlan,
@@ -1207,19 +1210,25 @@ function natFamily(s: VibeyV1Settings, style: LyricStyleConfig): { family: strin
   return { family: VIBEY_FONT.line.family, weight: VIBEY_FONT.line.weight };
 }
 
-const natLayoutCache = new Map<string, NatLayout>();
-function natLayout(ctx: Ctx, W: number, H: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig): { lay: NatLayout; texts: string[]; family: string; weight: number } {
+const natLayoutCache = new Map<string, VibeyNatLayout>();
+function natLayout(ctx: Ctx, W: number, H: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig): { lay: VibeyNatLayout; texts: string[]; family: string; weight: number } {
   const { family, weight } = natFamily(s, style);
   const texts = seg.words.map((w) => lineText(w.text, s, style));
-  const key = [seg.index, W, H, s.natSize, s.natSpread, s.seed, family, weight, texts.join(' ')].join('|');
+  const cy = centerY(H, 0.5, s);
+  const key = [seg.index, W, H, s.natSize, s.natSpread, s.natDrift, s.seed, cy.toFixed(1), family, weight, texts.join(' ')].join('|');
   let lay = natLayoutCache.get(key);
   if (!lay) {
-    lay = layoutCluster(texts, {
+    lay = vibeyNatLayout(texts, {
       W,
       H,
-      u: natUnit(W, H),
-      s: { textSize: s.natSize, spread: s.natSpread, seed: s.seed + seg.index * 7, wmText: '', wmChance: 0, wmSize: 100 },
-      line: seg.index,
+      seed: s.seed,
+      seg: seg.index,
+      size: s.natSize,
+      spread: s.natSpread,
+      drift: s.natDrift,
+      // readable: a landed word's x-height / ascender never under the vibey minimum
+      minPx: vibeyMinTextPx(W, H) / 0.7,
+      cy,
       measure: (text, px) => measure(ctx, fontStr(weight, px, family), text),
     });
     if (natLayoutCache.size > 200) natLayoutCache.clear();
@@ -1228,56 +1237,74 @@ function natLayout(ctx: Ctx, W: number, H: number, seg: VibeySeg, s: VibeyV1Sett
   return { lay, texts, family, weight };
 }
 
+/** natlusmd v1's syllable reveal for a long word: when its second chunk lands and where it splits. */
+function natSplitAt(text: string, start: number, end: number): { delay: number; split: number } {
+  const delay = natSyllableDelay(text, start, end);
+  return { delay, split: delay > 0 ? syllableSplit(text, end - start) : 0 };
+}
+
 /**
- * natlusmd v1 for one line: the words sit at seeded random spots and sizes in a loose cluster,
- * each appears when sung sliding in from the left, right, top or bottom and settles smoothly; the
- * cluster glides gently as one piece so the words stay together. Arial Narrow while it shows.
+ * natlusmd v1 for one line: every word appears as it is sung at its own random spot and size (spread
+ * out, never overlapping, inside the safe area; vibeyNatLayout) sliding in from its own side (left,
+ * right, top or bottom) with a short fade, long words by syllables, and ALL the line's words stay
+ * until the line ends; the cluster glides gently as one piece. Arial Narrow, the text in the colour
+ * opposite the background, blurred echo copies of the words at the frame edges like natlusmd v1.
  */
 function drawNatlus(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
   const { lay, texts, family, weight } = natLayout(ctx, W, H, seg, s, style);
-  const k720 = natUnit(W, H) / 720;
-  const glide = vibeyNatGlide(s.seed, seg.index, t - seg.start, s.natDrift);
-  const oy = ((s.textY - 50) / 100) * H;
-  // readable minimum: grow the whole cluster when its smallest word would be too small (as far as the
-  // frame allows), then lift any word still under it
-  const minPx = vibeyMinTextPx(W, H) / 0.7;
-  let fit = lay.fit;
-  let smallest = Infinity;
-  let x0 = Infinity;
-  let x1 = -Infinity;
-  let y0 = Infinity;
-  let y1 = -Infinity;
-  for (const b of lay.boxes) {
-    if (b.word < 0) continue;
-    smallest = Math.min(smallest, b.px);
-    x0 = Math.min(x0, b.x);
-    x1 = Math.max(x1, b.x + b.w);
-    y0 = Math.min(y0, b.y - b.asc);
-    y1 = Math.max(y1, b.y + b.desc);
+  const k720 = vibeyNatUnit(W, H) / 720;
+  const states = vibeyNatFrame(lay, seg.words, t, { seed: s.seed, seg: seg.index, segStart: seg.start, until: seg.until, drift: s.natDrift, k720, syllables: true, splitAt: natSplitAt });
+  const paint = (c: Ctx) => {
+    c.save();
+    if ('letterSpacing' in c) c.letterSpacing = '0px';
+    c.fillStyle = p.text;
+    c.textAlign = 'left';
+    c.textBaseline = 'alphabetic';
+    for (const st of states) {
+      if (!st.visible || st.alpha <= 0.003) continue;
+      const text = texts[st.word];
+      c.font = fontStr(weight, st.px, family);
+      const chars = Array.from(text);
+      if (st.head < chars.length) {
+        const head = chars.slice(0, st.head).join('');
+        c.globalAlpha = st.alpha;
+        c.fillText(head, st.x, st.y);
+        if (st.tailAlpha > 0.003) {
+          c.globalAlpha = st.alpha * st.tailAlpha;
+          c.fillText(chars.slice(st.head).join(''), st.x + c.measureText(head).width, st.y);
+        }
+      } else {
+        c.globalAlpha = st.alpha;
+        c.fillText(text, st.x, st.y);
+      }
+    }
+    c.restore();
+  };
+  if (s.natEcho && states.some((st) => st.visible)) {
+    // natlusmd v1's depth of field: two blurred copies of the words peek in at the edges
+    const q = 4;
+    const layer = scratchCanvas('vibey-nat-layer', W, H);
+    const small = layer ? scratchCanvas('vibey-nat-echo', Math.ceil(W / q), Math.ceil(H / q)) : null;
+    if (layer && small) {
+      const lc = layer.ctx as Ctx;
+      lc.setTransform(1, 0, 0, 1, 0, 0);
+      lc.globalAlpha = 1;
+      lc.clearRect(0, 0, W, H);
+      paint(lc);
+      const e = small.ctx as Ctx;
+      e.setTransform(1, 0, 0, 1, 0, 0);
+      e.clearRect(0, 0, small.canvas.width, small.canvas.height);
+      const blur = (NAT_ECHO_BLUR * VIBEY_NAT_ECHO_BLUR_K * k720) / q;
+      e.filter = blur > 0.1 ? `blur(${blur.toFixed(2)}px)` : 'none';
+      e.drawImage(layer.canvas as CanvasImageSource, 0, 0, W, H, 0, 0, small.canvas.width, small.canvas.height);
+      e.filter = 'none';
+      ctx.save();
+      ctx.globalAlpha = VIBEY_NAT_ECHO_ALPHA;
+      for (const o of [NAT_ECHO_A, NAT_ECHO_B]) ctx.drawImage(small.canvas as CanvasImageSource, o.x * W, o.y * H, W, H);
+      ctx.restore();
+    }
   }
-  if (Number.isFinite(smallest) && smallest * fit < minPx) {
-    const room = Math.min((0.92 * W) / Math.max(1, x1 - x0), (0.8 * H) / Math.max(1, y1 - y0));
-    fit = Math.max(fit, Math.min(room, minPx / smallest));
-  }
-  ctx.save();
-  ctx.fillStyle = p.text;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  for (const b of lay.boxes) {
-    if (b.word < 0) continue;
-    const w = seg.words[b.word];
-    if (!w) continue;
-    const age = t - w.start;
-    if (age < 0) continue;
-    const a = smoothstep(age / VIBEY_NAT_FADE_SEC);
-    const sl = vibeyNatSlide(vibeyNatDir(s.seed, seg.index, b.word), age, s.natDrift);
-    const x = lay.cx + (b.x - lay.bx) * fit + (glide.dx + sl.dx) * k720;
-    const y = lay.cy + oy + (b.y - lay.by) * fit + (glide.dy + sl.dy) * k720;
-    ctx.globalAlpha = a;
-    ctx.font = fontStr(weight, Math.max(minPx, b.px * fit), family);
-    ctx.fillText(texts[b.word], x, y);
-  }
-  ctx.restore();
+  paint(ctx);
 }
 
 // ---- Camera focus ----------------------------------------------------------------------------------------------

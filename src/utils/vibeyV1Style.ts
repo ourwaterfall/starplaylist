@@ -53,7 +53,14 @@ import { VIBEY_ALL_EFFECTS, VIBEY_ORIG_EFFECTS, vibeyDirect, vibeyPartKey, vibey
  * "Camera focus". Saves made before keep the mix they had (both start switched off for them);
  * new projects get both at the neutral weight.
  */
-export const VIBEY_V1_VERSION = 2;
+/**
+ * v3 (2026-12-24): "Random words (natlusmd)" re-made to match natlusmd v1: every word of the line
+ * stays until the line ends, at its own spread-out random spot and size (never overlapping, inside
+ * the safe area), sliding in from its own side; the background flips once per line like natlusmd v1
+ * (natInvertBy, was every word) and blurred echo copies sit at the edges (natEcho). Older saves move
+ * to the new look (the old one was the bug being fixed).
+ */
+export const VIBEY_V1_VERSION = 3;
 export const VIBEY_V1_FPS = 30;
 
 /**
@@ -84,6 +91,8 @@ export type VibeyEffect =
 export const VIBEY_EFFECTS: VibeyEffect[] = VIBEY_ALL_EFFECTS;
 export type VibeyOnly = 'auto' | VibeyEffect;
 export type VibeyDirectorMode = 'auto' | 'custom';
+/** Random words (natlusmd): flip the colours once per line (natlusmd v1) or on every word. */
+export type VibeyNatInvertBy = 'line' | 'word';
 export type VibeyScriptZoom = 'afterBig' | 'always' | 'off';
 export type VibeyLineCase = 'lower' | 'asis';
 export type VibeyScriptFont = 'italianno' | 'allison' | 'sacramento' | string; // 'custom:<family>'
@@ -299,6 +308,10 @@ export interface VibeyV1Settings {
   natDrift: number;
   /** Random words: switch the font to Arial Narrow (an uploaded font still wins) for those lines. */
   natNarrow: boolean;
+  /** Random words: the background (and text) flip once per line like natlusmd v1, or on every word. */
+  natInvertBy: VibeyNatInvertBy;
+  /** Random words: natlusmd v1's blurred echo copies of the words at the frame edges. */
+  natEcho: boolean;
   /** Camera focus: zoom on the sung word, % (100 = no zoom). */
   camZoom: number;
   /** Camera focus: seconds the camera takes to glide to the next word. */
@@ -419,6 +432,8 @@ export const VIBEY_V1_DEFAULTS: VibeyV1Settings = {
   natSpread: 100,
   natDrift: 100,
   natNarrow: true,
+  natInvertBy: 'line',
+  natEcho: true,
   camZoom: 230,
   camPanSec: 0.32,
   camOutSec: 0.45,
@@ -596,6 +611,8 @@ export function vibeyV1Settings(style: Pick<LyricStyleConfig, 'vibeyV1'> | null 
     natSpread: num(r.natSpread, 'natSpread', D.natSpread),
     natDrift: num(r.natDrift, 'natDrift', D.natDrift),
     natNarrow: bool(r.natNarrow, D.natNarrow),
+    natInvertBy: oneOf(r.natInvertBy, ['line', 'word'] as const, D.natInvertBy),
+    natEcho: bool(r.natEcho, D.natEcho),
     camZoom: num(r.camZoom, 'camZoom', D.camZoom),
     camPanSec: num(r.camPanSec, 'camPanSec', D.camPanSec),
     camOutSec: num(r.camOutSec, 'camOutSec', D.camOutSec),
@@ -659,6 +676,8 @@ export function migrateVibeyV1(raw: Record<string, unknown>): Record<string, unk
     if (r.wNatlus === undefined) r.wNatlus = 0;
     if (r.wCamera === undefined) r.wCamera = 0;
   }
+  // v2 -> v3: random-words lines take the natlusmd v1 look (words stay, flip once per line, echo);
+  // nothing to keep: the v2 look was the bug (only the newest word seemed to stay)
   r.v = VIBEY_V1_VERSION;
   return r;
 }
@@ -840,7 +859,16 @@ export interface VibeySeg {
 }
 
 /** Effects whose background swaps on every word (the others hold one colour for the whole line). */
-export const VIBEY_SWAP_EACH_WORD: ReadonlySet<VibeyEffect> = new Set<VibeyEffect>(['big', 'script', 'single', 'stack', 'type', 'italic', 'slam', 'scatter', 'stutter', 'natlus']);
+export const VIBEY_SWAP_EACH_WORD: ReadonlySet<VibeyEffect> = new Set<VibeyEffect>(['big', 'script', 'single', 'stack', 'type', 'italic', 'slam', 'scatter', 'stutter']);
+
+/**
+ * Does this effect's background swap on every word with these settings? Random words (natlusmd)
+ * flips once per line like natlusmd v1 unless "Invert by: word" is chosen.
+ */
+export function vibeySwapsEachWord(effect: VibeyEffect, s: Pick<VibeyV1Settings, 'natInvertBy'>): boolean {
+  if (effect === 'natlus') return s.natInvertBy === 'word';
+  return VIBEY_SWAP_EACH_WORD.has(effect);
+}
 
 export interface VibeyPlan {
   segs: VibeySeg[];
@@ -1119,7 +1147,7 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
       lastReveal = start;
       return { text: w.text, start, end: Math.max(start + 0.05, w.end) };
     });
-    if (!VIBEY_SWAP_EACH_WORD.has(effect)) {
+    if (!vibeySwapsEachWord(effect, s)) {
       // the block's words keep their own times (nothing swaps on them)
       words.forEach((w, j) => (w.start = j === 0 ? w.start : Math.max(ws[j].start, words[0].start)));
       lastReveal = words[0].start;
@@ -1194,7 +1222,7 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
   const steps: number[] = [];
   if (s.flipOnWords) {
     for (const seg of segs) {
-      if (!VIBEY_SWAP_EACH_WORD.has(seg.effect)) steps.push(seg.start);
+      if (!vibeySwapsEachWord(seg.effect, s)) steps.push(seg.start);
       else for (const w of seg.words) steps.push(w.start);
       for (const st of seg.stutter ?? []) steps.push(st.t);
     }
@@ -1556,9 +1584,13 @@ export const VIBEY_NAT_GLIDE = 11;
  */
 export function vibeyNatDir(seed: number, seg: number, word: number): VibeyNatDir {
   const pick = (w: number) => Math.floor(vibeyHash(seed, seg * 977 + w, 431) * 4) as VibeyNatDir;
-  const d = pick(word);
-  if (word > 0 && d === pick(word - 1)) return ((d + 1 + Math.floor(vibeyHash(seed, seg * 977 + word, 433) * 3)) % 4) as VibeyNatDir;
-  return d;
+  // walk the line from its first word so a word is compared with the side the word before really took
+  let prev = pick(0);
+  for (let w = 1; w <= word; w++) {
+    const d = pick(w);
+    prev = d !== prev ? d : (((d + 1 + Math.floor(vibeyHash(seed, seg * 977 + w, 433) * 3)) % 4) as VibeyNatDir);
+  }
+  return prev;
 }
 
 /**
@@ -1572,18 +1604,303 @@ export function vibeyNatSlide(dir: VibeyNatDir, age: number, drift: number): { d
   return dir === 0 ? { dx: -d || 0, dy: 0 } : dir === 1 ? { dx: d, dy: 0 } : dir === 2 ? { dx: 0, dy: -d || 0 } : { dx: 0, dy: d };
 }
 
+/** The cluster's glide never goes further than this (px at 720p at Movement 100): the safe area keeps that much room. */
+export const VIBEY_NAT_GLIDE_MAX = 26;
+
 /**
  * The cluster's shared glide (px at 720p) `age` s into the line: one seeded direction (sideways 3
- * lines in 4) for the whole line, so the words stay together; eases off after ~4.5 s.
+ * lines in 4) for the whole line, so the words keep their spacing; ~11 px/s at first (natlusmd v1),
+ * easing off so it never travels more than VIBEY_NAT_GLIDE_MAX (the layout keeps that room free).
  */
 export function vibeyNatGlide(seed: number, seg: number, age: number, drift: number): { dx: number; dy: number } {
   const a = Math.max(0, age);
-  const T = 9;
-  const dist = (VIBEY_NAT_GLIDE * drift) / 100 * (a <= T / 2 ? a : T / 2 + (T / 2) * Math.tanh((a - T / 2) / (T / 2)));
+  const cap = (VIBEY_NAT_GLIDE_MAX * Math.max(0, drift)) / 100;
+  const dist = cap > 0 ? cap * Math.tanh((a * VIBEY_NAT_GLIDE) / VIBEY_NAT_GLIDE_MAX) : 0;
   const horiz = vibeyHash(seed, seg, 441) < 0.75;
   const sign = vibeyHash(seed, seg, 443) < 0.5 ? -1 : 1;
   const v = sign * dist || 0; // never -0
   return horiz ? { dx: v, dy: 0 } : { dx: 0, dy: v };
+}
+
+/**
+ * Size unit of the random words: natlusmd v1's (the height of a 16:9 frame); in a portrait frame it
+ * grows to 42 % of the height so the words fill the tall frame and stay readable.
+ */
+export function vibeyNatUnit(W: number, H: number): number {
+  return Math.min(H, Math.max(W * 0.5625, H * 0.42));
+}
+
+/** A placed word of a random-words line (frame px, glide and slide not applied). */
+export interface VibeyNatBox {
+  word: number;
+  text: string;
+  /** Font px. */
+  px: number;
+  /** Left of the text and its baseline. */
+  x: number;
+  y: number;
+  w: number;
+  /** Ink above / below the baseline. */
+  asc: number;
+  desc: number;
+  /** Side it slides in from. */
+  dir: VibeyNatDir;
+}
+
+export interface VibeyNatLayout {
+  boxes: VibeyNatBox[];
+  /** The safe area every settled word sits inside (frame px). */
+  safe: { x0: number; y0: number; x1: number; y1: number };
+  /** Size factor the layout settled on (1 = the wanted sizes; smaller when the line had to shrink to fit). */
+  k: number;
+}
+
+/** Ascent / descent per em of Arial Narrow (natlusStyle's NAT_ASC / NAT_XH / NAT_DESC). */
+const NAT_A = 0.73;
+const NAT_X = 0.519;
+const NAT_D = 0.21;
+/** Safe-area margins (fraction of the width / height) before the glide room. */
+export const VIBEY_NAT_SAFE_X = 0.07;
+export const VIBEY_NAT_SAFE_Y = 0.08;
+/** Clear gap between two words, x the smaller word's px. */
+export const VIBEY_NAT_GAP = 0.14;
+
+const NAT_SMALL = new Set(
+  "a an the and or but so of to in on at by for with from up is am are was were be i i'm im me my it it's its we you your our us he she his her they them this that as if oh just no not do".split(' ')
+);
+
+/**
+ * Relative size of a word (1 = a big word), natlusmd v1's contrast: small function words ~0.35-0.5,
+ * "I" ~0.55, content words 0.6-1.15 (seeded, so some are big and some small), the last a touch bigger.
+ */
+export function vibeyNatWordScale(text: string, seed: number, seg: number, i: number, isLast: boolean): number {
+  const bare = text.toLowerCase().replace(/[\u2019`]/g, "'").replace(/[^\p{L}\p{N}']/gu, '');
+  const letters = Array.from(bare.replace(/'/g, '')).length;
+  const j = vibeyHash(seed, seg * 37 + i, 701);
+  if (bare === 'i') return 0.5 + 0.12 * j;
+  if (NAT_SMALL.has(bare)) return 0.34 + 0.18 * j;
+  let f = 1 - 0.045 * Math.max(0, letters - 4);
+  f = Math.min(1, Math.max(0.6, f));
+  f *= 0.56 + 0.64 * j;
+  if (isLast) f *= 1.1;
+  return Math.min(1.15, Math.max(0.45, f));
+}
+
+/** Where the word sits when it starts its slide (its settled box moved `d` px towards its side). */
+function natSlideStart(b: Pick<VibeyNatBox, 'x' | 'y' | 'dir'>, d: number): { x: number; y: number } {
+  return b.dir === 0 ? { x: b.x - d, y: b.y } : b.dir === 1 ? { x: b.x + d, y: b.y } : b.dir === 2 ? { x: b.x, y: b.y - d } : { x: b.x, y: b.y + d };
+}
+
+/** Do two word boxes come closer than `gap` px? */
+export function vibeyNatOverlap(a: Pick<VibeyNatBox, 'x' | 'y' | 'w' | 'asc' | 'desc'>, b: Pick<VibeyNatBox, 'x' | 'y' | 'w' | 'asc' | 'desc'>, gap = 0): boolean {
+  return a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y - a.asc < b.y + b.desc + gap && b.y - b.asc < a.y + a.desc + gap;
+}
+
+/**
+ * natlusmd v1 for one vibey line: every word gets its own size (big and small words mixed, never
+ * under the readable minimum) and the best of many seeded random spots: inside the safe area (with
+ * room for the glide), never overlapping or touching another word (also not while it slides in past
+ * the words already there), spread out but held together around the middle. When a line will not
+ * fit, all its words shrink a step and it is laid out again; at the smallest size the words fall back
+ * to rows. Pure: the text measurer is passed in, so the preview and the export get the same layout.
+ */
+export function vibeyNatLayout(
+  texts: readonly string[],
+  o: { W: number; H: number; seed: number; seg: number; size: number; spread: number; drift: number; minPx: number; cy?: number; measure: (text: string, px: number) => number }
+): VibeyNatLayout {
+  const { W, H, seed, seg, measure } = o;
+  const u = vibeyNatUnit(W, H);
+  const k720 = u / 720;
+  const glide = VIBEY_NAT_GLIDE_MAX * (Math.max(0, o.drift) / 100) * k720;
+  const slide = VIBEY_NAT_SLIDE_PX * (Math.max(0, o.drift) / 100) * k720;
+  const safe = {
+    x0: W * VIBEY_NAT_SAFE_X + glide,
+    x1: W * (1 - VIBEY_NAT_SAFE_X) - glide,
+    y0: H * VIBEY_NAT_SAFE_Y + glide,
+    y1: H * (1 - VIBEY_NAT_SAFE_Y) - glide,
+  };
+  const n = texts.length;
+  if (!n) return { boxes: [], safe, k: 1 };
+  // natlusmd v1: a big word is 25 % of the unit; short lines are set bigger
+  const boost = n <= 1 ? 1.4 : n === 2 ? 1.3 : n === 3 ? 1.12 : 1;
+  const big = (183 / 720) * u * (o.size / 100) * boost;
+  const want = texts.map((t, i) => big * vibeyNatWordScale(t, seed, seg, i, i === n - 1 && n > 1));
+  const minPx = Math.max(1, o.minPx);
+  const spread = Math.max(0.6, Math.min(1.6, o.spread / 100));
+  const cx = (safe.x0 + safe.x1) / 2;
+  const cy = Math.max(safe.y0, Math.min(safe.y1, o.cy ?? H / 2));
+  const mk = (i: number, px: number): VibeyNatBox => {
+    const t = texts[i];
+    return {
+      word: i,
+      text: t,
+      px,
+      x: 0,
+      y: 0,
+      w: measure(t, px),
+      asc: px * (/[A-Zbdfhklt0-9'\u2019?!]/.test(t) ? NAT_A : NAT_X),
+      desc: px * (/[gjpqy,;]/.test(t) ? NAT_D : 0.02),
+      dir: vibeyNatDir(seed, seg, i),
+    };
+  };
+  const inSafe = (b: VibeyNatBox) => b.x >= safe.x0 - 1e-6 && b.x + b.w <= safe.x1 + 1e-6 && b.y - b.asc >= safe.y0 - 1e-6 && b.y + b.desc <= safe.y1 + 1e-6;
+  const inFrame = (b: VibeyNatBox) => b.x >= 0 && b.x + b.w <= W && b.y - b.asc >= 0 && b.y + b.desc <= H;
+  const tries = 64;
+  const place = (k: number): VibeyNatBox[] | null => {
+    const out: VibeyNatBox[] = [];
+    for (let i = 0; i < n; i++) {
+      const b = mk(i, Math.max(minPx, want[i] * k));
+      const spanX = safe.x1 - safe.x0 - b.w;
+      const spanY = safe.y1 - safe.y0 - b.asc - b.desc;
+      if (spanX < 0 || spanY < 0) return null;
+      let best: { x: number; y: number; score: number } | null = null;
+      for (let c = 0; c < tries; c++) {
+        const x = safe.x0 + vibeyHash(seed, seg * 4099 + i * 131 + c, 761) * spanX;
+        const y = safe.y0 + b.asc + vibeyHash(seed, seg * 4099 + i * 131 + c, 762) * spanY;
+        const cand = { ...b, x, y };
+        // never touching a word already there, and not crossing one while it slides in
+        const gapOf = (o2: VibeyNatBox) => VIBEY_NAT_GAP * Math.min(cand.px, o2.px) * spread;
+        if (out.some((o2) => vibeyNatOverlap(cand, o2, gapOf(o2)))) continue;
+        const st = { ...cand, ...natSlideStart(cand, slide) };
+        if (!inFrame(st) || out.some((o2) => vibeyNatOverlap(st, o2, 0))) continue;
+        // score: clear of the others (spread out, capped so words do not run to the corners), held
+        // around the middle, the next word not too far from the one before (it reads as a phrase)
+        let clear = Infinity;
+        for (const o2 of out) {
+          const dx = Math.max(0, o2.x - (x + cand.w), x - (o2.x + o2.w));
+          const dy = Math.max(0, o2.y - o2.asc - (y + cand.desc), y - cand.asc - (o2.y + o2.desc));
+          clear = Math.min(clear, Math.hypot(dx, dy));
+        }
+        const cap = 0.55 * big * spread;
+        const clearScore = out.length ? Math.min(clear, cap) / cap : 1;
+        const mx = x + cand.w / 2;
+        const my = y - cand.asc / 2;
+        const centre = Math.hypot((mx - cx) / (safe.x1 - safe.x0), (my - cy) / (safe.y1 - safe.y0));
+        const prev = out[i - 1];
+        const near = prev ? Math.hypot((mx - (prev.x + prev.w / 2)) / W, (my - (prev.y - prev.asc / 2)) / H) : 0;
+        const score = clearScore * 1.2 - centre * (1.4 / spread) - near * 0.5 + 0.15 * vibeyHash(seed, seg * 4099 + i * 131 + c, 763);
+        if (!best || score > best.score) best = { x, y, score };
+      }
+      if (!best) return null;
+      b.x = best.x;
+      b.y = best.y;
+      out.push(b);
+    }
+    return out;
+  };
+  let k = 1;
+  for (let step = 0; step < 14; step++) {
+    const got = place(k);
+    if (got) return { boxes: got, safe, k };
+    if (Math.max(...want) * k <= minPx) break;
+    k *= 0.88;
+  }
+  // fallback: rows (left to right, top to bottom), shrunk until they fit the safe area
+  for (let kk = k; kk > 0.05; kk *= 0.9) {
+    const boxes = texts.map((_, i) => mk(i, Math.max(minPx * Math.min(1, kk / k), want[i] * kk)));
+    const rows: VibeyNatBox[][] = [[]];
+    let x = 0;
+    for (const b of boxes) {
+      const row = rows[rows.length - 1];
+      const gap = row.length ? VIBEY_NAT_GAP * 2 * Math.min(b.px, row[row.length - 1].px) : 0;
+      if (row.length && x + gap + b.w > safe.x1 - safe.x0) {
+        rows.push([b]);
+        x = b.w;
+      } else {
+        x += gap + b.w;
+        row.push(b);
+      }
+    }
+    const heights = rows.map((r) => ({ asc: Math.max(...r.map((b) => b.asc)), desc: Math.max(...r.map((b) => b.desc)), gap: 0.25 * Math.max(...r.map((b) => b.px)) }));
+    const total = heights.reduce((a, h, i) => a + h.asc + h.desc + (i ? h.gap : 0), 0);
+    const widest = Math.max(...rows.map((r) => r.reduce((a, b, j) => a + b.w + (j ? VIBEY_NAT_GAP * 2 * Math.min(b.px, r[j - 1].px) : 0), 0)));
+    if (total > safe.y1 - safe.y0 || widest > safe.x1 - safe.x0) continue;
+    let y = cy - total / 2;
+    rows.forEach((r, ri) => {
+      const h = heights[ri];
+      if (ri) y += h.gap;
+      const rw = r.reduce((a, b, j) => a + b.w + (j ? VIBEY_NAT_GAP * 2 * Math.min(b.px, r[j - 1].px) : 0), 0);
+      let xx = cx - rw / 2;
+      r.forEach((b, j) => {
+        if (j) xx += VIBEY_NAT_GAP * 2 * Math.min(b.px, r[j - 1].px);
+        b.x = xx;
+        b.y = y + h.asc;
+        xx += b.w;
+      });
+      y += h.asc + h.desc;
+    });
+    const top = Math.max(safe.y0, Math.min(rows[0][0].y - heights[0].asc, safe.y1 - total)) - (rows[0][0].y - heights[0].asc);
+    for (const b of boxes) b.y += top;
+    return { boxes, safe, k: kk };
+  }
+  return { boxes: texts.map((_, i) => mk(i, minPx)), safe, k: 0 };
+}
+
+/** Strength of the blurred echo copies (natlusmd v1 uses 0.75 on a compact cluster; the spread words here would read through that). */
+export const VIBEY_NAT_ECHO_ALPHA = 0.4;
+/** Echo blur, x natlusmd v1's (the words are spread wider here, so the copies stay softer). */
+export const VIBEY_NAT_ECHO_BLUR_K = 2.5;
+
+/** Seconds a random-words word takes to fade up (natlusmd v1's fadeMs 160, smooth slide entry). */
+export const VIBEY_NAT_IN_SEC = 0.16;
+
+/** One word of a random-words line at time t: whether it shows, how much, and where (frame px). */
+export interface VibeyNatWordState {
+  word: number;
+  visible: boolean;
+  alpha: number;
+  /** Left / baseline with the glide and the slide applied. */
+  x: number;
+  y: number;
+  px: number;
+  /** Long words come in by syllables: letters of the word showing (all when not split), and the second chunk's alpha. */
+  head: number;
+  tailAlpha: number;
+}
+
+/**
+ * Every word of a random-words line at time t (pure, preview == export): a word shows from its start
+ * until the line ends (all the words of the line stay), fades up over VIBEY_NAT_IN_SEC while it slides
+ * in from its side, and the whole cluster glides together. Long words come in by syllables
+ * ("cour" -> "courtney"), timed like natlusmd v1.
+ */
+export function vibeyNatFrame(
+  lay: VibeyNatLayout,
+  words: readonly Pick<VibeyWord, 'start' | 'end'>[],
+  t: number,
+  o: { seed: number; seg: number; segStart: number; until: number; drift: number; k720: number; syllables: boolean; splitAt?: (text: string, start: number, end: number) => { delay: number; split: number } }
+): VibeyNatWordState[] {
+  const glide = vibeyNatGlide(o.seed, o.seg, t - o.segStart, o.drift);
+  const live = t >= o.segStart && t < o.until;
+  return lay.boxes.map((b) => {
+    const w = words[b.word];
+    const age = w ? t - w.start : -1;
+    const visible = live && !!w && age >= 0;
+    const alpha = visible ? smoothstep(age / VIBEY_NAT_IN_SEC) : 0;
+    const sl = vibeyNatSlide(b.dir, Math.max(0, age), o.drift);
+    let head = Array.from(b.text).length;
+    let tailAlpha = 1;
+    if (visible && o.syllables && o.splitAt && w) {
+      const sp = o.splitAt(b.text, w.start, w.end);
+      if (sp.delay > 0 && sp.split > 0) {
+        const a2 = age - sp.delay;
+        if (a2 < VIBEY_NAT_IN_SEC) {
+          head = sp.split;
+          tailAlpha = a2 < 0 ? 0 : smoothstep(a2 / VIBEY_NAT_IN_SEC);
+        }
+      }
+    }
+    return {
+      word: b.word,
+      visible,
+      alpha,
+      x: b.x + (glide.dx + sl.dx) * o.k720,
+      y: b.y + (glide.dy + sl.dy) * o.k720,
+      px: b.px,
+      head,
+      tailAlpha,
+    };
+  });
 }
 
 // ---- Camera focus --------------------------------------------------------------------------------------------

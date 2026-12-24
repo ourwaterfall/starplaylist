@@ -19,6 +19,7 @@ import {
   type VibeyLineCase,
   type VibeyNumKey,
   type VibeyOnly,
+  type VibeyNatInvertBy,
   type VibeyScriptZoom,
   type VibeyV1Settings,
   type VibeyDirectorMode,
@@ -320,6 +321,14 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
         {tg('natNarrow', 'Arial Narrow for these lines')}
         {s.natNarrow && <StyleFontPicker id="vibeyv1-nat-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel="Arial Narrow" />}
         <p className={panelHint}>Uses Arial Narrow when your device has it (or the font you upload here, e.g. your own Arial Narrow), otherwise the free look-alike Liberation Sans Narrow. Only these lines change font.</p>
+        {tg('natEcho', 'Blurred echo copies at the edges')}
+        <label htmlFor="vibeyv1-nat-invert" className="text-[11px] text-[var(--text-muted)]">
+          Colour flip on these lines
+        </label>
+        <select id="vibeyv1-nat-invert" value={s.natInvertBy} onChange={(e) => set({ natInvertBy: e.target.value as VibeyNatInvertBy })} className={selectCls}>
+          <option value="line">Once per line (natlusmd v1)</option>
+          <option value="word">On every word</option>
+        </select>
         <Grid>
           {sl('natSize', 'Word size', '%')}
           {sl('natSpread', 'Spread', '%')}

@@ -388,6 +388,7 @@ const VIBEY1: Record<string, EffectSetting[]> = {
   natlus: [
     pct('vibeyV1.wNatlus', 'How often', 1, 100),
     tg('vibeyV1.natNarrow', 'Arial Narrow for these lines'),
+    tg('vibeyV1.natEcho', 'Blurred echo copies'),
     pct('vibeyV1.natSize', 'Word size', 40, 200),
     pct('vibeyV1.natSpread', 'Spread', 60, 160),
     pct('vibeyV1.natDrift', 'Slide & glide', 0, 300),

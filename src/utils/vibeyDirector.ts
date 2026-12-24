@@ -56,7 +56,7 @@ export const VIBEY_EFFECT_INFO: VibeyEffectInfo[] = [
   { id: 'band', label: 'Slit band', family: 'ref', intensity: 2, weightKey: 'wBand', hint: 'A band slices open across the last frame and the new line builds inside it.' },
   { id: 'stutter', label: 'Letter stutter', family: 'ref', intensity: 3, weightKey: 'wStutter', hint: 'A held last word stutters through its letters on the beat, then fades out.' },
   { id: 'spell', label: 'Letter fade', family: 'ref', intensity: 1, weightKey: 'wSpell', hint: 'Bold words whose letters fade in one after another.' },
-  { id: 'natlus', label: 'Random words (natlusmd)', family: 'ref3', intensity: 2, weightKey: 'wNatlus', hint: 'natlusmd v1 for a line: words at random spots and sizes in Arial Narrow, each sliding in from the left, right, top or bottom and settling, the cluster staying together.' },
+  { id: 'natlus', label: 'Random words (natlusmd)', family: 'ref3', intensity: 2, weightKey: 'wNatlus', hint: 'natlusmd v1 for a line: each word appears as it is sung at its own random spot and size (spread out, never overlapping) in Arial Narrow, sliding in from the left, right, top or bottom, and every word stays until the line ends.' },
   { id: 'camera', label: 'Camera focus', family: 'ref3', intensity: 1, weightKey: 'wCamera', hint: 'A normal line; a camera zooms in on the word being sung and glides to the next one, then zooms back out when the next line uses another effect.' },
 ];
 
