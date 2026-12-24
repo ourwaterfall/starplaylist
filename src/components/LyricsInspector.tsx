@@ -100,7 +100,7 @@ import { formatApproxDuration, loadSyncSettings, powerfulExtraSeconds, REVEAL_LE
 import { SyncEffortPicker } from './SyncEffortPicker';
 import { PAdvanced, PSection, Reveal, SettingsHost, ToggleSection, WatermarkTextField } from './styleControls';
 import { RaindropsSection } from './RaindropsSection';
-import { TikTokWatermarkControls } from './TikTokWatermarkSection';
+import { TikTokWarpToggle, TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
@@ -3283,6 +3283,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 })()}
 
                 {isRainLyricsV1 && <RainWarpOptions style={style} onUpdateStyle={onUpdateStyle} />}
+                {/* Watermark v3 (TikTok stamp) on Primo v1 / v2, kenn v1, ourplaylist v2: bend it with the warp */}
+                <TikTokWarpToggle style={style} onUpdateStyle={onUpdateStyle} />
 
                 <div className="space-y-3">
 

@@ -30,7 +30,7 @@ import {
   type IlhamV4Settings,
 } from './ilhamV4Style';
 import { drawWarpedLayer, type WarpJob } from './ilhamV4Warp';
-import { noteTikTokAnchor } from './tiktokWatermark';
+import { drawTikTokWatermark, noteTikTokAnchor, tiktokStats, tiktokWarpsWithFrame } from './tiktokWatermark';
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -579,6 +579,7 @@ export function renderIlhamV4Frame(o: IlhamV4FrameInput): void {
   const unit = Math.min(H, W * (9 / 16)) / 720;
 
   const fractalOnVideo = s.fractal.enabled && s.fractal.target === 'video' && s.fractal.magnitude > 0;
+  const fractalOnText = s.fractal.enabled && s.fractal.target === 'text' && s.fractal.magnitude > 0;
   // whole-video fractal: compose into a layer first
   const frameLayer = fractalOnVideo ? scratchCanvas('ilham-v4-frame', W, H) : null;
   const target: Ctx = frameLayer ? frameLayer.ctx : ctx;
@@ -649,6 +650,25 @@ export function renderIlhamV4Frame(o: IlhamV4FrameInput): void {
         };
         drawWarpedLayer(target, layer.canvas, W, H, job);
         reportTikTok(L, toks, t, ph, o.lyrics || [], s, { left, midY, pose, unit });
+        // "Warp the watermark too": Fractal warp on the text bends Watermark v3 (the TikTok stamp) with
+        // the same field (same layer frame, so it ripples in step with the words); renderLyricFrame then skips it
+        if (fractalOnText && tiktokWarpsWithFrame(o.style)) {
+          const sl = scratchCanvas('ilham-v4-stamp', W, H);
+          if (sl) {
+            sl.ctx.setTransform(1, 0, 0, 1, 0, 0);
+            sl.ctx.clearRect(0, 0, W, H);
+            drawTikTokWatermark(sl.ctx, W, H, t, o.style);
+            if (tiktokStats.drawn) {
+              const p = tiktokStats.r * 1.2 + s.fractal.magnitude * unit * 2;
+              drawWarpedLayer(target, sl.canvas, W, H, {
+                wave: null,
+                fractal: s.fractal,
+                frame: job.frame,
+                box: { x: tiktokStats.x - p, y: tiktokStats.y - tiktokStats.r - p, w: tiktokStats.w + p * 2, h: tiktokStats.r * 2 + p * 2 },
+              });
+            }
+          }
+        }
       }
     }
   }
@@ -665,6 +685,8 @@ export function renderIlhamV4Frame(o: IlhamV4FrameInput): void {
   }
 
   if (frameLayer) {
+    // "Warp the watermark too": Watermark v3 (the TikTok stamp) goes into the frame before the whole-video warp
+    if (tiktokWarpsWithFrame(o.style)) drawTikTokWatermark(frameLayer.ctx, W, H, t, o.style);
     ctx.save();
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);

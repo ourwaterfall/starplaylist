@@ -26,7 +26,7 @@ import {
   type IlhamV4Wave,
   type IlhamV4WaveShape,
 } from '../utils/ilhamV4Style';
-import { TikTokWatermarkControls } from './TikTokWatermarkSection';
+import { TikTokWarpToggle, TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { CensorToggle, StyleFontPicker, PColor, PSection, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint } from './styleControls';
 
 interface Props {
@@ -198,6 +198,7 @@ export const IlhamV4Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts,
         {s.fractal.enabled && (
           <>
             <PSeg<'text' | 'video'> label="Warp" value={s.fractal.target} options={[['text', 'Text only'], ['video', 'Whole video']]} onChange={(v) => setFr({ target: v })} />
+            <TikTokWarpToggle style={style} onUpdateStyle={onUpdateStyle} />
             <PSeg<IlhamV4FractalPreset>
               label="Settings"
               value={s.fractal.preset}

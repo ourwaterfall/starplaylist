@@ -29,7 +29,7 @@ import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
 import { raindropSettings } from './raindrops';
-import { beginTikTokFrame, drawTikTokWatermark, extendTikTokBox, hasTikTokWatermark, noteTikTokAnchor } from './tiktokWatermark';
+import { beginTikTokFrame, drawTikTokWatermark, extendTikTokBox, hasTikTokWatermark, noteTikTokAnchor, tiktokWarpsWithFrame } from './tiktokWatermark';
 import { applyRain } from './rain/applyRain';
 import { beginTextFrame, watchText } from './rain/textIsolation';
 import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
@@ -420,6 +420,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         sceneCtx.setTransform(1, 0, 0, 1, 0, 0);
         sceneCtx.clearRect(0, 0, width, height);
         renderOurplaylist2Frame({ ...op2Input, ctx: sceneCtx });
+        // Watermark v3 (the TikTok stamp) bends with the frame ("Warp the watermark too"); renderLyricFrame then skips it
+        if (tiktokWarpsWithFrame(style)) drawTikTokWatermark(sceneCtx, width, height, op2Input.timeSec, style);
         sceneCtx.restore();
         renderWarpedFullFrame(
           target,
@@ -789,6 +791,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           sceneCtx.setTransform(1, 0, 0, 1, 0, 0);
           sceneCtx.clearRect(0, 0, width, height);
           renderKennFrame({ ...input, ctx: sceneCtx });
+          // Watermark v3 (the TikTok stamp) bends with the frame ("Warp the watermark too"); renderLyricFrame then skips it
+          if (tiktokWarpsWithFrame(style)) drawTikTokWatermark(sceneCtx, width, height, input.timeSec, style);
           sceneCtx.restore();
           renderWarpedFullFrame(
             target,
@@ -1806,6 +1810,11 @@ function renderStyleFrame(opts: RenderFrameOptions) {
 
   if (isCompositingOffscreen && sceneCanvas) {
     drawCtx.restore();
+    // Watermark v3 (the TikTok stamp, Primo v1 / v2) goes into the scene before the Fractal warp so it
+    // bends with the lyrics ("Warp the watermark too"); renderLyricFrame then skips it
+    if (shouldWarp && hasTikTokWatermark(animStyle) && tiktokWarpsWithFrame(style)) {
+      drawTikTokWatermark(drawCtx, width, height, adjustedTime, style, { scaleX: sceneRatioX, scaleY: sceneRatioY });
+    }
     if (shouldWarp && deepGlowActive) {
       const postWarpCanvas = getPostWarpCanvas(width, height);
       const pwCtx = postWarpCanvas?.getContext('2d');

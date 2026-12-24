@@ -376,6 +376,7 @@ function reportStamp(plan: RainPlan, si: number, seg: RainSeg | null, fg: FgInfo
       y: H / 2,
       cap,
       screen: 100000 + Math.max(0, next < 0 ? plan.segs.length : next),
+      line: Math.max(0, next < 0 ? plan.segs.length : next),
       start: prev >= 0 ? plan.segs[prev].until : 0,
       end: next >= 0 ? plan.segs[next].start : Number.POSITIVE_INFINITY,
       box: { x0: W / 2 - cap, y0: H / 2 - cap * 1.2, x1: W / 2 + cap, y1: H / 2 - cap * 1.1 },
@@ -383,7 +384,8 @@ function reportStamp(plan: RainPlan, si: number, seg: RainSeg | null, fg: FgInfo
     });
     return;
   }
-  if (!seg || !fg || si < 0 || !rainWmOnLine(seg.index, s.wmEvery)) return;
+  // every line reports: the stamp's own "Every N lines" (Shows) picks the lines it is on
+  if (!seg || !fg || si < 0) return;
   const h = 0.036 * H * (s.wmSize / 100) * 0.72;
   const p = rainWmSpot(s.wmPlace, fg.box, h * 7, h, W, H, seg.index, s.seed);
   noteTikTokAnchor(null, {

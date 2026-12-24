@@ -37,8 +37,11 @@ type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 // ---- settings ---------------------------------------------------------------------------------
 
-/** When it shows: the first lyric screen only, on every screen, all the time, or every N seconds. */
-export type TikTokWmShow = 'first' | 'every' | 'always' | 'interval';
+/**
+ * When it shows: the first lyric screen only, on every lyric line, on every Nth lyric line
+ * ('lines', N = `everyLines`: lines 0, N, 2N, ...), all the time, or every N seconds.
+ */
+export type TikTokWmShow = 'first' | 'every' | 'lines' | 'always' | 'interval';
 
 /**
  * Where the stamp sits around the lyric text currently on screen. 'smart' (default) picks one of
@@ -49,7 +52,8 @@ export type TikTokWmShow = 'first' | 'every' | 'always' | 'interval';
 /**
  * 'follow' = "Like Watermark v1": the stamp takes the spot the style's Watermark v1 takes around the
  * text this frame (the renderer reports it as `followSpot`: jumps / end / centre / start / random), and
- * moves with the words exactly like v1. Styles that report no v1 spot put it under the end of the text.
+ * moves with the words exactly like v1. Styles that report no v1 spot take the spot their own watermark
+ * takes (`tiktokFollowSpot`, else under the end of the text), still on the text box of this frame.
  */
 export type TikTokWmPlace = 'smart' | 'follow' | 'below-left' | 'below-centre' | 'below-right' | 'above-left' | 'above-centre' | 'above-right' | 'beside';
 /** A fixed spot around the text (what smart random and "Like Watermark v1" resolve to). */
@@ -71,6 +75,14 @@ export interface TikTokWmSettings {
   duration: number;
   /** s between appearances ('interval'). */
   every: number;
+  /** 'lines': shows on every Nth lyric line (1 = every line). */
+  everyLines: number;
+  /**
+   * "Warp the watermark too": on the styles with the app's Fractal warp, the stamp is drawn into the
+   * warped frame / text layer so it bends with the lyrics (off: drawn straight over the warped frame).
+   * rain lyrics v1 keeps this in its own `fxWarpWm` (shared by its Watermark v1 / v2 / v3).
+   */
+  warp: boolean;
   fadeIn: number;
   fadeOut: number;
   /** % of the default size (100 = the username's cap height is ~1/4 of the lyric cap height). */
@@ -130,6 +142,13 @@ export const TIKTOK_WM_STYLES: readonly LyricAnimationStyle[] = [
   'rain-lyrics-v1', // when its Watermark style is v3
 ];
 
+/** Styles with the TikTok stamp AND a Fractal warp: their stamp can bend with it ("Warp the watermark too"). */
+export const TIKTOK_WM_WARP_STYLES: readonly LyricAnimationStyle[] = ['editorial', 'kinetic-flip', 'kenn-v1', 'ourplaylist-v2', 'ilham-v4', 'rain-lyrics-v1'];
+
+export function tiktokWmCanWarp(id: LyricAnimationStyle | string | undefined): boolean {
+  return TIKTOK_WM_WARP_STYLES.includes(id as LyricAnimationStyle);
+}
+
 export function hasTikTokWatermark(id: LyricAnimationStyle | string | undefined): boolean {
   return TIKTOK_WM_STYLES.includes(id as LyricAnimationStyle);
 }
@@ -143,6 +162,8 @@ export const TIKTOK_WM_DEFAULTS: TikTokWmSettings = {
   start: 0,
   duration: 0,
   every: 8,
+  everyLines: 2,
+  warp: true,
   fadeIn: 0.25,
   fadeOut: 0.3,
   size: 100,
@@ -183,6 +204,7 @@ export const TIKTOK_WM_SLIDERS: TikTokWmSlider[] = [
   { key: 'start', label: 'Start after', min: 0, max: 30, step: 0.05, unit: ' s', digits: 2 },
   { key: 'duration', label: 'Duration (0 = whole screen)', min: 0, max: 30, step: 0.1, unit: ' s', digits: 1 },
   { key: 'every', label: 'Every', min: 1, max: 60, step: 0.5, unit: ' s', digits: 1 },
+  { key: 'everyLines', label: 'On every Nth line', min: 1, max: 8, step: 1 },
   { key: 'fadeIn', label: 'Fade in', min: 0, max: 2, step: 0.05, unit: ' s', digits: 2 },
   { key: 'fadeOut', label: 'Fade out', min: 0, max: 2, step: 0.05, unit: ' s', digits: 2 },
   { key: 'size', label: 'Size', min: 30, max: 300, step: 5, unit: '%' },
@@ -204,8 +226,9 @@ export const TIKTOK_WM_SLIDERS: TikTokWmSlider[] = [
 ];
 
 export const TIKTOK_WM_SHOW_OPTIONS: Array<[TikTokWmShow, string]> = [
-  ['first', 'First screen'],
-  ['every', 'Every screen'],
+  ['first', 'First line'],
+  ['every', 'Every line'],
+  ['lines', 'Every N lines'],
   ['always', 'Always'],
   ['interval', 'Every N s'],
 ];
@@ -243,7 +266,7 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
     if (rl.wmMode !== 'v3' || rl.wmShow === false) out.enabled = false;
   }
   out.username = typeof r.username === 'string' ? r.username.slice(0, 40) : '';
-  out.show = r.show === 'first' || r.show === 'every' || r.show === 'always' || r.show === 'interval' ? r.show : D.show;
+  out.show = r.show === 'first' || r.show === 'every' || r.show === 'lines' || r.show === 'always' || r.show === 'interval' ? r.show : D.show;
   out.place = TIKTOK_WM_PLACE_OPTIONS.some(([v]) => v === r.place) ? (r.place as TikTokWmPlace) : D.place;
   // rain lyrics v1's stamp takes Watermark v1's spot unless the user picked another placement
   if (style?.animationStyle === 'rain-lyrics-v1' && r.place === undefined) out.place = 'follow';
@@ -253,6 +276,19 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
   if (r.sweepDelay === 0.35 && r.sweepSpeed === 0.6) {
     out.sweepDelay = D.sweepDelay;
     out.sweepSpeed = D.sweepSpeed;
+  }
+  out.everyLines = Math.round(out.everyLines);
+  out.warp = r.warp !== false;
+  if (style?.animationStyle === 'rain-lyrics-v1') {
+    const rl = ((style as { rainLyricsV1?: unknown }).rainLyricsV1 ?? {}) as { wmEvery?: unknown; fxWarpWm?: unknown };
+    // rain lyrics v1's "Warp the watermark too" (Effects > Fractal warp) covers v1 / v2 / v3
+    out.warp = rl.fxWarpWm !== false;
+    // its old "On every Nth line" (set in its Watermark section before v3 had its own) carries over
+    const n = typeof rl.wmEvery === 'number' && Number.isFinite(rl.wmEvery) ? Math.round(rl.wmEvery) : 1;
+    if (r.everyLines === undefined && n > 1 && (r.show === undefined || r.show === 'every')) {
+      out.show = 'lines';
+      out.everyLines = Math.max(1, Math.min(8, n));
+    }
   }
   out.sweep = r.sweep !== false;
   out.logoGlitch = r.logoGlitch === true;
@@ -290,6 +326,8 @@ export interface TikTokAnchorInput {
   cap: number;
   /** Which lyric screen this is (0 = the first lyric screen of the video). */
   screen: number;
+  /** Which lyric line this is, for "Every N lines" (defaults to `screen`, which is the line index on every style). */
+  line?: number;
   /** Video time (s) the screen starts / ends (end: when it is replaced or cleared). */
   start: number;
   end: number;
@@ -596,10 +634,11 @@ export interface TikTokWmState {
 }
 
 /** Whether / how visible the stamp is at `t` for this frame's anchor (pure; exported for tests). */
-export function tiktokWmState(s: TikTokWmSettings, t: number, anchor: Pick<TikTokAnchorInput, 'screen' | 'start' | 'end'> | null): TikTokWmState {
+export function tiktokWmState(s: TikTokWmSettings, t: number, anchor: Pick<TikTokAnchorInput, 'screen' | 'start' | 'end' | 'line'> | null): TikTokWmState {
   const off = { alpha: 0, shownAt: 0, until: 0 };
-  if (s.show === 'first' || s.show === 'every') {
+  if (s.show === 'first' || s.show === 'every' || s.show === 'lines') {
     if (!anchor || (s.show === 'first' && anchor.screen !== 0)) return off;
+    if (s.show === 'lines' && !tiktokOnLine(anchor, s.everyLines)) return off;
     const t0 = anchor.start + s.start;
     const end = Number.isFinite(anchor.end) ? anchor.end : Number.POSITIVE_INFINITY;
     const t1 = s.duration > 0 ? Math.min(end, t0 + s.duration) : end;
@@ -622,6 +661,13 @@ export function tiktokWmState(s: TikTokWmSettings, t: number, anchor: Pick<TikTo
   const k = Math.floor((t - s.start) / every);
   const t0 = s.start + k * every;
   return { alpha: envelope(t, t0, t0 + len, s.fadeIn, s.fadeOut) * screenFade(s, t, anchor, t0), shownAt: t0, until: t0 + len };
+}
+
+/** "Every N lines": lines 0, N, 2N, ... of the video (the anchor's `line`, else its `screen`). */
+export function tiktokOnLine(anchor: Pick<TikTokAnchorInput, 'screen' | 'line'>, everyLines: number): boolean {
+  const i = Math.floor(anchor.line ?? anchor.screen);
+  if (!Number.isFinite(i) || i < 0) return false;
+  return i % Math.max(1, Math.round(everyLines || 1)) === 0;
 }
 
 /**
@@ -928,6 +974,76 @@ function spriteFor(s: TikTokWmSettings, text: string, F: number): Sprite | null 
   return out;
 }
 
+/**
+ * "Like Watermark v1" on a style whose renderer reports no Watermark v1 spot of its own: the spot its
+ * own watermark (its "Watermark v1") takes around the text, read from its settings, else under the
+ * end of the text. The stamp still sits on the text box the renderer reports THIS frame, so it moves,
+ * grows and glides with the words exactly like the box. Pure; exported for tests.
+ */
+export function tiktokFollowSpot(style: Pick<LyricStyleConfig, 'animationStyle' | 'watermarkPosition'> | null | undefined, screen: number): TikTokWmSpotName {
+  const st = (style ?? {}) as Record<string, unknown> & Pick<LyricStyleConfig, 'animationStyle' | 'watermarkPosition'>;
+  const odd = Math.abs(Math.floor(Number.isFinite(screen) ? screen : 0)) % 2 === 1;
+  const nested = (k: string) => ((st[k] ?? {}) as Record<string, unknown>);
+  switch (st.animationStyle) {
+    case 'ourplaylist-v2': {
+      // its Watermark v1 place: jump = under the end of one line, the start of the next
+      const p = nested('ourplaylist2').wmPlace ?? 'jump';
+      if (p === 'right') return 'below-right';
+      if (p === 'left') return 'below-left';
+      if (p === 'centre') return 'below-centre';
+      if (p === 'around') return tiktokSmartSpot(screen);
+      return odd ? 'below-left' : 'below-right';
+    }
+    case 'rain-lyrics-v1':
+      return 'below-right';
+    case 'rincvz-v1':
+      return nested('rincvzV1').wmPlace === 'bottom' ? 'below-centre' : 'below-left';
+    case 'thunderclouds-v2': {
+      const p = nested('thunder2').wmSpot ?? 'both';
+      return p === 'left' ? 'below-left' : p === 'right' ? 'below-right' : odd ? 'below-left' : 'below-right';
+    }
+    case 'riri-v1':
+    case 'riri-v2': {
+      const r = nested('riri');
+      if ((r.wmPlace ?? 'player') === 'player') {
+        const side = r.wmSide ?? 'right';
+        return side === 'above' ? 'above-centre' : side === 'below' ? 'below-centre' : 'beside';
+      }
+      break;
+    }
+  }
+  switch (st.watermarkPosition) {
+    case 'block-below':
+    case 'below':
+    case 'frame-bottom-center':
+      return 'below-centre';
+    case 'block-above':
+    case 'above':
+    case 'frame-top-center':
+      return 'above-centre';
+    case 'frame-top-left':
+    case 'top-left':
+      return 'above-left';
+    case 'frame-top-right':
+    case 'top-right':
+      return 'above-right';
+    case 'frame-bottom-left':
+    case 'bottom-left':
+    case 'follow':
+      return 'below-left';
+    case 'player-right':
+      return 'beside';
+    default:
+      return 'below-right';
+  }
+}
+
+/** Whether the stamp bends with the style's Fractal warp this frame ("Warp the watermark too"). */
+export function tiktokWarpsWithFrame(style: LyricStyleConfig): boolean {
+  const s = tiktokWmSettings(style);
+  return s.enabled && s.warp;
+}
+
 /** Fallback spot when no lyric is on screen ('always' / 'interval' before any line). */
 function defaultAnchor(W: number, H: number): Anchor {
   const cap = Math.min(W, H) * 0.075;
@@ -940,7 +1056,7 @@ export const tiktokStats: { drawn: boolean; alpha: number; x: number; y: number;
  * Draws the stamp for this frame (after the style, before the raindrops). `t` = the lyric time
  * the style drew with (video time minus the timing offset).
  */
-export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number, style: LyricStyleConfig): void {
+export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number, style: LyricStyleConfig, opts?: { scaleX?: number; scaleY?: number }): void {
   if (drawnThisFrame) return;
   tiktokStats.drawn = false;
   const s = tiktokWmSettings(style);
@@ -975,7 +1091,8 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   // sits right next to the words (reference: ~1/7 of the lyric cap clear of them)
   const gap = 0.14 * lyricCap + Math.max(floatX, floatY);
   const margin = Math.max(3, 0.025 * Math.min(W, H)) + Math.max(floatX, floatY);
-  const pl = tiktokPlace({ W, H, box, lineY: a.fy, lineCap: a.fcap, sw, r: g.r, gap, margin, place: s.place, screen: a.screen, followSpot: a.followSpot });
+  const followSpot = s.place === 'follow' ? a.followSpot ?? tiktokFollowSpot(style, a.screen) : undefined;
+  const pl = tiktokPlace({ W, H, box, lineY: a.fy, lineCap: a.fcap, sw, r: g.r, gap, margin, place: s.place, screen: a.screen, followSpot });
   let x0 = pl.x0;
   let cy = pl.cy;
   // the user's nudge, relative to the chosen spot
@@ -994,7 +1111,8 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   const dx = x0 - sprite.ox;
   const dy = cy - sprite.oy;
   ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  // frame px; a scene buffer drawn at a reduced size (the warp's preview scale) passes its scale
+  ctx.setTransform(opts?.scaleX ?? 1, 0, 0, opts?.scaleY ?? 1, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
   ctx.filter = 'none';
   ctx.shadowColor = 'rgba(0,0,0,0)';
