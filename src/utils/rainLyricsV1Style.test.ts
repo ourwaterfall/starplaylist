@@ -22,6 +22,10 @@ import {
   rainResetToReference,
   rainSegAt,
   rainShownAt,
+  easeGlide,
+  smooth01,
+  smoothNoise1,
+  tearShape,
   type RainLyricsV1Settings,
 } from './rainLyricsV1Style';
 import { ANIMATION_STYLES } from '../data/presets';
@@ -183,4 +187,48 @@ test('big words always fit their width; font loads; reset keeps the user content
   assert.equal(r.wmText, '@me');
   assert.equal(r.randomSize, RAIN_LYRICS_V1_DEFAULTS.randomSize);
   assert.equal(r.smallFont, 'custom:Coolvetica Rg');
+});
+
+test('smooth motion: no snaps when words land faster than the glide, effects move on continuous noise', () => {
+  // words 0.08 s apart (glides 0.2 / 0.45 s still running): circle and cluster carry on, never jump
+  const fast = L([['a', 0], ['b', 0.08], ['c', 0.16], ['d', 0.24], ['e', 0.32]], 1.5);
+  const st = S({ only: 'circle' });
+  const c = planRain([fast], st).segs[0];
+  let prevR = rainCircleRadius(c, 0, st);
+  for (let t = 0.001; t < 1.4; t += 0.001) {
+    const r = rainCircleRadius(c, t, st);
+    // the steepest ease-out step is 3 x growth / glide per second; 1 ms of it is ~0.002 H
+    assert.ok(Math.abs(r - prevR) < 0.004, `circle snapped at ${t.toFixed(3)}: ${prevR} -> ${r}`);
+    prevR = r;
+  }
+  const sr = S({ only: 'random', randomFollow: 60 });
+  const seg = planRain([fast], sr).segs[0];
+  const cl = rainLayoutCluster(['a', 'b', 'c', 'd', 'e'], 1280, 720, sr, 0, measure);
+  let prev = rainClusterOrigin(seg, cl, 0, 1280, 720, sr);
+  for (let t = 0.001; t < 1.4; t += 0.001) {
+    const o = rainClusterOrigin(seg, cl, t, 1280, 720, sr);
+    assert.ok(Math.hypot(o.x - prev.x, o.y - prev.y) < 1.5, `cluster snapped at ${t.toFixed(3)}`);
+    prev = o;
+  }
+  // eases: start / end at 0 / 1, glide starts and stops at rest
+  assert.equal(easeGlide(0), 0);
+  assert.equal(easeGlide(1), 1);
+  assert.ok(easeGlide(0.01) < 0.002 && 1 - easeGlide(0.99) < 0.002);
+  assert.equal(smooth01(-1), 0);
+  assert.equal(smooth01(2), 1);
+  // noise: bounded, continuous (no steps at whole x), and the tear push eases from rest
+  let pn = smoothNoise1(7, 3, 0);
+  for (let x = 0.001; x < 20; x += 0.001) {
+    const v = smoothNoise1(7, 3, x);
+    assert.ok(v >= -0.5 && v <= 0.5);
+    assert.ok(Math.abs(v - pn) < 0.003, `noise stepped at ${x}`);
+    pn = v;
+  }
+  assert.equal(tearShape(0.05), 0);
+  assert.ok(Math.abs(tearShape(0.5) - 0.5) < 1e-9 && Math.abs(tearShape(-0.5) + 0.5) < 1e-9);
+  let pt = tearShape(-0.5);
+  for (let v = -0.5; v <= 0.5; v += 0.0005) {
+    assert.ok(Math.abs(tearShape(v) - pt) < 0.01, `tear stepped at ${v}`);
+    pt = tearShape(v);
+  }
 });

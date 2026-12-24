@@ -6,8 +6,12 @@
  * tested).
  *
  * Everything is a function of the lyric clock, so the preview and the export draw the same frame for
- * the same time. Words are cached sprites (textSpriteCache.ts) and the cloud is one small cached canvas
- * scaled up: per frame only drawImage / fillRect / one arc, no text layout, no blur filters.
+ * the same time, and every motion is continuous in it (no stepped ticks): torn slices, the torn circle
+ * edge and the smear move on smooth noise, glides and growth are summed eased steps, fades are
+ * smoothstep. Words are cached sprites (textSpriteCache.ts); the cloud is upscaled ONCE into a tile at
+ * the frame's own resolution and copied 1:1 at whole-pixel offsets every frame (the old per-frame
+ * 'high'-quality 20x upscale cost ~70 ms a frame at 1080p and made the light words stutter). Per frame:
+ * drawImage / fillRect / one arc, no text layout, no filters, no getImageData.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
@@ -31,6 +35,9 @@ import {
   rainSegAt,
   rainShownAt,
   rainSmallFace,
+  smooth01,
+  smoothNoise1,
+  tearShape,
   type RainCluster,
   type RainLyricsV1Settings,
   type RainPlan,
@@ -150,24 +157,64 @@ function cloud(lo: string, hi: string, contrast: number, seed: number): ScratchC
   return cv;
 }
 
+/**
+ * The cloud tile at the frame's resolution: the small noise texture padded with its own wrap (so the
+ * tile edges meet seamlessly), upscaled in two steps (4x bicubic, then bilinear) ONCE. Huge cloud
+ * sizes are built at most ~1.3 frames of pixels and drawn scaled (bilinear, cheap).
+ */
+let tileCache: { key: string; cv: ScratchCanvas | null; tw: number; th: number; full: boolean } | null = null;
+function cloudTile(W: number, H: number, s: RainLyricsV1Settings, col: ReturnType<typeof rainColors>): { cv: ScratchCanvas; tw: number; th: number; full: boolean } | null {
+  const tw = Math.max(16, Math.round(W * (s.cloudScale / 100)));
+  const th = Math.max(9, Math.round(tw * (54 / 96)));
+  const key = `${col.cloudLo}|${col.cloudHi}|${s.cloudContrast}|${s.seed}|${tw}x${th}|${W}x${H}`;
+  if (tileCache && tileCache.key === key) return tileCache.cv ? (tileCache as { cv: ScratchCanvas; tw: number; th: number; full: boolean }) : null;
+  const small = cloud(col.cloudLo, col.cloudHi, s.cloudContrast, s.seed);
+  let out: ScratchCanvas | null = null;
+  const r = Math.min(1, Math.sqrt((W * H * 1.3) / (tw * th)));
+  const bw = Math.max(16, Math.round(tw * r));
+  const bh = Math.max(9, Math.round(th * r));
+  if (small) {
+    const P = 2;
+    const pad = newCanvas(96 + P * 2, 54 + P * 2);
+    const mid = newCanvas((96 + P * 2) * 4, (54 + P * 2) * 4);
+    out = newCanvas(bw, bh);
+    const pc = pad?.getContext('2d') as ScratchCtx | null | undefined;
+    const mc = mid?.getContext('2d') as ScratchCtx | null | undefined;
+    const oc = out?.getContext('2d') as ScratchCtx | null | undefined;
+    if (pad && mid && out && pc && mc && oc) {
+      const img = small as unknown as CanvasImageSource;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) pc.drawImage(img, P + dx * 96, P + dy * 54);
+      if ('imageSmoothingQuality' in mc) (mc as CanvasRenderingContext2D).imageSmoothingQuality = 'high';
+      mc.drawImage(pad as unknown as CanvasImageSource, 0, 0, (96 + P * 2) * 4, (54 + P * 2) * 4);
+      if ('imageSmoothingQuality' in oc) (oc as CanvasRenderingContext2D).imageSmoothingQuality = 'low';
+      const kx = bw / 96;
+      const ky = bh / 54;
+      oc.drawImage(mid as unknown as CanvasImageSource, -P * kx, -P * ky, (96 + P * 2) * kx, (54 + P * 2) * ky);
+    } else out = null;
+  }
+  tileCache = { key, cv: out, tw, th, full: r >= 1 };
+  return out ? { cv: out, tw, th, full: r >= 1 } : null;
+}
+
 function drawLightBg(c: Ctx, W: number, H: number, t: number, s: RainLyricsV1Settings, col: ReturnType<typeof rainColors>) {
-  const flat = mix(col.cloudLo, col.cloudHi, 0.55);
-  c.fillStyle = flat;
-  c.fillRect(0, 0, W, H);
-  if (!s.cloudOn) return;
-  const cv = cloud(col.cloudLo, col.cloudHi, s.cloudContrast, s.seed);
-  if (!cv) return;
-  // the tile covers the frame at cloudScale, drifting slowly (wraps: the texture tiles)
-  const tw = W * 1.0 * (s.cloudScale / 100);
-  const th = tw * (54 / 96);
+  const tile = s.cloudOn ? cloudTile(W, H, s, col) : null;
+  if (!tile) {
+    c.fillStyle = mix(col.cloudLo, col.cloudHi, 0.55);
+    c.fillRect(0, 0, W, H);
+    return;
+  }
+  // the tile covers the frame at cloudScale, drifting slowly (wraps: the texture tiles). Whole-pixel
+  // offsets: a 1:1 copy is a plain blit (the soft cloud shows no 1 px steps)
+  const { tw, th } = tile;
   const sp = (s.cloudDrift / 100) * 0.018;
-  const ox = (((t * sp * W) % tw) + tw) % tw;
-  const oy = (((t * sp * 0.6 * H + Math.sin(t * 0.21) * 0.04 * H) % th) + th) % th;
-  const img = cv as unknown as CanvasImageSource;
-  c.save();
-  if ('imageSmoothingQuality' in c) (c as CanvasRenderingContext2D).imageSmoothingQuality = 'high';
-  for (let x = -ox; x < W; x += tw) for (let y = -oy; y < H; y += th) c.drawImage(img, x, y, tw + 1, th + 1);
-  c.restore();
+  const ox = Math.round((((t * sp * W) % tw) + tw) % tw);
+  const oy = Math.round((((t * sp * 0.6 * H + Math.sin(t * 0.21) * 0.04 * H) % th) + th) % th);
+  const img = tile.cv as unknown as CanvasImageSource;
+  for (let x = -ox; x < W; x += tw)
+    for (let y = -oy; y < H; y += th) {
+      if (tile.full) c.drawImage(img, x, y);
+      else c.drawImage(img, x, y, tw, th);
+    }
 }
 
 function mix(a: string, b: string, t: number): string {
@@ -186,7 +233,11 @@ function drawCentered(c: Ctx, sp: TextSprite, cx: number, cy: number, px: number
   c.drawImage(sp.canvas as unknown as CanvasImageSource, cx - (sp.adv * kx) / 2 - sp.ox * kx, cy + (sp.cap * ky) / 2 - sp.oy * ky, sp.w * kx, sp.h * ky);
 }
 
-/** A giant word with torn edges: drawn in horizontal strips, a few of them shifted sideways (10 fps). */
+/**
+ * A giant word with torn edges: drawn in horizontal strips, some pushed sideways. Each strip's push
+ * follows its own smooth noise (eases out and back, mostly at rest), so the tear crawls fluidly
+ * instead of re-rolling 10 times a second.
+ */
 function drawTorn(c: Ctx, sp: TextSprite, cx: number, cy: number, px: number, sx: number, amount: number, seed: number, key: number, t: number) {
   const k = px / sp.px;
   const kx = k * sx;
@@ -197,14 +248,15 @@ function drawTorn(c: Ctx, sp: TextSprite, cx: number, cy: number, px: number, sx
     c.drawImage(img, x0, y0, sp.w * kx, sp.h * k);
     return;
   }
-  const n = 14;
-  const tick = Math.floor(t * 10);
+  // strips ~0.19 cap high (as the old 14 strips of a full line box)
+  const n = Math.max(4, Math.round(sp.h / (sp.cap * 0.19)));
+  const amp = sp.cap * kx * 0.09 * (amount / 100);
+  const sh = sp.h / n;
   for (let i = 0; i < n; i++) {
-    const sy0 = (sp.h * i) / n;
-    const sh = sp.h / n + 0.5;
-    const r = hash3(seed, key * 131 + tick * 7, i);
-    const dx = r < 0.6 ? 0 : (hash3(seed, key * 131 + tick * 7, i + 50) - 0.5) * sp.cap * kx * 0.09 * (amount / 100);
-    c.drawImage(img, 0, sy0, sp.w, sh, x0 + dx, y0 + sy0 * k, sp.w * kx, sh * k);
+    const sy0 = sh * i;
+    const dx = tearShape(smoothNoise1(seed, key * 131 + i, t * 6 + i * 0.37)) * amp;
+    // strips overlap by half a pixel (no hairline seams between them)
+    c.drawImage(img, 0, sy0, sp.w, Math.min(sh + 0.5, sp.h - sy0), x0 + dx, y0 + sy0 * k, sp.w * kx, Math.min(sh + 0.5, sp.h - sy0) * k);
   }
 }
 
@@ -280,7 +332,7 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput) {
     const prev = si > 0 ? plan.segs[si - 1] : null;
     if (prev && prev.effect === 'big' && s.fadeSec > 0 && t < seg.start + s.fadeSec * 0.5 && prev.until >= seg.start - 1e-6) {
       c.save();
-      c.globalAlpha = 0.6 * (1 - (t - seg.start) / (s.fadeSec * 0.5));
+      c.globalAlpha = 0.6 * (1 - smooth01((t - seg.start) / (s.fadeSec * 0.5)));
       drawBig(c, prev, prev.until - 1e-3, W, H, s, style, ink, light, paintBg, true);
       c.restore();
     }
@@ -293,7 +345,7 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput) {
     if (txt) {
       const face = rainSmallFace('arial');
       const px = 0.042 * H * (s.wmSize / 100);
-      const sp = textSprite({ text: txt, family: face.family, weight: 400, px, color: ink, tracking: -0.01 });
+      const sp = textSprite({ text: txt, family: face.family, weight: 400, px, color: ink, tracking: -0.01, tight: true });
       if (sp) {
         c.globalAlpha = 0.85;
         drawCentered(c, sp, W / 2, H / 2, px);
@@ -301,6 +353,7 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput) {
       }
     }
   }
+  prefetchBig(plan, si, t, W, H, s, style, col);
   if (s.pawShow) drawPaw(c, W / 2, H * 0.942, 0.062 * H * (s.pawSize / 100), col.inkDark, light ? col.inkLight : null);
   c.restore();
 }
@@ -333,8 +386,8 @@ function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
   let smear = 0;
   if (u > 0 && seg.exit === 'zoom') {
     zoom = 1 + (s.exitZoom / 100 - 1) * u * u;
-    alpha = 1 - Math.max(0, (u - 0.75) / 0.25) * 0.35;
-  } else if (u > 0 && seg.exit === 'smear') smear = u;
+    alpha = 1 - smooth01((u - 0.6) / 0.4) * 0.35;
+  } else if (u > 0 && seg.exit === 'smear') smear = smooth01(u);
   // the zoom grows from the middle of the words (a little below: "trust" rushes at the camera)
   const bx = cl.c.words.slice(0, n);
   const fcx = org.x + bx.reduce((a, p) => a + p.x, 0) / Math.max(1, bx.length);
@@ -349,7 +402,7 @@ function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
   for (let i = 0; i < n; i++) {
     const p = cl.c.words[i];
     // one sprite per word; the exit zoom scales it up (fast motion, no new sprites per frame)
-    const sp = textSprite({ text: texts[i], family: face.family, weight: face.weight, px: p.px * 1.6, color: ink, tracking: -0.01 });
+    const sp = textSprite({ text: texts[i], family: face.family, weight: face.weight, px: p.px * 1.6, color: ink, tracking: -0.01, tight: true });
     if (!sp) continue;
     const cx = org.x + p.x;
     const cy = org.y + p.y - sp.cap * (p.px / sp.px) * 0.5;
@@ -360,7 +413,8 @@ function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
       for (let j = 0; j < n2; j++) {
         const sy0 = (sp.h * j) / n2;
         const sh = sp.h / n2;
-        const dx = (hash3(s.seed, seg.index * 97 + i * 11 + j, Math.floor(t * 30)) - 0.5) * W * 0.25 * smear;
+        // each streak slides one way (seeded) and wobbles on smooth noise: fluid, no per-frame re-roll
+        const dx = (hash3(s.seed, seg.index * 97 + i * 11 + j, 3) - 0.5 + 0.35 * smoothNoise1(s.seed, seg.index * 97 + i * 11 + j, t * 4)) * W * 0.25 * smear;
         const stretch = 1 + 3 * smear * hash3(s.seed, i * 7 + j, 5);
         const x0 = cx - (sp.adv * k * stretch) / 2 - sp.ox * k * stretch + dx;
         c.drawImage(sp.canvas as unknown as CanvasImageSource, 0, sy0, sp.w, sh, x0, cy + (sp.cap * k) / 2 - sp.oy * k + sy0 * k, sp.w * k * stretch, sh * k);
@@ -376,11 +430,9 @@ function drawBig(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainL
   const { n, landed } = rainShownAt(seg, t);
   if (n <= 0) return;
   const i = n - 1;
-  const face = rainBigFace(s.bigFont);
-  const word = clean(seg.words[i].text, style).toUpperCase();
-  const capEm = capOf(face.family, face.weight, 0.7);
-  const adv1 = measureAdvance(word, face.family, face.weight, 1, 0);
-  const fit = rainBigFit(adv1, capEm, W, H, s, face.squeeze);
+  const big = bigSprite(seg, i, W, H, s, style, ink);
+  if (!big) return;
+  const { sp, fit } = big;
   const dt = t - landed;
   let k = 1;
   if (i === 0 && seg.scaleDown) k = rainEntryScale(dt, s.scaleDownFrom / 100, s.scaleDownSec);
@@ -390,18 +442,57 @@ function drawBig(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainL
   if (!ghost && i === seg.words.length - 1 && s.fadeSec > 0) {
     // fades over the last half of fadeSec here, the rest over the start of the next line
     const f0 = seg.until - Math.min(s.fadeSec * 0.5, Math.max(0, (seg.until - landed) * 0.6));
-    if (t > f0) alpha = Math.max(0.6, 1 - 0.4 * ((t - f0) / Math.max(0.01, seg.until - f0)));
+    if (t > f0) alpha = 1 - 0.4 * smooth01((t - f0) / Math.max(0.01, seg.until - f0));
   }
-  // one sprite per word at its largest size (the scale-down start), scaled every frame
-  const top = i === 0 && seg.scaleDown ? Math.max(1, s.scaleDownFrom / 100) : 1;
-  const sp = textSprite({ text: word, family: face.family, weight: face.weight, px: fit.px * top, color: ink });
-  if (!sp) return;
   c.save();
   c.globalAlpha *= alpha;
   drawTorn(c, sp, W / 2, (s.textY / 100) * H, fit.px * k, fit.sx, s.slices, s.seed, seg.index * 64 + i, t);
   c.restore();
   void light;
   void paintBg;
+}
+
+/**
+ * A big word's sprite and fit: one ink-tight sprite per word at its resting size, scaled every frame
+ * (the 0.12 s scale-down entry draws it enlarged: a 1.7x sprite cost ~9 M px to raster and stalled the
+ * frame the word landed).
+ */
+function bigSprite(seg: RainSeg, i: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string): { sp: TextSprite; fit: { px: number; sx: number } } | null {
+  const face = rainBigFace(s.bigFont);
+  const word = clean(seg.words[i].text, style).toUpperCase();
+  const capEm = capOf(face.family, face.weight, 0.7);
+  const adv1 = measureAdvance(word, face.family, face.weight, 1, 0);
+  const fit = rainBigFit(adv1, capEm, W, H, s, face.squeeze);
+  const sp = textSprite({ text: word, family: face.family, weight: face.weight, px: fit.px, color: ink, tight: true });
+  return sp ? { sp, fit } : null;
+}
+
+/**
+ * Makes the next big word's sprite a few frames before it lands (at most one per frame), so the frame
+ * the word pops in only copies pixels.
+ */
+function prefetchBig(plan: RainPlan, si: number, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, col: ReturnType<typeof rainColors>) {
+  const cur = si >= 0 ? plan.segs[si] : null;
+  let seg: RainSeg | null = null;
+  let i = -1;
+  if (cur) {
+    const { n } = rainShownAt(cur, t);
+    if (n < cur.words.length) {
+      seg = cur;
+      i = n;
+    }
+  }
+  if (!seg) {
+    // the first word of the next line
+    let j = si >= 0 ? si + 1 : plan.segs.findIndex((x) => x.start > t);
+    if (j < 0 || j >= plan.segs.length) return;
+    if (plan.segs[j].start <= t && j + 1 < plan.segs.length) j++;
+    seg = plan.segs[j];
+    i = 0;
+  }
+  if (!seg || seg.effect !== 'big' || i < 0 || seg.words[i].start - t > 0.5) return;
+  const light = rainLightAt(seg, s, seg.words[i].start + 1e-6);
+  bigSprite(seg, i, W, H, s, style, light ? col.inkLight : col.inkDark);
 }
 
 function drawCircle(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, light: boolean, col: ReturnType<typeof rainColors>, paintBg: PaintBg) {
@@ -417,17 +508,16 @@ function drawCircle(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
   c.beginPath();
   c.arc(cx, cy, r, 0, Math.PI * 2);
   c.fill();
-  // torn edge: a few horizontal slices of the disc pushed sideways (10 fps)
+  // torn edge: a few horizontal slices of the disc pushed sideways, each sliding on smooth noise
+  // (drifting up and down slowly, easing out and back): fluid, not re-rolled 10 times a second
   if (s.circleTear > 0) {
-    const tick = Math.floor(t * 10);
     const m = 6;
     for (let j = 0; j < m; j++) {
-      if (hash3(s.seed, seg.index * 31 + tick, j) > 0.5) continue;
-      const yy = (hash3(s.seed, seg.index * 31 + tick, j + 10) * 2 - 1) * r * 0.95;
-      const bh = r * (0.015 + 0.03 * hash3(s.seed, tick, j + 20));
+      const dx = tearShape(smoothNoise1(s.seed, seg.index * 31 + j * 7 + 1, t * 5 + j * 0.61)) * 2 * r * 0.04 * (s.circleTear / 100);
+      if (dx === 0) continue;
+      const yy = Math.max(-0.95, Math.min(0.95, (hash3(s.seed, seg.index * 31 + j, 10) * 2 - 1) * 0.9 + smoothNoise1(s.seed, seg.index * 31 + j + 40, t * 0.7) * 0.3)) * r;
+      const bh = r * (0.015 + 0.03 * hash3(s.seed, seg.index, j + 20));
       const hw = Math.sqrt(Math.max(0, r * r - yy * yy));
-      const dx = (hash3(s.seed, tick, j + 30) - 0.5) * r * 0.08 * (s.circleTear / 100);
-      c.fillStyle = disc;
       c.fillRect(cx - hw + dx, cy + yy, hw * 2, bh);
     }
   }
@@ -446,7 +536,7 @@ function drawBars(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Rain
   let alpha = 1;
   if (s.barFadeSec > 0) {
     const f0 = seg.until - Math.min(s.barFadeSec, Math.max(0, (seg.until - lastStart) * 0.5));
-    if (t > f0) alpha = Math.max(0, 1 - (t - f0) / Math.max(0.01, seg.until - f0));
+    if (t > f0) alpha = 1 - smooth01((t - f0) / Math.max(0.01, seg.until - f0));
   }
   const cx = W / 2;
   const cy = (s.textY / 100) * H;
@@ -476,6 +566,6 @@ function drawSmallLine(c: Ctx, seg: RainSeg, n: number, cx: number, cy: number, 
   let px = ((s.smallSize / 1000) * H) / capEm;
   const adv = measureAdvance(text, face.family, face.weight, px, -0.02);
   if (adv > maxW) px *= maxW / adv;
-  const sp = textSprite({ text, family: face.family, weight: face.weight, px, color, tracking: -0.02 });
+  const sp = textSprite({ text, family: face.family, weight: face.weight, px, color, tracking: -0.02, tight: true });
   if (sp) drawCentered(c, sp, cx, cy, px);
 }

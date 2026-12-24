@@ -563,6 +563,37 @@ export function rainLightAt(seg: RainSeg, s: Pick<RainLyricsV1Settings, 'flipWor
 // ---- motion ------------------------------------------------------------------------------------------------
 
 export const easeOut3 = (u: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, u)), 3);
+/** Soft glide: starts and stops with zero speed (C1 at both ends, fastest at a third). */
+export const easeGlide = (u: number) => {
+  const x = Math.max(0, Math.min(1, u));
+  const v = 1 - x;
+  return 1 - v * v * v * (1 + 3 * x);
+};
+/** Smoothstep 0..1 (fades, so nothing starts or stops with a jolt). */
+export const smooth01 = (u: number) => {
+  const x = Math.max(0, Math.min(1, u));
+  return x * x * (3 - 2 * x);
+};
+/**
+ * Smooth 1-D value noise in -0.5..0.5: seeded values at whole x, quintic-blended in between (no
+ * steps, no kinks). Continuous in x, so an effect driven by noise(t * rate) moves fluidly at any
+ * frame rate (the old torn edges / smear re-rolled their offsets 10-30 times a second and read as glitches).
+ */
+export function smoothNoise1(seed: number, a: number, x: number): number {
+  const i = Math.floor(x);
+  const f = x - i;
+  const u = f * f * f * (f * (f * 6 - 15) + 10);
+  const v0 = hash3(seed, a, i);
+  const v1 = hash3(seed, a, i + 1);
+  return v0 + (v1 - v0) * u - 0.5;
+}
+/** A torn-slice push from smooth noise: zero most of the time, easing out to +-0.5 and back. */
+export function tearShape(v: number): number {
+  const m = Math.abs(v);
+  if (m <= 0.12) return 0;
+  const k = smooth01((m - 0.12) / 0.3) * 0.5;
+  return v < 0 ? -k : k;
+}
 
 /** Big word entry scale at dt after it lands (pop: from -> 1 ease-out; scale-down: from > 1 -> 1). */
 export function rainEntryScale(dt: number, from: number, sec: number): number {
@@ -570,17 +601,21 @@ export function rainEntryScale(dt: number, from: number, sec: number): number {
   return from + (1 - from) * easeOut3(dt / sec);
 }
 
-/** Circle radius (fraction of H) at t: grows by `circleGrow` % H per word, gliding to each new size, and swells slowly. */
+/**
+ * Circle radius (fraction of H) at t: grows by `circleGrow` % H per word, gliding to each new size, and
+ * swells slowly. Each word's growth is its own eased step added on top of the others, so a word that
+ * lands while the last glide is still running carries on from where the circle is (no snap).
+ */
 export function rainCircleRadius(seg: RainSeg, t: number, s: Pick<RainLyricsV1Settings, 'circleStart' | 'circleGrow' | 'circleGlideSec'>): number {
-  const { n, landed } = rainShownAt(seg, t);
-  if (n <= 0) return 0;
+  const words = seg.words;
+  if (!words.length || words[0].start > t + 1e-9) return 0;
   const g = s.circleGrow / 100;
   const r0 = s.circleStart / 100;
-  const target = r0 + g * (n - 1);
-  const from = n === 1 ? r0 * 0.35 : r0 + g * (n - 2);
-  const e = easeOut3((t - landed) / Math.max(0.01, s.circleGlideSec));
+  const glide = Math.max(0.01, s.circleGlideSec);
+  let r = r0 * 0.35 + r0 * 0.65 * easeOut3((t - words[0].start) / glide);
+  for (let k = 1; k < words.length && words[k].start <= t + 1e-9; k++) r += g * easeOut3((t - words[k].start) / glide);
   // and a slow, steady swell over the whole line (+6 % H a second)
-  return from + (target - from) * e + 0.06 * Math.max(0, t - seg.start);
+  return r + 0.06 * Math.max(0, t - seg.start);
 }
 
 /** Invert bar for word k of a segment: height (fraction of H) and tilt (degrees). */
@@ -704,7 +739,6 @@ export function rainClusterOrigin(
   H: number,
   s: Pick<RainLyricsV1Settings, 'randomFollow' | 'randomGlideSec' | 'randomDrift' | 'textY' | 'seed'>
 ): { x: number; y: number } {
-  const { n, landed } = rainShownAt(seg, t);
   const ax = (0.16 + 0.05 * hash3(s.seed, seg.index, 74)) * W;
   const ay = (s.textY / 100 - 0.06 + 0.04 * hash3(s.seed, seg.index, 75)) * H;
   const follow = s.randomFollow / 100;
@@ -713,14 +747,24 @@ export function rainClusterOrigin(
     const b = rainClusterBox(c, k);
     return { x: (W / 2 - (ax + (b.x0 + b.x1) / 2)) * follow, y: ((s.textY / 100) * H - (ay + (b.y0 + b.y1) / 2)) * follow };
   };
-  const a = offFor(n - 1);
-  const b = offFor(n);
-  const e = easeOut3((t - landed) / Math.max(0.05, s.randomGlideSec));
+  // every landed word adds its own soft glide (starts and stops at rest), summed: a word that lands
+  // mid-glide carries the motion on from where the cluster is, never snapping
+  const glide = Math.max(0.05, s.randomGlideSec);
+  let gx = 0;
+  let gy = 0;
+  let prev = offFor(0);
+  for (let k = 0; k < seg.words.length && seg.words[k].start <= t + 1e-9; k++) {
+    const cur = offFor(k + 1);
+    const e = easeGlide((t - seg.words[k].start) / glide);
+    gx += (cur.x - prev.x) * e;
+    gy += (cur.y - prev.y) * e;
+    prev = cur;
+  }
   const drift = (s.randomDrift / 100) * 0.03;
   const dt = Math.max(0, t - seg.start);
   const dir = hash3(s.seed, seg.index, 76) * Math.PI * 2;
-  let x = ax + a.x + (b.x - a.x) * e + Math.cos(dir) * drift * W * dt;
-  let y = ay + a.y + (b.y - a.y) * e + Math.sin(dir) * drift * H * dt * 0.5;
+  let x = ax + gx + Math.cos(dir) * drift * W * dt;
+  let y = ay + gy + Math.sin(dir) * drift * H * dt * 0.5;
   // keep the whole line (every word, shown or not yet) inside the frame
   const box = rainClusterBox(c, c.words.length);
   const mx = 0.05 * W;
