@@ -13,6 +13,8 @@ import {
   OUR_BIG_FONT_REFERENCE,
   OUR_COLOUR_PRESETS,
   OUR_MAX_CLIPS,
+  OUR_BLACK_RATE_MAX,
+  OUR_BLACK_RATE_MIN,
   addClips,
   moveClip,
   ourplaylistSettings,
@@ -398,16 +400,46 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
       <div className={box}>
         <ToggleSection label="Black flash" checked={s.blackOn} onChange={(v) => set({ blackOn: v })}>
           <>
-            <Seg<OurBlackFlashWhen> label="When" value={s.blackWhen} options={[['lines', 'Between lines'], ['words', 'Each word'], ['white', 'On white flash']]} onChange={(v) => set({ blackWhen: v })} />
+            <Seg<OurBlackFlashWhen>
+              label="When"
+              cols={3}
+              value={s.blackWhen}
+              options={[
+                ['continuous', 'Continuous'],
+                ['lines', 'Between lines'],
+                ['words', 'Each word'],
+                ['white', 'On white flash'],
+                ['beat', 'On beat'],
+              ]}
+              onChange={(v) => set({ blackWhen: v })}
+            />
+            {s.blackWhen === 'continuous' && (
+              <>
+                <Slider label="Speed" value={s.blackRate} min={OUR_BLACK_RATE_MIN} max={OUR_BLACK_RATE_MAX} step={0.5} digits={1} unit="/s" onChange={(v) => set({ blackRate: v })} />
+                <Toggle label="Sync to beat" checked={s.blackSync} onChange={(v) => set({ blackSync: v })} />
+              </>
+            )}
             <div className="grid grid-cols-2 gap-2.5">
-              <Slider label="Speed (length)" value={s.blackMs} min={17} max={500} unit="ms" onChange={(v) => set({ blackMs: v })} />
+              <Slider label="Flash length" value={s.blackFrames} min={1} max={6} step={1} unit={s.blackFrames === 1 ? ' frame' : ' frames'} onChange={(v) => set({ blackFrames: v })} />
               <Slider label="Intensity" value={s.blackIntensity} min={0} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />
             </div>
-            <p className={hint}>A quick black frame over everything. Between lines / Each word: right before the line or word lands. On white flash: straight after each white flash (a white-black strobe). Shorter = snappier; at 30 fps one frame is 33 ms.</p>
+            <Toggle label="Keep lyrics visible over flash" checked={s.blackKeepText} onChange={(v) => set({ blackKeepText: v })} />
+            <p className={hint}>
+              {s.blackWhen === 'continuous'
+                ? s.blackSync
+                  ? `Hard black strobe locked to the beat, about ${s.blackRate} per second (each beat split evenly).`
+                  : `Hard black strobe the whole time: a flash every ${(1 / s.blackRate).toFixed(2)} s.`
+                : s.blackWhen === 'beat'
+                  ? 'A hard black flash on every beat of the song.'
+                  : s.blackWhen === 'white'
+                    ? 'A hard black flash straight after each white flash (a white-black strobe).'
+                    : `A hard black flash right before each ${s.blackWhen === 'lines' ? 'line' : 'word'} lands.`}{' '}
+              Each flash is a cut to black for {s.blackFrames} {s.blackFrames === 1 ? 'frame' : 'frames'} (no fade). Keep lyrics visible: the words stay white on the black.
+            </p>
           </>
         </ToggleSection>
         <Slider label="End fade to black" value={s.endFadeSec} min={0} max={3} step={0.05} digits={2} unit="s" onChange={(v) => set({ endFadeSec: v })} />
-        <p className={hint}>Reference: no black between lines, only the end fade (0.52 s). End fade 0 = off.</p>
+        <p className={hint}>End fade is separate from the black flash. Reference: no black between lines, only the end fade (0.52 s). 0 = off.</p>
       </div>
 
       {/* Glow */}

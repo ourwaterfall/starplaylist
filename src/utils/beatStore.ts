@@ -20,19 +20,29 @@ const LS_PREFIX = 'cadence-beats-v1:';
 const mem = new Map<string, BeatTrackResult | null>();
 const pending = new Map<string, Promise<BeatTrackResult | null>>();
 
-/** Does this style need the song's beats (ourplaylist v2 with Auto invert 'Smart', the default)? */
+/** Does this style need the song's beats (ourplaylist v2 Auto invert 'Smart', the default; ourplaylist v1 black flash on the beat)? */
 export function styleNeedsBeats(style: LyricStyleConfig | null | undefined): boolean {
+  if (!style) return false;
+  if (style.animationStyle === 'ourplaylist-v1') {
+    // ourplaylist v1 black flash On beat, or Continuous locked to the beat
+    // read the raw save (importing ourplaylistStyle here makes an import cycle); both beat modes are
+    // only ever set by the user, so an absent field means no beats are needed
+    const o = (style as { ourplaylist?: { blackOn?: unknown; blackWhen?: unknown; blackSync?: unknown } }).ourplaylist;
+    if (!o || o.blackOn !== true) return false;
+    const when = o.blackWhen ?? 'continuous';
+    return when === 'beat' || (when === 'continuous' && o.blackSync === true);
+  }
   // rincvz v1: the background keeps cutting on the beat while a line holds
-  if (style?.animationStyle === 'rincvz-v1') {
+  if (style.animationStyle === 'rincvz-v1') {
     const r = rincvzV1Settings(style);
     return r.holdFlips && r.flip;
   }
   // vibey v1: the Automatic effect director (and the letter stutter) read the beats
-  if (style?.animationStyle === 'vibey-v1') {
+  if (style.animationStyle === 'vibey-v1') {
     const v = vibeyV1Settings(style);
     return v.audioCues && (v.director === 'auto' || v.wStutter > 0);
   }
-  if (!style || style.animationStyle !== 'ourplaylist-v2') return false;
+  if (style.animationStyle !== 'ourplaylist-v2') return false;
   // the resolved setting, not the raw save: Smart is the default (v15) and old saves migrate to it
   // without 'invertMode' written in them
   return ourplaylist2Settings(style).invertMode === 'smart';

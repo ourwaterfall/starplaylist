@@ -55,8 +55,13 @@ export type OurSwitchMode = 'line' | 'lines' | 'interval' | 'beat' | 'manual';
 export type OurRevealMode = 'type' | 'fade';
 /** v5 and older: where the black dips went ('end' = only the end fade). Kept for the migration. */
 export type OurBlackFlashWhere = 'lines' | 'end' | 'both';
-/** v6: when the black flash fires. 'white' = straight after the white flash (a white-black strobe). */
-export type OurBlackFlashWhen = 'lines' | 'words' | 'white';
+/**
+ * When the black flash fires. v7: 'continuous' (default) = a hard black strobe the whole time, at
+ * Speed flashes per second (optionally locked to the beat); 'beat' = on every beat of the song;
+ * 'white' = straight after the white flash (a white-black strobe).
+ */
+export type OurBlackFlashWhen = 'continuous' | 'lines' | 'words' | 'white' | 'beat';
+export const OUR_BLACK_WHENS: readonly OurBlackFlashWhen[] = ['continuous', 'lines', 'words', 'white', 'beat'];
 export type OurLineLayout = 'recentre' | 'fixed';
 
 /** Line face: Coolvetica Rg (Onest until it is installed / uploaded), or the Font picked above (Arial Narrow, the reference). */
@@ -138,13 +143,19 @@ export interface OurplaylistSettings extends OpDecoSettings {
   /** Overlap frame: the old layout stays drawn with the new one this long (0 = hard cut, default). */
   ghostMs: number;
 
-  /** Black flash (v6; off by default = the reference). */
+  /** Black flash (off by default = the reference). v7: hard-cut strobe frames, never a fade. */
   blackOn: boolean;
   blackWhen: OurBlackFlashWhen;
-  /** Speed: how long each black flash stays, ms. */
-  blackMs: number;
-  /** Intensity: 0-100 darkness of the flash. */
+  /** Continuous: flashes per second (0.5-15; 15/s is 1 frame on, 1 off at 30 fps). */
+  blackRate: number;
+  /** Continuous: lock the strobe to the song's beats (each beat split into ~Speed flashes). */
+  blackSync: boolean;
+  /** Flash length in video frames (1-6) at the export / preview frame rate. */
+  blackFrames: number;
+  /** Intensity: 0-100 opacity of the black frame (100 = pure black). */
   blackIntensity: number;
+  /** Lyrics (and corner decorations / watermark) stay visible in white over the black frame. */
+  blackKeepText: boolean;
   /** End: picture fades to black over this many seconds after the last line (0 = off). */
   endFadeSec: number;
 
@@ -172,7 +183,7 @@ export interface OurplaylistSettings extends OpDecoSettings {
   mirrorOnSteps: boolean;
 }
 
-export const OURPLAYLIST_VERSION = 6;
+export const OURPLAYLIST_VERSION = 7;
 
 export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   v: OURPLAYLIST_VERSION,
@@ -212,9 +223,12 @@ export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   popMs: 110,
   ghostMs: 0,
   blackOn: false,
-  blackWhen: 'lines',
-  blackMs: 50,
-  blackIntensity: 90,
+  blackWhen: 'continuous',
+  blackRate: 3,
+  blackSync: false,
+  blackFrames: 2,
+  blackIntensity: 100,
+  blackKeepText: true,
   endFadeSec: 0.52,
   saturation: 0,
   contrast: 100,
@@ -358,9 +372,26 @@ export function migrateOurplaylist(raw: Partial<OurplaylistSettings> | null | un
     const where = (['lines', 'end', 'both'] as const).includes(r.blackWhere as OurBlackFlashWhere) ? (r.blackWhere as OurBlackFlashWhere) : 'end';
     if (!on || where === 'lines') r.endFadeSec = 0;
     r.blackOn = on && where !== 'end';
-    if (!(['lines', 'words', 'white'] as const).includes(r.blackWhen as OurBlackFlashWhen)) r.blackWhen = 'lines';
+    if (!(['lines', 'words', 'white'] as const).includes(r.blackWhen as 'lines')) r.blackWhen = 'lines';
     if (typeof r.blackMs !== 'number') r.blackMs = 40; // the v5 default length
     delete r.blackWhere;
+  }
+  if (v < 7) {
+    // v6 -> v7: the black flash is a hard-cut strobe measured in frames. A save that had it switched
+    // on keeps its When (lines / words / white) and its length (ms -> frames at 30 fps), and gets the
+    // hard look: the old untouched 90 % default becomes pure black. Saves with it off move to the new
+    // default When (Continuous), so switching it on gives the strobe.
+    const wasOn = r.blackOn === true;
+    const ms = typeof r.blackMs === 'number' ? r.blackMs : 50;
+    if (wasOn) {
+      if (!(['lines', 'words', 'white'] as const).includes(r.blackWhen as 'lines')) r.blackWhen = 'lines';
+      if (typeof r.blackFrames !== 'number') r.blackFrames = Math.max(1, Math.min(6, Math.round(ms / (1000 / 30))));
+      if (r.blackIntensity === undefined || r.blackIntensity === 90) r.blackIntensity = 100;
+    } else {
+      r.blackWhen = 'continuous';
+      if (r.blackIntensity === 90) r.blackIntensity = 100;
+    }
+    delete r.blackMs;
   }
   r.v = OURPLAYLIST_VERSION;
   return r as Partial<OurplaylistSettings>;
@@ -419,9 +450,12 @@ export function ourplaylistSettings(style: (Pick<LyricStyleConfig, 'ourplaylist'
     popMs: num(r.popMs, 30, 600, D.popMs),
     ghostMs: num(r.ghostMs, 0, 150, D.ghostMs),
     blackOn: typeof r.blackOn === 'boolean' ? r.blackOn : D.blackOn,
-    blackWhen: pick(r.blackWhen, ['lines', 'words', 'white'] as const, D.blackWhen),
-    blackMs: num(r.blackMs, 17, 500, D.blackMs),
+    blackWhen: pick(r.blackWhen, OUR_BLACK_WHENS, D.blackWhen),
+    blackRate: num(r.blackRate, OUR_BLACK_RATE_MIN, OUR_BLACK_RATE_MAX, D.blackRate),
+    blackSync: typeof r.blackSync === 'boolean' ? r.blackSync : D.blackSync,
+    blackFrames: Math.round(num(r.blackFrames, 1, 6, D.blackFrames)),
     blackIntensity: num(r.blackIntensity, 0, 100, D.blackIntensity),
+    blackKeepText: typeof r.blackKeepText === 'boolean' ? r.blackKeepText : D.blackKeepText,
     endFadeSec: num(r.endFadeSec, 0, 3, D.endFadeSec),
     saturation: num(r.saturation, 0, 100, D.saturation),
     contrast: num(r.contrast, 50, 160, D.contrast),
@@ -654,60 +688,193 @@ export function fadeAlpha(ageSec: number): number {
   return x * x * (3 - 2 * x);
 }
 
-// ---- Black flash -------------------------------------------------------------------------------
+// ---- Black flash (v7: hard-cut strobe) ----------------------------------------------------------
+
+export const OUR_BLACK_RATE_MIN = 0.5;
+export const OUR_BLACK_RATE_MAX = 15;
+/** Frame grid the preview quantises the strobe to (the export uses its own fps). */
+export const OUR_PREVIEW_FPS = 30;
+/** Beat grid used when the song's beats are not known (no audio / not analysed yet), s. */
+export const OUR_BEAT_FALLBACK_SEC = 0.5;
+
+/** One flash: at time `t`, or (`before`) ending exactly on the frame where `t` lands (a line / word). */
+export interface OurStrobeEvent {
+  t: number;
+  before: boolean;
+}
+
+type StrobeSettings = Pick<OurplaylistSettings, 'blackOn' | 'blackWhen' | 'blackRate' | 'blackSync' | 'blackFrames' | 'blackIntensity' | 'endFadeSec'> &
+  Partial<Pick<OurplaylistSettings, 'flashOn' | 'flashMs' | 'firstLinePlain'>>;
+
+function lastValid(lines: LyricLine[]): LyricLine | null {
+  for (let i = lines.length - 1; i >= 0; i--) if (validLine(lines[i])) return lines[i];
+  return null;
+}
+
+/** Where the continuous / beat strobe stops: the end fade's start (kept separate), else the song's end. */
+export function ourStrobeEnd(lines: LyricLine[], s: Pick<OurplaylistSettings, 'endFadeSec'>, durationSec: number): number {
+  const last = lastValid(lines);
+  const fadeStart = last ? last.end + OUR_LINE_HOLD_SEC : Number.POSITIVE_INFINITY;
+  const songEnd = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : last ? last.end + OUR_LINE_HOLD_SEC : 0;
+  return s.endFadeSec > 0 ? Math.min(fadeStart, songEnd) : songEnd;
+}
+
+function beatList(beats: number[] | null | undefined, end: number): number[] {
+  if (beats && beats.length > 1) return beats.filter((b) => Number.isFinite(b) && b >= 0 && b < end);
+  const out: number[] = [];
+  for (let i = 0; i * OUR_BEAT_FALLBACK_SEC < end; i++) out.push(Math.round(i * OUR_BEAT_FALLBACK_SEC * 1e6) / 1e6);
+  return out;
+}
+
+/** Every flash of the song (sorted, pure: identical in the preview and the export). */
+export function ourStrobeEvents(lines: LyricLine[], s: StrobeSettings, durationSec: number, beats: number[] | null = null): OurStrobeEvent[] {
+  const out: OurStrobeEvent[] = [];
+  if (!s.blackOn || !(s.blackIntensity > 0)) return out;
+  const first = firstValidIndex(lines);
+  const end = ourStrobeEnd(lines, s, durationSec);
+  if (s.blackWhen === 'continuous' || s.blackWhen === 'beat') {
+    if (!(end > 0)) return out;
+    if (s.blackWhen === 'beat' || s.blackSync) {
+      const bs = beatList(beats, end);
+      const gaps = bs.slice(1).map((b, i) => b - bs[i]).sort((x, y) => x - y);
+      const period = gaps.length ? gaps[gaps.length >> 1] : OUR_BEAT_FALLBACK_SEC;
+      for (let i = 0; i < bs.length; i++) {
+        const gap = (bs[i + 1] ?? bs[i] + period) - bs[i];
+        const n = s.blackWhen === 'beat' ? 1 : Math.max(1, Math.round(s.blackRate * gap));
+        for (let j = 0; j < n; j++) {
+          const t = bs[i] + (j * gap) / n;
+          if (t < end) out.push({ t, before: false });
+        }
+      }
+      return out;
+    }
+    // free-running strobe, phase-locked to the first line so a flash lands on it
+    const step = 1 / Math.max(OUR_BLACK_RATE_MIN, Math.min(OUR_BLACK_RATE_MAX, s.blackRate));
+    const anchor = first >= 0 ? lines[first].start : 0;
+    const k0 = Math.ceil(-anchor / step - 1e-9);
+    for (let k = k0; anchor + k * step < end; k++) out.push({ t: Math.max(0, anchor + k * step), before: false });
+    return out;
+  }
+  for (let i = Math.max(0, first); i < lines.length; i++) {
+    const l = lines[i];
+    if (!validLine(l)) continue;
+    if (s.blackWhen === 'lines') {
+      if (i !== first) out.push({ t: l.start, before: true });
+    } else if (s.blackWhen === 'words') {
+      const ws = lineWords(l);
+      for (let k = 0; k < ws.length; k++) {
+        if (i === first && k === 0) continue;
+        out.push({ t: k === 0 ? l.start : ws[k].start, before: true });
+      }
+    } else {
+      const washed = s.flashOn !== false && !(s.firstLinePlain !== false && i === first);
+      out.push({ t: washed ? l.start + (s.flashMs ?? 66.6) / 1000 : l.start, before: false });
+    }
+  }
+  return out.sort((x, y) => x.t - y.t);
+}
+
+/** The flashes on a frame grid: each flash's first frame and its length in frames. */
+export interface OurStrobePlan {
+  fps: number;
+  shiftSec: number;
+  starts: number[];
+  lens: number[];
+  intensity: number;
+}
+
+/** Index of the frame showing time t (lyric time; `shiftSec` = timing offset, so frames follow the video clock). */
+export function ourFrameIndex(t: number, fps: number, shiftSec = 0): number {
+  return Math.floor((t + shiftSec) * fps + 1e-6);
+}
 
 /**
- * Black flash (v6) and the end fade, as the darkness (0-1) of a black fill over the whole frame.
- * - 'lines': a dip right before each line (not the first): the new line lands out of black.
- * - 'words': a dip right before each word (not the song's very first word).
- * - 'white': straight after each line's white flash (a white-black strobe); lines without a wash
- *   (white flash off, or the plain first line) get it at the line start instead.
- * Each flash holds `blackMs` at `blackIntensity`. The end fade (endFadeSec > 0) runs whatever the
- * switch says, and only while playing / exporting.
+ * Quantise the flashes to frames. A flash at `t` starts on the first frame at or after `t`; a
+ * `before` flash fills the frames right before the one where `t` lands. Each flash gets exactly
+ * `blackFrames` frames, shortened only when the next flash is closer (at least one clear frame stays
+ * between two flashes, so a fast strobe never merges into solid black). Two flashes on one frame merge.
  */
-export function blackFlashAlpha(
-  lines: LyricLine[],
-  t: number,
-  s: Pick<OurplaylistSettings, 'blackOn' | 'blackWhen' | 'blackMs' | 'blackIntensity' | 'endFadeSec'> & Partial<Pick<OurplaylistSettings, 'flashOn' | 'flashMs' | 'firstLinePlain'>>,
-  opts: { endFade: boolean; durationSec: number }
-): number {
-  let a = 0;
-  if (s.blackOn && s.blackIntensity > 0) {
-    const peak = s.blackIntensity / 100;
-    const dur = s.blackMs / 1000;
-    const first = firstValidIndex(lines);
-    const inWin = (from: number) => t >= from && t < from + dur;
-    for (let i = Math.max(0, first); i < lines.length; i++) {
-      const l = lines[i];
-      if (!validLine(l)) continue;
-      if (l.start - dur > t + 1) break;
-      if (l.end + 2 < t) continue;
-      if (s.blackWhen === 'lines') {
-        if (i !== first && inWin(l.start - dur)) a = peak;
-      } else if (s.blackWhen === 'words') {
-        const ws = lineWords(l);
-        for (let k = 0; k < ws.length; k++) {
-          if (i === first && k === 0) continue;
-          const at = k === 0 ? l.start : ws[k].start;
-          if (inWin(at - dur)) a = peak;
-        }
-      } else {
-        const washed = s.flashOn !== false && !(s.firstLinePlain !== false && i === first);
-        const at = washed ? l.start + (s.flashMs ?? 66.6) / 1000 : l.start;
-        if (inWin(at)) a = peak;
-      }
-      if (a > 0) break;
-    }
+export function ourStrobePlan(events: OurStrobeEvent[], s: Pick<OurplaylistSettings, 'blackFrames' | 'blackIntensity'>, fps: number, shiftSec = 0): OurStrobePlan {
+  const n = Math.max(1, Math.min(6, Math.round(s.blackFrames)));
+  const raw: number[] = [];
+  for (const e of events) {
+    const at = Math.ceil((e.t + shiftSec) * fps - 1e-6);
+    const f = e.before ? at - n : at;
+    if (f + n <= 0) continue;
+    raw.push(Math.max(0, f));
   }
-  if (opts.endFade && s.endFadeSec > 0) {
-    let last: LyricLine | null = null;
-    for (let i = lines.length - 1; i >= 0; i--) if (validLine(lines[i])) { last = lines[i]; break; }
-    if (last) {
-      const start = last.end + OUR_LINE_HOLD_SEC;
-      if (t > start) a = Math.max(a, Math.min(1, (t - start) / s.endFadeSec));
-    }
+  raw.sort((a, b) => a - b);
+  const starts: number[] = [];
+  for (const f of raw) if (!starts.length || f > starts[starts.length - 1]) starts.push(f);
+  const lens = starts.map((f, i) => (i + 1 < starts.length ? Math.max(1, Math.min(n, starts[i + 1] - f - 1)) : n));
+  return { fps, shiftSec, starts, lens, intensity: Math.max(0, Math.min(1, s.blackIntensity / 100)) };
+}
+
+/** The flash (index into plan.starts) covering frame `f`, or -1. */
+export function ourStrobeIndexAt(plan: OurStrobePlan, f: number): number {
+  let lo = 0;
+  let hi = plan.starts.length - 1;
+  let best = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (plan.starts[mid] <= f) {
+      best = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
   }
-  return Math.min(1, a);
+  return best >= 0 && f < plan.starts[best] + plan.lens[best] ? best : -1;
+}
+
+/** Black flash opacity of a frame: exactly 0 or the intensity (hard cut, never a fade). */
+export function ourStrobeAlpha(plan: OurStrobePlan, t: number): number {
+  return ourStrobeIndexAt(plan, ourFrameIndex(t, plan.fps, plan.shiftSec)) >= 0 ? plan.intensity : 0;
+}
+
+/**
+ * Preview only. A phone can draw the preview at 10-20 fps, so a one-frame flash can fall between two
+ * drawn frames. While playing forward, a flash whose frames were all skipped since the last drawn
+ * frame shows on this one (once). The export draws every frame, so it never needs this.
+ */
+export interface OurStrobeMemo {
+  lastT: number;
+  shown: number;
+}
+export function ourStrobeCatchUp(plan: OurStrobePlan, t: number, playing: boolean, memo: OurStrobeMemo): number {
+  const prevT = memo.lastT;
+  memo.lastT = t;
+  const f = ourFrameIndex(t, plan.fps, plan.shiftSec);
+  const cur = ourStrobeIndexAt(plan, f);
+  if (cur >= 0) {
+    memo.shown = plan.starts[cur];
+    return plan.intensity;
+  }
+  if (!playing || !(t > prevT) || t - prevT > 0.5) return 0;
+  const pf = ourFrameIndex(prevT, plan.fps, plan.shiftSec);
+  // the latest flash that started after the previous drawn frame and is already over
+  let lo = 0;
+  let hi = plan.starts.length - 1;
+  let k = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (plan.starts[mid] <= f) {
+      k = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  if (k >= 0 && plan.starts[k] > pf && plan.starts[k] !== memo.shown) {
+    memo.shown = plan.starts[k];
+    return plan.intensity;
+  }
+  return 0;
+}
+
+/** End fade to black (separate from the black flash): 0 -> 1 over endFadeSec after the last line. */
+export function ourEndFadeAlpha(lines: LyricLine[], t: number, s: Pick<OurplaylistSettings, 'endFadeSec'>): number {
+  if (!(s.endFadeSec > 0)) return 0;
+  const last = lastValid(lines);
+  if (!last) return 0;
+  const start = last.end + OUR_LINE_HOLD_SEC;
+  return t > start ? Math.min(1, (t - start) / s.endFadeSec) : 0;
 }
 
 // ---- Background switching ----------------------------------------------------------------------

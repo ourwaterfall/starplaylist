@@ -836,6 +836,9 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       isPlaying: Boolean(opts.isPlaying),
       exporting: opts.renderQuality === 'export',
       clipFrame: opts.ourClipFrame,
+      beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
+      fps: opts.fps,
+      shiftSec: (timingOffsetMs || 0) / 1000,
       fallbackVideo: opts.backdropVideo ?? null,
       fallbackImage: opts.backdropImage ?? null,
     });

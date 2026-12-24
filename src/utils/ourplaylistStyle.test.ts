@@ -10,7 +10,10 @@ import {
   addClips,
   bgAt,
   bgCutTimes,
-  blackFlashAlpha,
+  ourEndFadeAlpha,
+  ourStrobeAlpha,
+  ourStrobeEvents,
+  ourStrobePlan,
   buildBgSchedule,
   clipSequence,
   clipTargetSize,
@@ -71,7 +74,7 @@ test('preset: exact name, 16:9, Arial Narrow (Font picker) upper case white, bla
   assert.equal(s.restOpacity, 100, 'never dimmed');
   assert.equal(s.lineLayout, 'recentre', 'reference re-centres per word');
   assert.equal(s.blackOn, false, 'reference: no black flash between lines');
-  assert.equal(s.blackWhen, 'lines');
+  assert.equal(s.blackWhen, 'continuous', 'switching it on gives the continuous strobe');
   assert.equal(s.endFadeSec, 0.52, 'reference has only the end fade');
   assert.equal(s.textShadow.preset, 'none', 'no text shadow by default');
   assert.deepEqual(s.clips, []);
@@ -192,17 +195,17 @@ test('grow factors match the measured reference (1.37x tall, ~1.045x wide)', () 
   assert.equal(ourUnit(720, 1280), 405);
 });
 
-test('black flash: dips before each line after the first, end fade only when asked', () => {
-  const on = { ...S, blackOn: true, blackWhen: 'lines' as const, blackMs: 40 };
-  assert.equal(blackFlashAlpha(LINES, 52 / 30 - 0.02, on, { endFade: true, durationSec: 5 }), 0.9);
-  assert.equal(blackFlashAlpha(LINES, 8 / 30 - 0.02, on, { endFade: true, durationSec: 5 }), 0, 'not before the first line');
-  assert.equal(blackFlashAlpha(LINES, 1.0, on, { endFade: true, durationSec: 5 }), 0);
+test('black flash: hard frames right before each line after the first; end fade is its own setting', () => {
+  const on = { ...S, blackOn: true, blackWhen: 'lines' as const, blackFrames: 1, blackIntensity: 100, endFadeSec: 0.55 };
+  const a = (t: number, x = on) => ourStrobeAlpha(ourStrobePlan(ourStrobeEvents(LINES, x, 5), x, 30), t);
+  assert.equal(a(51 / 30), 1, 'the frame right before line 2 lands');
+  assert.equal(a(52 / 30), 0);
+  assert.equal(a(7 / 30), 0, 'not before the first line');
+  assert.equal(a(1.0), 0);
   const end = LINES[2].end + 0.3 + 0.55 + 0.01;
-  assert.equal(blackFlashAlpha(LINES, end, on, { endFade: true, durationSec: 5 }), 1);
-  assert.equal(blackFlashAlpha(LINES, end, on, { endFade: false, durationSec: 5 }), 0, 'paused preview never sits on black');
-  assert.equal(blackFlashAlpha(LINES, end, { ...on, blackOn: false }, { endFade: true, durationSec: 5 }), 1, 'end fade is its own setting');
-  assert.equal(blackFlashAlpha(LINES, end, { ...on, endFadeSec: 0 }, { endFade: true, durationSec: 5 }), 0, 'end fade 0 = off');
-  assert.equal(blackFlashAlpha(LINES, 52 / 30 - 0.02, { ...on, blackOn: false }, { endFade: true, durationSec: 5 }), 0);
+  assert.equal(ourEndFadeAlpha(LINES, end, on), 1);
+  assert.equal(ourEndFadeAlpha(LINES, end, { endFadeSec: 0 }), 0, 'end fade 0 = off');
+  assert.equal(a(51 / 30, { ...on, blackOn: false }), 0);
 });
 
 test('background cuts: every line (first line keeps the opening clip), every N lines, interval, beat, manual', () => {
