@@ -9,6 +9,11 @@ import {
   RAINDROP_V3_SLIDERS,
   applyRaindrops,
   keepsLyricsSharp,
+  lyricProtection,
+  waterLook,
+  compositeUniforms,
+  rainFrame,
+  RAINDROP_WATER_SLIDERS,
   raindropSettings,
   raindropVersionLabel,
   setRaindropsCpuOnly,
@@ -51,10 +56,13 @@ test('version / lyric choice / v2 + v3 sliders are validated and clamped', () =>
   assert.equal(raindropSettings({ raindrops: { version: 'v2' } }).version, 'v2');
   assert.equal(raindropSettings({ raindrops: { version: 'v3' } }).version, 'v3');
   assert.equal(raindropSettings({ raindrops: { lyricsSharp: 'maybe' as never } }).lyricsSharp, 'auto');
-  assert.equal(keepsLyricsSharp(raindropSettings({ raindrops: { version: 'v2' } })), true, 'v2 keeps lyrics sharp by default');
-  assert.equal(keepsLyricsSharp(raindropSettings({ raindrops: { version: 'v3' } })), true);
+  // Dec 2026: by default the drops bend the lyrics like the rest of the frame (every version);
+  // only 'Keep lyrics out of the drops' (on) keeps them untouched
+  assert.equal(keepsLyricsSharp(raindropSettings({ raindrops: { version: 'v2' } })), false, 'v2 bends the lyrics by default');
+  assert.equal(keepsLyricsSharp(raindropSettings({ raindrops: { version: 'v3' } })), false);
   assert.equal(keepsLyricsSharp(raindropSettings({ raindrops: { version: 'v3', lyricsSharp: 'off' } })), false);
   assert.equal(keepsLyricsSharp(raindropSettings({ raindrops: { version: 'v1', lyricsSharp: 'on' } })), true);
+  assert.equal(keepsLyricsSharp(raindropSettings({ raindrops: { version: 'v2', lyricsSharp: 'on' } })), true);
   const s = raindropSettings({ raindrops: { v2Amount: 900, v3Speed: 0, v3Blur: -5, v2Size: Number.NaN } });
   assert.equal(s.v2Amount, 100);
   assert.equal(s.v3Speed, 10);
@@ -94,7 +102,7 @@ test('every style: one Raindrops switch, and the effect settings follow the chos
     assert.ok(shown(v3).includes('raindrops.v3Mist') && !shown(v3).includes('raindrops.v2Mood'));
   }
   const ui = src('../../components/RaindropsSection.tsx');
-  for (const label of ['Raindrops', 'Keep lyrics sharp', "'v1'", "'v2'", "'v3'"]) assert.ok(ui.includes(label), label);
+  for (const label of ['Raindrops', 'Keep lyrics out of the drops', 'Glass', 'Misted', "'v1'", "'v2'", "'v3'"]) assert.ok(ui.includes(label), label);
   assert.equal(raindropVersionLabel('v2'), 'Raindrops v2');
   assert.equal(raindropVersionLabel('v3'), 'Raindrops v3');
 });
@@ -338,4 +346,56 @@ test('credits and licences are in place', () => {
   assert.match(v2, /no licence, so nothing is copied/);
   const doc = readFileSync(new URL('../../../docs/RAINDROPS.md', import.meta.url), 'utf8');
   for (const k of ['Raindrops v1', 'Raindrops v2', 'Raindrops v3', 'SardineFish/raindrop-fx', 'KiraKiraAyu/RainEffect', 'MIT']) assert.ok(doc.includes(k), k);
+});
+
+// ---- water on clear glass (Dec 2026) ----------------------------------------------------------------
+
+test('glass / water look: clear glass by default, misted and the water sliders validated', () => {
+  const d = raindropSettings({ raindrops: { enabled: true } });
+  assert.equal(d.glass, 'clear');
+  assert.equal(lyricProtection(d), 'none', 'clear glass: the lyrics are part of the picture the drops bend');
+  assert.equal(lyricProtection(raindropSettings({ raindrops: { glass: 'misted' } })), 'outside', 'misted: lyrics sharp between the drops');
+  assert.equal(lyricProtection(raindropSettings({ raindrops: { lyricsSharp: 'on' } })), 'full');
+  assert.equal(raindropSettings({ raindrops: { glass: 'frosted' as never } }).glass, 'clear');
+  for (const sl of RAINDROP_WATER_SLIDERS) {
+    const hi = raindropSettings({ raindrops: { [sl.key]: 1e9 } as never });
+    const lo = raindropSettings({ raindrops: { [sl.key]: -1e9 } as never });
+    assert.equal(hi[sl.key], sl.max, sl.key);
+    assert.equal(lo[sl.key], sl.min, sl.key);
+  }
+  const w = waterLook(d);
+  assert.equal(w.clear, true);
+  assert.equal(w.magnify, 1);
+  assert.ok(w.flat > 0 && w.flat < 0.5, 'a drop over a flat colour is faint');
+});
+
+test('clear glass: a drop bends only what is near it (lens offset scales with the drop radius)', () => {
+  // v1: the refraction offset is clamped to about one big drop radius (no text from far away)
+  const s = raindropSettings({ raindrops: { enabled: true, size: 160 } });
+  const f = rainFrame(s, 540, 960, 3);
+  const cu = compositeUniforms(f);
+  const radPx = (0.4 / 12) * f.pxPerUv;
+  assert.ok(cu.lensMax > 0 && cu.lensMax <= radPx * 1.01, `v1 lensMax ${cu.lensMax} <= drop radius ${radPx}`);
+  assert.equal(compositeUniforms(rainFrame(raindropSettings({ raindrops: { glass: 'misted' } }), 540, 960, 3)).lensMax, 1e6, 'misted keeps the original lens');
+  // more Lens = a longer reach
+  const big = compositeUniforms(rainFrame(raindropSettings({ raindrops: { size: 160, magnify: 200 } }), 540, 960, 3));
+  assert.ok(big.lensMax > cu.lensMax * 1.9);
+  // v2 / v3 shaders: the clear-glass offset is the drop's own radius times a small factor
+  const gl = src('./rainGl.ts');
+  assert.match(gl, /-n\.xy \* rad \* 2\.1 \* u_refr \* u_mag \/ u_virt/);
+  const fx = src('../../vendor/raindrop-fx/shaders.ts');
+  assert.match(fx, /2\.0 \* rad \* V3_LENS/);
+  // droplets carry their size so they bend by it too
+  assert.match(fx, /fragColor = vec4\(color\.rg, vAB\.y \* color\.a, color\.a\)/);
+});
+
+test('clear glass: fewer micro droplets than misted glass (less speckle around the text)', () => {
+  const [vw, vh] = virtualSize(540, 960);
+  const clear = new InstanceList();
+  const misted = new InstanceList();
+  _clearRainSims();
+  const a = v2Instances(raindropSettings({ raindrops: { enabled: true, version: 'v2', seed: 4 } }), vw, vh, 8, clear);
+  _clearRainSims();
+  const b = v2Instances(raindropSettings({ raindrops: { enabled: true, version: 'v2', seed: 4, glass: 'misted' } }), vw, vh, 8, misted);
+  assert.ok(a.droplets > 0 && a.droplets < b.droplets * 0.8, `clear ${a.droplets} vs misted ${b.droplets}`);
 });

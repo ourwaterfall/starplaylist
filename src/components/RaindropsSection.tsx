@@ -12,7 +12,7 @@ import {
   RAINDROP_V2_SLIDERS,
   RAINDROP_V3_SLIDERS,
   RAINDROP_VERSION_HINTS,
-  keepsLyricsSharp,
+  RAINDROP_WATER_SLIDERS,
   raindropSettings,
   raindropVersionLabel,
   type RaindropSlider,
@@ -20,7 +20,7 @@ import {
 import { PColor, PGroup, PSection, PSeg, PSlider, PToggle, ToggleSection, panelBtn, panelHint } from './styleControls';
 
 type Key = keyof RaindropSettings;
-const ALL = [...RAINDROP_SLIDERS, ...RAINDROP_V2_SLIDERS, ...RAINDROP_V3_SLIDERS];
+const ALL = [...RAINDROP_SLIDERS, ...RAINDROP_WATER_SLIDERS, ...RAINDROP_V2_SLIDERS, ...RAINDROP_V3_SLIDERS];
 const slider = (k: Key) => ALL.find((s) => s.key === k) as RaindropSlider;
 
 export function RaindropsSection(p: { style: LyricStyleConfig; onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void }) {
@@ -33,6 +33,7 @@ export function RaindropsSection(p: { style: LyricStyleConfig; onUpdateStyle: (p
   // a new version starts with its own lyric default (v1 rains over the text as it always did)
   const setVersion = (v: RaindropVersion) => p.onUpdateStyle({ raindrops: { ...rd, version: v, lyricsSharp: 'auto' } });
   const v = rd.version;
+  const misted = rd.glass === 'misted';
   return (
     <PSection group="effects" title="Raindrops" order={92} testId="raindrops-section" keywords="rain raindrops v1 v2 v3 drops water glass window weather wet storm lightning wiper condensation mist drizzle">
       <ToggleSection
@@ -57,6 +58,29 @@ export function RaindropsSection(p: { style: LyricStyleConfig; onUpdateStyle: (p
           <p className={panelHint} data-testid="raindrops-version-hint">
             {raindropVersionLabel(v)}: {RAINDROP_VERSION_HINTS[v]}
           </p>
+          <PSeg
+            label="Glass"
+            value={rd.glass}
+            options={[
+              ['clear', 'Clear'],
+              ['misted', 'Misted'],
+            ]}
+            onChange={(g) => set('glass', g)}
+          />
+          <p className={panelHint}>
+            {misted
+              ? 'Misted: the original fogged, blurred window; the drops are clear holes in it.'
+              : 'Clear: real water drops. Each drop bends what is behind it (lyrics, watermark, video); over a plain colour there is nothing to bend, so it almost disappears.'}
+          </p>
+          <PGroup label="Water">
+            <div className="grid grid-cols-2 gap-3">
+              {S('magnify')}
+              {S('rimDark')}
+              {S('highlight')}
+              {S('dropShadow')}
+              {S('flatVisible')}
+            </div>
+          </PGroup>
 
           {v === 'v1' && (
             <>
@@ -78,7 +102,7 @@ export function RaindropsSection(p: { style: LyricStyleConfig; onUpdateStyle: (p
                   {S('trailClarity')}
                 </div>
               </PGroup>
-              <PGroup label="Glass" hint="Blur is sharp through the drops and stronger on the misted glass.">
+              <PGroup label="Glass" hint="Misted glass only: blur is sharp through the drops and stronger on the misted glass.">
                 <div className="grid grid-cols-2 gap-3">
                   {S('blurMin')}
                   {S('blurMax')}
@@ -132,10 +156,10 @@ export function RaindropsSection(p: { style: LyricStyleConfig; onUpdateStyle: (p
           )}
 
           <PToggle
-            label="Keep lyrics sharp"
-            hint="The rain stays behind the lyrics: never blurred, bent or covered."
-            checked={keepsLyricsSharp(rd)}
-            onChange={(on) => set('lyricsSharp', on ? 'on' : 'off')}
+            label="Keep lyrics out of the drops"
+            hint="Off (default): the drops bend the lyrics like everything else. On: the lyrics are never bent, blurred or covered."
+            checked={rd.lyricsSharp === 'on'}
+            onChange={(on) => set('lyricsSharp', on ? 'on' : 'auto')}
           />
           <PSeg
             label="Quality"

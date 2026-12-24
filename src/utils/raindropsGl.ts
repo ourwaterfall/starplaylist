@@ -105,7 +105,15 @@ uniform float u_pxPerUv, u_refr, u_rim, u_spec, u_clarity, u_fog, u_lodLo, u_lod
 uniform vec3 u_tint;
 uniform int u_wipe;
 uniform float u_wipeEvery, u_wipeFade;
+uniform float u_lensMax;
+uniform float u_mag, u_rimD, u_hi, u_shadow, u_flat; // water look (raindrops.ts waterLook)
 out vec4 o;
+
+// How much a drop shows here: u_flat over a flat colour (nothing to bend), 1 where it bends detail.
+float lensVis(vec3 bent, vec3 direct) {
+  vec3 d = abs(bent - direct);
+  return mix(u_flat, 1.0, sstep(0.025, 0.16, max(d.r, max(d.g, d.b))));
+}
 
 float fieldC(vec2 px) {
   vec4 f = texture(u_fieldTex, vec2(px.x / u_out.x, 1.0 - px.y / u_out.y));
@@ -146,8 +154,26 @@ void main() {
   focus = u_lodLo + (focus - u_lodLo) * w;
   float span = u_lodHi - u_lodLo;
   float k = span > 0.05 ? clamp((focus - u_lodLo) / span, 0.0, 1.0) : 0.0;
-  vec2 q = clamp(p + g * u_refr, vec2(0.5), u_out - 0.5);
+  // a drop bends by its own size (raindrops.ts lensMax): never further than about one drop radius
+  vec2 off = g * u_refr * u_mag;
+  float ml = u_lensMax * (0.25 + 0.75 * c);
+  float ol = length(off);
+  if (ol > ml) off *= ml / ol;
+  vec2 q = clamp(p + off, vec2(0.5), u_out - 0.5);
   vec3 col = blurAt(q, focus);
+  vec3 direct = blurAt(p, focus);
+  float vis = lensVis(col, direct);
+  // soft shadow just under / right of a drop (light from the upper left), only where it lands on detail
+  if (u_shadow > 0.0 && c < 0.25) {
+    vec2 so = vec2(0.35, 1.0) * max(step.x, step.y) * 2.5;
+    float above = sstep(0.12, 0.6, fieldC(p - so));
+    if (above > 0.0) {
+      vec3 near = blurAt(clamp(p + vec2(0.0, 6.0), vec2(0.5), u_out - 0.5), focus);
+      vec3 dd = abs(near - direct);
+      float sv = mix(u_flat, 1.0, sstep(0.025, 0.16, max(dd.r, max(dd.g, dd.b))));
+      col *= 1.0 - u_shadow * 0.32 * above * (1.0 - sstep(0.05, 0.25, c)) * sv * w;
+    }
+  }
   if (u_fog > 0.0) col += (u_tint - col) * (u_fog * k * 0.42);
   vec2 gu = g * u_pxPerUv;
   float gl = length(gu);
@@ -156,14 +182,16 @@ void main() {
     vec2 dn = -gu / gl;
     float lit = dot(dn, vec2(-0.7071));
     if (u_rim > 0.0) {
-      float add = u_rim * edge * max(0.0, lit) * 0.35;
-      float shade = 1.0 - u_rim * edge * max(0.0, -lit) * 0.25;
+      float add = u_rim * edge * max(0.0, lit) * 0.35 * vis;
+      float shade = 1.0 - u_rim * edge * max(0.0, -lit) * 0.25 * vis;
       col = (col + add) * shade;
     }
+    // dark rim all round the drop's edge (light bent away at the steep edge)
+    if (u_rimD > 0.0) col *= 1.0 - u_rimD * 0.6 * edge * edge * vis;
     if (u_spec > 0.0) {
       vec3 N = normalize(vec3(-gu * 0.03, 1.0));
       vec3 H = normalize(normalize(vec3(-0.42, -0.52, 1.0)) + vec3(0.0, 0.0, 1.0));
-      col += u_spec * pow(max(0.0, dot(N, H)), 80.0) * sstep(0.05, 0.35, c) * 1.3;
+      col += u_spec * u_hi * pow(max(0.0, dot(N, H)), 80.0) * sstep(0.05, 0.35, c) * 1.6 * mix(vis, 1.0, 0.25 * u_flat);
     }
   }
   if (u_flash > 0.0) col = col * (1.0 + u_flash * 1.6) * vec3(1.0 - u_flash * 0.08, 1.0 - u_flash * 0.03, 1.0 + u_flash * 0.12);
@@ -253,6 +281,7 @@ function getGl(): GlState | null {
     const comp = program(gl, FS_COMP, [
       'u_src', 'u_fieldTex', 'u_out', 'u_field', 'u_pxPerUv', 'u_refr', 'u_rim', 'u_spec', 'u_clarity', 'u_fog',
       'u_lodLo', 'u_lodHi', 'u_flash', 'u_time', 'u_tint', 'u_wipe', 'u_wipeEvery', 'u_wipeFade',
+      'u_mag', 'u_rimD', 'u_hi', 'u_shadow', 'u_flat', 'u_lensMax',
     ]);
     const vao = gl.createVertexArray();
     const buf = gl.createBuffer();
@@ -381,6 +410,12 @@ export function renderRaindropsGl(src: AnyCanvas, f: RainFrame): AnyCanvas | nul
     gl.uniform1i(cp.u.u_wipe, f.s.autoWipe ? 1 : 0);
     gl.uniform1f(cp.u.u_wipeEvery, f.s.wipeEvery);
     gl.uniform1f(cp.u.u_wipeFade, f.s.wipeFade);
+    gl.uniform1f(cp.u.u_mag, cu.magnify);
+    gl.uniform1f(cp.u.u_lensMax, cu.lensMax);
+    gl.uniform1f(cp.u.u_rimD, cu.rimDark);
+    gl.uniform1f(cp.u.u_hi, cu.highlight);
+    gl.uniform1f(cp.u.u_shadow, cu.shadow);
+    gl.uniform1f(cp.u.u_flat, cu.flat);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.activeTexture(gl.TEXTURE0);
     return canvas;

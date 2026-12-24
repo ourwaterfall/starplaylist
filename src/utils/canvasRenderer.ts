@@ -29,6 +29,7 @@ import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
 import { raindropSettings } from './raindrops';
+import { beginTikTokFrame, drawTikTokWatermark, hasTikTokWatermark, noteTikTokAnchor } from './tiktokWatermark';
 import { applyRain } from './rain/applyRain';
 import { beginTextFrame, watchText } from './rain/textIsolation';
 import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
@@ -292,7 +293,11 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   // "keep lyrics sharp" can leave every bit of text out of the rain
   watchText(opts.ctx);
   beginTextFrame();
+  beginTikTokFrame();
   renderStyleFrame(opts);
+  // TikTok watermark (the styles in TIKTOK_WM_STYLES): drawn over the style's frame at the first
+  // lyric line the style reported, before the rain so the drops refract it too.
+  drawTikTokWatermark(opts.ctx, opts.width, opts.height, Math.max(0, opts.currentTimeSec - (opts.timingOffsetMs || 0) / 1000), opts.style);
   // Raindrops (every style, off by default): v1 over the whole composed frame like rain on a
   // window in front of the video; v2 / v3 (and v1 with "keep lyrics sharp") rain over the frame
   // drawn without its lyrics and put the lyrics back on top. Their time base is the media time,
@@ -1143,6 +1148,19 @@ function renderStyleFrame(opts: RenderFrameOptions) {
             Math.max(0, rowItems.length - 1) * spaceW;
           let cursorX = width / 2 - rowTextW / 2;
           const cy = startY + rIdx * lineStep;
+          if (rIdx === 0 && hasTikTokWatermark(animStyle)) {
+            // TikTok watermark (Primo v1): under the first row, on its left edge ('middle' baseline -> cap baseline)
+            const cap = lineFontPx * 0.68;
+            noteTikTokAnchor(null, {
+              x: cursorX,
+              y: cy + cap / 2,
+              cap,
+              screen: active.lineIndex,
+              start: line.start,
+              end: line.end,
+              ...(rows.length > 1 ? { nextTop: cy + lineStep - cap / 2 } : {}),
+            });
+          }
           minX = Math.min(minX, cursorX);
           maxX = Math.max(maxX, cursorX + rowTextW);
           minY = Math.min(minY, cy - lineFontPx * 0.55);
@@ -1630,6 +1648,18 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         };
       }
 
+      if (isKinetic) {
+        // TikTok watermark (Primo v2): under the verse row / big word, on its left ink edge
+        const hInk = Math.max(1, inkBox.bottom - inkBox.top);
+        noteTikTokAnchor(null, {
+          x: inkBox.left,
+          y: isBigWordLine ? inkBox.bottom : inkBox.bottom - hInk * 0.16,
+          cap: hInk * (isBigWordLine ? 1 : 0.8),
+          screen: active.lineIndex,
+          start: line.start,
+          end: line.end,
+        });
+      }
       // Watermark (shared with every style): off / always / big / normal / every N / random lines
       const wmMode = style.watermarkMode ?? 'always';
       if (

@@ -46,6 +46,7 @@ import { getDiscSpecular } from './cdMaterial';
 import { cdDefaultSource } from './cdImage';
 import { RIRI_GLOW_BLOOM, RIRI_GLOW_LIFT } from './ririRenderer';
 import { withResolvedWatermark } from './watermarkCreator';
+import { noteTikTokAnchor } from './tiktokWatermark';
 
 export const PRIMO_HAND_STACK = '"Primo Hand", "Cedarville Cursive", "Segoe Script", "Bradley Hand", cursive';
 
@@ -163,6 +164,10 @@ function drawWord(tc: TextCtx, text: string, x: number, y: number) {
  * Draws a phrase block at time t (design px, text space). `full` = every word settled (outgoing block).
  * hSmearAll smears the whole block sideways (the swap frame); alpha fades it.
  */
+/** First visible row's baseline / visible rows of the last block drawn (TikTok watermark anchor). */
+let blockRow0 = Number.NaN;
+let blockRows = 0;
+
 function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; full: boolean; hSmearAll: number }) {
   const { ctx, ps, em, pitch } = tc;
   const per = Math.max(1, ps.maxRows);
@@ -180,6 +185,8 @@ function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; 
     if (!ps.recentre) return primoRowBaseline(i, 1, pitch, tc.centre);
     return lerp(primoRowBaseline(i, Math.max(1, nVis - 1), pitch, tc.centre), primoRowBaseline(i, nVis, pitch, tc.centre), p);
   };
+  blockRow0 = baseOf(first);
+  blockRows = nVis;
   const moving = ps.recentre && !o.full && nVis > 1 && p < 1 ? (1 - p) * (pitch / 2) : 0;
   const vs = (ps.vSmear / 100) * Math.min(1, moving / (pitch * 0.25));
   for (const w of L.words) {
@@ -529,7 +536,22 @@ export function renderPrimoFrame(o: PrimoFrameOptions): void {
     } else if (win.lineIndex >= 0 && lines[win.lineIndex]) {
       const L = phraseLayout(ctx, lines[win.lineIndex], font, widthK, ps, lay.maxRowW, blur);
       const fading = win.fadeOut > 0;
+      blockRow0 = Number.NaN;
       drawBlock(tc, L, t, { alpha: content * (1 - win.fadeOut), full: false, hSmearAll: fading ? (ps.hSmear / 100) * win.fadeOut : 0 });
+      if (Number.isFinite(blockRow0)) {
+        // TikTok watermark: under the first row, on the lyric block's left edge (camera transform applied)
+        const line = lines[win.lineIndex];
+        const next = lines[win.lineIndex + 1];
+        noteTikTokAnchor(ctx, {
+          x: tc.left,
+          y: blockRow0,
+          cap: em * 0.716,
+          screen: win.lineIndex,
+          start: Math.min(line.start, L.rowStart[0] ?? line.start),
+          end: next && Number.isFinite(next.start) ? next.start : (Number.isFinite(line.end) ? line.end : t) + ps.holdSec,
+          ...(blockRows > 1 ? { nextTop: blockRow0 + tc.pitch - em * 0.716 } : {}),
+        });
+      }
     }
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);

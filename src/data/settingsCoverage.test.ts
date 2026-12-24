@@ -25,6 +25,7 @@ import { FRACTAL_RIDGES_DEFAULTS } from '../utils/fractalRidges';
 import { DEEP_GLOW_DEFAULTS } from '../utils/deepGlow';
 import { WORD_FINISHER_DEFAULTS } from '../utils/wordFinisher';
 import { RAINDROP_DEFAULTS } from '../utils/raindrops';
+import { TIKTOK_WM_DEFAULTS } from '../utils/tiktokWatermark';
 
 const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
 
@@ -51,6 +52,7 @@ const DEFAULTS: Record<string, object> = {
   deepGlow: DEEP_GLOW_DEFAULTS,
   finisher: WORD_FINISHER_DEFAULTS,
   raindrops: RAINDROP_DEFAULTS,
+  tiktokWm: TIKTOK_WM_DEFAULTS,
 };
 
 function styleConfigKeys(): Set<string> {
@@ -125,6 +127,7 @@ const INTERFACES: Record<string, [string, string]> = {
   deepGlow: ['src/types/studio.ts', 'DeepGlowSettings'],
   finisher: ['src/types/studio.ts', 'WordFinisherSettings'],
   raindrops: ['src/types/studio.ts', 'RaindropSettings'],
+  tiktokWm: ['src/utils/tiktokWatermark.ts', 'TikTokWmSettings'],
 };
 
 test('every key of each nested settings interface has a default (so Reset, presets and export carry it)', () => {

@@ -73,6 +73,7 @@ import {
   type Ourplaylist2Settings,
 } from './ourplaylist2Style';
 import { withResolvedWatermark } from './watermarkCreator';
+import { noteTikTokAnchor } from './tiktokWatermark';
 import { wordChunks } from './wordChunks';
 import { syllableTimingKey } from './syllableTiming';
 import { finisherText, wordFinisherSettings } from './wordFinisher';
@@ -378,6 +379,11 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
     const inverted = (op2FlipCount(plan.flips, t) % 2 === 1) !== swapped;
     drawLine(ctx, W, H, u, k, t, line, s, style, ink, op2ScriptColor(s, ink, inverted));
     drawWatermarks(ctx, W, H, u, t, plan, line, s, style, ink, bg);
+    if (op2Visible(line, t).text) {
+      // TikTok watermark: under the line (big screens: under the big word), on its left edge
+      lineTextBox(ctx, W, H, u, line, s, style);
+      noteTikTokAnchor(null, { ...boxAnchor, screen: line.index, start: line.start, end: line.end });
+    }
   }
 
   // the star in the text colour, solid (light on the dark screens, dark on the light ones)
@@ -414,6 +420,9 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
  * The box the whole line takes on screen once complete (big lines: the widest / tallest of its
  * words), same sizing as drawLine. The side / corner symbols keep clear of it.
  */
+/** The line's left edge / baseline / cap height from the last lineTextBox call (TikTok watermark). */
+let boxAnchor = { x: 0, y: 0, cap: 0 };
+
 function lineTextBox(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig): OpRect {
   if (line.big) {
     const mode = s.bigCaps ? 'upper' : s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
@@ -433,6 +442,7 @@ function lineTextBox(ctx: CanvasRenderingContext2D, W: number, H: number, u: num
     }
     const px = capMax / face.cap;
     const baseline = H / 2 + capMax / 2;
+    boxAnchor = { x: W / 2 - wMax / 2, y: baseline, cap: capMax };
     return { x0: W / 2 - wMax / 2 - px * 0.06, x1: W / 2 + wMax / 2 + px * 0.06, y0: baseline - capMax * 1.12, y1: baseline + px * 0.08 };
   }
   const lf = lineFont(ctx, style, s);
@@ -454,6 +464,7 @@ function lineTextBox(ctx: CanvasRenderingContext2D, W: number, H: number, u: num
     w = lineMaxW;
   }
   const baseline = H / 2 + cap / 2;
+  boxAnchor = { x: W / 2 - w / 2, y: baseline, cap };
   // the watermark hangs under the line
   const below = line.wm ? OP2_WM_DROP * (cap / OP2_LINE_CAP) + OP2_WM_EM * u * (s.wmSize / 100) * 0.3 : px * 0.3;
   return { x0: W / 2 - w / 2 - px * 0.1, x1: W / 2 + w / 2 + px * 0.1, y0: baseline - px * 0.95, y1: baseline + Math.max(px * 0.3, below) };

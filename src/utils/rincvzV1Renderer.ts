@@ -16,6 +16,7 @@ import { canvasFontReady } from './fonts';
 import { scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import { syllableTimingKey } from './syllableTiming';
 import { withResolvedWatermark } from './watermarkCreator';
+import { noteTikTokAnchor } from './tiktokWatermark';
 import {
   RINC_GEOM,
   planRincvz,
@@ -329,6 +330,9 @@ function smallMetrics(c: Ctx, f: Frame, words: string[]) {
   return { font, track, cap, rows, pitch, top, space };
 }
 
+/** First row of the last small line laid out (TikTok watermark anchor, frame px). */
+let smallAnchor = { x: 0, y: 0, cap: 0 };
+
 /** The small line as revealed so far; returns its box and the last row's right edge / baseline. */
 function drawSmallLine(c: Ctx, f: Frame, seg: RincSeg, rv: RincReveal, tilde: boolean): { box: Box; right: number; base: number } | null {
   const texts = seg.words.map((w) => {
@@ -336,6 +340,8 @@ function drawSmallLine(c: Ctx, f: Frame, seg: RincSeg, rv: RincReveal, tilde: bo
     return f.s.lineCase === 'lower' ? raw.toLowerCase() : raw;
   });
   const m = smallMetrics(c, f, texts);
+  // TikTok watermark anchor: the finished first row's left edge and baseline
+  if (m.rows.length) smallAnchor = { x: f.W / 2 - measure(c, m.font, m.rows[0].map((i) => texts[i]).join(' '), m.track) / 2, y: m.top, cap: m.cap };
   let box: Box | null = null;
   let right = f.W / 2;
   let base = m.top;
@@ -497,6 +503,8 @@ export function renderRincvzV1Frame(o: RincvzV1FrameInput) {
   if (si >= 0) {
     const seg = plan.segs[si];
     const rv = rincRevealAt(seg, t);
+    // TikTok watermark: under the first row of whatever this screen shows (frame px)
+    const tikAnchor = (a: { x: number; y: number; cap: number }) => noteTikTokAnchor(null, { ...a, screen: seg.index, start: seg.start, end: seg.until });
     if (rv.word >= 0) {
       const key = si * 64 + rv.word;
       if (seg.effect === 'big') {
@@ -504,6 +512,7 @@ export function renderRincvzV1Frame(o: RincvzV1FrameInput) {
         const full = clean(w.text, style).toUpperCase();
         const L = layer('rinc-giant', main, W, H);
         const box = drawGiant(L.ctx, f, full, rincPartText(full, rv.chars[rv.word], s.tilde && !rv.done[rv.word]));
+        tikAnchor({ x: box.x0, y: box.y1, cap: box.y1 - box.y0 });
         if (L.canvas) punchHoles(L.ctx, box, unit, s.distress, s.seed, key, t);
         composite(main, L, W, H, box, { wobble: s.wobble, wobbleSeed: key, t, glitch: f.glitch, seed: s.seed });
         dust(main, box, unit, s.distress, ink, s.seed, key, t);
@@ -511,6 +520,7 @@ export function renderRincvzV1Frame(o: RincvzV1FrameInput) {
         const L = layer('rinc-giant', main, W, H);
         const box = drawFill(L.ctx, f, seg, rv);
         if (box) {
+          tikAnchor({ x: box.x0, y: box.y1, cap: box.y1 - box.y0 });
           if (L.canvas) punchHoles(L.ctx, box, unit, s.distress * 0.6, s.seed, key, t);
           composite(main, L, W, H, { ...box, x0: box.x0 - 0.3 * (box.x1 - box.x0), x1: box.x1 + 0.3 * (box.x1 - box.x0), y0: box.y0 - 0.3 * (box.y1 - box.y0), y1: box.y1 + 0.3 * (box.y1 - box.y0) }, { wobble: s.wobble, wobbleSeed: key, t, glitch: f.glitch, seed: s.seed });
           dust(main, box, unit, s.distress * 0.7, ink, s.seed, key, t);
@@ -535,6 +545,7 @@ export function renderRincvzV1Frame(o: RincvzV1FrameInput) {
         const L = layer('rinc-small', main, W, H);
         const r = drawSmallLine(L.ctx, f, seg, rv, s.tilde && seg.effect === 'line');
         if (r) {
+          tikAnchor(smallAnchor);
           if (L.canvas) punchHoles(L.ctx, r.box, unit, s.distress * 0.5, s.seed, key, t);
           const shadow = gi >= 0 ? { color: bg, dx: 0.0028 * H, dy: 0.0042 * H, blur: 0.004 * H } : undefined;
           composite(main, L, W, H, r.box, { t, glitch: f.glitch, seed: s.seed, shadow });

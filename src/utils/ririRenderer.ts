@@ -64,6 +64,7 @@ import { computeTypingState, drawStyleWatermark } from './watermark';
 import { drawBlurredTextToken, shouldBlurLyricWord } from './profanity';
 import type { PreparedPhoto } from './photoBackdrop';
 import { sharedWatermarkText } from './watermarkCreator';
+import { noteTikTokAnchor } from './tiktokWatermark';
 
 export interface RiriFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -303,8 +304,12 @@ function drawBlock(
     }
   }
   ctx.globalAlpha = 1;
+  lastRow0Baseline = yOf(0);
   return yOf(nVis - 1);
 }
+
+/** Baseline of the first row of the last block drawBlock drew (TikTok watermark anchor). */
+let lastRow0Baseline = 0;
 
 // ---- Frame ----------------------------------------------------------------------------------------
 
@@ -662,6 +667,19 @@ export function renderRiriFrame(o: RiriFrameOptions) {
         });
         if (lyricWm && !ghost && bottom !== null && ririWatermarkOnLine(win.lineIndex, rs.wmEvery, rs.wmStart)) {
           drawLyricWatermark(tc, style, rs, wmText, bottom, since, a);
+        }
+        if (!ghost && bottom !== null) {
+          // TikTok watermark: under the first row, on the block's left edge (Arial Narrow cap 0.716 em)
+          const next = o.lyrics[win.lineIndex + 1];
+          noteTikTokAnchor(ctx, {
+            x: zone.x,
+            y: lastRow0Baseline,
+            cap: em * 0.716,
+            screen: win.lineIndex,
+            start: phraseStart(L, line),
+            end: next && Number.isFinite(next.start) ? next.start : (Number.isFinite(line.end) ? line.end : t) + 2,
+            ...(L.rows > 1 ? { nextTop: lastRow0Baseline + pitch - em * 0.716 } : {}),
+          });
         }
         ctx.restore();
       } else if (win.dots > 0) {

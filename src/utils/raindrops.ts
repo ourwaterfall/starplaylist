@@ -22,11 +22,11 @@
  *  - Canvas 2D / CPU (below): the same field at a lower resolution, two blur levels made by
  *    down / up scaling, composited per pixel. Used when WebGL2 is unavailable (and in node harnesses).
  */
-import type { LyricStyleConfig, RaindropSettings, RaindropQuality, RaindropVersion, RaindropLyricsSharp } from '../types/studio';
+import type { LyricStyleConfig, RaindropSettings, RaindropQuality, RaindropVersion, RaindropLyricsSharp, RaindropGlass } from '../types/studio';
 import { scratchCanvas } from './scratchCanvas';
 import { renderRaindropsGl } from './raindropsGl';
 
-export type { RaindropSettings, RaindropQuality, RaindropVersion, RaindropLyricsSharp };
+export type { RaindropSettings, RaindropQuality, RaindropVersion, RaindropLyricsSharp, RaindropGlass };
 
 /** Off by default, so no style's reference look changes. */
 export const RAINDROP_DEFAULTS: RaindropSettings = {
@@ -54,6 +54,15 @@ export const RAINDROP_DEFAULTS: RaindropSettings = {
   // v1 stays the default version, so every video saved before v2 / v3 existed looks the same
   version: 'v1',
   lyricsSharp: 'auto',
+  // water drops on clear glass (Dec 2026): each drop is a little lens over the finished frame
+  // (lyrics, watermark and video included); over a flat colour there is nothing to bend, so a
+  // drop all but disappears there, and it shows wherever it sits over text or detail
+  glass: 'clear',
+  magnify: 100,
+  rimDark: 45,
+  highlight: 60,
+  dropShadow: 35,
+  flatVisible: 10,
   v2Amount: 55,
   v2Size: 100,
   v2Speed: 100,
@@ -115,6 +124,15 @@ export const RAINDROP_SLIDERS: RaindropSlider[] = [
   { key: 'wipeFade', label: 'Drops come back in', min: 0.5, max: 20, unit: ' s', step: 0.5, digits: 1 },
 ];
 
+/** Water look sliders (every version). */
+export const RAINDROP_WATER_SLIDERS: RaindropSlider[] = [
+  { key: 'magnify', label: 'Lens (magnify / flip)', min: 0, max: 300, unit: '%', step: 5, hint: 'How strongly a drop magnifies and flips what is behind it.' },
+  { key: 'rimDark', label: 'Dark rim', min: 0, max: 100, unit: '%' },
+  { key: 'highlight', label: 'Highlight', min: 0, max: 100, unit: '%' },
+  { key: 'dropShadow', label: 'Drop shadow', min: 0, max: 100, unit: '%' },
+  { key: 'flatVisible', label: 'Visible on flat colour', min: 0, max: 100, unit: '%', hint: 'Over a plain colour a real drop has nothing to bend: 0 = invisible there, 100 = always fully shaded.' },
+];
+
 /** Raindrops v2 sliders. */
 export const RAINDROP_V2_SLIDERS: RaindropSlider[] = [
   { key: 'v2Amount', label: 'Rain amount', min: 0, max: 100, unit: '%' },
@@ -148,12 +166,13 @@ export function raindropSettings(style: Pick<LyricStyleConfig, 'raindrops'> | un
   const D = RAINDROP_DEFAULTS;
   const out: RaindropSettings = { ...D };
   out.enabled = r.enabled === true;
-  for (const s of [...RAINDROP_SLIDERS, ...RAINDROP_V2_SLIDERS, ...RAINDROP_V3_SLIDERS]) {
+  for (const s of [...RAINDROP_SLIDERS, ...RAINDROP_WATER_SLIDERS, ...RAINDROP_V2_SLIDERS, ...RAINDROP_V3_SLIDERS]) {
     (out as unknown as Record<string, number>)[s.key] = num(r[s.key], D[s.key] as number, s.min, s.max);
   }
   // saves from before versions existed have no `version`: they are v1 (the look they were made with)
   out.version = r.version === 'v2' || r.version === 'v3' ? r.version : 'v1';
   out.lyricsSharp = r.lyricsSharp === 'on' || r.lyricsSharp === 'off' ? r.lyricsSharp : 'auto';
+  out.glass = r.glass === 'misted' ? 'misted' : 'clear';
   out.tint = typeof r.tint === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.tint) ? r.tint : D.tint;
   out.quality = r.quality === 'full' ? 'full' : 'half';
   out.autoWipe = r.autoWipe === true;
@@ -165,9 +184,31 @@ export function isRaindropsActive(s: RaindropSettings): boolean {
   return s.enabled;
 }
 
-/** Whether the lyrics are kept out of the rain ('auto': v1 no, as it always was; v2 / v3 yes). */
+/** Whether the lyrics are kept out of the rain entirely (only 'on': by default the drops bend them). */
 export function keepsLyricsSharp(s: Pick<RaindropSettings, 'version' | 'lyricsSharp'>): boolean {
-  return s.lyricsSharp === 'on' || (s.lyricsSharp === 'auto' && s.version !== 'v1');
+  return s.lyricsSharp === 'on';
+}
+
+/**
+ * How the lyrics meet the rain: 'full' = kept out of it, 'outside' = sharp on the misted glass but
+ * bent inside the drops (misted glass with 'auto'), 'none' = part of the picture like everything else.
+ */
+export function lyricProtection(s: Pick<RaindropSettings, 'lyricsSharp' | 'glass'>): 'full' | 'outside' | 'none' {
+  if (s.lyricsSharp === 'on') return 'full';
+  if (s.lyricsSharp === 'auto' && s.glass === 'misted') return 'outside';
+  return 'none';
+}
+
+/** Water look uniforms shared by every version (0..1 / 0..3). */
+export function waterLook(s: RaindropSettings) {
+  return {
+    clear: s.glass !== 'misted',
+    magnify: s.magnify / 100,
+    rimDark: s.rimDark / 100,
+    highlight: s.highlight / 100,
+    shadow: s.dropShadow / 100,
+    flat: s.flatVisible / 100,
+  };
 }
 
 /** Display name of the active version ("Raindrops v1"). */
@@ -375,7 +416,8 @@ export interface RainFrame {
 
 export function rainFrame(s: RaindropSettings, width: number, height: number, timeSec: number): RainFrame {
   const u = uvPerPx(width, height, s.size);
-  const [lo, hi] = blurLods(s, width, height);
+  // clear glass: the picture stays sharp; only the drops bend it
+  const [lo, hi] = s.glass === 'misted' ? blurLods(s, width, height) : [0, 0];
   return {
     width,
     height,
@@ -517,11 +559,20 @@ function renderRaindropsCpu(ctx: Ctx2D, f: RainFrame): boolean {
     }
   }
 
-  const refr = (s.refraction / 100) * 0.001 * f.pxPerUv * f.pxPerUv;
-  const rim = s.rim / 100;
-  const spec = s.specular / 100;
-  const clarity = s.trailClarity / 100;
-  const fog = s.fog / 100;
+  const cu = compositeUniforms(f);
+  const refr = cu.refr * cu.magnify;
+  const lensMax = cu.lensMax;
+  const rim = cu.rim;
+  const spec = cu.spec;
+  const clarity = cu.clarity;
+  const fog = cu.fog;
+  const rimD = cu.rimDark;
+  const hiK = cu.highlight;
+  const shadowK = cu.shadow;
+  const flatK = cu.flat;
+  // how much a drop shows: flatK over a flat colour, 1 where it bends detail (mirrors lensVis in the shader)
+  const visOf = (dr: number, dg: number, db: number) => flatK + (1 - flatK) * sstep(0.025, 0.16, Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db)));
+  const shOff = Math.max(sx, sy) * 2.5;
   const [tr, tg, tb] = f.tint;
   const lodLo = f.lodLo;
   const lodHi = f.lodHi;
@@ -558,7 +609,16 @@ function renderRaindropsCpu(ctx: Ctx2D, f: RainFrame): boolean {
       let c = (C[a00] * (1 - wx) + C[a10] * wx) * (1 - wy) + (C[a01] * (1 - wx) + C[a11] * wx) * wy;
       let tr0 = (T[a00] * (1 - wx) + T[a10] * wx) * (1 - wy) + (T[a01] * (1 - wx) + T[a11] * wx) * wy;
       const o = (y * W + x) * 4;
-      if (c < 0.002 && tr0 < 0.002 && !wipe && span <= 0.05 && fog <= 0 && flash <= 0) {
+      // the drop above-left of this pixel (its soft shadow lands here)
+      let above = 0;
+      if (shadowK > 0 && c < 0.25) {
+        const qx = (x + 0.5 - shOff * 0.35) / sx - 0.5;
+        const qy = (y + 0.5 - shOff) / sy - 0.5;
+        const qi = Math.max(0, Math.min(fw - 1, Math.round(qx)));
+        const qj = Math.max(0, Math.min(fh - 1, Math.round(qy)));
+        above = sstep(0.12, 0.6, C[qj * fw + qi]);
+      }
+      if (c < 0.002 && tr0 < 0.002 && above <= 0 && !wipe && span <= 0.05 && fog <= 0 && flash <= 0) {
         // nothing on the glass here: the (lightly blurred) frame as it is
         out[o] = loData[o];
         out[o + 1] = loData[o + 1];
@@ -583,8 +643,18 @@ function renderRaindropsCpu(ctx: Ctx2D, f: RainFrame): boolean {
       focus = lodLo + (focus - lodLo) * w;
       const k = span > 0.05 ? Math.max(0, Math.min(1, (focus - lodLo) / span)) : 0;
       // refraction
-      const ox = gx * refr;
-      const oy = gy * refr;
+      let ox = gx * refr;
+      let oy = gy * refr;
+      // a drop bends by its own size: the offset never reaches past about one drop radius (less for
+      // the faint / small drops), so no drop shows text from far across the frame
+      {
+        const ml = lensMax * (0.25 + 0.75 * c);
+        const ol = Math.hypot(ox, oy);
+        if (ol > ml) {
+          ox *= ml / ol;
+          oy *= ml / ol;
+        }
+      }
       let r: number;
       let g: number;
       let b: number;
@@ -620,6 +690,21 @@ function renderRaindropsCpu(ctx: Ctx2D, f: RainFrame): boolean {
         g = (loData[q + 1] * (1 - k) + hiData[q + 1] * k) / 255;
         b = (loData[q + 2] * (1 - k) + hiData[q + 2] * k) / 255;
       }
+      // the picture straight behind this pixel (no refraction): a drop over a flat colour bends
+      // nothing, so it barely shows there
+      const d0 = (y * W + x) * 4;
+      const br = (loData[d0] * (1 - k) + hiData[d0] * k) / 255;
+      const bg = (loData[d0 + 1] * (1 - k) + hiData[d0 + 1] * k) / 255;
+      const bb = (loData[d0 + 2] * (1 - k) + hiData[d0 + 2] * k) / 255;
+      const vis = visOf(r - br, g - bg, b - bb);
+      if (above > 0) {
+        const n0 = (Math.min(H1, y + 6) * W + x) * 4;
+        const sv = visOf(loData[n0] / 255 - br, loData[n0 + 1] / 255 - bg, loData[n0 + 2] / 255 - bb);
+        const m = 1 - shadowK * 0.32 * above * (1 - sstep(0.05, 0.25, c)) * sv * w;
+        r *= m;
+        g *= m;
+        b *= m;
+      }
       // fog / tint on the misted glass
       if (fog > 0) {
         const m = fog * k * 0.42;
@@ -631,24 +716,30 @@ function renderRaindropsCpu(ctx: Ctx2D, f: RainFrame): boolean {
       const gux = gx * f.pxPerUv;
       const guy = gy * f.pxPerUv;
       const gl = Math.hypot(gux, guy);
-      if (gl > 1e-4 && (rim > 0 || spec > 0)) {
+      if (gl > 1e-4 && (rim > 0 || spec > 0 || rimD > 0)) {
         const edge = Math.min(1, gl * 0.02);
         const dxn = -gux / gl;
         const dyn = -guy / gl;
         const lit = dxn * -0.7071 + dyn * -0.7071;
         if (rim > 0) {
-          const add = rim * edge * Math.max(0, lit) * 0.35;
-          const shade = 1 - rim * edge * Math.max(0, -lit) * 0.25;
+          const add = rim * edge * Math.max(0, lit) * 0.35 * vis;
+          const shade = 1 - rim * edge * Math.max(0, -lit) * 0.25 * vis;
           r = (r + add) * shade;
           g = (g + add) * shade;
           b = (b + add) * shade;
+        }
+        if (rimD > 0) {
+          const m = 1 - rimD * 0.6 * edge * edge * vis;
+          r *= m;
+          g *= m;
+          b *= m;
         }
         if (spec > 0) {
           const nx = -gux * 0.03;
           const ny = -guy * 0.03;
           const nl = Math.hypot(nx, ny, 1);
           const d = Math.max(0, (nx * hx + ny * hy + hz) / nl);
-          const sp = spec * Math.pow(d, 80) * sstep(0.05, 0.35, c) * 1.3;
+          const sp = spec * hiK * Math.pow(d, 80) * sstep(0.05, 0.35, c) * 1.6 * (vis + (1 - vis) * 0.25 * flatK);
           r += sp;
           g += sp;
           b += sp;
@@ -682,14 +773,25 @@ export function fieldScale(q: RaindropQuality, width: number, height: number, gp
 
 /** The constants the GPU composite needs (so both renderers read the same numbers). */
 export function compositeUniforms(f: RainFrame) {
+  const w = waterLook(f.s);
   return {
-    refr: (f.s.refraction / 100) * 0.001 * f.pxPerUv * f.pxPerUv,
+    refr: (f.s.refraction / 100) * 0.001 * f.pxPerUv * f.pxPerUv * (w.clear ? V1_LENS : 1),
+    // longest refraction offset (px): about a big drop's radius (0.4 / 12 uv) at the Lens setting;
+    // misted glass keeps the original unclamped look
+    lensMax: w.clear ? V1_DROP_R * f.pxPerUv * Math.max(0.05, w.magnify) * Math.max(0.25, f.s.refraction / 100) : 1e6,
     rim: f.s.rim / 100,
     spec: f.s.specular / 100,
     clarity: f.s.trailClarity / 100,
-    fog: f.s.fog / 100,
+    // clear glass: no fog on the glass (only the drops change the picture)
+    fog: w.clear ? 0 : f.s.fog / 100,
+    ...w,
   };
 }
+
+/** v1's lens: a drop bends what is behind it this much more than the original misted-glass look. */
+export const V1_LENS = 1.6;
+/** v1's big sliding drop radius in uv (dropLayer: 0.4 of a 1/12 cell). */
+export const V1_DROP_R = 0.4 / 12;
 
 /** Exposed for the WebGL module. */
 export const _hashForTests = { h1, h3 };

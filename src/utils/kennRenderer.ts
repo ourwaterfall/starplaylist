@@ -59,6 +59,7 @@ import {
   type KennWord,
 } from './kennStyle';
 import { withResolvedWatermark } from './watermarkCreator';
+import { noteTikTokAnchor } from './tiktokWatermark';
 
 export interface KennFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -242,8 +243,22 @@ function textWidth(ink: Ink, text: string, trackPx: number): number {
   return Math.max(1, w - trackPx);
 }
 
+/** The scene being drawn, until its first lyric text reports the TikTok watermark anchor. */
+let pendingAnchor: { screen: number; start: number; end: number } | null = null;
+
+/** Reports the first lyric text of the scene (left edge, baseline, cap from the font size). */
+function reportAnchor(c: ScratchCtx, x: number, y: number, px: number, capEm = 0.72): void {
+  if (!pendingAnchor) return;
+  noteTikTokAnchor(c, { x, y, cap: px * capEm, ...pendingAnchor });
+  pendingAnchor = null;
+}
+
 function drawText(ink: Ink, text: string, x: number, y: number, trackPx: number, mode: 'fill' | 'stroke' = 'fill'): void {
   const c = ink.c;
+  if (pendingAnchor) {
+    const m = /([\d.]+)px/.exec(ink.font);
+    if (m) reportAnchor(c, x, y, Number(m[1]));
+  }
   if (Number.isNaN(ink.track)) {
     const w0 = Math.max(1, c.measureText(text).width);
     const k = textWidth(ink, text, trackPx) / w0;
@@ -373,8 +388,10 @@ function drawScatter(sc: Scene, scene: KennScene): void {
   const gap = all.length > 1 ? Math.max(space, (R - L - widths.reduce((a, b) => a + b, 0)) / (all.length - 1)) : 0;
   const total = widths.reduce((a, b) => a + b, 0) + gap * (all.length - 1);
   let x = all.length > 1 ? (sc.W - Math.max(natural, total)) / 2 + (L + R - sc.W) / 2 : sc.W / 2 - widths[0] / 2;
-  for (let k = 0; k < i; k++) x += widths[k] + gap;
   const base = sc.H * KENN_TEXT_CY + (px * sc.face.xh) / 2;
+  // the scattered words' left edge (the first word's slot), not the word on screen now
+  reportAnchor(sc.c, x, base, px);
+  for (let k = 0; k < i; k++) x += widths[k] + gap;
   sc.c.fillStyle = sc.fg;
   drawText(ink, finisherShown(sc, scene.words)[i] ?? all[i], x, base, track);
 }
@@ -543,6 +560,7 @@ function giantGeom(sc: Scene, scene: KennScene): GiantGeom {
   const cx = sc.W / 2;
   const cy = sc.H * KENN_GIANT_CY;
   const width = natural * sx;
+  reportAnchor(sc.c, cx - width / 2, cy + cap / 2, px, LG_CAP);
   return { ink, text, sx, cx, cy, base: cy + cap / 2, left: cx - width / 2, width, px };
 }
 
@@ -786,6 +804,7 @@ export function renderKennFrame(i: KennFrameInput): void {
 
   const idx = kennSceneIndexAt(plan, t);
   const scene = idx >= 0 ? plan.scenes[idx] : null;
+  pendingAnchor = scene ? { screen: idx, start: scene.start, end: scene.end } : null;
   if (scene) {
     // the text layer is only needed for the wobble; otherwise draw straight onto the frame
     const layer = s.wobble > 0 ? scratchCanvas('kenn-layer', W, H) : null;
@@ -806,6 +825,7 @@ export function renderKennFrame(i: KennFrameInput): void {
     }
   }
 
+  pendingAnchor = null;
   if (kennWatermarkOn(s, scene)) drawWatermark(ctx, W, H, u, s, fg, face);
 
   if (scene) {
