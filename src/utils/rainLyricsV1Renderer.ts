@@ -19,6 +19,7 @@ import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from '.
 import { withResolvedWatermark } from './watermarkCreator';
 import { capOf, measureAdvance, textSprite, type TextSprite } from './textSpriteCache';
 import { syllableTimingKey } from './syllableTiming';
+import { noteTikTokAnchor, type TikTokWmSpotName } from './tiktokWatermark';
 import { cloudGridSize, fillCloudGrid, rainCloudFields, rainWarpTable } from './rainCloudWarp';
 import {
   planRain,
@@ -40,6 +41,10 @@ import {
   rainSegAt,
   rainShownAt,
   rainSmallFace,
+  rainWm2Spot,
+  rainWmOnLine,
+  rainWmSpot,
+  type RainBox,
   type RainCluster,
   type RainLyricsV1Settings,
   type RainPlan,
@@ -57,6 +62,31 @@ export interface RainLyricsV1FrameInput {
   exporting?: boolean;
   /** Use this plan instead of planning the lyrics (frame harnesses matching a reference's line effects). */
   planOverride?: RainPlan;
+  /**
+   * The app's Fractal warp on the text only: the lyrics (and the watermark, when it is warped too) are
+   * drawn into this layer instead of ctx (backgrounds, circle, bars and the paw stay on ctx); the caller
+   * warps the layer and lays it over ctx.
+   */
+  textCtx?: CanvasRenderingContext2D | null;
+  /** Leave the watermark (v1 / v2) out; the caller draws it with the returned `wm` after the warp. */
+  deferWm?: boolean;
+}
+
+export interface RainFrameOut {
+  /** Draws this frame's Watermark v1 / v2 (no-op when off, v3 or not on this frame). */
+  wm: (ctx: CanvasRenderingContext2D) => void;
+}
+
+/** What the foreground drew this frame: the text's box (frame px), its colours and visibility. */
+interface FgInfo {
+  box: RainBox;
+  /** Text colour, the colour right behind the text (v2's band), and the colour of a handle at (x, y). */
+  ink: string;
+  under: string;
+  inkAt: (x: number, y: number) => string;
+  /** Cap height of the text (px) and its visibility (exit fade). */
+  cap: number;
+  alpha: number;
 }
 
 type Ctx = CanvasRenderingContext2D | ScratchCtx;
@@ -205,8 +235,9 @@ function drawPawShape(c: Ctx, x: number, y: number, size: number, color: string)
 
 // ---- frame -------------------------------------------------------------------------------------------------
 
-export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput) {
+export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput): RainFrameOut {
   const c = o.ctx as Ctx;
+  const tc = (o.textCtx ?? o.ctx) as Ctx;
   const W = o.width;
   const H = o.height;
   const t = o.timeSec;
@@ -225,6 +256,12 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput) {
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalAlpha = 1;
   c.globalCompositeOperation = 'source-over';
+  if (tc !== c) {
+    tc.save();
+    tc.setTransform(1, 0, 0, 1, 0, 0);
+    tc.globalAlpha = 1;
+    tc.globalCompositeOperation = 'source-over';
+  }
   // the outgoing scene dissolves between the new scene's background and its words (reference: the
   // circle grows over the fading ME, the bars' first band covers the fading OUT, IN lands over the
   // fading bars)
@@ -237,7 +274,7 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput) {
       oc.globalAlpha = 1;
       oc.globalCompositeOperation = 'source-over';
       drawSceneBg(oc, dis.seg, dis.tScene, W, H, s, col);
-      drawSceneFg(oc, dis.seg, dis.tScene, W, H, s, style, col);
+      drawSceneFg(oc, oc, dis.seg, dis.tScene, W, H, s, style, col);
       c.save();
       c.globalAlpha = dis.alpha;
       const cy = (s.textY / 100) * H;
@@ -246,10 +283,120 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput) {
       c.restore();
     }
   }
-  drawSceneFg(c, seg, t, W, H, s, style, col);
+  const fg = drawSceneFg(c, tc, seg, t, W, H, s, style, col);
   prefetchBig(plan, si, t, W, H, s, style, col);
   if (s.pawShow) drawPaw(c, W / 2, H * 0.942, 0.062 * H * (s.pawSize / 100), col.inkDark, light ? col.inkLight : null);
+  const wmOn = s.wmShow && withResolvedWatermark(s, style).wmText.trim() !== '';
+  // Watermark v3 (the shared TikTok stamp): report where the text is NOW (box + the spot Watermark v1
+  // would take), so the stamp follows the words frame by frame like v1
+  if (wmOn && s.wmMode === 'v3') reportStamp(plan, si, seg, fg, t, W, H, s, style);
+  const wm = (ctx: CanvasRenderingContext2D) => {
+    if (wmOn && s.wmMode !== 'v3') drawRainWatermark(ctx as Ctx, seg, fg, t, W, H, s, style, col, light);
+  };
+  if (!o.deferWm) wm(tc as CanvasRenderingContext2D);
+  if (tc !== c) tc.restore();
   c.restore();
+  return { wm };
+}
+
+// ---- watermarks ------------------------------------------------------------------------------------------
+
+const WM_FADE_SEC = 0.15;
+
+function wmSprite(txt: string, H: number, s: RainLyricsV1Settings, color: string, k: number) {
+  const face = rainSmallFace('arial');
+  const px = k * H * (s.wmSize / 100);
+  const sp = textSprite({ text: txt, family: face.family, weight: 400, px, color, tracking: -0.01, tight: true });
+  return sp ? { sp, px, w: sp.adv * (px / sp.px), h: sp.cap * (px / sp.px) } : null;
+}
+
+/** Watermark v1 (next to the text, or alone in the gaps) or v2 (on a band cut through the letters). */
+function drawRainWatermark(c: Ctx, seg: RainSeg | null, fg: FgInfo | null, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, col: ReturnType<typeof rainColors>, light: boolean) {
+  const txt = withResolvedWatermark(s, style).wmText.trim();
+  if (!txt) return;
+  if (s.wmMode === 'v1' && s.wmPlace === 'gaps') {
+    if (seg) return;
+    const ink = light ? col.inkLight : col.inkDark;
+    const m = wmSprite(txt, H, s, ink, 0.042);
+    if (!m) return;
+    c.save();
+    c.globalAlpha = 0.85;
+    drawCentered(c, m.sp, W / 2, H / 2, m.px);
+    c.restore();
+    return;
+  }
+  if (!seg || !fg || !rainWmOnLine(seg.index, s.wmEvery)) return;
+  const a = fg.alpha * Math.min(1, Math.max(0, (t - seg.start) / WM_FADE_SEC));
+  if (a <= 0.003) return;
+  if (s.wmMode === 'v2') {
+    const m = wmSprite(txt, H, s, fg.ink, 0.034);
+    if (!m) return;
+    const p = rainWm2Spot(s.wm2Place, fg.box, m.w + m.h * 1.4, W, seg.index, s.seed);
+    c.save();
+    c.globalAlpha = a;
+    c.fillStyle = fg.under;
+    c.fillRect(p.x - m.w / 2 - m.h * 0.7, p.y - m.h * 1.0, m.w + m.h * 1.4, m.h * 2.0);
+    drawCentered(c, m.sp, p.x, p.y, m.px);
+    c.restore();
+    return;
+  }
+  // v1: measure once for the spot, then draw in the colour of what is under it
+  const m0 = wmSprite(txt, H, s, fg.ink, 0.03);
+  if (!m0) return;
+  const place = s.wmPlace === 'gaps' ? 'jump' : s.wmPlace;
+  const p = rainWmSpot(place, fg.box, m0.w, m0.h, W, H, seg.index, s.seed);
+  const ink = fg.inkAt(p.x, p.y);
+  const m = ink === fg.ink ? m0 : wmSprite(txt, H, s, ink, 0.03);
+  if (!m) return;
+  c.save();
+  c.globalAlpha = a * 0.9;
+  drawCentered(c, m.sp, p.x, p.y, m.px);
+  c.restore();
+}
+
+const V1_TO_STAMP: Record<string, TikTokWmSpotName> = {
+  'below-end': 'below-right',
+  'below-centre': 'below-centre',
+  'below-start': 'below-left',
+  'above-end': 'above-right',
+  'above-centre': 'above-centre',
+  'above-start': 'above-left',
+};
+
+/** Reports this frame's text to the TikTok stamp (Watermark v3), with the spot Watermark v1 takes. */
+function reportStamp(plan: RainPlan, si: number, seg: RainSeg | null, fg: FgInfo | null, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig) {
+  if (s.wmPlace === 'gaps') {
+    if (seg) return;
+    // a gap: the stamp sits in the middle of the frame like the handle did
+    const next = plan.segs.findIndex((x) => x.start > t);
+    const prev = next < 0 ? plan.segs.length - 1 : next - 1;
+    const cap = 0.04 * H;
+    noteTikTokAnchor(null, {
+      x: W / 2 - cap,
+      y: H / 2,
+      cap,
+      screen: 100000 + Math.max(0, next < 0 ? plan.segs.length : next),
+      start: prev >= 0 ? plan.segs[prev].until : 0,
+      end: next >= 0 ? plan.segs[next].start : Number.POSITIVE_INFINITY,
+      box: { x0: W / 2 - cap, y0: H / 2 - cap * 1.2, x1: W / 2 + cap, y1: H / 2 - cap * 1.1 },
+      followSpot: 'below-centre',
+    });
+    return;
+  }
+  if (!seg || !fg || si < 0 || !rainWmOnLine(seg.index, s.wmEvery)) return;
+  const h = 0.03 * H * (s.wmSize / 100) * 0.72;
+  const p = rainWmSpot(s.wmPlace, fg.box, h * 7, h, W, H, seg.index, s.seed);
+  noteTikTokAnchor(null, {
+    x: fg.box.x0,
+    y: fg.box.y1,
+    cap: Math.max(1, fg.cap),
+    screen: seg.index,
+    start: seg.start,
+    end: seg.until,
+    box: fg.box,
+    followSpot: V1_TO_STAMP[p.spot],
+  });
+  void style;
 }
 
 /** A scene's background at t (cloud or dark, swapping per word; the gap is light). */
@@ -262,34 +409,33 @@ function drawSceneBg(c: Ctx, seg: RainSeg | null, t: number, W: number, H: numbe
   }
 }
 
-/** A scene's effect at t, or the handle in a gap. */
-function drawSceneFg(c: Ctx, seg: RainSeg | null, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, col: ReturnType<typeof rainColors>) {
-  const light = seg ? rainLightAt(seg, s, t) : true;
+/** A scene's effect at t (shapes on c, words on tc); the watermark is drawn after it. */
+function drawSceneFg(c: Ctx, tc: Ctx, seg: RainSeg | null, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, col: ReturnType<typeof rainColors>): FgInfo | null {
+  if (!seg) return null;
+  const light = rainLightAt(seg, s, t);
   const ink = light ? col.inkLight : col.inkDark;
-  if (seg) {
-    if (seg.effect === 'random') drawRandom(c, seg, t, W, H, s, style, ink);
-    else if (seg.effect === 'big') drawBig(c, seg, t, W, H, s, style, ink);
-    else if (seg.effect === 'circle') drawCircle(c, seg, t, W, H, s, style, light, col);
-    else drawBars(c, seg, t, W, H, s, style, light, col);
-  } else if (s.wmShow) {
-    const txt = withResolvedWatermark(s, style).wmText.trim();
-    if (txt) {
-      const face = rainSmallFace('arial');
-      const px = 0.042 * H * (s.wmSize / 100);
-      const sp = textSprite({ text: txt, family: face.family, weight: 400, px, color: ink, tracking: -0.01, tight: true });
-      if (sp) {
-        c.save();
-        c.globalAlpha = 0.85;
-        drawCentered(c, sp, W / 2, H / 2, px);
-        c.restore();
-      }
-    }
+  const bg = light ? mix(col.cloudLo, col.cloudHi, 0.55) : col.dark;
+  let r: { box: RainBox; cap: number; alpha?: number } | null = null;
+  if (seg.effect === 'random' || seg.effect === 'big') {
+    r = seg.effect === 'random' ? drawRandom(tc, seg, t, W, H, s, style, ink) : drawBig(tc, seg, t, W, H, s, style, ink);
+    return r ? { box: r.box, cap: r.cap, alpha: r.alpha ?? 1, ink, under: bg, inkAt: () => ink } : null;
   }
+  if (seg.effect === 'circle') {
+    const d = drawCircle(c, tc, seg, t, W, H, s, style, light, col);
+    if (!d) return null;
+    const cx = W / 2;
+    const cy = (s.textY / 100) * H;
+    return { box: d.box, cap: d.cap, alpha: 1, ink: d.txt, under: d.shape, inkAt: (x, y) => (Math.hypot(x - cx, y - cy) < d.r ? d.txt : ink) };
+  }
+  const d = drawBars(c, tc, seg, t, W, H, s, style, light, col);
+  if (!d) return null;
+  const cy = (s.textY / 100) * H;
+  return { box: d.box, cap: d.cap, alpha: 1, ink: d.txt, under: d.shape, inkAt: (_x, y) => (Math.abs(y - cy) < d.r ? d.txt : ink) };
 }
 
-function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string) {
+function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string): { box: RainBox; cap: number; alpha: number } | null {
   const { n, part } = rainShownAt(seg, t);
-  if (n <= 0) return;
+  if (n <= 0) return null;
   const face = rainRandomFace(s.randomFont);
   const texts = seg.words.map((w) => clean(w.text, style));
   const key = `${seg.index}|${W}x${H}|${texts.join(' ')}|${s.randomFont}|${s.randomSize}|${s.randomSmall}|${s.randomSmallShare}|${s.randomJitter}|${s.randomRowWidth}|${s.randomTwoRows}|${s.seed}`;
@@ -315,6 +461,8 @@ function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
     c.translate(-fcx, -fcy);
   }
   c.globalAlpha = alpha;
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  let capMax = 0;
   for (let i = 0; i < n; i++) {
     const p = cl.c.words[i];
     // one sprite per word; the exit zoom scales it up (fast motion, no new sprites per frame)
@@ -324,20 +472,38 @@ function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
     if (!sp) continue;
     const k = p.px / sp.px;
     const cx = txt === texts[i] ? org.x + p.x : org.x + p.x - p.w / 2 + (sp.adv * k) / 2;
-    drawCentered(c, sp, cx, org.y + p.y - sp.cap * k * 0.5, p.px);
+    const cy = org.y + p.y - sp.cap * k * 0.5;
+    drawCentered(c, sp, cx, cy, p.px);
+    b.x0 = Math.min(b.x0, cx - (sp.adv * k) / 2);
+    b.x1 = Math.max(b.x1, cx + (sp.adv * k) / 2);
+    b.y0 = Math.min(b.y0, cy - (sp.cap * k) / 2);
+    b.y1 = Math.max(b.y1, cy + (sp.cap * k) / 2);
+    capMax = Math.max(capMax, sp.cap * k);
   }
   c.restore();
+  if (!(b.x1 > b.x0)) return null;
+  // the exit zoom scales about the frame centre at the text height
+  const fcx = W / 2;
+  const fcy = (s.textY / 100) * H;
+  const z = (v: number, o: number) => o + (v - o) * zoom;
+  return { box: { x0: z(b.x0, fcx), y0: z(b.y0, fcy), x1: z(b.x1, fcx), y1: z(b.y1, fcy) }, cap: capMax * zoom, alpha };
 }
 
-function drawBig(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string) {
+function drawBig(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string): { box: RainBox; cap: number } | null {
   const { n, landed } = rainShownAt(seg, t);
-  if (n <= 0) return;
+  if (n <= 0) return null;
   const i = n - 1;
   const big = bigSprite(seg, i, W, H, s, style, ink);
-  if (!big) return;
+  if (!big) return null;
   const { sp, fit } = big;
   const e = rainBigEntry(seg, i, t - landed, s);
-  drawCentered(c, sp, W / 2, (s.textY / 100) * H, fit.px, fit.sx * e.sx, e.sy);
+  const cx = W / 2;
+  const cy = (s.textY / 100) * H;
+  drawCentered(c, sp, cx, cy, fit.px, fit.sx * e.sx, e.sy);
+  const k = fit.px / sp.px;
+  const hw = (sp.adv * k * fit.sx * e.sx) / 2;
+  const hh = (sp.cap * k * e.sy) / 2;
+  return { box: { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh }, cap: hh * 2 };
 }
 
 /**
@@ -385,9 +551,18 @@ function prefetchBig(plan: RainPlan, si: number, t: number, W: number, H: number
   bigSprite(seg, i, W, H, s, style, light ? col.inkLight : col.inkDark);
 }
 
-function drawCircle(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, light: boolean, col: ReturnType<typeof rainColors>) {
+interface ShapeOut {
+  box: RainBox;
+  cap: number;
+  /** text colour, the shape's colour, and the shape's reach (circle radius / half band height), px */
+  txt: string;
+  shape: string;
+  r: number;
+}
+
+function drawCircle(c: Ctx, tc: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, light: boolean, col: ReturnType<typeof rainColors>): ShapeOut | null {
   const { n } = rainShownAt(seg, t);
-  if (n <= 0) return;
+  if (n <= 0) return null;
   const disc = light ? col.inkLight : col.inkDark;
   const txtColor = light ? mix(col.cloudLo, col.cloudHi, 0.75) : col.dark;
   const cx = W / 2;
@@ -399,12 +574,13 @@ function drawCircle(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
   c.arc(cx, cy, r, 0, Math.PI * 2);
   c.fill();
   c.restore();
-  drawSmallLine(c, seg, n, t, cx, cy, H, s, style, txtColor, Math.min(W * 0.9, r * 1.7));
+  const b = drawSmallLine(tc, seg, n, t, cx, cy, H, s, style, txtColor, Math.min(W * 0.9, r * 1.7));
+  return b ? { ...b, txt: txtColor, shape: disc, r } : null;
 }
 
-function drawBars(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, light: boolean, col: ReturnType<typeof rainColors>) {
+function drawBars(c: Ctx, tc: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, light: boolean, col: ReturnType<typeof rainColors>): ShapeOut | null {
   const { n } = rainShownAt(seg, t);
-  if (n <= 0) return;
+  if (n <= 0) return null;
   const band = light ? col.inkLight : col.inkDark;
   const txtColor = light ? col.inkDark : col.dark;
   const h = rainBarHeight(seg, t, s);
@@ -418,11 +594,12 @@ function drawBars(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Rain
   const bw = Math.hypot(W, H) * 1.1;
   c.fillRect(-bw / 2, (-h * H) / 2, bw, h * H);
   c.restore();
-  drawSmallLine(c, seg, n, t, cx, cy, H, s, style, txtColor, W * 0.86);
+  const b = drawSmallLine(tc, seg, n, t, cx, cy, H, s, style, txtColor, W * 0.86);
+  return b ? { ...b, txt: txtColor, shape: band, r: (h * H) / 2 } : null;
 }
 
 /** The small Coolvetica line (circle / bars), centred, shrunk to fit maxW. */
-function drawSmallLine(c: Ctx, seg: RainSeg, n: number, tNow: number, cx: number, cy: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, color: string, maxW: number) {
+function drawSmallLine(c: Ctx, seg: RainSeg, n: number, tNow: number, cx: number, cy: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, color: string, maxW: number): { box: RainBox; cap: number } | null {
   const face = rainSmallFace(s.smallFont);
   const { part } = rainShownAt(seg, tNow);
   const text = seg.words
@@ -434,5 +611,10 @@ function drawSmallLine(c: Ctx, seg: RainSeg, n: number, tNow: number, cx: number
   const adv = measureAdvance(text, face.family, face.weight, px, -0.02);
   if (adv > maxW) px *= maxW / adv;
   const sp = textSprite({ text, family: face.family, weight: face.weight, px, color, tracking: -0.02, tight: true });
-  if (sp) drawCentered(c, sp, cx, cy, px);
+  if (!sp) return null;
+  drawCentered(c, sp, cx, cy, px);
+  const k = px / sp.px;
+  const hw = (sp.adv * k) / 2;
+  const hh = (sp.cap * k) / 2;
+  return { box: { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh }, cap: hh * 2 };
 }

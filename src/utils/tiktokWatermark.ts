@@ -46,10 +46,17 @@ export type TikTokWmShow = 'first' | 'every' | 'always' | 'interval';
  * and the export), never the same spot twice in a row, flipping to another side when it would
  * leave the frame, and never on top of the text block.
  */
-export type TikTokWmPlace = 'smart' | 'below-left' | 'below-centre' | 'below-right' | 'above-left' | 'above-centre' | 'above-right' | 'beside';
+/**
+ * 'follow' = "Like Watermark v1": the stamp takes the spot the style's Watermark v1 takes around the
+ * text this frame (the renderer reports it as `followSpot`: jumps / end / centre / start / random), and
+ * moves with the words exactly like v1. Styles that report no v1 spot put it under the end of the text.
+ */
+export type TikTokWmPlace = 'smart' | 'follow' | 'below-left' | 'below-centre' | 'below-right' | 'above-left' | 'above-centre' | 'above-right' | 'beside';
+/** A fixed spot around the text (what smart random and "Like Watermark v1" resolve to). */
+export type TikTokWmSpotName = Exclude<TikTokWmPlace, 'smart' | 'follow'>;
 /** The fixed spots (smart random picks among these). 'beside' = right of the line's end (left when it would clip). */
-export type TikTokWmSpot = Exclude<TikTokWmPlace, 'smart'> | 'beside-left';
-export const TIKTOK_WM_SPOTS: readonly Exclude<TikTokWmPlace, 'smart'>[] = ['below-left', 'below-centre', 'below-right', 'above-left', 'above-centre', 'above-right', 'beside'];
+export type TikTokWmSpot = TikTokWmSpotName | 'beside-left';
+export const TIKTOK_WM_SPOTS: readonly TikTokWmSpotName[] = ['below-left', 'below-centre', 'below-right', 'above-left', 'above-centre', 'above-right', 'beside'];
 
 export interface TikTokWmSettings {
   enabled: boolean;
@@ -120,6 +127,7 @@ export const TIKTOK_WM_STYLES: readonly LyricAnimationStyle[] = [
   'riri-v2',
   'riri-v3',
   'ilham-v4',
+  'rain-lyrics-v1', // when its Watermark style is v3
 ];
 
 export function hasTikTokWatermark(id: LyricAnimationStyle | string | undefined): boolean {
@@ -204,6 +212,7 @@ export const TIKTOK_WM_SHOW_OPTIONS: Array<[TikTokWmShow, string]> = [
 
 export const TIKTOK_WM_PLACE_OPTIONS: Array<[TikTokWmPlace, string]> = [
   ['smart', 'Smart random'],
+  ['follow', 'Like Watermark v1'],
   ['below-left', 'Below left'],
   ['below-centre', 'Below centre'],
   ['below-right', 'Below right'],
@@ -228,9 +237,16 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
   // ourplaylist v2 has a Watermark v1 / v2 / v3 picker: the stamp (v3) shows only when v3 is picked
   // (older saves that drew it beside their own watermark keep it: op2StampShows)
   if (style?.animationStyle === 'ourplaylist-v2' && !op2StampShows((style as { ourplaylist2?: unknown }).ourplaylist2)) out.enabled = false;
+  // rain lyrics v1 has the same Watermark v1 / v2 / v3 picker: the stamp shows only when v3 is picked
+  if (style?.animationStyle === 'rain-lyrics-v1') {
+    const rl = ((style as { rainLyricsV1?: unknown }).rainLyricsV1 ?? {}) as { wmMode?: unknown; wmShow?: unknown };
+    if (rl.wmMode !== 'v3' || rl.wmShow === false) out.enabled = false;
+  }
   out.username = typeof r.username === 'string' ? r.username.slice(0, 40) : '';
   out.show = r.show === 'first' || r.show === 'every' || r.show === 'always' || r.show === 'interval' ? r.show : D.show;
   out.place = TIKTOK_WM_PLACE_OPTIONS.some(([v]) => v === r.place) ? (r.place as TikTokWmPlace) : D.place;
+  // rain lyrics v1's stamp takes Watermark v1's spot unless the user picked another placement
+  if (style?.animationStyle === 'rain-lyrics-v1' && r.place === undefined) out.place = 'follow';
   for (const s of TIKTOK_WM_SLIDERS) (out as unknown as Record<string, number>)[s.key] = num(r[s.key], D[s.key] as number, s.min, s.max);
   // saves written before the glint was re-measured against the reference carry the old defaults
   // (0.35 s delay / 0.6 s crossing): they get the measured timing
@@ -283,6 +299,8 @@ export interface TikTokAnchorInput {
    * draw their text in several pieces can grow it with `extendTikTokBox`.
    */
   box?: TikTokBox;
+  /** The spot the style's Watermark v1 takes around the text this frame (for the 'follow' placement). */
+  followSpot?: TikTokWmSpotName;
 }
 
 interface Anchor extends TikTokAnchorInput {
@@ -297,10 +315,13 @@ interface Anchor extends TikTokAnchorInput {
 
 let frameAnchor: Anchor | null = null;
 let lastAnchor: Anchor | null = null;
+/** The stamp was already drawn this frame (a style that warps it with its frame draws it itself). */
+let drawnThisFrame = false;
 
 /** Called by renderLyricFrame before the style draws. */
 export function beginTikTokFrame(): void {
   frameAnchor = null;
+  drawnThisFrame = false;
 }
 
 type MatrixLike = Pick<DOMMatrix, 'a' | 'b' | 'c' | 'd' | 'e' | 'f'>;
@@ -404,13 +425,13 @@ function hash32(n: number): number {
   return x >>> 0;
 }
 
-const smartMemo: Array<Exclude<TikTokWmPlace, 'smart'>> = [];
+const smartMemo: TikTokWmSpotName[] = [];
 
 /**
  * Smart random's pick for a lyric screen: seeded by the screen index only (so every frame of a
  * screen, the preview and the export agree), never the same spot as the screen before.
  */
-export function tiktokSmartSpot(screen: number): Exclude<TikTokWmPlace, 'smart'> {
+export function tiktokSmartSpot(screen: number): TikTokWmSpotName {
   const k = Math.max(0, Math.floor(Number.isFinite(screen) ? screen : 0));
   const N = TIKTOK_WM_SPOTS.length;
   if (smartMemo.length === 0) smartMemo.push(TIKTOK_WM_SPOTS[hash32(0x2545f491) % N]);
@@ -440,6 +461,8 @@ export interface TikTokPlaceInput {
   margin: number;
   place: TikTokWmPlace;
   screen: number;
+  /** 'follow': the style's Watermark v1 spot this frame (else under the end of the text). */
+  followSpot?: TikTokWmSpotName;
 }
 
 export interface TikTokPlacement {
@@ -513,7 +536,7 @@ const FLIP_H: Record<string, TikTokWmSpot> = { 'below-left': 'below-right', 'bel
  * so the stamp never sits on the lyrics; it follows the box exactly, frame by frame.
  */
 export function tiktokPlace(o: TikTokPlaceInput): TikTokPlacement {
-  const want: TikTokWmSpot = o.place === 'smart' ? tiktokSmartSpot(o.screen) : o.place;
+  const want: TikTokWmSpot = o.place === 'smart' ? tiktokSmartSpot(o.screen) : o.place === 'follow' ? (o.followSpot ?? 'below-right') : o.place;
   const prev: TikTokWmSpot | null = o.place === 'smart' && o.screen > 0 ? tiktokSmartSpot(o.screen - 1) : null;
   const order: TikTokWmSpot[] = [want, FLIP_V[want], FLIP_H[want], FLIP_H[FLIP_V[want]]];
   for (const sp of ['beside', 'beside-left', 'below-left', 'below-centre', 'below-right', 'above-left', 'above-centre', 'above-right'] as TikTokWmSpot[]) if (!order.includes(sp)) order.push(sp);
@@ -916,9 +939,11 @@ export const tiktokStats: { drawn: boolean; alpha: number; x: number; y: number;
  * the style drew with (video time minus the timing offset).
  */
 export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number, style: LyricStyleConfig): void {
+  if (drawnThisFrame) return;
   tiktokStats.drawn = false;
   const s = tiktokWmSettings(style);
   if (!s.enabled || s.opacity <= 0) return;
+  drawnThisFrame = true;
   const anchor = frameAnchor;
   if (anchor) lastAnchor = anchor;
   // no lyric text on screen this frame: nothing to stick to, so it is not drawn (it used to stay
@@ -948,7 +973,7 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   // sits right next to the words (reference: ~1/7 of the lyric cap clear of them)
   const gap = 0.14 * lyricCap + Math.max(floatX, floatY);
   const margin = Math.max(3, 0.025 * Math.min(W, H)) + Math.max(floatX, floatY);
-  const pl = tiktokPlace({ W, H, box, lineY: a.fy, lineCap: a.fcap, sw, r: g.r, gap, margin, place: s.place, screen: a.screen });
+  const pl = tiktokPlace({ W, H, box, lineY: a.fy, lineCap: a.fcap, sw, r: g.r, gap, margin, place: s.place, screen: a.screen, followSpot: a.followSpot });
   let x0 = pl.x0;
   let cy = pl.cy;
   // the user's nudge, relative to the chosen spot

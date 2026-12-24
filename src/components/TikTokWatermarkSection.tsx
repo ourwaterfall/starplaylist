@@ -25,13 +25,14 @@ import { PColor, PGroup, PSeg, PSlider, PToggle, ToggleSection, WatermarkTextFie
 type Key = keyof TikTokWmSettings;
 const slider = (k: Key) => TIKTOK_WM_SLIDERS.find((s) => s.key === k) as TikTokWmSlider;
 
-type FixedPlace = Exclude<TikTokWmPlace, 'smart'>;
-const PLACE_MODE: Array<['smart' | 'fixed', string]> = [
+type FixedPlace = Exclude<TikTokWmPlace, 'smart' | 'follow'>;
+const PLACE_MODE: Array<['smart' | 'follow' | 'fixed', string]> = [
   ['smart', 'Smart random'],
+  ['follow', 'Like Watermark v1'],
   ['fixed', 'Fixed spot'],
 ];
 const SHORT: Record<FixedPlace, string> = { 'below-left': 'Below L', 'below-centre': 'Below C', 'below-right': 'Below R', 'above-left': 'Above L', 'above-centre': 'Above C', 'above-right': 'Above R', beside: 'Beside' };
-const FIXED: Array<[FixedPlace, string]> = TIKTOK_WM_PLACE_OPTIONS.filter(([v]) => v !== 'smart').map(([v]) => [v as FixedPlace, SHORT[v as FixedPlace]]);
+const FIXED: Array<[FixedPlace, string]> = TIKTOK_WM_PLACE_OPTIONS.filter(([v]) => v !== 'smart' && v !== 'follow').map(([v]) => [v as FixedPlace, SHORT[v as FixedPlace]]);
 
 /** The TikTok watermark's controls, for the inside of a style's Watermark section. */
 export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void }) {
@@ -65,13 +66,20 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
           <PGroup
             label="Placement"
             hint={
-              wm.place === 'smart'
+              wm.place === 'follow'
+                ? 'Takes the same spot as Watermark v1 around the text (jumps / end / centre / start / random, set in this style\'s Watermark v1 place) and moves, grows and glides with the words every frame, exactly like v1.'
+                : wm.place === 'smart'
                 ? `A new spot right next to the text on every lyric line: a seeded side (above, below or beside, never the same twice in a row) and a seeded slide along that edge, always inside the video and never on the words.${wm.show === 'first' ? ' Pick Every screen or Always to see it move between screens.' : ''}`
                 : 'Always at this spot next to the text, moving with it. It flips to the other side when it would leave the video.'
             }
           >
-            <PSeg label="Placement" value={wm.place === 'smart' ? 'smart' : 'fixed'} options={PLACE_MODE} onChange={(v) => set('place', v === 'smart' ? 'smart' : wm.place === 'smart' ? 'below-left' : wm.place)} />
-            {wm.place !== 'smart' && <PSeg label="Spot" value={wm.place as FixedPlace} options={FIXED} onChange={(v) => set('place', v)} />}
+            <PSeg
+              label="Placement"
+              value={wm.place === 'smart' || wm.place === 'follow' ? wm.place : 'fixed'}
+              options={PLACE_MODE}
+              onChange={(v) => set('place', v === 'smart' || v === 'follow' ? v : wm.place === 'smart' || wm.place === 'follow' ? 'below-left' : wm.place)}
+            />
+            {wm.place !== 'smart' && wm.place !== 'follow' && <PSeg label="Spot" value={wm.place as FixedPlace} options={FIXED} onChange={(v) => set('place', v)} />}
           </PGroup>
           <PGroup label="Timing" hint={wm.show === 'first' || wm.show === 'every' ? 'Times count from when the lyric screen appears.' : 'Times count from the start of the video.'}>
             <div className="grid grid-cols-2 gap-3">

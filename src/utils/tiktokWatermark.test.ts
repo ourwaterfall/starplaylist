@@ -33,13 +33,14 @@ const STYLES: LyricAnimationStyle[] = [
   'riri-v1',
   'riri-v2',
   'riri-v3',
+  'rain-lyrics-v1',
 ];
 
-test('the 14 styles have Watermark v3 (TikTok stamp), on by default (ourplaylist v2: when v3 is picked); other styles never do', () => {
+test('the 15 styles have Watermark v3 (TikTok stamp), on by default (ourplaylist v2 / rain lyrics v1: when v3 is picked); other styles never do', () => {
   assert.deepEqual([...TIKTOK_WM_STYLES].sort(), [...STYLES].sort());
   for (const id of STYLES) {
     assert.equal(hasTikTokWatermark(id), true, id);
-    if (id === 'ourplaylist-v2') continue;
+    if (id === 'ourplaylist-v2' || id === 'rain-lyrics-v1') continue;
     assert.equal(tiktokWmSettings({ animationStyle: id }).enabled, true, id);
     assert.equal(tiktokWmSettings(presetDefaults(id)).enabled, true, `${id} preset`);
   }

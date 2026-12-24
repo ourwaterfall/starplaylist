@@ -87,7 +87,7 @@ import { Riri3Panel } from './Riri3Panel';
 import { VibeyV1Panel } from './VibeyV1Panel';
 import { RincvzV1Panel } from './RincvzV1Panel';
 import { SirErokV1Panel } from './SirErokV1Panel';
-import { RainLyricsV1Panel } from './RainLyricsV1Panel';
+import { RainLyricsV1Panel, RainWarpOptions } from './RainLyricsV1Panel';
 import { IlhamV4Panel } from './IlhamV4Panel';
 import { resetStyleLookPatch } from '../utils/styleEffects';
 // thunderclouds v1: loaded with the style (its renderer is lazy too)
@@ -3199,7 +3199,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </PSection>
             )}
 
-            {((!isRiri && !isFx && !isOwnPanel) || isKenn || isOurplaylist2 || isVibeyV1) && (
+            {((!isRiri && !isFx && !isOwnPanel) || isKenn || isOurplaylist2 || isVibeyV1 || isRainLyricsV1) && (
             <>
 {/* 6. Fractal Warp (Alight Motion–style distortion; also on kenn v1 for its watery look, ourplaylist v2 and vibey v1) */}
             <PSection group="effects" title="Fractal warp" order={80} testId="fractal-warp-section" keywords="distortion water">
@@ -3281,6 +3281,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     </div>
                   );
                 })()}
+
+                {isRainLyricsV1 && <RainWarpOptions style={style} onUpdateStyle={onUpdateStyle} />}
 
                 <div className="space-y-3">
 

@@ -500,9 +500,36 @@ const RAINLYRICS1: Record<string, EffectSetting[]> = {
     pct('rainLyricsV1.circleEnd', 'Size at line end', 20, 130),
   ],
   bars: [pct('rainLyricsV1.wBars', 'How often', 1, 100), pct('rainLyricsV1.barMin', 'Thinnest', 10, 95), pct('rainLyricsV1.barMax', 'Widest', 10, 100), sl('rainLyricsV1.barGlideSec', 'Band glide', 0.03, 1, ' s', 0.01, 2), sl('rainLyricsV1.barTilt', 'Tilt', 0, 8, '°', 0.1, 1), sl('rainLyricsV1.barFadeSec', 'Fade out', 0, 1, ' s', 0.05, 2)],
-  warp: [pct('rainLyricsV1.warpStrength', 'Strength', 5, 300), pct('rainLyricsV1.warpSpeed', 'Speed', 0, 400), pct('rainLyricsV1.warpScale', 'Scale', 30, 300)],
+  cloudSwirl: [pct('rainLyricsV1.warpStrength', 'Strength', 5, 300), pct('rainLyricsV1.warpSpeed', 'Speed', 0, 400), pct('rainLyricsV1.warpScale', 'Scale', 30, 300)],
+  warp: [
+    seg('rainLyricsV1.fxTarget', 'Warp', [
+      ['text', 'Text only'],
+      ['video', 'Whole video'],
+    ]),
+    tg('rainLyricsV1.fxWarpWm', 'Warp the watermark too'),
+    ...WARP,
+  ],
   paw: [pct('rainLyricsV1.pawSize', 'Size', 40, 300)],
-  watermark: [pct('rainLyricsV1.wmSize', 'Size', 40, 300)],
+  watermark: [
+    seg('rainLyricsV1.wmMode', 'Style', [
+      ['v1', 'Watermark v1'],
+      ['v2', 'Watermark v2'],
+      ['v3', 'Watermark v3'],
+    ]),
+    when(
+      seg('rainLyricsV1.wmPlace', 'Where it sits', [
+        ['jump', 'Jumps'],
+        ['end', 'End'],
+        ['centre', 'Centre'],
+        ['start', 'Start'],
+        ['random', 'Random'],
+        ['gaps', 'Gaps'],
+      ]),
+      (st) => readPath(st, 'rainLyricsV1.wmMode') !== 'v2'
+    ),
+    pct('rainLyricsV1.wmSize', 'Size', 40, 300),
+    sl('rainLyricsV1.wmEvery', 'On every Nth line', 1, 8),
+  ],
 };
 
 const RIRI3: Record<string, EffectSetting[]> = {
