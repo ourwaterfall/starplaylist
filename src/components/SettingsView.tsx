@@ -321,7 +321,7 @@ const AmbientSetting: React.FC = () => {
         <span className="min-w-0">
           <span className="block ui-section-title">3D ambient background</span>
           <span className="block text-xs text-[var(--text-muted)] mt-1 leading-relaxed max-w-[60ch]">
-            A slow field of light moving behind the app. It stops while a video plays or exports, and stays still when your
+            A slow tunnel of blue light lines turning behind the app. It stops while a video plays or exports, and stays still when your
             device asks for reduced motion. Kept on this device.
           </span>
         </span>

@@ -33,3 +33,11 @@ test('the old effects are gone and every new one is wired in once', () => {
   const main = fs.readFileSync(path.join(root, 'src', 'main.tsx'), 'utf8');
   for (const n of ['ElectricLogo', 'LineSpiral', 'StarBorder', 'TechText']) assert.ok(main.includes(`reactbits/${n}.css`), n);
 });
+
+test('the 3D background is the line-spiral tunnel, not the old wave of points', () => {
+  const src = fs.readFileSync(path.join(root, 'src', 'components', 'ui', 'AmbientField.tsx'), 'utf8');
+  assert.match(src, /<IceTunnel/);
+  assert.doesNotMatch(src, /drawField|getContext\('2d'/);
+  const app = fs.readFileSync(path.join(root, 'src', 'App.tsx'), 'utf8');
+  assert.equal((app.match(/<IceTunnel/g) ?? []).length, 0, 'one tunnel for the whole app (the background), no second WebGL copy per screen');
+});

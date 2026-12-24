@@ -361,24 +361,6 @@ input[type="range"]::-moz-range-thumb {
 .ice-tunnel {
   pointer-events: none;
 }
-.ice-tunnel-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: auto;
-  -webkit-mask-image: radial-gradient(120% 90% at 50% 45%, #000 35%, transparent 85%);
-  mask-image: radial-gradient(120% 90% at 50% 45%, #000 35%, transparent 85%);
-}
-.ice-tunnel-auth {
-  position: fixed;
-  opacity: 0.9;
-}
-@media (min-width: 1024px) {
-  .ice-tunnel-auth {
-    -webkit-mask-image: radial-gradient(70% 90% at 30% 45%, #000 30%, transparent 80%);
-    mask-image: radial-gradient(70% 90% at 30% 45%, #000 30%, transparent 80%);
-  }
-}
 /* StarBorder as Cadence's buttons: a star of ice light runs round the border */
 .star-border.ice-star-button {
   font-family: inherit;
@@ -400,6 +382,19 @@ input[type="range"]::-moz-range-thumb {
 .star-border.ice-star-button svg {
   color: var(--accent-hover);
   filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 80%, transparent));
+}
+/* the 3D background: the line-spiral tunnel behind every screen (AmbientField) */
+.ambient-field.ambient-spiral {
+  opacity: 0.62;
+  -webkit-mask-image: radial-gradient(140% 100% at 50% 42%, #000 40%, transparent 92%);
+  mask-image: radial-gradient(140% 100% at 50% 42%, #000 40%, transparent 92%);
+}
+.ambient-field.ambient-spiral[data-dim="true"] {
+  opacity: 0.28;
+}
+.ambient-field.ambient-spiral .ice-tunnel {
+  position: absolute;
+  inset: 0;
 }
 /* the electric star and the blueprint word */
 .ice-electric {

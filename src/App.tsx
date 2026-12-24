@@ -159,7 +159,7 @@ import { describeIdentity, isDefaultArtist, isDefaultTitle, mergeOfficialIntoTim
 import { classifyMediaFile, MEDIA_FILE_ACCEPT } from './utils/uploadMedia';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
-import { IceElectricStar, IceStarButton, IceTechText, IceTunnel } from './components/ui/IceEffects';
+import { IceElectricStar, IceStarButton, IceTechText } from './components/ui/IceEffects';
 import { LyricsInspector } from './components/LyricsInspector';
 import { ImportModal } from './components/ImportModal';
 import { ProjectsView } from './components/ProjectsView';
@@ -4550,7 +4550,6 @@ export default function App() {
       <AmbientField paused={isPlaying || (!!user && section === 'studio')} dim={!!user && section === 'studio'} />
       {!authReady ? (
         <main className="relative flex-1 flex flex-col items-center justify-center px-6 py-12 overflow-hidden">
-          <IceTunnel className="ice-tunnel-backdrop" opacity={0.7} interactive={false} />
           <div className="relative ui-fade flex flex-col items-center gap-3 text-center">
             {/* the brand star traced in electric blue, and the name drawn in blueprint lines */}
             <IceElectricStar className="w-44 h-44" />
@@ -4563,8 +4562,6 @@ export default function App() {
         </main>
       ) : !user ? (
         <main className="relative flex-1 overflow-y-auto overflow-x-hidden studio-scroll">
-          {/* the ice line tunnel behind the sign-in screen (tap it for a burst of light) */}
-          <IceTunnel className="ice-tunnel-backdrop ice-tunnel-auth" opacity={0.8} fade={0.6} />
           <div className="relative min-h-full w-full max-w-[1120px] mx-auto px-5 sm:px-8 py-8 sm:py-14 grid lg:grid-cols-[1.15fr_1fr] gap-7 lg:gap-16 items-center">
             {/* Hero: display type + a floating glass lyric sheet in 3D */}
             <div className="relative ui-fade">
