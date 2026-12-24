@@ -177,8 +177,13 @@ void main() {
   gl_Position = uProj * v;
 }`;
 
-const FRAG = `
-precision mediump float;
+/**
+ * Glass shading. With `OES_standard_derivatives` the facet edges are drawn with `fwidth`, so every
+ * edge is the same ~1 px anti-aliased line whatever the triangle's size (the old barycentric
+ * threshold made long thin faces draw fat, jagged edges and tiny faces none at all).
+ */
+function fragSource(derivatives: boolean): string {
+  return `${derivatives ? '#extension GL_OES_standard_derivatives : enable\n' : ''}precision mediump float;
 varying vec3 vN;
 varying vec3 vV;
 varying vec3 vB;
@@ -187,40 +192,55 @@ uniform vec3 uSky;
 uniform vec3 uDeep;
 uniform float uAlpha;
 uniform float uEdge;
+uniform float uBack;
 vec3 env(vec3 d) {
   float y = d.y;
-  vec3 c = mix(uDeep * 0.08, uDeep * 0.55, smoothstep(-1.0, 0.25, y));
-  c = mix(c, uSky * 0.95, smoothstep(0.05, 0.85, y) * 0.75);
-  // a tall softbox to the upper left and a thin one to the right
+  vec3 c = mix(uDeep * 0.06, uDeep * 0.5, smoothstep(-1.0, 0.2, y));
+  c = mix(c, uSky * 0.9, smoothstep(0.05, 0.85, y) * 0.7);
+  // a tall softbox to the upper left and a thin strip light to the right
   float box = smoothstep(0.80, 0.97, 1.0 - abs(d.x + 0.42)) * smoothstep(0.0, 0.5, y);
   float box2 = smoothstep(0.93, 0.995, 1.0 - abs(d.x - 0.62)) * smoothstep(-0.2, 0.4, y);
-  c += vec3(1.0) * box * 0.95 + uIce * box2 * 0.55;
-  // a bright horizon line
-  c += uIce * exp(-abs(y + 0.05) * 14.0) * 0.45;
+  c += vec3(1.0) * box * 0.9 + uIce * box2 * 0.55;
+  c += uIce * exp(-abs(y + 0.05) * 14.0) * 0.4;
   return c;
+}
+float edgeMask() {
+  float m = min(min(vB.x, vB.y), vB.z);
+${derivatives
+    ? '  float w = max(fwidth(m), 1e-4);\n  return 1.0 - smoothstep(w * 0.35, w * 1.35, m);'
+    : '  return 1.0 - smoothstep(0.012, 0.03, m);'}
 }
 void main() {
   vec3 N = normalize(vN);
   vec3 V = normalize(vV);
   if (!gl_FrontFacing) N = -N;
   float ndv = clamp(dot(N, V), 0.0, 1.0);
-  float fres = pow(1.0 - ndv, 2.4);
+  float fres = pow(1.0 - ndv, 2.2);
   vec3 refl = env(reflect(-V, N));
   vec3 tr = refract(-V, N, 0.64);
-  vec3 tg = refract(-V, N, 0.68);
-  vec3 tb = refract(-V, N, 0.72);
+  vec3 tg = refract(-V, N, 0.67);
+  vec3 tb = refract(-V, N, 0.70);
   vec3 refr = vec3(env(tr).r, env(tg).g, env(tb).b);
-  refr = mix(refr, refr * uIce, 0.45) * 1.25 + uDeep * 0.12;
-  vec3 L = normalize(vec3(-0.45, 0.8, 0.55));
-  vec3 H = normalize(L + V);
-  float spec = pow(max(dot(N, H), 0.0), 70.0);
-  float spec2 = pow(max(dot(N, normalize(normalize(vec3(0.7, -0.2, 0.6)) + V)), 0.0), 40.0);
-  vec3 col = mix(refr * 0.9, refl, 0.2 + 0.65 * fres) + spec * 1.2 + spec2 * uSky * 0.5 + fres * uSky * 0.35;
-  float e = 1.0 - smoothstep(0.0, 0.045, min(min(vB.x, vB.y), vB.z));
-  col += uIce * e * uEdge;
-  float a = clamp(mix(0.62, 0.97, fres) + e * 0.25 + spec * 0.4, 0.0, 1.0) * uAlpha;
+  refr = mix(refr, refr * uIce, 0.4) * 1.1 + uDeep * 0.1;
+  // three lights so each facet reads as its own plane: a cool key, a soft fill, an ice rim
+  vec3 L1 = normalize(vec3(-0.5, 0.75, 0.6));
+  vec3 L2 = normalize(vec3(0.7, -0.15, 0.45));
+  vec3 L3 = normalize(vec3(0.1, 0.4, -0.9));
+  float d1 = max(dot(N, L1), 0.0);
+  float d2 = max(dot(N, L2), 0.0);
+  float d3 = max(dot(N, L3), 0.0);
+  float spec = pow(max(dot(N, normalize(L1 + V)), 0.0), 90.0);
+  float spec2 = pow(max(dot(N, normalize(L2 + V)), 0.0), 36.0);
+  vec3 body = uDeep * 0.16 + uSky * (d1 * 0.62 + d2 * 0.2) + uIce * (pow(d1, 3.0) * 0.55 + d3 * 0.3);
+  vec3 col = mix(body * 0.8 + refr * 0.32, refl, 0.14 + 0.6 * fres);
+  col += vec3(1.0) * spec * 1.6 + uIce * spec2 * 0.45 + uSky * fres * 0.4;
+  float e = edgeMask();
+  col += mix(uIce, vec3(1.0), 0.35) * e * uEdge;
+  col = col / (1.0 + col * 0.18); // soft shoulder so highlights never clip to flat white
+  float a = clamp(mix(uBack > 0.5 ? 0.5 : 0.9, 1.0, fres) + e * 0.2 + spec * 0.3, 0.0, 1.0) * uAlpha;
   gl_FragColor = vec4(col * a, a);
 }`;
+}
 
 const DUST_VERT = `
 attribute vec3 aSeed;
@@ -317,7 +337,8 @@ export function parseColor(input: string, fallback: [number, number, number]): [
 export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: CrystalVariant, colors: CrystalColors): CrystalRenderer | null {
   let gl: WebGLRenderingContext | null = null;
   try {
-    gl = canvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: 'low-power', preserveDrawingBuffer: false }) as WebGLRenderingContext | null;
+    // a depth buffer is required: the star is not convex, so its faces must be depth-sorted
+    gl = canvas.getContext('webgl', { alpha: true, antialias: true, depth: true, stencil: false, premultipliedAlpha: true, powerPreference: 'low-power', preserveDrawingBuffer: false }) as WebGLRenderingContext | null;
   } catch {
     gl = null;
   }
@@ -326,14 +347,15 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
   let prog: WebGLProgram;
   let dustProg: WebGLProgram;
   try {
-    prog = program(g, VERT, FRAG);
+    const derivatives = !!g.getExtension('OES_standard_derivatives');
+    prog = program(g, VERT, fragSource(derivatives));
     dustProg = program(g, DUST_VERT, DUST_FRAG);
   } catch {
     return null;
   }
 
   const meshes = {
-    star: buildStar(5, 1, 0.46, 0.36),
+    star: buildStar(5, 1, 0.47, 0.42),
     sparkle: buildStar(4, 1, 0.2, 0.16),
     shard: buildStar(6, 0.42, 0.42, 1),
   };
@@ -368,6 +390,7 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
     deep: g.getUniformLocation(prog, 'uDeep'),
     alpha: g.getUniformLocation(prog, 'uAlpha'),
     edge: g.getUniformLocation(prog, 'uEdge'),
+    back: g.getUniformLocation(prog, 'uBack'),
   };
   const dloc = {
     seed: g.getAttribLocation(dustProg, 'aSeed'),
@@ -414,6 +437,8 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
     },
     render({ t, tiltX, tiltY, spinBoost }) {
       g.clearColor(0, 0, 0, 0);
+      g.clearDepth(1);
+      g.depthMask(true);
       g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
       g.enable(g.BLEND);
       g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA);
@@ -446,18 +471,22 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
       g.uniform3fv(loc.sky, cols.sky);
       g.uniform3fv(loc.deep, cols.deep);
 
-      // far objects first so near ones paint over them
+      // far objects first; one shared depth buffer, so a shard passing behind the star is hidden by it
+      g.enable(g.DEPTH_TEST);
       const placed = objs.map((o) => {
         if (o.mesh === 'star') {
-          // mostly faces you, swaying ±40° so the facets catch the light; a tap spins it round
-          const ry = Math.sin(t * o.spin * 1.6) * 0.7 + Math.sin(t * 0.23) * 0.25 + spinBoost;
-          const model = mat4Compose(0, Math.sin(t * 0.9) * 0.05, 0, -0.12 + Math.sin(t * 0.42) * 0.22, ry, Math.sin(t * 0.3) * 0.08, o.scale);
+          // a steady full turn (about 11 s), easing a little as it faces you so the face lingers,
+          // with a slow nod; a tap adds a spin
+          const turn = t * 0.56;
+          const ry = turn - Math.sin(turn * 2) * 0.16 + spinBoost;
+          const model = mat4Compose(0, Math.sin(t * 0.9) * 0.05, 0, -0.1 + Math.sin(t * 0.42) * 0.16, ry, Math.sin(t * 0.3) * 0.06, o.scale);
           return { o, model, z: 0 };
         }
         const a = o.phase + t * o.speed;
         const x = Math.cos(a) * o.orbit;
         const z = Math.sin(a) * o.orbit * 0.7;
-        const y = o.height + Math.sin(t * 0.8 + o.phase) * 0.12;
+        // the orbit ring is tilted, so a satellite dips below the star as it swings in front of it
+        const y = o.height + Math.sin(t * 0.8 + o.phase) * 0.12 - Math.sin(a) * o.orbit * 0.32;
         const rx = o.mesh === 'shard' ? Math.PI / 2 + Math.sin(t * 0.5 + o.phase) * 0.4 : Math.sin(t * 0.6 + o.phase) * 0.5;
         const model = mat4Compose(x, y, z, rx, t * o.spin + o.phase, o.phase, o.scale);
         return { o, model, z };
@@ -469,18 +498,28 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
         g.uniformMatrix4fv(loc.mv, false, mv);
         g.uniformMatrix3fv(loc.nm, false, nm);
         const count = bindMesh(p.o.mesh);
-        const far = p.z < -0.3 ? 0.6 : 1;
-        // back faces: the far inside of the glass, dim
-        g.cullFace(g.FRONT);
-        g.uniform1f(loc.alpha, 0.42 * far);
-        g.uniform1f(loc.edge, 0.35);
-        g.drawArrays(g.TRIANGLES, 0, count);
-        // front faces
-        g.cullFace(g.BACK);
-        g.uniform1f(loc.alpha, 0.92 * far);
-        g.uniform1f(loc.edge, 0.75);
-        g.drawArrays(g.TRIANGLES, 0, count);
+        const far = p.z < -0.3 ? 0.65 : 1;
+        // Each side is drawn in two steps: depth only, then colour where the depth matches, so only
+        // the nearest face of that side shows (no far tip bleeding through a near one, which is
+        // what made the old star look sheared and full of crossing lines).
+        for (const side of [0, 1]) {
+          g.cullFace(side === 0 ? g.FRONT : g.BACK);
+          g.colorMask(false, false, false, false);
+          g.depthMask(true);
+          g.depthFunc(g.LESS);
+          g.drawArrays(g.TRIANGLES, 0, count);
+          g.colorMask(true, true, true, true);
+          g.depthMask(false);
+          g.depthFunc(g.LEQUAL);
+          // back faces: the far inside of the glass, dim, with faint edges; front faces: the surface
+          g.uniform1f(loc.alpha, (side === 0 ? 0.34 : 0.96) * far);
+          g.uniform1f(loc.edge, side === 0 ? 0.08 : 0.42);
+          g.uniform1f(loc.back, side === 0 ? 1 : 0);
+          g.drawArrays(g.TRIANGLES, 0, count);
+        }
       }
+      g.depthMask(true);
+      g.disable(g.DEPTH_TEST);
     },
     dispose() {
       for (const b of Object.values(buffers)) {
