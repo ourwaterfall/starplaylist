@@ -62,6 +62,13 @@ export interface DeepSyncRun<T extends ImproveLine> {
   signal?: AbortSignal;
   /** Skip the Gemini close-up pass (faster; used on import). */
   skipCloseUp?: boolean;
+  /**
+   * How many Gemini word passes the server runs (2026-12-24): 'power' 3 audio windowings (60 / 30 /
+   * 20 s), 'ultra' 6 (60 / 45 / 30 / 25 / 20 / 15 s: different cut points on a longer clip, separate
+   * samples of the model on a short one).
+   * Missing: the server's old 2 passes.
+   */
+  effort?: 'power' | 'ultra';
 }
 
 export interface DeepSyncOutcome {
@@ -165,6 +172,7 @@ export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): P
     if (run.title && !/^untitled track$/i.test(run.title)) form.append('titleHint', run.title);
     if (run.artist && !/^unknown artist$/i.test(run.artist)) form.append('artistHint', run.artist);
     if (run.lrclibId) form.append('lrclibId', String(run.lrclibId));
+    if (run.effort) form.append('effort', run.effort);
     return form;
   };
   stage('Listening with every model at once…', 0.1);

@@ -3413,6 +3413,31 @@ function readImproveLines(raw: unknown): Array<{ text: string; start: number; en
   }
 }
 
+/** The Gemini word passes of /api/improve-sync per effort ([source, chunk s, overlap s]). */
+function geminiWordPasses(effort: string): ReadonlyArray<readonly [string, number, number]> {
+  if (effort === 'ultra') {
+    return [
+      ['gemini-words', 60, 6],
+      ['gemini-words-b', 30, 4],
+      ['gemini-words-c', 20, 3],
+      ['gemini-words-d', 45, 5],
+      ['gemini-words-e', 25, 3],
+      ['gemini-words-f', 15, 2],
+    ];
+  }
+  if (effort === 'power') {
+    return [
+      ['gemini-words', 60, 6],
+      ['gemini-words-b', 30, 4],
+      ['gemini-words-c', 20, 3],
+    ];
+  }
+  return [
+    ['gemini-words', 60, 6],
+    ['gemini-words-b', 30, 4],
+  ];
+}
+
 const cleanWords = (ws: Array<{ text: string; start: number; end: number }>) =>
   ws.filter((w) => w && typeof w.text === 'string' && w.text.trim() && Number.isFinite(w.start) && Number.isFinite(w.end)).map((w) => ({ text: w.text.trim(), start: w.start, end: Math.max(w.end, w.start + 0.04) }));
 
@@ -3530,10 +3555,10 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
     if (process.env.GEMINI_API_KEY) {
       const sheet = lines.map((l) => ({ text: l.text, start: l.start, end: l.end }));
       const flat = (r: Awaited<ReturnType<typeof geminiWordSync>>) => (r ? r.lines.flatMap((l) => l.words).filter((_, k) => r.timed[k]) : []);
-      for (const [source, chunkSec, overlapSec] of [
-        ['gemini-words', 60, 6],
-        ['gemini-words-b', 30, 4],
-      ] as const) {
+      // Powerful / Ultra Max (2026-12-24): more Gemini word passes, each on its own audio windows, so
+      // the vote has independent answers (a 60 s window on a 45 s clip is the very pass the import
+      // already ran - the reason extra effort used to come back with the same times).
+      for (const [source, chunkSec, overlapSec] of geminiWordPasses(String(req.body.effort || ''))) {
         jobs.push(
           (async () => {
             try {
