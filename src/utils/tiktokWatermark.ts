@@ -135,7 +135,7 @@ export const TIKTOK_WM_DEFAULTS: TikTokWmSettings = {
   sweepBright: 70,
   float: 35,
   tracking: 8,
-  textColor: '#FFFFFF',
+  textColor: '#F2F2F2', // the reference's name is a soft white, a touch under the logo
   logoColor: '#FFFFFF',
   logoGlitch: false,
 };
@@ -548,7 +548,7 @@ function paintStamp(c: ScratchCtx, s: TikTokWmSettings, text: string, F: number,
   drawTracked(c, text, tx, ty, track);
   // a hair of extra weight: the reference's name reads slightly heavier than Arial Narrow Regular
   c.strokeStyle = c.fillStyle;
-  c.lineWidth = 0.008 * F;
+  c.lineWidth = 0.016 * F;
   c.lineJoin = 'round';
   let sx = tx;
   for (const ch of text) {
