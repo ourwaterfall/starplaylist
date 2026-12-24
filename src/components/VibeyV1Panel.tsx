@@ -30,7 +30,7 @@ import { heldDisplayLyrics } from '../utils/displayHold';
 import { activeBeatsFor } from '../utils/beatStore';
 import type { LyricLine } from '../types/studio';
 import type { UserFont } from '../utils/fontStore';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { VIBEY_SYMBOLS, vibeySymbolPathData } from '../utils/vibeySymbols';
 
@@ -232,9 +232,9 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
         )}
 
         <span className="block text-[11px] text-[var(--text-muted)]">Effects (switched-off effects are never used)</span>
-        {(['orig', 'ref'] as const).map((fam) => (
+        {(['orig', 'ref', 'ref3'] as const).map((fam) => (
           <div key={fam} className="space-y-1 min-w-0">
-            <span className="block text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">{fam === 'orig' ? 'vibey v1' : 'From the 2nd video'}</span>
+            <span className="block text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">{fam === 'orig' ? 'vibey v1' : fam === 'ref' ? 'From the 2nd video' : 'From the 3rd video'}</span>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1">
               {VIBEY_EFFECT_INFO.filter((e) => e.family === fam).map((e) => (
                 <PToggle key={e.id} label={e.label} hint={e.hint} checked={weightOn(e.id)} onChange={(v) => set({ [e.weightKey]: v ? onWeight(e.weightKey) : 0 } as Partial<VibeyV1Settings>)} />
@@ -306,10 +306,33 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
             {sl('wBand', 'Slit band')}
             {sl('wStutter', 'Letter stutter')}
             {sl('wSpell', 'Letter fade')}
+            {sl('wNatlus', 'Random words (natlusmd)')}
+            {sl('wCamera', 'Camera focus')}
             {sl('scriptInBig', 'Script inside big lines', '%')}
             {sl('maxWords', 'Most words per line')}
           </Grid>
         </PAdvanced>
+      </PSection>
+
+      {/* ---------------- 3rd-video effects ---------------- */}
+      <PSection group="effects" title="Random words & camera focus" testId="vibeyv1-ref3" keywords="natlusmd random words arial narrow slide camera focus zoom pan follow word">
+        <span className="block text-[11px] text-[var(--text-muted)]">Random words (natlusmd v1 for a line)</span>
+        {tg('natNarrow', 'Arial Narrow for these lines')}
+        {s.natNarrow && <StyleFontPicker id="vibeyv1-nat-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel="Arial Narrow" />}
+        <p className={panelHint}>Uses Arial Narrow when your device has it (or the font you upload here, e.g. your own Arial Narrow), otherwise the free look-alike Liberation Sans Narrow. Only these lines change font.</p>
+        <Grid>
+          {sl('natSize', 'Word size', '%')}
+          {sl('natSpread', 'Spread', '%')}
+          {sl('natDrift', 'Slide & glide', '%')}
+        </Grid>
+        <span className="block text-[11px] text-[var(--text-muted)]">Camera focus</span>
+        <Grid>
+          {sl('camZoom', 'Zoom', '%')}
+          {sl('camPanSec', 'Glide to next word', ' s', 2)}
+          {sl('camOutSec', 'Zoom out', ' s', 2)}
+          {sl('camSize', 'Text size', '%')}
+        </Grid>
+        <p className={panelHint}>The camera follows the sung word and zooms back out when the next line uses another effect.</p>
       </PSection>
 
       {/* ---------------- intro + motion ---------------- */}

@@ -48,7 +48,12 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { VIBEY_SYMBOL_IDS } from './vibeySymbols';
 import { VIBEY_ALL_EFFECTS, VIBEY_ORIG_EFFECTS, vibeyDirect, vibeyPartKey, vibeyTextHash, type VibeyPartInfo, type VibeyPin } from './vibeyDirector';
 
-export const VIBEY_V1_VERSION = 1;
+/**
+ * v2 (2026-12-23, 3rd reference 1000033510): two new effects, "Random words (natlusmd)" and
+ * "Camera focus". Saves made before keep the mix they had (both start switched off for them);
+ * new projects get both at the neutral weight.
+ */
+export const VIBEY_V1_VERSION = 2;
 export const VIBEY_V1_FPS = 30;
 
 /**
@@ -73,7 +78,9 @@ export type VibeyEffect =
   | 'caps'
   | 'band'
   | 'stutter'
-  | 'spell';
+  | 'spell'
+  | 'natlus'
+  | 'camera';
 export const VIBEY_EFFECTS: VibeyEffect[] = VIBEY_ALL_EFFECTS;
 export type VibeyOnly = 'auto' | VibeyEffect;
 export type VibeyDirectorMode = 'auto' | 'custom';
@@ -281,6 +288,25 @@ export interface VibeyV1Settings {
   wBand: number;
   wStutter: number;
   wSpell: number;
+  /** 3rd-video effect weights (0 = off). */
+  wNatlus: number;
+  wCamera: number;
+  /** Random words (natlusmd): word size, % of natlusmd v1's (a big word is 25 % of the height). */
+  natSize: number;
+  /** Random words: how loosely the words are scattered, %. */
+  natSpread: number;
+  /** Random words: how far words slide in and how fast the cluster glides, % (0 = still). */
+  natDrift: number;
+  /** Random words: switch the font to Arial Narrow (an uploaded font still wins) for those lines. */
+  natNarrow: boolean;
+  /** Camera focus: zoom on the sung word, % (100 = no zoom). */
+  camZoom: number;
+  /** Camera focus: seconds the camera takes to glide to the next word. */
+  camPanSec: number;
+  /** Camera focus: seconds it takes to zoom back out before a line with another effect. */
+  camOutSec: number;
+  /** Camera focus: text size of the line, %. */
+  camSize: number;
   /** Size of the 2nd-video effects, %. */
   refSize: number;
   /** Seconds between letter-stutter steps (when there are no beats). */
@@ -387,6 +413,16 @@ export const VIBEY_V1_DEFAULTS: VibeyV1Settings = {
   wBand: 50,
   wStutter: 50,
   wSpell: 50,
+  wNatlus: 50,
+  wCamera: 50,
+  natSize: 100,
+  natSpread: 100,
+  natDrift: 100,
+  natNarrow: true,
+  camZoom: 230,
+  camPanSec: 0.32,
+  camOutSec: 0.45,
+  camSize: 100,
   refSize: 100,
   stutterSec: 0.3,
   wBig: 60,
@@ -452,6 +488,15 @@ export const VIBEY_V1_SPEC = {
   wBand: { min: 0, max: 100, step: 1 },
   wStutter: { min: 0, max: 100, step: 1 },
   wSpell: { min: 0, max: 100, step: 1 },
+  wNatlus: { min: 0, max: 100, step: 1 },
+  wCamera: { min: 0, max: 100, step: 1 },
+  natSize: { min: 40, max: 200, step: 1 },
+  natSpread: { min: 60, max: 160, step: 1 },
+  natDrift: { min: 0, max: 300, step: 1 },
+  camZoom: { min: 100, max: 500, step: 5 },
+  camPanSec: { min: 0.08, max: 1.5, step: 0.01 },
+  camOutSec: { min: 0.08, max: 1.5, step: 0.01 },
+  camSize: { min: 40, max: 200, step: 1 },
   refSize: { min: 60, max: 160, step: 1 },
   stutterSec: { min: 0.12, max: 1, step: 0.01 },
   scriptInBig: { min: 0, max: 100, step: 1 },
@@ -499,7 +544,7 @@ const symbolList = (v: unknown, d: string[]): string[] => {
 
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function vibeyV1Settings(style: Pick<LyricStyleConfig, 'vibeyV1'> | null | undefined): VibeyV1Settings {
-  const r = (style?.vibeyV1 && typeof style.vibeyV1 === 'object' ? style.vibeyV1 : {}) as Record<string, unknown>;
+  const r = migrateVibeyV1((style?.vibeyV1 && typeof style.vibeyV1 === 'object' ? style.vibeyV1 : {}) as Record<string, unknown>);
   const D = VIBEY_V1_DEFAULTS;
   const comboId = typeof r.combo === 'string' && (r.combo === 'custom' || VIBEY_COMBOS.some((c) => c.id === r.combo)) ? r.combo : D.combo;
   return {
@@ -545,6 +590,16 @@ export function vibeyV1Settings(style: Pick<LyricStyleConfig, 'vibeyV1'> | null 
     wBand: num(r.wBand, 'wBand', D.wBand),
     wStutter: num(r.wStutter, 'wStutter', D.wStutter),
     wSpell: num(r.wSpell, 'wSpell', D.wSpell),
+    wNatlus: num(r.wNatlus, 'wNatlus', D.wNatlus),
+    wCamera: num(r.wCamera, 'wCamera', D.wCamera),
+    natSize: num(r.natSize, 'natSize', D.natSize),
+    natSpread: num(r.natSpread, 'natSpread', D.natSpread),
+    natDrift: num(r.natDrift, 'natDrift', D.natDrift),
+    natNarrow: bool(r.natNarrow, D.natNarrow),
+    camZoom: num(r.camZoom, 'camZoom', D.camZoom),
+    camPanSec: num(r.camPanSec, 'camPanSec', D.camPanSec),
+    camOutSec: num(r.camOutSec, 'camOutSec', D.camOutSec),
+    camSize: num(r.camSize, 'camSize', D.camSize),
     refSize: num(r.refSize, 'refSize', D.refSize),
     stutterSec: num(r.stutterSec, 'stutterSec', D.stutterSec),
     wBig: num(r.wBig, 'wBig', D.wBig),
@@ -587,6 +642,25 @@ export function vibeyV1Settings(style: Pick<LyricStyleConfig, 'vibeyV1'> | null 
     wmSize: num(r.wmSize, 'wmSize', D.wmSize),
     seed: typeof r.seed === 'number' && Number.isFinite(r.seed) ? Math.round(Math.min(99999, Math.max(0, r.seed))) : D.seed,
   };
+}
+
+/**
+ * v1 -> v2: a save made before the 3rd-video effects existed keeps its mix (the director would
+ * otherwise start handing its lines to the new effects); they start off there and can be switched
+ * on in Effects. A brand-new save, or a partial one without a version, takes the defaults.
+ */
+export function migrateVibeyV1(raw: Record<string, unknown>): Record<string, unknown> {
+  // every save the panel writes carries its version (the full settings object); an object without
+  // one is a partial patch / preset and simply takes the defaults
+  if (typeof raw.v !== 'number' || raw.v >= VIBEY_V1_VERSION) return raw;
+  const v = raw.v;
+  const r = { ...raw };
+  if (v < 2) {
+    if (r.wNatlus === undefined) r.wNatlus = 0;
+    if (r.wCamera === undefined) r.wCamera = 0;
+  }
+  r.v = VIBEY_V1_VERSION;
+  return r;
 }
 
 export type VibeyColors = Omit<VibeyCombo, 'id' | 'label'>;
@@ -759,10 +833,14 @@ export interface VibeySeg {
   fadeFrom?: number;
   /** Caps build: the word that flashes giant as it lands. */
   flash?: number;
+  /** Camera focus: the camera zooms in at the start (the line before was not a camera line). */
+  camIn?: boolean;
+  /** Camera focus: the camera zooms back out at the end (the next line uses another effect). */
+  camOut?: boolean;
 }
 
 /** Effects whose background swaps on every word (the others hold one colour for the whole line). */
-export const VIBEY_SWAP_EACH_WORD: ReadonlySet<VibeyEffect> = new Set<VibeyEffect>(['big', 'script', 'single', 'stack', 'type', 'italic', 'slam', 'scatter', 'stutter']);
+export const VIBEY_SWAP_EACH_WORD: ReadonlySet<VibeyEffect> = new Set<VibeyEffect>(['big', 'script', 'single', 'stack', 'type', 'italic', 'slam', 'scatter', 'stutter', 'natlus']);
 
 export interface VibeyPlan {
   segs: VibeySeg[];
@@ -799,6 +877,10 @@ export function vibeyWeightOf(s: VibeyV1Settings, e: VibeyEffect): number {
       return s.wStutter;
     case 'spell':
       return s.wSpell;
+    case 'natlus':
+      return s.wNatlus;
+    case 'camera':
+      return s.wCamera;
     case 'big':
       return s.wBig;
     case 'script':
@@ -1063,6 +1145,12 @@ export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationS
     const next = segs[i + 1];
     if (next) segs[i].until = Math.min(Math.max(segs[i].until, segs[i].start + 0.1), next.start);
     else if (durationSec > 0) segs[i].until = Math.max(segs[i].until, durationSec + 1);
+  }
+  // camera focus: zoom in when the line before was not a camera line, out when the next one is not
+  for (let i = 0; i < segs.length; i++) {
+    if (segs[i].effect !== 'camera') continue;
+    segs[i].camIn = segs[i - 1]?.effect !== 'camera';
+    segs[i].camOut = segs[i + 1]?.effect !== 'camera';
   }
   // letter stutter: the held last word steps through its letters (on the beats when known)
   for (let i = 0; i < segs.length; i++) {
@@ -1345,6 +1433,8 @@ export const VIBEY_V1_FONT_LOADS: readonly string[] = [
   '700 48px "VibeyV1 Italic"',
   '400 96px "League Gothic"',
   '700 48px "VibeyV1 Fade"',
+  // Random words (natlusmd): Arial Narrow where the device has it, else the bundled look-alike
+  '400 96px "Liberation Sans Narrow"',
 ];
 
 /** Font loads for a style's chosen script face (an uploaded one included). */
@@ -1444,4 +1534,108 @@ export function vibeyWordInAt(kind: VibeyWordIn | string, dt: number, sec: numbe
     default:
       return VIBEY_POSE_REST;
   }
+}
+
+// ---- Random words (natlusmd) ---------------------------------------------------------------------------------
+
+/** Where a natlusmd-style word slides in from: 0 left, 1 right, 2 top, 3 bottom. */
+export type VibeyNatDir = 0 | 1 | 2 | 3;
+
+/** px at 720p a word starts away from its spot at Movement 100 (it then settles, no bounce). */
+export const VIBEY_NAT_SLIDE_PX = 46;
+/** Seconds a word takes to settle into its spot. */
+export const VIBEY_NAT_SLIDE_SEC = 0.42;
+/** Seconds a word takes to fade up. */
+export const VIBEY_NAT_FADE_SEC = 0.12;
+/** The whole cluster glides together at this many px/s at 720p (natlusmd v1's ~11 px/s). */
+export const VIBEY_NAT_GLIDE = 11;
+
+/**
+ * Direction a word of a random-words line slides in from: random per word (seeded), never the same
+ * as the word before, so the line reads as words arriving from every side.
+ */
+export function vibeyNatDir(seed: number, seg: number, word: number): VibeyNatDir {
+  const pick = (w: number) => Math.floor(vibeyHash(seed, seg * 977 + w, 431) * 4) as VibeyNatDir;
+  const d = pick(word);
+  if (word > 0 && d === pick(word - 1)) return ((d + 1 + Math.floor(vibeyHash(seed, seg * 977 + word, 433) * 3)) % 4) as VibeyNatDir;
+  return d;
+}
+
+/**
+ * Offset (px at 720p) of a word `age` s after it was sung: it starts VIBEY_NAT_SLIDE_PX out on its
+ * side and eases onto its spot (quintic ease-out: fast start, long soft landing, no stop).
+ */
+export function vibeyNatSlide(dir: VibeyNatDir, age: number, drift: number): { dx: number; dy: number } {
+  if (age < 0) return { dx: 0, dy: 0 };
+  const k = Math.min(1, age / VIBEY_NAT_SLIDE_SEC);
+  const d = VIBEY_NAT_SLIDE_PX * (drift / 100) * Math.pow(1 - k, 4);
+  return dir === 0 ? { dx: -d || 0, dy: 0 } : dir === 1 ? { dx: d, dy: 0 } : dir === 2 ? { dx: 0, dy: -d || 0 } : { dx: 0, dy: d };
+}
+
+/**
+ * The cluster's shared glide (px at 720p) `age` s into the line: one seeded direction (sideways 3
+ * lines in 4) for the whole line, so the words stay together; eases off after ~4.5 s.
+ */
+export function vibeyNatGlide(seed: number, seg: number, age: number, drift: number): { dx: number; dy: number } {
+  const a = Math.max(0, age);
+  const T = 9;
+  const dist = (VIBEY_NAT_GLIDE * drift) / 100 * (a <= T / 2 ? a : T / 2 + (T / 2) * Math.tanh((a - T / 2) / (T / 2)));
+  const horiz = vibeyHash(seed, seg, 441) < 0.75;
+  const sign = vibeyHash(seed, seg, 443) < 0.5 ? -1 : 1;
+  const v = sign * dist || 0; // never -0
+  return horiz ? { dx: v, dy: 0 } : { dx: 0, dy: v };
+}
+
+// ---- Camera focus --------------------------------------------------------------------------------------------
+
+/** A word the camera can focus on: its centre (frame px with the camera at rest), when it is sung, and the most zoom that keeps it on screen. */
+export interface VibeyCamPoint {
+  x: number;
+  y: number;
+  start: number;
+  maxZoom: number;
+}
+
+/** smootherstep (C2): the camera never jerks when it starts or stops. */
+export function vibeySmoother(u: number): number {
+  const x = clamp01(u);
+  return x * x * x * (x * (x * 6 - 15) + 10);
+}
+
+/**
+ * The virtual camera at time `t` of a camera-focus line: the point it centres (`x`, `y`, frame px)
+ * and its zoom (`zoom`, 1 = at rest). It glides to each next word so it arrives as the word is sung
+ * (leaving 40 % of the glide before the word's start), zooms in over 1.4 glides at the line's start
+ * (`camIn`) and eases back out to the whole frame over `outSec` before the line ends (`camOut`).
+ * Frame point p shows at  C + (p - focus) * zoom, with focus = C + (target - C) * focusAmount, so a
+ * zoom of 1 is exactly the plain layout. Pure in time (preview == export).
+ */
+export function vibeyCameraAt(
+  pts: readonly VibeyCamPoint[],
+  t: number,
+  seg: { start: number; until: number; camIn?: boolean; camOut?: boolean },
+  o: { zoom: number; panSec: number; outSec: number; W: number; H: number; cy?: number }
+): { x: number; y: number; zoom: number; focus: number } {
+  const C = { x: o.W / 2, y: o.cy ?? o.H / 2 };
+  if (!pts.length) return { x: C.x, y: C.y, zoom: 1, focus: 0 };
+  const pan = Math.max(0.05, o.panSec);
+  const lead = 0.4 * pan;
+  // which word the camera is heading for, and how far along the glide it is
+  let k = 0;
+  for (let i = 1; i < pts.length; i++) if (t >= pts[i].start - lead) k = i;
+  const from = pts[Math.max(0, k - 1)];
+  const to = pts[k];
+  const u = k === 0 ? 1 : vibeySmoother((t - (to.start - lead)) / pan);
+  const tx = from.x + (to.x - from.x) * u;
+  const ty = from.y + (to.y - from.y) * u;
+  const zWant = Math.max(1, Math.min(o.zoom, from.maxZoom + (to.maxZoom - from.maxZoom) * u));
+  // focus amount: in at the start, out at the end
+  let f = 1;
+  if (seg.camIn !== false) f = Math.min(f, vibeySmoother((t - seg.start + 0.1 * pan) / (1.4 * pan)));
+  if (seg.camOut !== false) {
+    const out = Math.max(0.05, o.outSec);
+    f = Math.min(f, vibeySmoother((seg.until - t) / out));
+  }
+  const zoom = 1 + (zWant - 1) * f;
+  return { x: C.x + (tx - C.x) * f, y: C.y + (ty - C.y) * f, zoom, focus: f };
 }

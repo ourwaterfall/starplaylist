@@ -184,7 +184,17 @@ export const ILHAM4_LYRICS: LyricLine[] = [
   timed("Can't contain my jealousy", [17.07, 17.53, 18.07, 18.53], 19.4),
 ];
 
+// vibey v1, 3rd reference (1000033510, 960x720): the random-words part ("never planned that one
+// day,", word starts read from its background cuts) and the camera-focus check line ("we'd keep all
+// our promises", word starts read from the frames)
+export const VIBEY3_LYRICS: LyricLine[] = [
+  timed('never planned that one day,', [3.5, 4.5, 4.9, 5.1, 5.37], 5.77),
+  timed("we'd keep all our promises", [15.93, 16.53, 17.2, 18.1, 18.75], 20.27),
+  timed('be us against the world', [20.3, 20.9, 21.5, 22.0, 22.4], 24.1),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'vibey3') return VIBEY3_LYRICS;
   if (name === 'ilham4') return ILHAM4_LYRICS;
   if (name === 'rincvz1') return RINCVZ1_LYRICS;
   if (name === 'op2creep') return OP2_CREEP_LYRICS;
