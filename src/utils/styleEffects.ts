@@ -31,6 +31,7 @@ import { ilhamFxSettings } from './ilhamFx';
 import { normalizeDeepGlow } from './deepGlow';
 import { wordFinisherSettings } from './wordFinisher';
 import { raindropSettings } from './raindrops';
+import { ilhamV4Settings } from './ilhamV4Style';
 import { tiktokWmSettings } from './tiktokWatermark';
 
 type Style = LyricStyleConfig;
@@ -47,6 +48,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   riri3: (s) => riri3Settings(s) as unknown as Obj,
   vibeyV1: (s) => vibeyV1Settings(s) as unknown as Obj,
   rincvzV1: (s) => rincvzV1Settings(s) as unknown as Obj,
+  ilhamV4: (s) => ilhamV4Settings(s) as unknown as Obj,
   ourplaylist2: (s) => ourplaylist2Settings(s) as unknown as Obj,
   ourplaylist: (s) => ourplaylistSettings(s) as unknown as Obj,
   riri: (s) => ririSettings(s) as unknown as Obj,
@@ -297,6 +299,14 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('videoMono', 'Black & white video', 'Night video in black and white.', 'thunder2.videoMono'),
     toggle('watermark', 'Watermark', 'Shows your handle by the words.', 'thunder2.wmShow'),
     toggle('wmOnDark', 'Watermark on flips', 'Also show the handle on the black flips.', 'thunder2.wmOnDark'),
+  ],
+  'ilham-v4': [
+    toggle('wave', 'Wave Warp', 'The letters bend in a soft travelling wave.', 'ilhamV4.wave.enabled'),
+    toggle('fractal', 'Fractal Warp', 'A liquid wobble on the text (or the whole video).', 'ilhamV4.fractal.enabled'),
+    toggle('osc', 'Oscillate', 'The lyrics bob once per beat and drift sideways.', 'ilhamV4.oscillate.enabled'),
+    toggle('flower', 'Flower', 'The purple flower breathing beside the lyrics.', 'ilhamV4.flower'),
+    amount('glow', 'Lyric glow', 'White glow on the first row, purple on the gradient row.', 'ilhamV4.glow', 72),
+    amount('bokeh', 'Light specks', 'Faint bokeh specks drifting over the background.', 'ilhamV4.bokeh', 40),
   ],
   'rincvz-v1': [
     toggle('flip', 'Colour cut on every syllable', 'Navy and blue-grey swap on every word and syllable.', 'rincvzV1.flip'),

@@ -388,6 +388,40 @@ const VIBEY1: Record<string, EffectSetting[]> = {
   watermark: [pct('vibeyV1.wmSize', 'Size', 40, 250)],
 };
 
+const ILHAM4: Record<string, EffectSetting[]> = {
+  wave: [
+    sl('ilhamV4.wave.magnitude', 'Magnitude', 0, 80, ' px', 0.5),
+    sl('ilhamV4.wave.spacing', 'Spacing', 20, 1200, ' px', 5),
+    sl('ilhamV4.wave.phase', 'Phase', -360, 360, '°'),
+    sl('ilhamV4.wave.phaseSpeed', 'Phase speed', -720, 720, '°/s', 5),
+    sl('ilhamV4.wave.direction', 'Direction', -180, 180, '°'),
+    sl('ilhamV4.wave.warpAngle', 'Warp angle', -180, 180, '°'),
+    pct('ilhamV4.wave.damping', 'Damping'),
+    pct('ilhamV4.wave.anchorX', 'Anchor X'),
+    pct('ilhamV4.wave.anchorY', 'Anchor Y'),
+    tg('ilhamV4.wave.screenSpace', 'Screen space'),
+  ],
+  fractal: [
+    seg('ilhamV4.fractal.target', 'Warp', [['text', 'Text only'], ['video', 'Whole video']]),
+    seg('ilhamV4.fractal.preset', 'Settings', [['setting1', 'Setting 1'], ['setting2', 'Setting 2'], ['custom', 'Custom']]),
+    when(sl('ilhamV4.fractal.magnitude', 'Magnitude', 0, 60, ' px', 0.5), is('ilhamV4.fractal.preset', 'custom')),
+    when(pct('ilhamV4.fractal.detail', 'Detail', 10, 400), is('ilhamV4.fractal.preset', 'custom')),
+    when(pct('ilhamV4.fractal.evolution', 'Evolution', 0, 300), is('ilhamV4.fractal.preset', 'custom')),
+    when(sl('ilhamV4.fractal.octaves', 'Complexity', 1, 8, '', 1), is('ilhamV4.fractal.preset', 'custom')),
+  ],
+  osc: [
+    tg('ilhamV4.oscillate.beatSync', 'Once per beat'),
+    sl('ilhamV4.oscillate.magnitude', 'Magnitude', 0, 120, ' px'),
+    sl('ilhamV4.oscillate.frequency', 'Frequency', 0.05, 8, ' Hz', 0.05, 2),
+    sl('ilhamV4.oscillate.direction', 'Direction', -180, 180, '°'),
+    sl('ilhamV4.oscillate.drift', 'Side drift', 0, 80, ' px'),
+    sl('ilhamV4.oscillate.rotation', 'Sway', 0, 15, '°', 0.1, 1),
+  ],
+  flower: [pct('ilhamV4.flowerSize', 'Size', 20, 250), pct('ilhamV4.flowerPulse', 'Breathing'), pct('ilhamV4.flowerSway', 'Drift & turn')],
+  glow: [pct('ilhamV4.glow', 'Amount'), pct('ilhamV4.glowSize', 'Size')],
+  bokeh: [pct('ilhamV4.bokeh', 'Amount')],
+};
+
 const RINCVZ1: Record<string, EffectSetting[]> = {
   line: [pct('rincvzV1.wLine', 'How often', 1, 100), pct('rincvzV1.smallSize', 'Size', 40, 250)],
   ghost: [pct('rincvzV1.wGhost', 'How often', 1, 100), pct('rincvzV1.ghostOpacity', 'Giant word opacity', 5, 100)],
@@ -591,6 +625,7 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'riri-v3': RIRI3,
   'vibey-v1': VIBEY1,
   'rincvz-v1': RINCVZ1,
+  'ilham-v4': ILHAM4,
   'ourplaylist-v1': OURPLAYLIST,
   'ourplaylist-v2': OURPLAYLIST2,
   'kenn-v1': KENN,

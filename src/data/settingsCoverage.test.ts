@@ -26,6 +26,7 @@ import { DEEP_GLOW_DEFAULTS } from '../utils/deepGlow';
 import { WORD_FINISHER_DEFAULTS } from '../utils/wordFinisher';
 import { RAINDROP_DEFAULTS } from '../utils/raindrops';
 import { TIKTOK_WM_DEFAULTS } from '../utils/tiktokWatermark';
+import { ILHAM_V4_DEFAULTS } from '../utils/ilhamV4Style';
 
 const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
 
@@ -44,6 +45,7 @@ const DEFAULTS: Record<string, object> = {
   riri3: RIRI3_DEFAULTS,
   vibeyV1: VIBEY_V1_DEFAULTS,
   rincvzV1: RINCVZ_V1_DEFAULTS,
+  ilhamV4: ILHAM_V4_DEFAULTS,
   riri: RIRI_DEFAULTS,
   thunder1: THUNDER1_DEFAULTS,
   thunder2: THUNDER2_DEFAULTS,
@@ -119,6 +121,7 @@ const INTERFACES: Record<string, [string, string]> = {
   riri3: ['src/utils/riri3Style.ts', 'Riri3Settings'],
   vibeyV1: ['src/utils/vibeyV1Style.ts', 'VibeyV1Settings'],
   rincvzV1: ['src/utils/rincvzV1Style.ts', 'RincvzV1Settings'],
+  ilhamV4: ['src/utils/ilhamV4Style.ts', 'IlhamV4Settings'],
   riri: ['src/types/studio.ts', 'RiriSettings'],
   thunder1: ['src/utils/thunder1Style.ts', 'Thunder1Settings'],
   thunder2: ['src/utils/thunder2Style.ts', 'Thunder2Settings'],

@@ -1,0 +1,551 @@
+/**
+ * "ilham v4" lyric style (flower edit), measured on the reference clip 1000033503 (1280x720, 30 fps,
+ * 19.8 s). Pure settings / layout / timing logic; drawing lives in ilhamV4Renderer.ts.
+ *
+ * What the reference shows (numbers at 720p):
+ *  - Lyrics on the LEFT in Mickten (Sronstudio, bundled for this style only), ~82 px (0.114 H),
+ *    left edge at 0.126 W. A phrase sits on two rows: row 1 white with a wide soft white glow; row 2
+ *    a vertical gradient (pink-magenta #F638FF at the top into violet #8F14FF at the bottom) with a
+ *    strong purple glow. Row 1 baseline 0.476 H, row gap 1.17 x the font size.
+ *  - Words land one at a time when sung: a row-1 word arrives lilac and turns white in ~0.18 s; a
+ *    row-2 word arrives deep and see-through and warms to the full gradient in ~0.3 s, its glow
+ *    growing for ~0.4 s.
+ *  - The block oscillates: up and down ~±16 px once per beat (0.67 s at the clip's tempo), sideways
+ *    ~±10 px at half that rate, and slowly grows (~+8 % over a phrase). The letters bend in a soft
+ *    travelling wave (Wave Warp) and wobble a little (Fractal Warp).
+ *  - A purple flower on the RIGHT (centre 0.718 W, 0.505 H, ~0.47 H tall) breathes ±9 % about every
+ *    2.2 s (4 beats), drifts ±8 px and turns a degree or two.
+ *  - Phrase change is a cut: the old phrase dims and greys for ~0.15 s, then the next one starts.
+ *  - Background: the user's video, fully desaturated and dark; faint bokeh specks drift.
+ *
+ * The three warp effects follow Alight Motion's controls:
+ *  - Wave Warp: Phase, Direction, Spacing, Magnitude, Warp Angle, Damping, Anchor, Screen Space
+ *    (+ a phase speed so the wave travels).
+ *  - Oscillate: Direction, Magnitude, Frequency (or once per beat), Phase, Wave shape, Rotation.
+ *  - Fractal Warp: two saved settings (Setting 1 "Silk", Setting 2 "Shimmer") or Custom, on the
+ *    text only or on the whole video.
+ *
+ * All settings live in ONE nested field, `style.ilhamV4` (Firestore 80-key cap). Everything is a
+ * function of the lyric clock, so preview and export draw the same frame.
+ */
+import type { LyricStyleConfig } from '../types/studio';
+
+export const ILHAM_V4_VERSION = 1;
+
+export type IlhamV4GradientRow = 'row2' | 'row3' | 'last' | 'all' | 'none';
+export type IlhamV4WaveShape = 'sine' | 'triangle' | 'square' | 'sawtooth';
+export type IlhamV4FractalTarget = 'text' | 'video';
+export type IlhamV4FractalPreset = 'setting1' | 'setting2' | 'custom';
+export type IlhamV4FlowerSide = 'right' | 'left';
+
+export interface IlhamV4Wave {
+  enabled: boolean;
+  /** degrees */
+  phase: number;
+  /** degrees per second the phase moves (0 = a still bend) */
+  phaseSpeed: number;
+  /** degrees: the way the wave travels across the layer (0 = left to right) */
+  direction: number;
+  /** px at 720p between two peaks */
+  spacing: number;
+  /** px at 720p pixels are pushed */
+  magnitude: number;
+  /** degrees, relative to the wave (90 = across it: the letters bend up and down) */
+  warpAngle: number;
+  /** 0 - 100: calm near the anchor, full strength far from it */
+  damping: number;
+  /** % of the text block (0 = left / top edge) */
+  anchorX: number;
+  anchorY: number;
+  /** the wave is fixed to the screen, so moving text slides through it */
+  screenSpace: boolean;
+}
+
+export interface IlhamV4Oscillate {
+  enabled: boolean;
+  /** degrees: 90 = up and down */
+  direction: number;
+  /** px at 720p */
+  magnitude: number;
+  /** cycles per second (used when beatSync is off or no beats are known) */
+  frequency: number;
+  /** one cycle per beat when the song's beats are known */
+  beatSync: boolean;
+  /** degrees */
+  phase: number;
+  shape: IlhamV4WaveShape;
+  /** px at 720p of the slower sideways drift (half rate, 90° off) */
+  drift: number;
+  /** degrees of sway */
+  rotation: number;
+  /** % the block grows over a phrase */
+  grow: number;
+}
+
+export interface IlhamV4Fractal {
+  enabled: boolean;
+  target: IlhamV4FractalTarget;
+  preset: IlhamV4FractalPreset;
+  /** px at 720p */
+  magnitude: number;
+  /** 10 - 400: noise scale (higher = finer) */
+  detail: number;
+  /** 0 - 300: how fast the field evolves */
+  evolution: number;
+  /** 1 - 8 */
+  octaves: number;
+  /** 0 - 360 degrees: the field drifts this way */
+  flow: number;
+}
+
+export interface IlhamV4Settings {
+  v: number;
+  textColor: string;
+  /** row-2 gradient, top -> bottom */
+  gradTop: string;
+  gradBottom: string;
+  /** glow colour of the gradient row and the tint a landing row-1 word arrives in */
+  accent: string;
+  gradientRow: IlhamV4GradientRow;
+  /** 0 - 100 */
+  glow: number;
+  /** 0 - 100 */
+  glowSize: number;
+  /** % of the reference size */
+  size: number;
+  /** % of the width: the block's left edge */
+  textX: number;
+  /** % of the height: the block's centre */
+  textY: number;
+  /** % of the width a row may use */
+  maxWidth: number;
+  /** s a row-1 word takes to turn white */
+  whiteSec: number;
+  /** s a row-2 word takes to warm up */
+  warmSec: number;
+  /** s the old phrase takes to dim before the cut (0 = hard cut) */
+  fadeOut: number;
+  wave: IlhamV4Wave;
+  oscillate: IlhamV4Oscillate;
+  fractal: IlhamV4Fractal;
+  flower: boolean;
+  flowerSide: IlhamV4FlowerSide;
+  /** % of the reference size */
+  flowerSize: number;
+  /** % of the width / height of the flower's centre (side mirrors X) */
+  flowerX: number;
+  flowerY: number;
+  /** 0 - 100: breathing */
+  flowerPulse: number;
+  /** 0 - 100: drift and turn */
+  flowerSway: number;
+  /** degrees of hue shift (0 = the reference purple) */
+  flowerHue: number;
+  /** 0 - 100: purple bloom round the flower */
+  flowerGlow: number;
+  /** 0 - 100 */
+  bgDim: number;
+  /** 0 - 100 */
+  bgDesat: number;
+  /** 0 - 100: drifting light specks */
+  bokeh: number;
+}
+
+/** Fractal Warp's two saved settings. */
+export const ILHAM_V4_FRACTAL_PRESETS: Record<Exclude<IlhamV4FractalPreset, 'custom'>, { label: string; hint: string; values: Pick<IlhamV4Fractal, 'magnitude' | 'detail' | 'evolution' | 'octaves' | 'flow'> }> = {
+  setting1: { label: 'Setting 1: Silk', hint: 'Slow liquid bends, like the reference', values: { magnitude: 7, detail: 90, evolution: 55, octaves: 3, flow: 20 } },
+  setting2: { label: 'Setting 2: Shimmer', hint: 'Fine fast heat-haze ripple', values: { magnitude: 4, detail: 280, evolution: 160, octaves: 6, flow: 270 } },
+};
+
+export const ILHAM_V4_DEFAULTS: IlhamV4Settings = {
+  v: ILHAM_V4_VERSION,
+  textColor: '#FFFFFF',
+  gradTop: '#F638FF',
+  gradBottom: '#8F14FF',
+  accent: '#C21BFF',
+  gradientRow: 'row2',
+  glow: 72,
+  glowSize: 55,
+  size: 100,
+  textX: 12.6,
+  textY: 49.5,
+  maxWidth: 47,
+  whiteSec: 0.18,
+  warmSec: 0.3,
+  fadeOut: 0.15,
+  wave: {
+    enabled: true,
+    phase: 0,
+    phaseSpeed: 160,
+    direction: 0,
+    spacing: 230,
+    magnitude: 4,
+    warpAngle: 90,
+    damping: 0,
+    anchorX: 0,
+    anchorY: 50,
+    screenSpace: false,
+  },
+  oscillate: {
+    enabled: true,
+    direction: 90,
+    magnitude: 16,
+    frequency: 1.5,
+    beatSync: true,
+    phase: 0,
+    shape: 'sine',
+    drift: 10,
+    rotation: 0.6,
+    grow: 8,
+  },
+  fractal: { enabled: true, target: 'text', preset: 'setting1', ...ILHAM_V4_FRACTAL_PRESETS.setting1.values },
+  flower: true,
+  flowerSide: 'right',
+  flowerSize: 100,
+  flowerX: 71.8,
+  flowerY: 50.5,
+  flowerPulse: 50,
+  flowerSway: 50,
+  flowerHue: 0,
+  flowerGlow: 35,
+  bgDim: 72,
+  bgDesat: 100,
+  bokeh: 40,
+};
+
+/** Number ranges (min, max) every saved value is clamped to. */
+export const ILHAM_V4_SPEC = {
+  glow: [0, 100],
+  glowSize: [0, 100],
+  size: [40, 220],
+  textX: [0, 80],
+  textY: [10, 90],
+  maxWidth: [20, 95],
+  whiteSec: [0, 1],
+  warmSec: [0, 1.5],
+  fadeOut: [0, 0.8],
+  flowerSize: [20, 250],
+  flowerX: [10, 95],
+  flowerY: [10, 90],
+  flowerPulse: [0, 100],
+  flowerSway: [0, 100],
+  flowerHue: [-180, 180],
+  flowerGlow: [0, 100],
+  bgDim: [0, 100],
+  bgDesat: [0, 100],
+  bokeh: [0, 100],
+} as const;
+
+export const ILHAM_V4_WAVE_SPEC = {
+  phase: [-360, 360],
+  phaseSpeed: [-720, 720],
+  direction: [-180, 180],
+  spacing: [20, 1200],
+  magnitude: [0, 80],
+  warpAngle: [-180, 180],
+  damping: [0, 100],
+  anchorX: [0, 100],
+  anchorY: [0, 100],
+} as const;
+
+export const ILHAM_V4_OSC_SPEC = {
+  direction: [-180, 180],
+  magnitude: [0, 120],
+  frequency: [0.05, 8],
+  phase: [-360, 360],
+  drift: [0, 80],
+  rotation: [0, 15],
+  grow: [0, 40],
+} as const;
+
+export const ILHAM_V4_FRACTAL_SPEC = {
+  magnitude: [0, 60],
+  detail: [10, 400],
+  evolution: [0, 300],
+  octaves: [1, 8],
+  flow: [0, 360],
+} as const;
+
+const HEX6 = /^#[0-9a-fA-F]{6}$/;
+const num = (v: unknown, lo: number, hi: number, d: number) => {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : d;
+  return Math.max(lo, Math.min(hi, n));
+};
+const hex = (v: unknown, d: string) => (typeof v === 'string' && HEX6.test(v.trim()) ? v.trim().toUpperCase() : d);
+const pick = <T extends string>(v: unknown, list: readonly T[], d: T): T => (list.includes(v as T) ? (v as T) : d);
+const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+
+function clampGroup<T extends Record<string, unknown>>(raw: unknown, d: T, spec: Record<string, readonly [number, number]>): T {
+  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const out: Record<string, unknown> = { ...d };
+  for (const [k, def] of Object.entries(d)) {
+    if (k in spec) out[k] = num(r[k], spec[k][0], spec[k][1], def as number);
+    else if (typeof def === 'boolean') out[k] = bool(r[k], def);
+  }
+  return out as T;
+}
+
+/** The style's settings with every missing / broken value replaced by its default. */
+export function ilhamV4Settings(style: Pick<LyricStyleConfig, 'ilhamV4'> | null | undefined): IlhamV4Settings {
+  const r = (style?.ilhamV4 ?? {}) as Partial<IlhamV4Settings> & Record<string, unknown>;
+  const d = ILHAM_V4_DEFAULTS;
+  const top: Record<string, unknown> = {};
+  for (const [k, [lo, hi]] of Object.entries(ILHAM_V4_SPEC)) top[k] = num(r[k], lo, hi, d[k as keyof typeof ILHAM_V4_SPEC] as number);
+  const wave = clampGroup(r.wave, d.wave as unknown as Record<string, unknown>, ILHAM_V4_WAVE_SPEC) as unknown as IlhamV4Wave;
+  const osc = clampGroup(r.oscillate, d.oscillate as unknown as Record<string, unknown>, ILHAM_V4_OSC_SPEC) as unknown as IlhamV4Oscillate;
+  osc.shape = pick((r.oscillate as Partial<IlhamV4Oscillate> | undefined)?.shape, ['sine', 'triangle', 'square', 'sawtooth'] as const, d.oscillate.shape);
+  const frRaw = (r.fractal ?? {}) as Partial<IlhamV4Fractal>;
+  const preset = pick(frRaw.preset, ['setting1', 'setting2', 'custom'] as const, d.fractal.preset);
+  const frBase = preset === 'custom' ? d.fractal : { ...d.fractal, ...ILHAM_V4_FRACTAL_PRESETS[preset].values };
+  // a named setting fills any value the save lacks; values the save has are kept (the panel writes
+  // the preset's values when one is picked)
+  const fractal = clampGroup(frRaw, frBase as unknown as Record<string, unknown>, ILHAM_V4_FRACTAL_SPEC) as unknown as IlhamV4Fractal;
+  fractal.octaves = Math.round(fractal.octaves);
+  fractal.preset = preset;
+  fractal.target = pick(frRaw.target, ['text', 'video'] as const, d.fractal.target);
+  return {
+    ...(top as Pick<IlhamV4Settings, keyof typeof ILHAM_V4_SPEC>),
+    v: ILHAM_V4_VERSION,
+    textColor: hex(r.textColor, d.textColor),
+    gradTop: hex(r.gradTop, d.gradTop),
+    gradBottom: hex(r.gradBottom, d.gradBottom),
+    accent: hex(r.accent, d.accent),
+    gradientRow: pick(r.gradientRow, ['row2', 'row3', 'last', 'all', 'none'] as const, d.gradientRow),
+    wave,
+    oscillate: osc,
+    fractal,
+    flower: bool(r.flower, d.flower),
+    flowerSide: pick(r.flowerSide, ['right', 'left'] as const, d.flowerSide),
+  } as IlhamV4Settings;
+}
+
+/** The settings as the reference clip has them. */
+export function ilhamV4ResetToReference(): IlhamV4Settings {
+  return JSON.parse(JSON.stringify(ILHAM_V4_DEFAULTS)) as IlhamV4Settings;
+}
+
+/** Colour presets (gradient top, gradient bottom, glow). The first is the reference. */
+export const ILHAM_V4_PALETTES: ReadonlyArray<{ id: string; label: string; gradTop: string; gradBottom: string; accent: string; flowerHue: number }> = [
+  { id: 'violet', label: 'Violet (reference)', gradTop: '#F638FF', gradBottom: '#8F14FF', accent: '#C21BFF', flowerHue: 0 },
+  { id: 'rose', label: 'Rose', gradTop: '#FF6FB5', gradBottom: '#E0287A', accent: '#FF2E8F', flowerHue: 50 },
+  { id: 'ice', label: 'Ice blue', gradTop: '#8FE3FF', gradBottom: '#3D7BFF', accent: '#2F8CFF', flowerHue: -60 },
+  { id: 'ember', label: 'Ember', gradTop: '#FFD15C', gradBottom: '#FF5A2B', accent: '#FF6A1F', flowerHue: 110 },
+  { id: 'mint', label: 'Mint', gradTop: '#9CFFD9', gradBottom: '#22C38A', accent: '#1FD796', flowerHue: -150 },
+  { id: 'crimson', label: 'Crimson', gradTop: '#FF6B6B', gradBottom: '#B0102E', accent: '#E3122F', flowerHue: 75 },
+];
+
+// ---- layout ------------------------------------------------------------------------------------
+
+/** Reference geometry, as fractions of the frame height (16:9). */
+export const V4_FONT_H = 0.114;
+export const V4_ROW1_BASELINE = 0.476;
+export const V4_ROW_GAP = 1.17;
+export const V4_FLOWER_H = 0.47;
+
+/**
+ * Split a phrase's words into rows the way the reference does: a line break the user typed
+ * ("\n" or " / ") always wins; otherwise as few rows as fit `maxW`, balanced in width, a break after
+ * a hyphenated word ("tho-") preferred, and the first row never much shorter than the next.
+ */
+export function ilhamV4Rows(widths: number[], maxW: number, hyphenAfter: boolean[] = [], forced: number[] = [], spaceW = 0): number[][] {
+  const n = widths.length;
+  if (n === 0) return [];
+  // user breaks split the phrase into segments, each laid out on its own
+  const cuts = [...new Set(forced.filter((i) => i > 0 && i < n))].sort((a, b) => a - b);
+  if (cuts.length) {
+    const out: number[][] = [];
+    let s = 0;
+    for (const c of [...cuts, n]) {
+      const seg = ilhamV4Rows(widths.slice(s, c), maxW, hyphenAfter.slice(s, c), [], spaceW);
+      for (const row of seg) out.push(row.map((i) => i + s));
+      s = c;
+    }
+    return out;
+  }
+  const sp = spaceW;
+  const rowW = (a: number, b: number) => {
+    let w = 0;
+    for (let i = a; i < b; i++) w += widths[i] + (i > a ? sp : 0);
+    return w;
+  };
+  const fullW = rowW(0, n);
+  if (n === 1) return [[0]];
+  let rows = Math.max(2, Math.ceil(fullW / Math.max(1, maxW)));
+  // a short phrase that fits on one row still goes on two rows when it has 2+ words (the reference
+  // never shows a finished multi-word phrase on one row), unless it is very short
+  if (fullW < maxW * 0.2) rows = 1;
+  rows = Math.min(rows, n);
+  if (rows === 1) return [Array.from({ length: n }, (_, i) => i)];
+  // dynamic programming over break positions: minimise width spread + penalties
+  type Best = { cost: number; breaks: number[] };
+  const memo = new Map<string, Best>();
+  const solve = (start: number, left: number): Best => {
+    const key = `${start}:${left}`;
+    const hit = memo.get(key);
+    if (hit) return hit;
+    let best: Best = { cost: Infinity, breaks: [] };
+    if (left === 1) {
+      const w = rowW(start, n);
+      best = { cost: w > maxW ? (w - maxW) * 4 : 0, breaks: [] };
+    } else {
+      for (let b = start + 1; b <= n - (left - 1); b++) {
+        const w = rowW(start, b);
+        const rest = solve(b, left - 1);
+        const next = rowW(b, rest.breaks[0] ?? n);
+        let c = rest.cost + Math.abs(w - next) + (w > maxW ? (w - maxW) * 4 : 0);
+        if (hyphenAfter[b - 1]) c -= Math.max(w, next) * 0.45;
+        if (w < next * 0.55) c += (next - w) * 0.3;
+        if (c < best.cost) best = { cost: c, breaks: [b, ...rest.breaks] };
+      }
+    }
+    memo.set(key, best);
+    return best;
+  };
+  const { breaks } = solve(0, rows);
+  const out: number[][] = [];
+  let s = 0;
+  for (const b of [...breaks, n]) {
+    out.push(Array.from({ length: b - s }, (_, i) => s + i));
+    s = b;
+  }
+  return out;
+}
+
+/** Which rows (0-based) get the gradient. */
+export function ilhamV4GradientRows(mode: IlhamV4GradientRow, rowCount: number): boolean[] {
+  return Array.from({ length: rowCount }, (_, i) => {
+    if (mode === 'none') return false;
+    if (mode === 'all') return true;
+    if (mode === 'row2') return i === 1;
+    if (mode === 'row3') return i === 2;
+    return rowCount > 1 && i === rowCount - 1;
+  });
+}
+
+// ---- timing ------------------------------------------------------------------------------------
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+export const smooth = (v: number) => {
+  const x = clamp01(v);
+  return x * x * (3 - 2 * x);
+};
+export const easeOut = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
+
+/** A white-row word `age` s after it was sung: its colour mix (0 = accent tint, 1 = white) and alpha. */
+export function ilhamV4WhiteLand(age: number, whiteSec: number): { white: number; alpha: number } {
+  if (age < 0) return { white: 0, alpha: 0 };
+  return { white: whiteSec <= 0 ? 1 : smooth(age / whiteSec), alpha: 0.55 + 0.45 * smooth(age / 0.07) };
+}
+
+/** A gradient-row word `age` s after it was sung: brightness, alpha and glow, each 0 - 1. */
+export function ilhamV4WarmLand(age: number, warmSec: number): { light: number; alpha: number; glow: number } {
+  if (age < 0) return { light: 0, alpha: 0, glow: 0 };
+  const k = warmSec <= 0 ? 1 : easeOut(age / warmSec);
+  return { light: 0.35 + 0.65 * k, alpha: 0.45 + 0.55 * k, glow: warmSec <= 0 ? 1 : smooth(age / (warmSec * 1.35)) };
+}
+
+/** A waveform of `shape` at phase `p` (cycles), in -1 .. 1. */
+export function oscWave(shape: IlhamV4WaveShape, p: number): number {
+  const f = p - Math.floor(p);
+  switch (shape) {
+    case 'triangle':
+      return 1 - 4 * Math.abs(f - 0.5);
+    case 'square':
+      // softened edges so it never pops
+      return Math.tanh(Math.sin(2 * Math.PI * p) * 6);
+    case 'sawtooth':
+      return 2 * f - 1;
+    default:
+      return Math.sin(2 * Math.PI * p);
+  }
+}
+
+/** Beat phase (in beats, continuous) at time `t` from beat times; null without at least 2 beats. */
+export function beatPosition(t: number, beats: readonly number[] | null | undefined): number | null {
+  if (!beats || beats.length < 2) return null;
+  if (t <= beats[0]) return (t - beats[0]) / Math.max(0.2, beats[1] - beats[0]);
+  let lo = 0;
+  let hi = beats.length - 1;
+  if (t >= beats[hi]) return hi + (t - beats[hi]) / Math.max(0.2, beats[hi] - beats[hi - 1]);
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (beats[m] <= t) lo = m;
+    else hi = m;
+  }
+  return lo + (t - beats[lo]) / Math.max(0.05, beats[hi] - beats[lo]);
+}
+
+export interface IlhamV4BlockPose {
+  /** px offset at the frame's scale */
+  dx: number;
+  dy: number;
+  /** radians */
+  rot: number;
+  scale: number;
+}
+
+/**
+ * The text block's oscillation at time `t` (`phraseAge` s into the phrase). `unit` = frame height
+ * / 720, so the reference's pixel values hold at any size.
+ */
+export function ilhamV4BlockPose(s: IlhamV4Oscillate, t: number, phraseAge: number, unit: number, beats?: readonly number[] | null): IlhamV4BlockPose {
+  const grow = 1 + (s.grow / 100) * easeOut(Math.max(0, phraseAge) / 1.6) - (s.grow / 100) * 0.5;
+  if (!s.enabled) return { dx: 0, dy: 0, rot: 0, scale: grow };
+  const bp = s.beatSync ? beatPosition(t, beats) : null;
+  const cyc = bp !== null ? bp : t * s.frequency;
+  const ph = s.phase / 360;
+  const main = oscWave(s.shape, cyc + ph);
+  const side = Math.sin(2 * Math.PI * (cyc * 0.5 + ph + 0.25));
+  const a = (s.direction * Math.PI) / 180;
+  const mag = s.magnitude * unit;
+  const drift = s.drift * unit;
+  // main axis along `direction` (90 = down), drift across it
+  const dx = Math.cos(a) * mag * main + Math.cos(a - Math.PI / 2) * drift * side;
+  const dy = Math.sin(a) * mag * main + Math.sin(a - Math.PI / 2) * drift * side;
+  const rot = ((s.rotation * Math.PI) / 180) * Math.sin(2 * Math.PI * (cyc * 0.5 + ph));
+  return { dx, dy, rot, scale: grow };
+}
+
+/** Wave Warp displacement (px) at a layer point, as Alight Motion computes it. */
+export function waveWarpOffset(
+  w: IlhamV4Wave,
+  x: number,
+  y: number,
+  t: number,
+  unit: number,
+  anchor: { x: number; y: number },
+  span: number
+): { dx: number; dy: number } {
+  if (!w.enabled || w.magnitude <= 0) return { dx: 0, dy: 0 };
+  const dir = (w.direction * Math.PI) / 180;
+  const along = (x - anchor.x) * Math.cos(dir) + (y - anchor.y) * Math.sin(dir);
+  const phase = ((w.phase + w.phaseSpeed * t) * Math.PI) / 180;
+  const k = (2 * Math.PI) / Math.max(1, w.spacing * unit);
+  let amt = Math.sin(along * k - phase) * w.magnitude * unit;
+  if (w.damping > 0) {
+    const d = Math.hypot(x - anchor.x, y - anchor.y) / Math.max(1, span);
+    amt *= 1 - (w.damping / 100) * (1 - Math.min(1, d));
+  }
+  const pa = dir + (w.warpAngle * Math.PI) / 180;
+  return { dx: Math.cos(pa) * amt, dy: Math.sin(pa) * amt };
+}
+
+/** Flower breathing / drift / turn at time `t`. */
+export function ilhamV4FlowerPose(s: Pick<IlhamV4Settings, 'flowerPulse' | 'flowerSway'>, t: number, unit: number, beats?: readonly number[] | null): { scale: number; dx: number; dy: number; rot: number } {
+  const bp = beatPosition(t, beats);
+  const cyc = bp !== null ? bp / 4 : t / 2.2;
+  const pulse = (s.flowerPulse / 50) * 0.085;
+  const sway = s.flowerSway / 50;
+  return {
+    scale: 1 + pulse * Math.sin(2 * Math.PI * cyc - Math.PI / 2) * 0.5 + pulse * 0.5 * Math.sin(2 * Math.PI * cyc),
+    dx: sway * 8 * unit * Math.sin(2 * Math.PI * (t / 4.7) + 0.6),
+    dy: sway * 9 * unit * Math.sin(2 * Math.PI * (t / 3.3) + 1.9),
+    rot: sway * ((1.6 * Math.PI) / 180) * Math.sin(2 * Math.PI * (t / 5.9)),
+  };
+}
+
+export const ILHAM_V4_FONT_STACK = '"Mickten", "Berkshire Swash", Georgia, cursive';
+/** Fonts the preview / export must load before drawing. */
+export function ilhamV4FontLoads(style: Pick<LyricStyleConfig, 'animationStyle'> | null | undefined): string[] {
+  return style?.animationStyle === 'ilham-v4' ? ['400 82px "Mickten"'] : [];
+}

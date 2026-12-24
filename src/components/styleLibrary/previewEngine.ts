@@ -72,6 +72,8 @@ const FONT_LOADS = [
   ...VIBEY_V1_FONT_LOADS,
   // rincvz v1 (Onest lines, League Gothic giant words)
   ...RINCVZ_V1_FONT_LOADS,
+  // ilham v4 (Mickten)
+  '400 82px "Mickten"',
 ];
 
 export function loadLibraryMedia(): Promise<LibraryMedia> {

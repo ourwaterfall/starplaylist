@@ -11,6 +11,7 @@ import type { Riri3Settings } from '../utils/riri3Style';
 import type { Thunder1Settings } from '../utils/thunder1Style';
 import type { VibeyV1Settings } from '../utils/vibeyV1Style';
 import type { RincvzV1Settings } from '../utils/rincvzV1Style';
+import type { IlhamV4Settings } from '../utils/ilhamV4Style';
 export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
@@ -56,6 +57,7 @@ export type LyricAnimationStyle =
   | 'ilham-v1-glow'
   /** removed style: old projects draw as ilham v1 glow */
   | 'ilham-v2'
+  | 'ilham-v4'
   | 'riri-v1'
   | 'riri-v2'
   | 'riri-v3'
@@ -539,6 +541,8 @@ export interface LyricStyleConfig {
   vibeyV1?: Partial<VibeyV1Settings>;
   /** rincvz v1 settings (nested in ONE field for the Firestore 80-key cap; see rincvzV1Style.ts). */
   rincvzV1?: Partial<RincvzV1Settings>;
+  /** ilham v4 (flower edit) settings, nested in ONE field (see ilhamV4Style.ts). */
+  ilhamV4?: Partial<IlhamV4Settings>;
   /** Word finisher (nested in one field, see WordFinisherSettings). Missing = off. */
   finisher?: Partial<WordFinisherSettings>;
   /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */
