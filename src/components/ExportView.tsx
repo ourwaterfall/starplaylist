@@ -530,7 +530,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
                   </button>
                 </div>
                 <p className="text-[11px] text-[var(--text-muted)] leading-relaxed -mt-2">
-                  <b className="text-[var(--text-secondary)]">Export now</b> renders next; <b className="text-[var(--text-secondary)]">Add to queue</b> lines it up behind the others. Each job keeps the lyrics, timing, style and audio exactly as they are when you tap, so you can keep editing. Keep Cadence open for fastest exports; unfinished exports resume when you come back.
+                  <b className="text-[var(--text-secondary)]">Export now</b> renders next; <b className="text-[var(--text-secondary)]">Add to queue</b> lines it up behind the others. Each job keeps the lyrics, timing, style and audio exactly as they are when you tap, so you can keep editing. Keep ourstarplaylist open for fastest exports; unfinished exports resume when you come back.
                 </p>
 
                 {variantsOpen && (

@@ -4639,7 +4639,7 @@ export default function App() {
           <div className="relative ui-fade flex flex-col items-center gap-3 text-center">
             {/* the brand star traced in electric blue, and the name drawn in blueprint lines */}
             <IceElectricStar className="w-44 h-44" />
-            <IceTechText text="Cadence" fontSize={64} align="center" className="w-[260px] h-[84px]" />
+            <IceTechText text="ourstarplaylist" fontSize={32} align="center" className="w-[260px] h-[84px]" />
             <p className="text-sm font-medium text-[var(--text-secondary)] inline-flex items-center gap-2">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" aria-hidden="true" />
               Checking your account…
@@ -4658,7 +4658,7 @@ export default function App() {
                 </div>
               </div>
               {/* the name in blueprint lines: touch a letter and its guides light up */}
-              <IceTechText text="Cadence" fontSize={58} align="left" className="ice-tech-hero relative" />
+              <IceTechText text="ourstarplaylist" fontSize={36} align="left" className="ice-tech-hero relative" />
               <span className="ui-eyebrow relative inline-flex items-center gap-2 mt-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_10px_var(--accent)]" aria-hidden="true" />
                 Lyric video studio
@@ -4825,10 +4825,10 @@ export default function App() {
                 goToSection('studio');
               }}
               className="inline-flex items-center gap-2.5 text-[17px] font-bold tracking-[-0.02em] text-[var(--text-primary)] whitespace-nowrap shrink-0 rounded-lg"
-              aria-label="Cadence"
+              aria-label="ourstarplaylist"
             >
               <BrandMark />
-              <span className="app-wordmark hidden min-[400px]:inline lg:text-[1.5rem]">Cadence</span>
+              <span className="app-wordmark hidden min-[400px]:inline lg:text-[1.5rem]">ourstarplaylist</span>
             </a>
 
             <PillNav

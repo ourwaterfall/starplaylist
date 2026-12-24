@@ -360,7 +360,7 @@ export const IntroSettingCard: React.FC = () => {
       <div className="min-w-0">
         <h2 id="intro-setting-title" className="ui-section-title">Opening intro</h2>
         <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed max-w-[60ch]">
-          The Cadence intro that plays when the app opens. Tap it to skip. With reduced motion on your device it only fades. Kept on
+          The ourstarplaylist intro that plays when the app opens. Tap it to skip. With reduced motion on your device it only fades. Kept on
           this device.
         </p>
       </div>

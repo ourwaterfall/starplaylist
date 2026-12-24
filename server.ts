@@ -4021,7 +4021,7 @@ async function start() {
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Cadence server listening on http://localhost:${PORT}`);
+    console.log(`ourstarplaylist server listening on http://localhost:${PORT}`);
   });
   // Keep sockets open longer than reverse proxies (Cloud Run / Envoy) to avoid 5s ECONNRESET races
   server.keepAliveTimeout = 65_000;

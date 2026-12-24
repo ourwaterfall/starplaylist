@@ -1,7 +1,7 @@
 /**
  * Mounted once at the app root: the export queue drawer, the "video ready" toasts and the thin
  * progress line at the top of the screen. It also starts the queue, so unfinished exports resume
- * as soon as Cadence opens.
+ * as soon as ourstarplaylist opens.
  */
 import React, { useEffect, useMemo, useRef } from 'react';
 import { AlertCircle, Bell, CheckCircle2, Download, Info, ListVideo, Share2, X } from 'lucide-react';
@@ -159,12 +159,12 @@ export const ExportQueueHost: React.FC = () => {
             <div className="flex-1 min-h-0 overflow-y-auto studio-scroll px-4 py-3 space-y-4">
               {!ui.isRunnerTab && (
                 <div className="p-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] text-[var(--text-secondary)]">
-                  Cadence is open in another tab, and that tab is doing the rendering. Progress shows here too.
+                  ourstarplaylist is open in another tab, and that tab is doing the rendering. Progress shows here too.
                 </div>
               )}
               {ui.memoryOnly && (
                 <div className="p-2.5 rounded-md border border-[var(--danger)]/40 bg-[var(--danger)]/10 text-[11px] text-[var(--danger)]">
-                  This browser is not letting Cadence save the queue (private mode?), so it is lost if the page closes.
+                  This browser is not letting ourstarplaylist save the queue (private mode?), so it is lost if the page closes.
                 </div>
               )}
 
@@ -196,11 +196,11 @@ export const ExportQueueHost: React.FC = () => {
               )}
 
               <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 divide-y divide-[var(--border-subtle)]">
-                <Toggle id="eq-autodl" label="Download each video when it's ready" hint="Saved to your Downloads while Cadence is on screen; otherwise as soon as you come back." checked={ui.settings.autoDownload} onChange={(v) => q.updateSettings({ autoDownload: v })} />
+                <Toggle id="eq-autodl" label="Download each video when it's ready" hint="Saved to your Downloads while ourstarplaylist is on screen; otherwise as soon as you come back." checked={ui.settings.autoDownload} onChange={(v) => q.updateSettings({ autoDownload: v })} />
                 <Toggle id="eq-awake" label="Keep the screen on while exporting" hint="A sleeping screen pauses the render." checked={ui.settings.keepAwake} onChange={(v) => q.updateSettings({ keepAwake: v })} />
                 <div className="py-1.5">
                   {ui.permission === 'granted' ? (
-                    <Toggle id="eq-notify" label="Notify me when a video is ready" hint="Shown when Cadence is in the background." checked={ui.settings.notify} onChange={(v) => q.updateSettings({ notify: v })} />
+                    <Toggle id="eq-notify" label="Notify me when a video is ready" hint="Shown when ourstarplaylist is in the background." checked={ui.settings.notify} onChange={(v) => q.updateSettings({ notify: v })} />
                   ) : ui.permission === 'denied' ? (
                     <p className="text-[11px] text-[var(--text-muted)]">Notifications are blocked for this site. Allow them in the browser's site settings to get a "video ready" alert.</p>
                   ) : ui.permission === 'unsupported' ? (
@@ -214,7 +214,7 @@ export const ExportQueueHost: React.FC = () => {
               </div>
 
               <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
-                Exports keep going while you edit, switch projects or leave the Export screen. Keep Cadence open for the fastest exports; if you close it or the phone puts the tab to sleep, the browser pauses the work, and unfinished exports resume (from the start of that video) when you come back. Finished videos stay here until you remove them.
+                Exports keep going while you edit, switch projects or leave the Export screen. Keep ourstarplaylist open for the fastest exports; if you close it or the phone puts the tab to sleep, the browser pauses the work, and unfinished exports resume (from the start of that video) when you come back. Finished videos stay here until you remove them.
               </p>
             </div>
 

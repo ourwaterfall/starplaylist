@@ -1008,7 +1008,7 @@ async function exportRealtime(opts: VideoExportOptions, startMs: number): Promis
   const audioCtx = new AudioCtx();
   if (audioCtx.state === 'suspended') await withTimeout(audioCtx.resume(), 1500, 'audio').catch(() => undefined);
   // Android Chrome keeps a new AudioContext paused until the page has had a tap (e.g. a queued
-  // export resumed right after Cadence reopened). Its clock then never moves and the recording
+  // export resumed right after ourstarplaylist reopened). Its clock then never moves and the recording
   // used to wait forever: wait for the next tap instead, and give up with a clear message.
   if ((audioCtx.state as string) !== 'running' && opts.mediaBlob) {
     const resumed = await new Promise<boolean>((resolve) => {
@@ -1032,7 +1032,7 @@ async function exportRealtime(opts: VideoExportOptions, startMs: number): Promis
     }
     if (!resumed) {
       await audioCtx.close().catch(() => undefined);
-      throw new Error('The browser kept the sound paused (Cadence needs one tap on the screen first). Tap anywhere, then Retry.');
+      throw new Error('The browser kept the sound paused (ourstarplaylist needs one tap on the screen first). Tap anywhere, then Retry.');
     }
   }
   let decoded: AudioBuffer | null = null;
