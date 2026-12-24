@@ -38,7 +38,9 @@ licensed copy in the Style tab ("Upload font"); it is stored only in their brows
   and re-wrapped as WOFF2; the weight axis (400–900) is kept, glyphs and names otherwise unchanged.
   Canvas text can't pick an optical size, and at display sizes the auto optical size draws hairlines
   that vanish; the 11 pt cut has the stem / hairline contrast of the Vogue face in the sir.erok
-  reference (stem ~0.17 of the cap height, hairline ~0.03, flat unbracketed serifs).
+  reference (stem ~0.17 of the cap height, hairline ~0.03, flat unbracketed serifs). Vogue is ~10 %
+  narrower at the same cap height, so while it stands in for Vogue the renderer draws it at 0.9x width
+  and 50 heavier (sirErokV1Renderer.ts, SIR_STANDIN_*); picked as "Bodoni Moda" it draws as is.
 - Licence: SIL Open Font License 1.1, no Reserved Font Name (see `BodoniModa-OFL.txt`).
 - Source: https://github.com/google/fonts/tree/main/ofl/bodonimoda (upstream:
   https://github.com/indestructible-type/Bodoni)

@@ -15,6 +15,7 @@ import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { newCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import { withResolvedWatermark } from './watermarkCreator';
 import { isFontFamilyAvailable } from './fonts';
+
 import { capOf, hash3, measureAdvance, textSprite, type TextSprite } from './textSpriteCache';
 import {
   SIR_WM_FAMILY,
@@ -42,6 +43,10 @@ import {
   type SirPlan,
   type SirSeg,
 } from './sirErokV1Style';
+
+/** Bodoni Moda standing in for Vogue: width factor and extra weight (measured on the reference, see README-fonts). */
+const SIR_STANDIN_WIDTH = 0.9;
+const SIR_STANDIN_WEIGHT = 50;
 
 export interface SirErokV1FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -288,9 +293,13 @@ function drawSegment(c: Ctx, seg: SirSeg, t: number, W: number, H: number, unit:
   const { n, landed } = sirShownAt(seg, t);
   if (n <= 0) return;
   const fam = sirFontFamily(s.font);
-  // Vogue is a single-weight display face: drawn at its own weight once it is there (no faux bold);
-  // the Bodoni Moda stand-in takes the Weight setting
-  const wt = s.font === 'vogue' && isFontFamilyAvailable('Vogue') ? 400 : s.fontWeight;
+  // Vogue is a single-weight display face: drawn at its own weight once it is there (no faux bold).
+  // Until then Bodoni Moda stands in, set as Vogue's proportions: 10 % narrower (Vogue is ~0.9x its
+  // width at the same cap height) and 50 heavier, so the stems keep Vogue's ~0.17-cap weight.
+  const vogueOn = s.font === 'vogue' && isFontFamilyAvailable('Vogue');
+  const standIn = s.font === 'vogue' && !vogueOn;
+  const wt = vogueOn ? 400 : standIn ? Math.min(900, s.fontWeight + SIR_STANDIN_WEIGHT) : s.fontWeight;
+  const nar = standIn ? SIR_STANDIN_WIDTH : 1;
   const tr = s.tracking / 100;
   const capEm = capOf(fam, wt, 0.71);
   const lingering = t >= seg.until; // red word alone after its line
@@ -306,10 +315,15 @@ function drawSegment(c: Ctx, seg: SirSeg, t: number, W: number, H: number, unit:
   const deg = seg.effect === 'tilt' ? s.tiltDeg * seg.tiltSign : 0;
   const capScale = isRed ? s.redLineCap / Math.max(1, s.maxCap) : 1;
   const boxScale = deg ? 0.92 : 1;
-  let fit = sirFitLine(adv1, capEm, W, H, s, boxScale, capScale);
+  // fitted as the narrower face it is drawn as (the squeeze carries the stand-in's narrowing)
+  const fitAt = (a1: number) => {
+    const f = sirFitLine(a1 * nar, capEm, W, H, s, boxScale, capScale);
+    return nar === 1 ? f : { ...f, sx: f.sx * nar };
+  };
+  let fit = fitAt(adv1);
   if (s.refitSec > 0 && n > 1 && t - landed < s.refitSec) {
     const prevText = clean(sirText(seg, n - 1, s.textCase), style);
-    const pf = sirFitLine(measureAdvance(prevText, fam, wt, 1, tr), capEm, W, H, s, boxScale, capScale);
+    const pf = fitAt(measureAdvance(prevText, fam, wt, 1, tr));
     const u = (t - landed) / s.refitSec;
     const e = 1 - (1 - u) * (1 - u);
     fit = { ...fit, px: pf.px + (fit.px - pf.px) * e, sx: pf.sx + (fit.sx - pf.sx) * e };
