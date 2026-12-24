@@ -4,7 +4,7 @@ import type { User } from 'firebase/auth';
 import type { AspectRatio, LyricStyleConfig, ThemeId, UserPreferences } from '../types/studio';
 import { THEMES } from '../data/presets';
 import { SongProviderPicker } from './SongProviderPicker';
-import { IceButton, IceCard } from './ui/IceEffects';
+import { IceStarButton } from './ui/IceEffects';
 import { ApiKeysSection } from './ApiKeysSection';
 import { getAmbientPref, setAmbientPref } from '../utils/ambientField';
 import { resolveProviderPrefs, saveLocalProviderPrefs, type KeyStatus } from '../utils/providerClient';
@@ -20,17 +20,6 @@ interface SettingsViewProps {
   defaultSavedFlash: boolean;
   /** Called when API keys change, so the provider pickers update which models need a key. */
   onApiKeysChanged?: (k: KeyStatus) => void;
-}
-
-/** A short, readable ID from the account's uid ("CDN 4F2A 9C1E 07BD"). */
-export function creatorId(uid: string): string {
-  const hex = Array.from(uid || 'cadence')
-    .reduce((h, c) => (Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0), 2166136261)
-    .toString(16)
-    .toUpperCase()
-    .padStart(8, '0');
-  const tail = (uid || '').replace(/[^a-z0-9]/gi, '').slice(-4).toUpperCase().padStart(4, '0');
-  return `CDN ${hex.slice(0, 4)} ${hex.slice(4, 8)} ${tail}`;
 }
 
 const SHORTCUTS = [
@@ -238,28 +227,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <h2 className="ui-section-title">Google account & cloud sync</h2>
           <div className="ui-card !rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             {user ? (
-              <div className="w-full flex flex-col sm:flex-row items-center gap-5 sm:gap-8" data-testid="account-card">
-                {/* the account as a blue-steel card: tilt it, it catches the light */}
-                <IceCard
-                  name={user.displayName || 'Signed-in Creator'}
-                  role={user.email || 'Cadence creator'}
-                  badge="Google account"
-                  status="Synced"
-                  idLabel="Creator ID"
-                  idValue={creatorId(user.uid)}
-                  width={300}
-                  height={400}
-                />
-                <div className="flex flex-col items-center sm:items-start gap-3 text-center sm:text-left min-w-0">
-                  <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-[34ch]">
-                    Projects, presets, themes and settings sync to this account on every device.
-                  </p>
-                  <IceButton size="sm" tone="glass" onClick={onSignOut} className="!h-10 shrink-0">
-                    <LogOut className="w-3.5 h-3.5" />
-                    Sign out
-                  </IceButton>
+              <>
+                <div className="flex items-center gap-3.5 min-w-0">
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName || 'User'}
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 rounded-full object-cover ring-2 ring-[var(--border-strong)]"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-full bg-[linear-gradient(135deg,var(--accent-soft),color-mix(in_srgb,var(--accent)_30%,transparent))] ring-1 ring-[color-mix(in_srgb,var(--accent)_35%,transparent)] text-[var(--accent)] flex items-center justify-center text-base font-bold">
+                      {(user.displayName || user.email || 'U')[0].toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-semibold truncate">{user.displayName || 'Signed-in Creator'}</div>
+                    <div className="text-xs text-[var(--text-muted)] truncate">{user.email}</div>
+                  </div>
                 </div>
-              </div>
+                <IceStarButton tone="quiet" onClick={onSignOut} className="!h-10 !py-0 !px-4 shrink-0 text-[13px]">
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign out
+                </IceStarButton>
+              </>
             ) : (
               <>
                 <div>
@@ -268,9 +259,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     Keep your AI-transcribed lyrics, styling presets, themes, and preferences synced in the cloud.
                   </div>
                 </div>
-                <IceButton size="sm" onClick={onSignIn} className="!h-10 shrink-0 !font-semibold">
+                <IceStarButton onClick={onSignIn} className="!h-10 !py-0 !px-5 shrink-0 text-[13px] !font-semibold">
                   Continue with Google
-                </IceButton>
+                </IceStarButton>
               </>
             )}
           </div>

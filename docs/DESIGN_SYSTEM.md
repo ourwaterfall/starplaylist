@@ -122,11 +122,15 @@ Touch targets are 44 px on coarse pointers (buttons, icon buttons, fields, switc
 
 Sources in `src/components/reactbits/` (MIT, reactbits.dev; their CSS is imported once in
 `src/main.tsx`), wrapped in `src/components/ui/IceEffects.tsx`, which feeds them the theme's
-accent tokens and holds them still with reduced motion / data saver / a hidden tab:
+accent tokens and holds them still with reduced motion / data saver / a hidden tab. The WebGL
+ones (ElectricLogo uses `ogl`, LineSpiral, TechText) load as their own chunks.
 
-- `IceButton` (SpecularButton): blue glass body, lit ice edge that follows the pointer; on touch
-  screens the light circles on its own. Used for Continue with Google, Upload audio, Export now,
-  Sign out. Each one is its own small WebGL2 canvas, so keep it to the few key actions per screen.
-- `IceCard` (ReflectiveCard, icons swapped to lucide): blue-steel account card in Settings.
-- `IceTunnel` (LineSpiral, lazy chunk): line tunnel behind the sign-in and loading screens; tap
-  for a burst of light.
+- `IceStarButton` (StarBorder): a star of ice light laps the border; solid = two stars + sparkle
+  for primaries, quiet = one star. Continue with Google (sign-in + Settings), Upload audio,
+  Export now, Sign out.
+- `IceElectricStar` (ElectricLogo): the brand star traced in crackling electric blue
+  (`BRAND_STAR_SVG`), masked round so its haze never shows a square. Sign-in card mark and the
+  loading screen.
+- `IceTechText` (TechText): "Cadence" in the display font with dashed blueprint guides that light
+  up under a finger; assembles on arrival. Sign-in hero and loading screen.
+- `IceTunnel` (LineSpiral): blue line tunnel behind the sign-in and loading screens; tap for a burst.

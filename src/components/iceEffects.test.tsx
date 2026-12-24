@@ -1,24 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { IceButton, IceCard, IceTunnel } from './ui/IceEffects';
-import { creatorId } from './SettingsView';
+import { BRAND_STAR_SVG, IceElectricStar, IceStarButton, IceTechText, IceTunnel } from './ui/IceEffects';
 
-test('React Bits effects render in the app (blue glass button, steel card, tunnel holder)', () => {
-  const btn = renderToStaticMarkup(<IceButton ariaLabel="Go">Go</IceButton>);
-  assert.match(btn, /specular-button/);
-  assert.match(btn, /ice-button--solid/);
+const root = path.resolve(import.meta.dirname, '..', '..');
+
+test('React Bits effects render in the app, in the theme blue', () => {
+  const btn = renderToStaticMarkup(<IceStarButton ariaLabel="Go">Go</IceStarButton>);
+  assert.match(btn, /star-border/);
+  assert.match(btn, /ice-star-button--solid/);
   assert.match(btn, /aria-label="Go"/);
-  const card = renderToStaticMarkup(<IceCard name="Star" role="star@example.com" idValue="CDN 0000 0000 0000" />);
-  assert.match(card, /reflective-card/);
-  assert.match(card, />Star</);
-  assert.doesNotMatch(card, /#22c55e/, 'no green status dot: the dot is the theme blue');
+  assert.match(btn, /type="button"/);
+  assert.doesNotMatch(btn, /#0c0c0f|#fafafa/i, 'no stock grey surface: the body is the theme blue');
+  assert.match(renderToStaticMarkup(<IceElectricStar />), /ice-electric/);
+  const word = renderToStaticMarkup(<IceTechText text="Cadence" />);
+  assert.match(word, /aria-label="Cadence"/);
   assert.match(renderToStaticMarkup(<IceTunnel />), /ice-tunnel/);
 });
 
-test('creator ID: stable, short, readable', () => {
-  assert.equal(creatorId('abc123XYZ'), creatorId('abc123XYZ'));
-  assert.notEqual(creatorId('abc123XYZ'), creatorId('abc123XYQ'));
-  assert.match(creatorId('abc123XYZ'), /^CDN [0-9A-F]{4} [0-9A-F]{4} [0-9A-Z]{4}$/);
+test('electric star traces the brand star (a 10-point polygon), not the stock bolt', () => {
+  const svg = decodeURIComponent(BRAND_STAR_SVG.split(',')[1]);
+  const pts = /points="([^"]+)"/.exec(svg)?.[1].trim().split(' ') ?? [];
+  assert.equal(pts.length, 10);
+});
+
+test('the old effects are gone and every new one is wired in once', () => {
+  const dir = path.join(root, 'src', 'components', 'reactbits');
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.jsx')).sort(), ['ElectricLogo.jsx', 'LineSpiral.jsx', 'StarBorder.jsx', 'TechText.jsx']);
+  const main = fs.readFileSync(path.join(root, 'src', 'main.tsx'), 'utf8');
+  for (const n of ['ElectricLogo', 'LineSpiral', 'StarBorder', 'TechText']) assert.ok(main.includes(`reactbits/${n}.css`), n);
 });

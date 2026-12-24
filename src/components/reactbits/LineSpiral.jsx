@@ -936,4 +936,3 @@ const LineSpiral = ({
 };
 
 export default LineSpiral;
-
