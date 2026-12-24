@@ -18,6 +18,7 @@ import {
 import type { LyricProject, PublicSong } from '../types/studio';
 import { formatTimecode } from '../utils/lyrics';
 import { RecentHistorySection } from './RecentHistorySection';
+import { IceButton } from './ui/IceEffects';
 import { Crystal } from './ui';
 
 type UploadScope = 'all' | 'mine' | 'others';
@@ -165,14 +166,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 className="ui-field !h-10 !pl-8 !rounded-full w-full sm:w-56 text-[13px]"
               />
             </div>
-            <button
-              type="button"
-              onClick={onNewImport}
-              className="ui-btn ui-btn-primary ui-btn-pill !h-10 shrink-0"
-            >
+            <IceButton size="sm" onClick={onNewImport} className="!h-10 shrink-0 !font-semibold" testId="upload-audio">
               <Plus className="w-3.5 h-3.5" />
               Upload audio
-            </button>
+            </IceButton>
           </div>
         </div>
 

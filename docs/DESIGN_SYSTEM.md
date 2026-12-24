@@ -117,3 +117,16 @@ Touch targets are 44 px on coarse pointers (buttons, icon buttons, fields, switc
   glints flare on its tips one after another (`buildGemStar`, `starPose`, `starTips`).
 - Waveform: capsule bars at the full device pixel ratio (≤ 3), lightly smoothed, mirrored with a
   dim reflection, played part lit left → right in the ice gradient, a glowing playhead line.
+
+## React Bits effects in ice blue (Dec 2026)
+
+Sources in `src/components/reactbits/` (MIT, reactbits.dev; their CSS is imported once in
+`src/main.tsx`), wrapped in `src/components/ui/IceEffects.tsx`, which feeds them the theme's
+accent tokens and holds them still with reduced motion / data saver / a hidden tab:
+
+- `IceButton` (SpecularButton): blue glass body, lit ice edge that follows the pointer; on touch
+  screens the light circles on its own. Used for Continue with Google, Upload audio, Export now,
+  Sign out. Each one is its own small WebGL2 canvas, so keep it to the few key actions per screen.
+- `IceCard` (ReflectiveCard, icons swapped to lucide): blue-steel account card in Settings.
+- `IceTunnel` (LineSpiral, lazy chunk): line tunnel behind the sign-in and loading screens; tap
+  for a burst of light.

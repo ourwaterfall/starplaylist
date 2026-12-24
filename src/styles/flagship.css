@@ -356,3 +356,77 @@ input[type="range"]::-moz-range-thumb {
     transition: none !important;
   }
 }
+
+/* ---------- React Bits effects in ice blue (src/components/ui/IceEffects.tsx) -------------- */
+.ice-tunnel {
+  pointer-events: none;
+}
+.ice-tunnel-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: auto;
+  -webkit-mask-image: radial-gradient(120% 90% at 50% 45%, #000 35%, transparent 85%);
+  mask-image: radial-gradient(120% 90% at 50% 45%, #000 35%, transparent 85%);
+}
+.ice-tunnel-auth {
+  position: fixed;
+  opacity: 0.9;
+}
+@media (min-width: 1024px) {
+  .ice-tunnel-auth {
+    -webkit-mask-image: radial-gradient(70% 90% at 30% 45%, #000 30%, transparent 80%);
+    mask-image: radial-gradient(70% 90% at 30% 45%, #000 30%, transparent 80%);
+  }
+}
+/* the specular glass button as Cadence's primary: a blue glass body with an ice label */
+.specular-button.ice-button {
+  font-family: inherit;
+  font-weight: 600;
+  min-height: 44px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 10px 28px -14px color-mix(in srgb, var(--accent) 85%, transparent), 0 0 0 1px rgba(0, 0, 0, 0.4);
+}
+.specular-button.ice-button--solid {
+  background:
+    radial-gradient(130% 120% at 30% -20%, color-mix(in srgb, var(--accent-hover) 40%, transparent), transparent 55%),
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 34%, transparent), color-mix(in srgb, var(--accent-deep) 30%, transparent));
+}
+.specular-button.ice-button--solid:hover:not(:disabled) {
+  background:
+    radial-gradient(130% 120% at 30% -20%, color-mix(in srgb, var(--accent-hover) 52%, transparent), transparent 55%),
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 44%, transparent), color-mix(in srgb, var(--accent-deep) 36%, transparent));
+}
+.specular-button.ice-button .specular-button__label svg {
+  color: var(--accent-hover);
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 80%, transparent));
+}
+.specular-button.ice-button.specular-button--sm {
+  padding: 9px 18px;
+  font-size: 0.8125rem;
+}
+.ice-card {
+  flex-shrink: 0;
+}
+.ice-card .reflective-card__name {
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 400;
+}
+.ice-card .reflective-card__role {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ice-card .reflective-card__badge svg,
+.ice-card .reflective-card__tile svg {
+  color: var(--accent-hover);
+}
+.ice-card .reflective-card__value {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  letter-spacing: 0.08em;
+}
+@media (max-width: 380px) {
+  .ice-card {
+    width: 100% !important;
+  }
+}

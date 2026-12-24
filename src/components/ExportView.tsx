@@ -10,6 +10,7 @@ import {
   exportToVTT,
   formatTimecode,
 } from '../utils/lyrics';
+import { IceButton } from './ui/IceEffects';
 import { getExportDimensions } from '../utils/canvasRenderer';
 import { styleUsesVideoBackdrop } from '../utils/ilhamStyle';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
@@ -506,15 +507,10 @@ export const ExportView: React.FC<ExportViewProps> = ({
                 )}
 
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={adding !== null}
-                    onClick={() => void enqueue([single], 'now')}
-                    className="px-5 py-2.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold hover:opacity-90 inline-flex items-center gap-2 disabled:opacity-60"
-                  >
+                  <IceButton size="sm" disabled={adding !== null} onClick={() => void enqueue([single], 'now')} className="!text-xs !font-semibold" testId="export-now">
                     {adding === 'now' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
                     Export now
-                  </button>
+                  </IceButton>
                   <button
                     type="button"
                     disabled={adding !== null}
