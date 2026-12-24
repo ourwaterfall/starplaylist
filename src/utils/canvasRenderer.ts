@@ -58,6 +58,7 @@ import { renderVibeyV1Frame } from './vibeyV1Renderer';
 import { renderRincvzV1Frame } from './rincvzV1Renderer';
 import { renderSirErokV1Frame } from './sirErokV1Renderer';
 import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
+import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { renderIlhamV4Frame } from './ilhamV4Renderer';
 import { renderThunder1Lazy } from './thunder1Lazy';
 import { sharedWatermarkText } from './watermarkCreator';
@@ -629,18 +630,47 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   if (style.animationStyle === 'rain-lyrics-v1') {
     // rain lyrics v1: self-contained (random word clusters, giant words with pop / scale-down entries,
     // a growing inverting circle, invert bars, cloud / black flips); a pure function of the clock.
-    drawWithDeepGlow((target) =>
-      renderRainLyricsV1Frame({
-        ctx: target,
+    // It takes the app's Fractal warp (Effects) on the lyrics only (default) or on the whole video;
+    // the watermark (v1 / v2 / v3) is warped with it unless "Warp the watermark" is off.
+    const rainT = Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000);
+    const rainInput = {
+      width,
+      height,
+      timeSec: rainT,
+      lyrics: heldLyrics,
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+    };
+    drawWithDeepGlow((target) => {
+      const layer = shouldWarp ? getSceneCanvas(width, height) : null;
+      const lc = layer ? layer.getContext('2d') : null;
+      if (!layer || !lc) {
+        renderRainLyricsV1Frame({ ...rainInput, ctx: target });
+        return;
+      }
+      const rs = rainLyricsV1Settings(style);
+      lc.save();
+      lc.setTransform(1, 0, 0, 1, 0, 0);
+      lc.clearRect(0, 0, width, height);
+      const out =
+        rs.fxTarget === 'video'
+          ? renderRainLyricsV1Frame({ ...rainInput, ctx: lc, deferWm: !rs.fxWarpWm })
+          : renderRainLyricsV1Frame({ ...rainInput, ctx: target, textCtx: lc, deferWm: !rs.fxWarpWm });
+      // Watermark v3 (the TikTok stamp) goes into the warped layer too; renderLyricFrame then skips it
+      if (rs.fxWarpWm) drawTikTokWatermark(lc, width, height, rainT, style);
+      lc.restore();
+      renderWarpedFullFrame(
+        target,
         width,
         height,
-        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-        lyrics: heldLyrics,
-        style,
-        durationSec,
-        exporting: opts.renderQuality === 'export',
-      })
-    );
+        layer,
+        { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: rainT },
+        warpParams,
+        { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
+      );
+      if (!rs.fxWarpWm) out.wm(target);
+    });
     ctx.restore();
     return;
   }

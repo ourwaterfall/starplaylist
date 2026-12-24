@@ -22,10 +22,15 @@ import {
   type RainLyricsV1Settings,
   type RainNumKey,
   type RainOnly,
+  type RainWarpTarget,
+  type RainWm2Place,
+  type RainWmMode,
+  type RainWmPlace,
 } from '../utils/rainLyricsV1Style';
 import type { UserFont } from '../utils/fontStore';
 import { CensorToggle, PColor, PSection, PSeg, PSlider, PToggle, PaletteGrid, WatermarkTextField, panelBtn, panelHint } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { FacePicker } from './FacePicker';
 
 interface Props {
@@ -80,20 +85,20 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       {/* ---------------- background ---------------- */}
-      <PSection group="background" title="Cloud" testId="rainlyricsv1-cloud" keywords="cloud texture drift rain grey fractal warp noise distortion">
+      <PSection group="background" title="Cloud" testId="rainlyricsv1-cloud" keywords="cloud texture drift rain grey swirl noise">
         <PToggle label="Cloud texture on the light background" checked={s.cloudOn} onChange={(v) => set({ cloudOn: v })}>
           <Grid>
             {sl('cloudScale', 'Cloud size', '%')}
             {sl('cloudDrift', 'Drift', '%')}
             {sl('cloudContrast', 'Contrast', '%')}
           </Grid>
-          <PToggle label="Fractal warp" checked={s.warpOn} onChange={(v) => set({ warpOn: v })}>
+          <PToggle label="Cloud swirl" checked={s.warpOn} onChange={(v) => set({ warpOn: v })}>
             <Grid>
               {sl('warpStrength', 'Strength', '%')}
               {sl('warpSpeed', 'Speed', '%')}
               {sl('warpScale', 'Scale', '%')}
             </Grid>
-            <p className={panelHint}>Folds and sways the clouds with slowly moving fractal noise (like the reference). Light on the phone: drawn on a small grid.</p>
+            <p className={panelHint}>Folds and sways the clouds with slowly moving noise (like the reference). Light on the phone: drawn on a small grid. The real Fractal warp on the lyrics is in Effects &gt; Fractal warp.</p>
           </PToggle>
         </PToggle>
       </PSection>
@@ -231,10 +236,59 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       {/* ---------------- watermark ---------------- */}
-      <PSection group="watermark" testId="rainlyricsv1-watermark">
-        <PToggle label="Handle in the gaps" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
+      <PSection group="watermark" testId="rainlyricsv1-watermark" keywords="watermark v1 v2 v3 tiktok handle gaps follow">
+        <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
           <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="rain lyrics v1 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
-          <Grid>{sl('wmSize', 'Size', '%')}</Grid>
+          <PSeg<RainWmMode>
+            label="Watermark style"
+            value={s.wmMode}
+            options={[
+              ['v1', 'Watermark v1'],
+              ['v2', 'Watermark v2'],
+              ['v3', 'Watermark v3'],
+            ]}
+            onChange={(v) =>
+              // v3 = the TikTok stamp: picking it turns the stamp on and makes it take v1's spot
+              onUpdateStyle({
+                rainLyricsV1: { ...s, wmMode: v },
+                tiktokWm: { ...(style.tiktokWm ?? {}), enabled: true, ...(v === 'v3' ? { place: 'follow' as const } : {}) },
+              })
+            }
+          />
+          {s.wmMode !== 'v2' && (
+            <PSeg<RainWmPlace>
+              label={s.wmMode === 'v3' ? 'Where it sits (Watermark v1 place)' : 'Where it sits'}
+              value={s.wmPlace}
+              options={[
+                ['jump', 'Jumps'],
+                ['end', 'End'],
+                ['centre', 'Centre'],
+                ['start', 'Start'],
+                ['random', 'Random'],
+                ['gaps', 'Gaps'],
+              ]}
+              onChange={(v) => set({ wmPlace: v })}
+            />
+          )}
+          {s.wmMode === 'v2' && (
+            <PSeg<RainWm2Place>
+              label="Watermark v2 placement"
+              value={s.wm2Place}
+              options={[
+                ['reference', 'Reference spot'],
+                ['random', 'Random spots'],
+              ]}
+              onChange={(v) => set({ wm2Place: v })}
+            />
+          )}
+          <Grid>
+            {s.wmMode !== 'v3' && sl('wmSize', 'Size', '%')}
+            {!(s.wmMode !== 'v2' && s.wmPlace === 'gaps') && sl('wmEvery', 'On every Nth line')}
+          </Grid>
+          {s.wmMode === 'v3' && <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />}
+          <p className={panelHint}>
+            v1 = your handle next to the words, moving, growing and gliding with them every frame (Jumps = under the end of one line, under the start of the next; Gaps = alone in the middle between lines, the old look). v2 = the handle on a band cut through the letters. v3 = the TikTok stamp; set its Placement to &quot;Like Watermark v1&quot; to make it follow the text exactly like v1.
+          </p>
         </PToggle>
         <PToggle label="Paw print" checked={s.pawShow} onChange={(v) => set({ pawShow: v })}>
           <Grid>{sl('pawSize', 'Size', '%')}</Grid>
@@ -243,5 +297,28 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     </div>
   );
 };
+
+/**
+ * rain lyrics v1's own options inside the app's Fractal warp section (Effects): what the warp bends
+ * (the lyrics only or the whole video) and whether the watermark bends with it.
+ */
+export function RainWarpOptions({ style, onUpdateStyle }: { style: LyricStyleConfig; onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void }) {
+  const s = rainLyricsV1Settings(style);
+  const set = (patch: Partial<RainLyricsV1Settings>) => onUpdateStyle({ rainLyricsV1: { ...s, ...patch } });
+  return (
+    <div className="space-y-2" data-testid="rainlyricsv1-warp-options">
+      <PSeg<RainWarpTarget>
+        label="Warp"
+        value={s.fxTarget}
+        options={[
+          ['text', 'Text only'],
+          ['video', 'Whole video'],
+        ]}
+        onChange={(v) => set({ fxTarget: v })}
+      />
+      <PToggle label="Warp the watermark too" checked={s.fxWarpWm} onChange={(v) => set({ fxWarpWm: v })} />
+    </div>
+  );
+}
 
 export default RainLyricsV1Panel;

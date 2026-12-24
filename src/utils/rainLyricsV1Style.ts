@@ -44,8 +44,26 @@ export function rainWordParts(w: RainWord): { parts: string[]; partStarts: numbe
 }
 
 /** v2 (2026-12-24): motion re-measured on the reference (continuous circle, easing bars, long pops,
- * scene dissolves, sliding clusters), glitch removed, fractal warp on the cloud. */
-export const RAIN_LYRICS_V1_VERSION = 2;
+ * scene dissolves, sliding clusters), glitch removed, cloud swirl (was labelled "Fractal warp").
+ * v3 (2026-12-24): the app's real Fractal warp on the text (or the whole video), Watermark v1 / v2 / v3
+ * following the text. */
+export const RAIN_LYRICS_V1_VERSION = 3;
+
+/** Where the app's Fractal warp (Effects) bends rain lyrics v1: the lyrics only, or the whole frame. */
+export type RainWarpTarget = 'text' | 'video';
+/** Watermark v1 (the handle next to the text), v2 (the handle on a band cut through the letters), v3 (the TikTok stamp). */
+export type RainWmMode = 'v1' | 'v2' | 'v3';
+export const RAIN_WM_MODES: readonly RainWmMode[] = ['v1', 'v2', 'v3'];
+/**
+ * Where Watermark v1 (and v3 set to "Like Watermark v1") sits, every frame around the text on screen:
+ * jump = under the end of the line, then under its start on the next one (alternating); end / centre /
+ * start = under the text at that edge; random = a new spot around the text on every line (seeded);
+ * gaps = alone in the middle between lines (the old "Handle in the gaps").
+ */
+export type RainWmPlace = 'jump' | 'end' | 'centre' | 'start' | 'random' | 'gaps';
+export const RAIN_WM_PLACES: readonly RainWmPlace[] = ['jump', 'end', 'centre', 'start', 'random', 'gaps'];
+export type RainWm2Place = 'reference' | 'random';
+export const RAIN_WM2_PLACES: readonly RainWm2Place[] = ['reference', 'random'];
 
 export type RainEffect = 'random' | 'big' | 'circle' | 'bars';
 export const RAIN_EFFECTS: RainEffect[] = ['random', 'big', 'circle', 'bars'];
@@ -174,7 +192,9 @@ export interface RainLyricsV1Settings {
   cloudDrift: number;
   /** Cloud contrast, % (100 = reference). */
   cloudContrast: number;
-  /** Fractal warp: the cloud is domain-warped by slowly moving fbm noise (reference: swaying, veined clouds). */
+  /** Cloud swirl: the cloud is domain-warped by slowly moving fbm noise (reference: swaying, veined
+   * clouds). Saved as warpOn / warpStrength / ... (it was labelled "Fractal warp" in v2); the app's
+   * real Fractal warp is the shared Effects one (style.fractalWarp*), see fxTarget. */
   warpOn: boolean;
   /** Warp strength, % (how far the cloud is pushed). */
   warpStrength: number;
@@ -277,9 +297,18 @@ export interface RainLyricsV1Settings {
 
   pawShow: boolean;
   pawSize: number;
+  /** The app's Fractal warp (Effects, style.fractalWarpEnabled): on the lyrics only or the whole video. */
+  fxTarget: RainWarpTarget;
+  /** The Fractal warp also bends the watermark (v1 / v2 / v3). */
+  fxWarpWm: boolean;
   wmShow: boolean;
   wmText: string;
   wmSize: number;
+  wmMode: RainWmMode;
+  wmPlace: RainWmPlace;
+  /** Watermark on every Nth line (1 = every line). */
+  wmEvery: number;
+  wm2Place: RainWm2Place;
   seed: number;
 }
 
@@ -347,9 +376,15 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   textY: 50,
   pawShow: true,
   pawSize: 100,
+  fxTarget: 'text',
+  fxWarpWm: true,
   wmShow: true,
   wmText: '',
   wmSize: 100,
+  wmMode: 'v1',
+  wmPlace: 'jump',
+  wmEvery: 1,
+  wm2Place: 'reference',
   seed: 1,
 };
 
@@ -397,6 +432,7 @@ export const RAIN_LYRICS_V1_SPEC = {
   textY: { min: 25, max: 75, step: 1 },
   pawSize: { min: 40, max: 300, step: 1 },
   wmSize: { min: 40, max: 300, step: 1 },
+  wmEvery: { min: 1, max: 8, step: 1 },
 } as const;
 export type RainNumKey = keyof typeof RAIN_LYRICS_V1_SPEC;
 
@@ -442,7 +478,14 @@ export function rainLyricsV1Settings(style: Pick<LyricStyleConfig, 'rainLyricsV1
     o[k] = typeof v === 'number' && Number.isFinite(v) ? Math.min(sp.max, Math.max(sp.min, v)) : D[k];
   }
   out.maxWords = Math.round(out.maxWords);
-  for (const k of ['cloudOn', 'warpOn', 'flipWords', 'startLight', 'randomTwoRows', 'popOn', 'scaleDownOn', 'stretchOn', 'pawShow', 'wmShow'] as const) out[k] = bool(r[k], D[k]);
+  for (const k of ['cloudOn', 'warpOn', 'flipWords', 'startLight', 'randomTwoRows', 'popOn', 'scaleDownOn', 'stretchOn', 'pawShow', 'wmShow', 'fxWarpWm'] as const) out[k] = bool(r[k], D[k]);
+  out.wmEvery = Math.round(out.wmEvery);
+  out.fxTarget = oneOf(r.fxTarget, ['text', 'video'] as const, D.fxTarget);
+  out.wmMode = oneOf(r.wmMode, RAIN_WM_MODES, D.wmMode);
+  // saves before v3 only had the handle in the gaps: they get Watermark v1 following the text (the
+  // gaps spot stays one of its places)
+  out.wmPlace = oneOf(r.wmPlace, RAIN_WM_PLACES, D.wmPlace);
+  out.wm2Place = oneOf(r.wm2Place, RAIN_WM2_PLACES, D.wm2Place);
   for (const k of ['dark', 'cloudLo', 'cloudHi', 'inkDark', 'inkLight'] as const) out[k] = hex(r[k], D[k]);
   out.palette = typeof r.palette === 'string' && (r.palette === 'custom' || RAIN_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
   out.only = oneOf(r.only, ['auto', ...RAIN_EFFECTS] as const, D.only);
@@ -1047,4 +1090,94 @@ export function rainLyricsV1FontLoads(style: Pick<LyricStyleConfig, 'animationSt
     else if (id.startsWith('custom:')) out.add(`400 64px "${id.slice(7).replace(/"/g, '')}"`);
   }
   return [...out];
+}
+
+// ---- watermarks (v1 / v2 / v3), pure -------------------------------------------------------------------------
+
+export interface RainBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** Whether line `index` carries the watermark (every Nth line, the first line always). */
+export function rainWmOnLine(index: number, every: number): boolean {
+  const n = Math.max(1, Math.round(every || 1));
+  return index % n === 0;
+}
+
+function rh(n: number): number {
+  let x = (n | 0) ^ 0x2c1b3c6d;
+  x = Math.imul(x ^ (x >>> 16), 0x297a2d39);
+  x = Math.imul(x ^ (x >>> 15), 0x85ebca6b);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+
+type RainSpot = 'below-end' | 'below-centre' | 'below-start' | 'above-end' | 'above-centre' | 'above-start';
+const RAIN_RANDOM_SPOTS: readonly RainSpot[] = ['below-end', 'below-centre', 'below-start', 'above-end', 'above-centre', 'above-start'];
+
+/** Random place: line `index`'s spot, seeded, never the same as the line before. */
+export function rainWmRandomSpot(index: number, seed: number): RainSpot {
+  const N = RAIN_RANDOM_SPOTS.length;
+  let prev = Math.floor(rh(seed * 7919) * N);
+  for (let i = 1; i <= Math.max(0, index); i++) {
+    const j = Math.floor(rh(i * 0x9e3779b1 + seed * 31) * (N - 1));
+    prev = j >= prev ? j + 1 : j;
+  }
+  return RAIN_RANDOM_SPOTS[prev];
+}
+
+/**
+ * Watermark v1's centre for this frame: around the text box drawn NOW (so it moves, grows and glides with
+ * the words), never on the text, always inside the frame (flips above / below when it would leave it).
+ * `w` / `h` = the handle's width / cap height. 'gaps' is not placed here (it sits in the middle of the frame).
+ */
+export function rainWmSpot(place: Exclude<RainWmPlace, 'gaps'>, box: RainBox, w: number, h: number, W: number, H: number, index: number, seed: number): { x: number; y: number; spot: RainSpot } {
+  let spot: RainSpot;
+  if (place === 'random') spot = rainWmRandomSpot(index, seed);
+  else if (place === 'jump') spot = index % 2 === 0 ? 'below-end' : 'below-start';
+  else spot = place === 'end' ? 'below-end' : place === 'start' ? 'below-start' : 'below-centre';
+  const gap = 1.1 * h;
+  const margin = Math.max(4, 0.03 * Math.min(W, H));
+  const xOf = (sp: RainSpot) => (sp.endsWith('end') ? box.x1 - w / 2 : sp.endsWith('start') ? box.x0 + w / 2 : (box.x0 + box.x1) / 2);
+  const yOf = (sp: RainSpot) => (sp.startsWith('below') ? box.y1 + gap + h / 2 : box.y0 - gap - h / 2);
+  let y = yOf(spot);
+  if (y + h / 2 > H - margin || y - h / 2 < margin) {
+    const flipped = (spot.startsWith('below') ? spot.replace('below', 'above') : spot.replace('above', 'below')) as RainSpot;
+    const fy = yOf(flipped);
+    if (fy + h / 2 <= H - margin && fy - h / 2 >= margin) {
+      spot = flipped;
+      y = fy;
+    }
+  }
+  const x = Math.max(margin + w / 2, Math.min(W - margin - w / 2, xOf(spot)));
+  y = Math.max(margin + h / 2, Math.min(H - margin - h / 2, y));
+  return { x, y, spot };
+}
+
+/**
+ * Watermark v2's band centre: through the letters of the text box (reference spot = across the lower
+ * third, under the end of the text; random = upper / middle / lower third x start / centre / end, seeded
+ * per line, never the same twice in a row).
+ */
+export function rainWm2Spot(place: RainWm2Place, box: RainBox, w: number, W: number, index: number, seed: number): { x: number; y: number } {
+  const bh = box.y1 - box.y0;
+  let row = 2;
+  let col = 2;
+  if (place === 'random') {
+    let prev = -1;
+    let pick = 0;
+    for (let i = 0; i <= Math.max(0, index); i++) {
+      const j = Math.floor(rh(i * 0x632be5ab + seed * 131) * (prev < 0 ? 9 : 8));
+      pick = prev >= 0 && j >= prev ? j + 1 : j;
+      prev = pick;
+    }
+    row = Math.floor(pick / 3);
+    col = pick % 3;
+  }
+  const y = box.y0 + bh * (0.22 + 0.3 * row);
+  const half = w / 2;
+  const x = col === 0 ? box.x0 + half : col === 1 ? (box.x0 + box.x1) / 2 : box.x1 - half;
+  return { x: Math.max(half + 2, Math.min(W - half - 2, x)), y };
 }

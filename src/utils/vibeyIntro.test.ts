@@ -164,5 +164,5 @@ test('Fractal warp is wired into vibey v1: the whole frame is drawn offscreen an
   assert.match(block, /else renderVibeyV1Frame\(\{ \.\.\.vibeyInput, ctx: target \}\)/, 'warp off draws straight, unchanged');
   const insp = readFileSync(new URL('../components/LyricsInspector.tsx', import.meta.url), 'utf8');
   const gate = insp.slice(insp.indexOf('testId="fractal-warp-section"') - 400, insp.indexOf('testId="fractal-warp-section"'));
-  assert.match(gate, /isVibeyV1\)/, 'the Fractal warp section shows for vibey v1');
+  assert.match(gate, /isVibeyV1( \|\| isRainLyricsV1)?\)/, 'the Fractal warp section shows for vibey v1');
 });

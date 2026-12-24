@@ -328,7 +328,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
   'rain-lyrics-v1': [
     toggle('flipWords', 'Colour swap on every word', 'Cloud grey and black swap on every word.', 'rainLyricsV1.flipWords'),
     toggle('cloud', 'Cloud background', 'A soft drifting cloud texture instead of flat grey.', 'rainLyricsV1.cloudOn'),
-    toggle('warp', 'Fractal warp', 'The cloud folds and evolves like fractal noise.', 'rainLyricsV1.warpOn'),
+    toggle('cloudSwirl', 'Cloud swirl', 'The cloud folds and sways like slowly moving noise.', 'rainLyricsV1.warpOn'),
     amount('random', 'Random words', 'Big and small words gathering in a random cluster.', 'rainLyricsV1.wRandom', 60),
     amount('big', 'Big words', 'One giant word at a time, popping, scaling and stretching.', 'rainLyricsV1.wBig', 70),
     toggle('pop', 'Word pop', 'Big words pop in from a little smaller.', 'rainLyricsV1.popOn'),
@@ -336,7 +336,8 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('circle', 'Growing circle', 'A circle grows every frame, inverting the colours.', 'rainLyricsV1.wCircle', 40),
     amount('bars', 'Invert bars', 'A wide band across the middle swapping colours word by word.', 'rainLyricsV1.wBars', 35),
     toggle('paw', 'Paw print', 'A small paw print at the bottom.', 'rainLyricsV1.pawShow'),
-    toggle('watermark', 'Handle in the gaps', 'Your handle small in the middle between lines.', 'rainLyricsV1.wmShow'),
+    toggle('watermark', 'Watermark', 'Your handle: v1 by the words, v2 through the letters, v3 TikTok stamp.', 'rainLyricsV1.wmShow'),
+    { ...WARP, hint: 'Liquid wobble on the lyrics (or the whole video).' },
   ],
   'rincvz-v1': [
     toggle('flip', 'Colour cut on every syllable', 'Navy and blue-grey swap on every word and syllable.', 'rincvzV1.flip'),
@@ -417,6 +418,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('endFade', 'End fade', 'Fade out into the dark colour at the end.', 'ourplaylist2.endFade'),
     toggle('watermark', 'Watermark', 'Shows your handle on the video.', 'ourplaylist2.wmShow'),
     toggle('wmDashes', 'Watermark dashes', 'Dashes around the handle.', 'ourplaylist2.wmDashes'),
+    WARP,
   ],
   'kenn-v1': [
     toggle('echo', 'Giant word echo', 'Giant words echo behind themselves.', 'kenn.echo'),
