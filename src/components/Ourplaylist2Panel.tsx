@@ -12,6 +12,7 @@ import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROB
 import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
 import { BigFontPicker, DecoControls, LineFontPicker, SYMBOL_THICKNESS_HINT, SpinSlider, SwatchRow, SymbolPaintSeg, SymbolPicker, symbolHasPoints } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker, PickItem } from './styleControls';
+import { TikTokStampGroup } from './TikTokWatermarkSection';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { TextShadowControls } from './textShadowControls';
@@ -508,6 +509,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           </>
         )}
         </PToggle>
+        <TikTokStampGroup style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
     </div>
   );

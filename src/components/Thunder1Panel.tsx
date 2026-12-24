@@ -24,6 +24,7 @@ import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistM
 import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { CdImagePicker } from './CdImagePicker';
 import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import { TikTokStampGroup } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -394,6 +395,7 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
           <PSlider label="Glow" value={s.wmGlow} min={0} max={250} unit="%" onChange={(v) => set({ wmGlow: v })} />
         </Row>
         </PToggle>
+        <TikTokStampGroup style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       {/* ---- Intro ---- */}

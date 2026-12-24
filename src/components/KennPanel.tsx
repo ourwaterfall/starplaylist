@@ -7,6 +7,7 @@ import { Shuffle, Upload } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { KENN_PALETTES, kennSettings, type KennFlipMode, type KennGiantMode, type KennSettings, type KennWatermarkMode } from '../utils/kennStyle';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import { TikTokStampGroup } from './TikTokWatermarkSection';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
 
@@ -216,6 +217,7 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont,
           onChange={(v) => set({ wmMode: v })}
         />
         <PSlider label="Watermark size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
+        <TikTokStampGroup style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       <PSection group="advanced" title="Random picks (layouts, giant words, flashes)" testId="kenn-random" action={

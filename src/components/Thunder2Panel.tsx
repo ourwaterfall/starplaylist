@@ -21,6 +21,7 @@ import {
   type Thunder2Settings,
 } from '../utils/thunder2Style';
 import { PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
+import { TikTokStampGroup } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -342,6 +343,7 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
         <PToggle label="Also on the black flips" checked={s.wmOnDark} onChange={(v) => set({ wmOnDark: v })} />
         <p className={panelHint}>A random side (or a random spot on the background) for each line; it moves with the words and takes their colour.</p>
         </PToggle>
+        <TikTokStampGroup style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       <PSection group="advanced" title="Random choices" testId="t2-random" action={

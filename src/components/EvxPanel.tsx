@@ -7,6 +7,7 @@ import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { EVX_PALETTES, evxColors, evxSettings, type EvxCameraMode, type EvxInvertBy, type EvxSettings, type EvxTiltSide } from '../utils/evxStyle';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import { TikTokStampGroup } from './TikTokWatermarkSection';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
 
@@ -171,6 +172,7 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, onU
           <PSlider label="On phrases" value={s.wmChance} min={0} max={100} unit="%" onChange={(v) => set({ wmChance: v })} />
           <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
         </div>
+        <TikTokStampGroup style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       <PSection group="advanced" title="Random layout" testId="evx-random" action={

@@ -29,7 +29,7 @@ import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
 import { raindropSettings } from './raindrops';
-import { beginTikTokFrame, drawTikTokWatermark, hasTikTokWatermark, noteTikTokAnchor } from './tiktokWatermark';
+import { beginTikTokFrame, drawTikTokWatermark, endTikTokFrame, hasTikTokWatermark, noteTikTokAnchor, stampTikTokBeforeWarp } from './tiktokWatermark';
 import { applyRain } from './rain/applyRain';
 import { beginTextFrame, watchText } from './rain/textIsolation';
 import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
@@ -293,11 +293,17 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   // "keep lyrics sharp" can leave every bit of text out of the rain
   watchText(opts.ctx);
   beginTextFrame();
-  beginTikTokFrame();
-  renderStyleFrame(opts);
-  // TikTok watermark (the styles in TIKTOK_WM_STYLES): drawn over the style's frame at the first
-  // lyric line the style reported, before the rain so the drops refract it too.
-  drawTikTokWatermark(opts.ctx, opts.width, opts.height, Math.max(0, opts.currentTimeSec - (opts.timingOffsetMs || 0) / 1000), opts.style);
+  // TikTok watermark (the styles in TIKTOK_WM_STYLES): the text the style draws is tracked this frame
+  // (textTrack.ts) so the stamp sits on the first lyric line exactly where it is drawn - bounce, pop,
+  // zoom, shake and transitions included. With Fractal warp on it goes into the scene buffer just
+  // before the warp (warpScene), otherwise over the finished frame; before the rain either way.
+  beginTikTokFrame(opts.ctx, hasTikTokWatermark(opts.style?.animationStyle) ? opts.style : null);
+  try {
+    renderStyleFrame(opts);
+    drawTikTokWatermark(opts.ctx, opts.width, opts.height, Math.max(0, opts.currentTimeSec - (opts.timingOffsetMs || 0) / 1000), opts.style, opts.lyrics);
+  } finally {
+    endTikTokFrame();
+  }
   // Raindrops (every style, off by default): v1 over the whole composed frame like rain on a
   // window in front of the video; v2 / v3 (and v1 with "keep lyrics sharp") rain over the frame
   // drawn without its lyrics and put the lyrics back on top. Their time base is the media time,
@@ -372,6 +378,10 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     screenSpace: Boolean(style.fractalWarpScreenSpace),
   };
   const shouldWarp = warpParams.enabled && warpParams.magnitude > 0;
+  // TikTok watermark with Fractal warp: stamped into the scene buffer right before it is warped, so the
+  // warp bends it exactly like the lyrics (a no-op for styles without the stamp)
+  const stampScene = (scene: HTMLCanvasElement | null | undefined) =>
+    stampTikTokBeforeWarp(scene?.getContext('2d'), width, height, Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000), style, opts.lyrics);
 
   if (style.animationStyle !== 'ourplaylist-v1' && style.animationStyle !== 'thunderclouds-v2') ourClipRegistry.pauseAll();
 
@@ -417,6 +427,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         sceneCtx.clearRect(0, 0, width, height);
         renderOurplaylist2Frame({ ...op2Input, ctx: sceneCtx });
         sceneCtx.restore();
+        stampScene(offscreen);
         renderWarpedFullFrame(
           target,
           width,
@@ -495,6 +506,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         const pwCtx = postWarpCanvas?.getContext('2d');
         if (postWarpCanvas && pwCtx) {
           pwCtx.clearRect(0, 0, width, height);
+          stampScene(offscreen);
           renderWarpedFullFrame(pwCtx, width, height, offscreen, ilhamWarpCtx, warpParams, {
             fastSample: opts.fastSample,
             blackFlashAlpha: 0,
@@ -505,6 +517,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           applyDeepGlowToCanvas(ctx, width, height, offscreen, deepGlowSettings, { blackFlashAlpha: flashAlpha });
         }
       } else if (shouldWarp) {
+        stampScene(offscreen);
         renderWarpedFullFrame(ctx, width, height, offscreen, ilhamWarpCtx, warpParams, {
           fastSample: opts.fastSample,
           blackFlashAlpha: flashAlpha,
@@ -629,6 +642,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         sceneCtx.clearRect(0, 0, width, height);
         renderVibeyV1Frame({ ...vibeyInput, ctx: sceneCtx });
         sceneCtx.restore();
+        stampScene(offscreen);
         renderWarpedFullFrame(
           target,
           width,
@@ -697,6 +711,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           sceneCtx.clearRect(0, 0, width, height);
           renderKennFrame({ ...input, ctx: sceneCtx });
           sceneCtx.restore();
+          stampScene(offscreen);
           renderWarpedFullFrame(
             target,
             width,
@@ -1723,6 +1738,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           currentTimeSec: warpFieldCtx.currentTimeSec,
         };
         pwCtx.clearRect(0, 0, width, height);
+        stampScene(sceneCanvas);
         renderWarpedFullFrame(pwCtx, width, height, sceneCanvas, scaledFieldCtx, warpParams, {
           fastSample: opts.fastSample,
           blackFlashAlpha: 0,
@@ -1745,6 +1761,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         layerScale: warpFieldCtx.layerScale,
         currentTimeSec: warpFieldCtx.currentTimeSec,
       };
+      stampScene(sceneCanvas);
       renderWarpedFullFrame(ctx, width, height, sceneCanvas, scaledFieldCtx, warpParams, {
         fastSample: opts.fastSample,
         blackFlashAlpha: flashAlpha,

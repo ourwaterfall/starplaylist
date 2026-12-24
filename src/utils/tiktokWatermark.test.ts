@@ -10,11 +10,17 @@ import {
   hasTikTokWatermark,
   noteTikTokAnchor,
   tiktokSweepAt,
+  tiktokSweepX,
+  TIKTOK_SWEEP_D_PER_SEC,
+  TIKTOK_WM_REV,
+  tiktokLiveAnchor,
+  tiktokLyricBlob,
   tiktokWmHandle,
   tiktokWmSettings,
   tiktokWmState,
   _tiktokAnchor,
 } from './tiktokWatermark';
+import { _recordTextForTest, resetTrackedText } from './textTrack';
 
 const STYLES: LyricAnimationStyle[] = [
   'editorial',
@@ -105,17 +111,80 @@ test('show modes: first screen only, every screen, always, every N seconds', () 
   assert.equal(tiktokWmState(iv, 9, null).alpha, 1);
   assert.equal(tiktokWmState(iv, 9, null).shownAt, 8);
   // fades are smooth
-  const f = tiktokWmState({ ...TIKTOK_WM_DEFAULTS }, 2.1, first).alpha;
+  const f = tiktokWmState({ ...TIKTOK_WM_DEFAULTS, fadeIn: 0.25 }, 2.1, first).alpha;
   assert.ok(f > 0 && f < 1);
 });
 
-test('glint sweeps once after the delay (default), never when switched off', () => {
+test('glint: the reference timing, constant speed, once per appearance, never when switched off', () => {
   const s = { ...TIKTOK_WM_DEFAULTS };
-  assert.equal(tiktokSweepAt(s, 2.2, 2), null);
-  const mid = tiktokSweepAt(s, 2 + s.sweepDelay + s.sweepSpeed / 2, 2);
-  assert.ok(mid !== null && mid > 0 && mid < 1);
-  assert.equal(tiktokSweepAt(s, 2 + s.sweepDelay + s.sweepSpeed + 1, 2), null, 'once by default');
-  assert.equal(tiktokSweepAt({ ...s, sweep: false }, 2 + s.sweepDelay + 0.1, 2), null);
+  // reference 1000033482 measured at 30 fps: 0.30 s to the circle, 6.8 diameters / s, 0.4 D wide, 28 deg
+  assert.equal(s.sweep, true);
+  assert.equal(s.sweepDelay, 0.3);
+  assert.equal(s.sweepRate, 100);
+  assert.equal(s.sweepWidth, 40);
+  assert.equal(s.sweepAngle, 28);
+  assert.equal(TIKTOK_SWEEP_D_PER_SEC, 6.8);
+  // the centre reaches the circle's left edge after sweepDelay, then moves 6.8 D every second
+  assert.ok(Math.abs((tiktokSweepX(s, 2 + 0.3, 2, 5) as number) - 0) < 1e-9);
+  const a = tiktokSweepX(s, 2.5, 2, 5) as number;
+  const b = tiktokSweepX(s, 2.5 + 1 / 30, 2, 5) as number;
+  assert.ok(Math.abs(b - a - 6.8 / 30) < 1e-9, 'constant 0.227 D per frame');
+  // sub-frame times give sub-frame positions (no stepping)
+  const h = tiktokSweepX(s, 2.5 + 1 / 60, 2, 5) as number;
+  assert.ok(h > a && h < b);
+  // gone once it has crossed the stamp
+  assert.equal(tiktokSweepX(s, 2 + 0.3 + 8 / 6.8, 2, 5), null, 'once per appearance');
+  // every appearance gets its own glint
+  assert.ok(tiktokSweepX(s, 10.6, 10.3, 5) !== null);
+  assert.equal(tiktokSweepX({ ...s, sweep: false }, 2.5, 2, 5), null);
+  // repeats while it stays up when asked
+  assert.ok(tiktokSweepX({ ...s, sweepEvery: 3 }, 2 + 3 + 0.4, 2, 5) !== null);
+  const p = tiktokSweepAt(s, 2.5, 2, 5);
+  assert.ok(p !== null && p > 0 && p < 1);
+});
+
+test('revision 2: old saves get the measured glint, no float and no fade in; new saves keep theirs', () => {
+  const old = tiktokWmSettings({ animationStyle: 'kenn-v1', tiktokWm: { sweepDelay: 0.35, sweepWidth: 30, sweepBright: 70, float: 35, fadeIn: 0.25, fadeOut: 0.3, size: 140 } as never });
+  assert.equal(old.sweepDelay, 0.3);
+  assert.equal(old.sweepWidth, 40);
+  assert.equal(old.float, 0);
+  assert.equal(old.fadeIn, 0);
+  assert.equal(old.fadeOut, 0.17);
+  assert.equal(old.size, 140, 'other settings kept');
+  const cur = tiktokWmSettings({ animationStyle: 'kenn-v1', tiktokWm: { rev: TIKTOK_WM_REV, float: 50, sweepWidth: 80 } as never });
+  assert.equal(cur.float, 50);
+  assert.equal(cur.sweepWidth, 80);
+});
+
+test('live anchor: the top row of lyric text as drawn (transform, sprites, rotation), not the style\'s other text', () => {
+  const canvas = { width: 400, height: 800 };
+  resetTrackedText(canvas);
+  const mk = (m: { a: number; b: number; c: number; d: number; e: number; f: number }) => ({
+    canvas,
+    font: '700 40px Arial',
+    getTransform: () => m as DOMMatrix,
+    measureText: (t: string) => ({ width: t.length * 20, actualBoundingBoxLeft: 0, actualBoundingBoxRight: t.length * 20, actualBoundingBoxAscent: 29, actualBoundingBoxDescent: 8, alphabeticBaseline: 0 }) as unknown as TextMetrics,
+  });
+  // a handle above the lyrics (not a lyric word), then two lyric rows; the first row bounced 13 px up
+  _recordTextForTest(mk({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }), '@kenn', 50, 100);
+  _recordTextForTest(mk({ a: 1, b: 0, c: 0, d: 1, e: 0, f: -13 }), 'in', 60, 300);
+  _recordTextForTest(mk({ a: 1, b: 0, c: 0, d: 1, e: 0, f: -13 }), 'the', 110, 300);
+  _recordTextForTest(mk({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }), 'sun', 70, 360);
+  const blob = tiktokLyricBlob([{ text: 'in the sun', start: 0, end: 3 }], 1);
+  const a = tiktokLiveAnchor(canvas, blob);
+  assert.ok(a);
+  assert.equal(a.fx, 60);
+  assert.equal(a.fy, 287);
+  assert.ok(Math.abs(a.fcap - 40 * 0.716) < 1e-9);
+  assert.equal(a.nextTop, 360 - 29);
+  // zoomed and turned: scale and rotation come through
+  resetTrackedText(canvas);
+  const r = 0.1;
+  _recordTextForTest(mk({ a: 2 * Math.cos(r), b: 2 * Math.sin(r), c: -2 * Math.sin(r), d: 2 * Math.cos(r), e: 0, f: 0 }), 'sun', 100, 100);
+  const z = tiktokLiveAnchor(canvas, blob);
+  assert.ok(z && Math.abs(z.ang - r) < 1e-9 && Math.abs(z.fcap - 2 * 40 * 0.716) < 1e-9);
+  resetTrackedText(canvas);
+  assert.equal(tiktokLiveAnchor(canvas, blob), null);
 });
 
 test('anchor: the first report of a frame wins and the context transform is applied', () => {

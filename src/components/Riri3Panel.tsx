@@ -20,6 +20,7 @@ import { createAssetId, saveAsset } from '../utils/assetStore';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
+import { TikTokStampGroup } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -268,6 +269,7 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
           </Grid>
           <p className={panelHint}>Small, under the lyric, in the lyric colour.</p>
         </PToggle>
+        <TikTokStampGroup style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
     </div>
   );

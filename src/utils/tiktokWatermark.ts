@@ -25,10 +25,11 @@
  * Pure in time: alpha, float and glint are functions of the video time, so the preview and the
  * export match. The note is drawn from a vector path (Simple Icons "TikTok", CC0 1.0).
  */
-import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
+import type { LyricAnimationStyle, LyricLine, LyricStyleConfig } from '../types/studio';
 import { ARIAL_NARROW_STACK } from './fonts';
 import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import { resolveWatermarkText } from './watermarkCreator';
+import { installTextTrack, isTextTracking, resetTrackedText, setTextTracking, trackedText, type TrackedText } from './textTrack';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -68,14 +69,16 @@ export interface TikTokWmSettings {
   /** 0 - 300 %: drop shadow softness. */
   shadowBlur: number;
   sweep: boolean;
-  /** s after it appears before the first glint. */
+  /** s after it appears before the glint's centre reaches the circle's left edge. */
   sweepDelay: number;
-  /** s one glint takes to cross. */
-  sweepSpeed: number;
-  /** s between glints (0 = once). */
+  /** % of the reference travel speed (100 = 6.8 circle diameters per second, 7 px a frame at 30 fps on the reference's 31 px circle). */
+  sweepRate: number;
+  /** s between glints while it stays up (0 = one glint every time it appears). */
   sweepEvery: number;
-  /** 0 - 100: glint band width. */
+  /** Band width (half-maximum) in % of the circle's diameter (reference: 40). */
   sweepWidth: number;
+  /** Band lean in degrees from vertical, top to the right (reference: 28). */
+  sweepAngle: number;
   /** 0 - 100: glint brightness. */
   sweepBright: number;
   /** 0 - 100: gentle float. */
@@ -86,7 +89,14 @@ export interface TikTokWmSettings {
   logoColor: string;
   /** Faint cyan / red offset copies behind the note (the TikTok logo's colours). */
   logoGlitch: boolean;
+  /** Settings revision (2 = measured light sweep, no float / fade-in, follows the live text). */
+  rev?: number;
 }
+
+/** Current settings revision. Saves without it get the revised timing / glint / float defaults. */
+export const TIKTOK_WM_REV = 2;
+/** Keys whose meaning or default changed in revision 2 (old saved values are dropped). */
+const REV2_RESET: Array<keyof TikTokWmSettings> = ['sweepDelay', 'sweepWidth', 'sweepBright', 'sweepEvery', 'float', 'fadeIn', 'fadeOut'];
 
 /** Styles that get the TikTok watermark (on by default). */
 export const TIKTOK_WM_STYLES: readonly LyricAnimationStyle[] = [
@@ -116,8 +126,10 @@ export const TIKTOK_WM_DEFAULTS: TikTokWmSettings = {
   start: 0,
   duration: 0,
   every: 8,
-  fadeIn: 0.25,
-  fadeOut: 0.3,
+  // reference clip 1000033482: it pops in on the frame its line appears (no fade in) and fades out
+  // over the last 5 frames (0.17 s) of the screen
+  fadeIn: 0,
+  fadeOut: 0.17,
   size: 100,
   offsetX: 0,
   offsetY: 0,
@@ -127,17 +139,24 @@ export const TIKTOK_WM_DEFAULTS: TikTokWmSettings = {
   shadow: 100,
   shadowOffset: 100,
   shadowBlur: 100,
+  // glint measured frame by frame on the reference (30 fps): its centre reaches the circle 0.30 s
+  // (9 frames) after the stamp pops in, travels left -> right at a constant 7 px / frame on a 31 px
+  // circle (6.8 diameters / s), the band is 0.4 diameters wide at half brightness and leans 28 deg
+  // (top to the right), and it lights the ring, the note and the name (glyphs only, with a soft bloom)
   sweep: true,
-  sweepDelay: 0.35,
-  sweepSpeed: 0.6,
+  sweepDelay: 0.3,
+  sweepRate: 100,
   sweepEvery: 0,
-  sweepWidth: 30,
-  sweepBright: 70,
-  float: 35,
+  sweepWidth: 40,
+  sweepAngle: 28,
+  sweepBright: 100,
+  // the reference stamp has no motion of its own: it moves exactly with the lyric line
+  float: 0,
   tracking: 8,
   textColor: '#F2F2F2', // the reference's name is a soft white, a touch under the logo
   logoColor: '#FFFFFF',
   logoGlitch: false,
+  rev: TIKTOK_WM_REV,
 };
 
 export interface TikTokWmSlider {
@@ -168,9 +187,10 @@ export const TIKTOK_WM_SLIDERS: TikTokWmSlider[] = [
   { key: 'shadowOffset', label: 'Shadow distance', min: 0, max: 300, step: 5, unit: '%' },
   { key: 'shadowBlur', label: 'Shadow softness', min: 0, max: 300, step: 5, unit: '%' },
   { key: 'sweepDelay', label: 'Glint after', min: 0, max: 5, step: 0.05, unit: ' s', digits: 2 },
-  { key: 'sweepSpeed', label: 'Glint duration', min: 0.15, max: 3, step: 0.05, unit: ' s', digits: 2 },
-  { key: 'sweepEvery', label: 'Glint every (0 = once)', min: 0, max: 20, step: 0.5, unit: ' s', digits: 1 },
-  { key: 'sweepWidth', label: 'Glint width', min: 5, max: 100, unit: '%' },
+  { key: 'sweepRate', label: 'Glint speed', min: 25, max: 300, step: 5, unit: '%' },
+  { key: 'sweepEvery', label: 'Glint again every (0 = once each time)', min: 0, max: 20, step: 0.5, unit: ' s', digits: 1 },
+  { key: 'sweepWidth', label: 'Glint width', min: 5, max: 200, step: 5, unit: '%' },
+  { key: 'sweepAngle', label: 'Glint angle', min: -60, max: 60, unit: '°' },
   { key: 'sweepBright', label: 'Glint brightness', min: 0, max: 100, unit: '%' },
   { key: 'float', label: 'Float', min: 0, max: 100, unit: '%' },
   { key: 'tracking', label: 'Letter spacing', min: -10, max: 40, unit: '%' },
@@ -197,7 +217,12 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
   out.enabled = hasTikTokWatermark(style?.animationStyle) && r.enabled !== false;
   out.username = typeof r.username === 'string' ? r.username.slice(0, 40) : '';
   out.show = r.show === 'every' || r.show === 'always' || r.show === 'interval' ? r.show : 'first';
-  for (const s of TIKTOK_WM_SLIDERS) (out as unknown as Record<string, number>)[s.key] = num(r[s.key], D[s.key] as number, s.min, s.max);
+  const old = r.rev !== TIKTOK_WM_REV;
+  for (const s of TIKTOK_WM_SLIDERS) {
+    const v = old && REV2_RESET.includes(s.key) ? undefined : r[s.key];
+    (out as unknown as Record<string, number>)[s.key] = num(v, D[s.key] as number, s.min, s.max);
+  }
+  out.rev = TIKTOK_WM_REV;
   out.sweep = r.sweep !== false;
   out.logoGlitch = r.logoGlitch === true;
   out.textColor = typeof r.textColor === 'string' && HEX.test(r.textColor) ? r.textColor : D.textColor;
@@ -241,11 +266,6 @@ interface Anchor extends TikTokAnchorInput {
 
 let frameAnchor: Anchor | null = null;
 let lastAnchor: Anchor | null = null;
-
-/** Called by renderLyricFrame before the style draws. */
-export function beginTikTokFrame(): void {
-  frameAnchor = null;
-}
 
 /**
  * A renderer reports its first lyric line. `ctx`'s current transform is applied (pass the context
@@ -320,15 +340,38 @@ export function tiktokWmState(s: TikTokWmSettings, t: number, anchor: Pick<TikTo
   return { alpha: envelope(t, t0, t0 + len, s.fadeIn, s.fadeOut), shownAt: t0 };
 }
 
-/** Glint position 0..1 across the stamp (or null when no glint is passing) at `t`. */
-export function tiktokSweepAt(s: TikTokWmSettings, t: number, shownAt: number): number | null {
+/** Reference glint speed: 6.8 circle diameters per second (7 px / frame at 30 fps on a 31 px circle). */
+export const TIKTOK_SWEEP_D_PER_SEC = 6.8;
+
+/**
+ * Glint centre at `t`, in circle diameters from the circle's left edge (measured at the circle's
+ * centre line), or null when no glint is running. Continuous in time (sub-pixel): it starts well left
+ * of the stamp at `shownAt` and travels at a constant speed, like the reference. Every appearance
+ * (`shownAt`) gets its own glint; `sweepEvery` > 0 repeats it while the stamp stays up.
+ * `lengthD`: the stamp's length in diameters (circle + name), so the glint ends once it has left.
+ */
+export function tiktokSweepX(s: TikTokWmSettings, t: number, shownAt: number, lengthD = 6): number | null {
   if (!s.sweep) return null;
-  const first = shownAt + s.sweepDelay;
-  if (t < first) return null;
-  let local = t - first;
-  if (s.sweepEvery > 0) local %= Math.max(s.sweepSpeed + 0.05, s.sweepEvery);
-  if (local > s.sweepSpeed) return null;
-  return local / s.sweepSpeed;
+  const v = TIKTOK_SWEEP_D_PER_SEC * (s.sweepRate / 100);
+  if (!(v > 0)) return null;
+  const tilt = Math.tan((Math.abs(s.sweepAngle) * Math.PI) / 180) * 0.75; // half the stamp's height, leaned
+  const reach = (s.sweepWidth / 100) * 1.3 + tilt; // band half-extent (3 sigma) + lean, in diameters
+  const startX = -s.sweepDelay * v; // where it is when the stamp appears (centre at the circle after sweepDelay)
+  const endX = lengthD + reach;
+  const pass = (endX - startX) / v; // s one pass takes
+  let local = t - shownAt;
+  if (local < 0) return null;
+  if (s.sweepEvery > 0 && local > pass) local %= Math.max(pass + 0.05, s.sweepEvery);
+  if (local > pass) return null;
+  const x = startX + local * v;
+  return x < -reach ? null : x;
+}
+
+/** Back-compat: glint progress 0..1 across the stamp (null when none), from tiktokSweepX. */
+export function tiktokSweepAt(s: TikTokWmSettings, t: number, shownAt: number, lengthD = 6): number | null {
+  const x = tiktokSweepX(s, t, shownAt, lengthD);
+  if (x === null) return null;
+  return Math.max(0, Math.min(1, x / lengthD));
 }
 
 // ---- drawing -------------------------------------------------------------------------------------
@@ -588,13 +631,121 @@ function defaultAnchor(W: number, H: number): Anchor {
   return { x: W * 0.12, y: H * 0.42, cap, screen: -1, start: 0, end: Number.POSITIVE_INFINITY, fx: W * 0.12, fy: H * 0.42, fcap: cap, fNextTop: null };
 }
 
-export const tiktokStats = { drawn: false, alpha: 0, x: 0, y: 0, F: 0 };
+export const tiktokStats = { drawn: false, alpha: 0, x: 0, y: 0, F: 0, ang: 0, live: false, sweepX: null as number | null };
+
+// ---- following the live text ------------------------------------------------------------------
+
+/** Lower-case letters / digits only, words split on anything else. */
+function normWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
 
 /**
- * Draws the stamp for this frame (after the style, before the raindrops). `t` = the lyric time
- * the style drew with (video time minus the timing offset).
+ * The lyric words around `t` (lines that are, were or will shortly be on screen), so the style's own
+ * non-lyric text (its handle, titles, the stamp) is never taken for the lyric line.
  */
-export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number, style: LyricStyleConfig): void {
+export function tiktokLyricBlob(lyrics: ReadonlyArray<Pick<LyricLine, 'text' | 'start' | 'end'>> | null | undefined, t: number): string | null {
+  if (!Array.isArray(lyrics) || !lyrics.length) return null;
+  const words: string[] = [];
+  for (let i = 0; i < lyrics.length; i++) {
+    const l = lyrics[i];
+    if (!l || typeof l.text !== 'string') continue;
+    const st = Number.isFinite(l.start) ? l.start : 0;
+    const nx = lyrics[i + 1];
+    const en = Math.max(Number.isFinite(l.end) ? l.end : st, nx && Number.isFinite(nx.start) ? nx.start : st);
+    if (st > t + 1.5 || en < t - 6) continue;
+    words.push(...normWords(l.text));
+  }
+  return words.length ? ` ${words.join(' ')} ` : null;
+}
+
+function isLyricText(text: string, blob: string | null): boolean {
+  const w = normWords(text);
+  if (!w.length) return false;
+  if (!blob) return true;
+  return w.every((x) => blob.includes(x));
+}
+
+interface Live {
+  fx: number;
+  fy: number;
+  fcap: number;
+  ang: number;
+  nextTop: number | null;
+}
+
+/**
+ * Where the first lyric line really is on `canvas` this frame (left end of its baseline, its cap
+ * height, its rotation), from the text the style actually drew (textTrack.ts): the top row of lyric
+ * text, so every bounce, pop, zoom, shake, sway and transition is followed exactly.
+ */
+export function tiktokLiveAnchor(canvas: object | null | undefined, blob: string | null): Live | null {
+  const items = trackedText(canvas).filter((it) => it.cap > 0.5 && isLyricText(it.text, blob));
+  if (!items.length) return null;
+  const sorted = [...items].sort((p, q) => p.by - q.by);
+  const rows: TrackedText[][] = [];
+  for (const it of sorted) {
+    const row = rows[rows.length - 1];
+    if (row) {
+      const capMax = Math.max(it.cap, ...row.map((r) => r.cap));
+      const base = row[0].by;
+      if (Math.abs(it.by - base) < 0.55 * capMax) {
+        row.push(it);
+        continue;
+      }
+    }
+    rows.push([it]);
+  }
+  const row = rows[0];
+  let left = row[0];
+  for (const it of row) if (it.bx < left.bx) left = it;
+  const caps = row.map((r) => r.cap).sort((p, q) => p - q);
+  const cap = caps[Math.floor(caps.length / 2)];
+  const next = rows[1];
+  const nextTop = next ? Math.min(...next.map((r) => r.y0)) : null;
+  return { fx: left.bx, fy: left.by, fcap: cap, ang: left.ang, nextTop };
+}
+
+// ---- per-frame state ----------------------------------------------------------------------------
+
+let stampedThisFrame = false;
+
+/** Called by renderLyricFrame before the style draws (ctx: the frame's context). */
+export function beginTikTokFrame(ctx?: { canvas?: unknown } | null, style?: Pick<LyricStyleConfig, 'tiktokWm' | 'animationStyle'> | null): void {
+  frameAnchor = null;
+  stampedThisFrame = false;
+  const on = Boolean(style) && tiktokWmSettings(style).enabled;
+  if (on) installTextTrack(ctx as object | null);
+  setTextTracking(on);
+  const c = ctx && typeof ctx === 'object' ? (ctx as { canvas?: unknown }).canvas : null;
+  if (c && typeof c === 'object') resetTrackedText(c);
+}
+
+/** Called by renderLyricFrame after the frame (tracking off until the next frame). */
+export function endTikTokFrame(): void {
+  setTextTracking(false);
+}
+
+/**
+ * Draws the stamp for this frame. `ctx` is the canvas it goes on: the frame itself (after the style,
+ * before the raindrops) or, with Fractal warp on, the style's scene buffer just before it is warped
+ * (`stampTikTokBeforeWarp`), so the warp bends it with the lyrics. `t` = the lyric time the style
+ * drew with. `lyrics`: the display lyrics, to tell lyric text from the style's other text.
+ */
+export function drawTikTokWatermark(
+  ctx: Ctx2D,
+  W: number,
+  H: number,
+  t: number,
+  style: LyricStyleConfig,
+  lyrics?: ReadonlyArray<Pick<LyricLine, 'text' | 'start' | 'end'>> | null
+): void {
+  if (stampedThisFrame) return;
   tiktokStats.drawn = false;
   const s = tiktokWmSettings(style);
   if (!s.enabled || s.opacity <= 0) return;
@@ -602,89 +753,168 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   if (anchor) lastAnchor = anchor;
   const st = tiktokWmState(s, t, anchor);
   if (st.alpha <= 0.002) return;
-  const a = anchor ?? lastAnchor ?? defaultAnchor(W, H);
+  const canvas = (ctx as { canvas?: { width?: number; height?: number } }).canvas ?? null;
+  // canvas px per frame px (a reduced preview scene buffer is smaller than the frame)
+  const cw = Number(canvas?.width) || W;
+  const ch = Number(canvas?.height) || H;
+  const live = tiktokLiveAnchor(canvas, tiktokLyricBlob(lyrics, t));
+  const base = anchor ?? lastAnchor ?? defaultAnchor(W, H);
+  const a: Live = live ?? { fx: base.fx, fy: base.fy, fcap: base.fcap, ang: 0, nextTop: base.fNextTop };
+  const was = setTextTrackingPaused();
+  try {
+    paintFrameStamp(ctx, cw, ch, Math.min(cw / W, ch / H) || 1, t, s, st, a, style);
+  } finally {
+    restoreTextTracking(was);
+  }
+  tiktokStats.live = Boolean(live);
+}
+
+/** With Fractal warp on: puts the stamp into the scene buffer just before the warp. */
+export function stampTikTokBeforeWarp(
+  sceneCtx: Ctx2D | null | undefined,
+  W: number,
+  H: number,
+  t: number,
+  style: LyricStyleConfig,
+  lyrics?: ReadonlyArray<Pick<LyricLine, 'text' | 'start' | 'end'>> | null
+): void {
+  if (!sceneCtx || stampedThisFrame || !hasTikTokWatermark(style.animationStyle)) return;
+  drawTikTokWatermark(sceneCtx, W, H, t, style, lyrics);
+  stampedThisFrame = true;
+}
+
+function setTextTrackingPaused(): boolean {
+  const was = isTextTracking();
+  setTextTracking(false);
+  return was;
+}
+function restoreTextTracking(was: boolean): void {
+  setTextTracking(was);
+}
+
+function paintFrameStamp(
+  ctx: Ctx2D,
+  W: number,
+  H: number,
+  scale: number,
+  t: number,
+  s: TikTokWmSettings,
+  st: TikTokWmState,
+  a: Live,
+  style: LyricStyleConfig
+): void {
   kickFonts();
   const text = tiktokWmHandle(s, style);
   // username cap height = 26 % of the lyric cap height (reference: 17 px under a 65 px cap). A giant
   // word (a punch / poster word) counts as a big lyric line at most, so the stamp stays a stamp.
   const lyricCap = Math.min(a.fcap, 0.12 * Math.min(W, H));
-  const F = Math.max(7, ((lyricCap * 0.26) / CAP) * (s.size / 100));
+  const F = Math.max(7 * scale, ((lyricCap * 0.26) / CAP) * (s.size / 100));
+  // the sprite is drawn at a quarter-pixel font size and scaled the rest of the way, so a zooming
+  // line scales the stamp smoothly without re-drawing it every frame
+  const Fq = Math.max(4, Math.round(F * 4) / 4);
+  const k = F / Fq;
   const g = tiktokGeom(F);
-  const sprite = spriteFor(s, text, F);
+  const sprite = spriteFor(s, text, Fq);
   if (!sprite) return;
 
+  // local frame: origin at the left end of the first line's baseline, x along the line (its rotation)
   // circle centre ~0.6 lyric caps under the baseline (between line 1 and line 2 in the reference)
-  let cy = a.fy + lyricCap * 0.6;
-  if (a.fNextTop !== null && a.fNextTop > a.fy) cy = Math.min(cy, a.fNextTop - g.r * 0.9);
-  cy = Math.max(cy, a.fy + g.r * 0.8);
-  let x0 = a.fx;
-  x0 += (s.offsetX / 100) * g.D;
+  let cy = lyricCap * 0.6;
+  const cos = Math.cos(a.ang);
+  const sin = Math.sin(a.ang);
+  if (a.nextTop !== null) {
+    const gapLocal = (a.nextTop - a.fy) * cos; // straight lines: how far the next row's top is below
+    if (gapLocal > 0) cy = Math.min(cy, gapLocal - g.r * 0.9);
+  }
+  cy = Math.max(cy, g.r * 0.8);
+  let x0 = (s.offsetX / 100) * g.D;
   cy += (s.offsetY / 100) * g.D;
-  // gentle float (slow figure-of-eight, < 0.1 D)
   const fl = s.float / 100;
   if (fl > 0) {
     cy += Math.sin((t * Math.PI * 2) / 3.1) * 0.07 * g.D * fl;
     x0 += Math.sin((t * Math.PI * 2) / 4.7 + 1.3) * 0.035 * g.D * fl;
   }
-  // keep it inside the frame
-  const sw = sprite.w - sprite.ox * 2;
-  x0 = Math.max(W * 0.015, Math.min(W * 0.985 - sw, x0));
-  cy = Math.max(g.r + H * 0.01, Math.min(H * 0.99 - g.r, cy));
+  let ox = a.fx + x0 * cos - cy * sin;
+  let oy = a.fy + x0 * sin + cy * cos;
+  // keep it inside the frame (level text only; a turned line keeps its exact spot)
+  const sw = (sprite.w - sprite.ox * 2) * k;
+  if (Math.abs(a.ang) < 0.02) {
+    ox = Math.max(W * 0.015, Math.min(W * 0.985 - sw, ox));
+    oy = Math.max(g.r + H * 0.01, Math.min(H * 0.99 - g.r, oy));
+  }
 
   const alpha = st.alpha * (s.opacity / 100);
-  const dx = x0 - sprite.ox;
-  const dy = cy - sprite.oy;
   ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  // sprite px -> canvas px: scale k, rotate with the line, circle (left edge, centre line) at (ox, oy)
+  ctx.setTransform(k * cos, k * sin, -k * sin, k * cos, ox - (sprite.ox * cos - sprite.oy * sin) * k, oy - (sprite.ox * sin + sprite.oy * cos) * k);
   ctx.globalCompositeOperation = 'source-over';
   ctx.filter = 'none';
   ctx.shadowColor = 'rgba(0,0,0,0)';
   ctx.shadowBlur = 0;
+  ctx.imageSmoothingEnabled = true;
   ctx.globalAlpha = alpha;
-  ctx.drawImage(sprite.canvas as CanvasImageSource, dx, dy);
+  ctx.drawImage(sprite.canvas as CanvasImageSource, 0, 0);
 
-  // glint: a soft bright diagonal band crossing left -> right, clipped to the glyphs, with a bloom
-  const sweep = tiktokSweepAt(s, t, st.shownAt);
-  if (sweep !== null && s.sweepBright > 0) {
-    const sc = scratchCanvas('tiktok-wm-sweep', sprite.w, sprite.h);
-    if (sc) {
-      const c = sc.ctx;
-      c.save();
-      c.setTransform(1, 0, 0, 1, 0, 0);
-      c.globalCompositeOperation = 'source-over';
-      c.globalAlpha = 1;
-      c.clearRect(0, 0, sprite.w, sprite.h);
-      c.drawImage(sprite.mask as CanvasImageSource, 0, 0);
-      c.globalCompositeOperation = 'source-in';
-      const band = (0.15 + 1.6 * (s.sweepWidth / 100)) * g.D;
-      const span = sprite.w + band * 2;
-      const bx = -band + sweep * span;
-      const tilt = sprite.h * 0.45; // leans right at the top
-      const grad = c.createLinearGradient(bx - band / 2 + tilt, 0, bx + band / 2 - tilt, sprite.h);
-      grad.addColorStop(0, 'rgba(255,255,255,0)');
-      grad.addColorStop(0.5, 'rgba(255,255,255,1)');
-      grad.addColorStop(1, 'rgba(255,255,255,0)');
-      c.fillStyle = grad;
-      c.fillRect(0, 0, sprite.w, sprite.h);
-      c.restore();
-      const b = s.sweepBright / 100;
-      // bloom: the lit glyphs blurred into a soft white haze (twice: the reference's glare
-      // washes the letters and their shadow out), then the lit glyphs themselves
-      ctx.filter = `blur(${(0.11 * F).toFixed(2)}px)`;
-      ctx.globalAlpha = alpha * Math.min(1, b * 1.2);
-      ctx.drawImage(sc.canvas as CanvasImageSource, dx, dy);
-      ctx.filter = `blur(${(0.045 * F).toFixed(2)}px)`;
-      ctx.drawImage(sc.canvas as CanvasImageSource, dx, dy);
-      ctx.filter = 'none';
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = alpha * b * 0.5;
-      ctx.drawImage(sc.canvas as CanvasImageSource, dx, dy);
-    }
-  }
+  // glint: a soft bright band leaning top-right, crossing left -> right at a constant speed, lighting
+  // only the glyphs (ring, note, name) with a soft bloom, like the reference
+  const lengthD = (sprite.w - sprite.ox * 2) / tiktokGeom(Fq).D;
+  const sx = tiktokSweepX(s, t, st.shownAt, lengthD);
+  tiktokStats.sweepX = sx;
+  if (sx !== null && s.sweepBright > 0) paintSweep(ctx, sprite, Fq, sx, lengthD, s, alpha);
   ctx.restore();
   tiktokStats.drawn = true;
   tiktokStats.alpha = alpha;
-  tiktokStats.x = x0;
-  tiktokStats.y = cy;
+  tiktokStats.x = ox;
+  tiktokStats.y = oy;
   tiktokStats.F = F;
+  tiktokStats.ang = a.ang;
+}
+
+function paintSweep(ctx: Ctx2D, sprite: Sprite, F: number, xD: number, lengthD: number, s: TikTokWmSettings, alpha: number): void {
+  const sc = scratchCanvas('tiktok-wm-sweep', sprite.w, sprite.h);
+  if (!sc) return;
+  const D = tiktokGeom(F).D;
+  const c = sc.ctx;
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalCompositeOperation = 'source-over';
+  c.globalAlpha = 1;
+  c.filter = 'none';
+  c.clearRect(0, 0, sprite.w, sprite.h);
+  c.drawImage(sprite.mask as CanvasImageSource, 0, 0);
+  c.globalCompositeOperation = 'source-in';
+  // band: Gaussian across its normal, half-maximum width = sweepWidth % of D, leaning sweepAngle
+  // (top to the right); centre line through (circle left + xD * D, circle centre line)
+  const th = (s.sweepAngle * Math.PI) / 180;
+  const nx = Math.cos(th);
+  const ny = Math.sin(th);
+  const cx = sprite.ox + xD * D;
+  const cy = sprite.oy;
+  const sigma = Math.max(0.5, ((s.sweepWidth / 100) * D) / 2.355);
+  const L = 3 * sigma;
+  const grad = c.createLinearGradient(cx - nx * L, cy - ny * L, cx + nx * L, cy + ny * L);
+  for (let i = 0; i <= 12; i++) {
+    const u = -3 + i * 0.5; // sigmas
+    grad.addColorStop(i / 12, `rgba(255,255,255,${Math.exp(-0.5 * u * u).toFixed(4)})`);
+  }
+  c.fillStyle = grad;
+  c.fillRect(0, 0, sprite.w, sprite.h);
+  c.restore();
+  // ease the glint in as it reaches the stamp and out as it leaves it (no hard start / stop)
+  const ease = sstep(-0.9, 0.25, xD) * (1 - sstep(lengthD - 0.25, lengthD + 0.9, xD));
+  const b = (s.sweepBright / 100) * ease;
+  if (b <= 0.002) return;
+  const blur = (px: number) => `blur(${Math.max(0.1, px).toFixed(2)}px)`;
+  // bloom: the lit glyphs blurred into a soft white haze that washes the drop shadow out (wider,
+  // then tighter), then the lit glyphs themselves pushed to white
+  ctx.filter = blur(0.11 * F);
+  ctx.globalAlpha = alpha * Math.min(1, b * 1.1);
+  ctx.drawImage(sc.canvas as CanvasImageSource, 0, 0);
+  ctx.filter = blur(0.045 * F);
+  ctx.drawImage(sc.canvas as CanvasImageSource, 0, 0);
+  ctx.filter = 'none';
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = alpha * b * 0.6;
+  ctx.drawImage(sc.canvas as CanvasImageSource, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
 }

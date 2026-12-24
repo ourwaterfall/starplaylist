@@ -25,6 +25,7 @@ import {
 } from '../utils/rincvzV1Style';
 import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PSection, CensorToggle } from './styleControls';
+import { TikTokStampGroup } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -246,6 +247,7 @@ export const RincvzV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
           </Grid>
           <p className={panelHint}>Under a line: small, under the end of a finished typed line, in the text colour.</p>
         </PToggle>
+        <TikTokStampGroup style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
     </div>
   );

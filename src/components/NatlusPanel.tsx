@@ -7,6 +7,7 @@ import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { NATLUS_PALETTES, natlusColors, natlusSettings, type NatEntryMode, type NatInvertBy, type NatMotionMode, type NatlusPaletteId, type NatlusSettings } from '../utils/natlusStyle';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import { TikTokStampGroup } from './TikTokWatermarkSection';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
 
@@ -159,6 +160,7 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, 
           <PSlider label="Size" value={s.wmSize} min={40} max={250} unit="%" onChange={(v) => set({ wmSize: v })} />
         </div>
         <p className={panelHint}>The handle sits next to the words at a random spot and fades with them.</p>
+        <TikTokStampGroup style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       <PSection group="advanced" title="Random layout" testId="natlus-random" action={

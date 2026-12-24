@@ -10,6 +10,7 @@ import { PRIMO_DEFAULTS, primoSettings, type PrimoCaseLook, type PrimoReveal, ty
 import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { CdImagePicker } from './CdImagePicker';
 import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import { TikTokStampGroup } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 interface Props {
@@ -221,6 +222,7 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
         </Row>
         <PColor label="Colour" value={s.wmColor} onChange={(v) => set({ wmColor: v })} />
         </PToggle>
+        <TikTokStampGroup style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       {/* ---- Intro ---- */}
