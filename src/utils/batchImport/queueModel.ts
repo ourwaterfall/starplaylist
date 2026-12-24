@@ -102,10 +102,12 @@ export interface BatchItem {
   durationSec?: number;
   startedAt?: number;
   finishedAt?: number;
+  /** Times the app closed (reload / phone ran out of memory) while this item was being worked on. */
+  interruptions?: number;
 }
 
 export interface BatchSettings {
-  /** How many songs the AI works on at once (1-4). */
+  /** How many songs the AI works on at once (1-3; the rest wait their turn). */
   concurrency: number;
   /** Tries per item before it waits for a manual retry (1-5). */
   maxAttempts: number;
@@ -116,7 +118,12 @@ export interface BatchSettings {
 }
 
 export const MIN_CONCURRENCY = 1;
-export const MAX_CONCURRENCY = 4;
+/** At most 3 songs are worked on (audio read + transcription + sync) at the same time. */
+export const MAX_CONCURRENCY = 3;
+/** Most files one pick / drop adds to the queue. */
+export const MAX_FILES_PER_UPLOAD = 50;
+/** An item the app closed on this many times is set aside as failed instead of starting again. */
+export const MAX_INTERRUPTIONS = 3;
 
 export const DEFAULT_BATCH_SETTINGS: BatchSettings = {
   concurrency: 3,
@@ -165,7 +172,7 @@ export function isRateLimitError(err: unknown): boolean {
 export function isPermanentError(err: unknown): boolean {
   if (err && typeof err === 'object' && (err as { permanent?: unknown }).permanent === true) return true;
   const msg = errorMessage(err);
-  return /unsupported (file|format)|cannot be used|not an audio|no audio track|file (is )?too (large|big)|file (was )?not kept|could not read the file/i.test(msg);
+  return /unsupported (file|format)|cannot be used|not an audio|no audio track|file (is )?too (large|big)|file (was )?not kept|could not read the file|could not be decoded|api key (is )?missing|not set up on this server|key on this server was refused|refused this key|declined to write out/i.test(msg);
 }
 
 export function errorMessage(err: unknown): string {
@@ -264,14 +271,22 @@ export function restoreBatch(raw: unknown): PersistedBatch {
     if (!r || typeof r !== 'object' || typeof r.id !== 'string' || typeof r.fileName !== 'string') continue;
     const status: BatchStatus = STATUSES.includes(r.status) ? r.status : 'queued';
     const interrupted = isRunning(status) || status === 'retrying';
+    // closed mid-work (not a planned retry wait): counted, so a song that keeps crashing the tab
+    // (too big for the phone's memory) stops restarting forever
+    const interruptions = (Number(r.interruptions) || 0) + (isRunning(status) ? 1 : 0);
+    const givenUp = isRunning(status) && interruptions >= MAX_INTERRUPTIONS;
     items.push({
       ...r,
-      status: interrupted ? 'queued' : status,
+      interruptions,
+      status: givenUp ? 'failed' : interrupted ? 'queued' : status,
       progress: status === 'done' ? 100 : interrupted ? 0 : Number(r.progress) || 0,
-      stage: interrupted ? 'Starting again after the app was reopened' : String(r.stage || ''),
+      stage: givenUp ? 'Failed' : interrupted ? 'Starting again after the app was reopened' : String(r.stage || ''),
+      ...(givenUp
+        ? { error: `The app closed ${interruptions} times while working on this file. It may be too big for this device: try it again on its own (Retry), or on a computer.` }
+        : {}),
       nextRetryAt: null,
       attempts: Number(r.attempts) || 0,
-      error: typeof r.error === 'string' ? r.error : null,
+      ...(givenUp ? {} : { error: typeof r.error === 'string' ? r.error : null }),
       order: Number.isFinite(r.order) ? r.order : items.length,
       options: { ...defaultItemOptions('fastest'), ...(r.options || {}) },
     });

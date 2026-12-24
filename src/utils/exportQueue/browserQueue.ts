@@ -22,7 +22,7 @@ import { uploadForDownloadLink } from './downloadLink';
 // Loaded with the app, never on demand: an on-demand load failed in the AI Studio preview with
 // "Failed to fetch dynamically imported module .../videoExport.ts".
 import { exportLyricVideo } from '../videoExport';
-import { isModuleLoadError, reloadForFreshCode, warmExportModules } from '../moduleLoad';
+import { isModuleLoadError, reloadForFreshCode } from '../moduleLoad';
 
 // ---------------------------------------------------------------------------------------------
 // Settings
@@ -99,7 +99,6 @@ class BrowserExportQueue {
   private progressPostAt = new Map<string, number>();
 
   constructor() {
-    if (typeof window !== 'undefined') warmExportModules();
     const idb = indexedDbQueueStorage();
     // IndexedDB with bounded waits and a memory safety net: a store that refuses or hangs must never
     // stop a video from being added, rendered or saved (it then lasts for this session only).

@@ -18,6 +18,8 @@ import {
 import type { LyricProject, PublicSong } from '../types/studio';
 import { formatTimecode } from '../utils/lyrics';
 import { RecentHistorySection } from './RecentHistorySection';
+import { IceStarButton } from './ui/IceEffects';
+import { Crystal } from './ui';
 
 type UploadScope = 'all' | 'mine' | 'others';
 type UploadSort = 'newest' | 'updated' | 'title';
@@ -139,13 +141,17 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   return (
     <main className="flex-1 overflow-y-auto studio-scroll">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-7 sm:py-11 space-y-8 ui-fade">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-5 pb-7 border-b border-[var(--border-subtle)]">
-          <div className="space-y-2 min-w-0">
+        <div className="relative flex flex-col sm:flex-row sm:items-end justify-between gap-5 pb-7 border-b border-[var(--border-subtle)]">
+          <div className="relative space-y-2 min-w-0 max-sm:pr-24 flex items-start gap-2">
+            <div className="space-y-2 min-w-0">
             <span className="ui-eyebrow">Projects</span>
             <h1 className="ui-page-title">Library &amp; <em>Live Audio</em> Monitor</h1>
             <p className="ui-page-lead">
               All uploaded audio is saved for everyone to use. Watch the latest uploads live, filter your own files, and edit every song with your own auto-saved settings.
             </p>
+            </div>
+            {/* the brand star in 3D (tap to spin) */}
+            <Crystal variant="badge" className="page-crystal" />
           </div>
 
           <div className="flex items-center gap-3">
@@ -160,14 +166,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 className="ui-field !h-10 !pl-8 !rounded-full w-full sm:w-56 text-[13px]"
               />
             </div>
-            <button
-              type="button"
-              onClick={onNewImport}
-              className="ui-btn ui-btn-primary ui-btn-pill !h-10 shrink-0"
-            >
+            <IceStarButton onClick={onNewImport} className="!h-10 shrink-0 !font-semibold" testId="upload-audio">
               <Plus className="w-3.5 h-3.5" />
               Upload audio
-            </button>
+            </IceStarButton>
           </div>
         </div>
 

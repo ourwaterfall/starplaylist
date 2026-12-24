@@ -226,7 +226,7 @@ export function applyWordFinisher(lyrics: LyricLine[], t: number, style: Pick<Ly
         const full = s.texts[s.texts.length - 1];
         const i = stepAt(s, t);
         const shown = i < 0 ? String(w.text ?? '') : s.texts[i];
-        return { ...w, text: shown, layoutText: w.layoutText ?? full };
+        return { ...w, text: shown, layoutText: w.layoutText ?? full, finisherSteps: s.times };
       })
     );
     if (m.size > 12) m.clear();
@@ -305,16 +305,36 @@ export function lineEndFinisherLyrics(lyrics: LyricLine[], style: Pick<LyricStyl
   return wordFinisherSettings(style).mode === 'line-end' ? applyWordFinisher(lyrics, 0, style) : lyrics;
 }
 
-const beatCache = new WeakMap<LyricLine[], { key: string; prefix: number[][] }>();
+const beatCache = new WeakMap<LyricLine[], { key: string; prefix: number[]; steps: number[][][] }>();
+
+/**
+ * The times a word's shown text changes: each word-finisher step ("per-" -> "perfect-" ->
+ * "perfection") when the word types in by syllables, else just the word's start. Read from the
+ * schedule applyWordFinisher attached to the display word (`finisherSteps`), so the count is the
+ * same clock the text itself is drawn by.
+ */
+function wordStepTimes(w: LyricLine['words'][number] | undefined, sym: string, keepMark: boolean, typing: boolean): number[] {
+  if (!w) return [];
+  if (Array.isArray(w.finisherSteps) && w.finisherSteps.length) return w.finisherSteps.slice();
+  if (typing) {
+    const s = typingSchedule(String(w.text ?? ''), w.start, w.sungEnd ?? w.end, sym, keepMark);
+    if (s) return s.times.slice();
+  }
+  return Number.isFinite(w.start) ? [w.start] : [];
+}
 
 /**
  * Auto-invert beat counter (2026-12 request: "syllables count as well"). With the "typing" finisher
  * a word comes in by syllable steps ("dia-" -> "diamonds"); every step is a beat, exactly like a
- * word, so a per-word colour invert flips on each syllable too. Returns the number of beats that
- * have started before word `wordIndex` of line `lineIndex` plus the steps of that word reached at
- * `t`. Without the typing finisher it is the plain global word index (old behaviour).
- * `lyrics` are the display lyrics (after applyWordFinisher; a typed word's finished text is its
- * `layoutText`).
+ * word, so a per-word colour invert flips on each syllable too.
+ *
+ * Returns the beats of every line before `lineIndex` plus the steps of this line shown at `t`, minus
+ * one (0 before the line's first word). It is a function of the finisher state at `t` only: the
+ * steps whose text is on screen. (Before 2026-12-23 it added the steps of the word that
+ * findActiveLyric called active, and that picks the PREVIOUS word while its time still overlaps the
+ * next one, e.g. on the frame where "per-" first shows: the text changed a frame before the
+ * background, text colour and symbol inverted.) `wordIndex` is only used for a line without word
+ * timings. `lyrics` are the display lyrics (after applyWordFinisher).
  */
 export function invertBeatIndex(
   lyrics: LyricLine[],
@@ -330,32 +350,79 @@ export function invertBeatIndex(
   const key = typing ? sym + (f.keepMark ? '|k' : '|-') + '|' + syllableTimingKey() : 'words';
   let c = beatCache.get(lyrics);
   if (!c || c.key !== key) {
-    // prefix[li][wi] = beats before word wi of line li; prefix[li][n] = beats through the line
+    // prefix[li] = beats of every line before li; steps[li][wi] = when each step of word wi shows
     let acc = 0;
-    const prefix = lyrics.map((line) => {
+    const prefix: number[] = [];
+    const steps = lyrics.map((line) => {
+      prefix.push(acc);
       const ws = Array.isArray(line?.words) && line.words.length ? line.words : null;
-      const n = ws ? ws.length : Math.max(1, String(line?.text ?? '').trim().split(/\s+/).filter(Boolean).length);
-      const row: number[] = [];
-      for (let wi = 0; wi < n; wi++) {
-        row.push(acc);
-        const w = ws?.[wi];
-        const s = typing && w ? typingSchedule(String(w.layoutText ?? w.text ?? ''), w.start, w.sungEnd ?? w.end, sym, f.keepMark) : null;
-        acc += s ? s.times.length : 1;
+      if (!ws) {
+        acc += Math.max(1, String(line?.text ?? '').trim().split(/\s+/).filter(Boolean).length);
+        return [];
       }
-      row.push(acc);
+      const row = ws.map((w) => wordStepTimes(w, sym, f.keepMark === true, typing));
+      for (const r of row) acc += Math.max(1, r.length);
       return row;
     });
-    c = { key, prefix };
+    prefix.push(acc);
+    c = { key, prefix, steps };
     beatCache.set(lyrics, c);
   }
-  const row = c.prefix[Math.min(lineIndex, c.prefix.length - 1)];
-  if (!row) return 0;
-  const wi = Math.max(0, Math.min(wordIndex, row.length - 2));
-  const base = row[wi] ?? 0;
-  if (!typing) return base;
-  const w = lyrics[lineIndex]?.words?.[wi];
-  if (!w) return base;
-  const s = typingSchedule(String(w.layoutText ?? w.text ?? ''), w.start, w.sungEnd ?? w.end, sym, f.keepMark);
-  if (!s) return base;
-  return base + Math.max(0, stepAt(s, t));
+  const li = Math.min(lineIndex, c.steps.length - 1);
+  const base = c.prefix[li] ?? 0;
+  const row = c.steps[li];
+  if (!row || !row.length) {
+    // no word timings: the plain word index inside the line
+    const n = Math.max(1, (c.prefix[li + 1] ?? base + 1) - base);
+    return base + Math.max(0, Math.min(wordIndex, n - 1));
+  }
+  // steps of this line on screen at t (each word's steps, in word order)
+  let shown = 0;
+  for (const r of row) for (const x of r) if (x <= t) shown++;
+  return base + Math.max(0, shown - 1);
+}
+
+const stepTimesCache = new WeakMap<LyricLine[], { key: string; times: number[] }>();
+
+/**
+ * Every time the text on screen changes, song-wide and sorted: each word-finisher step ("per-" ->
+ * "perfect~" -> "perfection") of a word that types in by syllables, else the word's start (a line
+ * with no word timings: its start, once per word). The same clock the finisher draws by
+ * (wordStepTimes, the steps invertBeatIndex counts, one entry per step it counts), so a symbol that
+ * mirrors once per entry (2026-12-23, the user: "symbol mirror invert ... on word finishers rather
+ * than waiting for a full word") flips on the very frame a step shows, together with the colour
+ * invert. `dedupe`: steps at the same instant count once (two flips on one frame would cancel).
+ * `lyrics`: the display lyrics (before or after applyWordFinisher).
+ */
+export function finisherStepTimes(lyrics: LyricLine[], style: Pick<LyricStyleConfig, 'finisher'> | null | undefined, dedupe = true): readonly number[] {
+  if (!Array.isArray(lyrics) || !lyrics.length) return [];
+  const f = wordFinisherSettings(style);
+  const sym = finisherText(f);
+  const typing = f.mode === 'typing' && Boolean(sym);
+  const key = (typing ? sym + (f.keepMark ? '|k' : '|-') + '|' + syllableTimingKey() : 'words') + (dedupe ? '|d' : '|a');
+  const hit = stepTimesCache.get(lyrics);
+  if (hit && hit.key === key) return hit.times;
+  const all: number[] = [];
+  for (const line of lyrics) {
+    const ws = Array.isArray(line?.words) && line.words.length ? line.words : null;
+    if (!ws) {
+      const n = Math.max(1, String(line?.text ?? '').trim().split(/\s+/).filter(Boolean).length);
+      if (Number.isFinite(line?.start)) for (let k = 0; k < n; k++) all.push(line.start);
+      continue;
+    }
+    for (const w of ws) {
+      const st = wordStepTimes(w, sym, f.keepMark === true, typing).filter((x) => Number.isFinite(x));
+      if (st.length) all.push(...st);
+      else if (Number.isFinite(line?.start)) all.push(line.start);
+    }
+  }
+  all.sort((a, b) => a - b);
+  let times = all;
+  if (dedupe) {
+    times = [];
+    for (const x of all) if (!times.length || x - times[times.length - 1] > 1e-6) times.push(x);
+  }
+  // one cache entry per lyrics array (the renderers ask for one kind each)
+  stepTimesCache.set(lyrics, { key, times });
+  return times;
 }

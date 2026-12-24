@@ -135,8 +135,47 @@ export const OP2_CREEP_LYRICS: LyricLine[] = [
   timed('now', [7.1], 8.4),
 ];
 
+
+// vibey v1: the reference clip 1000033422's lyric, word starts timed from the frames where each word lands (30 fps)
+export const VIBEY1_LYRICS: LyricLine[] = [
+  timed('booty so big work lord', [3.167, 3.567, 4.067, 4.6, 5.0], 5.68),
+  timed('have mercy works', [5.7, 6.0, 6.4], 6.62),
+  timed('why i keep bossing like i do?', [6.633, 6.8, 6.9, 7.0, 7.467, 7.6, 7.8], 8.28),
+  timed('why i keep flossing like i do?', [8.3, 8.533, 8.667, 8.8, 9.367, 9.467, 9.667], 10.18),
+  timed('why i keep saucing like i do?', [10.2, 10.3, 10.467, 10.667, 11.133, 11.3, 11.533], 12.04),
+  timed('why i keep costing like i do?', [12.067, 12.2, 12.3, 12.5, 13.0, 13.2, 13.4], 13.88),
+  timed('all this a \u2013 up in my jeans', [13.9, 14.067, 14.333, 14.5, 14.75, 15.0, 15.2, 15.4], 15.78),
+  timed("you can't get up in between", [15.8, 15.967, 16.2, 16.4, 16.667, 16.867], 17.54),
+  timed('you tryna get a piece of me', [17.567, 17.733, 17.9, 18.2, 18.433, 18.733, 18.9], 19.34),
+  timed('i can teach you a couple things', [19.367, 19.6, 19.933, 20.1, 20.4, 20.6, 20.8], 21.8),
+];
+
+/** Words with their own start / end (end = sung end, for syllable timing), the line held until `lineEnd`. */
+function wordsAt(text: string, spans: Array<[number, number]>, lineEnd: number): LyricLine {
+  const parts = text.split(' ');
+  const ws = parts.map((w, i) => ({ text: w, start: spans[i][0], end: spans[i][1] }));
+  return { id: `l${spans[0][0]}`, text, start: spans[0][0], end: lineEnd, words: ws } as unknown as LyricLine;
+}
+
+// rincvz v1: the reference clip 1000033478's lyric, word starts from the frames where each word / syllable
+// lands (29.94 fps); multi-syllable words end where the shared syllable timing puts their syllable steps
+// closest to the reference ("Har" 0.10 / "vey" 0.70 -> end 1.185)
+export const RINCVZ1_LYRICS: LyricLine[] = [
+  wordsAt('Harvey', [[0.1, 1.185]], 1.7),
+  wordsAt('Nobody knows what I see', [[1.7, 2.61], [2.61, 3.01], [3.01, 3.44], [3.44, 4.04], [4.04, 4.6]], 5.14),
+  wordsAt("Everyone thinks I'm crazy", [[5.14, 5.91], [6.05, 6.38], [6.38, 6.88], [6.88, 7.965]], 8.52),
+  wordsAt('Crazy for you, oh boy', [[8.52, 9.15], [9.15, 9.39], [9.39, 9.79], [9.79, 10.22], [10.22, 10.8]], 13.56),
+  wordsAt('Harvey', [[13.56, 14.645]], 15.23),
+  wordsAt('Nobody knows what I see', [[15.23, 16.13], [16.13, 16.57], [16.57, 16.97], [16.97, 17.6], [17.6, 18.1]], 18.64),
+  wordsAt("Nobody knows I'm waiting", [[18.64, 19.54], [19.54, 19.94], [19.94, 20.37], [20.37, 21.575]], 21.91),
+  wordsAt('Waiting for you to call', [[21.91, 22.71], [22.71, 22.91], [22.91, 23.31], [23.31, 23.75], [23.75, 24.3]], 24.7),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'rincvz1') return RINCVZ1_LYRICS;
   if (name === 'op2creep') return OP2_CREEP_LYRICS;
+  if (name === 'vibey1') return VIBEY1_LYRICS;
+  if (name === 'star') return STAR_LYRICS;
   if (name === 'finisher') return FINISHER_LYRICS;
   if (name === 'opfill') return OPFILL_LYRICS;
   if (name === 'nat') return NAT_LYRICS;
@@ -147,3 +186,26 @@ export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'thunder1-amethyst') return THUNDER1_AMETHYST_LYRICS;
   return name === 'op2' ? OP2_LYRICS : name === 'thunder' ? THUNDER_LYRICS : name === 'vibey' ? VIBEY_LYRICS : name === 'dhan' ? DHAN_LYRICS : DEFAULT_LYRICS;
 }
+
+// vibey v1 small-text check: the lyric of a vibey v1 export where the long line rendered tiny
+// (1000033481, 960x720), word starts read from its scene cuts
+function starLine(text: string, starts: number[], end: number): LyricLine {
+  const parts = text.split(' ');
+  const words = parts.map((w, i) => ({ text: w, start: starts[i], end: i + 1 < parts.length ? starts[i + 1] : end }));
+  return { id: `s${starts[0]}`, text, start: starts[0], end, words } as unknown as LyricLine;
+}
+export const STAR_LYRICS: LyricLine[] = [
+  starLine('you should lower your expectations', [0.6, 1.167, 1.533, 1.7, 2.1], 3.4),
+  starLine("i'm no quick-curl barbie", [3.483, 3.767, 4.133, 4.883], 6.3),
+  starLine('i was never cut out for prom queen', [6.35, 6.6, 6.85, 7.1, 7.35, 7.6, 7.85, 8.2], 8.6),
+  starLine('if i get more pretty', [8.683, 8.867, 9.2, 9.467, 9.883], 11.0),
+  starLine('do you think he will like me?', [11.083, 11.167, 11.433, 11.75, 11.983, 12.45, 12.967], 13.7),
+  starLine('dishes breaking', [14.2, 14.7], 15.6),
+  starLine("i'm breaking dishes up in here", [15.8, 16.2, 16.6, 17.0, 17.3, 17.6], 18.3),
+  starLine('all night', [18.5, 19.0], 20.0),
+  starLine("i ain't gon stop until", [20.2, 20.5, 20.8, 21.2, 21.7], 22.6),
+  starLine('i see police lights', [22.8, 23.0, 23.5, 24.0], 25.0),
+  starLine("i'mma fight a man tonight", [25.2, 25.6, 25.9, 26.1, 26.5], 27.4),
+  starLine("i'mma fight a man tonight", [27.5, 27.9, 28.2, 28.4, 28.8], 29.6),
+  starLine('a man', [29.8, 30.2], 32.6),
+];

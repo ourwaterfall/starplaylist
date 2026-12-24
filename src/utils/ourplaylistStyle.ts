@@ -176,6 +176,11 @@ export interface OurplaylistSettings extends OpDecoSettings {
 
   /** Text shadow for the lyrics and the watermark (shared setting, textShadow.ts; None by default). */
   textShadow: TextShadowSettings;
+  /**
+   * The corner symbols mirror on every step the text takes: each word and each word-finisher step
+   * ("per-" -> "perfect~" -> "perfection"), on the frame it shows (default on, 2026-12-23).
+   */
+  mirrorOnSteps: boolean;
 }
 
 export const OURPLAYLIST_VERSION = 7;
@@ -235,6 +240,7 @@ export const OURPLAYLIST_DEFAULTS: OurplaylistSettings = {
   glowIntensity: 50,
   glowColor: '#FFFFFF',
   textShadow: { ...TEXT_SHADOW_DEFAULTS },
+  mirrorOnSteps: true,
   ...OP_DECO_DEFAULTS,
   decoColorMode: 'custom',
 };
@@ -461,6 +467,7 @@ export function ourplaylistSettings(style: (Pick<LyricStyleConfig, 'ourplaylist'
     glowIntensity: num(r.glowIntensity, 0, 100, D.glowIntensity),
     glowColor: hex(r.glowColor, D.glowColor),
     textShadow: sanitizeTextShadow(r.textShadow),
+    mirrorOnSteps: r.mirrorOnSteps !== false,
     ...sanitizeDeco(r as Record<string, unknown>, D),
   };
 }

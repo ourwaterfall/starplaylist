@@ -38,6 +38,8 @@ import { finalizeWithOfficialLyrics } from './syncEngineV3';
 import { runDeepSync, runDeepSyncUltra } from './deepSyncClient';
 import { finishLyricsToEnd, runAddMissingWords } from './missingWordsClient';
 import { countWords, grewPastHeard, sungPartOfLyrics } from './sungSection';
+import { humanizeAiError, isPermanentAiError } from './aiErrors';
+import { parseSyncedLrc, type LrcEntry } from './syncCore';
 import { analyzeVocalOnsets, applyRevealLead, mixToMono } from './audioRefine';
 import { loadSyncSettings, setAppliedRevealLead, type SyncEffort } from './syncSettings';
 import { describeVerification } from './songVerify';
@@ -92,6 +94,8 @@ export interface ImportPipelineInput {
   defaultAspectRatio: LyricProject['aspectRatio'];
   defaultTimingOffsetMs: number;
   signal: AbortSignal;
+  /** Id for the new project (the batch queue passes a stable one); a fresh id when not given. */
+  projectId?: string;
 }
 
 export interface ImportPipelineHooks {
@@ -116,6 +120,43 @@ export interface ImportPipelineResult {
   lines: LyricLine[];
   lineCount: number;
   wordCount: number;
+}
+
+/** Official synced lyrics as timed lines (only when the AI could not time any part of the song). */
+export function lrcEntriesToRawLines(entries: LrcEntry[], durationSec: number): RawAlignedLine[] {
+  const out: RawAlignedLine[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (!e.text || e.time >= durationSec) continue;
+    const next = entries.slice(i + 1).find((x) => x.time > e.time);
+    const end = Math.min(durationSec, next ? next.time : e.time + 4, e.time + 8);
+    out.push({ text: e.text, start: e.time, end: Math.max(e.time + 0.3, end) });
+  }
+  return out;
+}
+
+export { retryWaitMs } from './transcribeRequest';
+
+/**
+ * What a song whose parts were transcribed side by side becomes (Dec 2026): parts that failed after
+ * their own retries no longer fail the song while any part (or the official synced lyrics) is left.
+ * Only when nothing is left is it an error, in plain words, marked permanent for a missing /
+ * refused key so the batch queue does not retry it. Pure.
+ */
+export function settleTranscribedParts(p: { total: number; ok: number; failed: number; firstError?: unknown; syncedLrc?: string }):
+  | { kind: 'parts'; note: string | null }
+  | { kind: 'lrc'; note: string }
+  | { kind: 'error'; error: Error & { status?: number; permanent?: boolean }; note: null } {
+  if (p.ok > 0) {
+    return { kind: 'parts', note: p.failed ? `${p.failed} of ${p.total} parts could not be timed by the AI; the gap repair fills their stretch` : null };
+  }
+  if (p.syncedLrc && p.syncedLrc.trim()) return { kind: 'lrc', note: 'The AI could not time this song right now; using the official synced lyrics' };
+  const first = p.firstError;
+  const error = Object.assign(new Error(first ? humanizeAiError(first, 'The AI').message : 'The AI could not transcribe this song. Please try again.'), {
+    status: (first as { status?: number } | undefined)?.status,
+    permanent: first ? isPermanentAiError(first) || Boolean((first as { permanent?: boolean }).permanent) : false,
+  });
+  return { kind: 'error', error, note: null };
 }
 
 export async function runImportPipeline(input: ImportPipelineInput, hooks: ImportPipelineHooks = {}): Promise<ImportPipelineResult | null> {
@@ -341,7 +382,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   } catch (idErr) {
     if (controller.signal.aborted) return null;
     console.warn('Song agent identify step skipped:', idErr);
-    updateStep('search', 'skipped', `Song search failed (${idErr instanceof Error ? idErr.message.slice(0, 80) : 'error'}) — continuing from the audio`);
+    // not a failure of the import: the lyrics still come from the audio
+    updateStep('search', 'skipped', 'Could not name the song this time; the lyrics come from the audio');
   }
   const agentConfirmed = Boolean(agentFound?.confirmed);
   const agentConfidence = agentFound?.identity?.confidence || (agentConfirmed ? 'verified' : 'low');
@@ -583,6 +625,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
 
   const chunkOutputs: Array<{ chunk: AudioChunkSpec; lines: RawAlignedLine[] }> = [];
   let bestMeta: StreamResultEnvelope['result'] | undefined;
+  let lrcFallbackLines: RawAlignedLine[] | null = null;
 
   // Parts run side by side (2026-12-22, was one after another): about 2-3x faster on a full song.
   // A part that still fails after all its retries no longer fails the song - its stretch is left
@@ -705,19 +748,29 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         console.warn('Free models backup failed:', err instanceof Error ? err.message : String(err));
       }
     }
-    if (!chunkOutputs.length) {
-      const first = partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
-      throw first?.reason instanceof Error ? first.reason : new Error('The AI could not transcribe this song. Please try again.');
-    }
     const failedParts = partResults.filter((r) => r.status === 'rejected').length;
-    if (failedParts) console.warn(`${failedParts} part(s) failed; the gap repair fills their stretch.`);
+    const outcome = settleTranscribedParts({
+      total: chunks.length,
+      ok: chunkOutputs.length,
+      failed: failedParts,
+      firstError: (partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined)?.reason,
+      syncedLrc: (agentLrclib || streamLrclib)?.syncedLyrics || '',
+    });
+    if (outcome.kind === 'error') throw outcome.error;
+    if (outcome.kind === 'lrc') lrcFallbackLines = lrcEntriesToRawLines(parseSyncedLrc((agentLrclib || streamLrclib)?.syncedLyrics || ''), extracted.durationSec);
+    if (outcome.note) {
+      console.warn(outcome.note);
+      updateStep('align', 'active', outcome.note);
+    }
   }
 
   if (controller.signal.aborted) return null;
 
   let alignedLines = instantLines
     ? instantLines.slice(0, MAX_LYRIC_LINES)
-    : chunkOutputs.length === 1
+    : lrcFallbackLines
+      ? lrcFallbackLines.slice(0, MAX_LYRIC_LINES)
+      : chunkOutputs.length === 1
       ? (chunkOutputs[0].lines || []).slice(0, MAX_LYRIC_LINES)
       : mergeChunkTranscriptionLines(chunkOutputs, extracted.durationSec, MAX_LYRIC_LINES);
 
@@ -973,7 +1026,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   const isVideo = isVideoFile;
 
   const newProject: LyricProject = {
-    id: createSafeId('proj'),
+    id: input.projectId || createSafeId('proj'),
     ownerId,
     title: (effectiveTitleHint || agentTitle || res.title || agentGuessTitle || fallbackTitle || 'Untitled Track').slice(0, 160),
     artist: (effectiveArtistHint || agentArtist || res.artist || agentGuessArtist || 'Unknown Artist').slice(0, 160),

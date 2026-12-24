@@ -12,7 +12,10 @@ test('dhan lyrics and vibey lyrics are gone from the presets and the library', (
     assert.ok(!ANIMATION_STYLES.some((p) => p.id === id), id);
     assert.ok(!libraryItems().some((i) => i.id === (id as never)), id);
   }
-  assert.ok(!STYLE_FAMILIES.some((f) => /dhan|vibey/i.test(f.id + f.name)));
+  assert.ok(!STYLE_FAMILIES.some((f) => /dhan|vibeylyrics|vibey lyrics/i.test(f.id + f.name)));
+  // the new vibey v1 (fresh id + its own settings field) never collides with the removed one
+  assert.ok(!isRemovedStyleId('vibey-v1'));
+  assert.ok(ANIMATION_STYLES.some((p) => p.id === 'vibey-v1'));
 });
 
 test('a saved project on dhan lyrics opens on the default style without its old look', () => {

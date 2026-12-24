@@ -152,6 +152,7 @@ async function apiJson<T>(
   }
   if (!resp.ok) {
     const msg = typeof json.error === 'string' ? json.error : `Request failed (HTTP ${resp.status}).`;
+    if (resp.status === 503 && /not configured|not set up|DATABASE_URL/i.test(msg)) cloudStorageMissing = true;
     const err = new Error(msg) as Error & { status?: number; code?: string };
     err.status = resp.status;
     if (resp.status === 401) err.code = 'unauthenticated';
@@ -159,24 +160,46 @@ async function apiJson<T>(
     else if (resp.status >= 500) err.code = 'unavailable';
     throw err;
   }
+  cloudStorageMissing = false;
   return json as T;
+}
+
+/**
+ * True when the server answered that its project database is not set up (no DATABASE_URL).
+ * Projects then live on this device only; that is a setup state, not a sync error to warn about
+ * every 30 s (Dec 2026).
+ */
+let cloudStorageMissing = false;
+export function isCloudStorageMissing(): boolean {
+  return cloudStorageMissing;
 }
 
 function pollResource<T>(
   load: () => Promise<T>,
   onUpdate: (value: T) => void,
   onError?: (err: Error) => void,
-  intervalMs = 60_000
+  intervalMs = 120_000
 ): () => void {
   let stopped = false;
+  let lastRunAt = 0;
+  let pauseUntil = 0;
+  const minFocusGapMs = Math.min(30_000, Math.floor(intervalMs / 2));
   const run = (force = false) => {
     if (stopped) return;
-    if (!force && typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    const now = Date.now();
+    if (now < pauseUntil) return;
+    if (!force) {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (now - lastRunAt < minFocusGapMs) return;
+    }
+    lastRunAt = now;
     load()
       .then((val) => {
         if (!stopped) onUpdate(val);
       })
       .catch((err) => {
+        const status = err && typeof err === 'object' && 'status' in err ? Number((err as { status?: unknown }).status) : 0;
+        if (status === 429) pauseUntil = Date.now() + 120_000;
         if (!stopped && onError && err instanceof Error) onError(err);
       });
   };
@@ -208,7 +231,7 @@ export function listenCloudProjects(
   onUpdate: (projects: LyricProject[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  return pollResource(() => listCloudProjects(uid), onUpdate, onError, 60_000);
+  return pollResource(() => listCloudProjects(uid), onUpdate, onError, 120_000);
 }
 
 export async function saveCloudProject(uid: string, project: LyricProject): Promise<void> {

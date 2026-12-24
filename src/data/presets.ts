@@ -1,3 +1,4 @@
+import { ACCENT_THEMES, themePalette } from '../theme/accentThemes';
 import type {
   BackdropPreset,
   BottomSymbolId,
@@ -13,37 +14,16 @@ import { generateDeterministicPeaks } from '../utils/audioExtract';
 import { nearestColorCombo } from '../utils/colorDedupe';
 import { OP2_VERSION } from '../utils/ourplaylist2Style';
 
-export const THEMES: ThemeMeta[] = [
-  {
-    // id stays 'obsidian' (saved preferences and the Firestore rules know it): the default theme
-    id: 'obsidian',
-    label: 'Black Ice',
-    description: 'True black glass lit in ice and sky blue',
-    isDark: true,
-    swatches: ['#000000', '#0A0E15', '#7CC8FF'],
-  },
-  {
-    id: 'midnight',
-    label: 'Deep Sea',
-    description: 'Blue-black depths with a cool cyan current',
-    isDark: true,
-    swatches: ['#03060D', '#0B1220', '#5AD2F4'],
-  },
-  {
-    id: 'amber',
-    label: 'Amber Vinyl',
-    description: 'Late-night listening room with brushed brass tone',
-    isDark: true,
-    swatches: ['#070504', '#15100C', '#E6A948'],
-  },
-  {
-    id: 'paper',
-    label: 'Daylight',
-    description: 'Bright, clean white with a sapphire ink',
-    isDark: false,
-    swatches: ['#F3F4F6', '#FFFFFF', '#1D6FC2'],
-  },
-];
+// Every theme is Black Ice's black glass lit in another colour (src/theme/accentThemes.ts).
+export const THEMES: ThemeMeta[] = ACCENT_THEMES.map((t) => ({
+  id: t.id,
+  label: t.label,
+  description: t.description,
+  isDark: true,
+  swatches: themePalette(t).swatches,
+  group: t.group,
+  ...('second' in t && t.second ? { second: t.second } : {}),
+}));
 
 // Bundled through Vite (new URL(..., import.meta.url)): a '/src/...' path only exists on the dev
 // server, so the built app 404'd these and the style library / thumbnails got no example photo.
@@ -478,6 +458,82 @@ export const ANIMATION_STYLES: StylePreset[] = [
       accentColor: '#C9E3DF',
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
       riri3: { v: 1 },
+    },
+  },
+  {
+    id: 'vibey-v1',
+    label: 'vibey v1',
+    summary: 'Espresso and greige hard-cutting on every word: a star intro, giant Bebas Neue words (sliding in at first), script words over a transparent giant word, typed lines zooming in, condensed stacks and single words, italic lines and soft serif rows fading in, 28 colour combos, 16:9',
+    swatchBg: '#120E0A',
+    swatchFg: '#CAC6C2',
+    patch: {
+      animationStyle: 'vibey-v1',
+      fontFamily: 'Oswald',
+      customFontFamily: '',
+      fontWeight: 400,
+      textCase: 'none',
+      textAlign: 'center',
+      verticalPosition: 50,
+      autoInvertEnabled: false,
+      blackFlashEnabled: false,
+      backdropMode: 'solid',
+      backdropDim: 0,
+      glowIntensity: 0,
+      bottomSymbol: 'none',
+      symbolSpin: false,
+      symbolBeatBounce: false,
+      // The shared watermark stays blank; this style draws its own (optional) handle.
+      watermarkText: '',
+      watermarkMode: 'off',
+      aspectRatio: '16:9',
+      fractalWarpEnabled: false,
+      textSheen: false,
+      boxedNarrowMotionBlurEnabled: false,
+      solidColor: '#120E0A',
+      gradientFrom: '#120E0A',
+      gradientTo: '#120E0A',
+      activeColor: '#CAC6C2',
+      accentColor: '#CAC6C2',
+      // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
+      vibeyV1: { v: 1 },
+    },
+  },
+  {
+    id: 'rincvz-v1',
+    label: 'rincvz v1',
+    summary: 'Navy and pale blue-grey cutting on every syllable: a small bold line typing in ("No~", "Nobo~"), a giant see-through word behind it, giant ultra-condensed words, outlined giant words filling in part by part, distressed letters and hair scratches, 16:9',
+    swatchBg: '#000117',
+    swatchFg: '#BBC8DB',
+    patch: {
+      animationStyle: 'rincvz-v1',
+      fontFamily: 'Arial',
+      customFontFamily: '',
+      fontWeight: 800,
+      textCase: 'none',
+      textAlign: 'center',
+      verticalPosition: 50,
+      autoInvertEnabled: false,
+      blackFlashEnabled: false,
+      backdropMode: 'solid',
+      backdropDim: 0,
+      glowIntensity: 0,
+      bottomSymbol: 'none',
+      symbolSpin: false,
+      symbolBeatBounce: false,
+      // The shared watermark stays blank; this style draws its own handle (under a finished line).
+      watermarkText: '',
+      watermarkMode: 'off',
+      aspectRatio: '16:9',
+      fractalWarpEnabled: false,
+      textSheen: false,
+      boxedNarrowMotionBlurEnabled: false,
+      solidColor: '#000117',
+      gradientFrom: '#000117',
+      gradientTo: '#000117',
+      activeColor: '#BBC8DB',
+      accentColor: '#BBC8DB',
+      // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
+      rincvzV1: { v: 1 },
     },
   },
   {

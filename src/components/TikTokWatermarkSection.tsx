@@ -1,0 +1,135 @@
+/**
+ * "TikTok watermark" controls for the styles in TIKTOK_WM_STYLES: the glass circle with the TikTok
+ * note and "@username" that sticks next to the lyrics on screen (src/utils/tiktokWatermark.ts).
+ * Shown INSIDE each style's Watermark section (Style tab > Watermark), the same controls for every
+ * style that has it; renders nothing for the other styles. Everything is saved in
+ * ONE nested field, `style.tiktokWm`, written whole like the other nested settings (one key of the
+ * 80-key style map). Old saves have no `tiktokWm` and open with the defaults (on).
+ */
+import React from 'react';
+import type { LyricStyleConfig } from '../types/studio';
+import {
+  TIKTOK_WM_DEFAULTS,
+  TIKTOK_WM_PLACE_OPTIONS,
+  TIKTOK_WM_SHOW_OPTIONS,
+  TIKTOK_WM_SLIDERS,
+  hasTikTokWatermark,
+  tiktokWmHandle,
+  tiktokWmSettings,
+  type TikTokWmPlace,
+  type TikTokWmSettings,
+  type TikTokWmSlider,
+} from '../utils/tiktokWatermark';
+import { PColor, PGroup, PSeg, PSlider, PToggle, ToggleSection, WatermarkTextField, panelBtn, panelHint } from './styleControls';
+
+type Key = keyof TikTokWmSettings;
+const slider = (k: Key) => TIKTOK_WM_SLIDERS.find((s) => s.key === k) as TikTokWmSlider;
+
+type FixedPlace = Exclude<TikTokWmPlace, 'smart'>;
+const PLACE_MODE: Array<['smart' | 'fixed', string]> = [
+  ['smart', 'Smart random'],
+  ['fixed', 'Fixed spot'],
+];
+const SHORT: Record<FixedPlace, string> = { 'below-left': 'Below L', 'below-right': 'Below R', 'above-left': 'Above L', 'above-right': 'Above R', beside: 'Beside' };
+const FIXED: Array<[FixedPlace, string]> = TIKTOK_WM_PLACE_OPTIONS.filter(([v]) => v !== 'smart').map(([v]) => [v as FixedPlace, SHORT[v as FixedPlace]]);
+
+/** The TikTok watermark's controls, for the inside of a style's Watermark section. */
+export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void }) {
+  if (!hasTikTokWatermark(p.style.animationStyle)) return null;
+  const wm = tiktokWmSettings(p.style);
+  const set = <K extends Key>(key: K, value: TikTokWmSettings[K]) => p.onUpdateStyle({ tiktokWm: { ...wm, [key]: value } });
+  const S = (k: Key) => {
+    const d = slider(k);
+    return <PSlider label={d.label} value={wm[k] as number} min={d.min} max={d.max} step={d.step} unit={d.unit} digits={d.digits} onChange={(v) => set(k, v as never)} />;
+  };
+  const fallback = tiktokWmHandle({ username: '' }, p.style);
+  return (
+    <div className="space-y-3 pb-3 mb-1 border-b border-[var(--border-subtle)]" data-testid="tiktok-wm-section" data-keywords="tiktok watermark handle username logo note glass circle ring glint shine sweep stamp placement random">
+      <ToggleSection
+        label="TikTok watermark"
+        hint="The TikTok note in a glass circle and your @username, stuck next to the lyrics wherever they are."
+        ariaLabel="Show the TikTok watermark"
+        checked={wm.enabled}
+        onChange={(on) => set('enabled', on)}
+        testId="tiktok-wm-toggle"
+      >
+        <div className="space-y-3">
+          <WatermarkTextField
+            value={wm.username}
+            creator={fallback}
+            ariaLabel="TikTok username"
+            maxLength={40}
+            onChange={(v) => set('username', v)}
+          />
+          <PSeg label="Shows" value={wm.show} options={TIKTOK_WM_SHOW_OPTIONS} onChange={(v) => set('show', v)} />
+          <PGroup
+            label="Placement"
+            hint={
+              wm.place === 'smart'
+                ? `A new spot next to the text on every lyric screen (never the same twice in a row), always inside the video and never on the words.${wm.show === 'first' ? ' Pick Every screen or Always to see it move between screens.' : ''}`
+                : 'Always at this spot next to the text, moving with it. It flips to the other side when it would leave the video.'
+            }
+          >
+            <PSeg label="Placement" value={wm.place === 'smart' ? 'smart' : 'fixed'} options={PLACE_MODE} onChange={(v) => set('place', v === 'smart' ? 'smart' : wm.place === 'smart' ? 'below-left' : wm.place)} />
+            {wm.place !== 'smart' && <PSeg label="Spot" value={wm.place as FixedPlace} options={FIXED} onChange={(v) => set('place', v)} />}
+          </PGroup>
+          <PGroup label="Timing" hint={wm.show === 'first' || wm.show === 'every' ? 'Times count from when the lyric screen appears.' : 'Times count from the start of the video.'}>
+            <div className="grid grid-cols-2 gap-3">
+              {S('start')}
+              {S('duration')}
+              {wm.show === 'interval' && S('every')}
+              {S('fadeIn')}
+              {S('fadeOut')}
+            </div>
+          </PGroup>
+          <PGroup label="Size and nudge" hint="It sticks to the lyrics; these nudge it from its spot.">
+            <div className="grid grid-cols-2 gap-3">
+              {S('size')}
+              {S('opacity')}
+              {S('offsetX')}
+              {S('offsetY')}
+              {S('float')}
+              {S('tracking')}
+            </div>
+          </PGroup>
+          <PGroup label="Glass circle">
+            <div className="grid grid-cols-2 gap-3">
+              {S('ringOpacity')}
+              {S('glass')}
+            </div>
+          </PGroup>
+          <PGroup label="Shadow">
+            <div className="grid grid-cols-2 gap-3">
+              {S('shadow')}
+              {S('shadowOffset')}
+              {S('shadowBlur')}
+            </div>
+          </PGroup>
+          <PToggle label="Light sweep" hint="A soft glint that runs left to right across the logo and the name." checked={wm.sweep} onChange={(on) => set('sweep', on)}>
+            <div className="grid grid-cols-2 gap-3">
+              {S('sweepDelay')}
+              {S('sweepSpeed')}
+              {S('sweepEvery')}
+              {S('sweepWidth')}
+              {S('sweepBright')}
+            </div>
+          </PToggle>
+          <PGroup label="Colours">
+            <PColor label="Text" value={wm.textColor} onChange={(c) => set('textColor', c)} />
+            <PColor label="Logo" value={wm.logoColor} onChange={(c) => set('logoColor', c)} />
+            <PToggle label="Cyan / red logo edges" checked={wm.logoGlitch} onChange={(on) => set('logoGlitch', on)} />
+          </PGroup>
+          <p className={panelHint}>Drawn before the raindrops, so the drops bend it like the lyrics.</p>
+          <div className="flex justify-end">
+            <button type="button" className={panelBtn} onClick={() => p.onUpdateStyle({ tiktokWm: { ...TIKTOK_WM_DEFAULTS, username: wm.username } })}>
+              Reset watermark
+            </button>
+          </div>
+        </div>
+      </ToggleSection>
+    </div>
+  );
+}
+
+/** @deprecated kept for old imports: the controls now live inside each style's Watermark section. */
+export const TikTokWatermarkSection = TikTokWatermarkControls;

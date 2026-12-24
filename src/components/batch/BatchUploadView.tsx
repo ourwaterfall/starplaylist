@@ -23,7 +23,7 @@ import {
 import type { LyricAnimationStyle, LyricProject } from '../../types/studio';
 import { ANIMATION_STYLES } from '../../data/presets';
 import { styleThumbUrl } from '../../data/styleThumbs';
-import { batchQueue, addFilesToBatch } from '../../utils/batchImport/browserBatch';
+import { batchQueue, addFilesToBatch, describeSkippedFiles } from '../../utils/batchImport/browserBatch';
 import {
   isRunning,
   MAX_CONCURRENCY,
@@ -38,6 +38,7 @@ import { MEDIA_FILE_ACCEPT } from '../../utils/uploadMedia';
 import { SYNC_EFFORT_LABELS, type SyncEffort } from '../../utils/syncSettings';
 import { formatTimecode } from '../../utils/lyrics';
 import { useBatchState } from './useBatchQueue';
+import { ProgressRing } from '../ui/ProgressRing';
 
 export interface BatchUploadViewProps {
   projects: LyricProject[];
@@ -195,8 +196,14 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
   const addFiles = async (list: FileList | File[] | null | undefined) => {
     const files = Array.from(list || []);
     if (!files.length) return;
-    const added = await addFilesToBatch(files, { syncEffort: newEffort, styleId: newStyle || null, languageHint: newLanguage.trim() });
-    setNotice(`${added.length} ${added.length === 1 ? 'file' : 'files'} added. The AI works on ${Math.min(state.settings.concurrency, added.length + s.running)} at once.`);
+    const r = await addFilesToBatch(files, { syncEffort: newEffort, styleId: newStyle || null, languageHint: newLanguage.trim() });
+    const n = r.added.length;
+    const skippedNote = describeSkippedFiles(r);
+    setNotice(
+      n
+        ? `${n} ${n === 1 ? 'file' : 'files'} added. The AI works on ${state.settings.concurrency} at a time; the rest start by themselves.${skippedNote ? ` ${skippedNote}` : ''}`
+        : skippedNote || 'No audio or video files were found in that pick.'
+    );
   };
 
   const selItems = items.filter((i) => selected.has(i.id));
@@ -300,7 +307,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
             />
             <Upload className="w-6 h-6 mx-auto text-[var(--accent)]" />
             <div className="text-sm font-semibold mt-1.5">Choose songs or videos</div>
-            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">Pick as many as you like · MP3, WAV, M4A, OGG, FLAC, MP4, MOV, WEBM · videos are turned into audio</div>
+            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">Up to 50 at once · 3 are synced at a time, the rest wait their turn · MP3, WAV, M4A, OGG, FLAC, MP4, MOV, WEBM</div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <label className="text-[11px] text-[var(--text-muted)]">
@@ -429,12 +436,12 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
             {/* The queue */}
             <ul className="space-y-2" data-testid="batch-list">
               {items.map((it, idx) => (
-                <BatchItemCard
+                <BatchItemCardMemo
                   key={it.id}
                   item={it}
                   index={idx}
                   count={items.length}
-                  now={now}
+                  now={it.status === 'retrying' ? now : 0}
                   maxAttempts={state.settings.maxAttempts}
                   selected={selected.has(it.id)}
                   onToggle={() => toggle(it.id)}
@@ -562,12 +569,15 @@ const BatchItemCard: React.FC<{
     <li
       data-batch-item={it.id}
       data-status={it.status}
+      // long queues: cards off screen skip layout / paint until scrolled to
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 96px' }}
       className={`rounded-2xl border bg-[var(--bg-surface)] transition-colors ${selected ? 'border-[var(--accent)]' : 'border-[var(--border-subtle)]'}`}
     >
       <div className="p-2.5 sm:p-3 flex gap-2.5 items-start">
         <input type="checkbox" checked={selected} onChange={onToggle} aria-label={`Select ${it.fileName}`} className="ui-check mt-3" />
-        <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-lg overflow-hidden shrink-0 bg-[var(--bg-input)] flex items-center justify-center border border-[var(--border-subtle)]">
+        <div className="batch-thumb w-14 h-14 sm:w-16 sm:h-16 rounded-lg overflow-hidden shrink-0 bg-[var(--bg-input)] flex items-center justify-center border border-[var(--border-subtle)]">
           {it.thumb ? <img src={it.thumb} alt="" className="w-full h-full object-cover" /> : it.kind === 'video' ? <Film className="w-5 h-5 text-[var(--text-muted)]" /> : <FileAudio className="w-5 h-5 text-[var(--text-muted)]" />}
+          {(pendingWork || done || it.status === 'failed') && <ProgressRing value={running && it.progress > 0 ? it.progress : running ? undefined : done ? 100 : it.progress} done={done} failed={it.status === 'failed'} />}
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-[13px] font-semibold truncate" title={it.fileName}>
@@ -957,3 +967,21 @@ const CopySettingsSheet: React.FC<{
     </Sheet>
   );
 };
+
+/**
+ * A long queue (up to 50 per pick, Dec 2026) stays smooth on phones: a card draws again only when
+ * its own item, place, selection or project changes, not on every other item's progress tick.
+ * (Its handlers only use the item id and state setters, so skipping them is safe.)
+ */
+const BatchItemCardMemo = React.memo(
+  BatchItemCard,
+  (a, b) =>
+    a.item === b.item &&
+    a.index === b.index &&
+    a.count === b.count &&
+    a.now === b.now &&
+    a.maxAttempts === b.maxAttempts &&
+    a.selected === b.selected &&
+    a.expanded === b.expanded &&
+    a.project === b.project
+);

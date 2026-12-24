@@ -386,6 +386,14 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
       {/* Corner decorations */}
       <div className={box}>
         <DecoControls s={s} set={set} inkLabel="Text colour" />
+        {s.decoOn && (
+          <PToggle
+            label="Mirror symbols on each step"
+            checked={s.mirrorOnSteps}
+            onChange={(v) => set({ mirrorOnSteps: v })}
+            hint="The corner symbols flip on every word and every word-finisher step (per- → perfect~ → perfection); symmetric stars jump half a point so the flip always shows."
+          />
+        )}
       </div>
 
       {/* Black flash */}

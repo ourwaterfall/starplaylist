@@ -256,12 +256,12 @@ test('strobe (off by default since v11): a burst of gentle flashes on each new l
   assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackOn: false }), 0);
   assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackIntensity: 40 }), 0.4, 'intensity = darkness of the dark phase');
   assert.equal(op2BlackAlpha(plan, l1 + 0.01, { ...s, blackIntensity: 0 }), 0);
-  // the fastest allowed: 2.5 / s (under the 3-flash limit) -> 0.2 s dark, 0.2 s light; anything faster is capped
-  assert.equal(OP2_STROBE_RATE_MAX, 2.5);
-  assert.equal(op2BlackAlpha(plan, l1 + 0.25, { ...s, blackRate: 2.5 }), 0);
-  assert.equal(op2BlackAlpha(plan, l1 + 0.41, { ...s, blackRate: 2.5 }), PEAK);
-  assert.equal(op2BlackAlpha(plan, l1 + 0.25, { ...s, blackRate: 20 }), 0, 'a 20 / s request runs at 2.5 / s');
-  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION, blackRate: 20 } } as never).blackRate, 2.5);
+  // v16: up to 15 / s (the user: "make the max like 15/s"), on whole frames: at 30 fps 1 frame dark, 1 clear
+  assert.equal(OP2_STROBE_RATE_MAX, 15);
+  const fast = { ...s, blackRate: 15 };
+  for (let f = 0; f < 18; f++) assert.equal(op2BlackAlpha(plan, l1 + (f + 0.5) / 30, fast, 30), f % 2 === 0 ? PEAK : 0, `30 fps frame ${f}`);
+  assert.equal(op2BlackAlpha(plan, l1 + 0.25, { ...s, blackRate: 20 }, 30), op2BlackAlpha(plan, l1 + 0.25, fast, 30), 'a 20 / s request runs at 15 / s');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION, blackRate: 20 } } as never).blackRate, 15);
   const big = buildOp2Plan(REF, ourplaylist2Settings({ ourplaylist2: { blackWhere: 'big' } }), 22.5);
   assert.equal(big.flashes.length, plan.lines.filter((l) => l.big).reduce((n, l) => n + l.words.length, 0));
 });
@@ -283,7 +283,7 @@ test('strobe: continuous mode flashes the whole time lyrics are on screen, and n
   assert.equal(op2BlackAlpha(plan, lastEnd + 0.5, s), 0);
 });
 
-test('strobe: old saves migrate (v5 burst, then v11: the old default strobe goes off, speed capped at 2.5 / s)', () => {
+test('strobe: old saves migrate (v5 burst, then v11: the old default strobe goes off; speed capped at 15 / s since v16)', () => {
   const old = ourplaylist2Settings({ ourplaylist2: { v: 4, blackOn: true, blackWhere: 'both', blackMs: 60, blackIntensity: 70 } });
   assert.equal(old.v, OP2_VERSION);
   assert.equal(old.blackOn, false, 'v11: the strobe that was on by default goes off');
@@ -295,7 +295,7 @@ test('strobe: old saves migrate (v5 burst, then v11: the old default strobe goes
   assert.equal(off.blackOn, false, 'a switched-off flash stays off');
   const cur = ourplaylist2Settings({ ourplaylist2: { v: 5, blackMs: 1500, blackRate: 99, blackWhere: 'continuous' } });
   assert.equal(cur.blackMs, 1500);
-  assert.equal(cur.blackRate, 2.5, 'a changed speed is kept but capped at 2.5 / s');
+  assert.equal(cur.blackRate, 15, 'a changed speed is kept but capped at 15 / s (v16; 2.5 / s from v11)');
   assert.equal(cur.blackWhere, 'continuous');
 });
 

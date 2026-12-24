@@ -3,7 +3,9 @@
 ## Using it
 
 - **Batch uploads** (layers icon in the header, or Projects → *Upload many*, or pick several files
-  in the Import window): choose or drop any number of audio / video files. Each becomes its own
+  in the Import window): choose or drop up to **50 audio / video files per upload** (more than 50:
+  the first 50 are added and a note says how many to add next; non-media files are left out with a
+  note). Add another 50 whenever you like; everything waits its turn. Each becomes its own
   queue item and, when finished, its own project in Projects → Recent. Videos are turned into audio
   exactly like a single import.
 - Before adding: sync effort (Fastest / Most powerful), style and language for the new files.
@@ -13,7 +15,7 @@
   language, pasted lyrics, effort), style dropdown. Done items: *Open & edit* (the Studio, every
   setting), *Publish audio + timing*.
 - Whole queue: Pause all, Resume all, Retry failed, Cancel all, Clear finished, and *At once*
-  (1-4 songs worked on side by side, default 3).
+  (**1-3 songs worked on side by side**, default 3; the rest wait for a free slot).
 - Select items (or Select all): *Style* (all the same, or each different: per-video picks or a quick
   mix spread over them), *Copy settings* (from any video, ticking which groups: video style, the
   style's own settings, text & font, colours & glow, background, watermark, effects & symbols,
@@ -38,19 +40,27 @@
 | Recent / History | `src/utils/projectHistory.ts` |
 | Audio + timing file | `src/utils/timingBundle.ts` |
 | UI | `src/components/batch/*`, `src/components/RecentHistorySection.tsx` |
-| Tests | `src/utils/batchImport.test.ts`, `src/utils/batchStyles.test.ts`, `src/components/batchRender.test.tsx` |
+| Readable AI errors / model JSON repair | `src/utils/aiErrors.ts`, `src/utils/modelJson.ts` |
+| Tests | `src/utils/batchImport.test.ts`, `src/utils/aiFixes.test.ts`, `src/utils/batchStyles.test.ts`, `src/components/batchRender.test.tsx` |
 
 - **Retries**: a failed try waits 4 s, then 8 s (x3 for a rate limit, +-15 % jitter) and tries again,
   3 tries in all; then the item is *Failed* with its error until *Retry*. A rate limit also holds back
-  new starts for that wait. Unsupported / missing files are not retried. Other items never wait on a
-  failed one.
+  new starts for that wait. Unsupported / missing / undecodable files, a missing or refused Gemini
+  key and content refusals are not retried (the server marks them `retryable: false`). Other items
+  never wait on a failed one. Errors are shown in plain words (`aiErrors.ts`), never raw provider JSON.
+- **Long songs**: parts are transcribed side by side; a part that still fails after its retries no
+  longer fails the song (the gap repair covers its stretch). Only when every part fails does the
+  song fall back to the official synced lyrics, or fail with a plain message.
 - **Memory**: reading the audio of a song / video is the heavy step, so only 1 (phones) or 2
   (computers) decode at once; everything after (song search, transcription, sync) runs fully side by
   side.
 - **Reload**: the queue (localStorage `starplaylist.batchQueue.v1`) and the picked files (IndexedDB
   `starplaylist_batch_v1`) are kept until an item is done; after a reload unfinished items start
-  again from the beginning once the app has signed in. Pausing an item the AI is working on stops
+  again from the beginning once the app has signed in. Progress ticks are saved at most every 2 s
+  (and on page hide). An item the app closed on 3 times while working on it (usually a file too big
+  for the phone's memory) is set aside as *Failed* instead of restarting forever. Each item always
+  saves to the same project id (`proj_b_…`), so a retry or a restart never makes a duplicate. Pausing an item the AI is working on stops
   that work; resuming starts it again.
-- Finished songs are saved like a normal import (audio on this device, project in the cloud, audio
-  shared) but are not opened, so the Studio is never interrupted.
+- Finished songs are saved like a normal import (audio on this device, project in the cloud when
+  `DATABASE_URL` is set on the server, otherwise *Saved on this device*) but are not opened, so the Studio is never interrupted.
 - Harness: `vite --mode harness`, `/?harness=batch&view=queue` or `&view=recent` (mocked AI).

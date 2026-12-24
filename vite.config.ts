@@ -27,6 +27,22 @@ export default defineConfig(() => {
           }
         },
       },
+      // Vite emits `crossorigin` (= anonymous / credentials: 'omit') on bundled module scripts.
+      // Behind authenticated preview proxies (e.g. AI Studio ais-dev-*), cookieless requests for
+      // /assets/*.js can be rejected, triggering "Failed to load app script". Removing it keeps
+      // same-origin requests carrying session cookies.
+      {
+        name: 'same-origin-asset-credentials',
+        apply: 'build',
+        transformIndexHtml: {
+          order: 'post',
+          handler(html: string): string {
+            return html
+              .replace(/(<script\b[^>]*?)\s+crossorigin(?:="[^"]*")?([^>]*?\bsrc="\/assets\/)/gi, '$1$2')
+              .replace(/(<link\b[^>]*?)\s+crossorigin(?:="[^"]*")?([^>]*?\bhref="\/assets\/)/gi, '$1$2');
+          },
+        },
+      },
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.

@@ -21,6 +21,7 @@ import { movingBackdropKind } from '../utils/movingBackdrop';
 import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 interface Props {
   style: LyricStyleConfig;
@@ -253,11 +254,13 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
           </Grid>
           {tg('symbolClockwise', 'Spin clockwise')}
           {tg('symbolRise', 'Rise in at the start')}
+          {tg('mirrorOnSteps', 'Mirror symbols on each step')}
         </PToggle>
       </PSection>
 
       {/* ---------------- watermark ---------------- */}
       <PSection group="watermark" testId="riri3-watermark">
+        <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
           <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="riri v3 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
           <Grid>

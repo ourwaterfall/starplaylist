@@ -8,11 +8,12 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
-import { finisherDrawText, finisherSymbol, typingFinisherFor } from './wordFinisher';
+import { finisherDrawText, finisherSymbol, finisherText, typingFinisherFor, typingSchedule, wordFinisherSettings } from './wordFinisher';
+import { syllableTimingKey } from './syllableTiming';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { canvasFontReady, formatCanvasFontStack } from './fonts';
 import { newCanvas, scratchCanvas, setLetterSpacing, type ScratchCtx } from './scratchCanvas';
-import { NAT_DOT_GAP, NAT_DOT_R, phraseAlpha, wordIn, type NatPhrase, type NatPlan } from './natlusStyle';
+import { NAT_DOT_GAP, NAT_DOT_R, NAT_FLIP_MIN_GAP, phraseAlpha, wordIn, type NatPhrase, type NatPlan } from './natlusStyle';
 import {
   EVX_ECHO_ALPHA,
   EVX_ECHO_BOT,
@@ -37,6 +38,8 @@ import {
   type EvxSettings,
 } from './evxStyle';
 import { withResolvedWatermark } from './watermarkCreator';
+import { noteTikTokAnchor } from './tiktokWatermark';
+import type { EvxBox } from './evxStyle';
 
 export interface EvxFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -63,10 +66,32 @@ function linesSig(lines: LyricLine[]): string {
   return sig;
 }
 
-export function evxPlan(lines: LyricLine[], s: EvxSettings, durationSec: number): NatPlan {
-  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.midFlipSec, s.autoInvert, s.invertBy, Math.round(durationSec * 10)].join('/');
+export function evxPlan(lines: LyricLine[], s: EvxSettings, durationSec: number, style?: Pick<LyricStyleConfig, 'finisher'> | null): NatPlan {
+  // 'Invert by: Word' with the word finisher ("typing", drawn when words come in without a fade):
+  // every finisher step ("per-" -> "perfect-" -> "perfection") inverts too, on the step's own frame
+  const fin = wordFinisherSettings(style);
+  const sym = s.autoInvert && s.invertBy === 'word' && s.fadeMs <= 0 && fin.mode === 'typing' ? finisherText(fin) : '';
+  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.midFlipSec, s.autoInvert, s.invertBy, Math.round(durationSec * 10), sym, sym ? `${fin.keepMark}|${syllableTimingKey()}` : ''].join('/');
   if (lastPlan && lastPlan.key === key) return lastPlan.plan;
-  const plan = buildEvxPlan(lines, s, durationSec);
+  let plan = buildEvxPlan(lines, s, durationSec);
+  if (sym) {
+    // the same schedule the renderer draws the steps by (finisherDrawText: the word's text, start, end)
+    const extra: number[] = [];
+    for (const p of plan.phrases) {
+      if (p.kind !== 'words') continue;
+      for (const w of p.words) {
+        const sc = typingSchedule(w.text, w.start, Number.isFinite(w.end) ? (w.end as number) : Number.NaN, sym, fin.keepMark);
+        if (sc) for (const x of sc.times) if (x > w.start) extra.push(x);
+      }
+    }
+    if (extra.length) {
+      const all = [...plan.flips, ...extra].sort((a, b) => a - b);
+      // two flips on one frame would cancel out
+      const flips: number[] = [];
+      for (const f of all) if (!flips.length || f - flips[flips.length - 1] >= NAT_FLIP_MIN_GAP) flips.push(f);
+      plan = { ...plan, flips };
+    }
+  }
   lastPlan = { key, plan };
   return plan;
 }
@@ -182,6 +207,36 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
     const [qx, qy] = evxProject(tilt, focal, px, py);
     return [W / 2 + qx, H / 2 + qy];
   };
+  if (!all) {
+    // TikTok watermark: under the top word row, on the block's left edge (visible words, projected)
+    let left = Infinity;
+    let top: EvxBox | null = null;
+    const tb = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    for (const b of lay.boxes) {
+      const w = b.word >= 0 ? p.words[b.word] : null;
+      if (!w || w.start > t) continue;
+      left = Math.min(left, b.x);
+      if (!top || b.y - b.asc < top.y - top.asc) top = b;
+      // the visible words' box, projected (keeps the stamp off the text in any tilt)
+      for (const [x, y] of [
+        [b.x, b.y - b.asc],
+        [b.x + b.w, b.y - b.asc],
+        [b.x, b.y + b.desc],
+        [b.x + b.w, b.y + b.desc],
+      ]) {
+        const [qx, qy] = proj(x, y);
+        tb.x0 = Math.min(tb.x0, qx);
+        tb.y0 = Math.min(tb.y0, qy);
+        tb.x1 = Math.max(tb.x1, qx);
+        tb.y1 = Math.max(tb.y1, qy);
+      }
+    }
+    if (top && Number.isFinite(left)) {
+      const [ax, ay] = proj(left, top.y);
+      const [, ty] = proj(left, top.y - top.px * 0.716);
+      noteTikTokAnchor(null, { x: ax, y: ay, cap: Math.max(1, ay - ty), screen: p.line, start: p.start, end: p.end ?? Number.POSITIVE_INFINITY, box: tb });
+    }
+  }
   c.imageSmoothingEnabled = true;
   (c as CanvasRenderingContext2D).imageSmoothingQuality = 'high';
   const bb: Bounds = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
@@ -352,7 +407,7 @@ export function renderEvxFrame(i: EvxFrameInput): void {
   TRACK_EM = s.bold ? -0.025 : -0.01;
   const col = evxColors(s);
   const lines = Array.isArray(i.lyrics) ? i.lyrics : [];
-  const plan = evxPlan(lines, s, i.durationSec ?? 0);
+  const plan = evxPlan(lines, s, i.durationSec ?? 0, style);
   const u = evxUnit(W, H);
   const light = evxBgLight(plan, t);
   const bg = light ? col.bgLight : col.bgDark;

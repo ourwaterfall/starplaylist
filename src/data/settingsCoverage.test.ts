@@ -15,6 +15,8 @@ import { OP2_DEFAULTS } from '../utils/ourplaylist2Style';
 import { OURPLAYLIST_DEFAULTS } from '../utils/ourplaylistStyle';
 import { PRIMO_DEFAULTS } from '../utils/primoStyle';
 import { RIRI3_DEFAULTS } from '../utils/riri3Style';
+import { VIBEY_V1_DEFAULTS } from '../utils/vibeyV1Style';
+import { RINCVZ_V1_DEFAULTS } from '../utils/rincvzV1Style';
 import { RIRI_DEFAULTS } from '../utils/ririStyle';
 import { THUNDER1_DEFAULTS } from '../utils/thunder1Style';
 import { THUNDER2_DEFAULTS } from '../utils/thunder2Style';
@@ -22,6 +24,8 @@ import { ILHAM_V1_GLOW_DEFAULTS, ILHAM_V2_DEFAULTS, ILHAM_V2_NEW_DEFAULTS, RIRI_
 import { FRACTAL_RIDGES_DEFAULTS } from '../utils/fractalRidges';
 import { DEEP_GLOW_DEFAULTS } from '../utils/deepGlow';
 import { WORD_FINISHER_DEFAULTS } from '../utils/wordFinisher';
+import { RAINDROP_DEFAULTS } from '../utils/raindrops';
+import { TIKTOK_WM_DEFAULTS } from '../utils/tiktokWatermark';
 
 const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
 
@@ -38,6 +42,8 @@ const DEFAULTS: Record<string, object> = {
   ourplaylist2: OP2_DEFAULTS,
   primo: PRIMO_DEFAULTS,
   riri3: RIRI3_DEFAULTS,
+  vibeyV1: VIBEY_V1_DEFAULTS,
+  rincvzV1: RINCVZ_V1_DEFAULTS,
   riri: RIRI_DEFAULTS,
   thunder1: THUNDER1_DEFAULTS,
   thunder2: THUNDER2_DEFAULTS,
@@ -45,6 +51,8 @@ const DEFAULTS: Record<string, object> = {
   'ilhamFx.fractal': FRACTAL_RIDGES_DEFAULTS,
   deepGlow: DEEP_GLOW_DEFAULTS,
   finisher: WORD_FINISHER_DEFAULTS,
+  raindrops: RAINDROP_DEFAULTS,
+  tiktokWm: TIKTOK_WM_DEFAULTS,
 };
 
 function styleConfigKeys(): Set<string> {
@@ -81,8 +89,9 @@ test('every top-level setting a renderer reads is exposed in that style\'s panel
     const missing = [...reads].filter((k) => !exposed.has(k) && !(k in TOP_LEVEL_INTERNAL) && !(fam.unused && k in fam.unused));
     assert.deepEqual(missing, [], `${name}: renderer reads ${missing.join(', ')} but its panel has no control`);
     const ui = fam.ui.map(read).join('\n');
-    // the shared controls live in styleControls.tsx (CensorToggle / StyleFontPicker) and the inspector
-    const shared = read('src/components/styleControls.tsx') + read('src/components/LyricsInspector.tsx');
+    // the shared controls live in styleControls.tsx (CensorToggle / StyleFontPicker), the inspector and
+    // RaindropsSection.tsx (Raindrops v1 / v2 / v3, every style)
+    const shared = read('src/components/styleControls.tsx') + read('src/components/LyricsInspector.tsx') + read('src/components/RaindropsSection.tsx');
     const unwritten = fam.exposed.filter((k) => keys.has(k) && !writes(ui, k) && !writes(shared, k));
     assert.deepEqual(unwritten, [], `${name}: listed as exposed but nothing writes ${unwritten.join(', ')}`);
   }
@@ -92,7 +101,7 @@ test('the Effects quick-switch card is gone and every style panel is built from 
   const insp = read('src/components/LyricsInspector.tsx');
   assert.ok(!insp.includes('StyleEffectsCard'), 'the simplified Effects card is back in the Style tab');
   assert.ok(/<SettingsHost[\s>]/.test(insp), 'Style tab is not organised in sections');
-  for (const f of ['Kenn', 'Natlus', 'Evx', 'Ourplaylist', 'Ourplaylist2', 'Primo', 'Riri3', 'Thunder1', 'Thunder2']) {
+  for (const f of ['Kenn', 'Natlus', 'Evx', 'Ourplaylist', 'Ourplaylist2', 'Primo', 'Riri3', 'Thunder1', 'Thunder2', 'VibeyV1', 'RincvzV1']) {
     const src = read(`src/components/${f}Panel.tsx`);
     assert.ok(src.includes('<PSection'), `${f}Panel has no sections`);
     assert.ok(!src.includes('className={panelBox}'), `${f}Panel still has an unsectioned box`);
@@ -108,6 +117,8 @@ const INTERFACES: Record<string, [string, string]> = {
   ourplaylist2: ['src/utils/ourplaylist2Style.ts', 'Ourplaylist2Settings'],
   primo: ['src/utils/primoStyle.ts', 'PrimoSettings'],
   riri3: ['src/utils/riri3Style.ts', 'Riri3Settings'],
+  vibeyV1: ['src/utils/vibeyV1Style.ts', 'VibeyV1Settings'],
+  rincvzV1: ['src/utils/rincvzV1Style.ts', 'RincvzV1Settings'],
   riri: ['src/types/studio.ts', 'RiriSettings'],
   thunder1: ['src/utils/thunder1Style.ts', 'Thunder1Settings'],
   thunder2: ['src/utils/thunder2Style.ts', 'Thunder2Settings'],
@@ -115,6 +126,8 @@ const INTERFACES: Record<string, [string, string]> = {
   'ilhamFx.fractal': ['src/utils/fractalRidges.ts', 'FractalRidgesSettings'],
   deepGlow: ['src/types/studio.ts', 'DeepGlowSettings'],
   finisher: ['src/types/studio.ts', 'WordFinisherSettings'],
+  raindrops: ['src/types/studio.ts', 'RaindropSettings'],
+  tiktokWm: ['src/utils/tiktokWatermark.ts', 'TikTokWmSettings'],
 };
 
 test('every key of each nested settings interface has a default (so Reset, presets and export carry it)', () => {
@@ -132,7 +145,7 @@ test('every key of each nested settings interface has a default (so Reset, prese
 
 test('Deep glow (shown for every style) is applied to the self-contained styles too', () => {
   const src = read('src/utils/canvasRenderer.ts');
-  for (const fn of ['renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderPrimoFrame']) {
+  for (const fn of ['renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderRincvzV1Frame', 'renderPrimoFrame']) {
     assert.ok(new RegExp(`drawWithDeepGlow\\(\\(target\\) =>\\s*${fn}\\(\\{\\s*ctx: target`).test(src), `${fn} is drawn without Deep glow`);
   }
   for (const fn of ['renderEvxFrame', 'renderNatlusFrame', 'renderKennFrame']) {
@@ -140,6 +153,8 @@ test('Deep glow (shown for every style) is applied to the self-contained styles 
   }
   // ourplaylist v2 (like kenn v1) draws inside drawWithDeepGlow, warped or straight onto its target
   assert.ok(/drawWithDeepGlow\(\(target\) => \{[\s\S]{0,1200}renderOurplaylist2Frame\(\{ \.\.\.op2Input, ctx: target \}\)/.test(src), 'renderOurplaylist2Frame is drawn without Deep glow');
+  // vibey v1 (like ourplaylist v2) draws inside drawWithDeepGlow, warped or straight onto its target
+  assert.ok(/drawWithDeepGlow\(\(target\) => \{[\s\S]{0,1200}renderVibeyV1Frame\(\{ \.\.\.vibeyInput, ctx: target \}\)/.test(src), 'renderVibeyV1Frame is drawn without Deep glow');
 });
 
 test('classic-style controls only show for the style that draws them', () => {

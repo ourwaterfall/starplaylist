@@ -13,6 +13,7 @@ import { DEEP_GLOW_MAX_EXPOSURE, DEEP_GLOW_MAX_RADIUS, DEEP_GLOW_MAX_SMOOTH, DEE
 import { RIDGE_WIDTH_MAX, RIDGE_WIDTH_MIN } from './fractalRidges';
 import { FX_FADE_OUT_MAX } from './ilhamFx';
 import { SYMBOL_OPTIONS } from '../data/presets';
+import { RAINDROP_SLIDERS, RAINDROP_V2_SLIDERS, RAINDROP_V3_SLIDERS, RAINDROP_VERSIONS, RAINDROP_WATER_SLIDERS, type RaindropSlider } from './raindrops';
 
 type Style = LyricStyleConfig;
 
@@ -142,6 +143,42 @@ const RIDGES: EffectSetting[] = [
 const FX_GLOW: EffectSetting[] = [sl('ilhamFx.glow', 'Strength', 1, 100), sl('ilhamFx.glowSize', 'Size', 0, 100)];
 const FX_FADE: EffectSetting[] = [sl('ilhamFx.fadeOut', 'Fade length', 0.05, FX_FADE_OUT_MAX, ' s', 0.05, 2)];
 
+const isV1 = (st: Style) => readPath(st, 'raindrops.version') === 'v1';
+const rainSl = (r: RaindropSlider) => sl(`raindrops.${r.key}`, r.label, r.min, r.max, r.unit ?? '', r.step, r.digits);
+const RAIN: EffectSetting[] = [
+  seg('raindrops.version', 'Version', RAINDROP_VERSIONS),
+  seg('raindrops.glass', 'Glass', [
+    ['clear', 'Clear'],
+    ['misted', 'Misted'],
+  ]),
+  // water look (every version)
+  ...RAINDROP_WATER_SLIDERS.map(rainSl),
+  // Raindrops v1
+  ...RAINDROP_SLIDERS.filter((r) => r.key !== 'wipeEvery' && r.key !== 'wipeFade' && r.key !== 'seed').map((r) =>
+    r.key === 'lightningRate'
+      ? when(rainSl(r), (st: Style) => isV1(st) && Number(readPath(st, 'raindrops.lightning')) > 0)
+      : when(rainSl(r), isV1)
+  ),
+  when(col('raindrops.tint', 'Fog tint'), isV1),
+  when(tg('raindrops.autoWipe', 'Auto wipe'), isV1),
+  ...RAINDROP_SLIDERS.filter((r) => r.key === 'wipeEvery' || r.key === 'wipeFade').map((r) =>
+    when(rainSl(r), (st: Style) => isV1(st) && Boolean(readPath(st, 'raindrops.autoWipe')))
+  ),
+  // Raindrops v2 / v3
+  ...RAINDROP_V2_SLIDERS.map((r) => when(rainSl(r), is('raindrops.version', 'v2'))),
+  ...RAINDROP_V3_SLIDERS.map((r) => when(rainSl(r), is('raindrops.version', 'v3'))),
+  rainSl(RAINDROP_SLIDERS.find((r) => r.key === 'seed') as RaindropSlider),
+  seg('raindrops.lyricsSharp', 'Lyrics in the rain', [
+    ['auto', 'Bent by drops'],
+    ['on', 'Kept out'],
+    ['off', 'Under the glass'],
+  ]),
+  seg('raindrops.quality', 'Quality', [
+    ['half', 'Half res (phones)'],
+    ['full', 'Full res'],
+  ]),
+];
+
 /** Shared effect ids that mean the same thing on every style that has them. */
 const SHARED: Record<string, EffectSetting[]> = {
   finisher: FINISHER,
@@ -150,6 +187,7 @@ const SHARED: Record<string, EffectSetting[]> = {
   watermark: WATERMARK,
   ridges: RIDGES,
   fadeOut: FX_FADE,
+  rain: RAIN,
 };
 
 // ---- per-style ------------------------------------------------------------------------------------
@@ -318,6 +356,55 @@ const THUNDER2: Record<string, EffectSetting[]> = {
   ],
 };
 
+const VIBEY1: Record<string, EffectSetting[]> = {
+  flicker: [pct('vibeyV1.flicker', 'Amount', 1, 300)],
+  intro: [sl('vibeyV1.introSec', 'Intro length (0 = whole lead-in)', 0, 10, ' s', 0.1, 1), pct('vibeyV1.introSize', 'Symbol size', 40, 250)],
+  wordIn: [sl('vibeyV1.wordInSec', 'Entry time', 0.08, 1, ' s', 0.01, 2)],
+  big: [pct('vibeyV1.wBig', 'How often', 1, 100), pct('vibeyV1.bigSize', 'Height', 30, 95), pct('vibeyV1.bigWidth', 'Letter width', 30, 110)],
+  slide: [sl('vibeyV1.slideWords', 'First words', 1, 20), sl('vibeyV1.slideSec', 'Slide time', 0.1, 1, ' s', 0.01, 2), sl('vibeyV1.slideAfterGapSec', 'Also after a pause of', 0, 10, ' s', 0.1, 1)],
+  script: [pct('vibeyV1.wScript', 'How often', 1, 100), pct('vibeyV1.scriptInBig', 'Inside big-word lines'), pct('vibeyV1.ghostOpacity', 'Giant word opacity', 5, 100), pct('vibeyV1.scriptSize', 'Script size', 40, 200)],
+  scriptZoom: [
+    seg('vibeyV1.scriptZoom', 'When', [
+      ['afterBig', 'After a big word'],
+      ['always', 'Every script word'],
+    ]),
+    pct('vibeyV1.scriptZoomFrom', 'Starts at', 110, 800),
+    sl('vibeyV1.scriptZoomSec', 'Zoom time', 0.1, 1, ' s', 0.01, 2),
+  ],
+  type: [pct('vibeyV1.wType', 'How often', 1, 100), sl('vibeyV1.typeCps', 'Letters per second', 5, 120), pct('vibeyV1.lineZoom', 'Zoom', 0, 300)],
+  stack: [pct('vibeyV1.wStack', 'How often', 1, 100), pct('vibeyV1.stackZoom', 'Growth per second', 0, 200)],
+  single: [pct('vibeyV1.wSingle', 'How often', 1, 100), pct('vibeyV1.singleSize', 'Size', 40, 200)],
+  italic: [pct('vibeyV1.wItalic', 'How often', 1, 100), pct('vibeyV1.italicSize', 'Size', 40, 200)],
+  fade: [pct('vibeyV1.wFade', 'How often', 1, 100), sl('vibeyV1.fadeSec', 'Fade time', 0.05, 1.5, ' s', 0.01, 2), pct('vibeyV1.fadeBlur', 'Blur', 0, 300)],
+  slam: [pct('vibeyV1.wSlam', 'How often', 1, 100), pct('vibeyV1.refSize', 'Size', 60, 160)],
+  outline: [pct('vibeyV1.wOutline', 'How often', 1, 100)],
+  scatter: [pct('vibeyV1.wScatter', 'How often', 1, 100)],
+  corner: [pct('vibeyV1.wCorner', 'How often', 1, 100)],
+  build: [pct('vibeyV1.wBuild', 'How often', 1, 100)],
+  caps: [pct('vibeyV1.wCaps', 'How often', 1, 100)],
+  band: [pct('vibeyV1.wBand', 'How often', 1, 100)],
+  stutter: [pct('vibeyV1.wStutter', 'How often', 1, 100), sl('vibeyV1.stutterSec', 'Step', 0.12, 1, ' s', 0.01, 2)],
+  spell: [pct('vibeyV1.wSpell', 'How often', 1, 100)],
+  watermark: [pct('vibeyV1.wmSize', 'Size', 40, 250)],
+};
+
+const RINCVZ1: Record<string, EffectSetting[]> = {
+  line: [pct('rincvzV1.wLine', 'How often', 1, 100), pct('rincvzV1.smallSize', 'Size', 40, 250)],
+  ghost: [pct('rincvzV1.wGhost', 'How often', 1, 100), pct('rincvzV1.ghostOpacity', 'Giant word opacity', 5, 100)],
+  big: [pct('rincvzV1.wBig', 'How often', 1, 100), pct('rincvzV1.bigSize', 'Height', 20, 90), pct('rincvzV1.bigWidth', 'Letter width', 50, 200)],
+  fill: [
+    pct('rincvzV1.wFill', 'How often', 1, 100),
+    pct('rincvzV1.fillFrom', 'Lands at', 100, 400),
+    sl('rincvzV1.fillSec', 'Snap time', 0.03, 0.6, ' s', 0.01, 2),
+    pct('rincvzV1.outlineWidth', 'Outline width', 30, 400),
+  ],
+  distress: [pct('rincvzV1.distress', 'Amount', 1, 300)],
+  scratch: [pct('rincvzV1.scratch', 'Amount', 1, 400)],
+  wobble: [pct('rincvzV1.wobble', 'Amount', 1, 300)],
+  glitch: [pct('rincvzV1.glitch', 'Share of cuts', 1, 100)],
+  watermark: [pct('rincvzV1.wmSize', 'Size', 40, 300), sl('rincvzV1.wmEverySec', 'Again after (0 = once)', 0, 120, ' s', 1, 0)],
+};
+
 const RIRI3: Record<string, EffectSetting[]> = {
   glitch: [
     seg('riri3.glitch', 'When', [
@@ -395,7 +482,7 @@ const OURPLAYLIST2: Record<string, EffectSetting[]> = {
       ['both', 'Both'],
       ['continuous', 'Continuous'],
     ]),
-    sl('ourplaylist2.blackRate', 'Speed (max 2.5 a second)', 1, 2.5, '/s', 0.5, 1),
+    sl('ourplaylist2.blackRate', 'Speed (up to 15 a second; 12 at 24 fps)', 1, 15, '/s', 0.5, 1),
     when(pct('ourplaylist2.blackIntensity', 'Intensity', 0, 100), isNot('ourplaylist2.blackMode', 'swap')),
     when(sl('ourplaylist2.blackMs', 'Burst length', 40, 3000, 'ms', 10), isNot('ourplaylist2.blackWhere', 'continuous')),
   ],
@@ -507,6 +594,8 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'thunderclouds-v1': THUNDER1,
   'thunderclouds-v2': THUNDER2,
   'riri-v3': RIRI3,
+  'vibey-v1': VIBEY1,
+  'rincvz-v1': RINCVZ1,
   'ourplaylist-v1': OURPLAYLIST,
   'ourplaylist-v2': OURPLAYLIST2,
   'kenn-v1': KENN,
@@ -541,6 +630,10 @@ export const NO_SETTINGS = new Set<string>([
   'thunderclouds-v2:flipOnText',
   'thunderclouds-v2:videoMono',
   'riri-v3:flipOnWords',
+  'vibey-v1:flipOnWords',
+  'rincvz-v1:flip',
+  'rincvz-v1:holdFlips',
+  'rincvz-v1:tilde',
   'ourplaylist-v2:flipOnWords',
   'primo-v1:sticker',
   'primo-v1:intro',

@@ -8,7 +8,7 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Op2WmMode, type Op2WmTarget, type Op2Wm2Place, type Op2WmAnim, OP2_WM_ANIMS, OP2_WM_ANIM_LABELS, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Op2WmMode, type Op2WmTarget, type Op2Wm2Place, type Op2WmAnim, type Op2ScriptLines, type Op2ScriptWords, type Op2ScriptColorMode, OP2_WM_ANIMS, OP2_WM_ANIM_LABELS, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
 import { BigFontPicker, DecoControls, LineFontPicker, SYMBOL_THICKNESS_HINT, SpinSlider, SwatchRow, SymbolPaintSeg, SymbolPicker, symbolHasPoints } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker, PickItem } from './styleControls';
@@ -16,6 +16,7 @@ import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { TextShadowControls } from './textShadowControls';
 import type { AutoInvertMode } from '../utils/smartInvert';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 const WM_TARGETS: Array<[Op2WmTarget, string]> = [
   ['normal', 'Normal words'],
@@ -245,6 +246,53 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         <p className={panelHint}>Every other (default): every 2nd line comes in as big words, one huge word at a time, however long the line is. A lyric line longer than "Most words on a normal line" (4) shows its first words as a normal line and the rest as big words, then the next line starts normal again. Big words always fit the frame width; Big width 100 % = the font's own best width.</p>
       </PSection>
 
+      <PSection group="effects" title="Script overlay" order={20.5} testId="op2-script" keywords="italianno signature cursive handwriting big word red">
+        <PToggle label="Script over big words" checked={s.scriptOn} onChange={(v) => set({ scriptOn: v })} hint="The big word again in a handwritten script (Italianno), in front of it like a signature over block letters; the block word behind fades.">
+          <PSeg<Op2ScriptLines>
+            label="Which lines"
+            value={s.scriptLines}
+            options={[
+              ['all', 'Every big-word line'],
+              ['alternate', 'Every other'],
+              ['none', 'None'],
+            ]}
+            onChange={(v) => set({ scriptLines: v })}
+          />
+          <PSeg<Op2ScriptWords>
+            label="Which words"
+            value={s.scriptWords}
+            options={[
+              ['all', 'All words'],
+              ['first', 'First'],
+              ['last', 'Last'],
+            ]}
+            onChange={(v) => set({ scriptWords: v })}
+          />
+          {s.scriptWords !== 'all' && <PSlider label={`${s.scriptWords === 'first' ? 'First' : 'Last'} how many words`} value={s.scriptCount} min={1} max={4} onChange={(v) => set({ scriptCount: v })} />}
+          <PSeg<Op2ScriptColorMode>
+            label="Script colour"
+            value={s.scriptColorMode}
+            options={[
+              ['custom', 'Own colour'],
+              ['ink', 'Text colour'],
+            ]}
+            onChange={(v) => set({ scriptColorMode: v })}
+          />
+          {s.scriptColorMode === 'custom' && <PColor label="Script colour" value={s.scriptColor} onChange={(v) => set({ scriptColor: v })} />}
+          {s.scriptColorMode === 'custom' && (
+            <PToggle label="Follow invert" checked={s.scriptFollowInvert} onChange={(v) => set({ scriptFollowInvert: v })} />
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Script size" value={s.scriptSize} min={40} max={200} step={5} unit="%" onChange={(v) => set({ scriptSize: v })} />
+            <PSlider label="Background word opacity" value={s.scriptBgOpacity} min={0} max={100} unit="%" onChange={(v) => set({ scriptBgOpacity: v })} />
+            <PSlider label="Tilt" value={s.scriptRotate} min={-20} max={20} step={0.5} unit="°" onChange={(v) => set({ scriptRotate: v })} />
+            <PSlider label="Sideways" value={s.scriptOffsetX} min={-60} max={60} unit="%" onChange={(v) => set({ scriptOffsetX: v })} />
+            <PSlider label="Up / down" value={s.scriptOffsetY} min={-60} max={60} unit="%" onChange={(v) => set({ scriptOffsetY: v })} />
+          </div>
+          <p className={panelHint}>The script shows what the big word shows (word finisher syllables too) and stretches with it. Text colour inverts on every step; an own colour stays put unless Follow invert is on (then it flips to its opposite on the inverted screens). The watermark stays on top.</p>
+        </PToggle>
+      </PSection>
+
       <PSection group="effects" title="First-word stretch" order={21} testId="op2-stretch">
         <PToggle label="Stretch the first word of each line" checked={s.stretchOn} onChange={(v) => set({ stretchOn: v })}>
           <div className="grid grid-cols-2 gap-3">
@@ -337,7 +385,8 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             {s.blackMode === 'swap' ? 'The two colours swap and swap back' : 'The frame flashes dark and back, at Intensity darkness,'} Speed times a second ({s.blackWhere === 'continuous'
               ? 'the whole time lyrics are on screen'
               : `a ${(s.blackMs / 1000).toFixed(2)} s burst ≈ ${Math.max(1, Math.round((s.blackMs / 1000) * s.blackRate))} flashes as each ${s.blackWhere === 'big' ? 'big word' : s.blackWhere === 'both' ? 'new line or big word' : 'new line'} lands`}).
-            Same in the preview and the export; at most {OP2_STROBE_RATE_MAX} flashes a second (gentle on the eyes, photosensitivity-safe).
+            Same in the preview and the export, on whole frames: up to {OP2_STROBE_RATE_MAX} flashes a second (at 30 fps that is 1 frame on, 1 frame off; a 24 fps export caps it at 12 / s so there is always at least one clear frame between flashes).
+            {s.blackRate > 3 ? ' Fast strobes can affect viewers with photosensitive epilepsy.' : ''}
           </p>
         </PToggle>
       </PSection>
@@ -396,6 +445,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       <PSection group="watermark" testId="op2-watermark">
+        <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="ourplaylist v2 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <PSeg<Op2WmMode>

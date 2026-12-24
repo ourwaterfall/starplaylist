@@ -42,6 +42,7 @@ import type {
   UserPreferences,
 } from './types/studio';
 import { DEFAULT_PREFERENCES, THEMES, createDemoProject } from './data/presets';
+import { applyThemeVars, normalizeThemeId } from './theme/accentThemes';
 import {
   clamp,
   cleanStyleForCloudMap,
@@ -102,6 +103,7 @@ import {
   listCloudProjects,
   listCommunityPresets,
   listPublicSongs,
+  isCloudStorageMissing,
   listenCloudProjects,
   listenPublicSongs,
   presetApi,
@@ -158,18 +160,23 @@ import { describeIdentity, isDefaultArtist, isDefaultTitle, mergeOfficialIntoTim
 import { classifyMediaFile, MEDIA_FILE_ACCEPT } from './utils/uploadMedia';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
+import { LivePreviewPip, type PipCorner } from './components/LivePreviewPip';
+import { IceElectricStar, IceStarButton, IceTechText } from './components/ui/IceEffects';
 import { LyricsInspector } from './components/LyricsInspector';
 import { ImportModal } from './components/ImportModal';
 import { ProjectsView } from './components/ProjectsView';
 import { SettingsView } from './components/SettingsView';
 import { ExportView } from './components/ExportView';
 import { ExportQueueButton } from './components/exportQueue/ExportQueueButton';
-import { AmbientField, BrandMark, PillNav, Segmented } from './components/ui';
+import { AmbientField, BrandMark, Crystal, PillNav, Segmented } from './components/ui';
+import { CelebrationHost } from './components/ui/CelebrationHost';
+import { celebrate } from './utils/celebrate';
+import { transitionDirection, withViewTransition } from './utils/viewTransition';
 import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
 import { BatchUploadView } from './components/batch/BatchUploadView';
 import { BatchQueueButton } from './components/batch/BatchQueueButton';
 import { useBatchState } from './components/batch/useBatchQueue';
-import { addFilesToBatch, attachBatchApp } from './utils/batchImport/browserBatch';
+import { addFilesToBatch, attachBatchApp, describeSkippedFiles } from './utils/batchImport/browserBatch';
 import { summarize as summarizeBatch } from './utils/batchImport/queueModel';
 import { applyStyle, copySettings, type SettingsGroupId } from './utils/settingsCopy';
 import { exportQueue, makeThumbnail } from './utils/exportQueue/browserQueue';
@@ -317,7 +324,7 @@ function loadUserLocalPrefs(uid?: string): UserPreferences {
     const raw = (uid ? localStorage.getItem(lsPrefsKey(uid)) : null) || localStorage.getItem(LEGACY_LS_PREFS_KEY);
     if (!raw) return { ...DEFAULT_PREFERENCES, ownerId: uid || 'local' };
     const parsed = JSON.parse(raw) as Partial<UserPreferences>;
-    const validTheme = THEMES.some((t) => t.id === parsed.theme) ? (parsed.theme as ThemeId) : 'obsidian';
+    const validTheme: ThemeId = normalizeThemeId(parsed.theme);
     return {
       ...DEFAULT_PREFERENCES,
       ...parsed,
@@ -387,6 +394,8 @@ const NAV_ITEMS: Array<{ id: AppSection; label: string; Icon: React.ComponentTyp
   { id: 'settings', label: 'Settings', Icon: Settings2 },
   { id: 'export', label: 'Export', Icon: Download },
 ];
+/** Screen order for the direction of the 3D page swing (left / right along the nav). */
+const SECTION_ORDER: readonly AppSection[] = ['studio', 'projects', 'batch', 'settings', 'export'];
 
 /** True on desktop-width screens (Tailwind `lg`), where the studio keeps its side-by-side layout. */
 function useIsDesktopLayout(): boolean {
@@ -442,6 +451,14 @@ async function analyzeBlobForSync(blob: Blob): Promise<VocalAnalysis | null> {
 
 export default function App() {
   const [section, setSection] = useState<AppSection>('studio');
+  // Moving between screens from the nav / top bar: the same state change, inside a short 3D swing.
+  const sectionRef = useRef(section);
+  sectionRef.current = section;
+  const goToSection = useCallback((next: AppSection) => {
+    const from = sectionRef.current;
+    if (next === from) return;
+    withViewTransition(() => setSection(next), transitionDirection(SECTION_ORDER, from, next));
+  }, []);
   const [inspectorTab, setInspectorTab] = useState<LeftInspectorTab>('lyrics');
   const [projects, setProjects] = useState<LyricProject[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>('');
@@ -743,7 +760,7 @@ export default function App() {
         if (pendingProjectSavesRef.current.size === 0) setSyncState('saved');
       })
       .catch(() => {
-        setSyncState('error');
+        setSyncState(isCloudStorageMissing() ? 'local' : 'error');
       });
   }, []);
 
@@ -774,7 +791,7 @@ export default function App() {
       } catch (err) {
         pendingProjectSavesRef.current.set(snapshot.id, latest);
         queueProjectSave(activeUid, snapshot.id, err);
-        setSyncState('error');
+        setSyncState(isCloudStorageMissing() ? 'local' : 'error');
       } finally {
         inFlightProjectSavesRef.current.delete(snapshot.id);
       }
@@ -815,8 +832,14 @@ export default function App() {
 
   // Apply theme attribute & .dark class ONLY when theme actually changes
   useEffect(() => {
-    const meta = THEMES.find((t) => t.id === preferences.theme) || THEMES[0];
-    document.documentElement.setAttribute('data-theme', meta.id);
+    const meta = THEMES.find((t) => t.id === normalizeThemeId(preferences.theme)) || THEMES[0];
+    // the new light cross-fades in (View Transitions where the browser has them, instant otherwise)
+    const root = document.documentElement;
+    const apply = () => applyThemeVars(root, meta.id);
+    const vt = (document as Document & { startViewTransition?: (cb: () => void) => unknown }).startViewTransition;
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (vt && !calm && root.getAttribute('data-theme') && root.getAttribute('data-theme') !== meta.id) vt.call(document, apply);
+    else apply();
     // Android Chrome paints its address bar in this colour: match the theme's canvas
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', meta.swatches[0]);
     document.documentElement.style.background = meta.swatches[0];
@@ -1219,7 +1242,7 @@ export default function App() {
           }
         }
       } catch {
-        setSyncState('error');
+        setSyncState(isCloudStorageMissing() ? 'local' : 'error');
       }
     };
     // DEV-ONLY (`vite --mode harness`, /?harness=app): the whole studio with a local demo project and
@@ -1277,10 +1300,13 @@ export default function App() {
       () => undefined
     );
 
-    // This account's presets from the database: read again every 30 s and when the tab comes
-    // back, so a preset saved on another device shows up here too.
+    // This account's presets from the database: read again every 2 min and when the tab comes
+    // back (with a 30s cooldown so quick app switches on mobile don't burst the preview proxy).
     let presetsStopped = false;
-    const refreshPresets = async () => {
+    let lastPresetFetchAt = Date.now();
+    const refreshPresets = async (force = false) => {
+      if (!force && Date.now() - lastPresetFetchAt < 30_000) return;
+      lastPresetFetchAt = Date.now();
       try {
         const list = await presetApi.listPresets();
         if (presetsStopped || userRef.current?.uid !== user.uid) return;
@@ -1291,10 +1317,10 @@ export default function App() {
       }
     };
     const presetTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void refreshPresets();
-    }, 60_000);
+      if (document.visibilityState === 'visible') void refreshPresets(true);
+    }, 120_000);
     const onPresetFocus = () => {
-      if (document.visibilityState === 'visible') void refreshPresets();
+      if (document.visibilityState === 'visible') void refreshPresets(false);
     };
     document.addEventListener('visibilitychange', onPresetFocus);
     const unsubPresets = () => {
@@ -1353,7 +1379,7 @@ export default function App() {
         });
       },
       () => {
-        setSyncState('error');
+        setSyncState(isCloudStorageMissing() ? 'local' : 'error');
       }
     );
 
@@ -1364,31 +1390,35 @@ export default function App() {
     };
   }, [authReady, user, showToast, publishMergedPresets]);
 
-  // Community preset library: everybody's uploads, for everybody (signed in or not). Read from the
-  // database every 20 s and when the tab comes back.
+  // Community preset library: only poll while signed in (the sign-in screen doesn't show it),
+  // every 2 min with a 30s focus cooldown to avoid tripping preview-proxy rate limits.
   useEffect(() => {
+    if (!authReady || !user) return;
     let stopped = false;
     let failures = 0;
+    let lastLoadAt = 0;
     let timer: number | undefined;
     const schedule = (delayMs: number) => {
       if (stopped) return;
       if (timer !== undefined) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         if (document.visibilityState === 'visible') {
-          void load();
+          void load(true);
         } else {
-          schedule(60_000);
+          schedule(120_000);
         }
       }, delayMs);
     };
-    const load = async () => {
+    const load = async (force = false) => {
+      if (!force && Date.now() - lastLoadAt < 30_000) return;
+      lastLoadAt = Date.now();
       try {
         const list = await listCommunityPresets();
         if (stopped) return;
         failures = 0;
         setCommunityPresets(list);
         setCommunityError(null);
-        schedule(60_000);
+        schedule(120_000);
       } catch (err) {
         if (stopped) return;
         failures += 1;
@@ -1401,13 +1431,13 @@ export default function App() {
               : 'Could not load community presets right now. Retrying.'
           );
         }
-        const backoff = Math.min(5 * 60_000, 30_000 * Math.pow(2, Math.min(failures - 1, 4)));
+        const backoff = Math.min(5 * 60_000, 60_000 * Math.pow(2, Math.min(failures - 1, 3)));
         schedule(backoff);
       }
     };
-    void load();
+    void load(true);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void load();
+      if (document.visibilityState === 'visible') void load(false);
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -1415,7 +1445,7 @@ export default function App() {
       if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, []);
+  }, [authReady, user]);
 
   // Ref stamp for last confirmed cloud save of active project
   const lastSavedStampRef = useRef<string>('');
@@ -1439,7 +1469,7 @@ export default function App() {
         prefsFailureShownRef.current = false;
         setSyncState('saved');
       } catch (err) {
-        setSyncState('error');
+        setSyncState(isCloudStorageMissing() ? 'local' : 'error');
         // keep trying in the background (the outbox survives reloads) instead of giving up
         starOutbox.enqueue('prefs', `prefs:${user.uid}`, { uid: user.uid }, Date.now(), { keep: true });
         // No toast: the header dot reads "Sync paused" and the outbox keeps retrying quietly.
@@ -2424,7 +2454,7 @@ export default function App() {
   }, []);
 
   const handleCycleTheme = useCallback(() => {
-    const idx = THEMES.findIndex((t) => t.id === preferences.theme);
+    const idx = THEMES.findIndex((t) => t.id === normalizeThemeId(preferences.theme));
     const next = THEMES[(idx + 1) % THEMES.length];
     handleUpdatePreferences({ theme: next.id });
     showToast(`Theme: ${next.label}`);
@@ -2493,6 +2523,7 @@ export default function App() {
       setRedoStack([]);
       setSection('studio');
       setInspectorTab('lyrics');
+      celebrate();
       notifyTime(initialPreviewTime);
       writeLocalProjectsSnapshot(nextList, initialProject.id, user.uid);
 
@@ -2540,7 +2571,7 @@ export default function App() {
             showToast(`"${live.title}" saved permanently to cloud`);
           }
         } catch {
-          setSyncState('error');
+          setSyncState(isCloudStorageMissing() ? 'local' : 'error');
         }
       })();
     },
@@ -2625,7 +2656,7 @@ export default function App() {
       window.setTimeout(() => setJustSavedFlash(false), 1800);
       showToast('Project & audio saved permanently to cloud');
     } catch (err) {
-      setSyncState('error');
+      setSyncState(isCloudStorageMissing() ? 'local' : 'error');
       const msg = err instanceof Error ? err.message : '';
       showToast(
         msg && !/permission|insufficient/i.test(msg)
@@ -3699,7 +3730,7 @@ export default function App() {
           setSyncState('saved');
         } catch (err) {
           queueProjectSave(uid, project.id, err);
-          setSyncState('error');
+          setSyncState(isCloudStorageMissing() ? 'local' : 'error');
         }
       })();
     },
@@ -3837,9 +3868,11 @@ export default function App() {
 
   /** Files picked together in the Import window go to the batch queue. */
   const handleBatchFiles = useCallback(async (files: File[], opts: { syncEffort: SyncEffort; languageHint: string }) => {
-    await addFilesToBatch(files, { syncEffort: opts.syncEffort, languageHint: opts.languageHint });
+    const r = await addFilesToBatch(files, { syncEffort: opts.syncEffort, languageHint: opts.languageHint });
+    const note = describeSkippedFiles(r);
+    if (note) showToast(note, r.added.length ? 'info' : 'error');
     setSection('batch');
-  }, []);
+  }, [showToast]);
 
   const batchState = useBatchState();
   const batchLine = useMemo(() => {
@@ -4023,6 +4056,7 @@ export default function App() {
           merged.report.fixedLines && !scopeLineId ? `${merged.report.fixedLines} locked kept` : '',
         ].filter(Boolean);
         showToast(`AI Resync: ${bits.join(' · ')} (Undo to go back)`);
+        celebrate();
       } catch (err) {
         showToast(formatFetchErrorMessage(err, 'AI Resync'), 'error');
       } finally {
@@ -4116,6 +4150,7 @@ export default function App() {
       setImproveProgress(1);
       setImproveSummary({ projectId, text: `${outcome.summary} · ${outcome.sources.length} timings (${outcome.sources.join(', ')})` });
       showToast(`Improve sync: ${outcome.summary} (Undo to go back)`);
+      celebrate();
     } catch (err) {
       showToast(formatFetchErrorMessage(err, 'Improve sync'), 'error');
     } finally {
@@ -4276,7 +4311,9 @@ export default function App() {
 
   const syncLabel = !user
     ? 'Local save'
-    : syncState === 'saving'
+    : syncState === 'local' && isCloudStorageMissing()
+      ? 'Saved on this device'
+      : syncState === 'saving'
       ? 'Auto-saving…'
       : syncState === 'error'
         ? 'Sync paused'
@@ -4287,6 +4324,29 @@ export default function App() {
   const phoneScrollRef = useRef<HTMLDivElement | null>(null);
   const mobileStageRef = useRef<HTMLDivElement | null>(null);
   const phoneStudioOpen = !isDesktopLayout && section === 'studio' && !!activeProject;
+  // Show preview: the live video floats over the settings (phones), so effect changes show as you make them
+  const [livePreview, setLivePreview] = useState(false);
+  const [pipCorner, setPipCorner] = useState<PipCorner>(() => {
+    try {
+      const v = localStorage.getItem('cadence.ui.pipCorner');
+      return v === 'tl' || v === 'tr' || v === 'bl' || v === 'br' ? v : 'br';
+    } catch {
+      return 'br';
+    }
+  });
+  const pipOn = livePreview && phoneStudioOpen;
+  const handlePipCorner = useCallback((c: PipCorner) => {
+    setPipCorner(c);
+    try {
+      localStorage.setItem('cadence.ui.pipCorner', c);
+    } catch {
+      /* private mode */
+    }
+  }, []);
+  const previewToggle = useMemo(
+    () => (isDesktopLayout ? undefined : { on: livePreview, onToggle: () => setLivePreview((v) => !v) }),
+    [isDesktopLayout, livePreview]
+  );
   useEffect(() => {
     const stage = mobileStageRef.current;
     const scroller = phoneScrollRef.current;
@@ -4321,7 +4381,7 @@ export default function App() {
     },
     [isDesktopLayout]
   );
-  const currentThemeMeta = THEMES.find((t) => t.id === preferences.theme) || THEMES[0];
+  const currentThemeMeta = THEMES.find((t) => t.id === normalizeThemeId(preferences.theme)) || THEMES[0];
 
   // Studio pieces shared by the desktop (side-by-side) and phone (stacked) layouts.
   const renderInspector = (className = '') =>
@@ -4329,6 +4389,7 @@ export default function App() {
       <LyricsInspector
         activeTab={inspectorTab}
         onTabChange={handleInspectorTabChange}
+        previewToggle={previewToggle}
         project={activeProject}
         activeLineId={activeLineId}
         getCurrentTime={getCurrentTime}
@@ -4520,30 +4581,40 @@ export default function App() {
           frame budget there) and while anything plays or exports; it moves on the other screens. */}
       <AmbientField paused={isPlaying || (!!user && section === 'studio')} dim={!!user && section === 'studio'} />
       {!authReady ? (
-        <main className="flex-1 flex flex-col items-center justify-center px-6 py-12">
-          <div className="ui-fade flex flex-col items-center gap-4 text-center">
-            <span className="relative inline-flex">
-              <BrandMark size="lg" />
-              <Loader2 className="absolute -inset-2.5 w-[calc(100%+20px)] h-[calc(100%+20px)] animate-spin text-[var(--accent)] opacity-60" strokeWidth={1} aria-hidden="true" />
-            </span>
-            <p className="text-sm font-medium text-[var(--text-secondary)]">Checking your account…</p>
+        <main className="relative flex-1 flex flex-col items-center justify-center px-6 py-12 overflow-hidden">
+          <div className="relative ui-fade flex flex-col items-center gap-3 text-center">
+            {/* the brand star traced in electric blue, and the name drawn in blueprint lines */}
+            <IceElectricStar className="w-44 h-44" />
+            <IceTechText text="Cadence" fontSize={64} align="center" className="w-[260px] h-[84px]" />
+            <p className="text-sm font-medium text-[var(--text-secondary)] inline-flex items-center gap-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" aria-hidden="true" />
+              Checking your account…
+            </p>
           </div>
         </main>
       ) : !user ? (
         <main className="relative flex-1 overflow-y-auto overflow-x-hidden studio-scroll">
-          <div className="min-h-full w-full max-w-[1120px] mx-auto px-5 sm:px-8 py-8 sm:py-14 grid lg:grid-cols-[1.15fr_1fr] gap-7 lg:gap-16 items-center">
+          <div className="relative min-h-full w-full max-w-[1120px] mx-auto px-5 sm:px-8 py-8 sm:py-14 grid lg:grid-cols-[1.15fr_1fr] gap-7 lg:gap-16 items-center">
             {/* Hero: display type + a floating glass lyric sheet in 3D */}
             <div className="relative ui-fade">
-              <span className="ui-eyebrow inline-flex items-center gap-2">
+              {/* the brand star in 3D glass: tap it to spin it; it follows the pointer / the phone's tilt */}
+              <div className="auth-crystal-wrap" aria-hidden="true">
+                <div className="auth-crystal">
+                  <Crystal variant="hero" />
+                </div>
+              </div>
+              {/* the name in blueprint lines: touch a letter and its guides light up */}
+              <IceTechText text="Cadence" fontSize={58} align="left" className="ice-tech-hero relative" />
+              <span className="ui-eyebrow relative inline-flex items-center gap-2 mt-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_10px_var(--accent)]" aria-hidden="true" />
-                Cadence · Lyric video studio
+                Lyric video studio
               </span>
-              <p className="ui-display mt-4 text-[var(--text-primary)]" aria-hidden="true">
+              <p className="ui-display relative mt-4 text-[var(--text-primary)]" aria-hidden="true">
                 Lyrics,
                 <br />
                 <em className="ice-text pr-2">in motion.</em>
               </p>
-              <p className="ui-page-lead mt-5 max-w-[38ch]">
+              <p className="ui-page-lead relative mt-5 max-w-[38ch]">
                 Drop a song, get every word timed by AI, and shape it into a lyric video that moves exactly with the music.
               </p>
               <div aria-hidden="true" className="relative mt-9 h-[170px] [perspective:900px] hidden lg:block">
@@ -4565,7 +4636,7 @@ export default function App() {
             </div>
           <section aria-label="Sign in required" className="ui-dialog w-full max-w-[440px] mx-auto lg:mx-0 lg:justify-self-end p-6 sm:p-8 space-y-7">
             <div className="flex flex-col items-start gap-4">
-              <BrandMark size="lg" />
+              <IceElectricStar className="w-[72px] h-[72px] -m-2" fill={0.18} />
               <div className="space-y-2">
                 <span className="inline-flex items-center gap-1.5 ui-eyebrow">
                   <Lock className="w-3 h-3 text-[var(--accent)]" />
@@ -4615,12 +4686,11 @@ export default function App() {
               </div>
             )}
 
-            <button
-              type="button"
+            <IceStarButton
               disabled={signingIn}
               onClick={() => void handleSignIn()}
-              aria-label="Continue with Google"
-              className="ui-btn ui-btn-primary ui-btn-lg ui-btn-pill w-full !h-12 !text-[15px]"
+              ariaLabel="Continue with Google"
+              className="w-full !h-12 !text-[15px] !font-semibold"
             >
               {signingIn ? (
                 <>
@@ -4633,7 +4703,7 @@ export default function App() {
                   Continue with Google
                 </>
               )}
-            </button>
+            </IceStarButton>
           </section>
           </div>
         </main>
@@ -4698,7 +4768,7 @@ export default function App() {
               href="#studio"
               onClick={(e) => {
                 e.preventDefault();
-                setSection('studio');
+                goToSection('studio');
               }}
               className="inline-flex items-center gap-2.5 text-[17px] font-bold tracking-[-0.02em] text-[var(--text-primary)] whitespace-nowrap shrink-0 rounded-lg"
               aria-label="Cadence"
@@ -4710,7 +4780,7 @@ export default function App() {
             <PillNav
               label="Primary navigation"
               value={section}
-              onChange={setSection}
+              onChange={goToSection}
               items={NAV_ITEMS.map((item) => ({ id: item.id, label: item.label, icon: <item.Icon className="w-[18px] h-[18px] sm:w-4 sm:h-4 sm:opacity-80" aria-hidden="true" /> }))}
               className="min-w-0 overflow-x-auto no-scrollbar"
             />
@@ -4718,11 +4788,11 @@ export default function App() {
             {/* Zone 3: Signed-in account trigger */}
             <div className="flex items-center shrink-0">
               {/* Batch uploads and the background export queue (reachable from every screen) */}
-              <BatchQueueButton onOpen={() => setSection('batch')} active={section === 'batch'} />
+              <BatchQueueButton onOpen={() => goToSection('batch')} active={section === 'batch'} />
               <ExportQueueButton />
               <button
                 type="button"
-                onClick={() => setSection('settings')}
+                onClick={() => goToSection('settings')}
                 className="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] sm:pl-1.5 sm:pr-3 rounded-full hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)] transition-colors whitespace-nowrap shrink-0"
                 aria-label="Open account and theme settings"
               >
@@ -4909,8 +4979,13 @@ export default function App() {
             </>
           ) : (
             /* Phone layout: preview + transport + scrubber on top, inspector below; the page scrolls. */
-            <div ref={phoneScrollRef} className="phone-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scroll">
-              <div ref={mobileStageRef} className="mobile-stage stage-bg z-20 border-b border-[var(--border-subtle)] shadow-[0_12px_24px_-20px_rgba(0,0,0,0.9)]">
+            <div ref={phoneScrollRef} className={`phone-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scroll ${pipOn ? 'has-pip' : ''}`}>
+              <div
+                ref={mobileStageRef}
+                data-corner={pipOn ? pipCorner : undefined}
+                data-testid="mobile-stage"
+                className={`mobile-stage stage-bg z-20 border-b border-[var(--border-subtle)] shadow-[0_12px_24px_-20px_rgba(0,0,0,0.9)] ${pipOn ? 'is-pip' : ''}`}
+              >
                 <PreviewCanvas
                   compact
                   project={activeProject}
@@ -4923,6 +4998,20 @@ export default function App() {
                 />
                 {renderTransport()}
                 {renderTimeline()}
+                {pipOn && (
+                  <LivePreviewPip
+                    stageRef={mobileStageRef}
+                    isPlaying={isPlaying}
+                    onTogglePlay={() => void handleTogglePlay()}
+                    onClose={() => setLivePreview(false)}
+                    corner={pipCorner}
+                    onCorner={handlePipCorner}
+                    getProgress={() => {
+                      const d = activeProject.durationSec || audioElRef.current?.duration || 0;
+                      return d > 0 ? currentTimeRef.current / d : 0;
+                    }}
+                  />
+                )}
               </div>
               {renderInspector('border-r-0 min-h-[60dvh]')}
             </div>
@@ -4951,7 +5040,7 @@ export default function App() {
           onPublishProjectToPublic={(id) => void handlePublishProjectToPublic(id)}
           onDeletePublicSong={(songId) => void handleDeletePublicSong(songId)}
           onNewImport={() => setImportOpen(true)}
-          onOpenBatch={() => setSection('batch')}
+          onOpenBatch={() => goToSection('batch')}
           onPublishBundle={(id) => void handlePublishBundle(id)}
           onImportBundle={(file) => void handleImportBundle(file)}
           batchLine={batchLine}
@@ -4973,7 +5062,7 @@ export default function App() {
           onCopySettings={handleCopySettingsToProjects}
           onExportProjects={handleExportProjects}
           onPublishBundle={handlePublishBundle}
-          onGoToProjects={() => setSection('projects')}
+          onGoToProjects={() => goToSection('projects')}
         />
       )}
 
@@ -5032,6 +5121,8 @@ export default function App() {
 
       {/* Background export queue: drawer, "video ready" toasts, resume on open */}
       <ExportQueueHost />
+      {/* a small ice burst when an export or a whole batch finishes (signed in only) */}
+      {user && <CelebrationHost />}
 
       {/* Quiet status toast */}
       {toast && (

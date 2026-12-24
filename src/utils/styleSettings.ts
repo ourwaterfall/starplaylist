@@ -49,6 +49,8 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   delete copy.styleSettings;
   if (Array.isArray(style.backgroundPhotoIds)) copy.backgroundPhotoIds = [...style.backgroundPhotoIds];
   if (style.deepGlow) copy.deepGlow = { ...style.deepGlow };
+  if (style.raindrops) copy.raindrops = { ...style.raindrops };
+  if (style.tiktokWm) copy.tiktokWm = { ...style.tiktokWm };
   if (style.riri) copy.riri = { ...style.riri };
   if (style.finisher) copy.finisher = { ...style.finisher };
   if (style.kenn) copy.kenn = { ...style.kenn };
@@ -62,6 +64,8 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
     copy.thunder2 = { ...t2, ...(Array.isArray(t2.clips) ? { clips: t2.clips.map((c) => ({ ...c })) } : {}) };
   }
   if (style.riri3) copy.riri3 = { ...style.riri3 };
+  if (style.vibeyV1) copy.vibeyV1 = { ...style.vibeyV1 };
+  if (style.rincvzV1) copy.rincvzV1 = { ...style.rincvzV1 };
   if (style.thunder1) copy.thunder1 = { ...style.thunder1 };
   if (style.ourplaylist) {
     const o = style.ourplaylist;

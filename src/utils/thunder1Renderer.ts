@@ -58,6 +58,7 @@ import { cdDefaultSource } from './cdImage';
 import { getDiscSpecular } from './cdMaterial';
 import type { PreparedPhoto } from './photoBackdrop';
 import { withResolvedWatermark } from './watermarkCreator';
+import { noteTikTokAnchor } from './tiktokWatermark';
 
 export interface Thunder1FrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -516,6 +517,27 @@ export function renderThunder1Frame(o: Thunder1FrameOptions): void {
       ctx.translate(pcx + tm.dx, pcy + tm.dy);
       ctx.scale(tm.k, tm.k);
       ctx.translate(-pcx, -pcy);
+      {
+        // TikTok watermark: under the page's first row, on its left edge (the text motion applied)
+        const r0W = L.rowW[first] ?? 0;
+        const line = lines[idx];
+        const next = lines[idx + 1];
+        noteTikTokAnchor(ctx, {
+          x: lay.align === 'center' ? lay.textX - r0W / 2 : lay.textX,
+          y: thunder1RowBaseline(0, nRows, pitch, lay.textY),
+          cap: em * 0.716,
+          screen: idx,
+          start: line.start,
+          end: next && Number.isFinite(next.start) ? next.start : (Number.isFinite(line.end) ? line.end : t) + ps.holdSec,
+          ...(nRows > 1 ? { nextTop: thunder1RowBaseline(1, nRows, pitch, lay.textY) - em * 0.716 } : {}),
+          box: {
+            x0: lay.align === 'center' ? lay.textX - blockW / 2 : lay.textX,
+            x1: lay.align === 'center' ? lay.textX + blockW / 2 : lay.textX + blockW,
+            y0: thunder1RowBaseline(0, nRows, pitch, lay.textY) - em * 0.76,
+            y1: thunder1RowBaseline(nRows - 1, nRows, pitch, lay.textY) + em * 0.22,
+          },
+        });
+      }
       for (const w of L.words) {
         if (w.row < first || w.row >= first + nRows) continue;
         const a = thunder1WordAlpha(t - w.start, ps) * content;

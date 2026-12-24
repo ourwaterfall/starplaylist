@@ -20,6 +20,7 @@ import {
   isPermanentError,
   isRateLimitError,
   isRunning,
+  MAX_FILES_PER_UPLOAD,
   moveItem,
   nextRunnable,
   PENDING_STATUSES,
@@ -183,6 +184,8 @@ export class BatchQueue {
     const base = 0;
     if (files.length) this.items = this.items.map((i) => ({ ...i, order: i.order + files.length }));
     const added: BatchItem[] = [];
+    // one pick adds at most 50 (the UI says so); every item waits its turn for a free slot
+    files = files.slice(0, MAX_FILES_PER_UPLOAD);
     files.forEach((file, k) => {
       const kind: BatchItem['kind'] = /^video\//.test(file.type) || /\.(mp4|mov|m4v|webm|mkv|avi|3gp)$/i.test(file.name) ? 'video' : 'audio';
       added.push({
@@ -307,7 +310,7 @@ export class BatchQueue {
       this.clearRetry(id);
       this.update(id, { status: 'queued', nextRetryAt: null, stage: 'Retrying now' });
     } else if (it.status === 'failed' || it.status === 'cancelled') {
-      this.update(id, { status: 'queued', attempts: 0, error: null, nextRetryAt: null, progress: 0, stage: '' });
+      this.update(id, { status: 'queued', attempts: 0, interruptions: 0, error: null, nextRetryAt: null, progress: 0, stage: '' });
     } else return;
     this.pump();
   }
@@ -528,19 +531,44 @@ export class BatchQueue {
       changed = true;
       return { ...i, ...patch };
     });
-    if (changed) this.commit();
+    if (!changed) return;
+    // progress / stage ticks (many per second with 3 songs running) are shown at once but saved
+    // at most every 2 s: writing a 50-item queue to storage on every tick stalls phones
+    const tickOnly = Object.keys(patch).every((k) => k === 'progress' || k === 'stage');
+    this.commit(tickOnly);
   }
 
   private makeSnapshot(): BatchState {
     return { items: sortItems(this.items), settings: this.settings, cooldownUntil: this.cooldownUntil, ready: this.runner !== null };
   }
 
-  private commit(): void {
-    this.snapshot = this.makeSnapshot();
+  private saveTimer: unknown = null;
+
+  private saveNow(): void {
+    if (this.saveTimer !== null) {
+      this.clearTimer(this.saveTimer);
+      this.saveTimer = null;
+    }
     try {
       this.persist?.save({ v: 1, items: this.items, settings: this.settings });
     } catch {
       /* storage full: the queue still works for this session */
+    }
+  }
+
+  /** Writes any save that is still waiting (the page is being hidden / closed). */
+  flush(): void {
+    if (this.saveTimer !== null) this.saveNow();
+  }
+
+  private commit(deferSave = false): void {
+    this.snapshot = this.makeSnapshot();
+    if (!deferSave) this.saveNow();
+    else if (this.saveTimer === null) {
+      this.saveTimer = this.setTimer(() => {
+        this.saveTimer = null;
+        this.saveNow();
+      }, 2000);
     }
     if (this.notifying) {
       this.pendingNotify = true;

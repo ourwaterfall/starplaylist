@@ -58,7 +58,7 @@ const style = (o: Record<string, unknown> = {}) =>
 const allSteps = (plan: Op2Plan) => plan.lines.flatMap((l) => l.steps.map((x) => x.t));
 
 test('v15: Smart is the default Auto invert (every step while sung + beats in gaps); Per screen stays selectable', () => {
-  assert.equal(OP2_VERSION, 15);
+  assert.equal(OP2_VERSION, 17);
   assert.equal(OP2_DEFAULTS.invertMode, 'smart');
   assert.equal(OP2_DEFAULTS.flipOnWords, true);
   assert.equal(OP2_DEFAULTS.mirrorOnSteps, true);
@@ -94,7 +94,8 @@ test('v15 migration: every once-per-screen save moves to Smart one time; Every s
   // other settings are untouched by the v15 step
   const kept = m({ v: 14, invertMode: 'screen', flipOnWords: false, palette: 'ink-parchment', mirrorOnSteps: false, symbolPoints: 9 });
   assert.equal(kept.palette, 'ink-parchment');
-  assert.equal(kept.mirrorOnSteps, false);
+  // (v17: 'Mirror symbols on each step' is switched back on once for every older save)
+  assert.equal(kept.mirrorOnSteps, true);
   assert.equal(kept.symbolPoints, 9);
   // the Effects 'Colour swap on words' switch still works on top: off = Per screen, on = the mode
   assert.equal(m({ ...ourplaylist2Settings(null), flipOnWords: false }).invertMode, 'screen');

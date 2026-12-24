@@ -6,7 +6,8 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
-import { finisherDrawText, finisherSymbol, typingFinisherFor, type TypingFinisher } from './wordFinisher';
+import { finisherDrawText, finisherSymbol, finisherText, typingFinisherFor, typingSchedule, wordFinisherSettings, type TypingFinisher } from './wordFinisher';
+import { syllableTimingKey } from './syllableTiming';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { KENN_GIANT_STACK, KENN_SCRIPT_STACK, KENN_TEXT_STACK } from './fonts';
 import { drawGrain, scratchCanvas, setLetterSpacing, type ScratchCtx } from './scratchCanvas';
@@ -58,6 +59,7 @@ import {
   type KennWord,
 } from './kennStyle';
 import { withResolvedWatermark } from './watermarkCreator';
+import { extendTikTokBox, noteTikTokAnchor } from './tiktokWatermark';
 
 export interface KennFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -187,11 +189,16 @@ let lastPlan: { key: string; plan: KennPlan } | null = null;
  * The scene plan, cached. The renderer gets a fresh display-lines array every frame, so besides the
  * per-array cache the last plan is kept by content key: the plan is built once per change, not per frame.
  */
-export function kennPlan(lines: LyricLine[], s: KennSettings): KennPlan {
-  const key = planKey(lines, s);
+export function kennPlan(lines: LyricLine[], s: KennSettings, style?: Pick<LyricStyleConfig, 'finisher'> | null): KennPlan {
+  // word finisher ("typing"): each step flips too, timed exactly as the renderer draws the step
+  // (finisherDrawText -> typingFinisherFor: the word's own text, start and end)
+  const fin = wordFinisherSettings(style);
+  const sym = fin.mode === 'typing' ? finisherText(fin) : '';
+  const steps = sym ? (text: string, start: number, end: number) => typingSchedule(text, start, Number.isFinite(end) ? end : Number.NaN, sym, fin.keepMark)?.times.slice(1) ?? [] : undefined;
+  const key = planKey(lines, s) + '/' + (sym ? `${sym}|${fin.keepMark}|${syllableTimingKey()}` : '');
   const hit = planCache.get(lines);
   if (hit && hit.key === key) return hit.plan;
-  const plan = lastPlan && lastPlan.key === key ? lastPlan.plan : buildKennPlan(lines, s);
+  const plan = lastPlan && lastPlan.key === key ? lastPlan.plan : buildKennPlan(lines, s, steps);
   lastPlan = { key, plan };
   planCache.set(lines, { key, plan });
   return plan;
@@ -236,8 +243,27 @@ function textWidth(ink: Ink, text: string, trackPx: number): number {
   return Math.max(1, w - trackPx);
 }
 
+/** The scene being drawn, until its first lyric text reports the TikTok watermark anchor. */
+let pendingAnchor: { screen: number; start: number; end: number } | null = null;
+
+/** Reports the first lyric text of the scene (left edge, baseline, cap from the font size). */
+function reportAnchor(c: ScratchCtx, x: number, y: number, px: number, capEm = 0.72): void {
+  if (!pendingAnchor) return;
+  noteTikTokAnchor(c, { x, y, cap: px * capEm, ...pendingAnchor });
+  pendingAnchor = null;
+}
+
+/** While a scene's lyrics are drawn: every piece of text grows the TikTok watermark's keep-clear box. */
+let boxingScene = false;
+
 function drawText(ink: Ink, text: string, x: number, y: number, trackPx: number, mode: 'fill' | 'stroke' = 'fill'): void {
   const c = ink.c;
+  const m = /([\d.]+)px/.exec(ink.font);
+  if (pendingAnchor && m) reportAnchor(c, x, y, Number(m[1]));
+  if (boxingScene && m) {
+    const px = Number(m[1]);
+    extendTikTokBox(c, { x0: x, y0: y - px * 0.78, x1: x + textWidth(ink, text, trackPx), y1: y + px * 0.22 });
+  }
   if (Number.isNaN(ink.track)) {
     const w0 = Math.max(1, c.measureText(text).width);
     const k = textWidth(ink, text, trackPx) / w0;
@@ -367,8 +393,10 @@ function drawScatter(sc: Scene, scene: KennScene): void {
   const gap = all.length > 1 ? Math.max(space, (R - L - widths.reduce((a, b) => a + b, 0)) / (all.length - 1)) : 0;
   const total = widths.reduce((a, b) => a + b, 0) + gap * (all.length - 1);
   let x = all.length > 1 ? (sc.W - Math.max(natural, total)) / 2 + (L + R - sc.W) / 2 : sc.W / 2 - widths[0] / 2;
-  for (let k = 0; k < i; k++) x += widths[k] + gap;
   const base = sc.H * KENN_TEXT_CY + (px * sc.face.xh) / 2;
+  // the scattered words' left edge (the first word's slot), not the word on screen now
+  reportAnchor(sc.c, x, base, px);
+  for (let k = 0; k < i; k++) x += widths[k] + gap;
   sc.c.fillStyle = sc.fg;
   drawText(ink, finisherShown(sc, scene.words)[i] ?? all[i], x, base, track);
 }
@@ -537,6 +565,7 @@ function giantGeom(sc: Scene, scene: KennScene): GiantGeom {
   const cx = sc.W / 2;
   const cy = sc.H * KENN_GIANT_CY;
   const width = natural * sx;
+  reportAnchor(sc.c, cx - width / 2, cy + cap / 2, px, LG_CAP);
   return { ink, text, sx, cx, cy, base: cy + cap / 2, left: cx - width / 2, width, px };
 }
 
@@ -554,6 +583,7 @@ function giantPart(sc: Scene, g: GiantGeom, from: number, to: number, mode: 'fil
   c.translate(g.left, g.base);
   c.scale(g.sx, 1);
   const x0 = head ? g.ink.c.measureText(head).width : 0;
+  if (boxingScene) extendTikTokBox(c, { x0, y0: -g.px * LG_CAP * 1.04, x1: x0 + g.ink.c.measureText(part).width, y1: g.px * 0.12 });
   if (mode === 'fill') c.fillText(part, x0, 0);
   else c.strokeText(part, x0, 0);
   c.restore();
@@ -630,6 +660,8 @@ function drawGiant(sc: Scene, scene: KennScene): void {
     drawGiantMain(sc, scene, g, n, build, chunk);
   }
   c.restore();
+  // TikTok watermark: keep clear of the whole giant word (it is blitted from a cache, not redrawn)
+  if (boxingScene) extendTikTokBox(c, { x0: g.left, y0: g.base - g.px * LG_CAP * 1.04, x1: g.left + g.width, y1: g.base + g.px * 0.03 });
   if (scene.script) drawScript(sc, scene);
   if (scene.companion && open > 0) {
     const lower = sc.s.lowerFirst && (sc.style.textCase ?? 'none') === 'none';
@@ -759,7 +791,7 @@ export function renderKennFrame(i: KennFrameInput): void {
   const t = i.timeSec;
   const s = withResolvedWatermark(kennSettings(style), style);
   const lines = Array.isArray(i.lyrics) ? i.lyrics : [];
-  const plan = kennPlan(lines, s);
+  const plan = kennPlan(lines, s, style);
   const u = kennUnit(W, H);
   const flipOff = s.flip === 'off';
   const light = kennBgLight(plan, t, flipOff);
@@ -780,6 +812,7 @@ export function renderKennFrame(i: KennFrameInput): void {
 
   const idx = kennSceneIndexAt(plan, t);
   const scene = idx >= 0 ? plan.scenes[idx] : null;
+  pendingAnchor = scene ? { screen: idx, start: scene.start, end: scene.end } : null;
   if (scene) {
     // the text layer is only needed for the wobble; otherwise draw straight onto the frame
     const layer = s.wobble > 0 ? scratchCanvas('kenn-layer', W, H) : null;
@@ -790,16 +823,27 @@ export function renderKennFrame(i: KennFrameInput): void {
       c.globalCompositeOperation = 'source-over';
       c.clearRect(0, 0, W, H);
       c.save();
-      drawScene({ c, W, H, u, s, style, fg, bg, t, face, fin, finSym }, scene);
+      boxingScene = true;
+      try {
+        drawScene({ c, W, H, u, s, style, fg, bg, t, face, fin, finSym }, scene);
+      } finally {
+        boxingScene = false;
+      }
       c.restore();
       compositeWobble(ctx, layer.canvas, W, H, u, t, s.wobble);
     } else {
       ctx.save();
-      drawScene({ c: ctx, W, H, u, s, style, fg, bg, t, face, fin, finSym }, scene);
+      boxingScene = true;
+      try {
+        drawScene({ c: ctx, W, H, u, s, style, fg, bg, t, face, fin, finSym }, scene);
+      } finally {
+        boxingScene = false;
+      }
       ctx.restore();
     }
   }
 
+  pendingAnchor = null;
   if (kennWatermarkOn(s, scene)) drawWatermark(ctx, W, H, u, s, fg, face);
 
   if (scene) {

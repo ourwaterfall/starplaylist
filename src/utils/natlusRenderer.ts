@@ -43,6 +43,7 @@ import {
   type NatlusSettings,
 } from './natlusStyle';
 import { withResolvedWatermark } from './watermarkCreator';
+import { noteTikTokAnchor } from './tiktokWatermark';
 
 export interface NatlusFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -194,6 +195,26 @@ function drawCluster(c: ScratchCtx, lay: NatLayout, p: NatPhrase, t: number, u: 
   c.transform(1, 0, mo.shear, 1, 0, 0);
   c.scale(lay.fit * mo.scale, lay.fit * mo.scale);
   c.translate(-lay.bx, -lay.by);
+  {
+    // TikTok watermark: under the cluster's first row, on the cluster's left edge (plane motion applied)
+    let left = Infinity;
+    let base = -Infinity;
+    let px0 = 0;
+    const tb = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    for (const b of lay.boxes) {
+      if (b.word < 0) continue;
+      left = Math.min(left, b.x);
+      tb.x0 = Math.min(tb.x0, b.x);
+      tb.x1 = Math.max(tb.x1, b.x + b.w);
+      tb.y0 = Math.min(tb.y0, b.y - b.asc);
+      tb.y1 = Math.max(tb.y1, b.y + b.desc);
+      if (b.row === 0) {
+        base = Math.max(base, b.y);
+        px0 = Math.max(px0, b.px);
+      }
+    }
+    if (Number.isFinite(left) && Number.isFinite(base) && px0 > 0) noteTikTokAnchor(c, { x: left, y: base, cap: px0 * 0.716, screen: p.line, start: p.start, end: p.end, box: tb });
+  }
   c.fillStyle = color;
   c.textAlign = 'left';
   c.textBaseline = 'alphabetic';

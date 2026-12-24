@@ -9,7 +9,10 @@ import type { Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import type { Thunder2Settings } from '../utils/thunder2Style';
 import type { Riri3Settings } from '../utils/riri3Style';
 import type { Thunder1Settings } from '../utils/thunder1Style';
-export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
+import type { VibeyV1Settings } from '../utils/vibeyV1Style';
+import type { RincvzV1Settings } from '../utils/rincvzV1Style';
+export type { AccentThemeId as ThemeId } from '../theme/accentThemes';
+import type { AccentThemeId as ThemeId, ThemeGroup } from '../theme/accentThemes';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
 
@@ -64,7 +67,9 @@ export type LyricAnimationStyle =
   | 'primo-v1'
   | 'ourplaylist-v2'
   | 'thunderclouds-v2'
-  | 'thunderclouds-v1';
+  | 'thunderclouds-v1'
+  | 'vibey-v1'
+  | 'rincvz-v1';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -127,6 +132,12 @@ export interface LyricWord {
    * style can keep the layout of the finished line and words do not jump when the word completes.
    */
   layoutText?: string;
+  /**
+   * Display only (never saved): when each step of a word finisher ("per-", "perfect-", "perfection")
+   * starts, exactly the times the shown text changes. Auto invert counts these, so the colours (and
+   * the symbol) flip on the same frame as the text.
+   */
+  finisherSteps?: readonly number[];
   /**
    * Display only (never saved): the word's sung end when the display hold (displayHold.ts) keeps it
    * on screen longer; syllable typing and syllable splits follow the sung time, not the hold.
@@ -293,6 +304,110 @@ export interface IlhamFxSettings {
  * Deep Glow settings, kept NESTED in one field (`style.deepGlow`) so Firestore's
  * 80-key style map limit is strictly respected across all 5 styles.
  */
+export type RaindropQuality = 'half' | 'full';
+/** v1: shader rain on glass (the original effect). v2: big lens drops with trails (KiraKiraAyu/RainEffect look). v3: raindrop-fx (SardineFish). */
+export type RaindropVersion = 'v1' | 'v2' | 'v3';
+/**
+ * 'auto' (default) = the drops bend the lyrics like everything else (on misted glass the lyrics
+ * stay sharp between the drops); 'on' = the lyrics are kept out of the rain entirely; 'off' = the
+ * rain is laid over the lyrics too (misted glass blurs them).
+ */
+export type RaindropLyricsSharp = 'auto' | 'on' | 'off';
+/** 'clear' (default): water drops on clear glass, only the drops change the picture. 'misted': the original fogged / blurred glass. */
+export type RaindropGlass = 'clear' | 'misted';
+
+/**
+ * Raindrops v1 / v2 / v3 (every style; v1 was called "Raindrops on glass"), kept NESTED in one field (`style.raindrops`) for the
+ * Firestore 80-key style map cap. Missing fields use RAINDROP_DEFAULTS (raindrops.ts); off by default.
+ */
+export interface RaindropSettings {
+  enabled: boolean;
+  /** 0 - 100: how much rain (also brings in the second, smaller drop layer). */
+  amount: number;
+  /** 0 - 300 %: how fast drops run. */
+  speed: number;
+  /** 0 - 100 %: share of drops that stick to the glass, then slide. */
+  stick: number;
+  /** 40 - 250 %: drop size. */
+  size: number;
+  /** 0 - 300 %: how strongly drops bend the picture behind them. */
+  refraction: number;
+  /** 0 - 100 %: light on the drops' upper-left rims. */
+  rim: number;
+  /** 0 - 100 %: specular highlight on each drop. */
+  specular: number;
+  /** 0 - 100: blur seen through the drops. */
+  blurMin: number;
+  /** 0 - 100: blur of the misted glass between drops. */
+  blurMax: number;
+  /** 0 - 100 %: how clear the streaks behind sliding drops are. */
+  trailClarity: number;
+  /** 0 - 100 %: small still condensation drops. */
+  condensation: number;
+  /** 0 - 100 %: lightning flash strength (0 = off). */
+  lightning: number;
+  /** 0 - 100 %: how often lightning strikes. */
+  lightningRate: number;
+  /** 0 - 100 %: fog tint on the misted glass. */
+  fog: number;
+  /** Fog tint colour (#RRGGBB). */
+  tint: string;
+  /** Drop field resolution: 'half' is faster on phones. */
+  quality: RaindropQuality;
+  /** 0 - 999: a different drop pattern. */
+  seed: number;
+  /** A wiper clears the glass every `wipeEvery` seconds. */
+  autoWipe: boolean;
+  /** 2 - 30 s between wipes. */
+  wipeEvery: number;
+  /** 0.5 - 20 s for the drops to come back after a wipe. */
+  wipeFade: number;
+  /** Which rain: 'v1' (default; every save from before versions existed), 'v2' or 'v3'. */
+  version: RaindropVersion;
+  /** Keep the lyrics out of the rain (never blurred, bent or covered). */
+  lyricsSharp: RaindropLyricsSharp;
+  /** Clear glass (only the drops change the picture) or the original misted / blurred glass. */
+  glass: RaindropGlass;
+  /** 0 - 300 %: how strongly each drop magnifies / flips what is behind it (lens). */
+  magnify: number;
+  /** 0 - 100 %: darker rim around each drop's edge. */
+  rimDark: number;
+  /** 0 - 100 %: the bright specular highlight on each drop. */
+  highlight: number;
+  /** 0 - 100 %: soft shadow just under each drop. */
+  dropShadow: number;
+  /** 0 - 100 %: how visible a drop is over a flat colour (where there is nothing to bend). */
+  flatVisible: number;
+  /** Raindrops v2: how much rain 0 - 100. */
+  v2Amount: number;
+  /** Raindrops v2: drop size 40 - 250 %. */
+  v2Size: number;
+  /** Raindrops v2: rain speed 10 - 300 %. */
+  v2Speed: number;
+  /** Raindrops v2: background blur 0 - 100. */
+  v2Blur: number;
+  /** Raindrops v2: refraction through the drops 0 - 300 %. */
+  v2Refraction: number;
+  /** Raindrops v2: fine drizzle 0 - 100. */
+  v2Drizzle: number;
+  /** Raindrops v2: rainy colour grade 0 - 100. */
+  v2Mood: number;
+  /** Raindrops v3: how much rain 0 - 100. */
+  v3Amount: number;
+  /** Raindrops v3: drop size 40 - 250 %. */
+  v3Size: number;
+  /** Raindrops v3: rain speed 10 - 300 %. */
+  v3Speed: number;
+  /** Raindrops v3: background blur 0 - 100 (60 = raindrop-fx's 3 steps). */
+  v3Blur: number;
+  /** Raindrops v3: refraction through the drops 0 - 300 %. */
+  v3Refraction: number;
+  /** Raindrops v3: mist on the glass 0 - 100. */
+  v3Mist: number;
+  /** Raindrops v3: tiny droplets 0 - 100. */
+  v3Droplets: number;
+}
+
 export interface DeepGlowSettings {
   enabled: boolean;
   /** 0 - 2000: tight clean halo at low values, full-frame soft bloom at high values. */
@@ -356,6 +471,8 @@ export interface LyricStyleConfig {
   symbolSize?: number; // 16 - 68
   symbolSpin?: boolean;
   symbolBeatBounce?: boolean;
+  /** Bottom symbol mirrors on every word and word-finisher step (default on; false = off). */
+  symbolMirrorOnSteps?: boolean;
   autoInvertEnabled?: boolean;
   invertMode?: InvertMode;
   blackFlashEnabled?: boolean;
@@ -419,10 +536,18 @@ export interface LyricStyleConfig {
   riri?: Partial<RiriSettings>;
   /** riri v3 settings (nested in ONE field for the Firestore 80-key cap; see riri3Style.ts). */
   riri3?: Partial<Riri3Settings>;
+  /** vibey v1 settings (nested in ONE field for the Firestore 80-key cap; see vibeyV1Style.ts). */
+  vibeyV1?: Partial<VibeyV1Settings>;
+  /** rincvz v1 settings (nested in ONE field for the Firestore 80-key cap; see rincvzV1Style.ts). */
+  rincvzV1?: Partial<RincvzV1Settings>;
   /** Word finisher (nested in one field, see WordFinisherSettings). Missing = off. */
   finisher?: Partial<WordFinisherSettings>;
   /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */
   deepGlow?: Partial<DeepGlowSettings>;
+  /** Raindrops v1 / v2 / v3 over the frame, every style (nested on purpose, see RaindropSettings). */
+  raindrops?: Partial<RaindropSettings>;
+  /** TikTok watermark (glass circle + note + @username) on the styles in TIKTOK_WM_STYLES (nested, see tiktokWatermark.ts). */
+  tiktokWm?: Partial<import('../utils/tiktokWatermark').TikTokWmSettings>;
   /** ilham v1 glow / ilham v2 settings (nested on purpose, see IlhamFxSettings). */
   ilhamFx?: Partial<IlhamFxSettings>;
   /** ourplaylist v1 settings (nested in ONE field for the Firestore 80-key cap; see ourplaylistStyle.ts). */
@@ -564,6 +689,9 @@ export interface ThemeMeta {
   description: string;
   isDark: boolean;
   swatches: [string, string, string];
+  group: ThemeGroup;
+  /** second hue of a two-colour theme (Aurora, Sunset...) */
+  second?: string;
 }
 
 export interface BackdropPreset {

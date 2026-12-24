@@ -1,0 +1,1287 @@
+/**
+ * vibey v1 renderer: espresso / greige (or any of the colour combos) hard-cutting on every word, a
+ * star intro, giant condensed words (sliding in at first), script words over a transparent giant
+ * word, typed lines zooming in, condensed stacks, single words, italic lines and 3-row serif blocks
+ * fading in word by word. Rules, timings and measurements live in vibeyV1Style.ts (pure, tested).
+ *
+ * Cheap: one background fill, a few fillText calls per frame; a blur filter only on a fading word's
+ * first few frames. Every position is fractional (sub-pixel) and every motion is a smooth function
+ * of the lyric clock, so the preview and the export draw the same frame for the same time.
+ */
+import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { maskCurseWord, shouldBlurLyricWord } from './profanity';
+import { canvasFontReady } from './fonts';
+import {
+  VIBEY_FONT,
+  buildVibeyPlan,
+  vibeyBgLight,
+  vibeyBigFit,
+  vibeyColors,
+  vibeyFadeAt,
+  vibeyFontPxScale,
+  vibeyHash,
+  vibeyIntroPaper,
+  vibeyLineZoom,
+  vibeyScriptFamily,
+  vibeyScriptZoomScale,
+  vibeySegAt,
+  vibeySlideOffset,
+  vibeySlideProgress,
+  vibeyStackZoom,
+  vibeyMix,
+  vibeyStarAt,
+  vibeyStarPoints,
+  vibeyWordInAt,
+  VIBEY_POSE_REST,
+  vibeyTypedFraction,
+  vibeyTypedLetters,
+  vibeyV1Settings,
+  vibeyWordAt,
+  vibeyWrapRows,
+  vibeyFadeLayout,
+  vibeyIsShortWord,
+  vibeyMinTextPx,
+  smoothstep,
+  type VibeyColors,
+  type VibeyPlan,
+  type VibeySeg,
+  type VibeyV1Settings,
+} from './vibeyV1Style';
+import { withResolvedWatermark } from './watermarkCreator';
+import { vibeyIntroFrame, type VibeyIntroItem } from './vibeyIntro';
+import { vibeySymbol, vibeySymbolGeo, type VibeySymbolDef } from './vibeySymbols';
+import type { VibeyWordInPose } from './vibeyV1Style';
+
+export interface VibeyV1FrameInput {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  /** Lyric clock (timing offset applied). */
+  timeSec: number;
+  lyrics: LyricLine[];
+  style: LyricStyleConfig;
+  durationSec: number;
+  exporting?: boolean;
+  /** The song's beats (s), when known: the director and the letter stutter use them. */
+  beats?: number[] | null;
+}
+
+// ---- caches ----------------------------------------------------------------------------------------
+
+let settingsCache: { src: unknown; s: VibeyV1Settings } | null = null;
+function settingsFor(style: LyricStyleConfig): VibeyV1Settings {
+  if (settingsCache && settingsCache.src === style.vibeyV1 && style.vibeyV1) return settingsCache.s;
+  const s = vibeyV1Settings(style);
+  settingsCache = { src: style.vibeyV1, s };
+  return s;
+}
+
+let planCache: { lyrics: LyricLine[]; key: string; beats: number[] | null; plan: VibeyPlan } | null = null;
+function planFor(lyrics: LyricLine[], s: VibeyV1Settings, durationSec: number, beats: number[] | null): VibeyPlan {
+  const key = [
+    s.only, s.wBig, s.wScript, s.wType, s.wStack, s.wSingle, s.wItalic, s.wFade, s.scriptInBig, s.maxWords,
+    s.slideWords, s.slideAfterGapSec, s.scriptZoom, s.flipOnWords, s.intro, s.seed, Math.round(durationSec * 10),
+    s.director, s.refMix, s.order.join(','), JSON.stringify(s.pins), s.audioCues, s.wSlam, s.wOutline, s.wScatter, s.wCorner,
+    s.wBuild, s.wCaps, s.wBand, s.wStutter, s.wSpell, s.stutterSec,
+  ].join('|');
+  if (planCache && planCache.lyrics === lyrics && planCache.key === key && planCache.beats === beats) return planCache.plan;
+  const plan = buildVibeyPlan(lyrics, s, durationSec, beats);
+  planCache = { lyrics, key, beats, plan };
+  return plan;
+}
+
+type Ctx = CanvasRenderingContext2D & { letterSpacing?: string };
+
+const widthCache = new Map<string, number>();
+function measure(ctx: Ctx, font: string, text: string, spacing = '0px'): number {
+  const k = font + '\u0000' + spacing + '\u0000' + text;
+  let w = widthCache.get(k);
+  if (w === undefined) {
+    ctx.font = font;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = spacing;
+    w = ctx.measureText(text).width;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    // never cache a fallback face's width (fonts still loading on a slow phone)
+    if (canvasFontReady(font)) {
+      if (widthCache.size > 6000) widthCache.clear();
+      widthCache.set(k, w);
+    }
+  }
+  return w;
+}
+
+const REF = 100; // measuring size (px)
+
+function fontStr(weight: number, px: number, family: string, italic = false): string {
+  return `${italic ? 'italic ' : ''}${weight} ${px.toFixed(3)}px ${family}`;
+}
+
+function clean(text: string, style: LyricStyleConfig): string {
+  return shouldBlurLyricWord(text, style.blurProfanity !== false) ? maskCurseWord(text) : text;
+}
+function lineText(text: string, s: VibeyV1Settings, style: LyricStyleConfig): string {
+  return clean(s.lineCase === 'lower' ? text.toLowerCase() : text, style);
+}
+function bigText(text: string, style: LyricStyleConfig): string {
+  return clean(text, style).toUpperCase();
+}
+
+interface Paint {
+  light: boolean;
+  bg: string;
+  text: string;
+  script: string;
+  ghost: string;
+}
+function paintFor(c: VibeyColors, light: boolean): Paint {
+  return light
+    ? { light, bg: c.light, text: c.textOnLight, script: c.scriptOnLight, ghost: c.ghostOnLight }
+    : { light, bg: c.dark, text: c.textOnDark, script: c.scriptOnDark, ghost: c.ghostOnDark };
+}
+
+// ---- pieces --------------------------------------------------------------------------------------------
+
+/** Traces a symbol's outline (unit box) as the current path. */
+function traceSymbol(ctx: Ctx, sym: VibeySymbolDef) {
+  ctx.beginPath();
+  for (const c of sym.cmds) {
+    if (c[0] === 'M') ctx.moveTo(c[1], c[2]);
+    else if (c[0] === 'L') ctx.lineTo(c[1], c[2]);
+    else if (c[0] === 'C') ctx.bezierCurveTo(c[1], c[2], c[3], c[4], c[5], c[6]);
+    else ctx.closePath();
+  }
+}
+
+/** RGB-split colours of the glitch intro / word entry, leaning on the ink. */
+const splitA = (ink: string) => vibeyMix(ink, '#FF2D55', 0.85);
+const splitB = (ink: string) => vibeyMix(ink, '#00E5FF', 0.85);
+
+function drawIntroItem(ctx: Ctx, it: VibeyIntroItem, S: number, colours: { ink: string; paper: string }) {
+  if (it.alpha <= 0.001 || it.scale <= 0.05) return;
+  const sym = vibeySymbol(it.sym);
+  const colour = it.ink === 'paper' ? colours.paper : it.ink === 'accentA' ? splitA(colours.ink) : it.ink === 'accentB' ? splitB(colours.ink) : colours.ink;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, it.alpha);
+  if (it.blur > 0.4 && 'filter' in ctx) ctx.filter = `blur(${it.blur.toFixed(2)}px)`;
+  ctx.translate(it.x, it.y);
+  ctx.rotate(it.rot);
+  ctx.scale(it.scale * it.sx, it.scale * it.sy);
+  traceSymbol(ctx, sym);
+  if (it.trace !== undefined && it.trace < 1 + 1e-9 && (it.fill ?? 1) < 1) {
+    // "draw on": the outline traced so far, then the fill fading in
+    const len = vibeySymbolGeo(sym).perimeter;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = Math.max(0.035, (0.006 * S) / Math.max(1e-3, it.scale));
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    if ('setLineDash' in ctx) {
+      ctx.setLineDash([len * it.trace, len * 2]);
+      ctx.lineDashOffset = 0;
+    }
+    if (it.trace > 0) ctx.stroke();
+    if ('setLineDash' in ctx) ctx.setLineDash([]);
+    if ((it.fill ?? 0) > 0) {
+      ctx.globalAlpha = Math.min(1, it.alpha) * (it.fill ?? 0);
+      ctx.fillStyle = colour;
+      ctx.fill(sym.rule);
+    }
+  } else {
+    ctx.fillStyle = colour;
+    ctx.fill(sym.rule);
+  }
+  if (it.blur > 0.4 && 'filter' in ctx) ctx.filter = 'none';
+  ctx.restore();
+}
+
+/** The intro: paper, then the chosen symbols animating in, until the main one covers the frame. */
+function drawIntro(ctx: Ctx, W: number, H: number, t: number, plan: VibeyPlan, c: VibeyColors, s: VibeyV1Settings) {
+  const paper = vibeyIntroPaper(c);
+  const dur = s.introSec > 0 ? Math.min(s.introSec, plan.introEnd) : plan.introEnd;
+  const t0 = plan.introEnd - dur;
+  ctx.fillStyle = paper;
+  ctx.fillRect(0, 0, W, H);
+  if (t < t0) return;
+  const f = vibeyIntroFrame({ anim: s.introAnim, symbols: s.introSymbols, mix: s.introMix, seed: s.seed, size: s.introSize }, t - t0, dur, W, H);
+  if (f.covered) {
+    ctx.fillStyle = c.dark;
+    ctx.fillRect(0, 0, W, H);
+    return;
+  }
+  if (s.introAnim === 'reference' && f.items.length === 1 && f.items[0].sym === 'star5') {
+    // the reference star, drawn from its corner points exactly as it always was
+    const star = vibeyStarAt(t - t0, dur, W, H);
+    const pts = vibeyStarPoints(W / 2, H / 2, star.r, star.rot);
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.fillStyle = c.dark;
+    ctx.fill();
+    return;
+  }
+  const S = Math.min(W, H);
+  for (const it of f.items) drawIntroItem(ctx, it, S, { ink: c.dark, paper });
+}
+
+/**
+ * Draws a word with its entry pose about (cx, cy); h = the word's height, wordW its width (px). `draw(colour)` draws
+ * it at rest in the given colour (undefined = its own).
+ */
+function withPose(ctx: Ctx, pose: VibeyWordInPose, cx: number, cy: number, h: number, wordW: number, ink: string, draw: (colour?: string) => void) {
+  if (pose.alpha <= 0.001 || pose.scale <= 0.001 || pose.reveal <= 0) return;
+  ctx.save();
+  if (pose.reveal < 1) {
+    ctx.beginPath();
+    // wipe: left to right across the word (a touch wider for its edges)
+    const x0 = cx - wordW / 2 - 0.05 * h;
+    ctx.rect(x0 - 1e5, -1e5, 1e5 + (wordW + 0.1 * h) * pose.reveal, 2e5);
+    ctx.clip();
+  }
+  ctx.translate(cx + pose.dx * h, cy + pose.dy * h);
+  ctx.rotate(pose.rot);
+  ctx.scale(pose.scale * pose.sx, pose.scale * pose.sy);
+  ctx.translate(-cx, -cy);
+  const blur = pose.blur * h;
+  if (blur > 0.4 && 'filter' in ctx) ctx.filter = `blur(${blur.toFixed(2)}px)`;
+  if (pose.split > 0.002) {
+    const d = pose.split * h;
+    ctx.globalAlpha = 0.75 * pose.alpha;
+    ctx.save();
+    ctx.translate(-d, 0);
+    draw(splitA(ink));
+    ctx.restore();
+    ctx.save();
+    ctx.translate(d, 0);
+    draw(splitB(ink));
+    ctx.restore();
+  }
+  ctx.globalAlpha = pose.alpha;
+  draw();
+  if (blur > 0.4 && 'filter' in ctx) ctx.filter = 'none';
+  ctx.restore();
+}
+
+function drawFlicker(ctx: Ctx, W: number, H: number, t: number, s: VibeyV1Settings, light: boolean) {
+  if (s.flicker <= 0) return;
+  const f = Math.floor(t * 30 + 1e-6);
+  const h = vibeyHash(77, f);
+  // reference: dark frames 14 <-> 21 of 255, light frames 199 <-> 202
+  const a = (s.flicker / 100) * (light ? 0.012 : 0.028) * h;
+  if (a < 0.002) return;
+  ctx.globalAlpha = Math.min(0.2, a);
+  ctx.fillStyle = light ? '#000000' : '#FFFFFF';
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalAlpha = 1;
+}
+
+function centerY(H: number, frac: number, s: VibeyV1Settings): number {
+  return H * (frac + (s.textY - 50) / 100);
+}
+
+/** One big Bebas word (plain), maybe sliding in. */
+function drawBigWord(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, k: number, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const w = seg.words[k];
+  const txt = bigText(w.text, style);
+  const fam = VIBEY_FONT.big.family;
+  const natW = measure(ctx, fontStr(400, REF, fam), txt) / (REF * VIBEY_FONT.big.cap);
+  const fit = vibeyBigFit(natW, W, H, s);
+  const px = fit.cap / VIBEY_FONT.big.cap;
+  const wpx = natW * fit.cap * fit.sx;
+  // cap centre 0.517 H: the reference ink sits at 101..643 px at 720p
+  const cy = centerY(H, 0.517, s);
+  const base = cy + fit.cap / 2;
+  let dx = 0;
+  let dy = 0;
+  if (w.slide !== undefined) {
+    const u = (t - w.start) / Math.max(0.05, s.slideSec);
+    if (u < 1) {
+      const o = vibeySlideOffset(w.slide, vibeySlideProgress(u), { x0: W / 2 - wpx / 2, x1: W / 2 + wpx / 2, y0: base - fit.cap, y1: base }, W, H);
+      dx = o.dx;
+      dy = o.dy;
+    }
+  }
+  const paint = (colour?: string) => {
+    ctx.save();
+    ctx.translate(W / 2 + dx, base + dy);
+    ctx.scale(fit.sx, 1);
+    ctx.font = fontStr(400, px, fam);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = colour ?? p.text;
+    ctx.fillText(txt, 0, 0);
+    ctx.restore();
+  };
+  // a sliding word keeps its slide; any other word takes the chosen entry
+  const pose = w.slide !== undefined ? null : vibeyWordInAt(s.wordIn, t - w.start, s.wordInSec, seg.index * 31 + k);
+  if (pose && pose !== VIBEY_POSE_REST) withPose(ctx, pose, W / 2, base - fit.cap / 2, fit.cap, wpx, p.text, paint);
+  else paint();
+}
+
+/** Transparent big word + the same word in script across it (maybe zooming in). */
+function drawScriptWord(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, k: number, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const w = seg.words[k];
+  const big = bigText(w.text, style);
+  const fam = VIBEY_FONT.big.family;
+  const natW = measure(ctx, fontStr(400, REF, fam), big) / (REF * VIBEY_FONT.big.cap);
+  const fit = vibeyBigFit(natW, W, H, s, s.ghostSize / 100);
+  const px = fit.cap / VIBEY_FONT.big.cap;
+  const ghostW = natW * fit.cap * fit.sx;
+  const cy = centerY(H, 0.505, s);
+  const base = cy + fit.cap / 2;
+
+  const script = lineText(w.text, s, style);
+  const sFam = vibeyScriptFamily(s.scriptFont);
+  const sNat = Math.max(1e-3, measure(ctx, fontStr(400, REF, sFam), script) / REF); // width per em
+  const k100 = s.scriptSize / 100;
+  let em = ((0.64 * ghostW) / sNat) * k100;
+  em = Math.min(0.75 * fit.cap * k100, Math.max(0.4 * fit.cap * k100, em));
+  if (em * sNat > W * 0.96) em = (W * 0.96) / sNat;
+  const sCy = cy - 0.064 * fit.cap;
+  const sBase = sCy + (VIBEY_FONT.script.asc * em) / 2;
+
+  const paintScript = (colour?: string) => {
+    ctx.save();
+    if (w.zoom) {
+      const u = (t - w.start) / Math.max(0.05, s.scriptZoomSec);
+      if (u < 1) {
+        const z = vibeyScriptZoomScale(u, s.scriptZoomFrom / 100);
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(z, z);
+        ctx.translate(-W / 2, -H / 2);
+      }
+    }
+    // the transparent giant word
+    ctx.save();
+    ctx.globalAlpha *= s.ghostOpacity / 100;
+    ctx.translate(W / 2, base);
+    ctx.scale(fit.sx, 1);
+    ctx.font = fontStr(400, px, fam);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = colour ?? p.ghost;
+    ctx.fillText(big, 0, 0);
+    ctx.restore();
+    // the script word across it
+    ctx.font = fontStr(400, em, sFam);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = colour ?? p.script;
+    ctx.fillText(script, W / 2 + 0.008 * W, sBase);
+    ctx.restore();
+  };
+  const pose = w.zoom ? VIBEY_POSE_REST : vibeyWordInAt(s.wordIn, t - w.start, s.wordInSec, seg.index * 31 + k);
+  if (pose !== VIBEY_POSE_REST) {
+    withPose(ctx, pose, W / 2, cy, fit.cap, Math.max(ghostW, em * sNat), p.text, paintScript);
+    return;
+  }
+  paintScript();
+}
+
+/** One condensed word alone, centred and still. */
+function drawSingle(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, k: number, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const txt = lineText(seg.words[k].text, s, style);
+  const F = VIBEY_FONT.single;
+  const S = vibeyFontPxScale(W, H);
+  const perEm = (measure(ctx, fontStr(F.weight, REF, F.family), txt) / REF) * F.squeeze;
+  let em = 0.204 * S * (s.singleSize / 100);
+  if (perEm * em > 0.88 * W) em = (0.88 * W) / perEm;
+  // never below the readable minimum: a very long word is squeezed narrower instead
+  em = Math.max(em, vibeyMinTextPx(W, H) / F.asc);
+  const sq = F.squeeze * Math.min(1, (0.94 * W) / Math.max(1e-3, perEm * em));
+  const cy = centerY(H, 0.505, s);
+  const base = cy + (F.asc * em) / 2;
+  const paint = (colour?: string) => {
+    ctx.save();
+    ctx.translate(W / 2, base);
+    ctx.scale(sq, 1);
+    ctx.font = fontStr(F.weight, em, F.family);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = colour ?? p.text;
+    ctx.fillText(txt, 0, 0);
+    ctx.restore();
+  };
+  const pose = vibeyWordInAt(s.wordIn, t - seg.words[k].start, s.wordInSec, seg.index * 31 + k);
+  if (pose !== VIBEY_POSE_REST) withPose(ctx, pose, W / 2, cy, F.asc * em, perEm * em, p.text, paint);
+  else paint();
+}
+
+/** Condensed rows stacking up, the block centred and growing. */
+function drawStack(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const F = VIBEY_FONT.stack;
+  const S = vibeyFontPxScale(W, H);
+  const rows = seg.rows ?? seg.words.map((_, i) => [i]);
+  const font100 = fontStr(F.weight, REF, F.family);
+  const texts = seg.words.map((w) => lineText(w.text, s, style));
+  const wordW = texts.map((x) => (measure(ctx, font100, x) / REF) * F.squeeze); // per em
+  const spaceW = (measure(ctx, font100, ' ') / REF) * F.squeeze * 0.6;
+  const rowW = rows.map((r) => r.reduce((a, i, j) => a + wordW[i] + (j ? spaceW : 0), 0));
+  const pitch = 0.89;
+  const rate = s.stackZoom / 100;
+  const dur = Math.min(8, Math.max(0.2, seg.until - seg.start));
+  const zEnd = vibeyStackZoom(dur, rate);
+  let em0 = 0.0926 * S * (s.stackSize / 100);
+  const hPerEm = (rows.length - 1) * pitch + F.asc + F.desc;
+  const wPerEm = Math.max(...rowW);
+  const minEm = vibeyMinTextPx(W, H) / F.asc;
+  const roomEm = Math.min((0.9 * H) / hPerEm, (0.9 * W) / wPerEm);
+  em0 = Math.min(em0, roomEm / zEnd);
+  // a long stack must not start as a sliver: start readable and grow less (or not at all)
+  let zRate = rate;
+  if (em0 < minEm) {
+    em0 = Math.max(minEm, Math.min(0.0926 * S * (s.stackSize / 100), roomEm));
+    const zAllowed = roomEm / em0;
+    zRate = zEnd > 1 + 1e-6 && zAllowed > 1 ? rate * Math.min(1, (zAllowed - 1) / (zEnd - 1)) : 0;
+  }
+  const z = vibeyStackZoom(t - seg.start, zRate);
+  const em = em0 * z;
+  // rows ease in (0.08 s) so the block re-centres smoothly as it grows
+  let nEff = 0;
+  for (const r of rows) nEff += smoothstep((t - seg.words[r[0]].start) / 0.08);
+  nEff = Math.max(1, nEff);
+  const blockH = ((nEff - 1) * pitch + F.asc) * em;
+  const cy = centerY(H, 0.493, s);
+  const top = cy - blockH / 2;
+  ctx.save();
+  ctx.font = fontStr(F.weight, em, F.family);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = p.text;
+  rows.forEach((r, ri) => {
+    if (seg.words[r[0]].start > t + 1e-9) return;
+    // the row's visible width eases as its words land (no jump when "i" joins "why")
+    let visW = 0;
+    r.forEach((i, j) => {
+      // a row's first word is centred at once; a word joining it glides the row over 0.1 s
+      const k = j === 0 ? (seg.words[i].start <= t + 1e-9 ? 1 : 0) : smoothstep((t - seg.words[i].start) / 0.1);
+      visW += (wordW[i] + (j ? spaceW : 0)) * k;
+    });
+    const base = top + F.asc * em + ri * pitch * em;
+    let x = W / 2 - (visW * em) / 2;
+    r.forEach((i, j) => {
+      if (j) x += spaceW * em;
+      if (seg.words[i].start <= t + 1e-9) {
+        ctx.save();
+        ctx.translate(x, base);
+        ctx.scale(F.squeeze, 1);
+        ctx.fillText(texts[i], 0, 0);
+        ctx.restore();
+      }
+      x += wordW[i] * em;
+    });
+  });
+  ctx.restore();
+}
+
+/** Type + zoom line (letters typing in) or the italic line (whole words), centred, zooming in. */
+function drawLine(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint, italic: boolean) {
+  const F = italic ? VIBEY_FONT.italic : VIBEY_FONT.line;
+  const S = vibeyFontPxScale(W, H);
+  const font100 = fontStr(F.weight, REF, F.family, italic);
+  const track = `${(F.tracking * REF).toFixed(2)}px`;
+  const texts = seg.words.map((w) => lineText(w.text, s, style));
+  const wordW = texts.map((x) => measure(ctx, font100, x, track) / REF);
+  const spaceW = measure(ctx, font100, ' ') / REF;
+  const amount = s.lineZoom / 100;
+  const dur = Math.min(8, Math.max(0.2, seg.until - seg.start));
+  const zEnd = vibeyLineZoom(dur, amount);
+  const want = (italic ? 0.0685 * (s.italicSize / 100) : 0.0735 * (s.lineSize / 100)) * S;
+  // one row like the reference while it fits the frame at its full zoom; a narrow (portrait) frame
+  // wraps the line into up to 3 balanced rows rather than shrinking it to a sliver
+  const short = texts.map(vibeyIsShortWord);
+  const fullW = wordW.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, texts.length - 1);
+  const minEm = vibeyMinTextPx(W, H) / F.asc;
+  // a long line (wider than ~3/4 of the frame at its size) goes onto balanced rows at full size
+  // and keeps its zoom, instead of one thin row; otherwise it zooms in less rather than starting small
+  if (texts.length >= 5 && fullW * want > 0.74 * W) {
+    for (let maxRows = 2; maxRows <= 3; maxRows++) {
+      const r = vibeyWrapRows(wordW, spaceW, (0.9 * W) / (want * zEnd), maxRows, short);
+      if (r && r.length > 1) {
+        drawLineRows(ctx, W, H, t, seg, s, p, italic, F, texts, wordW, spaceW, want, r, amount);
+        return;
+      }
+    }
+  }
+  let amt = amount;
+  if (fullW * want * zEnd > 0.9 * W && zEnd > 1) {
+    const zFit = (0.9 * W) / (fullW * want);
+    amt = zFit > 1 ? amount * Math.min(1, (zFit - 1) / (zEnd - 1)) : 0;
+  }
+  const zEndEff = vibeyLineZoom(dur, amt);
+  let em0 = Math.min(want, (0.9 * W) / (fullW * zEndEff));
+  let rows: number[][] = [texts.map((_, i) => i)];
+  // wrap into balanced rows rather than shrinking a long line much below its size
+  if (em0 < Math.max(want * 0.85, minEm) && texts.length > 1) {
+    let e = want;
+    let done = false;
+    for (let maxRows = 3; maxRows <= 5 && !done; maxRows++) {
+      e = want;
+      for (let tries = 0; tries < 40; tries++) {
+        const r = vibeyWrapRows(wordW, spaceW, (0.9 * W) / (e * zEndEff), maxRows, short);
+        if (r) {
+          rows = r;
+          em0 = e;
+          done = true;
+          break;
+        }
+        e *= 0.94;
+        if (e < minEm) break;
+      }
+    }
+  }
+  em0 = Math.max(em0, minEm);
+  drawLineRows(ctx, W, H, t, seg, s, p, italic, F, texts, wordW, spaceW, em0, rows, amt);
+}
+
+/** Draws a typed / italic line's rows (em0 at zoom 1), centred, zooming in by `amt`. */
+function drawLineRows(
+  ctx: Ctx,
+  W: number,
+  H: number,
+  t: number,
+  seg: VibeySeg,
+  s: VibeyV1Settings,
+  p: Paint,
+  italic: boolean,
+  F: typeof VIBEY_FONT.line | typeof VIBEY_FONT.italic,
+  texts: string[],
+  wordW: number[],
+  spaceW: number,
+  em0: number,
+  rows: number[][],
+  amt: number
+) {
+  const z = vibeyLineZoom(t - seg.start, amt);
+  const pitch = 1.18;
+  let nEff = 0;
+  for (const r of rows) nEff += seg.words[r[0]].start <= t + 1e-9 ? (r === rows[0] ? 1 : smoothstep((t - seg.words[r[0]].start) / 0.08)) : 0;
+  nEff = Math.max(1, nEff);
+  const cy = centerY(H, 0.503, s);
+  ctx.save();
+  ctx.translate(W / 2, cy);
+  ctx.scale(z, z);
+  ctx.font = fontStr(F.weight, em0, F.family, italic);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(F.tracking * em0).toFixed(3)}px`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = p.text;
+  // italic: a hair of stroke in the text colour gives the reference's heavier bold italic
+  const stroke = 'stroke' in F ? F.stroke * em0 : 0;
+  if (stroke > 0) {
+    ctx.strokeStyle = p.text;
+    ctx.lineWidth = stroke;
+    ctx.lineJoin = 'round';
+  }
+  // the asc..baseline block of the rows shown so far is centred (one row: as the reference)
+  const top = -(((nEff - 1) * pitch + F.asc) * em0) / 2;
+  rows.forEach((r, ri) => {
+    if (seg.words[r[0]].start > t + 1e-9) return;
+    // visible width (continuous: a typing word counts by its typed fraction; italic: a row's first
+    // word is centred at once, a later word glides the row over 0.08 s)
+    let visW = 0;
+    r.forEach((i, j) => {
+      const w = seg.words[i];
+      if (w.start > t + 1e-9) return;
+      const f = italic ? (j === 0 ? 1 : smoothstep((t - w.start) / 0.08)) : vibeyTypedFraction({ ...w, text: texts[i] }, t, s.typeCps);
+      visW += (wordW[i] + (j ? spaceW : 0)) * f;
+    });
+    const base = top + F.asc * em0 + ri * pitch * em0;
+    let x = -(visW * em0) / 2;
+    r.forEach((i, j) => {
+      const w = seg.words[i];
+      if (w.start > t + 1e-9) return;
+      if (j) x += spaceW * em0;
+      const txt = texts[i];
+      const shown = italic ? txt : Array.from(txt).slice(0, vibeyTypedLetters({ ...w, text: txt }, t, s.typeCps)).join('');
+      if (stroke > 0) ctx.strokeText(shown, x, base);
+      ctx.fillText(shown, x, base);
+      x += wordW[i] * em0;
+    });
+  });
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  ctx.restore();
+}
+
+/** Up to 3 serif rows laid out for the whole line; each word fades in (blurred at first) in place. */
+function drawFade(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const F = VIBEY_FONT.fade;
+  const S = vibeyFontPxScale(W, H);
+  const texts = seg.words.map((w) => lineText(w.text, s, style));
+  const trackOf = (e: number) => `${(F.tracking * e).toFixed(3)}px`;
+  // widths in em, measured at the starting size (widths scale with the size, tracking included)
+  const em0 = 0.154 * S * (s.fadeSize / 100);
+  const font0 = fontStr(F.weight, em0, F.family);
+  const wEm = texts.map((x) => measure(ctx, font0, x, trackOf(em0)) / em0);
+  const spaceEm = measure(ctx, font0, ' ') / em0 + F.wordGap;
+  const layout = vibeyFadeLayout(wEm, spaceEm, W, em0, s.fadeRows, texts.map(vibeyIsShortWord), vibeyMinTextPx(W, H) / F.asc);
+  const em = layout.em;
+  const rows = layout.rows;
+  const fontE = fontStr(F.weight, em, F.family);
+  const wordW = texts.map((x) => measure(ctx, fontE, x, trackOf(em)));
+  const space = measure(ctx, fontE, ' ') + F.wordGap * em;
+  const pitch = 0.905 * em;
+  const blockH = F.asc * em + (rows.length - 1) * pitch;
+  const cy = centerY(H, 0.494, s);
+  const top = cy - blockH / 2;
+  const font = fontStr(F.weight, em, F.family);
+  const maxBlur = 6 * (S / 720) * (s.fadeBlur / 100);
+  ctx.save();
+  ctx.font = font;
+  if ('letterSpacing' in ctx) ctx.letterSpacing = trackOf(em);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = p.text;
+  rows.forEach((r, ri) => {
+    const rw = r.reduce((a, i, j) => a + wordW[i] + (j ? space : 0), 0);
+    let x = W / 2 - rw / 2;
+    const base = top + F.asc * em + ri * pitch;
+    r.forEach((i, j) => {
+      if (j) x += space;
+      const w = seg.words[i];
+      if (w.start <= t + 1e-9) {
+        const f = vibeyFadeAt((t - w.start) / Math.max(0.01, s.fadeSec));
+        ctx.globalAlpha = f.alpha;
+        const blur = maxBlur * f.blur;
+        if (blur > 0.25 && 'filter' in ctx) ctx.filter = `blur(${blur.toFixed(2)}px)`;
+        ctx.fillText(texts[i], x, base);
+        if (blur > 0.25 && 'filter' in ctx) ctx.filter = 'none';
+      }
+      x += wordW[i];
+    });
+  });
+  ctx.globalAlpha = 1;
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  ctx.restore();
+}
+
+function drawWatermark(ctx: Ctx, W: number, H: number, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const r = withResolvedWatermark(s, style);
+  const txt = r.wmText.trim();
+  if (!txt) return;
+  const S = vibeyFontPxScale(W, H);
+  const px = 0.03 * S * (s.wmSize / 100);
+  ctx.save();
+  ctx.globalAlpha = 0.85;
+  ctx.font = fontStr(600, px, VIBEY_FONT.line.family);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = p.text;
+  ctx.fillText(txt, W / 2, H * 0.94);
+  ctx.restore();
+}
+
+// ---- effects from the 2nd reference video ------------------------------------------------------------------
+//
+// Measured on 1000032824 (a 720x404 band inside a 720x1280 frame, 30 fps): giant condensed words that
+// smear in with motion blur for ~3 frames and then push in slowly (ALL / NIGHT / POLICE / LIGHTS); an
+// outlined giant word with the next word rising in filled below it (DISHES / BREAKING); single small
+// words landing in a new spot each time (i'm / breaking / dishes / up / in / here); a top-left stack
+// with a heavy last word and a sideways tag in a side bar (I ain't / gon / STOP / until); lines building
+// word by word in lower case, then again in capitals with the strongest word flashing giant (I'MMA
+// FIGHT A MAN TONIGHT / FIGHT); a slit band opening across the last frame with the next line in it; a
+// held word stuttering through its letters on the beat with the colours swapping (A / MAN / A / MA /
+// AN), then fading out; and bold words whose letters fade in one by one (i see). Only vibey v1's own
+// faces are used (Bebas Neue, Onest, Fraunces Soft), never a glow.
+
+const refK = (s: VibeyV1Settings) => s.refSize / 100;
+
+/** Natural width of a Bebas word per 1 px of cap height (no squeeze). */
+function bebasNat(ctx: Ctx, txt: string): number {
+  return measure(ctx, fontStr(400, REF, VIBEY_FONT.big.family), txt) / (REF * VIBEY_FONT.big.cap);
+}
+
+/** Fills (or strokes) a Bebas word with its baseline at (x, base), squeezed sx. */
+function bebasText(ctx: Ctx, txt: string, x: number, base: number, cap: number, sx: number, colour: string, align: CanvasTextAlign = 'center', strokeW = 0) {
+  ctx.save();
+  ctx.translate(x, base);
+  ctx.scale(sx, 1);
+  ctx.font = fontStr(400, cap / VIBEY_FONT.big.cap, VIBEY_FONT.big.family);
+  ctx.textAlign = align;
+  ctx.textBaseline = 'alphabetic';
+  if (strokeW > 0) {
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = strokeW / sx;
+    ctx.lineJoin = 'miter';
+    ctx.strokeText(txt, 0, 0);
+  } else {
+    ctx.fillStyle = colour;
+    ctx.fillText(txt, 0, 0);
+  }
+  ctx.restore();
+}
+
+/** A giant word's cap and squeeze to fill the frame: up to `capFrac` of H and `wFrac` of W. */
+function giantFit(ctx: Ctx, txt: string, W: number, H: number, s: VibeyV1Settings, capFrac: number, wFrac: number): { cap: number; sx: number; nat: number } {
+  const nat = Math.max(1e-3, bebasNat(ctx, txt));
+  // the reference's giant words run edge to edge: the letters widen (up to 1.6x the vibey squeeze)
+  // or narrow to fill the width, then the height gives way for very long words
+  const base = (s.bigWidth / 100) * 1.12;
+  let cap = H * capFrac;
+  let sx = Math.min(base * 1.6, Math.max(base * 0.82, (W * wFrac) / (nat * cap)));
+  if (nat * cap * sx > W * wFrac) cap = (W * wFrac) / (nat * sx);
+  return { cap: Math.max(cap, vibeyMinTextPx(W, H)), sx, nat };
+}
+
+/**
+ * Directional motion blur without a glow: a few faint copies spread along the motion, the word itself
+ * fading up over them. `d` = the smear length (px), `vertical` its direction.
+ */
+function smeared(ctx: Ctx, d: number, vertical: boolean, alpha: number, draw: () => void) {
+  if (d > 0.5) {
+    const n = 6;
+    for (let i = 0; i < n; i++) {
+      const o = (i / (n - 1) - 0.5) * 2 * d;
+      ctx.save();
+      ctx.globalAlpha = 0.2 * Math.min(1, alpha + 0.4);
+      ctx.translate(vertical ? 0 : o, vertical ? o : 0);
+      draw();
+      ctx.restore();
+    }
+  }
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  draw();
+  ctx.restore();
+}
+
+/** Motion-blur slam: one giant word, smearing in (~0.12 s), then pushing in slowly. */
+function drawSlam(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, k: number, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const w = seg.words[k];
+  const txt = bigText(w.text, style);
+  const fit = giantFit(ctx, txt, W, H, s, 0.78 * refK(s), 0.95);
+  const dt = Math.max(0, t - w.start);
+  const u = Math.min(1, dt / 0.12);
+  const eo = 1 - Math.pow(1 - u, 3);
+  const vertical = vibeyHash(seg.index * 31 + k, 211) < 0.4;
+  // a touch small and smeared on the first frames (reference ALL 0.85 -> 1), then a slow push-in
+  const z = (0.9 + 0.1 * eo) * (1 + 0.045 * Math.min(dt, 3));
+  const cy = centerY(H, 0.5, s);
+  ctx.save();
+  ctx.translate(W / 2, cy);
+  ctx.scale(z, z);
+  ctx.translate(-W / 2, -cy);
+  const base = cy + fit.cap / 2;
+  smeared(ctx, (1 - eo) * 0.3 * fit.cap, vertical, 0.35 + 0.65 * eo, () => bebasText(ctx, txt, W / 2, base, fit.cap, fit.sx, p.text));
+  ctx.restore();
+}
+
+/** Rows of an outline stack: each word its own row up to 3 rows, else balanced groups. */
+function outlineRows(n: number): number[][] {
+  if (n <= 3) return Array.from({ length: n }, (_, i) => [i]);
+  const rows = Math.min(3, Math.ceil(n / 2));
+  const out: number[][] = [];
+  let i = 0;
+  for (let r = 0; r < rows; r++) {
+    const take = Math.round((n - i) / (rows - r));
+    out.push(Array.from({ length: take }, (_, x) => i + x));
+    i += take;
+  }
+  return out;
+}
+
+/** Outline + fill stack: outlined giant word(s), the next row rising in filled with a blurred wipe. */
+function drawOutline(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const rows = outlineRows(seg.words.length);
+  const texts = rows.map((r) => r.map((i) => bigText(seg.words[i].text, style)).join(' '));
+  const n = rows.length;
+  const gap = 0.1;
+  const capMax = (0.84 * H * refK(s)) / (n + gap * (n - 1));
+  const fits = texts.map((x) => giantFit(ctx, x, W, H, s, Math.min(0.62, capMax / H), 0.86));
+  const caps = fits.map((f) => Math.min(f.cap, capMax));
+  const blockH = caps.reduce((a, c) => a + c, 0) + gap * capMax * (n - 1);
+  const dtAll = Math.max(0, t - seg.start);
+  const z = 1 + 0.02 * Math.min(dtAll, 4);
+  const cy = centerY(H, 0.5, s);
+  ctx.save();
+  ctx.translate(W / 2, cy);
+  ctx.scale(z, z);
+  ctx.translate(-W / 2, -cy);
+  let y = cy - blockH / 2;
+  rows.forEach((r, ri) => {
+    const cap = caps[ri];
+    const base = y + cap;
+    y += cap + gap * capMax;
+    const w0 = seg.words[r[0]];
+    if (w0.start > t + 1e-9) return;
+    // the row's text so far (a multi-word row grows as its words land)
+    const shown = r.filter((i) => seg.words[i].start <= t + 1e-9).map((i) => bigText(seg.words[i].text, style)).join(' ');
+    const outline = ri < n - 1 && ri % 2 === 0;
+    const dt = t - w0.start;
+    const u = Math.min(1, dt / 0.24);
+    const eo = 1 - Math.pow(1 - u, 3);
+    const draw = () => bebasText(ctx, shown, W / 2, base + (1 - eo) * 0.22 * cap, cap, fits[ri].sx, p.text, 'center', outline ? Math.max(1.2, 0.014 * cap) : 0);
+    if (u >= 1 || ri === 0) {
+      draw();
+      return;
+    }
+    // rising in from below: a wipe from the bottom with a vertical smear at its leading edge
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, base - cap * 1.1 * eo - 0.02 * cap, W, cap * 1.3);
+    ctx.clip();
+    smeared(ctx, (1 - eo) * 0.25 * cap, true, 0.4 + 0.6 * eo, draw);
+    ctx.restore();
+  });
+  ctx.restore();
+}
+
+/** Scattered words: one at a time, each in a new spot (lanes left / middle / right, varied height). */
+function drawScatter(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, k: number, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const F = VIBEY_FONT.line;
+  const S = vibeyFontPxScale(W, H);
+  const w = seg.words[k];
+  const txt = lineText(w.text, s, style);
+  let em = Math.max(vibeyMinTextPx(W, H) * 1.25, 0.08 * S * refK(s)) / F.asc;
+  const perEm = measure(ctx, fontStr(F.weight, REF, F.family), txt, `${(F.tracking * REF).toFixed(2)}px`) / REF;
+  if (perEm * em > 0.9 * W) em = Math.max(vibeyMinTextPx(W, H) / F.asc, (0.9 * W) / perEm);
+  const ww = perEm * em;
+  // lane: never the lane of the word before
+  const seed = seg.index * 131 + k;
+  const prevLane = k > 0 ? Math.floor(vibeyHash(seg.index * 131 + k - 1, 223) * 3) : -1;
+  let lane = Math.floor(vibeyHash(seed, 223) * 3);
+  if (lane === prevLane) lane = (lane + 1 + Math.floor(vibeyHash(seed, 227) * 2)) % 3;
+  const fx = [0.27, 0.5, 0.73][lane] + (vibeyHash(seed, 229) - 0.5) * 0.08;
+  const fy = 0.36 + vibeyHash(seed, 233) * 0.28 + (s.textY - 50) / 100;
+  const margin = 0.05 * W;
+  const cx = Math.min(W - margin - ww / 2, Math.max(margin + ww / 2, fx * W));
+  const dt = Math.max(0, t - w.start);
+  const a = smoothstep(dt / 0.07);
+  const drift = 0.012 * W * Math.min(1, dt / 1.5);
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.font = fontStr(F.weight, em, F.family);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(F.tracking * em).toFixed(3)}px`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = p.text;
+  ctx.fillText(txt, cx + drift - (1 - a) * 0.02 * W, H * fy + (F.asc * em) / 2);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  ctx.restore();
+}
+
+/**
+ * Soft blur-in for the corner stack (0.18 s): faint copies smeared vertically around the word as it
+ * fades up (no blur filter, so a 9:16 preview stays well inside its 60 fps budget).
+ */
+function blurIn(ctx: Ctx, dt: number, blurPx: number, draw: () => void) {
+  const u = Math.min(1, Math.max(0, dt) / 0.18);
+  const eo = 1 - Math.pow(1 - u, 3);
+  smeared(ctx, (1 - eo) * blurPx * 1.6, true, 0.25 + 0.75 * eo, draw);
+}
+
+/** Corner stack + side tag: small rows from the top left, a heavy word at the bottom left, the last word sideways in a side bar. */
+function drawCorner(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const F = VIBEY_FONT.fade;
+  const S = vibeyFontPxScale(W, H);
+  const n = seg.words.length;
+  const minPx = vibeyMinTextPx(W, H);
+  const tagI = n >= 2 ? n - 1 : -1;
+  const heroI = n >= 3 ? n - 2 : 0;
+  const small = Array.from({ length: Math.max(0, heroI) }, (_, i) => i);
+  const smallRows: number[][] = [];
+  for (const i of small) {
+    const cur = smallRows[smallRows.length - 1];
+    if (cur && cur.length < 2 && small.length > 2) cur.push(i);
+    else smallRows.push([i]);
+  }
+  const tracking = (e: number) => `${(F.tracking * e).toFixed(3)}px`;
+  const barW = tagI >= 0 ? Math.max(0.12 * W, (minPx / 0.708) * 1.25) : 0;
+  const x0 = 0.04 * W;
+  const maxW = W - barW - 0.08 * W;
+  // small rows
+  let em = Math.max(minPx, 0.13 * S * refK(s)) / F.asc;
+  const font100 = fontStr(F.weight, REF, F.family);
+  const smallTexts = smallRows.map((r) => r.map((i) => lineText(seg.words[i].text, s, style)).join(' '));
+  const widest = Math.max(1e-3, ...smallTexts.map((x) => measure(ctx, font100, x, tracking(REF)) / REF));
+  if (widest * em > maxW) em = Math.max(minPx / F.asc, maxW / widest);
+  // the heavy word
+  const heroTxt = clean(seg.words[heroI].text, style).toUpperCase();
+  const heroNat = Math.max(1e-3, measure(ctx, font100, heroTxt, tracking(REF)) / REF);
+  const rowsH = smallRows.length * 0.92 * em;
+  let heroEm = Math.min((0.4 * H * refK(s)) / 0.72, maxW / heroNat, (0.88 * H - rowsH) / 0.9);
+  heroEm = Math.max(heroEm, minPx / 0.7);
+  const top = 0.07 * H;
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = p.text;
+  smallRows.forEach((r, ri) => {
+    const w = seg.words[r[0]];
+    if (w.start > t + 1e-9) return;
+    const shown = r.filter((i) => seg.words[i].start <= t + 1e-9).map((i) => lineText(seg.words[i].text, s, style)).join(' ');
+    const base = top + F.asc * em + ri * 0.92 * em;
+    blurIn(ctx, t - w.start, 0.08 * em, () => {
+      ctx.font = fontStr(F.weight, em, F.family);
+      if ('letterSpacing' in ctx) ctx.letterSpacing = tracking(em);
+      ctx.fillText(shown, x0, base);
+      if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    });
+  });
+  const hw = seg.words[heroI];
+  if (hw.start <= t + 1e-9) {
+    const dt = t - hw.start;
+    const rise = (1 - (1 - Math.pow(1 - Math.min(1, dt / 0.2), 3))) * 0.3 * heroEm;
+    const base = Math.min(0.95 * H, Math.max(top + rowsH + 0.78 * heroEm, smallRows.length ? 0.95 * H : centerY(H, 0.5, s) + 0.36 * heroEm));
+    blurIn(ctx, dt, 0.06 * heroEm, () => {
+      ctx.font = fontStr(F.weight, heroEm, F.family);
+      if ('letterSpacing' in ctx) ctx.letterSpacing = tracking(heroEm);
+      ctx.fillText(heroTxt, x0, base + rise);
+      if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    });
+  }
+  // the sideways tag in its bar, sliding in from the right edge
+  if (tagI >= 0 && seg.words[tagI].start <= t + 1e-9) {
+    const w = seg.words[tagI];
+    const dt = t - w.start;
+    const u = Math.min(1, dt / 0.16);
+    const eo = 1 - Math.pow(1 - u, 3);
+    const LF = VIBEY_FONT.line;
+    const txt = lineText(w.text, s, style);
+    const nat = Math.max(1e-3, measure(ctx, fontStr(LF.weight, REF, LF.family), txt) / REF);
+    let tem = (barW * 0.86) / (LF.asc + LF.desc);
+    if (nat * tem > 0.88 * H) tem = Math.max(minPx / LF.asc, (0.88 * H) / nat);
+    const bx = W - barW * eo;
+    ctx.fillStyle = p.text;
+    ctx.fillRect(bx, 0, barW + 1, H);
+    ctx.save();
+    ctx.translate(bx + barW / 2, H / 2);
+    ctx.rotate(Math.PI / 2);
+    ctx.font = fontStr(LF.weight, tem, LF.family);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = p.bg;
+    ctx.globalAlpha = 0.3 + 0.7 * eo;
+    ctx.fillText(txt, 0, ((LF.asc - LF.desc) * tem) / 2);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/**
+ * A centred line in Onest laid out for readability: one row at `want` em when it fits 90 % of the
+ * width, else balanced rows (up to 3, then 5 at the minimum size), never below the readable minimum.
+ */
+function lineLayout(wordW: number[], spaceW: number, want: number, minEm: number, W: number, H: number, short: boolean[]): { em: number; rows: number[][] } {
+  const maxW = 0.9 * W;
+  const full = wordW.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, wordW.length - 1);
+  if (full * want <= maxW || wordW.length < 2) return { em: Math.max(minEm, Math.min(want, maxW / Math.max(1e-3, full))), rows: [wordW.map((_, i) => i)] };
+  for (let maxRows = 2; maxRows <= 5; maxRows++) {
+    let e = want;
+    while (e >= minEm - 1e-9) {
+      const r = vibeyWrapRows(wordW.map((x) => x * e), spaceW * e, maxW, maxRows, short);
+      if (r && r.length * 1.2 * e <= 0.86 * H) return { em: e, rows: r };
+      e *= 0.95;
+      if (maxRows < 3 && e < want * 0.8) break;
+    }
+  }
+  return { em: minEm, rows: wordW.map((_, i) => [i]) };
+}
+
+/**
+ * Word build (lower case) or caps build (capitals, a giant flash on the strongest word): the line
+ * builds word by word, centred, each word fading in, the block re-centring smoothly.
+ */
+function buildLayout(ctx: Ctx, W: number, H: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, caps: boolean, inBand: boolean) {
+  const F = VIBEY_FONT.line;
+  const S = vibeyFontPxScale(W, H);
+  const texts = seg.words.map((w) => (caps ? clean(w.text, style).toUpperCase() : lineText(w.text, s, style)));
+  const track = caps ? 0.01 : F.tracking;
+  const font100 = fontStr(F.weight, REF, F.family);
+  const wordW = texts.map((x) => measure(ctx, font100, x, `${(track * REF).toFixed(2)}px`) / REF);
+  const spaceW = measure(ctx, font100, ' ') / REF;
+  const minEm = vibeyMinTextPx(W, H) / F.asc;
+  const want = (((caps ? 0.068 : 0.07) * (inBand ? 1.1 : 1)) * S * refK(s)) / F.asc;
+  const { em, rows } = lineLayout(wordW, spaceW, Math.max(want, minEm), minEm, W, H, texts.map(vibeyIsShortWord));
+  return { texts, track, wordW, spaceW, em, rows };
+}
+
+function drawBuild(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint, caps: boolean, inBand = false) {
+  const F = VIBEY_FONT.line;
+  const { texts, track, wordW, spaceW, em, rows } = buildLayout(ctx, W, H, seg, s, style, caps, inBand);
+  // caps: the flash word fills the frame for a beat, colours inverted
+  if (caps && seg.flash !== undefined && !inBand) {
+    const fw = seg.words[seg.flash];
+    const fd = Math.min(0.24, Math.max(0.1, fw.end - fw.start));
+    if (t >= fw.start && t < fw.start + fd) {
+      ctx.fillStyle = p.text;
+      ctx.fillRect(0, 0, W, H);
+      const txt = bigText(fw.text, style);
+      const fit = giantFit(ctx, txt, W, H, s, 0.8, 0.94);
+      const z = 1 + 0.06 * ((t - fw.start) / fd);
+      const cy = centerY(H, 0.5, s);
+      ctx.save();
+      ctx.translate(W / 2, cy);
+      ctx.scale(z, z);
+      bebasText(ctx, txt, 0, fit.cap / 2, fit.cap, fit.sx, p.bg);
+      ctx.restore();
+      return;
+    }
+  }
+  const pitch = 1.2;
+  const fadeSec = caps ? 0.05 : 0.14;
+  let nEff = 0;
+  for (const r of rows) nEff += seg.words[r[0]].start <= t + 1e-9 ? (r === rows[0] ? 1 : smoothstep((t - seg.words[r[0]].start) / 0.1)) : 0;
+  nEff = Math.max(1, nEff);
+  const cy = centerY(H, 0.5, s);
+  const z = inBand ? 1 : 1 + 0.025 * Math.min(4, Math.max(0, t - seg.start));
+  ctx.save();
+  ctx.translate(W / 2, cy);
+  ctx.scale(z, z);
+  ctx.font = fontStr(F.weight, em, F.family);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(track * em).toFixed(3)}px`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = p.text;
+  const top = -(((nEff - 1) * pitch + F.asc) * em) / 2;
+  rows.forEach((r, ri) => {
+    if (seg.words[r[0]].start > t + 1e-9) return;
+    let visW = 0;
+    r.forEach((i, j) => {
+      const w = seg.words[i];
+      if (w.start > t + 1e-9) return;
+      const f = j === 0 ? 1 : smoothstep((t - w.start) / 0.1);
+      visW += (wordW[i] + (j ? spaceW : 0)) * f;
+    });
+    const base = top + F.asc * em + ri * pitch * em;
+    let x = -(visW * em) / 2;
+    r.forEach((i, j) => {
+      const w = seg.words[i];
+      if (w.start > t + 1e-9) return;
+      if (j) x += spaceW * em;
+      const a = smoothstep((t - w.start) / fadeSec);
+      ctx.globalAlpha = 0.15 + 0.85 * a;
+      ctx.fillText(texts[i], x, base + (1 - a) * 0.08 * em);
+      x += wordW[i] * em;
+    });
+  });
+  ctx.globalAlpha = 1;
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  ctx.restore();
+}
+
+/** Letter fade: bold words whose letters fade in one after another (reference "i see"). */
+function drawSpell(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const F = VIBEY_FONT.line;
+  const S = vibeyFontPxScale(W, H);
+  const texts = seg.words.map((w) => lineText(w.text, s, style));
+  const track = `${(F.tracking * REF).toFixed(2)}px`;
+  const font100 = fontStr(F.weight, REF, F.family);
+  const wordW = texts.map((x) => measure(ctx, font100, x, track) / REF);
+  const spaceW = measure(ctx, font100, ' ') / REF;
+  const minEm = vibeyMinTextPx(W, H) / F.asc;
+  const want = (0.12 * S * refK(s)) / F.asc;
+  const { em, rows } = lineLayout(wordW, spaceW, Math.max(want, minEm), minEm, W, H, texts.map(vibeyIsShortWord));
+  const pitch = 1.15;
+  const blockH = ((rows.length - 1) * pitch + F.asc) * em;
+  const cy = centerY(H, 0.5, s);
+  ctx.save();
+  ctx.font = fontStr(F.weight, em, F.family);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(F.tracking * em).toFixed(3)}px`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = p.text;
+  rows.forEach((r, ri) => {
+    // the row's landed words are centred (each word's full width reserved as it lands)
+    let visW = 0;
+    r.forEach((i, j) => {
+      const w = seg.words[i];
+      if (w.start > t + 1e-9) return;
+      visW += (wordW[i] + (j ? spaceW : 0)) * (j === 0 ? 1 : smoothstep((t - w.start) / 0.1));
+    });
+    const base = cy - blockH / 2 + F.asc * em + ri * pitch * em;
+    let x = W / 2 - (visW * em) / 2;
+    r.forEach((i, j) => {
+      const w = seg.words[i];
+      if (w.start > t + 1e-9) return;
+      if (j) x += spaceW * em;
+      const letters = Array.from(texts[i]);
+      const per = Math.min(0.045, (Math.max(0.1, w.end - w.start) * 0.5) / Math.max(1, letters.length));
+      let lx = x;
+      letters.forEach((ch, li) => {
+        const a = smoothstep((t - w.start - li * per) / 0.1);
+        const cw = measure(ctx, fontStr(F.weight, REF, F.family), ch, track) * (em / REF);
+        if (a > 0.001) {
+          ctx.globalAlpha = a;
+          ctx.fillText(ch, lx, base);
+        }
+        lx += cw;
+      });
+      x += wordW[i] * em;
+    });
+  });
+  ctx.globalAlpha = 1;
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  ctx.restore();
+}
+
+/** Letter stutter: earlier words cut in giant, the held last word steps through its letters, then fades out. */
+function drawStutter(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, k: number, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const w = seg.words[k];
+  const txt = bigText(w.text, style);
+  const fit = giantFit(ctx, txt, W, H, s, 0.8 * refK(s), 0.94);
+  const cy = centerY(H, 0.5, s);
+  const base = cy + fit.cap / 2;
+  const last = k === seg.words.length - 1;
+  let a = 0;
+  let b = Array.from(txt).length;
+  if (last && seg.stutter) {
+    for (const st of seg.stutter) if (st.t <= t + 1e-9) {
+      a = st.a;
+      b = st.b;
+    }
+  }
+  let alpha = 1;
+  if (last && seg.fadeFrom !== undefined && t > seg.fadeFrom) alpha = 1 - 0.88 * smoothstep((t - seg.fadeFrom) / Math.max(0.1, seg.until - seg.fadeFrom));
+  const letters = Array.from(txt);
+  // the run keeps the place it has in the whole word (MAN -> A in the middle, MA left, AN right)
+  const font100 = fontStr(400, REF, VIBEY_FONT.big.family);
+  const totalW = measure(ctx, font100, txt);
+  const preW = measure(ctx, font100, letters.slice(0, a).join(''));
+  const run = letters.slice(a, b).join('');
+  const k100 = fit.cap / VIBEY_FONT.big.cap / REF;
+  const x = W / 2 + (-totalW / 2 + preW) * k100 * fit.sx;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const dt = t - w.start;
+  const z = 1 + 0.03 * Math.min(3, Math.max(0, dt));
+  ctx.translate(W / 2, cy);
+  ctx.scale(z, z);
+  ctx.translate(-W / 2, -cy);
+  bebasText(ctx, run, x, base, fit.cap, fit.sx, p.text, 'left');
+  ctx.restore();
+}
+
+/** Slit band: a band opens across the frozen last frame and the line builds inside it. */
+function drawBand(ctx: Ctx, W: number, H: number, t: number, plan: VibeyPlan, si: number, s: VibeyV1Settings, style: LyricStyleConfig, c: VibeyColors, p: Paint, depth: number) {
+  const seg = plan.segs[si];
+  const prev = plan.segs[si - 1];
+  if (prev && depth === 0 && prev.until >= seg.start - 0.05) {
+    // the frame the last line ended on, held under the band and dimmed
+    const tp = Math.max(prev.start, prev.until - 1e-3);
+    const pp = paintFor(c, vibeyBgLight(plan, s, tp));
+    ctx.fillStyle = pp.bg;
+    ctx.fillRect(0, 0, W, H);
+    drawSegment(ctx, W, H, tp, plan, si - 1, s, style, c, pp, depth + 1);
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = pp.bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1;
+  }
+  const u = Math.min(1, Math.max(0, t - seg.start) / 0.16);
+  const eo = 1 - Math.pow(1 - u, 3);
+  // the band is as tall as the line's rows need (at least a quarter of the frame)
+  const lay = buildLayout(ctx, W, H, seg, s, style, false, true);
+  const hFull = Math.min(0.9 * H, Math.max(0.24 * H, ((lay.rows.length - 1) * 1.2 + 1.35) * lay.em));
+  const h = hFull * eo;
+  const cy = centerY(H, 0.5, s);
+  if (h < 0.5) return;
+  ctx.fillStyle = p.bg;
+  ctx.fillRect(0, cy - h / 2, W, h);
+  ctx.globalAlpha = 0.5;
+  ctx.fillStyle = p.text;
+  const hair = Math.max(1, H / 720);
+  ctx.fillRect(0, cy - h / 2, W, hair);
+  ctx.fillRect(0, cy + h / 2 - hair, W, hair);
+  ctx.globalAlpha = 1;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, cy - h / 2, W, h);
+  ctx.clip();
+  drawBuild(ctx, W, H, t, seg, s, style, p, false, true);
+  ctx.restore();
+}
+
+/** Draws segment si at t (the background is already painted). depth > 0: a frozen frame under a band. */
+function drawSegment(ctx: Ctx, W: number, H: number, t: number, plan: VibeyPlan, si: number, s: VibeyV1Settings, style: LyricStyleConfig, c: VibeyColors, p: Paint, depth = 0) {
+  const seg = plan.segs[si];
+  switch (seg.effect) {
+    case 'big':
+    case 'script': {
+      const k = vibeyWordAt(seg, t);
+      if (k >= 0) {
+        if (seg.effect === 'script' || seg.words[k].script) drawScriptWord(ctx, W, H, t, seg, k, s, style, p);
+        else drawBigWord(ctx, W, H, t, seg, k, s, style, p);
+      }
+      break;
+    }
+    case 'single': {
+      const k = vibeyWordAt(seg, t);
+      if (k >= 0) drawSingle(ctx, W, H, t, seg, k, s, style, p);
+      break;
+    }
+    case 'stack':
+      drawStack(ctx, W, H, t, seg, s, style, p);
+      break;
+    case 'type':
+      drawLine(ctx, W, H, t, seg, s, style, p, false);
+      break;
+    case 'italic':
+      drawLine(ctx, W, H, t, seg, s, style, p, true);
+      break;
+    case 'slam': {
+      const k = vibeyWordAt(seg, t);
+      if (k >= 0) drawSlam(ctx, W, H, t, seg, k, s, style, p);
+      break;
+    }
+    case 'outline':
+      drawOutline(ctx, W, H, t, seg, s, style, p);
+      break;
+    case 'scatter': {
+      const k = vibeyWordAt(seg, t);
+      if (k >= 0) drawScatter(ctx, W, H, t, seg, k, s, style, p);
+      break;
+    }
+    case 'corner':
+      drawCorner(ctx, W, H, t, seg, s, style, p);
+      break;
+    case 'build':
+      drawBuild(ctx, W, H, t, seg, s, style, p, false);
+      break;
+    case 'caps':
+      drawBuild(ctx, W, H, t, seg, s, style, p, true);
+      break;
+    case 'band':
+      drawBand(ctx, W, H, t, plan, si, s, style, c, p, depth);
+      break;
+    case 'stutter': {
+      const k = vibeyWordAt(seg, t);
+      if (k >= 0) drawStutter(ctx, W, H, t, seg, k, s, style, p);
+      break;
+    }
+    case 'spell':
+      drawSpell(ctx, W, H, t, seg, s, style, p);
+      break;
+    default:
+      drawFade(ctx, W, H, t, seg, s, style, p);
+  }
+}
+
+// ---- frame ------------------------------------------------------------------------------------------------
+
+export function renderVibeyV1Frame(o: VibeyV1FrameInput) {
+  const ctx = o.ctx as Ctx;
+  const W = o.width;
+  const H = o.height;
+  const t = o.timeSec;
+  const style = o.style;
+  const s = settingsFor(style);
+  const c = vibeyColors(s);
+  const plan = planFor(Array.isArray(o.lyrics) ? o.lyrics : [], s, o.durationSec, Array.isArray(o.beats) ? o.beats : null);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  if (plan.introEnd > 0 && t < plan.introEnd) {
+    drawIntro(ctx, W, H, t, plan, c, s);
+    ctx.restore();
+    return;
+  }
+  const p = paintFor(c, vibeyBgLight(plan, s, t));
+  ctx.fillStyle = p.bg;
+  ctx.fillRect(0, 0, W, H);
+  drawFlicker(ctx, W, H, t, s, p.light);
+  const si = vibeySegAt(plan, t);
+  if (si >= 0) drawSegment(ctx, W, H, t, plan, si, s, style, c, p);
+  if (s.wmShow) drawWatermark(ctx, W, H, s, style, p);
+  ctx.restore();
+}

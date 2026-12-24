@@ -11,7 +11,8 @@ import {
   splitKineticMatch,
   shouldShowWatermark,
 } from './lyrics';
-import { drawBottomSymbol } from './canvasSymbols';
+import { bottomSymbolFlipShape, drawBottomSymbol } from './canvasSymbols';
+import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import {
   isWebGLWarpAvailable,
@@ -23,10 +24,14 @@ import {
 import { sampleWaveformEnergy } from './playbackClock';
 import { renderIlhamFrame } from './ilhamRenderer';
 import { renderRiriFrame } from './ririRenderer';
-import { applyWordFinisher, finisherSlotGlyphs, invertBeatIndex, lineEndFinisherLyrics, lineLayoutText } from './wordFinisher';
+import { applyWordFinisher, finisherSlotGlyphs, finisherStepTimes, invertBeatIndex, lineEndFinisherLyrics, lineLayoutText } from './wordFinisher';
 import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
+import { raindropSettings } from './raindrops';
+import { beginTikTokFrame, drawTikTokWatermark, extendTikTokBox, hasTikTokWatermark, noteTikTokAnchor } from './tiktokWatermark';
+import { applyRain } from './rain/applyRain';
+import { beginTextFrame, watchText } from './rain/textIsolation';
 import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
 import { applyDeepGlowToCanvas, getDeepGlowFromStyle, isDeepGlowActive } from './deepGlow';
 import type { PreparedPhoto } from './photoBackdrop';
@@ -49,6 +54,8 @@ import { renderEvxFrame } from './evxRenderer';
 import { renderOurplaylist2Frame } from './ourplaylist2Renderer';
 import { renderThunder2Frame } from './thunder2Renderer';
 import { renderRiri3Frame } from './riri3Renderer';
+import { renderVibeyV1Frame } from './vibeyV1Renderer';
+import { renderRincvzV1Frame } from './rincvzV1Renderer';
 import { renderThunder1Lazy } from './thunder1Lazy';
 import { sharedWatermarkText } from './watermarkCreator';
 
@@ -277,7 +284,29 @@ function safeLineWords(
   });
 }
 
+/**
+ * Draws one frame of the active style at `currentTimeSec`, then the shared post effects that sit
+ * over the finished frame of every style (Raindrops v1 / v2 / v3). A pure function of time.
+ */
 export function renderLyricFrame(opts: RenderFrameOptions) {
+  // know which canvases hold text (cached word sprites too) before anything is drawn, so
+  // "keep lyrics sharp" can leave every bit of text out of the rain
+  watchText(opts.ctx);
+  beginTextFrame();
+  beginTikTokFrame();
+  renderStyleFrame(opts);
+  // TikTok watermark (the styles in TIKTOK_WM_STYLES): drawn over the style's frame at the first
+  // lyric line the style reported, before the rain so the drops refract it too.
+  drawTikTokWatermark(opts.ctx, opts.width, opts.height, Math.max(0, opts.currentTimeSec - (opts.timingOffsetMs || 0) / 1000), opts.style);
+  // Raindrops (every style, off by default): v1 over the whole composed frame like rain on a
+  // window in front of the video; v2 / v3 (and v1 with "keep lyrics sharp") rain over the frame
+  // drawn without its lyrics and put the lyrics back on top. Their time base is the media time,
+  // so the preview and the export match frame for frame.
+  const rain = raindropSettings(opts.style);
+  if (rain.enabled) applyRain(opts.ctx, opts.width, opts.height, opts.currentTimeSec, rain, (ctx) => renderStyleFrame({ ...opts, ctx: ctx as CanvasRenderingContext2D }));
+}
+
+function renderStyleFrame(opts: RenderFrameOptions) {
   const {
     ctx,
     width,
@@ -377,6 +406,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       durationSec,
       exporting: opts.renderQuality === 'export',
       beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
+      fps: opts.fps,
     };
     drawWithDeepGlow((target) => {
       const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
@@ -548,6 +578,68 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         bgHint: Boolean(opts.bgHint) && opts.renderQuality !== 'export',
       })
     );
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'rincvz-v1') {
+    // rincvz v1: self-contained (two colours cutting on every reveal, typed lines with a giant ghost,
+    // giant words, outlined giant words filling in, distress, scratches). It cuts long lines itself and
+    // keeps cutting on the beat while a line holds.
+    drawWithDeepGlow((target) =>
+      renderRincvzV1Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+        beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
+      })
+    );
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'vibey-v1') {
+    // vibey v1: self-contained (two colours cutting on every word, star intro, big / script / typed /
+    // stacked / single / italic / fading lyric moves). It cuts long lines itself, so it reads the
+    // held lines as they are.
+    // It takes the app's Fractal warp like ourplaylist v2: the whole frame (intro symbols and lyrics
+    // included) is drawn offscreen, then warped. Off (the default) draws straight to the target.
+    const vibeyInput = {
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: heldLyrics,
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+      // the effect director and the letter stutter follow the song's beats when they are known
+      beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
+    };
+    drawWithDeepGlow((target) => {
+      const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
+      const sceneCtx = offscreen ? offscreen.getContext('2d') : null;
+      if (offscreen && sceneCtx) {
+        sceneCtx.save();
+        sceneCtx.setTransform(1, 0, 0, 1, 0, 0);
+        sceneCtx.clearRect(0, 0, width, height);
+        renderVibeyV1Frame({ ...vibeyInput, ctx: sceneCtx });
+        sceneCtx.restore();
+        renderWarpedFullFrame(
+          target,
+          width,
+          height,
+          offscreen,
+          { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: vibeyInput.timeSec },
+          warpParams,
+          { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
+        );
+      } else renderVibeyV1Frame({ ...vibeyInput, ctx: target });
+    });
     ctx.restore();
     return;
   }
@@ -796,15 +888,30 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
     if (!hasSymbol) return;
     const basePx = (style.symbolSize ?? 30) * (Math.min(width, height) / 720);
     const spin = style.symbolSpin !== false;
-    const angle = spin
-      ? symbolId === 'heart' ||
-        symbolId === 'crown' ||
-        symbolId === 'music-note' ||
-        symbolId === 'flame' ||
-        symbolId === 'butterfly'
-        ? Math.sin(currentTimeSec * 2.1) * 0.24
-        : currentTimeSec * 1.15
-      : 0;
+    const wobbles =
+      symbolId === 'heart' || symbolId === 'crown' || symbolId === 'music-note' || symbolId === 'flame' || symbolId === 'butterfly';
+    // angle at clock time `ct` (the symbol's own spin / wobble)
+    const angleAt = (ct: number) => (spin ? (wobbles ? Math.sin(ct * 2.1) * 0.24 : ct * 1.15) : 0);
+    let angle = angleAt(currentTimeSec);
+    // 'Mirror symbols on each step' (default on, 2026-12-23): the symbol mirrors once on every step
+    // the text takes - each word, and each word-finisher step ("per-" -> "perfect~" -> "perfection")
+    // - on the very frame the step shows (finisherStepTimes: the clock the finisher draws by). A
+    // left / right shape flips left-right; a symmetric one turns by half a point so the flip shows.
+    let mirrored = false;
+    if (style.symbolMirrorOnSteps !== false && lyrics.length) {
+      const shape = bottomSymbolFlipShape(symbolId);
+      const offset = currentTimeSec - adjustedTime;
+      // the step count is the auto invert's own (invertBeatIndex: the steps on screen at t, of the line
+      // on screen), so the symbol flips on the frame the text changes, never a frame ahead at a line
+      // change, and always together with a by-word colour invert; between lines: every step so far
+      const times = finisherStepTimes(lyrics, style, false);
+      const count = active.line
+        ? invertBeatIndex(lyrics, active.lineIndex, Math.max(0, active.wordIndex >= 0 ? active.wordIndex : 0), adjustedTime, style) + 1
+        : flipCountAt(times, adjustedTime);
+      const pose = flipPoseWith(times, adjustedTime, (x) => angleAt(x + offset), shape.directional, shape.period, count);
+      angle = pose.phi;
+      mirrored = pose.count % 2 === 1;
+    }
 
     let bassBoost = 0;
     if (style.symbolBeatBounce !== false) {
@@ -836,7 +943,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
       symbolColor,
       angle,
       1 + bassBoost,
-      symbolOutlined
+      symbolOutlined,
+      mirrored
     );
   };
 
@@ -1043,6 +1151,19 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
             Math.max(0, rowItems.length - 1) * spaceW;
           let cursorX = width / 2 - rowTextW / 2;
           const cy = startY + rIdx * lineStep;
+          if (rIdx === 0 && hasTikTokWatermark(animStyle)) {
+            // TikTok watermark (Primo v1): under the first row, on its left edge ('middle' baseline -> cap baseline)
+            const cap = lineFontPx * 0.68;
+            noteTikTokAnchor(null, {
+              x: cursorX,
+              y: cy + cap / 2,
+              cap,
+              screen: active.lineIndex,
+              start: line.start,
+              end: line.end,
+              ...(rows.length > 1 ? { nextTop: cy + lineStep - cap / 2 } : {}),
+            });
+          }
           minX = Math.min(minX, cursorX);
           maxX = Math.max(maxX, cursorX + rowTextW);
           minY = Math.min(minY, cy - lineFontPx * 0.55);
@@ -1063,6 +1184,8 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         drawCtx.restore();
 
         if (maxX > minX && maxY > minY) {
+          // TikTok watermark (Primo v1): keep clear of the whole block
+          if (hasTikTokWatermark(animStyle)) extendTikTokBox(null, { x0: minX, y0: minY, x1: maxX, y1: maxY });
           inkBox = {
             centerX: (minX + maxX) / 2,
             centerY: (minY + maxY) / 2,
@@ -1530,6 +1653,19 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
         };
       }
 
+      if (isKinetic) {
+        // TikTok watermark (Primo v2): under the verse row / big word, on its left ink edge
+        const hInk = Math.max(1, inkBox.bottom - inkBox.top);
+        noteTikTokAnchor(null, {
+          x: inkBox.left,
+          y: isBigWordLine ? inkBox.bottom : inkBox.bottom - hInk * 0.16,
+          cap: hInk * (isBigWordLine ? 1 : 0.8),
+          screen: active.lineIndex,
+          start: line.start,
+          end: line.end,
+          box: { x0: inkBox.left, y0: inkBox.top, x1: inkBox.right, y1: inkBox.bottom },
+        });
+      }
       // Watermark (shared with every style): off / always / big / normal / every N / random lines
       const wmMode = style.watermarkMode ?? 'always';
       if (

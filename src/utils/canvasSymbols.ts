@@ -1,5 +1,37 @@
 import type { BottomSymbolId } from '../types/studio';
 
+const TAU = Math.PI * 2;
+
+/**
+ * How a bottom symbol mirrors on each step (flipPoseWith): a shape with a left and a right (note,
+ * bolt, moon, flame) flips left-right; a symmetric one turns by half its rotational period (the star
+ * by half a point, the cross by 45 deg, a heart / crown / butterfly turns over) so every step shows.
+ */
+export function bottomSymbolFlipShape(id: BottomSymbolId | string): { directional: boolean; period: number } {
+  switch (id) {
+    case 'music-note':
+    case 'bolt':
+    case 'moon':
+    case 'flame':
+      return { directional: true, period: TAU };
+    case 'star':
+      return { directional: false, period: TAU / 5 };
+    case 'sparkle':
+    case 'cross':
+      return { directional: false, period: TAU / 4 };
+    case 'flower':
+      return { directional: false, period: TAU / 6 };
+    case 'sun':
+      return { directional: false, period: TAU / 10 };
+    case 'diamond':
+    case 'infinity':
+    case 'vinyl':
+      return { directional: false, period: Math.PI };
+    default:
+      return { directional: false, period: TAU }; // heart, crown, butterfly
+  }
+}
+
 function drawRoundedStarPath(ctx: CanvasRenderingContext2D, points: number, outerR: number, innerR: number) {
   ctx.beginPath();
   const step = Math.PI / points;
@@ -35,14 +67,18 @@ export function drawBottomSymbol(
   color: string,
   angleRad: number,
   scale = 1,
-  outlined = false
+  outlined = false,
+  mirrored = false
 ) {
   if (!symbol || symbol === 'none') return;
   const r = Math.max(6, size * 0.5);
 
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.rotate(angleRad);
+  // 'Mirror symbols on each step': x-scale -1 about the symbol's own centre; scale(-1,1).rotate(-a)
+  // == rotate(a).scale(-1,1), the mirrored shape at screen angle a (opSymbolFlip.ts)
+  if (mirrored) ctx.scale(-1, 1);
+  ctx.rotate(mirrored ? -angleRad : angleRad);
   ctx.scale(scale, scale);
   ctx.fillStyle = color;
   ctx.strokeStyle = color;

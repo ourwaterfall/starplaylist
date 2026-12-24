@@ -9,7 +9,8 @@ import { createDemoProject } from '../data/presets';
 import { switchProjectStyle } from '../utils/styleSettings';
 import { BatchUploadView } from '../components/batch/BatchUploadView';
 import { RecentHistorySection } from '../components/RecentHistorySection';
-import { batchQueue } from '../utils/batchImport/browserBatch';
+import { attachBatchApp, batchQueue } from '../utils/batchImport/browserBatch';
+import { DEFAULT_SONG_PROVIDER_PREFS } from '../utils/songProviders';
 import type { BatchRunner } from '../utils/batchImport/batchQueue';
 import { PermanentBatchError } from '../utils/batchImport/queueModel';
 import { applyStyles, copySettings } from '../utils/settingsCopy';
@@ -64,11 +65,66 @@ export const BatchHarness: React.FC = () => {
     demo('p_h', 'Pink Pony Club', 'Chappell Roan', 'riri-v3', 47),
   ]);
 
+  // view=stress: an empty queue with a mocked AI (each song ~1.2 s of progress ticks, every 7th
+  // fails once then works); the test picks up to 55 files. window.__batchStats counts how many
+  // ran at once and how many times each item was started / saved.
+  useEffect(() => {
+    if (view !== 'stress') return;
+    localStorage.removeItem('starplaylist.batchQueue.v1');
+    const q = batchQueue();
+    const stats = { maxRunning: 0, running: 0, starts: {} as Record<string, number>, saved: {} as Record<string, number> };
+    (window as unknown as { __batchStats: typeof stats }).__batchStats = stats;
+    const runner: BatchRunner = (item, _file, ctx) =>
+      new Promise((resolve, reject) => {
+        stats.starts[item.id] = (stats.starts[item.id] || 0) + 1;
+        stats.running++;
+        stats.maxRunning = Math.max(stats.maxRunning, stats.running);
+        let p = 0;
+        const n = Number(item.id.replace(/\D+/g, '').slice(-3)) || 0;
+        const failOnce = n % 7 === 0 && stats.starts[item.id] === 1;
+        const timer = setInterval(() => {
+          p += 8;
+          ctx.report({ status: p < 30 ? 'extracting' : p < 70 ? 'transcribing' : 'syncing', progress: p, stage: `Working ${p}%` });
+          if (p >= 96 || ctx.signal.aborted) {
+            clearInterval(timer);
+            stats.running--;
+            if (ctx.signal.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+            if (failOnce) return reject(new Error('The AI is busy right now. It will try again in a moment.'));
+            stats.saved[item.id] = (stats.saved[item.id] || 0) + 1;
+            resolve({ projectId: `proj_b_${item.id}`, title: item.fileName, artist: 'Test', lineCount: 12, wordCount: 60, durationSec: 30 });
+          }
+        }, 100);
+      });
+    q.setSettings({ concurrency: 3, baseDelayMs: 300, maxDelayMs: 1000 });
+    q.attach(runner);
+  }, [view]);
+
+  // view=e2e: the REAL pipeline (audio / video decode, chunking, retries) with the app's save
+  // handler replaced; the test answers /api/* with mocked AI. window.__saved lists saved projects.
+  useEffect(() => {
+    if (view !== 'e2e') return;
+    localStorage.removeItem('starplaylist.batchQueue.v1');
+    const saved: Array<{ id: string; title: string; lines: number; firstStart: number; media: number }> = [];
+    (window as unknown as { __saved: typeof saved }).__saved = saved;
+    const demoStyle = createDemoProject('harness');
+    attachBatchApp({
+      ownerId: 'harness',
+      defaults: () => ({ style: demoStyle.style, aspectRatio: demoStyle.aspectRatio, timingOffsetMs: 0 }),
+      providerPrefs: () => DEFAULT_SONG_PROVIDER_PREFS,
+      apiKeyStatus: () => null,
+      findProject: () => undefined,
+      saveProject: async (project, media) => {
+        saved.push({ id: project.id, title: project.title, lines: project.lyrics.length, firstStart: project.lyrics[0]?.start ?? -1, media: media.size });
+      },
+    });
+    batchQueue().setSettings({ concurrency: 3, baseDelayMs: 500, maxDelayMs: 2000 });
+  }, [view]);
+
   useEffect(() => {
     if (view !== 'queue') return;
     localStorage.removeItem('starplaylist.batchQueue.v1');
     const q = batchQueue();
-    q.setSettings({ concurrency: 4 });
+    q.setSettings({ concurrency: 3 });
     const plan = new Map<string, string>();
     const runner: BatchRunner = (item, _file, ctx) =>
       new Promise((resolve, reject) => {

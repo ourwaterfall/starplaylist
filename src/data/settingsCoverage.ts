@@ -47,7 +47,7 @@ const WARP_KEYS = [
   'fractalWarpScreenSpace',
 ];
 /** Shared by every style (Deep glow section, Word finisher where the style has it). */
-const SHARED = ['deepGlow', 'blurProfanity', 'customFontFamily'];
+const SHARED = ['deepGlow', 'raindrops', 'blurProfanity', 'customFontFamily'];
 
 export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   classic: {
@@ -59,7 +59,7 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
       'fontFamily', 'fontSize', 'normalTextSize', 'fontWeight', 'lineSpacing', 'textCase', 'verticalPosition', 'bigWordSize', 'textSheen',
       'activeColor', 'accentColor', 'solidColor', 'gradientFrom',
       'autoInvertEnabled', 'invertMode', 'blackFlashEnabled', 'blackFlashPattern', 'blackFlashIntensity', 'blackFlashSpeed',
-      'bottomSymbol', 'symbolSize', 'symbolSpin', 'symbolBeatBounce',
+      'bottomSymbol', 'symbolSize', 'symbolSpin', 'symbolBeatBounce', 'symbolMirrorOnSteps',
       'boxedNarrowMotionBlurEnabled', 'boxedNarrowMotionBlur', 'boxedNarrowMotionBlurBlend', 'boxedNarrowMotionBlurDirection', 'boxedNarrowMotionBlurSamples',
       ...WATERMARK_KEYS, ...WARP_KEYS, 'finisher',
     ],
@@ -101,6 +101,9 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   'ourplaylist-v2': { styles: ['ourplaylist-v2'], renderers: ['src/utils/ourplaylist2Renderer.ts'], ui: ['src/components/Ourplaylist2Panel.tsx', OP_CONTROLS, INSPECTOR], exposed: [...SHARED, 'textCase', 'ourplaylist2', ...WARP_KEYS] },
   'primo-v1': { styles: ['primo-v1'], renderers: ['src/utils/primoRenderer.ts'], ui: ['src/components/PrimoPanel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'primo', 'finisher'] },
   'riri-v3': { styles: ['riri-v3'], renderers: ['src/utils/riri3Renderer.ts'], ui: ['src/components/Riri3Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'textCase', 'riri3', 'finisher'] },
+  // vibey v1 takes the app's Fractal warp (Inspector section), drawn in canvasRenderer.ts
+  'vibey-v1': { styles: ['vibey-v1'], renderers: ['src/utils/vibeyV1Renderer.ts'], ui: ['src/components/VibeyV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'vibeyV1', ...WARP_KEYS] },
+  'rincvz-v1': { styles: ['rincvz-v1'], renderers: ['src/utils/rincvzV1Renderer.ts'], ui: ['src/components/RincvzV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'rincvzV1'] },
   'thunderclouds-v1': { styles: ['thunderclouds-v1'], renderers: ['src/utils/thunder1Renderer.ts'], ui: ['src/components/Thunder1Panel.tsx'], exposed: ['deepGlow', 'blurProfanity', 'thunder1'] },
   'thunderclouds-v2': { styles: ['thunderclouds-v2'], renderers: ['src/utils/thunder2Renderer.ts'], ui: ['src/components/Thunder2Panel.tsx'], exposed: ['deepGlow', 'textCase', 'thunder2'] },
 };
@@ -127,6 +130,10 @@ const CD_IMAGE = 'set with the CD image picker (Upload / Remove), stored on this
 
 export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'kenn', ui: ['src/components/KennPanel.tsx'], internal: { v: VERSION } },
+  // Raindrops v1 / v2 / v3: shared by every style (one section in the Style tab)
+  { field: 'raindrops', ui: ['src/components/RaindropsSection.tsx'], internal: {} },
+  // TikTok watermark: shared by the styles in TIKTOK_WM_STYLES (inside each style's Watermark section)
+  { field: 'tiktokWm', ui: ['src/components/TikTokWatermarkSection.tsx'], internal: {} },
   { field: 'natlus', ui: ['src/components/NatlusPanel.tsx'], internal: { v: VERSION } },
   { field: 'evx', ui: ['src/components/EvxPanel.tsx'], internal: { v: VERSION } },
   { field: 'ourplaylist', ui: ['src/components/OurplaylistPanel.tsx', OP_CONTROLS], internal: {} },
@@ -134,6 +141,8 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'primo', ui: ['src/components/PrimoPanel.tsx'], internal: { v: VERSION, caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE } },
   { field: 'riri3', ui: ['src/components/Riri3Panel.tsx'], internal: { v: VERSION } },
   { field: 'riri', ui: [INSPECTOR], internal: { camV: VERSION, cdImageId: CD_IMAGE } },
+  { field: 'vibeyV1', ui: ['src/components/VibeyV1Panel.tsx'], internal: { v: VERSION } },
+  { field: 'rincvzV1', ui: ['src/components/RincvzV1Panel.tsx'], internal: { v: VERSION } },
   { field: 'thunder1', ui: ['src/components/Thunder1Panel.tsx'], internal: { caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE, look: 'records the last Look button pressed (informational, not read when drawing)' } },
   { field: 'thunder2', ui: ['src/components/Thunder2Panel.tsx'], internal: { v: VERSION } },
   { field: 'ilhamFx', ui: [INSPECTOR], internal: { motionRev: VERSION, bgDesat: 'kept for old saves; no renderer reads it' } },

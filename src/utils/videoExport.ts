@@ -21,6 +21,8 @@ import { ensureBeats, styleNeedsBeats } from './beatStore';
 import { pinVocalOnsetsForExport } from './vocalOnsetStore';
 import { getSyllableTimingSettings } from './syllableTiming';
 import { preloadThunder1 } from './thunder1Lazy';
+import { vibeyV1FontLoads } from './vibeyV1Style';
+import { rincvzV1FontLoads } from './rincvzV1Style';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
 import { styleUsesVideoBackdrop } from './ilhamStyle';
@@ -38,6 +40,8 @@ import {
   type ExportFps,
   type ExportPlan,
   type ExportResolution,
+  scaledDims,
+  smallerExportSizes,
 } from './exportPlan';
 import { ChunkedBlobBuilder } from './chunkedBlob';
 import { fixWebmDuration } from './webmDuration';
@@ -162,7 +166,7 @@ function yieldToEventLoop(): Promise<void> {
  * cuts and bands the flats, so they get 40 % more bits (still within the clamp).
  */
 function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
-  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2' && animationStyle !== 'thunderclouds-v1') return undefined;
+  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2' && animationStyle !== 'thunderclouds-v1' && animationStyle !== 'vibey-v1' && animationStyle !== 'rincvz-v1') return undefined;
   return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
 }
 
@@ -206,6 +210,10 @@ async function loadExportFontsInner(project: LyricProject) {
     document.fonts.load('400 96px "Op2 Big"'),
     // ourplaylist v1 / v2: the chosen big-word face and the Coolvetica Rg / Onest lines
     ...ourplaylistFontLoads(project.style).map((f) => document.fonts.load(f)),
+    // vibey v1: its big / script / line / stack / fade faces (and an uploaded script face)
+    ...vibeyV1FontLoads(project.style).map((f) => document.fonts.load(f)),
+    // rincvz v1: its line / giant-word faces (uploaded ones included)
+    ...rincvzV1FontLoads(project.style).map((f) => document.fonts.load(f)),
     // primo v1 (CD case): handwritten watermark
     document.fonts.load('400 62px "Primo Hand"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
@@ -601,10 +609,31 @@ async function exportLyricVideoPinned(opts: VideoExportOptions): Promise<VideoEx
         }
       }
     }
+    // Every encoder failed at the size asked for: try the fast path again at 720p, then 480p,
+    // before the (slow) realtime recorder, so a phone that can't encode 1080p still gets a video.
+    if (notes.length && !opts.signal?.aborted) {
+      for (const size of smallerExportSizes(opts.width, opts.height)) {
+        const small: VideoExportOptions = { ...opts, width: size.width, height: size.height };
+        const attempt: WebCodecsAttempt = { skip: new Set(), avoidAac: /audio|aac|opus|worker|sample/i.test(notes.join(' ')), picked: null, audio: null };
+        try {
+          const result = await exportWithWebCodecs(small, startMs, attempt);
+          if (!result) break;
+          if (result.blob.size < 1024) throw new Error(`The finished file was empty (${result.blob.size} bytes).`);
+          notes.push(`made at ${size.width}x${size.height} instead`);
+          return { ...result, fallbackNotes: notes };
+        } catch (err) {
+          if (isAbort(err) || opts.signal?.aborted) throw abortError();
+          notes.push(`${size.width}x${size.height}: ${errText(err)}`);
+          console.warn(`[export] ${size.width}x${size.height} attempt failed, trying a smaller size`, err);
+        }
+      }
+    }
   }
   if (opts.signal?.aborted) throw abortError();
   try {
-    const r = await exportRealtime(opts, startMs);
+    // after fast-path failures the recorder runs at no more than 720p (less memory, steadier timing)
+    const rtSize = notes.length ? scaledDims(opts.width, opts.height, 1280) : { width: opts.width, height: opts.height };
+    const r = await exportRealtime(notes.length ? { ...opts, ...rtSize } : opts, startMs);
     if (r.blob.size < 1024) throw new Error('The recorder produced an empty file.');
     return notes.length ? { ...r, fallbackNotes: notes } : r;
   } catch (err) {

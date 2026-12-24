@@ -26,6 +26,21 @@ interface FrameRequest {
   fastSample?: boolean;
   /** Draw this many frames leading up to t first (the renderers keep state between frames). */
   warmup?: number;
+  /** An image URL that stands in for the imported background video / photo. */
+  bg?: string;
+}
+
+const bgImages = new Map<string, HTMLImageElement>();
+async function bgImage(url?: string): Promise<HTMLImageElement | null> {
+  if (!url) return null;
+  let img = bgImages.get(url);
+  if (!img) {
+    img = new Image();
+    img.src = url;
+    await img.decode();
+    bgImages.set(url, img);
+  }
+  return img;
 }
 
 const canvas = document.createElement('canvas');
@@ -39,8 +54,10 @@ async function render(req: FrameRequest): Promise<string> {
   canvas.height = req.h;
   const ctx = canvas.getContext('2d', { alpha: false })!;
   const lyrics = lyricSet(req.lyrics);
+  const img = await bgImage(req.bg);
   const frame = (t: number) =>
     renderLyricFrame({
+      ...(img ? { backdropImage: img, backdropVideo: img as unknown as HTMLVideoElement } : {}),
       ctx,
       width: req.w,
       height: req.h,
@@ -59,21 +76,97 @@ async function render(req: FrameRequest): Promise<string> {
 }
 
 /** Median ms per frame over `n` frames from req.t at 30 fps (no PNG encode), for cost checks. */
-async function bench(req: FrameRequest, n = 60): Promise<{ median: number; p90: number }> {
+async function bench(req: FrameRequest, n = 60): Promise<{ median: number; p90: number; rain?: { simMs: number; bgPassMs: number; glMs: number; version: string; drops: number; droplets: number } }> {
+  const { rainStats } = await import('../utils/rain/applyRain');
+  const acc = { simMs: 0, bgPassMs: 0, glMs: 0 };
   const style = { ...presetDefaults(req.style), ...(req.patch || {}) } as LyricStyleConfig;
   canvas.width = req.w;
   canvas.height = req.h;
   const ctx = canvas.getContext('2d', { alpha: false })!;
   const lyrics = lyricSet(req.lyrics);
+  const img = await bgImage(req.bg);
   const ms: number[] = [];
   for (let i = 0; i < n; i++) {
     const t0 = performance.now();
-    renderLyricFrame({ ctx, width: req.w, height: req.h, currentTimeSec: req.t + i / 30, durationSec: req.duration ?? 24, title: '', artist: '', lyrics, style, timingOffsetMs: 0, ...(req.mode === 'export' ? { renderQuality: 'export' as const } : { previewScale: 1, isPlaying: true }) } as never);
+    renderLyricFrame({ ...(img ? { backdropImage: img, backdropVideo: img as unknown as HTMLVideoElement } : {}), ctx, width: req.w, height: req.h, currentTimeSec: req.t + i / 30, durationSec: req.duration ?? 24, title: '', artist: '', lyrics, style, timingOffsetMs: 0, ...(req.mode === 'export' ? { renderQuality: 'export' as const } : { previewScale: 1, isPlaying: true }) } as never);
     ctx.getImageData(0, 0, 1, 1); // wait for the GPU like a presented frame would
     ms.push(performance.now() - t0);
+    acc.simMs += rainStats.simMs;
+    acc.bgPassMs += rainStats.bgPassMs;
+    acc.glMs += rainStats.glMs;
   }
   ms.sort((a, b) => a - b);
-  return { median: +ms[n >> 1].toFixed(1), p90: +ms[Math.floor(n * 0.9)].toFixed(1) };
+  const r = (v: number) => +(v / n).toFixed(2);
+  return {
+    median: +ms[n >> 1].toFixed(1),
+    p90: +ms[Math.floor(n * 0.9)].toFixed(1),
+    rain: { simMs: r(acc.simMs), bgPassMs: r(acc.bgPassMs), glMs: r(acc.glMs), version: rainStats.version, drops: rainStats.drops, droplets: rainStats.droplets },
+  };
+}
+
+/**
+ * Raindrops "keep lyrics sharp" check for one style: renders plain frames, then rain frames each
+ * followed by a plain frame again. Reports, per time: pixels where the plain frame after a rain
+ * frame differs from the first plain frame (the lyric-free pass must never change the style's
+ * own state), the share of the frame that counts as lyrics, and lyric pixels the rain touched.
+ */
+async function rainCheck(req: FrameRequest & { times: number[] }): Promise<Array<{ t: number; corrupt: number; box: number[] | null; textShare: number; textTouched: number; version: string }>> {
+  const { rainStats } = await import('../utils/rain/applyRain');
+  const { scratchCanvas } = await import('../utils/scratchCanvas');
+  const base = { ...presetDefaults(req.style), ...(req.patch || {}) } as LyricStyleConfig;
+  const plainStyle = { ...base, raindrops: { ...(base.raindrops || {}), enabled: false } } as LyricStyleConfig;
+  canvas.width = req.w;
+  canvas.height = req.h;
+  const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true })!;
+  const lyrics = lyricSet(req.lyrics);
+  const img = await bgImage(req.bg);
+  const draw = (t: number, style: LyricStyleConfig) =>
+    renderLyricFrame({
+      ...(img ? { backdropImage: img, backdropVideo: img as unknown as HTMLVideoElement } : {}),
+      ctx, width: req.w, height: req.h, currentTimeSec: t, durationSec: req.duration ?? 24, title: '', artist: '', lyrics, style, timingOffsetMs: 0,
+      renderQuality: 'export',
+    } as never);
+  const grab = () => ctx.getImageData(0, 0, req.w, req.h).data;
+  const plain = req.times.map((t) => {
+    draw(t, plainStyle);
+    return grab();
+  });
+  const out = [];
+  for (let i = 0; i < req.times.length; i++) {
+    const t = req.times[i];
+    draw(t, base);
+    const rained = grab();
+    const version = rainStats.version;
+    const nl = scratchCanvas('rain-nolyrics', req.w, req.h);
+    const bg = nl ? nl.ctx.getImageData(0, 0, req.w, req.h).data : null;
+    draw(t, plainStyle);
+    const again = grab();
+    const A = plain[i];
+    let corrupt = 0;
+    const box = [1e9, 1e9, -1, -1];
+    let text = 0;
+    let touched = 0;
+    for (let p = 0; p < A.length; p += 4) {
+      if (Math.abs(A[p] - again[p]) + Math.abs(A[p + 1] - again[p + 1]) + Math.abs(A[p + 2] - again[p + 2]) > 6) {
+        corrupt++;
+        const x = (p / 4) % req.w;
+        const y = Math.floor(p / 4 / req.w);
+        box[0] = Math.min(box[0], x);
+        box[1] = Math.min(box[1], y);
+        box[2] = Math.max(box[2], x);
+        box[3] = Math.max(box[3], y);
+      }
+      if (bg) {
+        const d = Math.max(Math.abs(A[p] - bg[p]), Math.abs(A[p + 1] - bg[p + 1]), Math.abs(A[p + 2] - bg[p + 2]));
+        if (d > 0.08 * 255) {
+          text++;
+          if (Math.abs(A[p] - rained[p]) + Math.abs(A[p + 1] - rained[p + 1]) + Math.abs(A[p + 2] - rained[p + 2]) > 6) touched++;
+        }
+      }
+    }
+    out.push({ t, corrupt, box: corrupt ? box : null, textShare: +(text / (A.length / 4)).toFixed(4), textTouched: touched, version });
+  }
+  return out;
 }
 
 /** Resolves when every @font-face the page declares has loaded (or failed). */
@@ -95,12 +188,13 @@ async function loadAllFonts(): Promise<string[]> {
 
 declare global {
   interface Window {
-    styleFrames: { render: typeof render; bench: typeof bench; loadAllFonts: typeof loadAllFonts; fonts: () => string[] };
+    styleFrames: { render: typeof render; bench: typeof bench; rainCheck: typeof rainCheck; loadAllFonts: typeof loadAllFonts; fonts: () => string[] };
   }
 }
 window.styleFrames = {
   render,
   bench,
+  rainCheck,
   loadAllFonts,
   fonts: () => Array.from(document.fonts).map((f) => `${f.family} ${f.weight} ${f.style} ${f.status}`),
 };

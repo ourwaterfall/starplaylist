@@ -1,6 +1,37 @@
 import React from 'react';
+import { StarGlyph as StarGlyphImpl } from './StarGlyph';
 
 export { AmbientField } from './AmbientField';
+export { StarGlyph } from './StarGlyph';
+export { CoverArt } from './CoverArt';
+export { ProgressRing } from './ProgressRing';
+
+const CrystalScene = React.lazy(() => import('./CrystalScene'));
+
+export interface CrystalProps {
+  variant?: 'hero' | 'badge';
+  paused?: boolean;
+  className?: string;
+}
+
+/**
+ * The 3D ice star, loaded on demand (the WebGL code is its own chunk); the cut-glass SVG star
+ * stands in while it loads and wherever WebGL is missing.
+ */
+export const Crystal: React.FC<CrystalProps> = ({ variant = 'hero', paused, className = '' }) => (
+  <React.Suspense
+    fallback={
+      <div className={`crystal-scene ${className}`} data-variant={variant} aria-hidden="true">
+        <span className="crystal-halo" />
+        <StarGlyphLazyFallback />
+      </div>
+    }
+  >
+    <CrystalScene variant={variant} paused={paused} className={className} />
+  </React.Suspense>
+);
+
+const StarGlyphLazyFallback: React.FC = () => <StarGlyphImpl className="crystal-fallback" />;
 
 export interface BrandMarkProps {
   size?: 'sm' | 'md' | 'lg';
@@ -14,15 +45,13 @@ const BRAND_SIZE: Record<NonNullable<BrandMarkProps['size']>, React.CSSPropertie
 };
 
 /**
- * Cadence brand mark: three rising "sound" bars cut into an ice prism (light-blue glass tile).
+ * Cadence brand mark: the cut-glass star in an ice prism tile. A light sweeps across it now and
+ * then and it turns a little on hover (CSS only; still with reduced motion).
  */
 export const BrandMark: React.FC<BrandMarkProps> = ({ size = 'md', className = '' }) => (
   <span aria-hidden="true" className={`ui-brand-mark ${className}`} style={BRAND_SIZE[size]}>
-    <svg viewBox="0 0 24 24" width="58%" height="58%" fill="none">
-      <rect x="4.2" y="9" width="3" height="8" rx="1.5" fill="currentColor" opacity="0.72" />
-      <rect x="10.5" y="4.5" width="3" height="15" rx="1.5" fill="currentColor" />
-      <rect x="16.8" y="7" width="3" height="11.5" rx="1.5" fill="currentColor" opacity="0.86" />
-    </svg>
+    <StarGlyphImpl tone="ink" className="ui-brand-star" />
+    <span className="ui-brand-sheen" />
   </span>
 );
 

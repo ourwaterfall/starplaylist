@@ -9,6 +9,7 @@ import { EVX_PALETTES, evxColors, evxSettings, type EvxCameraMode, type EvxInver
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 interface Props {
   style: LyricStyleConfig;
@@ -164,6 +165,7 @@ export const EvxPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, onU
       </PSection>
 
       <PSection group="watermark" testId="evx-watermark">
+        <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="evxlyrics watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <PToggle label="Watermark flickers" checked={s.wmFlicker} onChange={(v) => set({ wmFlicker: v })} />

@@ -93,19 +93,16 @@ export function SwitchRow(p: {
       aria-label={p.ariaLabel ?? p.label}
       aria-controls={p.controls}
       onClick={() => p.onChange(!p.checked)}
-      className={`w-full ${p.small ? 'min-h-10' : 'min-h-11'} py-1.5 flex items-center justify-between gap-3 text-left rounded-md`}
+      className={`ui-switch-row w-full ${p.small ? 'min-h-10' : 'min-h-11'} py-1.5 flex items-center justify-between gap-3 text-left rounded-md`}
     >
       <span className="min-w-0">
         <span className={`block ${p.small ? 'text-[11.5px]' : 'text-xs'} font-medium text-[var(--text-secondary)]`}>{p.label}</span>
         {p.hint && <span className="block text-[10.5px] leading-snug text-[var(--text-muted)]">{p.hint}</span>}
       </span>
-      <span
-        aria-hidden="true"
-        className={`relative shrink-0 w-10 h-6 rounded-full border transition-colors ${
-          p.checked ? 'bg-[var(--accent)] border-[var(--accent)]' : 'bg-[var(--bg-input)] border-[var(--border-subtle)]'
-        }`}
-      >
-        <span className={`absolute top-0.5 w-[18px] h-[18px] rounded-full bg-white shadow transition-all ${p.checked ? 'left-[18px]' : 'left-0.5'}`} />
+      {/* the glass switch (flagship.css): a recessed track, a lit ice fill, a domed knob that stretches as it travels */}
+      <span aria-hidden="true" className="ui-switch" data-on={p.checked ? 'true' : 'false'} data-size={p.small ? 'sm' : undefined}>
+        <span className="ui-switch-fill" />
+        <span className="ui-switch-knob" />
       </span>
     </button>
   );

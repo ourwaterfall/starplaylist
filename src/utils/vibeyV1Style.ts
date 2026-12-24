@@ -1,0 +1,1447 @@
+/**
+ * "vibey v1": pure (DOM-free, unit-tested) logic. A NEW style with a fresh id (`vibey-v1`, settings
+ * in `style.vibeyV1`); it shares nothing with the removed "vibey lyrics" (vibeylyrics-v1 / style.vibey).
+ *
+ * Measured frame by frame on the reference clip 1000033422 (960x720, 30 fps, 22.9 s; analysis in
+ * work/vibey/). Sizes below are fractions of the frame height H (720 px there) or the short side S.
+ *  - Colours: espresso #120E0A and greige #CAC6C2. The background hard-cuts between them on EVERY new
+ *    word (and syllable step) across every effect; the text is always the other colour. A 3-line fade
+ *    block counts as one step (its background holds). A faint frame-to-frame brightness flicker
+ *    (dark frames 14 <-> 21 of 255).
+ *  - Intro: a black five-pointed star (inner radius 0.50 of the tip radius) on white grows from the
+ *    centre, tip radius linear-ish in time (333 px/s at 720p early on; here R = Rend * p^1.15 which
+ *    matches 483 px at 1.43 s), turning clockwise -9 + 91 deg * sqrt(t) and covering the frame at
+ *    3.0 s, then the first word cuts in.
+ *  - BIG words: one giant condensed all-caps word fills the frame (cap height 0.75 H, cap centre at
+ *    0.51 H; reference letters are ~0.47 of Bebas Neue's own width, so Bebas is squeezed to 47 %),
+ *    each word a hard cut with the colours swapped. The first words of the video SLIDE in from
+ *    off-screen, from the left, top, right, bottom in turn, over 8 frames (0.27 s), from fully off
+ *    the frame to rest: progress = half linear + half smoothstep (measured 0.13/0.23/0.37/0.57/
+ *    0.66/0.83 at each eighth).
+ *  - SCRIPT + TRANSPARENT: the same word big at 46 % opacity (the text colour over the background:
+ *    102 on 18..202 -> 0.457), with the word in a script (Italianno) across it, ~64 % of the big
+ *    word's width, its centre 0.048 H above the cap centre and 1 % right. The script colour comes
+ *    from the colour combo. The first script word right after a plain big word zooms in from 4.3x to
+ *    1x around the frame centre in 9 frames (ease-out quad; reference 2.30x, 1.80x, 1.35x, 1.23x, 1.07x, 1x).
+ *  - TYPE + ZOOM: a bold rounded sans line (Onest 700) builds word by word, centred, and zooms in:
+ *    scale 1 + 0.315 (1 - e^(-t / 0.24 s)) + 0.07 t (fits 1.23 / 1.34 / 1.37 at 0.27 / 0.67 / 0.9 s);
+ *    ascender 0.054 H at the start (0.074 H after the zoom), Onest 800 at -0.025 em. Here letters
+ *    type in one by one.
+ *  - STACK: condensed lower case (League Gothic, 88 % width) one word or a short pair per row
+ *    ("why i / keep / bossing / like / i do?"), rows 0.89 em apart, the block centred and growing
+ *    linearly +60 % per second (em 0.093 S at the first word).
+ *  - SINGLE: one condensed word at a time, centred, still (ascender 0.15 H).
+ *  - ITALIC: a bold italic sans line (Arial Bold Italic look; Liberation Sans Bold slanted) building
+ *    word by word with the same zoom as TYPE, em 0.07 S at the start.
+ *  - FADE: a soft rounded serif (Fraunces Soft Bold, the closest OFL face to the reference) in up to
+ *    3 centred rows laid out for the whole line; each word fades in where it will sit (0.22 s,
+ *    starting blurred), the background holds. Ascender 0.115 H, rows 0.905 em apart.
+ *
+ * Which line gets which effect is decided by the effect director (vibeyDirector.ts: Automatic, or the
+ * user's Custom order and per-line pins), deterministically from the lyrics, the enabled effects, the
+ * seed and (when known) the song's beats. Nine more effects recreated from a 2nd reference video
+ * (1000032824) sit beside these seven; every effect keeps a landed word at or above the readable
+ * minimum (vibeyMinTextPx). Everything is a pure function of the lyrics + time, so the preview
+ * and the export match frame for frame.
+ */
+import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { VIBEY_SYMBOL_IDS } from './vibeySymbols';
+import { VIBEY_ALL_EFFECTS, VIBEY_ORIG_EFFECTS, vibeyDirect, vibeyPartKey, vibeyTextHash, type VibeyPartInfo, type VibeyPin } from './vibeyDirector';
+
+export const VIBEY_V1_VERSION = 1;
+export const VIBEY_V1_FPS = 30;
+
+/**
+ * The first seven are vibey v1's own; the rest are recreated from the 2nd reference video
+ * (1000032824: motion-blur slams, outline + fill stacks, scattered words, corner stacks with a
+ * sideways tag, word builds, caps builds with a giant flash, slit bands, letter stutters and letter
+ * fades). vibeyDirector.ts decides which one each line gets.
+ */
+export type VibeyEffect =
+  | 'big'
+  | 'script'
+  | 'type'
+  | 'stack'
+  | 'single'
+  | 'italic'
+  | 'fade'
+  | 'slam'
+  | 'outline'
+  | 'scatter'
+  | 'corner'
+  | 'build'
+  | 'caps'
+  | 'band'
+  | 'stutter'
+  | 'spell';
+export const VIBEY_EFFECTS: VibeyEffect[] = VIBEY_ALL_EFFECTS;
+export type VibeyOnly = 'auto' | VibeyEffect;
+export type VibeyDirectorMode = 'auto' | 'custom';
+export type VibeyScriptZoom = 'afterBig' | 'always' | 'off';
+export type VibeyLineCase = 'lower' | 'asis';
+export type VibeyScriptFont = 'italianno' | 'allison' | 'sacramento' | string; // 'custom:<family>'
+
+// ---- intro animations (drawn by vibeyIntro.ts) --------------------------------------------------------
+
+export const VIBEY_INTRO_ANIMS = [
+  { id: 'reference', label: 'Grow & turn (reference)' },
+  { id: 'grow', label: 'Straight grow' },
+  { id: 'pop', label: 'Pop, then zoom' },
+  { id: 'spin', label: 'Spin zoom' },
+  { id: 'drop', label: 'Drop & bounce' },
+  { id: 'heartbeat', label: 'Heartbeat' },
+  { id: 'swirl', label: 'Swirl in' },
+  { id: 'flip', label: 'Coin flip' },
+  { id: 'burst', label: 'Burst' },
+  { id: 'rain', label: 'Symbol rain' },
+  { id: 'tunnel', label: 'Tunnel' },
+  { id: 'orbit', label: 'Orbit & merge' },
+  { id: 'kaleido', label: 'Kaleidoscope' },
+  { id: 'glitch', label: 'Glitch' },
+  { id: 'flicker', label: 'Neon flicker' },
+  { id: 'elastic', label: 'Elastic' },
+  { id: 'squash', label: 'Hop, squash & stretch' },
+  { id: 'focus', label: 'Blur to focus' },
+  { id: 'slide', label: 'Slide in' },
+  { id: 'draw', label: 'Draw on' },
+] as const;
+export type VibeyIntroAnim = (typeof VIBEY_INTRO_ANIMS)[number]['id'];
+export const VIBEY_INTRO_ANIM_IDS: readonly string[] = VIBEY_INTRO_ANIMS.map((a) => a.id);
+
+/** Word entries for big, script and single words (the reference hard-cuts each word in). */
+export const VIBEY_WORD_INS = [
+  { id: 'cut', label: 'Hard cut (reference)' },
+  { id: 'fadeUp', label: 'Fade up' },
+  { id: 'pop', label: 'Pop' },
+  { id: 'blur', label: 'Blur in' },
+  { id: 'zoomFar', label: 'Zoom from far' },
+  { id: 'drop', label: 'Drop & bounce' },
+  { id: 'rise', label: 'Rise from below' },
+  { id: 'spin', label: 'Spin in' },
+  { id: 'slideL', label: 'Slide from left' },
+  { id: 'slideR', label: 'Slide from right' },
+  { id: 'stretch', label: 'Stretch' },
+  { id: 'elastic', label: 'Elastic' },
+  { id: 'flicker', label: 'Flicker on' },
+  { id: 'glitch', label: 'Glitch' },
+  { id: 'wipe', label: 'Wipe reveal' },
+] as const;
+export type VibeyWordIn = (typeof VIBEY_WORD_INS)[number]['id'];
+export const VIBEY_WORD_IN_IDS: readonly string[] = VIBEY_WORD_INS.map((a) => a.id);
+
+/** How several chosen intro symbols are used: the main one is the first (copies cycle) or picked at random. */
+export type VibeyIntroMix = 'cycle' | 'random';
+
+// ---- colour combos -------------------------------------------------------------------------------
+
+export interface VibeyCombo {
+  id: string;
+  label: string;
+  /** Dark background. */
+  dark: string;
+  /** Light background. */
+  light: string;
+  textOnDark: string;
+  textOnLight: string;
+  /** Script word colour on the dark / light background. */
+  scriptOnDark: string;
+  scriptOnLight: string;
+  /** Tint of the transparent big word behind a script word (drawn at the ghost opacity). */
+  ghostOnDark: string;
+  ghostOnLight: string;
+}
+
+function clamp01(x: number) {
+  return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+function hexRgb(h: string): [number, number, number] {
+  const n = parseInt(h.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function rgbHex(r: number, g: number, b: number): string {
+  const c = (v: number) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0');
+  return `#${c(r)}${c(g)}${c(b)}`.toUpperCase();
+}
+/** a -> b by k (0..1), in sRGB. */
+export function vibeyMix(a: string, b: string, k: number): string {
+  const x = hexRgb(a);
+  const y = hexRgb(b);
+  return rgbHex(x[0] + (y[0] - x[0]) * k, x[1] + (y[1] - x[1]) * k, x[2] + (y[2] - x[2]) * k);
+}
+
+/**
+ * One combo: the text is the other background colour (lifted a touch on dark), the ghost word is the
+ * text tinted `tint` of the way towards the script accent (a light tint, so the script stays legible
+ * where it crosses the giant word).
+ */
+function combo(id: string, label: string, dark: string, light: string, scriptOnDark: string, scriptOnLight: string, tint = 0.12): VibeyCombo {
+  const textOnDark = vibeyMix(light, '#FFFFFF', 0.04);
+  const textOnLight = dark;
+  return {
+    id,
+    label,
+    dark,
+    light,
+    textOnDark: id === 'espresso-greige' ? light : textOnDark,
+    textOnLight,
+    scriptOnDark,
+    scriptOnLight,
+    ghostOnDark: vibeyMix(id === 'espresso-greige' ? light : textOnDark, scriptOnDark, tint),
+    ghostOnLight: vibeyMix(textOnLight, scriptOnLight, tint),
+  };
+}
+
+/** Combo #1 is the reference (espresso / greige, script in the text colour). */
+export const VIBEY_COMBOS: VibeyCombo[] = [
+  combo('espresso-greige', 'Espresso / Greige (reference)', '#120E0A', '#CAC6C2', '#D2CEC9', '#120E0A', 0),
+  combo('midnight-ice', 'Midnight / Ice', '#0B1020', '#D6DEE8', '#7FB2FF', '#2B59C3'),
+  combo('wine-blush', 'Wine / Blush', '#24090F', '#EBD3D3', '#FF8FA3', '#A3123A'),
+  combo('forest-sage', 'Forest / Sage', '#0E1A12', '#CFDACB', '#9BE07A', '#2E7D32'),
+  combo('cocoa-cream', 'Cocoa / Cream', '#1E130C', '#EDE3D1', '#E3A869', '#8A4B14'),
+  combo('ink-lilac', 'Ink / Lilac', '#140F24', '#DAD2EC', '#B79CFF', '#5B3FC4'),
+  combo('carbon-lemon', 'Carbon / Lemon', '#111111', '#F0EBA0', '#F5E663', '#6E5A00'),
+  combo('navy-coral', 'Navy / Coral', '#0D1530', '#F2C9BC', '#FF7A5C', '#C2410C'),
+  combo('teal-mint', 'Deep teal / Mint', '#06201F', '#CBE8DF', '#3FE0C5', '#0F766E'),
+  combo('charcoal-bone-red', 'Charcoal / Bone, red script', '#151515', '#E8E4DC', '#E63946', '#C1121F', 0.1),
+  combo('plum-peach', 'Plum / Peach', '#22102A', '#F3D5C0', '#FFB38A', '#9D3C72'),
+  combo('olive-linen', 'Olive / Linen', '#1B1C10', '#E6E1CB', '#C9D46C', '#5E6B12'),
+  combo('concrete-orange', 'Concrete / Orange', '#1F1F1F', '#CFCFCF', '#FF6B00', '#D45500', 0.1),
+  combo('burgundy-gold', 'Burgundy / Gold', '#2A0A10', '#EAD9AE', '#E8C25A', '#8C1C2C'),
+  combo('denim-powder', 'Denim / Powder, yellow script', '#101C33', '#C9D6EA', '#F4D35E', '#1D4E89'),
+  combo('brick-terracotta', 'Brick / Terracotta', '#3A0F05', '#F0B79A', '#FFD08A', '#8F2D0B'),
+  combo('aubergine-mauve', 'Aubergine / Mauve', '#1F0C20', '#DDC2D6', '#F28AC6', '#7A1F5C'),
+  combo('pine-butter', 'Pine / Butter', '#0C1C16', '#EFE6BD', '#F2D45C', '#1F5E45'),
+  combo('graphite-lime', 'Graphite / Lime', '#0F1A0A', '#D9F99D', '#A3E635', '#3F6212'),
+  combo('black-fuchsia', 'Black / Fuchsia', '#0D0610', '#F9D3EC', '#FF3DB8', '#B0127A'),
+  combo('abyss-aqua', 'Abyss / Aqua', '#031621', '#CDEBF2', '#4CC9F0', '#0A6C8A'),
+  combo('mocha-lavender', 'Mocha / Lavender, gold script', '#241A17', '#E6E0F2', '#F2C14E', '#7A5A12'),
+  combo('black-white-acid', 'Black / White, acid script', '#0A0A0A', '#EDEDED', '#D4FF3A', '#3D7A00', 0.06),
+  combo('night-tangerine', 'Night / Tangerine', '#0F0E1A', '#F6D2A8', '#FF8C32', '#B8520A'),
+  combo('moss-clay', 'Moss / Clay', '#17190F', '#E3C9B5', '#D97B4F', '#5C6B2E'),
+  combo('indigo-cream', 'Indigo / Cream, gold script', '#120E33', '#F1E9CF', '#FFD166', '#3D2C8D'),
+  combo('cherry-snow', 'Cherry / Snow', '#3D0010', '#FFF5F5', '#FFC2CC', '#E0002A', 0.1),
+  combo('cobalt-sun', 'Cobalt / Sun', '#0A1F66', '#FFE9A8', '#FFD23F', '#0A3FD1'),
+];
+
+// ---- settings ---------------------------------------------------------------------------------------
+
+export interface VibeyV1Settings {
+  v: number;
+  combo: string;
+  dark: string;
+  light: string;
+  textOnDark: string;
+  textOnLight: string;
+  scriptOnDark: string;
+  scriptOnLight: string;
+  ghostOnDark: string;
+  ghostOnLight: string;
+  /** The first lyric word lands on the light colour (reference: no, on the dark). */
+  startLight: boolean;
+  /** Swap the colours on every new word (reference: yes). */
+  flipOnWords: boolean;
+  /** Frame-to-frame brightness flicker, % of the reference's (0 = off). */
+  flicker: number;
+
+  /** Star intro before the first lyric (reference: yes). */
+  intro: boolean;
+  /** Intro animation (vibeyIntro.ts; 'reference' = the measured star grow & turn). */
+  introAnim: VibeyIntroAnim;
+  /** Intro symbols (vibeySymbols.ts ids); the first is the main one unless introMix is 'random'. */
+  introSymbols: string[];
+  introMix: VibeyIntroMix;
+  /** Intro length, s (0 = the whole lead-in before the first word, the reference). */
+  introSec: number;
+  /** Symbol size before it zooms, % (intros that show it first). */
+  introSize: number;
+  /** How big, script and single words come in. */
+  wordIn: VibeyWordIn;
+  /** Seconds a word entry takes. */
+  wordInSec: number;
+
+  /** Only one effect for every line ('auto' = the mix). */
+  only: VibeyOnly;
+  /** Effect director: 'auto' (AI director picks per line, the default) or 'custom' (your order + pins). */
+  director: VibeyDirectorMode;
+  /** Share of the 2nd-video effects in Automatic, % (50 = half and half). */
+  refMix: number;
+  /** Custom order: effect ids used in turn, cycling. */
+  order: string[];
+  /** Lines pinned to a specific effect (both modes). */
+  pins: VibeyPin[];
+  /** Let the song's beats steer the director and the stutter (when they are known). */
+  audioCues: boolean;
+  /** 2nd-video effect weights (0 = off). */
+  wSlam: number;
+  wOutline: number;
+  wScatter: number;
+  wCorner: number;
+  wBuild: number;
+  wCaps: number;
+  wBand: number;
+  wStutter: number;
+  wSpell: number;
+  /** Size of the 2nd-video effects, %. */
+  refSize: number;
+  /** Seconds between letter-stutter steps (when there are no beats). */
+  stutterSec: number;
+  /** How often each effect is picked (0 = never). */
+  wBig: number;
+  wScript: number;
+  wType: number;
+  wStack: number;
+  wSingle: number;
+  wItalic: number;
+  wFade: number;
+  /** Chance (%) that a word in a big-word line gets the script + transparent look. */
+  scriptInBig: number;
+  /** Lines longer than this are cut into balanced parts. */
+  maxWords: number;
+  /** Lower-case lines (reference) or as written. Big words are always capitals. */
+  lineCase: VibeyLineCase;
+
+  /** The first N big words of the video slide in (left, top, right, bottom in turn). */
+  slideWords: number;
+  /** Also slide the first big word after a pause of this many seconds (0 = off). */
+  slideAfterGapSec: number;
+  slideSec: number;
+  /** Script zoom-in: after a plain big word (reference), every script word, or never. */
+  scriptZoom: VibeyScriptZoom;
+  /** Zoom-in start size, % (reference 430). */
+  scriptZoomFrom: number;
+  scriptZoomSec: number;
+
+  /** Big word cap height, % of the frame height (reference 75). */
+  bigSize: number;
+  /** Big word letter width, % of Bebas Neue's own width (reference look 47). */
+  bigWidth: number;
+  /** Transparent big word opacity, % (reference 46). */
+  ghostOpacity: number;
+  /** Transparent big word size, % of a plain big word (reference ~105). */
+  ghostSize: number;
+  scriptFont: VibeyScriptFont;
+  /** Script size, % (100 = ~64 % of the big word's width). */
+  scriptSize: number;
+
+  /** Type + zoom line size, %. */
+  lineSize: number;
+  /** Letters per second while a word types in. */
+  typeCps: number;
+  /** Zoom of type / italic lines, % of the reference zoom. */
+  lineZoom: number;
+  italicSize: number;
+  stackSize: number;
+  /** Stack growth, % per second (reference 60). */
+  stackZoom: number;
+  singleSize: number;
+  fadeSize: number;
+  /** Seconds each word takes to fade in (reference 0.22). */
+  fadeSec: number;
+  /** Blur at the start of the fade, % of the reference. */
+  fadeBlur: number;
+  /** Most rows in a fade block (reference 3). */
+  fadeRows: number;
+  /** Height of the text centre, % of the frame (reference 50). */
+  textY: number;
+
+  wmText: string;
+  wmShow: boolean;
+  wmSize: number;
+  seed: number;
+}
+
+export const VIBEY_V1_DEFAULTS: VibeyV1Settings = {
+  v: VIBEY_V1_VERSION,
+  combo: 'espresso-greige',
+  dark: VIBEY_COMBOS[0].dark,
+  light: VIBEY_COMBOS[0].light,
+  textOnDark: VIBEY_COMBOS[0].textOnDark,
+  textOnLight: VIBEY_COMBOS[0].textOnLight,
+  scriptOnDark: VIBEY_COMBOS[0].scriptOnDark,
+  scriptOnLight: VIBEY_COMBOS[0].scriptOnLight,
+  ghostOnDark: VIBEY_COMBOS[0].ghostOnDark,
+  ghostOnLight: VIBEY_COMBOS[0].ghostOnLight,
+  startLight: false,
+  flipOnWords: true,
+  flicker: 60,
+  intro: true,
+  introAnim: 'reference',
+  introSymbols: ['star5'],
+  introMix: 'cycle',
+  introSec: 0,
+  introSize: 100,
+  wordIn: 'cut',
+  wordInSec: 0.25,
+  only: 'auto',
+  director: 'auto',
+  refMix: 50,
+  order: [],
+  pins: [],
+  audioCues: true,
+  wSlam: 50,
+  wOutline: 50,
+  wScatter: 50,
+  wCorner: 50,
+  wBuild: 50,
+  wCaps: 50,
+  wBand: 50,
+  wStutter: 50,
+  wSpell: 50,
+  refSize: 100,
+  stutterSec: 0.3,
+  wBig: 60,
+  wScript: 40,
+  wType: 55,
+  wStack: 45,
+  wSingle: 40,
+  wItalic: 40,
+  wFade: 45,
+  scriptInBig: 15,
+  maxWords: 8,
+  lineCase: 'lower',
+  slideWords: 4,
+  slideAfterGapSec: 0,
+  slideSec: 0.24,
+  scriptZoom: 'afterBig',
+  scriptZoomFrom: 430,
+  scriptZoomSec: 0.3,
+  bigSize: 73,
+  bigWidth: 50,
+  ghostOpacity: 46,
+  ghostSize: 105,
+  scriptFont: 'italianno',
+  scriptSize: 100,
+  lineSize: 100,
+  typeCps: 36,
+  lineZoom: 100,
+  italicSize: 100,
+  stackSize: 100,
+  stackZoom: 60,
+  singleSize: 100,
+  fadeSize: 100,
+  fadeSec: 0.22,
+  fadeBlur: 100,
+  fadeRows: 3,
+  textY: 50,
+  wmText: '',
+  wmShow: false,
+  wmSize: 100,
+  seed: 11,
+};
+
+/** Slider ranges (the panel and the clamping read the same table). */
+export const VIBEY_V1_SPEC = {
+  flicker: { min: 0, max: 300, step: 1 },
+  introSec: { min: 0, max: 10, step: 0.1 },
+  introSize: { min: 40, max: 250, step: 1 },
+  wordInSec: { min: 0.08, max: 1, step: 0.01 },
+  wBig: { min: 0, max: 100, step: 1 },
+  wScript: { min: 0, max: 100, step: 1 },
+  wType: { min: 0, max: 100, step: 1 },
+  wStack: { min: 0, max: 100, step: 1 },
+  wSingle: { min: 0, max: 100, step: 1 },
+  wItalic: { min: 0, max: 100, step: 1 },
+  wFade: { min: 0, max: 100, step: 1 },
+  refMix: { min: 0, max: 100, step: 1 },
+  wSlam: { min: 0, max: 100, step: 1 },
+  wOutline: { min: 0, max: 100, step: 1 },
+  wScatter: { min: 0, max: 100, step: 1 },
+  wCorner: { min: 0, max: 100, step: 1 },
+  wBuild: { min: 0, max: 100, step: 1 },
+  wCaps: { min: 0, max: 100, step: 1 },
+  wBand: { min: 0, max: 100, step: 1 },
+  wStutter: { min: 0, max: 100, step: 1 },
+  wSpell: { min: 0, max: 100, step: 1 },
+  refSize: { min: 60, max: 160, step: 1 },
+  stutterSec: { min: 0.12, max: 1, step: 0.01 },
+  scriptInBig: { min: 0, max: 100, step: 1 },
+  maxWords: { min: 3, max: 14, step: 1 },
+  slideWords: { min: 0, max: 20, step: 1 },
+  slideAfterGapSec: { min: 0, max: 10, step: 0.1 },
+  slideSec: { min: 0.1, max: 1, step: 0.01 },
+  scriptZoomFrom: { min: 110, max: 800, step: 5 },
+  scriptZoomSec: { min: 0.1, max: 1, step: 0.01 },
+  bigSize: { min: 30, max: 95, step: 1 },
+  bigWidth: { min: 30, max: 110, step: 1 },
+  ghostOpacity: { min: 5, max: 100, step: 1 },
+  ghostSize: { min: 60, max: 130, step: 1 },
+  scriptSize: { min: 40, max: 200, step: 1 },
+  lineSize: { min: 40, max: 200, step: 1 },
+  typeCps: { min: 5, max: 120, step: 1 },
+  lineZoom: { min: 0, max: 300, step: 1 },
+  italicSize: { min: 40, max: 200, step: 1 },
+  stackSize: { min: 40, max: 200, step: 1 },
+  stackZoom: { min: 0, max: 200, step: 1 },
+  singleSize: { min: 40, max: 200, step: 1 },
+  fadeSize: { min: 40, max: 200, step: 1 },
+  fadeSec: { min: 0.05, max: 1.5, step: 0.01 },
+  fadeBlur: { min: 0, max: 300, step: 1 },
+  fadeRows: { min: 1, max: 3, step: 1 },
+  textY: { min: 20, max: 80, step: 1 },
+  wmSize: { min: 40, max: 250, step: 1 },
+} as const;
+export type VibeyNumKey = keyof typeof VIBEY_V1_SPEC;
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const hex = (v: unknown, d: string) => (typeof v === 'string' && HEX.test(v) ? v.toUpperCase() : d);
+const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+const num = (v: unknown, k: VibeyNumKey, d: number) => {
+  const sp = VIBEY_V1_SPEC[k];
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(sp.max, Math.max(sp.min, v)) : d;
+};
+const oneOf = <T extends string>(v: unknown, list: readonly T[], d: T): T => (typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : d);
+
+/** Known symbol ids, no repeats, at most 16; none left = the default. */
+const symbolList = (v: unknown, d: string[]): string[] => {
+  const out = Array.isArray(v) ? Array.from(new Set(v.filter((x): x is string => typeof x === 'string' && VIBEY_SYMBOL_IDS.includes(x)))).slice(0, 16) : [];
+  return out.length ? out : [...d];
+};
+
+/** The style's settings with every missing / broken field filled from the defaults. */
+export function vibeyV1Settings(style: Pick<LyricStyleConfig, 'vibeyV1'> | null | undefined): VibeyV1Settings {
+  const r = (style?.vibeyV1 && typeof style.vibeyV1 === 'object' ? style.vibeyV1 : {}) as Record<string, unknown>;
+  const D = VIBEY_V1_DEFAULTS;
+  const comboId = typeof r.combo === 'string' && (r.combo === 'custom' || VIBEY_COMBOS.some((c) => c.id === r.combo)) ? r.combo : D.combo;
+  return {
+    v: VIBEY_V1_VERSION,
+    combo: comboId,
+    dark: hex(r.dark, D.dark),
+    light: hex(r.light, D.light),
+    textOnDark: hex(r.textOnDark, D.textOnDark),
+    textOnLight: hex(r.textOnLight, D.textOnLight),
+    scriptOnDark: hex(r.scriptOnDark, D.scriptOnDark),
+    scriptOnLight: hex(r.scriptOnLight, D.scriptOnLight),
+    ghostOnDark: hex(r.ghostOnDark, D.ghostOnDark),
+    ghostOnLight: hex(r.ghostOnLight, D.ghostOnLight),
+    startLight: bool(r.startLight, D.startLight),
+    flipOnWords: bool(r.flipOnWords, D.flipOnWords),
+    flicker: num(r.flicker, 'flicker', D.flicker),
+    intro: bool(r.intro, D.intro),
+    introAnim: oneOf(r.introAnim, VIBEY_INTRO_ANIM_IDS as readonly VibeyIntroAnim[], D.introAnim),
+    introSymbols: symbolList(r.introSymbols, D.introSymbols),
+    introMix: oneOf(r.introMix, ['cycle', 'random'] as const, D.introMix),
+    introSec: num(r.introSec, 'introSec', D.introSec),
+    introSize: num(r.introSize, 'introSize', D.introSize),
+    wordIn: oneOf(r.wordIn, VIBEY_WORD_IN_IDS as readonly VibeyWordIn[], D.wordIn),
+    wordInSec: num(r.wordInSec, 'wordInSec', D.wordInSec),
+    only: oneOf(r.only, ['auto', ...VIBEY_EFFECTS] as const, D.only),
+    // an old save that forced one effect opens in Custom (where that setting lives now)
+    director: oneOf(r.director, ['auto', 'custom'] as const, typeof r.only === 'string' && r.only !== 'auto' && VIBEY_EFFECTS.includes(r.only as VibeyEffect) ? 'custom' : D.director),
+    refMix: num(r.refMix, 'refMix', D.refMix),
+    order: Array.isArray(r.order) ? r.order.filter((x): x is string => typeof x === 'string' && VIBEY_EFFECTS.includes(x as VibeyEffect)).slice(0, 64) : [...D.order],
+    pins: Array.isArray(r.pins)
+      ? r.pins
+          .filter((p): p is VibeyPin => Boolean(p) && typeof p === 'object' && Number.isInteger((p as VibeyPin).i) && (p as VibeyPin).i >= 0 && typeof (p as VibeyPin).fx === 'string' && VIBEY_EFFECTS.includes((p as VibeyPin).fx as VibeyEffect))
+          .map((p) => ({ i: p.i, t: typeof p.t === 'string' ? p.t.slice(0, 40) : '', fx: p.fx }))
+          .slice(0, 300)
+      : [],
+    audioCues: bool(r.audioCues, D.audioCues),
+    wSlam: num(r.wSlam, 'wSlam', D.wSlam),
+    wOutline: num(r.wOutline, 'wOutline', D.wOutline),
+    wScatter: num(r.wScatter, 'wScatter', D.wScatter),
+    wCorner: num(r.wCorner, 'wCorner', D.wCorner),
+    wBuild: num(r.wBuild, 'wBuild', D.wBuild),
+    wCaps: num(r.wCaps, 'wCaps', D.wCaps),
+    wBand: num(r.wBand, 'wBand', D.wBand),
+    wStutter: num(r.wStutter, 'wStutter', D.wStutter),
+    wSpell: num(r.wSpell, 'wSpell', D.wSpell),
+    refSize: num(r.refSize, 'refSize', D.refSize),
+    stutterSec: num(r.stutterSec, 'stutterSec', D.stutterSec),
+    wBig: num(r.wBig, 'wBig', D.wBig),
+    wScript: num(r.wScript, 'wScript', D.wScript),
+    wType: num(r.wType, 'wType', D.wType),
+    wStack: num(r.wStack, 'wStack', D.wStack),
+    wSingle: num(r.wSingle, 'wSingle', D.wSingle),
+    wItalic: num(r.wItalic, 'wItalic', D.wItalic),
+    wFade: num(r.wFade, 'wFade', D.wFade),
+    scriptInBig: num(r.scriptInBig, 'scriptInBig', D.scriptInBig),
+    maxWords: Math.round(num(r.maxWords, 'maxWords', D.maxWords)),
+    lineCase: oneOf(r.lineCase, ['lower', 'asis'] as const, D.lineCase),
+    slideWords: Math.round(num(r.slideWords, 'slideWords', D.slideWords)),
+    slideAfterGapSec: num(r.slideAfterGapSec, 'slideAfterGapSec', D.slideAfterGapSec),
+    slideSec: num(r.slideSec, 'slideSec', D.slideSec),
+    scriptZoom: oneOf(r.scriptZoom, ['afterBig', 'always', 'off'] as const, D.scriptZoom),
+    scriptZoomFrom: num(r.scriptZoomFrom, 'scriptZoomFrom', D.scriptZoomFrom),
+    scriptZoomSec: num(r.scriptZoomSec, 'scriptZoomSec', D.scriptZoomSec),
+    bigSize: num(r.bigSize, 'bigSize', D.bigSize),
+    bigWidth: num(r.bigWidth, 'bigWidth', D.bigWidth),
+    ghostOpacity: num(r.ghostOpacity, 'ghostOpacity', D.ghostOpacity),
+    ghostSize: num(r.ghostSize, 'ghostSize', D.ghostSize),
+    scriptFont:
+      typeof r.scriptFont === 'string' && (['italianno', 'allison', 'sacramento'].includes(r.scriptFont) || /^custom:.{1,80}$/.test(r.scriptFont)) ? r.scriptFont : D.scriptFont,
+    scriptSize: num(r.scriptSize, 'scriptSize', D.scriptSize),
+    lineSize: num(r.lineSize, 'lineSize', D.lineSize),
+    typeCps: num(r.typeCps, 'typeCps', D.typeCps),
+    lineZoom: num(r.lineZoom, 'lineZoom', D.lineZoom),
+    italicSize: num(r.italicSize, 'italicSize', D.italicSize),
+    stackSize: num(r.stackSize, 'stackSize', D.stackSize),
+    stackZoom: num(r.stackZoom, 'stackZoom', D.stackZoom),
+    singleSize: num(r.singleSize, 'singleSize', D.singleSize),
+    fadeSize: num(r.fadeSize, 'fadeSize', D.fadeSize),
+    fadeSec: num(r.fadeSec, 'fadeSec', D.fadeSec),
+    fadeBlur: num(r.fadeBlur, 'fadeBlur', D.fadeBlur),
+    fadeRows: Math.round(num(r.fadeRows, 'fadeRows', D.fadeRows)),
+    textY: num(r.textY, 'textY', D.textY),
+    wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
+    wmShow: bool(r.wmShow, D.wmShow),
+    wmSize: num(r.wmSize, 'wmSize', D.wmSize),
+    seed: typeof r.seed === 'number' && Number.isFinite(r.seed) ? Math.round(Math.min(99999, Math.max(0, r.seed))) : D.seed,
+  };
+}
+
+export type VibeyColors = Omit<VibeyCombo, 'id' | 'label'>;
+
+/** The colours in use: the chosen combo, or the custom colours. */
+export function vibeyColors(s: Pick<VibeyV1Settings, 'combo' | keyof VibeyColors>): VibeyColors {
+  const c = VIBEY_COMBOS.find((x) => x.id === s.combo);
+  const src = c ?? s;
+  return {
+    dark: src.dark,
+    light: src.light,
+    textOnDark: src.textOnDark,
+    textOnLight: src.textOnLight,
+    scriptOnDark: src.scriptOnDark,
+    scriptOnLight: src.scriptOnLight,
+    ghostOnDark: src.ghostOnDark,
+    ghostOnLight: src.ghostOnLight,
+  };
+}
+
+/** Intro background: the light colour lifted most of the way to white (reference: white). */
+export function vibeyIntroPaper(c: Pick<VibeyColors, 'light'>): string {
+  return vibeyMix(c.light, '#FFFFFF', 0.9);
+}
+
+// ---- hash ---------------------------------------------------------------------------------------------
+
+export function vibeyHash(seed: number, a: number, b = 0): number {
+  let h = Math.imul((seed | 0) ^ 0x51ed27, 0x85ebca6b) ^ Math.imul((a | 0) + 0x632be5ab, 0xc2b2ae35) ^ Math.imul((b | 0) + 0x27d4eb2f, 0x165667b1);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x2c1b3c6d);
+  h ^= h >>> 12;
+  h = Math.imul(h, 0x297a2d39);
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+// ---- easing / curves ------------------------------------------------------------------------------------
+
+export const smoothstep = (u: number) => {
+  const x = clamp01(u);
+  return x * x * (3 - 2 * x);
+};
+/**
+ * Slide progress (0..1): a light ease-out, 1 - (1 - u)^1.25 (reference BOOTY / SO over 0.24 s:
+ * 0.23 / 0.46 / 0.60 / 0.77 at u 0.14 / 0.42 / 0.56 / 0.69), coming to rest without a bump.
+ */
+export function vibeySlideProgress(u: number): number {
+  const x = clamp01(u);
+  return 1 - Math.pow(1 - x, 1.25);
+}
+
+/** Direction of the n-th sliding word: 0 left, 1 top, 2 right, 3 bottom (the reference order). */
+export type VibeySlideDir = 0 | 1 | 2 | 3;
+
+/**
+ * Offset of a sliding word at progress p: it starts fully off-screen on its side (its far edge on
+ * the frame edge) and lands at rest. box = the word's resting ink box in the frame.
+ */
+export function vibeySlideOffset(dir: VibeySlideDir, p: number, box: { x0: number; y0: number; x1: number; y1: number }, W: number, H: number): { dx: number; dy: number } {
+  const k = 1 - clamp01(p);
+  if (dir === 0) return { dx: -box.x1 * k, dy: 0 };
+  if (dir === 2) return { dx: (W - box.x0) * k, dy: 0 };
+  if (dir === 1) return { dx: 0, dy: -box.y1 * k };
+  return { dx: 0, dy: (H - box.y0) * k };
+}
+
+/** Script zoom-in scale at u (0..1): from `from` (e.g. 4.3) to 1, ease-out quad. */
+export function vibeyScriptZoomScale(u: number, from: number): number {
+  const k = 1 - clamp01(u);
+  return 1 + (Math.max(1, from) - 1) * k * k;
+}
+
+/**
+ * Smooth growth: linear `rate` per second for `t1` s, then easing out to a stop (time constant tau),
+ * with no kink. Never negative before t = 0.
+ */
+export function vibeySoftLinear(t: number, rate: number, t1: number, tau: number): number {
+  if (t <= 0) return 0;
+  if (t <= t1) return rate * t;
+  return rate * t1 + rate * tau * (1 - Math.exp(-(t - t1) / tau));
+}
+
+/** Type / italic line zoom at t s into the line (1 at its first word). amount 1 = the reference. */
+export function vibeyLineZoom(t: number, amount = 1): number {
+  if (t <= 0) return 1;
+  return 1 + amount * (0.315 * (1 - Math.exp(-t / 0.24)) + vibeySoftLinear(t, 0.07, 2.5, 1.2));
+}
+
+/** Stack growth at t s into the stack (1 at its first word); rate per second (reference 0.6). */
+export function vibeyStackZoom(t: number, rate = 0.6): number {
+  return 1 + vibeySoftLinear(t, rate, 1.8, 0.6);
+}
+
+/** Word fade (0..1) and blur (0..1 of the max) at u = time since the word / fade duration. */
+export function vibeyFadeAt(u: number): { alpha: number; blur: number } {
+  const x = clamp01(u);
+  // measured on "this": 0.03, 0.27, 0.38, 0.58, 0.82, 0.89, 1 over ~6.5 frames
+  const alpha = 0.6 * x + 0.4 * smoothstep(x);
+  const b = 1 - clamp01(x / 0.6);
+  return { alpha: x >= 1 ? 1 : alpha, blur: b * b };
+}
+
+// ---- intro star ------------------------------------------------------------------------------------------
+
+export const VIBEY_STAR_INNER = 0.5;
+
+/**
+ * The intro star at t (0..introEnd): centre of the frame, tip radius, rotation (radians, clockwise
+ * from +x) and whether the frame is fully covered. Reference: 3.15 s intro.
+ */
+export function vibeyStarAt(t: number, introEnd: number, W: number, H: number): { r: number; rot: number; covered: boolean } {
+  const halfDiag = Math.hypot(W, H) / 2;
+  const rEnd = (halfDiag / VIBEY_STAR_INNER) * 1.04;
+  // reference (3.15 s, 720p): tip radius 333 px/s, a touch faster at the end so the star covers the
+  // frame just before the first word; other lengths and frame sizes are scaled to it
+  const tr = Math.max(0, t) * (3.15 / Math.max(0.3, introEnd));
+  const r = (rEnd / 1248) * (333 * tr + 8.1 * tr * tr * tr);
+  // -9 + 91 deg * sqrt(t) up to 1.47 s (matched to 101 deg there), then easing to a stop (~111 deg)
+  const T1 = 1.47;
+  const rotDeg = tr <= T1 ? -9 + 91 * Math.sqrt(tr) : -9 + 91 * Math.sqrt(T1) + (45.5 / Math.sqrt(T1)) * 0.25 * (1 - Math.exp(-(tr - T1) / 0.25));
+  return { r, rot: (rotDeg * Math.PI) / 180, covered: r * VIBEY_STAR_INNER >= halfDiag };
+}
+
+/** The ten corner points of a star (tips first), radius r, rotation rot, centred at cx, cy. */
+export function vibeyStarPoints(cx: number, cy: number, r: number, rot: number, inner = VIBEY_STAR_INNER): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i < 10; i++) {
+    const a = rot + (i * Math.PI) / 5;
+    const rr = i % 2 === 0 ? r : r * inner;
+    pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+  }
+  return pts;
+}
+
+// ---- plan -------------------------------------------------------------------------------------------------
+
+export interface VibeyWord {
+  text: string;
+  /** When it shows (spaced so two reveals never share a frame). */
+  start: number;
+  /** Sung end. */
+  end: number;
+  /** Big lines: this word gets the script + transparent look. */
+  script?: boolean;
+  /** Big words that slide in, and from where. */
+  slide?: VibeySlideDir;
+  /** Script word that zooms in. */
+  zoom?: boolean;
+}
+
+export interface VibeySeg {
+  index: number;
+  effect: VibeyEffect;
+  words: VibeyWord[];
+  start: number;
+  /** When it leaves the screen. */
+  until: number;
+  /** Stack: word indexes per row. */
+  rows?: number[][];
+  /** Why the director picked the effect (panel). */
+  reason?: string;
+  /** The user pinned this line's effect. */
+  pinned?: boolean;
+  /** Energy the director read (0..1). */
+  energy?: number;
+  /** Letter stutter: from time t the held last word shows letters [a, b) (the background swaps on each). */
+  stutter?: Array<{ t: number; a: number; b: number }>;
+  /** Letter stutter: the word fades out from here to `until` (a pause follows). */
+  fadeFrom?: number;
+  /** Caps build: the word that flashes giant as it lands. */
+  flash?: number;
+}
+
+/** Effects whose background swaps on every word (the others hold one colour for the whole line). */
+export const VIBEY_SWAP_EACH_WORD: ReadonlySet<VibeyEffect> = new Set<VibeyEffect>(['big', 'script', 'single', 'stack', 'type', 'italic', 'slam', 'scatter', 'stutter']);
+
+export interface VibeyPlan {
+  segs: VibeySeg[];
+  /** Times the colours swap (sorted). */
+  steps: number[];
+  /** End of the star intro (0 = no intro). */
+  introEnd: number;
+}
+
+/** Shortest time between two reveal events (one frame at 24 fps). */
+export const VIBEY_MIN_GAP = 1 / 24;
+/** How long a line stays after its last word when the next is not right behind it. */
+export const VIBEY_HOLD_SEC = 1.0;
+/** Shortest lead-in that still plays the star (a shorter one starts on the dark colour). */
+export const VIBEY_INTRO_MIN_SEC = 0.6;
+
+export function vibeyWeightOf(s: VibeyV1Settings, e: VibeyEffect): number {
+  switch (e) {
+    case 'slam':
+      return s.wSlam;
+    case 'outline':
+      return s.wOutline;
+    case 'scatter':
+      return s.wScatter;
+    case 'corner':
+      return s.wCorner;
+    case 'build':
+      return s.wBuild;
+    case 'caps':
+      return s.wCaps;
+    case 'band':
+      return s.wBand;
+    case 'stutter':
+      return s.wStutter;
+    case 'spell':
+      return s.wSpell;
+    case 'big':
+      return s.wBig;
+    case 'script':
+      return s.wScript;
+    case 'type':
+      return s.wType;
+    case 'stack':
+      return s.wStack;
+    case 'single':
+      return s.wSingle;
+    case 'italic':
+      return s.wItalic;
+    default:
+      return s.wFade;
+  }
+}
+
+/**
+ * How well a line's shape suits an effect: big words and script for short punchy lines, the stack
+ * and single words for short-to-mid lines, typed / italic lines and the fade for longer ones.
+ */
+export function vibeyShapeFit(effect: VibeyEffect, nWords: number, secPerWord: number): number {
+  const n = nWords;
+  switch (effect) {
+    case 'big':
+      return (n <= 2 ? 2.2 : n <= 4 ? 1.5 : n <= 6 ? 0.7 : 0.3) * (secPerWord >= 0.25 ? 1.2 : secPerWord < 0.15 ? 0.5 : 1);
+    case 'script':
+      return n <= 2 ? 1.8 : n <= 4 ? 1.0 : n <= 6 ? 0.35 : 0;
+    case 'single':
+      return (n <= 3 ? 1.0 : n <= 6 ? 0.9 : 0.4) * (secPerWord < 0.15 ? 0.5 : 1);
+    case 'stack':
+      return n < 2 ? 0 : n <= 7 ? 1.0 : 0.5;
+    case 'type':
+      return n <= 2 ? 0.5 : n <= 8 ? 1.0 : 0.9;
+    case 'italic':
+      return n <= 2 ? 0.3 : n <= 8 ? 1.0 : 0.9;
+    default:
+      return n <= 2 ? 0.2 : n <= 9 ? 1.2 : 0.8;
+  }
+}
+
+/**
+ * The effect of line `i`: the best of weight x shape fit x a seeded random draw, never the same as
+ * the line before (when anything else is allowed). Deterministic for the same lyrics and seed.
+ */
+export function vibeyPickEffect(s: VibeyV1Settings, i: number, nWords: number, secPerWord: number, prev: VibeyEffect | null, prev2: VibeyEffect | null): VibeyEffect {
+  if (s.only !== 'auto') return s.only;
+  let best: VibeyEffect | null = null;
+  let bestScore = -1;
+  for (let k = 0; k < VIBEY_ORIG_EFFECTS.length; k++) {
+    const e = VIBEY_ORIG_EFFECTS[k];
+    const w = vibeyWeightOf(s, e);
+    if (w <= 0) continue;
+    let score = w * vibeyShapeFit(e, nWords, secPerWord) * (0.35 + vibeyHash(s.seed, i, k + 1));
+    if (e === prev) score *= 0.02;
+    else if (e === prev2) score *= 0.55;
+    if (score > bestScore) {
+      bestScore = score;
+      best = e;
+    }
+  }
+  return best ?? 'type';
+}
+
+/** Splits long lines into parts of at most `maxWords` words (balanced). */
+function chunkWords<T>(words: T[], maxWords: number): T[][] {
+  if (words.length <= maxWords) return [words];
+  const n = Math.ceil(words.length / maxWords);
+  const size = Math.ceil(words.length / n);
+  const out: T[][] = [];
+  for (let i = 0; i < words.length; i += size) out.push(words.slice(i, i + size));
+  return out;
+}
+
+/**
+ * Stack rows (word indexes): one word per row, except a 1-letter word joins a short (<= 3 letter)
+ * word before it ("why i"), and the word after a lone short word joins it ("i do?"). Reference:
+ * "why i / keep / bossing / like / i do?".
+ */
+export function vibeyStackRows(words: string[]): number[][] {
+  const rows: number[][] = [];
+  const len = (w: string) => w.replace(/[^\p{L}\p{N}']/gu, '').length;
+  for (let i = 0; i < words.length; i++) {
+    const cur = rows[rows.length - 1];
+    if (cur && cur.length === 1) {
+      const prevLen = len(words[cur[0]]);
+      const l = len(words[i]);
+      if ((l <= 1 && prevLen <= 3) || (prevLen <= 1 && l <= 4)) {
+        cur.push(i);
+        continue;
+      }
+    }
+    rows.push([i]);
+  }
+  return rows;
+}
+
+/**
+ * Caps build: the word that flashes giant as it lands, the longest-sung long word (never the first
+ * of a short line; the reference flashes FIGHT in "I'MMA FIGHT A MAN TONIGHT").
+ */
+export function vibeyFlashWord(texts: string[], durs: number[]): number {
+  let best = -1;
+  let bestScore = -1;
+  texts.forEach((t, i) => {
+    const len = t.replace(/[^\p{L}\p{N}]/gu, '').length;
+    if (len < 3) return;
+    const score = len * Math.max(0.1, durs[i] ?? 0.2) * (i === 0 && texts.length > 2 ? 0.6 : 1);
+    if (score > bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  });
+  return best < 0 ? texts.length - 1 : best;
+}
+
+/**
+ * Letter stutter steps after the word lands at t0, up to t1: every `every` s, or on the beats when
+ * given. Each step shows a run of the word's letters [a, b): one letter, a prefix or a suffix, now and
+ * then the whole word (reference: A, MAN, A, MA, A, AN), never the same run twice in a row.
+ */
+export function vibeyStutterSteps(word: string, t0: number, t1: number, every: number, beats: number[] | null, seed: number): Array<{ t: number; a: number; b: number }> {
+  const n = Array.from(word).length;
+  const out: Array<{ t: number; a: number; b: number }> = [];
+  if (t1 - t0 < 0.2 || n < 1) return out;
+  const times: number[] = [];
+  if (beats && beats.length) {
+    for (const b of beats) if (b > t0 + 0.15 && b < t1) times.push(b);
+  }
+  if (times.length < 2) {
+    times.length = 0;
+    for (let t = t0 + Math.max(0.12, every); t < t1 - 1e-6; t += Math.max(0.12, every)) times.push(t);
+  }
+  let pa = 0;
+  let pb = n;
+  times.slice(0, 16).forEach((t, k) => {
+    let a = 0;
+    let b = n;
+    if (n > 1) {
+      for (let tries = 0; tries < 6; tries++) {
+        const h = vibeyHash(seed, k, tries);
+        const kind = Math.floor(h * 4);
+        if (kind === 0) {
+          a = Math.floor(vibeyHash(seed, k, 50 + tries) * n);
+          b = a + 1;
+        } else if (kind === 1) {
+          a = 0;
+          b = 1 + Math.floor(vibeyHash(seed, k, 60 + tries) * (n - 1));
+        } else if (kind === 2) {
+          a = 1 + Math.floor(vibeyHash(seed, k, 70 + tries) * (n - 1));
+          b = n;
+        } else {
+          a = 0;
+          b = n;
+        }
+        if (a !== pa || b !== pb) break;
+      }
+    }
+    if (out.length && times[k] - out[out.length - 1].t < VIBEY_MIN_GAP) return;
+    out.push({ t, a, b });
+    pa = a;
+    pb = b;
+  });
+  return out;
+}
+
+/**
+ * Builds the plan: each lyric line (cut to maxWords) becomes one segment with its effect; the
+ * colour-swap steps are every word's (spaced) start, a fade block counting once.
+ */
+export function buildVibeyPlan(lines: LyricLine[], s: VibeyV1Settings, durationSec = 0, beats?: number[] | null): VibeyPlan {
+  type Raw = { text: string; start: number; end: number; holdEnd?: number };
+  const parts: Raw[][] = [];
+  const sorted = (Array.isArray(lines) ? lines : []).filter((l) => l && typeof l.start === 'number' && Number.isFinite(l.start)).slice().sort((a, b) => a.start - b.start);
+  for (const line of sorted) {
+    let words: Raw[] = (Array.isArray(line.words) ? line.words : [])
+      .filter((w) => w && typeof w.text === 'string' && w.text.trim() && Number.isFinite(w.start))
+      .map((w) => ({
+        text: w.text.trim(),
+        start: w.start,
+        end: Number.isFinite(w.sungEnd ?? w.end) ? ((w.sungEnd ?? w.end) as number) : w.start + 0.3,
+        holdEnd: Number.isFinite(w.end) ? w.end : undefined,
+      }));
+    if (!words.length) {
+      const toks = String(line.text || '').split(/\s+/).filter(Boolean);
+      const span = Math.max(0.2, (Number.isFinite(line.end) ? line.end : line.start + 2) - line.start);
+      words = toks.map((t, i) => ({ text: t, start: line.start + (span * i) / Math.max(1, toks.length), end: line.start + (span * (i + 1)) / Math.max(1, toks.length) }));
+    }
+    words.sort((a, b) => a.start - b.start);
+    if (Number.isFinite(line.end) && words.length) {
+      const last = words[words.length - 1];
+      last.holdEnd = Math.max(last.holdEnd ?? Number.NEGATIVE_INFINITY, line.end);
+    }
+    for (const c of chunkWords(words, Math.max(3, s.maxWords))) if (c.length) parts.push(c);
+  }
+
+  // the director: which effect each part gets (seeded by the lyric itself + the style seed)
+  const info: VibeyPartInfo[] = parts.map((ws, i) => {
+    const prevEnd = i > 0 ? parts[i - 1][parts[i - 1].length - 1].end : Number.NEGATIVE_INFINITY;
+    const next = parts[i + 1];
+    const last = ws[ws.length - 1];
+    const holdTo = Math.min(next ? next[0].start : Number.POSITIVE_INFINITY, Math.max(last.end + VIBEY_HOLD_SEC, last.holdEnd ?? Number.NEGATIVE_INFINITY));
+    return {
+      n: ws.length,
+      start: ws[0].start,
+      end: last.end,
+      gapBefore: ws[0].start - prevEnd,
+      gapAfter: next ? next[0].start - last.end : Number.POSITIVE_INFINITY,
+      lastHold: holdTo - last.start,
+      key: vibeyPartKey(ws.map((w) => w.text)),
+      words: ws.map((w) => w.text),
+      starts: ws.map((w) => w.start),
+    };
+  });
+  const useBeats = s.audioCues && Array.isArray(beats) && beats.length > 4 ? beats : null;
+  const weights: Record<string, number> = {};
+  for (const e of VIBEY_EFFECTS) weights[e] = vibeyWeightOf(s, e);
+  const lyricSeed = vibeyTextHash(info.map((p) => p.key).join('|'));
+  const directions = vibeyDirect(info, {
+    mode: s.director,
+    only: s.director === 'custom' ? s.only : 'auto',
+    weights,
+    refMix: s.refMix,
+    order: s.order,
+    pins: s.pins,
+    seed: (lyricSeed ^ Math.imul(s.seed + 1, 0x9e3779b1)) >>> 0,
+    beats: useBeats,
+  });
+
+  const segs: VibeySeg[] = [];
+  let lastReveal = Number.NEGATIVE_INFINITY;
+  parts.forEach((ws, i) => {
+    const effect = directions[i].effect;
+    const words: VibeyWord[] = ws.map((w) => {
+      const start = Math.max(w.start, lastReveal + VIBEY_MIN_GAP);
+      lastReveal = start;
+      return { text: w.text, start, end: Math.max(start + 0.05, w.end) };
+    });
+    if (!VIBEY_SWAP_EACH_WORD.has(effect)) {
+      // the block's words keep their own times (nothing swaps on them)
+      words.forEach((w, j) => (w.start = j === 0 ? w.start : Math.max(ws[j].start, words[0].start)));
+      lastReveal = words[0].start;
+    }
+    const last = ws[ws.length - 1];
+    const seg: VibeySeg = {
+      index: i,
+      effect,
+      words,
+      start: words[0].start,
+      until: Math.max(words[words.length - 1].end + VIBEY_HOLD_SEC, last.holdEnd ?? Number.NEGATIVE_INFINITY),
+      reason: directions[i].reason,
+      energy: directions[i].energy,
+    };
+    if (directions[i].pinned) seg.pinned = true;
+    if (effect === 'caps') seg.flash = vibeyFlashWord(words.map((w) => w.text), words.map((w) => w.end - w.start));
+    if (effect === 'stack') seg.rows = vibeyStackRows(words.map((w) => w.text));
+    if (effect === 'big') words.forEach((w, j) => (w.script = ws.length > 1 && vibeyHash(s.seed, i * 31 + j, 7) * 100 < s.scriptInBig));
+    if (effect === 'script') words.forEach((w) => (w.script = true));
+    segs.push(seg);
+  });
+  for (let i = 0; i < segs.length; i++) {
+    const next = segs[i + 1];
+    if (next) segs[i].until = Math.min(Math.max(segs[i].until, segs[i].start + 0.1), next.start);
+    else if (durationSec > 0) segs[i].until = Math.max(segs[i].until, durationSec + 1);
+  }
+  // letter stutter: the held last word steps through its letters (on the beats when known)
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    if (seg.effect !== 'stutter') continue;
+    const w = seg.words[seg.words.length - 1];
+    const end = Math.min(seg.until, w.start + 6);
+    const gapAfter = (segs[i + 1]?.start ?? Number.POSITIVE_INFINITY) - w.end;
+    if (gapAfter >= 0.6 && end - w.start > 1.2) seg.fadeFrom = Math.max(w.start + 0.6, end - 0.7);
+    const stepEnd = (seg.fadeFrom ?? end) - 0.08;
+    seg.stutter = vibeyStutterSteps(w.text, w.start, stepEnd, s.stutterSec, useBeats, s.seed + i * 13);
+  }
+
+  // slides: the first N big words of the video, then (optionally) the first after a long pause
+  let slid = 0;
+  let prevUntil = Number.NEGATIVE_INFINITY;
+  let gapArmed = false;
+  for (const seg of segs) {
+    if (s.slideAfterGapSec > 0 && seg.start - prevUntil >= s.slideAfterGapSec - 1e-6 && Number.isFinite(prevUntil)) gapArmed = true;
+    prevUntil = seg.until;
+    if (seg.effect !== 'big') continue;
+    for (const w of seg.words) {
+      if (w.script) continue;
+      if (slid < s.slideWords || gapArmed) {
+        w.slide = (slid % 4) as VibeySlideDir;
+        slid++;
+        gapArmed = false;
+      }
+    }
+  }
+  // script zoom-in
+  let prevWasPlainBig = false;
+  for (const seg of segs) {
+    for (const w of seg.words) {
+      const isScript = (seg.effect === 'big' || seg.effect === 'script') && Boolean(w.script);
+      if (isScript) w.zoom = s.scriptZoom === 'always' || (s.scriptZoom === 'afterBig' && prevWasPlainBig);
+      prevWasPlainBig = seg.effect === 'big' && !w.script;
+    }
+  }
+
+  const steps: number[] = [];
+  if (s.flipOnWords) {
+    for (const seg of segs) {
+      if (!VIBEY_SWAP_EACH_WORD.has(seg.effect)) steps.push(seg.start);
+      else for (const w of seg.words) steps.push(w.start);
+      for (const st of seg.stutter ?? []) steps.push(st.t);
+    }
+  } else {
+    for (const seg of segs) steps.push(seg.start);
+  }
+  steps.sort((a, b) => a - b);
+
+  const first = segs[0]?.start ?? 0;
+  const introEnd = s.intro && first >= VIBEY_INTRO_MIN_SEC ? first : 0;
+  return { segs, steps, introEnd };
+}
+
+/** Number of colour steps at or before t (binary search). */
+export function vibeyStepCount(steps: number[], t: number): number {
+  let lo = 0;
+  let hi = steps.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (steps[m] <= t + 1e-9) lo = m + 1;
+    else hi = m;
+  }
+  return lo;
+}
+
+/** Is the background light at t? Before the first word it is the dark colour (the star covers to it). */
+export function vibeyBgLight(plan: Pick<VibeyPlan, 'steps'>, s: Pick<VibeyV1Settings, 'startLight'>, t: number): boolean {
+  const n = vibeyStepCount(plan.steps, t);
+  if (n === 0) return false;
+  return (n - 1) % 2 === 0 ? s.startLight : !s.startLight;
+}
+
+/** The segment on screen at t (-1 = none). */
+export function vibeySegAt(plan: Pick<VibeyPlan, 'segs'>, t: number): number {
+  const segs = plan.segs;
+  let lo = 0;
+  let hi = segs.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    if (segs[m].start <= t + 1e-9) {
+      found = m;
+      lo = m + 1;
+    } else hi = m - 1;
+  }
+  if (found < 0) return -1;
+  return t < segs[found].until ? found : -1;
+}
+
+/** Index of the word on screen in a one-word-at-a-time segment (big / script / single), -1 = none yet. */
+export function vibeyWordAt(seg: VibeySeg, t: number): number {
+  let k = -1;
+  for (let i = 0; i < seg.words.length; i++) if (seg.words[i].start <= t + 1e-9) k = i;
+  return k;
+}
+
+/** Letters of a typing word shown at t: one every 1 / cps s, all of them by 70 % of the word. */
+export function vibeyTypedLetters(word: Pick<VibeyWord, 'text' | 'start' | 'end'>, t: number, cps: number): number {
+  const n = Array.from(word.text).length;
+  if (t < word.start) return 0;
+  const per = Math.min(1 / Math.max(1, cps), (Math.max(0.05, word.end - word.start) * 0.7) / Math.max(1, n));
+  return Math.min(n, 1 + Math.floor((t - word.start) / per + 1e-6));
+}
+
+/** Continuous typed fraction of a word (0..1) at t, for smooth re-centring while it types. */
+export function vibeyTypedFraction(word: Pick<VibeyWord, 'text' | 'start' | 'end'>, t: number, cps: number): number {
+  const n = Array.from(word.text).length;
+  if (t < word.start) return 0;
+  const per = Math.min(1 / Math.max(1, cps), (Math.max(0.05, word.end - word.start) * 0.7) / Math.max(1, n));
+  return clamp01((t - word.start) / (per * n) + 1 / Math.max(1, n));
+}
+
+// ---- layout (pure, with measured widths) -------------------------------------------------------------------
+
+/** Font metrics of the bundled faces (fractions of the em, read from the font files). */
+export const VIBEY_FONT = {
+  big: { family: '"OPB Bebas Neue", "Bebas Neue", Impact, sans-serif', weight: 400, cap: 0.7 },
+  line: { family: '"Onest", "Cadence Arial", Arial, sans-serif', weight: 800, asc: 0.708, desc: 0.243, tracking: -0.025 },
+  italic: { family: '"VibeyV1 Italic", "Cadence Arial", Arial, sans-serif', weight: 700, asc: 0.725, desc: 0.208, tracking: -0.045, stroke: 0.035 },
+  stack: { family: '"League Gothic", "Oswald", Impact, sans-serif', weight: 400, asc: 0.735, desc: 0.195, squeeze: 0.92 },
+  single: { family: '"League Gothic", "Oswald", Impact, sans-serif', weight: 400, asc: 0.735, squeeze: 0.88 },
+  fade: { family: '"VibeyV1 Fade", Georgia, serif', weight: 700, asc: 0.75, desc: 0.239, tracking: 0.035, wordGap: 0.2 },
+  script: { asc: 0.621 },
+} as const;
+
+/** Script face for the setting. */
+export function vibeyScriptFamily(f: VibeyScriptFont): string {
+  if (typeof f === 'string' && f.startsWith('custom:')) return `"${f.slice(7).replace(/"/g, '')}", "Thunder Script", cursive`;
+  if (f === 'allison') return '"Allison", "Thunder Script", cursive';
+  if (f === 'sacramento') return '"Thunder1 Hand", "Thunder Script", cursive';
+  return '"Thunder Script", "Italianno", cursive';
+}
+
+/**
+ * Big word fit: cap height (px) and horizontal squeeze. Starts at bigSize % of H (scaled by `scale`)
+ * and squeeze bigWidth %; a word too wide for 94 % of the frame is squeezed down to 85 % of that,
+ * then shrunk. `natW` = the word's width at 1 px cap and no squeeze.
+ */
+export function vibeyBigFit(natW: number, W: number, H: number, s: Pick<VibeyV1Settings, 'bigSize' | 'bigWidth'>, scale = 1): { cap: number; sx: number } {
+  let cap = (H * s.bigSize * scale) / 100;
+  let sx = s.bigWidth / 100;
+  const maxW = W * 0.94;
+  const w = natW * cap * sx;
+  if (w > maxW) {
+    const sxMin = sx * 0.85;
+    sx = Math.max(sxMin, (maxW / (natW * cap)));
+    if (natW * cap * sx > maxW) cap = maxW / (natW * sx);
+  }
+  return { cap, sx };
+}
+
+/**
+ * Wraps word widths into at most `maxRows` rows no wider than maxW: the fewest rows that fit, then
+ * the most even split (least squared deviation from the mean row), never ending a row (but the last)
+ * on a one-letter word ("all this / a - up in / my jeans", not "all this a / - up in").
+ * `short[i]` marks those words. null = it does not fit. `strict`: a row ending on a short word is
+ * never allowed (null instead); otherwise it is only the last resort.
+ */
+export function vibeyWrapRows(widths: number[], space: number, maxW: number, maxRows: number, short: boolean[] = [], strict = false): number[][] | null {
+  const n = widths.length;
+  if (!n) return [];
+  if (widths.some((w) => w > maxW + 1e-6)) return null;
+  const rowW = (a: number, b: number) => {
+    let w = 0;
+    for (let i = a; i < b; i++) w += widths[i] + (i > a ? space : 0);
+    return w;
+  };
+  const total = rowW(0, n);
+  for (let rows = Math.max(1, Math.ceil(total / maxW - 1e-9)); rows <= Math.min(maxRows, n); rows++) {
+    const mean = total / rows;
+    // best[k][i]: cost of putting words 0..i-1 into k rows
+    const best: number[][] = Array.from({ length: rows + 1 }, () => new Array(n + 1).fill(Infinity));
+    const from: number[][] = Array.from({ length: rows + 1 }, () => new Array(n + 1).fill(-1));
+    best[0][0] = 0;
+    for (let k = 1; k <= rows; k++) {
+      for (let i = 1; i <= n; i++) {
+        for (let a = k - 1; a < i; a++) {
+          if (!Number.isFinite(best[k - 1][a])) continue;
+          const w = rowW(a, i);
+          if (w > maxW + 1e-6) continue;
+          const isWidow = i < n && Boolean(short[i - 1]);
+          if (strict && isWidow) continue;
+          const widow = isWidow ? 1e9 : 0;
+          const c = best[k - 1][a] + (w - mean) * (w - mean) + widow;
+          if (c < best[k][i]) {
+            best[k][i] = c;
+            from[k][i] = a;
+          }
+        }
+      }
+    }
+    if (!Number.isFinite(best[rows][n])) continue;
+    const out: number[][] = [];
+    let i = n;
+    for (let k = rows; k > 0; k--) {
+      const a = from[k][i];
+      out.unshift(Array.from({ length: i - a }, (_, x) => a + x));
+      i = a;
+    }
+    return out;
+  }
+  return null;
+}
+
+/** A one-letter word ("a", "i"): a fade row never ends on one. */
+export function vibeyIsShortWord(text: string): boolean {
+  return Array.from(text.replace(/[^\p{L}\p{N}]/gu, '')).length === 1 && /\p{L}/u.test(text);
+}
+
+/**
+ * Lays out a fade block: word widths and the space in em (measured at 1 px = 1 em), the frame width,
+ * the starting em in px and the most rows. Shrinks 8 % a step until the rows fit the wrap width
+ * (min(0.86 W, 4.8 em), the reference wraps at ~4.6 em). A layout with no row ending on a one-letter
+ * word wins when it costs at most 3 more steps than the first that fits at all, so a narrow (9:16)
+ * frame shrinks a little rather than ending a row on "a" ("all this / a - up in / my jeans").
+ */
+export function vibeyFadeLayout(wEm: number[], spaceEm: number, W: number, em0: number, maxRows: number, short: boolean[] = [], minEm = 0): { em: number; rows: number[][] } {
+  const fit = (strict: boolean) => {
+    let em = em0;
+    for (let tries = 0; tries < 24; tries++) {
+      const rows = vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, Math.min(0.86 * W, 4.8 * em), maxRows, short, strict);
+      if (rows) return { em, rows };
+      em *= 0.92;
+      if (em < minEm) break;
+    }
+    return null;
+  };
+  const soft = fit(false);
+  if (!soft) {
+    // A long line never fits the reference's narrow block (its width is 4.8 em, so shrinking alone can
+    // never make it fit; this used to end at 13 % of the size, unreadable). Keep the block's width
+    // fixed, shrink only down to the readable minimum, then use more rows.
+    const boxW = Math.min(0.86 * W, 4.8 * em0);
+    const floor = Math.max(minEm, em0 * 0.5);
+    for (let rows = maxRows; rows <= Math.max(maxRows, 6); rows++) {
+      let em = em0;
+      while (em >= floor - 1e-9) {
+        const r = vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, boxW, rows, short, false) ?? vibeyWrapRows(wEm.map((w) => w * em), spaceEm * em, 0.9 * W, rows, short, false);
+        if (r) return { em, rows: r };
+        em *= 0.94;
+      }
+    }
+    // a single word wider than the frame at the minimum: one word per row at the size that fits
+    const widest = Math.max(...wEm, 1e-3);
+    return { em: Math.max(minEm, Math.min(em0, (0.9 * W) / widest)), rows: wEm.map((_, i) => [i]) };
+  }
+  if (!short.some(Boolean)) return soft;
+  const strict = fit(true);
+  return strict && strict.em >= soft.em * Math.pow(0.92, 3) - 1e-9 ? strict : soft;
+}
+
+/**
+ * The size unit of the lyric faces: the short side (the reference is 4:3), except in a portrait frame,
+ * where it grows to 3/4 of the height so lines stay readable (they wrap into rows instead).
+ */
+export function vibeyFontPxScale(W: number, H: number): number {
+  return Math.min(H, Math.max(W, H * 0.75));
+}
+
+/**
+ * The smallest a lyric letter may be drawn once it has landed: its cap / ascender height at least
+ * 5 % of the size unit (vibeyFontPxScale: 5 % of the height in 4:3 and 16:9, 3.75 % of the height
+ * = 6.7 % of the width in 9:16). Every effect sizes itself to stay at or above this.
+ */
+export const VIBEY_MIN_TEXT = 0.05;
+export function vibeyMinTextPx(W: number, H: number): number {
+  return VIBEY_MIN_TEXT * vibeyFontPxScale(W, H);
+}
+
+/** Every face vibey v1 draws with (the preview, the library and the export wait for these). */
+export const VIBEY_V1_FONT_LOADS: readonly string[] = [
+  '400 96px "OPB Bebas Neue"',
+  '400 96px "Thunder Script"',
+  '800 48px "Onest"',
+  '600 48px "Onest"',
+  '700 48px "VibeyV1 Italic"',
+  '400 96px "League Gothic"',
+  '700 48px "VibeyV1 Fade"',
+];
+
+/** Font loads for a style's chosen script face (an uploaded one included). */
+export function vibeyV1FontLoads(style: Pick<LyricStyleConfig, 'animationStyle' | 'vibeyV1'> | null | undefined): string[] {
+  if (style?.animationStyle !== 'vibey-v1') return [];
+  const s = vibeyV1Settings(style);
+  const extra = s.scriptFont === 'allison' ? ['400 96px "Allison"'] : s.scriptFont === 'sacramento' ? ['400 96px "Thunder1 Hand"'] : s.scriptFont.startsWith('custom:') ? [`400 96px "${s.scriptFont.slice(7).replace(/"/g, '')}"`] : [];
+  return [...VIBEY_V1_FONT_LOADS, ...extra];
+}
+
+// ---- word entries ------------------------------------------------------------------------------------------
+
+export interface VibeyWordInPose {
+  /** Offset in word heights. */
+  dx: number;
+  dy: number;
+  scale: number;
+  sx: number;
+  sy: number;
+  /** Radians. */
+  rot: number;
+  alpha: number;
+  /** Blur, in word heights. */
+  blur: number;
+  /** Share of the word shown from the left (wipe), 1 = all. */
+  reveal: number;
+  /** Colour-split offset, in word heights (glitch). */
+  split: number;
+}
+
+export const VIBEY_POSE_REST: VibeyWordInPose = { dx: 0, dy: 0, scale: 1, sx: 1, sy: 1, rot: 0, alpha: 1, blur: 0, reveal: 1, split: 0 };
+
+/**
+ * A word's pose `dt` seconds after it lands, for the chosen entry (`sec` long). Pure: the same time
+ * gives the same pose; every entry is exactly at rest from `sec` on, and none moves before the word.
+ * `n` = the word's own index (seeds the flicker and glitch).
+ */
+export function vibeyWordInAt(kind: VibeyWordIn | string, dt: number, sec: number, n = 0): VibeyWordInPose {
+  if (kind === 'cut' || dt >= sec || dt < 0) return VIBEY_POSE_REST;
+  const u = clamp01(dt / Math.max(0.01, sec));
+  const out = (p: Partial<VibeyWordInPose>): VibeyWordInPose => ({ ...VIBEY_POSE_REST, ...p });
+  const eo = 1 - Math.pow(1 - u, 3);
+  switch (kind) {
+    case 'fadeUp':
+      return out({ dy: 0.25 * (1 - eo), alpha: smoothstep(u * 1.3) });
+    case 'pop': {
+      const k = 2.2;
+      const v = u - 1;
+      return out({ scale: Math.max(0, 1 + (k + 1) * v * v * v + k * v * v), alpha: smoothstep(u * 5) });
+    }
+    case 'blur':
+      return out({ blur: 0.12 * (1 - eo), alpha: 0.6 * eo + 0.4 * smoothstep(u * 2), scale: 1.06 - 0.06 * eo });
+    case 'zoomFar':
+      return out({ scale: 0.15 + 0.85 * eo, alpha: smoothstep(u * 3) });
+    case 'drop': {
+      // ball bounce down into place (three hops)
+      const n2 = 7.5625;
+      const d = 2.75;
+      let b: number;
+      if (u < 1 / d) b = n2 * u * u;
+      else if (u < 2 / d) b = n2 * (u - 1.5 / d) * (u - 1.5 / d) + 0.75;
+      else if (u < 2.5 / d) b = n2 * (u - 2.25 / d) * (u - 2.25 / d) + 0.9375;
+      else b = n2 * (u - 2.625 / d) * (u - 2.625 / d) + 0.984375;
+      return out({ dy: -1.2 * (1 - b) });
+    }
+    case 'rise':
+      return out({ dy: 1.1 * (1 - eo), reveal: 1, alpha: smoothstep(u * 2.5) });
+    case 'spin':
+      return out({ rot: -Math.PI * 0.9 * (1 - eo), scale: 0.3 + 0.7 * eo, alpha: smoothstep(u * 3) });
+    case 'slideL':
+      return out({ dx: -2.2 * (1 - eo), alpha: smoothstep(u * 3) });
+    case 'slideR':
+      return out({ dx: 2.2 * (1 - eo), alpha: smoothstep(u * 3) });
+    case 'stretch': {
+      // tall and thin, squashes past rest, settles
+      const w = Math.exp(-5 * u) * Math.cos(u * 3 * Math.PI) * (1 - u);
+      const sy = 1 + 0.55 * w;
+      return out({ sy, sx: 1 / Math.max(0.4, sy) });
+    }
+    case 'elastic': {
+      const c = (2 * Math.PI) / 3;
+      const e = Math.pow(2, -10 * u) * Math.sin((u * 10 - 0.75) * c) + 1 - Math.pow(2, -10) * Math.sin(9.25 * c) * u;
+      return out({ scale: Math.max(0, e) });
+    }
+    case 'flicker': {
+      const f = Math.floor(dt * 30 + 1e-6);
+      const on = vibeyHash(n + 1, 97, f) < 0.25 + 0.75 * u;
+      return out({ alpha: on ? 1 : 0.12 });
+    }
+    case 'glitch': {
+      const f = Math.floor(dt * 30 + 1e-6);
+      const a = (1 - u) * 0.12;
+      return out({ dx: (vibeyHash(n + 1, 101, f) - 0.5) * a, split: a * (0.5 + vibeyHash(n + 1, 103, f)), sx: 1 + (vibeyHash(n + 1, 107, f) - 0.5) * a });
+    }
+    case 'wipe':
+      return out({ reveal: eo });
+    default:
+      return VIBEY_POSE_REST;
+  }
+}

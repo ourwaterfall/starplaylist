@@ -1,4 +1,5 @@
 import React from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import type { LeftInspectorTab } from '../types/studio';
 
 export const INSPECTOR_TABS: Array<{ id: LeftInspectorTab; label: string }> = [
@@ -23,14 +24,29 @@ export function normalizeInspectorTab(tab: unknown): LeftInspectorTab {
 export function InspectorTabBar({
   activeTab,
   onTabChange,
+  preview,
 }: {
   activeTab: LeftInspectorTab;
   onTabChange: (tab: LeftInspectorTab) => void;
+  /** phones: "Show preview" floats the live video over the settings while you change them */
+  preview?: { on: boolean; onToggle: () => void };
 }) {
   const current = normalizeInspectorTab(activeTab);
   const index = INSPECTOR_TABS.findIndex((t) => t.id === current);
+  // Tell the panel below which way to turn in (CSS: src/styles/motion3d.css): from the right when
+  // moving to a later tab, from the left when going back; not at all on first show.
+  const barRef = React.useRef<HTMLDivElement | null>(null);
+  const prevIndex = React.useRef<number | null>(null);
+  React.useLayoutEffect(() => {
+    const host = barRef.current?.parentElement;
+    if (host && prevIndex.current !== index) {
+      host.dataset.tabDir = prevIndex.current === null ? 'none' : index > prevIndex.current ? 'next' : 'prev';
+    }
+    prevIndex.current = index;
+  }, [index]);
   return (
     <div
+      ref={barRef}
       role="tablist"
       aria-label="Inspector sections"
       className="inspector-tabs h-[60px] px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center shrink-0"
@@ -86,6 +102,19 @@ export function InspectorTabBar({
           );
         })}
       </div>
+      {preview && (
+        <button
+          type="button"
+          className="preview-toggle"
+          aria-pressed={preview.on}
+          data-testid="show-preview"
+          onClick={preview.onToggle}
+          title={preview.on ? 'Hide the floating preview' : 'Watch the video while you change settings'}
+        >
+          {preview.on ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
+          {preview.on ? 'Hide' : 'Preview'}
+        </button>
+      )}
     </div>
   );
 }

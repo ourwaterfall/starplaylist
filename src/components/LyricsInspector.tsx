@@ -84,6 +84,8 @@ import { EvxPanel } from './EvxPanel';
 
 import { Ourplaylist2Panel } from './Ourplaylist2Panel';
 import { Riri3Panel } from './Riri3Panel';
+import { VibeyV1Panel } from './VibeyV1Panel';
+import { RincvzV1Panel } from './RincvzV1Panel';
 import { resetStyleLookPatch } from '../utils/styleEffects';
 // thunderclouds v1: loaded with the style (its renderer is lazy too)
 const Thunder1Panel = React.lazy(() => import('./Thunder1Panel'));
@@ -94,6 +96,8 @@ import { presetDefaults } from '../utils/styleSettings';
 import { formatApproxDuration, loadSyncSettings, powerfulExtraSeconds, REVEAL_LEAD_MAX_MS, saveSyncSettings, syncEffortPatch, SYNC_SETTINGS_EVENT, type SyncSettings } from '../utils/syncSettings';
 import { SyncEffortPicker } from './SyncEffortPicker';
 import { PAdvanced, PSection, Reveal, SettingsHost, ToggleSection, WatermarkTextField } from './styleControls';
+import { RaindropsSection } from './RaindropsSection';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
@@ -248,6 +252,8 @@ const PhotoThumb: React.FC<{ photo?: PreparedPhoto }> = ({ photo }) => {
 interface LyricsInspectorProps {
   activeTab: LeftInspectorTab;
   onTabChange: (tab: LeftInspectorTab) => void;
+  /** phones: the Show preview toggle in the tab bar */
+  previewToggle?: { on: boolean; onToggle: () => void };
   project: LyricProject;
   activeLineId: string | null;
   getCurrentTime: () => number;
@@ -342,6 +348,7 @@ interface LyricsInspectorProps {
 export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   activeTab: rawActiveTab,
   onTabChange,
+  previewToggle,
   project,
   activeLineId,
   getCurrentTime,
@@ -516,7 +523,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isRiri3 = style.animationStyle === 'riri-v3';
   // thunderclouds v1: own panel (look, CD picture, lyrics, case, motion, background, watermark)
   const isThunder1 = style.animationStyle === 'thunderclouds-v1';
-  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isPrimoCd || isOurplaylist2 || isThunder2 || isRiri3 || isThunder1;
+  // vibey v1: own panel (colour combos, effect mix, motion, fonts, sizes, watermark)
+  const isVibeyV1 = style.animationStyle === 'vibey-v1';
+  // rincvz v1: own panel (colours, effect mix, fonts, sizes, texture, watermark)
+  const isRincvzV1 = style.animationStyle === 'rincvz-v1';
+  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isPrimoCd || isOurplaylist2 || isThunder2 || isRiri3 || isThunder1 || isVibeyV1 || isRincvzV1;
   const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
@@ -936,7 +947,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
       className={`w-full lg:w-[368px] xl:w-[396px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col min-h-0 ${className}`}
     >
       {/* Tab bar (lays itself out even without the design-system CSS) */}
-      <InspectorTabBar activeTab={activeTab} onTabChange={onTabChange} />
+      <InspectorTabBar activeTab={activeTab} onTabChange={onTabChange} preview={previewToggle} />
 
       {/* Scrollable panel body */}
       <div className="flex-1 overflow-y-auto studio-scroll min-h-0">
@@ -1727,6 +1738,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </PSection>
             )}
             {isRiri3 && <Riri3Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
+            {isVibeyV1 && <VibeyV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} lyrics={project.lyrics} durationSec={project.durationSec} />}
+            {isRincvzV1 && <RincvzV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isThunder1 && (
               <React.Suspense fallback={<div className="order-[1000] pt-4 text-[11px] text-[var(--text-muted)]">Loading settings…</div>}>
                 <Thunder1Panel
@@ -2762,6 +2775,16 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     />
                     Bounce
                   </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer" title="The symbol flips on every word and every word-finisher step (per- → perfect~ → perfection); symmetric shapes turn half a point so the flip always shows.">
+                    <input
+                      type="checkbox"
+                      checked={style.symbolMirrorOnSteps !== false}
+                      onChange={(e) => onUpdateStyle({ symbolMirrorOnSteps: e.target.checked })}
+                      className="accent-[var(--accent)] w-3.5 h-3.5 rounded"
+                      aria-label="Mirror symbols on each step"
+                    />
+                    Mirror symbols on each step
+                  </label>
                 </div>
               </div>
 
@@ -2810,8 +2833,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
-            {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && (
+            {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && !isVibeyV1 && !isRincvzV1 && (
             <PSection group="watermark" testId="watermark-section">
+              <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
               <ToggleSection label="Show watermark" hint="Your handle on the video." checked={wmMode !== 'off'} onChange={(v) => onUpdateStyle({ watermarkMode: v ? 'always' : 'off' })} testId="watermark-toggle">
               <div className="space-y-1.5">
                 <label htmlFor="watermark-text-input" className="text-[11px] text-[var(--text-muted)]">
@@ -3165,9 +3189,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </PSection>
             )}
 
-            {((!isRiri && !isFx && !isOwnPanel) || isKenn || isOurplaylist2) && (
+            {((!isRiri && !isFx && !isOwnPanel) || isKenn || isOurplaylist2 || isVibeyV1) && (
             <>
-{/* 6. Fractal Warp (Alight Motion–style distortion; also on kenn v1 for its watery look and ourplaylist v2) */}
+{/* 6. Fractal Warp (Alight Motion–style distortion; also on kenn v1 for its watery look, ourplaylist v2 and vibey v1) */}
             <PSection group="effects" title="Fractal warp" order={80} testId="fractal-warp-section" keywords="distortion water">
               <ToggleSection
                 label="Fractal warp"
@@ -3701,6 +3725,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               </ToggleSection>
             </PSection>
+
+          {/* Raindrops v1 / v2 / v3 (every style): over the finished frame */}
+          <RaindropsSection style={style} onUpdateStyle={onUpdateStyle} />
 
           {/* Advanced: put the whole look back to the reference (keeps your own text, photos, clips, font) */}
           <PSection group="advanced" title="Reset look" order={90} testId="reset-look" keywords="reset effects defaults reference">

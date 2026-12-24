@@ -11,6 +11,7 @@ import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { CdImagePicker } from './CdImagePicker';
 import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 interface Props {
   style: LyricStyleConfig;
@@ -200,6 +201,7 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
 
       {/* ---- Watermark ---- */}
       <PSection group="watermark" testId="primo-watermark" action={<ResetBtn keys={['wmFont', 'wmSize', 'wmOpacity', 'wmColor']} label="Watermark" />}>
+        <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
         <p className={panelHint}>Your handle, handwritten under the CD case.</p>
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="primo watermark text" maxLength={40} onChange={(v) => set({ wmText: v })} />

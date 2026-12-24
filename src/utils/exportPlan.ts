@@ -251,3 +251,32 @@ export function exportProgress(framesDone: number, totalFrames: number, fps: num
   const etaSec = speed > 0 ? remainingSec / speed : null;
   return { pct, mediaSec, speed, etaSec };
 }
+
+// ---------------------------------------------------------------------------------------------
+// Smaller-size fallback: what to try when every encoder failed at the size asked for
+// ---------------------------------------------------------------------------------------------
+
+/** Width / height scaled so the long edge is at most `maxLongEdge`, both even (H.264 needs even sizes). */
+export function scaledDims(width: number, height: number, maxLongEdge: number): { width: number; height: number } {
+  const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+  const long = Math.max(width, height);
+  if (!(long > maxLongEdge)) return { width: even(width), height: even(height) };
+  const k = maxLongEdge / long;
+  return { width: even(width * k), height: even(height * k) };
+}
+
+/**
+ * Smaller sizes to retry the fast (WebCodecs) export at when every encoder failed at the full size
+ * (a phone whose encoder refuses 1080p, or runs out of memory there): 720p, then 480p (long edge
+ * 1280 / 854). Sizes not smaller than the full one are left out.
+ */
+export function smallerExportSizes(width: number, height: number): { width: number; height: number }[] {
+  const out: { width: number; height: number }[] = [];
+  const full = Math.max(width, height);
+  for (const edge of [1280, 854]) {
+    if (full <= edge) continue;
+    const d = scaledDims(width, height, edge);
+    if (!out.some((o) => o.width === d.width && o.height === d.height)) out.push(d);
+  }
+  return out;
+}
