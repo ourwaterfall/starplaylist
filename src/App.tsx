@@ -42,6 +42,7 @@ import type {
   UserPreferences,
 } from './types/studio';
 import { DEFAULT_PREFERENCES, THEMES, createDemoProject } from './data/presets';
+import { signalIntroReady } from './utils/introController';
 import { applyThemeVars, normalizeThemeId } from './theme/accentThemes';
 import {
   clamp,
@@ -955,6 +956,12 @@ export default function App() {
     },
     []
   );
+
+  // the opening intro (index.html) leaves once it has played and the account check has drawn the
+  // real first screen (sign-in or the app), so it never gives way to a half-loaded page
+  useEffect(() => {
+    if (authReady) signalIntroReady();
+  }, [authReady]);
 
   // Firebase Auth listener & cloud hydration (mandatory login)
   useEffect(() => {

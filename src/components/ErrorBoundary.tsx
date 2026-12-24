@@ -1,4 +1,5 @@
 import React from 'react';
+import { signalIntroReady } from '../utils/introController';
 
 interface State {
   hasError: boolean;
@@ -20,6 +21,8 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
 
   componentDidCatch(error: Error) {
     console.error('ErrorBoundary caught:', error);
+    // let the opening intro go so the error screen is seen
+    signalIntroReady();
   }
 
   render() {

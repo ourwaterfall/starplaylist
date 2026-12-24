@@ -8,6 +8,7 @@
     <!-- interface fonts (self-hosted, UI only; video fonts are loaded separately below) -->
     <link rel="preload" href="/fonts/ui/Geist-VF-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/ui/InstrumentSerif-Regular-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/ui/InstrumentSerif-Italic-latin.woff2" as="font" type="font/woff2" crossorigin />
     <title>Cadence — AI Lyrics Video Editor</title>
     <meta name="description" content="AI lyrics video editor that transcribes audio and video, identifies songs, generates precise word-level timing, and exports styled lyric videos and subtitles with cloud auto-save." />
     <meta property="og:title" content="Cadence — AI Lyrics Video Editor" />
@@ -20,21 +21,124 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=JetBrains+Mono:wght@400;500;600&family=Oswald:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Syne:wght@500;600;700;800&display=swap" rel="stylesheet" />
     <style>
       html, body, #root { margin: 0; padding: 0; height: 100%; background: #000; color: #f2f7fc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-      #cadence-boot { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; box-sizing: border-box; text-align: center; background: radial-gradient(90% 55% at 50% -12%, rgba(77,179,255,0.12), transparent 62%), #000; }
-      #cadence-boot-ring { width: 34px; height: 34px; border-radius: 999px; border: 2px solid rgba(124,200,255,0.2); border-top-color: #7cc8ff; animation: cadence-spin 0.9s linear infinite; }
-      #cadence-boot-label { margin: 0; font-size: 13px; color: #a9b7c8; letter-spacing: 0.01em; max-width: 320px; line-height: 1.45; }
-      #cadence-boot-reload { display: none; margin-top: 4px; padding: 10px 20px; border-radius: 999px; border: 0; background: #7cc8ff; color: #02111c; font-size: 13px; font-weight: 600; cursor: pointer; }
-      @keyframes cadence-spin { to { transform: rotate(360deg); } }
+      /* ---- opening intro (#cadence-intro). Painted from the first byte, outside #root so React's first
+         render can't remove it; src/utils/introController.ts times it and takes it away. CSS only,
+         transform/opacity animation (one short colour sweep on 7 letters). --t scales the timeline. */
+      @font-face { font-family: 'Cadence Intro Sans'; src: url('/fonts/ui/Geist-VF-latin.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+      @font-face { font-family: 'Cadence Intro Serif'; src: url('/fonts/ui/InstrumentSerif-Italic-latin.woff2') format('woff2'); font-style: italic; font-display: swap; }
+      #cadence-intro { --t: 1; --exit: 520ms; --ice: #bfe6ff; --sky: #7cc8ff; --electric: #4db3ff; --deep: #1e7fd0; --ink: #f2f7fc;
+        position: fixed; inset: 0; z-index: 2147483000; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        background: #000; color: var(--ink); overflow: hidden; cursor: default; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
+        font-family: 'Cadence Intro Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        transition: opacity var(--exit) cubic-bezier(.4,0,.2,1), visibility 0s linear var(--exit); }
+      #cadence-intro[data-mode="short"] { --t: .5; --exit: 380ms; }
+      #cadence-intro[data-mode="reduced"] { --exit: 300ms; }
+      #cadence-intro[data-mode="off"] { --exit: 160ms; }
+      #cadence-intro *, #cadence-intro *::before, #cadence-intro *::after { box-sizing: border-box; }
+      #cadence-intro:not(.is-playing) *, #cadence-intro:not(.is-playing) *::before { animation-play-state: paused !important; }
+      #cadence-intro.is-leaving { opacity: 0; visibility: hidden; }
+      #cadence-intro.is-leaving .ci-stage { transform: translateY(-10px) scale(1.04); transition: transform var(--exit) cubic-bezier(.4,0,.2,1); }
+      .ci-glow { position: absolute; left: 50%; top: 42%; width: 140vmax; height: 140vmax; margin: -70vmax 0 0 -70vmax; pointer-events: none;
+        background: radial-gradient(closest-side, rgba(77,179,255,.20), rgba(30,127,208,.07) 38%, transparent 66%);
+        animation: ci-glow calc(1.1s * var(--t)) cubic-bezier(.2,.7,.2,1) both, ci-breathe 3.2s ease-in-out calc(1.1s * var(--t)) infinite alternate; }
+      .ci-stage { position: relative; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 24px; text-align: center; will-change: transform; }
+      .ci-star { width: 92px; height: 92px; overflow: visible; filter: drop-shadow(0 0 18px rgba(77,179,255,.55));
+        animation: ci-star-in calc(.9s * var(--t)) cubic-bezier(.16,1.2,.3,1) both, ci-star-idle 6s ease-in-out calc(.9s * var(--t)) infinite; }
+      .ci-star .ci-ring { transform-origin: 50px 50px; animation: ci-ring calc(1.2s * var(--t)) cubic-bezier(.2,.7,.2,1) calc(.15s * var(--t)) both; }
+      .ci-wave { display: flex; align-items: center; gap: 4px; height: 46px; margin-top: 2px; }
+      .ci-wave i { display: block; width: 4px; height: 46px; border-radius: 4px; transform-origin: 50% 50%;
+        background: linear-gradient(180deg, var(--ice), var(--electric) 55%, var(--deep));
+        animation: ci-bar-in calc(.55s * var(--t)) cubic-bezier(.2,.9,.3,1.2) calc((.25s + var(--i) * 28ms) * var(--t)) both,
+                   ci-bar-idle calc(1.15s + var(--i) * 13ms) ease-in-out calc((.8s + var(--i) * 28ms) * var(--t)) infinite alternate; }
+      .ci-word { margin: 2px 0 0; font-weight: 640; font-size: 50px; line-height: 1; letter-spacing: -0.035em; white-space: nowrap; }
+      .ci-word span { display: inline-block; color: var(--ink);
+        animation: ci-letter calc(.6s * var(--t)) cubic-bezier(.2,.8,.2,1) calc((.55s + var(--i) * 70ms) * var(--t)) both,
+                   ci-lit calc(.5s * var(--t)) ease-out calc((1.3s + var(--i) * 95ms) * var(--t)) both; }
+      .ci-tag { margin: 0; font-family: 'Cadence Intro Serif', Georgia, serif; font-style: italic; font-size: 21px; color: #a9b7c8; letter-spacing: .005em;
+        animation: ci-rise calc(.7s * var(--t)) cubic-bezier(.2,.8,.2,1) calc(1.65s * var(--t)) both; }
+      .ci-tag em { color: var(--sky); }
+      .ci-bar { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 64px); width: 132px; height: 2px; margin-left: -66px; border-radius: 2px; background: rgba(124,200,255,.14); overflow: hidden;
+        animation: ci-fade calc(.4s * var(--t)) ease-out calc(.3s * var(--t)) both; }
+      .ci-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--deep), var(--sky), var(--ice)); transform-origin: 0 50%;
+        animation: ci-progress calc(2.6s * var(--t)) cubic-bezier(.45,.05,.3,1) both; }
+      .ci-skip { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 28px); margin: 0; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #6f8197; text-align: center;
+        animation: ci-skip .5s ease-out calc(.8s * var(--t)) both; }
+      #cadence-intro.is-skipped .ci-skip { opacity: 0 !important; transition: opacity .2s; }
+      #cadence-boot-label { position: absolute; left: 24px; right: 24px; bottom: calc(env(safe-area-inset-bottom, 0px) + 92px); margin: 0 auto; font-size: 13px; color: #a9b7c8; max-width: 320px; line-height: 1.45; text-align: center; }
+      #cadence-boot-label:empty { display: none; }
+      #cadence-boot-reload { display: none; position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 140px); transform: translateX(-50%); padding: 10px 20px; border-radius: 999px; border: 0; background: #7cc8ff; color: #02111c; font-size: 13px; font-weight: 600; cursor: pointer; }
+      /* reduced motion: nothing moves; the mark fades in */
+      #cadence-intro[data-mode="reduced"] .ci-stage *, #cadence-intro[data-mode="reduced"] .ci-glow, #cadence-intro[data-mode="reduced"] .ci-bar,
+      #cadence-intro[data-mode="reduced"] .ci-bar i, #cadence-intro[data-mode="reduced"] .ci-skip { animation: none !important; }
+      #cadence-intro[data-mode="reduced"] .ci-bar i { transform: scaleX(1); }
+      #cadence-intro[data-mode="reduced"] .ci-skip { opacity: .45; }
+      #cadence-intro[data-mode="reduced"] .ci-stage { animation: ci-fade .4s ease-out both; }
+      #cadence-intro[data-mode="reduced"].is-leaving .ci-stage { transform: none; }
+      /* intro off: a still, dark loading screen until the app is ready */
+      #cadence-intro[data-mode="off"] .ci-stage *, #cadence-intro[data-mode="off"] .ci-glow { animation: none !important; }
+      #cadence-intro[data-mode="off"] .ci-wave, #cadence-intro[data-mode="off"] .ci-tag, #cadence-intro[data-mode="off"] .ci-bar, #cadence-intro[data-mode="off"] .ci-skip { display: none; }
+      #cadence-intro[data-mode="off"] .ci-stage { opacity: .55; }
+      @keyframes ci-glow { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
+      @keyframes ci-breathe { from { transform: scale(1); } to { transform: scale(1.08); } }
+      @keyframes ci-star-in { from { opacity: 0; transform: scale(.35) rotate(-80deg); } 70% { opacity: 1; } to { opacity: 1; transform: scale(1) rotate(0deg); } }
+      @keyframes ci-star-idle { 0%, 100% { transform: rotate(0deg) scale(1); } 50% { transform: rotate(8deg) scale(1.04); } }
+      @keyframes ci-ring { from { opacity: .9; transform: scale(.3); } to { opacity: 0; transform: scale(1.9); } }
+      @keyframes ci-bar-in { from { opacity: 0; transform: scaleY(.04); } to { opacity: 1; transform: scaleY(var(--h)); } }
+      @keyframes ci-bar-idle { from { transform: scaleY(var(--h)); } to { transform: scaleY(calc(var(--h) * .42 + .08)); } }
+      @keyframes ci-letter { from { opacity: 0; transform: translateY(16px) scale(.96); } to { opacity: 1; transform: none; } }
+      @keyframes ci-lit { from { color: var(--ink); text-shadow: none; } 40% { color: var(--ice); text-shadow: 0 0 22px rgba(124,200,255,.9); } to { color: var(--ink); text-shadow: 0 0 14px rgba(77,179,255,.35); } }
+      @keyframes ci-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+      @keyframes ci-fade { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes ci-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+      @keyframes ci-skip { from { opacity: 0; } to { opacity: .55; } }
+      @media (max-width: 360px) { .ci-word { font-size: 44px; } .ci-star { width: 80px; height: 80px; } }
     </style>
   </head>
   <body>
-    <div id="root">
-      <div id="cadence-boot" role="status" aria-live="polite">
-        <div id="cadence-boot-ring" aria-hidden="true"></div>
-        <p id="cadence-boot-label">Loading Cadence…</p>
-        <button id="cadence-boot-reload" type="button" onclick="try{fetch(location.href,{cache:'reload',credentials:'same-origin'}).finally(function(){location.reload()})}catch(e){location.reload()}">Reload</button>
+    <div id="cadence-intro" role="status" aria-live="polite" aria-label="Loading Cadence">
+      <div class="ci-glow" aria-hidden="true"></div>
+      <div class="ci-stage" aria-hidden="true">
+        <svg class="ci-star" viewBox="0 0 100 100">
+          <defs>
+            <linearGradient id="ci-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8f6ff" /><stop offset=".45" stop-color="#7cc8ff" /><stop offset="1" stop-color="#1e7fd0" /></linearGradient>
+          </defs>
+          <circle class="ci-ring" cx="50" cy="50" r="30" fill="none" stroke="#7cc8ff" stroke-width="1.5" />
+          <path d="M50 4 C53 36 64 47 96 50 C64 53 53 64 50 96 C47 64 36 53 4 50 C36 47 47 36 50 4 Z" fill="url(#ci-g)" />
+          <circle cx="50" cy="50" r="4.5" fill="#ffffff" opacity=".9" />
+        </svg>
+        <div class="ci-wave"><i style="--i:0;--h:0.31"></i><i style="--i:1;--h:0.31"></i><i style="--i:2;--h:0.31"></i><i style="--i:3;--h:0.43"></i><i style="--i:4;--h:0.53"></i><i style="--i:5;--h:0.46"></i><i style="--i:6;--h:0.5"></i><i style="--i:7;--h:0.77"></i><i style="--i:8;--h:0.8"></i><i style="--i:9;--h:0.6"></i><i style="--i:10;--h:0.74"></i><i style="--i:11;--h:1.0"></i><i style="--i:12;--h:0.8"></i><i style="--i:13;--h:0.58"></i><i style="--i:14;--h:0.76"></i><i style="--i:15;--h:0.79"></i><i style="--i:16;--h:0.53"></i><i style="--i:17;--h:0.44"></i><i style="--i:18;--h:0.51"></i><i style="--i:19;--h:0.44"></i><i style="--i:20;--h:0.32"></i><i style="--i:21;--h:0.3"></i><i style="--i:22;--h:0.31"></i></div>
+        <h1 class="ci-word"><span style="--i:0">C</span><span style="--i:1">a</span><span style="--i:2">d</span><span style="--i:3">e</span><span style="--i:4">n</span><span style="--i:5">c</span><span style="--i:6">e</span></h1>
+        <p class="ci-tag">Lyrics, <em>in motion.</em></p>
       </div>
+      <div class="ci-bar" aria-hidden="true"><i></i></div>
+      <p class="ci-skip" aria-hidden="true">Tap to skip</p>
+      <p id="cadence-boot-label"></p>
+      <button id="cadence-boot-reload" type="button" onclick="try{fetch(location.href,{cache:'reload',credentials:'same-origin'}).finally(function(){location.reload()})}catch(e){location.reload()}">Reload</button>
     </div>
+    <script>
+      /* start the intro before any app code loads: mode from the saved setting + reduced motion, and its
+         clock from the first moment the page is visible (a hidden preview frame doesn't use it up). */
+      (function () {
+        var el = document.getElementById('cadence-intro');
+        if (!el) return;
+        if (/[?&]harness=/.test(location.search)) { el.parentNode.removeChild(el); return; }
+        var setting = 'full';
+        try { var v = localStorage.getItem('cadence:intro'); if (v === 'short' || v === 'off') setting = v; } catch (e) {}
+        var reduced = false;
+        try { reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+        var mode = setting === 'off' ? 'off' : reduced ? 'reduced' : setting;
+        var state = (window.__cadenceIntro = { setting: setting, mode: mode, startedAt: null });
+        el.setAttribute('data-mode', mode);
+        function start() {
+          if (state.startedAt != null || document.visibilityState === 'hidden') return;
+          state.startedAt = performance.now();
+          el.classList.add('is-playing');
+        }
+        start();
+        document.addEventListener('visibilitychange', start);
+      })();
+    </script>
+    <div id="root"></div>
     <script>
       (function () {
         function showBootError(msg, stopSpinner) {
