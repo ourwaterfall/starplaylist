@@ -7,6 +7,25 @@ import { dropHallucinatedWords, isHallucinationText } from './whisperHallucinati
 
 export const LOCAL_WHISPER_MODEL = 'onnx-community/whisper-base_timestamped';
 
+/** The Whisper size the user picked in the AI tab's model list (2026-12-24); base by default. */
+const WHISPER_PREF_KEY = 'starplaylist.localWhisperModel';
+export function getLocalWhisperModel(): string {
+  try {
+    const v = globalThis.localStorage?.getItem(WHISPER_PREF_KEY);
+    if (v && /^onnx-community\/whisper-[\w.-]+_timestamped$/.test(v)) return v;
+  } catch {
+    /* storage blocked */
+  }
+  return LOCAL_WHISPER_MODEL;
+}
+export function setLocalWhisperModel(id: string): void {
+  try {
+    globalThis.localStorage?.setItem(WHISPER_PREF_KEY, id);
+  } catch {
+    /* storage blocked */
+  }
+}
+
 /** Word chunks from transformers.js → the app's common transcript. Pure (tested). */
 export function chunksToTranscript(chunks: ReadonlyArray<{ text: string; timestamp: [number, number | null] }>, offsetSec = 0, text = ''): ModelTranscript {
   const words = [] as ModelTranscript['words'];
@@ -100,7 +119,7 @@ export function transcribeLocally(params: {
       w.addEventListener('message', onMsg);
       params.signal?.addEventListener('abort', onAbort, { once: true });
       const lang = (params.language || '').trim().slice(0, 2).toLowerCase();
-      w.postMessage({ id, audio, language: /^[a-z]{2}$/.test(lang) ? lang : undefined, model: LOCAL_WHISPER_MODEL }, [audio.buffer]);
+      w.postMessage({ id, audio, language: /^[a-z]{2}$/.test(lang) ? lang : undefined, model: getLocalWhisperModel() }, [audio.buffer]);
     });
     const t = chunksToTranscript(res.chunks, 0, res.text);
     if (!t.words.length) throw new Error('On-device Whisper heard no sung words.');

@@ -345,6 +345,8 @@ interface LyricsInspectorProps {
   onUseCommunityPreset?: (preset: CommunityPreset) => void;
   onCopyCommunityPreset?: (preset: CommunityPreset) => Promise<boolean> | boolean;
   onRemoveCommunityPreset?: (communityId: string) => Promise<void> | void;
+  /** The AI tab's content (lazy-loaded on-device agent, built by App). */
+  aiPanel?: React.ReactNode;
   /** Extra classes for the panel root (phone layout lets the page scroll instead of the panel). */
   className?: string;
 }
@@ -424,6 +426,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onUseCommunityPreset,
   onCopyCommunityPreset,
   onRemoveCommunityPreset,
+  aiPanel = null,
   className = '',
 }) => {
   // an unknown tab value (old saved state) opens Lyrics instead of an empty panel
@@ -962,7 +965,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
       {/* Scrollable panel body */}
       <div className="flex-1 overflow-y-auto studio-scroll min-h-0">
         <PanelErrorBoundary
-          label={activeTab === 'style' ? 'Style settings' : activeTab === 'track' ? 'Track settings' : 'Lyrics editor'}
+          label={activeTab === 'style' ? 'Style settings' : activeTab === 'track' ? 'Track settings' : activeTab === 'ai' ? 'AI' : 'Lyrics editor'}
           resetKey={`${activeTab}:${project.id}:${style?.animationStyle ?? ''}`}
         >
         {activeTab === 'lyrics' && (
@@ -4054,6 +4057,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             </div>
           </div>
         )}
+        {activeTab === 'ai' && <div data-testid="ai-tab-body">{aiPanel ?? <p className="p-4 text-xs text-[var(--text-muted)]">The AI helper is not available here.</p>}</div>}
         </PanelErrorBoundary>
       </div>
     </aside>
