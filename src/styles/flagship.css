@@ -1,21 +1,127 @@
 /* =============================================================================================
-   Black Ice · flagship layer (interface only)
+   Black Ice · Flagship 3D Spatial Glass Layer (interface only)
    ---------------------------------------------------------------------------------------------
-   Loaded last (src/main.tsx, after index.css and motion3d.css). It refines the chrome: glass
-   switches, the brand mark, buttons with real depth, the nav / tab pucks, cards, sliders, panel
-   sections and the entrance choreography. Nothing here is read by the lyric-video renderer.
-   Every animation here stops with prefers-reduced-motion (bottom of the file).
-   One light direction everywhere: the key light is upper left, so every sheen sweeps the same
-   "/" diagonal (about 22 deg off vertical, like the TikTok stamp's glint).
+   Loaded after index.css and motion3d.css. Elevates every surface across the entire workspace
+   with sculpted obsidian glass, cursor-tracked specular rims, 3D elevation depth, volumetric
+   stage lighting, tactile hardware transport, and fluid spring motion. Never read by video
+   renderers. Every animation stops under prefers-reduced-motion.
    ============================================================================================= */
 
 :root {
   --sheen-angle: 112deg;
   --glass-hi: rgba(255, 255, 255, 0.14);
-  --glass-lo: rgba(0, 0, 0, 0.35);
-  --depth-1: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 1px 2px rgba(0, 0, 0, 0.5), 0 6px 18px -10px rgba(0, 0, 0, 0.8);
-  --depth-2: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 2px 4px rgba(0, 0, 0, 0.45), 0 18px 40px -18px rgba(0, 0, 0, 0.9);
-  --ice-glow: 0 0 0 1px color-mix(in srgb, var(--accent-hover) 30%, transparent), 0 8px 28px -10px color-mix(in srgb, var(--accent) 75%, transparent);
+  --glass-lo: rgba(0, 0, 0, 0.42);
+  --depth-1: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 1px 2px rgba(0, 0, 0, 0.55), 0 8px 22px -12px rgba(0, 0, 0, 0.85);
+  --depth-2: 0 1px 0 rgba(255, 255, 255, 0.10) inset, 0 2px 4px rgba(0, 0, 0, 0.5), 0 22px 48px -20px rgba(0, 0, 0, 0.94);
+  --depth-3: 0 1px 0 rgba(255, 255, 255, 0.13) inset, 0 4px 10px rgba(0, 0, 0, 0.55), 0 32px 68px -24px rgba(0, 0, 0, 0.98);
+  --ice-glow: 0 0 0 1px color-mix(in srgb, var(--accent-hover) 34%, transparent), 0 12px 34px -12px color-mix(in srgb, var(--accent) 78%, transparent);
+}
+
+/* ---------- Volumetric Obsidian Aurora (AmbientField complement) ----------------------------- */
+.ambient-aurora {
+  position: absolute;
+  inset: -18%;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.ambient-aurora--a {
+  background:
+    radial-gradient(52% 42% at 22% 16%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 68%),
+    radial-gradient(46% 38% at 82% 24%, color-mix(in srgb, var(--accent-hover) 12%, transparent), transparent 72%);
+  animation: aurora-drift-a 18s ease-in-out infinite alternate;
+}
+.ambient-aurora--b {
+  background:
+    radial-gradient(55% 44% at 68% 82%, color-mix(in srgb, var(--accent-deep) 22%, transparent), transparent 70%),
+    radial-gradient(38% 32% at 18% 76%, color-mix(in srgb, var(--accent-strong) 12%, transparent), transparent 68%);
+  animation: aurora-drift-b 24s ease-in-out infinite alternate;
+}
+.ambient-field[data-dim="true"] .ambient-aurora {
+  opacity: 0.42;
+}
+@keyframes aurora-drift-a {
+  from { transform: translate3d(-2%, -1%, 0) scale(1); }
+  to { transform: translate3d(3%, 2%, 0) scale(1.06); }
+}
+@keyframes aurora-drift-b {
+  from { transform: translate3d(2%, 1%, 0) scale(1.04); }
+  to { transform: translate3d(-3%, -2%, 0) scale(0.98); }
+}
+
+/* ---------- Topbar & Studio Sub-Toolbar: Frosted Obsidian Glass ------------------------------ */
+.app-topbar {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-surface) 88%, #000 12%),
+    color-mix(in srgb, var(--bg-canvas) 78%, transparent)
+  ) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: blur(22px) saturate(145%);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent-hover) 14%, var(--border-subtle)) !important;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 14px 36px -22px rgba(0, 0, 0, 0.92);
+}
+.app-topbar::after {
+  content: '';
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent-hover) 42%, transparent) 50%, transparent);
+  opacity: 0.7;
+}
+.studio-toolbar {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-surface) 76%, transparent),
+    color-mix(in srgb, var(--bg-canvas) 68%, transparent)
+  );
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  backdrop-filter: blur(16px) saturate(135%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* ---------- Studio Preview Stage: 3D Architectural Light Plinth (never touches canvas) ------- */
+.stage-bg {
+  position: relative;
+  background:
+    radial-gradient(85% 65% at 50% 44%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 68%),
+    radial-gradient(50% 34% at 50% 94%, color-mix(in srgb, var(--accent-deep) 20%, transparent), transparent 72%),
+    var(--bg-canvas);
+}
+.stage-bg::before {
+  content: '';
+  position: absolute;
+  inset: auto 8% 4.5rem 8%;
+  height: 92px;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--accent-hover) 10%, transparent) 0 1px, transparent 1px 42px),
+    repeating-linear-gradient(0deg, color-mix(in srgb, var(--accent-hover) 10%, transparent) 0 1px, transparent 1px 22px);
+  -webkit-mask-image: radial-gradient(62% 76% at 50% 65%, #000 10%, transparent 78%);
+  mask-image: radial-gradient(62% 76% at 50% 65%, #000 10%, transparent 78%);
+  transform: perspective(460px) rotateX(68deg);
+  transform-origin: center bottom;
+  opacity: 0.45;
+  z-index: 0;
+}
+.stage-bg > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Transport deck: floating obsidian console */
+.transport {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-surface-raised) 82%, transparent),
+    color-mix(in srgb, var(--bg-surface) 92%, #000 8%)
+  ) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  border-top: 1px solid color-mix(in srgb, var(--accent-hover) 16%, var(--border-subtle)) !important;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 -16px 38px -24px rgba(0, 0, 0, 0.95);
 }
 
 /* ---------- Glass switch (SwitchRow / ToggleSection) ----------------------------------------- */
@@ -29,9 +135,9 @@
   height: var(--h);
   border-radius: 999px;
   background:
-    linear-gradient(180deg, rgba(0, 0, 0, 0.45), rgba(255, 255, 255, 0.03)),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.48), rgba(255, 255, 255, 0.03)),
     color-mix(in srgb, var(--text-primary) 7%, var(--bg-input));
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7), inset 0 0 0 1px var(--border-strong), 0 1px 0 rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.72), inset 0 0 0 1px var(--border-strong), 0 1px 0 rgba(255, 255, 255, 0.05);
   transition: box-shadow 260ms var(--ease-out);
   isolation: isolate;
 }
@@ -45,14 +151,14 @@
   inset: 0;
   border-radius: inherit;
   background:
-    linear-gradient(var(--sheen-angle), transparent 30%, rgba(255, 255, 255, 0.55) 48%, transparent 62%) -120% 0 / 220% 100% no-repeat,
-    radial-gradient(120% 140% at 25% 0%, rgba(255, 255, 255, 0.45), transparent 55%),
+    linear-gradient(var(--sheen-angle), transparent 30%, rgba(255, 255, 255, 0.58) 48%, transparent 62%) -120% 0 / 220% 100% no-repeat,
+    radial-gradient(120% 140% at 25% 0%, rgba(255, 255, 255, 0.48), transparent 55%),
     linear-gradient(90deg, var(--accent-strong), var(--accent) 60%, var(--accent-hover));
   opacity: 0;
   transform: scaleX(0.4);
   transform-origin: left center;
   transition: opacity 220ms var(--ease-out), transform 420ms var(--spring-soft);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 -2px 4px rgba(0, 40, 90, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48), inset 0 -2px 4px rgba(0, 40, 90, 0.35);
 }
 .ui-switch-knob {
   position: absolute;
@@ -67,8 +173,8 @@
   will-change: transform;
 }
 .ui-switch[data-on="true"] {
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 0 0 1px color-mix(in srgb, var(--accent-hover) 55%, transparent),
-    0 0 18px -4px color-mix(in srgb, var(--accent) 85%, transparent);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 0 0 1px color-mix(in srgb, var(--accent-hover) 58%, transparent),
+    0 0 20px -4px color-mix(in srgb, var(--accent) 88%, transparent);
 }
 .ui-switch[data-on="true"] .ui-switch-fill {
   opacity: 1;
@@ -77,9 +183,8 @@
 }
 .ui-switch[data-on="true"] .ui-switch-knob {
   transform: translateX(calc(var(--w) - var(--h)));
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 2px 5px rgba(0, 30, 70, 0.55), 0 0 10px -2px color-mix(in srgb, var(--accent-hover) 90%, transparent);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.92) inset, 0 2px 5px rgba(0, 30, 70, 0.55), 0 0 12px -2px color-mix(in srgb, var(--accent-hover) 92%, transparent);
 }
-/* the knob stretches while pressed, like a drop of glass */
 .ui-switch-row:active .ui-switch-knob {
   width: calc(var(--k) + 6px);
 }
@@ -99,7 +204,7 @@
   to { background-position: 220% 0, 0 0, 0 0; }
 }
 
-/* Native on / off checkboxes get the same glass look (knob + fill drawn as backgrounds) */
+/* Native checkboxes get the same sculpted glass switch look */
 input[type="checkbox"]:not(.native-check):not(.ui-check) {
   width: 44px !important;
   height: 26px !important;
@@ -126,29 +231,28 @@ input[type="checkbox"]:not(.native-check):not(.ui-check):checked {
     0 0 18px -4px color-mix(in srgb, var(--accent) 85%, transparent);
 }
 
-/* ---------- Brand mark: a deeper prism tile, a slow rim of light, the "/" sheen ------------- */
+/* ---------- Brand mark: 3D prism tile with traveling specular rim & magnetic tilt ------------ */
 .ui-brand-mark {
   background:
-    radial-gradient(120% 80% at 28% 0%, rgba(255, 255, 255, 0.6), transparent 52%),
+    radial-gradient(120% 80% at 28% 0%, rgba(255, 255, 255, 0.68), transparent 52%),
     radial-gradient(90% 90% at 80% 110%, color-mix(in srgb, var(--accent-deep) 85%, #000), transparent 70%),
     linear-gradient(150deg, var(--accent-hover) 0%, var(--accent) 42%, var(--accent-strong) 70%, var(--accent-deep) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), inset 0 -3px 6px rgba(0, 25, 60, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    0 10px 26px -10px color-mix(in srgb, var(--accent-strong) 95%, transparent), 0 0 0 1px rgba(0, 0, 0, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78), inset 0 -3px 6px rgba(0, 25, 60, 0.48), inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    0 10px 28px -10px color-mix(in srgb, var(--accent-strong) 95%, transparent), 0 0 0 1px rgba(0, 0, 0, 0.55);
   transform: perspective(240px) rotateX(0deg) rotateY(0deg);
   transition: transform 600ms var(--spring-soft), box-shadow 300ms var(--ease-out);
 }
 .ui-brand-mark::before {
-  /* a thin rim of light that travels round the tile */
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
   padding: 1px;
-  background: conic-gradient(from var(--rim, 0deg), transparent 0 70%, rgba(255, 255, 255, 0.95) 82%, transparent 92%);
+  background: conic-gradient(from var(--rim, 0deg), transparent 0 68%, rgba(255, 255, 255, 0.98) 82%, transparent 94%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  animation: brand-rim 6s linear infinite;
+  animation: brand-rim 5.6s linear infinite;
   pointer-events: none;
   z-index: 2;
 }
@@ -162,14 +266,16 @@ input[type="checkbox"]:not(.native-check):not(.ui-check):checked {
 }
 a:hover > .ui-brand-mark,
 .ui-brand-mark:hover {
-  transform: perspective(240px) rotateX(10deg) rotateY(-14deg) translateY(-1px);
+  transform: perspective(240px) rotateX(11deg) rotateY(-15deg) translateY(-1px) scale(1.04);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 -3px 6px rgba(0, 25, 60, 0.45),
+    0 14px 32px -8px color-mix(in srgb, var(--accent) 95%, transparent), 0 0 0 1px rgba(255, 255, 255, 0.22);
 }
 .ui-brand-star {
-  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.4)) drop-shadow(0 2px 3px rgba(0, 20, 50, 0.45));
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.45)) drop-shadow(0 2px 4px rgba(0, 20, 50, 0.5));
 }
 .ui-brand-sheen {
   inset: -60%;
-  background: linear-gradient(var(--sheen-angle), transparent 42%, rgba(255, 255, 255, 0.0) 44%, rgba(255, 255, 255, 0.85) 50%, rgba(255, 255, 255, 0) 56%, transparent 58%);
+  background: linear-gradient(var(--sheen-angle), transparent 42%, rgba(255, 255, 255, 0.0) 44%, rgba(255, 255, 255, 0.88) 50%, rgba(255, 255, 255, 0) 56%, transparent 58%);
   mix-blend-mode: overlay;
   animation: brand-sheen 6s cubic-bezier(0.45, 0.05, 0.25, 1) 1.2s infinite;
 }
@@ -192,7 +298,7 @@ a:hover > .ui-brand-mark,
   20%, 100% { background-position: 0% 0; }
 }
 
-/* ---------- Buttons: real depth, a press that sinks, a sheen on primaries ------------------- */
+/* ---------- Buttons: sculpted depth, crisp specular sheen on primaries ----------------------- */
 .ui-btn,
 .ui-icon-btn {
   transition: transform 340ms var(--spring-snappy), box-shadow 240ms var(--ease-out), background-color 200ms var(--ease-out),
@@ -209,16 +315,16 @@ a:hover > .ui-brand-mark,
   overflow: hidden;
   isolation: isolate;
   background:
-    radial-gradient(130% 120% at 30% -10%, rgba(255, 255, 255, 0.55), transparent 50%),
+    radial-gradient(130% 120% at 30% -10%, rgba(255, 255, 255, 0.6), transparent 50%),
     linear-gradient(180deg, var(--accent-hover), var(--accent) 55%, var(--accent-strong));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), inset 0 -2px 3px rgba(0, 40, 90, 0.35), 0 1px 1px rgba(0, 0, 0, 0.4),
-    0 10px 26px -10px color-mix(in srgb, var(--accent) 90%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), inset 0 -2px 3px rgba(0, 40, 90, 0.38), 0 1px 1px rgba(0, 0, 0, 0.45),
+    0 12px 28px -10px color-mix(in srgb, var(--accent) 95%, transparent);
 }
 .ui-btn-primary::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(var(--sheen-angle), transparent 40%, rgba(255, 255, 255, 0.55) 50%, transparent 60%) -150% 0 / 250% 100% no-repeat;
+  background: linear-gradient(var(--sheen-angle), transparent 40%, rgba(255, 255, 255, 0.58) 50%, transparent 60%) -150% 0 / 250% 100% no-repeat;
   z-index: -1;
   pointer-events: none;
   transition: background-position 0s;
@@ -231,33 +337,163 @@ a:hover > .ui-brand-mark,
   box-shadow: var(--depth-1);
 }
 
-/* ---------- Pucks (nav, segmented, inspector tabs): raised glass with a lit top edge -------- */
+/* ---------- Pucks (nav, segmented, inspector tabs): floating jewel glass --------------------- */
+.app-nav {
+  background: color-mix(in srgb, var(--bg-surface) 72%, #000 28%) !important;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7), inset 0 0 0 1px color-mix(in srgb, var(--accent-hover) 14%, var(--border-subtle)), 0 1px 0 rgba(255, 255, 255, 0.04);
+}
 .app-nav > .app-nav-puck,
 .ui-seg-ind > .ui-seg-puck {
   background:
-    radial-gradient(120% 90% at 50% -20%, rgba(255, 255, 255, 0.16), transparent 60%),
-    linear-gradient(180deg, color-mix(in srgb, var(--bg-surface-raised) 92%, #fff 8%), var(--bg-surface-raised));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px color-mix(in srgb, var(--accent-hover) 22%, transparent),
-    0 6px 16px -6px rgba(0, 0, 0, 0.85), 0 0 22px -10px color-mix(in srgb, var(--accent) 70%, transparent);
+    radial-gradient(120% 90% at 50% -20%, rgba(255, 255, 255, 0.22), transparent 60%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg-surface-raised) 86%, var(--accent-hover) 14%), var(--bg-surface-raised));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 0 0 1px color-mix(in srgb, var(--accent-hover) 32%, transparent),
+    0 8px 18px -6px rgba(0, 0, 0, 0.9), 0 0 26px -10px color-mix(in srgb, var(--accent) 82%, transparent);
   transition: transform 520ms var(--spring-snappy), width 520ms var(--spring-snappy), opacity 200ms var(--ease-out);
 }
 .app-nav > button[aria-current="page"] svg {
-  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 80%, transparent));
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent-hover) 90%, transparent));
 }
 
-/* ---------- Cards and panel sections ---------------------------------------------------------- */
+/* ---------- Cards, Dialogs & Cursor-Tracked Spatial Specular Glass --------------------------- */
+.ui-card,
+.ui-dialog {
+  position: relative;
+  overflow: hidden;
+  background-image:
+    radial-gradient(380px circle at var(--gx, 50%) var(--gy, -20%), color-mix(in srgb, var(--accent-hover) 11%, transparent), transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent 28%);
+}
 .ui-card {
   box-shadow: var(--depth-2);
-  background-image: linear-gradient(180deg, var(--glass-hi), transparent 22%);
-  background-blend-mode: soft-light;
+  border-color: color-mix(in srgb, var(--accent-hover) 14%, var(--border-subtle));
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  backdrop-filter: blur(14px) saturate(130%);
+}
+.ui-dialog {
+  box-shadow: var(--depth-3), 0 0 0 1px color-mix(in srgb, var(--accent-hover) 20%, transparent),
+    0 0 60px -28px color-mix(in srgb, var(--accent) 65%, transparent);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  backdrop-filter: blur(26px) saturate(150%);
+}
+.ui-dialog::before {
+  content: '';
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent-hover) 65%, #fff 35%) 50%, transparent);
+  opacity: 0.85;
+}
+.ui-card[data-lit="true"] {
+  border-color: color-mix(in srgb, var(--accent-hover) 32%, var(--border-strong));
 }
 .ui-card-interactive {
   transition: transform 420ms var(--spring-soft), box-shadow 260ms var(--ease-out), border-color 200ms var(--ease-out);
 }
 .ui-card-interactive:hover {
-  box-shadow: var(--depth-2), var(--ice-glow);
+  box-shadow: var(--depth-3), var(--ice-glow);
 }
-/* a settings group that opens under a switch: its rail lights up from the top as it opens */
+
+/* Sign-in 3D showcase preview stack */
+.auth-preview-stage {
+  position: relative;
+  margin-top: 2.25rem;
+  height: 196px;
+  perspective: 1050px;
+}
+.auth-preview-back {
+  position: absolute;
+  inset-inline: 1.5rem;
+  top: 0.9rem;
+  margin-inline: auto;
+  max-width: 410px;
+  height: 138px;
+  border-radius: 1.15rem;
+  border: 1px solid color-mix(in srgb, var(--accent-hover) 14%, var(--border-subtle));
+  background: linear-gradient(155deg, color-mix(in srgb, var(--bg-surface) 58%, transparent), color-mix(in srgb, var(--bg-canvas) 62%, transparent));
+  transform: rotateX(15deg) rotateY(-13deg) translateZ(-64px);
+  transform-origin: top center;
+  box-shadow: 0 26px 50px -22px rgba(0, 0, 0, 0.92);
+}
+.auth-preview-card {
+  position: relative;
+  margin-inline: auto;
+  max-width: 432px;
+  border-radius: 1.25rem;
+  padding: 1.15rem 1.25rem;
+  border: 1px solid color-mix(in srgb, var(--accent-hover) 28%, var(--border-strong));
+  background:
+    radial-gradient(120% 100% at 15% -10%, color-mix(in srgb, var(--accent-hover) 16%, transparent), transparent 58%),
+    linear-gradient(165deg, color-mix(in srgb, var(--bg-surface-raised) 82%, transparent), color-mix(in srgb, var(--bg-surface) 88%, #000 12%));
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: blur(22px) saturate(145%);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.16) inset,
+    0 28px 58px -22px rgba(0, 0, 0, 0.96),
+    0 0 42px -20px color-mix(in srgb, var(--accent) 72%, transparent);
+  transform: rotateX(13deg) rotateY(-12deg);
+  transform-origin: top center;
+  transform-style: preserve-3d;
+  animation: preview-float 7.5s ease-in-out infinite alternate;
+}
+.auth-preview-progress {
+  position: relative;
+  overflow: hidden;
+}
+.auth-preview-progress::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85), transparent);
+  transform: translateX(-100%);
+  animation: preview-shimmer 3.4s ease-in-out infinite;
+}
+@keyframes preview-float {
+  from { transform: rotateX(13deg) rotateY(-12deg) translateY(0px); }
+  to { transform: rotateX(9deg) rotateY(-8deg) translateY(-6px); }
+}
+@keyframes preview-shimmer {
+  0% { transform: translateX(-120%); }
+  60%, 100% { transform: translateX(220%); }
+}
+
+/* Auth feature list cards */
+.auth-feature-row {
+  position: relative;
+  overflow: hidden;
+  border-radius: 0.9rem;
+  padding: 0.8rem 0.9rem;
+  background:
+    radial-gradient(240px circle at var(--gx, 20%) var(--gy, 0%), color-mix(in srgb, var(--accent-hover) 12%, transparent), transparent 65%),
+    color-mix(in srgb, var(--accent-hover) 4%, var(--bg-surface));
+  border: 1px solid color-mix(in srgb, var(--accent-hover) 16%, var(--border-subtle));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 10px 24px -18px rgba(0, 0, 0, 0.85);
+  transition: border-color 240ms var(--ease-out), box-shadow 260ms var(--ease-out), transform 360ms var(--spring-soft);
+}
+.auth-feature-row:hover {
+  border-color: color-mix(in srgb, var(--accent-hover) 36%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 14px 30px -16px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.auth-feature-icon {
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: 0.65rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--accent-hover);
+  background:
+    radial-gradient(120% 100% at 30% 0%, rgba(255, 255, 255, 0.2), transparent 60%),
+    color-mix(in srgb, var(--accent) 16%, var(--bg-surface-raised));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 0 1px color-mix(in srgb, var(--accent-hover) 26%, transparent),
+    0 6px 14px -8px color-mix(in srgb, var(--accent) 75%, transparent);
+}
+
+/* Settings group opening rail */
 [data-open="true"] > div > .border-l-2 {
   border-image: linear-gradient(180deg, var(--accent-hover), color-mix(in srgb, var(--accent) 30%, transparent) 70%, transparent) 1;
   animation: rail-in 520ms var(--ease-out) both;
@@ -267,11 +503,11 @@ a:hover > .ui-brand-mark,
   to { clip-path: inset(0 0 0 0); }
 }
 
-/* ---------- Range sliders: a domed glass thumb ---------------------------------------------- */
+/* ---------- Range sliders: domed glass thumb ------------------------------------------------- */
 input[type="range"]::-webkit-slider-thumb {
   background: radial-gradient(circle at 35% 28%, #ffffff, #eaf2fa 45%, #bccbdb 100%) !important;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 2px 5px rgba(0, 0, 0, 0.6), 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent),
-    0 0 14px -2px color-mix(in srgb, var(--accent) 70%, transparent) !important;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.92) inset, 0 2px 5px rgba(0, 0, 0, 0.6), 0 0 0 4px color-mix(in srgb, var(--accent) 24%, transparent),
+    0 0 16px -2px color-mix(in srgb, var(--accent) 75%, transparent) !important;
   transition: transform 300ms var(--spring-snappy), box-shadow 200ms var(--ease-out);
 }
 input[type="range"]:active::-webkit-slider-thumb {
@@ -279,25 +515,30 @@ input[type="range"]:active::-webkit-slider-thumb {
 }
 input[type="range"]::-moz-range-thumb {
   background: radial-gradient(circle at 35% 28%, #ffffff, #eaf2fa 45%, #bccbdb 100%) !important;
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.6), 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent) !important;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.6), 0 0 0 4px color-mix(in srgb, var(--accent) 24%, transparent) !important;
 }
 
-/* ---------- Transport: the play button as a lit glass dome ----------------------------------- */
+/* ---------- Transport: play button as a lit crystal dome ------------------------------------- */
 .play-btn {
   background:
-    radial-gradient(120% 100% at 35% 0%, rgba(255, 255, 255, 0.75), transparent 50%),
+    radial-gradient(120% 100% at 35% 0%, rgba(255, 255, 255, 0.8), transparent 50%),
     radial-gradient(100% 100% at 50% 120%, color-mix(in srgb, var(--accent-deep) 70%, transparent), transparent 60%),
     linear-gradient(180deg, var(--accent-hover), var(--accent) 60%, var(--accent-strong));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), inset 0 -3px 6px rgba(0, 40, 90, 0.4), 0 0 0 1px rgba(0, 0, 0, 0.45),
-    0 14px 34px -12px color-mix(in srgb, var(--accent) 95%, transparent), 0 0 0 6px color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 -3px 6px rgba(0, 40, 90, 0.42), 0 0 0 1px rgba(0, 0, 0, 0.45),
+    0 14px 36px -10px color-mix(in srgb, var(--accent) 98%, transparent), 0 0 0 6px color-mix(in srgb, var(--accent) 12%, transparent);
   transition: transform 360ms var(--spring-snappy), box-shadow 260ms var(--ease-out);
+}
+.play-btn:hover {
+  transform: scale(1.06);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -3px 6px rgba(0, 40, 90, 0.42), 0 0 0 1px rgba(0, 0, 0, 0.45),
+    0 18px 42px -10px color-mix(in srgb, var(--accent-hover) 98%, transparent), 0 0 0 8px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .play-btn:active {
   transform: scale(0.93);
   transition-duration: 90ms;
 }
 
-/* ---------- Entrance choreography: sections rise in one after another -------------------- */
+/* ---------- Entrance choreography: sections rise in one after another ------------------------ */
 .ui-stagger > * {
   animation: flag-rise 620ms var(--spring-soft) both;
 }
@@ -308,33 +549,34 @@ input[type="range"]::-moz-range-thumb {
 .ui-stagger > *:nth-child(5) { animation-delay: 220ms; }
 .ui-stagger > *:nth-child(n + 6) { animation-delay: 260ms; }
 @keyframes flag-rise {
-  from { opacity: 0; translate: 0 12px; scale: 0.985; }
+  from { opacity: 0; translate: 0 14px; scale: 0.985; }
   to { opacity: 1; translate: none; scale: none; }
 }
 
-/* ---------- 3D star: a reflection pool and a slow orbit ring under the page star ------------ */
+/* ---------- 3D star: reflection pool beneath the constellation ------------------------------- */
 .crystal-scene::after {
   content: '';
   position: absolute;
-  left: 22%;
-  right: 22%;
-  bottom: 6%;
-  height: 10%;
+  left: 20%;
+  right: 20%;
+  bottom: 5%;
+  height: 11%;
   border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 34%, transparent), transparent);
-  filter: blur(5px);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 40%, transparent), transparent);
+  filter: blur(6px);
   pointer-events: none;
   animation: halo-breathe-pool 6s ease-in-out infinite;
 }
 @keyframes halo-breathe-pool {
-  0%, 100% { opacity: 0.55; transform: scaleX(1); }
-  50% { opacity: 0.9; transform: scaleX(1.12); }
+  0%, 100% { opacity: 0.58; transform: scaleX(1); }
+  50% { opacity: 0.95; transform: scaleX(1.14); }
 }
 
-/* ---------- Light theme: keep the glass readable ------------------------------------------- */
-
-/* ---------- Reduced motion: everything here stands still ------------------------------------ */
+/* ---------- Reduced motion: everything here stands still ------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
+  .ambient-aurora,
+  .auth-preview-card,
+  .auth-preview-progress::after,
   .ui-brand-mark::before,
   .ui-brand-sheen,
   .app-wordmark,
@@ -348,27 +590,30 @@ input[type="range"]::-moz-range-thumb {
   .ui-switch-fill,
   .ui-btn,
   .ui-icon-btn,
-  .play-btn {
+  .play-btn,
+  .auth-feature-row {
     transition: none !important;
   }
 }
 
-/* ---------- React Bits effects in ice blue (src/components/ui/IceEffects.tsx) -------------- */
+/* ---------- React Bits effects in ice blue (src/components/ui/IceEffects.tsx) ---------------- */
 .ice-tunnel {
   pointer-events: none;
 }
-/* StarBorder as Cadence's buttons: a star of ice light runs round the border */
 .star-border.ice-star-button {
   font-family: inherit;
   font-weight: 600;
   min-height: 44px;
   gap: 0.5rem;
-  transition: transform 340ms var(--spring-snappy), box-shadow 240ms var(--ease-out);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 10px 26px -14px color-mix(in srgb, var(--accent) 80%, transparent);
+  transition: transform 340ms var(--spring-snappy), box-shadow 260ms var(--ease-out);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 12px 30px -14px color-mix(in srgb, var(--accent) 88%, transparent);
+}
+.star-border.ice-star-button:hover:not(:disabled) {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 16px 38px -12px color-mix(in srgb, var(--accent-hover) 95%, transparent);
 }
 .star-border.ice-star-button--solid {
   background:
-    radial-gradient(130% 120% at 30% -20%, color-mix(in srgb, var(--accent-hover) 26%, transparent), transparent 55%),
+    radial-gradient(130% 120% at 30% -20%, color-mix(in srgb, var(--accent-hover) 32%, transparent), transparent 55%),
     var(--star-border-surface);
 }
 .star-border.ice-star-button:active:not(:disabled) {
@@ -377,30 +622,40 @@ input[type="range"]::-moz-range-thumb {
 }
 .star-border.ice-star-button svg {
   color: var(--accent-hover);
-  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 80%, transparent));
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 85%, transparent));
 }
-/* the 3D background: the line-spiral tunnel behind every screen (AmbientField) */
 .ambient-field.ambient-spiral {
-  opacity: 0.62;
-  -webkit-mask-image: radial-gradient(140% 100% at 50% 42%, #000 40%, transparent 92%);
-  mask-image: radial-gradient(140% 100% at 50% 42%, #000 40%, transparent 92%);
+  opacity: 0.66;
+  -webkit-mask-image: radial-gradient(140% 100% at 50% 42%, #000 40%, transparent 94%);
+  mask-image: radial-gradient(140% 100% at 50% 42%, #000 40%, transparent 94%);
 }
 .ambient-field.ambient-spiral[data-dim="true"] {
-  opacity: 0.28;
+  opacity: 0.30;
 }
 .ambient-field.ambient-spiral .ice-tunnel {
   position: absolute;
   inset: 0;
 }
-/* the electric star and the blueprint word */
 .ice-electric {
   position: relative;
   display: block;
   flex-shrink: 0;
 }
+.ice-electric-underlay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 58%;
+  height: 58%;
+  transform: translate(-50%, -50%);
+  opacity: 0.52;
+  pointer-events: none;
+  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--accent) 72%, transparent));
+}
 .ice-electric .electric-logo {
+  position: relative;
+  z-index: 1;
   overflow: visible;
-  /* the electric haze fades out well inside the box, so no square edge ever shows */
   -webkit-mask-image: radial-gradient(closest-side, #000 62%, transparent 100%);
   mask-image: radial-gradient(closest-side, #000 62%, transparent 100%);
 }

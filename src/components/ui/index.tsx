@@ -18,18 +18,20 @@ export interface CrystalProps {
  * The 3D ice star, loaded on demand (the WebGL code is its own chunk); the cut-glass SVG star
  * stands in while it loads and wherever WebGL is missing.
  */
-export const Crystal: React.FC<CrystalProps> = ({ variant = 'hero', paused, className = '' }) => (
-  <React.Suspense
-    fallback={
-      <div className={`crystal-scene ${className}`} data-variant={variant} aria-hidden="true">
-        <span className="crystal-halo" />
-        <StarGlyphLazyFallback />
-      </div>
-    }
-  >
-    <CrystalScene variant={variant} paused={paused} className={className} />
-  </React.Suspense>
-);
+export const Crystal: React.FC<CrystalProps> = ({ variant = 'hero', paused, className = '' }) => {
+  const fallback = (
+    <div className={`crystal-scene ${className}`} data-variant={variant} aria-hidden="true">
+      <span className="crystal-halo" />
+      <StarGlyphLazyFallback />
+    </div>
+  );
+  if (typeof window === 'undefined') return fallback;
+  return (
+    <React.Suspense fallback={fallback}>
+      <CrystalScene variant={variant} paused={paused} className={className} />
+    </React.Suspense>
+  );
+};
 
 const StarGlyphLazyFallback: React.FC = () => <StarGlyphImpl className="crystal-fallback" />;
 

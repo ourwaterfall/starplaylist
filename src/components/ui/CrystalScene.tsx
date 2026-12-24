@@ -24,11 +24,11 @@ function readColors(): CrystalColors {
 }
 
 /**
- * The 3D ice star (WebGL). Loaded lazily (its own small chunk) through `Crystal`.
+ * The 3D ice star constellation (WebGL). Loaded lazily (its own small chunk) through `Crystal`.
  *
- * Frame budget rules: it animates only while on screen, the tab is visible, nothing exports, the
- * moving-3D setting is on and motion is not reduced; otherwise it shows one still frame. Pixel
- * ratio is capped, and it drops itself to 30 fps if the device can't hold 60.
+ * Interactive: drag to smoothly orbit/spin the 3D star constellation with inertial glide, or tap
+ * for a crisp celebratory spin. Respects frame budget rules (pauses off-screen, hidden tab,
+ * exporting, reduced motion, or data saver) and paces software WebGL renderers cleanly.
  */
 const CrystalScene: React.FC<CrystalSceneProps> = ({ variant = 'hero', paused = false, className = '' }) => {
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
@@ -55,18 +55,24 @@ const CrystalScene: React.FC<CrystalSceneProps> = ({ variant = 'hero', paused = 
     let onScreen = true;
     let exporting = false;
     let raf = 0;
+    let softTimer = 0;
     let last = 0;
     let t = 2.2; // a pleasing first still frame
-    let frameMs = 1000 / 60;
+    let frameMs = renderer.isSoftware ? 1000 / 24 : 1000 / 60;
     let slow = 0;
     let boost = 0;
     let boostVel = 0;
+    let pitch = 0;
+    let dragging = false;
+    let moved = false;
+    let dragX = 0;
+    let dragY = 0;
     const tilt = { x: 0, y: 0 };
 
-    const draw = () => renderer.render({ t, tiltX: tilt.x, tiltY: tilt.y, spinBoost: boost });
+    const draw = () => renderer.render({ t, tiltX: tilt.x, tiltY: tilt.y, spinBoost: boost, pitchBoost: pitch });
     const resize = () => {
       const r = wrap.getBoundingClientRect();
-      const cap = window.innerWidth < 1024 ? crystal.maxDprPhone : crystal.maxDprDesktop;
+      const cap = renderer.isSoftware ? 1 : window.innerWidth < 1024 ? crystal.maxDprPhone : crystal.maxDprDesktop;
       let dpr = Math.min(window.devicePixelRatio || 1, cap);
       // never more than ~0.6 MP of fragments
       const px = r.width * r.height * dpr * dpr;
@@ -77,6 +83,18 @@ const CrystalScene: React.FC<CrystalSceneProps> = ({ variant = 'hero', paused = 
     const running = () =>
       motionOn && !reduceMq?.matches && !saveData && onScreen && !pausedRef.current && !exporting && document.visibilityState === 'visible';
 
+    const scheduleNext = () => {
+      if (!running()) return;
+      if (renderer.isSoftware) {
+        softTimer = window.setTimeout(() => {
+          softTimer = 0;
+          if (running()) raf = requestAnimationFrame(loop);
+        }, 42);
+      } else {
+        raf = requestAnimationFrame(loop);
+      }
+    };
+
     const loop = (now: number) => {
       raf = 0;
       if (!running()) return;
@@ -86,19 +104,21 @@ const CrystalScene: React.FC<CrystalSceneProps> = ({ variant = 'hero', paused = 
         last = now;
         t += dt;
         followParallax(tilt, dt);
-        boostVel *= Math.exp(-dt * 2.2);
-        boost += boostVel * dt;
+        if (!dragging) {
+          boostVel *= Math.exp(-dt * 2.2);
+          boost += boostVel * dt;
+          pitch *= Math.exp(-dt * 3.5);
+        }
         draw();
-        // can't hold 60? settle at 30 (counted over ~1 s of long frames)
-        if (frameMs < 20) {
+        if (!renderer.isSoftware && frameMs < 20) {
           slow = elapsed > 24 ? slow + 1 : Math.max(0, slow - 1);
           if (slow > 45) frameMs = 1000 / 30;
         }
       }
-      raf = requestAnimationFrame(loop);
+      scheduleNext();
     };
     const wake = () => {
-      if (!raf && running()) {
+      if (!raf && !softTimer && running()) {
         last = 0;
         raf = requestAnimationFrame(loop);
       }
@@ -146,12 +166,38 @@ const CrystalScene: React.FC<CrystalSceneProps> = ({ variant = 'hero', paused = 
       setFailed(true);
     };
     canvas.addEventListener('webglcontextlost', onLost);
-    // a tap / click spins the star
-    const onDown = () => {
-      boostVel += 7;
+
+    // Drag to spin smoothly in 3D, or quick tap for a burst spin
+    const onDown = (e: PointerEvent) => {
+      dragging = true;
+      moved = false;
+      dragX = e.clientX;
+      dragY = e.clientY;
+      try { wrap.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      wake();
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!dragging) return;
+      const dx = e.clientX - dragX;
+      const dy = e.clientY - dragY;
+      if (Math.hypot(dx, dy) > 4) moved = true;
+      dragX = e.clientX;
+      dragY = e.clientY;
+      boost += dx * 0.018;
+      boostVel = dx * 0.22;
+      pitch = Math.max(-0.45, Math.min(0.45, pitch + dy * 0.008));
+      draw();
+    };
+    const onUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      if (!moved) boostVel += 7.4;
       wake();
     };
     wrap.addEventListener('pointerdown', onDown);
+    wrap.addEventListener('pointermove', onMove);
+    wrap.addEventListener('pointerup', onUp);
+    wrap.addEventListener('pointercancel', onUp);
 
     resize();
     wake();
@@ -160,6 +206,7 @@ const CrystalScene: React.FC<CrystalSceneProps> = ({ variant = 'hero', paused = 
     reduceMq?.addEventListener?.('change', wake);
     return () => {
       if (raf) cancelAnimationFrame(raf);
+      if (softTimer) clearTimeout(softTimer);
       wakeRef.current = () => undefined;
       io?.disconnect();
       ro?.disconnect();
@@ -168,6 +215,9 @@ const CrystalScene: React.FC<CrystalSceneProps> = ({ variant = 'hero', paused = 
       unsubTilt();
       canvas.removeEventListener('webglcontextlost', onLost);
       wrap.removeEventListener('pointerdown', onDown);
+      wrap.removeEventListener('pointermove', onMove);
+      wrap.removeEventListener('pointerup', onUp);
+      wrap.removeEventListener('pointercancel', onUp);
       document.removeEventListener('visibilitychange', wake);
       window.removeEventListener(AMBIENT_EVENT, onPref);
       reduceMq?.removeEventListener?.('change', wake);

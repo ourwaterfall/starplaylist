@@ -22,13 +22,14 @@
     <style>
       html, body, #root { margin: 0; padding: 0; height: 100%; background: #000; color: #f2f7fc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
       /* ---- opening intro (#cadence-intro). Painted from the first byte, outside #root so React's first
-         render can't remove it; src/utils/introController.ts times it and takes it away. CSS only,
-         transform/opacity animation (one short colour sweep on 7 letters). --t scales the timeline. */
+         render can't remove it; src/utils/introController.ts times it and takes it away.
+         Features a live 3D faceted 5-point crystal star + 8 orbiting smaller 3D faceted stars. */
       @font-face { font-family: 'Cadence Intro Sans'; src: url('/fonts/ui/Geist-VF-latin.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
       @font-face { font-family: 'Cadence Intro Serif'; src: url('/fonts/ui/InstrumentSerif-Italic-latin.woff2') format('woff2'); font-style: italic; font-display: swap; }
-      #cadence-intro { --t: 1; --exit: 520ms; --ice: #bfe6ff; --sky: #7cc8ff; --electric: #4db3ff; --deep: #1e7fd0; --ink: #f2f7fc;
+      #cadence-intro { --t: 1; --exit: 520ms; --ice: #bfe6ff; --sky: #7cc8ff; --electric: #4db3ff; --deep: #1e7fd0; --ink: #f4f8fc;
         position: fixed; inset: 0; z-index: 2147483000; display: flex; flex-direction: column; align-items: center; justify-content: center;
-        background: #000; color: var(--ink); overflow: hidden; cursor: default; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
+        background: radial-gradient(ellipse 90% 70% at 50% 42%, #040b16 0%, #010308 52%, #000 100%);
+        color: var(--ink); overflow: hidden; cursor: default; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
         font-family: 'Cadence Intro Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
         transition: opacity var(--exit) cubic-bezier(.4,0,.2,1), visibility 0s linear var(--exit); }
       #cadence-intro[data-mode="short"] { --t: .5; --exit: 380ms; }
@@ -37,75 +38,160 @@
       #cadence-intro *, #cadence-intro *::before, #cadence-intro *::after { box-sizing: border-box; }
       #cadence-intro:not(.is-playing) *, #cadence-intro:not(.is-playing) *::before { animation-play-state: paused !important; }
       #cadence-intro.is-leaving { opacity: 0; visibility: hidden; }
-      #cadence-intro.is-leaving .ci-stage { transform: translateY(-10px) scale(1.04); transition: transform var(--exit) cubic-bezier(.4,0,.2,1); }
-      .ci-glow { position: absolute; left: 50%; top: 42%; width: 140vmax; height: 140vmax; margin: -70vmax 0 0 -70vmax; pointer-events: none;
-        background: radial-gradient(closest-side, rgba(77,179,255,.20), rgba(30,127,208,.07) 38%, transparent 66%);
-        animation: ci-glow calc(1.1s * var(--t)) cubic-bezier(.2,.7,.2,1) both, ci-breathe 3.2s ease-in-out calc(1.1s * var(--t)) infinite alternate; }
-      .ci-stage { position: relative; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 24px; text-align: center; will-change: transform; }
-      .ci-star { width: 92px; height: 92px; overflow: visible; filter: drop-shadow(0 0 18px rgba(77,179,255,.55));
-        animation: ci-star-in calc(.9s * var(--t)) cubic-bezier(.16,1.2,.3,1) both, ci-star-idle 6s ease-in-out calc(.9s * var(--t)) infinite; }
-      .ci-star .ci-ring { transform-origin: 50px 50px; animation: ci-ring calc(1.2s * var(--t)) cubic-bezier(.2,.7,.2,1) calc(.15s * var(--t)) both; }
-      .ci-wave { display: flex; align-items: center; gap: 4px; height: 46px; margin-top: 2px; }
-      .ci-wave i { display: block; width: 4px; height: 46px; border-radius: 4px; transform-origin: 50% 50%;
-        background: linear-gradient(180deg, var(--ice), var(--electric) 55%, var(--deep));
-        animation: ci-bar-in calc(.55s * var(--t)) cubic-bezier(.2,.9,.3,1.2) calc((.25s + var(--i) * 28ms) * var(--t)) both,
-                   ci-bar-idle calc(1.15s + var(--i) * 13ms) ease-in-out calc((.8s + var(--i) * 28ms) * var(--t)) infinite alternate; }
-      .ci-word { margin: 2px 0 0; font-weight: 640; font-size: min(50px, 10.5vw); line-height: 1; letter-spacing: -0.035em; white-space: nowrap; }
+      #cadence-intro.is-leaving .ci-stage { transform: perspective(1000px) translateY(-14px) scale(1.06); transition: transform var(--exit) cubic-bezier(.4,0,.2,1); }
+      /* Volumetric obsidian aurora & subtle light shaft */
+      .ci-glow { position: absolute; left: 50%; top: 38%; width: 135vmax; height: 135vmax; margin: -67.5vmax 0 0 -67.5vmax; pointer-events: none;
+        background:
+          radial-gradient(closest-side at 50% 46%, rgba(124,200,255,.22), rgba(77,179,255,.10) 26%, rgba(30,127,208,.04) 50%, transparent 70%),
+          conic-gradient(from 210deg at 50% 48%, transparent 0deg, rgba(191,230,255,.07) 26deg, transparent 58deg, rgba(77,179,255,.05) 185deg, transparent 225deg, transparent 360deg);
+        animation: ci-glow calc(1.15s * var(--t)) cubic-bezier(.2,.7,.2,1) both, ci-breathe 3.8s ease-in-out calc(1.15s * var(--t)) infinite alternate; }
+      .ci-horizon { position: absolute; left: 50%; top: 44%; width: min(680px, 92vw); height: 1px; transform: translateX(-50%); pointer-events: none;
+        background: linear-gradient(90deg, transparent, rgba(191,230,255,.32) 35%, rgba(255,255,255,.55) 50%, rgba(191,230,255,.32) 65%, transparent);
+        opacity: 0; animation: ci-horizon calc(1.1s * var(--t)) cubic-bezier(.2,.8,.2,1) calc(.22s * var(--t)) both; }
+      .ci-stage { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 20px 24px 36px; text-align: center; will-change: transform; }
+      /* 3D Star Constellation Stage */
+      .ci-constellation { position: relative; width: min(260px, 68vw); height: min(230px, 60vw); display: flex; align-items: center; justify-content: center;
+        perspective: 900px; margin-bottom: -8px; }
+      .ci-constellation::before { content: ''; position: absolute; left: 16%; right: 16%; bottom: 10%; height: 16%; border-radius: 50%; pointer-events: none;
+        background: radial-gradient(closest-side, rgba(124,200,255,.36), rgba(30,127,208,.10) 60%, transparent);
+        filter: blur(8px); animation: ci-pool calc(1.0s * var(--t)) cubic-bezier(.2,.8,.2,1) both; }
+      .ci-constellation::after { content: ''; position: absolute; left: 11%; right: 11%; bottom: 12%; height: 19%; border-radius: 50%; pointer-events: none;
+        border: 1px solid rgba(191,230,255,.24);
+        box-shadow: 0 0 24px -4px rgba(77,179,255,.45), inset 0 0 18px -6px rgba(124,200,255,.4);
+        animation: ci-ring-orbit calc(1.0s * var(--t)) cubic-bezier(.2,.8,.2,1) both, ci-ring-sway 6s ease-in-out calc(1.0s * var(--t)) infinite alternate; }
+      .ci-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none;
+        filter: drop-shadow(0 12px 32px rgba(77,179,255,.28)); }
+      .ci-star-fallback { position: relative; width: 100%; height: 100%; overflow: visible;
+        filter: drop-shadow(0 0 22px rgba(77,179,255,.52));
+        transition: opacity 220ms ease-out;
+        animation: ci-star3d-in calc(.95s * var(--t)) cubic-bezier(.16,1.22,.3,1) both; }
+      #cadence-intro.has-gl .ci-star-fallback { opacity: 0; pointer-events: none; }
+      .ci-mini-cluster { transform-origin: 130px 115px; animation: ci-mini-orbit 14s linear infinite; }
+      /* Glass audio spectrum */
+      .ci-wave { position: relative; display: flex; align-items: center; gap: 4px; height: 42px; margin-top: 2px; padding: 0 6px; }
+      .ci-wave i { display: block; width: 3.5px; height: 42px; border-radius: 4px; transform-origin: 50% 50%;
+        background: linear-gradient(180deg, #ffffff 0%, var(--ice) 24%, var(--electric) 65%, var(--deep) 100%);
+        box-shadow: 0 0 10px -2px rgba(124,200,255,.55);
+        animation: ci-bar-in calc(.55s * var(--t)) cubic-bezier(.2,.9,.3,1.2) calc((.25s + var(--i) * 24ms) * var(--t)) both,
+                   ci-bar-idle calc(1.1s + var(--i) * 14ms) ease-in-out calc((.8s + var(--i) * 24ms) * var(--t)) infinite alternate; }
+      .ci-word { margin: 4px 0 0; font-weight: 660; font-size: min(52px, 10.6vw); line-height: 1; letter-spacing: -0.036em; white-space: nowrap; perspective: 600px; }
       .ci-word span { display: inline-block; color: var(--ink);
-        animation: ci-letter calc(.6s * var(--t)) cubic-bezier(.2,.8,.2,1) calc((.55s + var(--i) * 70ms) * var(--t)) both,
-                   ci-lit calc(.5s * var(--t)) ease-out calc((1.3s + var(--i) * 95ms) * var(--t)) both; }
-      .ci-tag { margin: 0; font-family: 'Cadence Intro Serif', Georgia, serif; font-style: italic; font-size: 21px; color: #a9b7c8; letter-spacing: .005em;
-        animation: ci-rise calc(.7s * var(--t)) cubic-bezier(.2,.8,.2,1) calc(1.65s * var(--t)) both; }
-      .ci-tag em { color: var(--sky); }
-      .ci-bar { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 64px); width: 132px; height: 2px; margin-left: -66px; border-radius: 2px; background: rgba(124,200,255,.14); overflow: hidden;
-        animation: ci-fade calc(.4s * var(--t)) ease-out calc(.3s * var(--t)) both; }
-      .ci-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--deep), var(--sky), var(--ice)); transform-origin: 0 50%;
-        animation: ci-progress calc(2.6s * var(--t)) cubic-bezier(.45,.05,.3,1) both; }
-      .ci-skip { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 28px); margin: 0; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #6f8197; text-align: center;
+        animation: ci-letter calc(.62s * var(--t)) cubic-bezier(.2,.85,.22,1) calc((.52s + var(--i) * 62ms) * var(--t)) both,
+                   ci-lit calc(.55s * var(--t)) ease-out calc((1.28s + var(--i) * 84ms) * var(--t)) both; }
+      .ci-tag { margin: 2px 0 0; font-family: 'Cadence Intro Serif', Georgia, serif; font-style: italic; font-size: 22px; color: #b4c4d8; letter-spacing: .01em;
+        animation: ci-rise calc(.7s * var(--t)) cubic-bezier(.2,.8,.2,1) calc(1.62s * var(--t)) both; }
+      .ci-tag em { color: var(--ice); text-shadow: 0 0 20px rgba(124,200,255,.45); }
+      .ci-bar { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 64px); width: 156px; height: 2.5px; margin-left: -78px; border-radius: 999px;
+        background: rgba(124,200,255,.16); overflow: hidden; box-shadow: 0 0 14px rgba(77,179,255,.22);
+        animation: ci-fade calc(.4s * var(--t)) ease-out calc(.28s * var(--t)) both; }
+      .ci-bar i { display: block; height: 100%; border-radius: inherit;
+        background: linear-gradient(90deg, var(--deep), var(--sky) 65%, #ffffff); transform-origin: 0 50%;
+        animation: ci-progress calc(2.6s * var(--t)) cubic-bezier(.42,.05,.25,1) both; }
+      .ci-skip { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 28px); margin: 0; font-size: 11px; font-weight: 500;
+        letter-spacing: .12em; text-transform: uppercase; color: #7e94ad; text-align: center;
         animation: ci-skip .5s ease-out calc(.8s * var(--t)) both; }
       #cadence-intro.is-skipped .ci-skip { opacity: 0 !important; transition: opacity .2s; }
       #cadence-boot-label { position: absolute; left: 24px; right: 24px; bottom: calc(env(safe-area-inset-bottom, 0px) + 92px); margin: 0 auto; font-size: 13px; color: #a9b7c8; max-width: 320px; line-height: 1.45; text-align: center; }
       #cadence-boot-label:empty { display: none; }
       #cadence-boot-reload { display: none; position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 140px); transform: translateX(-50%); padding: 10px 20px; border-radius: 999px; border: 0; background: #7cc8ff; color: #02111c; font-size: 13px; font-weight: 600; cursor: pointer; }
-      /* reduced motion: nothing moves; the mark fades in */
-      #cadence-intro[data-mode="reduced"] .ci-stage *, #cadence-intro[data-mode="reduced"] .ci-glow, #cadence-intro[data-mode="reduced"] .ci-bar,
-      #cadence-intro[data-mode="reduced"] .ci-bar i, #cadence-intro[data-mode="reduced"] .ci-skip { animation: none !important; }
+      /* reduced motion: nothing moves; the 3D faceted star constellation fades in cleanly */
+      #cadence-intro[data-mode="reduced"] .ci-stage *, #cadence-intro[data-mode="reduced"] .ci-glow, #cadence-intro[data-mode="reduced"] .ci-horizon,
+      #cadence-intro[data-mode="reduced"] .ci-constellation::before, #cadence-intro[data-mode="reduced"] .ci-constellation::after,
+      #cadence-intro[data-mode="reduced"] .ci-bar, #cadence-intro[data-mode="reduced"] .ci-bar i, #cadence-intro[data-mode="reduced"] .ci-skip { animation: none !important; }
       #cadence-intro[data-mode="reduced"] .ci-bar i { transform: scaleX(1); }
       #cadence-intro[data-mode="reduced"] .ci-skip { opacity: .45; }
       #cadence-intro[data-mode="reduced"] .ci-stage { animation: ci-fade .4s ease-out both; }
       #cadence-intro[data-mode="reduced"].is-leaving .ci-stage { transform: none; }
       /* intro off: a still, dark loading screen until the app is ready */
-      #cadence-intro[data-mode="off"] .ci-stage *, #cadence-intro[data-mode="off"] .ci-glow { animation: none !important; }
+      #cadence-intro[data-mode="off"] .ci-stage *, #cadence-intro[data-mode="off"] .ci-glow, #cadence-intro[data-mode="off"] .ci-horizon,
+      #cadence-intro[data-mode="off"] .ci-constellation::before, #cadence-intro[data-mode="off"] .ci-constellation::after { animation: none !important; }
       #cadence-intro[data-mode="off"] .ci-wave, #cadence-intro[data-mode="off"] .ci-tag, #cadence-intro[data-mode="off"] .ci-bar, #cadence-intro[data-mode="off"] .ci-skip { display: none; }
-      #cadence-intro[data-mode="off"] .ci-stage { opacity: .55; }
-      @keyframes ci-glow { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
-      @keyframes ci-breathe { from { transform: scale(1); } to { transform: scale(1.08); } }
-      @keyframes ci-star-in { from { opacity: 0; transform: scale(.35) rotate(-80deg); } 70% { opacity: 1; } to { opacity: 1; transform: scale(1) rotate(0deg); } }
-      @keyframes ci-star-idle { 0%, 100% { transform: rotate(0deg) scale(1); } 50% { transform: rotate(8deg) scale(1.04); } }
-      @keyframes ci-ring { from { opacity: .9; transform: scale(.3); } to { opacity: 0; transform: scale(1.9); } }
+      #cadence-intro[data-mode="off"] .ci-stage { opacity: .65; }
+      @keyframes ci-glow { from { opacity: 0; transform: scale(.68); } to { opacity: 1; transform: scale(1); } }
+      @keyframes ci-breathe { from { transform: scale(1); } to { transform: scale(1.07); } }
+      @keyframes ci-horizon { from { opacity: 0; transform: translateX(-50%) scaleX(.2); } 45% { opacity: .65; } to { opacity: .22; transform: translateX(-50%) scaleX(1); } }
+      @keyframes ci-pool { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: scale(1); } }
+      @keyframes ci-ring-orbit { from { opacity: 0; transform: perspective(500px) rotateX(68deg) scale(.45); } to { opacity: 1; transform: perspective(500px) rotateX(62deg) scale(1); } }
+      @keyframes ci-ring-sway { from { transform: perspective(500px) rotateX(62deg) rotateZ(-4deg); } to { transform: perspective(500px) rotateX(55deg) rotateZ(4deg); } }
+      @keyframes ci-star3d-in { from { opacity: 0; transform: scale(.38) rotateY(-45deg) rotateZ(-20deg); } 70% { opacity: 1; } to { opacity: 1; transform: none; } }
+      @keyframes ci-mini-orbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
       @keyframes ci-bar-in { from { opacity: 0; transform: scaleY(.04); } to { opacity: 1; transform: scaleY(var(--h)); } }
       @keyframes ci-bar-idle { from { transform: scaleY(var(--h)); } to { transform: scaleY(calc(var(--h) * .42 + .08)); } }
-      @keyframes ci-letter { from { opacity: 0; transform: translateY(16px) scale(.96); } to { opacity: 1; transform: none; } }
-      @keyframes ci-lit { from { color: var(--ink); text-shadow: none; } 40% { color: var(--ice); text-shadow: 0 0 22px rgba(124,200,255,.9); } to { color: var(--ink); text-shadow: 0 0 14px rgba(77,179,255,.35); } }
+      @keyframes ci-letter { from { opacity: 0; transform: translateY(18px) rotateX(-38deg) scale(.94); } to { opacity: 1; transform: none; } }
+      @keyframes ci-lit { from { color: var(--ink); text-shadow: none; } 42% { color: #ffffff; text-shadow: 0 0 26px rgba(124,200,255,.95), 0 0 8px rgba(255,255,255,.7); } to { color: var(--ink); text-shadow: 0 0 16px rgba(77,179,255,.32); } }
       @keyframes ci-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
       @keyframes ci-fade { from { opacity: 0; } to { opacity: 1; } }
       @keyframes ci-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-      @keyframes ci-skip { from { opacity: 0; } to { opacity: .55; } }
-      @media (max-width: 360px) { .ci-word { font-size: 10.5vw; } .ci-star { width: 80px; height: 80px; } }
+      @keyframes ci-skip { from { opacity: 0; } to { opacity: .62; } }
+      @media (max-width: 360px) { .ci-word { font-size: 10.5vw; } .ci-constellation { width: 205px; height: 185px; } }
     </style>
   </head>
   <body>
     <div id="cadence-intro" role="status" aria-live="polite" aria-label="Loading ourstarplaylist">
       <div class="ci-glow" aria-hidden="true"></div>
+      <div class="ci-horizon" aria-hidden="true"></div>
       <div class="ci-stage" aria-hidden="true">
-        <svg class="ci-star" viewBox="0 0 100 100">
-          <defs>
-            <linearGradient id="ci-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8f6ff" /><stop offset=".45" stop-color="#7cc8ff" /><stop offset="1" stop-color="#1e7fd0" /></linearGradient>
-          </defs>
-          <circle class="ci-ring" cx="50" cy="50" r="30" fill="none" stroke="#7cc8ff" stroke-width="1.5" />
-          <path d="M50 4 C53 36 64 47 96 50 C64 53 53 64 50 96 C47 64 36 53 4 50 C36 47 47 36 50 4 Z" fill="url(#ci-g)" />
-          <circle cx="50" cy="50" r="4.5" fill="#ffffff" opacity=".9" />
-        </svg>
+        <div class="ci-constellation">
+          <canvas id="ci-canvas" class="ci-canvas"></canvas>
+          <!-- 3D-faceted 5-point crystal star + smaller orbiting 3D 5-point stars fallback (zero 4-point star) -->
+          <svg class="ci-star-fallback" viewBox="0 0 260 230" fill="none">
+            <defs>
+              <linearGradient id="ci-f-lit" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff" /><stop offset=".5" stop-color="#bfe6ff" /><stop offset="1" stop-color="#4db3ff" /></linearGradient>
+              <linearGradient id="ci-f-mid" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9ad7ff" /><stop offset="1" stop-color="#288be0" /></linearGradient>
+              <linearGradient id="ci-f-deep" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4db3ff" /><stop offset="1" stop-color="#0b3b75" /></linearGradient>
+            </defs>
+            <!-- Tilted crystalline orbit ring -->
+            <ellipse cx="130" cy="115" rx="92" ry="30" transform="rotate(-14 130 115)" stroke="#7cc8ff" stroke-opacity=".35" stroke-width="1.1" />
+            <ellipse cx="130" cy="115" rx="72" ry="22" transform="rotate(18 130 115)" stroke="#bfe6ff" stroke-opacity=".22" stroke-width="0.9" />
+            <!-- Smaller orbiting 3D faceted 5-point stars -->
+            <g class="ci-mini-cluster">
+              <g transform="translate(52 72) scale(0.24) rotate(-12)">
+                <polygon points="0,-54 14,-18 52,-16 22,8 32,44 0,24 -32,44 -22,8 -52,-16 -14,-18" fill="url(#ci-f-lit)" />
+                <polygon points="0,0 0,-54 14,-18" fill="#fff" opacity=".92" />
+                <polygon points="0,0 52,-16 22,8" fill="url(#ci-f-mid)" />
+                <polygon points="0,0 32,44 0,24" fill="url(#ci-f-deep)" />
+                <polygon points="0,0 -32,44 -22,8" fill="url(#ci-f-mid)" />
+              </g>
+              <g transform="translate(212 84) scale(0.20) rotate(18)">
+                <polygon points="0,-54 14,-18 52,-16 22,8 32,44 0,24 -32,44 -22,8 -52,-16 -14,-18" fill="url(#ci-f-lit)" />
+                <polygon points="0,0 0,-54 14,-18" fill="#fff" opacity=".9" />
+                <polygon points="0,0 32,44 0,24" fill="url(#ci-f-deep)" />
+              </g>
+              <g transform="translate(198 164) scale(0.22) rotate(-20)">
+                <polygon points="0,-54 14,-18 52,-16 22,8 32,44 0,24 -32,44 -22,8 -52,-16 -14,-18" fill="url(#ci-f-lit)" />
+                <polygon points="0,0 0,-54 -14,-18" fill="#fff" opacity=".88" />
+                <polygon points="0,0 32,44 0,24" fill="url(#ci-f-deep)" />
+              </g>
+              <g transform="translate(66 158) scale(0.17) rotate(24)">
+                <polygon points="0,-54 14,-18 52,-16 22,8 32,44 0,24 -32,44 -22,8 -52,-16 -14,-18" fill="url(#ci-f-lit)" />
+                <polygon points="0,0 0,-54 14,-18" fill="#fff" opacity=".85" />
+                <polygon points="0,0 32,44 0,24" fill="url(#ci-f-deep)" />
+              </g>
+              <g transform="translate(154 40) scale(0.15) rotate(8)">
+                <polygon points="0,-54 14,-18 52,-16 22,8 32,44 0,24 -32,44 -22,8 -52,-16 -14,-18" fill="url(#ci-f-lit)" />
+                <polygon points="0,0 0,-54 14,-18" fill="#fff" opacity=".88" />
+              </g>
+              <g transform="translate(102 184) scale(0.14) rotate(-14)">
+                <polygon points="0,-54 14,-18 52,-16 22,8 32,44 0,24 -32,44 -22,8 -52,-16 -14,-18" fill="url(#ci-f-lit)" />
+                <polygon points="0,0 0,-54 -14,-18" fill="#fff" opacity=".85" />
+              </g>
+            </g>
+            <!-- Central beveled 10-facet 3D 5-point crystal star -->
+            <g transform="translate(130 115)">
+              <polygon points="0,0 0,-60 17,-23" fill="#ffffff" opacity=".95" />
+              <polygon points="0,0 17,-23 57,-18" fill="url(#ci-f-lit)" />
+              <polygon points="0,0 57,-18 27,9" fill="url(#ci-f-mid)" />
+              <polygon points="0,0 27,9 35,48" fill="url(#ci-f-deep)" />
+              <polygon points="0,0 35,48 0,28" fill="#0d4a8c" />
+              <polygon points="0,0 0,28 -35,48" fill="url(#ci-f-deep)" />
+              <polygon points="0,0 -35,48 -27,9" fill="url(#ci-f-mid)" />
+              <polygon points="0,0 -27,9 -57,-18" fill="url(#ci-f-lit)" />
+              <polygon points="0,0 -57,-18 -17,-23" fill="#e6f5ff" />
+              <polygon points="0,0 -17,-23 0,-60" fill="#cceaff" />
+              <polygon points="0,-60 17,-23 57,-18 27,9 35,48 0,28 -35,48 -27,9 -57,-18 -17,-23" stroke="#e8f7ff" stroke-opacity=".55" stroke-width="1" />
+            </g>
+          </svg>
+        </div>
         <div class="ci-wave"><i style="--i:0;--h:0.31"></i><i style="--i:1;--h:0.31"></i><i style="--i:2;--h:0.31"></i><i style="--i:3;--h:0.43"></i><i style="--i:4;--h:0.53"></i><i style="--i:5;--h:0.46"></i><i style="--i:6;--h:0.5"></i><i style="--i:7;--h:0.77"></i><i style="--i:8;--h:0.8"></i><i style="--i:9;--h:0.6"></i><i style="--i:10;--h:0.74"></i><i style="--i:11;--h:1.0"></i><i style="--i:12;--h:0.8"></i><i style="--i:13;--h:0.58"></i><i style="--i:14;--h:0.76"></i><i style="--i:15;--h:0.79"></i><i style="--i:16;--h:0.53"></i><i style="--i:17;--h:0.44"></i><i style="--i:18;--h:0.51"></i><i style="--i:19;--h:0.44"></i><i style="--i:20;--h:0.32"></i><i style="--i:21;--h:0.3"></i><i style="--i:22;--h:0.31"></i></div>
         <h1 class="ci-word"><span style="--i:0">o</span><span style="--i:1">u</span><span style="--i:2">r</span><span style="--i:3">s</span><span style="--i:4">t</span><span style="--i:5">a</span><span style="--i:6">r</span><span style="--i:7">p</span><span style="--i:8">l</span><span style="--i:9">a</span><span style="--i:10">y</span><span style="--i:11">l</span><span style="--i:12">i</span><span style="--i:13">s</span><span style="--i:14">t</span></h1>
         <p class="ci-tag">Lyrics, <em>in motion.</em></p>
@@ -116,8 +202,9 @@
       <button id="cadence-boot-reload" type="button" onclick="try{fetch(location.href,{cache:'reload',credentials:'same-origin'}).finally(function(){location.reload()})}catch(e){location.reload()}">Reload</button>
     </div>
     <script>
-      /* start the intro before any app code loads: mode from the saved setting + reduced motion, and its
-         clock from the first moment the page is visible (a hidden preview frame doesn't use it up). */
+      /* start the intro before any app code loads: mode from the saved setting + reduced motion, its
+         clock from the first moment the page is visible, and a zero-dependency WebGL 3D star
+         constellation (main faceted 3D 5-point star + 8 orbiting smaller 3D stars + orbital rings). */
       (function () {
         var el = document.getElementById('cadence-intro');
         if (!el) return;
@@ -129,10 +216,289 @@
         var mode = setting === 'off' ? 'off' : reduced ? 'reduced' : setting;
         var state = (window.__cadenceIntro = { setting: setting, mode: mode, startedAt: null });
         el.setAttribute('data-mode', mode);
+
+        var glStarted = false;
+        function start3DIntro() {
+          if (glStarted || mode === 'off') return;
+          glStarted = true;
+          var canvas = document.getElementById('ci-canvas');
+          if (!canvas) return;
+          var gl = null;
+          try {
+            gl = canvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: 'low-power' });
+          } catch (e) { gl = null; }
+          if (!gl) return;
+
+          var isSoft = false;
+          try {
+            var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+            var rdr = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+            isSoft = /SwiftShader|llvmpipe|softpipe|Software|Basic Render|ANGLE.*Warp/i.test(String(rdr || ''));
+          } catch (e) {}
+
+          function mkSh(type, src) {
+            var s = gl.createShader(type);
+            gl.shaderSource(s, src);
+            gl.compileShader(s);
+            if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('sh');
+            return s;
+          }
+          function mkPr(vs, fs) {
+            var p = gl.createProgram();
+            gl.attachShader(p, mkSh(gl.VERTEX_SHADER, vs));
+            gl.attachShader(p, mkSh(gl.FRAGMENT_SHADER, fs));
+            gl.linkProgram(p);
+            if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('pr');
+            return p;
+          }
+
+          var VS = 'attribute vec3 aP,aN,aB;uniform mat4 uMV,uPr;uniform mat3 uNM;varying vec3 vN,vV,vB;void main(){vec4 v=uMV*vec4(aP,1.);vN=uNM*aN;vV=-v.xyz;vB=aB;gl_Position=uPr*v;}';
+          var FS = 'precision mediump float;varying vec3 vN,vV,vB;uniform vec3 uI,uS,uD;uniform float uA,uE,uSw;' +
+            'vec3 env(vec3 d){float y=d.y;vec3 c=mix(uD*.07,uD*.56,smoothstep(-1.,.25,y));c=mix(c,uS*.95,smoothstep(0.,.92,y)*.75);' +
+            'float b1=smoothstep(.76,.97,1.-abs(d.x+.42))*smoothstep(-.05,.55,y);' +
+            'float b2=smoothstep(.90,.995,1.-abs(d.x-.60))*smoothstep(-.25,.5,y);' +
+            'float kk=smoothstep(.88,1.,1.-abs(d.x-.08))*smoothstep(-.18,-.78,y);' +
+            'c+=vec3(1.)*b1*1.22+uI*b2*.72+vec3(1.,.96,.92)*kk*.42+uI*exp(-abs(y+.03)*12.)*.55;return c;}' +
+            'void main(){vec3 N=normalize(vN),V=normalize(vV);if(!gl_FrontFacing)N=-N;float ndv=clamp(dot(N,V),0.,1.);' +
+            'float fr=.05+.95*pow(1.-ndv,4.6);vec3 rf=env(reflect(-V,N));' +
+            'vec3 rr=vec3(env(refract(-V,N,.60)).r,env(refract(-V,N,.66)).g,env(refract(-V,N,.73)).b);' +
+            'rr=mix(rr,rr*uI,.38)*1.36+uD*.16;' +
+            'float sp1=pow(max(dot(N,normalize(normalize(vec3(-.45,.82,.56))+V)),0.),110.);' +
+            'float sp2=pow(max(dot(N,normalize(normalize(vec3(.72,-.18,.62))+V)),0.),42.);' +
+            'vec3 irid=vec3(.72,.92,1.)*pow(1.-ndv,3.2)*.42;' +
+            'vec3 col=mix(rr*.94,rf,.26+.68*fr)+sp1*1.55+sp2*uS*.65+irid;' +
+            'vec2 sp=gl_FragCoord.xy;float bd=(sp.x+sp.y*.42)*.0022-uSw;float sw=exp(-bd*bd*85.)*step(-1.,uSw);' +
+            'col+=vec3(1.)*sw*.92;' +
+            'float e=1.-smoothstep(0.,.046,min(min(vB.x,vB.y),vB.z));col+=mix(uI,vec3(1.),.45)*e*uE*(.78+.65*sw);' +
+            'float a=clamp(mix(.66,.98,pow(1.-ndv,1.8))+e*.28+sp1*.48+sw*.22,0.,1.)*uA;gl_FragColor=vec4(col*a,a);}';
+
+          var RVS = 'attribute vec3 aP;uniform mat4 uMV,uPr;varying float vZ;void main(){vec4 v=uMV*vec4(aP,1.);vZ=v.z;gl_Position=uPr*v;}';
+          var RFS = 'precision mediump float;uniform vec3 uI;uniform float uA;varying float vZ;void main(){float f=clamp((vZ+9.5)/4.2,.18,1.);float a=uA*f;gl_FragColor=vec4(uI*a,a);}';
+
+          var DVS = 'attribute vec3 aSd;uniform float uT,uSz;uniform mat4 uPr,uV;varying float vA;void main(){float a=aSd.x*6.2831+uT*(.12+aSd.z*.18);float r=1.2+aSd.y*2.2;vec3 p=vec3(cos(a)*r,(aSd.z-.5)*3.0+sin(uT*.6+aSd.x*11.)*.18,sin(a)*r);vec4 v=uV*vec4(p,1.);gl_Position=uPr*v;float nr=clamp((8.5+v.z)/4.5,0.,1.);gl_PointSize=uSz*(.6+nr*1.5);vA=(.28+.72*nr)*(.5+.5*sin(uT*(1.4+aSd.y*1.6)+aSd.x*22.));}';
+          var DFS = 'precision mediump float;uniform vec3 uI;varying float vA;void main(){vec2 d=gl_PointCoord-.5;float f=smoothstep(.5,0.,length(d));float a=f*f*vA*.85;gl_FragColor=vec4(mix(uI,vec3(1.),.45)*a,a);}';
+
+          var pr, rpr, dpr;
+          try { pr = mkPr(VS, FS); rpr = mkPr(RVS, RFS); dpr = mkPr(DVS, DFS); } catch (e) { return; }
+
+          function buildGem(pts, R, r, dF, tk, dB) {
+            var ring = [];
+            for (var i = 0; i < pts * 2; i++) {
+              var ag = Math.PI / 2 + (i * Math.PI) / pts;
+              var rd = i % 2 === 0 ? R : r;
+              ring.push([Math.cos(ag) * rd, Math.sin(ag) * rd]);
+            }
+            var zf = tk / 2, zb = -tk / 2, tris = [];
+            for (var j = 0; j < ring.length; j++) {
+              var a = ring[j], b = ring[(j + 1) % ring.length];
+              tris.push([0, 0, dF, a[0], a[1], zf, b[0], b[1], zf]);
+              tris.push([0, 0, -dB, b[0], b[1], zb, a[0], a[1], zb]);
+              tris.push([a[0], a[1], zf, a[0], a[1], zb, b[0], b[1], zb]);
+              tris.push([a[0], a[1], zf, b[0], b[1], zb, b[0], b[1], zf]);
+            }
+            var cnt = tris.length * 3, P = new Float32Array(cnt * 3), N = new Float32Array(cnt * 3), B = new Float32Array(cnt * 3);
+            for (var ti = 0; ti < tris.length; ti++) {
+              var t = tris[ti];
+              var ux = t[3] - t[0], uy = t[4] - t[1], uz = t[5] - t[2];
+              var vx = t[6] - t[0], vy = t[7] - t[1], vz = t[8] - t[2];
+              var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+              var ln = Math.hypot(nx, ny, nz) || 1;
+              nx /= ln; ny /= ln; nz /= ln;
+              for (var k = 0; k < 3; k++) {
+                var o = (ti * 3 + k) * 3;
+                P[o] = t[k * 3]; P[o + 1] = t[k * 3 + 1]; P[o + 2] = t[k * 3 + 2];
+                N[o] = nx; N[o + 1] = ny; N[o + 2] = nz;
+                B[o + k] = 1;
+              }
+            }
+            function mkB(d) { var b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); return b; }
+            return { pos: mkB(P), nrm: mkB(N), bry: mkB(B), count: cnt };
+          }
+
+          var heroMesh = buildGem(5, 1.0, 0.46, 0.36, 0.17, 0.25);
+          var miniMesh = buildGem(5, 1.0, 0.45, 0.39, 0.19, 0.28);
+
+          // Crystalline orbital ring
+          var RSEG = 72, rVerts = new Float32Array(RSEG * 3);
+          for (var ri = 0; ri < RSEG; ri++) {
+            var ra = (ri / RSEG) * Math.PI * 2;
+            rVerts[ri * 3] = Math.cos(ra) * 1.68;
+            rVerts[ri * 3 + 1] = 0;
+            rVerts[ri * 3 + 2] = Math.sin(ra) * 1.68;
+          }
+          var ringBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ringBuf); gl.bufferData(gl.ARRAY_BUFFER, rVerts, gl.STATIC_DRAW);
+
+          // Stardust
+          var DUST = isSoft ? 36 : 68, dSeeds = new Float32Array(DUST * 3), sd = 13;
+          for (var di = 0; di < dSeeds.length; di++) { sd = (sd * 16807) % 2147483647; dSeeds[di] = (sd - 1) / 2147483646; }
+          var dustBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, dustBuf); gl.bufferData(gl.ARRAY_BUFFER, dSeeds, gl.STATIC_DRAW);
+
+          var MINIS = [
+            [1.52, 0.35, 0.42, 0.34, 0.22, 0.36, 0.25, 1.25],
+            [1.72, 1.28, -0.34, -0.28, 0.32, -0.26, 0.19, -1.05],
+            [1.44, 2.25, 0.48, 0.42, -0.25, 0.18, 0.16, 1.45],
+            [1.88, 3.12, 0.31, -0.36, -0.18, -0.44, 0.23, -0.95],
+            [1.62, 4.05, -0.39, 0.26, 0.40, 0.48, 0.15, 1.60],
+            [1.96, 4.92, 0.29, -0.44, 0.16, 0.08, 0.21, 1.10],
+            [1.56, 5.65, -0.44, 0.31, -0.35, -0.34, 0.14, -1.35],
+            [2.08, 0.92, 0.24, -0.18, -0.42, 0.56, 0.17, 0.90]
+          ];
+
+          function mPersp(fovy, asp, nr, fr) {
+            var f = 1 / Math.tan(fovy / 2), m = new Float32Array(16);
+            m[0] = f / asp; m[5] = f; m[10] = (fr + nr) / (nr - fr); m[11] = -1; m[14] = (2 * fr * nr) / (nr - fr);
+            return m;
+          }
+          function mComp(tx, ty, tz, rx, ry, rz, s) {
+            var cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+            var m = new Float32Array(16);
+            m[0] = (cy * cz + sy * sx * sz) * s; m[1] = (cx * sz) * s; m[2] = (-sy * cz + cy * sx * sz) * s;
+            m[4] = (-cy * sz + sy * sx * cz) * s; m[5] = (cx * cz) * s; m[6] = (sy * sz + cy * sx * cz) * s;
+            m[8] = (sy * cx) * s; m[9] = (-sx) * s; m[10] = (cy * cx) * s;
+            m[12] = tx; m[13] = ty; m[14] = tz; m[15] = 1;
+            return m;
+          }
+          function mMul(a, b, o) {
+            for (var c = 0; c < 4; c++) for (var r = 0; r < 4; r++) {
+              o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+            }
+            return o;
+          }
+
+          var L = {
+            p: gl.getAttribLocation(pr, 'aP'), n: gl.getAttribLocation(pr, 'aN'), b: gl.getAttribLocation(pr, 'aB'),
+            mv: gl.getUniformLocation(pr, 'uMV'), pr: gl.getUniformLocation(pr, 'uPr'), nm: gl.getUniformLocation(pr, 'uNM'),
+            i: gl.getUniformLocation(pr, 'uI'), s: gl.getUniformLocation(pr, 'uS'), d: gl.getUniformLocation(pr, 'uD'),
+            a: gl.getUniformLocation(pr, 'uA'), e: gl.getUniformLocation(pr, 'uE'), sw: gl.getUniformLocation(pr, 'uSw')
+          };
+          var RL = { p: gl.getAttribLocation(rpr, 'aP'), mv: gl.getUniformLocation(rpr, 'uMV'), pr: gl.getUniformLocation(rpr, 'uPr'), i: gl.getUniformLocation(rpr, 'uI'), a: gl.getUniformLocation(rpr, 'uA') };
+          var DL = { s: gl.getAttribLocation(dpr, 'aSd'), t: gl.getUniformLocation(dpr, 'uT'), pr: gl.getUniformLocation(dpr, 'uPr'), v: gl.getUniformLocation(dpr, 'uV'), sz: gl.getUniformLocation(dpr, 'uSz'), i: gl.getUniformLocation(dpr, 'uI') };
+
+          var cIce = [0.75, 0.90, 1.0], cSky = [0.49, 0.78, 1.0], cDeep = [0.12, 0.50, 0.82];
+          var mv = new Float32Array(16), nm = new Float32Array(9);
+          var pxRatio = isSoft ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+          var rect = canvas.getBoundingClientRect();
+          var cw = Math.max(1, Math.round((rect.width || 240) * pxRatio));
+          var ch = Math.max(1, Math.round((rect.height || 220) * pxRatio));
+          canvas.width = cw; canvas.height = ch;
+          gl.viewport(0, 0, cw, ch);
+          var asp = cw / ch;
+          var proj = mPersp(0.60, asp, 0.1, 60);
+          var view = mComp(0, 0, -7.2 / Math.min(1, asp), 0.06, 0, 0, 1);
+
+          function drawMesh(m, model, alpha, edge, far) {
+            mMul(view, model, mv);
+            nm[0] = mv[0]; nm[1] = mv[1]; nm[2] = mv[2]; nm[3] = mv[4]; nm[4] = mv[5]; nm[5] = mv[6]; nm[6] = mv[8]; nm[7] = mv[9]; nm[8] = mv[10];
+            gl.uniformMatrix4fv(L.mv, false, mv);
+            gl.uniformMatrix3fv(L.nm, false, nm);
+            gl.bindBuffer(gl.ARRAY_BUFFER, m.pos); gl.enableVertexAttribArray(L.p); gl.vertexAttribPointer(L.p, 3, gl.FLOAT, false, 0, 0);
+            gl.bindBuffer(gl.ARRAY_BUFFER, m.nrm); gl.enableVertexAttribArray(L.n); gl.vertexAttribPointer(L.n, 3, gl.FLOAT, false, 0, 0);
+            gl.bindBuffer(gl.ARRAY_BUFFER, m.bry); gl.enableVertexAttribArray(L.b); gl.vertexAttribPointer(L.b, 3, gl.FLOAT, false, 0, 0);
+            gl.cullFace(gl.FRONT); gl.uniform1f(L.a, 0.44 * far * alpha); gl.uniform1f(L.e, 0.38); gl.drawArrays(gl.TRIANGLES, 0, m.count);
+            gl.cullFace(gl.BACK); gl.uniform1f(L.a, 0.95 * far * alpha); gl.uniform1f(L.e, edge); gl.drawArrays(gl.TRIANGLES, 0, m.count);
+          }
+
+          var t0 = performance.now();
+          var timerId = 0, rafId = 0, painted = false;
+          function renderFrame(now) {
+            if (!document.body.contains(el) || el.classList.contains('is-leaving')) { cleanup(); return; }
+            var t = mode === 'reduced' ? 1.45 : Math.max(0, (now - t0) / 1000);
+            if (mode === 'short') t *= 1.55;
+
+            gl.clearColor(0, 0, 0, 0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.enable(gl.BLEND);
+            gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            gl.disable(gl.DEPTH_TEST);
+            gl.enable(gl.CULL_FACE);
+
+            // 1. Starlight dust
+            gl.useProgram(dpr);
+            gl.bindBuffer(gl.ARRAY_BUFFER, dustBuf);
+            gl.enableVertexAttribArray(DL.s); gl.vertexAttribPointer(DL.s, 3, gl.FLOAT, false, 0, 0);
+            gl.uniform1f(DL.t, t); gl.uniformMatrix4fv(DL.pr, false, proj); gl.uniformMatrix4fv(DL.v, false, view);
+            gl.uniform1f(DL.sz, 2.8 * pxRatio); gl.uniform3fv(DL.i, cIce);
+            gl.drawArrays(gl.POINTS, 0, DUST);
+            gl.disableVertexAttribArray(DL.s);
+
+            // 2. Two delicate 3D crystalline orbital rings
+            gl.useProgram(rpr);
+            gl.bindBuffer(gl.ARRAY_BUFFER, ringBuf);
+            gl.enableVertexAttribArray(RL.p); gl.vertexAttribPointer(RL.p, 3, gl.FLOAT, false, 0, 0);
+            gl.uniformMatrix4fv(RL.pr, false, proj); gl.uniform3fv(RL.i, cIce);
+            var ringScale = Math.min(1, 0.35 + t * 0.85);
+            mMul(view, mComp(0, 0, 0, 1.15 + Math.sin(t * 0.6) * 0.1, t * 0.35, 0.25, ringScale), mv);
+            gl.uniformMatrix4fv(RL.mv, false, mv); gl.uniform1f(RL.a, 0.28 * Math.min(1, t * 1.4));
+            gl.drawArrays(gl.LINE_LOOP, 0, RSEG);
+            mMul(view, mComp(0, 0, 0, 1.38 - Math.cos(t * 0.5) * 0.08, -t * 0.28, -0.34, ringScale * 0.82), mv);
+            gl.uniformMatrix4fv(RL.mv, false, mv); gl.uniform1f(RL.a, 0.18 * Math.min(1, t * 1.2));
+            gl.drawArrays(gl.LINE_LOOP, 0, RSEG);
+            gl.disableVertexAttribArray(RL.p);
+
+            // 3. Main 3D faceted star + 8 orbiting smaller 3D faceted stars (back-to-front sorted)
+            gl.useProgram(pr);
+            gl.uniformMatrix4fv(L.pr, false, proj);
+            gl.uniform3fv(L.i, cIce); gl.uniform3fv(L.s, cSky); gl.uniform3fv(L.d, cDeep);
+            var swP = ((t - 0.55) % 2.4 + 2.4) % 2.4;
+            var swVal = (t >= 0.55 && swP < 0.95) ? ((swP / 0.95) * 1.4 - 0.2) * (cw + ch * 0.42) * 0.0022 : -2.0;
+            gl.uniform1f(L.sw, swVal);
+
+            var ent = Math.min(1, t / 0.95), easeOut = 1 - Math.pow(1 - ent, 3);
+            var u = Math.min(1, t / 0.92) - 1, back = Math.max(0.001, 1 + 2.45 * u * u * u + 1.45 * u * u);
+            var mainScale = 0.26 + 0.74 * back;
+            var mainRy = Math.sin(t * 1.05) * 0.34 - (1 - easeOut) * Math.PI * 1.15;
+            var mainRx = -0.08 + Math.sin(t * 0.72) * 0.12 + (1 - easeOut) * 0.38;
+            var mainModel = mComp(0, Math.sin(t * 1.45) * 0.055, 0, mainRx, mainRy, Math.sin(t * 0.54) * 0.05, mainScale);
+
+            var list = [{ m: heroMesh, model: mainModel, z: 0, edge: 0.88, alpha: Math.min(1, t * 2.6 + 0.2) }];
+            for (var i = 0; i < MINIS.length; i++) {
+              var s = MINIS[i];
+              var bl = Math.max(0, Math.min(1, (t - (0.08 + i * 0.045)) / 0.72));
+              var be = 1 - Math.pow(1 - bl, 3);
+              var rad = s[0] * (0.45 + 0.55 * be);
+              var ang = s[1] + t * s[2];
+              var bx = Math.cos(ang) * rad, bz = Math.sin(ang) * rad * 0.76;
+              var cx = Math.cos(s[3]), sx = Math.sin(s[3]), cz = Math.cos(s[4]), sz = Math.sin(s[4]);
+              var y1 = -bz * sx, z1 = bz * cx;
+              var px = bx * cz - y1 * sz, py = bx * sz + y1 * cz + s[5] * be + Math.sin(t * 1.4 + s[1]) * 0.08;
+              var sc = s[6] * (0.01 + 0.99 * be);
+              var mm = mComp(px, py, z1, Math.sin(t * 0.9 + s[1]) * 0.55, t * s[7] + s[1], Math.cos(t * 0.7 + s[1]) * 0.35, sc);
+              list.push({ m: miniMesh, model: mm, z: z1, edge: 0.92, alpha: be });
+            }
+            list.sort(function (a, b) { return a.z - b.z; });
+            for (var k = 0; k < list.length; k++) {
+              var it = list[k];
+              if (it.alpha < 0.01) continue;
+              drawMesh(it.m, it.model, it.alpha, it.edge, it.z < -0.35 ? 0.62 : 1.0);
+            }
+            gl.disableVertexAttribArray(L.p); gl.disableVertexAttribArray(L.n); gl.disableVertexAttribArray(L.b);
+
+            if (!painted) { painted = true; el.classList.add('has-gl'); }
+            if (mode === 'reduced') return;
+            if (isSoft) {
+              timerId = setTimeout(function () { rafId = requestAnimationFrame(renderFrame); }, 45);
+            } else {
+              rafId = requestAnimationFrame(renderFrame);
+            }
+          }
+          function cleanup() {
+            if (rafId) cancelAnimationFrame(rafId);
+            if (timerId) clearTimeout(timerId);
+            try {
+              gl.deleteBuffer(heroMesh.pos); gl.deleteBuffer(heroMesh.nrm); gl.deleteBuffer(heroMesh.bry);
+              gl.deleteBuffer(miniMesh.pos); gl.deleteBuffer(miniMesh.nrm); gl.deleteBuffer(miniMesh.bry);
+              gl.deleteBuffer(ringBuf); gl.deleteBuffer(dustBuf);
+              gl.deleteProgram(pr); gl.deleteProgram(rpr); gl.deleteProgram(dpr);
+            } catch (e) {}
+          }
+          rafId = requestAnimationFrame(renderFrame);
+        }
+
         function start() {
           if (state.startedAt != null || document.visibilityState === 'hidden') return;
           state.startedAt = performance.now();
           el.classList.add('is-playing');
+          start3DIntro();
         }
         start();
         document.addEventListener('visibilitychange', start);
@@ -212,4 +578,3 @@
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

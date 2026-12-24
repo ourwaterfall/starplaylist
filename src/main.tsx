@@ -11,6 +11,7 @@ import './styles/flagship.css';
 import './styles/polish.css';
 import { installSliderFill } from './utils/sliderFill';
 import { installTilt } from './utils/tilt';
+import { installSpatialGlow } from './utils/spatialPolish';
 import { reloadForFreshCode } from './utils/moduleLoad';
 import { applyThemeVars } from './theme/accentThemes';
 import { dismissIntroNow, installIntro } from './utils/introController';
@@ -25,9 +26,10 @@ window.addEventListener('vite:preloadError', (event) => {
 installIntro();
 
 const root = createRoot(document.getElementById('root')!);
-// interface polish only (no app state): ice fill on range sliders, soft 3D tilt on [data-tilt] cards
+// interface polish only (no app state): ice fill on range sliders, soft 3D tilt, spatial glass glow
 installSliderFill();
 installTilt();
+installSpatialGlow();
 
 // Dev-only style library harness: `import.meta.env.MODE` is fixed at build time, so a normal
 // (production) build drops this branch and the harness entirely.

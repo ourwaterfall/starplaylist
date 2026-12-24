@@ -743,6 +743,15 @@ const ElectricLogo = ({
       program: new Program(gl, { vertex, fragment, uniforms, depthTest: false, depthWrite: false })
     });
 
+    let isSoftGl = false;
+    try {
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const rdr = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+      isSoftGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render|ANGLE.*Warp/i.test(String(rdr || ''));
+    } catch {
+      isSoftGl = false;
+    }
+    let softTimer = 0;
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const pointer = { x: 0, y: 0, over: false };
     const hover = { x: 0, y: 0, vx: 0, vy: 0, power: 0 };
@@ -957,11 +966,20 @@ const ElectricLogo = ({
         s.onRender?.(canvas);
       }
 
-      if (visible) raf = requestAnimationFrame(frame);
+      if (visible) {
+        if (isSoftGl) {
+          softTimer = window.setTimeout(() => {
+            softTimer = 0;
+            if (visible) raf = requestAnimationFrame(frame);
+          }, 70);
+        } else {
+          raf = requestAnimationFrame(frame);
+        }
+      }
     };
 
     const start = () => {
-      if (raf || !visible) return;
+      if (raf || softTimer || !visible) return;
       last = performance.now();
       raf = requestAnimationFrame(frame);
     };
@@ -1001,6 +1019,7 @@ const ElectricLogo = ({
     return () => {
       visible = false;
       cancelAnimationFrame(raf);
+      if (softTimer) clearTimeout(softTimer);
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
       container.removeEventListener('pointermove', onMove);

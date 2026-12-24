@@ -53,6 +53,8 @@ export const AmbientField: React.FC<AmbientFieldProps> = ({ paused = false, dim 
   if (!enabled) return null;
   return (
     <div className="ambient-field ambient-spiral" data-dim={dim ? 'true' : 'false'} aria-hidden="true" data-testid="ambient-field">
+      <div className="ambient-aurora ambient-aurora--a" />
+      <div className="ambient-aurora ambient-aurora--b" />
       <IceTunnel paused={paused || exporting} opacity={1} fade={0.5} interactive={false} />
     </div>
   );

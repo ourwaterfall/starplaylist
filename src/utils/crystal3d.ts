@@ -1,12 +1,14 @@
 /**
- * Ice crystal 3D scene (interface only, never drawn into a video): the brand star as a faceted
- * glass solid with a few small sparkles and ice shards orbiting it, plus a drift of ice dust.
+ * Ice crystal 3D constellation scene (interface only, never drawn into a video): the brand star as
+ * a precision-cut faceted glass solid surrounded by orbiting 3D faceted 5-point mini-stars,
+ * crystalline orbital halo rings, ice shards, tip flares, and drifting starlight dust.
  *
- * Raw WebGL 1 (no library): ~30 triangles per object, two draw passes (back faces, then front
- * faces) so it reads as glass, and a fragment shader that fakes refraction with a tiny analytic
- * "studio" environment (three IORs for a hint of dispersion), a Fresnel rim and lit facet edges.
- * The caller owns the frame loop (CrystalScene.tsx), so this file is just maths + drawing.
+ * Raw WebGL 1 (zero external weight): two draw passes (back faces, then front faces) for real
+ * refractive glass depth, 3-channel IOR chromatic dispersion, iridescent Fresnel rim, lit facet
+ * edges, and a sweeping diagonal light glint. The caller owns the frame loop (CrystalScene.tsx).
  */
+
+import { isSoftwareWebGLRenderer } from './intro3d';
 
 export type Mat4 = Float32Array;
 
@@ -212,14 +214,15 @@ export function starPose(t: number, spinBoost = 0): { rx: number; ry: number; rz
 
 export type CrystalVariant = 'hero' | 'badge';
 
-interface SceneObject {
-  mesh: 'star' | 'sparkle' | 'shard';
+export interface SceneObject {
+  mesh: 'star' | 'miniStar' | 'sparkle' | 'shard';
   orbit: number;
   phase: number;
   speed: number;
   height: number;
   scale: number;
   spin: number;
+  incl?: number;
 }
 
 /** The objects in each variant (deterministic, so screenshots and tests are stable). */
@@ -227,17 +230,25 @@ export function sceneObjects(variant: CrystalVariant): SceneObject[] {
   const objs: SceneObject[] = [{ mesh: 'star', orbit: 0, phase: 0, speed: 0, height: 0, scale: 1, spin: 0.32 }];
   if (variant === 'hero') {
     objs.push(
-      { mesh: 'sparkle', orbit: 1.55, phase: 0.4, speed: 0.22, height: 0.75, scale: 0.24, spin: 0.9 },
-      { mesh: 'sparkle', orbit: 1.7, phase: 2.6, speed: 0.18, height: -0.55, scale: 0.19, spin: -0.7 },
-      { mesh: 'sparkle', orbit: 1.55, phase: 4.4, speed: 0.25, height: 0.15, scale: 0.15, spin: 1.1 },
-      { mesh: 'shard', orbit: 1.85, phase: 1.5, speed: 0.15, height: -0.15, scale: 0.22, spin: 0.5 },
-      { mesh: 'shard', orbit: 1.7, phase: 3.5, speed: 0.2, height: 0.5, scale: 0.18, spin: -0.6 },
-      { mesh: 'shard', orbit: 1.9, phase: 5.4, speed: 0.13, height: -0.8, scale: 0.15, spin: 0.8 }
+      // 7 true 3D faceted 5-point mini-stars orbiting at staggered depths & inclinations
+      { mesh: 'miniStar', orbit: 1.54, phase: 0.4, speed: 0.26, height: 0.72, scale: 0.26, spin: 0.95, incl: 0.28 },
+      { mesh: 'miniStar', orbit: 1.74, phase: 1.45, speed: -0.21, height: -0.52, scale: 0.21, spin: -0.78, incl: -0.32 },
+      { mesh: 'miniStar', orbit: 1.50, phase: 2.55, speed: 0.31, height: 0.14, scale: 0.17, spin: 1.15, incl: 0.38 },
+      { mesh: 'miniStar', orbit: 1.92, phase: 3.65, speed: 0.19, height: -0.72, scale: 0.23, spin: -0.68, incl: -0.24 },
+      { mesh: 'miniStar', orbit: 1.66, phase: 4.55, speed: -0.27, height: 0.56, scale: 0.15, spin: 1.25, incl: 0.34 },
+      { mesh: 'miniStar', orbit: 2.02, phase: 5.45, speed: 0.16, height: -0.14, scale: 0.19, spin: 0.82, incl: -0.36 },
+      { mesh: 'miniStar', orbit: 1.42, phase: 0.95, speed: -0.33, height: -0.32, scale: 0.13, spin: -1.3, incl: 0.22 },
+      // 3 sculpted crystal shards framing the outer constellation
+      { mesh: 'shard', orbit: 1.98, phase: 1.95, speed: 0.14, height: 0.38, scale: 0.18, spin: 0.55, incl: -0.2 },
+      { mesh: 'shard', orbit: 1.88, phase: 3.15, speed: -0.17, height: -0.45, scale: 0.16, spin: -0.6, incl: 0.26 },
+      { mesh: 'shard', orbit: 2.08, phase: 5.05, speed: 0.12, height: 0.78, scale: 0.14, spin: 0.75, incl: -0.18 }
     );
   } else {
     objs.push(
-      { mesh: 'sparkle', orbit: 1.5, phase: 0.6, speed: 0.3, height: 0.55, scale: 0.2, spin: 1 },
-      { mesh: 'sparkle', orbit: 1.6, phase: 3.6, speed: 0.26, height: -0.45, scale: 0.15, spin: -0.8 }
+      { mesh: 'miniStar', orbit: 1.48, phase: 0.55, speed: 0.32, height: 0.56, scale: 0.24, spin: 1.05, incl: 0.26 },
+      { mesh: 'miniStar', orbit: 1.64, phase: 2.35, speed: -0.27, height: -0.44, scale: 0.19, spin: -0.85, incl: -0.28 },
+      { mesh: 'miniStar', orbit: 1.56, phase: 4.15, speed: 0.29, height: 0.16, scale: 0.16, spin: 1.2, incl: 0.32 },
+      { mesh: 'miniStar', orbit: 1.72, phase: 5.5, speed: -0.22, height: -0.58, scale: 0.14, spin: -1.1, incl: -0.2 }
     );
   }
   return objs;
@@ -274,15 +285,16 @@ uniform float uEdge;
 uniform float uSweep;
 vec3 env(vec3 d) {
   float y = d.y;
-  vec3 c = mix(uDeep * 0.06, uDeep * 0.5, smoothstep(-1.0, 0.2, y));
-  c = mix(c, uSky * 0.9, smoothstep(0.0, 0.9, y) * 0.7);
-  // studio: a tall softbox upper left, a strip light right, a warm-white kicker below
-  float box = smoothstep(0.78, 0.97, 1.0 - abs(d.x + 0.42)) * smoothstep(-0.05, 0.55, y);
-  float box2 = smoothstep(0.92, 0.995, 1.0 - abs(d.x - 0.62)) * smoothstep(-0.25, 0.45, y);
-  float kick = smoothstep(0.9, 1.0, 1.0 - abs(d.x - 0.1)) * smoothstep(-0.2, -0.75, y);
-  c += vec3(1.0) * box * 1.05 + uIce * box2 * 0.6 + vec3(1.0, 0.96, 0.9) * kick * 0.35;
-  // the horizon
-  c += uIce * exp(-abs(y + 0.04) * 13.0) * 0.5;
+  vec3 c = mix(uDeep * 0.07, uDeep * 0.56, smoothstep(-1.0, 0.22, y));
+  c = mix(c, uSky * 0.96, smoothstep(0.0, 0.92, y) * 0.76);
+  // studio lighting: overhead key softbox upper-left, cool strip right, warm crystal kicker below
+  float box = smoothstep(0.76, 0.97, 1.0 - abs(d.x + 0.42)) * smoothstep(-0.05, 0.56, y);
+  float box2 = smoothstep(0.90, 0.995, 1.0 - abs(d.x - 0.62)) * smoothstep(-0.25, 0.48, y);
+  float kick = smoothstep(0.88, 1.0, 1.0 - abs(d.x - 0.08)) * smoothstep(-0.18, -0.78, y);
+  float topStrip = smoothstep(0.72, 0.98, y);
+  c += vec3(1.0) * box * 1.2 + uIce * box2 * 0.72 + vec3(1.0, 0.96, 0.92) * kick * 0.42 + uIce * topStrip * 0.35;
+  // horizon caustic band
+  c += uIce * exp(-abs(y + 0.03) * 12.0) * 0.56;
   return c;
 }
 void main() {
@@ -290,27 +302,51 @@ void main() {
   vec3 V = normalize(vV);
   if (!gl_FrontFacing) N = -N;
   float ndv = clamp(dot(N, V), 0.0, 1.0);
-  float fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+  float fres = 0.05 + 0.95 * pow(1.0 - ndv, 4.5);
   vec3 refl = env(reflect(-V, N));
-  // dispersion: three IORs
-  vec3 tr = refract(-V, N, 0.62);
+  // 3-channel IOR chromatic dispersion
+  vec3 tr = refract(-V, N, 0.60);
   vec3 tg = refract(-V, N, 0.66);
-  vec3 tb = refract(-V, N, 0.71);
+  vec3 tb = refract(-V, N, 0.73);
   vec3 refr = vec3(env(tr).r, env(tg).g, env(tb).b);
-  refr = mix(refr, refr * uIce, 0.4) * 1.3 + uDeep * 0.14;
-  vec3 L = normalize(vec3(-0.45, 0.8, 0.55));
-  float spec = pow(max(dot(N, normalize(L + V)), 0.0), 90.0);
-  float spec2 = pow(max(dot(N, normalize(normalize(vec3(0.7, -0.2, 0.6)) + V)), 0.0), 45.0);
-  vec3 col = mix(refr * 0.92, refl, 0.25 + 0.7 * fres) + spec * 1.4 + spec2 * uSky * 0.55 + pow(1.0 - ndv, 2.2) * uSky * 0.4;
-  // a diagonal light sweep that crosses the whole star now and then (screen space, "/" lean)
+  refr = mix(refr, refr * uIce, 0.38) * 1.35 + uDeep * 0.16;
+  vec3 L = normalize(vec3(-0.45, 0.82, 0.56));
+  float spec = pow(max(dot(N, normalize(L + V)), 0.0), 116.0);
+  float spec2 = pow(max(dot(N, normalize(normalize(vec3(0.72, -0.18, 0.62)) + V)), 0.0), 42.0);
+  // subtle prismatic iridescence on grazing angles
+  vec3 irid = mix(uIce, vec3(0.86, 0.94, 1.0), 0.5) * pow(1.0 - ndv, 2.4) * 0.48;
+  vec3 col = mix(refr * 0.94, refl, 0.25 + 0.68 * fres) + spec * 1.55 + spec2 * uSky * 0.62 + irid;
+  // diagonal light sweep crossing the whole star
   vec2 sp = gl_FragCoord.xy;
   float band = (sp.x + sp.y * 0.42) * 0.0019 - uSweep;
-  float sw = exp(-band * band * 90.0) * step(-1.0, uSweep);
-  col += vec3(1.0) * sw * 0.85;
-  float e = 1.0 - smoothstep(0.0, 0.04, min(min(vB.x, vB.y), vB.z));
-  col += uIce * e * uEdge * (0.7 + 0.6 * sw);
-  float a = clamp(mix(0.6, 0.97, pow(1.0 - ndv, 2.0)) + e * 0.25 + spec * 0.45 + sw * 0.2, 0.0, 1.0) * uAlpha;
+  float sw = exp(-band * band * 88.0) * step(-1.0, uSweep);
+  col += vec3(1.0) * sw * 0.92;
+  float e = 1.0 - smoothstep(0.0, 0.044, min(min(vB.x, vB.y), vB.z));
+  col += mix(uIce, vec3(1.0), 0.38) * e * uEdge * (0.76 + 0.62 * sw);
+  float a = clamp(mix(0.64, 0.98, pow(1.0 - ndv, 1.85)) + e * 0.28 + spec * 0.48 + sw * 0.22, 0.0, 1.0) * uAlpha;
   gl_FragColor = vec4(col * a, a);
+}`;
+
+const RING_VERT = `
+attribute vec3 aPos;
+uniform mat4 uModelView;
+uniform mat4 uProj;
+varying float vZ;
+void main() {
+  vec4 v = uModelView * vec4(aPos, 1.0);
+  vZ = v.z;
+  gl_Position = uProj * v;
+}`;
+
+const RING_FRAG = `
+precision mediump float;
+uniform vec3 uIce;
+uniform float uAlpha;
+varying float vZ;
+void main() {
+  float depthFade = clamp((vZ + 11.0) / 5.5, 0.16, 1.0);
+  float a = uAlpha * depthFade;
+  gl_FragColor = vec4(mix(uIce, vec3(1.0), 0.35) * a, a);
 }`;
 
 const FLARE_VERT = `
@@ -331,11 +367,11 @@ varying float vA;
 void main() {
   vec2 d = gl_PointCoord - 0.5;
   float r = length(d);
-  // a four-ray star flare with a soft core
+  // a crisp diamond glint with soft radiant core
   float rays = exp(-abs(d.x) * 60.0) * exp(-abs(d.y) * 4.0) + exp(-abs(d.y) * 60.0) * exp(-abs(d.x) * 4.0);
-  float core = exp(-r * r * 140.0);
-  float a = clamp((rays * 0.9 + core) * vA, 0.0, 1.0) * smoothstep(0.5, 0.3, r);
-  gl_FragColor = vec4(mix(uIce, vec3(1.0), 0.6) * a, a);
+  float core = exp(-r * r * 135.0);
+  float a = clamp((rays * 0.92 + core) * vA, 0.0, 1.0) * smoothstep(0.5, 0.28, r);
+  gl_FragColor = vec4(mix(uIce, vec3(1.0), 0.65) * a, a);
 }`;
 
 const DUST_VERT = `
@@ -346,14 +382,14 @@ uniform mat4 uView;
 uniform float uSize;
 varying float vA;
 void main() {
-  float a = aSeed.x * 6.2831 + uTime * (0.03 + aSeed.z * 0.05);
-  float r = 1.5 + aSeed.y * 2.6;
-  vec3 p = vec3(cos(a) * r, (aSeed.z - 0.5) * 3.6 + sin(uTime * 0.25 + aSeed.x * 9.0) * 0.18, sin(a) * r);
+  float a = aSeed.x * 6.2831 + uTime * (0.04 + aSeed.z * 0.06);
+  float r = 1.4 + aSeed.y * 2.7;
+  vec3 p = vec3(cos(a) * r, (aSeed.z - 0.5) * 3.6 + sin(uTime * 0.28 + aSeed.x * 9.0) * 0.2, sin(a) * r);
   vec4 v = uView * vec4(p, 1.0);
   gl_Position = uProj * v;
-  float near = clamp((8.0 + v.z) / 5.0, 0.0, 1.0);
-  gl_PointSize = uSize * (0.6 + near * 1.6);
-  vA = (0.25 + 0.75 * near) * (0.55 + 0.45 * sin(uTime * (0.7 + aSeed.y) + aSeed.x * 20.0));
+  float near = clamp((8.2 + v.z) / 5.0, 0.0, 1.0);
+  gl_PointSize = uSize * (0.6 + near * 1.65);
+  vA = (0.28 + 0.72 * near) * (0.55 + 0.45 * sin(uTime * (0.8 + aSeed.y * 1.2) + aSeed.x * 20.0));
 }`;
 
 const DUST_FRAG = `
@@ -363,8 +399,8 @@ varying float vA;
 void main() {
   vec2 d = gl_PointCoord - 0.5;
   float f = smoothstep(0.5, 0.0, length(d));
-  float a = f * f * vA * 0.75;
-  gl_FragColor = vec4(uIce * a, a);
+  float a = f * f * vA * 0.8;
+  gl_FragColor = vec4(mix(uIce, vec3(1.0), 0.3) * a, a);
 }`;
 
 export interface CrystalColors {
@@ -379,14 +415,17 @@ export interface CrystalFrame {
   /** camera parallax, -1..1 each (pointer / device tilt) */
   tiltX: number;
   tiltY: number;
-  /** extra spin of the star (radians), from a tap */
+  /** extra spin of the star (radians), from a tap or drag */
   spinBoost: number;
+  /** optional extra pitch (radians), from pointer drag */
+  pitchBoost?: number;
 }
 
 export interface CrystalRenderer {
   resize(cssW: number, cssH: number, dpr: number): void;
   render(f: CrystalFrame): void;
   setColors(c: CrystalColors): void;
+  isSoftware: boolean;
   dispose(): void;
 }
 
@@ -411,6 +450,17 @@ function program(gl: WebGLRenderingContext, vs: string, fs: string): WebGLProgra
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`crystal link: ${gl.getProgramInfoLog(p)}`);
   return p;
+}
+
+/** Detect software WebGL renderers (SwiftShader, llvmpipe, etc.) so CrystalScene can pace frames. */
+export function isSoftwareWebGL(gl: WebGLRenderingContext): boolean {
+  try {
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    return isSoftwareWebGLRenderer(String(name ?? ''));
+  } catch {
+    return false;
+  }
 }
 
 /** Parse "#rrggbb" / "rgb(r, g, b)" / "r, g, b" into 0..1 floats. */
@@ -439,19 +489,24 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
   }
   if (!gl) return null;
   const g = gl;
+  const software = isSoftwareWebGL(g);
+
   let prog: WebGLProgram;
   let dustProg: WebGLProgram;
   let flareProg: WebGLProgram;
+  let ringProg: WebGLProgram;
   try {
     prog = program(g, VERT, FRAG);
     dustProg = program(g, DUST_VERT, DUST_FRAG);
     flareProg = program(g, FLARE_VERT, FLARE_FRAG);
+    ringProg = program(g, RING_VERT, RING_FRAG);
   } catch {
     return null;
   }
 
   const meshes = {
-    star: buildGemStar(5, 1, 0.47, 0.34, 0.16, 0.22),
+    star: buildGemStar(5, 1, 0.47, 0.35, 0.17, 0.24),
+    miniStar: buildGemStar(5, 1, 0.45, 0.39, 0.19, 0.28),
     sparkle: buildStar(4, 1, 0.2, 0.16),
     shard: buildStar(6, 0.42, 0.42, 1),
   };
@@ -465,7 +520,21 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
     };
     buffers[k] = { pos: mk(m.positions), nrm: mk(m.normals), bry: mk(m.bary), count: m.count };
   }
-  const DUST = variant === 'hero' ? 90 : 36;
+
+  // Crystalline orbital ring buffer
+  const RING_SEGS = 76;
+  const ringVerts = new Float32Array(RING_SEGS * 3);
+  for (let i = 0; i < RING_SEGS; i++) {
+    const a = (i / RING_SEGS) * Math.PI * 2;
+    ringVerts[i * 3] = Math.cos(a) * 1.72;
+    ringVerts[i * 3 + 1] = 0;
+    ringVerts[i * 3 + 2] = Math.sin(a) * 1.72;
+  }
+  const ringBuf = g.createBuffer()!;
+  g.bindBuffer(g.ARRAY_BUFFER, ringBuf);
+  g.bufferData(g.ARRAY_BUFFER, ringVerts, g.STATIC_DRAW);
+
+  const DUST = variant === 'hero' ? (software ? 48 : 96) : (software ? 24 : 42);
   const seeds = new Float32Array(DUST * 3);
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
@@ -488,6 +557,13 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
     edge: g.getUniformLocation(prog, 'uEdge'),
     sweep: g.getUniformLocation(prog, 'uSweep'),
   };
+  const rloc = {
+    pos: g.getAttribLocation(ringProg, 'aPos'),
+    mv: g.getUniformLocation(ringProg, 'uModelView'),
+    proj: g.getUniformLocation(ringProg, 'uProj'),
+    ice: g.getUniformLocation(ringProg, 'uIce'),
+    alpha: g.getUniformLocation(ringProg, 'uAlpha'),
+  };
   const floc = {
     flare: g.getAttribLocation(flareProg, 'aFlare'),
     proj: g.getUniformLocation(flareProg, 'uProj'),
@@ -495,7 +571,7 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
     ice: g.getUniformLocation(flareProg, 'uIce'),
   };
   const TIPS = starTips(5, 1);
-  const flareData = new Float32Array(TIPS.length * 4);
+  const flareData = new Float32Array((TIPS.length + 4) * 4);
   const flareBuf = g.createBuffer()!;
   const dloc = {
     seed: g.getAttribLocation(dustProg, 'aSeed'),
@@ -528,19 +604,21 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
   };
 
   return {
+    isSoftware: software,
     resize(cssW, cssH, dpr) {
-      const w = Math.max(1, Math.round(cssW * dpr));
-      const h = Math.max(1, Math.round(cssH * dpr));
+      const effDpr = software ? Math.min(1, dpr) : dpr;
+      const w = Math.max(1, Math.round(cssW * effDpr));
+      const h = Math.max(1, Math.round(cssH * effDpr));
       if (canvas.width !== w) canvas.width = w;
       if (canvas.height !== h) canvas.height = h;
       aspect = w / h;
-      pxScale = dpr;
+      pxScale = effDpr;
       g.viewport(0, 0, w, h);
     },
     setColors(c) {
       cols = c;
     },
-    render({ t, tiltX, tiltY, spinBoost }) {
+    render({ t, tiltX, tiltY, spinBoost, pitchBoost = 0 }) {
       g.clearColor(0, 0, 0, 0);
       g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
       g.enable(g.BLEND);
@@ -548,14 +626,14 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
       g.disable(g.DEPTH_TEST);
       g.enable(g.CULL_FACE);
 
-      // fit: keep the whole star (and its orbit) in frame on tall and wide canvases
-      const span = variant === 'hero' ? 2.2 : 1.75;
+      // fit: keep the whole star constellation (and its tilted 3D orbits) inside the frame
+      const span = variant === 'hero' ? 2.28 : 1.84;
       const fovy = 0.62;
       const dist = (span / Math.tan(fovy / 2)) / Math.min(1, aspect);
       const proj = mat4Perspective(fovy, aspect, 0.1, 60);
-      const view = mat4Compose(0, 0, -dist, tiltY * 0.22, tiltX * 0.32, 0, 1);
+      const view = mat4Compose(0, 0, -dist, tiltY * 0.24 + pitchBoost, tiltX * 0.34, 0, 1);
 
-      // dust first (behind everything)
+      // 1. Starlight dust (behind everything)
       g.useProgram(dustProg);
       g.bindBuffer(g.ARRAY_BUFFER, dustBuf);
       g.enableVertexAttribArray(dloc.seed);
@@ -563,40 +641,67 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
       g.uniform1f(dloc.time, t);
       g.uniformMatrix4fv(dloc.proj, false, proj);
       g.uniformMatrix4fv(dloc.view, false, view);
-      g.uniform1f(dloc.size, (variant === 'hero' ? 3.2 : 2.4) * pxScale);
+      g.uniform1f(dloc.size, (variant === 'hero' ? 3.2 : 2.3) * pxScale);
       g.uniform3fv(dloc.ice, cols.ice);
       g.drawArrays(g.POINTS, 0, DUST);
       g.disableVertexAttribArray(dloc.seed);
 
+      // 2. Crystalline 3D orbital halo rings (hero gets two counter-tilted rings; badge gets one subtle ring)
+      g.useProgram(ringProg);
+      g.bindBuffer(g.ARRAY_BUFFER, ringBuf);
+      g.enableVertexAttribArray(rloc.pos);
+      g.vertexAttribPointer(rloc.pos, 3, g.FLOAT, false, 0, 0);
+      g.uniformMatrix4fv(rloc.proj, false, proj);
+      g.uniform3fv(rloc.ice, cols.ice);
+      const ring1 = mat4Compose(0, 0, 0, 1.18 + Math.sin(t * 0.42) * 0.09, t * 0.22, 0.24, variant === 'hero' ? 1.0 : 0.88);
+      mat4Multiply(view, ring1, mv);
+      g.uniformMatrix4fv(rloc.mv, false, mv);
+      g.uniform1f(rloc.alpha, variant === 'hero' ? 0.28 : 0.2);
+      g.drawArrays(g.LINE_LOOP, 0, RING_SEGS);
+      if (variant === 'hero') {
+        const ring2 = mat4Compose(0, 0, 0, 1.42 - Math.cos(t * 0.35) * 0.08, -t * 0.18, -0.32, 0.84);
+        mat4Multiply(view, ring2, mv);
+        g.uniformMatrix4fv(rloc.mv, false, mv);
+        g.uniform1f(rloc.alpha, 0.18);
+        g.drawArrays(g.LINE_LOOP, 0, RING_SEGS);
+      }
+      g.disableVertexAttribArray(rloc.pos);
+
+      // 3. Central 3D star + orbiting 3D mini-stars + crystal shards
       g.useProgram(prog);
       g.uniformMatrix4fv(loc.proj, false, proj);
       g.uniform3fv(loc.ice, cols.ice);
       g.uniform3fv(loc.sky, cols.sky);
       g.uniform3fv(loc.deep, cols.deep);
-      // the light sweep: every 6 s a soft band crosses the star in ~1.1 s (-1 = off)
+      // diagonal light sweep every 5.6 s
       {
-        const per = 6;
-        const loc6 = ((t - 1.2) % per + per) % per;
+        const per = 5.6;
+        const loc6 = ((t - 1.0) % per + per) % per;
         const dur = 1.1;
         const w = canvas.width + canvas.height * 0.42;
-        g.uniform1f(loc.sweep, t >= 1.2 && loc6 < dur ? ((loc6 / dur) * 1.3 - 0.15) * w * 0.0019 : -2);
+        g.uniform1f(loc.sweep, t >= 1.0 && loc6 < dur ? ((loc6 / dur) * 1.32 - 0.16) * w * 0.0019 : -2);
       }
 
-      // far objects first so near ones paint over them
       const placed = objs.map((o) => {
         if (o.mesh === 'star') {
-          // faces you with a gentle sway, a smooth full turn every 9 s; a tap spins it round
           const ps = starPose(t, spinBoost);
           const model = mat4Compose(0, ps.y, 0, ps.rx, ps.ry, ps.rz, o.scale);
-          return { o, model, z: 0 };
+          return { o, model, x: 0, y: ps.y, z: 0 };
         }
         const a = o.phase + t * o.speed;
-        const x = Math.cos(a) * o.orbit;
-        const z = Math.sin(a) * o.orbit * 0.7;
-        const y = o.height + Math.sin(t * 0.8 + o.phase) * 0.12;
-        const rx = o.mesh === 'shard' ? Math.PI / 2 + Math.sin(t * 0.5 + o.phase) * 0.4 : Math.sin(t * 0.6 + o.phase) * 0.5;
-        const model = mat4Compose(x, y, z, rx, t * o.spin + o.phase, o.phase, o.scale);
-        return { o, model, z };
+        const bx = Math.cos(a) * o.orbit;
+        const bz = Math.sin(a) * o.orbit * 0.72;
+        const incl = o.incl ?? 0;
+        const ci = Math.cos(incl), si = Math.sin(incl);
+        const y = o.height - bz * si + Math.sin(t * 0.85 + o.phase) * 0.11;
+        const z = bz * ci;
+        const x = bx;
+        const rx = o.mesh === 'shard'
+          ? Math.PI / 2 + Math.sin(t * 0.5 + o.phase) * 0.4
+          : Math.sin(t * 0.65 + o.phase) * 0.48;
+        const rz = o.mesh === 'miniStar' ? Math.cos(t * 0.5 + o.phase) * 0.28 : o.phase;
+        const model = mat4Compose(x, y, z, rx, t * o.spin + o.phase + spinBoost * 0.18, rz, o.scale);
+        return { o, model, x, y, z };
       });
       placed.sort((a, b) => a.z - b.z);
       for (const p of placed) {
@@ -605,50 +710,68 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
         g.uniformMatrix4fv(loc.mv, false, mv);
         g.uniformMatrix3fv(loc.nm, false, nm);
         const count = bindMesh(p.o.mesh);
-        const far = p.z < -0.3 ? 0.6 : 1;
-        // back faces: the far inside of the glass, dim
+        const far = p.z < -0.35 ? 0.62 : 1;
+        const edgeStrength = p.o.mesh === 'miniStar' ? 0.88 : 0.82;
+        // back faces: inner glass depth
         g.cullFace(g.FRONT);
-        g.uniform1f(loc.alpha, 0.42 * far);
-        g.uniform1f(loc.edge, 0.35);
+        g.uniform1f(loc.alpha, 0.44 * far);
+        g.uniform1f(loc.edge, 0.36);
         g.drawArrays(g.TRIANGLES, 0, count);
-        // front faces
+        // front faces: sharp refractive facets
         g.cullFace(g.BACK);
-        g.uniform1f(loc.alpha, 0.92 * far);
-        g.uniform1f(loc.edge, 0.75);
+        g.uniform1f(loc.alpha, 0.95 * far);
+        g.uniform1f(loc.edge, edgeStrength);
         g.drawArrays(g.TRIANGLES, 0, count);
       }
       g.disableVertexAttribArray(loc.pos);
       g.disableVertexAttribArray(loc.nrm);
       g.disableVertexAttribArray(loc.bry);
 
-      // glints flaring on the star's tips, one after another, brightest when the tip faces the light
+      // 4. Tip glints on the main 3D star + shimmering micro-flares on orbiting 3D mini-stars
       const starP = placed.find((p) => p.o.mesh === 'star');
       if (starP) {
         mat4Multiply(view, starP.model, mv);
+        let flareCount = 0;
         let any = false;
         TIPS.forEach((tp, i) => {
           const x = mv[0] * tp[0] + mv[4] * tp[1] + mv[8] * tp[2] + mv[12];
           const y = mv[1] * tp[0] + mv[5] * tp[1] + mv[9] * tp[2] + mv[13];
           const z = mv[2] * tp[0] + mv[6] * tp[1] + mv[10] * tp[2] + mv[14];
-          const ph = (t * 0.55 + i * 0.37) % 1;
-          const pulse = Math.pow(Math.max(0, Math.sin(ph * Math.PI)), 14);
-          flareData[i * 4] = x;
-          flareData[i * 4 + 1] = y;
-          flareData[i * 4 + 2] = z + 0.05;
-          flareData[i * 4 + 3] = pulse;
+          const ph = (t * 0.58 + i * 0.37) % 1;
+          const pulse = Math.pow(Math.max(0, Math.sin(ph * Math.PI)), 13);
+          flareData[flareCount * 4] = x;
+          flareData[flareCount * 4 + 1] = y;
+          flareData[flareCount * 4 + 2] = z + 0.05;
+          flareData[flareCount * 4 + 3] = pulse;
+          flareCount++;
+          if (pulse > 0.01) any = true;
+        });
+        // sparkle glints on the 4 closest orbiting 3D mini-stars
+        const minis = placed.filter((p) => p.o.mesh === 'miniStar').slice(-4);
+        minis.forEach((m, idx) => {
+          const vx = view[0] * m.x + view[4] * m.y + view[8] * m.z + view[12];
+          const vy = view[1] * m.x + view[5] * m.y + view[9] * m.z + view[13];
+          const vz = view[2] * m.x + view[6] * m.y + view[10] * m.z + view[14];
+          const ph = (t * 0.72 + idx * 0.29 + 0.14) % 1;
+          const pulse = Math.pow(Math.max(0, Math.sin(ph * Math.PI)), 16) * 0.75;
+          flareData[flareCount * 4] = vx;
+          flareData[flareCount * 4 + 1] = vy;
+          flareData[flareCount * 4 + 2] = vz + 0.08;
+          flareData[flareCount * 4 + 3] = pulse;
+          flareCount++;
           if (pulse > 0.01) any = true;
         });
         if (any) {
           g.useProgram(flareProg);
           g.bindBuffer(g.ARRAY_BUFFER, flareBuf);
-          g.bufferData(g.ARRAY_BUFFER, flareData, g.DYNAMIC_DRAW);
+          g.bufferData(g.ARRAY_BUFFER, flareData.subarray(0, flareCount * 4), g.DYNAMIC_DRAW);
           g.enableVertexAttribArray(floc.flare);
           g.vertexAttribPointer(floc.flare, 4, g.FLOAT, false, 0, 0);
           g.uniformMatrix4fv(floc.proj, false, proj);
-          g.uniform1f(floc.size, (variant === 'hero' ? 46 : 30) * pxScale);
+          g.uniform1f(floc.size, (variant === 'hero' ? 48 : 30) * pxScale);
           g.uniform3fv(floc.ice, cols.ice);
           g.blendFunc(g.ONE, g.ONE);
-          g.drawArrays(g.POINTS, 0, TIPS.length);
+          g.drawArrays(g.POINTS, 0, flareCount);
           g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA);
           g.disableVertexAttribArray(floc.flare);
         }
@@ -660,8 +783,10 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
         g.deleteBuffer(b.nrm);
         g.deleteBuffer(b.bry);
       }
+      g.deleteBuffer(ringBuf);
       g.deleteBuffer(dustBuf);
       g.deleteBuffer(flareBuf);
+      g.deleteProgram(ringProg);
       g.deleteProgram(flareProg);
       g.deleteProgram(prog);
       g.deleteProgram(dustProg);

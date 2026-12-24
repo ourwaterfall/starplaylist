@@ -194,11 +194,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         {/* Section 1: Live Audio Upload Monitor & Shared Library */}
         <div className="pt-4 border-t border-[var(--border-subtle)]" />
         <section className="space-y-4">
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="ui-card !rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                  <Radio className="w-3.5 h-3.5 text-[var(--accent)] animate-pulse" />
+                  <Radio className="w-3.5 h-3.5 text-[var(--accent)]" />
                   Live upload monitor
                 </span>
                 <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
@@ -305,7 +305,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               )}
             </div>
           ) : (
-            <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+            <div className="ui-card !rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden">
               {filteredPublicSongs.map((song, idx) => {
                 const userEdit = projectByPublicSongId.get(song.id);
                 const isCreator = song.createdBy === currentUserId;

@@ -32,9 +32,10 @@
   border-radius: 1rem;
   border: 1px solid var(--border-subtle);
   background:
-    radial-gradient(120% 80% at 50% -10%, color-mix(in srgb, var(--tile-accent) 10%, transparent), transparent 60%),
+    radial-gradient(220px circle at var(--gx, 50%) var(--gy, 0%), color-mix(in srgb, var(--tile-accent) 18%, transparent), transparent 65%),
+    radial-gradient(120% 80% at 50% -10%, color-mix(in srgb, var(--tile-accent) 11%, transparent), transparent 60%),
     var(--bg-surface);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transition:
     transform var(--t-move) var(--spring-snappy, var(--ease-glide)),
     border-color var(--t-hover) var(--ease-out),
@@ -50,9 +51,9 @@
 }
 @media (hover: hover) {
   .theme-tile:hover {
-    transform: translateY(-2px);
-    border-color: color-mix(in srgb, var(--tile-accent) 38%, transparent);
-    box-shadow: 0 14px 30px -18px color-mix(in srgb, var(--tile-accent) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    transform: perspective(640px) translateY(-3px) rotateX(4deg);
+    border-color: color-mix(in srgb, var(--tile-accent) 46%, transparent);
+    box-shadow: 0 16px 34px -18px color-mix(in srgb, var(--tile-accent) 80%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.09);
   }
 }
 .theme-tile:active {
@@ -60,8 +61,8 @@
   transition-duration: var(--t-press);
 }
 .theme-tile[data-active='true'] {
-  border-color: color-mix(in srgb, var(--tile-accent) 70%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tile-accent) 18%, transparent), 0 16px 34px -20px color-mix(in srgb, var(--tile-accent) 90%, transparent);
+  border-color: color-mix(in srgb, var(--tile-accent) 75%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tile-accent) 20%, transparent), 0 18px 36px -18px color-mix(in srgb, var(--tile-accent) 95%, transparent);
 }
 .theme-tile:focus-visible {
   outline: 2px solid var(--tile-accent);

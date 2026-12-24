@@ -11,6 +11,7 @@ import {
   formatTimecode,
 } from '../utils/lyrics';
 import { IceStarButton } from './ui/IceEffects';
+import { Crystal } from './ui';
 import { getExportDimensions } from '../utils/canvasRenderer';
 import { styleUsesVideoBackdrop } from '../utils/ilhamStyle';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
@@ -311,13 +312,16 @@ export const ExportView: React.FC<ExportViewProps> = ({
   return (
     <main className="flex-1 overflow-y-auto studio-scroll">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-7 sm:py-11 space-y-8 ui-fade">
-        <div className="pb-7 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="space-y-2 min-w-0">
-            <span className="ui-eyebrow">Render &amp; deliver</span>
-            <h1 className="ui-page-title">Export</h1>
-            <p className="ui-page-lead font-mono-time !text-[13px] truncate">
-              {project.title} · {project.artist} · {formatTimecode(project.durationSec)} · {project.aspectRatio}
-            </p>
+        <div className="relative pb-7 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="relative flex items-start gap-2 min-w-0 max-sm:pr-24">
+            <div className="space-y-2 min-w-0">
+              <span className="ui-eyebrow">Render &amp; deliver</span>
+              <h1 className="ui-page-title"><em>Export</em> Studio</h1>
+              <p className="ui-page-lead font-mono-time !text-[13px] truncate">
+                {project.title} · {project.artist} · {formatTimecode(project.durationSec)} · {project.aspectRatio}
+              </p>
+            </div>
+            <Crystal variant="badge" className="page-crystal" />
           </div>
           <button
             type="button"
@@ -358,7 +362,7 @@ export const ExportView: React.FC<ExportViewProps> = ({
           </div>
 
           {/* Format detail / action panel */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 space-y-5">
+          <div className="ui-card !rounded-2xl p-6 space-y-5">
             {format === 'webm' ? (
               <>
                 <div>

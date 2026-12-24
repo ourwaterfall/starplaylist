@@ -39,6 +39,7 @@ import { SYNC_EFFORT_LABELS, type SyncEffort } from '../../utils/syncSettings';
 import { formatTimecode } from '../../utils/lyrics';
 import { useBatchState } from './useBatchQueue';
 import { ProgressRing } from '../ui/ProgressRing';
+import { Crystal } from '../ui';
 
 export interface BatchUploadViewProps {
   projects: LyricProject[];
@@ -254,13 +255,16 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
     <main className="flex-1 overflow-y-auto studio-scroll" data-testid="batch-view">
       <div className="max-w-4xl mx-auto px-3 sm:px-6 py-4 sm:py-8 space-y-4 pb-36">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-2">
-            <span className="ui-eyebrow">Many at once</span>
-            <h1 className="ui-page-title">Batch <em>uploads</em></h1>
-            <p className="ui-page-lead !text-[13px]">
-              Add many songs or videos at once. The AI syncs several side by side; each becomes its own project in Recent.
-            </p>
+        <div className="relative flex items-start justify-between gap-3 pb-4 border-b border-[var(--border-subtle)]">
+          <div className="relative flex items-start gap-2 min-w-0 max-sm:pr-24">
+            <div className="min-w-0 space-y-2">
+              <span className="ui-eyebrow">Many at once</span>
+              <h1 className="ui-page-title">Batch <em>uploads</em></h1>
+              <p className="ui-page-lead !text-[13px]">
+                Add many songs or videos at once. The AI syncs several side by side; each becomes its own project in Recent.
+              </p>
+            </div>
+            <Crystal variant="badge" className="page-crystal" />
           </div>
           {onGoToProjects && (
             <button type="button" onClick={onGoToProjects} className={ghostBtn}>
@@ -270,7 +274,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
         </div>
 
         {/* Drop zone + options for new files */}
-        <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:p-4 space-y-3">
+        <section className="ui-card !rounded-2xl p-3 sm:p-4 space-y-3">
           <div
             onDragOver={(e) => {
               e.preventDefault();

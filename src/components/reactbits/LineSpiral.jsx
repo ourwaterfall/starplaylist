@@ -427,6 +427,14 @@ const LineSpiral = ({
       powerPreference: 'default'
     });
     if (!gl) return undefined;
+    let isSoftGl = false;
+    try {
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const rdr = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+      isSoftGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render|ANGLE.*Warp/i.test(String(rdr || ''));
+    } catch {
+      isSoftGl = false;
+    }
     const parallel = gl.getExtension('KHR_parallel_shader_compile');
     const floatTargets = Boolean(gl.getExtension('EXT_color_buffer_float'));
     const jobs = {};
@@ -480,6 +488,7 @@ const LineSpiral = ({
       pulses: []
     };
     let raf = 0;
+    let softTimer = 0;
     let last = 0;
     let visible = true;
     let alive = true;
@@ -690,7 +699,7 @@ const LineSpiral = ({
       const s = settingsRef.current;
       const width = Math.max(1, container.clientWidth);
       const height = Math.max(1, container.clientHeight);
-      const base = Math.min(s.dpr || window.devicePixelRatio || 1, 2);
+      const base = isSoftGl ? 0.5 : Math.min(s.dpr || window.devicePixelRatio || 1, 2);
       const longest = Math.max(width, height) * base;
       const ratio = longest > MAX_RENDER_DIM ? (base * MAX_RENDER_DIM) / longest : base;
       const pixelWidth = Math.max(1, Math.round(width * ratio));
@@ -790,12 +799,22 @@ const LineSpiral = ({
         Math.hypot(cursor.x - trail.x, cursor.y - trail.y) > 0.0005 ||
         cursor.energy > 0.002 ||
         Math.abs(glowGoal - cursor.glow) > 0.002;
-      if (moving || settling) raf = requestAnimationFrame(frame);
-      else last = 0;
+      if (moving || settling) {
+        if (isSoftGl) {
+          softTimer = window.setTimeout(() => {
+            softTimer = 0;
+            if (alive && visible && !document.hidden && !lost) raf = requestAnimationFrame(frame);
+          }, 90);
+        } else {
+          raf = requestAnimationFrame(frame);
+        }
+      } else {
+        last = 0;
+      }
     };
 
     const wake = () => {
-      if (!raf && alive && visible && !document.hidden && !lost) raf = requestAnimationFrame(frame);
+      if (!raf && !softTimer && alive && visible && !document.hidden && !lost) raf = requestAnimationFrame(frame);
     };
 
     const locate = event => {
@@ -885,6 +904,7 @@ const LineSpiral = ({
     return () => {
       alive = false;
       cancelAnimationFrame(raf);
+      if (softTimer) clearTimeout(softTimer);
       wakeRef.current = null;
       resizeObserver.disconnect();
       intersection.disconnect();

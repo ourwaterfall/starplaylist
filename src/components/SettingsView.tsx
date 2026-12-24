@@ -6,6 +6,7 @@ import { normalizeThemeId } from '../theme/accentThemes';
 import { THEMES } from '../data/presets';
 import { SongProviderPicker } from './SongProviderPicker';
 import { IceStarButton } from './ui/IceEffects';
+import { Crystal } from './ui';
 import { ApiKeysSection } from './ApiKeysSection';
 import { getAmbientPref, setAmbientPref } from '../utils/ambientField';
 import { readIntroSetting, writeIntroSetting, type IntroSetting } from '../utils/introTiming';
@@ -58,12 +59,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <main className="flex-1 overflow-y-auto studio-scroll">
       <div className="ui-page !max-w-4xl space-y-6 sm:space-y-8 ui-fade">
-        <div className="space-y-2">
-          <span className="ui-eyebrow">Settings</span>
-          <h1 className="ui-page-title">Settings & Themes</h1>
-          <p className="ui-page-lead">
-            Customize your studio workspace theme and default lyric settings. Everything saves automatically.
-          </p>
+        <div className="relative flex items-start justify-between gap-4 pb-6 border-b border-[var(--border-subtle)] max-sm:pr-24">
+          <div className="space-y-2 min-w-0">
+            <span className="ui-eyebrow">Settings</span>
+            <h1 className="ui-page-title">Settings &amp; <em>Themes</em></h1>
+            <p className="ui-page-lead">
+              Customize your studio workspace theme and default lyric settings. Everything saves automatically.
+            </p>
+          </div>
+          <Crystal variant="badge" className="page-crystal" />
         </div>
 
         {/* Workspace Themes: Black Ice's black glass, lit in any colour */}
@@ -103,6 +107,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         onClick={() => onUpdatePreferences({ theme: theme.id as ThemeId })}
                         className={`theme-tile group ${g.id === 'signature' ? 'theme-tile--wide' : ''}`}
                         data-active={active ? 'true' : 'false'}
+                        data-tilt={g.id === 'signature' ? '' : undefined}
                         style={{ '--tile-accent': accent, '--tile-second': second } as React.CSSProperties}
                       >
                         <span aria-hidden="true" className="theme-tile-orb">

@@ -10,6 +10,7 @@
  */
 import React from 'react';
 import StarBorderJs from '../reactbits/StarBorder.jsx';
+import { StarGlyph } from './StarGlyph';
 
 // the React Bits sources are plain JS: their props are typed by the wrappers below
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -156,6 +157,7 @@ export const IceElectricStar: React.FC<IceElectricStarProps> = ({ className = ''
   const calm = useCalmMotion();
   return (
     <div className={`ice-electric ${className}`} aria-hidden="true">
+      <StarGlyph className="ice-electric-underlay" />
       <React.Suspense fallback={null}>
         <ElectricLogo
           src={BRAND_STAR_SVG}
@@ -209,23 +211,23 @@ export const IceTechText: React.FC<IceTechTextProps> = ({ text, className = '', 
           color={p.ink}
           accentColor={p.sky}
           align={align}
-          reach={160}
-          softness={0.7}
+          reach={150}
+          softness={0.72}
           dashLength={4}
           dashGap={3}
-          strokeWidth={1.2}
+          strokeWidth={1.1}
           lineStyle="dashed"
           reveal="letter"
-          specks={calm ? 0 : 12}
-          selection
+          specks={0}
+          selection={false}
           labels={labels}
           draggable={!calm}
-          bounce={0.4}
-          sweep={!calm}
+          bounce={0.35}
+          sweep={false}
           speed={1}
           clickKick={!calm}
-          intro={calm ? 'none' : 'assemble'}
-          introDuration={1.8}
+          intro="none"
+          introDuration={0}
         />
       </React.Suspense>
     </div>

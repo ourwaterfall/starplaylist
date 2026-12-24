@@ -4636,11 +4636,15 @@ export default function App() {
       <AmbientField paused={isPlaying || (!!user && section === 'studio')} dim={!!user && section === 'studio'} />
       {!authReady ? (
         <main className="relative flex-1 flex flex-col items-center justify-center px-6 py-12 overflow-hidden">
-          <div className="relative ui-fade flex flex-col items-center gap-3 text-center">
-            {/* the brand star traced in electric blue, and the name drawn in blueprint lines */}
-            <IceElectricStar className="w-44 h-44" />
-            <IceTechText text="ourstarplaylist" fontSize={32} align="center" className="w-[260px] h-[84px]" />
-            <p className="text-sm font-medium text-[var(--text-secondary)] inline-flex items-center gap-2">
+          <div className="relative ui-fade flex flex-col items-center gap-4 text-center">
+            {/* 3D crystal star constellation + instant-paint wordmark */}
+            <div className="w-44 h-44 relative">
+              <Crystal variant="badge" className="w-full h-full" />
+            </div>
+            <p className="app-wordmark font-display text-[36px] leading-none tracking-[-0.025em]">
+              ourstarplaylist
+            </p>
+            <p className="text-sm font-medium text-[var(--text-secondary)] inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--bg-surface)_76%,transparent)] border border-[var(--border-subtle)] backdrop-blur-md">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" aria-hidden="true" />
               Checking your account…
             </p>
@@ -4648,19 +4652,18 @@ export default function App() {
         </main>
       ) : !user ? (
         <main className="relative flex-1 overflow-y-auto overflow-x-hidden studio-scroll">
-          <div className="relative min-h-full w-full max-w-[1120px] mx-auto px-5 sm:px-8 py-8 sm:py-14 grid lg:grid-cols-[1.15fr_1fr] gap-7 lg:gap-16 items-center">
-            {/* Hero: display type + a floating glass lyric sheet in 3D */}
+          <div className="relative min-h-full w-full max-w-[1140px] mx-auto px-5 sm:px-8 py-8 sm:py-14 grid lg:grid-cols-[1.15fr_1fr] gap-8 lg:gap-16 items-center">
+            {/* Hero: interactive 3D crystal star constellation + blueprint display + 3D layered lyric stage */}
             <div className="relative ui-fade">
-              {/* the brand star in 3D glass: tap it to spin it; it follows the pointer / the phone's tilt */}
+              {/* Interactive 3D star constellation: drag or tap to spin; follows pointer & device tilt */}
               <div className="auth-crystal-wrap" aria-hidden="true">
                 <div className="auth-crystal">
                   <Crystal variant="hero" />
                 </div>
               </div>
-              {/* the name in blueprint lines: touch a letter and its guides light up */}
+              {/* Blueprint wordmark: hover letters to illuminate guides */}
               <IceTechText text="ourstarplaylist" fontSize={36} align="left" className="ice-tech-hero relative" />
               <span className="ui-eyebrow relative inline-flex items-center gap-2 mt-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_10px_var(--accent)]" aria-hidden="true" />
                 Lyric video studio
               </span>
               <p className="ui-display relative mt-4 text-[var(--text-primary)]" aria-hidden="true">
@@ -4671,24 +4674,25 @@ export default function App() {
               <p className="ui-page-lead relative mt-5 max-w-[38ch]">
                 Drop a song, get every word timed by AI, and shape it into a lyric video that moves exactly with the music.
               </p>
-              <div aria-hidden="true" className="relative mt-9 h-[170px] [perspective:900px] hidden lg:block">
-                <div className="absolute inset-x-6 top-3 mx-auto max-w-[400px] h-[120px] rounded-2xl border border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-surface)_45%,transparent)] [transform:rotateX(16deg)_rotateY(-14deg)_translateZ(-60px)] origin-top" />
-                <div className="absolute inset-x-0 top-0 mx-auto max-w-[420px] rounded-2xl border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--bg-surface)_74%,transparent)] backdrop-blur-md shadow-[var(--shadow-lg)] p-4 [transform:rotateX(16deg)_rotateY(-14deg)] origin-top [transform-style:preserve-3d]">
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="font-mono-time text-[10px] text-[var(--text-muted)]">00:42.6</span>
-                    <span className="ui-badge">Synced</span>
+              <div aria-hidden="true" className="auth-preview-stage hidden lg:block">
+                <div className="auth-preview-back" />
+                <div className="auth-preview-card" data-tilt="">
+                  <div className="flex items-center justify-between mb-3.5">
+                    <span className="font-mono-time text-[11px] text-[var(--text-secondary)]">00:42.6 · 60 fps</span>
+                    <span className="text-[11px] font-medium tracking-[0.06em] uppercase text-[var(--accent-hover)]">Word-synced</span>
                   </div>
-                  <p className="text-[15px] font-semibold text-[var(--text-muted)] leading-snug">and the night was</p>
-                  <p className="text-[19px] font-semibold leading-snug text-[var(--text-primary)]">
-                    singing <span className="text-[var(--accent)]">our</span> <span className="text-[var(--accent-hover)]">song</span>
+                  <p className="text-[15px] font-medium text-[var(--text-muted)] leading-snug">and the night was</p>
+                  <p className="text-[21px] font-semibold leading-snug tracking-[-0.02em] text-[var(--text-primary)] mt-0.5">
+                    singing <span className="text-[var(--accent)]">our</span>{' '}
+                    <span className="text-[var(--accent-hover)] drop-shadow-[0_0_12px_color-mix(in_srgb,var(--accent)_75%,transparent)]">song</span>
                   </p>
-                  <div className="mt-3 h-1 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] overflow-hidden">
-                    <div className="h-full w-[62%] rounded-full bg-[linear-gradient(90deg,var(--accent-strong),var(--accent-hover))]" />
+                  <div className="mt-4 h-1.5 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] overflow-hidden">
+                    <div className="auth-preview-progress h-full w-[64%] rounded-full bg-[linear-gradient(90deg,var(--accent-strong),var(--accent),var(--accent-hover))]" />
                   </div>
                 </div>
               </div>
             </div>
-          <section aria-label="Sign in required" className="ui-dialog w-full max-w-[440px] mx-auto lg:mx-0 lg:justify-self-end p-6 sm:p-8 space-y-7">
+          <section aria-label="Sign in required" className="ui-dialog auth-card w-full max-w-[448px] mx-auto lg:mx-0 lg:justify-self-end p-6 sm:p-8 space-y-7">
             <div className="flex flex-col items-start gap-4">
               <IceElectricStar className="w-[72px] h-[72px] -m-2" fill={0.18} />
               <div className="space-y-2">
@@ -4705,9 +4709,9 @@ export default function App() {
               </div>
             </div>
 
-            <ul className="space-y-1 ui-stagger">
-              <li className="flex items-start gap-3 rounded-xl p-3 bg-[color-mix(in_srgb,var(--accent-hover)_3%,transparent)] ring-1 ring-[var(--border-subtle)]">
-                <span className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+            <ul className="space-y-2.5 ui-stagger">
+              <li className="auth-feature-row flex items-start gap-3" data-tilt="">
+                <span className="auth-feature-icon">
                   <Sparkles className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
@@ -4717,8 +4721,8 @@ export default function App() {
                   </p>
                 </div>
               </li>
-              <li className="flex items-start gap-3 rounded-xl p-3 bg-[color-mix(in_srgb,var(--accent-hover)_3%,transparent)] ring-1 ring-[var(--border-subtle)]">
-                <span className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+              <li className="auth-feature-row flex items-start gap-3" data-tilt="">
+                <span className="auth-feature-icon">
                   <Globe className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
