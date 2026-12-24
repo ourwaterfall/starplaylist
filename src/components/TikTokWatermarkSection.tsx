@@ -14,6 +14,7 @@ import {
   TIKTOK_WM_SHOW_OPTIONS,
   TIKTOK_WM_SLIDERS,
   hasTikTokWatermark,
+  tiktokWmCanWarp,
   tiktokWmHandle,
   tiktokWmSettings,
   type TikTokWmPlace,
@@ -63,6 +64,19 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
             onChange={(v) => set('username', v)}
           />
           <PSeg label="Shows" value={wm.show} options={TIKTOK_WM_SHOW_OPTIONS} onChange={(v) => set('show', v)} />
+          {wm.show === 'lines' && (
+            <div data-testid="tiktok-wm-every-lines">
+              <PSlider
+                label="On every Nth line"
+                value={wm.everyLines}
+                min={1}
+                max={8}
+                step={1}
+                unit={wm.everyLines === 1 ? ' (every line)' : ''}
+                onChange={(v) => set('everyLines', Math.round(v))}
+              />
+            </div>
+          )}
           <PGroup
             label="Placement"
             hint={
@@ -81,7 +95,7 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
             />
             {wm.place !== 'smart' && wm.place !== 'follow' && <PSeg label="Spot" value={wm.place as FixedPlace} options={FIXED} onChange={(v) => set('place', v)} />}
           </PGroup>
-          <PGroup label="Timing" hint={wm.show === 'first' || wm.show === 'every' ? 'Times count from when the lyric screen appears.' : 'Times count from the start of the video.'}>
+          <PGroup label="Timing" hint={wm.show === 'first' || wm.show === 'every' || wm.show === 'lines' ? 'Times count from when the lyric line appears.' : 'Times count from the start of the video.'}>
             <div className="grid grid-cols-2 gap-3">
               {S('start')}
               {S('duration')}
@@ -127,6 +141,7 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
             <PColor label="Logo" value={wm.logoColor} onChange={(c) => set('logoColor', c)} />
             <PToggle label="Cyan / red logo edges" checked={wm.logoGlitch} onChange={(on) => set('logoGlitch', on)} />
           </PGroup>
+          {tiktokWmCanWarp(p.style.animationStyle) && p.style.animationStyle !== 'rain-lyrics-v1' && <TikTokWarpToggle style={p.style} onUpdateStyle={p.onUpdateStyle} />}
           <p className={panelHint}>Drawn before the raindrops, so the drops bend it like the lyrics.</p>
           <div className="flex justify-end">
             <button type="button" className={panelBtn} onClick={() => p.onUpdateStyle({ tiktokWm: { ...TIKTOK_WM_DEFAULTS, username: wm.username } })}>
@@ -135,6 +150,27 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
           </div>
         </div>
       </ToggleSection>
+    </div>
+  );
+}
+
+/**
+ * "Warp the watermark too" for Watermark v3 on the styles with a Fractal warp (Primo v1 / v2, kenn v1,
+ * ourplaylist v2, ilham v4): on = the stamp bends with the warp (drawn into the warped frame / text
+ * layer), off = it stays straight over it. Shown in the stamp's controls and in the style's Fractal warp
+ * section. rain lyrics v1 has its own switch (RainWarpOptions) that covers its v1 / v2 / v3.
+ */
+export function TikTokWarpToggle(p: { style: LyricStyleConfig; onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void }) {
+  if (!hasTikTokWatermark(p.style.animationStyle) || !tiktokWmCanWarp(p.style.animationStyle) || p.style.animationStyle === 'rain-lyrics-v1') return null;
+  const wm = tiktokWmSettings(p.style);
+  return (
+    <div data-testid="tiktok-wm-warp">
+      <PToggle
+        label="Warp the watermark too"
+        hint="Fractal warp bends Watermark v3 (the TikTok stamp) with the lyrics. Off keeps it straight."
+        checked={wm.warp}
+        onChange={(on) => p.onUpdateStyle({ tiktokWm: { ...wm, warp: on } })}
+      />
     </div>
   );
 }

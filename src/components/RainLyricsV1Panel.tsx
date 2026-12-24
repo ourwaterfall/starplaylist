@@ -283,7 +283,8 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           )}
           <Grid>
             {s.wmMode !== 'v3' && sl('wmSize', 'Size', '%')}
-            {!(s.wmMode !== 'v2' && s.wmPlace === 'gaps') && sl('wmEvery', 'On every Nth line')}
+            {/* v3 has its own "Every N lines" (in the stamp's Shows), which takes this value over */}
+            {s.wmMode !== 'v3' && !(s.wmMode !== 'v2' && s.wmPlace === 'gaps') && sl('wmEvery', 'On every Nth line')}
           </Grid>
           {s.wmMode === 'v3' && <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />}
           <p className={panelHint}>
