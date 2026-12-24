@@ -159,6 +159,7 @@ import { describeIdentity, isDefaultArtist, isDefaultTitle, mergeOfficialIntoTim
 import { classifyMediaFile, MEDIA_FILE_ACCEPT } from './utils/uploadMedia';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
+import { IceButton, IceTunnel } from './components/ui/IceEffects';
 import { LyricsInspector } from './components/LyricsInspector';
 import { ImportModal } from './components/ImportModal';
 import { ProjectsView } from './components/ProjectsView';
@@ -4548,8 +4549,9 @@ export default function App() {
           frame budget there) and while anything plays or exports; it moves on the other screens. */}
       <AmbientField paused={isPlaying || (!!user && section === 'studio')} dim={!!user && section === 'studio'} />
       {!authReady ? (
-        <main className="flex-1 flex flex-col items-center justify-center px-6 py-12">
-          <div className="ui-fade flex flex-col items-center gap-3 text-center">
+        <main className="relative flex-1 flex flex-col items-center justify-center px-6 py-12 overflow-hidden">
+          <IceTunnel className="ice-tunnel-backdrop" opacity={0.7} interactive={false} />
+          <div className="relative ui-fade flex flex-col items-center gap-3 text-center">
             <Crystal variant="badge" className="w-40 h-40" />
             <p className="text-sm font-medium text-[var(--text-secondary)] inline-flex items-center gap-2">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" aria-hidden="true" />
@@ -4559,7 +4561,9 @@ export default function App() {
         </main>
       ) : !user ? (
         <main className="relative flex-1 overflow-y-auto overflow-x-hidden studio-scroll">
-          <div className="min-h-full w-full max-w-[1120px] mx-auto px-5 sm:px-8 py-8 sm:py-14 grid lg:grid-cols-[1.15fr_1fr] gap-7 lg:gap-16 items-center">
+          {/* the ice line tunnel behind the sign-in screen (tap it for a burst of light) */}
+          <IceTunnel className="ice-tunnel-backdrop ice-tunnel-auth" opacity={0.8} fade={0.6} />
+          <div className="relative min-h-full w-full max-w-[1120px] mx-auto px-5 sm:px-8 py-8 sm:py-14 grid lg:grid-cols-[1.15fr_1fr] gap-7 lg:gap-16 items-center">
             {/* Hero: display type + a floating glass lyric sheet in 3D */}
             <div className="relative ui-fade">
               {/* the brand star in 3D glass: tap it to spin it; it follows the pointer / the phone's tilt */}
@@ -4649,12 +4653,12 @@ export default function App() {
               </div>
             )}
 
-            <button
-              type="button"
+            <IceButton
+              size="lg"
               disabled={signingIn}
               onClick={() => void handleSignIn()}
-              aria-label="Continue with Google"
-              className="ui-btn ui-btn-primary ui-btn-lg ui-btn-pill w-full !h-12 !text-[15px]"
+              ariaLabel="Continue with Google"
+              className="w-full !h-12 !text-[15px] !font-semibold"
             >
               {signingIn ? (
                 <>
@@ -4667,7 +4671,7 @@ export default function App() {
                   Continue with Google
                 </>
               )}
-            </button>
+            </IceButton>
           </section>
           </div>
         </main>
