@@ -45,12 +45,12 @@ const BRAND_SIZE: Record<NonNullable<BrandMarkProps['size']>, React.CSSPropertie
 };
 
 /**
- * Cadence brand mark: the cut-glass star in an ice prism tile. A light sweeps across it now and
+ * Cadence brand mark: the cut-glass ice star glowing in a dark glass tile with a lit rim. A light sweeps across it now and
  * then and it turns a little on hover (CSS only; still with reduced motion).
  */
 export const BrandMark: React.FC<BrandMarkProps> = ({ size = 'md', className = '' }) => (
   <span aria-hidden="true" className={`ui-brand-mark ${className}`} style={BRAND_SIZE[size]}>
-    <StarGlyphImpl tone="ink" className="ui-brand-star" />
+    <StarGlyphImpl className="ui-brand-star" />
     <span className="ui-brand-sheen" />
   </span>
 );

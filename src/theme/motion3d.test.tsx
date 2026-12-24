@@ -171,3 +171,20 @@ test('timeline waveform v2: whole-pixel bars, smooth up-sampling, robust normali
   assert.ok(shapeHeight(0) >= 0.1 && shapeHeight(1) === 1);
   assert.equal(levelAt([0, 1], 0.5), 0.5);
 });
+
+test('3D star turn: faces the viewer most of the cycle, one smooth full turn, continuous', async () => {
+  const { starSpin, STAR_CYCLE } = await import('../utils/crystal3d');
+  let facing = 0;
+  const N = 1200;
+  let prev = starSpin(0);
+  for (let i = 1; i <= N; i++) {
+    const t = (i / N) * STAR_CYCLE * 3;
+    const a = starSpin(t);
+    assert.ok(Math.abs(a - prev) < 0.35, 'no jumps');
+    prev = a;
+    if (Math.cos(a) > 0.7) facing++;
+  }
+  assert.ok(facing / N > 0.6, `faces front most of the time (${facing / N})`);
+  assert.ok(Math.abs(starSpin(STAR_CYCLE) - starSpin(0) - Math.PI * 2) < 0.5, 'one full turn per cycle');
+  assert.ok(Math.cos(starSpin(2.2)) > 0.8, 'the still first frame faces front');
+});

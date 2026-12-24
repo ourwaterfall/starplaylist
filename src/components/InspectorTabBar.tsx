@@ -1,4 +1,5 @@
 import React from 'react';
+import { AudioLines, Palette, Type } from 'lucide-react';
 import type { LeftInspectorTab } from '../types/studio';
 
 export const INSPECTOR_TABS: Array<{ id: LeftInspectorTab; label: string }> = [
@@ -28,6 +29,11 @@ export function InspectorTabBar({
   onTabChange: (tab: LeftInspectorTab) => void;
 }) {
   const current = normalizeInspectorTab(activeTab);
+  const ICONS: Record<LeftInspectorTab, React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>> = {
+    lyrics: Type,
+    style: Palette,
+    track: AudioLines,
+  };
   const index = INSPECTOR_TABS.findIndex((t) => t.id === current);
   // Tell the panel below which way to turn in (CSS: src/styles/motion3d.css): from the right when
   // moving to a later tab, from the left when going back; not at all on first show.
@@ -89,10 +95,12 @@ export function InspectorTabBar({
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                gap: '0.4rem',
                 padding: '0 0.65rem',
                 fontWeight: isActive ? 650 : 500,
               }}
             >
+              {React.createElement(ICONS[tab.id], { className: 'inspector-tab-icon', 'aria-hidden': true })}
               {tab.label}
             </button>
           );

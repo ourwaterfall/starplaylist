@@ -56,11 +56,12 @@ function inspectorProps(activeTab: unknown, extra: Record<string, unknown> = {})
 
 function tabsIn(html: string): Array<{ label: string; selected: boolean; style: string }> {
   const out: Array<{ label: string; selected: boolean; style: string }> = [];
-  const re = /<button[^>]*role="tab"[^>]*>([^<]*)<\/button>/g;
+  // the label is the button's text (each tab also carries a decorative icon)
+  const re = /<button[^>]*role="tab"[^>]*>(.*?)<\/button>/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(html))) {
     out.push({
-      label: m[1],
+      label: m[1].replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ''),
       selected: /aria-selected="true"/.test(m[0]),
       style: /style="([^"]*)"/.exec(m[0])?.[1] ?? '',
     });

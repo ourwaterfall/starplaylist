@@ -128,6 +128,20 @@ export function buildStar(points: number, outer: number, inner: number, depth: n
 
 export type CrystalVariant = 'hero' | 'badge';
 
+/** Seconds per star cycle: a sway facing the viewer, then one eased full turn. */
+export const STAR_CYCLE = 8;
+const SPIN_SHARE = 0.3;
+
+/** The star's yaw (radians) at time `t`: mostly facing front, one smooth 360° turn per cycle. */
+export function starSpin(t: number): number {
+  const cycle = Math.floor(t / STAR_CYCLE);
+  const p = (t / STAR_CYCLE) - cycle;
+  const s = Math.max(0, (p - (1 - SPIN_SHARE)) / SPIN_SHARE);
+  // ease in-out (cubic) so the turn starts and lands softly
+  const e = s < 0.5 ? 4 * s * s * s : 1 - Math.pow(-2 * s + 2, 3) / 2;
+  return (cycle + e) * Math.PI * 2 + Math.sin(t * 0.85) * 0.42 * (1 - Math.sin(Math.PI * s));
+}
+
 interface SceneObject {
   mesh: 'star' | 'sparkle' | 'shard';
   orbit: number;
@@ -475,10 +489,9 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
       g.enable(g.DEPTH_TEST);
       const placed = objs.map((o) => {
         if (o.mesh === 'star') {
-          // a steady full turn (about 11 s), easing a little as it faces you so the face lingers,
-          // with a slow nod; a tap adds a spin
-          const turn = t * 0.56;
-          const ry = turn - Math.sin(turn * 2) * 0.16 + spinBoost;
+          // faces you, swaying so the facets catch the light, then every ~8 s turns once all the
+          // way round on an eased spin (so it is never caught edge-on for long); a tap adds a spin
+          const ry = starSpin(t) + spinBoost;
           const model = mat4Compose(0, Math.sin(t * 0.9) * 0.05, 0, -0.1 + Math.sin(t * 0.42) * 0.16, ry, Math.sin(t * 0.3) * 0.06, o.scale);
           return { o, model, z: 0 };
         }

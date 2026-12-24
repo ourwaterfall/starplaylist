@@ -18,6 +18,8 @@ import them).
 | Pointer / phone-tilt parallax for the 3D scenes | `src/utils/parallax.ts` |
 | Screen-change 3D swing (View Transitions) | `src/utils/viewTransition.ts`, CSS in `src/styles/motion3d.css` |
 | Springs, grain, tab / nav / toast / card motion | `src/styles/motion3d.css` (imported in `src/main.tsx`), `springs` in `src/theme/tokens.ts` |
+| Black Ice v2 depth / light / motion pass (elevation, rims, switches, sliders, pucks, play orb, brand tile, page cascade) | `src/styles/revamp.css` (loaded last) |
+| Waveform maths (bar layout, peak resampling) | `src/utils/waveBars.ts` |
 | Waveform timeline (mirrored bars, played part in ice) | `src/components/WaveformTimeline.tsx` (`resamplePeaks`) |
 | Generated cover art (stable per song) | `src/components/ui/CoverArt.tsx` |
 | Batch progress rings | `src/components/ui/ProgressRing.tsx` (used in `BatchUploadView`) |
@@ -63,11 +65,17 @@ structure.
 - Screen changes swing in 3D (forward / back by nav order) with the browser's View Transitions
   (Chrome / Android Chrome); elsewhere, with reduced motion, or while one is running, the change is
   instant. Inspector tabs slide in from the side they come from.
-- Ice star: the brand star as a faceted glass solid (two passes, back then front faces, faked
+- Ice star: the brand star as a faceted glass solid (per side: a depth-only pass, then colour where
+  the depth matches, so only the nearest face of the non-convex star shows; one shared depth buffer
+  so satellites pass behind it; `fwidth` anti-aliased facet edges; three-light facet shading; faces
+  you and swings once all the way round every 8 s — `starSpin`). Earlier: (two passes, back then front faces, faked
   refraction with three IORs, Fresnel rim) with orbiting sparkles / shards and ice dust; follows the
   pointer or the phone's tilt (no permission prompt is ever shown).
-- Waveform timeline: mirrored bars from the song's peaks, played part in the ice gradient with its
-  glow drawn once into the canvas (moving the playhead never re-blurs).
+- Waveform timeline: one canvas at full device resolution (≤ 3×): whole-pixel rounded bars from the
+  song's peaks (smooth up-sampling, 96th-percentile normalising), played part in the ice gradient,
+  a pre-blurred glow layer that fades in toward the playhead and swells with the music, the lyric
+  lines as a strip underneath. Cached layers are only composited per frame (redrawn only when the
+  time changes); the knob moves on a transform; scrubbing draws from the finger at once.
 - Cover art: a generated cover per song (FNV-1a hash of the title, so it never changes).
 - Batch items show a progress ring over the thumbnail (spinning while the length is unknown, a tick
   when done, red when failed).
