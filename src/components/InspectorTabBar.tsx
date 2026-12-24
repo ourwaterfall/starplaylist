@@ -6,11 +6,9 @@ export const INSPECTOR_TABS: Array<{ id: LeftInspectorTab; label: string }> = [
   { id: 'lyrics', label: 'Lyrics' },
   { id: 'style', label: 'Style' },
   { id: 'track', label: 'Track' },
-  // the on-device AI agent (2026-12-24)
-  { id: 'ai', label: 'AI' },
 ];
 
-/** Any value that is not one of the tabs (an old saved value, a typo) opens Lyrics. */
+/** Any value that is not one of the three tabs (an old saved value, a typo) opens Lyrics. */
 export function normalizeInspectorTab(tab: unknown): LeftInspectorTab {
   return INSPECTOR_TABS.some((t) => t.id === tab) ? (tab as LeftInspectorTab) : 'lyrics';
 }

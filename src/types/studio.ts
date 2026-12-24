@@ -689,7 +689,7 @@ export interface UserPreferences {
 
 export type AppSection = 'studio' | 'projects' | 'settings' | 'export' | 'batch';
 
-export type LeftInspectorTab = 'lyrics' | 'style' | 'track' | 'ai';
+export type LeftInspectorTab = 'lyrics' | 'style' | 'track';
 
 export type CloudSyncState = 'local' | 'saving' | 'saved' | 'error';
 

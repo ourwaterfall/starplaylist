@@ -68,16 +68,16 @@ function tabsIn(html: string): Array<{ label: string; selected: boolean; style: 
   return out;
 }
 
-test('normalizeInspectorTab keeps the tabs and turns anything else into lyrics', () => {
+test('normalizeInspectorTab keeps the three tabs and turns anything else into lyrics', () => {
   for (const t of INSPECTOR_TABS) assert.equal(normalizeInspectorTab(t.id), t.id);
   for (const bad of [undefined, null, '', 'LyricsStyleTrack', 'styles', 42, {}]) assert.equal(normalizeInspectorTab(bad), 'lyrics');
 });
 
-test('tab bar: separate tabs laid out inline, so they never collapse into "LyricsStyleTrack"', () => {
+test('tab bar: three separate tabs laid out inline, so they never collapse into "LyricsStyleTrack"', () => {
   const html = renderToStaticMarkup(<InspectorTabBar activeTab="style" onTabChange={() => undefined} />);
   const tabs = tabsIn(html);
-  assert.deepEqual(tabs.map((t) => t.label), ['Lyrics', 'Style', 'Track', 'AI']);
-  assert.deepEqual(tabs.map((t) => t.selected), [false, true, false, false]);
+  assert.deepEqual(tabs.map((t) => t.label), ['Lyrics', 'Style', 'Track']);
+  assert.deepEqual(tabs.map((t) => t.selected), [false, true, false]);
   for (const t of tabs) {
     assert.match(t.style, /display:inline-flex/);
     assert.match(t.style, /flex:1 1 0/);
@@ -88,7 +88,7 @@ test('tab bar: separate tabs laid out inline, so they never collapse into "Lyric
 
 test('tab bar: an unknown tab value selects Lyrics', () => {
   const html = renderToStaticMarkup(<InspectorTabBar activeTab={'bogus' as LeftInspectorTab} onTabChange={() => undefined} />);
-  assert.deepEqual(tabsIn(html).map((t) => t.selected), [true, false, false, false]);
+  assert.deepEqual(tabsIn(html).map((t) => t.selected), [true, false, false]);
 });
 
 const DB_ANSWERS: Array<[string, Record<string, unknown>]> = [
@@ -142,12 +142,4 @@ test('PanelErrorBoundary: a crash shows a message with Retry, and a new tab / st
     resetKey: 'style:b',
     error: null,
   });
-});
-
-test('the AI tab shows the panel App hands in (and a note when there is none)', () => {
-  const html = renderToStaticMarkup(<LyricsInspector {...inspectorProps('ai', { aiPanel: <p>AI-PANEL-HERE</p> })} />);
-  assert.deepEqual(tabsIn(html).map((t) => t.selected), [false, false, false, true]);
-  assert.match(html, /AI-PANEL-HERE/);
-  const none = renderToStaticMarkup(<LyricsInspector {...inspectorProps('ai')} />);
-  assert.match(none, /AI helper is not available/);
 });

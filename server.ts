@@ -92,7 +92,6 @@ import {
   shazamRecognize,
 } from './src/server/songProviders.ts';
 import { createApiKeyRoutes, createApiKeyStore } from './src/server/apiKeys.ts';
-import { createAgentRoutes, type AgentGenAi } from './src/server/agentRoutes.ts';
 import { transcribeAssemblyAi, transcribeDeepgram, transcribeElevenLabs, transcribeGeminiTranscribe1, transcribeGroqWhisper, transcribeOpenRouterWhisper, transcribeOvhWhisper, transcribeWhisperx } from './src/server/transcriptionModels.ts';
 
 dotenv.config();
@@ -3762,15 +3761,6 @@ app.post('/api/ai-resync', upload.single('audio'), async (req, res) => {
     sendAiError(res, err, 'AI Resync API error');
   }
 });
-
-// The AI tab's free cloud agent (2026-12-24): Gemini model list / chat / image for signed-in users,
-// rate limited per user (src/server/agentRoutes.ts). Pollinations and AI Horde are called from the browser.
-app.use(
-  createAgentRoutes({
-    ai: process.env.GEMINI_API_KEY ? (ai as unknown as AgentGenAi) : null,
-    verifyUser: async (req) => ({ uid: (await verifyBearerUser(req, false)).uid }),
-  }).router
-);
 
 // Upload shared public song media (authenticated & verified users only)
 app.post('/api/public-media', async (req, res, next) => {
