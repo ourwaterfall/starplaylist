@@ -152,3 +152,22 @@ test('the video renderers never read the 3D / motion layer', () => {
     assert.doesNotMatch(src, /(from|import\()\s*['"][^'"]*\/(crystal3d|celebrate|parallax|motion3d|viewTransition|CoverArt|CrystalScene|CelebrationHost)['"]/, f);
   }
 });
+
+test('timeline waveform v2: whole-pixel bars, smooth up-sampling, robust normalising', async () => {
+  const { layoutBars, waveHeights, shapeHeight, levelAt } = await import('../utils/waveBars');
+  const lay = layoutBars(1000, 2.625);
+  assert.ok(Number.isInteger(lay.barPx) && Number.isInteger(lay.pitchPx) && lay.barPx < lay.pitchPx);
+  assert.ok(lay.offsetPx >= 0 && lay.offsetPx + lay.count * lay.pitchPx - (lay.pitchPx - lay.barPx) <= 1000);
+  // up-sampling 3 peaks to 9 bars is smooth (no repeated steps) and hits the peaks
+  const up = waveHeights([0, 1, 0], 9);
+  assert.equal(up.length, 9);
+  assert.ok(up[4] > 0.99 && up[0] === 0 && up[2] > up[1] && up[3] > up[2]);
+  // one huge spike does not flatten the rest of the song
+  const peaks = Array.from({ length: 180 }, (_, i) => (i === 90 ? 10 : 0.5));
+  const h = waveHeights(peaks, 60);
+  assert.ok(h[10] > 0.9, 'normal passages stay tall');
+  assert.ok(h.every((v) => v >= 0 && v <= 1));
+  assert.deepEqual(waveHeights(undefined, 10), []);
+  assert.ok(shapeHeight(0) >= 0.1 && shapeHeight(1) === 1);
+  assert.equal(levelAt([0, 1], 0.5), 0.5);
+});
