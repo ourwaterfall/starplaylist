@@ -104,6 +104,8 @@ interface PlacedUnit extends RiriUnit {
   row: number;
   /** Design x of the unit's left edge. */
   x: number;
+  /** Laid-out width (design px). */
+  w: number;
   isProfane: boolean;
 }
 
@@ -171,6 +173,7 @@ function phraseLayout(
       ...u,
       row: wordRow[u.word] ?? 0,
       x: left + (wordX[u.word] + off) * fit,
+      w: m(u.text) * fit,
       isProfane,
     };
   });
@@ -305,11 +308,22 @@ function drawBlock(
   }
   ctx.globalAlpha = 1;
   lastRow0Baseline = yOf(0);
+  lastBlockBox = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const u of L.units) {
+    if (u.row >= nVis) continue;
+    const y = yOf(u.row);
+    lastBlockBox.x0 = Math.min(lastBlockBox.x0, u.x);
+    lastBlockBox.x1 = Math.max(lastBlockBox.x1, u.x + u.w);
+    lastBlockBox.y0 = Math.min(lastBlockBox.y0, y - em * 0.76);
+    lastBlockBox.y1 = Math.max(lastBlockBox.y1, y + em * 0.22);
+  }
   return yOf(nVis - 1);
 }
 
 /** Baseline of the first row of the last block drawBlock drew (TikTok watermark anchor). */
 let lastRow0Baseline = 0;
+/** The visible rows' box of that block (text-local design px). */
+let lastBlockBox = { x0: 0, y0: 0, x1: 0, y1: 0 };
 
 // ---- Frame ----------------------------------------------------------------------------------------
 
@@ -679,6 +693,7 @@ export function renderRiriFrame(o: RiriFrameOptions) {
             start: phraseStart(L, line),
             end: next && Number.isFinite(next.start) ? next.start : (Number.isFinite(line.end) ? line.end : t) + 2,
             ...(L.rows > 1 ? { nextTop: lastRow0Baseline + pitch - em * 0.716 } : {}),
+            ...(lastBlockBox.x1 > lastBlockBox.x0 ? { box: lastBlockBox } : {}),
           });
         }
         ctx.restore();

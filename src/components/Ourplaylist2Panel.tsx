@@ -16,6 +16,7 @@ import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { TextShadowControls } from './textShadowControls';
 import type { AutoInvertMode } from '../utils/smartInvert';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 const WM_TARGETS: Array<[Op2WmTarget, string]> = [
   ['normal', 'Normal words'],
@@ -444,6 +445,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       <PSection group="watermark" testId="op2-watermark">
+        <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="ourplaylist v2 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <PSeg<Op2WmMode>

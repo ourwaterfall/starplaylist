@@ -59,7 +59,7 @@ import {
   type KennWord,
 } from './kennStyle';
 import { withResolvedWatermark } from './watermarkCreator';
-import { noteTikTokAnchor } from './tiktokWatermark';
+import { extendTikTokBox, noteTikTokAnchor } from './tiktokWatermark';
 
 export interface KennFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -253,11 +253,16 @@ function reportAnchor(c: ScratchCtx, x: number, y: number, px: number, capEm = 0
   pendingAnchor = null;
 }
 
+/** While a scene's lyrics are drawn: every piece of text grows the TikTok watermark's keep-clear box. */
+let boxingScene = false;
+
 function drawText(ink: Ink, text: string, x: number, y: number, trackPx: number, mode: 'fill' | 'stroke' = 'fill'): void {
   const c = ink.c;
-  if (pendingAnchor) {
-    const m = /([\d.]+)px/.exec(ink.font);
-    if (m) reportAnchor(c, x, y, Number(m[1]));
+  const m = /([\d.]+)px/.exec(ink.font);
+  if (pendingAnchor && m) reportAnchor(c, x, y, Number(m[1]));
+  if (boxingScene && m) {
+    const px = Number(m[1]);
+    extendTikTokBox(c, { x0: x, y0: y - px * 0.78, x1: x + textWidth(ink, text, trackPx), y1: y + px * 0.22 });
   }
   if (Number.isNaN(ink.track)) {
     const w0 = Math.max(1, c.measureText(text).width);
@@ -578,6 +583,7 @@ function giantPart(sc: Scene, g: GiantGeom, from: number, to: number, mode: 'fil
   c.translate(g.left, g.base);
   c.scale(g.sx, 1);
   const x0 = head ? g.ink.c.measureText(head).width : 0;
+  if (boxingScene) extendTikTokBox(c, { x0, y0: -g.px * LG_CAP * 1.04, x1: x0 + g.ink.c.measureText(part).width, y1: g.px * 0.12 });
   if (mode === 'fill') c.fillText(part, x0, 0);
   else c.strokeText(part, x0, 0);
   c.restore();
@@ -654,6 +660,8 @@ function drawGiant(sc: Scene, scene: KennScene): void {
     drawGiantMain(sc, scene, g, n, build, chunk);
   }
   c.restore();
+  // TikTok watermark: keep clear of the whole giant word (it is blitted from a cache, not redrawn)
+  if (boxingScene) extendTikTokBox(c, { x0: g.left, y0: g.base - g.px * LG_CAP * 1.04, x1: g.left + g.width, y1: g.base + g.px * 0.03 });
   if (scene.script) drawScript(sc, scene);
   if (scene.companion && open > 0) {
     const lower = sc.s.lowerFirst && (sc.style.textCase ?? 'none') === 'none';
@@ -815,12 +823,22 @@ export function renderKennFrame(i: KennFrameInput): void {
       c.globalCompositeOperation = 'source-over';
       c.clearRect(0, 0, W, H);
       c.save();
-      drawScene({ c, W, H, u, s, style, fg, bg, t, face, fin, finSym }, scene);
+      boxingScene = true;
+      try {
+        drawScene({ c, W, H, u, s, style, fg, bg, t, face, fin, finSym }, scene);
+      } finally {
+        boxingScene = false;
+      }
       c.restore();
       compositeWobble(ctx, layer.canvas, W, H, u, t, s.wobble);
     } else {
       ctx.save();
-      drawScene({ c: ctx, W, H, u, s, style, fg, bg, t, face, fin, finSym }, scene);
+      boxingScene = true;
+      try {
+        drawScene({ c: ctx, W, H, u, s, style, fg, bg, t, face, fin, finSym }, scene);
+      } finally {
+        boxingScene = false;
+      }
       ctx.restore();
     }
   }

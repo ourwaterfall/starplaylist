@@ -5,16 +5,18 @@
  *
  *   a small glass circle (thin semi-transparent white ring, brighter top-left arc, faint inner
  *   tint and inner shadow) holding the white TikTok note, and "@username" in Arial Narrow to its
- *   right, white with a soft dark drop shadow. It sits just under the first lyric line, its left
- *   edge on the text block's left edge, about a quarter of the lyric cap height tall; it fades in
+ *   right, white with a soft dark drop shadow. It sticks next to the lyric text on screen (smart
+ *   random: a new spot around the text block on every lyric screen, see `tiktokPlace`), about a
+ *   quarter of the lyric cap height tall, following the text's position / scale every frame; it fades in
  *   with the first lyric screen, floats a little, a diagonal glint sweeps left -> right across the
  *   logo and the name, and it fades out as the screen ends (the look of the TikTok "save" stamp
  *   in Brody's reference clip 1000033482).
  *
  * How the styles use it (one shared module, no per-style drawing):
  *   - each renderer reports where its first lyric line is with `noteTikTokAnchor` (left edge,
- *     baseline, cap height, which screen and when that screen starts / ends), in the coordinates
- *     of the context it draws to (its current transform is applied);
+ *     baseline, cap height, which screen and when that screen starts / ends) plus the box of the
+ *     text it shows this frame (`box`, grown with `extendTikTokBox`), in the coordinates of the
+ *     context it draws to (its current transform is applied);
  *   - renderLyricFrame calls `beginTikTokFrame` before the style draws and `drawTikTokWatermark`
  *     after, before the raindrops, so the rain refracts it like the rest of the frame.
  *
@@ -37,11 +39,24 @@ type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 /** When it shows: the first lyric screen only, on every screen, all the time, or every N seconds. */
 export type TikTokWmShow = 'first' | 'every' | 'always' | 'interval';
 
+/**
+ * Where the stamp sits around the lyric text currently on screen. 'smart' (default) picks one of
+ * the fixed spots per lyric screen from a seeded hash of the screen index (the same in the preview
+ * and the export), never the same spot twice in a row, flipping to another side when it would
+ * leave the frame, and never on top of the text block.
+ */
+export type TikTokWmPlace = 'smart' | 'below-left' | 'below-right' | 'above-left' | 'above-right' | 'beside';
+/** The fixed spots (smart random picks among these). 'beside' = right of the line's end (left when it would clip). */
+export type TikTokWmSpot = Exclude<TikTokWmPlace, 'smart'> | 'beside-left';
+export const TIKTOK_WM_SPOTS: readonly Exclude<TikTokWmPlace, 'smart'>[] = ['below-left', 'below-right', 'above-left', 'above-right', 'beside'];
+
 export interface TikTokWmSettings {
   enabled: boolean;
   /** The handle. Blank = the video's watermark text, else the style's creator handle. */
   username: string;
   show: TikTokWmShow;
+  /** Where it sits around the lyric text (default smart random). */
+  place: TikTokWmPlace;
   /** s after the screen starts (first / every) or after the video starts (always / interval). */
   start: number;
   /** s it stays; 0 = as long as the screen (first / every) or forever (always). */
@@ -112,7 +127,9 @@ export function hasTikTokWatermark(id: LyricAnimationStyle | string | undefined)
 export const TIKTOK_WM_DEFAULTS: TikTokWmSettings = {
   enabled: true,
   username: '',
-  show: 'first',
+  // every lyric screen, so smart random placement lands somewhere new on each one
+  show: 'every',
+  place: 'smart',
   start: 0,
   duration: 0,
   every: 8,
@@ -183,6 +200,15 @@ export const TIKTOK_WM_SHOW_OPTIONS: Array<[TikTokWmShow, string]> = [
   ['interval', 'Every N s'],
 ];
 
+export const TIKTOK_WM_PLACE_OPTIONS: Array<[TikTokWmPlace, string]> = [
+  ['smart', 'Smart random'],
+  ['below-left', 'Below left'],
+  ['below-right', 'Below right'],
+  ['above-left', 'Above left'],
+  ['above-right', 'Above right'],
+  ['beside', 'Beside line end'],
+];
+
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const num = (v: unknown, d: number, lo: number, hi: number) => {
   const n = typeof v === 'number' && Number.isFinite(v) ? v : d;
@@ -196,7 +222,8 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
   const out: TikTokWmSettings = { ...D };
   out.enabled = hasTikTokWatermark(style?.animationStyle) && r.enabled !== false;
   out.username = typeof r.username === 'string' ? r.username.slice(0, 40) : '';
-  out.show = r.show === 'every' || r.show === 'always' || r.show === 'interval' ? r.show : 'first';
+  out.show = r.show === 'first' || r.show === 'every' || r.show === 'always' || r.show === 'interval' ? r.show : D.show;
+  out.place = TIKTOK_WM_PLACE_OPTIONS.some(([v]) => v === r.place) ? (r.place as TikTokWmPlace) : D.place;
   for (const s of TIKTOK_WM_SLIDERS) (out as unknown as Record<string, number>)[s.key] = num(r[s.key], D[s.key] as number, s.min, s.max);
   // saves written before the glint was re-measured against the reference carry the old defaults
   // (0.35 s delay / 0.6 s crossing): they get the measured timing
@@ -221,6 +248,14 @@ export function tiktokWmHandle(s: Pick<TikTokWmSettings, 'username'>, style: Pic
 
 // ---- anchors (reported by the renderers each frame) ---------------------------------------------
 
+/** An axis-aligned box (x0 <= x1, y0 <= y1). */
+export interface TikTokBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 export interface TikTokAnchorInput {
   /** Left edge of the first lyric line (the whole text block's left edge). */
   x: number;
@@ -235,6 +270,12 @@ export interface TikTokAnchorInput {
   end: number;
   /** Optional: top of the second line, so the stamp never runs into it. */
   nextTop?: number;
+  /**
+   * The box of the lyric text drawn this frame (every visible line, cap top to descenders), in the
+   * same coordinates as x / y. The stamp is placed around it and never on top of it. Renderers that
+   * draw their text in several pieces can grow it with `extendTikTokBox`.
+   */
+  box?: TikTokBox;
 }
 
 interface Anchor extends TikTokAnchorInput {
@@ -243,6 +284,8 @@ interface Anchor extends TikTokAnchorInput {
   fy: number;
   fcap: number;
   fNextTop: number | null;
+  /** The text box in frame px (null = not reported: estimated from the first line). */
+  fbox: TikTokBox | null;
 }
 
 let frameAnchor: Anchor | null = null;
@@ -253,10 +296,47 @@ export function beginTikTokFrame(): void {
   frameAnchor = null;
 }
 
+type MatrixLike = Pick<DOMMatrix, 'a' | 'b' | 'c' | 'd' | 'e' | 'f'>;
+
+function matrixOf(ctx: { getTransform?: () => DOMMatrix } | null): MatrixLike | null {
+  const m = ctx && typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+  if (!m || (m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1 && m.e === 0 && m.f === 0)) return null;
+  return m;
+}
+
+/** The frame-px bounding box of a box drawn under transform m (its four corners mapped). */
+function mapBox(m: MatrixLike | null, b: TikTokBox): TikTokBox | null {
+  const vals = [b.x0, b.y0, b.x1, b.y1];
+  if (!vals.every((v) => Number.isFinite(v))) return null;
+  const x0 = Math.min(b.x0, b.x1);
+  const x1 = Math.max(b.x0, b.x1);
+  const y0 = Math.min(b.y0, b.y1);
+  const y1 = Math.max(b.y0, b.y1);
+  if (!m) return { x0, y0, x1, y1 };
+  let ox0 = Infinity;
+  let oy0 = Infinity;
+  let ox1 = -Infinity;
+  let oy1 = -Infinity;
+  for (const [x, y] of [
+    [x0, y0],
+    [x1, y0],
+    [x0, y1],
+    [x1, y1],
+  ]) {
+    const fx = m.a * x + m.c * y + m.e;
+    const fy = m.b * x + m.d * y + m.f;
+    ox0 = Math.min(ox0, fx);
+    oy0 = Math.min(oy0, fy);
+    ox1 = Math.max(ox1, fx);
+    oy1 = Math.max(oy1, fy);
+  }
+  return { x0: ox0, y0: oy0, x1: ox1, y1: oy1 };
+}
+
 /**
- * A renderer reports its first lyric line. `ctx`'s current transform is applied (pass the context
- * you draw the line with, or null when x / y are already in frame pixels). The first report of a
- * frame wins.
+ * A renderer reports its first lyric line (and, ideally, the box of all the text it shows this
+ * frame). `ctx`'s current transform is applied (pass the context you draw the line with, or null
+ * when the values are already in frame pixels). The first report of a frame wins.
  */
 export function noteTikTokAnchor(ctx: { getTransform?: () => DOMMatrix } | null, a: TikTokAnchorInput): void {
   if (frameAnchor) return;
@@ -265,20 +345,171 @@ export function noteTikTokAnchor(ctx: { getTransform?: () => DOMMatrix } | null,
   let fy = a.y;
   let fcap = a.cap;
   let fNextTop: number | null = a.nextTop ?? null;
-  const m = ctx && typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
-  if (m && !(m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1 && m.e === 0 && m.f === 0)) {
+  const m = matrixOf(ctx);
+  if (m) {
     fx = m.a * a.x + m.c * a.y + m.e;
     fy = m.b * a.x + m.d * a.y + m.f;
     const k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) || 1;
     fcap = a.cap * k;
     if (a.nextTop !== undefined) fNextTop = m.b * a.x + m.d * a.nextTop + m.f;
   }
-  frameAnchor = { ...a, fx, fy, fcap, fNextTop };
+  const fbox = a.box ? mapBox(m, a.box) : null;
+  frameAnchor = { ...a, fx, fy, fcap, fNextTop, fbox };
+}
+
+/**
+ * Grows this frame's text box by a piece of text drawn under `ctx`'s transform (no-op before the
+ * frame's anchor is reported). For renderers that draw a screen's text in several places.
+ */
+export function extendTikTokBox(ctx: { getTransform?: () => DOMMatrix } | null, b: TikTokBox): void {
+  if (!frameAnchor) return;
+  const f = mapBox(matrixOf(ctx), b);
+  if (!f) return;
+  const o = frameAnchor.fbox;
+  frameAnchor.fbox = o ? { x0: Math.min(o.x0, f.x0), y0: Math.min(o.y0, f.y0), x1: Math.max(o.x1, f.x1), y1: Math.max(o.y1, f.y1) } : f;
 }
 
 /** Tests / harness: the anchor reported this frame. */
 export function _tiktokAnchor(): Readonly<Anchor> | null {
   return frameAnchor;
+}
+
+/** The text box to keep clear of: the reported one, else an estimate from the first line. */
+export function tiktokTextBox(a: Pick<Anchor, 'fx' | 'fy' | 'fcap' | 'fNextTop' | 'fbox'>): TikTokBox {
+  if (a.fbox && a.fbox.x1 > a.fbox.x0 && a.fbox.y1 > a.fbox.y0) {
+    // the box always holds the first line's left edge / baseline it was reported with
+    return a.fbox;
+  }
+  const bottom = a.fNextTop !== null && a.fNextTop > a.fy ? a.fNextTop - 0.05 * a.fcap : a.fy + 0.25 * a.fcap;
+  return { x0: a.fx, y0: a.fy - a.fcap * 1.05, x1: a.fx + a.fcap * 3, y1: bottom };
+}
+
+// ---- placement (pure; exported for tests) -------------------------------------------------------
+
+/** 32-bit integer hash (lowbias32). */
+function hash32(n: number): number {
+  let x = (n | 0) ^ 0x5bd1e995;
+  x ^= x >>> 16;
+  x = Math.imul(x, 0x7feb352d);
+  x ^= x >>> 15;
+  x = Math.imul(x, 0x846ca68b);
+  x ^= x >>> 16;
+  return x >>> 0;
+}
+
+const smartMemo: Array<Exclude<TikTokWmPlace, 'smart'>> = [];
+
+/**
+ * Smart random's pick for a lyric screen: seeded by the screen index only (so every frame of a
+ * screen, the preview and the export agree), never the same spot as the screen before.
+ */
+export function tiktokSmartSpot(screen: number): Exclude<TikTokWmPlace, 'smart'> {
+  const k = Math.max(0, Math.floor(Number.isFinite(screen) ? screen : 0));
+  const N = TIKTOK_WM_SPOTS.length;
+  if (smartMemo.length === 0) smartMemo.push(TIKTOK_WM_SPOTS[hash32(0x2545f491) % N]);
+  for (let i = smartMemo.length; i <= k; i++) {
+    const prev = TIKTOK_WM_SPOTS.indexOf(smartMemo[i - 1]);
+    // one of the other N - 1 spots
+    const j = hash32(i * 0x9e3779b1 + 0x2545f491) % (N - 1);
+    smartMemo.push(TIKTOK_WM_SPOTS[j >= prev ? j + 1 : j]);
+  }
+  return smartMemo[k];
+}
+
+export interface TikTokPlaceInput {
+  W: number;
+  H: number;
+  /** The text block (frame px). */
+  box: TikTokBox;
+  /** Baseline / cap of the first line (frame px), for 'beside'. */
+  lineY: number;
+  lineCap: number;
+  /** The stamp: visible width (circle + name) and circle radius (px). */
+  sw: number;
+  r: number;
+  /** Clear space between the stamp and the text (px). */
+  gap: number;
+  /** Clear space to the frame edges (px). */
+  margin: number;
+  place: TikTokWmPlace;
+  screen: number;
+}
+
+export interface TikTokPlacement {
+  /** Circle's left edge and centre line (frame px). */
+  x0: number;
+  cy: number;
+  spot: TikTokWmSpot;
+  /** Whether it fits inside the frame margins without touching the text. */
+  fits: boolean;
+}
+
+function spotXY(spot: TikTokWmSpot, o: TikTokPlaceInput): { x0: number; cy: number } {
+  const { box, sw, r, gap } = o;
+  switch (spot) {
+    case 'below-left':
+      return { x0: box.x0, cy: box.y1 + gap + r };
+    case 'below-right':
+      return { x0: box.x1 - sw, cy: box.y1 + gap + r };
+    case 'above-left':
+      return { x0: box.x0, cy: box.y0 - gap - r };
+    case 'above-right':
+      return { x0: box.x1 - sw, cy: box.y0 - gap - r };
+    case 'beside':
+    case 'beside-left': {
+      // level with the middle of the first line's capitals (never above / below the block)
+      const mid = o.lineY - o.lineCap / 2;
+      const cy = Math.max(box.y0 + r, Math.min(box.y1 - r, mid));
+      return spot === 'beside' ? { x0: box.x1 + gap, cy: Number.isFinite(cy) ? cy : mid } : { x0: box.x0 - gap - sw, cy: Number.isFinite(cy) ? cy : mid };
+    }
+  }
+}
+
+/** How far a stamp at (x0, cy) leaves the frame margins (0 = fully inside). */
+function clipAmount(x0: number, cy: number, o: TikTokPlaceInput): number {
+  const m = o.margin;
+  return Math.max(0, m - x0) + Math.max(0, x0 + o.sw - (o.W - m)) + Math.max(0, m - (cy - o.r)) + Math.max(0, cy + o.r - (o.H - m));
+}
+
+const FLIP_V: Record<string, TikTokWmSpot> = { 'below-left': 'above-left', 'below-right': 'above-right', 'above-left': 'below-left', 'above-right': 'below-right', beside: 'beside', 'beside-left': 'beside-left' };
+const FLIP_H: Record<string, TikTokWmSpot> = { 'below-left': 'below-right', 'below-right': 'below-left', 'above-left': 'above-right', 'above-right': 'above-left', beside: 'beside-left', 'beside-left': 'beside' };
+
+/**
+ * Where the stamp goes for this frame: the chosen spot (smart random: this screen's pick), else
+ * the nearest other side that stays inside the frame. Every spot is outside the text box by `gap`,
+ * so the stamp never sits on the lyrics; it follows the box exactly, frame by frame.
+ */
+export function tiktokPlace(o: TikTokPlaceInput): TikTokPlacement {
+  const want: TikTokWmSpot = o.place === 'smart' ? tiktokSmartSpot(o.screen) : o.place;
+  const prev: TikTokWmSpot | null = o.place === 'smart' && o.screen > 0 ? tiktokSmartSpot(o.screen - 1) : null;
+  const order: TikTokWmSpot[] = [want, FLIP_V[want], FLIP_H[want], FLIP_H[FLIP_V[want]]];
+  for (const sp of ['beside', 'beside-left', 'below-left', 'below-right', 'above-left', 'above-right'] as TikTokWmSpot[]) if (!order.includes(sp)) order.push(sp);
+  // smart random: a flipped spot should not repeat the previous screen's spot either
+  const ranked = prev ? [...order.filter((x) => x !== prev), ...order.filter((x) => x === prev)] : order;
+  if (ranked[0] !== want) {
+    // keep the screen's own pick first
+    ranked.splice(ranked.indexOf(want), 1);
+    ranked.unshift(want);
+  }
+  let best: TikTokPlacement | null = null;
+  let bestClip = Infinity;
+  for (const spot of ranked) {
+    const { x0, cy } = spotXY(spot, o);
+    const clip = clipAmount(x0, cy, o);
+    if (clip <= 0.5) return { x0, cy, spot, fits: true };
+    if (clip < bestClip) {
+      bestClip = clip;
+      best = { x0, cy, spot, fits: false };
+    }
+  }
+  // nothing fits (the text fills the frame): the least clipped spot, pulled inside the frame
+  const b = best as TikTokPlacement;
+  const m = o.margin;
+  return {
+    ...b,
+    x0: Math.max(m, Math.min(o.W - m - o.sw, b.x0)),
+    cy: Math.max(m + o.r, Math.min(o.H - m - o.r, b.cy)),
+  };
 }
 
 // ---- timing ------------------------------------------------------------------------------------
@@ -323,7 +554,7 @@ export function tiktokWmState(s: TikTokWmSettings, t: number, anchor: Pick<TikTo
     let shownAt = t0;
     if (anchor && Number.isFinite(anchor.start) && anchor.start > t0 && t >= anchor.start) shownAt = anchor.start;
     const until = anchor && Number.isFinite(anchor.end) && anchor.end > shownAt ? Math.min(t1, anchor.end) : t1;
-    return { alpha: envelope(t, t0, t1, s.fadeIn, s.fadeOut), shownAt, until };
+    return { alpha: envelope(t, t0, t1, s.fadeIn, s.fadeOut) * screenFade(s, t, anchor, t0), shownAt, until };
   }
   // interval: `duration` (default 3 s) every `every` s from `start`
   const len = s.duration > 0 ? s.duration : 3;
@@ -331,7 +562,23 @@ export function tiktokWmState(s: TikTokWmSettings, t: number, anchor: Pick<TikTo
   if (t < s.start) return off;
   const k = Math.floor((t - s.start) / every);
   const t0 = s.start + k * every;
-  return { alpha: envelope(t, t0, t0 + len, s.fadeIn, s.fadeOut), shownAt: t0, until: t0 + len };
+  return { alpha: envelope(t, t0, t0 + len, s.fadeIn, s.fadeOut) * screenFade(s, t, anchor, t0), shownAt: t0, until: t0 + len };
+}
+
+/**
+ * 'always' / 'interval': the stamp sticks to the lyric screen it is on, so when a new screen
+ * replaces it, it fades out with the old text and fades in at its new spot (it never slides across
+ * the frame). Quick (<= 0.2 s) so it reads as one stamp; 1 when no screen is on.
+ */
+function screenFade(s: TikTokWmSettings, t: number, anchor: Pick<TikTokAnchorInput, 'screen' | 'start' | 'end'> | null, shownAt: number): number {
+  if (!anchor || anchor.screen < 0) return 1;
+  const fi = Math.min(0.2, s.fadeIn);
+  const fo = Math.min(0.2, s.fadeOut);
+  let a = 1;
+  // the first screen it appears on already has its own fade-in
+  if (Number.isFinite(anchor.start) && anchor.start > shownAt + 1e-6 && fi > 0) a = Math.min(a, sstep(anchor.start, anchor.start + fi, t));
+  if (Number.isFinite(anchor.end) && fo > 0) a = Math.min(a, 1 - sstep(anchor.end - fo, anchor.end, t));
+  return a;
 }
 
 /**
@@ -625,10 +872,10 @@ function spriteFor(s: TikTokWmSettings, text: string, F: number): Sprite | null 
 /** Fallback spot when no lyric is on screen ('always' / 'interval' before any line). */
 function defaultAnchor(W: number, H: number): Anchor {
   const cap = Math.min(W, H) * 0.075;
-  return { x: W * 0.12, y: H * 0.42, cap, screen: -1, start: 0, end: Number.POSITIVE_INFINITY, fx: W * 0.12, fy: H * 0.42, fcap: cap, fNextTop: null };
+  return { x: W * 0.12, y: H * 0.42, cap, screen: -1, start: 0, end: Number.POSITIVE_INFINITY, fx: W * 0.12, fy: H * 0.42, fcap: cap, fNextTop: null, fbox: null };
 }
 
-export const tiktokStats = { drawn: false, alpha: 0, x: 0, y: 0, F: 0 };
+export const tiktokStats: { drawn: boolean; alpha: number; x: number; y: number; F: number; w: number; r: number; spot: TikTokWmSpot | null; box: TikTokBox | null } = { drawn: false, alpha: 0, x: 0, y: 0, F: 0, w: 0, r: 0, spot: null, box: null };
 
 /**
  * Draws the stamp for this frame (after the style, before the raindrops). `t` = the lyric time
@@ -653,21 +900,28 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   const sprite = spriteFor(s, text, F);
   if (!sprite) return;
 
-  // circle centre ~0.6 lyric caps under the baseline (between line 1 and line 2 in the reference)
-  let cy = a.fy + lyricCap * 0.6;
-  if (a.fNextTop !== null && a.fNextTop > a.fy) cy = Math.min(cy, a.fNextTop - g.r * 0.9);
-  cy = Math.max(cy, a.fy + g.r * 0.8);
-  let x0 = a.fx;
+  // place it around the text on screen NOW (the box the renderer reported this frame, with its
+  // transform), so it moves, scales and turns with the lyrics: smart random / fixed spot, a gap of
+  // ~1/5 lyric cap, always inside the frame and never on the text
+  const sw = sprite.w - sprite.ox * 2;
+  const fl = s.float / 100;
+  const floatX = 0.035 * g.D * fl;
+  const floatY = 0.07 * g.D * fl;
+  const box = tiktokTextBox(a);
+  const gap = 0.2 * lyricCap + Math.max(floatX, floatY);
+  const margin = Math.max(3, 0.025 * Math.min(W, H)) + Math.max(floatX, floatY);
+  const pl = tiktokPlace({ W, H, box, lineY: a.fy, lineCap: a.fcap, sw, r: g.r, gap, margin, place: s.place, screen: a.screen });
+  let x0 = pl.x0;
+  let cy = pl.cy;
+  // the user's nudge, relative to the chosen spot
   x0 += (s.offsetX / 100) * g.D;
   cy += (s.offsetY / 100) * g.D;
   // gentle float (slow figure-of-eight, < 0.1 D)
-  const fl = s.float / 100;
   if (fl > 0) {
-    cy += Math.sin((t * Math.PI * 2) / 3.1) * 0.07 * g.D * fl;
-    x0 += Math.sin((t * Math.PI * 2) / 4.7 + 1.3) * 0.035 * g.D * fl;
+    cy += Math.sin((t * Math.PI * 2) / 3.1) * floatY;
+    x0 += Math.sin((t * Math.PI * 2) / 4.7 + 1.3) * floatX;
   }
   // keep it inside the frame
-  const sw = sprite.w - sprite.ox * 2;
   x0 = Math.max(W * 0.015, Math.min(W * 0.985 - sw, x0));
   cy = Math.max(g.r + H * 0.01, Math.min(H * 0.99 - g.r, cy));
 
@@ -748,4 +1002,8 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   tiktokStats.x = x0;
   tiktokStats.y = cy;
   tiktokStats.F = F;
+  tiktokStats.w = sw;
+  tiktokStats.r = g.r;
+  tiktokStats.spot = pl.spot;
+  tiktokStats.box = box;
 }

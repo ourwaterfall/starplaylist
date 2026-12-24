@@ -504,7 +504,7 @@ export function renderRincvzV1Frame(o: RincvzV1FrameInput) {
     const seg = plan.segs[si];
     const rv = rincRevealAt(seg, t);
     // TikTok watermark: under the first row of whatever this screen shows (frame px)
-    const tikAnchor = (a: { x: number; y: number; cap: number }) => noteTikTokAnchor(null, { ...a, screen: seg.index, start: seg.start, end: seg.until });
+    const tikAnchor = (a: { x: number; y: number; cap: number }, b?: { x0: number; y0: number; x1: number; y1: number }) => noteTikTokAnchor(null, { ...a, screen: seg.index, start: seg.start, end: seg.until, ...(b ? { box: { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 } } : {}) });
     if (rv.word >= 0) {
       const key = si * 64 + rv.word;
       if (seg.effect === 'big') {
@@ -512,7 +512,7 @@ export function renderRincvzV1Frame(o: RincvzV1FrameInput) {
         const full = clean(w.text, style).toUpperCase();
         const L = layer('rinc-giant', main, W, H);
         const box = drawGiant(L.ctx, f, full, rincPartText(full, rv.chars[rv.word], s.tilde && !rv.done[rv.word]));
-        tikAnchor({ x: box.x0, y: box.y1, cap: box.y1 - box.y0 });
+        tikAnchor({ x: box.x0, y: box.y1, cap: box.y1 - box.y0 }, box);
         if (L.canvas) punchHoles(L.ctx, box, unit, s.distress, s.seed, key, t);
         composite(main, L, W, H, box, { wobble: s.wobble, wobbleSeed: key, t, glitch: f.glitch, seed: s.seed });
         dust(main, box, unit, s.distress, ink, s.seed, key, t);
@@ -520,7 +520,7 @@ export function renderRincvzV1Frame(o: RincvzV1FrameInput) {
         const L = layer('rinc-giant', main, W, H);
         const box = drawFill(L.ctx, f, seg, rv);
         if (box) {
-          tikAnchor({ x: box.x0, y: box.y1, cap: box.y1 - box.y0 });
+          tikAnchor({ x: box.x0, y: box.y1, cap: box.y1 - box.y0 }, box);
           if (L.canvas) punchHoles(L.ctx, box, unit, s.distress * 0.6, s.seed, key, t);
           composite(main, L, W, H, { ...box, x0: box.x0 - 0.3 * (box.x1 - box.x0), x1: box.x1 + 0.3 * (box.x1 - box.x0), y0: box.y0 - 0.3 * (box.y1 - box.y0), y1: box.y1 + 0.3 * (box.y1 - box.y0) }, { wobble: s.wobble, wobbleSeed: key, t, glitch: f.glitch, seed: s.seed });
           dust(main, box, unit, s.distress * 0.7, ink, s.seed, key, t);
@@ -545,7 +545,7 @@ export function renderRincvzV1Frame(o: RincvzV1FrameInput) {
         const L = layer('rinc-small', main, W, H);
         const r = drawSmallLine(L.ctx, f, seg, rv, s.tilde && seg.effect === 'line');
         if (r) {
-          tikAnchor(smallAnchor);
+          tikAnchor(smallAnchor, r.box);
           if (L.canvas) punchHoles(L.ctx, r.box, unit, s.distress * 0.5, s.seed, key, t);
           const shadow = gi >= 0 ? { color: bg, dx: 0.0028 * H, dy: 0.0042 * H, blur: 0.004 * H } : undefined;
           composite(main, L, W, H, r.box, { t, glitch: f.glitch, seed: s.seed, shadow });

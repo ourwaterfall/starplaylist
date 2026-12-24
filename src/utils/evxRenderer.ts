@@ -211,16 +211,30 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
     // TikTok watermark: under the top word row, on the block's left edge (visible words, projected)
     let left = Infinity;
     let top: EvxBox | null = null;
+    const tb = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
     for (const b of lay.boxes) {
       const w = b.word >= 0 ? p.words[b.word] : null;
       if (!w || w.start > t) continue;
       left = Math.min(left, b.x);
       if (!top || b.y - b.asc < top.y - top.asc) top = b;
+      // the visible words' box, projected (keeps the stamp off the text in any tilt)
+      for (const [x, y] of [
+        [b.x, b.y - b.asc],
+        [b.x + b.w, b.y - b.asc],
+        [b.x, b.y + b.desc],
+        [b.x + b.w, b.y + b.desc],
+      ]) {
+        const [qx, qy] = proj(x, y);
+        tb.x0 = Math.min(tb.x0, qx);
+        tb.y0 = Math.min(tb.y0, qy);
+        tb.x1 = Math.max(tb.x1, qx);
+        tb.y1 = Math.max(tb.y1, qy);
+      }
     }
     if (top && Number.isFinite(left)) {
       const [ax, ay] = proj(left, top.y);
       const [, ty] = proj(left, top.y - top.px * 0.716);
-      noteTikTokAnchor(null, { x: ax, y: ay, cap: Math.max(1, ay - ty), screen: p.line, start: p.start, end: p.end ?? Number.POSITIVE_INFINITY });
+      noteTikTokAnchor(null, { x: ax, y: ay, cap: Math.max(1, ay - ty), screen: p.line, start: p.start, end: p.end ?? Number.POSITIVE_INFINITY, box: tb });
     }
   }
   c.imageSmoothingEnabled = true;

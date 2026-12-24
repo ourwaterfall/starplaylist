@@ -29,7 +29,7 @@ import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
 import { raindropSettings } from './raindrops';
-import { beginTikTokFrame, drawTikTokWatermark, hasTikTokWatermark, noteTikTokAnchor } from './tiktokWatermark';
+import { beginTikTokFrame, drawTikTokWatermark, extendTikTokBox, hasTikTokWatermark, noteTikTokAnchor } from './tiktokWatermark';
 import { applyRain } from './rain/applyRain';
 import { beginTextFrame, watchText } from './rain/textIsolation';
 import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
@@ -1181,6 +1181,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         drawCtx.restore();
 
         if (maxX > minX && maxY > minY) {
+          // TikTok watermark (Primo v1): keep clear of the whole block
+          if (hasTikTokWatermark(animStyle)) extendTikTokBox(null, { x0: minX, y0: minY, x1: maxX, y1: maxY });
           inkBox = {
             centerX: (minX + maxX) / 2,
             centerY: (minY + maxY) / 2,
@@ -1658,6 +1660,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           screen: active.lineIndex,
           start: line.start,
           end: line.end,
+          box: { x0: inkBox.left, y0: inkBox.top, x1: inkBox.right, y1: inkBox.bottom },
         });
       }
       // Watermark (shared with every style): off / always / big / normal / every N / random lines

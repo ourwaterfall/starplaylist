@@ -9,6 +9,7 @@ import { NATLUS_PALETTES, natlusColors, natlusSettings, type NatEntryMode, type 
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 interface Props {
   style: LyricStyleConfig;
@@ -152,6 +153,7 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, 
       </PSection>
 
       <PSection group="watermark" testId="natlus-watermark">
+        <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })} />
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="natlusmd watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <div className="grid grid-cols-2 gap-3">

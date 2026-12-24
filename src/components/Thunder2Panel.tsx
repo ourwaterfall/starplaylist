@@ -22,6 +22,7 @@ import {
 } from '../utils/thunder2Style';
 import { PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 interface Props {
   style: LyricStyleConfig;
@@ -308,6 +309,7 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
       </PSection>
 
       <PSection group="watermark" testId="t2-watermark">
+        <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="thunderclouds v2 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <div className="space-y-1">

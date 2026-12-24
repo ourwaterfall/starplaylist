@@ -381,8 +381,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
     drawWatermarks(ctx, W, H, u, t, plan, line, s, style, ink, bg);
     if (op2Visible(line, t).text) {
       // TikTok watermark: under the line (big screens: under the big word), on its left edge
-      lineTextBox(ctx, W, H, u, line, s, style);
-      noteTikTokAnchor(null, { ...boxAnchor, screen: line.index, start: line.start, end: line.end });
+      const tb = lineTextBox(ctx, W, H, u, line, s, style);
+      noteTikTokAnchor(null, { ...boxAnchor, screen: line.index, start: line.start, end: line.end, box: tb });
     }
   }
 
