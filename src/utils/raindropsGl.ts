@@ -105,6 +105,7 @@ uniform float u_pxPerUv, u_refr, u_rim, u_spec, u_clarity, u_fog, u_lodLo, u_lod
 uniform vec3 u_tint;
 uniform int u_wipe;
 uniform float u_wipeEvery, u_wipeFade;
+uniform float u_lensMax;
 uniform float u_mag, u_rimD, u_hi, u_shadow, u_flat; // water look (raindrops.ts waterLook)
 out vec4 o;
 
@@ -153,7 +154,12 @@ void main() {
   focus = u_lodLo + (focus - u_lodLo) * w;
   float span = u_lodHi - u_lodLo;
   float k = span > 0.05 ? clamp((focus - u_lodLo) / span, 0.0, 1.0) : 0.0;
-  vec2 q = clamp(p + g * u_refr * u_mag, vec2(0.5), u_out - 0.5);
+  // a drop bends by its own size (raindrops.ts lensMax): never further than about one drop radius
+  vec2 off = g * u_refr * u_mag;
+  float ml = u_lensMax * (0.25 + 0.75 * c);
+  float ol = length(off);
+  if (ol > ml) off *= ml / ol;
+  vec2 q = clamp(p + off, vec2(0.5), u_out - 0.5);
   vec3 col = blurAt(q, focus);
   vec3 direct = blurAt(p, focus);
   float vis = lensVis(col, direct);
@@ -275,7 +281,7 @@ function getGl(): GlState | null {
     const comp = program(gl, FS_COMP, [
       'u_src', 'u_fieldTex', 'u_out', 'u_field', 'u_pxPerUv', 'u_refr', 'u_rim', 'u_spec', 'u_clarity', 'u_fog',
       'u_lodLo', 'u_lodHi', 'u_flash', 'u_time', 'u_tint', 'u_wipe', 'u_wipeEvery', 'u_wipeFade',
-      'u_mag', 'u_rimD', 'u_hi', 'u_shadow', 'u_flat',
+      'u_mag', 'u_rimD', 'u_hi', 'u_shadow', 'u_flat', 'u_lensMax',
     ]);
     const vao = gl.createVertexArray();
     const buf = gl.createBuffer();
@@ -405,6 +411,7 @@ export function renderRaindropsGl(src: AnyCanvas, f: RainFrame): AnyCanvas | nul
     gl.uniform1f(cp.u.u_wipeEvery, f.s.wipeEvery);
     gl.uniform1f(cp.u.u_wipeFade, f.s.wipeFade);
     gl.uniform1f(cp.u.u_mag, cu.magnify);
+    gl.uniform1f(cp.u.u_lensMax, cu.lensMax);
     gl.uniform1f(cp.u.u_rimD, cu.rimDark);
     gl.uniform1f(cp.u.u_hi, cu.highlight);
     gl.uniform1f(cp.u.u_shadow, cu.shadow);

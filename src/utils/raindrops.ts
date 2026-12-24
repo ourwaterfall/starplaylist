@@ -561,6 +561,7 @@ function renderRaindropsCpu(ctx: Ctx2D, f: RainFrame): boolean {
 
   const cu = compositeUniforms(f);
   const refr = cu.refr * cu.magnify;
+  const lensMax = cu.lensMax;
   const rim = cu.rim;
   const spec = cu.spec;
   const clarity = cu.clarity;
@@ -642,8 +643,18 @@ function renderRaindropsCpu(ctx: Ctx2D, f: RainFrame): boolean {
       focus = lodLo + (focus - lodLo) * w;
       const k = span > 0.05 ? Math.max(0, Math.min(1, (focus - lodLo) / span)) : 0;
       // refraction
-      const ox = gx * refr;
-      const oy = gy * refr;
+      let ox = gx * refr;
+      let oy = gy * refr;
+      // a drop bends by its own size: the offset never reaches past about one drop radius (less for
+      // the faint / small drops), so no drop shows text from far across the frame
+      {
+        const ml = lensMax * (0.25 + 0.75 * c);
+        const ol = Math.hypot(ox, oy);
+        if (ol > ml) {
+          ox *= ml / ol;
+          oy *= ml / ol;
+        }
+      }
       let r: number;
       let g: number;
       let b: number;
@@ -765,6 +776,9 @@ export function compositeUniforms(f: RainFrame) {
   const w = waterLook(f.s);
   return {
     refr: (f.s.refraction / 100) * 0.001 * f.pxPerUv * f.pxPerUv * (w.clear ? V1_LENS : 1),
+    // longest refraction offset (px): about a big drop's radius (0.4 / 12 uv) at the Lens setting;
+    // misted glass keeps the original unclamped look
+    lensMax: w.clear ? V1_DROP_R * f.pxPerUv * Math.max(0.05, w.magnify) * Math.max(0.25, f.s.refraction / 100) : 1e6,
     rim: f.s.rim / 100,
     spec: f.s.specular / 100,
     clarity: f.s.trailClarity / 100,
@@ -776,6 +790,8 @@ export function compositeUniforms(f: RainFrame) {
 
 /** v1's lens: a drop bends what is behind it this much more than the original misted-glass look. */
 export const V1_LENS = 1.6;
+/** v1's big sliding drop radius in uv (dropLayer: 0.4 of a 1/12 cell). */
+export const V1_DROP_R = 0.4 / 12;
 
 /** Exposed for the WebGL module. */
 export const _hashForTests = { h1, h3 };

@@ -86,6 +86,8 @@ export function rainTime(s: RaindropSettings, timeSec: number): number {
 
 const V2_DRIZZLE_LIFE = 12;
 const V3_DROPLET_LIFE = 10;
+/** Share of the micro droplets kept on clear glass (misted glass keeps them all). */
+export const MICRO_CLEAR = 0.6;
 
 /** v2 drops + drizzle as instances (x, y, w, h, fade, r / rref). */
 export function v2Instances(s: RaindropSettings, vw: number, vh: number, timeSec: number, out: InstanceList): { rref: number; drops: number; droplets: number } {
@@ -104,7 +106,8 @@ export function v2Instances(s: RaindropSettings, vw: number, vh: number, timeSec
   }
   const drops = out.count;
   // drizzle: a seeded stream of tiny still droplets; gone once a drop has run over them
-  const rate = (s.v2Drizzle / 100) * 900;
+  // clear glass: fewer micro droplets (each one is a tiny lens; too many speckle the text)
+  const rate = (s.v2Drizzle / 100) * 900 * (s.glass === 'misted' ? 1 : MICRO_CLEAR);
   if (rate > 0) {
     const k0 = Math.max(0, Math.floor((rt - V2_DRIZZLE_LIFE) * rate));
     const k1 = Math.floor(rt * rate);
@@ -149,7 +152,7 @@ export function v3Instances(
   }
   // droplets (raindrop-fx: 500 / s, 10 - 30 px), kept until a drop wipes them (here: at most 10 s)
   droplets.clear();
-  const rate = (s.v3Droplets / 50) * 500;
+  const rate = (s.v3Droplets / 50) * 500 * (s.glass === 'misted' ? 1 : MICRO_CLEAR);
   if (rate > 0) {
     const k0 = Math.max(0, Math.floor((rt - V3_DROPLET_LIFE) * rate));
     const k1 = Math.floor(rt * rate);
@@ -160,8 +163,11 @@ export function v3Instances(
       const x = hash01(k, s.seed, 0) * vw;
       const y = hash01(k, s.seed, 1) * vh;
       if (sim.wipe.lastStepAt(x, y) >= Math.floor(born * STEP_HZ)) continue;
-      const size = 10 + 20 * hash01(k, s.seed, 2);
-      droplets.push(x, y, size, size, 1 - smooth(V3_DROPLET_LIFE - 1.5, V3_DROPLET_LIFE, age), 0);
+      // varied sizes, most of them small (raindrop-fx: 10 - 30 px, even); b = size / 100 so clear
+      // glass bends each droplet by its own radius
+      const u = hash01(k, s.seed, 2);
+      const size = 8 + 24 * u * u;
+      droplets.push(x, y, size, size, 1 - smooth(V3_DROPLET_LIFE - 1.5, V3_DROPLET_LIFE, age), size / 100);
     }
   }
   // mist grows back over 10 s (raindrop-fx mistTime) since the last wipe of each cell

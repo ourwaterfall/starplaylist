@@ -98,6 +98,11 @@ void main() {
   vec2 uv = vec2(p.x / u_out.x, 1.0 - p.y / u_out.y);
   vec4 w = texture(u_water, uv);
   float alpha = smoothstep(0.42, 0.62, w.g);
+  // this drop's own radius (virtual px): the lens only reaches what is directly behind / near it
+  float rad = w.b * u_rref;
+  // micro droplets (drizzle) on clear glass: softer, so they do not speckle the edges of the text
+  float tiny = smoothstep(2.5, 11.0, rad);
+  if (u_clear == 1) alpha *= mix(0.55, 1.0, tiny);
   // the finished frame (lyrics, watermark, video) straight behind this pixel
   vec3 direct = texture(u_full, uv).rgb;
 
@@ -121,13 +126,18 @@ void main() {
     vec3 n = normalize(vec3(-g, 1.0));
     // a drop is a tiny wide-angle lens: it shows the scene behind it upside down
     float depth = w.b;
-    vec2 off = -n.xy * (110.0 + 300.0 * depth) * u_refr * u_mag / u_virt;
+    // misted glass keeps the original wide lens (over a blurred background); clear glass bends by the
+    // drop's own size, so a drop shows (flipped) only what sits within about two radii of it
+    vec2 off = u_clear == 1
+      ? -n.xy * rad * 2.1 * u_refr * u_mag / u_virt
+      : -n.xy * (110.0 + 300.0 * depth) * u_refr * u_mag / u_virt;
     // mirrored at the frame edges (clamping would smear the edge row into stripes)
     vec2 ruv = 1.0 - abs(1.0 - abs(uv + off));
     // the lens samples the FINISHED frame (lyrics and watermark included), sharp like a real drop
     vec3 fg = texture(u_full, ruv).rgb;
     if (u_clear == 0) fg = grade(mix(fg, mix(texture(u_fgA, ruv).rgb, texture(u_fgB, ruv).rgb, u_fgT), 0.35), 0.16);
     float vis = lensVis(fg, u_clear == 1 ? direct : bg);
+    if (u_clear == 1) vis *= mix(0.45, 1.0, tiny);
     // darker rim (most at the bottom), faint upper-left rim light, bright glint up-left
     float edge = 1.0 - n.z;
     fg *= 1.0 - u_rimD * vis * edge * (0.3 + 0.95 * smoothstep(-0.1, 0.8, -n.y));
@@ -664,6 +674,7 @@ export function renderV3Gl(f: FrameInputs, p: V3Params): AnyCanvas | null {
     // raindrop-fx defaults (src/index.ts)
     gl.uniform2f(uloc(gl, cp, 'uSmoothRaindrop'), 0.96, 0.99);
     gl.uniform2f(uloc(gl, cp, 'uRefractParams'), p.refractBase, p.refractScale);
+    gl.uniform2f(uloc(gl, cp, 'u_virt'), f.vw, f.vh);
     gl.uniform4f(uloc(gl, cp, 'uLightPos'), -1, 1, 2, 0);
     gl.uniform4f(uloc(gl, cp, 'uDiffuseColor'), 0.2, 0.2, 0.2, 0.8);
     gl.uniform4f(uloc(gl, cp, 'uSpecularParams'), 0, 0, 0, 256);
