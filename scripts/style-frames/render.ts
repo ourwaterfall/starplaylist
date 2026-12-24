@@ -45,6 +45,8 @@ GlobalFonts.registerFromPath(F + 'Sacramento-Regular.ttf', 'Thunder1 Hand');
 // vibey v1 fading rows / italic lines
 GlobalFonts.registerFromPath(F + 'FrauncesSoft-Bold.woff2', 'VibeyV1 Fade');
 GlobalFonts.registerFromPath(F + 'LiberationSans-Bold.woff2', 'VibeyV1 Italic');
+// ilham v4
+GlobalFonts.registerFromPath(F + 'Mickten.woff2', 'Mickten');
 // primo v1 handle
 GlobalFonts.registerFromPath(F + 'CedarvilleCursive-Regular.ttf', 'Primo Hand');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
@@ -82,6 +84,10 @@ const media = {
 };
 // BEATS_JSON=/path/beats.json: the song's beats (s), for styles that cut on the beat (rincvz v1 holds)
 const beatsOpt = process.env.BEATS_JSON ? { beats: JSON.parse((await import('node:fs')).readFileSync(process.env.BEATS_JSON, 'utf8')) as number[] } : {};
+if (style === 'ilham-v4') {
+  const { setIlhamV4FlowerImage } = await import('../../src/utils/ilhamV4Renderer');
+  setIlhamV4FlowerImage(await loadImage(new URL('../../src/assets/images/ilham_v4_flower.webp', import.meta.url).pathname));
+}
 const renderLyricFrame = (o: Record<string, unknown>) => renderRaw({ ...media, ...beatsOpt, ...o } as never);
 if (process.env.RAW_OUT) {
   // raw RGBA frames at 1280x720 for ffmpeg (RAW_OUT=/tmp/x.rgba ... then ffmpeg -f rawvideo -pix_fmt rgba -s 1280x720)

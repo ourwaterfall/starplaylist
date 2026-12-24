@@ -8,6 +8,7 @@ import type { LyricStyleConfig } from '../types/studio';
 import {
   TIKTOK_WM_DEFAULTS,
   TIKTOK_WM_SPOTS,
+  smartNudge,
   beginTikTokFrame,
   drawTikTokWatermark,
   extendTikTokBox,
@@ -270,4 +271,20 @@ test('Always mode: fades out with the old screen and in at the new spot (no slid
   assert.ok(tiktokWmState(s, 13.0, b).alpha < 0.05, 'starts invisible at the new spot');
   assert.ok(tiktokWmState(s, 13.25, b).alpha > 0.99, 'fully in shortly after');
   assert.ok(tiktokWmState(s, 11.5, a).alpha > 0.99);
+});
+
+test('smart random: a seeded slide along the chosen edge, never off the text span, same every frame', () => {
+  const box = { x0: 200, y0: 300, x1: 700, y1: 420 };
+  const xs = new Set<number>();
+  for (let screen = 0; screen < 12; screen++) {
+    for (const spot of ['below-left', 'below-centre', 'below-right', 'above-left', 'above-right'] as const) {
+      const p = smartNudge(spot, spot.endsWith('right') ? box.x1 - 120 : box.x0, 0, { box, sw: 120, r: 15, screen });
+      assert.ok(p.x0 >= box.x0 - 1e-6 && p.x0 + 120 <= box.x1 + 1e-6, `${spot} ${screen} stays on the text's span`);
+      assert.deepEqual(p, smartNudge(spot, spot.endsWith('right') ? box.x1 - 120 : box.x0, 0, { box, sw: 120, r: 15, screen }));
+      xs.add(Math.round(p.x0));
+    }
+    const b = smartNudge('beside', box.x1 + 10, 0, { box, sw: 120, r: 15, screen });
+    assert.ok(b.cy >= box.y0 + 15 - 1e-6 && b.cy <= box.y1 - 15 + 1e-6, 'beside stays level with the text');
+  }
+  assert.ok(xs.size > 10, 'lands in many different places along the text');
 });

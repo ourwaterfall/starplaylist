@@ -1,6 +1,6 @@
 /**
  * TikTok watermark, shared by every style that has it (primo v1 / v2 / v1 CD, kenn v1, rincvz v1,
- * natlusmd v1, evxlyrics v1, thunderclouds v1 / v2, ourplaylist v2, riri v1 / v2 / v3), so it looks
+ * natlusmd v1, evxlyrics v1, thunderclouds v1 / v2, ourplaylist v2, riri v1 / v2 / v3, ilham v4), so it looks
  * exactly the same on all of them:
  *
  *   a small glass circle (thin semi-transparent white ring, brighter top-left arc, faint inner
@@ -31,6 +31,7 @@ import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
 import { ARIAL_NARROW_STACK } from './fonts';
 import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import { resolveWatermarkText } from './watermarkCreator';
+import { op2StampShows } from './ourplaylist2Style';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -45,10 +46,10 @@ export type TikTokWmShow = 'first' | 'every' | 'always' | 'interval';
  * and the export), never the same spot twice in a row, flipping to another side when it would
  * leave the frame, and never on top of the text block.
  */
-export type TikTokWmPlace = 'smart' | 'below-left' | 'below-right' | 'above-left' | 'above-right' | 'beside';
+export type TikTokWmPlace = 'smart' | 'below-left' | 'below-centre' | 'below-right' | 'above-left' | 'above-centre' | 'above-right' | 'beside';
 /** The fixed spots (smart random picks among these). 'beside' = right of the line's end (left when it would clip). */
 export type TikTokWmSpot = Exclude<TikTokWmPlace, 'smart'> | 'beside-left';
-export const TIKTOK_WM_SPOTS: readonly Exclude<TikTokWmPlace, 'smart'>[] = ['below-left', 'below-right', 'above-left', 'above-right', 'beside'];
+export const TIKTOK_WM_SPOTS: readonly Exclude<TikTokWmPlace, 'smart'>[] = ['below-left', 'below-centre', 'below-right', 'above-left', 'above-centre', 'above-right', 'beside'];
 
 export interface TikTokWmSettings {
   enabled: boolean;
@@ -118,6 +119,7 @@ export const TIKTOK_WM_STYLES: readonly LyricAnimationStyle[] = [
   'riri-v1',
   'riri-v2',
   'riri-v3',
+  'ilham-v4',
 ];
 
 export function hasTikTokWatermark(id: LyricAnimationStyle | string | undefined): boolean {
@@ -203,8 +205,10 @@ export const TIKTOK_WM_SHOW_OPTIONS: Array<[TikTokWmShow, string]> = [
 export const TIKTOK_WM_PLACE_OPTIONS: Array<[TikTokWmPlace, string]> = [
   ['smart', 'Smart random'],
   ['below-left', 'Below left'],
+  ['below-centre', 'Below centre'],
   ['below-right', 'Below right'],
   ['above-left', 'Above left'],
+  ['above-centre', 'Above centre'],
   ['above-right', 'Above right'],
   ['beside', 'Beside line end'],
 ];
@@ -221,6 +225,9 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
   const D = TIKTOK_WM_DEFAULTS;
   const out: TikTokWmSettings = { ...D };
   out.enabled = hasTikTokWatermark(style?.animationStyle) && r.enabled !== false;
+  // ourplaylist v2 has a Watermark v1 / v2 / v3 picker: the stamp (v3) shows only when v3 is picked
+  // (older saves that drew it beside their own watermark keep it: op2StampShows)
+  if (style?.animationStyle === 'ourplaylist-v2' && !op2StampShows((style as { ourplaylist2?: unknown }).ourplaylist2)) out.enabled = false;
   out.username = typeof r.username === 'string' ? r.username.slice(0, 40) : '';
   out.show = r.show === 'first' || r.show === 'every' || r.show === 'always' || r.show === 'interval' ? r.show : D.show;
   out.place = TIKTOK_WM_PLACE_OPTIONS.some(([v]) => v === r.place) ? (r.place as TikTokWmPlace) : D.place;
@@ -449,10 +456,14 @@ function spotXY(spot: TikTokWmSpot, o: TikTokPlaceInput): { x0: number; cy: numb
   switch (spot) {
     case 'below-left':
       return { x0: box.x0, cy: box.y1 + gap + r };
+    case 'below-centre':
+      return { x0: (box.x0 + box.x1) / 2 - sw / 2, cy: box.y1 + gap + r };
     case 'below-right':
       return { x0: box.x1 - sw, cy: box.y1 + gap + r };
     case 'above-left':
       return { x0: box.x0, cy: box.y0 - gap - r };
+    case 'above-centre':
+      return { x0: (box.x0 + box.x1) / 2 - sw / 2, cy: box.y0 - gap - r };
     case 'above-right':
       return { x0: box.x1 - sw, cy: box.y0 - gap - r };
     case 'beside':
@@ -465,14 +476,36 @@ function spotXY(spot: TikTokWmSpot, o: TikTokPlaceInput): { x0: number; cy: numb
   }
 }
 
+/**
+ * Smart random: besides the side, a seeded slide ALONG that edge of the text (up to a third of the
+ * text's width / height), so it lands somewhere new right next to the words each lyric line instead
+ * of always on the same corner. Seeded by the screen, so every frame of a line, the preview and the
+ * export agree; it never moves off the text's edge.
+ */
+export function smartNudge(spot: TikTokWmSpot, x0: number, cy: number, o: Pick<TikTokPlaceInput, 'box' | 'sw' | 'r' | 'screen'>): { x0: number; cy: number } {
+  const u = (hash32(Math.max(0, Math.floor(o.screen)) * 0x632be5ab + 0x1b873593) % 1000) / 1000; // 0..1
+  const bw = o.box.x1 - o.box.x0;
+  const bh = o.box.y1 - o.box.y0;
+  const room = Math.max(0, bw - o.sw);
+  if (spot.startsWith('below') || spot.startsWith('above')) {
+    // left spots slide right, right spots slide left, centre ones either way (all stay on the text's span)
+    const d = room * 0.35 * u;
+    const nx = spot.endsWith('left') ? x0 + d : spot.endsWith('right') ? x0 - d : x0 + (u - 0.5) * room * 0.5;
+    return { x0: Math.max(o.box.x0, Math.min(o.box.x0 + room, nx)), cy };
+  }
+  // beside: anywhere along the text's height
+  const ny = o.box.y0 + o.r + (bh - 2 * o.r) * u;
+  return { x0, cy: bh > 2 * o.r ? ny : cy };
+}
+
 /** How far a stamp at (x0, cy) leaves the frame margins (0 = fully inside). */
 function clipAmount(x0: number, cy: number, o: TikTokPlaceInput): number {
   const m = o.margin;
   return Math.max(0, m - x0) + Math.max(0, x0 + o.sw - (o.W - m)) + Math.max(0, m - (cy - o.r)) + Math.max(0, cy + o.r - (o.H - m));
 }
 
-const FLIP_V: Record<string, TikTokWmSpot> = { 'below-left': 'above-left', 'below-right': 'above-right', 'above-left': 'below-left', 'above-right': 'below-right', beside: 'beside', 'beside-left': 'beside-left' };
-const FLIP_H: Record<string, TikTokWmSpot> = { 'below-left': 'below-right', 'below-right': 'below-left', 'above-left': 'above-right', 'above-right': 'above-left', beside: 'beside-left', 'beside-left': 'beside' };
+const FLIP_V: Record<string, TikTokWmSpot> = { 'below-left': 'above-left', 'below-centre': 'above-centre', 'below-right': 'above-right', 'above-left': 'below-left', 'above-centre': 'below-centre', 'above-right': 'below-right', beside: 'beside', 'beside-left': 'beside-left' };
+const FLIP_H: Record<string, TikTokWmSpot> = { 'below-left': 'below-right', 'below-centre': 'below-left', 'below-right': 'below-left', 'above-left': 'above-right', 'above-centre': 'above-right', 'above-right': 'above-left', beside: 'beside-left', 'beside-left': 'beside' };
 
 /**
  * Where the stamp goes for this frame: the chosen spot (smart random: this screen's pick), else
@@ -483,7 +516,7 @@ export function tiktokPlace(o: TikTokPlaceInput): TikTokPlacement {
   const want: TikTokWmSpot = o.place === 'smart' ? tiktokSmartSpot(o.screen) : o.place;
   const prev: TikTokWmSpot | null = o.place === 'smart' && o.screen > 0 ? tiktokSmartSpot(o.screen - 1) : null;
   const order: TikTokWmSpot[] = [want, FLIP_V[want], FLIP_H[want], FLIP_H[FLIP_V[want]]];
-  for (const sp of ['beside', 'beside-left', 'below-left', 'below-right', 'above-left', 'above-right'] as TikTokWmSpot[]) if (!order.includes(sp)) order.push(sp);
+  for (const sp of ['beside', 'beside-left', 'below-left', 'below-centre', 'below-right', 'above-left', 'above-centre', 'above-right'] as TikTokWmSpot[]) if (!order.includes(sp)) order.push(sp);
   // smart random: a flipped spot should not repeat the previous screen's spot either
   const ranked = prev ? [...order.filter((x) => x !== prev), ...order.filter((x) => x === prev)] : order;
   if (ranked[0] !== want) {
@@ -494,7 +527,8 @@ export function tiktokPlace(o: TikTokPlaceInput): TikTokPlacement {
   let best: TikTokPlacement | null = null;
   let bestClip = Infinity;
   for (const spot of ranked) {
-    const { x0, cy } = spotXY(spot, o);
+    let { x0, cy } = spotXY(spot, o);
+    if (o.place === 'smart') ({ x0, cy } = smartNudge(spot, x0, cy, o));
     const clip = clipAmount(x0, cy, o);
     if (clip <= 0.5) return { x0, cy, spot, fits: true };
     if (clip < bestClip) {
@@ -887,6 +921,9 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   if (!s.enabled || s.opacity <= 0) return;
   const anchor = frameAnchor;
   if (anchor) lastAnchor = anchor;
+  // no lyric text on screen this frame: nothing to stick to, so it is not drawn (it used to stay
+  // frozen where the last line was, which read as "not following the text")
+  if (!anchor && lastAnchor && s.show !== 'interval') return;
   const st = tiktokWmState(s, t, anchor);
   if (st.alpha <= 0.002) return;
   const a = anchor ?? lastAnchor ?? defaultAnchor(W, H);
@@ -908,7 +945,8 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   const floatX = 0.035 * g.D * fl;
   const floatY = 0.07 * g.D * fl;
   const box = tiktokTextBox(a);
-  const gap = 0.2 * lyricCap + Math.max(floatX, floatY);
+  // sits right next to the words (reference: ~1/7 of the lyric cap clear of them)
+  const gap = 0.14 * lyricCap + Math.max(floatX, floatY);
   const margin = Math.max(3, 0.025 * Math.min(W, H)) + Math.max(floatX, floatY);
   const pl = tiktokPlace({ W, H, box, lineY: a.fy, lineCap: a.fcap, sw, r: g.r, gap, margin, place: s.place, screen: a.screen });
   let x0 = pl.x0;
