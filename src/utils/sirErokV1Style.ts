@@ -6,7 +6,7 @@
  * and measurements in work/erokrain/ref/). Sizes are fractions of the frame (W wide, H high).
  *  - Two backgrounds swapping on every new line: black #000000 and a white #F3F3F3 with a strong
  *    vignette (centre 243, corners ~110). Text is white on black, near-black on white.
- *  - WORD TYPE: a high-contrast didone in capitals (Playfair Display here), tracking ~0.06 em, the line
+ *  - WORD TYPE: a high-contrast didone in capitals (Vogue; Bodoni Moda 11 pt until it is uploaded), tracking ~0.06 em, the line
  *    building word by word, centred. Each new word re-fits the line inside a box: cap height at most
  *    ~0.24 H for one short word ("I'M", "SO"), otherwise the width set to ~0.72-0.75 W ("I KNEW YOU
  *    WERE" 0.74 W). It never leaves the box: lines too long for a readable size are squeezed (condensed)
@@ -32,7 +32,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3, strHash } from './textSpriteCache';
 
-export const SIR_EROK_V1_VERSION = 1;
+export const SIR_EROK_V1_VERSION = 2;
 
 export type SirEffect = 'fit' | 'red' | 'redLine' | 'stretch' | 'tilt';
 export const SIR_EFFECTS: SirEffect[] = ['fit', 'red', 'redLine', 'stretch', 'tilt'];
@@ -105,10 +105,11 @@ export const SIR_PALETTES: SirPalette[] = [
 // ---- fonts -------------------------------------------------------------------------------------------------
 
 export const SIR_FONTS = [
-  { id: 'playfair', label: 'Playfair Display (reference)', family: '"Playfair Display", "Vogue", Georgia, "Times New Roman", serif', load: '"Playfair Display"' },
-  { id: 'vogue', label: 'Vogue (when installed / uploaded)', family: '"Vogue", "Playfair Display", Georgia, serif', load: '"Vogue"' },
-  { id: 'cormorant', label: 'Cormorant Garamond', family: '"Thunder Serif", "Playfair Display", Georgia, serif', load: '"Thunder Serif"' },
-  { id: 'fraunces', label: 'Fraunces Soft', family: '"VibeyV1 Fade", "Playfair Display", Georgia, serif', load: '"VibeyV1 Fade"' },
+  { id: 'vogue', label: 'Vogue (reference; Bodoni Moda until you upload it)', family: '"Vogue", "Bodoni Moda", "Playfair Display", Georgia, serif', load: '"Vogue"' },
+  { id: 'bodoni', label: 'Bodoni Moda (free Vogue look-alike)', family: '"Bodoni Moda", "Playfair Display", Georgia, "Times New Roman", serif', load: '"Bodoni Moda"' },
+  { id: 'playfair', label: 'Playfair Display', family: '"Playfair Display", "Bodoni Moda", Georgia, "Times New Roman", serif', load: '"Playfair Display"' },
+  { id: 'cormorant', label: 'Cormorant Garamond', family: '"Thunder Serif", "Bodoni Moda", Georgia, serif', load: '"Thunder Serif"' },
+  { id: 'fraunces', label: 'Fraunces Soft', family: '"VibeyV1 Fade", "Bodoni Moda", Georgia, serif', load: '"VibeyV1 Fade"' },
   { id: 'georgia', label: 'Georgia / system serif', family: 'Georgia, "Times New Roman", serif', load: '' },
 ] as const;
 const FONT_IDS = SIR_FONTS.map((f) => f.id) as readonly string[];
@@ -116,7 +117,7 @@ const FONT_IDS = SIR_FONTS.map((f) => f.id) as readonly string[];
 export const SIR_WM_FAMILY = '"OPB Bebas Neue", "League Gothic", Impact, sans-serif';
 
 export function sirFontFamily(id: string): string {
-  if (id.startsWith('custom:')) return `"${id.slice(7).replace(/"/g, '')}", "Playfair Display", Georgia, serif`;
+  if (id.startsWith('custom:')) return `"${id.slice(7).replace(/"/g, '')}", "Bodoni Moda", Georgia, serif`;
   return (SIR_FONTS.find((f) => f.id === id) ?? SIR_FONTS[0]).family;
 }
 
@@ -243,7 +244,7 @@ export const SIR_EROK_V1_DEFAULTS: SirErokV1Settings = {
   startLight: false,
   gapDark: true,
   vignette: 100,
-  font: 'playfair',
+  font: 'vogue',
   fontWeight: 600,
   textCase: 'upper',
   tracking: 6,
@@ -359,6 +360,9 @@ export function sirErokV1Settings(style: Pick<LyricStyleConfig, 'sirErokV1'> | n
   out.only = oneOf(r.only, ['auto', ...SIR_EFFECTS] as const, D.only);
   out.wmPlace = oneOf(r.wmPlace, ['end', 'always'] as const, D.wmPlace);
   out.font = typeof r.font === 'string' && (FONT_IDS.includes(r.font) || /^custom:.{1,80}$/.test(r.font)) ? r.font : D.font;
+  // v1 saves defaulted to Playfair Display (then the stand-in for Vogue): they move to Vogue, the
+  // reference face (Bodoni Moda draws until it is uploaded)
+  if (out.font === 'playfair' && !(typeof r.v === 'number' && r.v >= 2)) out.font = 'vogue';
   out.wmText = typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText;
   out.seed = typeof r.seed === 'number' && Number.isFinite(r.seed) ? Math.round(Math.min(99999, Math.max(0, r.seed))) : D.seed;
   if (out.redTo < out.redFrom) out.redTo = out.redFrom;
@@ -737,7 +741,7 @@ export function sirSegKey(seg: SirSeg): number {
 
 // ---- fonts -------------------------------------------------------------------------------------------------
 
-export const SIR_EROK_V1_FONT_LOADS: readonly string[] = ['600 64px "Playfair Display"', '700 64px "Playfair Display"', '400 48px "OPB Bebas Neue"'];
+export const SIR_EROK_V1_FONT_LOADS: readonly string[] = ['600 64px "Bodoni Moda"', '700 64px "Bodoni Moda"', '400 48px "OPB Bebas Neue"'];
 
 export function sirErokV1FontLoads(style: Pick<LyricStyleConfig, 'animationStyle' | 'sirErokV1'> | null | undefined): string[] {
   if (style?.animationStyle !== 'sir-erok-v1') return [];

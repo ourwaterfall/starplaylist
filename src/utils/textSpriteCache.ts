@@ -41,6 +41,11 @@ export interface SpriteSpec {
   glow?: { em: number; color: string; strength?: number };
   /** 'italic' etc. */
   fontStyle?: string;
+  /**
+   * Size the sprite to the text's ink (measured bounds + a small margin) instead of a full line box.
+   * Giant caps then cost ~40 % of the pixels to draw and to copy every frame.
+   */
+  tight?: boolean;
 }
 
 const MAX = 160;
@@ -107,12 +112,28 @@ export function capOf(family: string, weight: number, fallback = 0.7, fontStyle 
   return r;
 }
 
+/** Ink bounds of `text` in `font` (left of / right of the origin, above / below the baseline), px. */
+function inkBounds(text: string, font: string, spacingPx: number): { left: number; right: number; ascent: number; descent: number } | null {
+  const c = mctx();
+  if (!c) return null;
+  c.font = font;
+  const hasLS = 'letterSpacing' in c;
+  if (hasLS) c.letterSpacing = `${spacingPx}px`;
+  const m = c.measureText(text);
+  if (hasLS) c.letterSpacing = '0px';
+  const asc = m.actualBoundingBoxAscent;
+  const desc = m.actualBoundingBoxDescent;
+  if (!Number.isFinite(asc) || !Number.isFinite(desc) || asc + desc <= 0) return null;
+  const extra = hasLS ? 0 : spacingPx * Math.max(0, Array.from(text).length - 1);
+  return { left: Math.max(0, m.actualBoundingBoxLeft || 0), right: Math.max(0, (m.actualBoundingBoxRight || 0) + extra), ascent: Math.max(0, asc), descent: Math.max(0, desc) };
+}
+
 /** The sprite for a spec (made on first use). Null when no canvas can be made. */
 export function textSprite(spec: SpriteSpec): TextSprite | null {
   const px = spriteBucket(spec.px);
   const tr = spec.tracking ?? 0;
   const g = spec.glow;
-  const key = [spec.family, spec.weight, spec.fontStyle ?? '', px, spec.color, tr, g ? `${g.em}|${g.color}|${g.strength ?? 1}` : '', spec.text].join('\u0001');
+  const key = [spec.family, spec.weight, spec.fontStyle ?? '', px, spec.color, tr, g ? `${g.em}|${g.color}|${g.strength ?? 1}` : '', spec.tight ? 'T' : '', spec.text].join('\u0001');
   const hit = cache.get(key);
   if (hit !== undefined) {
     cache.delete(key);
@@ -122,15 +143,27 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
   const font = fontString(spec.weight, px, spec.family, spec.fontStyle);
   const adv = measureAdvance(spec.text, spec.family, spec.weight, px, tr, spec.fontStyle);
   const cap = capOf(spec.family, spec.weight, 0.7, spec.fontStyle) * px;
-  const pad = Math.ceil(px * 0.25 + (g ? g.em * px * 2.2 : 0));
-  const w = Math.ceil(adv + pad * 2 + px * 0.2);
-  const h = Math.ceil(px * 1.35 + pad * 2);
+  const glowPad = g ? g.em * px * 2.2 : 0;
+  const pad = Math.ceil(px * 0.25 + glowPad);
+  let w = Math.ceil(adv + pad * 2 + px * 0.2);
+  let h = Math.ceil(px * 1.35 + pad * 2);
+  let ox = pad;
+  let oy = pad + px * 1.0;
+  if (spec.tight) {
+    const b = inkBounds(spec.text, font, tr * px);
+    if (b) {
+      // ink box + margin (antialiasing, a glow), the origin placed inside it
+      const m = Math.ceil(2 + px * 0.03 + glowPad);
+      ox = Math.ceil(b.left + m);
+      oy = Math.ceil(b.ascent + m);
+      w = Math.ceil(ox + Math.max(adv, b.right) + m);
+      h = Math.ceil(oy + b.descent + m);
+    }
+  }
   const cv = newCanvas(w, h);
   if (!cv) return null;
   const c = cv.getContext('2d') as LCtx | null;
   if (!c) return null;
-  const ox = pad;
-  const oy = pad + px * 1.0;
   c.font = font;
   c.textAlign = 'left';
   c.textBaseline = 'alphabetic';

@@ -111,8 +111,12 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     const updateSize = () => {
       // kenn v1 / natlusmd v1 are pure type on flat colour: render them at a higher device pixel
       // ratio (up to 1.6x, still capped at the native export size) so edges stay crisp on HiDPI screens.
-      const crispStyle = ['kenn-v1', 'natlusmd-v1', 'evxlyrics-v1'].includes(String(projectRef.current?.style?.animationStyle));
-      const dprCap = Math.min(window.devicePixelRatio || 1, crispStyle ? 1.6 : 1.35);
+      const styleId = String(projectRef.current?.style?.animationStyle);
+      const crispStyle = ['kenn-v1', 'natlusmd-v1', 'evxlyrics-v1'].includes(styleId);
+      // sir.erok v1 / rain lyrics v1 only copy cached sprites (~5 ms a frame on a 4x-throttled phone
+      // canvas), so they can afford a sharper buffer on HiDPI phones (still capped at the native size)
+      const spriteStyle = styleId === 'sir-erok-v1' || styleId === 'rain-lyrics-v1';
+      const dprCap = Math.min(window.devicePixelRatio || 1, spriteStyle ? 2 : crispStyle ? 1.6 : 1.35);
       const rect = el.getBoundingClientRect();
       if (rect.width > 40 && rect.height > 40) {
         displayBoxRef.current = {

@@ -1530,6 +1530,16 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
   font-display: swap;
 }
 
+/* Bodoni Moda (SIL OFL), pinned at its 11 pt optical size (thicker hairlines, like Vogue's), weights
+   400-900: the free stand-in for Vogue in sir.erok v1. See public/fonts/README-fonts.md. */
+@font-face {
+  font-family: 'Bodoni Moda';
+  src: url('/fonts/BodoniModa-VogueCut-VF.woff2') format('woff2');
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Vogue (riri v2) is a commercial font and is NOT bundled: picked up from the device, from
    public/fonts/Vogue.woff2 once a licensed copy is added, or from an upload in the Style tab
    (registered under the name "Vogue"). Playfair Display draws until then. */

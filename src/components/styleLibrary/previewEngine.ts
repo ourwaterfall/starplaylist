@@ -74,7 +74,7 @@ const FONT_LOADS = [
   ...VIBEY_V1_FONT_LOADS,
   // rincvz v1 (Onest lines, League Gothic giant words)
   ...RINCVZ_V1_FONT_LOADS,
-  // sir.erok v1 (Playfair Display, Bebas end handle) and rain lyrics v1 (Arial Narrow, Bebas, Onest)
+  // sir.erok v1 (Vogue / Bodoni Moda, Bebas end handle) and rain lyrics v1 (Arial Narrow, Bebas, Onest)
   ...SIR_EROK_V1_FONT_LOADS,
   ...RAIN_LYRICS_V1_FONT_LOADS,
   // ilham v4 (Mickten)
