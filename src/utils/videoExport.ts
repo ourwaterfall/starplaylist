@@ -23,6 +23,8 @@ import { getSyllableTimingSettings } from './syllableTiming';
 import { preloadThunder1 } from './thunder1Lazy';
 import { vibeyV1FontLoads } from './vibeyV1Style';
 import { rincvzV1FontLoads } from './rincvzV1Style';
+import { ilhamV4FontLoads } from './ilhamV4Style';
+import { preloadIlhamV4Flower } from './ilhamV4Renderer';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
 import { styleUsesVideoBackdrop } from './ilhamStyle';
@@ -166,7 +168,7 @@ function yieldToEventLoop(): Promise<void> {
  * cuts and bands the flats, so they get 40 % more bits (still within the clamp).
  */
 function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
-  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2' && animationStyle !== 'thunderclouds-v1' && animationStyle !== 'vibey-v1' && animationStyle !== 'rincvz-v1') return undefined;
+  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2' && animationStyle !== 'thunderclouds-v1' && animationStyle !== 'vibey-v1' && animationStyle !== 'rincvz-v1' && animationStyle !== 'ilham-v4') return undefined;
   return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
 }
 
@@ -214,6 +216,9 @@ async function loadExportFontsInner(project: LyricProject) {
     ...vibeyV1FontLoads(project.style).map((f) => document.fonts.load(f)),
     // rincvz v1: its line / giant-word faces (uploaded ones included)
     ...rincvzV1FontLoads(project.style).map((f) => document.fonts.load(f)),
+    // ilham v4: Mickten, and the flower sprite decoded before the first frame
+    ...ilhamV4FontLoads(project.style).map((f) => document.fonts.load(f)),
+    ...(project.style.animationStyle === 'ilham-v4' ? [preloadIlhamV4Flower()] : []),
     // primo v1 (CD case): handwritten watermark
     document.fonts.load('400 62px "Primo Hand"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),

@@ -1,0 +1,137 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ILHAM_V4_DEFAULTS,
+  ILHAM_V4_FRACTAL_PRESETS,
+  beatPosition,
+  ilhamV4BlockPose,
+  ilhamV4FlowerPose,
+  ilhamV4GradientRows,
+  ilhamV4Rows,
+  ilhamV4Settings,
+  ilhamV4WarmLand,
+  ilhamV4WhiteLand,
+  oscWave,
+  waveWarpOffset,
+} from './ilhamV4Style';
+import { fractalOffset, warpDisplacement, warpActive } from './ilhamV4Warp';
+
+const words = (list: string[]) => list.map((w) => w.length * 10);
+
+test('rows split like the reference', () => {
+  // "Can't / communicate", "No, i'm / not okay", "I can't change / this face", "This ain't / what i want"
+  const cases: Array<[string[], number[][]]> = [
+    [["Can't", 'communicate'], [[0], [1]]],
+    [['No,', "i'm", 'not', 'okay'], [[0, 1], [2, 3]]],
+    [['I', "can't", 'change', 'this', 'face'], [[0, 1, 2], [3, 4]]],
+    [['This', "ain't", 'what', 'i', 'want'], [[0, 1], [2, 3, 4]]],
+  ];
+  for (const [w, want] of cases) assert.deepEqual(ilhamV4Rows(words(w), 400, [], [], 4), want, w.join(' '));
+  // a hyphenated word ends the first row: "all these tho- / thoughts"
+  const w = ['all', 'these', 'tho-', 'thoughts'];
+  assert.deepEqual(ilhamV4Rows(words(w), 400, w.map((x) => x.endsWith('-')), [], 4), [[0, 1, 2], [3]]);
+  // a typed break always wins
+  assert.equal(ilhamV4Rows(words(['a', 'bb', 'ccc', 'dddd']), 400, [], [1], 4)[0].length, 1);
+  // long phrases wrap to more rows, never past the width
+  const long = ilhamV4Rows(Array(12).fill(90), 400, [], [], 10);
+  assert.ok(long.length >= 3);
+  // one word stays on one row
+  assert.deepEqual(ilhamV4Rows([120], 400), [[0]]);
+});
+
+test('gradient on the 2nd line, the 3rd line, the last, every or none', () => {
+  assert.deepEqual(ilhamV4GradientRows('row2', 3), [false, true, false]);
+  assert.deepEqual(ilhamV4GradientRows('row3', 3), [false, false, true]);
+  assert.deepEqual(ilhamV4GradientRows('row3', 2), [false, false]);
+  assert.deepEqual(ilhamV4GradientRows('last', 3), [false, false, true]);
+  assert.deepEqual(ilhamV4GradientRows('all', 2), [true, true]);
+  assert.deepEqual(ilhamV4GradientRows('none', 2), [false, false]);
+});
+
+test('words land: white row lilac -> white in whiteSec, gradient row warms in warmSec', () => {
+  assert.equal(ilhamV4WhiteLand(-0.1, 0.18).alpha, 0);
+  assert.ok(ilhamV4WhiteLand(0.02, 0.18).white < 0.1);
+  assert.equal(ilhamV4WhiteLand(0.2, 0.18).white, 1);
+  const a = ilhamV4WarmLand(0.02, 0.3);
+  const b = ilhamV4WarmLand(0.4, 0.3);
+  assert.ok(a.light < 0.5 && a.alpha < 0.6);
+  assert.equal(b.light, 1);
+});
+
+test('settings: defaults, clamping, the two fractal settings', () => {
+  const d = ilhamV4Settings({});
+  assert.equal(d.gradientRow, 'row2');
+  assert.equal(d.fractal.preset, 'setting1');
+  assert.equal(d.fractal.magnitude, ILHAM_V4_FRACTAL_PRESETS.setting1.values.magnitude);
+  const s2 = ilhamV4Settings({ ilhamV4: { fractal: { enabled: true, preset: 'setting2' } as never } });
+  assert.equal(s2.fractal.detail, ILHAM_V4_FRACTAL_PRESETS.setting2.values.detail, 'a named setting fills missing values');
+  const c = ilhamV4Settings({ ilhamV4: { fractal: { ...ILHAM_V4_DEFAULTS.fractal, preset: 'custom', magnitude: 9999, target: 'video' } } });
+  assert.equal(c.fractal.magnitude, 60);
+  assert.equal(c.fractal.target, 'video');
+  const junk = ilhamV4Settings({ ilhamV4: { size: 'x' as never, gradTop: 'red', wave: { magnitude: -5 } as never, gradientRow: 'nope' as never } });
+  assert.equal(junk.size, 100);
+  assert.equal(junk.gradTop, ILHAM_V4_DEFAULTS.gradTop);
+  assert.equal(junk.wave.magnitude, 0);
+  assert.equal(junk.gradientRow, 'row2');
+});
+
+test('oscillate: once per beat, magnitude in 720p px, still when off', () => {
+  const beats = Array.from({ length: 20 }, (_, i) => i * 0.667);
+  const s = ILHAM_V4_DEFAULTS.oscillate;
+  const at = (t: number) => ilhamV4BlockPose(s, t, 1, 1, beats);
+  // a quarter beat in: full swing down, ~16 px
+  assert.ok(Math.abs(at(0.667 * 0.25).dy - 16) < 3);
+  // the same point of every beat gives the same vertical offset
+  assert.ok(Math.abs(at(0.667 * 2.25).dy - at(0.667 * 5.25).dy) < 6);
+  // scales with the frame
+  assert.ok(Math.abs(ilhamV4BlockPose(s, 0.667 * 0.25, 1, 1.5, beats).dy - 24) < 4);
+  const off = ilhamV4BlockPose({ ...s, enabled: false }, 1.3, 1, 1, beats);
+  assert.equal(off.dx, 0);
+  assert.equal(off.dy, 0);
+  for (const shape of ['sine', 'triangle', 'square', 'sawtooth'] as const) for (let p = 0; p < 2; p += 0.13) assert.ok(Math.abs(oscWave(shape, p)) <= 1.0001);
+  assert.ok(Math.abs((beatPosition(1.0, beats) ?? 0) - 1.0 / 0.667) < 1e-6);
+});
+
+test('wave warp: magnitude 0 is flat, spacing is the distance between peaks, damping calms the anchor', () => {
+  const w = { ...ILHAM_V4_DEFAULTS.wave, phaseSpeed: 0 };
+  const flat = waveWarpOffset({ ...w, magnitude: 0 }, 50, 0, 0, 1, { x: 0, y: 0 }, 400);
+  assert.equal(flat.dx + flat.dy, 0);
+  const a = waveWarpOffset(w, 40, 0, 0, 1, { x: 0, y: 0 }, 400);
+  const b = waveWarpOffset(w, 40 + w.spacing, 0, 0, 1, { x: 0, y: 0 }, 400);
+  assert.ok(Math.abs(a.dy - b.dy) < 1e-6);
+  // warp angle 90: pushed across the wave (vertical), not along it
+  assert.ok(Math.abs(a.dx) < 1e-6 && Math.abs(a.dy) > 0);
+  const near = waveWarpOffset({ ...w, damping: 100 }, w.spacing / 4, 0, 0, 1, { x: 0, y: 0 }, 4000);
+  const far = waveWarpOffset({ ...w, damping: 100 }, w.spacing / 4 + w.spacing * 8, 0, 0, 1, { x: 0, y: 0 }, 4000);
+  assert.ok(Math.abs(near.dy) < Math.abs(far.dy));
+});
+
+test('warp field: deterministic, bounded, moves with the layer unless screen space', () => {
+  const fr = { originX: 100, originY: 300, rot: 0, scale: 1, spanW: 400, spanH: 200, unit: 1, t: 1.2 };
+  const job = { wave: ILHAM_V4_DEFAULTS.wave, fractal: ILHAM_V4_DEFAULTS.fractal, frame: fr };
+  assert.ok(warpActive(job));
+  const d1 = warpDisplacement(job, 220, 310);
+  const d2 = warpDisplacement(job, 220, 310);
+  assert.deepEqual(d1, d2);
+  for (let i = 0; i < 50; i++) {
+    const d = fractalOffset(ILHAM_V4_DEFAULTS.fractal, i * 37, i * 11, i * 0.1, 1);
+    assert.ok(Math.hypot(d.dx, d.dy) < ILHAM_V4_DEFAULTS.fractal.magnitude * 3);
+  }
+  // layer space: moving the layer and the point together keeps the wave the same
+  const moved = { ...job, fractal: null, frame: { ...fr, originX: 160 } };
+  const still = { ...job, fractal: null };
+  assert.ok(Math.abs(warpDisplacement(moved, 280, 310).dy - warpDisplacement(still, 220, 310).dy) < 1e-6);
+  assert.ok(!warpActive({ wave: { ...ILHAM_V4_DEFAULTS.wave, enabled: false }, fractal: { ...ILHAM_V4_DEFAULTS.fractal, enabled: false }, frame: fr }));
+});
+
+test('flower breathes about every 4 beats, about ±9 %', () => {
+  const beats = Array.from({ length: 30 }, (_, i) => i * 0.55);
+  let lo = 9;
+  let hi = 0;
+  for (let t = 0; t < 4.4; t += 0.02) {
+    const p = ilhamV4FlowerPose(ILHAM_V4_DEFAULTS, t, 1, beats);
+    lo = Math.min(lo, p.scale);
+    hi = Math.max(hi, p.scale);
+  }
+  assert.ok(hi - lo > 0.1 && hi - lo < 0.25, `${lo} ${hi}`);
+});

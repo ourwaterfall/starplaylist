@@ -248,6 +248,12 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description: 'Colour-cycling glowing lyrics over a huge copy, with HUD, particles, zoom and wave warp. 1:1.',
         tags: ['glow', 'colour cycle', 'particles', 'square'],
       },
+      {
+        id: 'ilham-v4',
+        version: 'v4',
+        description: 'Flower edit: Mickten lyrics on the left, a white row over a glowing pink-to-violet gradient row, words landing one by one, a breathing purple flower on the right, wave warp, fractal warp and oscillate. 16:9.',
+        tags: ['flower', 'glow', 'gradient', 'wave warp', 'fractal'],
+      },
     ],
   },
   {
