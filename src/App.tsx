@@ -189,6 +189,9 @@ import { buildBundle, bundleAudioBlob, bundleFileName, bundleToProject, parseBun
 import { saveOrShareFile } from './utils/saveFile';
 import type { SyncEffort } from './utils/syncSettings';
 
+// The on-device AI agent (AI tab): lazy, so neither it nor its model runtimes touch the main bundle.
+const AiAgentPanel = React.lazy(() => import('./components/agent/AiAgentPanel'));
+
 // Apply the device's lyric display settings (hold) before the first frame is drawn.
 loadSyncSettings();
 
@@ -4434,6 +4437,34 @@ export default function App() {
     },
     [isDesktopLayout]
   );
+  // ---- On-device AI agent (AI tab) ------------------------------------------------------
+  // Lyric changes the agent proposes are applied only on the user's Apply tap, as ONE undo step.
+  const handleAgentReplaceLyrics = useCallback(
+    (lines: LyricLine[]) => {
+      pushHistory();
+      updateActiveProject((p) => ({ ...p, lyrics: lines }));
+    },
+    [pushHistory, updateActiveProject]
+  );
+  const aiPanel =
+    activeProject && inspectorTab === 'ai' ? (
+      <React.Suspense fallback={<p className="p-4 text-xs text-[var(--text-muted)]">Loading the AI helper…</p>}>
+        <AiAgentPanel
+          project={activeProject}
+          hasLocalMedia={hasLocalMedia}
+          onUpdateStyle={handleUpdateStyle}
+          onSwitchStyle={handleSwitchStyle}
+          onUpdateMeta={handleUpdateMeta}
+          onOpenImport={handleOpenImport}
+          onReplaceLyrics={handleAgentReplaceLyrics}
+          onUndoLyrics={handleUndo}
+          loadAudio={loadActiveAudioForAgent}
+          onRunFindSong={() => void handleAiFindAndSync()}
+          onToast={showToast}
+        />
+      </React.Suspense>
+    ) : null;
+
   const currentThemeMeta = THEMES.find((t) => t.id === normalizeThemeId(preferences.theme)) || THEMES[0];
 
   // Studio pieces shared by the desktop (side-by-side) and phone (stacked) layouts.
@@ -4512,6 +4543,7 @@ export default function App() {
         onUseCommunityPreset={handleUseCommunityPreset}
         onCopyCommunityPreset={handleCopyCommunityPreset}
         onRemoveCommunityPreset={handleRemoveCommunityPreset}
+        aiPanel={aiPanel}
         className={className}
       />
     ) : null;

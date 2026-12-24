@@ -3763,6 +3763,47 @@ app.post('/api/ai-resync', upload.single('audio'), async (req, res) => {
 });
 
 // Upload shared public song media (authenticated & verified users only)
+// The AI tab's optional Gemini path (2026-12-24). The agent runs on the device by default; only
+// when the user turns on "Use Gemini when available" does a chat turn come here. Text only, short,
+// no tools on the server: the client runs every tool itself.
+app.post('/api/agent-chat', express.json({ limit: '200kb' }), async (req, res) => {
+  try {
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(503).json({ error: 'No Gemini key on the server.' });
+      return;
+    }
+    const raw = Array.isArray(req.body?.messages) ? (req.body.messages as Array<{ role?: unknown; content?: unknown }>) : [];
+    const msgs = raw
+      .filter((m) => m && typeof m.content === 'string' && ['system', 'user', 'assistant'].includes(String(m.role)))
+      .slice(-16)
+      .map((m) => ({ role: String(m.role), content: String(m.content).slice(0, 8000) }));
+    if (!msgs.length) {
+      res.status(400).json({ error: 'No messages.' });
+      return;
+    }
+    const system = msgs.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+    const convo = msgs
+      .filter((m) => m.role !== 'system')
+      .map((m) => `${m.role === 'user' ? 'USER' : 'ASSISTANT'}: ${m.content}`)
+      .join('\n\n');
+    const interaction = await retryWithFallback(HELIUM_MODELS, 'Agent chat', (model) =>
+      withSamplingFallback('low', (generation_config) =>
+        ai.interactions.create({
+          model,
+          system_instruction: system || 'You are a helpful assistant.',
+          input: [{ type: 'text', text: `${convo}\n\nASSISTANT:` }],
+          generation_config: generationConfigFor(model, generation_config),
+          store: false,
+        })
+      )
+    );
+    res.json({ text: String(interaction.output_text || '').slice(0, 20000) });
+  } catch (err) {
+    const { status, message } = getReadableApiError(err);
+    res.status(status).json({ error: message });
+  }
+});
+
 app.post('/api/public-media', async (req, res, next) => {
   try {
     const decoded = await verifyBearerUser(req, true);
