@@ -128,8 +128,8 @@ export const TIKTOK_WM_DEFAULTS: TikTokWmSettings = {
   shadowOffset: 100,
   shadowBlur: 100,
   sweep: true,
-  sweepDelay: 0.35,
-  sweepSpeed: 0.6,
+  sweepDelay: 0.14,
+  sweepSpeed: 0.8,
   sweepEvery: 0,
   sweepWidth: 30,
   sweepBright: 70,
@@ -198,6 +198,12 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
   out.username = typeof r.username === 'string' ? r.username.slice(0, 40) : '';
   out.show = r.show === 'every' || r.show === 'always' || r.show === 'interval' ? r.show : 'first';
   for (const s of TIKTOK_WM_SLIDERS) (out as unknown as Record<string, number>)[s.key] = num(r[s.key], D[s.key] as number, s.min, s.max);
+  // saves written before the glint was re-measured against the reference carry the old defaults
+  // (0.35 s delay / 0.6 s crossing): they get the measured timing
+  if (r.sweepDelay === 0.35 && r.sweepSpeed === 0.6) {
+    out.sweepDelay = D.sweepDelay;
+    out.sweepSpeed = D.sweepSpeed;
+  }
   out.sweep = r.sweep !== false;
   out.logoGlitch = r.logoGlitch === true;
   out.textColor = typeof r.textColor === 'string' && HEX.test(r.textColor) ? r.textColor : D.textColor;
@@ -295,40 +301,74 @@ export interface TikTokWmState {
   alpha: number;
   /** Time (s) the stamp appeared (glint timing). */
   shownAt: number;
+  /** Time (s) it is gone (Infinity when it stays); the glint always finishes before its fade-out. */
+  until: number;
 }
 
 /** Whether / how visible the stamp is at `t` for this frame's anchor (pure; exported for tests). */
 export function tiktokWmState(s: TikTokWmSettings, t: number, anchor: Pick<TikTokAnchorInput, 'screen' | 'start' | 'end'> | null): TikTokWmState {
+  const off = { alpha: 0, shownAt: 0, until: 0 };
   if (s.show === 'first' || s.show === 'every') {
-    if (!anchor || (s.show === 'first' && anchor.screen !== 0)) return { alpha: 0, shownAt: 0 };
+    if (!anchor || (s.show === 'first' && anchor.screen !== 0)) return off;
     const t0 = anchor.start + s.start;
     const end = Number.isFinite(anchor.end) ? anchor.end : Number.POSITIVE_INFINITY;
     const t1 = s.duration > 0 ? Math.min(end, t0 + s.duration) : end;
-    return { alpha: envelope(t, t0, t1, s.fadeIn, s.fadeOut), shownAt: t0 };
+    return { alpha: envelope(t, t0, t1, s.fadeIn, s.fadeOut), shownAt: t0, until: t1 };
   }
   if (s.show === 'always') {
     const t0 = s.start;
     const t1 = s.duration > 0 ? t0 + s.duration : Number.POSITIVE_INFINITY;
-    return { alpha: envelope(t, t0, t1, s.fadeIn, s.fadeOut), shownAt: t0 };
+    // the stamp follows the first lyric line, so it "arrives" again with every new lyric screen:
+    // the glint replays from that screen's start (every time it lands somewhere new)
+    let shownAt = t0;
+    if (anchor && Number.isFinite(anchor.start) && anchor.start > t0 && t >= anchor.start) shownAt = anchor.start;
+    const until = anchor && Number.isFinite(anchor.end) && anchor.end > shownAt ? Math.min(t1, anchor.end) : t1;
+    return { alpha: envelope(t, t0, t1, s.fadeIn, s.fadeOut), shownAt, until };
   }
   // interval: `duration` (default 3 s) every `every` s from `start`
   const len = s.duration > 0 ? s.duration : 3;
   const every = Math.max(len + 0.1, s.every);
-  if (t < s.start) return { alpha: 0, shownAt: 0 };
+  if (t < s.start) return off;
   const k = Math.floor((t - s.start) / every);
   const t0 = s.start + k * every;
-  return { alpha: envelope(t, t0, t0 + len, s.fadeIn, s.fadeOut), shownAt: t0 };
+  return { alpha: envelope(t, t0, t0 + len, s.fadeIn, s.fadeOut), shownAt: t0, until: t0 + len };
 }
 
-/** Glint position 0..1 across the stamp (or null when no glint is passing) at `t`. */
-export function tiktokSweepAt(s: TikTokWmSettings, t: number, shownAt: number): number | null {
+/**
+ * The glint's travel (the reference clip 1000033482, measured frame by frame at 30 fps): it enters
+ * ~0.3 s after the stamp lands, crosses ring -> note -> '@' -> name in ~0.6 s at an almost constant
+ * speed (a touch of ease at both ends), as a "/" band ~22 deg off vertical. Exported for tests.
+ */
+export const TIKTOK_SWEEP_ANGLE_DEG = 22;
+function sweepEase(p: number): number {
+  const sm = p * p * (3 - 2 * p);
+  return p * 0.78 + sm * 0.22;
+}
+
+/**
+ * Glint position 0..1 across the stamp (or null when no glint is passing) at `t`.
+ * `until` (optional): when the stamp leaves. A screen too short for the full delay + crossing gets
+ * a shorter delay and a quicker (never < 0.28 s) crossing, so the glint plays EVERY time the stamp
+ * shows and is always finished before the fade-out starts.
+ */
+export function tiktokSweepAt(s: TikTokWmSettings, t: number, shownAt: number, until = Number.POSITIVE_INFINITY): number | null {
   if (!s.sweep) return null;
-  const first = shownAt + s.sweepDelay;
+  let delay = s.sweepDelay;
+  let speed = s.sweepSpeed;
+  if (Number.isFinite(until)) {
+    const room = until - Math.max(0.05, s.fadeOut * 0.6) - shownAt;
+    if (room > 0 && delay + speed > room) {
+      const k = room / (delay + speed);
+      speed = Math.max(Math.min(0.28, s.sweepSpeed), speed * k);
+      delay = Math.max(0, room - speed);
+    }
+  }
+  const first = shownAt + delay;
   if (t < first) return null;
   let local = t - first;
-  if (s.sweepEvery > 0) local %= Math.max(s.sweepSpeed + 0.05, s.sweepEvery);
-  if (local > s.sweepSpeed) return null;
-  return local / s.sweepSpeed;
+  if (s.sweepEvery > 0) local %= Math.max(speed + 0.05, s.sweepEvery);
+  if (local > speed) return null;
+  return sweepEase(local / speed);
 }
 
 // ---- drawing -------------------------------------------------------------------------------------
@@ -643,41 +683,62 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   ctx.globalAlpha = alpha;
   ctx.drawImage(sprite.canvas as CanvasImageSource, dx, dy);
 
-  // glint: a soft bright diagonal band crossing left -> right, clipped to the glyphs, with a bloom
-  const sweep = tiktokSweepAt(s, t, st.shownAt);
+  // glint (the reference's light sweep): a narrow "/" band of white light, ~22 deg off vertical,
+  // crossing left -> right. Only the glyphs catch it (ring, note, name): each lit glyph turns pure
+  // white with a soft bloom around it that washes its drop shadow out, exactly like the clip.
+  const sweep = tiktokSweepAt(s, t, st.shownAt, st.until);
   if (sweep !== null && s.sweepBright > 0) {
     const sc = scratchCanvas('tiktok-wm-sweep', sprite.w, sprite.h);
     if (sc) {
       const c = sc.ctx;
+      const th = (TIKTOK_SWEEP_ANGLE_DEG * Math.PI) / 180;
+      const nx = Math.cos(th);
+      const ny = Math.sin(th);
+      // half width of the band across its own direction (reference: about one letter wide)
+      const hw = (0.12 + 0.95 * (s.sweepWidth / 100)) * g.D * 0.5 * 1.7;
+      // horizontal reach of the band's slanted ends over the stamp's height
+      const reach = hw / nx + g.r * 1.15 * Math.tan(th);
+      const x0s = sprite.ox - reach;
+      const x1s = sprite.w - sprite.ox + reach;
+      const bx = x0s + sweep * (x1s - x0s);
+      const by = sprite.oy;
       c.save();
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.globalCompositeOperation = 'source-over';
       c.globalAlpha = 1;
+      c.filter = 'none';
       c.clearRect(0, 0, sprite.w, sprite.h);
       c.drawImage(sprite.mask as CanvasImageSource, 0, 0);
       c.globalCompositeOperation = 'source-in';
-      const band = (0.15 + 1.6 * (s.sweepWidth / 100)) * g.D;
-      const span = sprite.w + band * 2;
-      const bx = -band + sweep * span;
-      const tilt = sprite.h * 0.45; // leans right at the top
-      const grad = c.createLinearGradient(bx - band / 2 + tilt, 0, bx + band / 2 - tilt, sprite.h);
+      // across the band (n = right-down normal of a "/" line): a soft, bright core
+      const grad = c.createLinearGradient(bx - nx * hw, by - ny * hw, bx + nx * hw, by + ny * hw);
       grad.addColorStop(0, 'rgba(255,255,255,0)');
+      grad.addColorStop(0.22, 'rgba(255,255,255,0.16)');
+      grad.addColorStop(0.4, 'rgba(255,255,255,0.72)');
       grad.addColorStop(0.5, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.6, 'rgba(255,255,255,0.72)');
+      grad.addColorStop(0.78, 'rgba(255,255,255,0.16)');
       grad.addColorStop(1, 'rgba(255,255,255,0)');
       c.fillStyle = grad;
       c.fillRect(0, 0, sprite.w, sprite.h);
       c.restore();
-      const b = s.sweepBright / 100;
-      // bloom: the lit glyphs blurred into a soft white haze (twice: the reference's glare
-      // washes the letters and their shadow out), then the lit glyphs themselves
-      ctx.filter = `blur(${(0.11 * F).toFixed(2)}px)`;
-      ctx.globalAlpha = alpha * Math.min(1, b * 1.2);
-      ctx.drawImage(sc.canvas as CanvasImageSource, dx, dy);
-      ctx.filter = `blur(${(0.045 * F).toFixed(2)}px)`;
+      // fade the light in / out at the two ends of its run so it never pops on or off
+      const edge = Math.min(1, sweep / 0.08, (1 - sweep) / 0.08);
+      const b = (s.sweepBright / 100) * Math.max(0, edge);
+      // 1) wide bloom (the haze that spills under the lit letters), 2) a tighter glow,
+      // 3) the lit glyphs themselves turned pure white, 4) a little extra light on top
+      ctx.filter = `blur(${(0.22 * F).toFixed(2)}px)`;
+      ctx.globalAlpha = alpha * Math.min(1, b * 1.25);
+      ctx.drawImage(sc.canvas as CanvasImageSource, dx, dy + 0.05 * F);
+      ctx.drawImage(sc.canvas as CanvasImageSource, dx - 0.04 * F, dy + 0.12 * F);
+      ctx.filter = `blur(${(0.05 * F).toFixed(2)}px)`;
+      ctx.globalAlpha = alpha * Math.min(1, b * 1.1);
       ctx.drawImage(sc.canvas as CanvasImageSource, dx, dy);
       ctx.filter = 'none';
+      ctx.globalAlpha = alpha * Math.min(1, b);
+      ctx.drawImage(sc.canvas as CanvasImageSource, dx, dy);
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = alpha * b * 0.5;
+      ctx.globalAlpha = alpha * b * 0.4;
       ctx.drawImage(sc.canvas as CanvasImageSource, dx, dy);
     }
   }
