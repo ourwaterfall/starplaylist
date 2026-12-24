@@ -25,7 +25,9 @@ import {
   easeGlide,
   smooth01,
   smoothNoise1,
-  tearShape,
+  rainBarAt,
+  rainBigScale,
+  rainWordSlide,
   type RainLyricsV1Settings,
 } from './rainLyricsV1Style';
 import { ANIMATION_STYLES } from '../data/presets';
@@ -116,17 +118,65 @@ test('timing: segments, word landings, pop / scale-down / circle growth', () => 
   assert.ok(rainEntryScale(0.09, 0.78, 0.27) > 0.89);
   assert.equal(rainEntryScale(0.27, 0.78, 0.27), 1);
   assert.ok(rainEntryScale(0.06, 1.7, 0.12) < 1.7 && rainEntryScale(0.06, 1.7, 0.12) > 1);
-  // circle: 0.24 H -> +0.13 H per word, never shrinking
+  // circle (reference 4.07 -> 5.27 s: 0.21 H -> 0.89 H at an even ~0.57 H/s): grows every frame,
+  // at the same speed whatever the words do
   const c = planRain(REF, S({ only: 'circle' })).segs[3];
   let prev = 0;
+  const steps: number[] = [];
   for (let t = 3.9; t < 5.43; t += 1 / 30) {
     const r = rainCircleRadius(c, t, S());
-    assert.ok(r >= prev - 1e-9, `circle shrank at ${t}`);
+    assert.ok(r > prev, `circle stood still at ${t}`);
+    if (t > 4.2) steps.push(r - prev);
     prev = r;
   }
-  assert.ok(Math.abs(rainCircleRadius(c, 4.4, S()) - (0.37 + 0.06 * 0.5)) < 0.02);
+  assert.ok(Math.max(...steps) - Math.min(...steps) < 1e-6, 'even growth');
+  assert.ok(Math.abs(rainCircleRadius(c, 5.1, S()) - 0.21 - 0.58 * (5.1 - 3.9 - 0.1)) < 0.01);
   const b = rainBar(c, 0, S());
   assert.ok(Math.abs(b.h - 0.85) < 1e-9 && Math.abs(b.deg) <= 1.5);
+});
+
+test('v2 motion: big words stretch in and keep growing, the bars glide, words slide in', () => {
+  // pop: mostly taller (reference "IN": as wide, 0.46 -> 1 high in 0.3 s)
+  const p0 = rainBigScale(0, true, false, S());
+  assert.ok(Math.abs(p0.ky - 0.6) < 1e-9 && p0.kx > 0.88, JSON.stringify(p0));
+  // scale-down: 2x -> ~1.14x after 2 frames at 30 fps -> 1 (plus the slow growth)
+  assert.ok(Math.abs(rainBigScale(0, true, true, S()).kx - 2) < 1e-9);
+  const sd = rainBigScale(0.067, true, true, S()).kx;
+  assert.ok(sd > 1.15 && sd < 1.45, String(sd));
+  // never a still frame while a word holds (2 s hold of "YOU" was frozen in the device export)
+  let pk = rainBigScale(0.3, false, false, S()).ky;
+  for (let d = 0.3 + 1 / 60; d < 2.5; d += 1 / 60) {
+    const k = rainBigScale(d, false, false, S()).ky;
+    assert.ok(k > pk, `still at ${d}`);
+    pk = k;
+  }
+  assert.ok(pk < 1.12, String(pk));
+  // bars: first word closes in from beyond the frame, every word glides (never a jump)
+  const b = planRain(REF, S({ only: 'bars' })).segs[5];
+  assert.ok(rainBarAt(b, 6.934, S()).h > 1.1);
+  let ph = rainBarAt(b, 6.933, S()).h;
+  for (let t = 6.934; t < 7.8; t += 0.001) {
+    const h = rainBarAt(b, t, S()).h;
+    assert.ok(Math.abs(h - ph) < 0.01, `bar jumped at ${t.toFixed(3)}`);
+    ph = h;
+  }
+  assert.ok(Math.abs(rainBarAt(b, 7.15, S()).h - rainBar(b, 0, S()).h) < 0.01);
+  // words slide in: from the left, a new row from below, settled after the slide time
+  const cl = rainLayoutCluster(["that's", 'the', 'best', 'part'], 1280, 720, S(), 0, measure);
+  const a = rainWordSlide(cl, 1, 0.333, 0.333, 1280, 720, S());
+  assert.ok(Math.abs(a.dx + 0.035 * 1280) < 1e-6 && a.dy === 0);
+  const row = cl.words.findIndex((w, i) => i > 0 && w.y !== cl.words[i - 1].y);
+  if (row > 0) assert.ok(rainWordSlide(cl, row, 0, 0, 1280, 720, S()).dy > 30);
+  assert.deepEqual(rainWordSlide(cl, 1, 0.333, 0.6, 1280, 720, S()), { dx: 0, dy: 0 });
+  // v1 saves: glitch fields ignored, smear exit -> slide, old motion defaults move to v2's
+  const old = rainLyricsV1Settings({ rainLyricsV1: { v: 1, slices: 100, circleTear: 100, randomExit: 'smear', circleGrow: 13, popFrom: 78, scaleDownSec: 0.12, randomSize: 25 } as never });
+  assert.equal(old.randomExit, 'slide');
+  assert.equal(old.circleGrow, 0);
+  assert.equal(old.popFrom, RAIN_LYRICS_V1_DEFAULTS.popFrom);
+  assert.equal(old.scaleDownSec, RAIN_LYRICS_V1_DEFAULTS.scaleDownSec);
+  assert.equal(old.randomSize, 25);
+  assert.ok(!('slices' in old) && !('circleTear' in old));
+  assert.equal(old.fwOn, true);
 });
 
 test('random words: alternate big / small, never overlap, always inside the frame', () => {
@@ -216,19 +266,12 @@ test('smooth motion: no snaps when words land faster than the glide, effects mov
   assert.ok(easeGlide(0.01) < 0.002 && 1 - easeGlide(0.99) < 0.002);
   assert.equal(smooth01(-1), 0);
   assert.equal(smooth01(2), 1);
-  // noise: bounded, continuous (no steps at whole x), and the tear push eases from rest
+  // noise: bounded, continuous (no steps at whole x)
   let pn = smoothNoise1(7, 3, 0);
   for (let x = 0.001; x < 20; x += 0.001) {
     const v = smoothNoise1(7, 3, x);
     assert.ok(v >= -0.5 && v <= 0.5);
     assert.ok(Math.abs(v - pn) < 0.003, `noise stepped at ${x}`);
     pn = v;
-  }
-  assert.equal(tearShape(0.05), 0);
-  assert.ok(Math.abs(tearShape(0.5) - 0.5) < 1e-9 && Math.abs(tearShape(-0.5) + 0.5) < 1e-9);
-  let pt = tearShape(-0.5);
-  for (let v = -0.5; v <= 0.5; v += 0.0005) {
-    assert.ok(Math.abs(tearShape(v) - pt) < 0.01, `tear stepped at ${v}`);
-    pt = tearShape(v);
   }
 });

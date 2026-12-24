@@ -26,5 +26,51 @@ export function downloadCountsAsSaved(env: { embedded: boolean }): boolean {
 }
 
 export const EMBEDDED_SAVE_HELP =
-  'This preview runs inside AI Studio, which blocks downloads, so Download may do nothing here. ' +
-  'Use Download link (a real link that downloads in any browser), Share (Save to Files / Gallery), or open Cadence in its own tab and export there.';
+  'The video downloads by itself when it is ready. Inside the AI Studio preview the browser may block that: ' +
+  'if nothing arrived, tap Download again, Save / Share (Save to Files / Gallery), or Download link.';
+
+/**
+ * Starts a download of `blob` IN THIS PAGE: a programmatic <a download> click (appended to the
+ * document, no target, no window.open), the object URL revoked a minute later. Never opens a tab
+ * (2026-12-24: the old auto save opened the https link in a new tab, which the AI Studio app on
+ * Android cannot reach). Returns false when the browser has no `download` attribute (then the
+ * caller offers the share sheet).
+ */
+export function downloadBlobInPage(blob: Blob, fileName: string, doc: Document | undefined = typeof document === 'undefined' ? undefined : document): boolean {
+  if (!doc || typeof URL === 'undefined' || !URL.createObjectURL) return false;
+  const a = doc.createElement('a');
+  if (!('download' in a)) return false;
+  const url = URL.createObjectURL(blob);
+  a.href = url;
+  a.download = fileName;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  doc.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return true;
+}
+
+/** Same for an https link of ours (served as an attachment): the page stays where it is. */
+export function downloadUrlInPage(url: string, fileName: string, doc: Document | undefined = typeof document === 'undefined' ? undefined : document): boolean {
+  if (!doc) return false;
+  const a = doc.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  doc.body.appendChild(a);
+  a.click();
+  a.remove();
+  return true;
+}
+
+/** Can this browser hand a file to the share sheet (Web Share Level 2)? */
+export function canShareFiles(file: File, nav: (Navigator & { canShare?: (d: ShareData) => boolean }) | undefined = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & { canShare?: (d: ShareData) => boolean })): boolean {
+  try {
+    return Boolean(nav?.share && nav.canShare?.({ files: [file] }));
+  } catch {
+    return false;
+  }
+}

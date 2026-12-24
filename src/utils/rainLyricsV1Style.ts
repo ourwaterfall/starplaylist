@@ -7,16 +7,21 @@
  *    swapping on (almost) every word. Text is black #010101 on the cloud, light grey #EDEDED on black.
  *  - RANDOM WORDS (Arial Narrow): the line builds word by word into a loose cluster of big and small
  *    words (content words big ~0.15 H font, short words ~half), in rows, from the upper left of the
- *    middle (first word at 0.19 W, 0.29 H), the cluster gliding smoothly as words land; it leaves by
- *    zooming up past the frame (~0.3 s) or smearing sideways.
+ *    middle (first word at 0.19 W, 0.29 H). Every word SLIDES into place (~0.035 W from the left in
+ *    ~0.22 s; a new row ~0.044 H from below) and pushes the cluster ~0.01 W to the right; it leaves by
+ *    zooming up past the frame (~0.3 s) or sliding away to the side.
  *  - BIG WORDS (Bebas Neue): one giant capital word at a time, fitted to ~0.72 W with the cap at most
- *    0.53 H, torn horizontal slices along its edges; a word POPS in (0.78 -> 1 in ~0.27 s, ease-out) or,
- *    the first of a line, comes in huge and SCALES DOWN to size (~0.12 s); the last word fades out.
- *  - CIRCLE: a circle that grows with every word (radius ~0.22 H, x1.4 per word, until it covers the
- *    frame), the circle and the background swapping colours on each word, the words small inside
- *    (Coolvetica Rg, cap ~0.036 H).
+ *    0.53 H; a word POPS in mostly as a vertical stretch (0.6 -> 1 of its height in ~0.3 s) or, the
+ *    first of a line, comes in huge and SCALES DOWN (2x -> 1 in 0.3 s, ease-out quint), then keeps
+ *    growing slowly while it holds; the line's last word leaves zooming up as it fades.
+ *  - CIRCLE: a circle that opens to ~0.21 H and grows at an even ~0.58 H/s until it covers the frame,
+ *    the circle and the background swapping colours on each word, the words small inside (Coolvetica
+ *    Rg, cap ~0.036 H).
  *  - INVERT BARS: a wide band across the middle (0.3..0.85 H high, slightly tilted) in the other colour,
- *    swapping on each word, the words small inside; it fades out when the line ends.
+ *    swapping on each word and gliding to each word's height (the first from the full frame, ~0.18 s);
+ *    the words small inside; it fades out when the line ends.
+ *  - No glitches (v2): v1's torn slices, torn circle edge and smear exit are gone; v1 saves load and
+ *    their glitch fields are ignored. FRACTAL WARP (the app's kenn v1 field) morphs the cloud.
  *  - A small paw print at the bottom centre (0.94 H), and "@rainnlyricsss" small in the middle of gaps.
  *
  * Which line gets which effect is decided here (planRain), deterministically from the lyrics, the
@@ -25,7 +30,9 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3 } from './textSpriteCache';
 
-export const RAIN_LYRICS_V1_VERSION = 1;
+/** v2 (2026-12-24): glitches gone (torn slices / torn circle / smear), words slide in, the circle grows
+ * steadily, the bars glide between heights, big words stretch in and keep growing, Fractal Warp. */
+export const RAIN_LYRICS_V1_VERSION = 2;
 
 export type RainEffect = 'random' | 'big' | 'circle' | 'bars';
 export const RAIN_EFFECTS: RainEffect[] = ['random', 'big', 'circle', 'bars'];
@@ -36,7 +43,9 @@ export const RAIN_EFFECT_LABELS: Record<RainEffect, string> = {
   bars: 'Invert bars',
 };
 export type RainOnly = 'auto' | RainEffect;
-export type RainExit = 'auto' | 'zoom' | 'smear' | 'cut';
+export type RainExit = 'auto' | 'zoom' | 'slide' | 'cut';
+/** Fractal Warp quick settings (the app's kenn-v1 Fractal Warp presets, fractalWarpPresets.ts). */
+export type RainWarpPreset = 'heat' | 'water' | 'wobble' | 'liquid' | 'custom';
 
 // ---- palettes --------------------------------------------------------------------------------------------
 
@@ -181,6 +190,12 @@ export interface RainLyricsV1Settings {
   randomGlideSec: number;
   /** Slow drift of the cluster, % of the reference. */
   randomDrift: number;
+  /** Each word slides in from the left (or, starting a new row, from below): distance, % of the frame width (reference ~3.5). */
+  randomSlide: number;
+  /** Slide-in time, s (reference ~0.22). */
+  randomSlideSec: number;
+  /** Each landing word pushes the whole cluster sideways, % W (reference ~1). */
+  randomPush: number;
   /** How a random-word line leaves. */
   randomExit: RainExit;
   /** Zoom exit: how big it gets, % (reference ~340). */
@@ -197,15 +212,19 @@ export interface RainLyricsV1Settings {
   popOn: boolean;
   /** Pop: size it lands at, % (reference 78). */
   popFrom: number;
-  /** Pop time, s (reference 0.27). */
+  /** Pop time, s (reference 0.3). */
   popSec: number;
+  /** How much of the pop is a vertical stretch (100 = only taller, 0 = even scale; reference ~75). */
+  popStretch: number;
   scaleDownOn: boolean;
   /** Scale-down: size it comes in at, % (reference ~170). */
   scaleDownFrom: number;
   /** Scale-down time, s (reference ~0.12). */
   scaleDownSec: number;
-  /** Torn slices along the edges, % of the reference. */
-  slices: number;
+  /** A big word keeps growing while it holds, % a second (eases off; reference ~8). */
+  bigGrow: number;
+  /** The line's last big word leaves zooming up to this size while it fades, % (reference ~220). */
+  bigExitZoom: number;
   /** The last big word fades out over this, s (reference ~0.3). */
   fadeSec: number;
 
@@ -217,23 +236,45 @@ export interface RainLyricsV1Settings {
   // circle
   /** First radius, % H (reference 24). */
   circleStart: number;
-  /** Radius added per word, % H (reference ~13: 0.24 -> 0.40 -> 0.48 -> 0.60 H). */
+  /** Steady growth, % H a second (reference ~58: 0.21 H -> covers the frame in ~1.5 s, at an even speed). */
+  circleSpeed: number;
+  /** Extra radius kicked in on every word, % H (reference 0: the circle grows evenly). */
   circleGrow: number;
-  /** Glide to the new size, s (reference ~0.2). */
+  /** Opening (and per-word kick) time, s (reference ~0.2). */
   circleGlideSec: number;
-  /** Torn circle edge, % of the reference. */
-  circleTear: number;
 
   // bars
   barMin: number;
   barMax: number;
   /** Band tilt, degrees (reference ~1.5). */
   barTilt: number;
+  /** The band glides to each word's height (the first word's from the full frame), s (reference ~0.18). */
+  barGlideSec: number;
   /** The band fades out when the line ends, s (reference ~0.27). */
   barFadeSec: number;
 
   /** Height of the text centre, % (reference 50). */
   textY: number;
+
+  // Fractal Warp (the app's kenn-v1 Fractal Warp, fractalWarp.ts)
+  fwOn: boolean;
+  /** Warp only the cloud (reference: the cloud morphs, the words stay crisp) or the whole video. */
+  fwBgOnly: boolean;
+  fwPreset: RainWarpPreset;
+  /** Strength, 0-100 (as the app's Fractal Warp). */
+  fwMagnitude: number;
+  /** Detail (noise scale), 10-400 = 0.10-4.00. */
+  fwDetail: number;
+  /** Lacunarity, 100-400 = 1.00-4.00. */
+  fwLacunarity: number;
+  fwOctaves: number;
+  /** Evolution: the field flows this fast sideways / up, -300..300 = -3.0x..3.0x. */
+  fwSpeedX: number;
+  fwSpeedY: number;
+  /** Parallax swirl, -200..200, and its speed 0..300. */
+  fwParallaxX: number;
+  fwParallaxY: number;
+  fwParallaxSpeed: number;
 
   pawShow: boolean;
   pawSize: number;
@@ -272,6 +313,9 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   randomFollow: 8,
   randomGlideSec: 0.45,
   randomDrift: 100,
+  randomSlide: 3.5,
+  randomSlideSec: 0.22,
+  randomPush: 1,
   randomExit: 'auto',
   exitZoom: 340,
   exitSec: 0.3,
@@ -279,24 +323,41 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   bigCap: 55,
   bigWidth: 72,
   popOn: true,
-  popFrom: 78,
-  popSec: 0.27,
+  popFrom: 60,
+  popSec: 0.3,
+  popStretch: 75,
   scaleDownOn: true,
-  scaleDownFrom: 170,
-  scaleDownSec: 0.12,
-  slices: 100,
+  scaleDownFrom: 200,
+  scaleDownSec: 0.3,
+  bigGrow: 8,
+  bigExitZoom: 220,
   fadeSec: 0.3,
   smallFont: 'coolvetica',
   smallSize: 72,
-  circleStart: 24,
-  circleGrow: 13,
+  circleStart: 21,
+  circleSpeed: 58,
+  circleGrow: 0,
   circleGlideSec: 0.2,
-  circleTear: 100,
   barMin: 30,
   barMax: 85,
   barTilt: 1.5,
+  barGlideSec: 0.18,
   barFadeSec: 0.27,
   textY: 50,
+  fwOn: true,
+  fwBgOnly: true,
+  fwPreset: 'custom',
+  // the reference cloud morphs fast (its shapes change every ~0.2 s): a quick-flowing field, gentle on
+  // the soft cloud
+  fwMagnitude: 45,
+  fwDetail: 90,
+  fwLacunarity: 180,
+  fwOctaves: 3,
+  fwSpeedX: 200,
+  fwSpeedY: 140,
+  fwParallaxX: 30,
+  fwParallaxY: 30,
+  fwParallaxSpeed: 160,
   pawShow: true,
   pawSize: 100,
   wmShow: true,
@@ -322,29 +383,58 @@ export const RAIN_LYRICS_V1_SPEC = {
   randomFollow: { min: 0, max: 100, step: 1 },
   randomGlideSec: { min: 0.1, max: 1.5, step: 0.05 },
   randomDrift: { min: 0, max: 300, step: 5 },
+  randomSlide: { min: 0, max: 20, step: 0.5 },
+  randomSlideSec: { min: 0.05, max: 1, step: 0.01 },
+  randomPush: { min: 0, max: 6, step: 0.1 },
   exitZoom: { min: 110, max: 500, step: 10 },
   exitSec: { min: 0.1, max: 1, step: 0.05 },
   bigCap: { min: 20, max: 75, step: 1 },
   bigWidth: { min: 40, max: 95, step: 1 },
   popFrom: { min: 40, max: 99, step: 1 },
   popSec: { min: 0.05, max: 0.8, step: 0.01 },
+  popStretch: { min: 0, max: 100, step: 1 },
   scaleDownFrom: { min: 105, max: 400, step: 5 },
   scaleDownSec: { min: 0.04, max: 0.6, step: 0.01 },
-  slices: { min: 0, max: 300, step: 1 },
+  bigGrow: { min: 0, max: 40, step: 1 },
+  bigExitZoom: { min: 100, max: 400, step: 10 },
   fadeSec: { min: 0, max: 1, step: 0.05 },
   smallSize: { min: 15, max: 120, step: 1 },
   circleStart: { min: 5, max: 60, step: 1 },
-  circleGrow: { min: 2, max: 40, step: 1 },
+  circleSpeed: { min: 0, max: 200, step: 1 },
+  circleGrow: { min: 0, max: 40, step: 1 },
   circleGlideSec: { min: 0.03, max: 0.8, step: 0.01 },
-  circleTear: { min: 0, max: 300, step: 1 },
   barMin: { min: 10, max: 95, step: 1 },
   barMax: { min: 10, max: 100, step: 1 },
   barTilt: { min: 0, max: 8, step: 0.1 },
+  barGlideSec: { min: 0, max: 0.8, step: 0.01 },
   barFadeSec: { min: 0, max: 1, step: 0.05 },
   textY: { min: 25, max: 75, step: 1 },
   pawSize: { min: 40, max: 300, step: 1 },
   wmSize: { min: 40, max: 300, step: 1 },
+  fwMagnitude: { min: 0, max: 100, step: 1 },
+  fwDetail: { min: 10, max: 400, step: 1 },
+  fwLacunarity: { min: 100, max: 400, step: 1 },
+  fwOctaves: { min: 1, max: 9, step: 1 },
+  fwSpeedX: { min: -300, max: 300, step: 1 },
+  fwSpeedY: { min: -300, max: 300, step: 1 },
+  fwParallaxX: { min: -200, max: 200, step: 1 },
+  fwParallaxY: { min: -200, max: 200, step: 1 },
+  fwParallaxSpeed: { min: 0, max: 300, step: 1 },
 } as const;
+
+/**
+ * Fractal Warp quick settings: the app's Fractal Warp presets (fractalWarpPresets.ts, as on kenn v1)
+ * mapped onto rain's own keys.
+ */
+export const RAIN_WARP_PRESETS: Record<Exclude<RainWarpPreset, 'custom'>, { label: string; values: Pick<RainLyricsV1Settings, 'fwMagnitude' | 'fwDetail' | 'fwLacunarity' | 'fwOctaves' | 'fwSpeedX' | 'fwSpeedY' | 'fwParallaxX' | 'fwParallaxY' | 'fwParallaxSpeed'> }> = {
+  heat: { label: 'Heat', values: { fwMagnitude: 24, fwDetail: 145, fwLacunarity: 210, fwOctaves: 3, fwSpeedX: 0, fwSpeedY: 0, fwParallaxX: 0, fwParallaxY: 42, fwParallaxSpeed: 140 } },
+  water: { label: 'Water', values: { fwMagnitude: 34, fwDetail: 78, fwLacunarity: 175, fwOctaves: 2, fwSpeedX: 0, fwSpeedY: 0, fwParallaxX: 28, fwParallaxY: 14, fwParallaxSpeed: 95 } },
+  wobble: { label: 'Wobble', values: { fwMagnitude: 16, fwDetail: 62, fwLacunarity: 155, fwOctaves: 2, fwSpeedX: 30, fwSpeedY: 20, fwParallaxX: 10, fwParallaxY: 10, fwParallaxSpeed: 80 } },
+  liquid: { label: 'Liquid', values: { fwMagnitude: 26, fwDetail: 165, fwLacunarity: 215, fwOctaves: 6, fwSpeedX: 0, fwSpeedY: 40, fwParallaxX: 20, fwParallaxY: 28, fwParallaxSpeed: 102 } },
+};
+
+/** v1 defaults whose meaning changed in v2: a v1 save still on the old default moves to the new one. */
+const V1_DEFAULTS: Partial<Record<RainNumKey, number>> = { popFrom: 78, popSec: 0.27, scaleDownFrom: 170, scaleDownSec: 0.12, circleStart: 24, circleGrow: 13 };
 export type RainNumKey = keyof typeof RAIN_LYRICS_V1_SPEC;
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -364,11 +454,16 @@ export function rainLyricsV1Settings(style: Pick<LyricStyleConfig, 'rainLyricsV1
     o[k] = typeof v === 'number' && Number.isFinite(v) ? Math.min(sp.max, Math.max(sp.min, v)) : D[k];
   }
   out.maxWords = Math.round(out.maxWords);
-  for (const k of ['cloudOn', 'flipWords', 'startLight', 'popOn', 'scaleDownOn', 'pawShow', 'wmShow'] as const) out[k] = bool(r[k], D[k]);
+  const v = typeof r.v === 'number' ? r.v : RAIN_LYRICS_V1_VERSION;
+  if (v < 2) for (const [k, old] of Object.entries(V1_DEFAULTS) as Array<[RainNumKey, number]>) if (r[k] === old) o[k] = D[k];
+  for (const k of ['cloudOn', 'flipWords', 'startLight', 'popOn', 'scaleDownOn', 'pawShow', 'wmShow', 'fwOn', 'fwBgOnly'] as const) out[k] = bool(r[k], D[k]);
+  out.fwOctaves = Math.round(out.fwOctaves);
+  out.fwPreset = oneOf(r.fwPreset, ['heat', 'water', 'wobble', 'liquid', 'custom'] as const, D.fwPreset);
   for (const k of ['dark', 'cloudLo', 'cloudHi', 'inkDark', 'inkLight'] as const) out[k] = hex(r[k], D[k]);
   out.palette = typeof r.palette === 'string' && (r.palette === 'custom' || RAIN_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
   out.only = oneOf(r.only, ['auto', ...RAIN_EFFECTS] as const, D.only);
-  out.randomExit = oneOf(r.randomExit, ['auto', 'zoom', 'smear', 'cut'] as const, D.randomExit);
+  // v1's 'smear' exit (a glitch) is now the slide-out
+  out.randomExit = r.randomExit === 'smear' ? 'slide' : oneOf(r.randomExit, ['auto', 'zoom', 'slide', 'cut'] as const, D.randomExit);
   out.randomFont = face(r.randomFont, RANDOM_IDS, D.randomFont);
   out.bigFont = face(r.bigFont, BIG_IDS, D.bigFont);
   out.smallFont = face(r.smallFont, SMALL_IDS, D.smallFont);
@@ -404,7 +499,7 @@ export interface RainSeg {
   start: number;
   until: number;
   /** Random words: how the line leaves. */
-  exit: 'zoom' | 'smear' | 'cut';
+  exit: 'zoom' | 'slide' | 'cut';
   /** Big words: does the first word come in huge and scale down (else it pops)? */
   scaleDown: boolean;
   /** Background light at the line's first word (it then swaps per word when flipWords). */
@@ -502,7 +597,7 @@ export function planRain(lines: LyricLine[], s: RainLyricsV1Settings): RainPlan 
     // last line ended on (reference: "part" -> "baby," both on the cloud, "trust" -> "TRUST" a cut)
     if (i > 0 && (effect === 'big' || !s.flipWords)) light = !light;
     prev = effect;
-    const exitPick: 'zoom' | 'smear' | 'cut' = s.randomExit === 'auto' ? (hash3(s.seed, i, 7) < 0.62 ? 'zoom' : 'smear') : s.randomExit;
+    const exitPick: 'zoom' | 'slide' | 'cut' = s.randomExit === 'auto' ? (hash3(s.seed, i, 7) < 0.62 ? 'zoom' : 'slide') : s.randomExit;
     segs.push({
       index: i,
       effect,
@@ -587,13 +682,7 @@ export function smoothNoise1(seed: number, a: number, x: number): number {
   const v1 = hash3(seed, a, i + 1);
   return v0 + (v1 - v0) * u - 0.5;
 }
-/** A torn-slice push from smooth noise: zero most of the time, easing out to +-0.5 and back. */
-export function tearShape(v: number): number {
-  const m = Math.abs(v);
-  if (m <= 0.12) return 0;
-  const k = smooth01((m - 0.12) / 0.3) * 0.5;
-  return v < 0 ? -k : k;
-}
+export const easeOut5 = (u: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, u)), 5);
 
 /** Big word entry scale at dt after it lands (pop: from -> 1 ease-out; scale-down: from > 1 -> 1). */
 export function rainEntryScale(dt: number, from: number, sec: number): number {
@@ -602,20 +691,45 @@ export function rainEntryScale(dt: number, from: number, sec: number): number {
 }
 
 /**
- * Circle radius (fraction of H) at t: grows by `circleGrow` % H per word, gliding to each new size, and
- * swells slowly. Each word's growth is its own eased step added on top of the others, so a word that
- * lands while the last glide is still running carries on from where the circle is (no snap).
+ * A big word's scale (x, y) at dt after it lands. The pop is mostly a vertical stretch (reference
+ * "IN": as wide all along, 0.46 -> 1 of its height in ~0.3 s), the line's first word may come in huge
+ * and settle (ease-out quint: 2x -> 1.14x after 2 frames -> 1 by 0.3 s), and every word keeps growing
+ * slowly while it holds (eases off, so a 2 s hold still moves), never a still frame.
  */
-export function rainCircleRadius(seg: RainSeg, t: number, s: Pick<RainLyricsV1Settings, 'circleStart' | 'circleGrow' | 'circleGlideSec'>): number {
+export function rainBigScale(dt: number, first: boolean, scaleDown: boolean, s: Pick<RainLyricsV1Settings, 'popOn' | 'popFrom' | 'popSec' | 'popStretch' | 'scaleDownFrom' | 'scaleDownSec' | 'bigGrow'>): { kx: number; ky: number } {
+  const d = Math.max(0, dt);
+  const grow = 1 + (s.bigGrow / 100) * 1.4 * (1 - Math.exp(-d / 1.4));
+  if (first && scaleDown) {
+    const sec = Math.max(0.01, s.scaleDownSec);
+    const k = d >= sec ? 1 : s.scaleDownFrom / 100 + (1 - s.scaleDownFrom / 100) * easeOut5(d / sec);
+    return { kx: k * grow, ky: k * grow };
+  }
+  if (!s.popOn) return { kx: grow, ky: grow };
+  // later words of a line pop a little less than the first
+  const from = first ? s.popFrom / 100 : 1 - (1 - s.popFrom / 100) * 0.6;
+  const ky = rainEntryScale(d, from, s.popSec);
+  const kx = 1 - (1 - ky) * (1 - s.popStretch / 100);
+  return { kx: kx * grow, ky: ky * grow };
+}
+
+/**
+ * Circle radius (fraction of H) at t: opens to `circleStart` in `circleGlideSec`, then grows at an
+ * even `circleSpeed` (reference: 0.21 H -> covering the frame in ~1.5 s, the same speed whatever the
+ * words do; they only swap the colours). `circleGrow` adds an eased kick per later word (0 = none).
+ */
+export function rainCircleRadius(seg: RainSeg, t: number, s: Pick<RainLyricsV1Settings, 'circleStart' | 'circleGrow' | 'circleGlideSec' | 'circleSpeed'>): number {
   const words = seg.words;
   if (!words.length || words[0].start > t + 1e-9) return 0;
   const g = s.circleGrow / 100;
   const r0 = s.circleStart / 100;
   const glide = Math.max(0.01, s.circleGlideSec);
-  let r = r0 * 0.35 + r0 * 0.65 * easeOut3((t - words[0].start) / glide);
-  for (let k = 1; k < words.length && words[k].start <= t + 1e-9; k++) r += g * easeOut3((t - words[k].start) / glide);
-  // and a slow, steady swell over the whole line (+6 % H a second)
-  return r + 0.06 * Math.max(0, t - seg.start);
+  const dt = t - words[0].start;
+  let r = r0 * 0.35 + r0 * 0.65 * easeOut3(dt / glide);
+  if (g > 0) for (let k = 1; k < words.length && words[k].start <= t + 1e-9; k++) r += g * easeOut3((t - words[k].start) / glide);
+  // the steady growth eases in over the opening (no kink where the opening ends)
+  // (speed ramps up linearly over the opening: travelled = dt^2 / 2glide, then dt - glide / 2)
+  const travelled = dt < glide ? (dt * dt) / (2 * glide) : dt - glide / 2;
+  return r + (s.circleSpeed / 100) * travelled;
 }
 
 /** Invert bar for word k of a segment: height (fraction of H) and tilt (degrees). */
@@ -624,6 +738,29 @@ export function rainBar(seg: RainSeg, k: number, s: Pick<RainLyricsV1Settings, '
   // the first word gets a tall band (reference "I": 0.85 H), the others vary
   const h = k === 0 ? s.barMax / 100 : (s.barMin + (s.barMax - s.barMin) * u * 0.75) / 100;
   const deg = (hash3(s.seed, seg.index * 64 + k, 62) - 0.5) * 2 * s.barTilt;
+  return { h, deg };
+}
+
+/**
+ * The band at t: every word's height and tilt glides in from the last one (ease-out over
+ * barGlideSec), the first word's from beyond the full frame (reference: the band closes in from the
+ * whole screen to 0.63 H in 0.2 s, then 0.63 -> 0.39 -> 0.57 -> 0.30 H, each in ~0.15 s). Summed eased
+ * steps, so a word landing mid-glide carries on from where the band is.
+ */
+export function rainBarAt(seg: RainSeg, t: number, s: Pick<RainLyricsV1Settings, 'barMin' | 'barMax' | 'barTilt' | 'barGlideSec' | 'seed'>): { h: number; deg: number } {
+  let h = 1.2;
+  let deg = 0;
+  let ph = 1.2;
+  let pd = 0;
+  const g = s.barGlideSec;
+  for (let k = 0; k < seg.words.length && seg.words[k].start <= t + 1e-9; k++) {
+    const b = rainBar(seg, k, s);
+    const e = g <= 0 ? 1 : easeOut3((t - seg.words[k].start) / g);
+    h += (b.h - ph) * e;
+    deg += (b.deg - pd) * e;
+    ph = b.h;
+    pd = b.deg;
+  }
   return { h, deg };
 }
 
@@ -737,7 +874,7 @@ export function rainClusterOrigin(
   t: number,
   W: number,
   H: number,
-  s: Pick<RainLyricsV1Settings, 'randomFollow' | 'randomGlideSec' | 'randomDrift' | 'textY' | 'seed'>
+  s: Pick<RainLyricsV1Settings, 'randomFollow' | 'randomGlideSec' | 'randomDrift' | 'textY' | 'seed'> & Partial<Pick<RainLyricsV1Settings, 'randomPush'>>
 ): { x: number; y: number } {
   const ax = (0.16 + 0.05 * hash3(s.seed, seg.index, 74)) * W;
   const ay = (s.textY / 100 - 0.06 + 0.04 * hash3(s.seed, seg.index, 75)) * H;
@@ -758,6 +895,9 @@ export function rainClusterOrigin(
     const e = easeGlide((t - seg.words[k].start) / glide);
     gx += (cur.x - prev.x) * e;
     gy += (cur.y - prev.y) * e;
+    // ...and pushes the whole cluster a little to the right (reference: "that's the best part" slides
+    // 0.19 -> 0.22 W while it builds, a kick per word easing off)
+    gx += ((s.randomPush ?? 0) / 100) * W * e;
     prev = cur;
   }
   const drift = (s.randomDrift / 100) * 0.03;
@@ -774,6 +914,20 @@ export function rainClusterOrigin(
   if (box.y1 - box.y0 <= H * 0.86 - 2 * my) y = Math.min(H * 0.86 - my - box.y1, Math.max(my - box.y0, y));
   else y = (s.textY / 100) * H - (box.y0 + box.y1) / 2;
   return { x, y };
+}
+
+/**
+ * Word i's slide-in at t: it lands `randomSlide` % W to the left of its place (or, starting a new
+ * row, that far below) and glides into place, ease-out over randomSlideSec (reference "the": 0.03 W
+ * in ~0.2 s; "best", a new row: 0.044 H up). Offsets in px.
+ */
+export function rainWordSlide(c: RainCluster, i: number, start: number, t: number, W: number, H: number, s: Pick<RainLyricsV1Settings, 'randomSlide' | 'randomSlideSec'>): { dx: number; dy: number } {
+  if (s.randomSlide <= 0) return { dx: 0, dy: 0 };
+  const left = 1 - easeOut3((t - start) / Math.max(0.01, s.randomSlideSec));
+  if (left <= 0) return { dx: 0, dy: 0 };
+  const newRow = i > 0 && c.words[i] && c.words[i - 1] && c.words[i].y !== c.words[i - 1].y;
+  const d = s.randomSlide / 100;
+  return newRow ? { dx: 0, dy: left * d * 1.25 * H } : { dx: -left * d * W, dy: 0 };
 }
 
 /** Fit a random-word cluster: the scale (<= 1) that keeps the whole line inside 90 % x 78 % of the frame. */

@@ -1,5 +1,6 @@
 import { clamp } from './lyrics';
 import { drawDarkFlash } from './darkFlash';
+import { newCanvas } from './scratchCanvas';
 
 export const FRACTAL_WARP_MIN_OCTAVES = 1;
 export const FRACTAL_WARP_MAX_OCTAVES = 9;
@@ -592,7 +593,8 @@ let fallbackGridDX: Float32Array = new Float32Array(0);
 let fallbackGridDY: Float32Array = new Float32Array(0);
 
 function ensureCanvas(existing: HTMLCanvasElement | null, w: number, h: number): HTMLCanvasElement {
-  const canvas = existing ?? document.createElement('canvas');
+  // no DOM (node frame harnesses): the scratch canvas factory makes it
+  const canvas = existing ?? (typeof document !== 'undefined' ? document.createElement('canvas') : (newCanvas(w, h) as unknown as HTMLCanvasElement));
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;

@@ -17,7 +17,7 @@ import { loadJobInputs } from './jobInputs';
 import { listenForOpenQueue, notificationPermission, registerQueueServiceWorker, requestNotificationPermission, showSystemNotification } from './notify';
 import type { LyricProject } from '../../types/studio';
 import type { PreparedPhoto } from '../photoBackdrop';
-import { downloadCountsAsSaved, EMBEDDED_SAVE_HELP, isEmbeddedFrame } from './saveSupport';
+import { canShareFiles, downloadBlobInPage, downloadCountsAsSaved, downloadUrlInPage, isEmbeddedFrame } from './saveSupport';
 import { uploadForDownloadLink } from './downloadLink';
 // Loaded with the app, never on demand: an on-demand load failed in the AI Studio preview with
 // "Failed to fetch dynamically imported module .../videoExport.ts".
@@ -360,22 +360,12 @@ class BrowserExportQueue {
       );
     }
     if (ok && this.ui.settings.autoDownload) {
-      if (this.isEmbedded()) {
-        // A download without a tap inside the sandboxed preview is always dropped: make a real
-        // download link right away (opens in a new tab / any browser) and say how to save it.
-        // Auto download (2026-12-23): the link opens by itself when the browser allows it, else the
-        // "Save video" bar asks for the one tap browsers need (no toast wall of text).
-        void this.makeDownloadLink(job.id).then((l) => {
-          if (l.state !== 'ready') {
-            this.toast({ jobId: job.id, tone: 'info', title: 'Save your video', body: EMBEDDED_SAVE_HELP });
-            return;
-          }
-          if (!this.openSaveLink(job.id, l.url)) this.setUi({ saveReady: Array.from(new Set([...this.ui.saveReady, job.id])) });
-        });
-      } else {
-        this.pendingDownloads.add(job.id);
-        void this.flushPendingDownloads();
-      }
+      // "Download each video when it's ready": the file downloads by itself in this page, as if
+      // Download were pressed (2026-12-24: no new tab / window any more; inside the AI Studio app on
+      // Android a new tab could not be reached). The "Video ready" bar stays with Download again and
+      // Save / Share, for a browser that dropped the download without a tap.
+      this.pendingDownloads.add(job.id);
+      void this.flushPendingDownloads();
     }
   }
 
@@ -384,7 +374,7 @@ class BrowserExportQueue {
     for (const id of Array.from(this.pendingDownloads)) {
       this.pendingDownloads.delete(id);
       const j = getJob(this.manager.getState(), id);
-      if (j?.status === 'done' && !j.downloaded) await this.download(id);
+      if (j?.status === 'done' && !j.downloaded) await this.download(id, { auto: true });
     }
   }
 
@@ -462,28 +452,34 @@ class BrowserExportQueue {
     return new File([blob], j.fileName, { type: j.result?.mimeType || blob.type || 'video/mp4' });
   }
 
-  async download(id: string): Promise<boolean> {
+  /**
+   * Downloads the finished video in this page (programmatic <a download> click, never a new tab).
+   * Where the browser cannot confirm it (inside an embedding frame) the "Video ready" bar stays with
+   * Download again / Save / Share, and the job is not marked saved.
+   */
+  async download(id: string, opts: { auto?: boolean } = {}): Promise<boolean> {
     const file = await this.getFile(id);
     if (!file) {
       this.toast({ jobId: id, tone: 'error', title: 'File not found', body: 'This video is no longer stored. Tap Retry to render it again.' });
       return false;
     }
-    const url = URL.createObjectURL(file);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = file.name;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    if (!downloadCountsAsSaved({ embedded: this.isEmbedded() })) {
-      // The browser gives no signal when a sandboxed frame's download is dropped: never claim "saved".
-      this.toast({ jobId: id, tone: 'info', title: 'Download blocked?', body: EMBEDDED_SAVE_HELP });
-      this.openPanel(id);
+    const started = downloadBlobInPage(file, file.name);
+    const keepBar = () => this.setUi({ saveReady: Array.from(new Set([...this.ui.saveReady, id])) });
+    if (!started || !downloadCountsAsSaved({ embedded: this.isEmbedded() })) {
+      // the browser gives no signal when a sandboxed frame's download is dropped: never claim "saved"
+      keepBar();
       return false;
     }
     this.manager.run({ name: 'markDownloaded', id });
+    // after an automatic save the bar says so and keeps "Download again"
+    if (opts.auto) keepBar();
     return true;
+  }
+
+  /** The share sheet can take this job's file (Save / Share button). */
+  async canShare(id: string): Promise<boolean> {
+    const file = await this.getFile(id);
+    return Boolean(file && canShareFiles(file));
   }
 
   /**
@@ -518,34 +514,17 @@ class BrowserExportQueue {
     }
   }
 
-  /** Opens the https download link (downloads the file). False when the browser blocked it. */
-  openSaveLink(id: string, url: string): boolean {
-    let w: Window | null = null;
-    try {
-      w = window.open(url, '_blank');
-    } catch {
-      w = null;
-    }
-    if (!w) return false;
-    try {
-      w.opener = null;
-    } catch {
-      /* cross-origin */
-    }
-    this.manager.run({ name: 'markDownloaded', id });
-    this.setUi({ saveReady: this.ui.saveReady.filter((x) => x !== id) });
-    return true;
+  /** Downloads from the https download link in this page (an attachment: the page stays). */
+  downloadFromLink(id: string, url: string): boolean {
+    const j = getJob(this.manager.getState(), id);
+    return downloadUrlInPage(url, j?.fileName || 'cadence-video.mp4');
   }
 
-  /** The "Save video" bar's tap: download now (direct file when allowed, else the link). */
+  /** The "Video ready" bar's Download again: the file again (the https link when one was made in a frame). */
   async saveNow(id: string): Promise<void> {
     const l = this.ui.links[id];
-    if (l?.state === 'ready' && this.openSaveLink(id, l.url)) return;
-    if (!this.isEmbedded()) {
-      if (await this.download(id)) this.setUi({ saveReady: this.ui.saveReady.filter((x) => x !== id) });
-      return;
-    }
-    this.openPanel(id);
+    if (this.isEmbedded() && l?.state === 'ready' && l.expiresAt > Date.now() + 60_000 && this.downloadFromLink(id, l.url)) return;
+    await this.download(id);
   }
 
   dismissSave(id: string) {
@@ -557,34 +536,13 @@ class BrowserExportQueue {
     return isEmbeddedFrame();
   }
 
-  /** Opens the finished video in its own tab (play it, or ⋮ → Download). Returns an error message or null. */
-  async openVideo(id: string): Promise<string | null> {
-    const file = await this.getFile(id);
-    if (!file) return 'This video is no longer stored. Tap Retry to render it again.';
-    const url = URL.createObjectURL(file);
-    const win = window.open(url, '_blank');
-    setTimeout(() => URL.revokeObjectURL(url), 10 * 60_000);
-    if (!win) {
-      URL.revokeObjectURL(url);
-      return 'The browser blocked the new tab. Open Cadence in its own tab and export there.';
-    }
-    return null;
-  }
-
-  /** Opens Cadence itself in a new tab, where downloads work (exports there start fresh). */
-  openAppInNewTab(): string | null {
-    // 'noopener' makes window.open return null even when the tab opened, so there is nothing to check.
-    window.open(window.location.href, '_blank', 'noopener');
-    return null;
-  }
-
   /** Opens the phone's share sheet (save to gallery, send to an app). Returns an error message or null. */
   async share(id: string): Promise<string | null> {
     const file = await this.getFile(id);
     if (!file) return 'This video is no longer stored. Tap Retry to render it again.';
     const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
     const fallback = this.isEmbedded()
-      ? 'Sharing is blocked inside this preview. Tap Open video (then ⋮ → Download) or Open Cadence in new tab.'
+      ? 'Sharing is blocked inside this preview. Tap Download again or Download link (then paste the link into Chrome).'
       : 'Sharing files is not supported here. Use Download, then share from your gallery.';
     if (!nav.share || !nav.canShare?.({ files: [file] })) return fallback;
     try {

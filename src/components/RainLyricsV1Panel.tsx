@@ -15,6 +15,7 @@ import {
   RAIN_PALETTES,
   RAIN_RANDOM_FONTS,
   RAIN_SMALL_FONTS,
+  RAIN_WARP_PRESETS,
   rainColors,
   rainLyricsV1Settings,
   rainResetToReference,
@@ -22,6 +23,7 @@ import {
   type RainLyricsV1Settings,
   type RainNumKey,
   type RainOnly,
+  type RainWarpPreset,
 } from '../utils/rainLyricsV1Style';
 import type { UserFont } from '../utils/fontStore';
 import { CensorToggle, PColor, PSection, PSeg, PSlider, PToggle, PaletteGrid, WatermarkTextField, panelBtn, panelHint } from './styleControls';
@@ -141,6 +143,9 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
               {sl('randomFollow', 'Glide to centre', '%')}
               {sl('randomGlideSec', 'Glide time', ' s', 2)}
               {sl('randomDrift', 'Drift', '%')}
+              {sl('randomSlide', 'Slide in', '%', 1)}
+              {sl('randomSlideSec', 'Slide time', ' s', 2)}
+              {sl('randomPush', 'Push per word', '%', 1)}
             </Grid>
             <span className="text-[11px] text-[var(--text-muted)]">Leaves by</span>
             <PSeg<RainExit>
@@ -149,7 +154,7 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
               options={[
                 ['auto', 'Mix'],
                 ['zoom', 'Zoom'],
-                ['smear', 'Smear'],
+                ['slide', 'Slide'],
                 ['cut', 'Cut'],
               ]}
               onChange={(v) => set({ randomExit: v })}
@@ -170,11 +175,14 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
               {sl('bigCap', 'Height', '%')}
               {sl('bigWidth', 'Widest', '%')}
               {sl('fadeSec', 'Last word fades', ' s', 2)}
+              {sl('bigExitZoom', 'Leaves zooming to', '%')}
+              {sl('bigGrow', 'Keeps growing', '%/s')}
             </Grid>
             <PToggle label="Word pop" checked={s.popOn} onChange={(v) => set({ popOn: v })}>
               <Grid>
                 {sl('popFrom', 'Lands at', '%')}
                 {sl('popSec', 'Pop time', ' s', 2)}
+                {sl('popStretch', 'Taller, not wider', '%')}
               </Grid>
             </PToggle>
             <PToggle label="Big word scales down" checked={s.scaleDownOn} onChange={(v) => set({ scaleDownOn: v })}>
@@ -183,9 +191,6 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
                 {sl('scaleDownSec', 'Scale time', ' s', 2)}
               </Grid>
             </PToggle>
-            <PToggle label="Torn edges" checked={s.slices > 0} onChange={(v) => set({ slices: v ? 100 : 0 })}>
-              {sl('slices', 'Amount', '%')}
-            </PToggle>
           </>
         )}
         {weightSwitch(
@@ -193,9 +198,9 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           'Growing circle',
           <Grid>
             {sl('circleStart', 'First size', '%')}
-            {sl('circleGrow', 'Growth per word', '%')}
-            {sl('circleGlideSec', 'Grow time', ' s', 2)}
-            {sl('circleTear', 'Torn edge', '%')}
+            {sl('circleSpeed', 'Growth speed', '%/s')}
+            {sl('circleGrow', 'Extra per word', '%')}
+            {sl('circleGlideSec', 'Opening time', ' s', 2)}
           </Grid>
         )}
         {weightSwitch(
@@ -205,6 +210,7 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             {sl('barMin', 'Thinnest', '%')}
             {sl('barMax', 'Widest', '%')}
             {sl('barTilt', 'Tilt', '°', 1)}
+            {sl('barGlideSec', 'Glide time', ' s', 2)}
             {sl('barFadeSec', 'Fade out', ' s', 2)}
           </Grid>
         )}
@@ -216,6 +222,39 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <RotateCcw className="w-3 h-3" /> Reset all effects to reference
           </button>
         </div>
+      </PSection>
+
+      {/* ---------------- fractal warp ---------------- */}
+      <PSection group="effects" title="Fractal Warp" order={11} testId="rainlyricsv1-fractal" keywords="fractal warp noise wobble liquid morph cloud whole video">
+        <PToggle label="Fractal Warp" checked={s.fwOn} onChange={(v) => set({ fwOn: v })}>
+          <PSeg<'bg' | 'video'> label="Warp" value={s.fwBgOnly ? 'bg' : 'video'} options={[['bg', 'Cloud only'], ['video', 'Whole video']]} onChange={(v) => set({ fwBgOnly: v === 'bg' })} />
+          <PSeg<RainWarpPreset>
+            label="Fractal Warp setting"
+            value={s.fwPreset}
+            options={[...(Object.keys(RAIN_WARP_PRESETS) as Array<Exclude<RainWarpPreset, 'custom'>>).map((k) => [k, RAIN_WARP_PRESETS[k].label] as [RainWarpPreset, string]), ['custom', 'Custom']]}
+            onChange={(v) => set(v === 'custom' ? { fwPreset: 'custom' } : { fwPreset: v, ...RAIN_WARP_PRESETS[v].values })}
+          />
+          <p className={panelHint}>{s.fwBgOnly ? 'The cloud slowly morphs like the reference; the words stay sharp.' : 'Everything ripples, words too (as the Fractal warp on kenn v1).'}</p>
+          <Grid>
+            {(
+              [
+                ['fwMagnitude', 'Strength', ''],
+                ['fwDetail', 'Detail', ''],
+                ['fwLacunarity', 'Lacunarity', ''],
+                ['fwOctaves', 'Octaves', ''],
+                ['fwSpeedX', 'Flow sideways', ''],
+                ['fwSpeedY', 'Flow up', ''],
+                ['fwParallaxX', 'Swirl X', ''],
+                ['fwParallaxY', 'Swirl Y', ''],
+                ['fwParallaxSpeed', 'Swirl speed', ''],
+              ] as Array<[RainNumKey, string, string]>
+            ).map(([k, label, unit]) => {
+              const sp = RAIN_LYRICS_V1_SPEC[k];
+              // moving a slider turns a quick setting into Custom, keeping its values
+              return <PSlider key={k} label={label} value={s[k] as number} min={sp.min} max={sp.max} step={sp.step} unit={unit} onChange={(v) => set({ [k]: v, fwPreset: 'custom' } as Partial<RainLyricsV1Settings>)} />;
+            })}
+          </Grid>
+        </PToggle>
       </PSection>
 
       {/* ---------------- watermark ---------------- */}

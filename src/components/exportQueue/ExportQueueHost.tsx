@@ -3,8 +3,8 @@
  * progress line at the top of the screen. It also starts the queue, so unfinished exports resume
  * as soon as Cadence opens.
  */
-import React, { useEffect, useMemo, useRef } from 'react';
-import { AlertCircle, Bell, CheckCircle2, Download, Info, ListVideo, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Bell, CheckCircle2, Download, Info, ListVideo, Share2, X } from 'lucide-react';
 import { exportQueue } from '../../utils/exportQueue/browserQueue';
 import { formatEta, isActiveStatus, isFinishedStatus, sortJobs, summarize } from '../../utils/exportQueue/queueModel';
 import { ExportJobCard } from './ExportJobCard';
@@ -19,6 +19,55 @@ const Toggle: React.FC<{ id: string; label: string; hint?: string; checked: bool
     <input id={id} type="checkbox" className="ui-check mt-0.5" checked={checked} onChange={(e) => onChange(e.target.checked)} />
   </label>
 );
+
+/** "Video ready" after an export: Download again (same page, never a tab) and the share sheet when the phone has one. */
+const SaveBar: React.FC<{ id: string }> = ({ id }) => {
+  const q = exportQueue();
+  const state = useQueueState();
+  const job = state.jobs.find((j) => j.id === id);
+  const [share, setShare] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void q.canShare(id).then((v) => live && setShare(v));
+    return () => {
+      live = false;
+    };
+  }, [q, id]);
+  if (!job || job.status !== 'done') return null;
+  return (
+    <div className="fixed z-[85] inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] sm:left-auto sm:w-[400px] rounded-2xl border border-[var(--accent)] bg-[var(--bg-surface-raised)] shadow-[var(--shadow-lg)] p-3 space-y-2" role="status" aria-live="polite" data-testid="export-save-bar">
+      <div className="flex items-center gap-3">
+        <CheckCircle2 className="w-5 h-5 text-[var(--success)] shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-semibold text-[var(--text-primary)]">{job.downloaded ? 'Saved to your downloads' : 'Video ready, downloading'}</div>
+          <div className="text-[11px] text-[var(--text-secondary)] truncate">{job.fileName}</div>
+        </div>
+        <button type="button" aria-label="Dismiss" className="text-[var(--text-muted)]" onClick={() => q.dismissSave(id)}>
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="ui-btn-primary px-3.5 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-1.5" onClick={() => void q.saveNow(id)} data-testid="export-download-again">
+          <Download className="w-4 h-4" /> Download again
+        </button>
+        {share && (
+          <button
+            type="button"
+            className="px-3.5 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-1.5 border border-[var(--border-strong)] text-[var(--text-primary)]"
+            onClick={async () => {
+              setMsg(null);
+              setMsg(await q.share(id));
+            }}
+          >
+            <Share2 className="w-4 h-4" /> Save / Share
+          </button>
+        )}
+      </div>
+      {msg && <div className="text-[11px] text-[var(--danger)]">{msg}</div>}
+    </div>
+  );
+};
 
 export const ExportQueueHost: React.FC = () => {
   const q = exportQueue();
@@ -64,27 +113,8 @@ export const ExportQueueHost: React.FC = () => {
         </div>
       )}
 
-      {/* one-tap save: shown when the browser blocked the automatic download */}
-      {ui.saveReady.length > 0 && (() => {
-        const id = ui.saveReady[0];
-        const job = state.jobs.find((j) => j.id === id);
-        if (!job || job.status !== 'done' || job.downloaded) return null;
-        return (
-          <div className="fixed z-[85] inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] sm:left-auto sm:w-[380px] rounded-2xl border border-[var(--accent)] bg-[var(--bg-surface-raised)] shadow-[var(--shadow-lg)] p-3 flex items-center gap-3" role="status" aria-live="polite">
-            <CheckCircle2 className="w-5 h-5 text-[var(--success)] shrink-0" />
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold text-[var(--text-primary)]">Video ready</div>
-              <div className="text-[11px] text-[var(--text-secondary)] truncate">{job.projectTitle}</div>
-            </div>
-            <button type="button" className="ui-btn-primary px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-1.5" onClick={() => void q.saveNow(id)}>
-              <Download className="w-4 h-4" /> Save video
-            </button>
-            <button type="button" aria-label="Dismiss" className="text-[var(--text-muted)]" onClick={() => q.dismissSave(id)}>
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        );
-      })()}
+      {/* the finished video downloads by itself; this bar keeps Download again and Save / Share */}
+      {ui.saveReady.length > 0 && <SaveBar id={ui.saveReady[0]} />}
 
       {/* toasts */}
       {ui.toasts.length > 0 && (

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Ban, ChevronDown, ChevronUp, Copy, Download, ExternalLink, Link2, Loader2, Play, RotateCcw, Share2, Trash2 } from 'lucide-react';
+import { Ban, ChevronDown, ChevronUp, Copy, Download, Link2, Loader2, Play, RotateCcw, Share2, Trash2 } from 'lucide-react';
 import { useQueueUi } from './useExportQueue';
 import { exportQueue } from '../../utils/exportQueue/browserQueue';
 import { formatEta, isActiveStatus, statusText, type ExportJob } from '../../utils/exportQueue/queueModel';
@@ -125,12 +125,13 @@ export const ExportJobCard: React.FC<{
           {link.state === 'ready' && (
             <>
               <div className="text-[var(--text-secondary)]">Download link (works for 6 hours, in any browser):</div>
-              <a href={link.url} target="_blank" rel="noopener" className="block font-mono-time text-[var(--accent)] break-all select-all underline">
+              {/* same page, never a new tab: the link answers as an attachment, so the page stays */}
+              <a href={link.url} download={job.fileName} rel="noopener" className="block font-mono-time text-[var(--accent)] break-all select-all underline">
                 {link.url}
               </a>
               <div className="flex flex-wrap gap-1.5">
-                <a href={link.url} target="_blank" rel="noopener" className={`${btn} !border-[var(--accent)] !text-[var(--text-primary)]`}>
-                  <Download className="w-3.5 h-3.5" /> Open download
+                <a href={link.url} download={job.fileName} rel="noopener" className={`${btn} !border-[var(--accent)] !text-[var(--text-primary)]`}>
+                  <Download className="w-3.5 h-3.5" /> Download from link
                 </a>
                 <button type="button" className={btn} onClick={() => void copyLink(link.url)}>
                   <Copy className="w-3.5 h-3.5" /> {copied ? 'Copied' : 'Copy link'}
@@ -149,7 +150,7 @@ export const ExportJobCard: React.FC<{
         {job.status === 'done' && (
           <>
             <button type="button" className={`${btn} ${embedded ? '' : '!border-[var(--accent)] !text-[var(--text-primary)]'}`} onClick={() => void q.download(job.id)}>
-              <Download className="w-3.5 h-3.5" /> Download
+              <Download className="w-3.5 h-3.5" /> {job.downloaded ? 'Download again' : 'Download'}
             </button>
             <button
               type="button"
@@ -159,7 +160,7 @@ export const ExportJobCard: React.FC<{
                 setShareError(await q.share(job.id));
               }}
             >
-              <Share2 className="w-3.5 h-3.5" /> Share
+              <Share2 className="w-3.5 h-3.5" /> Save / Share
             </button>
             {(!link || link.state === 'error') && (
               <button
@@ -177,24 +178,6 @@ export const ExportJobCard: React.FC<{
             <button type="button" className={btn} aria-pressed={Boolean(previewUrl)} onClick={() => void togglePreview()}>
               <Play className="w-3.5 h-3.5" /> {previewUrl ? 'Hide' : 'Watch'}
             </button>
-            {embedded && (
-              <>
-                <button
-                  type="button"
-                  className={btn}
-                  title="Open the video in its own tab, then ⋮ → Download"
-                  onClick={async () => {
-                    setShareError(null);
-                    setShareError(await q.openVideo(job.id));
-                  }}
-                >
-                  <ExternalLink className="w-3.5 h-3.5" /> Open video
-                </button>
-                <button type="button" className={btn} title="Open Cadence in its own tab, where downloads work" onClick={() => setShareError(q.openAppInNewTab())}>
-                  <ExternalLink className="w-3.5 h-3.5" /> Open Cadence in new tab
-                </button>
-              </>
-            )}
           </>
         )}
         {job.status === 'queued' && (
