@@ -56,6 +56,8 @@ import { renderThunder2Frame } from './thunder2Renderer';
 import { renderRiri3Frame } from './riri3Renderer';
 import { renderVibeyV1Frame } from './vibeyV1Renderer';
 import { renderRincvzV1Frame } from './rincvzV1Renderer';
+import { renderSirErokV1Frame } from './sirErokV1Renderer';
+import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { renderIlhamV4Frame } from './ilhamV4Renderer';
 import { renderThunder1Lazy } from './thunder1Lazy';
 import { sharedWatermarkText } from './watermarkCreator';
@@ -599,6 +601,44 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
         backdropVideo: opts.backdropVideo ?? null,
         backdropImage: opts.backdropImage ?? null,
+      })
+    );
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'sir-erok-v1') {
+    // sir.erok v1: self-contained (word type that always fits its box, the line faint and giant behind,
+    // red stretching words, red / stretching / tilted lines, cracks, slices); a pure function of the clock.
+    drawWithDeepGlow((target) =>
+      renderSirErokV1Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+      })
+    );
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'rain-lyrics-v1') {
+    // rain lyrics v1: self-contained (random word clusters, giant words with pop / scale-down entries,
+    // a growing inverting circle, invert bars, cloud / black flips); a pure function of the clock.
+    drawWithDeepGlow((target) =>
+      renderRainLyricsV1Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
       })
     );
     ctx.restore();
