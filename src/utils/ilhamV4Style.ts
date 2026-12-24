@@ -113,8 +113,18 @@ export interface IlhamV4Oscillate {
   /** degrees */
   phase: number;
   shape: IlhamV4WaveShape;
-  /** px at 720p of the slower sideways drift (half rate, 90° off) */
+  /** px at 720p of the slower sideways drift (across `direction`) */
   drift: number;
+  /** cycles per second of the drift (0 = half the up-and-down rate, the v1/v2 behaviour) */
+  driftFreq: number;
+  /** degrees: where the drift starts in its cycle */
+  driftPhase: number;
+  /** px at 720p of a second, slower up-and-down layer (along `direction`) */
+  bob2: number;
+  /** cycles per second of the second layer */
+  bob2Freq: number;
+  /** degrees */
+  bob2Phase: number;
   /** degrees of sway */
   rotation: number;
   /** cycles per second of the sway (0 = half the up-and-down rate, the v1/v2 behaviour) */
@@ -123,6 +133,12 @@ export interface IlhamV4Oscillate {
   rotationPhase: number;
   /** % of the block's width the sway turns about (0 = left edge, 50 = centre) */
   pivot: number;
+  /** degrees of a second, slower sway layer (same pivot) */
+  rotation2: number;
+  /** cycles per second of the second sway */
+  rotation2Freq: number;
+  /** degrees */
+  rotation2Phase: number;
   /** % the block grows over a phrase */
   grow: number;
 }
@@ -228,12 +244,12 @@ export const ILHAM_V4_DEFAULTS: IlhamV4Settings = {
   // rows lean, sway and stretch with their own timing (row 2 trails row 1 by ~60°); no random tilt
   wave: {
     enabled: true,
-    phase: -117,
+    phase: -128,
     phaseSpeed: 282,
-    direction: 115.5,
-    spacing: 511,
-    magnitude: 10,
-    warpAngle: -78.5,
+    direction: 115,
+    spacing: 513,
+    magnitude: 9.4,
+    warpAngle: -81.3,
     damping: 0,
     anchorX: 0,
     anchorY: 50,
@@ -251,21 +267,30 @@ export const ILHAM_V4_DEFAULTS: IlhamV4Settings = {
     direction: 'left',
     color: '#FFFFFF',
   },
-  // v3: the reference bobs ±16.8 px at a steady 1.30 Hz on the clip's clock (not its beats) and turns
-  // ±1.3° at 0.50 Hz about the block's centre; its sideways sway comes from the Wave Warp
+  // v3: fitted with the wave (see ILHAM_V4_VERSION). The reference bobs ±16.9 px at a steady 1.30 Hz
+  // on the clip's clock (not its beats) plus a ±5.7 px layer at the wave's 0.78 Hz, drifts ±5 px
+  // sideways every ~5 s, and turns ±1.1° at 0.51 Hz (+ ±0.4° at 0.25 Hz) about the block's middle
   oscillate: {
     enabled: true,
     direction: 90,
-    magnitude: 16.8,
+    magnitude: 16.9,
     frequency: 1.3,
     beatSync: false,
-    phase: 45,
+    phase: 47.7,
     shape: 'sine',
-    drift: 0,
-    rotation: 1.3,
-    rotationFreq: 0.5,
-    rotationPhase: 68,
-    pivot: 50,
+    drift: 5,
+    driftFreq: 0.19,
+    driftPhase: 52.8,
+    bob2: 5.7,
+    bob2Freq: 0.783,
+    bob2Phase: -179.4,
+    rotation: 1.08,
+    rotationFreq: 0.507,
+    rotationPhase: 26.3,
+    pivot: 52.5,
+    rotation2: 0.4,
+    rotation2Freq: 0.251,
+    rotation2Phase: -109.2,
     grow: 4,
   },
   fractal: { enabled: true, target: 'text', preset: 'setting1', ...ILHAM_V4_FRACTAL_PRESETS.setting1.values },
@@ -346,6 +371,14 @@ export const ILHAM_V4_OSC_SPEC = {
   rotationFreq: [0, 4],
   rotationPhase: [-360, 360],
   pivot: [0, 100],
+  driftFreq: [0, 4],
+  driftPhase: [-360, 360],
+  bob2: [0, 80],
+  bob2Freq: [0.02, 4],
+  bob2Phase: [-360, 360],
+  rotation2: [0, 15],
+  rotation2Freq: [0.02, 4],
+  rotation2Phase: [-360, 360],
   grow: [0, 40],
 } as const;
 
@@ -432,7 +465,7 @@ export function migrateIlhamV4(r: Partial<IlhamV4Settings> & Record<string, unkn
   const moveGroup = (key: 'wave' | 'oscillate', olds: Array<Record<string, unknown>>) => {
     const raw = out[key];
     if (!raw || typeof raw !== 'object') return;
-    const g = { ...(raw as Record<string, unknown>) };
+    const g = { ...(raw as unknown as Record<string, unknown>) };
     const d = D[key] as Record<string, unknown>;
     for (const old of olds) for (const [k, o] of Object.entries(old)) if (g[k] === o) g[k] = d[k];
     out[key] = g as never;
@@ -678,16 +711,20 @@ export function ilhamV4BlockPose(s: IlhamV4Oscillate, t: number, phraseAge: numb
   const cyc = bp !== null ? bp : t * s.frequency;
   const ph = s.phase / 360;
   const main = oscWave(s.shape, cyc + ph);
-  const side = Math.sin(2 * Math.PI * (cyc * 0.5 + ph + 0.25));
+  // drift: its own rate (v3) or half the bob rate, a quarter turn on (driftFreq 0, v1 / v2)
+  const side = s.driftFreq > 0 ? Math.sin(2 * Math.PI * (t * s.driftFreq + (s.driftPhase ?? 0) / 360)) : Math.sin(2 * Math.PI * (cyc * 0.5 + ph + 0.25));
+  // a second, slower layer along the same axis (its own clock, never the beat)
+  const main2 = (s.bob2 ?? 0) > 0 ? Math.sin(2 * Math.PI * (t * s.bob2Freq + (s.bob2Phase ?? 0) / 360)) * s.bob2 * unit : 0;
   const a = (s.direction * Math.PI) / 180;
   const mag = s.magnitude * unit;
   const drift = s.drift * unit;
   // main axis along `direction` (90 = down), drift across it
-  let dx = Math.cos(a) * mag * main + Math.cos(a - Math.PI / 2) * drift * side;
-  let dy = Math.sin(a) * mag * main + Math.sin(a - Math.PI / 2) * drift * side;
+  let dx = Math.cos(a) * (mag * main + main2) + Math.cos(a - Math.PI / 2) * drift * side;
+  let dy = Math.sin(a) * (mag * main + main2) + Math.sin(a - Math.PI / 2) * drift * side;
   // sway: its own rate (v3) or half the bob rate (rotationFreq 0, the v1 / v2 behaviour)
   const rc = s.rotationFreq > 0 ? t * s.rotationFreq + (s.rotationPhase ?? 0) / 360 : cyc * 0.5 + ph + (s.rotationPhase ?? 0) / 360;
-  const rot = ((s.rotation * Math.PI) / 180) * Math.sin(2 * Math.PI * rc);
+  const rot2 = (s.rotation2 ?? 0) > 0 ? ((s.rotation2 * Math.PI) / 180) * Math.sin(2 * Math.PI * (t * s.rotation2Freq + (s.rotation2Phase ?? 0) / 360)) : 0;
+  const rot = ((s.rotation * Math.PI) / 180) * Math.sin(2 * Math.PI * rc) + rot2;
   // the block turns about `pivot` % of its width (the layer itself turns about its left edge, so
   // shift it by the difference): rotation about c = rotation about the edge + (c - R c)
   const cx = ((s.pivot ?? 0) / 100) * blockW * grow;
