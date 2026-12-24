@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   VIBEY_NAT_SLIDE_PX,
   VIBEY_NAT_SLIDE_SEC,
+  VIBEY_NAT_GLIDE_MAX,
   VIBEY_V1_DEFAULTS,
   VIBEY_V1_FONT_LOADS,
   VIBEY_SWAP_EACH_WORD,
@@ -35,7 +36,8 @@ test('the two new effects are in the director with labels, weights and the 3rd-v
   assert.ok(vibeyFit('natlus', 5, 0.4, 1) > 1);
   assert.ok(vibeyFit('camera', 5, 0.5, 1) > 1);
   assert.ok(vibeyFit('camera', 5, 0.1, 1) < vibeyFit('camera', 5, 0.5, 1), 'the camera needs time per word');
-  assert.ok(VIBEY_SWAP_EACH_WORD.has('natlus'), 'random words swap colours on each word like the reference part');
+  // v3: random words flip once per line like natlusmd v1 (per word only with Invert by: word)
+  assert.ok(!VIBEY_SWAP_EACH_WORD.has('natlus'));
   assert.ok(!VIBEY_SWAP_EACH_WORD.has('camera'));
   assert.ok(VIBEY_V1_FONT_LOADS.some((f) => f.includes('Liberation Sans Narrow')), 'the Arial Narrow fallback is loaded before drawing');
 });
@@ -48,7 +50,7 @@ test('saves from before keep their mix (new effects off); new / partial saves ge
   assert.equal(S({ wBig: 10 }).wCamera, 50);
   assert.equal(S({ v: 2 }).wCamera, 50);
   assert.deepEqual(migrateVibeyV1({}), {});
-  assert.equal(S({ v: 1 }).v, 2);
+  assert.equal(S({ v: 1 }).v, 3);
 });
 
 test('pinned lines get the effects; camera zooms in after another effect and out before one', () => {
@@ -57,8 +59,10 @@ test('pinned lines get the effects; camera zooms in after another effect and out
   assert.deepEqual(p.segs.map((g) => g.effect), ['natlus', 'camera', 'natlus']);
   assert.equal(p.segs[1].camIn, true);
   assert.equal(p.segs[1].camOut, true);
-  // random words swap the colours on every word
-  for (const w of p.segs[0].words) assert.ok(p.steps.includes(w.start));
+  // random words flip the colours once for the line (natlusmd v1); every word with Invert by: word
+  assert.ok(p.steps.includes(p.segs[0].start) && !p.steps.includes(p.segs[0].words[1].start));
+  const pw = buildVibeyPlan(LYRICS, S({ v: 2, intro: false, natInvertBy: 'word', pins: [{ i: 0, t: '', fx: 'natlus' }] }), 25);
+  for (const w of pw.segs[0].words) assert.ok(pw.steps.includes(w.start));
   // two camera lines in a row: no zoom out / in between them
   const c2 = buildVibeyPlan(LYRICS, S({ v: 2, intro: false, pins: [{ i: 1, t: '', fx: 'camera' }, { i: 2, t: '', fx: 'camera' }] }), 25);
   assert.equal(c2.segs[1].camOut, false);
@@ -81,9 +85,11 @@ test('random words: each word slides in from a side and settles; the cluster gli
     assert.ok(v <= prev + 1e-9);
     prev = v;
   }
-  // the glide is shared by the whole line (one direction) and slow (~11 px/s)
-  const g = vibeyNatGlide(11, 2, 1, 100);
-  assert.ok(Math.abs(Math.hypot(g.dx, g.dy) - 11) < 1e-6);
+  // the glide is shared by the whole line (one direction), slow (~11 px/s at first) and bounded
+  const g = vibeyNatGlide(11, 2, 0.1, 100);
+  assert.ok(Math.abs(Math.hypot(g.dx, g.dy) - 1.1) < 0.01);
+  const far = vibeyNatGlide(11, 2, 60, 100);
+  assert.ok(Math.hypot(far.dx, far.dy) <= VIBEY_NAT_GLIDE_MAX + 1e-9);
   assert.deepEqual(vibeyNatGlide(11, 2, 1, 0), { dx: 0, dy: 0 });
 });
 
