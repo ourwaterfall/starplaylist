@@ -3,9 +3,22 @@
  * Web Worker with transformers.js: no key, no quota, nothing leaves the device. The model (about
  * 80 MB) downloads once and the browser keeps it cached.
  */
-import { pipeline, env } from '@huggingface/transformers';
-
-env.allowLocalModels = false;
+// Loaded from the jsDelivr CDN at run time instead of npm: the npm package drags in onnxruntime-node
+// (~380 MB with its native binaries), which pushed the AI Studio production build past its 250 MB
+// publishing limit. The browser only ever needed the web build, and it caches the file after first use.
+const TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
+type TransformersLib = { pipeline: (...args: any[]) => Promise<any>; env: { allowLocalModels: boolean } };
+let libPromise: Promise<TransformersLib> | null = null;
+function lib(): Promise<TransformersLib> {
+  if (!libPromise) {
+    libPromise = (import(/* @vite-ignore */ TRANSFORMERS_URL) as Promise<TransformersLib>).then((m) => {
+      m.env.allowLocalModels = false;
+      return m;
+    });
+    libPromise.catch(() => { libPromise = null; });
+  }
+  return libPromise;
+}
 
 type Msg = { id: number; audio: Float32Array; language?: string; model?: string };
 
@@ -17,6 +30,7 @@ async function load(model: string, post: (m: unknown) => void) {
   const hasGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
   let lastPct = -1;
   let lastProgressAt = 0;
+  const { pipeline } = await lib();
   const make = (device: 'webgpu' | 'wasm') =>
     pipeline('automatic-speech-recognition', model, {
       device,
