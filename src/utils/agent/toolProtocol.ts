@@ -1,8 +1,7 @@
 /**
- * The AI tab agent's tool protocol (2026-12-24, the user: "a powerful and completely free AI agent
- * and chat that can do anything"). One protocol for every free cloud model the tab uses (Gemini,
- * Pollinations, AI Horde community models): small models are bad at native function calling, and
- * one shared JSON protocol keeps a single tool layer, so the agent speaks:
+ * The on-device agent's tool protocol (2026-12-24, the user: "a powerful and completely free AI
+ * agent and chat that can do anything"). Small local models (0.5 to 4 B parameters) are bad at
+ * native function calling, so the agent speaks a tiny JSON protocol instead:
  *
  *   {"tool": "set_settings", "args": {"changes": {"fontSize": 72}}}   call one tool
  *   {"final": "Done! I made the text bigger."}                         answer the user
@@ -42,14 +41,14 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
   { name: 'set_settings', description: 'change settings of the current style (e.g. fontSize, activeColor, glowIntensity)', args: { changes: 'object of setting name -> new value' }, needsConfirm: true },
   { name: 'switch_style', description: 'switch the video style', args: { style: 'style name or id' }, needsConfirm: true },
   { name: 'upload_audio', description: 'let the user pick a song/audio file to import', args: {}, needsConfirm: true },
-  { name: 'transcribe', description: 'listen to the song (Gemini) and return the heard words', args: {}, needsConfirm: false },
-  { name: 'improve_lyrics', description: 'fix misheard words and add missing words using what Gemini hears', args: { 'instructions?': 'extra notes from the user' }, needsConfirm: true },
+  { name: 'transcribe', description: 'listen to the song on this device (Whisper) and return the heard words', args: {}, needsConfirm: false },
+  { name: 'improve_lyrics', description: 'fix misheard words and add missing words using what Whisper hears', args: { 'instructions?': 'extra notes from the user' }, needsConfirm: true },
   { name: 'adjust_timing', description: 'fix lyric timing', args: { mode: 'shift | stretch | offset | align', 'seconds?': 'for shift (+ later, - earlier)', 'factor?': 'for stretch', 'ms?': 'for offset' }, needsConfirm: true },
   { name: 'create_captions', description: 'export captions/subtitles', args: { format: 'srt | vtt | lrc | word-vtt | enhanced-lrc' }, needsConfirm: false },
   { name: 'make_thumbnail', description: 'make a cover/thumbnail image', args: { 'title?': 'big text', 'subtitle?': 'small text', 'prompt?': 'AI background picture description' }, needsConfirm: false },
   { name: 'identify_song', description: 'find the song title and artist', args: {}, needsConfirm: false },
   { name: 'web_lookup', description: 'search free public sources', args: { source: 'lrclib | wikipedia | musicbrainz', query: 'search text' }, needsConfirm: false },
-  { name: 'list_models', description: 'show the free cloud AI models', args: { 'query?': 'filter' }, needsConfirm: false },
+  { name: 'list_models', description: 'show the free on-device AI models', args: { 'query?': 'filter' }, needsConfirm: false },
 ];
 
 export const TOOL_NAMES: ReadonlySet<string> = new Set(TOOL_SPECS.map((t) => t.name));
@@ -196,43 +195,6 @@ function fromObject(o: Record<string, unknown>, raw: string): AgentReply | null 
 }
 
 /**
- * Repairs a JSON text whose closers are wrong: appends the closing braces / brackets it is missing
- * and swaps a wrong closer for the right one (e.g. `}}]` for `}}}`). Null when a string is left
- * open or it is too far off. Seen from Pollinations' openai-fast on 2026-12-24.
- */
-export function closeJson(text: string): string | null {
-  const stack: string[] = [];
-  let out = '';
-  let inStr = false;
-  let esc = false;
-  let fixes = 0;
-  for (const ch of text) {
-    if (inStr) {
-      out += ch;
-      if (esc) esc = false;
-      else if (ch === '\\') esc = true;
-      else if (ch === '"') inStr = false;
-      continue;
-    }
-    if (ch === '"') inStr = true;
-    else if (ch === '{') stack.push('}');
-    else if (ch === '[') stack.push(']');
-    else if (ch === '}' || ch === ']') {
-      const want = stack.pop();
-      if (!want) return null;
-      if (want !== ch) {
-        if (++fixes > 2) return null;
-        out += want;
-        continue;
-      }
-    }
-    out += ch;
-  }
-  if (inStr || stack.length > 3 || (!stack.length && !fixes)) return null;
-  return out.replace(/,\s*$/, '') + stack.reverse().join('');
-}
-
-/**
  * Reads one model reply. A JSON object with a tool is a tool call; {"final": …} or plain prose is
  * the answer; a JSON-looking reply that names no known tool is invalid (the loop retries once with
  * a short correction, then shows the text as is).
@@ -259,23 +221,7 @@ export function parseAgentReply(rawText: string): AgentReply {
     if (r) return r;
   }
   if (sawJson && blocks.length && text.startsWith('{')) return { kind: 'invalid', error: 'JSON without "tool" or "final"', raw };
-  if (text.startsWith('{') && (!blocks.length || sawJson)) {
-    // a reply one or two closing braces short (seen from Pollinations' openai-fast, 2026-12-24):
-    // close it and read it, instead of spending another rate-limited call on a correction
-    const closed = closeJson(text);
-    if (closed) {
-      try {
-        const obj = looseJsonParse(closed);
-        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-          const r = fromObject(obj as Record<string, unknown>, raw);
-          if (r) return r;
-        }
-      } catch {
-        /* still unreadable */
-      }
-    }
-    return { kind: 'invalid', error: 'unfinished JSON', raw };
-  }
+  if (text.startsWith('{') && !blocks.length) return { kind: 'invalid', error: 'unfinished JSON', raw };
   // prose: drop a leading "Final answer:" label
   return { kind: 'final', text: text.replace(/^(final( answer)?|answer)\s*:\s*/i, '').trim(), raw };
 }
@@ -292,7 +238,7 @@ export interface AgentContext {
   styleNames: string[];
 }
 
-/** The system prompt: short (Pollinations allows 16k chars incl. tools; Horde workers ~4k tokens), explicit enough for small models. */
+/** The system prompt: short enough for a 4k-context phone model, explicit enough for 0.5 B ones. */
 export function buildSystemPrompt(ctx: AgentContext): string {
   const tools = TOOL_SPECS.map((t) => {
     const a = Object.entries(t.args)
@@ -301,7 +247,7 @@ export function buildSystemPrompt(ctx: AgentContext): string {
     return `- ${t.name}${a ? ` {${a}}` : ''}: ${t.description}`;
   }).join('\n');
   return [
-    'You are the AI helper inside ourstarplaylist, an app that makes lyric videos. You are free for the user (free cloud models).',
+    'You are the AI helper inside ourstarplaylist, an app that makes lyric videos. You run fully on the user\'s device and are free.',
     `Project: "${ctx.projectTitle || 'Untitled'}" by ${ctx.projectArtist || 'unknown artist'}; ${ctx.lineCount} lyric lines; ${Math.round(ctx.durationSec)} s; audio ${ctx.hasAudio ? 'loaded' : 'missing'}; style "${ctx.styleLabel}".`,
     'Tools:',
     tools,

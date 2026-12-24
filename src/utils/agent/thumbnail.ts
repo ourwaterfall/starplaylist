@@ -1,8 +1,7 @@
 /**
- * Thumbnails / cover images drawn on a canvas in the browser (2026-12-24). The background is the
- * current video frame from the live preview (when the browser lets us read it), a free cloud AI
- * picture (Gemini image model, Pollinations or AI Horde), or the style's own colours; the song
- * title and a lyric line go on top.
+ * Thumbnails / cover images made on the device (2026-12-24). The background is the current video
+ * frame from the live preview (when the browser lets us read it), an AI picture from the optional
+ * on-device image model, or the style's own colours; the song title and a lyric line go on top.
  * Layout helpers are pure (tested in thumbnail.test.ts).
  */
 import type { AspectRatio } from '../../types/studio';

@@ -1,5 +1,5 @@
 /**
- * Free, keyless web sources the AI tab agent may read (2026-12-24): LRCLIB (lyrics, synced
+ * Free, keyless web sources the on-device agent may read (2026-12-24): LRCLIB (lyrics, synced
  * lyrics, lyric-text search), Wikipedia (REST search) and MusicBrainz (recordings). All three
  * send CORS headers, so the browser asks them directly; nothing goes through a paid API.
  * The ranking helpers are pure (tested in webLookup.test.ts).
