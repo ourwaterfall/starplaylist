@@ -307,7 +307,7 @@ export function renderThunder2Frame(i: Thunder2FrameInput): void {
     ctx.restore();
     {
       // TikTok watermark: under the line, on its left edge as it builds (centred; sway / slam applied)
-      noteTikTokAnchor(ctx, { x: -tw / 2, y: base, cap: px * 0.6, screen: L.idx, start: L.start, end: L.end });
+      noteTikTokAnchor(ctx, { x: -tw / 2, y: base, cap: px * 0.6, screen: L.idx, start: L.start, end: L.end, box: { x0: -tw / 2, y0: base - px * 0.66, x1: tw / 2, y1: base + px * 0.2 } });
     }
 
     // 3) watermark by the words

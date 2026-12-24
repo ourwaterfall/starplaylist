@@ -530,6 +530,12 @@ export function renderThunder1Frame(o: Thunder1FrameOptions): void {
           start: line.start,
           end: next && Number.isFinite(next.start) ? next.start : (Number.isFinite(line.end) ? line.end : t) + ps.holdSec,
           ...(nRows > 1 ? { nextTop: thunder1RowBaseline(1, nRows, pitch, lay.textY) - em * 0.716 } : {}),
+          box: {
+            x0: lay.align === 'center' ? lay.textX - blockW / 2 : lay.textX,
+            x1: lay.align === 'center' ? lay.textX + blockW / 2 : lay.textX + blockW,
+            y0: thunder1RowBaseline(0, nRows, pitch, lay.textY) - em * 0.76,
+            y1: thunder1RowBaseline(nRows - 1, nRows, pitch, lay.textY) + em * 0.22,
+          },
         });
       }
       for (const w of L.words) {

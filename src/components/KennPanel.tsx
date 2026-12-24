@@ -9,6 +9,7 @@ import { KENN_PALETTES, kennSettings, type KennFlipMode, type KennGiantMode, typ
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 interface Props {
   style: LyricStyleConfig;
@@ -204,6 +205,7 @@ export const KennPanel: React.FC<Props> = ({ style, onUpdateStyle, onUploadFont,
       </PSection>
 
       <PSection group="watermark" testId="kenn-watermark">
+        <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="kenn watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <PSeg<KennWatermarkMode>
           label="Watermark shows"
