@@ -11,7 +11,8 @@ import type { Riri3Settings } from '../utils/riri3Style';
 import type { Thunder1Settings } from '../utils/thunder1Style';
 import type { VibeyV1Settings } from '../utils/vibeyV1Style';
 import type { RincvzV1Settings } from '../utils/rincvzV1Style';
-export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
+export type { AccentThemeId as ThemeId } from '../theme/accentThemes';
+import type { AccentThemeId as ThemeId, ThemeGroup } from '../theme/accentThemes';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
 
@@ -688,6 +689,9 @@ export interface ThemeMeta {
   description: string;
   isDark: boolean;
   swatches: [string, string, string];
+  group: ThemeGroup;
+  /** second hue of a two-colour theme (Aurora, Sunset...) */
+  second?: string;
 }
 
 export interface BackdropPreset {

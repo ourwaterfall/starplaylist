@@ -42,6 +42,7 @@ import type {
   UserPreferences,
 } from './types/studio';
 import { DEFAULT_PREFERENCES, THEMES, createDemoProject } from './data/presets';
+import { applyThemeVars, normalizeThemeId } from './theme/accentThemes';
 import {
   clamp,
   cleanStyleForCloudMap,
@@ -159,6 +160,7 @@ import { describeIdentity, isDefaultArtist, isDefaultTitle, mergeOfficialIntoTim
 import { classifyMediaFile, MEDIA_FILE_ACCEPT } from './utils/uploadMedia';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
+import { LivePreviewPip, type PipCorner } from './components/LivePreviewPip';
 import { IceElectricStar, IceStarButton, IceTechText } from './components/ui/IceEffects';
 import { LyricsInspector } from './components/LyricsInspector';
 import { ImportModal } from './components/ImportModal';
@@ -322,7 +324,7 @@ function loadUserLocalPrefs(uid?: string): UserPreferences {
     const raw = (uid ? localStorage.getItem(lsPrefsKey(uid)) : null) || localStorage.getItem(LEGACY_LS_PREFS_KEY);
     if (!raw) return { ...DEFAULT_PREFERENCES, ownerId: uid || 'local' };
     const parsed = JSON.parse(raw) as Partial<UserPreferences>;
-    const validTheme = THEMES.some((t) => t.id === parsed.theme) ? (parsed.theme as ThemeId) : 'obsidian';
+    const validTheme: ThemeId = normalizeThemeId(parsed.theme);
     return {
       ...DEFAULT_PREFERENCES,
       ...parsed,
@@ -830,8 +832,14 @@ export default function App() {
 
   // Apply theme attribute & .dark class ONLY when theme actually changes
   useEffect(() => {
-    const meta = THEMES.find((t) => t.id === preferences.theme) || THEMES[0];
-    document.documentElement.setAttribute('data-theme', meta.id);
+    const meta = THEMES.find((t) => t.id === normalizeThemeId(preferences.theme)) || THEMES[0];
+    // the new light cross-fades in (View Transitions where the browser has them, instant otherwise)
+    const root = document.documentElement;
+    const apply = () => applyThemeVars(root, meta.id);
+    const vt = (document as Document & { startViewTransition?: (cb: () => void) => unknown }).startViewTransition;
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (vt && !calm && root.getAttribute('data-theme') && root.getAttribute('data-theme') !== meta.id) vt.call(document, apply);
+    else apply();
     // Android Chrome paints its address bar in this colour: match the theme's canvas
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', meta.swatches[0]);
     document.documentElement.style.background = meta.swatches[0];
@@ -2446,7 +2454,7 @@ export default function App() {
   }, []);
 
   const handleCycleTheme = useCallback(() => {
-    const idx = THEMES.findIndex((t) => t.id === preferences.theme);
+    const idx = THEMES.findIndex((t) => t.id === normalizeThemeId(preferences.theme));
     const next = THEMES[(idx + 1) % THEMES.length];
     handleUpdatePreferences({ theme: next.id });
     showToast(`Theme: ${next.label}`);
@@ -4316,6 +4324,29 @@ export default function App() {
   const phoneScrollRef = useRef<HTMLDivElement | null>(null);
   const mobileStageRef = useRef<HTMLDivElement | null>(null);
   const phoneStudioOpen = !isDesktopLayout && section === 'studio' && !!activeProject;
+  // Show preview: the live video floats over the settings (phones), so effect changes show as you make them
+  const [livePreview, setLivePreview] = useState(false);
+  const [pipCorner, setPipCorner] = useState<PipCorner>(() => {
+    try {
+      const v = localStorage.getItem('cadence.ui.pipCorner');
+      return v === 'tl' || v === 'tr' || v === 'bl' || v === 'br' ? v : 'br';
+    } catch {
+      return 'br';
+    }
+  });
+  const pipOn = livePreview && phoneStudioOpen;
+  const handlePipCorner = useCallback((c: PipCorner) => {
+    setPipCorner(c);
+    try {
+      localStorage.setItem('cadence.ui.pipCorner', c);
+    } catch {
+      /* private mode */
+    }
+  }, []);
+  const previewToggle = useMemo(
+    () => (isDesktopLayout ? undefined : { on: livePreview, onToggle: () => setLivePreview((v) => !v) }),
+    [isDesktopLayout, livePreview]
+  );
   useEffect(() => {
     const stage = mobileStageRef.current;
     const scroller = phoneScrollRef.current;
@@ -4350,7 +4381,7 @@ export default function App() {
     },
     [isDesktopLayout]
   );
-  const currentThemeMeta = THEMES.find((t) => t.id === preferences.theme) || THEMES[0];
+  const currentThemeMeta = THEMES.find((t) => t.id === normalizeThemeId(preferences.theme)) || THEMES[0];
 
   // Studio pieces shared by the desktop (side-by-side) and phone (stacked) layouts.
   const renderInspector = (className = '') =>
@@ -4358,6 +4389,7 @@ export default function App() {
       <LyricsInspector
         activeTab={inspectorTab}
         onTabChange={handleInspectorTabChange}
+        previewToggle={previewToggle}
         project={activeProject}
         activeLineId={activeLineId}
         getCurrentTime={getCurrentTime}
@@ -4947,8 +4979,13 @@ export default function App() {
             </>
           ) : (
             /* Phone layout: preview + transport + scrubber on top, inspector below; the page scrolls. */
-            <div ref={phoneScrollRef} className="phone-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scroll">
-              <div ref={mobileStageRef} className="mobile-stage stage-bg z-20 border-b border-[var(--border-subtle)] shadow-[0_12px_24px_-20px_rgba(0,0,0,0.9)]">
+            <div ref={phoneScrollRef} className={`phone-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scroll ${pipOn ? 'has-pip' : ''}`}>
+              <div
+                ref={mobileStageRef}
+                data-corner={pipOn ? pipCorner : undefined}
+                data-testid="mobile-stage"
+                className={`mobile-stage stage-bg z-20 border-b border-[var(--border-subtle)] shadow-[0_12px_24px_-20px_rgba(0,0,0,0.9)] ${pipOn ? 'is-pip' : ''}`}
+              >
                 <PreviewCanvas
                   compact
                   project={activeProject}
@@ -4961,6 +4998,20 @@ export default function App() {
                 />
                 {renderTransport()}
                 {renderTimeline()}
+                {pipOn && (
+                  <LivePreviewPip
+                    stageRef={mobileStageRef}
+                    isPlaying={isPlaying}
+                    onTogglePlay={() => void handleTogglePlay()}
+                    onClose={() => setLivePreview(false)}
+                    corner={pipCorner}
+                    onCorner={handlePipCorner}
+                    getProgress={() => {
+                      const d = activeProject.durationSec || audioElRef.current?.duration || 0;
+                      return d > 0 ? currentTimeRef.current / d : 0;
+                    }}
+                  />
+                )}
               </div>
               {renderInspector('border-r-0 min-h-[60dvh]')}
             </div>

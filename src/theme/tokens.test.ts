@@ -31,8 +31,9 @@ test('default theme is Black Ice: true black and light blue, id unchanged for sa
   assert.equal(t.id, 'obsidian');
   assert.equal(t.label, 'Black Ice');
   assert.deepEqual(t.swatches, [surfaces.canvas, surfaces.surface, ice.sky]);
-  // theme ids still the four the Firestore rules accept
-  assert.deepEqual(THEMES.map((x) => x.id).sort(), ['amber', 'midnight', 'obsidian', 'paper']);
+  // only Black Ice's black glass is left: every theme is dark, lit in its own colour
+  assert.ok(THEMES.length >= 30);
+  assert.ok(THEMES.every((x) => x.isDark && x.swatches[0] === '#000000'));
 });
 
 function lum(hex: string): number {

@@ -252,6 +252,8 @@ const PhotoThumb: React.FC<{ photo?: PreparedPhoto }> = ({ photo }) => {
 interface LyricsInspectorProps {
   activeTab: LeftInspectorTab;
   onTabChange: (tab: LeftInspectorTab) => void;
+  /** phones: the Show preview toggle in the tab bar */
+  previewToggle?: { on: boolean; onToggle: () => void };
   project: LyricProject;
   activeLineId: string | null;
   getCurrentTime: () => number;
@@ -346,6 +348,7 @@ interface LyricsInspectorProps {
 export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   activeTab: rawActiveTab,
   onTabChange,
+  previewToggle,
   project,
   activeLineId,
   getCurrentTime,
@@ -944,7 +947,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
       className={`w-full lg:w-[368px] xl:w-[396px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col min-h-0 ${className}`}
     >
       {/* Tab bar (lays itself out even without the design-system CSS) */}
-      <InspectorTabBar activeTab={activeTab} onTabChange={onTabChange} />
+      <InspectorTabBar activeTab={activeTab} onTabChange={onTabChange} preview={previewToggle} />
 
       {/* Scrollable panel body */}
       <div className="flex-1 overflow-y-auto studio-scroll min-h-0">
