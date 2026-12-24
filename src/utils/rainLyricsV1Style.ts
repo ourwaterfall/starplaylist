@@ -1138,7 +1138,7 @@ export function rainWmSpot(place: Exclude<RainWmPlace, 'gaps'>, box: RainBox, w:
   if (place === 'random') spot = rainWmRandomSpot(index, seed);
   else if (place === 'jump') spot = index % 2 === 0 ? 'below-end' : 'below-start';
   else spot = place === 'end' ? 'below-end' : place === 'start' ? 'below-start' : 'below-centre';
-  const gap = 0.9 * h;
+  const gap = 1.1 * h;
   const margin = Math.max(4, 0.03 * Math.min(W, H));
   const xOf = (sp: RainSpot) => (sp.endsWith('end') ? box.x1 - w / 2 : sp.endsWith('start') ? box.x0 + w / 2 : (box.x0 + box.x1) / 2);
   const yOf = (sp: RainSpot) => (sp.startsWith('below') ? box.y1 + gap + h / 2 : box.y0 - gap - h / 2);

@@ -264,7 +264,9 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
 /** "@handle" to draw: the typed name, else the video's watermark text, else the creator handle. */
 export function tiktokWmHandle(s: Pick<TikTokWmSettings, 'username'>, style: Pick<LyricStyleConfig, 'animationStyle' | 'watermarkCreator' | 'watermarkText'> | null | undefined): string {
   const typed = s.username.trim();
-  const raw = typed || resolveWatermarkText(style?.watermarkText, style ?? null);
+  // rain lyrics v1 keeps its handle in its own settings (shared by its Watermark v1 / v2 / v3)
+  const own = style?.animationStyle === 'rain-lyrics-v1' ? String(((style as { rainLyricsV1?: { wmText?: unknown } }).rainLyricsV1?.wmText as string) ?? '').trim() : '';
+  const raw = typed || own || resolveWatermarkText(style?.watermarkText, style ?? null);
   const t = raw.trim().replace(/^@+/, '');
   return t ? `@${t}` : '@username';
 }

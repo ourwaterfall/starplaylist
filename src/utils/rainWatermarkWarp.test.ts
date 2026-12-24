@@ -103,3 +103,10 @@ test('rain lyrics v1 Effects: the app Fractal warp (with Text only / Whole video
     assert.ok(effectsFor(id).some((e) => e.id === 'warp' && e.parts[0].path === 'fractalWarpEnabled'), id);
   }
 });
+
+test('rain lyrics v1 Watermark v3 shows the rain handle', async () => {
+  const { tiktokWmHandle } = await import('./tiktokWatermark');
+  const st = { animationStyle: 'rain-lyrics-v1', rainLyricsV1: { wmMode: 'v3', wmText: '@starplaylist' } } as unknown as LyricStyleConfig;
+  assert.equal(tiktokWmHandle({ username: '' }, st), '@starplaylist');
+  assert.equal(tiktokWmHandle({ username: 'typed' }, st), '@typed');
+});

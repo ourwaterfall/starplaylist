@@ -341,12 +341,12 @@ function drawRainWatermark(c: Ctx, seg: RainSeg | null, fg: FgInfo | null, t: nu
     return;
   }
   // v1: measure once for the spot, then draw in the colour of what is under it
-  const m0 = wmSprite(txt, H, s, fg.ink, 0.03);
+  const m0 = wmSprite(txt, H, s, fg.ink, 0.036);
   if (!m0) return;
   const place = s.wmPlace === 'gaps' ? 'jump' : s.wmPlace;
   const p = rainWmSpot(place, fg.box, m0.w, m0.h, W, H, seg.index, s.seed);
   const ink = fg.inkAt(p.x, p.y);
-  const m = ink === fg.ink ? m0 : wmSprite(txt, H, s, ink, 0.03);
+  const m = ink === fg.ink ? m0 : wmSprite(txt, H, s, ink, 0.036);
   if (!m) return;
   c.save();
   c.globalAlpha = a * 0.9;
@@ -384,7 +384,7 @@ function reportStamp(plan: RainPlan, si: number, seg: RainSeg | null, fg: FgInfo
     return;
   }
   if (!seg || !fg || si < 0 || !rainWmOnLine(seg.index, s.wmEvery)) return;
-  const h = 0.03 * H * (s.wmSize / 100) * 0.72;
+  const h = 0.036 * H * (s.wmSize / 100) * 0.72;
   const p = rainWmSpot(s.wmPlace, fg.box, h * 7, h, W, H, seg.index, s.seed);
   noteTikTokAnchor(null, {
     x: fg.box.x0,
