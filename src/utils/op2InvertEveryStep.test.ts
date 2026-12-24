@@ -58,7 +58,7 @@ const style = (o: Record<string, unknown> = {}) =>
 const allSteps = (plan: Op2Plan) => plan.lines.flatMap((l) => l.steps.map((x) => x.t));
 
 test('v15: Smart is the default Auto invert (every step while sung + beats in gaps); Per screen stays selectable', () => {
-  assert.equal(OP2_VERSION, 17);
+  assert.equal(OP2_VERSION, 18);
   assert.equal(OP2_DEFAULTS.invertMode, 'smart');
   assert.equal(OP2_DEFAULTS.flipOnWords, true);
   assert.equal(OP2_DEFAULTS.mirrorOnSteps, true);
