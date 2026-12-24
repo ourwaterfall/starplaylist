@@ -39,6 +39,7 @@ import {
   type Riri3Settings,
 } from './riri3Style';
 import { withResolvedWatermark } from './watermarkCreator';
+import { noteTikTokAnchor, tiktokWmSettings } from './tiktokWatermark';
 
 export interface Riri3FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -382,6 +383,25 @@ export function renderRiri3Frame(o: Riri3FrameInput): void {
     // word finisher ("typing"): rows are laid out with the finished words, only the drawn text changes
     const texts = drawnTexts(lay, p, count, t, style, typingFinisherFor(style));
     const g = riri3GlitchAt(plan, s, idx, t);
+    // TikTok watermark: under the first row, on the block's left edge (the first row's full width)
+    {
+      const pitch = (px * s.lineGap) / 100;
+      const capH = px * 0.688;
+      const vis = riri3Place(lay.widths, lay.rows, Math.max(1, count), lay.space, pitch, capH, cx, cy);
+      const full = riri3Place(lay.widths, lay.rows, lay.widths.length, lay.space, pitch, capH, cx, cy);
+      if (vis.length && full.length) {
+        const second = lay.rows.indexOf(1);
+        noteTikTokAnchor(ctx, {
+          x: full[0].x,
+          y: vis[0].y,
+          cap: capH,
+          screen: p.index,
+          start: p.start,
+          end: p.until,
+          ...(second >= 0 && second < count ? { nextTop: vis[0].y + pitch - capH } : {}),
+        });
+      }
+    }
     // entry frame 0: the new text already has the next background's colour (the cut lands a frame later)
     let color = textCol;
     if (g.active && p.glitchIn && t < p.start + 1 / RIRI3_FPS) {
@@ -403,7 +423,8 @@ export function renderRiri3Frame(o: Riri3FrameInput): void {
         drawWords(ctx, lay, count - 1, s, px, cx, cy, color, col.textOnLight, texts);
       }
       lastBaseline = drawWords(ctx, lay, count, s, px, cx, cy, color, col.textOnLight, texts);
-      if (riri3WatermarkOn(p, s, t)) {
+      // the style's own plain handle is the same element as the TikTok stamp: only one of them shows
+      if (!tiktokWmSettings(style).enabled && riri3WatermarkOn(p, s, t)) {
         const wpx = Math.max(5, 0.036 * Math.min(W, H) * (s.wmSize / 100));
         ctx.font = `400 ${wpx}px ${fontStack(s)}`;
         ctx.textAlign = 'center';

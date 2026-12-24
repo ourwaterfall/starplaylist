@@ -5,7 +5,7 @@
  * export match.
  */
 import type { RaindropSettings } from '../../types/studio';
-import { applyRaindrops, keepsLyricsSharp, rainFrame } from '../raindrops';
+import { applyRaindrops, lyricProtection, rainFrame, waterLook } from '../raindrops';
 import { renderRaindropsGl } from '../raindropsGl';
 import { scratchCanvas, type ScratchCanvas, type ScratchCtx } from '../scratchCanvas';
 import { InstanceList, RainTimeline, SimCache, hash01, stepAt, virtualSize, STEP_HZ } from './rainCore';
@@ -250,9 +250,13 @@ export function applyRain(ctx: Ctx2D, width: number, height: number, timeSec: nu
   const H = Math.round(height);
   const full = (ctx as { canvas?: unknown }).canvas as AnyCanvas | undefined;
   const sameSize = Boolean(full && full.width === W && full.height === H);
-  const protect = keepsLyricsSharp(s) && sameSize;
   const gl = !forceNoGl && sameSize && isRainGlAvailable();
   const version = s.version !== 'v1' && !gl ? 'v1' : s.version;
+  // lyrics: by default part of the picture the drops bend; 'Keep lyrics out of the rain' keeps them
+  // untouched; misted glass (v2 / v3) keeps them sharp between the drops. v1 on misted glass rains
+  // over them as it always did.
+  const mode = lyricProtection(s);
+  const protect = sameSize && (mode === 'full' || (mode === 'outside' && version !== 'v1'));
 
   if (version === 'v1' && !protect) {
     const r = applyRaindrops(ctx, W, H, timeSec, s);
@@ -280,7 +284,17 @@ export function applyRain(ctx: Ctx2D, width: number, height: number, timeSec: nu
   }
 
   const [vw, vh] = virtualSize(W, H);
-  const fi: FrameInputs = { full: full as AnyCanvas, bg, width: W, height: H, vw, vh, workScale: workScaleFor(s, W, H, vw) };
+  const fi: FrameInputs = {
+    full: full as AnyCanvas,
+    bg,
+    width: W,
+    height: H,
+    vw,
+    vh,
+    workScale: workScaleFor(s, W, H, vw),
+    protect: mode === 'outside' ? 'outside' : 'full',
+    water: waterLook(s),
+  };
   let out: AnyCanvas | null = null;
   if (version === 'v2') {
     const t0 = now();
@@ -290,8 +304,8 @@ export function applyRain(ctx: Ctx2D, width: number, height: number, timeSec: nu
     rainStats.droplets = info.droplets;
     const t1 = now();
     out = renderV2Gl(fi, {
-      blurSteps: (s.v2Blur / 100) * 5,
-      fgSteps: Math.min(1, (s.v2Blur / 100) * 5 * 0.4),
+      blurSteps: fi.water.clear ? 0 : (s.v2Blur / 100) * 5,
+      fgSteps: fi.water.clear ? 0 : Math.min(1, (s.v2Blur / 100) * 5 * 0.4),
       refraction: s.v2Refraction / 100,
       mood: s.v2Mood / 100,
       rref: info.rref,
@@ -307,10 +321,10 @@ export function applyRain(ctx: Ctx2D, width: number, height: number, timeSec: nu
     const t1 = now();
     const r = s.v3Refraction / 100;
     out = renderV3Gl(fi, {
-      blurSteps: (s.v3Blur / 100) * 5,
+      blurSteps: fi.water.clear ? 0 : (s.v3Blur / 100) * 5,
       refractBase: 0.4 * r,
       refractScale: 0.6 * r,
-      mistAmount: s.v3Mist / 100,
+      mistAmount: fi.water.clear ? 0 : s.v3Mist / 100,
       raindrops: instA,
       droplets: instB,
       mist: mistBuf.data,

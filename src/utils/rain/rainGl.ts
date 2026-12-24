@@ -23,6 +23,14 @@ type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
  * pixel is put back, so rain never blurs, bends or covers the text.
  */
 const PROTECT_GLSL = `
+// ---- water look (every version; raindrops.ts waterLook) ----
+uniform int u_clear;          // 1 = clear glass: outside the drops the frame is untouched
+uniform float u_mag, u_rimD, u_hi, u_shadow, u_flat;
+// how much a drop shows: u_flat over a flat colour (nothing to bend), 1 where it bends detail
+float lensVis(vec3 bent, vec3 direct) {
+  vec3 d = abs(bent - direct);
+  return mix(u_flat, 1.0, smoothstep(0.025, 0.16, max(d.r, max(d.g, d.b))));
+}
 float diffAt(vec2 uv) {
   vec3 d = abs(texture(u_full, uv).rgb - texture(u_bg, uv).rgb);
   return max(d.r, max(d.g, d.b));
@@ -90,11 +98,17 @@ void main() {
   vec2 uv = vec2(p.x / u_out.x, 1.0 - p.y / u_out.y);
   vec4 w = texture(u_water, uv);
   float alpha = smoothstep(0.42, 0.62, w.g);
+  // the finished frame (lyrics, watermark, video) straight behind this pixel
+  vec3 direct = texture(u_full, uv).rgb;
 
-  // background: blurred, a touch of rainy grade, a soft shadow under each drop's lower rim
-  vec3 bg = grade(mix(texture(u_blurA, uv).rgb, texture(u_blurB, uv).rgb, u_blurT), 0.06 * u_mood);
-  float below = texture(u_water, uv + vec2(0.0, 4.0 / u_virt.y)).g;
-  bg *= 1.0 - 0.22 * smoothstep(0.3, 0.8, below) * (1.0 - alpha);
+  // background: clear glass = the frame as it is; misted = blurred with a touch of rainy grade.
+  // A soft shadow falls just under each drop's lower rim (on clear glass only where it lands on detail).
+  vec3 bg = u_clear == 1 ? direct : grade(mix(texture(u_blurA, uv).rgb, texture(u_blurB, uv).rgb, u_blurT), 0.06 * u_mood);
+  float below = texture(u_water, uv + vec2(-1.5 / u_virt.x, 5.0 / u_virt.y)).g;
+  if (below > 0.01) {
+    float sv = u_clear == 1 ? lensVis(texture(u_full, uv - vec2(0.0, 6.0 / u_out.y)).rgb, direct) : 1.0;
+    bg *= 1.0 - (u_clear == 1 ? 0.34 * u_shadow : 0.22) * smoothstep(0.3, 0.8, below) * (1.0 - alpha) * sv;
+  }
 
   vec3 col = bg;
   if (alpha > 0.001) {
@@ -107,20 +121,25 @@ void main() {
     vec3 n = normalize(vec3(-g, 1.0));
     // a drop is a tiny wide-angle lens: it shows the scene behind it upside down
     float depth = w.b;
-    vec2 off = -n.xy * (110.0 + 300.0 * depth) * u_refr / u_virt;
+    vec2 off = -n.xy * (110.0 + 300.0 * depth) * u_refr * u_mag / u_virt;
     // mirrored at the frame edges (clamping would smear the edge row into stripes)
     vec2 ruv = 1.0 - abs(1.0 - abs(uv + off));
-    vec3 fg = grade(mix(texture(u_fgA, ruv).rgb, texture(u_fgB, ruv).rgb, u_fgT), 0.16);
-    // darker lower rim, bright glint up-left, faint upper-left rim light
+    // the lens samples the FINISHED frame (lyrics and watermark included), sharp like a real drop
+    vec3 fg = texture(u_full, ruv).rgb;
+    if (u_clear == 0) fg = grade(mix(fg, mix(texture(u_fgA, ruv).rgb, texture(u_fgB, ruv).rgb, u_fgT), 0.35), 0.16);
+    float vis = lensVis(fg, u_clear == 1 ? direct : bg);
+    // darker rim (most at the bottom), faint upper-left rim light, bright glint up-left
     float edge = 1.0 - n.z;
-    fg *= 1.0 - 0.55 * edge * smoothstep(-0.1, 0.8, -n.y);
-    fg += 0.22 * edge * smoothstep(0.2, 0.9, dot(n.xy, normalize(vec2(-0.6, 0.8))));
+    fg *= 1.0 - u_rimD * vis * edge * (0.3 + 0.95 * smoothstep(-0.1, 0.8, -n.y));
+    fg += 0.22 * vis * edge * smoothstep(0.2, 0.9, dot(n.xy, normalize(vec2(-0.6, 0.8))));
     vec3 L = normalize(vec3(-0.45, 0.6, 1.0));
     vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-    fg += vec3(0.75) * pow(max(dot(n, H), 0.0), 90.0);
+    fg += vec3(1.25 * u_hi) * pow(max(dot(n, H), 0.0), 90.0) * mix(vis, 1.0, 0.25 * u_flat);
     col = mix(bg, fg, alpha);
   }
-  col = mix(col, texture(u_full, uv).rgb, protectMask(uv));
+  float pm = protectMask(uv);
+  if (u_protect == 2) pm *= 1.0 - alpha; // misted glass: lyrics sharp between the drops, bent inside them
+  col = mix(col, texture(u_full, uv).rgb, pm);
   o = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`;
 
@@ -517,6 +536,33 @@ export interface FrameInputs {
   vh: number;
   /** Work (drop texture / blur) size as a fraction of the virtual frame. */
   workScale: number;
+  /** Lyric protection when `bg` is given: 'full' = kept out of the rain, 'outside' = only between the drops. */
+  protect?: 'full' | 'outside';
+  /** Water look (raindrops.ts waterLook). */
+  water: WaterUniforms;
+}
+
+export interface WaterUniforms {
+  clear: boolean;
+  magnify: number;
+  rimDark: number;
+  highlight: number;
+  shadow: number;
+  flat: number;
+}
+
+function setWater(gl: WebGL2RenderingContext, p: Prog, w: WaterUniforms): void {
+  gl.uniform1i(uloc(gl, p, 'u_clear'), w.clear ? 1 : 0);
+  gl.uniform1f(uloc(gl, p, 'u_mag'), w.magnify);
+  gl.uniform1f(uloc(gl, p, 'u_rimD'), w.rimDark);
+  gl.uniform1f(uloc(gl, p, 'u_hi'), w.highlight);
+  gl.uniform1f(uloc(gl, p, 'u_shadow'), w.shadow);
+  gl.uniform1f(uloc(gl, p, 'u_flat'), w.flat);
+}
+
+function protectCode(f: FrameInputs): number {
+  if (!f.bg) return 0;
+  return f.protect === 'outside' ? 2 : 1;
 }
 
 type Slot = { tex: WebGLTexture; w: number; h: number };
@@ -557,7 +603,8 @@ export function renderV3Gl(f: FrameInputs, p: V3Params): AnyCanvas | null {
     const gl = s.gl;
     const { ww, wh, protect, bg } = startFrame(s, f);
     const ws = ww / f.vw;
-    const levels = buildPyramid(s, bg, ww, wh, levelsFor(ws, p.blurSteps + 1));
+    // clear glass needs no blur at all
+    const levels = f.water.clear ? [] : buildPyramid(s, bg, ww, wh, levelsFor(ws, p.blurSteps + 1));
     const made = chainMade;
     made.clear();
     const [bA, bB, bT] = blurPick(s, bg, levels, ws, p.blurSteps, made);
@@ -612,7 +659,8 @@ export function renderV3Gl(f: FrameInputs, p: V3Params): AnyCanvas | null {
     bindTex(gl, cp, 'u_bg', 8, bg.tex);
     gl.uniform1f(uloc(gl, cp, 'u_blurT'), bT);
     gl.uniform1f(uloc(gl, cp, 'u_mistT'), mT);
-    gl.uniform1i(uloc(gl, cp, 'u_protect'), protect ? 1 : 0);
+    gl.uniform1i(uloc(gl, cp, 'u_protect'), protect ? protectCode(f) : 0);
+    setWater(gl, cp, f.water);
     // raindrop-fx defaults (src/index.ts)
     gl.uniform2f(uloc(gl, cp, 'uSmoothRaindrop'), 0.96, 0.99);
     gl.uniform2f(uloc(gl, cp, 'uRefractParams'), p.refractBase, p.refractScale);
@@ -649,7 +697,7 @@ export function renderV2Gl(f: FrameInputs, p: V2Params): AnyCanvas | null {
     const gl = s.gl;
     const { ww, wh, protect, bg } = startFrame(s, f);
     const ws = ww / f.vw;
-    const levels = buildPyramid(s, bg, ww, wh, levelsFor(ws, Math.max(p.blurSteps, p.fgSteps)));
+    const levels = f.water.clear ? [] : buildPyramid(s, bg, ww, wh, levelsFor(ws, Math.max(p.blurSteps, p.fgSteps)));
     const made = chainMade;
     made.clear();
     const [bA, bB, bT] = blurPick(s, bg, levels, ws, p.blurSteps, made);
@@ -686,7 +734,8 @@ export function renderV2Gl(f: FrameInputs, p: V2Params): AnyCanvas | null {
     bindTex(gl, cp, 'u_bg', 6, bg.tex);
     gl.uniform1f(uloc(gl, cp, 'u_blurT'), bT);
     gl.uniform1f(uloc(gl, cp, 'u_fgT'), fT);
-    gl.uniform1i(uloc(gl, cp, 'u_protect'), protect ? 1 : 0);
+    gl.uniform1i(uloc(gl, cp, 'u_protect'), protect ? protectCode(f) : 0);
+    setWater(gl, cp, f.water);
     gl.uniform1f(uloc(gl, cp, 'u_rref'), p.rref);
     gl.uniform1f(uloc(gl, cp, 'u_refr'), p.refraction);
     gl.uniform1f(uloc(gl, cp, 'u_mood'), p.mood);

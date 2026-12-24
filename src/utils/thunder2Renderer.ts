@@ -39,6 +39,7 @@ import {
   type Thunder2Settings,
 } from './thunder2Style';
 import { withResolvedWatermark } from './watermarkCreator';
+import { noteTikTokAnchor } from './tiktokWatermark';
 
 export interface Thunder2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -304,6 +305,10 @@ export function renderThunder2Frame(i: Thunder2FrameInput): void {
     ctx.scale(wx, 1);
     ctx.fillText(text, 0, base);
     ctx.restore();
+    {
+      // TikTok watermark: under the line, on its left edge as it builds (centred; sway / slam applied)
+      noteTikTokAnchor(ctx, { x: -tw / 2, y: base, cap: px * 0.6, screen: L.idx, start: L.start, end: L.end });
+    }
 
     // 3) watermark by the words
     const onDark = bg.kind === 'dark';

@@ -38,6 +38,8 @@ import {
   type EvxSettings,
 } from './evxStyle';
 import { withResolvedWatermark } from './watermarkCreator';
+import { noteTikTokAnchor } from './tiktokWatermark';
+import type { EvxBox } from './evxStyle';
 
 export interface EvxFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -205,6 +207,22 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
     const [qx, qy] = evxProject(tilt, focal, px, py);
     return [W / 2 + qx, H / 2 + qy];
   };
+  if (!all) {
+    // TikTok watermark: under the top word row, on the block's left edge (visible words, projected)
+    let left = Infinity;
+    let top: EvxBox | null = null;
+    for (const b of lay.boxes) {
+      const w = b.word >= 0 ? p.words[b.word] : null;
+      if (!w || w.start > t) continue;
+      left = Math.min(left, b.x);
+      if (!top || b.y - b.asc < top.y - top.asc) top = b;
+    }
+    if (top && Number.isFinite(left)) {
+      const [ax, ay] = proj(left, top.y);
+      const [, ty] = proj(left, top.y - top.px * 0.716);
+      noteTikTokAnchor(null, { x: ax, y: ay, cap: Math.max(1, ay - ty), screen: p.line, start: p.start, end: p.end ?? Number.POSITIVE_INFINITY });
+    }
+  }
   c.imageSmoothingEnabled = true;
   (c as CanvasRenderingContext2D).imageSmoothingQuality = 'high';
   const bb: Bounds = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };

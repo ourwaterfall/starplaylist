@@ -10,6 +10,11 @@
  * instanced matrices), the background / mist / drops / protected lyrics are composited in one pass
  * at the output resolution, the mist comes from a texture made from the wipe grid, and the
  * background blur can sit between two blur levels.
+ * Changed (Dec 2026, Cadence "water on glass"): the drops refract the FINISHED frame (lyrics and
+ * watermark included) instead of the blurred background; on clear glass (u_clear) the frame outside
+ * the drops is left untouched (no blur / mist); the diffuse shading, a dark rim, a specular
+ * highlight and a soft drop shadow are scaled by lensVis (a drop over a flat colour bends nothing,
+ * so it almost disappears there); the protected-lyrics mix can apply between the drops only.
  */
 
 /** Fullscreen triangle strip. */
@@ -110,26 +115,42 @@ void main() {
   droplet *= 1.0 - smoothstep(uEraserSmooth.x, uEraserSmooth.y, raindrop.a);
   float mist = texture(uMistTex, vUV).r * u_mistAmount;
 
-  // bg-mist.glsl over the blurry background
-  vec3 bg = blurry(vUV);
-  vec3 misted = mistBg(vUV) + uMistColor.rgb;
-  bg = mix(bg, misted, clamp(mist * uMistColor.a, 0.0, 1.0));
-
+  vec3 direct = texture(u_full, vUV).rgb;
   vec4 compose = vec4(raindrop.rgb + droplet.rgb - vec3(2.0) * raindrop.rgb * droplet.rgb, max(droplet.a, raindrop.a));
   float mask = smoothstep(uSmoothRaindrop.x, uSmoothRaindrop.y, compose.a);
 
-  vec2 uv = vUV + -(compose.xy - vec2(0.5)) * vec2(compose.b * uRefractParams.y + uRefractParams.x);
+  // bg-mist.glsl over the blurry background (misted glass); clear glass: the frame as it is
+  vec3 bg = direct;
+  if (u_clear == 0) {
+    bg = blurry(vUV);
+    vec3 misted = mistBg(vUV) + uMistColor.rgb;
+    bg = mix(bg, misted, clamp(mist * uMistColor.a, 0.0, 1.0));
+  }
+  // soft shadow just under a drop (light from the upper left), only where it lands on detail
+  float above = texture(uRaindropTex, vUV + vec2(-1.5 / u_out.x, 5.0 / u_out.y)).a;
+  if (above > 0.05) {
+    float sv = lensVis(texture(u_full, vUV - vec2(0.0, 6.0 / u_out.y)).rgb, direct);
+    bg *= 1.0 - u_shadow * 0.34 * smoothstep(0.3, 0.95, above) * (1.0 - mask) * sv;
+  }
+
+  vec2 uv = vUV + -(compose.xy - vec2(0.5)) * vec2(compose.b * uRefractParams.y + uRefractParams.x) * u_mag;
   vec3 normal = normalize(vec3((compose.xy - vec2(0.5)) * vec2(2), 1.0));
   vec3 lightDir = uLightPos.xyz - uLightPos.w * vec3(vUV.xy, 0.0);
   vec3 viewDir = vec3(0, 0, 1);
   vec3 halfDir = normalize(lightDir + viewDir);
   float lambertian = clamp(dot(normalize(lightDir), normal), 0.0, 1.0);
   float blinnPhon = pow(max(dot(normal, halfDir), 0.0), uSpecularParams.a);
-  vec3 color = blurry(clamp(uv, vec2(0.0), vec2(1.0)));
-  color += vec3((lambertian - uDiffuseColor.a) * uDiffuseColor.rgb);
-  color += vec3(blinnPhon) * uSpecularParams.rgb;
+  // the lens shows the finished frame (lyrics, watermark, video), sharp like a real drop
+  vec3 color = texture(u_full, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+  float vis = lensVis(color, u_clear == 1 ? direct : bg);
+  float edge = 1.0 - normal.z;
+  color += vec3((lambertian - uDiffuseColor.a) * uDiffuseColor.rgb) * vis;
+  color *= 1.0 - u_rimD * 0.75 * edge * vis;
+  color += vec3(blinnPhon) * (uSpecularParams.rgb + vec3(1.2 * u_hi)) * mix(vis, 1.0, 0.25 * u_flat);
 
   vec3 col = mix(bg, color, mask);
-  col = mix(col, texture(u_full, vUV).rgb, protectMask(vUV));
+  float pm = protectMask(vUV);
+  if (u_protect == 2) pm *= 1.0 - mask; // misted glass: lyrics sharp between the drops, bent inside them
+  col = mix(col, direct, pm);
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`;

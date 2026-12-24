@@ -13,7 +13,7 @@ import { DEEP_GLOW_MAX_EXPOSURE, DEEP_GLOW_MAX_RADIUS, DEEP_GLOW_MAX_SMOOTH, DEE
 import { RIDGE_WIDTH_MAX, RIDGE_WIDTH_MIN } from './fractalRidges';
 import { FX_FADE_OUT_MAX } from './ilhamFx';
 import { SYMBOL_OPTIONS } from '../data/presets';
-import { RAINDROP_SLIDERS, RAINDROP_V2_SLIDERS, RAINDROP_V3_SLIDERS, RAINDROP_VERSIONS, type RaindropSlider } from './raindrops';
+import { RAINDROP_SLIDERS, RAINDROP_V2_SLIDERS, RAINDROP_V3_SLIDERS, RAINDROP_VERSIONS, RAINDROP_WATER_SLIDERS, type RaindropSlider } from './raindrops';
 
 type Style = LyricStyleConfig;
 
@@ -147,6 +147,12 @@ const isV1 = (st: Style) => readPath(st, 'raindrops.version') === 'v1';
 const rainSl = (r: RaindropSlider) => sl(`raindrops.${r.key}`, r.label, r.min, r.max, r.unit ?? '', r.step, r.digits);
 const RAIN: EffectSetting[] = [
   seg('raindrops.version', 'Version', RAINDROP_VERSIONS),
+  seg('raindrops.glass', 'Glass', [
+    ['clear', 'Clear'],
+    ['misted', 'Misted'],
+  ]),
+  // water look (every version)
+  ...RAINDROP_WATER_SLIDERS.map(rainSl),
   // Raindrops v1
   ...RAINDROP_SLIDERS.filter((r) => r.key !== 'wipeEvery' && r.key !== 'wipeFade' && r.key !== 'seed').map((r) =>
     r.key === 'lightningRate'
@@ -162,10 +168,10 @@ const RAIN: EffectSetting[] = [
   ...RAINDROP_V2_SLIDERS.map((r) => when(rainSl(r), is('raindrops.version', 'v2'))),
   ...RAINDROP_V3_SLIDERS.map((r) => when(rainSl(r), is('raindrops.version', 'v3'))),
   rainSl(RAINDROP_SLIDERS.find((r) => r.key === 'seed') as RaindropSlider),
-  seg('raindrops.lyricsSharp', 'Keep lyrics sharp', [
-    ['auto', 'Auto'],
-    ['on', 'On'],
-    ['off', 'Off'],
+  seg('raindrops.lyricsSharp', 'Lyrics in the rain', [
+    ['auto', 'Bent by drops'],
+    ['on', 'Kept out'],
+    ['off', 'Under the glass'],
   ]),
   seg('raindrops.quality', 'Quality', [
     ['half', 'Half res (phones)'],

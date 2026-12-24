@@ -31,6 +31,7 @@ import { ilhamFxSettings } from './ilhamFx';
 import { normalizeDeepGlow } from './deepGlow';
 import { wordFinisherSettings } from './wordFinisher';
 import { raindropSettings } from './raindrops';
+import { tiktokWmSettings } from './tiktokWatermark';
 
 type Style = LyricStyleConfig;
 type Obj = Record<string, unknown>;
@@ -53,6 +54,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   deepGlow: (s) => normalizeDeepGlow(s.deepGlow) as unknown as Obj,
   finisher: (s) => wordFinisherSettings(s) as unknown as Obj,
   raindrops: (s) => raindropSettings(s) as unknown as Obj,
+  tiktokWm: (s) => tiktokWmSettings(s) as unknown as Obj,
 };
 
 export interface EffectPart {

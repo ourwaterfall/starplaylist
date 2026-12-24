@@ -306,8 +306,14 @@ export interface IlhamFxSettings {
 export type RaindropQuality = 'half' | 'full';
 /** v1: shader rain on glass (the original effect). v2: big lens drops with trails (KiraKiraAyu/RainEffect look). v3: raindrop-fx (SardineFish). */
 export type RaindropVersion = 'v1' | 'v2' | 'v3';
-/** 'auto' = off for v1 (its original look), on for v2 / v3. */
+/**
+ * 'auto' (default) = the drops bend the lyrics like everything else (on misted glass the lyrics
+ * stay sharp between the drops); 'on' = the lyrics are kept out of the rain entirely; 'off' = the
+ * rain is laid over the lyrics too (misted glass blurs them).
+ */
 export type RaindropLyricsSharp = 'auto' | 'on' | 'off';
+/** 'clear' (default): water drops on clear glass, only the drops change the picture. 'misted': the original fogged / blurred glass. */
+export type RaindropGlass = 'clear' | 'misted';
 
 /**
  * Raindrops v1 / v2 / v3 (every style; v1 was called "Raindrops on glass"), kept NESTED in one field (`style.raindrops`) for the
@@ -359,6 +365,18 @@ export interface RaindropSettings {
   version: RaindropVersion;
   /** Keep the lyrics out of the rain (never blurred, bent or covered). */
   lyricsSharp: RaindropLyricsSharp;
+  /** Clear glass (only the drops change the picture) or the original misted / blurred glass. */
+  glass: RaindropGlass;
+  /** 0 - 300 %: how strongly each drop magnifies / flips what is behind it (lens). */
+  magnify: number;
+  /** 0 - 100 %: darker rim around each drop's edge. */
+  rimDark: number;
+  /** 0 - 100 %: the bright specular highlight on each drop. */
+  highlight: number;
+  /** 0 - 100 %: soft shadow just under each drop. */
+  dropShadow: number;
+  /** 0 - 100 %: how visible a drop is over a flat colour (where there is nothing to bend). */
+  flatVisible: number;
   /** Raindrops v2: how much rain 0 - 100. */
   v2Amount: number;
   /** Raindrops v2: drop size 40 - 250 %. */
@@ -527,6 +545,8 @@ export interface LyricStyleConfig {
   deepGlow?: Partial<DeepGlowSettings>;
   /** Raindrops v1 / v2 / v3 over the frame, every style (nested on purpose, see RaindropSettings). */
   raindrops?: Partial<RaindropSettings>;
+  /** TikTok watermark (glass circle + note + @username) on the styles in TIKTOK_WM_STYLES (nested, see tiktokWatermark.ts). */
+  tiktokWm?: Partial<import('../utils/tiktokWatermark').TikTokWmSettings>;
   /** ilham v1 glow / ilham v2 settings (nested on purpose, see IlhamFxSettings). */
   ilhamFx?: Partial<IlhamFxSettings>;
   /** ourplaylist v1 settings (nested in ONE field for the Firestore 80-key cap; see ourplaylistStyle.ts). */

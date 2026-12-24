@@ -53,6 +53,8 @@ for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {
   GlobalFonts.registerFromPath(path, family);
 }
 setScratchCanvasFactory((w, h) => createCanvas(w, h));
+// vector paths (TikTok watermark note) need Path2D like the browser
+(globalThis as { Path2D?: unknown }).Path2D ??= napi.Path2D;
 (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = undefined;
 
 const style = process.argv[2] as LyricAnimationStyle;
