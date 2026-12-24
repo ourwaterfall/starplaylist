@@ -31,7 +31,7 @@ import { isModuleLoadError, reloadForFreshCode } from '../moduleLoad';
 export interface QueueSettings {
   /** Keep the screen on while rendering (a sleeping screen pauses the tab). */
   keepAwake: boolean;
-  /** Save each video to Downloads as soon as it is ready (when Cadence is on screen). */
+  /** Save each video to Downloads as soon as it is ready (when ourstarplaylist is on screen). */
   autoDownload: boolean;
   /** System notification when a video is ready / fails. */
   notify: boolean;
@@ -267,7 +267,7 @@ class BrowserExportQueue {
         jobId: resumed[0],
         tone: 'info',
         title: resumed.length === 1 ? 'Resuming 1 export' : `Resuming ${resumed.length} exports`,
-        body: 'They were interrupted when Cadence closed, so they start again from the beginning.',
+        body: 'They were interrupted when ourstarplaylist closed, so they start again from the beginning.',
       });
     }
   }
@@ -474,7 +474,7 @@ class BrowserExportQueue {
   }
 
   /**
-   * Uploads the finished video to Cadence's server and keeps an https download link for it (works
+   * Uploads the finished video to ourstarplaylist's server and keeps an https download link for it (works
    * where in-page downloads are blocked: open it in a new tab, or paste it into Chrome).
    */
   private linkJobs = new Map<string, Promise<DownloadLinkState>>();
@@ -533,7 +533,7 @@ class BrowserExportQueue {
     this.setUi({ saveReady: this.ui.saveReady.filter((x) => x !== id) });
   }
 
-  /** Cadence runs inside another page (the AI Studio preview), where downloads are blocked. */
+  /** ourstarplaylist runs inside another page (the AI Studio preview), where downloads are blocked. */
   isEmbedded(): boolean {
     return isEmbeddedFrame();
   }

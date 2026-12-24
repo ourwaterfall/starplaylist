@@ -157,13 +157,13 @@ export function createExportFileRoutes(opts: ExportFileOptions = {}) {
   const serve = async (req: express.Request, res: express.Response, headOnly: boolean) => {
     const meta = await readMeta(String(req.params.id));
     if (!meta || !meta.done) {
-      res.status(404).type('text/plain').send('This download link has expired. Export the video again in Cadence.');
+      res.status(404).type('text/plain').send('This download link has expired. Export the video again in ourstarplaylist.');
       return;
     }
     const file = binOf(meta.id);
     const st = await fs.promises.stat(file).catch(() => null);
     if (!st) {
-      res.status(404).type('text/plain').send('This download link has expired. Export the video again in Cadence.');
+      res.status(404).type('text/plain').send('This download link has expired. Export the video again in ourstarplaylist.');
       return;
     }
     const play = req.query.play === '1';

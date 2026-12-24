@@ -76,16 +76,16 @@ export function clearGzipCache(): void {
 export async function ensureFreshDist(rootDir: string, distPath: string): Promise<boolean> {
   if (isDistFresh(rootDir, distPath)) return true;
   const started = Date.now();
-  console.log('Cadence: rebuilding dist/ bundle after source update...');
+  console.log('ourstarplaylist: rebuilding dist/ bundle after source update...');
   try {
     const { build } = await import('vite');
     await build({ root: rootDir, logLevel: 'warn' });
     clearGzipCache();
     const ok = fs.existsSync(path.join(distPath, 'index.html'));
-    if (ok) console.log(`Cadence: dist/ rebuilt in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    if (ok) console.log(`ourstarplaylist: dist/ rebuilt in ${((Date.now() - started) / 1000).toFixed(1)}s`);
     return ok;
   } catch (err) {
-    console.error('Cadence: automatic dist/ rebuild failed:', err instanceof Error ? err.message : err);
+    console.error('ourstarplaylist: automatic dist/ rebuild failed:', err instanceof Error ? err.message : err);
     return false;
   }
 }

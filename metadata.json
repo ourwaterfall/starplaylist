@@ -1,5 +1,5 @@
 {
-  "name": "Cadence",
+  "name": "ourstarplaylist",
   "description": "AI lyrics video editor that transcribes audio and video, identifies songs, generates precise word-level timing, and exports styled lyric videos and subtitles with cloud auto-save.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
