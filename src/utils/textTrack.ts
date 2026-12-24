@@ -9,8 +9,9 @@
  *  - drawImage carries the boxes of a source canvas (a cached word sprite, a layer, a scene buffer)
  *    into the destination through the draw's own source -> destination mapping and transform, so text
  *    drawn into sprites and layers ends up on the frame canvas where it was finally put;
- *  - clearRect drops the boxes it clears, and a full-canvas opaque fill / image / putImageData drops
- *    them all (a canvas repainted from scratch).
+ *  - clearRect drops the boxes it clears, and a full-canvas opaque fill or image drops them all (a
+ *    canvas repainted from scratch). putImageData keeps them: styles use it for pixel effects on
+ *    what is already there (glitch, grain), not to replace it.
  *
  * Nothing is kept but the boxes (WeakMap per canvas, capped), and the wrappers cost one branch when
  * tracking is off.
@@ -23,7 +24,16 @@ type AnyCtx = {
   font?: string;
   globalAlpha?: number;
   globalCompositeOperation?: string;
+  filter?: string;
 };
+
+const BLUR = /blur\(\s*([\d.]+)px/;
+/** The draw is blurred by more than a few % of the text's cap height (canvas px), or nearly transparent. */
+function isSoft(ctx: AnyCtx, capPx: number): boolean {
+  if ((ctx.globalAlpha ?? 1) < 0.3) return true;
+  const f = typeof ctx.filter === 'string' ? BLUR.exec(ctx.filter) : null;
+  return Boolean(f && Number(f[1]) > Math.max(0.6, 0.05 * capPx));
+}
 
 export interface TrackedText {
   /** Axis-aligned ink box (canvas px). */
@@ -39,6 +49,8 @@ export interface TrackedText {
   /** Rotation of the text (radians). */
   ang: number;
   text: string;
+  /** Drawn blurred or very faint (an echo, a ghost, a motion-blur copy), not the readable line. */
+  soft?: boolean;
 }
 
 interface List {
@@ -132,7 +144,7 @@ function recordText(ctx: AnyCtx, text: unknown, x: unknown, y: unknown): void {
   const [x0, y0, x1, y1] = boxThrough(m, left, top, right, bottom);
   const [bx, by] = ap(m, left, base);
   const k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) || 1;
-  push(listOf(c, true) as List, { x0, y0, x1, y1, bx, by, cap: capLocal * k, ang: Math.atan2(m.b, m.a), text });
+  push(listOf(c, true) as List, { x0, y0, x1, y1, bx, by, cap: capLocal * k, ang: Math.atan2(m.b, m.a), text, soft: isSoft(ctx, capLocal * k) });
 }
 
 function carryImage(ctx: AnyCtx, args: unknown[]): void {
@@ -188,7 +200,7 @@ function carryImage(ctx: AnyCtx, args: unknown[]): void {
     const ly = (v: number) => dy + (v - sy) * ky;
     const [x0, y0, x1, y1] = boxThrough(m, lx(it.x0), ly(it.y0), lx(it.x1), ly(it.y1));
     const [bx, by] = ap(m, lx(it.bx), ly(it.by));
-    push(l, { x0, y0, x1, y1, bx, by, cap: it.cap * k, ang: it.ang + rot, text: it.text });
+    push(l, { x0, y0, x1, y1, bx, by, cap: it.cap * k, ang: it.ang + rot, text: it.text, soft: it.soft || isSoft(ctx, it.cap * k) });
   }
 }
 
@@ -256,17 +268,6 @@ function patch(proto: Record<string, unknown> | undefined): void {
       return fillRect.apply(this, args);
     };
   }
-  const putImageData = proto.putImageData as Fn | undefined;
-  if (typeof putImageData === 'function') {
-    proto.putImageData = function (this: AnyCtx, ...args: unknown[]) {
-      if (tracking) {
-        const c = canvasOf(this);
-        const l = c ? listOf(c, false) : null;
-        if (l) l.items.length = 0;
-      }
-      return putImageData.apply(this, args);
-    };
-  }
 }
 
 /** Installs the watchers on the 2D context prototypes this context uses (idempotent). */
@@ -296,6 +297,25 @@ export function trackedText(canvas: object | null | undefined): readonly Tracked
   if (!canvas) return [];
   const c = canvas as object & { width?: number; height?: number };
   return listOf(c, false)?.items ?? [];
+}
+
+/**
+ * A canvas was copied onto another by something the 2D watchers cannot see (a WebGL pass such as
+ * Deep glow): carry its text boxes along, scaled from the source's size to `width` x `height` of the
+ * destination's own pixels.
+ */
+export function carryTrackedText(src: object | null | undefined, dstCtx: { canvas?: unknown } | null | undefined): void {
+  if (!tracking || !src || !dstCtx) return;
+  const s = src as object & { width?: number; height?: number };
+  const c = canvasOf(dstCtx);
+  if (!c || c === src) return;
+  const from = listOf(s, false);
+  if (!from || !from.items.length) return;
+  const kx = (Number(c.width) || 1) / (Number(s.width) || 1);
+  const ky = (Number(c.height) || 1) / (Number(s.height) || 1);
+  const k = Math.sqrt(kx * ky);
+  const l = listOf(c, true) as List;
+  for (const it of from.items) push(l, { ...it, x0: it.x0 * kx, x1: it.x1 * kx, y0: it.y0 * ky, y1: it.y1 * ky, bx: it.bx * kx, by: it.by * ky, cap: it.cap * k });
 }
 
 /** Tests: record by hand. */

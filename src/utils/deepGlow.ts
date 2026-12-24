@@ -23,6 +23,7 @@
  * Without WebGL2 a Canvas 2D fallback runs the same idea at quarter resolution (CPU soft-knee
  * threshold + several blurred octaves added together).
  */
+import { carryTrackedText } from './textTrack';
 import type { DeepGlowSettings, LyricStyleConfig } from '../types/studio';
 import { drawDarkFlash } from './darkFlash';
 
@@ -881,6 +882,19 @@ export interface DeepGlowApplyOptions {
  * visible / export canvas). Works for every style.
  */
 export function applyDeepGlowToCanvas(
+  targetCtx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  sourceCanvas: HTMLCanvasElement,
+  rawSettings: Partial<DeepGlowSettings> | null | undefined,
+  options?: DeepGlowApplyOptions
+): void {
+  applyDeepGlowToCanvasImpl(targetCtx, width, height, sourceCanvas, rawSettings, options);
+  // the glow pass is WebGL: hand the source's text positions on to the target (TikTok stamp tracking)
+  carryTrackedText(sourceCanvas, targetCtx);
+}
+
+function applyDeepGlowToCanvasImpl(
   targetCtx: CanvasRenderingContext2D,
   width: number,
   height: number,

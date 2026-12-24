@@ -684,29 +684,49 @@ interface Live {
  * height, its rotation), from the text the style actually drew (textTrack.ts): the top row of lyric
  * text, so every bounce, pop, zoom, shake, sway and transition is followed exactly.
  */
-export function tiktokLiveAnchor(canvas: object | null | undefined, blob: string | null): Live | null {
-  const items = trackedText(canvas).filter((it) => it.cap > 0.5 && isLyricText(it.text, blob));
-  if (!items.length) return null;
+export function tiktokLiveAnchor(canvas: object | null | undefined, blob: string | null, near?: { x: number; y: number } | null): Live | null {
+  const all = trackedText(canvas).filter((it) => it.cap > 0.5 && !it.soft && isLyricText(it.text, blob));
+  if (!all.length) return null;
+  // the lyrics are the big text: small print (a CD rim, credits, a style's own tag) that happens to
+  // spell lyric letters is not the line
+  const maxCap = Math.max(...all.map((it) => it.cap));
+  const items = all.filter((it) => it.cap >= 0.4 * maxCap);
   const sorted = [...items].sort((p, q) => p.by - q.by);
   const rows: TrackedText[][] = [];
   for (const it of sorted) {
     const row = rows[rows.length - 1];
     if (row) {
-      const capMax = Math.max(it.cap, ...row.map((r) => r.cap));
-      const base = row[0].by;
-      if (Math.abs(it.by - base) < 0.55 * capMax) {
+      // one row: baselines within half a cap and about the same size (a giant backdrop word on a
+      // nearby baseline is a row of its own)
+      const rc = row[0].cap;
+      const same = Math.max(it.cap, rc) / Math.max(1e-6, Math.min(it.cap, rc)) < 1.6;
+      if (same && Math.abs(it.by - row[0].by) < 0.55 * Math.min(it.cap, rc)) {
         row.push(it);
         continue;
       }
     }
     rows.push([it]);
   }
-  const row = rows[0];
-  let left = row[0];
-  for (const it of row) if (it.bx < left.bx) left = it;
+  // the row the style reported as its first line (nearest to its laid-out spot), so echoes, ghosts
+  // and blurred copies of the lyrics elsewhere in the frame are never taken for it; else the top row
+  const leftOf = (r: TrackedText[]) => r.reduce((m, it) => (it.bx < m.bx ? it : m), r[0]);
+  let ri = 0;
+  if (near && Number.isFinite(near.x) && Number.isFinite(near.y)) {
+    let best = Infinity;
+    rows.forEach((r, i) => {
+      const l = leftOf(r);
+      const d = Math.hypot((l.bx - near.x) * 0.5, l.by - near.y);
+      if (d < best) {
+        best = d;
+        ri = i;
+      }
+    });
+  }
+  const row = rows[ri];
+  const left = leftOf(row);
   const caps = row.map((r) => r.cap).sort((p, q) => p - q);
   const cap = caps[Math.floor(caps.length / 2)];
-  const next = rows[1];
+  const next = rows[ri + 1];
   const nextTop = next ? Math.min(...next.map((r) => r.y0)) : null;
   return { fx: left.bx, fy: left.by, fcap: cap, ang: left.ang, nextTop };
 }
@@ -719,7 +739,9 @@ let stampedThisFrame = false;
 export function beginTikTokFrame(ctx?: { canvas?: unknown } | null, style?: Pick<LyricStyleConfig, 'tiktokWm' | 'animationStyle'> | null): void {
   frameAnchor = null;
   stampedThisFrame = false;
-  const on = Boolean(style) && tiktokWmSettings(style).enabled;
+  // tracked on every frame of a stamp style, on or off, so text sprites a style caches are already
+  // known the moment the stamp is switched on
+  const on = Boolean(style) && hasTikTokWatermark(style?.animationStyle);
   if (on) installTextTrack(ctx as object | null);
   setTextTracking(on);
   const c = ctx && typeof ctx === 'object' ? (ctx as { canvas?: unknown }).canvas : null;
@@ -757,7 +779,7 @@ export function drawTikTokWatermark(
   // canvas px per frame px (a reduced preview scene buffer is smaller than the frame)
   const cw = Number(canvas?.width) || W;
   const ch = Number(canvas?.height) || H;
-  const live = tiktokLiveAnchor(canvas, tiktokLyricBlob(lyrics, t));
+  const live = tiktokLiveAnchor(canvas, tiktokLyricBlob(lyrics, t), anchor ? { x: anchor.fx, y: anchor.fy } : null);
   const base = anchor ?? lastAnchor ?? defaultAnchor(W, H);
   const a: Live = live ?? { fx: base.fx, fy: base.fy, fcap: base.fcap, ang: 0, nextTop: base.fNextTop };
   const was = setTextTrackingPaused();

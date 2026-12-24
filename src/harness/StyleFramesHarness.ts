@@ -10,6 +10,8 @@
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { presetDefaults } from '../utils/styleSettings';
 import { lyricSet } from '../../scripts/style-frames/lyrics';
+import { _tiktokAnchor, tiktokStats } from '../utils/tiktokWatermark';
+import { trackedText } from '../utils/textTrack';
 import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
 
 interface FrameRequest {
@@ -188,7 +190,7 @@ async function loadAllFonts(): Promise<string[]> {
 
 declare global {
   interface Window {
-    styleFrames: { render: typeof render; bench: typeof bench; rainCheck: typeof rainCheck; loadAllFonts: typeof loadAllFonts; fonts: () => string[] };
+    styleFrames: { render: typeof render; bench: typeof bench; rainCheck: typeof rainCheck; loadAllFonts: typeof loadAllFonts; fonts: () => string[]; tracked: (c: HTMLCanvasElement | null) => unknown[]; tiktok: () => typeof tiktokStats & { anchor: ReturnType<typeof _tiktokAnchor> } };
   }
 }
 window.styleFrames = {
@@ -196,6 +198,9 @@ window.styleFrames = {
   bench,
   rainCheck,
   loadAllFonts,
+  // TikTok stamp: what the last frame drew (the module instance the renderer uses)
+  tiktok: () => ({ ...tiktokStats, anchor: _tiktokAnchor() }),
+  tracked: (c: HTMLCanvasElement | null) => trackedText(c ?? canvas).map((it) => ({ ...it })),
   fonts: () => Array.from(document.fonts).map((f) => `${f.family} ${f.weight} ${f.style} ${f.status}`),
 };
 document.title = 'style-frames ready';
