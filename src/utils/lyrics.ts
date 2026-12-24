@@ -1,3 +1,4 @@
+import { normalizeThemeId } from '../theme/accentThemes';
 import { lineLayoutText } from './wordFinisher';
 import { knownStyleId, packStyleSettingsForCloud, presetDefaults } from './styleSettings';
 import type {
@@ -1808,11 +1809,11 @@ export function sanitizePreferencesForCloud(prefs: UserPreferences, ownerId: str
   // (local + cloud copies, or the union of every style's own keys) can exceed it, which made every
   // preferences write fail with "Missing or insufficient permissions".
   capStyleKeysForCloud(safeStyle);
-  const validThemes = ['obsidian', 'paper', 'midnight', 'amber'];
+
   const validRatios = ['16:9', '4:3', '9:16', '1:1'];
   return {
     ownerId,
-    theme: (validThemes.includes(prefs.theme) ? prefs.theme : 'obsidian') as UserPreferences['theme'],
+    theme: normalizeThemeId(prefs.theme),
     defaultAspectRatio: (validRatios.includes(prefs.defaultAspectRatio) ? prefs.defaultAspectRatio : '16:9') as AspectRatio,
     defaultTimingOffsetMs: Math.round(clamp(Number(prefs.defaultTimingOffsetMs) || 0, -5000, 5000)),
     autoSaveEnabled: Boolean(prefs.autoSaveEnabled),

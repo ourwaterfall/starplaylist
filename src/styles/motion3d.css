@@ -27,9 +27,6 @@
   background-size: 100% 100%, 160px 160px;
   opacity: 0.2;
 }
-[data-theme="paper"] .app-shell::after {
-  opacity: 0.08;
-}
 
 /* ---------- The 3D ice star (CrystalScene) ------------------------------------------------- */
 .crystal-scene {
@@ -369,11 +366,6 @@ input[type="range"].studio-slider:active::-webkit-slider-thumb {
   -webkit-text-fill-color: transparent;
   animation: ice-sweep 2.4s var(--ease-out) 300ms both;
   padding-right: 0.08em;
-}
-[data-theme="paper"] .ui-page-title em,
-[data-theme="paper"] .ui-display em {
-  -webkit-text-fill-color: currentColor;
-  background: none;
 }
 @keyframes title-in {
   from { opacity: 0; transform: translateY(10px); filter: blur(6px); }

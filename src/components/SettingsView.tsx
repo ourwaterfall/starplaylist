@@ -1,7 +1,8 @@
 import React from 'react';
 import { Check, LogOut } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import type { AspectRatio, LyricStyleConfig, ThemeId, UserPreferences } from '../types/studio';
+import type { AspectRatio, LyricStyleConfig, ThemeId, ThemeMeta, UserPreferences } from '../types/studio';
+import { normalizeThemeId } from '../theme/accentThemes';
 import { THEMES } from '../data/presets';
 import { SongProviderPicker } from './SongProviderPicker';
 import { IceStarButton } from './ui/IceEffects';
@@ -21,6 +22,12 @@ interface SettingsViewProps {
   /** Called when API keys change, so the provider pickers update which models need a key. */
   onApiKeysChanged?: (k: KeyStatus) => void;
 }
+
+const THEME_GROUPS: Array<{ id: ThemeMeta['group']; label: string }> = [
+  { id: 'signature', label: 'Signature' },
+  { id: 'rainbow', label: 'Rainbow' },
+  { id: 'unique', label: 'Unique' },
+];
 
 const SHORTCUTS = [
   { key: 'Space', action: 'Play or pause preview' },
@@ -43,6 +50,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [keys, setKeys] = React.useState<KeyStatus | null>(null);
   const songProviders = resolveProviderPrefs(preferences.songProviders);
+  const currentTheme = normalizeThemeId(preferences.theme);
   const field =
     'ui-field !h-10 text-[13px]';
   const fieldLabel = 'text-xs font-medium text-[var(--text-secondary)] block';
@@ -57,68 +65,62 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </p>
         </div>
 
-        {/* Workspace Themes */}
-        <section className="space-y-4">
-          <div>
-            <h2 className="ui-section-title">Studio theme</h2>
-            <p className="text-xs text-[var(--text-muted)] mt-1">
-              Choose the lighting palette for the editor interface.
-            </p>
+        {/* Workspace Themes: Black Ice's black glass, lit in any colour */}
+        <section className="space-y-5" aria-labelledby="theme-title">
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <h2 id="theme-title" className="ui-section-title">Studio theme</h2>
+              <p className="text-xs text-[var(--text-muted)] mt-1">
+                The same black glass, lit in the colour you pick. Changes the whole interface (never your videos).
+              </p>
+            </div>
+            <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">{THEMES.length} themes</span>
           </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 ui-stagger">
-            {THEMES.map((theme) => {
-              const active = preferences.theme === theme.id;
-              const [canvas, surface, accent] = theme.swatches;
-              return (
-                <button
-                  key={theme.id}
-                  type="button"
-                  data-tilt
-                  aria-pressed={active}
-                  onClick={() => onUpdatePreferences({ theme: theme.id as ThemeId })}
-                  className={`group text-left p-2 rounded-2xl border bg-[var(--bg-surface)] shadow-[var(--hl)] transition-[border-color,box-shadow,transform] duration-200 active:scale-[0.98] ${
-                    active
-                      ? 'border-[color-mix(in_srgb,var(--accent)_65%,transparent)] shadow-[0_0_0_3px_var(--accent-soft)]'
-                      : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-                  }`}
+          {THEME_GROUPS.map((g) => {
+            const list = THEMES.filter((t) => t.group === g.id);
+            if (list.length === 0) return null;
+            return (
+              <div key={g.id} className="space-y-2.5">
+                <h3 className="ui-eyebrow">{g.label}</h3>
+                <div
+                  role="radiogroup"
+                  aria-label={`${g.label} themes`}
+                  className={g.id === 'signature' ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : 'theme-grid grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-2.5'}
                 >
-                  {/* a miniature of the studio in this theme */}
-                  <span
-                    aria-hidden="true"
-                    className="relative block h-20 sm:h-24 rounded-xl overflow-hidden ring-1 ring-inset ring-black/10"
-                    style={{ backgroundColor: canvas }}
-                  >
-                    <span className="absolute inset-x-0 top-0 h-4 flex items-center gap-1 px-2" style={{ backgroundColor: surface }}>
-                      <span className="w-2 h-2 rounded-[3px]" style={{ backgroundColor: accent }} />
-                      <span className="w-6 h-1 rounded-full opacity-40" style={{ backgroundColor: theme.isDark ? '#fff' : '#000' }} />
-                    </span>
-                    <span className="absolute left-2 top-6 bottom-2 w-[30%] rounded-md" style={{ backgroundColor: surface }}>
-                      <span className="block mx-1.5 mt-1.5 h-1 rounded-full opacity-30" style={{ backgroundColor: theme.isDark ? '#fff' : '#000' }} />
-                      <span className="block mx-1.5 mt-1 h-1 w-2/3 rounded-full opacity-20" style={{ backgroundColor: theme.isDark ? '#fff' : '#000' }} />
-                    </span>
-                    <span className="absolute right-2 top-6 left-[calc(30%+14px)] bottom-6 rounded-md" style={{ backgroundColor: theme.isDark ? '#000' : '#dfe7f1', boxShadow: `0 0 18px -6px ${accent}` }} />
-                    <span className="absolute right-2 bottom-2 left-[calc(30%+14px)] h-2 flex items-center gap-1">
-                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: accent }} />
-                      <span className="flex-1 h-0.5 rounded-full" style={{ background: `linear-gradient(90deg, ${accent} 40%, ${theme.isDark ? '#ffffff33' : '#00000022'} 40%)` }} />
-                    </span>
-                  </span>
-                  <span className="flex items-start justify-between gap-2 px-1.5 pt-2.5 pb-1">
-                    <span className="min-w-0">
-                      <span className="block text-[13px] font-semibold text-[var(--text-primary)]">{theme.label}</span>
-                      <span className="block text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">{theme.description}</span>
-                    </span>
-                    <span
-                      className={`w-5 h-5 shrink-0 rounded-full flex items-center justify-center transition-[background-color,transform,opacity] duration-200 ${
-                        active ? 'bg-[var(--accent)] text-[var(--accent-ink)] scale-100 opacity-100' : 'scale-75 opacity-0'
-                      }`}
-                    >
-                      <Check className="w-3 h-3" strokeWidth={3} />
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                  {list.map((theme) => {
+                    const active = currentTheme === theme.id;
+                    const accent = theme.swatches[2];
+                    const second = theme.second ?? accent;
+                    return (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        aria-label={`${theme.label}: ${theme.description}`}
+                        data-testid={`theme-${theme.id}`}
+                        onClick={() => onUpdatePreferences({ theme: theme.id as ThemeId })}
+                        className={`theme-tile group ${g.id === 'signature' ? 'theme-tile--wide' : ''}`}
+                        data-active={active ? 'true' : 'false'}
+                        style={{ '--tile-accent': accent, '--tile-second': second } as React.CSSProperties}
+                      >
+                        <span aria-hidden="true" className="theme-tile-orb">
+                          <span className="theme-tile-glint" />
+                          <span className={`theme-tile-check ${active ? 'is-on' : ''}`}>
+                            <Check className="w-3 h-3" strokeWidth={3} />
+                          </span>
+                        </span>
+                        <span className="theme-tile-text">
+                          <span className="theme-tile-name">{theme.label}</span>
+                          <span className="theme-tile-desc">{theme.description}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
         </section>
 
         {/* Motion & depth: the 3D background */}
