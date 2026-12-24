@@ -80,6 +80,8 @@ interface PlacedWord {
   sung: number;
   row: number;
   x: number;
+  /** Laid-out width (design px). */
+  w: number;
 }
 interface PhraseLayout {
   words: PlacedWord[];
@@ -111,7 +113,7 @@ function phraseLayout(ctx: CanvasRenderingContext2D, line: LyricLine, font: stri
     let x = 0;
     idxs.forEach((wi, k) => {
       if (k > 0) x += spaceW;
-      placed[wi] = { text: texts[wi], raw: words[wi].text, start: words[wi].start, end: words[wi].end, sung: words[wi].sungEnd ?? words[wi].end, row: r, x };
+      placed[wi] = { text: texts[wi], raw: words[wi].text, start: words[wi].start, end: words[wi].end, sung: words[wi].sungEnd ?? words[wi].end, row: r, x, w: widths[wi] };
       x += widths[wi];
     });
   });
@@ -167,6 +169,8 @@ function drawWord(tc: TextCtx, text: string, x: number, y: number) {
 /** First visible row's baseline / visible rows of the last block drawn (TikTok watermark anchor). */
 let blockRow0 = Number.NaN;
 let blockRows = 0;
+/** The visible rows' box of that block (text space). */
+let blockBox = { x0: 0, y0: 0, x1: 0, y1: 0 };
 
 function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; full: boolean; hSmearAll: number }) {
   const { ctx, ps, em, pitch } = tc;
@@ -187,6 +191,15 @@ function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; 
   };
   blockRow0 = baseOf(first);
   blockRows = nVis;
+  blockBox = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const w of L.words) {
+    if (w.row < first || w.row > lastRow) continue;
+    const y = baseOf(w.row);
+    blockBox.x0 = Math.min(blockBox.x0, tc.left + w.x);
+    blockBox.x1 = Math.max(blockBox.x1, tc.left + w.x + w.w);
+    blockBox.y0 = Math.min(blockBox.y0, y - em * 0.76);
+    blockBox.y1 = Math.max(blockBox.y1, y + em * 0.22);
+  }
   const moving = ps.recentre && !o.full && nVis > 1 && p < 1 ? (1 - p) * (pitch / 2) : 0;
   const vs = (ps.vSmear / 100) * Math.min(1, moving / (pitch * 0.25));
   for (const w of L.words) {
@@ -550,6 +563,7 @@ export function renderPrimoFrame(o: PrimoFrameOptions): void {
           start: Math.min(line.start, L.rowStart[0] ?? line.start),
           end: next && Number.isFinite(next.start) ? next.start : (Number.isFinite(line.end) ? line.end : t) + ps.holdSec,
           ...(blockRows > 1 ? { nextTop: blockRow0 + tc.pitch - em * 0.716 } : {}),
+          ...(blockBox.x1 > blockBox.x0 ? { box: blockBox } : {}),
         });
       }
     }

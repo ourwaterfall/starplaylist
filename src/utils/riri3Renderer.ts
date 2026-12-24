@@ -383,25 +383,33 @@ export function renderRiri3Frame(o: Riri3FrameInput): void {
     // word finisher ("typing"): rows are laid out with the finished words, only the drawn text changes
     const texts = drawnTexts(lay, p, count, t, style, typingFinisherFor(style));
     const g = riri3GlitchAt(plan, s, idx, t);
-    // TikTok watermark: under the first row, on the block's left edge (the first row's full width)
-    {
+    // TikTok watermark: the box of the words on screen NOW (rows re-centre as words land, so it
+    // follows them), reported under the transform the words are drawn with (the glitch's squash)
+    const tiktok = () => {
       const pitch = (px * s.lineGap) / 100;
       const capH = px * 0.688;
-      const vis = riri3Place(lay.widths, lay.rows, Math.max(1, count), lay.space, pitch, capH, cx, cy);
-      const full = riri3Place(lay.widths, lay.rows, lay.widths.length, lay.space, pitch, capH, cx, cy);
-      if (vis.length && full.length) {
-        const second = lay.rows.indexOf(1);
-        noteTikTokAnchor(ctx, {
-          x: full[0].x,
-          y: vis[0].y,
-          cap: capH,
-          screen: p.index,
-          start: p.start,
-          end: p.until,
-          ...(second >= 0 && second < count ? { nextTop: vis[0].y + pitch - capH } : {}),
-        });
+      const n = Math.max(1, Math.min(count, lay.widths.length));
+      const vis = riri3Place(lay.widths, lay.rows, n, lay.space, pitch, capH, cx, cy);
+      if (!vis.length) return;
+      let x0 = Infinity;
+      let x1 = -Infinity;
+      for (let i = 0; i < vis.length; i++) {
+        x0 = Math.min(x0, vis[i].x);
+        x1 = Math.max(x1, vis[i].x + lay.widths[i]);
       }
-    }
+      const lastY = vis[vis.length - 1].y;
+      const second = lay.rows.indexOf(1);
+      noteTikTokAnchor(ctx, {
+        x: x0,
+        y: vis[0].y,
+        cap: capH,
+        screen: p.index,
+        start: p.start,
+        end: p.until,
+        ...(second >= 0 && second < n ? { nextTop: vis[0].y + pitch - capH } : {}),
+        box: { x0, y0: vis[0].y - capH * 1.08, x1, y1: lastY + px * 0.2 },
+      });
+    };
     // entry frame 0: the new text already has the next background's colour (the cut lands a frame later)
     let color = textCol;
     if (g.active && p.glitchIn && t < p.start + 1 / RIRI3_FPS) {
@@ -415,6 +423,7 @@ export function renderRiri3Frame(o: Riri3FrameInput): void {
       ctx.translate(cx, cy + RIRI3_GLITCH_DROP * H);
       ctx.scale(g.sx, g.sy);
       ctx.translate(-cx, -cy);
+      tiktok();
       drawWords(ctx, lay, count, s, px, cx, cy, color, col.textOnLight, texts);
       ctx.restore();
     } else {
@@ -422,6 +431,7 @@ export function renderRiri3Frame(o: Riri3FrameInput): void {
       if (s.ghostFrame && count > 1 && t < p.words[count - 1].start + 1 / RIRI3_FPS) {
         drawWords(ctx, lay, count - 1, s, px, cx, cy, color, col.textOnLight, texts);
       }
+      tiktok();
       lastBaseline = drawWords(ctx, lay, count, s, px, cx, cy, color, col.textOnLight, texts);
       // the style's own plain handle is the same element as the TikTok stamp: only one of them shows
       if (!tiktokWmSettings(style).enabled && riri3WatermarkOn(p, s, t)) {

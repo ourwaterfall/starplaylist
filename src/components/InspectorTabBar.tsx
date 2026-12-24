@@ -1,4 +1,5 @@
 import React from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import type { LeftInspectorTab } from '../types/studio';
 
 export const INSPECTOR_TABS: Array<{ id: LeftInspectorTab; label: string }> = [
@@ -23,9 +24,12 @@ export function normalizeInspectorTab(tab: unknown): LeftInspectorTab {
 export function InspectorTabBar({
   activeTab,
   onTabChange,
+  preview,
 }: {
   activeTab: LeftInspectorTab;
   onTabChange: (tab: LeftInspectorTab) => void;
+  /** phones: "Show preview" floats the live video over the settings while you change them */
+  preview?: { on: boolean; onToggle: () => void };
 }) {
   const current = normalizeInspectorTab(activeTab);
   const index = INSPECTOR_TABS.findIndex((t) => t.id === current);
@@ -98,6 +102,19 @@ export function InspectorTabBar({
           );
         })}
       </div>
+      {preview && (
+        <button
+          type="button"
+          className="preview-toggle"
+          aria-pressed={preview.on}
+          data-testid="show-preview"
+          onClick={preview.onToggle}
+          title={preview.on ? 'Hide the floating preview' : 'Watch the video while you change settings'}
+        >
+          {preview.on ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
+          {preview.on ? 'Hide' : 'Preview'}
+        </button>
+      )}
     </div>
   );
 }

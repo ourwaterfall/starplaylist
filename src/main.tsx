@@ -8,9 +8,11 @@ import './components/reactbits/ElectricLogo.css';
 import './components/reactbits/TechText.css';
 import './components/reactbits/LineSpiral.css';
 import './styles/flagship.css';
+import './styles/polish.css';
 import { installSliderFill } from './utils/sliderFill';
 import { installTilt } from './utils/tilt';
 import { reloadForFreshCode } from './utils/moduleLoad';
+import { applyThemeVars } from './theme/accentThemes';
 
 window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
@@ -25,23 +27,23 @@ installTilt();
 // Dev-only style library harness: `import.meta.env.MODE` is fixed at build time, so a normal
 // (production) build drops this branch and the harness entirely.
 if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'style-library') {
-  document.documentElement.setAttribute('data-theme', new URLSearchParams(location.search).get('theme') || 'amber');
+  applyThemeVars(document.documentElement, new URLSearchParams(location.search).get('theme') || 'amber');
   document.documentElement.classList.add('dark');
   void import('./harness/StyleLibraryHarness').then(({ StyleLibraryHarness }) => root.render(<StyleLibraryHarness />));
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'style-frames') {
   void import('./harness/StyleFramesHarness');
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'library-perf') {
-  document.documentElement.setAttribute('data-theme', 'amber');
+  applyThemeVars(document.documentElement, 'amber');
   document.documentElement.classList.add('dark');
   void import('./harness/LibraryPerfHarness').then(({ LibraryPerfHarness }) => root.render(<LibraryPerfHarness />));
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'style-thumbs') {
   void import('./harness/StyleThumbsHarness');
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'inspector') {
-  document.documentElement.setAttribute('data-theme', new URLSearchParams(location.search).get('theme') || 'amber');
+  applyThemeVars(document.documentElement, new URLSearchParams(location.search).get('theme') || 'amber');
   document.documentElement.classList.add('dark');
   void import('./harness/InspectorHarness').then(({ InspectorHarness }) => root.render(<InspectorHarness />));
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'batch') {
-  document.documentElement.setAttribute('data-theme', new URLSearchParams(location.search).get('theme') || 'amber');
+  applyThemeVars(document.documentElement, new URLSearchParams(location.search).get('theme') || 'amber');
   document.documentElement.classList.add('dark');
   void import('./harness/BatchHarness').then(({ BatchHarness }) => root.render(<BatchHarness />));
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'export') {

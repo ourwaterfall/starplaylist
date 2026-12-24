@@ -52,7 +52,9 @@ test('old saves (no tiktokWm) open with the defaults; bad values are clamped / r
     animationStyle: 'kenn-v1',
     tiktokWm: { show: 'never' as never, size: 1e9, opacity: -5, textColor: 'red', logoColor: '#00ff00', sweep: false, username: 'x'.repeat(99), fadeIn: Number.NaN },
   });
-  assert.equal(bad.show, 'first');
+  assert.equal(bad.show, TIKTOK_WM_DEFAULTS.show);
+  assert.equal(TIKTOK_WM_DEFAULTS.show, 'every', 'every screen by default, so smart placement moves between screens');
+  assert.equal(tiktokWmSettings({ animationStyle: 'kenn-v1', tiktokWm: { show: 'first' } }).show, 'first', 'a saved choice is kept');
   const size = TIKTOK_WM_SLIDERS.find((x) => x.key === 'size')!;
   const op = TIKTOK_WM_SLIDERS.find((x) => x.key === 'opacity')!;
   assert.equal(bad.size, size.max);
@@ -80,7 +82,7 @@ test('username: typed name, else the video watermark text, else the style creato
 });
 
 test('show modes: first screen only, every screen, always, every N seconds', () => {
-  const D = { ...TIKTOK_WM_DEFAULTS, fadeIn: 0, fadeOut: 0 };
+  const D = { ...TIKTOK_WM_DEFAULTS, show: 'first' as const, fadeIn: 0, fadeOut: 0 };
   const first = { screen: 0, start: 2, end: 6 };
   const second = { screen: 1, start: 6, end: 9 };
   // first
@@ -106,7 +108,7 @@ test('show modes: first screen only, every screen, always, every N seconds', () 
   assert.equal(tiktokWmState(iv, 9, null).alpha, 1);
   assert.equal(tiktokWmState(iv, 9, null).shownAt, 8);
   // fades are smooth
-  const f = tiktokWmState({ ...TIKTOK_WM_DEFAULTS }, 2.1, first).alpha;
+  const f = tiktokWmState({ ...TIKTOK_WM_DEFAULTS, show: 'first' }, 2.1, first).alpha;
   assert.ok(f > 0 && f < 1);
 });
 

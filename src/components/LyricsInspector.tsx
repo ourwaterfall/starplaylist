@@ -98,7 +98,7 @@ import { formatApproxDuration, loadSyncSettings, powerfulExtraSeconds, REVEAL_LE
 import { SyncEffortPicker } from './SyncEffortPicker';
 import { PAdvanced, PSection, Reveal, SettingsHost, ToggleSection, WatermarkTextField } from './styleControls';
 import { RaindropsSection } from './RaindropsSection';
-import { TikTokWatermarkSection } from './TikTokWatermarkSection';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
@@ -253,6 +253,8 @@ const PhotoThumb: React.FC<{ photo?: PreparedPhoto }> = ({ photo }) => {
 interface LyricsInspectorProps {
   activeTab: LeftInspectorTab;
   onTabChange: (tab: LeftInspectorTab) => void;
+  /** phones: the Show preview toggle in the tab bar */
+  previewToggle?: { on: boolean; onToggle: () => void };
   project: LyricProject;
   activeLineId: string | null;
   getCurrentTime: () => number;
@@ -347,6 +349,7 @@ interface LyricsInspectorProps {
 export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   activeTab: rawActiveTab,
   onTabChange,
+  previewToggle,
   project,
   activeLineId,
   getCurrentTime,
@@ -946,7 +949,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
       className={`w-full lg:w-[368px] xl:w-[396px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col min-h-0 ${className}`}
     >
       {/* Tab bar (lays itself out even without the design-system CSS) */}
-      <InspectorTabBar activeTab={activeTab} onTabChange={onTabChange} />
+      <InspectorTabBar activeTab={activeTab} onTabChange={onTabChange} preview={previewToggle} />
 
       {/* Scrollable panel body */}
       <div className="flex-1 overflow-y-auto studio-scroll min-h-0">
@@ -2835,6 +2838,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
             {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && !isVibeyV1 && !isRincvzV1 && !isIlhamV4 && (
             <PSection group="watermark" testId="watermark-section">
+              <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
               <ToggleSection label="Show watermark" hint="Your handle on the video." checked={wmMode !== 'off'} onChange={(v) => onUpdateStyle({ watermarkMode: v ? 'always' : 'off' })} testId="watermark-toggle">
               <div className="space-y-1.5">
                 <label htmlFor="watermark-text-input" className="text-[11px] text-[var(--text-muted)]">
@@ -3727,9 +3731,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 
           {/* Raindrops v1 / v2 / v3 (every style): over the finished frame */}
           <RaindropsSection style={style} onUpdateStyle={onUpdateStyle} />
-
-          {/* TikTok watermark (the styles in TIKTOK_WM_STYLES): glass circle + note + @username under the first line */}
-          <TikTokWatermarkSection style={style} onUpdateStyle={onUpdateStyle} />
 
           {/* Advanced: put the whole look back to the reference (keeps your own text, photos, clips, font) */}
           <PSection group="advanced" title="Reset look" order={90} testId="reset-look" keywords="reset effects defaults reference">

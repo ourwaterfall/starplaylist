@@ -26,6 +26,7 @@ import {
 import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PSection, CensorToggle } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 interface Props {
   style: LyricStyleConfig;
@@ -229,6 +230,7 @@ export const RincvzV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
 
       {/* ---------------- watermark ---------------- */}
       <PSection group="watermark" testId="rincvzv1-watermark">
+        <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
           <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="rincvz v1 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
           <PSeg<RincWmPlace>

@@ -73,7 +73,7 @@ service cloud.firestore {
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
         && isValidId(data.ownerId)
-        && data.theme is string && data.theme in ['obsidian', 'paper', 'midnight', 'amber']
+        && data.theme is string && data.theme.matches('^[a-z][a-z0-9-]{1,23}$')
         && data.defaultAspectRatio is string && data.defaultAspectRatio in ['16:9', '4:3', '9:16', '1:1']
         && data.defaultTimingOffsetMs is number
         && data.defaultTimingOffsetMs >= -5000 && data.defaultTimingOffsetMs <= 5000

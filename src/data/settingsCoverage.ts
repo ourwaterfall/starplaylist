@@ -133,7 +133,7 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'kenn', ui: ['src/components/KennPanel.tsx'], internal: { v: VERSION } },
   // Raindrops v1 / v2 / v3: shared by every style (one section in the Style tab)
   { field: 'raindrops', ui: ['src/components/RaindropsSection.tsx'], internal: {} },
-  // TikTok watermark: shared by the styles in TIKTOK_WM_STYLES (one section in the Style tab)
+  // TikTok watermark: shared by the styles in TIKTOK_WM_STYLES (inside each style's Watermark section)
   { field: 'tiktokWm', ui: ['src/components/TikTokWatermarkSection.tsx'], internal: {} },
   { field: 'natlus', ui: ['src/components/NatlusPanel.tsx'], internal: { v: VERSION } },
   { field: 'evx', ui: ['src/components/EvxPanel.tsx'], internal: { v: VERSION } },

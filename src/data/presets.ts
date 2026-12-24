@@ -1,3 +1,4 @@
+import { ACCENT_THEMES, themePalette } from '../theme/accentThemes';
 import type {
   BackdropPreset,
   BottomSymbolId,
@@ -13,37 +14,16 @@ import { generateDeterministicPeaks } from '../utils/audioExtract';
 import { nearestColorCombo } from '../utils/colorDedupe';
 import { OP2_VERSION } from '../utils/ourplaylist2Style';
 
-export const THEMES: ThemeMeta[] = [
-  {
-    // id stays 'obsidian' (saved preferences and the Firestore rules know it): the default theme
-    id: 'obsidian',
-    label: 'Black Ice',
-    description: 'True black glass lit in ice and sky blue',
-    isDark: true,
-    swatches: ['#000000', '#0A0E15', '#7CC8FF'],
-  },
-  {
-    id: 'midnight',
-    label: 'Deep Sea',
-    description: 'Blue-black depths with a cool cyan current',
-    isDark: true,
-    swatches: ['#03060D', '#0B1220', '#5AD2F4'],
-  },
-  {
-    id: 'amber',
-    label: 'Amber Vinyl',
-    description: 'Late-night listening room with brushed brass tone',
-    isDark: true,
-    swatches: ['#070504', '#15100C', '#E6A948'],
-  },
-  {
-    id: 'paper',
-    label: 'Daylight',
-    description: 'Bright, clean white with a sapphire ink',
-    isDark: false,
-    swatches: ['#F3F4F6', '#FFFFFF', '#1D6FC2'],
-  },
-];
+// Every theme is Black Ice's black glass lit in another colour (src/theme/accentThemes.ts).
+export const THEMES: ThemeMeta[] = ACCENT_THEMES.map((t) => ({
+  id: t.id,
+  label: t.label,
+  description: t.description,
+  isDark: true,
+  swatches: themePalette(t).swatches,
+  group: t.group,
+  ...('second' in t && t.second ? { second: t.second } : {}),
+}));
 
 // Bundled through Vite (new URL(..., import.meta.url)): a '/src/...' path only exists on the dev
 // server, so the built app 404'd these and the style library / thumbnails got no example photo.

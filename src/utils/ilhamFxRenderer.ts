@@ -78,7 +78,7 @@ import {
   ririV2Tracking,
 } from './ririV2';
 import { sharedWatermarkText } from './watermarkCreator';
-import { noteTikTokAnchor } from './tiktokWatermark';
+import { extendTikTokBox, noteTikTokAnchor } from './tiktokWatermark';
 
 export const ILHAM_V1_FONT_STACK = '"Playfair Display", "Bodoni Moda", "Didot", Georgia, serif';
 export const ILHAM_V2_FONT_STACK = '"Mickten", "Berkshire Swash", "Lobster Two", Georgia, cursive';
@@ -1089,6 +1089,8 @@ function renderStacked(
     bottom: cy + (bx.bottom - cy) * zoom,
   });
   const fbox = zmap(box);
+  // TikTok watermark (riri v2): keep clear of the whole block (frame coordinates, zoom applied)
+  if (!il2 && fbox.right > fbox.left) extendTikTokBox(null, { x0: fbox.left, y0: fbox.top, x1: fbox.right, y1: fbox.bottom + capH * zoom * 0.22 });
 
   // ilham v2 seam tears: along a jagged seam the letters on one side slip by a couple of pixels
   // (the references' broken "ÉTERNEL" / "LUNGS" strokes). Driven by the Warp slider.
