@@ -181,6 +181,11 @@ export const IlhamV4Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts,
               {wsl('anchorX', 'Anchor X', '%')}
             </Grid>
             {wsl('anchorY', 'Anchor Y', '%')}
+            <Grid>
+              {wsl('rowTilt', 'Row tilt', '°', 0.1)}
+              {wsl('rowTiltSpeed', 'Row tilt speed', ' Hz', 0.05)}
+            </Grid>
+            <p className={panelHint}>Each row leans on its own, with its own timing, like the reference.</p>
             <PToggle label="Screen space (text moves through the wave)" checked={s.wave.screenSpace} onChange={(v) => setWave({ screenSpace: v })} />
             <p className={panelHint}>Magnitude and spacing are in pixels of a 720p frame, like Alight Motion; they scale with the video.</p>
           </>

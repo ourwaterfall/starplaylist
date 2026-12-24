@@ -418,6 +418,12 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
    * 'v2' = the handle laid OVER a big word on a knock-out band (reference 1000033386 "CXNNIBAL").
    */
   wmMode: Op2WmMode;
+  /**
+   * v18: the TikTok stamp (Watermark v3) ALSO shows next to this style's own v1 / v2 watermark. Set
+   * on every save made before Watermark v3 existed, when both drew at once, so nothing that showed
+   * on an old save disappears; picking a watermark style again clears it.
+   */
+  wmStampToo: boolean;
   /** v13, Watermark v2: on every Nth big word (1-4). */
   wmBigEvery: number;
   /** v13: most words on a normal line (1-6, reference 4); the rest of that lyric line goes big. */
@@ -503,7 +509,7 @@ export const OP2_WM_ANIM_LABELS: Record<Op2WmAnim, string> = {
   wipe: 'Mask wipe',
 };
 
-export const OP2_VERSION = 17;
+export const OP2_VERSION = 18;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -579,6 +585,7 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   wmPlace: 'jump',
   wmSize: 100,
   wmMode: 'v1',
+  wmStampToo: false,
   // reference 1000033386: the handle on 1 of 9 big words in 20 s (the 5th), so not every word: the
   // sparsest choice of the selector
   wmBigEvery: 4,
@@ -838,8 +845,23 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
     // v17 it can be switched off again.
     r.mirrorOnSteps = true;
   }
+  if (v < 18 && Object.keys(raw).length > 0) {
+    // v18 (2026-12-23): the TikTok stamp became "Watermark v3" in the watermark picker and only
+    // shows when picked. Saves made before drew it beside their own watermark (on unless switched
+    // off in its own section), so they keep it: the stamp still follows its own on / off switch.
+    if (r.wmStampToo === undefined) r.wmStampToo = true;
+  }
   r.v = OP2_VERSION;
   return r;
+}
+
+/**
+ * Whether ourplaylist v2 draws the shared TikTok stamp: Watermark v3 picked, or an older save that
+ * drew it beside its own watermark (v18 migration). Its own on / off switch still applies on top.
+ */
+export function op2StampShows(raw: unknown): boolean {
+  const r = migrateOp2(raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {});
+  return r.wmMode === 'v3' || r.wmStampToo === true;
 }
 
 /**
@@ -972,6 +994,7 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     wmPlace: pick(r.wmPlace, OP2_WM_PLACES, D.wmPlace),
     wmSize: num(r.wmSize, 40, 250, D.wmSize),
     wmMode: pick(r.wmMode, OP2_WM_MODES, D.wmMode),
+    wmStampToo: bool(r.wmStampToo, D.wmStampToo),
     wmBigEvery: Math.round(num(r.wmBigEvery, 1, 4, D.wmBigEvery)),
     normalMaxWords: Math.round(num(r.normalMaxWords, 1, 6, D.normalMaxWords)),
     stretchOn: bool(r.stretchOn, D.stretchOn),

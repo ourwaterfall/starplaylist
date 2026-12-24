@@ -400,6 +400,8 @@ const ILHAM4: Record<string, EffectSetting[]> = {
     pct('ilhamV4.wave.anchorX', 'Anchor X'),
     pct('ilhamV4.wave.anchorY', 'Anchor Y'),
     tg('ilhamV4.wave.screenSpace', 'Screen space'),
+    sl('ilhamV4.wave.rowTilt', 'Row tilt', 0, 12, '°', 0.1, 1),
+    sl('ilhamV4.wave.rowTiltSpeed', 'Row tilt speed', 0, 4, ' Hz', 0.05, 2),
   ],
   fractal: [
     seg('ilhamV4.fractal.target', 'Warp', [['text', 'Text only'], ['video', 'Whole video']]),

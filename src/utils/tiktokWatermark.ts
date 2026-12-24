@@ -31,6 +31,7 @@ import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
 import { ARIAL_NARROW_STACK } from './fonts';
 import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import { resolveWatermarkText } from './watermarkCreator';
+import { op2StampShows } from './ourplaylist2Style';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -225,7 +226,8 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
   const out: TikTokWmSettings = { ...D };
   out.enabled = hasTikTokWatermark(style?.animationStyle) && r.enabled !== false;
   // ourplaylist v2 has a Watermark v1 / v2 / v3 picker: the stamp (v3) shows only when v3 is picked
-  if (style?.animationStyle === 'ourplaylist-v2' && (style as { ourplaylist2?: { wmMode?: unknown } }).ourplaylist2?.wmMode !== 'v3') out.enabled = false;
+  // (older saves that drew it beside their own watermark keep it: op2StampShows)
+  if (style?.animationStyle === 'ourplaylist-v2' && !op2StampShows((style as { ourplaylist2?: unknown }).ourplaylist2)) out.enabled = false;
   out.username = typeof r.username === 'string' ? r.username.slice(0, 40) : '';
   out.show = r.show === 'first' || r.show === 'every' || r.show === 'always' || r.show === 'interval' ? r.show : D.show;
   out.place = TIKTOK_WM_PLACE_OPTIONS.some(([v]) => v === r.place) ? (r.place as TikTokWmPlace) : D.place;

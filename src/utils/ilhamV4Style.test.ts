@@ -8,6 +8,8 @@ import {
   ilhamV4FlowerPose,
   ilhamV4GradientRows,
   ilhamV4Rows,
+  ilhamV4RowLimit,
+  ilhamV4RowTilt,
   ilhamV4Settings,
   ilhamV4SweepCentres,
   migrateIlhamV4,
@@ -176,4 +178,48 @@ test('light sweeps: reference defaults, one band per spacing, sliding right -> l
   assert.equal(s.sweep.strength, 100);
   assert.equal(s.sweep.direction, 'left');
   assert.equal(s.sweep.color, '#FFFFFF');
+});
+
+test('each row tilts on its own (own phase / speed per row and phrase), within the set angle', () => {
+  const w = ILHAM_V4_DEFAULTS.wave;
+  const max = (w.rowTilt * Math.PI) / 180;
+  let diff = 0;
+  for (let t = 0; t < 4; t += 0.1) {
+    const a = ilhamV4RowTilt(w, t, 3, 0);
+    const b = ilhamV4RowTilt(w, t, 3, 1);
+    assert.ok(Math.abs(a) <= max + 1e-9 && Math.abs(b) <= max + 1e-9);
+    diff += Math.abs(a - b);
+  }
+  assert.ok(diff / 40 > max * 0.3, 'neighbouring rows lean apart');
+  assert.equal(ilhamV4RowTilt(w, 1.23, 3, 1), ilhamV4RowTilt(w, 1.23, 3, 1), 'pure in time (preview == export)');
+  assert.notEqual(ilhamV4RowTilt(w, 1.23, 3, 1), ilhamV4RowTilt(w, 1.23, 4, 1), 'seeded by the phrase');
+  assert.equal(ilhamV4RowTilt({ ...w, rowTilt: 0 }, 1, 0, 0), 0);
+  assert.equal(ilhamV4RowTilt({ ...w, enabled: false }, 1, 0, 0), 0);
+});
+
+test('rows stop short of the flower: a phrase that would run into it breaks into 3 rows (reference "this is / everything / i need")', () => {
+  const W = 1280;
+  const H = 720;
+  const lim = ilhamV4RowLimit(ILHAM_V4_DEFAULTS, W, H);
+  assert.ok(lim > 420 && lim < 520, `limit ${lim}`);
+  // Mickten-ish widths at 720p: this, is, everything, i, need
+  const widths = [110, 45, 330, 20, 120];
+  const rows = ilhamV4Rows(widths, lim, [], [], 22);
+  assert.deepEqual(rows, [[0, 1], [2], [3, 4]]);
+  // a shorter phrase stays on two rows
+  assert.equal(ilhamV4Rows([90, 140, 150, 90], lim, [], [], 22).length, 2);
+  // no flower / portrait: the user's line width
+  assert.equal(ilhamV4RowLimit({ ...ILHAM_V4_DEFAULTS, flower: false }, W, H), (ILHAM_V4_DEFAULTS.maxWidth / 100) * W);
+  assert.equal(ilhamV4RowLimit(ILHAM_V4_DEFAULTS, 720, 1280), (ILHAM_V4_DEFAULTS.maxWidth / 100) * 720);
+  // a huge flower never squeezes rows below 18 % of the width
+  assert.ok(ilhamV4RowLimit({ ...ILHAM_V4_DEFAULTS, flowerSize: 250 }, W, H) >= 0.18 * W - 1e-9);
+});
+
+test('gradient defaults are the brightened reference magenta -> violet', () => {
+  assert.equal(ILHAM_V4_DEFAULTS.gradTop, '#FF00FF');
+  assert.equal(ILHAM_V4_DEFAULTS.gradBottom, '#7A00E8');
+  // a v2 save without the new row-tilt keys gets the defaults
+  const s = ilhamV4Settings({ ilhamV4: { v: 2, wave: { magnitude: 5 } } } as never);
+  assert.equal(s.wave.magnitude, 5);
+  assert.equal(s.wave.rowTilt, ILHAM_V4_DEFAULTS.wave.rowTilt);
 });

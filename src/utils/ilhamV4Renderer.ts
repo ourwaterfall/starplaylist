@@ -20,6 +20,8 @@ import {
   ilhamV4FlowerPose,
   ilhamV4GradientRows,
   ilhamV4Rows,
+  ilhamV4RowTilt,
+  ilhamV4RowLimit,
   ilhamV4Settings,
   ilhamV4SweepCentres,
   ilhamV4WarmLand,
@@ -301,7 +303,8 @@ function layout(ctx: Ctx, toks: Tok[], s: IlhamV4Settings, W: number, H: number,
   const unitH = Math.min(H, W * (9 / 16) * (W < H ? 1.6 : 1));
   const px = V4_FONT_H * unitH * (s.size / 100);
   const font = `400 ${px.toFixed(2)}px ${family}`;
-  const key = `${font}|${W}x${H}|${s.maxWidth}|${s.textX}|${s.textY}|${toks.map((t) => t.text + (t.breakBefore ? '/' : '')).join(' ')}`;
+  const maxW = ilhamV4RowLimit(s, W, H);
+  const key = `${font}|${W}x${H}|${maxW.toFixed(1)}|${s.textX}|${s.textY}|${toks.map((t) => t.text + (t.breakBefore ? '/' : '')).join(' ')}`;
   const hit = LAYOUT_CACHE.get(key);
   if (hit) return hit;
   ctx.save();
@@ -309,7 +312,6 @@ function layout(ctx: Ctx, toks: Tok[], s: IlhamV4Settings, W: number, H: number,
   const widths = toks.map((t) => ctx.measureText(t.text).width);
   const space = ctx.measureText(' ').width;
   ctx.restore();
-  const maxW = (s.maxWidth / 100) * W;
   const forced = toks.map((t, i) => (t.breakBefore ? i : -1)).filter((i) => i > 0);
   const rows = ilhamV4Rows(widths, maxW, toks.map((t) => t.hyphen), forced, space);
   const gap = V4_ROW_GAP * px;
@@ -426,7 +428,7 @@ function drawSweeps(lctx: Ctx, L: Layout, toks: Tok[], row: number[], s: IlhamV4
   lctx.restore();
 }
 
-function drawText(lctx: Ctx, L: Layout, toks: Tok[], s: IlhamV4Settings, t: number, exitK: number, unit = 1) {
+function drawText(lctx: Ctx, L: Layout, toks: Tok[], s: IlhamV4Settings, t: number, exitK: number, unit = 1, phrase = 0) {
   const grad = ilhamV4GradientRows(s.gradientRow, L.rows.length);
   const white = rgb(s.textColor);
   const accent = rgb(s.accent);
@@ -443,6 +445,16 @@ function drawText(lctx: Ctx, L: Layout, toks: Tok[], s: IlhamV4Settings, t: numb
   const exitDim = 1 - 0.55 * exitK;
   L.rows.forEach((r, ri) => {
     const isGrad = grad[ri];
+    // each row tilts on its own about its centre
+    const tilt = ilhamV4RowTilt(s.wave, t, phrase, ri);
+    lctx.save();
+    if (tilt !== 0 && r.length) {
+      const cx = L.x[r[0]] + L.rowW[ri] / 2;
+      const cy = L.y[r[0]] - L.px * 0.3;
+      lctx.translate(cx, cy);
+      lctx.rotate(tilt);
+      lctx.translate(-cx, -cy);
+    }
     for (const i of r) {
       const tok = toks[i];
       const age = t - tok.start;
@@ -472,9 +484,11 @@ function drawText(lctx: Ctx, L: Layout, toks: Tok[], s: IlhamV4Settings, t: numb
         const land = ilhamV4WarmLand(age, s.warmSec);
         const k = land.light * exitDim;
         const deep = (c: Rgb) => mix(mix(c, [40, 0, 70], 1 - land.light), [130, 130, 138], exitK * 0.6);
-        const g = lctx.createLinearGradient(0, y - L.px * 0.6, 0, y + L.px * 0.02);
+        // the gradient spans the full cap height so the top of the letters reaches the bright magenta
+        const g = lctx.createLinearGradient(0, y - L.px * 0.74, 0, y + L.px * 0.02);
         g.addColorStop(0, css(deep(top), land.alpha * exitDim));
-        g.addColorStop(0.5, css(deep(mix(top, bottom, 0.5)), land.alpha * exitDim));
+        g.addColorStop(0.3, css(deep(top), land.alpha * exitDim));
+        g.addColorStop(0.62, css(deep(mix(top, bottom, 0.5)), land.alpha * exitDim));
         g.addColorStop(1, css(deep(bottom), land.alpha * exitDim));
         lctx.fillStyle = g;
         // big purple haze, a tighter glow, then the letters
@@ -502,6 +516,7 @@ function drawText(lctx: Ctx, L: Layout, toks: Tok[], s: IlhamV4Settings, t: numb
       }
     }
     if (isGrad) drawSweeps(lctx, L, toks, r, s, t, unit, (1 - exitK) * (1 - 0.6 * exitK));
+    lctx.restore();
   });
   lctx.restore();
 }
@@ -541,7 +556,8 @@ function reportTikTok(
     return { x: left + pose.dx + lx * cos - ly * sin, y: midY + pose.dy + lx * sin + ly * cos };
   };
   const pts = [map(x0, y0), map(x1, y0), map(x0, y1), map(x1, y1)];
-  const reach = (s.wave.enabled ? s.wave.magnitude : 0) * unit + (s.fractal.enabled && s.fractal.target === 'text' ? s.fractal.magnitude : 0) * unit;
+  const tiltReach = s.wave.enabled ? Math.tan((s.wave.rowTilt * Math.PI) / 180) * L.blockW * 0.5 * pose.scale : 0;
+  const reach = tiltReach + (s.wave.enabled ? s.wave.magnitude : 0) * unit + (s.fractal.enabled && s.fractal.target === 'text' ? s.fractal.magnitude : 0) * unit;
   const box = {
     x0: Math.min(...pts.map((p) => p.x)) - reach,
     y0: Math.min(...pts.map((p) => p.y)) - reach,
@@ -622,7 +638,7 @@ export function renderIlhamV4Frame(o: IlhamV4FrameInput): void {
         lc.rotate(pose.rot);
         lc.scale(pose.scale, pose.scale);
         lc.translate(-left, -midY);
-        drawText(lc, L, toks, s, t, exitK, unit);
+        drawText(lc, L, toks, s, t, exitK, unit, ph.index);
         lc.restore();
         const pad = L.px * 1.4;
         const job: WarpJob = {

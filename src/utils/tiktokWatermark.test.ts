@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
 import { presetDefaults, cloneStyle } from './styleSettings';
+import { ourplaylist2Settings } from './ourplaylist2Style';
 import {
   TIKTOK_WM_DEFAULTS,
   TIKTOK_WM_SLIDERS,
@@ -48,6 +49,19 @@ test('the 14 styles have Watermark v3 (TikTok stamp), on by default (ourplaylist
   const op2v3 = { ...op2, ourplaylist2: { ...(op2.ourplaylist2 as object), wmMode: 'v3' } } as LyricStyleConfig;
   assert.equal(tiktokWmSettings(op2v3).enabled, true, 'op2 Watermark v3 = the stamp');
   assert.equal(tiktokWmSettings({ ...op2v3, tiktokWm: { enabled: false } } as LyricStyleConfig).enabled, false, 'its own switch still turns it off');
+  // saves made before Watermark v3 (op2 v <= 17) drew the stamp beside their own watermark: they keep it
+  const old = { animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 17, wmMode: 'v1', wmText: '@me' } } as unknown as LyricStyleConfig;
+  assert.equal(tiktokWmSettings(old).enabled, true, 'old op2 save keeps its stamp');
+  assert.equal(ourplaylist2Settings(old).wmMode, 'v1', 'and its own Watermark v1');
+  assert.equal(ourplaylist2Settings(old).wmStampToo, true);
+  assert.equal(tiktokWmSettings({ ...old, tiktokWm: { enabled: false } } as LyricStyleConfig).enabled, false, 'an old save that had the stamp off keeps it off');
+  const oldV2 = { animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 14, wmMode: 'v2' } } as unknown as LyricStyleConfig;
+  assert.equal(tiktokWmSettings(oldV2).enabled, true);
+  // re-picking a watermark style ends the "stamp too"
+  const picked = { ...old, ourplaylist2: { ...ourplaylist2Settings(old), wmMode: 'v1', wmStampToo: false } } as unknown as LyricStyleConfig;
+  assert.equal(tiktokWmSettings(picked).enabled, false);
+  // a brand-new project (no op2 save yet) starts on Watermark v1 only
+  assert.equal(tiktokWmSettings({ animationStyle: 'ourplaylist-v2' } as LyricStyleConfig).enabled, false);
   assert.equal(hasTikTokWatermark('vibeylyrics-v1'), false);
   assert.equal(tiktokWmSettings({ animationStyle: 'vibeylyrics-v1' as LyricAnimationStyle, tiktokWm: { enabled: true } }).enabled, false);
   assert.equal(tiktokWmSettings(null).enabled, false);

@@ -66,6 +66,10 @@ export interface IlhamV4Wave {
   anchorY: number;
   /** the wave is fixed to the screen, so moving text slides through it */
   screenSpace: boolean;
+  /** degrees: each row also tilts on its own (own phase / speed per row, seeded by the phrase) */
+  rowTilt: number;
+  /** cycles per second of the per-row tilt */
+  rowTiltSpeed: number;
 }
 
 /**
@@ -190,9 +194,11 @@ export const ILHAM_V4_DEFAULTS: IlhamV4Settings = {
   v: ILHAM_V4_VERSION,
   textColor: '#FFFFFF',
   // measured on the reference's gradient rows (letter cores, top 10 % -> bottom 10 %): #DC09E6 -> #910AE6
-  gradTop: '#EE00EE',
-  gradBottom: '#8400E6',
-  accent: '#B812FF',
+  // v2 (re-measured with the full cap height): #FF00FF -> #7A00E8 reads as the reference's
+  // ~#D806E0 at the letter tops and ~#8A0AE4 at the bottom once glow and anti-aliasing mix in
+  gradTop: '#FF00FF',
+  gradBottom: '#7A00E8',
+  accent: '#C80CFF',
   gradientRow: 'last',
   glow: 72,
   glowSize: 55,
@@ -212,12 +218,15 @@ export const ILHAM_V4_DEFAULTS: IlhamV4Settings = {
     phaseSpeed: 200,
     direction: 35,
     spacing: 600,
-    magnitude: 10,
+    // 8 px + a 0.6° per-row tilt: slope spread 0.029 vs the reference's 0.030
+    magnitude: 8,
     warpAngle: 90,
     damping: 0,
     anchorX: 0,
     anchorY: 50,
     screenSpace: false,
+    rowTilt: 0.6,
+    rowTiltSpeed: 0.55,
   },
   sweep: {
     enabled: true,
@@ -289,6 +298,8 @@ export const ILHAM_V4_WAVE_SPEC = {
   damping: [0, 100],
   anchorX: [0, 100],
   anchorY: [0, 100],
+  rowTilt: [0, 12],
+  rowTiltSpeed: [0, 4],
 } as const;
 
 export const ILHAM_V4_SWEEP_SPEC = {
@@ -407,7 +418,7 @@ export function ilhamV4ResetToReference(): IlhamV4Settings {
 
 /** Colour presets (gradient top, gradient bottom, glow). The first is the reference. */
 export const ILHAM_V4_PALETTES: ReadonlyArray<{ id: string; label: string; gradTop: string; gradBottom: string; accent: string; flowerHue: number }> = [
-  { id: 'violet', label: 'Violet (reference)', gradTop: '#EE00EE', gradBottom: '#8400E6', accent: '#B812FF', flowerHue: 0 },
+  { id: 'violet', label: 'Violet (reference)', gradTop: '#FF00FF', gradBottom: '#7A00E8', accent: '#C80CFF', flowerHue: 0 },
   { id: 'rose', label: 'Rose', gradTop: '#FF6FB5', gradBottom: '#E0287A', accent: '#FF2E8F', flowerHue: 50 },
   { id: 'ice', label: 'Ice blue', gradTop: '#8FE3FF', gradBottom: '#3D7BFF', accent: '#2F8CFF', flowerHue: -60 },
   { id: 'ember', label: 'Ember', gradTop: '#FFD15C', gradBottom: '#FF5A2B', accent: '#FF6A1F', flowerHue: 110 },
@@ -482,7 +493,22 @@ export function ilhamV4Rows(widths: number[], maxW: number, hyphenAfter: boolean
     memo.set(key, best);
     return best;
   };
-  const { breaks } = solve(0, rows);
+  // smart breaking: when every split into `rows` rows still has a row wider than `maxW` (it would
+  // run into the flower), try one or two more rows, like the reference's "this is / everything /
+  // i need"; a lone word wider than the limit can't be helped, so stop once rows == words
+  let { breaks } = solve(0, rows);
+  const over = (br: number[]) => {
+    let a = 0;
+    for (const b of [...br, n]) {
+      if (b - a > 1 && rowW(a, b) > maxW + 0.5) return true;
+      a = b;
+    }
+    return false;
+  };
+  for (let extra = 1; extra <= 2 && over(breaks) && rows + extra <= n; extra++) {
+    memo.clear();
+    breaks = solve(0, rows + extra).breaks;
+  }
   const out: number[][] = [];
   let s = 0;
   for (const b of [...breaks, n]) {
@@ -490,6 +516,28 @@ export function ilhamV4Rows(widths: number[], maxW: number, hyphenAfter: boolean
     s = b;
   }
   return out;
+}
+
+/**
+ * The widest a row may be (px) so it never runs into the flower: the user's line width, capped at
+ * the gap between the text's left edge and the flower's left edge (less ~0.07 W of air) when the
+ * flower sits to the right of the text in a landscape frame. The reference breaks "this is
+ * everything i need" into three rows for exactly this reason. Never below 18 % of the width, so a
+ * moved / huge flower can't squeeze the lyric into one word per row.
+ */
+export function ilhamV4RowLimit(s: Pick<IlhamV4Settings, 'maxWidth' | 'textX' | 'flower' | 'flowerSide' | 'flowerX' | 'flowerSize'>, W: number, H: number): number {
+  const userMax = (s.maxWidth / 100) * W;
+  const portrait = W < H * 0.9;
+  if (!s.flower || portrait) return userMax;
+  const sideX = s.flowerSide === 'left' ? 100 - s.flowerX : s.flowerX;
+  const left = (s.textX / 100) * W;
+  const cx = (sideX / 100) * W;
+  if (cx <= left) return userMax;
+  // the drawn flower box is V4_FLOWER_H * H * size * 1.22; its petals reach ~92 % of the half box
+  const half = (V4_FLOWER_H * H * (s.flowerSize / 100) * 1.22 * 0.92) / 2;
+  // the reference keeps ~0.07 W of clear air between the longest row ("I can't change") and the petals
+  const room = cx - half - left - 0.07 * W;
+  return Math.min(userMax, Math.max(0.18 * W, room));
 }
 
 /**
@@ -601,6 +649,28 @@ export function ilhamV4BlockPose(s: IlhamV4Oscillate, t: number, phraseAge: numb
   const dy = Math.sin(a) * mag * main + Math.sin(a - Math.PI / 2) * drift * side;
   const rot = ((s.rotation * Math.PI) / 180) * Math.sin(2 * Math.PI * (cyc * 0.5 + ph));
   return { dx, dy, rot, scale: grow };
+}
+
+/** Small deterministic hash -> 0..1 (per phrase / row seeds). */
+export function ilhamV4Hash(a: number, b: number): number {
+  let h = (Math.imul(a + 0x9e37, 0x85ebca6b) ^ Math.imul(b + 0x7f4a, 0xc2b2ae35)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0;
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39) >>> 0;
+  return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
+}
+
+/**
+ * Independent per-row tilt (radians) at time `t`: every row of a phrase gets its own phase and a
+ * slightly different speed (seeded by phrase + row), so neighbouring rows lean apart like the
+ * reference instead of following one shared wave.
+ */
+export function ilhamV4RowTilt(w: Pick<IlhamV4Wave, 'enabled' | 'rowTilt' | 'rowTiltSpeed'>, t: number, phrase: number, row: number): number {
+  if (!w.enabled || !(w.rowTilt > 0)) return 0;
+  const r1 = ilhamV4Hash(phrase, row);
+  const r2 = ilhamV4Hash(row + 17, phrase + 3);
+  const speed = w.rowTiltSpeed * (0.75 + 0.5 * r2);
+  const sign = row % 2 === 0 ? 1 : -1;
+  return sign * ((w.rowTilt * Math.PI) / 180) * Math.sin(2 * Math.PI * (t * speed + r1));
 }
 
 /** Wave Warp displacement (px) at a layer point, as Alight Motion computes it. */

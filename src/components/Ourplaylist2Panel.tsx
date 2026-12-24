@@ -457,10 +457,17 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             ['v3', 'Watermark v3'],
           ]}
           onChange={(v) =>
-            // v3 = the TikTok stamp: picking it turns the stamp on; v1 / v2 turn it back off
-            onUpdateStyle({ ourplaylist2: { ...s, wmMode: v }, tiktokWm: { ...tiktokWmSettings(style), enabled: v === 'v3' } })
+            // v3 = the TikTok stamp: picking it turns the stamp on; picking v1 / v2 turns it off (and
+            // ends an old save's "stamp too")
+            onUpdateStyle({ ourplaylist2: { ...s, wmMode: v, wmStampToo: false }, tiktokWm: { ...tiktokWmSettings(style), enabled: v === 'v3' } })
           }
         />
+        {s.wmMode !== 'v3' && s.wmStampToo && (
+          <>
+            <p className={panelHint} data-testid="op2-stamp-too">This project was made before Watermark v3, so it shows the Watermark v3 stamp as well. Switch it off below, or pick a watermark style to use just that one.</p>
+            <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
+          </>
+        )}
         {s.wmMode === 'v3' ? (
           <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
         ) : s.wmMode === 'v2' ? (
