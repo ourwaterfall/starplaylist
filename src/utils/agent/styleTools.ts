@@ -1,5 +1,5 @@
 /**
- * Style settings the on-device agent may read and change (2026-12-24). Changes are validated
+ * Style settings the AI tab agent may read and change (2026-12-24). Changes are validated
  * against the active style's own settings object: only keys it has (or the defaults have), with
  * the same type, numbers clamped to the ranges the inspector sliders use, and enum values checked.
  * Nested style settings (e.g. "ourplaylist.glowStrength") are reached with a dotted key.

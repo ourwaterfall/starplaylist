@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSystemPrompt, findJsonObjects, looseJsonParse, normalizeToolName, parseAgentReply, stripThinking, TOOL_SPECS } from './toolProtocol.ts';
+import { buildSystemPrompt, closeJson, findJsonObjects, looseJsonParse, normalizeToolName, parseAgentReply, stripThinking, TOOL_SPECS } from './toolProtocol.ts';
 
 test('a plain tool call parses', () => {
   const r = parseAgentReply('{"tool": "set_settings", "args": {"changes": {"fontSize": 72}}}');
@@ -49,7 +49,9 @@ test('final answers: {"final"}, {"tool":"final"} and plain prose', () => {
 
 test('unknown tools and broken JSON are invalid (the loop retries)', () => {
   assert.equal(parseAgentReply('{"tool": "launch_rocket", "args": {}}').kind, 'invalid');
-  assert.equal(parseAgentReply('{"tool": "get_settings", "args": {').kind, 'invalid');
+  assert.equal(parseAgentReply('{"tool": "get_settings", "args": {"keys": "fo').kind, 'invalid');
+  // only missing closing braces: closed and read
+  assert.equal(parseAgentReply('{"tool": "get_settings", "args": {').kind, 'tool');
   assert.equal(parseAgentReply('').kind, 'invalid');
   assert.equal(parseAgentReply('{"foo": 1}').kind, 'invalid');
 });
@@ -63,4 +65,20 @@ test('the system prompt lists every tool and stays short', () => {
   const p = buildSystemPrompt({ projectTitle: 'Song', projectArtist: 'Artist', styleLabel: 'riri v1', lineCount: 20, durationSec: 180, hasAudio: true, settingHints: ['fontSize'], styleNames: ['riri v1'] });
   for (const t of TOOL_SPECS) assert.ok(p.includes(t.name));
   assert.ok(p.length < 3600, `prompt is ${p.length} chars`);
+});
+
+test('a tool call one brace short (Pollinations openai-fast, 2026-12-24) is closed and read', () => {
+  const r = parseAgentReply('{"tool": "set_settings", "args": {"changes": {"fontSize": 48, "activeColor": "#FFD700"}}');
+  assert.equal(r.kind, 'tool');
+  if (r.kind === 'tool') {
+    assert.equal(r.tool, 'set_settings');
+    assert.deepEqual(r.args, { changes: { fontSize: 48, activeColor: '#FFD700' } });
+  }
+  // ...and one that closes with a stray bracket (the exact reply seen live)
+  const r2 = parseAgentReply('{"tool": "set_settings", "args": {"changes": {"fontSize": 48, "activeColor": "#FFD700"}}]');
+  assert.equal(r2.kind, 'tool');
+  assert.equal(closeJson('{"a": "unterminated'), null);
+  assert.equal(closeJson('{"a": 1}'), null, 'nothing to repair');
+  assert.equal(closeJson('{"a": [1, 2'), '{"a": [1, 2]}');
+  assert.equal(parseAgentReply('{"tool": "set_settings", "args": {"changes": {"x": "}').kind, 'invalid');
 });

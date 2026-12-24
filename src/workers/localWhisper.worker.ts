@@ -34,8 +34,7 @@ async function load(model: string, post: (m: unknown) => void) {
   const make = (device: 'webgpu' | 'wasm') =>
     pipeline('automatic-speech-recognition', model, {
       device,
-      // the big Whispers (picked in the AI tab) are too heavy at fp32: 4-bit weights
-      dtype: /large|medium/.test(model) ? 'q4' : device === 'webgpu' ? 'fp32' : 'q8',
+      dtype: device === 'webgpu' ? 'fp32' : 'q8',
       progress_callback: (p: { status?: string; progress?: number; file?: string }) => {
         if (p.status !== 'progress' || typeof p.progress !== 'number') return;
         const pct = Math.max(0, Math.min(100, Math.round(p.progress)));

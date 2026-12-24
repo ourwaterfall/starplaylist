@@ -189,7 +189,7 @@ import { buildBundle, bundleAudioBlob, bundleFileName, bundleToProject, parseBun
 import { saveOrShareFile } from './utils/saveFile';
 import type { SyncEffort } from './utils/syncSettings';
 
-// The on-device AI agent (AI tab): lazy, so neither it nor its model runtimes touch the main bundle.
+// The AI tab (free cloud AI agent): lazy, so none of it touches the main bundle.
 const AiAgentPanel = React.lazy(() => import('./components/agent/AiAgentPanel'));
 
 // Apply the device's lyric display settings (hold) before the first frame is drawn.
@@ -4437,7 +4437,7 @@ export default function App() {
     },
     [isDesktopLayout]
   );
-  // ---- On-device AI agent (AI tab) ------------------------------------------------------
+  // ---- AI agent (AI tab, free cloud models) ------------------------------------------------------
   // Lyric changes the agent proposes are applied only on the user's Apply tap, as ONE undo step.
   const handleAgentReplaceLyrics = useCallback(
     (lines: LyricLine[]) => {
@@ -4445,6 +4445,39 @@ export default function App() {
       updateActiveProject((p) => ({ ...p, lyrics: lines }));
     },
     [pushHistory, updateActiveProject]
+  );
+  // The AI tab listens with the app's own Gemini transcription (/api/transcribe): timed words, no
+  // model download on the device (2026-12-24, the user: "don't do local models").
+  const transcribeForAgent = useCallback(
+    async (onStage?: (label: string) => void): Promise<Array<{ text: string; start: number; end: number }>> => {
+      onStage?.('Preparing audio…');
+      const audio = await loadActiveAudioForAgent();
+      const form = new FormData();
+      form.append('audio', audio.blob, 'track.wav');
+      form.append('mimeType', audio.blob.type || 'audio/wav');
+      form.append('durationSec', String(audio.durationSec));
+      form.append('fileName', activeProject?.sourceFileName || 'track.wav');
+      if (activeProject?.language) form.append('languageHint', activeProject.language);
+      if (audio.energyHints) form.append('energyHints', audio.energyHints);
+      form.append('verifiedOnly', 'true');
+      form.append('quality', loadSyncSettings().quality);
+      onStage?.('Listening to the song with Gemini…');
+      const resp = await fetch('/api/transcribe', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders()) }, body: form });
+      const payload = (await resp.json().catch(() => null)) as { error?: string; result?: { lines?: Array<{ text?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> } } | null;
+      if (!resp.ok || !payload?.result) throw new Error(payload?.error || `Gemini could not listen to the song (HTTP ${resp.status}).`);
+      const words: Array<{ text: string; start: number; end: number }> = [];
+      for (const l of payload.result.lines || []) {
+        const ws = l.words?.length ? l.words : [{ text: l.text, start: l.start, end: l.end }];
+        for (const w of ws) {
+          const text = String(w.text || '').trim();
+          const start = Number(w.start);
+          const end = Number(w.end);
+          if (text && Number.isFinite(start)) words.push({ text, start, end: Number.isFinite(end) && end > start ? end : start + 0.3 });
+        }
+      }
+      return words;
+    },
+    [activeProject?.language, activeProject?.sourceFileName, loadActiveAudioForAgent]
   );
   const aiPanel =
     activeProject && inspectorTab === 'ai' ? (
@@ -4458,7 +4491,7 @@ export default function App() {
           onOpenImport={handleOpenImport}
           onReplaceLyrics={handleAgentReplaceLyrics}
           onUndoLyrics={handleUndo}
-          loadAudio={loadActiveAudioForAgent}
+          transcribe={transcribeForAgent}
           onRunFindSong={() => void handleAiFindAndSync()}
           onToast={showToast}
         />

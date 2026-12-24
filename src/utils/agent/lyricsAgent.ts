@@ -1,6 +1,6 @@
 /**
- * Lyric work for the on-device agent (2026-12-24, the user: "improve AI lyrics word accuracy /
- * timing / missing words"). The local Whisper transcript is the ear; a small local LLM is the
+ * Lyric work for the AI tab agent (2026-12-24, the user: "improve AI lyrics word accuracy /
+ * timing / missing words"). The heard-words transcript (Gemini) is the ear; a free cloud LLM is the
  * editor. Everything here is pure (tested in lyricsAgent.test.ts); the panel runs the models.
  *
  *   alignLinesToHeard   word timing from the heard words (sequence alignment, sound-alike words
@@ -9,7 +9,7 @@
  *   missingLineCandidates  stretches the transcript heard that no lyric line covers.
  *   improve prompts     one batch of ~8 lines at a time (small context windows) with the words
  *                       heard during each line; the reply is checked so an edit can only use words
- *                       the line had, Whisper heard, or the official lyrics have (no made-up lines).
+ *                       the line had, the transcript heard, or the official lyrics have (no made-up lines).
  */
 import type { LyricLine } from '../../types/studio';
 import { distributeWordsProportionally } from '../lyrics';

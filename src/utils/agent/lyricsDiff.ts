@@ -1,5 +1,5 @@
 /**
- * Lyric edits the on-device agent proposes are never applied silently (2026-12-24): the panel
+ * Lyric edits the AI tab agent proposes are never applied silently (2026-12-24): the panel
  * shows a line-by-line diff with the changed words marked, and only an Apply tap changes the
  * project (as one undo step). Pure (tested in lyricsDiff.test.ts).
  */
