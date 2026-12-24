@@ -385,6 +385,20 @@ const VIBEY1: Record<string, EffectSetting[]> = {
   band: [pct('vibeyV1.wBand', 'How often', 1, 100)],
   stutter: [pct('vibeyV1.wStutter', 'How often', 1, 100), sl('vibeyV1.stutterSec', 'Step', 0.12, 1, ' s', 0.01, 2)],
   spell: [pct('vibeyV1.wSpell', 'How often', 1, 100)],
+  natlus: [
+    pct('vibeyV1.wNatlus', 'How often', 1, 100),
+    tg('vibeyV1.natNarrow', 'Arial Narrow for these lines'),
+    pct('vibeyV1.natSize', 'Word size', 40, 200),
+    pct('vibeyV1.natSpread', 'Spread', 60, 160),
+    pct('vibeyV1.natDrift', 'Slide & glide', 0, 300),
+  ],
+  camera: [
+    pct('vibeyV1.wCamera', 'How often', 1, 100),
+    pct('vibeyV1.camZoom', 'Zoom', 100, 500),
+    sl('vibeyV1.camPanSec', 'Glide to next word', 0.08, 1.5, ' s', 0.01, 2),
+    sl('vibeyV1.camOutSec', 'Zoom out', 0.08, 1.5, ' s', 0.01, 2),
+    pct('vibeyV1.camSize', 'Text size', 40, 200),
+  ],
   watermark: [pct('vibeyV1.wmSize', 'Size', 40, 250)],
 };
 

@@ -10,7 +10,8 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
-import { canvasFontReady } from './fonts';
+import { canvasFontReady, formatCanvasFontStack } from './fonts';
+import { layoutCluster, natUnit, type NatLayout } from './natlusStyle';
 import {
   VIBEY_FONT,
   buildVibeyPlan,
@@ -42,6 +43,12 @@ import {
   vibeyIsShortWord,
   vibeyMinTextPx,
   smoothstep,
+  vibeyCameraAt,
+  vibeyNatDir,
+  vibeyNatGlide,
+  vibeyNatSlide,
+  VIBEY_NAT_FADE_SEC,
+  type VibeyCamPoint,
   type VibeyColors,
   type VibeyPlan,
   type VibeySeg,
@@ -82,7 +89,7 @@ function planFor(lyrics: LyricLine[], s: VibeyV1Settings, durationSec: number, b
     s.only, s.wBig, s.wScript, s.wType, s.wStack, s.wSingle, s.wItalic, s.wFade, s.scriptInBig, s.maxWords,
     s.slideWords, s.slideAfterGapSec, s.scriptZoom, s.flipOnWords, s.intro, s.seed, Math.round(durationSec * 10),
     s.director, s.refMix, s.order.join(','), JSON.stringify(s.pins), s.audioCues, s.wSlam, s.wOutline, s.wScatter, s.wCorner,
-    s.wBuild, s.wCaps, s.wBand, s.wStutter, s.wSpell, s.stutterSec,
+    s.wBuild, s.wCaps, s.wBand, s.wStutter, s.wSpell, s.stutterSec, s.wNatlus, s.wCamera,
   ].join('|');
   if (planCache && planCache.lyrics === lyrics && planCache.key === key && planCache.beats === beats) return planCache.plan;
   const plan = buildVibeyPlan(lyrics, s, durationSec, beats);
@@ -1192,6 +1199,173 @@ function drawBand(ctx: Ctx, W: number, H: number, t: number, plan: VibeyPlan, si
 }
 
 /** Draws segment si at t (the background is already painted). depth > 0: a frozen frame under a band. */
+// ---- Random words (natlusmd v1 for a line) ---------------------------------------------------------------
+
+/** The font of a random-words line: Arial Narrow (an uploaded font first; Liberation Sans Narrow where Arial Narrow is missing), or the line font. */
+function natFamily(s: VibeyV1Settings, style: LyricStyleConfig): { family: string; weight: number } {
+  if (s.natNarrow) return { family: formatCanvasFontStack('Arial Narrow', style.customFontFamily), weight: 400 };
+  return { family: VIBEY_FONT.line.family, weight: VIBEY_FONT.line.weight };
+}
+
+const natLayoutCache = new Map<string, NatLayout>();
+function natLayout(ctx: Ctx, W: number, H: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig): { lay: NatLayout; texts: string[]; family: string; weight: number } {
+  const { family, weight } = natFamily(s, style);
+  const texts = seg.words.map((w) => lineText(w.text, s, style));
+  const key = [seg.index, W, H, s.natSize, s.natSpread, s.seed, family, weight, texts.join(' ')].join('|');
+  let lay = natLayoutCache.get(key);
+  if (!lay) {
+    lay = layoutCluster(texts, {
+      W,
+      H,
+      u: natUnit(W, H),
+      s: { textSize: s.natSize, spread: s.natSpread, seed: s.seed + seg.index * 7, wmText: '', wmChance: 0, wmSize: 100 },
+      line: seg.index,
+      measure: (text, px) => measure(ctx, fontStr(weight, px, family), text),
+    });
+    if (natLayoutCache.size > 200) natLayoutCache.clear();
+    natLayoutCache.set(key, lay);
+  }
+  return { lay, texts, family, weight };
+}
+
+/**
+ * natlusmd v1 for one line: the words sit at seeded random spots and sizes in a loose cluster,
+ * each appears when sung sliding in from the left, right, top or bottom and settles smoothly; the
+ * cluster glides gently as one piece so the words stay together. Arial Narrow while it shows.
+ */
+function drawNatlus(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const { lay, texts, family, weight } = natLayout(ctx, W, H, seg, s, style);
+  const k720 = natUnit(W, H) / 720;
+  const glide = vibeyNatGlide(s.seed, seg.index, t - seg.start, s.natDrift);
+  const oy = ((s.textY - 50) / 100) * H;
+  // readable minimum: grow the whole cluster when its smallest word would be too small (as far as the
+  // frame allows), then lift any word still under it
+  const minPx = vibeyMinTextPx(W, H) / 0.7;
+  let fit = lay.fit;
+  let smallest = Infinity;
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  for (const b of lay.boxes) {
+    if (b.word < 0) continue;
+    smallest = Math.min(smallest, b.px);
+    x0 = Math.min(x0, b.x);
+    x1 = Math.max(x1, b.x + b.w);
+    y0 = Math.min(y0, b.y - b.asc);
+    y1 = Math.max(y1, b.y + b.desc);
+  }
+  if (Number.isFinite(smallest) && smallest * fit < minPx) {
+    const room = Math.min((0.92 * W) / Math.max(1, x1 - x0), (0.8 * H) / Math.max(1, y1 - y0));
+    fit = Math.max(fit, Math.min(room, minPx / smallest));
+  }
+  ctx.save();
+  ctx.fillStyle = p.text;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  for (const b of lay.boxes) {
+    if (b.word < 0) continue;
+    const w = seg.words[b.word];
+    if (!w) continue;
+    const age = t - w.start;
+    if (age < 0) continue;
+    const a = smoothstep(age / VIBEY_NAT_FADE_SEC);
+    const sl = vibeyNatSlide(vibeyNatDir(s.seed, seg.index, b.word), age, s.natDrift);
+    const x = lay.cx + (b.x - lay.bx) * fit + (glide.dx + sl.dx) * k720;
+    const y = lay.cy + oy + (b.y - lay.by) * fit + (glide.dy + sl.dy) * k720;
+    ctx.globalAlpha = a;
+    ctx.font = fontStr(weight, Math.max(minPx, b.px * fit), family);
+    ctx.fillText(texts[b.word], x, y);
+  }
+  ctx.restore();
+}
+
+// ---- Camera focus ----------------------------------------------------------------------------------------------
+
+interface CamLayout {
+  texts: string[];
+  em: number;
+  /** Left / baseline of each word (frame px, camera at rest). */
+  x: number[];
+  y: number[];
+  w: number[];
+  pts: VibeyCamPoint[];
+  track: number;
+}
+const camCache = new Map<string, CamLayout>();
+function camLayout(ctx: Ctx, W: number, H: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig): CamLayout {
+  const F = VIBEY_FONT.line;
+  const key = [seg.index, W, H, s.camSize, s.camZoom, s.textY, s.lineCase, style.customFontFamily ?? '', seg.words.map((w) => w.text + '@' + w.start.toFixed(3)).join(' ')].join('|');
+  const hit = camCache.get(key);
+  if (hit) return hit;
+  const S = vibeyFontPxScale(W, H);
+  const texts = seg.words.map((w) => lineText(w.text, s, style));
+  const track = F.tracking;
+  const font100 = fontStr(F.weight, REF, F.family);
+  const wordW = texts.map((x) => measure(ctx, font100, x, `${(track * REF).toFixed(2)}px`) / REF);
+  const spaceW = measure(ctx, font100, ' ') / REF;
+  const minEm = vibeyMinTextPx(W, H) / F.asc;
+  const want = Math.max(minEm, (0.07 * S * (s.camSize / 100)) / F.asc);
+  const { em, rows } = lineLayout(wordW, spaceW, want, minEm, W, H, texts.map(vibeyIsShortWord));
+  const pitch = 1.2;
+  const cy = centerY(H, 0.5, s);
+  const top = cy - (((rows.length - 1) * pitch + F.asc) * em) / 2;
+  const x: number[] = [];
+  const y: number[] = [];
+  rows.forEach((r, ri) => {
+    const rw = r.reduce((acc, i, j) => acc + wordW[i] + (j ? spaceW : 0), 0) * em;
+    let cx = W / 2 - rw / 2;
+    const base = top + F.asc * em + ri * pitch * em;
+    r.forEach((i, j) => {
+      if (j) cx += spaceW * em;
+      x[i] = cx;
+      y[i] = base;
+      cx += wordW[i] * em;
+    });
+  });
+  const pts: VibeyCamPoint[] = seg.words.map((w, i) => {
+    const ww = wordW[i] * em;
+    // never zoom a word past ~80 % of the width / 45 % of the height
+    const maxZoom = Math.max(1, Math.min(s.camZoom / 100, (0.8 * W) / Math.max(1, ww), (0.45 * H) / Math.max(1, F.asc * em)));
+    return { x: x[i] + ww / 2, y: y[i] - (F.asc * em) / 2, start: w.start, maxZoom };
+  });
+  const out = { texts, em, x, y, w: wordW.map((v) => v * em), pts, track };
+  if (camCache.size > 200) camCache.clear();
+  camCache.set(key, out);
+  return out;
+}
+
+/**
+ * Camera focus: the line in the normal line font at its plain layout; a virtual camera zooms in on
+ * the word being sung and glides smoothly to each next word in time with the vocal, then zooms back
+ * out (unfocuses) when the next line uses another effect (vibeyCameraAt).
+ */
+function drawCamera(ctx: Ctx, W: number, H: number, t: number, seg: VibeySeg, s: VibeyV1Settings, style: LyricStyleConfig, p: Paint) {
+  const F = VIBEY_FONT.line;
+  const L = camLayout(ctx, W, H, seg, s, style);
+  const cy = centerY(H, 0.5, s);
+  const cam = vibeyCameraAt(L.pts, t, seg, { zoom: s.camZoom / 100, panSec: s.camPanSec, outSec: s.camOutSec, W, H, cy });
+  ctx.save();
+  ctx.translate(W / 2, cy);
+  ctx.scale(cam.zoom, cam.zoom);
+  ctx.translate(-cam.x, -cam.y);
+  ctx.font = fontStr(F.weight, L.em, F.family);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(L.track * L.em).toFixed(3)}px`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = p.text;
+  seg.words.forEach((w, i) => {
+    const age = t - w.start;
+    if (age < 0) return;
+    const a = smoothstep(age / 0.14);
+    ctx.globalAlpha = 0.15 + 0.85 * a;
+    ctx.fillText(L.texts[i], L.x[i], L.y[i] + (1 - a) * 0.08 * L.em);
+  });
+  ctx.globalAlpha = 1;
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  ctx.restore();
+}
+
 function drawSegment(ctx: Ctx, W: number, H: number, t: number, plan: VibeyPlan, si: number, s: VibeyV1Settings, style: LyricStyleConfig, c: VibeyColors, p: Paint, depth = 0) {
   const seg = plan.segs[si];
   switch (seg.effect) {
@@ -1250,6 +1424,12 @@ function drawSegment(ctx: Ctx, W: number, H: number, t: number, plan: VibeyPlan,
     }
     case 'spell':
       drawSpell(ctx, W, H, t, seg, s, style, p);
+      break;
+    case 'natlus':
+      drawNatlus(ctx, W, H, t, seg, s, style, p);
+      break;
+    case 'camera':
+      drawCamera(ctx, W, H, t, seg, s, style, p);
       break;
     default:
       drawFade(ctx, W, H, t, seg, s, style, p);

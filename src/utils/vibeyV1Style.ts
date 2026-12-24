@@ -647,11 +647,13 @@ export function vibeyV1Settings(style: Pick<LyricStyleConfig, 'vibeyV1'> | null 
 /**
  * v1 -> v2: a save made before the 3rd-video effects existed keeps its mix (the director would
  * otherwise start handing its lines to the new effects); they start off there and can be switched
- * on in Effects. A brand-new (empty) save takes the defaults.
+ * on in Effects. A brand-new save, or a partial one without a version, takes the defaults.
  */
 export function migrateVibeyV1(raw: Record<string, unknown>): Record<string, unknown> {
-  const v = typeof raw.v === 'number' ? raw.v : 1;
-  if (v >= VIBEY_V1_VERSION || Object.keys(raw).length === 0) return raw;
+  // every save the panel writes carries its version (the full settings object); an object without
+  // one is a partial patch / preset and simply takes the defaults
+  if (typeof raw.v !== 'number' || raw.v >= VIBEY_V1_VERSION) return raw;
+  const v = raw.v;
   const r = { ...raw };
   if (v < 2) {
     if (r.wNatlus === undefined) r.wNatlus = 0;
@@ -1567,7 +1569,7 @@ export function vibeyNatSlide(dir: VibeyNatDir, age: number, drift: number): { d
   if (age < 0) return { dx: 0, dy: 0 };
   const k = Math.min(1, age / VIBEY_NAT_SLIDE_SEC);
   const d = VIBEY_NAT_SLIDE_PX * (drift / 100) * Math.pow(1 - k, 4);
-  return dir === 0 ? { dx: -d, dy: 0 } : dir === 1 ? { dx: d, dy: 0 } : dir === 2 ? { dx: 0, dy: -d } : { dx: 0, dy: d };
+  return dir === 0 ? { dx: -d || 0, dy: 0 } : dir === 1 ? { dx: d, dy: 0 } : dir === 2 ? { dx: 0, dy: -d || 0 } : { dx: 0, dy: d };
 }
 
 /**
@@ -1580,7 +1582,8 @@ export function vibeyNatGlide(seed: number, seg: number, age: number, drift: num
   const dist = (VIBEY_NAT_GLIDE * drift) / 100 * (a <= T / 2 ? a : T / 2 + (T / 2) * Math.tanh((a - T / 2) / (T / 2)));
   const horiz = vibeyHash(seed, seg, 441) < 0.75;
   const sign = vibeyHash(seed, seg, 443) < 0.5 ? -1 : 1;
-  return horiz ? { dx: sign * dist, dy: 0 } : { dx: 0, dy: sign * dist };
+  const v = sign * dist || 0; // never -0
+  return horiz ? { dx: v, dy: 0 } : { dx: 0, dy: v };
 }
 
 // ---- Camera focus --------------------------------------------------------------------------------------------
