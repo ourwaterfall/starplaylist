@@ -487,9 +487,6 @@ export const ExportView: React.FC<ExportViewProps> = ({
                 {embedded && (
                   <div role="note" className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] text-xs text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2">
                     <span className="min-w-0 flex-1">{EMBEDDED_SAVE_HELP}</span>
-                    <button type="button" className="text-[11px] font-semibold text-[var(--accent)] shrink-0" onClick={() => exportQueue().openAppInNewTab()}>
-                      Open Cadence in new tab
-                    </button>
                   </div>
                 )}
                 {exportError && (
