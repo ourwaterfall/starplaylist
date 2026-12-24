@@ -13,6 +13,7 @@ import {
   ILHAM_V4_OSC_SPEC,
   ILHAM_V4_PALETTES,
   ILHAM_V4_SPEC,
+  ILHAM_V4_SWEEP_SPEC,
   ILHAM_V4_WAVE_SPEC,
   ilhamV4ResetToReference,
   ilhamV4Settings,
@@ -21,9 +22,11 @@ import {
   type IlhamV4GradientRow,
   type IlhamV4Oscillate,
   type IlhamV4Settings,
+  type IlhamV4Sweep,
   type IlhamV4Wave,
   type IlhamV4WaveShape,
 } from '../utils/ilhamV4Style';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { CensorToggle, StyleFontPicker, PColor, PSection, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint } from './styleControls';
 
 interface Props {
@@ -42,6 +45,10 @@ export const IlhamV4Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts,
   const setWave = (patch: Partial<IlhamV4Wave>) => set({ wave: { ...s.wave, ...patch } });
   const setOsc = (patch: Partial<IlhamV4Oscillate>) => set({ oscillate: { ...s.oscillate, ...patch } });
   const setFr = (patch: Partial<IlhamV4Fractal>) => set({ fractal: { ...s.fractal, ...patch } });
+  const setSw = (patch: Partial<IlhamV4Sweep>) => set({ sweep: { ...s.sweep, ...patch } });
+  const swl = (k: keyof typeof ILHAM_V4_SWEEP_SPEC, label: string, unit = '', step = 1) => (
+    <PSlider key={k} label={label} value={s.sweep[k] as number} min={ILHAM_V4_SWEEP_SPEC[k][0]} max={ILHAM_V4_SWEEP_SPEC[k][1]} step={step} unit={unit} onChange={(v) => setSw({ [k]: v } as Partial<IlhamV4Sweep>)} />
+  );
 
   type TopNum = keyof typeof ILHAM_V4_SPEC;
   const sl = (k: TopNum, label: string, unit = '', step = 1, digits?: number) => (
@@ -88,9 +95,9 @@ export const IlhamV4Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts,
         />
         <span className="text-[11px] text-[var(--text-muted)]">Gradient on</span>
         <select aria-label="Gradient on" value={s.gradientRow} onChange={(e) => set({ gradientRow: e.target.value as IlhamV4GradientRow })} className={selectCls}>
-          <option value="row2">2nd line only (reference)</option>
+          <option value="last">Last line of every lyric (reference)</option>
+          <option value="row2">2nd line only</option>
           <option value="row3">3rd line only</option>
-          <option value="last">Last line</option>
           <option value="all">Every line</option>
           <option value="none">No gradient (all white)</option>
         </select>
@@ -104,6 +111,33 @@ export const IlhamV4Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts,
           {sl('glow', 'Glow', '%')}
           {sl('glowSize', 'Glow size', '%')}
         </Grid>
+      </PSection>
+
+      {/* ---------------- light sweeps ---------------- */}
+      <PSection group="effects" title="Light sweeps" order={9} testId="ilhamv4-sweep" keywords="light sweep shine glint white band gradient shimmer">
+        <PToggle label="White light sweeps on the gradient line" checked={s.sweep.enabled} onChange={(v) => setSw({ enabled: v })} />
+        {s.sweep.enabled && (
+          <>
+            <Grid>
+              {swl('strength', 'Brightness', '%')}
+              {swl('width', 'Band width', ' px')}
+              {swl('spacing', 'Gap between bands', ' px', 5)}
+              {swl('speed', 'Speed', ' px/s', 10)}
+              {swl('angle', 'Lean', '°')}
+              <PColor label="Light colour" value={s.sweep.color} onChange={(v) => setSw({ color: v })} />
+            </Grid>
+            <PSeg<'left' | 'right'>
+              label="Bands move"
+              value={s.sweep.direction}
+              options={[
+                ['left', 'Right to left (reference)'],
+                ['right', 'Left to right'],
+              ]}
+              onChange={(v) => setSw({ direction: v })}
+            />
+            <p className={panelHint}>Soft "/" bands of white light sliding across the gradient line, inside the letters only. Sizes are pixels of a 720p frame.</p>
+          </>
+        )}
       </PSection>
 
       {/* ---------------- font ---------------- */}
@@ -234,6 +268,10 @@ export const IlhamV4Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts,
           {sl('bgDesat', 'Grey', '%')}
         </Grid>
         {sl('bokeh', 'Light specks', '%')}
+      </PSection>
+
+      <PSection group="watermark" testId="ilhamv4-watermark">
+        <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
       <PSection group="advanced" title="Words" testId="ilhamv4-words" keywords="censor profanity">

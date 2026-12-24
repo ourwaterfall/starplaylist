@@ -9,6 +9,8 @@ import {
   ilhamV4GradientRows,
   ilhamV4Rows,
   ilhamV4Settings,
+  ilhamV4SweepCentres,
+  migrateIlhamV4,
   ilhamV4WarmLand,
   ilhamV4WhiteLand,
   oscWave,
@@ -60,7 +62,7 @@ test('words land: white row lilac -> white in whiteSec, gradient row warms in wa
 
 test('settings: defaults, clamping, the two fractal settings', () => {
   const d = ilhamV4Settings({});
-  assert.equal(d.gradientRow, 'row2');
+  assert.equal(d.gradientRow, 'last', 'the gradient is on the last row of every lyric (reference)');
   assert.equal(d.fractal.preset, 'setting1');
   assert.equal(d.fractal.magnitude, ILHAM_V4_FRACTAL_PRESETS.setting1.values.magnitude);
   const s2 = ilhamV4Settings({ ilhamV4: { fractal: { enabled: true, preset: 'setting2' } as never } });
@@ -69,10 +71,10 @@ test('settings: defaults, clamping, the two fractal settings', () => {
   assert.equal(c.fractal.magnitude, 60);
   assert.equal(c.fractal.target, 'video');
   const junk = ilhamV4Settings({ ilhamV4: { size: 'x' as never, gradTop: 'red', wave: { magnitude: -5 } as never, gradientRow: 'nope' as never } });
-  assert.equal(junk.size, 100);
+  assert.equal(junk.size, ILHAM_V4_DEFAULTS.size);
   assert.equal(junk.gradTop, ILHAM_V4_DEFAULTS.gradTop);
   assert.equal(junk.wave.magnitude, 0);
-  assert.equal(junk.gradientRow, 'row2');
+  assert.equal(junk.gradientRow, 'last');
 });
 
 test('oscillate: once per beat, magnitude in 720p px, still when off', () => {
@@ -93,7 +95,7 @@ test('oscillate: once per beat, magnitude in 720p px, still when off', () => {
 });
 
 test('wave warp: magnitude 0 is flat, spacing is the distance between peaks, damping calms the anchor', () => {
-  const w = { ...ILHAM_V4_DEFAULTS.wave, phaseSpeed: 0 };
+  const w = { ...ILHAM_V4_DEFAULTS.wave, phaseSpeed: 0, direction: 0 };
   const flat = waveWarpOffset({ ...w, magnitude: 0 }, 50, 0, 0, 1, { x: 0, y: 0 }, 400);
   assert.equal(flat.dx + flat.dy, 0);
   const a = waveWarpOffset(w, 40, 0, 0, 1, { x: 0, y: 0 }, 400);
@@ -134,4 +136,44 @@ test('flower breathes about every 4 beats, about ±9 %', () => {
     hi = Math.max(hi, p.scale);
   }
   assert.ok(hi - lo > 0.1 && hi - lo < 0.25, `${lo} ${hi}`);
+});
+
+test('v2: gradient always on the last row; v1 saves move to the measured defaults, user values kept', () => {
+  // 2, 3 and 1 rows: the last row of each lyric block
+  assert.deepEqual(ilhamV4GradientRows('last', 2), [false, true]);
+  assert.deepEqual(ilhamV4GradientRows('last', 3), [false, false, true]);
+  const v1 = { v: 1, gradientRow: 'row2', gradTop: '#F638FF', wave: { ...ILHAM_V4_DEFAULTS.wave, spacing: 230, magnitude: 4, phaseSpeed: 160, direction: 0 } };
+  const s = ilhamV4Settings({ ilhamV4: v1 as never });
+  assert.equal(s.gradientRow, 'last');
+  assert.equal(s.gradTop, ILHAM_V4_DEFAULTS.gradTop);
+  assert.equal(s.wave.spacing, ILHAM_V4_DEFAULTS.wave.spacing);
+  assert.equal(s.wave.magnitude, ILHAM_V4_DEFAULTS.wave.magnitude);
+  assert.equal(s.wave.direction, ILHAM_V4_DEFAULTS.wave.direction);
+  // a user's own v1 values stay
+  const own = ilhamV4Settings({ ilhamV4: { v: 1, gradientRow: 'all', wave: { ...ILHAM_V4_DEFAULTS.wave, spacing: 300 } } as never });
+  assert.equal(own.gradientRow, 'all');
+  assert.equal(own.wave.spacing, 300);
+  // v2 saves are left alone (row2 picked on purpose stays row2)
+  assert.equal(ilhamV4Settings({ ilhamV4: { v: 2, gradientRow: 'row2' } as never }).gradientRow, 'row2');
+  assert.deepEqual(migrateIlhamV4({}), {});
+});
+
+test('light sweeps: reference defaults, one band per spacing, sliding right -> left at speed, pure in time', () => {
+  const sw = ILHAM_V4_DEFAULTS.sweep;
+  assert.equal(sw.enabled, true);
+  assert.equal(sw.direction, 'left');
+  assert.equal(sw.spacing, 160);
+  const a = ilhamV4SweepCentres(sw, 1, 1, 100, 600, 80);
+  for (let i = 1; i < a.length; i++) assert.ok(Math.abs(a[i] - a[i - 1] - sw.spacing) < 1e-6);
+  assert.ok(a[0] <= 100 && a[a.length - 1] >= 600);
+  // 1/15 s later every band moved left by speed / 15
+  const b = ilhamV4SweepCentres(sw, 1 + 1 / 15, 1, 100, 600, 80);
+  const shift = sw.speed / 15;
+  assert.ok(b.some((x) => Math.abs(x - (a[3] - shift)) < 1e-6));
+  assert.deepEqual(ilhamV4SweepCentres(sw, 2.5, 1, 0, 500, 80), ilhamV4SweepCentres(sw, 2.5, 1, 0, 500, 80));
+  // clamped / filled in
+  const s = ilhamV4Settings({ ilhamV4: { sweep: { strength: 999, direction: 'up', color: 'x' } } as never });
+  assert.equal(s.sweep.strength, 100);
+  assert.equal(s.sweep.direction, 'left');
+  assert.equal(s.sweep.color, '#FFFFFF');
 });

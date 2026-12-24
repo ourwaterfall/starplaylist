@@ -21,12 +21,14 @@ import {
   ilhamV4GradientRows,
   ilhamV4Rows,
   ilhamV4Settings,
+  ilhamV4SweepCentres,
   ilhamV4WarmLand,
   ilhamV4WhiteLand,
   smooth,
   type IlhamV4Settings,
 } from './ilhamV4Style';
 import { drawWarpedLayer, type WarpJob } from './ilhamV4Warp';
+import { noteTikTokAnchor } from './tiktokWatermark';
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -353,7 +355,78 @@ function fontFamily(style: LyricStyleConfig): string {
   return ILHAM_V4_FONT_STACK;
 }
 
-function drawText(lctx: Ctx, L: Layout, toks: Tok[], s: IlhamV4Settings, t: number, exitK: number) {
+/**
+ * White light sweeps over one gradient row: soft "/" bands of light inside the letters only (not
+ * the glow), drawn in layer coordinates so they ride along with the text and its warp.
+ */
+function drawSweeps(lctx: Ctx, L: Layout, toks: Tok[], row: number[], s: IlhamV4Settings, t: number, unit: number, k: number) {
+  const sw = s.sweep;
+  if (!sw.enabled || sw.strength <= 0 || k <= 0.01) return;
+  const shown = row.filter((i) => t - toks[i].start >= 0);
+  if (!shown.length) return;
+  const x0 = L.x[shown[0]] - L.px * 0.2;
+  const x1 = L.x[shown[shown.length - 1]] + L.widths[shown[shown.length - 1]] + L.px * 0.2;
+  const yb = L.y[shown[0]];
+  const top = yb - L.px * 1.0;
+  const h = L.px * 1.35;
+  const w = x1 - x0;
+  const sc = scratchCanvas('ilham-v4-sweep', Math.ceil(w), Math.ceil(h));
+  if (!sc) return;
+  const c = sc.ctx;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalCompositeOperation = 'source-over';
+  c.globalAlpha = 1;
+  c.clearRect(0, 0, sc.canvas.width, sc.canvas.height);
+  c.font = L.font;
+  c.textBaseline = 'alphabetic';
+  c.textAlign = 'left';
+  c.fillStyle = '#fff';
+  for (const i of shown) c.fillText(toks[i].text, L.x[i] - x0, L.y[i] - top);
+  // the bands on their own canvas (they never wipe each other), then kept inside the letters
+  const bands = scratchCanvas('ilham-v4-sweep-bands', Math.ceil(w), Math.ceil(h));
+  if (!bands) return;
+  const bc = bands.ctx;
+  bc.setTransform(1, 0, 0, 1, 0, 0);
+  bc.globalCompositeOperation = 'source-over';
+  bc.globalAlpha = 1;
+  bc.clearRect(0, 0, bands.canvas.width, bands.canvas.height);
+  const col = rgb(sw.color);
+  const a = (sw.strength / 100) * 0.62 * k;
+  const th = (sw.angle * Math.PI) / 180;
+  // band normal (the band's own direction is (sin th, -cos th): top leans right for th > 0)
+  const nx = Math.cos(th);
+  const ny = Math.sin(th);
+  const hw = Math.max(1, sw.width * unit);
+  const yRef = yb - L.px * 0.35 - top;
+  for (const cx of ilhamV4SweepCentres(sw, t, unit, x0, x1, h)) {
+    const bx = cx - x0;
+    const g = bc.createLinearGradient(bx - nx * hw, yRef - ny * hw, bx + nx * hw, yRef + ny * hw);
+    g.addColorStop(0, css(col, 0));
+    g.addColorStop(0.3, css(col, a * 0.35));
+    g.addColorStop(0.5, css(col, a));
+    g.addColorStop(0.7, css(col, a * 0.35));
+    g.addColorStop(1, css(col, 0));
+    bc.fillStyle = g;
+    // only the strip the band crosses (so neighbours never overpaint each other)
+    const reach = hw + Math.abs(Math.tan(th)) * h;
+    bc.fillRect(Math.max(0, bx - reach), 0, reach * 2, h);
+  }
+  c.globalCompositeOperation = 'source-in';
+  c.drawImage(bands.canvas as CanvasImageSource, 0, 0);
+  c.globalCompositeOperation = 'source-over';
+  lctx.save();
+  lctx.shadowBlur = 0;
+  lctx.shadowColor = 'rgba(0,0,0,0)';
+  lctx.globalAlpha = 1;
+  lctx.drawImage(sc.canvas as CanvasImageSource, x0, top);
+  // a faint bloom of the lit bands
+  lctx.globalCompositeOperation = 'lighter';
+  lctx.globalAlpha = 0.25;
+  lctx.drawImage(sc.canvas as CanvasImageSource, x0, top);
+  lctx.restore();
+}
+
+function drawText(lctx: Ctx, L: Layout, toks: Tok[], s: IlhamV4Settings, t: number, exitK: number, unit = 1) {
   const grad = ilhamV4GradientRows(s.gradientRow, L.rows.length);
   const white = rgb(s.textColor);
   const accent = rgb(s.accent);
@@ -399,8 +472,8 @@ function drawText(lctx: Ctx, L: Layout, toks: Tok[], s: IlhamV4Settings, t: numb
         const land = ilhamV4WarmLand(age, s.warmSec);
         const k = land.light * exitDim;
         const deep = (c: Rgb) => mix(mix(c, [40, 0, 70], 1 - land.light), [130, 130, 138], exitK * 0.6);
-        const g = lctx.createLinearGradient(0, y - L.px * 0.72, 0, y + L.px * 0.12);
-        g.addColorStop(0, css(deep(mix(top, WHITE, 0.08)), land.alpha * exitDim));
+        const g = lctx.createLinearGradient(0, y - L.px * 0.6, 0, y + L.px * 0.02);
+        g.addColorStop(0, css(deep(top), land.alpha * exitDim));
         g.addColorStop(0.5, css(deep(mix(top, bottom, 0.5)), land.alpha * exitDim));
         g.addColorStop(1, css(deep(bottom), land.alpha * exitDim));
         lctx.fillStyle = g;
@@ -428,8 +501,57 @@ function drawText(lctx: Ctx, L: Layout, toks: Tok[], s: IlhamV4Settings, t: numb
         lctx.restore();
       }
     }
+    if (isGrad) drawSweeps(lctx, L, toks, r, s, t, unit, (1 - exitK) * (1 - 0.6 * exitK));
   });
   lctx.restore();
+}
+
+/**
+ * Watermark v3 (TikTok stamp): the box of the words on screen NOW, in frame px, after the block's
+ * bob / sway / scale and padded by the warp's reach, so the stamp sits right next to the text and
+ * moves with it every frame. Screen = the phrase index (smart random re-picks per lyric line).
+ */
+function reportTikTok(
+  L: Layout,
+  toks: Tok[],
+  t: number,
+  ph: Phrase,
+  lyrics: LyricLine[],
+  s: IlhamV4Settings,
+  f: { left: number; midY: number; pose: { dx: number; dy: number; rot: number; scale: number }; unit: number }
+) {
+  const shown = toks.map((_, i) => i).filter((i) => t - toks[i].start >= 0);
+  if (!shown.length) return;
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const i of shown) {
+    x0 = Math.min(x0, L.x[i]);
+    x1 = Math.max(x1, L.x[i] + L.widths[i]);
+    y0 = Math.min(y0, L.y[i] - L.px * 0.78);
+    y1 = Math.max(y1, L.y[i] + L.px * 0.22);
+  }
+  const { left, midY, pose, unit } = f;
+  const cos = Math.cos(pose.rot);
+  const sin = Math.sin(pose.rot);
+  const map = (x: number, y: number) => {
+    const lx = (x - left) * pose.scale;
+    const ly = (y - midY) * pose.scale;
+    return { x: left + pose.dx + lx * cos - ly * sin, y: midY + pose.dy + lx * sin + ly * cos };
+  };
+  const pts = [map(x0, y0), map(x1, y0), map(x0, y1), map(x1, y1)];
+  const reach = (s.wave.enabled ? s.wave.magnitude : 0) * unit + (s.fractal.enabled && s.fractal.target === 'text' ? s.fractal.magnitude : 0) * unit;
+  const box = {
+    x0: Math.min(...pts.map((p) => p.x)) - reach,
+    y0: Math.min(...pts.map((p) => p.y)) - reach,
+    x1: Math.max(...pts.map((p) => p.x)) + reach,
+    y1: Math.max(...pts.map((p) => p.y)) + reach,
+  };
+  const first = map(L.x[shown[0]], L.y[shown[0]]);
+  const next = lyrics[ph.index + 1];
+  const end = Math.min(ph.line.end + s.fadeOut, next ? next.start : Infinity);
+  noteTikTokAnchor(null, { x: first.x, y: first.y, cap: L.px * 0.7 * pose.scale, screen: ph.index, start: ph.line.start, end, box });
 }
 
 // ---- frame -------------------------------------------------------------------------------------------
@@ -500,7 +622,7 @@ export function renderIlhamV4Frame(o: IlhamV4FrameInput): void {
         lc.rotate(pose.rot);
         lc.scale(pose.scale, pose.scale);
         lc.translate(-left, -midY);
-        drawText(lc, L, toks, s, t, exitK);
+        drawText(lc, L, toks, s, t, exitK, unit);
         lc.restore();
         const pad = L.px * 1.4;
         const job: WarpJob = {
@@ -510,6 +632,7 @@ export function renderIlhamV4Frame(o: IlhamV4FrameInput): void {
           box: { x: left + pose.dx - pad, y: L.blockTop + pose.dy - pad, w: L.blockW * pose.scale + pad * 2, h: (L.blockBottom - L.blockTop) * pose.scale + pad * 2 },
         };
         drawWarpedLayer(target, layer.canvas, W, H, job);
+        reportTikTok(L, toks, t, ph, o.lyrics || [], s, { left, midY, pose, unit });
       }
     }
   }

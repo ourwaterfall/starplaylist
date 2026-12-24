@@ -1,5 +1,5 @@
 /**
- * "TikTok watermark" controls for the styles in TIKTOK_WM_STYLES: the glass circle with the TikTok
+ * "Watermark v3" (the TikTok stamp) controls for the styles in TIKTOK_WM_STYLES: the glass circle with the TikTok
  * note and "@username" that sticks next to the lyrics on screen (src/utils/tiktokWatermark.ts).
  * Shown INSIDE each style's Watermark section (Style tab > Watermark), the same controls for every
  * style that has it; renders nothing for the other styles. Everything is saved in
@@ -30,7 +30,7 @@ const PLACE_MODE: Array<['smart' | 'fixed', string]> = [
   ['smart', 'Smart random'],
   ['fixed', 'Fixed spot'],
 ];
-const SHORT: Record<FixedPlace, string> = { 'below-left': 'Below L', 'below-right': 'Below R', 'above-left': 'Above L', 'above-right': 'Above R', beside: 'Beside' };
+const SHORT: Record<FixedPlace, string> = { 'below-left': 'Below L', 'below-centre': 'Below C', 'below-right': 'Below R', 'above-left': 'Above L', 'above-centre': 'Above C', 'above-right': 'Above R', beside: 'Beside' };
 const FIXED: Array<[FixedPlace, string]> = TIKTOK_WM_PLACE_OPTIONS.filter(([v]) => v !== 'smart').map(([v]) => [v as FixedPlace, SHORT[v as FixedPlace]]);
 
 /** The TikTok watermark's controls, for the inside of a style's Watermark section. */
@@ -44,11 +44,11 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
   };
   const fallback = tiktokWmHandle({ username: '' }, p.style);
   return (
-    <div className="space-y-3 pb-3 mb-1 border-b border-[var(--border-subtle)]" data-testid="tiktok-wm-section" data-keywords="tiktok watermark handle username logo note glass circle ring glint shine sweep stamp placement random">
+    <div className="space-y-3 pb-3 mb-1 border-b border-[var(--border-subtle)]" data-testid="tiktok-wm-section" data-keywords="watermark v3 tiktok watermark handle username logo note glass circle ring glint shine sweep stamp placement random">
       <ToggleSection
-        label="TikTok watermark"
-        hint="The TikTok note in a glass circle and your @username, stuck next to the lyrics wherever they are."
-        ariaLabel="Show the TikTok watermark"
+        label="Watermark v3"
+        hint="The TikTok stamp: the note in a glass circle and your @username, stuck right next to the lyrics on screen and moving with them every frame."
+        ariaLabel="Show Watermark v3 (TikTok stamp)"
         checked={wm.enabled}
         onChange={(on) => set('enabled', on)}
         testId="tiktok-wm-toggle"
@@ -66,7 +66,7 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
             label="Placement"
             hint={
               wm.place === 'smart'
-                ? `A new spot next to the text on every lyric screen (never the same twice in a row), always inside the video and never on the words.${wm.show === 'first' ? ' Pick Every screen or Always to see it move between screens.' : ''}`
+                ? `A new spot right next to the text on every lyric line: a seeded side (above, below or beside, never the same twice in a row) and a seeded slide along that edge, always inside the video and never on the words.${wm.show === 'first' ? ' Pick Every screen or Always to see it move between screens.' : ''}`
                 : 'Always at this spot next to the text, moving with it. It flips to the other side when it would leave the video.'
             }
           >
@@ -122,7 +122,7 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
           <p className={panelHint}>Drawn before the raindrops, so the drops bend it like the lyrics.</p>
           <div className="flex justify-end">
             <button type="button" className={panelBtn} onClick={() => p.onUpdateStyle({ tiktokWm: { ...TIKTOK_WM_DEFAULTS, username: wm.username } })}>
-              Reset watermark
+              Reset Watermark v3
             </button>
           </div>
         </div>

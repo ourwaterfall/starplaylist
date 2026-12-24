@@ -480,8 +480,9 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   textShadow: TextShadowSettings;
 }
 
-export type Op2WmMode = 'v1' | 'v2';
-export const OP2_WM_MODES: readonly Op2WmMode[] = ['v1', 'v2'];
+/** v1 / v2: this style's own watermark; v3: the shared TikTok stamp (Watermark v3) instead. */
+export type Op2WmMode = 'v1' | 'v2' | 'v3';
+export const OP2_WM_MODES: readonly Op2WmMode[] = ['v1', 'v2', 'v3'];
 /** v14: which lyrics carry the watermark. */
 export type Op2WmTarget = 'normal' | 'big' | 'both';
 export const OP2_WM_TARGETS: readonly Op2WmTarget[] = ['normal', 'big', 'both'];
@@ -2094,6 +2095,8 @@ export function op2WmInstances(
   plan: Op2Plan,
   s: Pick<Ourplaylist2Settings, 'wmMode' | 'wmTarget' | 'wm2Target' | 'wmEvery' | 'wm1BigEvery' | 'wmBigEvery' | 'wm2Every'>
 ): Op2WmInst[] {
+  // Watermark v3 is the shared TikTok stamp (tiktokWatermark.ts): none of this style's own
+  if (s.wmMode === 'v3') return [];
   const v2 = s.wmMode === 'v2';
   const target = v2 ? s.wm2Target : s.wmTarget;
   const everyN = v2 ? s.wm2Every : s.wmEvery;

@@ -17,6 +17,7 @@ import { creatorHandle } from '../utils/watermarkCreator';
 import { TextShadowControls } from './textShadowControls';
 import type { AutoInvertMode } from '../utils/smartInvert';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
+import { tiktokWmSettings } from '../utils/tiktokWatermark';
 
 const WM_TARGETS: Array<[Op2WmTarget, string]> = [
   ['normal', 'Normal words'],
@@ -445,7 +446,6 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       <PSection group="watermark" testId="op2-watermark">
-        <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
         <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="ourplaylist v2 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
         <PSeg<Op2WmMode>
@@ -454,10 +454,16 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           options={[
             ['v1', 'Watermark v1'],
             ['v2', 'Watermark v2'],
+            ['v3', 'Watermark v3'],
           ]}
-          onChange={(v) => set({ wmMode: v })}
+          onChange={(v) =>
+            // v3 = the TikTok stamp: picking it turns the stamp on; v1 / v2 turn it back off
+            onUpdateStyle({ ourplaylist2: { ...s, wmMode: v }, tiktokWm: { ...tiktokWmSettings(style), enabled: v === 'v3' } })
+          }
         />
-        {s.wmMode === 'v2' ? (
+        {s.wmMode === 'v3' ? (
+          <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
+        ) : s.wmMode === 'v2' ? (
           <>
             <PSeg<Op2WmTarget> label="Watermark v2 shows on" value={s.wm2Target} options={WM_TARGETS} onChange={(v) => set({ wm2Target: v })} />
             <PSeg<Op2Wm2Place>

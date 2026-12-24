@@ -958,6 +958,7 @@ function placeWm(
 
 /** Draws the watermarks of the line on screen (Watermark v1 or v2, with its entry / exit animation). */
 function drawWatermarks(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, t: number, plan: Op2Plan, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig, ink: string, bg: string): void {
+  if (s.wmMode === 'v3') return; // Watermark v3 = the shared TikTok stamp, drawn after the style
   const label = wmLabel(s);
   if (!label) return;
   const key = JSON.stringify([s, W, H, label, style.customFontFamily ?? '', style.textCase ?? '', style.blurProfanity]);

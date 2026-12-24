@@ -171,7 +171,21 @@ export const RINCVZ1_LYRICS: LyricLine[] = [
   wordsAt('Waiting for you to call', [[21.91, 22.71], [22.71, 22.91], [22.91, 23.31], [23.31, 23.75], [23.75, 24.3]], 24.7),
 ];
 
+// ilham v4: reference clip 1000033503, word starts read off its frames (15 fps)
+export const ILHAM4_LYRICS: LyricLine[] = [
+  timed("Can't communicate", [0.73, 1.13], 2.3),
+  timed('all these tho- thoughts', [2.53, 2.73, 2.93, 3.2], 3.4),
+  timed("i can't escape", [3.67, 3.93, 4.27], 5.45),
+  timed("No, i'm not okay", [5.73, 6.07, 6.4, 6.73], 7.3),
+  timed("I can't change this face", [7.6, 7.93, 8.27, 8.67, 9.0], 9.8),
+  timed("This ain't what i want", [10.13, 10.4, 10.73, 11.0, 11.33], 11.8),
+  timed('this is everything i need', [12.07, 12.47, 12.93, 13.33, 13.8], 15.0),
+  timed("No, i don't belong", [15.27, 15.6, 15.93, 16.27], 16.8),
+  timed("Can't contain my jealousy", [17.07, 17.53, 18.07, 18.53], 19.4),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'ilham4') return ILHAM4_LYRICS;
   if (name === 'rincvz1') return RINCVZ1_LYRICS;
   if (name === 'op2creep') return OP2_CREEP_LYRICS;
   if (name === 'vibey1') return VIBEY1_LYRICS;

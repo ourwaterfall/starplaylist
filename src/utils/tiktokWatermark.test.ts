@@ -18,6 +18,7 @@ import {
 } from './tiktokWatermark';
 
 const STYLES: LyricAnimationStyle[] = [
+  'ilham-v4',
   'editorial',
   'kinetic-flip',
   'primo-v1',
@@ -33,13 +34,20 @@ const STYLES: LyricAnimationStyle[] = [
   'riri-v3',
 ];
 
-test('the 13 styles have the watermark, on by default; other styles never do', () => {
+test('the 14 styles have Watermark v3 (TikTok stamp), on by default (ourplaylist v2: when v3 is picked); other styles never do', () => {
   assert.deepEqual([...TIKTOK_WM_STYLES].sort(), [...STYLES].sort());
   for (const id of STYLES) {
     assert.equal(hasTikTokWatermark(id), true, id);
+    if (id === 'ourplaylist-v2') continue;
     assert.equal(tiktokWmSettings({ animationStyle: id }).enabled, true, id);
     assert.equal(tiktokWmSettings(presetDefaults(id)).enabled, true, `${id} preset`);
   }
+  // ourplaylist v2: Watermark v1 / v2 (its own) or v3 (the stamp), one at a time
+  const op2 = presetDefaults('ourplaylist-v2');
+  assert.equal(tiktokWmSettings(op2).enabled, false, 'op2 default is its own Watermark v1');
+  const op2v3 = { ...op2, ourplaylist2: { ...(op2.ourplaylist2 as object), wmMode: 'v3' } } as LyricStyleConfig;
+  assert.equal(tiktokWmSettings(op2v3).enabled, true, 'op2 Watermark v3 = the stamp');
+  assert.equal(tiktokWmSettings({ ...op2v3, tiktokWm: { enabled: false } } as LyricStyleConfig).enabled, false, 'its own switch still turns it off');
   assert.equal(hasTikTokWatermark('vibeylyrics-v1'), false);
   assert.equal(tiktokWmSettings({ animationStyle: 'vibeylyrics-v1' as LyricAnimationStyle, tiktokWm: { enabled: true } }).enabled, false);
   assert.equal(tiktokWmSettings(null).enabled, false);
