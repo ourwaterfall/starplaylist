@@ -117,15 +117,15 @@ test('show modes: first screen only, every screen, always, every N seconds', () 
 
 test('glint: the reference timing, constant speed, once per appearance, never when switched off', () => {
   const s = { ...TIKTOK_WM_DEFAULTS };
-  // reference 1000033482 measured at 30 fps: 0.30 s to the circle, 6.8 diameters / s, 0.4 D wide, 28 deg
+  // reference 1000033482 measured at 30 fps: 0.26 s to the circle, 6.8 diameters / s, 0.32 D wide, 28 deg
   assert.equal(s.sweep, true);
-  assert.equal(s.sweepDelay, 0.3);
+  assert.equal(s.sweepDelay, 0.26);
   assert.equal(s.sweepRate, 100);
-  assert.equal(s.sweepWidth, 40);
+  assert.equal(s.sweepWidth, 32);
   assert.equal(s.sweepAngle, 28);
   assert.equal(TIKTOK_SWEEP_D_PER_SEC, 6.8);
   // the centre reaches the circle's left edge after sweepDelay, then moves 6.8 D every second
-  assert.ok(Math.abs((tiktokSweepX(s, 2 + 0.3, 2, 5) as number) - 0) < 1e-9);
+  assert.ok(Math.abs((tiktokSweepX(s, 2 + 0.26, 2, 5) as number) - 0) < 1e-9);
   const a = tiktokSweepX(s, 2.5, 2, 5) as number;
   const b = tiktokSweepX(s, 2.5 + 1 / 30, 2, 5) as number;
   assert.ok(Math.abs(b - a - 6.8 / 30) < 1e-9, 'constant 0.227 D per frame');
@@ -133,7 +133,7 @@ test('glint: the reference timing, constant speed, once per appearance, never wh
   const h = tiktokSweepX(s, 2.5 + 1 / 60, 2, 5) as number;
   assert.ok(h > a && h < b);
   // gone once it has crossed the stamp
-  assert.equal(tiktokSweepX(s, 2 + 0.3 + 8 / 6.8, 2, 5), null, 'once per appearance');
+  assert.equal(tiktokSweepX(s, 2 + 0.26 + 8 / 6.8, 2, 5), null, 'once per appearance');
   // every appearance gets its own glint
   assert.ok(tiktokSweepX(s, 10.6, 10.3, 5) !== null);
   assert.equal(tiktokSweepX({ ...s, sweep: false }, 2.5, 2, 5), null);
@@ -145,8 +145,8 @@ test('glint: the reference timing, constant speed, once per appearance, never wh
 
 test('revision 2: old saves get the measured glint, no float and no fade in; new saves keep theirs', () => {
   const old = tiktokWmSettings({ animationStyle: 'kenn-v1', tiktokWm: { sweepDelay: 0.35, sweepWidth: 30, sweepBright: 70, float: 35, fadeIn: 0.25, fadeOut: 0.3, size: 140 } as never });
-  assert.equal(old.sweepDelay, 0.3);
-  assert.equal(old.sweepWidth, 40);
+  assert.equal(old.sweepDelay, 0.26);
+  assert.equal(old.sweepWidth, 32);
   assert.equal(old.float, 0);
   assert.equal(old.fadeIn, 0);
   assert.equal(old.fadeOut, 0.17);

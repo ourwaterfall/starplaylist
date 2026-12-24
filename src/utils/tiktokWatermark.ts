@@ -75,7 +75,7 @@ export interface TikTokWmSettings {
   sweepRate: number;
   /** s between glints while it stays up (0 = one glint every time it appears). */
   sweepEvery: number;
-  /** Band width (half-maximum) in % of the circle's diameter (reference: 40). */
+  /** Band width (half-maximum) in % of the circle's diameter (reference: 32). */
   sweepWidth: number;
   /** Band lean in degrees from vertical, top to the right (reference: 28). */
   sweepAngle: number;
@@ -139,15 +139,16 @@ export const TIKTOK_WM_DEFAULTS: TikTokWmSettings = {
   shadow: 100,
   shadowOffset: 100,
   shadowBlur: 100,
-  // glint measured frame by frame on the reference (30 fps): its centre reaches the circle 0.30 s
-  // (9 frames) after the stamp pops in, travels left -> right at a constant 7 px / frame on a 31 px
-  // circle (6.8 diameters / s), the band is 0.4 diameters wide at half brightness and leans 28 deg
-  // (top to the right), and it lights the ring, the note and the name (glyphs only, with a soft bloom)
+  // glint measured frame by frame on the reference (30 fps): its centre reaches the circle 0.26 s
+  // (8 frames) after the stamp pops in, travels left -> right at a constant 7 px / frame on a 31 px
+  // circle (6.8 diameters / s), the band is 0.32 diameters wide at half brightness and leans 28 deg
+  // (top to the right), and it lights the ring, the note and the name (glyphs only, with a soft
+  // bloom that hangs a little below the letters); one pass of ~0.6 s every time the stamp appears
   sweep: true,
-  sweepDelay: 0.3,
+  sweepDelay: 0.26,
   sweepRate: 100,
   sweepEvery: 0,
-  sweepWidth: 40,
+  sweepWidth: 32,
   sweepAngle: 28,
   sweepBright: 100,
   // the reference stamp has no motion of its own: it moves exactly with the lyric line
@@ -931,7 +932,7 @@ function paintSweep(ctx: Ctx2D, sprite: Sprite, F: number, xD: number, lengthD: 
   // then tighter), then the lit glyphs themselves pushed to white
   ctx.filter = blur(0.11 * F);
   ctx.globalAlpha = alpha * Math.min(1, b * 1.1);
-  ctx.drawImage(sc.canvas as CanvasImageSource, 0, 0);
+  ctx.drawImage(sc.canvas as CanvasImageSource, 0, 0.05 * F);
   ctx.filter = blur(0.045 * F);
   ctx.drawImage(sc.canvas as CanvasImageSource, 0, 0);
   ctx.filter = 'none';
