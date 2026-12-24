@@ -135,7 +135,7 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <Grid>
               {sl('randomSize', 'Word size', '%', 1)}
               {sl('randomSmall', 'Small words', '%')}
-              {sl('randomSmallShare', 'Every other word small', '%')}
+              {sl('randomSmallShare', 'Small share', '%')}
               {sl('randomJitter', 'Size jitter', '%')}
               {sl('randomRowWidth', 'Row width', '%')}
               {sl('randomFollow', 'Glide to centre', '%')}

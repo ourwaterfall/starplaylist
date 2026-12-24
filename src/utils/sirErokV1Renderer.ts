@@ -68,7 +68,7 @@ function settingsFor(style: LyricStyleConfig): SirErokV1Settings {
 
 let planCache: { lyrics: LyricLine[]; key: string; plan: SirPlan } | null = null;
 function planFor(lyrics: LyricLine[], s: SirErokV1Settings, durationSec: number): SirPlan {
-  const key = [s.only, s.wFit, s.wRed, s.wRedLine, s.wStretch, s.wTilt, s.maxWords, s.flipBy, s.startLight, s.redLinger, s.seed].join('|');
+  const key = [s.only, s.wFit, s.wRed, s.wRedLine, s.wStretch, s.wTilt, s.maxWords, s.flipBy, s.startLight, s.redLinger, s.redCut, s.seed].join('|');
   if (planCache && planCache.lyrics === lyrics && planCache.key === key) return planCache.plan;
   const plan = planSirErok(lyrics, s, durationSec);
   planCache = { lyrics, key, plan };

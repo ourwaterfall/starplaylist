@@ -206,6 +206,8 @@ export interface SirErokV1Settings {
   redGhost: number;
   /** The red word stays alone after its line for this long, s (reference ~0.2). */
   redLinger: number;
+  /** Share of red words that cut the background to the other colour as they land, % (reference ~30: "ARE", "DON'T"). */
+  redCut: number;
 
   /** Stretching line: letters grow to this height, % (reference ~220). */
   stretchTo: number;
@@ -276,6 +278,7 @@ export const SIR_EROK_V1_DEFAULTS: SirErokV1Settings = {
   redBgGlow: 100,
   redGhost: 22,
   redLinger: 0.2,
+  redCut: 30,
   stretchTo: 220,
   tiltDeg: 18,
   cracks: 100,
@@ -319,6 +322,7 @@ export const SIR_EROK_V1_SPEC = {
   redBgGlow: { min: 0, max: 200, step: 1 },
   redGhost: { min: 0, max: 60, step: 1 },
   redLinger: { min: 0, max: 1, step: 0.05 },
+  redCut: { min: 0, max: 100, step: 1 },
   stretchTo: { min: 100, max: 350, step: 5 },
   tiltDeg: { min: 2, max: 30, step: 1 },
   cracks: { min: 0, max: 300, step: 1 },
@@ -407,6 +411,8 @@ export interface SirSeg {
   light: boolean;
   /** Tilt direction (+1 clockwise). */
   tiltSign: number;
+  /** Red word only: the background cuts to the other colour when it lands. */
+  redCut: boolean;
 }
 export interface SirPlan {
   segs: SirSeg[];
@@ -545,8 +551,10 @@ export function planSirErok(lines: LyricLine[], s: SirErokV1Settings, durationSe
       redUntil: 0,
       light: s.flipBy === 'off' ? s.startLight : light,
       tiltSign: hash3(s.seed, i, 5) < 0.85 ? 1 : -1,
+      redCut: effect === 'red' && s.flipBy !== 'off' && hash3(s.seed, i, 9) * 100 < s.redCut,
     });
-    light = !light;
+    // the next line swaps from the colour this one ended on (a red word may have cut it already)
+    if (!segs[segs.length - 1].redCut) light = !light;
   });
   for (let i = 0; i < segs.length; i++) {
     const next = segs[i + 1];
@@ -605,8 +613,9 @@ export function sirShownAt(seg: SirSeg, t: number): { n: number; landed: number 
 /** Is the background light at t (segment colour, or per word when flipBy is 'word')? */
 export function sirLightAt(seg: SirSeg | null, s: Pick<SirErokV1Settings, 'flipBy' | 'gapDark' | 'startLight'>, t: number, prevLight: boolean): boolean {
   if (!seg) return s.gapDark ? false : prevLight;
-  if (s.flipBy !== 'word') return seg.light;
   const { n } = sirShownAt(seg, t);
+  if (seg.redCut && n === seg.words.length) return !(s.flipBy === 'word' ? ((seg.index + Math.max(0, n - 2)) % 2 === 1 ? !s.startLight : s.startLight) : seg.light);
+  if (s.flipBy !== 'word') return seg.light;
   return (seg.index + Math.max(0, n - 1)) % 2 === 1 ? !s.startLight : s.startLight;
 }
 

@@ -140,7 +140,7 @@ export const SirErokV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
         <PToggle label="Slow zoom while a line holds" checked={s.zoomOn} onChange={(v) => set({ zoomOn: v })}>
           <Grid>
             {sl('zoomAmount', 'Amount', '%')}
-            {sl('zoomSec', 'Shortest zoom time', ' s', 2)}
+            {sl('zoomSec', 'Min. zoom time', ' s', 2)}
             {sl('maxWidth', 'Widest', '%')}
           </Grid>
         </PToggle>
@@ -196,6 +196,7 @@ export const SirErokV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
             {sl('redBgGlow', 'Red light behind', '%')}
             {sl('redGhost', 'Faint giant copy', '%')}
             {sl('redLinger', 'Stays after the line', ' s', 2)}
+            {sl('redCut', 'Cuts the background', '%')}
           </Grid>
         )}
         {weightSwitch('wRedLine', 'Red lines', 15, <p className={panelHint}>A whole line in the accent colour with the glow.</p>)}

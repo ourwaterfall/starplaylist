@@ -469,6 +469,7 @@ const SIREROK1: Record<string, EffectSetting[]> = {
     pct('sirErokV1.redBgGlow', 'Red light behind', 0, 200),
     pct('sirErokV1.redGhost', 'Faint giant copy', 0, 60),
     sl('sirErokV1.redLinger', 'Stays after the line', 0, 1, ' s', 0.05, 2),
+    pct('sirErokV1.redCut', 'Cuts the background', 0, 100),
   ],
   redLine: [pct('sirErokV1.wRedLine', 'How often', 1, 100)],
   stretch: [pct('sirErokV1.wStretch', 'How often', 1, 100), pct('sirErokV1.stretchTo', 'Grows to', 100, 350)],

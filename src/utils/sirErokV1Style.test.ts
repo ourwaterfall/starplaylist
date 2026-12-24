@@ -188,3 +188,16 @@ test('wiring: preset, family, creator handle, font loads, cloud save keeps the f
   const safe = sanitizeProjectForCloud(proj, 'u') as unknown as { style: { sirErokV1?: { bgOpacity?: number } } };
   assert.equal(safe.style.sirErokV1?.bgOpacity, 33);
 });
+
+test('a red word can cut the background as it lands; the next line swaps from there', () => {
+  const st = S({ only: 'red', redCut: 100 });
+  const p = planSirErok(REF.slice(0, 2), st);
+  const a = p.segs[0];
+  assert.ok(a.redCut);
+  assert.equal(sirLightAt(a, st, 0.5, false), a.light);
+  assert.equal(sirLightAt(a, st, 1.0, false), !a.light); // "WERE" lands at 0.967
+  assert.equal(p.segs[1].light, a.light); // swapped from the cut colour
+  const none = planSirErok(REF.slice(0, 2), S({ only: 'red', redCut: 0 }));
+  assert.ok(!none.segs[0].redCut);
+  assert.notEqual(none.segs[1].light, none.segs[0].light);
+});

@@ -275,6 +275,15 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput) {
   paintBg(light);
 
   if (seg) {
+    // the last big word of the line before fades out over the start of this one (reference: "ME"
+    // fading as the circle starts)
+    const prev = si > 0 ? plan.segs[si - 1] : null;
+    if (prev && prev.effect === 'big' && s.fadeSec > 0 && t < seg.start + s.fadeSec * 0.5 && prev.until >= seg.start - 1e-6) {
+      c.save();
+      c.globalAlpha = 0.6 * (1 - (t - seg.start) / (s.fadeSec * 0.5));
+      drawBig(c, prev, prev.until - 1e-3, W, H, s, style, ink, light, paintBg, true);
+      c.restore();
+    }
     if (seg.effect === 'random') drawRandom(c, seg, t, W, H, s, style, ink, light, paintBg);
     else if (seg.effect === 'big') drawBig(c, seg, t, W, H, s, style, ink, light, paintBg);
     else if (seg.effect === 'circle') drawCircle(c, seg, t, W, H, s, style, light, col, paintBg);
@@ -324,7 +333,7 @@ function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
   let smear = 0;
   if (u > 0 && seg.exit === 'zoom') {
     zoom = 1 + (s.exitZoom / 100 - 1) * u * u;
-    alpha = 1 - Math.max(0, (u - 0.6) / 0.4) * 0.45;
+    alpha = 1 - Math.max(0, (u - 0.75) / 0.25) * 0.35;
   } else if (u > 0 && seg.exit === 'smear') smear = u;
   // the zoom grows from the middle of the words (a little below: "trust" rushes at the camera)
   const bx = cl.c.words.slice(0, n);
@@ -363,7 +372,7 @@ function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
   void paintBg;
 }
 
-function drawBig(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string, light: boolean, paintBg: PaintBg) {
+function drawBig(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string, light: boolean, paintBg: PaintBg, ghost = false) {
   const { n, landed } = rainShownAt(seg, t);
   if (n <= 0) return;
   const i = n - 1;
@@ -378,16 +387,17 @@ function drawBig(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainL
   else if (s.popOn) k = rainEntryScale(dt, i === 0 ? s.popFrom / 100 : 1 - (1 - s.popFrom / 100) * 0.6, s.popSec);
   // the last word fades away at the end of the hold
   let alpha = 1;
-  if (i === seg.words.length - 1 && s.fadeSec > 0) {
-    const f0 = seg.until - Math.min(s.fadeSec, Math.max(0, (seg.until - landed) * 0.6));
-    if (t > f0) alpha = Math.max(0, 1 - (t - f0) / Math.max(0.01, seg.until - f0));
+  if (!ghost && i === seg.words.length - 1 && s.fadeSec > 0) {
+    // fades over the last half of fadeSec here, the rest over the start of the next line
+    const f0 = seg.until - Math.min(s.fadeSec * 0.5, Math.max(0, (seg.until - landed) * 0.6));
+    if (t > f0) alpha = Math.max(0.6, 1 - 0.4 * ((t - f0) / Math.max(0.01, seg.until - f0)));
   }
   // one sprite per word at its largest size (the scale-down start), scaled every frame
   const top = i === 0 && seg.scaleDown ? Math.max(1, s.scaleDownFrom / 100) : 1;
   const sp = textSprite({ text: word, family: face.family, weight: face.weight, px: fit.px * top, color: ink });
   if (!sp) return;
   c.save();
-  c.globalAlpha = alpha;
+  c.globalAlpha *= alpha;
   drawTorn(c, sp, W / 2, (s.textY / 100) * H, fit.px * k, fit.sx, s.slices, s.seed, seg.index * 64 + i, t);
   c.restore();
   void light;
