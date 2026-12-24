@@ -22,6 +22,7 @@ import {
   sirStretch,
   sirZoom,
   type SirErokV1Settings,
+  sirFontFamily,
 } from './sirErokV1Style';
 import { ANIMATION_STYLES } from '../data/presets';
 import { familyCreator, familyOf } from '../data/styleLibrary';
@@ -59,6 +60,14 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
 test('an old save with only a version opens on the reference look (backward compatible)', () => {
   const s = sirErokV1Settings({ sirErokV1: { v: 1 } });
   assert.deepEqual(s, SIR_EROK_V1_DEFAULTS);
+  // the font is Vogue (Bodoni Moda draws until it is uploaded); v1 saves on the old Playfair default move to it
+  assert.equal(SIR_EROK_V1_DEFAULTS.font, 'vogue');
+  assert.equal(sirErokV1Settings({ sirErokV1: { v: 1, font: 'playfair' } as never }).font, 'vogue');
+  assert.equal(sirErokV1Settings({ sirErokV1: { font: 'playfair' } as never }).font, 'vogue');
+  assert.equal(sirErokV1Settings({ sirErokV1: { v: 2, font: 'playfair' } as never }).font, 'playfair');
+  assert.equal(sirErokV1Settings({ sirErokV1: { v: 1, font: 'bodoni' } as never }).font, 'bodoni');
+  assert.ok(sirFontFamily('vogue').startsWith('"Vogue", "Bodoni Moda"'));
+  assert.ok(sirFontFamily('custom:Mine').includes('"Bodoni Moda"'));
   const p = presetDefaults('sir-erok-v1');
   assert.equal(p.animationStyle, 'sir-erok-v1');
   assert.deepEqual(sirErokV1Settings(p), SIR_EROK_V1_DEFAULTS);
@@ -178,7 +187,8 @@ test('wiring: preset, family, creator handle, font loads, cloud save keeps the f
   assert.equal(preset!.patch.aspectRatio, '4:3');
   assert.equal(familyOf('sir-erok-v1')?.id, 'sirerok');
   assert.equal(familyCreator('sir-erok-v1'), '@sir.erok');
-  assert.ok(sirErokV1FontLoads({ animationStyle: 'sir-erok-v1' }).some((f) => f.includes('Playfair Display')));
+  const loads = sirErokV1FontLoads({ animationStyle: 'sir-erok-v1' });
+  assert.ok(loads.some((f) => f.includes('"Bodoni Moda"')) && loads.some((f) => f.includes('"Vogue"')));
   assert.deepEqual(sirErokV1FontLoads({ animationStyle: 'kenn-v1' }), []);
   const reset = sirResetToReference(S({ wmText: '@me', bgOpacity: 80, font: 'custom:X' }));
   assert.equal(reset.wmText, '@me');

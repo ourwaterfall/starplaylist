@@ -4,7 +4,7 @@
  * settings beneath it when on. Laid out for a 360-390 px phone (two controls per row at most).
  */
 import React from 'react';
-import { RotateCcw, Shuffle } from 'lucide-react';
+import { RotateCcw, Shuffle, Upload } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
 import {
   SIR_EFFECTS,
@@ -23,7 +23,8 @@ import {
   type SirOnly,
   type SirWmPlace,
 } from '../utils/sirErokV1Style';
-import type { UserFont } from '../utils/fontStore';
+import { aliasFamilyFor, type UserFont } from '../utils/fontStore';
+import { isFontFamilyAvailable } from '../utils/fonts';
 import { CensorToggle, PColor, PSection, PSeg, PSlider, PToggle, PaletteGrid, WatermarkTextField, panelBtn, panelHint } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { FacePicker } from './FacePicker';
@@ -36,12 +37,19 @@ interface Props {
 }
 
 const selectCls = 'w-full h-9 px-2.5 rounded-[10px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-primary)]';
+/** An upload from the "Upload Vogue font" button always registers as Vogue, whatever the file is called. */
+export function asVogueUpload(file: File): File {
+  if (aliasFamilyFor(file.name.replace(/\.(ttf|otf|woff2?)$/i, '')) === 'Vogue') return file;
+  return new File([file], `Vogue-${file.name}`, { type: file.type, lastModified: file.lastModified });
+}
+
 const Grid: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="grid grid-cols-2 gap-3">{children}</div>;
 
 export const SirErokV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [], onUploadFont }) => {
   const s = sirErokV1Settings(style);
   const set = (patch: Partial<SirErokV1Settings>) => onUpdateStyle({ sirErokV1: { ...s, ...patch } });
   const cur = sirColors(s);
+  const vogueReady = isFontFamilyAvailable('Vogue', userFonts.length);
   const custom = (patch: Partial<SirErokV1Settings>) => set({ ...cur, ...patch, palette: 'custom' });
   const sl = (k: SirNumKey, label: string, unit = '', digits?: number) => {
     const sp = SIR_EROK_V1_SPEC[k];
@@ -95,7 +103,7 @@ export const SirErokV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
       </PSection>
 
       {/* ---------------- text ---------------- */}
-      <PSection group="text" testId="sirerokv1-text" keywords="font serif playfair vogue upload case tracking">
+      <PSection group="text" testId="sirerokv1-text" keywords="font serif vogue bodoni didone playfair upload case tracking">
         <FacePicker
           id="sirerokv1-font"
           label="Font"
@@ -104,8 +112,35 @@ export const SirErokV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           userFonts={userFonts}
           onChange={(v) => set({ font: v })}
           onUploadFont={onUploadFont}
-          hint="The reference uses a Vogue-style didone; Playfair Display (free) is the closest bundled face. Upload your own to use it."
+          hint={
+            s.font === 'vogue' && vogueReady
+              ? 'Vogue is installed or uploaded on this device: the reference face draws.'
+              : 'The reference is set in Vogue. Bodoni Moda (free, bundled) is the closest look-alike and draws until you upload Vogue.'
+          }
         />
+        {s.font === 'vogue' && !vogueReady && (
+          <div className="flex items-start justify-between gap-2 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-input)] p-2.5" data-testid="sirerokv1-vogue-note">
+            <p className={panelHint}>
+              Vogue is a paid font, so it can&apos;t be bundled. Upload your licensed copy (.ttf, .otf, .woff or .woff2) and sir.erok v1 uses it straight away; it stays on this device.
+            </p>
+            {onUploadFont && (
+              <label className={`${panelBtn} shrink-0 cursor-pointer`} data-testid="sirerokv1-upload-vogue">
+                <Upload className="w-3 h-3" /> Upload Vogue font
+                <input
+                  type="file"
+                  accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+                  aria-label="Upload Vogue font"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) onUploadFont(asVogueUpload(f));
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        )}
         <Grid>
           {sl('fontWeight', 'Weight')}
           {sl('tracking', 'Letter spacing', '%')}

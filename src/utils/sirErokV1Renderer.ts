@@ -14,6 +14,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { newCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import { withResolvedWatermark } from './watermarkCreator';
+import { isFontFamilyAvailable } from './fonts';
 import { capOf, hash3, measureAdvance, textSprite, type TextSprite } from './textSpriteCache';
 import {
   SIR_WM_FAMILY,
@@ -287,7 +288,9 @@ function drawSegment(c: Ctx, seg: SirSeg, t: number, W: number, H: number, unit:
   const { n, landed } = sirShownAt(seg, t);
   if (n <= 0) return;
   const fam = sirFontFamily(s.font);
-  const wt = s.fontWeight;
+  // Vogue is a single-weight display face: drawn at its own weight once it is there (no faux bold);
+  // the Bodoni Moda stand-in takes the Weight setting
+  const wt = s.font === 'vogue' && isFontFamilyAvailable('Vogue') ? 400 : s.fontWeight;
   const tr = s.tracking / 100;
   const capEm = capOf(fam, wt, 0.71);
   const lingering = t >= seg.until; // red word alone after its line

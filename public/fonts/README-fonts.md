@@ -31,6 +31,21 @@ licensed copy in the Style tab ("Upload font"); it is stored only in their brows
 - Licence: SIL Open Font License 1.1 (see `PlayfairDisplay-OFL.txt`).
 - Source: https://github.com/google/fonts/tree/main/ofl/playfairdisplay
 
+## Bodoni Moda, 11 pt optical size (sir.erok v1, Vogue stand-in)
+
+- File: `BodoniModa-VogueCut-VF.woff2` — the upstream variable font `BodoniModa[opsz,wght].ttf`
+  from google/fonts with the optical-size axis pinned at 11 (fontTools `varLib.instancer opsz=11`)
+  and re-wrapped as WOFF2; the weight axis (400–900) is kept, glyphs and names otherwise unchanged.
+  Canvas text can't pick an optical size, and at display sizes the auto optical size draws hairlines
+  that vanish; the 11 pt cut has the stem / hairline contrast of the Vogue face in the sir.erok
+  reference (stem ~0.17 of the cap height, hairline ~0.03, flat unbracketed serifs).
+- Licence: SIL Open Font License 1.1, no Reserved Font Name (see `BodoniModa-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/bodonimoda (upstream:
+  https://github.com/indestructible-type/Bodoni)
+
+Vogue itself is a commercial font and is not bundled; users upload their licensed copy in the
+sir.erok v1 panel ("Upload Vogue font"), stored only in their browser.
+
 ## Berkshire Swash (ilham v2)
 
 - File: `BerkshireSwash-Regular.woff2` — the upstream `BerkshireSwash-Regular.ttf` from
