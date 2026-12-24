@@ -456,6 +456,57 @@ const RINCVZ1: Record<string, EffectSetting[]> = {
   watermark: [pct('rincvzV1.wmSize', 'Size', 40, 300), sl('rincvzV1.wmEverySec', 'Again after (0 = once)', 0, 120, ' s', 1, 0)],
 };
 
+const SIREROK1: Record<string, EffectSetting[]> = {
+  zoom: [pct('sirErokV1.zoomAmount', 'Amount', 0, 40), sl('sirErokV1.zoomSec', 'Shortest zoom time', 0.05, 2, ' s', 0.05, 2), pct('sirErokV1.maxWidth', 'Widest', 60, 98)],
+  bgText: [pct('sirErokV1.bgScale', 'Size', 110, 400), pct('sirErokV1.bgOpacity', 'Opacity', 3, 100), tg('sirErokV1.bgRepeat', 'Repeat across the frame'), tg('sirErokV1.bgSoft', 'Soft')],
+  red: [
+    pct('sirErokV1.wRed', 'How often', 1, 100),
+    pct('sirErokV1.redFrom', 'Height when it lands', 8, 60),
+    pct('sirErokV1.redTo', 'Height at the end', 8, 85),
+    pct('sirErokV1.redWidth', 'Width', 20, 90),
+    pct('sirErokV1.redLineCap', 'Line size with it', 4, 20),
+    pct('sirErokV1.redGlow', 'Glow', 0, 200),
+    pct('sirErokV1.redBgGlow', 'Red light behind', 0, 200),
+    pct('sirErokV1.redGhost', 'Faint giant copy', 0, 60),
+    sl('sirErokV1.redLinger', 'Stays after the line', 0, 1, ' s', 0.05, 2),
+    pct('sirErokV1.redCut', 'Cuts the background', 0, 100),
+  ],
+  redLine: [pct('sirErokV1.wRedLine', 'How often', 1, 100)],
+  stretch: [pct('sirErokV1.wStretch', 'How often', 1, 100), pct('sirErokV1.stretchTo', 'Grows to', 100, 350)],
+  tilt: [pct('sirErokV1.wTilt', 'How often', 1, 100), sl('sirErokV1.tiltDeg', 'Angle', 2, 30, '°')],
+  cracks: [pct('sirErokV1.cracks', 'Amount', 1, 300)],
+  slices: [pct('sirErokV1.slices', 'Share of words', 1, 100)],
+  blocks: [pct('sirErokV1.blocks', 'Amount', 1, 300)],
+  vignette: [pct('sirErokV1.vignette', 'Amount', 1, 200)],
+  watermark: [pct('sirErokV1.wmSize', 'Size', 40, 300), tg('sirErokV1.wmHideAt', 'Without the "@"')],
+};
+
+const RAINLYRICS1: Record<string, EffectSetting[]> = {
+  cloud: [pct('rainLyricsV1.cloudScale', 'Cloud size', 40, 300), pct('rainLyricsV1.cloudDrift', 'Drift', 0, 400), pct('rainLyricsV1.cloudContrast', 'Contrast', 0, 200)],
+  random: [
+    pct('rainLyricsV1.wRandom', 'How often', 1, 100),
+    sl('rainLyricsV1.randomSize', 'Word size', 5, 35, '%', 0.5, 1),
+    pct('rainLyricsV1.randomSmall', 'Small words', 25, 100),
+    pct('rainLyricsV1.randomRowWidth', 'Row width', 25, 90),
+    pct('rainLyricsV1.randomFollow', 'Glide to centre', 0, 100),
+    pct('rainLyricsV1.randomDrift', 'Drift', 0, 300),
+  ],
+  big: [pct('rainLyricsV1.wBig', 'How often', 1, 100), pct('rainLyricsV1.bigCap', 'Height', 20, 75), pct('rainLyricsV1.bigWidth', 'Widest', 40, 95), sl('rainLyricsV1.fadeSec', 'Fade out', 0, 1, ' s', 0.05, 2)],
+  pop: [pct('rainLyricsV1.popFrom', 'Lands at', 40, 99), sl('rainLyricsV1.popSec', 'Pop time', 0.05, 0.8, ' s', 0.01, 2)],
+  scaleDown: [pct('rainLyricsV1.scaleDownFrom', 'Comes in at', 105, 400), sl('rainLyricsV1.scaleDownSec', 'Time', 0.04, 0.6, ' s', 0.01, 2)],
+  circle: [
+    pct('rainLyricsV1.wCircle', 'How often', 1, 100),
+    pct('rainLyricsV1.circleStart', 'First size', 5, 60),
+    pct('rainLyricsV1.circleGrow', 'Growth per word', 2, 40),
+    sl('rainLyricsV1.circleGlideSec', 'Grow time', 0.03, 0.8, ' s', 0.01, 2),
+    pct('rainLyricsV1.circleTear', 'Torn edge', 0, 300),
+  ],
+  bars: [pct('rainLyricsV1.wBars', 'How often', 1, 100), pct('rainLyricsV1.barMin', 'Thinnest', 10, 95), pct('rainLyricsV1.barMax', 'Widest', 10, 100), sl('rainLyricsV1.barTilt', 'Tilt', 0, 8, '°', 0.1, 1), sl('rainLyricsV1.barFadeSec', 'Fade out', 0, 1, ' s', 0.05, 2)],
+  slices: [pct('rainLyricsV1.slices', 'Amount', 1, 300)],
+  paw: [pct('rainLyricsV1.pawSize', 'Size', 40, 300)],
+  watermark: [pct('rainLyricsV1.wmSize', 'Size', 40, 300)],
+};
+
 const RIRI3: Record<string, EffectSetting[]> = {
   glitch: [
     seg('riri3.glitch', 'When', [
@@ -642,6 +693,8 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'riri-v3': RIRI3,
   'vibey-v1': VIBEY1,
   'rincvz-v1': RINCVZ1,
+  'sir-erok-v1': SIREROK1,
+  'rain-lyrics-v1': RAINLYRICS1,
   'ilham-v4': ILHAM4,
   'ourplaylist-v1': OURPLAYLIST,
   'ourplaylist-v2': OURPLAYLIST2,
@@ -681,6 +734,7 @@ export const NO_SETTINGS = new Set<string>([
   'rincvz-v1:flip',
   'rincvz-v1:holdFlips',
   'rincvz-v1:tilde',
+  'rain-lyrics-v1:flipWords',
   'ourplaylist-v2:flipOnWords',
   'primo-v1:sticker',
   'primo-v1:intro',

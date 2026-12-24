@@ -11,6 +11,8 @@ import type { Riri3Settings } from '../utils/riri3Style';
 import type { Thunder1Settings } from '../utils/thunder1Style';
 import type { VibeyV1Settings } from '../utils/vibeyV1Style';
 import type { RincvzV1Settings } from '../utils/rincvzV1Style';
+import type { SirErokV1Settings } from '../utils/sirErokV1Style';
+import type { RainLyricsV1Settings } from '../utils/rainLyricsV1Style';
 import type { IlhamV4Settings } from '../utils/ilhamV4Style';
 export type { AccentThemeId as ThemeId } from '../theme/accentThemes';
 import type { AccentThemeId as ThemeId, ThemeGroup } from '../theme/accentThemes';
@@ -71,7 +73,9 @@ export type LyricAnimationStyle =
   | 'thunderclouds-v2'
   | 'thunderclouds-v1'
   | 'vibey-v1'
-  | 'rincvz-v1';
+  | 'rincvz-v1'
+  | 'sir-erok-v1'
+  | 'rain-lyrics-v1';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -542,6 +546,10 @@ export interface LyricStyleConfig {
   vibeyV1?: Partial<VibeyV1Settings>;
   /** rincvz v1 settings (nested in ONE field for the Firestore 80-key cap; see rincvzV1Style.ts). */
   rincvzV1?: Partial<RincvzV1Settings>;
+  /** sir.erok v1 settings (nested in ONE field for the Firestore 80-key cap; see sirErokV1Style.ts). */
+  sirErokV1?: Partial<SirErokV1Settings>;
+  /** rain lyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see rainLyricsV1Style.ts). */
+  rainLyricsV1?: Partial<RainLyricsV1Settings>;
   /** ilham v4 (flower edit) settings, nested in ONE field (see ilhamV4Style.ts). */
   ilhamV4?: Partial<IlhamV4Settings>;
   /** Word finisher (nested in one field, see WordFinisherSettings). Missing = off. */

@@ -24,6 +24,8 @@ import { thunder2Settings } from './thunder2Style';
 import { riri3Settings } from './riri3Style';
 import { vibeyV1Settings } from './vibeyV1Style';
 import { rincvzV1Settings } from './rincvzV1Style';
+import { sirErokV1Settings } from './sirErokV1Style';
+import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { ourplaylist2Settings } from './ourplaylist2Style';
 import { ourplaylistSettings } from './ourplaylistStyle';
 import { ririSettings } from './ririStyle';
@@ -48,6 +50,8 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   riri3: (s) => riri3Settings(s) as unknown as Obj,
   vibeyV1: (s) => vibeyV1Settings(s) as unknown as Obj,
   rincvzV1: (s) => rincvzV1Settings(s) as unknown as Obj,
+  sirErokV1: (s) => sirErokV1Settings(s) as unknown as Obj,
+  rainLyricsV1: (s) => rainLyricsV1Settings(s) as unknown as Obj,
   ilhamV4: (s) => ilhamV4Settings(s) as unknown as Obj,
   ourplaylist2: (s) => ourplaylist2Settings(s) as unknown as Obj,
   ourplaylist: (s) => ourplaylistSettings(s) as unknown as Obj,
@@ -308,6 +312,32 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('glow', 'Lyric glow', 'White glow on the first row, purple on the gradient row.', 'ilhamV4.glow', 72),
     amount('bokeh', 'Light specks', 'Faint bokeh specks drifting over the background.', 'ilhamV4.bokeh', 40),
   ],
+  'sir-erok-v1': [
+    toggle('zoom', 'Slow zoom', 'A held line zooms in, slowly at first, never out of its box.', 'sirErokV1.zoomOn'),
+    toggle('bgText', 'Giant faint line behind', 'The line again about twice as big and see-through behind it.', 'sirErokV1.bgTextOn'),
+    amount('red', 'Red stretching word', 'The last word lands tall in red with a glow and keeps stretching.', 'sirErokV1.wRed', 45),
+    amount('redLine', 'Red lines', 'Now and then a whole line in red with a glow.', 'sirErokV1.wRedLine', 15),
+    amount('stretch', 'Stretching lines', 'Short held lines grow taller while they hold.', 'sirErokV1.wStretch', 18),
+    amount('tilt', 'Tilted lines', 'Repeated words ("hey, hey, hey") turn the line at an angle.', 'sirErokV1.wTilt', 12),
+    amount('cracks', 'Hair cracks', 'Thin cracks through the letters.', 'sirErokV1.cracks', 100),
+    amount('slices', 'Slices', 'Some words break into sideways slices as they land.', 'sirErokV1.slices', 25),
+    amount('blocks', 'Grey blocks', 'Small grey blocks flicker now and then.', 'sirErokV1.blocks', 100),
+    amount('vignette', 'Vignette', 'The white background darkens toward the corners.', 'sirErokV1.vignette', 100),
+    toggle('watermark', 'End handle', 'Your handle alone on black after the last line.', 'sirErokV1.wmShow'),
+  ],
+  'rain-lyrics-v1': [
+    toggle('flipWords', 'Colour swap on every word', 'Cloud grey and black swap on every word.', 'rainLyricsV1.flipWords'),
+    toggle('cloud', 'Cloud background', 'A soft drifting cloud texture instead of flat grey.', 'rainLyricsV1.cloudOn'),
+    amount('random', 'Random words', 'Big and small words gathering in a random cluster.', 'rainLyricsV1.wRandom', 60),
+    amount('big', 'Big words', 'One giant word at a time with torn edges.', 'rainLyricsV1.wBig', 70),
+    toggle('pop', 'Word pop', 'Big words pop in from a little smaller.', 'rainLyricsV1.popOn'),
+    toggle('scaleDown', 'Big word scales down', 'The first big word comes in huge and scales down.', 'rainLyricsV1.scaleDownOn'),
+    amount('circle', 'Growing circle', 'A circle grows word by word, inverting the colours.', 'rainLyricsV1.wCircle', 40),
+    amount('bars', 'Invert bars', 'A wide band across the middle swapping colours word by word.', 'rainLyricsV1.wBars', 35),
+    amount('slices', 'Torn edges', 'Big words are torn into sideways slices along their edges.', 'rainLyricsV1.slices', 100),
+    toggle('paw', 'Paw print', 'A small paw print at the bottom.', 'rainLyricsV1.pawShow'),
+    toggle('watermark', 'Handle in the gaps', 'Your handle small in the middle between lines.', 'rainLyricsV1.wmShow'),
+  ],
   'rincvz-v1': [
     toggle('flip', 'Colour cut on every syllable', 'Navy and blue-grey swap on every word and syllable.', 'rincvzV1.flip'),
     toggle('holdFlips', 'Cuts on the beat while a line holds', 'The colours keep swapping on the beat after a line is sung.', 'rincvzV1.holdFlips'),
@@ -499,6 +529,8 @@ const KEEP_NESTED: Record<string, string[]> = {
   riri3: ['wmText', 'bgMediaId', 'bgMediaKind', 'bgMediaName'],
   vibeyV1: ['wmText'],
   rincvzV1: ['wmText', 'seed'],
+  sirErokV1: ['wmText', 'seed'],
+  rainLyricsV1: ['wmText', 'seed'],
   ourplaylist2: ['wmText'],
   ourplaylist: ['clips', 'cutPoints'],
   riri: ['cdImageId'],
@@ -530,6 +562,8 @@ export function resetStyleLook(style: Style): Style {
     }
     if (field === 'riri3' && typeof src.font === 'string' && src.font.startsWith('custom:')) kept.font = src.font;
     if (field === 'vibeyV1' && typeof src.scriptFont === 'string' && src.scriptFont.startsWith('custom:')) kept.scriptFont = src.scriptFont;
+    if (field === 'sirErokV1' && typeof src.font === 'string' && src.font.startsWith('custom:')) kept.font = src.font;
+    if (field === 'rainLyricsV1') for (const f of ['randomFont', 'bigFont', 'smallFont']) if (typeof src[f] === 'string' && (src[f] as string).startsWith('custom:')) kept[f] = src[f];
     if (field === 'rincvzV1') {
       if (typeof src.smallFont === 'string' && src.smallFont.startsWith('custom:')) kept.smallFont = src.smallFont;
       if (typeof src.bigFont === 'string' && src.bigFont.startsWith('custom:')) kept.bigFont = src.bigFont;

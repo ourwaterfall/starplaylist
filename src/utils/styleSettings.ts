@@ -66,6 +66,8 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (style.riri3) copy.riri3 = { ...style.riri3 };
   if (style.vibeyV1) copy.vibeyV1 = { ...style.vibeyV1 };
   if (style.rincvzV1) copy.rincvzV1 = { ...style.rincvzV1 };
+  if (style.sirErokV1) copy.sirErokV1 = { ...style.sirErokV1 };
+  if (style.rainLyricsV1) copy.rainLyricsV1 = { ...style.rainLyricsV1 };
   if (style.ilhamV4) copy.ilhamV4 = JSON.parse(JSON.stringify(style.ilhamV4));
   if (style.thunder1) copy.thunder1 = { ...style.thunder1 };
   if (style.ourplaylist) {

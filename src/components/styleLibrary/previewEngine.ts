@@ -20,6 +20,8 @@ import { preparePhoto, type PreparedPhoto } from '../../utils/photoBackdrop';
 import { onMovingBackdropUpdate } from '../../utils/movingBackdrop';
 import { VIBEY_V1_FONT_LOADS } from '../../utils/vibeyV1Style';
 import { RINCVZ_V1_FONT_LOADS } from '../../utils/rincvzV1Style';
+import { SIR_EROK_V1_FONT_LOADS } from '../../utils/sirErokV1Style';
+import { RAIN_LYRICS_V1_FONT_LOADS } from '../../utils/rainLyricsV1Style';
 
 // ---------------------------------------------------------------------------------------------
 // Shared example media (lazy, loaded once): fonts + bundled backdrop photos
@@ -72,6 +74,9 @@ const FONT_LOADS = [
   ...VIBEY_V1_FONT_LOADS,
   // rincvz v1 (Onest lines, League Gothic giant words)
   ...RINCVZ_V1_FONT_LOADS,
+  // sir.erok v1 (Playfair Display, Bebas end handle) and rain lyrics v1 (Arial Narrow, Bebas, Onest)
+  ...SIR_EROK_V1_FONT_LOADS,
+  ...RAIN_LYRICS_V1_FONT_LOADS,
   // ilham v4 (Mickten)
   '400 82px "Mickten"',
 ];
