@@ -13,11 +13,16 @@ import { installSliderFill } from './utils/sliderFill';
 import { installTilt } from './utils/tilt';
 import { reloadForFreshCode } from './utils/moduleLoad';
 import { applyThemeVars } from './theme/accentThemes';
+import { dismissIntroNow, installIntro } from './utils/introController';
 
 window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
   reloadForFreshCode();
 });
+
+// the opening intro index.html is already playing: tap to skip, and it leaves once it has played
+// and the app signals ready (App, once the account check is done)
+installIntro();
 
 const root = createRoot(document.getElementById('root')!);
 // interface polish only (no app state): ice fill on range sliders, soft 3D tilt on [data-tilt] cards
@@ -26,6 +31,7 @@ installTilt();
 
 // Dev-only style library harness: `import.meta.env.MODE` is fixed at build time, so a normal
 // (production) build drops this branch and the harness entirely.
+if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness')) dismissIntroNow();
 if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'style-library') {
   applyThemeVars(document.documentElement, new URLSearchParams(location.search).get('theme') || 'amber');
   document.documentElement.classList.add('dark');

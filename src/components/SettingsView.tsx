@@ -8,6 +8,7 @@ import { SongProviderPicker } from './SongProviderPicker';
 import { IceStarButton } from './ui/IceEffects';
 import { ApiKeysSection } from './ApiKeysSection';
 import { getAmbientPref, setAmbientPref } from '../utils/ambientField';
+import { readIntroSetting, writeIntroSetting, type IntroSetting } from '../utils/introTiming';
 import { resolveProviderPrefs, saveLocalProviderPrefs, type KeyStatus } from '../utils/providerClient';
 
 interface SettingsViewProps {
@@ -125,6 +126,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* Motion & depth: the 3D background */}
         <AmbientSetting />
+
+        {/* the opening intro when the app opens */}
+        <IntroSettingCard />
 
         {/* Saved Lyric & Export Defaults */}
         <section className="ui-card !rounded-2xl p-4 sm:p-6 space-y-5">
@@ -338,6 +342,54 @@ const AmbientSetting: React.FC = () => {
           }}
         />
       </label>
+    </section>
+  );
+};
+
+const INTRO_OPTIONS: Array<{ id: IntroSetting; label: string; hint: string }> = [
+  { id: 'full', label: 'Full', hint: 'About 3 seconds' },
+  { id: 'short', label: 'Short', hint: 'About 1.5 seconds' },
+  { id: 'off', label: 'Off', hint: 'Straight in' },
+];
+
+/** Opening intro: full (default), short or off. Kept on this device; read by index.html at launch. */
+export const IntroSettingCard: React.FC = () => {
+  const [value, setValue] = React.useState<IntroSetting>(() => readIntroSetting());
+  return (
+    <section className="ui-card !rounded-2xl p-4 sm:p-5 space-y-3" data-testid="intro-setting">
+      <div className="min-w-0">
+        <h2 id="intro-setting-title" className="ui-section-title">Opening intro</h2>
+        <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed max-w-[60ch]">
+          The Cadence intro that plays when the app opens. Tap it to skip. With reduced motion on your device it only fades. Kept on
+          this device.
+        </p>
+      </div>
+      <div role="radiogroup" aria-labelledby="intro-setting-title" className="grid grid-cols-3 gap-2">
+        {INTRO_OPTIONS.map((o) => {
+          const on = value === o.id;
+          return (
+            <button
+              key={o.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              data-testid={`intro-setting-${o.id}`}
+              onClick={() => {
+                setValue(o.id);
+                writeIntroSetting(o.id);
+              }}
+              className={`rounded-xl px-3 py-2.5 text-left ring-1 transition-colors ${
+                on
+                  ? 'ring-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)]'
+                  : 'ring-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--text-primary)_3%,transparent)]'
+              }`}
+            >
+              <span className="block text-[13px] font-semibold">{o.label}</span>
+              <span className="block text-[11px] text-[var(--text-muted)] mt-0.5">{o.hint}</span>
+            </button>
+          );
+        })}
+      </div>
     </section>
   );
 };
