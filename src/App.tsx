@@ -159,7 +159,7 @@ import { describeIdentity, isDefaultArtist, isDefaultTitle, mergeOfficialIntoTim
 import { classifyMediaFile, MEDIA_FILE_ACCEPT } from './utils/uploadMedia';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
-import { IceButton, IceTunnel } from './components/ui/IceEffects';
+import { IceElectricStar, IceStarButton, IceTechText, IceTunnel } from './components/ui/IceEffects';
 import { LyricsInspector } from './components/LyricsInspector';
 import { ImportModal } from './components/ImportModal';
 import { ProjectsView } from './components/ProjectsView';
@@ -4552,7 +4552,9 @@ export default function App() {
         <main className="relative flex-1 flex flex-col items-center justify-center px-6 py-12 overflow-hidden">
           <IceTunnel className="ice-tunnel-backdrop" opacity={0.7} interactive={false} />
           <div className="relative ui-fade flex flex-col items-center gap-3 text-center">
-            <Crystal variant="badge" className="w-40 h-40" />
+            {/* the brand star traced in electric blue, and the name drawn in blueprint lines */}
+            <IceElectricStar className="w-44 h-44" />
+            <IceTechText text="Cadence" fontSize={64} align="center" className="w-[260px] h-[84px]" />
             <p className="text-sm font-medium text-[var(--text-secondary)] inline-flex items-center gap-2">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" aria-hidden="true" />
               Checking your account…
@@ -4572,9 +4574,11 @@ export default function App() {
                   <Crystal variant="hero" />
                 </div>
               </div>
-              <span className="ui-eyebrow relative inline-flex items-center gap-2">
+              {/* the name in blueprint lines: touch a letter and its guides light up */}
+              <IceTechText text="Cadence" fontSize={58} align="left" className="ice-tech-hero relative" />
+              <span className="ui-eyebrow relative inline-flex items-center gap-2 mt-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_10px_var(--accent)]" aria-hidden="true" />
-                Cadence · Lyric video studio
+                Lyric video studio
               </span>
               <p className="ui-display relative mt-4 text-[var(--text-primary)]" aria-hidden="true">
                 Lyrics,
@@ -4603,7 +4607,7 @@ export default function App() {
             </div>
           <section aria-label="Sign in required" className="ui-dialog w-full max-w-[440px] mx-auto lg:mx-0 lg:justify-self-end p-6 sm:p-8 space-y-7">
             <div className="flex flex-col items-start gap-4">
-              <BrandMark size="lg" />
+              <IceElectricStar className="w-[72px] h-[72px] -m-2" fill={0.18} />
               <div className="space-y-2">
                 <span className="inline-flex items-center gap-1.5 ui-eyebrow">
                   <Lock className="w-3 h-3 text-[var(--accent)]" />
@@ -4653,8 +4657,7 @@ export default function App() {
               </div>
             )}
 
-            <IceButton
-              size="lg"
+            <IceStarButton
               disabled={signingIn}
               onClick={() => void handleSignIn()}
               ariaLabel="Continue with Google"
@@ -4671,7 +4674,7 @@ export default function App() {
                   Continue with Google
                 </>
               )}
-            </IceButton>
+            </IceStarButton>
           </section>
           </div>
         </main>

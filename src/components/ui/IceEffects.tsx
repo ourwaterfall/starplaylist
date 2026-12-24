@@ -1,22 +1,24 @@
 /**
  * The React Bits effects (src/components/reactbits, MIT) dressed in Cadence's ice blue, so every
  * one of them matches the app: colours come from the theme's accent tokens, they hold still with
- * reduced motion / data saver / a hidden tab, and touch screens (no hover) get the light moving on
- * its own. Interface only: never drawn into a video.
- *   - IceButton: the glass "specular" button, its lit edge follows the pointer.
- *   - IceCard: the brushed blue-steel reflective card (account card in Settings).
- *   - IceTunnel: the line-spiral tunnel (sign-in and loading backdrops). Loaded on demand.
+ * reduced motion / data saver / a hidden tab. Interface only: never drawn into a video.
+ *   - IceStarButton (StarBorder): a button with a star of light running round its border.
+ *   - IceElectricStar (ElectricLogo): the brand star traced in crackling electric blue.
+ *   - IceTechText (TechText): a word drawn with dashed blueprint guides that react to touch.
+ *   - IceTunnel (LineSpiral): the line tunnel behind the sign-in and loading screens.
+ * The WebGL ones load on demand (their own chunks).
  */
 import React from 'react';
-import SpecularButtonJs from '../reactbits/SpecularButton.jsx';
-import ReflectiveCardJs from '../reactbits/ReflectiveCard.jsx';
+import StarBorderJs from '../reactbits/StarBorder.jsx';
 
-// the React Bits sources are plain JS: their props are typed by IceButton / IceCard / IceTunnel below
+// the React Bits sources are plain JS: their props are typed by the wrappers below
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyProps = React.ComponentType<any>;
-const SpecularButton = SpecularButtonJs as unknown as AnyProps;
-const ReflectiveCard = ReflectiveCardJs as unknown as AnyProps;
-const LineSpiral = React.lazy(() => import('../reactbits/LineSpiral.jsx').then((m) => ({ default: m.default as unknown as AnyProps })));
+const StarBorder = StarBorderJs as unknown as AnyProps;
+const lazyJs = (load: () => Promise<{ default: unknown }>) => React.lazy(() => load().then((m) => ({ default: m.default as AnyProps })));
+const LineSpiral = lazyJs(() => import('../reactbits/LineSpiral.jsx'));
+const ElectricLogo = lazyJs(() => import('../reactbits/ElectricLogo.jsx'));
+const TechText = lazyJs(() => import('../reactbits/TechText.jsx'));
 
 export interface IcePalette {
   ice: string;
@@ -24,11 +26,12 @@ export interface IcePalette {
   electric: string;
   deep: string;
   ink: string;
+  surface: string;
 }
 
-const FALLBACK: IcePalette = { ice: '#BFE6FF', sky: '#7CC8FF', electric: '#4DB3FF', deep: '#1E7FD0', ink: '#F2F7FC' };
+const FALLBACK: IcePalette = { ice: '#BFE6FF', sky: '#7CC8FF', electric: '#4DB3FF', deep: '#1E7FD0', ink: '#F2F7FC', surface: '#0A0E15' };
 
-/** The theme's accent colours (read once per theme change). */
+/** The theme's accent colours (re-read when the theme changes). */
 export function useIcePalette(): IcePalette {
   const read = React.useCallback((): IcePalette => {
     if (typeof window === 'undefined' || typeof getComputedStyle === 'undefined') return FALLBACK;
@@ -40,6 +43,7 @@ export function useIcePalette(): IcePalette {
       electric: v('--accent-strong', FALLBACK.electric),
       deep: v('--accent-deep', FALLBACK.deep),
       ink: v('--text-primary', FALLBACK.ink),
+      surface: v('--bg-surface', FALLBACK.surface),
     };
   }, []);
   const [pal, setPal] = React.useState<IcePalette>(FALLBACK);
@@ -67,108 +71,168 @@ export function useCalmMotion(): boolean {
   return calm;
 }
 
-function useCoarsePointer(): boolean {
-  const [coarse, setCoarse] = React.useState(false);
+function usePageHidden(): boolean {
+  const [hidden, setHidden] = React.useState(false);
   React.useEffect(() => {
-    const mq = window.matchMedia?.('(hover: none)');
-    setCoarse(!!mq?.matches);
+    const upd = () => setHidden(document.visibilityState !== 'visible');
+    document.addEventListener('visibilitychange', upd);
+    return () => document.removeEventListener('visibilitychange', upd);
   }, []);
-  return coarse;
+  return hidden;
 }
 
-export interface IceButtonProps {
+// ---- IceStarButton ----------------------------------------------------------------------------
+
+export interface IceStarButtonProps {
   children: React.ReactNode;
   onClick?: React.MouseEventHandler<HTMLButtonElement>;
   disabled?: boolean;
-  size?: 'sm' | 'md' | 'lg';
-  /** 'solid' = a primary action (blue glass body); 'glass' = clear glass, lit edge only. */
-  tone?: 'solid' | 'glass';
+  /** 'solid' = a primary action (deep blue body, two stars); 'quiet' = surface body, one star. */
+  tone?: 'solid' | 'quiet';
   className?: string;
   ariaLabel?: string;
   type?: 'button' | 'submit';
   testId?: string;
 }
 
-export const IceButton: React.FC<IceButtonProps> = ({ children, onClick, disabled, size = 'md', tone = 'solid', className = '', ariaLabel, type = 'button', testId }) => {
+export const IceStarButton: React.FC<IceStarButtonProps> = ({ children, onClick, disabled, tone = 'solid', className = '', ariaLabel, type = 'button', testId }) => {
   const p = useIcePalette();
-  const coarse = useCoarsePointer();
   const calm = useCalmMotion();
   const solid = tone === 'solid';
   return (
-    <SpecularButton
-      size={size}
-      radius={999}
-      tint={solid ? p.sky : p.ice}
-      tintOpacity={solid ? 0.2 : 0.05}
-      textColor={p.ink}
-      lineColor={p.ice}
-      baseColor={p.deep}
-      intensity={1.15}
-      idleIntensity={0.45}
-      shineSize={14}
-      shineFade={40}
-      thickness={1.4}
-      glow={1.2}
-      followMouse
-      proximity={220}
-      autoAnimate={coarse && !calm}
-      speed={0.5}
-      disabled={disabled}
-      onClick={onClick}
+    <StarBorder
+      as="button"
       type={type}
+      onClick={onClick}
+      disabled={disabled}
       aria-label={ariaLabel}
       data-testid={testId}
-      className={`ice-button ice-button--${tone} ${className}`}
+      className={`ice-star-button ice-star-button--${tone} ${className}`}
+      color={p.ice}
+      trailColor={p.sky}
+      duration={solid ? 3.6 : 5}
+      thickness={1.25}
+      radius={999}
+      trailLength={0.34}
+      stars={solid ? 2 : 1}
+      glow={solid ? 0.8 : 0.55}
+      sparkle={solid && !calm}
+      hover="lap"
+      clickPulse
+      theme="dark"
+      backgroundColor={solid ? `color-mix(in srgb, ${p.deep} 34%, ${p.surface})` : p.surface}
+      textColor={p.ink}
+      borderColor={`color-mix(in srgb, ${p.sky} 26%, transparent)`}
     >
       {children}
-    </SpecularButton>
+    </StarBorder>
   );
 };
 
-export interface IceCardProps {
-  name: string;
-  role?: string;
-  badge?: string;
-  status?: string;
-  idLabel?: string;
-  idValue?: string;
-  width?: number | string;
-  height?: number | string;
+// ---- IceElectricStar ---------------------------------------------------------------------------
+
+/** The brand star (same proportions as StarGlyph), white on clear, for the electric trace. */
+export const BRAND_STAR_SVG = (() => {
+  const pts: string[] = [];
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const r = i % 2 === 0 ? 30 : 13.2;
+    pts.push(`${(32 + Math.cos(a) * r).toFixed(2)},${(33 + Math.sin(a) * r).toFixed(2)}`);
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><polygon points="${pts.join(' ')}" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+})();
+
+export interface IceElectricStarProps {
   className?: string;
+  /** 0 = outline only, 1 = the star filled with light */
+  fill?: number;
+  intensity?: number;
+  interactive?: boolean;
 }
 
-export const IceCard: React.FC<IceCardProps> = ({ name, role, badge = 'Verified', status = 'Synced', idLabel = 'Account', idValue, width = 320, height = 440, className = '' }) => {
+export const IceElectricStar: React.FC<IceElectricStarProps> = ({ className = '', fill = 0.08, intensity = 1, interactive = true }) => {
   const p = useIcePalette();
   const calm = useCalmMotion();
   return (
-    <ReflectiveCard
-      name={name}
-      role={role}
-      badge={badge}
-      status={status}
-      statusColor={p.sky}
-      idLabel={idLabel}
-      idValue={idValue}
-      theme="dark"
-      tint={p.sky}
-      metalness={1}
-      roughness={0.32}
-      blurStrength={6}
-      grayscale={0}
-      warp={0.6}
-      shine={1.1}
-      bevel={3}
-      glare={0.55}
-      enableTilt={!calm}
-      tiltStrength={12}
-      intro={!calm}
-      width={width}
-      height={height}
-      radius={26}
-      className={`ice-card ${className}`}
-    />
+    <div className={`ice-electric ${className}`} aria-hidden="true">
+      <React.Suspense fallback={null}>
+        <ElectricLogo
+          src={BRAND_STAR_SVG}
+          color={p.ice}
+          glowColor={p.electric}
+          scale={0.74}
+          intensity={intensity}
+          glow={1.1}
+          thickness={1.4}
+          strands={4}
+          bend={0.55}
+          crackle={1.4}
+          arcs={1}
+          flicker={calm ? 0 : 0.5}
+          fill={fill}
+          speed={calm ? 0.4 : 2.2}
+          interactive={interactive && !calm}
+          cursorIntensity={0.8}
+          cursorRadius={90}
+          theme="dark"
+        />
+      </React.Suspense>
+    </div>
   );
 };
+
+// ---- IceTechText -------------------------------------------------------------------------------
+
+export interface IceTechTextProps {
+  text: string;
+  className?: string;
+  /** px at the canvas' own size */
+  fontSize?: number;
+  align?: 'left' | 'center' | 'right';
+  /** blueprint labels (letter metrics) next to the guides */
+  labels?: boolean;
+}
+
+export const IceTechText: React.FC<IceTechTextProps> = ({ text, className = '', fontSize = 96, align = 'left', labels = false }) => {
+  const p = useIcePalette();
+  const calm = useCalmMotion();
+  return (
+    <div className={`ice-tech-text ${className}`} role="img" aria-label={text}>
+      <React.Suspense fallback={<span className="ice-tech-text-fallback">{text}</span>}>
+        <TechText
+          text={text}
+          fontFamily="'Cadence UI Display', 'Instrument Serif', serif"
+          fontWeight={400}
+          fontSize={fontSize}
+          letterSpacing={-0.02}
+          color={p.ink}
+          accentColor={p.sky}
+          align={align}
+          reach={160}
+          softness={0.7}
+          dashLength={4}
+          dashGap={3}
+          strokeWidth={1.2}
+          lineStyle="dashed"
+          reveal="letter"
+          specks={calm ? 0 : 12}
+          selection
+          labels={labels}
+          draggable={!calm}
+          bounce={0.4}
+          sweep={!calm}
+          speed={1}
+          clickKick={!calm}
+          intro={calm ? 'none' : 'assemble'}
+          introDuration={1.8}
+        />
+      </React.Suspense>
+    </div>
+  );
+};
+
+// ---- IceTunnel ---------------------------------------------------------------------------------
 
 export interface IceTunnelProps {
   className?: string;
@@ -183,12 +247,7 @@ export interface IceTunnelProps {
 export const IceTunnel: React.FC<IceTunnelProps> = ({ className = '', paused = false, opacity = 0.85, fade = 0.55, interactive = true }) => {
   const p = useIcePalette();
   const calm = useCalmMotion();
-  const [hidden, setHidden] = React.useState(false);
-  React.useEffect(() => {
-    const upd = () => setHidden(document.visibilityState !== 'visible');
-    document.addEventListener('visibilitychange', upd);
-    return () => document.removeEventListener('visibilitychange', upd);
-  }, []);
+  const hidden = usePageHidden();
   return (
     <div className={`ice-tunnel ${className}`} aria-hidden="true">
       <React.Suspense fallback={null}>
