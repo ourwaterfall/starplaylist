@@ -661,6 +661,39 @@ li[data-batch-item][data-status="done"] {
 .wave-played {
   will-change: clip-path;
 }
+/* the dim layer fades at both ends so the bars melt into the bar instead of stopping */
+.wave-box {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 2.5%, #000 97.5%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 2.5%, #000 97.5%, transparent);
+}
+.wave-playhead {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, transparent, #fff 18%, var(--accent-hover) 60%, transparent);
+  box-shadow: 0 0 10px 1px color-mix(in srgb, var(--accent) 75%, transparent), 0 0 26px 6px color-mix(in srgb, var(--accent) 22%, transparent);
+  will-change: left;
+}
+.wave-thumb {
+  background: radial-gradient(circle at 35% 30%, #fff, var(--accent-hover) 55%, var(--accent) 100%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, #fff 55%, transparent) inset, 0 0 0 5px var(--accent-soft), 0 0 18px color-mix(in srgb, var(--accent) 70%, transparent), 0 2px 8px rgba(0, 0, 0, 0.6);
+  transition: transform 220ms var(--spring-snappy, ease-out), width 160ms ease, height 160ms ease;
+}
+.group:hover .wave-thumb { transform: translate(-50%, -50%) scale(1.15); }
+.wave-thumb.is-drag { transform: translate(-50%, -50%) scale(1.2); }
+/* over the waveform the knob sits on the playhead's foot, small, so the bars stay readable */
+.wave-thumb.is-wave {
+  top: calc(50% + 15px);
+  width: 0.7rem;
+  height: 0.7rem;
+}
+.wave-thumb.is-wave.is-drag { width: 0.95rem; height: 0.95rem; }
+@media (min-width: 1024px) {
+  .wave-thumb.is-wave { top: calc(50% + 13px); }
+}
 
 /* ---------- Celebration burst layer (src/utils/celebrate.ts) -------------------------------- */
 .celebrate-layer {

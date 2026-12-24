@@ -22,6 +22,7 @@ import them).
 | Generated cover art (stable per song) | `src/components/ui/CoverArt.tsx` |
 | Batch progress rings | `src/components/ui/ProgressRing.tsx` (used in `BatchUploadView`) |
 | Celebration burst | `src/utils/celebrate.ts`, `src/components/ui/CelebrationHost.tsx` (mounted once at the root) |
+| Flagship polish: glass switches, brand mark rim + sheen, button depth, pucks, cards, slider thumbs, play dome, entrance stagger | `src/styles/flagship.css` (loaded last) |
 | Interface fonts (self-hosted, OFL) | `public/fonts/ui/` (see `public/fonts/README-fonts.md`) |
 
 ## Colour
@@ -104,3 +105,15 @@ Buttons `.ui-btn` + `-primary | -secondary | -ghost | -danger`, `-lg`, `-pill`; 
 selection tick box.
 
 Touch targets are 44 px on coarse pointers (buttons, icon buttons, fields, switches, sliders).
+
+## Flagship layer (Dec 2026)
+
+- One light direction: every sheen (brand mark, wordmark, switch fill, primary buttons, the 3D
+  star's sweep) runs the same "/" diagonal (`--sheen-angle`, ~22° off vertical).
+- Switches (`.ui-switch` in `SwitchRow`, and native checkboxes): recessed glass track, ice fill that
+  springs open with a sheen, domed knob that stretches while pressed.
+- 3D star: a cut-gem solid (crown, polished side wall, pavilion), faces the viewer with a gentle
+  sway and makes one smooth full turn every 9 s; a light sweep crosses it every 6 s and four-ray
+  glints flare on its tips one after another (`buildGemStar`, `starPose`, `starTips`).
+- Waveform: capsule bars at the full device pixel ratio (≤ 3), lightly smoothed, mirrored with a
+  dim reflection, played part lit left → right in the ice gradient, a glowing playhead line.

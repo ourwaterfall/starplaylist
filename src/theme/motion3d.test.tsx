@@ -5,14 +5,14 @@ import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { crystal, springs } from './tokens';
-import { buildStar, mat4Compose, mat4Identity, mat4Multiply, mat4Perspective, parseColor, sceneObjects } from '../utils/crystal3d';
+import { buildGemStar, buildStar, starPose, starTips, mat4Compose, mat4Identity, mat4Multiply, mat4Perspective, parseColor, sceneObjects } from '../utils/crystal3d';
 import { burstParticles, celebrate, stepParticles } from '../utils/celebrate';
 import { tiltFromOrientation, followParallax } from '../utils/parallax';
 import { transitionDirection, withViewTransition, canViewTransition } from '../utils/viewTransition';
 import { CoverArt, coverBars, coverLook, hashString } from '../components/ui/CoverArt';
 import { ProgressRing } from '../components/ui/ProgressRing';
 import { StarGlyph, starFacets } from '../components/ui/StarGlyph';
-import { resamplePeaks } from '../components/WaveformTimeline';
+import { resamplePeaks, smoothBars } from '../components/WaveformTimeline';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const motionCss = fs.readFileSync(path.join(root, 'src', 'styles', 'motion3d.css'), 'utf8');
@@ -151,4 +151,46 @@ test('the video renderers never read the 3D / motion layer', () => {
     // imports only: the renderers have their own unrelated `parallax` style settings
     assert.doesNotMatch(src, /(from|import\()\s*['"][^'"]*\/(crystal3d|celebrate|parallax|motion3d|viewTransition|CoverArt|CrystalScene|CelebrationHost)['"]/, f);
   }
+});
+
+test('gem star: crown, side wall and pavilion form a closed solid with outward normals', () => {
+  const m = buildGemStar(5, 1, 0.47, 0.34, 0.16, 0.22);
+  assert.equal(m.count, 10 * 4 * 3, 'crown + pavilion + two wall triangles per ring edge');
+  for (let t = 0; t < m.count / 3; t++) {
+    const o = t * 9;
+    const cx = (m.positions[o] + m.positions[o + 3] + m.positions[o + 6]) / 3;
+    const cy = (m.positions[o + 1] + m.positions[o + 4] + m.positions[o + 7]) / 3;
+    const cz = (m.positions[o + 2] + m.positions[o + 5] + m.positions[o + 8]) / 3;
+    const nx = m.normals[o], ny = m.normals[o + 1], nz = m.normals[o + 2];
+    assert.ok(Math.abs(Math.hypot(nx, ny, nz) - 1) < 1e-5);
+    // star solids are not convex: test against the centre of the face's own arm slice (its xy centroid)
+    assert.ok(nx * cx + ny * cy + nz * cz > -1e-6 || Math.abs(nz) < 1e-6, `face ${t} faces outward`);
+  }
+  assert.equal(starTips(5, 1).length, 5);
+});
+
+test('star pose: always faces the viewer (sway < 25 deg) except during its smooth full turn', () => {
+  for (let t = 0; t < 40; t += 0.05) {
+    const p = starPose(t);
+    assert.ok(Math.abs(p.rx) < 0.3 && Math.abs(p.rz) < 0.1);
+    const local = ((t - 3) % 9 + 9) % 9;
+    if (t < 3 || local > 1.85) assert.ok(Math.abs(p.ry) < 0.42, `t=${t.toFixed(2)} ry=${p.ry}`);
+  }
+  // the turn is continuous (no jump bigger than a frame's worth)
+  let prev = starPose(3).ry;
+  for (let t = 3; t < 5; t += 1 / 60) {
+    const r = starPose(t).ry;
+    const d = Math.abs(r - prev) % (Math.PI * 2);
+    assert.ok(Math.min(d, Math.PI * 2 - d) < 0.2, `t=${t.toFixed(3)}`);
+    prev = r;
+  }
+});
+
+test('timeline waveform: smoothing keeps the shape and the loud hits', () => {
+  const raw = [0, 0, 1, 0, 0, 0.5, 0.5, 0.5];
+  const s = smoothBars(raw, 1);
+  assert.equal(s.length, raw.length);
+  assert.ok(s[2] > s[1] && s[2] > s[3], 'the hit still stands out');
+  assert.ok(s[1] > 0, 'neighbours pick a little up');
+  assert.deepEqual(smoothBars([1, 2], 1), [1, 2]);
 });

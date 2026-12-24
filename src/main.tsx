@@ -3,6 +3,7 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 import './styles/motion3d.css';
+import './styles/flagship.css';
 import { installSliderFill } from './utils/sliderFill';
 import { installTilt } from './utils/tilt';
 import { reloadForFreshCode } from './utils/moduleLoad';

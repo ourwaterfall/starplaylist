@@ -10,6 +10,7 @@ import {
   hasTikTokWatermark,
   noteTikTokAnchor,
   tiktokSweepAt,
+  TIKTOK_SWEEP_ANGLE_DEG,
   tiktokWmHandle,
   tiktokWmSettings,
   tiktokWmState,
@@ -111,7 +112,7 @@ test('show modes: first screen only, every screen, always, every N seconds', () 
 
 test('glint sweeps once after the delay (default), never when switched off', () => {
   const s = { ...TIKTOK_WM_DEFAULTS };
-  assert.equal(tiktokSweepAt(s, 2.2, 2), null);
+  assert.equal(tiktokSweepAt(s, 2 + s.sweepDelay - 0.05, 2), null);
   const mid = tiktokSweepAt(s, 2 + s.sweepDelay + s.sweepSpeed / 2, 2);
   assert.ok(mid !== null && mid > 0 && mid < 1);
   assert.equal(tiktokSweepAt(s, 2 + s.sweepDelay + s.sweepSpeed + 1, 2), null, 'once by default');
@@ -132,4 +133,42 @@ test('anchor: the first report of a frame wins and the context transform is appl
   beginTikTokFrame();
   noteTikTokAnchor(null, { x: Number.NaN, y: 1, cap: 10, screen: 0, start: 0, end: 1 });
   assert.equal(_tiktokAnchor(), null, 'bad reports are ignored');
+});
+
+test('glint plays every time the stamp shows: each screen, each interval, short screens, and new screens in Always mode', () => {
+  const s = { ...TIKTOK_WM_DEFAULTS, show: 'every' as const };
+  // every screen: each one gets its own glint
+  for (const start of [2, 6.5, 11]) {
+    const st = tiktokWmState(s, start + 0.5, { screen: 3, start, end: start + 3 });
+    assert.equal(st.shownAt, start);
+    const mid = tiktokSweepAt(s, start + s.sweepDelay + s.sweepSpeed / 2, st.shownAt, st.until);
+    assert.ok(mid !== null && mid > 0.3 && mid < 0.7);
+  }
+  // a short screen (0.7 s): the glint is squeezed in and finishes before the fade-out
+  const short = tiktokWmState(s, 4.1, { screen: 1, start: 4, end: 4.7 });
+  let seen = 0;
+  let lastP = -1;
+  for (let t = 4; t < 4.7; t += 1 / 60) {
+    const p = tiktokSweepAt(s, t, short.shownAt, short.until);
+    if (p !== null) {
+      seen++;
+      assert.ok(p >= lastP, 'moves one way, smoothly');
+      lastP = p;
+      assert.ok(t < 4.7 - 0.05);
+    }
+  }
+  assert.ok(seen > 10 && lastP > 0.9, 'the whole crossing plays');
+  // always: replays when the stamp moves to a new lyric screen
+  const al = { ...TIKTOK_WM_DEFAULTS, show: 'always' as const };
+  const a1 = tiktokWmState(al, 9.2, { screen: 4, start: 9, end: 12 });
+  assert.equal(a1.shownAt, 9);
+  assert.ok(tiktokSweepAt(al, 9 + al.sweepDelay + 0.2, a1.shownAt, a1.until) !== null);
+});
+
+test('old saves with the previous glint timing get the measured timing; the band leans like "/"', () => {
+  const st = presetDefaults('riri-v3') as LyricStyleConfig;
+  const old = tiktokWmSettings({ ...st, tiktokWm: { ...TIKTOK_WM_DEFAULTS, sweepDelay: 0.35, sweepSpeed: 0.6 } } as LyricStyleConfig);
+  assert.equal(old.sweepDelay, TIKTOK_WM_DEFAULTS.sweepDelay);
+  assert.equal(old.sweepSpeed, TIKTOK_WM_DEFAULTS.sweepSpeed);
+  assert.ok(TIKTOK_SWEEP_ANGLE_DEG > 15 && TIKTOK_SWEEP_ANGLE_DEG < 30);
 });

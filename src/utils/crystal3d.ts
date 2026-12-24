@@ -126,6 +126,90 @@ export function buildStar(points: number, outer: number, inner: number, depth: n
   return { positions, normals, bary, count };
 }
 
+/**
+ * The brand star as a cut gem: a bevelled 5-point solid with a raised front crown (apex at
+ * `depth`), a polished side wall `thick` deep all the way round, and a shallower back pavilion.
+ * Flat facets (cut glass), every face wound counter-clockwise from outside.
+ */
+export function buildGemStar(points: number, outer: number, inner: number, depth: number, thick: number, backDepth = depth * 0.7): Mesh {
+  const n = Math.max(3, Math.round(points));
+  const ring: Array<[number, number]> = [];
+  for (let i = 0; i < n * 2; i++) {
+    const a = Math.PI / 2 + (i * Math.PI) / n;
+    const rad = i % 2 === 0 ? outer : inner;
+    ring.push([Math.cos(a) * rad, Math.sin(a) * rad]);
+  }
+  const tris: number[][] = [];
+  const zf = thick / 2;
+  const zb = -thick / 2;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    // crown
+    tris.push([0, 0, depth, a[0], a[1], zf, b[0], b[1], zf]);
+    // pavilion
+    tris.push([0, 0, -backDepth, b[0], b[1], zb, a[0], a[1], zb]);
+    // side wall (two triangles)
+    tris.push([a[0], a[1], zf, a[0], a[1], zb, b[0], b[1], zb]);
+    tris.push([a[0], a[1], zf, b[0], b[1], zb, b[0], b[1], zf]);
+  }
+  const count = tris.length * 3;
+  const positions = new Float32Array(count * 3);
+  const normals = new Float32Array(count * 3);
+  const bary = new Float32Array(count * 3);
+  tris.forEach((t, ti) => {
+    const ux = t[3] - t[0], uy = t[4] - t[1], uz = t[5] - t[2];
+    const vx = t[6] - t[0], vy = t[7] - t[1], vz = t[8] - t[2];
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len; ny /= len; nz /= len;
+    for (let k = 0; k < 3; k++) {
+      const o = (ti * 3 + k) * 3;
+      positions[o] = t[k * 3];
+      positions[o + 1] = t[k * 3 + 1];
+      positions[o + 2] = t[k * 3 + 2];
+      normals[o] = nx;
+      normals[o + 1] = ny;
+      normals[o + 2] = nz;
+      bary[o + k] = 1;
+    }
+  });
+  return { positions, normals, bary, count };
+}
+
+/** Where the star's tips are (model space), for the glints that flare on them. */
+export function starTips(points: number, outer: number): Array<[number, number, number]> {
+  const out: Array<[number, number, number]> = [];
+  for (let i = 0; i < points; i++) {
+    const a = Math.PI / 2 + (i * 2 * Math.PI) / points;
+    out.push([Math.cos(a) * outer, Math.sin(a) * outer, 0]);
+  }
+  return out;
+}
+
+/**
+ * The star's pose at time t: it faces you, breathes a gentle sway (never more than ~20 deg, so it
+ * always reads as a star and never as a sliver), and every 9 s makes one smooth full turn
+ * (ease in-out over 1.8 s) so the light runs across every facet. Exported for tests.
+ */
+export function starPose(t: number, spinBoost = 0): { rx: number; ry: number; rz: number; y: number } {
+  const period = 9;
+  const turn = 1.8;
+  const local = ((t - 3) % period + period) % period;
+  let spin = 0;
+  if (t >= 3 && local < turn) {
+    const p = local / turn;
+    spin = (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2) * Math.PI * 2;
+  }
+  const ry = Math.sin(t * 0.55) * 0.3 + Math.sin(t * 0.21 + 1) * 0.08 + spin + spinBoost;
+  const rx = -0.06 + Math.sin(t * 0.37) * 0.12;
+  const rz = Math.sin(t * 0.29) * 0.05;
+  const y = Math.sin(t * 0.9) * 0.045;
+  return { rx, ry, rz, y };
+}
+
 export type CrystalVariant = 'hero' | 'badge';
 
 interface SceneObject {
@@ -187,16 +271,18 @@ uniform vec3 uSky;
 uniform vec3 uDeep;
 uniform float uAlpha;
 uniform float uEdge;
+uniform float uSweep;
 vec3 env(vec3 d) {
   float y = d.y;
-  vec3 c = mix(uDeep * 0.08, uDeep * 0.55, smoothstep(-1.0, 0.25, y));
-  c = mix(c, uSky * 0.95, smoothstep(0.05, 0.85, y) * 0.75);
-  // a tall softbox to the upper left and a thin one to the right
-  float box = smoothstep(0.80, 0.97, 1.0 - abs(d.x + 0.42)) * smoothstep(0.0, 0.5, y);
-  float box2 = smoothstep(0.93, 0.995, 1.0 - abs(d.x - 0.62)) * smoothstep(-0.2, 0.4, y);
-  c += vec3(1.0) * box * 0.95 + uIce * box2 * 0.55;
-  // a bright horizon line
-  c += uIce * exp(-abs(y + 0.05) * 14.0) * 0.45;
+  vec3 c = mix(uDeep * 0.06, uDeep * 0.5, smoothstep(-1.0, 0.2, y));
+  c = mix(c, uSky * 0.9, smoothstep(0.0, 0.9, y) * 0.7);
+  // studio: a tall softbox upper left, a strip light right, a warm-white kicker below
+  float box = smoothstep(0.78, 0.97, 1.0 - abs(d.x + 0.42)) * smoothstep(-0.05, 0.55, y);
+  float box2 = smoothstep(0.92, 0.995, 1.0 - abs(d.x - 0.62)) * smoothstep(-0.25, 0.45, y);
+  float kick = smoothstep(0.9, 1.0, 1.0 - abs(d.x - 0.1)) * smoothstep(-0.2, -0.75, y);
+  c += vec3(1.0) * box * 1.05 + uIce * box2 * 0.6 + vec3(1.0, 0.96, 0.9) * kick * 0.35;
+  // the horizon
+  c += uIce * exp(-abs(y + 0.04) * 13.0) * 0.5;
   return c;
 }
 void main() {
@@ -204,22 +290,52 @@ void main() {
   vec3 V = normalize(vV);
   if (!gl_FrontFacing) N = -N;
   float ndv = clamp(dot(N, V), 0.0, 1.0);
-  float fres = pow(1.0 - ndv, 2.4);
+  float fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
   vec3 refl = env(reflect(-V, N));
-  vec3 tr = refract(-V, N, 0.64);
-  vec3 tg = refract(-V, N, 0.68);
-  vec3 tb = refract(-V, N, 0.72);
+  // dispersion: three IORs
+  vec3 tr = refract(-V, N, 0.62);
+  vec3 tg = refract(-V, N, 0.66);
+  vec3 tb = refract(-V, N, 0.71);
   vec3 refr = vec3(env(tr).r, env(tg).g, env(tb).b);
-  refr = mix(refr, refr * uIce, 0.45) * 1.25 + uDeep * 0.12;
+  refr = mix(refr, refr * uIce, 0.4) * 1.3 + uDeep * 0.14;
   vec3 L = normalize(vec3(-0.45, 0.8, 0.55));
-  vec3 H = normalize(L + V);
-  float spec = pow(max(dot(N, H), 0.0), 70.0);
-  float spec2 = pow(max(dot(N, normalize(normalize(vec3(0.7, -0.2, 0.6)) + V)), 0.0), 40.0);
-  vec3 col = mix(refr * 0.9, refl, 0.2 + 0.65 * fres) + spec * 1.2 + spec2 * uSky * 0.5 + fres * uSky * 0.35;
-  float e = 1.0 - smoothstep(0.0, 0.045, min(min(vB.x, vB.y), vB.z));
-  col += uIce * e * uEdge;
-  float a = clamp(mix(0.62, 0.97, fres) + e * 0.25 + spec * 0.4, 0.0, 1.0) * uAlpha;
+  float spec = pow(max(dot(N, normalize(L + V)), 0.0), 90.0);
+  float spec2 = pow(max(dot(N, normalize(normalize(vec3(0.7, -0.2, 0.6)) + V)), 0.0), 45.0);
+  vec3 col = mix(refr * 0.92, refl, 0.25 + 0.7 * fres) + spec * 1.4 + spec2 * uSky * 0.55 + pow(1.0 - ndv, 2.2) * uSky * 0.4;
+  // a diagonal light sweep that crosses the whole star now and then (screen space, "/" lean)
+  vec2 sp = gl_FragCoord.xy;
+  float band = (sp.x + sp.y * 0.42) * 0.0019 - uSweep;
+  float sw = exp(-band * band * 90.0) * step(-1.0, uSweep);
+  col += vec3(1.0) * sw * 0.85;
+  float e = 1.0 - smoothstep(0.0, 0.04, min(min(vB.x, vB.y), vB.z));
+  col += uIce * e * uEdge * (0.7 + 0.6 * sw);
+  float a = clamp(mix(0.6, 0.97, pow(1.0 - ndv, 2.0)) + e * 0.25 + spec * 0.45 + sw * 0.2, 0.0, 1.0) * uAlpha;
   gl_FragColor = vec4(col * a, a);
+}`;
+
+const FLARE_VERT = `
+attribute vec4 aFlare;
+uniform mat4 uProj;
+uniform float uSize;
+varying float vA;
+void main() {
+  gl_Position = uProj * vec4(aFlare.xyz, 1.0);
+  gl_PointSize = uSize * (0.4 + aFlare.w);
+  vA = aFlare.w;
+}`;
+
+const FLARE_FRAG = `
+precision mediump float;
+uniform vec3 uIce;
+varying float vA;
+void main() {
+  vec2 d = gl_PointCoord - 0.5;
+  float r = length(d);
+  // a four-ray star flare with a soft core
+  float rays = exp(-abs(d.x) * 60.0) * exp(-abs(d.y) * 4.0) + exp(-abs(d.y) * 60.0) * exp(-abs(d.x) * 4.0);
+  float core = exp(-r * r * 140.0);
+  float a = clamp((rays * 0.9 + core) * vA, 0.0, 1.0) * smoothstep(0.5, 0.3, r);
+  gl_FragColor = vec4(mix(uIce, vec3(1.0), 0.6) * a, a);
 }`;
 
 const DUST_VERT = `
@@ -325,15 +441,17 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
   const g = gl;
   let prog: WebGLProgram;
   let dustProg: WebGLProgram;
+  let flareProg: WebGLProgram;
   try {
     prog = program(g, VERT, FRAG);
     dustProg = program(g, DUST_VERT, DUST_FRAG);
+    flareProg = program(g, FLARE_VERT, FLARE_FRAG);
   } catch {
     return null;
   }
 
   const meshes = {
-    star: buildStar(5, 1, 0.46, 0.36),
+    star: buildGemStar(5, 1, 0.47, 0.34, 0.16, 0.22),
     sparkle: buildStar(4, 1, 0.2, 0.16),
     shard: buildStar(6, 0.42, 0.42, 1),
   };
@@ -368,7 +486,17 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
     deep: g.getUniformLocation(prog, 'uDeep'),
     alpha: g.getUniformLocation(prog, 'uAlpha'),
     edge: g.getUniformLocation(prog, 'uEdge'),
+    sweep: g.getUniformLocation(prog, 'uSweep'),
   };
+  const floc = {
+    flare: g.getAttribLocation(flareProg, 'aFlare'),
+    proj: g.getUniformLocation(flareProg, 'uProj'),
+    size: g.getUniformLocation(flareProg, 'uSize'),
+    ice: g.getUniformLocation(flareProg, 'uIce'),
+  };
+  const TIPS = starTips(5, 1);
+  const flareData = new Float32Array(TIPS.length * 4);
+  const flareBuf = g.createBuffer()!;
   const dloc = {
     seed: g.getAttribLocation(dustProg, 'aSeed'),
     time: g.getUniformLocation(dustProg, 'uTime'),
@@ -445,13 +573,21 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
       g.uniform3fv(loc.ice, cols.ice);
       g.uniform3fv(loc.sky, cols.sky);
       g.uniform3fv(loc.deep, cols.deep);
+      // the light sweep: every 6 s a soft band crosses the star in ~1.1 s (-1 = off)
+      {
+        const per = 6;
+        const loc6 = ((t - 1.2) % per + per) % per;
+        const dur = 1.1;
+        const w = canvas.width + canvas.height * 0.42;
+        g.uniform1f(loc.sweep, t >= 1.2 && loc6 < dur ? ((loc6 / dur) * 1.3 - 0.15) * w * 0.0019 : -2);
+      }
 
       // far objects first so near ones paint over them
       const placed = objs.map((o) => {
         if (o.mesh === 'star') {
-          // mostly faces you, swaying ±40° so the facets catch the light; a tap spins it round
-          const ry = Math.sin(t * o.spin * 1.6) * 0.7 + Math.sin(t * 0.23) * 0.25 + spinBoost;
-          const model = mat4Compose(0, Math.sin(t * 0.9) * 0.05, 0, -0.12 + Math.sin(t * 0.42) * 0.22, ry, Math.sin(t * 0.3) * 0.08, o.scale);
+          // faces you with a gentle sway, a smooth full turn every 9 s; a tap spins it round
+          const ps = starPose(t, spinBoost);
+          const model = mat4Compose(0, ps.y, 0, ps.rx, ps.ry, ps.rz, o.scale);
           return { o, model, z: 0 };
         }
         const a = o.phase + t * o.speed;
@@ -481,6 +617,42 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
         g.uniform1f(loc.edge, 0.75);
         g.drawArrays(g.TRIANGLES, 0, count);
       }
+      g.disableVertexAttribArray(loc.pos);
+      g.disableVertexAttribArray(loc.nrm);
+      g.disableVertexAttribArray(loc.bry);
+
+      // glints flaring on the star's tips, one after another, brightest when the tip faces the light
+      const starP = placed.find((p) => p.o.mesh === 'star');
+      if (starP) {
+        mat4Multiply(view, starP.model, mv);
+        let any = false;
+        TIPS.forEach((tp, i) => {
+          const x = mv[0] * tp[0] + mv[4] * tp[1] + mv[8] * tp[2] + mv[12];
+          const y = mv[1] * tp[0] + mv[5] * tp[1] + mv[9] * tp[2] + mv[13];
+          const z = mv[2] * tp[0] + mv[6] * tp[1] + mv[10] * tp[2] + mv[14];
+          const ph = (t * 0.55 + i * 0.37) % 1;
+          const pulse = Math.pow(Math.max(0, Math.sin(ph * Math.PI)), 14);
+          flareData[i * 4] = x;
+          flareData[i * 4 + 1] = y;
+          flareData[i * 4 + 2] = z + 0.05;
+          flareData[i * 4 + 3] = pulse;
+          if (pulse > 0.01) any = true;
+        });
+        if (any) {
+          g.useProgram(flareProg);
+          g.bindBuffer(g.ARRAY_BUFFER, flareBuf);
+          g.bufferData(g.ARRAY_BUFFER, flareData, g.DYNAMIC_DRAW);
+          g.enableVertexAttribArray(floc.flare);
+          g.vertexAttribPointer(floc.flare, 4, g.FLOAT, false, 0, 0);
+          g.uniformMatrix4fv(floc.proj, false, proj);
+          g.uniform1f(floc.size, (variant === 'hero' ? 46 : 30) * pxScale);
+          g.uniform3fv(floc.ice, cols.ice);
+          g.blendFunc(g.ONE, g.ONE);
+          g.drawArrays(g.POINTS, 0, TIPS.length);
+          g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA);
+          g.disableVertexAttribArray(floc.flare);
+        }
+      }
     },
     dispose() {
       for (const b of Object.values(buffers)) {
@@ -489,6 +661,8 @@ export function createCrystalRenderer(canvas: HTMLCanvasElement, variant: Crysta
         g.deleteBuffer(b.bry);
       }
       g.deleteBuffer(dustBuf);
+      g.deleteBuffer(flareBuf);
+      g.deleteProgram(flareProg);
       g.deleteProgram(prog);
       g.deleteProgram(dustProg);
     },
