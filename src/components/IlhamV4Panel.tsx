@@ -185,7 +185,7 @@ export const IlhamV4Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts,
               {wsl('rowTilt', 'Row tilt', '°', 0.1)}
               {wsl('rowTiltSpeed', 'Row tilt speed', ' Hz', 0.05)}
             </Grid>
-            <p className={panelHint}>Each row leans on its own, with its own timing, like the reference.</p>
+            <p className={panelHint}>Row tilt adds an extra random lean per row (off in the reference: its rows lean through the wave itself).</p>
             <PToggle label="Screen space (text moves through the wave)" checked={s.wave.screenSpace} onChange={(v) => setWave({ screenSpace: v })} />
             <p className={panelHint}>Magnitude and spacing are in pixels of a 720p frame, like Alight Motion; they scale with the video.</p>
           </>
@@ -234,13 +234,34 @@ export const IlhamV4Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts,
               <option value="sawtooth">Sawtooth</option>
             </select>
             <Grid>
-              {osl('magnitude', 'Magnitude', ' px')}
-              {osl('frequency', 'Frequency', ' Hz', 0.05, 2)}
+              {osl('magnitude', 'Magnitude', ' px', 0.1, 1)}
+              {osl('frequency', 'Frequency', ' Hz', 0.01, 2)}
               {osl('direction', 'Direction', '°')}
               {osl('phase', 'Phase', '°')}
-              {osl('drift', 'Side drift', ' px')}
-              {osl('rotation', 'Sway', '°', 0.1, 1)}
             </Grid>
+            <span className="text-[11px] text-[var(--text-muted)]">Second up-and-down layer</span>
+            <Grid>
+              {osl('bob2', 'Magnitude 2', ' px', 0.1, 1)}
+              {osl('bob2Freq', 'Frequency 2', ' Hz', 0.01, 2)}
+            </Grid>
+            {osl('bob2Phase', 'Phase 2', '°')}
+            <span className="text-[11px] text-[var(--text-muted)]">Side drift</span>
+            <Grid>
+              {osl('drift', 'Side drift', ' px', 0.1, 1)}
+              {osl('driftFreq', 'Drift rate', ' Hz', 0.01, 2)}
+            </Grid>
+            {osl('driftPhase', 'Drift phase', '°')}
+            <span className="text-[11px] text-[var(--text-muted)]">Sway (turn)</span>
+            <Grid>
+              {osl('rotation', 'Sway', '°', 0.05, 2)}
+              {osl('rotationFreq', 'Sway rate', ' Hz', 0.01, 2)}
+              {osl('rotationPhase', 'Sway phase', '°')}
+              {osl('pivot', 'Turn about', '%')}
+              {osl('rotation2', 'Sway 2', '°', 0.05, 2)}
+              {osl('rotation2Freq', 'Sway 2 rate', ' Hz', 0.01, 2)}
+            </Grid>
+            {osl('rotation2Phase', 'Sway 2 phase', '°')}
+            <p className={panelHint}>Rates of 0 Hz follow the old behaviour (half the up-and-down rate). Turn about: 0 % = the text's left edge, 50 % = its middle.</p>
             {osl('grow', 'Grow over a phrase', '%', 0.5, 1)}
           </>
         )}

@@ -81,7 +81,8 @@ test('settings: defaults, clamping, the two fractal settings', () => {
 
 test('oscillate: once per beat, magnitude in 720p px, still when off', () => {
   const beats = Array.from({ length: 20 }, (_, i) => i * 0.667);
-  const s = ILHAM_V4_DEFAULTS.oscillate;
+  // the v1 / v2 beat-locked bob (one layer, no sway): still available with Once per beat on
+  const s = { ...ILHAM_V4_DEFAULTS.oscillate, beatSync: true, magnitude: 16, phase: 0, bob2: 0, drift: 0, rotation: 0, rotation2: 0 };
   const at = (t: number) => ilhamV4BlockPose(s, t, 1, 1, beats);
   // a quarter beat in: full swing down, ~16 px
   assert.ok(Math.abs(at(0.667 * 0.25).dy - 16) < 3);
@@ -97,7 +98,7 @@ test('oscillate: once per beat, magnitude in 720p px, still when off', () => {
 });
 
 test('wave warp: magnitude 0 is flat, spacing is the distance between peaks, damping calms the anchor', () => {
-  const w = { ...ILHAM_V4_DEFAULTS.wave, phaseSpeed: 0, direction: 0 };
+  const w = { ...ILHAM_V4_DEFAULTS.wave, phaseSpeed: 0, direction: 0, warpAngle: 90 };
   const flat = waveWarpOffset({ ...w, magnitude: 0 }, 50, 0, 0, 1, { x: 0, y: 0 }, 400);
   assert.equal(flat.dx + flat.dy, 0);
   const a = waveWarpOffset(w, 40, 0, 0, 1, { x: 0, y: 0 }, 400);
@@ -181,7 +182,9 @@ test('light sweeps: reference defaults, one band per spacing, sliding right -> l
 });
 
 test('each row tilts on its own (own phase / speed per row and phrase), within the set angle', () => {
-  const w = ILHAM_V4_DEFAULTS.wave;
+  // off by default since v3 (the wave gives the rows their lean); the control still works
+  assert.equal(ILHAM_V4_DEFAULTS.wave.rowTilt, 0);
+  const w = { ...ILHAM_V4_DEFAULTS.wave, rowTilt: 0.6 };
   const max = (w.rowTilt * Math.PI) / 180;
   let diff = 0;
   for (let t = 0; t < 4; t += 0.1) {
@@ -222,4 +225,76 @@ test('gradient defaults are the brightened reference magenta -> violet', () => {
   const s = ilhamV4Settings({ ilhamV4: { v: 2, wave: { magnitude: 5 } } } as never);
   assert.equal(s.wave.magnitude, 5);
   assert.equal(s.wave.rowTilt, ILHAM_V4_DEFAULTS.wave.rowTilt);
+});
+
+test('v3 oscillate: steady 1.30 Hz bob on the clip clock, its own sway / drift / 2nd-layer rates', () => {
+  const o = ILHAM_V4_DEFAULTS.oscillate;
+  assert.equal(o.beatSync, false);
+  assert.ok(Math.abs(o.frequency - 1.3) < 0.01);
+  // only the main bob: one period later the pose repeats, half a period later it mirrors
+  const bob = { ...o, bob2: 0, drift: 0, rotation: 0, rotation2: 0, grow: 0 };
+  const P = 1 / bob.frequency;
+  for (const t of [0.3, 2.1, 7.7]) {
+    assert.ok(Math.abs(ilhamV4BlockPose(bob, t, 1, 1).dy - ilhamV4BlockPose(bob, t + P, 1, 1).dy) < 1e-6);
+    assert.ok(Math.abs(ilhamV4BlockPose(bob, t, 1, 1).dy + ilhamV4BlockPose(bob, t + P / 2, 1, 1).dy) < 1e-6);
+  }
+  // beats are ignored when Once per beat is off
+  const beats = Array.from({ length: 30 }, (_, i) => i * 0.5);
+  assert.equal(ilhamV4BlockPose(bob, 3.3, 1, 1, beats).dy, ilhamV4BlockPose(bob, 3.3, 1, 1).dy);
+  // the sway runs at rotationFreq (not half the bob rate) and peaks at `rotation`
+  const sway = { ...bob, rotation: 1.2, rotationFreq: 0.5, rotationPhase: 0, pivot: 0 };
+  let peak = 0;
+  for (let t = 0; t < 2; t += 0.01) peak = Math.max(peak, Math.abs(ilhamV4BlockPose(sway, t, 1, 1).rot));
+  assert.ok(Math.abs(peak - (1.2 * Math.PI) / 180) < 1e-4);
+  assert.ok(Math.abs(ilhamV4BlockPose(sway, 0.5, 1, 1).rot - (1.2 * Math.PI) / 180) < 1e-9);
+  // rate 0 = the old half-the-bob-rate sway
+  const legacy = { ...sway, rotationFreq: 0, phase: 0, frequency: 1.3 };
+  // peak a quarter of the way through the half-rate cycle: t * 1.3 / 2 = 0.25
+  assert.ok(Math.abs(ilhamV4BlockPose(legacy, 0.25 / 0.65, 1, 1).rot - (1.2 * Math.PI) / 180) < 1e-6);
+  // pivot 50 %: the block turns about its middle, so the middle stays put
+  const W = 400;
+  const mid = { ...sway, magnitude: 0, pivot: 50 };
+  const p = ilhamV4BlockPose(mid, 0.5, 1, 1, null, W);
+  const cx = W / 2;
+  const mx = p.dx + cx * Math.cos(p.rot);
+  const my = p.dy + cx * Math.sin(p.rot);
+  assert.ok(Math.abs(mx - cx) < 1e-9 && Math.abs(my) < 1e-9);
+  // drift and the second layer at their own rates
+  const dr = { ...bob, magnitude: 0, drift: 5, driftFreq: 0.25, driftPhase: 0 };
+  assert.ok(Math.abs(ilhamV4BlockPose(dr, 1, 1, 1).dx - 5) < 1e-9);
+  const b2 = { ...bob, magnitude: 0, bob2: 6, bob2Freq: 0.8, bob2Phase: 90 };
+  assert.ok(Math.abs(ilhamV4BlockPose(b2, 0, 1, 1).dy - 6) < 1e-9);
+  assert.ok(Math.abs(ilhamV4BlockPose(b2, 1.25, 1, 2).dy - 12) < 1e-6);
+});
+
+test('v2 -> v3: saves still on the v2 motion defaults move to the fitted ones, user values stay', () => {
+  const v2wave = { enabled: true, phase: 0, phaseSpeed: 200, direction: 35, spacing: 600, magnitude: 8, warpAngle: 90, damping: 0, anchorX: 0, anchorY: 50, screenSpace: false, rowTilt: 0.6, rowTiltSpeed: 0.55 };
+  const v2osc = { enabled: true, direction: 90, magnitude: 16, frequency: 1.5, beatSync: true, phase: 0, shape: 'sine', drift: 10, rotation: 0.6, grow: 8 };
+  const s = ilhamV4Settings({ ilhamV4: { v: 2, size: 91, textX: 12.6, textY: 49.5, wave: v2wave, oscillate: v2osc } } as never);
+  assert.deepEqual(s.wave, ILHAM_V4_DEFAULTS.wave);
+  assert.deepEqual(s.oscillate, ILHAM_V4_DEFAULTS.oscillate);
+  assert.equal(s.size, ILHAM_V4_DEFAULTS.size);
+  assert.equal(s.textX, ILHAM_V4_DEFAULTS.textX);
+  assert.equal(s.textY, ILHAM_V4_DEFAULTS.textY);
+  assert.equal(s.v, 3);
+  // values the user changed are kept, the rest still move
+  const own = ilhamV4Settings({ ilhamV4: { v: 2, textX: 20, wave: { ...v2wave, magnitude: 12, direction: 0 }, oscillate: { ...v2osc, beatSync: false, magnitude: 30 } } } as never);
+  assert.equal(own.textX, 20);
+  assert.equal(own.wave.magnitude, 12);
+  assert.equal(own.wave.direction, 0);
+  assert.equal(own.wave.spacing, ILHAM_V4_DEFAULTS.wave.spacing);
+  assert.equal(own.oscillate.magnitude, 30);
+  assert.equal(own.oscillate.beatSync, false);
+  assert.equal(own.oscillate.frequency, ILHAM_V4_DEFAULTS.oscillate.frequency);
+  // a v1 save on v1 defaults lands on today's defaults too
+  const v1 = ilhamV4Settings({ ilhamV4: { v: 1, wave: { ...v2wave, phaseSpeed: 160, direction: 0, spacing: 230, magnitude: 4 } } } as never);
+  assert.deepEqual(v1.wave, ILHAM_V4_DEFAULTS.wave);
+  // v3 saves are never touched
+  const v3 = { v: 3, wave: { ...ILHAM_V4_DEFAULTS.wave, magnitude: 8 } };
+  assert.equal(ilhamV4Settings({ ilhamV4: v3 } as never).wave.magnitude, 8);
+  // new keys are clamped like the rest
+  const junk = ilhamV4Settings({ ilhamV4: { v: 3, oscillate: { rotationFreq: 99, pivot: -5, bob2: 'x' } } } as never);
+  assert.equal(junk.oscillate.rotationFreq, 4);
+  assert.equal(junk.oscillate.pivot, 0);
+  assert.equal(junk.oscillate.bob2, ILHAM_V4_DEFAULTS.oscillate.bob2);
 });
