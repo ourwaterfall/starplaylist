@@ -173,7 +173,7 @@ export interface RainLyricsV1Settings {
   randomSmallShare: number;
   /** Size jitter, % (reference ~12). */
   randomJitter: number;
-  /** Widest row, % of the frame width (reference ~34: "that's the" / "best part"). */
+  /** Widest row, % of the frame width (reference ~40: "that's the" / "best part", "that you right" / "need it now"). */
   randomRowWidth: number;
   /** Cluster glide toward the middle as words land, % (reference ~20: it mostly grows from the upper left). */
   randomFollow: number;
@@ -211,7 +211,7 @@ export interface RainLyricsV1Settings {
 
   // small text (circle / bars)
   smallFont: string;
-  /** Small text cap height, % of H x 10 (reference 60 = 0.06 H). */
+  /** Small text cap height, % of H x 10 (reference 72 = 0.072 H with the Onest stand-in, as wide as Coolvetica's line). */
   smallSize: number;
 
   // circle
@@ -268,7 +268,7 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   randomSmall: 52,
   randomSmallShare: 100,
   randomJitter: 12,
-  randomRowWidth: 34,
+  randomRowWidth: 40,
   randomFollow: 8,
   randomGlideSec: 0.45,
   randomDrift: 100,
@@ -287,7 +287,7 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   slices: 100,
   fadeSec: 0.3,
   smallFont: 'coolvetica',
-  smallSize: 60,
+  smallSize: 72,
   circleStart: 24,
   circleGrow: 13,
   circleGlideSec: 0.2,

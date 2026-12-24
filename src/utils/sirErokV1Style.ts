@@ -445,7 +445,8 @@ export function sirShapeFit(e: SirEffect, sh: SirLineShape): number {
   const n = sh.nWords;
   switch (e) {
     case 'fit':
-      return 1;
+      // one or two words held a long time mostly stretch in the reference
+      return n <= 2 && sh.lastHold >= 0.9 ? 0.35 : 1;
     case 'red':
       if (sh.lastLetters < 2 || n > 6) return 0.05;
       return (sh.lastHold >= 0.6 ? 1.25 : sh.lastHold >= 0.35 ? 0.85 : 0.35) * (n === 1 ? 0.6 : 1) * (sh.emphasis ? 1.25 : 1);
