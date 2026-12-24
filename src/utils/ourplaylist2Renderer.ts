@@ -381,7 +381,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
     drawWatermarks(ctx, W, H, u, t, plan, line, s, style, ink, bg);
     if (op2Visible(line, t).text) {
       // TikTok watermark: under the line (big screens: under the big word), on its left edge
-      const tb = lineTextBox(ctx, W, H, u, line, s, style);
+      const tb = lineTextBox(ctx, W, H, u, line, s, style, t);
       noteTikTokAnchor(null, { ...boxAnchor, screen: line.index, start: line.start, end: line.end, box: tb });
     }
   }
@@ -423,7 +423,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
 /** The line's left edge / baseline / cap height from the last lineTextBox call (TikTok watermark). */
 let boxAnchor = { x: 0, y: 0, cap: 0 };
 
-function lineTextBox(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig): OpRect {
+function lineTextBox(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig, t?: number): OpRect {
   if (line.big) {
     const mode = s.bigCaps ? 'upper' : s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
     const face = opBigFace(ctx, s.bigFont);
@@ -434,7 +434,10 @@ function lineTextBox(ctx: CanvasRenderingContext2D, W: number, H: number, u: num
     const maxW = W * OP2_MAX_W;
     let wMax = 0;
     let capMax = 0;
-    for (const raw of line.words) {
+    // a big screen shows one word at a time: the box of the word on screen NOW (so Watermark v3 sits
+    // next to that word and moves with it), else the widest one
+    const now = t !== undefined ? line.words[op2Visible(line, t).word] : undefined;
+    for (const raw of now !== undefined ? [now] : line.words) {
       const w = measure(ctx, font, shown(raw, mode, style)) * sq;
       const f = w > maxW ? maxW / w : 1;
       wMax = Math.max(wMax, w * f);
