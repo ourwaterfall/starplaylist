@@ -1,46 +1,50 @@
 /**
- * The AI tab (2026-12-24, the user: "a powerful and completely free, no usage/quota limits AI agent
- * and chat that can do anything"). A chat with an agent that runs on this device (WebLLM on WebGPU,
- * transformers.js on WASM): no key, no quota, no cost. It changes style settings, switches styles,
- * imports audio, listens to the song (local Whisper), fixes lyric words / missing words / timing,
- * exports captions, makes thumbnails, guesses the song and looks things up on free public sources.
- * Every project change is a proposal with an Apply button (and Undo).
+ * The AI tab (2026-12-24). The user first asked for "a powerful and completely free, no usage/quota
+ * limits AI agent and chat that can do anything", then: "don't do local models; use models from the
+ * web that are completely free, no setup needed, no cost". So nothing is downloaded to the device:
  *
- * Lazy-loaded (React.lazy in App.tsx): none of this, and none of the model runtimes, is in the
- * main bundle; the runtimes come from jsDelivr only when a model is used.
+ *   1. Gemini through the app's own server key (default; signed-in users, per-user rate limit)
+ *   2. Pollinations Classic, no key, from the browser (1 reply / 45 s per network)
+ *   3. AI Horde, no key, community GPUs (queues)
+ *
+ * "Auto" falls back down that order on a limit or an error and says so in one short line. The agent
+ * changes style settings, switches styles, imports audio, listens to the song (the app's Gemini
+ * transcription), fixes lyric words / missing words / timing, exports captions, makes thumbnails,
+ * guesses the song and looks things up on free public sources. Every project change is a proposal
+ * with an Apply button (and Undo).
+ *
+ * Lazy-loaded (React.lazy in App.tsx): none of this is in the main bundle.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Bot, Check, Cpu, Download, FileText, Image as ImageIcon, Loader2, Music, Search, Send, Settings2, Sparkles, Square, Trash2, Undo2, Upload, Wand2, X } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, Bot, Check, Cloud, Download, FileText, Image as ImageIcon, Info, Loader2, Music, RefreshCw, Search, Send, Settings2, Sparkles, Square, Undo2, Upload, Wand2 } from 'lucide-react';
 import type { LyricAnimationStyle, LyricLine, LyricProject, LyricStyleConfig } from '../../types/studio';
 import { ANIMATION_STYLES } from '../../data/presets';
 import { presetDefaults } from '../../utils/styleSettings';
 import { createSafeId, shiftAllLines, stretchAllLines } from '../../utils/lyrics';
 import { saveOrShareFile } from '../../utils/saveFile';
-import { getLocalWhisperModel, setLocalWhisperModel, transcribeLocally, localWhisperSupported } from '../../utils/localWhisper';
 import { linesFromTranscript } from '../../utils/lyricAlign';
+import { providerAuthHeaders } from '../../utils/providerClient';
 import { buildSystemPrompt, parseAgentReply, retryHint, TOOL_SPECS, type ToolName } from '../../utils/agent/toolProtocol';
 import {
-  buildCatalog,
-  customModelFromId,
-  deviceFit,
-  filterCatalog,
-  formatMB,
-  recommendChatModel,
-  CURATED_TRANSFORMERS,
-  IMAGE_MODEL_ID,
-  type CatalogModel,
-  type DeviceInfo,
-  type FitVerdict,
+  DEFAULT_ORDER,
+  PROVIDER_LABEL,
+  POLLINATIONS_IMAGE_MODEL,
+  POLLINATIONS_TEXT_MODEL,
+  pickHordeImageModels,
+  pickHordeTextModel,
+  type CloudModel,
   type ModelKind,
-  type WebLlmRecord,
-} from '../../utils/agent/modelCatalog';
+  type ProviderId,
+} from '../../utils/agent/cloudCatalog';
+import { formatWait, type ChatMessage } from '../../utils/agent/cloudFallback';
+import { geminiModels, hordeModels, type NetDeps } from '../../utils/agent/cloudProviders';
+import { createCloudAgent, DEFAULT_CLOUD_PREFS, normalizeOrder, providersFor, type CloudPrefs } from '../../utils/agent/cloudAgent';
 import { applyLyricsChanges, diffLyrics, diffSummary, type LineChange } from '../../utils/agent/lyricsDiff';
 import { alignLinesToHeard, buildImprovePrompt, chunk, closestOfficialLine, heardForLine, missingLineCandidates, parseImproveReply, proposedTexts, type HeardWord, type ImproveItem } from '../../utils/agent/lyricsAgent';
 import { buildCaptionFile, normalizeCaptionFormat } from '../../utils/agent/captions';
 import { inverseStylePatch, matchStyle, settingHints, summarizeStyle, validateStylePatch, type StyleChange } from '../../utils/agent/styleTools';
 import { guessSongFromLyrics, lrclibSearch, webLookup, type LookupResult, type SongGuess } from '../../utils/agent/webLookup';
 import { canvasToBlob, capturePreviewFrame, renderThumbnail, thumbnailSize } from '../../utils/agent/thumbnail';
-import * as llm from '../../utils/agent/localLlmClient';
 
 export interface AiAgentPanelProps {
   project: LyricProject;
@@ -53,8 +57,8 @@ export interface AiAgentPanelProps {
   onReplaceLyrics: (lines: LyricLine[]) => void;
   /** The app's lyric Undo. */
   onUndoLyrics: () => void;
-  /** Decodes the project's audio (same path the app's AI features use). */
-  loadAudio: () => Promise<{ audioBuffer?: AudioBuffer; durationSec: number }>;
+  /** Listens to the project's song with the app's Gemini transcription (/api/transcribe); timed words. */
+  transcribe: (onStage?: (label: string) => void) => Promise<HeardWord[]>;
   /** The app's full "AI: find song + sync" (Shazam / LRCLIB / server models). */
   onRunFindSong?: () => void;
   onToast?: (text: string, tone?: 'info' | 'error') => void;
@@ -64,22 +68,22 @@ export interface AiAgentPanelProps {
 /* Saved settings                                                                              */
 /* ------------------------------------------------------------------------------------------ */
 
-const PREFS_KEY = 'starplaylist.aiAgent.v1';
-interface AgentPrefs {
-  modelId: string;
-  temperature: number;
-  contextWindow: number;
-  maxTokens: number;
-  useGemini: boolean;
-  custom: CatalogModel[];
-}
-const DEFAULT_PREFS: AgentPrefs = { modelId: '', temperature: 0.3, contextWindow: 4096, maxTokens: 512, useGemini: false, custom: [] };
-function loadPrefs(): AgentPrefs {
+const PREFS_KEY = 'starplaylist.aiAgent.v2';
+function loadPrefs(): CloudPrefs {
   try {
-    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') as Partial<AgentPrefs>;
-    return { ...DEFAULT_PREFS, ...raw, custom: Array.isArray(raw.custom) ? raw.custom : [] };
+    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') as Partial<CloudPrefs>;
+    const mode = raw.mode === 'auto' || (DEFAULT_ORDER as string[]).includes(String(raw.mode)) ? (raw.mode as CloudPrefs['mode']) : 'auto';
+    return {
+      ...DEFAULT_CLOUD_PREFS,
+      ...raw,
+      mode,
+      order: normalizeOrder(raw.order),
+      hordeImageModels: Array.isArray(raw.hordeImageModels) ? raw.hordeImageModels.map(String).slice(0, 3) : [],
+      temperature: Number.isFinite(raw.temperature) ? Math.min(1.2, Math.max(0, Number(raw.temperature))) : DEFAULT_CLOUD_PREFS.temperature,
+      maxTokens: [256, 512, 1024, 2048].includes(Number(raw.maxTokens)) ? Number(raw.maxTokens) : DEFAULT_CLOUD_PREFS.maxTokens,
+    };
   } catch {
-    return DEFAULT_PREFS;
+    return { ...DEFAULT_CLOUD_PREFS };
   }
 }
 
@@ -97,8 +101,7 @@ type Card =
   | { type: 'thumbnail'; url: string; blob: Blob; aiPrompt?: string; title: string; subtitle: string; lyric: string }
   | { type: 'lookup'; result: LookupResult }
   | { type: 'transcript'; text: string; words: number }
-  | { type: 'models'; models: CatalogModel[] }
-  | { type: 'needModel'; model: CatalogModel | null };
+  | { type: 'models'; models: CloudModel[] };
 
 interface ChatItem {
   id: string;
@@ -107,10 +110,11 @@ interface ChatItem {
   card?: Card;
   pending?: boolean;
   error?: boolean;
+  /** A short provider note ("Gemini is at its free limit, using Pollinations."). */
+  notice?: boolean;
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
-const shortName = (id: string) => (id.includes('/') ? id.split('/').pop()! : id);
 
 /**
  * Scrolls the nearest ancestor that really scrolls (the phone page, the desktop inspector) so the
@@ -135,34 +139,24 @@ type Tab = 'chat' | 'models' | 'settings';
 /* Small UI bits                                                                               */
 /* ------------------------------------------------------------------------------------------ */
 
-function Switch({ label, hint, checked, onChange, testId }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; testId?: string }) {
-  return (
-    <button type="button" role="switch" aria-checked={checked} data-testid={testId} onClick={() => onChange(!checked)} className="ui-switch-row w-full min-h-11 py-1.5 flex items-center justify-between gap-3 text-left rounded-md">
-      <span className="min-w-0">
-        <span className="block text-xs font-medium text-[var(--text-secondary)]">{label}</span>
-        {hint && <span className="block text-[10.5px] leading-snug text-[var(--text-muted)]">{hint}</span>}
-      </span>
-      <span aria-hidden="true" className="ui-switch" data-on={checked ? 'true' : 'false'}>
-        <span className="ui-switch-fill" />
-        <span className="ui-switch-knob" />
-      </span>
-    </button>
-  );
-}
-
-const FIT_LABEL: Record<FitVerdict, string> = { fits: 'Fits this device', tight: 'Tight fit', 'too-big': 'Too big here', unsupported: 'Needs WebGPU / f16' };
-const FIT_CLASS: Record<FitVerdict, string> = {
-  fits: 'text-[var(--success)] border-[color-mix(in_srgb,var(--success)_40%,transparent)]',
-  tight: 'text-[var(--accent)] border-[color-mix(in_srgb,var(--accent)_40%,transparent)]',
-  'too-big': 'text-[var(--danger)] border-[color-mix(in_srgb,var(--danger)_40%,transparent)]',
-  unsupported: 'text-[var(--text-muted)] border-[var(--border-subtle)]',
-};
-
 function Badge({ children, className = '' }: { children: React.ReactNode; className?: string }) {
   return <span className={`inline-flex items-center h-5 px-1.5 rounded-full border text-[10px] leading-none whitespace-nowrap ${className || 'border-[var(--border-subtle)] text-[var(--text-muted)]'}`}>{children}</span>;
 }
 
 const btn = 'ui-btn ui-btn-pill !min-h-8 !h-8 !px-3 !text-xs';
+
+interface Catalog {
+  geminiText: CloudModel[];
+  geminiImage: CloudModel[];
+  geminiDefault: string;
+  geminiError: string;
+  hordeText: CloudModel[];
+  hordeImage: CloudModel[];
+  hordeError: string;
+  loading: boolean;
+  loadedAt: number;
+}
+const EMPTY_CATALOG: Catalog = { geminiText: [], geminiImage: [], geminiDefault: '', geminiError: '', hordeText: [], hordeImage: [], hordeError: '', loading: false, loadedAt: 0 };
 
 /* ------------------------------------------------------------------------------------------ */
 /* Panel                                                                                       */
@@ -171,8 +165,10 @@ const btn = 'ui-btn ui-btn-pill !min-h-8 !h-8 !px-3 !text-xs';
 export default function AiAgentPanel(props: AiAgentPanelProps) {
   const { project } = props;
   const [tab, setTab] = useState<Tab>('chat');
-  const [prefs, setPrefsState] = useState<AgentPrefs>(() => loadPrefs());
-  const setPrefs = useCallback((patch: Partial<AgentPrefs>) => {
+  const [prefs, setPrefsState] = useState<CloudPrefs>(() => loadPrefs());
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const setPrefs = useCallback((patch: Partial<CloudPrefs>) => {
     setPrefsState((p) => {
       const next = { ...p, ...patch };
       try {
@@ -184,83 +180,71 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
     });
   }, []);
 
-  const [device, setDevice] = useState<DeviceInfo | null>(null);
-  const [webllmList, setWebllmList] = useState<WebLlmRecord[]>([]);
-  const [catalogError, setCatalogError] = useState('');
-  const [catalogLoading, setCatalogLoading] = useState(false);
-  const [cached, setCached] = useState<Record<string, boolean>>({});
-  const [storage, setStorage] = useState<{ usedMB: number; quotaMB: number } | null>(null);
-  const [loadedId, setLoadedId] = useState('');
-  const [loading, setLoading] = useState<{ id: string; pct: number; text: string } | null>(null);
+  const [catalog, setCatalog] = useState<Catalog>(EMPTY_CATALOG);
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
   const [items, setItems] = useState<ChatItem[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
+  const [wait, setWait] = useState<{ provider: ProviderId; s: number } | null>(null);
+  const [lastUsed, setLastUsed] = useState<{ provider: ProviderId; model: string } | null>(null);
+  const [, setTick] = useState(0);
   const stopRef = useRef(false);
-  /** A message typed before any model was loaded: sent once one is. */
-  const pendingRef = useRef('');
+  const abortRef = useRef<AbortController | null>(null);
   const transcriptRef = useRef<{ projectId: string; mediaKey: string; words: HeardWord[]; text: string } | null>(null);
   const projectRef = useRef(project);
   projectRef.current = project;
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const catalog = useMemo(() => buildCatalog(webllmList, prefs.custom), [webllmList, prefs.custom]);
-  // on a WebGPU device, wait for the live WebLLM list before recommending (else a slower ONNX pick flashes up)
-  const recommended = useMemo(() => {
-    if (!device) return null;
-    if (device.webgpu && !webllmList.length && !catalogError) return null;
-    return recommendChatModel(catalog, device);
-  }, [catalog, device, webllmList.length, catalogError]);
-  const chosen = useMemo(() => catalog.find((m) => m.id === prefs.modelId) || recommended, [catalog, prefs.modelId, recommended]);
-
-  useEffect(() => {
-    let alive = true;
-    void llm.detectDevice().then((d) => alive && setDevice(d));
-    void llm.storageEstimate().then((s) => alive && setStorage(s));
-    return () => {
-      alive = false;
+  // one agent per panel: it keeps each provider's cooldown for the session
+  const agent = useMemo(() => {
+    const net: NetDeps = {
+      fetch: (url, init) => fetch(url, { ...init, signal: init?.signal ?? abortRef.current?.signal }),
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     };
+    return createCloudAgent({
+      net,
+      authHeaders: providerAuthHeaders,
+      hordeDefaultTextModel: () => pickHordeTextModel(catalogRef.current.hordeText)?.id,
+      hordeDefaultImageModels: () => pickHordeImageModels(catalogRef.current.hordeImage),
+    });
   }, []);
 
   const refreshCatalog = useCallback(async () => {
-    setCatalogLoading(true);
-    setCatalogError('');
-    try {
-      const custom = prefs.custom.filter((m) => m.custom).map((m) => ({ model: m.custom!.model, model_id: m.id, model_lib: m.custom!.model_lib, vram_required_MB: m.vramMB }));
-      if (custom.length) await llm.setCustomWebLlmModels(custom);
-      setWebllmList(await llm.fetchWebLlmCatalog());
-    } catch (err) {
-      setCatalogError(`Could not load the WebLLM model list${err instanceof Error && /fetch|network|import/i.test(err.message) ? ' (offline or blocked)' : ''}. The ONNX models below still work.`);
-    } finally {
-      setCatalogLoading(false);
-    }
-  }, [prefs.custom]);
-
-  // the catalog is read the first time the Models tab (or a model) is needed
-  const catalogAsked = useRef(false);
-  useEffect(() => {
-    if (catalogAsked.current) return;
-    if (tab === 'models' || device?.webgpu) {
-      catalogAsked.current = true;
-      void refreshCatalog();
-    }
-  }, [tab, device, refreshCatalog]);
-
-  const refreshCached = useCallback(async (models: CatalogModel[]) => {
-    try {
-      const res = await llm.cachedModels(models.filter((m) => m.kind === 'chat').map((m) => ({ runtime: m.runtime, modelId: m.id })));
-      setCached((c) => ({ ...c, ...res }));
-      setStorage(await llm.storageEstimate());
-    } catch {
-      /* cache API blocked */
-    }
+    setCatalog((c) => ({ ...c, loading: true }));
+    const net: NetDeps = { fetch: (u, i) => fetch(u, i), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+    const [g, ht, hi] = await Promise.allSettled([geminiModels(net, providerAuthHeaders), hordeModels('text', net), hordeModels('image', net)]);
+    const msg = (r: PromiseSettledResult<unknown>) => (r.status === 'rejected' ? (r.reason instanceof Error ? r.reason.message : String(r.reason)) : '');
+    setCatalog({
+      geminiText: g.status === 'fulfilled' ? g.value.text : [],
+      geminiImage: g.status === 'fulfilled' ? g.value.image : [],
+      geminiDefault: g.status === 'fulfilled' ? g.value.defaultText : '',
+      geminiError: msg(g),
+      hordeText: ht.status === 'fulfilled' ? ht.value : [],
+      hordeImage: hi.status === 'fulfilled' ? hi.value : [],
+      hordeError: msg(ht) || msg(hi),
+      loading: false,
+      loadedAt: Date.now(),
+    });
   }, []);
 
+  // the live lists load when the tab opens (small JSON: the key's Gemini models, Horde's status)
   useEffect(() => {
-    if (tab !== 'models' || !catalog.length) return;
-    const ids = catalog.filter((m) => m.kind === 'chat' && (m.runtime === 'transformers' || (device ? deviceFit(m, device) !== 'unsupported' : false)));
-    void refreshCached(ids);
-  }, [tab, catalog, device, refreshCached]);
+    void refreshCatalog();
+  }, [refreshCatalog]);
+
+  // a saved Gemini model the key no longer offers falls back to the server's pick
+  useEffect(() => {
+    if (prefs.geminiModel && catalog.geminiText.length && !catalog.geminiText.some((m) => m.id === prefs.geminiModel)) setPrefs({ geminiModel: '' });
+  }, [catalog.geminiText, prefs.geminiModel, setPrefs]);
+
+  // the Models tab shows live cooldowns
+  useEffect(() => {
+    if (tab !== 'models') return;
+    const t = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [tab]);
 
   // keep the newest message in sight (the page scrolls; the list has no scroller of its own)
   const lastCount = useRef(0);
@@ -278,107 +262,46 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
   const patchItem = useCallback((id: string, patch: Partial<ChatItem>) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...patch } : x))), []);
   const patchCard = useCallback(<T extends Card>(id: string, patch: Partial<T>) => setItems((xs) => xs.map((x) => (x.id === id && x.card ? { ...x, card: { ...x.card, ...patch } as Card } : x))), []);
 
-  /* ---------------------------------------------------------------- models ---------------- */
-
-  const ensureModel = useCallback(
-    async (m: CatalogModel | null): Promise<boolean> => {
-      if (!m) return false;
-      if (loadedId === m.id) return true;
-      setLoading({ id: m.id, pct: 0, text: 'Starting…' });
-      try {
-        await llm.loadModel(m.runtime, m.id, (p) => setLoading({ id: m.id, pct: p.pct, text: p.text }), m.runtime === 'webllm' ? Math.min(prefs.contextWindow, m.contextWindow || 4096) : undefined);
-        setLoadedId(m.id);
-        setCached((c) => ({ ...c, [m.id]: true }));
-        if (prefs.modelId !== m.id) setPrefs({ modelId: m.id });
-        void llm.storageEstimate().then(setStorage);
-        return true;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        props.onToast?.(`Could not start ${m.id}: ${msg.slice(0, 140)}`, 'error');
-        llm.resetLlmWorker();
-        setLoadedId('');
-        return false;
-      } finally {
-        setLoading(null);
-      }
-    },
-    [loadedId, prefs.contextWindow, prefs.modelId, setPrefs, props]
-  );
-
-  const removeModel = useCallback(
-    async (m: CatalogModel) => {
-      try {
-        if (m.kind === 'image') await llm.deleteImageModel();
-        else await llm.deleteModel(m.runtime === 'webllm' ? 'webllm' : 'transformers', m.id);
-        if (loadedId === m.id) setLoadedId('');
-        setCached((c) => ({ ...c, [m.id]: false }));
-        setStorage(await llm.storageEstimate());
-        props.onToast?.(`Deleted ${m.id} from this device`);
-      } catch (err) {
-        props.onToast?.(`Could not delete: ${err instanceof Error ? err.message : err}`, 'error');
-      }
-    },
-    [loadedId, props]
-  );
-
   /* ---------------------------------------------------------------- model calls ----------- */
 
-  const callModel = useCallback(
-    async (messages: llm.ChatMessage[], onToken?: (t: string) => void, temperature = prefs.temperature): Promise<string> => {
-      if (prefs.useGemini) {
-        try {
-          const r = await fetch('/api/agent-chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages, temperature }) });
-          const j = (await r.json()) as { text?: string; error?: string };
-          if (r.ok && j.text) {
-            onToken?.(j.text);
-            return j.text;
-          }
-          if (!loadedId) throw new Error(j.error || 'Gemini is not available right now');
-        } catch (err) {
-          if (!loadedId) throw err;
-        }
-      }
-      if (!loadedId) throw new Error('NO_MODEL');
-      return llm.chatStream(messages, { temperature, maxTokens: prefs.maxTokens, onToken });
-    },
-    [prefs.useGemini, prefs.temperature, prefs.maxTokens, loadedId]
+  const callbacks = useMemo(
+    () => ({
+      onNotice: (text: string) => push({ role: 'tool', text, notice: true }),
+      onWait: (provider: ProviderId, s: number) => setWait(s > 0 ? { provider, s } : null),
+      onProgress: (text: string) => setStatus(text),
+      isStopped: () => stopRef.current,
+    }),
+    [push]
   );
 
-  const haveBrain = Boolean(loadedId) || prefs.useGemini;
+  const callModel = useCallback(
+    async (messages: ChatMessage[], temperature?: number): Promise<string> => {
+      const p = prefsRef.current;
+      const r = await agent.chat(messages, p, callbacks, temperature ?? p.temperature);
+      const c = catalogRef.current;
+      setLastUsed({ provider: r.provider, model: r.provider === 'gemini' ? p.geminiModel || c.geminiDefault || 'Gemini' : r.provider === 'pollinations' ? 'openai-fast' : p.hordeTextModel || pickHordeTextModel(c.hordeText)?.label || 'community model' });
+      setWait(null);
+      return r.text;
+    },
+    [agent, callbacks]
+  );
 
-  /* ---------------------------------------------------------------- audio / Whisper ------- */
+  /**
+   * After a tool made a card: is another model call worth it? Only when Gemini answers next. On
+   * Pollinations (one reply / 45 s) or AI Horde (queue) the card speaks for itself, so the turn ends
+   * with a short line instead of a wait for a summary.
+   */
+  const summaryIsCheap = useCallback(() => agent.nextProvider(prefsRef.current) === 'gemini', [agent]);
+
+  /* ---------------------------------------------------------------- listening (Gemini) ---- */
 
   const ensureTranscript = useCallback(async (): Promise<{ words: HeardWord[]; text: string }> => {
     const p = projectRef.current;
-    const key = `${p.mediaId || ''}|${p.durationSec}|${getLocalWhisperModel()}`;
+    const key = `${p.mediaId || ''}|${p.durationSec}`;
     if (transcriptRef.current && transcriptRef.current.projectId === p.id && transcriptRef.current.mediaKey === key) return transcriptRef.current;
-    if (!props.hasLocalMedia) throw new Error('This project has no audio on this device yet. Import the song first.');
-    if (!localWhisperSupported()) throw new Error('This browser cannot run the on-device listener.');
-    setStatus('Preparing audio…');
-    const audio = await props.loadAudio();
-    if (!audio.audioBuffer) throw new Error('Could not decode the song audio.');
-    const dur = audio.audioBuffer.duration;
-    const words: HeardWord[] = [];
-    // in 2-minute parts so a phone never holds a whole song's samples at 16 kHz twice
-    const part = 120;
-    for (let s = 0; s < dur; s += part) {
-      if (stopRef.current) throw new Error('Stopped');
-      const e = Math.min(dur, s + part + 1);
-      const parsed = await transcribeLocally({
-        audioBuffer: audio.audioBuffer,
-        startSec: s,
-        endSec: e,
-        language: p.language,
-        title: p.title,
-        artist: p.artist,
-        onProgress: (label) => setStatus(`${label}${dur > part ? ` (part ${Math.floor(s / part) + 1} of ${Math.ceil(dur / part)})` : ''}`),
-      }).catch((err: unknown) => {
-        if (err instanceof Error && /heard no sung words/i.test(err.message)) return null;
-        throw err;
-      });
-      for (const l of parsed?.lines || []) for (const w of l.words || []) if (w.start < part || e >= dur) words.push({ text: w.text, start: w.start + s, end: w.end + s });
-    }
-    words.sort((a, b) => a.start - b.start);
+    if (!props.hasLocalMedia && !p.mediaId) throw new Error('This project has no audio yet. Import the song first.');
+    setStatus('Listening to the song with Gemini…');
+    const words = (await props.transcribe((label) => setStatus(label))).slice().sort((a, b) => a.start - b.start);
     const t = { projectId: p.id, mediaKey: key, words, text: words.map((w) => w.text).join(' ') };
     transcriptRef.current = t;
     setStatus('');
@@ -388,6 +311,51 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
   /* ---------------------------------------------------------------- tools ----------------- */
 
   const styleOptions = useMemo(() => ANIMATION_STYLES.map((s) => ({ id: s.id, label: s.label })), []);
+
+  const allModels = useMemo<CloudModel[]>(
+    () => [...catalog.geminiText, ...catalog.geminiImage, POLLINATIONS_TEXT_MODEL, POLLINATIONS_IMAGE_MODEL, ...catalog.hordeText, ...catalog.hordeImage],
+    [catalog]
+  );
+
+  const makeThumb = useCallback(
+    async (o: { title: string; subtitle: string; lyric: string; aiPrompt?: string; background: CanvasImageSource | null }): Promise<Extract<Card, { type: 'thumbnail' }>> => {
+      const p = projectRef.current;
+      const s = p.style;
+      const size = thumbnailSize(p.aspectRatio);
+      const c = renderThumbnail({
+        ...size,
+        background: o.background,
+        bgFrom: s.gradientFrom || s.solidColor || '#0A0E15',
+        bgTo: s.gradientTo || s.solidColor || '#000000',
+        fg: /^#|rgb/.test(s.activeColor) ? s.activeColor : '#FFFFFF',
+        accent: /^#|rgb/.test(s.accentColor) ? s.accentColor : '#7CC8FF',
+        title: o.title,
+        subtitle: o.subtitle,
+        lyric: o.lyric,
+        fontFamily: s.customFontFamily || s.fontFamily,
+      });
+      const blob = await canvasToBlob(c, 'image/jpeg', 0.9);
+      return { type: 'thumbnail', url: URL.createObjectURL(blob), blob, aiPrompt: o.aiPrompt, title: o.title, subtitle: o.subtitle, lyric: o.lyric };
+    },
+    []
+  );
+
+  /** A cloud picture for a thumbnail: Gemini's image model (when the key has one) → Pollinations → AI Horde. */
+  const aiPicture = useCallback(
+    async (prompt: string): Promise<ImageBitmap> => {
+      const p = prefsRef.current;
+      const hasGeminiImage = catalogRef.current.geminiImage.length > 0;
+      const order = providersFor(p).filter((x) => x !== 'gemini' || hasGeminiImage);
+      const imgPrefs: CloudPrefs = { ...p, mode: 'auto', order: order.length ? order : normalizeOrder(p.order).filter((x) => x !== 'gemini') };
+      const size = thumbnailSize(projectRef.current.aspectRatio);
+      setStatus('Drawing the picture…');
+      const r = await agent.image(prompt, size, imgPrefs, callbacks);
+      setWait(null);
+      setLastUsed({ provider: r.provider, model: r.provider === 'gemini' ? catalogRef.current.geminiImage[0]?.id || 'Gemini image' : r.provider === 'pollinations' ? 'sana' : 'Horde image model' });
+      return createImageBitmap(r.blob);
+    },
+    [agent, callbacks]
+  );
 
   const runTool = useCallback(
     async (tool: ToolName, args: Record<string, unknown>): Promise<{ result: string; card?: Card; text?: string }> => {
@@ -420,15 +388,15 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
         }
         case 'improve_lyrics': {
           const t = await ensureTranscript();
-          if (!t.words.length) return { result: 'Whisper heard no sung words in this song.' };
+          if (!t.words.length) return { result: 'Gemini heard no sung words in this song.' };
           const lines = p.lyrics;
           const dur = p.durationSec || (t.words.length ? t.words[t.words.length - 1].end + 2 : 0);
           if (!lines.some((l) => l.text.trim())) {
             const heardLines = linesFromTranscript(t.words);
             const changes = diffLyrics([], heardLines.map((l) => l.text));
             return {
-              result: `the project had no lyrics; proposed ${heardLines.length} lines from what Whisper heard. The user must tap Apply.`,
-              card: { type: 'lyrics', title: `${heardLines.length} lines heard on this device`, changes, build: () => heardLines.map((l) => ({ id: createSafeId('line'), text: l.text, start: l.start, end: l.end, words: l.words })), state: 'pending' },
+              result: `the project had no lyrics; proposed ${heardLines.length} lines from what Gemini heard. The user must tap Apply.`,
+              card: { type: 'lyrics', title: `${heardLines.length} lines heard`, changes, build: () => heardLines.map((l) => ({ id: createSafeId('line'), text: l.text, start: l.start, end: l.end, words: l.words })), state: 'pending' },
             };
           }
           // official lyrics (LRCLIB, free) when the song is known
@@ -440,39 +408,42 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
               const best = hits.find((h) => h.plainLyrics);
               if (best?.plainLyrics) official = best.plainLyrics.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
             } catch {
-              /* offline: Whisper only */
+              /* offline: heard words only */
             }
           }
           const edits = new Map<number, string>();
-          if (haveBrain) {
-            const all: ImproveItem[] = lines
-              .map((l, i) => ({ i, text: l.text, heard: heardForLine(t.words, l).map((w) => w.text).join(' '), official: official.length ? closestOfficialLine(l.text, official) : undefined, locked: l.locked }))
-              .filter((x) => x.text.trim() && !x.locked)
-              .map(({ locked: _l, ...x }) => x);
-            const batches = chunk(all, 8);
-            for (let b = 0; b < batches.length; b++) {
-              if (stopRef.current) break;
-              setStatus(`Checking lyrics ${b + 1} of ${batches.length}…`);
-              const reply = await callModel(
-                [
-                  { role: 'system', content: 'You are a careful lyric editor. You reply with JSON only.' },
-                  { role: 'user', content: buildImprovePrompt(batches[b], String(args.instructions || '')) },
-                ],
-                undefined,
-                0.1
-              ).catch(() => '');
-              for (const [i, text] of parseImproveReply(reply, batches[b])) edits.set(i, text);
-            }
-            setStatus('');
+          const all: ImproveItem[] = lines
+            .map((l, i) => ({ i, text: l.text, heard: heardForLine(t.words, l).map((w) => w.text).join(' '), official: official.length ? closestOfficialLine(l.text, official) : undefined, locked: l.locked }))
+            .filter((x) => x.text.trim() && !x.locked)
+            .map(({ locked: _l, ...x }) => x);
+          // cloud models take bigger batches than the old phone models (fewer calls = fewer limits)
+          const batches = chunk(all, 24);
+          let modelFailed = false;
+          for (let b = 0; b < batches.length; b++) {
+            if (stopRef.current) break;
+            setStatus(`Checking lyrics ${b + 1} of ${batches.length}…`);
+            const reply = await callModel(
+              [
+                { role: 'system', content: 'You are a careful lyric editor. You reply with JSON only.' },
+                { role: 'user', content: buildImprovePrompt(batches[b], String(args.instructions || '')) },
+              ],
+              0.1
+            ).catch(() => {
+              modelFailed = true;
+              return '';
+            });
+            for (const [i, text] of parseImproveReply(reply, batches[b])) edits.set(i, text);
+            if (modelFailed) break;
           }
+          setStatus('');
           const missing = missingLineCandidates(lines, t.words);
           const texts = proposedTexts(lines, edits, missing);
           const changes = diffLyrics(lines.map((l) => l.text), texts);
           const s = diffSummary(changes);
-          if (!s.edited && !s.added && !s.removed) return { result: `checked ${lines.length} lines against what Whisper heard${official.length ? ' and the LRCLIB lyrics' : ''}: nothing to fix.` };
+          if (!s.edited && !s.added && !s.removed) return { result: `checked ${lines.length} lines against what Gemini heard${official.length ? ' and the LRCLIB lyrics' : ''}: nothing to fix.${modelFailed ? ' (The AI editor did not answer; only missing lines were checked.)' : ''}` };
           const hints = new Map(missing.map((m) => [m.text, { start: m.start, end: m.end }]));
           return {
-            result: `proposed ${s.edited} edited lines and ${s.added} missing lines (${s.wordsChanged} words). The user must review and tap Apply.${haveBrain ? '' : ' (No AI model loaded: only missing lines were checked.)'}`,
+            result: `proposed ${s.edited} edited lines and ${s.added} missing lines (${s.wordsChanged} words). The user must review and tap Apply.${modelFailed ? ' (The AI editor did not answer for every line.)' : ''}`,
             card: { type: 'lyrics', title: `${s.edited} fixed · ${s.added} added`, baseKey: lyricsKey(lines), changes, build: () => applyLyricsChanges(projectRef.current.lyrics, changes, () => createSafeId('line'), dur, (txt) => hints.get(txt)), state: 'pending' },
           };
         }
@@ -502,7 +473,7 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
           }
           const t = await ensureTranscript();
           const r = alignLinesToHeard(p.lyrics, t.words, dur);
-          if (!r.matched) return { result: 'none of the lyric words were heard by Whisper; timing not changed. Try improve_lyrics first.' };
+          if (!r.matched) return { result: 'none of the lyric words were heard; timing not changed. Try improve_lyrics first.' };
           const before = p.lyrics.map((l) => l.text);
           const aligned = r.lines;
           const baseKey = lyricsKey(p.lyrics);
@@ -521,16 +492,27 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
           const title = String(args.title || p.title || 'Untitled').slice(0, 80);
           const subtitle = String(args.subtitle ?? (/^unknown/i.test(p.artist) ? '' : p.artist)).slice(0, 80);
           const lyric = String(args.lyric ?? (p.lyrics.find((l) => l.text.trim().split(/\s+/).length >= 4)?.text || '')).slice(0, 120);
-          const card = await makeThumb({ title, subtitle, lyric, aiPrompt: args.prompt ? String(args.prompt) : undefined, background: capturePreviewFrame() });
-          return { result: `made a ${card.title} thumbnail from the current video frame. The user can download it${args.prompt ? ' or tap "AI background" to draw the picture on this device' : ''}.`, card };
+          const aiPrompt = args.prompt ? String(args.prompt).slice(0, 400) : undefined;
+          let background: CanvasImageSource | null = null;
+          let note = 'from the current video frame';
+          if (aiPrompt) {
+            try {
+              background = await aiPicture(`${aiPrompt}, cinematic album cover art, high detail, no text`);
+              note = 'with a free AI picture';
+            } catch (err) {
+              note = `from the video frame (the AI picture failed: ${err instanceof Error ? err.message.slice(0, 120) : err})`;
+            }
+          }
+          const card = await makeThumb({ title, subtitle, lyric, aiPrompt, background: background || capturePreviewFrame() });
+          return { result: `made a ${card.title} thumbnail ${note}. The user can download it or tap "AI background" for a new picture.`, card };
         }
         case 'identify_song': {
           const t = await ensureTranscript();
-          if (t.words.length < 6) return { result: 'Whisper heard too few words to search the lyrics.' };
+          if (t.words.length < 6) return { result: 'too few words were heard to search the lyrics.' };
           setStatus('Searching LRCLIB…');
           const guesses = await guessSongFromLyrics(t.text, p.durationSec);
           setStatus('');
-          const note = guesses.length ? 'A guess from the words heard on this device, matched against LRCLIB lyrics.' : 'No lyrics on LRCLIB matched what was heard.';
+          const note = guesses.length ? 'A guess from the words Gemini heard, matched against LRCLIB lyrics.' : 'No lyrics on LRCLIB matched what was heard.';
           return {
             result: guesses.length ? `best guesses (from lyric text, may be wrong): ${guesses.slice(0, 3).map((g) => `${g.title} by ${g.artist} (${Math.round(g.score * 100)}% words match)`).join('; ')}` : 'no match found from the lyrics',
             card: { type: 'meta', guesses, note, prev: { title: p.title, artist: p.artist } },
@@ -541,38 +523,14 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
           return { result: r.items.length ? `${r.source}: ${r.items.slice(0, 4).map((i) => `${i.title} (${i.detail})`).join('; ')}` : `${r.source}: nothing found`, card: { type: 'lookup', result: r } };
         }
         case 'list_models': {
-          const d = device || { webgpu: false, shaderF16: false, memoryGB: null, mobile: true };
-          const list = filterCatalog(catalog.length ? catalog : [...CURATED_TRANSFORMERS], { query: String(args.query || ''), kind: 'chat', fitsOnly: true }, d).slice(0, 6);
-          return { result: `${list.length} chat models fit this device; recommended ${recommended?.id || 'none'}.`, card: { type: 'models', models: list } };
+          const q = String(args.query || '').toLowerCase();
+          const list = allModels.filter((m) => !q || `${m.id} ${m.provider} ${m.kind}`.toLowerCase().includes(q)).slice(0, 8);
+          return { result: `${allModels.length} free cloud models (Gemini, Pollinations, AI Horde); order ${providersFor(prefsRef.current).join(' → ')}.`, card: { type: 'models', models: list } };
         }
       }
       return { result: 'unknown tool' };
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ensureTranscript, haveBrain, callModel, styleOptions, device, catalog, recommended]
-  );
-
-  const makeThumb = useCallback(
-    async (o: { title: string; subtitle: string; lyric: string; aiPrompt?: string; background: CanvasImageSource | null }): Promise<Extract<Card, { type: 'thumbnail' }>> => {
-      const p = projectRef.current;
-      const s = p.style;
-      const size = thumbnailSize(p.aspectRatio);
-      const c = renderThumbnail({
-        ...size,
-        background: o.background,
-        bgFrom: s.gradientFrom || s.solidColor || '#0A0E15',
-        bgTo: s.gradientTo || s.solidColor || '#000000',
-        fg: /^#|rgb/.test(s.activeColor) ? s.activeColor : '#FFFFFF',
-        accent: /^#|rgb/.test(s.accentColor) ? s.accentColor : '#7CC8FF',
-        title: o.title,
-        subtitle: o.subtitle,
-        lyric: o.lyric,
-        fontFamily: s.customFontFamily || s.fontFamily,
-      });
-      const blob = await canvasToBlob(c, 'image/jpeg', 0.9);
-      return { type: 'thumbnail', url: URL.createObjectURL(blob), blob, aiPrompt: o.aiPrompt, title: o.title, subtitle: o.subtitle, lyric: o.lyric };
-    },
-    []
+    [ensureTranscript, callModel, styleOptions, allModels, makeThumb, aiPicture]
   );
 
   /* ---------------------------------------------------------------- the agent loop -------- */
@@ -583,13 +541,9 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
       if (!msg || busy) return;
       setInput('');
       push({ role: 'user', text: msg });
-      if (!haveBrain) {
-        pendingRef.current = msg;
-        push({ role: 'assistant', text: recommended ? `To chat I need a free on-device model. ${shortName(recommended.id)} fits this device (about ${formatMB(recommended.downloadMB)} to download once, then it works offline with no limits).` : 'Checking what this device can run…', card: { type: 'needModel', model: recommended } });
-        return;
-      }
       setBusy(true);
       stopRef.current = false;
+      abortRef.current = new AbortController();
       const p = projectRef.current;
       const sys = buildSystemPrompt({
         projectTitle: p.title,
@@ -597,27 +551,22 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
         styleLabel: ANIMATION_STYLES.find((s) => s.id === p.style.animationStyle)?.label || p.style.animationStyle,
         lineCount: p.lyrics.length,
         durationSec: p.durationSec,
-        hasAudio: props.hasLocalMedia,
+        hasAudio: props.hasLocalMedia || Boolean(p.mediaId),
         settingHints: settingHints(p.style),
         styleNames: ANIMATION_STYLES.map((s) => s.label),
       });
-      // the last few turns as plain text (small context windows)
-      const history: llm.ChatMessage[] = items
+      // the last turns as plain text (trimMessages fits them to each provider's prompt limit)
+      const history: ChatMessage[] = items
         .filter((x) => (x.role === 'user' || x.role === 'assistant') && x.text && !x.pending && !x.error)
-        .slice(-6)
-        .map((x) => ({ role: x.role as 'user' | 'assistant', content: x.text.slice(0, 400) }));
-      const convo: llm.ChatMessage[] = [{ role: 'system', content: sys }, ...history, { role: 'user', content: msg }];
+        .slice(-8)
+        .map((x) => ({ role: x.role as 'user' | 'assistant', content: x.text.slice(0, 1200) }));
+      const convo: ChatMessage[] = [{ role: 'system', content: sys }, ...history, { role: 'user', content: msg }];
       let retried = false;
       try {
         for (let step = 0; step < 5; step++) {
           if (stopRef.current) break;
           const bubble = push({ role: 'assistant', text: '', pending: true });
-          let streamed = '';
-          const reply = await callModel(convo, (t) => {
-            streamed += t;
-            const shown = streamed.trimStart();
-            patchItem(bubble, { text: shown.startsWith('{') || shown.startsWith('```') || shown.startsWith('<think') ? '' : shown });
-          });
+          const reply = await callModel(convo);
           const parsed = parseAgentReply(reply);
           if (parsed.kind === 'invalid') {
             if (!retried) {
@@ -645,38 +594,34 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
             out = { result: `failed: ${m}` };
             patchItem(toolItem, { text: `${spec.description}: ${m}`, pending: false, error: true });
           }
-          convo.push({ role: 'assistant', content: JSON.stringify({ tool: parsed.tool, args: parsed.args }) }, { role: 'user', content: `Tool result (${parsed.tool}): ${out.result.slice(0, 900)}\nNow reply with {"final": "..."} for the user, or call another tool.` });
+          // the card speaks for itself: no rate-limited wait just for a summary
+          if (out.card && !summaryIsCheap()) {
+            push({ role: 'assistant', text: out.card.type === 'style' || out.card.type === 'switch' || out.card.type === 'lyrics' ? 'Here it is: check it and tap Apply.' : 'Here it is.' });
+            break;
+          }
+          convo.push({ role: 'assistant', content: JSON.stringify({ tool: parsed.tool, args: parsed.args }) }, { role: 'user', content: `Tool result (${parsed.tool}): ${out.result.slice(0, 1500)}\nNow reply with {"final": "..."} for the user, or call another tool.` });
         }
       } catch (err) {
         const m = err instanceof Error ? err.message : String(err);
-        push({ role: 'assistant', text: m === 'NO_MODEL' ? 'Load a model first (Models tab).' : `Something went wrong: ${m}`, error: true });
-        if (/out of memory|device lost|crash/i.test(m)) {
-          llm.resetLlmWorker();
-          setLoadedId('');
-        }
+        if (m !== 'Stopped' && !/abort/i.test(m)) push({ role: 'assistant', text: `The free AI could not answer: ${m.slice(0, 240)}`, error: true });
       } finally {
         setBusy(false);
         setStatus('');
+        setWait(null);
+        abortRef.current = null;
         setItems((xs) => xs.filter((x) => !(x.pending && x.role === 'assistant' && !x.text)).map((x) => (x.pending ? { ...x, pending: false } : x)));
       }
     },
-    [busy, haveBrain, recommended, props.hasLocalMedia, items, push, patchItem, callModel, runTool]
+    [busy, props.hasLocalMedia, items, push, patchItem, callModel, runTool, summaryIsCheap]
   );
 
-  useEffect(() => {
-    if (!loadedId || !pendingRef.current || busy) return;
-    const m = pendingRef.current;
-    pendingRef.current = '';
-    setItems((xs) => xs.filter((x) => !(x.role === 'user' && x.text === m)).filter((x) => x.card?.type !== 'needModel'));
-    void send(m);
-  }, [loadedId, busy, send]);
-
-  /** Quick actions call a tool straight away (no model needed for most). */
+  /** Quick actions call a tool straight away (most need no model). */
   const quick = useCallback(
     async (tool: ToolName, args: Record<string, unknown>, label: string) => {
       if (busy) return;
       setBusy(true);
       stopRef.current = false;
+      abortRef.current = new AbortController();
       push({ role: 'user', text: label });
       const spec = TOOL_SPECS.find((t) => t.name === tool)!;
       const id = push({ role: 'tool', text: `${spec.description}…`, pending: true });
@@ -688,6 +633,8 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
       } finally {
         setBusy(false);
         setStatus('');
+        setWait(null);
+        abortRef.current = null;
       }
     },
     [busy, push, patchItem, runTool]
@@ -695,7 +642,7 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
 
   const stop = useCallback(() => {
     stopRef.current = true;
-    void llm.abortChat();
+    abortRef.current?.abort();
   }, []);
 
   /* ---------------------------------------------------------------- card actions ---------- */
@@ -737,7 +684,7 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
 
   /* ---------------------------------------------------------------- render ---------------- */
 
-  const fitOf = (m: CatalogModel): FitVerdict => (device ? deviceFit(m, device) : 'fits');
+  const order = providersFor(prefs);
 
   return (
     <div className="flex flex-col" data-testid="ai-agent-panel">
@@ -747,7 +694,7 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
           {(
             [
               ['chat', 'Chat', Bot],
-              ['models', 'Models', Cpu],
+              ['models', 'Models', Cloud],
               ['settings', 'Settings', Settings2],
             ] as const
           ).map(([id, label, Icon]) => (
@@ -757,7 +704,27 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
             </button>
           ))}
         </div>
-        <ModelStatusLine device={device} chosen={chosen} loadedId={loadedId} loading={loading} useGemini={prefs.useGemini} onLoad={() => void ensureModel(chosen)} />
+        <div className="flex items-center justify-between gap-2 text-[11px]" data-testid="ai-model-status">
+          <span className="min-w-0 truncate text-[var(--text-muted)]">
+            {wait ? (
+              <>
+                <Loader2 className="inline w-3 h-3 animate-spin mr-1" />
+                {PROVIDER_LABEL[wait.provider]} ready in {formatWait(wait.s)}
+              </>
+            ) : lastUsed ? (
+              <>
+                <Check className="inline w-3 h-3 text-[var(--success)] mr-1" />
+                {PROVIDER_LABEL[lastUsed.provider]} · {lastUsed.model}
+              </>
+            ) : (
+              <>
+                <Cloud className="inline w-3 h-3 text-[var(--accent)] mr-1" />
+                {prefs.mode === 'auto' ? `Auto: ${order.map((p) => PROVIDER_LABEL[p]).join(' → ')}` : PROVIDER_LABEL[prefs.mode]}
+              </>
+            )}
+          </span>
+          <span className="shrink-0 text-[10px] text-[var(--text-muted)]">Free · no setup</span>
+        </div>
       </div>
 
       {tab === 'chat' && (
@@ -766,13 +733,19 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
             {items.length === 0 && (
               <div className="text-[12px] leading-relaxed text-[var(--text-muted)] space-y-2" data-testid="ai-chat-empty">
                 <p className="text-[var(--text-secondary)] font-medium flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" /> Free AI that runs on this device
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" /> Free cloud AI, nothing to set up
                 </p>
-                <p>No account, no key, no limits. Ask me to change the look (“make the text bigger and gold”), fix the lyrics, re-time the words, make captions or a thumbnail, or find the song.</p>
+                <p>No key, no download, no cost. Ask me to change the look (“make the text bigger and gold”), fix the lyrics, re-time the words, make captions or a thumbnail, or find the song.</p>
               </div>
             )}
             {items.map((it) => (
-              <ChatRow key={it.id} item={it} onApply={applyCard} onUndo={undoCard} onUpload={props.onOpenImport} onLoadModel={(m) => void ensureModel(m)} onOpenModels={() => setTab('models')}
+              <ChatRow
+                key={it.id}
+                item={it}
+                onApply={applyCard}
+                onUndo={undoCard}
+                onUpload={props.onOpenImport}
+                onOpenModels={() => setTab('models')}
                 onUseGuess={(g, i) => {
                   const c = it.card;
                   if (c?.type !== 'meta') return;
@@ -788,26 +761,29 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
                 onRunFindSong={props.onRunFindSong}
                 onAiBackground={async () => {
                   const c = it.card;
-                  if (c?.type !== 'thumbnail') return;
+                  if (c?.type !== 'thumbnail' || busy) return;
                   setBusy(true);
+                  stopRef.current = false;
+                  abortRef.current = new AbortController();
                   try {
-                    const blob = await llm.generateImage(`${c.aiPrompt || `album cover art for the song ${c.title}`}, cinematic, high detail, no text`, (pr) => setStatus(pr.text || `Drawing… ${pr.pct}%`));
-                    const img = await createImageBitmap(blob);
+                    const img = await aiPicture(`${c.aiPrompt || `album cover art for the song ${c.title}${c.subtitle ? ` by ${c.subtitle}` : ''}`}, cinematic, high detail, no text`);
                     const next = await makeThumb({ title: c.title, subtitle: c.subtitle, lyric: c.lyric, aiPrompt: c.aiPrompt, background: img });
                     patchItem(it.id, { card: next });
                   } catch (err) {
-                    props.onToast?.(`AI picture failed: ${err instanceof Error ? err.message : err}`, 'error');
+                    const m = err instanceof Error ? err.message : String(err);
+                    if (m !== 'Stopped') props.onToast?.(`AI picture failed: ${m.slice(0, 160)}`, 'error');
                   } finally {
                     setBusy(false);
                     setStatus('');
+                    setWait(null);
+                    abortRef.current = null;
                   }
                 }}
-                canAiImage={Boolean(device?.webgpu && device.shaderF16)}
               />
             ))}
-            {status && (
+            {(status || wait) && (
               <p className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5" data-testid="ai-status">
-                <Loader2 className="w-3 h-3 animate-spin" /> {status}
+                <Loader2 className="w-3 h-3 animate-spin shrink-0" /> {wait ? `Free limit: ${PROVIDER_LABEL[wait.provider]} answers again in ${wait.s} s…` : status}
               </p>
             )}
           </div>
@@ -868,45 +844,30 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
 
       {tab === 'models' && (
         <ModelsView
-          device={device}
+          prefs={prefs}
           catalog={catalog}
-          recommended={recommended}
-          cached={cached}
-          storage={storage}
-          loadedId={loadedId}
-          loading={loading}
-          chosenId={chosen?.id || ''}
-          catalogLoading={catalogLoading}
-          catalogError={catalogError}
-          fitOf={fitOf}
+          onRefresh={() => void refreshCatalog()}
+          cooldown={(p, k) => agent.cooldownLeft(p, k)}
+          disabled={(p, k) => agent.isDisabled(p, k)}
+          onMode={(mode) => setPrefs({ mode })}
+          onMove={(p, dir) => {
+            const o = normalizeOrder(prefs.order);
+            const i = o.indexOf(p);
+            const j = i + dir;
+            if (j < 0 || j >= o.length) return;
+            [o[i], o[j]] = [o[j], o[i]];
+            setPrefs({ order: o });
+          }}
           onUse={(m) => {
-            if (m.kind === 'speech') {
-              setLocalWhisperModel(m.id);
-              transcriptRef.current = null;
-              props.onToast?.(`${m.id.split('/')[1]} will listen to your songs (downloads on first use)`);
-              setPrefsState((x) => ({ ...x }));
-              return;
-            }
-            if (m.kind === 'image') {
-              props.onToast?.('The image model is used by “Thumbnail → AI background”.');
-              return;
-            }
-            void ensureModel(m);
+            const o = normalizeOrder(prefs.order).filter((x) => x !== m.provider);
+            const patch: Partial<CloudPrefs> = { order: [m.provider, ...o] };
+            if (m.provider === 'gemini' && m.kind === 'text') patch.geminiModel = m.id;
+            if (m.provider === 'horde' && m.kind === 'text') patch.hordeTextModel = m.id;
+            if (m.provider === 'horde' && m.kind === 'image') patch.hordeImageModels = [m.id];
+            if (prefs.mode !== 'auto' && prefs.mode !== m.provider) patch.mode = m.provider;
+            setPrefs(patch);
+            props.onToast?.(`${m.label} (${PROVIDER_LABEL[m.provider]}) is used first now${prefs.mode === 'auto' ? '; Auto still falls back to the others' : ''}.`);
           }}
-          onDelete={(m) => void removeModel(m)}
-          onAddCustom={(id, lib) => {
-            const m = customModelFromId(id, webllmList, lib || undefined);
-            if (!m) {
-              props.onToast?.('Use a Hugging Face id like owner/Model-1B-q4f16_1-MLC (MLC needs a model library URL unless it matches a built-in model).', 'error');
-              return;
-            }
-            setPrefs({ custom: [...prefs.custom.filter((c) => c.id !== m.id), m] });
-            if (m.custom) void llm.setCustomWebLlmModels([...prefs.custom, m].filter((c) => c.custom).map((c) => ({ model: c.custom!.model, model_id: c.id, model_lib: c.custom!.model_lib, vram_required_MB: c.vramMB })));
-            props.onToast?.(`Added ${m.id}`);
-          }}
-          onRemoveCustom={(m) => setPrefs({ custom: prefs.custom.filter((c) => c.id !== m.id) })}
-          whisperId={getLocalWhisperModel()}
-          customIds={new Set(prefs.custom.map((c) => c.id))}
         />
       )}
 
@@ -921,100 +882,33 @@ export default function AiAgentPanel(props: AiAgentPanelProps) {
             <p className="text-[10.5px] text-[var(--text-muted)]">Low = careful and exact (best for tools). High = more playful chat.</p>
           </div>
           <label className="block space-y-1">
-            <span className="text-[11px] text-[var(--text-muted)]">Context length (memory per chat)</span>
-            <select className="ui-field w-full !h-9 text-xs" value={prefs.contextWindow} onChange={(e) => setPrefs({ contextWindow: Number(e.target.value) })} aria-label="Context length">
-              {[1024, 2048, 4096, 8192].map((n) => (
-                <option key={n} value={n}>
-                  {n.toLocaleString()} tokens{n === 4096 ? ' (default)' : n <= 2048 ? ' (less memory)' : ' (needs more memory)'}
-                </option>
-              ))}
-            </select>
-            <span className="block text-[10.5px] text-[var(--text-muted)]">Applies the next time a model starts.</span>
-          </label>
-          <label className="block space-y-1">
             <span className="text-[11px] text-[var(--text-muted)]">Longest reply</span>
             <select className="ui-field w-full !h-9 text-xs" value={prefs.maxTokens} onChange={(e) => setPrefs({ maxTokens: Number(e.target.value) })} aria-label="Longest reply">
               {[256, 512, 1024, 2048].map((n) => (
                 <option key={n} value={n}>
-                  {n} tokens
+                  {n} tokens{n === 1024 ? ' (default)' : ''}
                 </option>
               ))}
             </select>
+            <span className="block text-[10.5px] text-[var(--text-muted)]">AI Horde replies stop at 512.</span>
           </label>
-          <Switch
-            label="Use Gemini when available"
-            hint="Off by default. When on, chat goes to the app's Gemini (free tier, has daily limits) and falls back to the on-device model."
-            checked={prefs.useGemini}
-            onChange={(v) => setPrefs({ useGemini: v })}
-            testId="ai-use-gemini"
-          />
-          <div className="space-y-2 pt-3 border-t border-[var(--border-subtle)]">
-            <button type="button" className={`${btn} ui-btn-secondary`} onClick={() => void llm.unloadModel().then(() => setLoadedId(''))} disabled={!loadedId}>
-              Free memory (unload model)
-            </button>
-            <button
-              type="button"
-              className={`${btn} ui-btn-danger ml-2`}
-              onClick={async () => {
-                const ids = Object.entries(cached).filter(([, v]) => v).map(([k]) => k);
-                for (const id of ids) {
-                  const m = catalog.find((x) => x.id === id);
-                  if (m) await llm.deleteModel(m.runtime, m.id).catch(() => undefined);
-                }
-                await llm.deleteImageModel().catch(() => undefined);
-                setCached({});
-                setLoadedId('');
-                setStorage(await llm.storageEstimate());
-                props.onToast?.('Deleted the downloaded chat and image models from this device');
-              }}
-            >
-              Delete downloaded models
-            </button>
-            {storage && <p className="text-[10.5px] text-[var(--text-muted)]">This site uses {formatMB(storage.usedMB)} of {formatMB(storage.quotaMB)} available storage.</p>}
+          <div className="space-y-1.5 pt-3 border-t border-[var(--border-subtle)] text-[10.5px] leading-snug text-[var(--text-muted)]">
+            <p className="text-xs font-medium text-[var(--text-secondary)]">What is sent where</p>
+            <p>Gemini: your messages and the project's settings go to the app's server and Google's Gemini (signed-in users).</p>
+            <p>Pollinations and AI Horde: your messages go straight from this browser to those free public services. AI Horde runs on volunteers' computers, so don't send anything private.</p>
+            <p>Listening to the song uses the app's Gemini transcription.</p>
           </div>
+          <button
+            type="button"
+            className={`${btn} ui-btn-secondary`}
+            onClick={() => {
+              setPrefs({ ...DEFAULT_CLOUD_PREFS, order: [...DEFAULT_ORDER] });
+              props.onToast?.('AI settings reset: Auto, Gemini → Pollinations → AI Horde');
+            }}
+          >
+            Reset AI settings
+          </button>
         </div>
-      )}
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------------------------------ */
-
-function ModelStatusLine(p: { device: DeviceInfo | null; chosen: CatalogModel | null; loadedId: string; loading: { id: string; pct: number; text: string } | null; useGemini: boolean; onLoad: () => void }) {
-  if (!p.device) return <p className="text-[11px] text-[var(--text-muted)]">Checking this device…</p>;
-  if (p.loading)
-    return (
-      <div className="space-y-1" data-testid="ai-model-progress">
-        <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
-          <span className="truncate">{p.loading.text || `Loading ${p.loading.id}`}</span>
-          <span className="font-mono-time shrink-0 ml-2">{p.loading.pct}%</span>
-        </div>
-        <div className="h-1.5 rounded-full bg-[var(--bg-raised)] overflow-hidden">
-          <div className="h-full bg-[var(--accent)] transition-[width]" style={{ width: `${p.loading.pct}%` }} />
-        </div>
-      </div>
-    );
-  return (
-    <div className="flex items-center justify-between gap-2 text-[11px]" data-testid="ai-model-status">
-      <span className="min-w-0 truncate text-[var(--text-muted)]">
-        {p.loadedId ? (
-          <>
-            <Check className="inline w-3 h-3 text-[var(--success)] mr-1" />
-            {p.loadedId}
-          </>
-        ) : !p.device.webgpu ? (
-          <>
-            <AlertTriangle className="inline w-3 h-3 text-[var(--accent)] mr-1" />
-            No WebGPU here: small models run on the CPU (slower).
-          </>
-        ) : (
-          `Model: ${p.chosen?.id || '—'}${p.useGemini ? ' · Gemini on' : ''}`
-        )}
-      </span>
-      {!p.loadedId && p.chosen && (
-        <button type="button" onClick={p.onLoad} className={`${btn} ui-btn-primary shrink-0`} data-testid="ai-load-model">
-          <Download className="w-3 h-3" /> {formatMB(p.chosen.downloadMB)}
-        </button>
       )}
     </div>
   );
@@ -1027,13 +921,11 @@ function ChatRow(p: {
   onApply: (it: ChatItem) => void;
   onUndo: (it: ChatItem) => void;
   onUpload: () => void;
-  onLoadModel: (m: CatalogModel) => void;
   onOpenModels: () => void;
   onUseGuess: (g: SongGuess, i: number) => void;
   onUndoGuess: () => void;
   onRunFindSong?: () => void;
   onAiBackground: () => void;
-  canAiImage: boolean;
 }) {
   const { item } = p;
   const mine = item.role === 'user';
@@ -1050,9 +942,11 @@ function ChatRow(p: {
         } ${item.error ? '!border-[var(--danger)] text-[var(--danger)]' : ''}`}
       >
         {item.role === 'tool' && (
-          <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-            {item.pending ? <Loader2 className="w-3 h-3 animate-spin" /> : item.error ? <AlertTriangle className="w-3 h-3" /> : <Wand2 className="w-3 h-3 text-[var(--accent)]" />}
-            <span className="truncate">{item.text}</span>
+          <div className="flex items-start gap-1.5 text-[11px] text-[var(--text-muted)]">
+            <span className="shrink-0 mt-[1px]">
+              {item.pending ? <Loader2 className="w-3 h-3 animate-spin" /> : item.error ? <AlertTriangle className="w-3 h-3" /> : item.notice ? <Info className="w-3 h-3" /> : <Wand2 className="w-3 h-3 text-[var(--accent)]" />}
+            </span>
+            <span className={item.notice ? 'min-w-0' : 'truncate'}>{item.text}</span>
           </div>
         )}
         {item.role !== 'tool' && (item.text || (item.pending ? <Loader2 className="w-3.5 h-3.5 animate-spin opacity-70" /> : null))}
@@ -1174,11 +1068,9 @@ function CardView(p: Parameters<typeof ChatRow>[0] & { card: Card }) {
             <button type="button" className={`${btn} ui-btn-primary`} onClick={() => void saveOrShareFile(new File([c.blob], `${(c.title || 'thumbnail').replace(/[\\/:*?"<>|]+/g, '')}.jpg`, { type: 'image/jpeg' }))}>
               <Download className="w-3 h-3" /> Download
             </button>
-            {p.canAiImage && (
-              <button type="button" className={`${btn} ui-btn-secondary`} onClick={p.onAiBackground} title="Draws a picture on this device with Janus-Pro-1B (about 1.9 GB the first time)">
-                <ImageIcon className="w-3 h-3" /> AI background (beta)
-              </button>
-            )}
+            <button type="button" className={`${btn} ui-btn-secondary`} onClick={p.onAiBackground} data-testid="ai-thumb-ai-bg" title="Draws a picture with a free cloud AI (Gemini, Pollinations or AI Horde)">
+              <ImageIcon className="w-3 h-3" /> AI background
+            </button>
           </div>
         </div>
       );
@@ -1204,26 +1096,15 @@ function CardView(p: Parameters<typeof ChatRow>[0] & { card: Card }) {
       return (
         <div className="mt-2 space-y-1 text-[11.5px]">
           {c.models.map((m) => (
-            <div key={m.id} className="flex items-center justify-between gap-2">
-              <span className="truncate">{m.id}</span>
-              <span className="text-[var(--text-muted)] shrink-0">{formatMB(m.downloadMB)}</span>
+            <div key={`${m.provider}:${m.kind}:${m.id}`} className="flex items-center justify-between gap-2">
+              <span className="truncate">{m.label}</span>
+              <span className="text-[var(--text-muted)] shrink-0">
+                {PROVIDER_LABEL[m.provider]} · {m.kind}
+              </span>
             </div>
           ))}
           <button type="button" onClick={p.onOpenModels} className={`${btn} ui-btn-ghost !px-0`}>
             Open the full model list
-          </button>
-        </div>
-      );
-    case 'needModel':
-      return (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {c.model && (
-            <button type="button" onClick={() => p.onLoadModel(c.model!)} className={`${btn} ui-btn-primary`} data-testid="ai-need-model-load">
-              <Download className="w-3 h-3" /> Download {formatMB(c.model.downloadMB)} & start
-            </button>
-          )}
-          <button type="button" onClick={p.onOpenModels} className={`${btn} ui-btn-ghost`}>
-            Pick another model
           </button>
         </div>
       );
@@ -1263,143 +1144,172 @@ function LyricsDiffCard({ item: _item, card, onApply, onUndo }: { item: ChatItem
 
 /* ------------------------------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------------------------------ */
+
 function ModelsView(p: {
-  device: DeviceInfo | null;
-  catalog: CatalogModel[];
-  recommended: CatalogModel | null;
-  cached: Record<string, boolean>;
-  storage: { usedMB: number; quotaMB: number } | null;
-  loadedId: string;
-  loading: { id: string; pct: number } | null;
-  chosenId: string;
-  catalogLoading: boolean;
-  catalogError: string;
-  fitOf: (m: CatalogModel) => FitVerdict;
-  onUse: (m: CatalogModel) => void;
-  onDelete: (m: CatalogModel) => void;
-  onAddCustom: (id: string, lib: string) => void;
-  onRemoveCustom: (m: CatalogModel) => void;
-  whisperId: string;
-  customIds: Set<string>;
+  prefs: CloudPrefs;
+  catalog: Catalog;
+  onRefresh: () => void;
+  cooldown: (p: ProviderId, kind: 'text' | 'image') => number;
+  disabled: (p: ProviderId, kind: 'text' | 'image') => boolean;
+  onMode: (mode: CloudPrefs['mode']) => void;
+  onMove: (p: ProviderId, dir: -1 | 1) => void;
+  onUse: (m: CloudModel) => void;
 }) {
   const [query, setQuery] = useState('');
-  const [kind, setKind] = useState<ModelKind | 'all'>('chat');
-  const [fitsOnly, setFitsOnly] = useState(true);
-  const [limit, setLimit] = useState(40);
-  const [customId, setCustomId] = useState('');
-  const [customLib, setCustomLib] = useState('');
-  const d = p.device || { webgpu: false, shaderF16: false, memoryGB: null, mobile: true };
-  const list = useMemo(() => filterCatalog(p.catalog.length ? p.catalog : CURATED_TRANSFORMERS, { query, kind, fitsOnly }, d), [p.catalog, query, kind, fitsOnly, d]);
+  const [kind, setKind] = useState<ModelKind | 'all'>('all');
+  const [hordeLimit, setHordeLimit] = useState(8);
+  const { catalog: c, prefs } = p;
+  const order = normalizeOrder(prefs.order);
+  const match = (m: CloudModel) => (kind === 'all' || m.kind === kind) && (!query.trim() || `${m.id} ${m.label}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const hordeDefault = pickHordeTextModel(c.hordeText)?.id;
+  const inUse = (m: CloudModel): boolean => {
+    if (m.provider === 'gemini') return m.kind === 'text' ? (prefs.geminiModel || c.geminiDefault) === m.id : c.geminiImage[0]?.id === m.id;
+    if (m.provider === 'pollinations') return true;
+    if (m.kind === 'text') return (prefs.hordeTextModel || hordeDefault) === m.id;
+    return prefs.hordeImageModels.includes(m.id);
+  };
+  const groups: Array<{ provider: ProviderId; models: CloudModel[]; error?: string; blurb: string }> = [
+    {
+      provider: 'gemini',
+      models: [...c.geminiText, ...c.geminiImage].filter(match),
+      error: c.geminiError,
+      blurb: 'The app’s own Gemini key, read live from Google. Free tier: per-minute and daily limits; at the limit Auto moves on.',
+    },
+    {
+      provider: 'pollinations',
+      models: [POLLINATIONS_TEXT_MODEL, POLLINATIONS_IMAGE_MODEL].filter(match),
+      blurb: 'No key. Called from this browser, so the limit is yours alone: 1 reply every 45 s per network, about 100 a day.',
+    },
+    {
+      provider: 'horde',
+      // the model(s) in use first, then the live list (busiest first)
+      models: [...c.hordeText, ...c.hordeImage].filter(match).sort((a, b) => Number(inUse(b)) - Number(inUse(a))),
+      error: c.hordeError,
+      blurb: 'No key. Volunteers’ GPUs: free, but anonymous requests wait in a queue (seconds for text, often minutes for pictures).',
+    },
+  ];
+  const sorted = [...groups].sort((a, b) => order.indexOf(a.provider) - order.indexOf(b.provider));
+  const coolLabel = (prov: ProviderId) => {
+    const t = p.cooldown(prov, 'text');
+    if (p.disabled(prov, 'text')) return <Badge className="text-[var(--danger)] border-[color-mix(in_srgb,var(--danger)_40%,transparent)]">unavailable now</Badge>;
+    if (t > 0) return <Badge className="text-[var(--accent)] border-[color-mix(in_srgb,var(--accent)_40%,transparent)]">ready in {formatWait(t)}</Badge>;
+    return <Badge className="text-[var(--success)] border-[color-mix(in_srgb,var(--success)_40%,transparent)]">ready</Badge>;
+  };
   return (
     <div className="p-3 space-y-3" data-testid="ai-models">
-      <div className="text-[11px] text-[var(--text-muted)] flex flex-wrap gap-1.5" data-testid="ai-device-info">
-        <Badge className={d.webgpu ? 'text-[var(--success)] border-[color-mix(in_srgb,var(--success)_40%,transparent)]' : 'text-[var(--danger)] border-[color-mix(in_srgb,var(--danger)_40%,transparent)]'}>{d.webgpu ? 'WebGPU ✓' : 'No WebGPU'}</Badge>
-        {d.webgpu && <Badge>{d.shaderF16 ? 'f16 ✓' : 'no f16 (q4f32 builds)'}</Badge>}
-        <Badge>{d.memoryGB ? `${d.memoryGB}+ GB RAM` : 'RAM unknown'}</Badge>
-        {p.storage && p.storage.usedMB >= 1 && <Badge>{formatMB(p.storage.usedMB)} stored</Badge>}
-      </div>
-      {!d.webgpu && (
-        <p className="text-[11px] leading-snug text-[var(--text-secondary)] rounded-lg border border-[var(--border-subtle)] p-2" data-testid="ai-no-webgpu">
-          This browser has no WebGPU, so the fast WebLLM models can't run here. The small ONNX models still work on the CPU (slower). On Android, use an up-to-date Chrome for WebGPU.
-        </p>
-      )}
-      {p.recommended && (
-        <div className="rounded-xl border border-[color-mix(in_srgb,var(--accent)_30%,var(--border-subtle))] p-2.5 space-y-1" data-testid="ai-recommended">
-          <p className="text-[10px] uppercase tracking-wide text-[var(--accent)]">Recommended for this device</p>
-          <ModelRow m={p.recommended} {...p} />
-        </div>
-      )}
-      <div className="space-y-2">
-        <input className="ui-field w-full !h-9 text-xs" placeholder="Search models (qwen, llama, whisper…)" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search models" />
-        <div className="flex flex-wrap gap-1.5">
-          {(['chat', 'speech', 'image', 'all'] as const).map((k) => (
-            <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`ui-chip h-7 px-2.5 rounded-full border text-[11px] ${kind === k ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}>
-              {k === 'chat' ? 'Chat' : k === 'speech' ? 'Lyrics (Whisper)' : k === 'image' ? 'Images' : 'All'}
+      <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] p-2.5" data-testid="ai-provider-order">
+        <p className="text-xs font-medium text-[var(--text-secondary)]">Which AI answers</p>
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="AI provider mode">
+          {(['auto', ...DEFAULT_ORDER] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={prefs.mode === m}
+              data-testid={`ai-mode-${m}`}
+              onClick={() => p.onMode(m)}
+              className={`ui-chip h-7 px-2.5 rounded-full border text-[11px] ${prefs.mode === m ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}
+            >
+              {m === 'auto' ? 'Auto' : PROVIDER_LABEL[m]}
             </button>
           ))}
         </div>
-        <Switch label="Only models that fit this device" checked={fitsOnly} onChange={setFitsOnly} />
-      </div>
-      {p.catalogLoading && (
-        <p className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
-          <Loader2 className="w-3 h-3 animate-spin" /> Reading the latest WebLLM model list…
-        </p>
-      )}
-      {p.catalogError && <p className="text-[11px] text-[var(--danger)]">{p.catalogError}</p>}
-      <p className="text-[10.5px] text-[var(--text-muted)]">
-        {list.length} models · all free and unlimited, downloaded once to this device. Sizes are approximate.
-      </p>
-      <div className="space-y-1.5" data-testid="ai-model-list">
-        {list.slice(0, limit).map((m) => (
-          <div key={m.id} className="rounded-xl border border-[var(--border-subtle)] p-2">
-            <ModelRow m={m} {...p} />
-          </div>
-        ))}
-        {list.length > limit && (
-          <button type="button" className={`${btn} ui-btn-ghost w-full`} onClick={() => setLimit((l) => l + 60)}>
-            Show more ({list.length - limit})
-          </button>
+        {prefs.mode === 'auto' ? (
+          <>
+            <p className="text-[10.5px] text-[var(--text-muted)]">Auto tries these in order and moves on when one is at its limit or fails.</p>
+            <ol className="space-y-1">
+              {order.map((prov, i) => (
+                <li key={prov} className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className="min-w-0 truncate">
+                    {i + 1}. {PROVIDER_LABEL[prov]}
+                  </span>
+                  <span className="flex items-center gap-1 shrink-0">
+                    {coolLabel(prov)}
+                    <button type="button" aria-label={`Move ${PROVIDER_LABEL[prov]} up`} disabled={i === 0} onClick={() => p.onMove(prov, -1)} className="ui-icon-btn w-8 h-8 inline-flex items-center justify-center disabled:opacity-30">
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button type="button" aria-label={`Move ${PROVIDER_LABEL[prov]} down`} disabled={i === order.length - 1} onClick={() => p.onMove(prov, 1)} className="ui-icon-btn w-8 h-8 inline-flex items-center justify-center disabled:opacity-30">
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </>
+        ) : (
+          <p className="text-[10.5px] text-[var(--text-muted)]">Only {PROVIDER_LABEL[prefs.mode]} answers; when it is at its limit the chat waits for it.</p>
         )}
       </div>
-      <div className="space-y-1.5 pt-3 border-t border-[var(--border-subtle)]">
-        <p className="text-xs font-medium text-[var(--text-secondary)]">Add a model from Hugging Face</p>
-        <input className="ui-field w-full !h-9 text-xs" placeholder="owner/Model-1B-Instruct-q4f16_1-MLC or an ONNX repo" value={customId} onChange={(e) => setCustomId(e.target.value)} aria-label="Hugging Face model id" />
-        <input className="ui-field w-full !h-9 text-xs" placeholder="MLC model library .wasm URL (optional)" value={customLib} onChange={(e) => setCustomLib(e.target.value)} aria-label="Model library URL" />
-        <button
-          type="button"
-          className={`${btn} ui-btn-secondary`}
-          disabled={!customId.trim()}
-          onClick={() => {
-            p.onAddCustom(customId.trim(), customLib.trim());
-            setCustomId('');
-            setCustomLib('');
-          }}
-        >
-          Add model
-        </button>
+
+      <div className="space-y-2">
+        <div className="flex gap-1.5">
+          <input className="ui-field flex-1 min-w-0 !h-9 text-xs" placeholder="Search models (flash, llama, sdxl…)" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search models" />
+          <button type="button" onClick={p.onRefresh} disabled={c.loading} aria-label="Refresh the model lists" className="ui-btn ui-btn-secondary ui-btn-pill !h-9 !w-9 !px-0 shrink-0">
+            {c.loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {(['all', 'text', 'image'] as const).map((k) => (
+            <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`ui-chip h-7 px-2.5 rounded-full border text-[11px] ${kind === k ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'}`}>
+              {k === 'all' ? 'All' : k === 'text' ? 'Chat' : 'Pictures'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-3" data-testid="ai-model-list">
+        {sorted.map((g) => {
+          const list = g.provider === 'horde' ? g.models.slice(0, hordeLimit) : g.models;
+          return (
+            <section key={g.provider} className="space-y-1.5" data-testid={`ai-provider-${g.provider}`}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-[var(--text-secondary)]">{PROVIDER_LABEL[g.provider]}</p>
+                {coolLabel(g.provider)}
+              </div>
+              <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">{g.blurb}</p>
+              {g.error && <p className="text-[10.5px] text-[var(--danger)] break-words">{g.error}</p>}
+              {c.loading && !g.models.length && g.provider !== 'pollinations' && (
+                <p className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+                  <Loader2 className="w-3 h-3 animate-spin" /> Reading the live list…
+                </p>
+              )}
+              {list.map((m) => (
+                <ModelRow key={`${m.provider}:${m.kind}:${m.id}`} m={m} inUse={inUse(m)} onUse={() => p.onUse(m)} canPick={!(m.provider === 'gemini' && m.kind === 'image') && m.provider !== 'pollinations'} />
+              ))}
+              {g.provider === 'horde' && g.models.length > hordeLimit && (
+                <button type="button" className={`${btn} ui-btn-ghost w-full`} onClick={() => setHordeLimit((l) => l + 20)}>
+                  Show more ({g.models.length - hordeLimit})
+                </button>
+              )}
+            </section>
+          );
+        })}
       </div>
     </div>
   );
 }
 
-function ModelRow(p: { m: CatalogModel } & Parameters<typeof ModelsView>[0]) {
-  const { m } = p;
-  const fit = p.fitOf(m);
-  const isLoaded = p.loadedId === m.id || (m.kind === 'speech' && p.whisperId === m.id);
-  const isLoading = p.loading?.id === m.id;
-  const isCached = p.cached[m.id];
-  const usable = fit !== 'unsupported';
+function ModelRow({ m, inUse, onUse, canPick }: { m: CloudModel; inUse: boolean; onUse: () => void; canPick: boolean }) {
   return (
-    <div className="space-y-1" data-testid="ai-model-row">
+    <div className="rounded-xl border border-[var(--border-subtle)] p-2 space-y-1" data-testid="ai-model-row">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[12px] font-medium text-[var(--text-primary)] break-all leading-snug">{m.id.includes('/') ? m.id.split('/')[1] : m.id}</p>
-          <p className="text-[10.5px] text-[var(--text-muted)]">
-            {m.family}
-            {m.paramsB ? ` · ${m.paramsB < 1 ? `${Math.round(m.paramsB * 1000)}M` : `${m.paramsB}B`}` : ''} · {m.quant} · {m.runtime === 'webllm' ? 'WebLLM' : 'ONNX'}
-            {m.note ? ` · ${m.note}` : ''}
-          </p>
+          <p className="text-[12px] font-medium text-[var(--text-primary)] break-all leading-snug">{m.label}</p>
+          <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">{m.limits}</p>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
-          {(isCached || p.customIds.has(m.id)) && (
-            <button type="button" aria-label={`Delete ${m.id}`} title={isCached ? 'Delete the download' : 'Remove from list'} onClick={() => (isCached ? p.onDelete(m) : p.onRemoveCustom(m))} className="ui-icon-btn w-8 h-8 inline-flex items-center justify-center text-[var(--text-muted)]">
-              {isCached ? <Trash2 className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5" />}
-            </button>
-          )}
-          <button type="button" disabled={!usable || isLoading || isLoaded} onClick={() => p.onUse(m)} className={`${btn} ${isLoaded ? 'ui-btn-ghost' : isCached ? 'ui-btn-secondary' : 'ui-btn-primary'}`}>
-            {isLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : isLoaded ? <Check className="w-3 h-3" /> : isCached ? null : <Download className="w-3 h-3" />}
-            {isLoaded ? 'In use' : isCached || m.kind !== 'chat' ? 'Use' : formatMB(m.downloadMB)}
-          </button>
-        </div>
+        <button type="button" onClick={onUse} className={`${btn} ${inUse ? 'ui-btn-ghost' : 'ui-btn-secondary'} shrink-0`} title={canPick ? 'Use this model first' : 'Use this provider first'}>
+          {inUse && <Check className="w-3 h-3" />}
+          {inUse ? 'In use' : 'Use'}
+        </button>
       </div>
       <div className="flex flex-wrap gap-1">
-        <Badge className={FIT_CLASS[fit]}>{FIT_LABEL[fit]}</Badge>
-        <Badge>↓ {formatMB(m.downloadMB)}</Badge>
-        <Badge>RAM {formatMB(m.vramMB)}</Badge>
+        <Badge>{PROVIDER_LABEL[m.provider]}</Badge>
+        <Badge>{m.kind === 'text' ? 'chat' : 'picture'}</Badge>
         <Badge>{m.speed}</Badge>
-        <Badge>{m.quality}</Badge>
-        {m.contextWindow > 0 && <Badge>{Math.round(m.contextWindow / 1024)}k ctx</Badge>}
-        {m.id === IMAGE_MODEL_ID && <Badge>beta</Badge>}
+        {typeof m.workers === 'number' && <Badge>{m.workers} worker{m.workers === 1 ? '' : 's'}</Badge>}
+        {typeof m.etaSec === 'number' && m.etaSec > 0 && <Badge>wait ~{formatWait(m.etaSec)}</Badge>}
+        {m.note && <Badge>{m.note}</Badge>}
       </div>
     </div>
   );
