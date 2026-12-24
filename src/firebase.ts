@@ -34,7 +34,22 @@ import {
 import { ensurePlayableBlob } from './utils/audioMime';
 import { createPresetApi } from './stardb/presetApi';
 
-const app = initializeApp(firebaseConfig);
+/**
+ * On the custom domain (ourstarplaylist.us, which mirrors the AI Studio app through a Cloudflare
+ * Worker that also proxies /__/auth/* to Firebase), sign-in must run on the same domain: browsers
+ * that partition storage (Safari, newer Chrome) otherwise lose the sign-in state on the
+ * firebaseapp.com page ("Unable to process request due to missing initial state").
+ */
+export function authDomainFor(hostname: string, fallback: string): string {
+  const h = (hostname || '').toLowerCase();
+  if (h === 'ourstarplaylist.us' || h.endsWith('.ourstarplaylist.us')) return h;
+  return fallback;
+}
+
+const app = initializeApp({
+  ...firebaseConfig,
+  authDomain: authDomainFor(typeof window !== 'undefined' ? window.location.hostname : '', firebaseConfig.authDomain),
+});
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
