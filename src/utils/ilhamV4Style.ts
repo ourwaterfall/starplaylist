@@ -37,7 +37,14 @@ import type { LyricStyleConfig } from '../types/studio';
  * the gradient is the reference's saturated magenta -> violet. Saves from v1 that still hold the v1
  * defaults move to the new ones; values the user changed are kept.
  */
-export const ILHAM_V4_VERSION = 2;
+/**
+ * v3: the motion re-fitted frame by frame on the reference (15 fps, every row of every phrase measured
+ * against a still render of the same lyrics): the bob is a steady 1.30 Hz (not the beat), a long
+ * Wave Warp (511 px, running at 115°, pushing at -78° to it, 0.78 Hz) gives the rows their lean,
+ * sideways sway and width breathing, and the block turns ±1.3° at 0.50 Hz about its centre. Saves
+ * that still hold the v2 defaults move to the v3 ones; values the user changed are kept.
+ */
+export const ILHAM_V4_VERSION = 3;
 
 export type IlhamV4GradientRow = 'row2' | 'row3' | 'last' | 'all' | 'none';
 export type IlhamV4WaveShape = 'sine' | 'triangle' | 'square' | 'sawtooth';
@@ -110,6 +117,12 @@ export interface IlhamV4Oscillate {
   drift: number;
   /** degrees of sway */
   rotation: number;
+  /** cycles per second of the sway (0 = half the up-and-down rate, the v1/v2 behaviour) */
+  rotationFreq: number;
+  /** degrees: where the sway starts in its cycle */
+  rotationPhase: number;
+  /** % of the block's width the sway turns about (0 = left edge, 50 = centre) */
+  pivot: number;
   /** % the block grows over a phrase */
   grow: number;
 }
@@ -210,22 +223,22 @@ export const ILHAM_V4_DEFAULTS: IlhamV4Settings = {
   whiteSec: 0.18,
   warmSec: 0.3,
   fadeOut: 0.15,
+  // v3: fitted on every row of every reference frame (see ILHAM_V4_VERSION): one long wave that
+  // runs up-left through the block (115°) and pushes mostly sideways-down (-78° to the wave), so the
+  // rows lean, sway and stretch with their own timing (row 2 trails row 1 by ~60°); no random tilt
   wave: {
     enabled: true,
-    phase: 0,
-    // a long wave running diagonally (35°) through the block, so each row bends and tilts on its
-    // own (the reference's rows tilt ±2° independently; row-to-row slope difference ~0.07)
-    phaseSpeed: 200,
-    direction: 35,
-    spacing: 600,
-    // 8 px + a 0.6° per-row tilt: slope spread 0.029 vs the reference's 0.030
-    magnitude: 8,
-    warpAngle: 90,
+    phase: -117,
+    phaseSpeed: 282,
+    direction: 115.5,
+    spacing: 511,
+    magnitude: 10,
+    warpAngle: -78.5,
     damping: 0,
     anchorX: 0,
     anchorY: 50,
     screenSpace: false,
-    rowTilt: 0.6,
+    rowTilt: 0,
     rowTiltSpeed: 0.55,
   },
   sweep: {
@@ -238,17 +251,22 @@ export const ILHAM_V4_DEFAULTS: IlhamV4Settings = {
     direction: 'left',
     color: '#FFFFFF',
   },
+  // v3: the reference bobs ±16.8 px at a steady 1.30 Hz on the clip's clock (not its beats) and turns
+  // ±1.3° at 0.50 Hz about the block's centre; its sideways sway comes from the Wave Warp
   oscillate: {
     enabled: true,
     direction: 90,
-    magnitude: 16,
-    frequency: 1.5,
-    beatSync: true,
-    phase: 0,
+    magnitude: 16.8,
+    frequency: 1.3,
+    beatSync: false,
+    phase: 45,
     shape: 'sine',
-    drift: 10,
-    rotation: 0.6,
-    grow: 8,
+    drift: 0,
+    rotation: 1.3,
+    rotationFreq: 0.5,
+    rotationPhase: 68,
+    pivot: 50,
+    grow: 4,
   },
   fractal: { enabled: true, target: 'text', preset: 'setting1', ...ILHAM_V4_FRACTAL_PRESETS.setting1.values },
   flower: true,
@@ -312,6 +330,10 @@ export const ILHAM_V4_SWEEP_SPEC = {
 
 /** The v1 defaults a v1 save may still carry (moved to the v2 defaults on load). */
 const V1_WAVE = { phaseSpeed: 160, direction: 0, spacing: 230, magnitude: 4 } as const;
+/** The v2 defaults a v1 / v2 save may still carry (moved to the v3 defaults on load). */
+const V2_WAVE = { phase: 0, phaseSpeed: 200, direction: 35, spacing: 600, magnitude: 8, warpAngle: 90, rowTilt: 0.6 } as const;
+const V2_OSC = { magnitude: 16, frequency: 1.5, beatSync: true, phase: 0, drift: 10, rotation: 0.6, grow: 8 } as const;
+const V2_TOP = { size: 91, textX: 12.6, textY: 49.5 } as const;
 const V1_COLOURS = { gradTop: '#F638FF', gradBottom: '#8F14FF', accent: '#C21BFF' } as const;
 
 export const ILHAM_V4_OSC_SPEC = {
@@ -321,6 +343,9 @@ export const ILHAM_V4_OSC_SPEC = {
   phase: [-360, 360],
   drift: [0, 80],
   rotation: [0, 15],
+  rotationFreq: [0, 4],
+  rotationPhase: [-360, 360],
+  pivot: [0, 100],
   grow: [0, 40],
 } as const;
 
@@ -392,22 +417,35 @@ export function ilhamV4Settings(style: Pick<LyricStyleConfig, 'ilhamV4'> | null 
 }
 
 /**
- * v1 -> v2: a save written before v2 that still holds a v1 default gets the v2 default instead
- * (2nd-row gradient -> last row, the short 230 px wave -> the measured long diagonal wave, the v1
- * colours -> the measured ones). Values the user changed stay as they are.
+ * Old saves -> now. A value still equal to an older version's default moves to today's default;
+ * values the user changed stay as they are.
+ *  - v1 -> v2: 2nd-row gradient -> last row, the short 230 px wave -> the long wave, the v1 colours
+ *    -> the measured ones, size 100 -> the measured size.
+ *  - v2 -> v3: the re-fitted motion (wave angles / spacing / speed, the 1.30 Hz bob, the 0.50 Hz
+ *    sway about the centre, no random row tilt, no side drift) and the re-measured placement.
  */
 export function migrateIlhamV4(r: Partial<IlhamV4Settings> & Record<string, unknown>): Partial<IlhamV4Settings> & Record<string, unknown> {
   const v = typeof r.v === 'number' ? r.v : 1;
   if (v >= ILHAM_V4_VERSION || Object.keys(r).length === 0) return r;
+  const D = ILHAM_V4_DEFAULTS as unknown as Record<string, unknown>;
   const out: Partial<IlhamV4Settings> & Record<string, unknown> = { ...r };
-  if (r.gradientRow === undefined || r.gradientRow === 'row2') out.gradientRow = 'last';
-  if (r.wave && typeof r.wave === 'object') {
-    const w = { ...(r.wave as unknown as Record<string, unknown>) };
-    for (const [k, old] of Object.entries(V1_WAVE)) if (w[k] === old) w[k] = (ILHAM_V4_DEFAULTS.wave as unknown as Record<string, unknown>)[k];
-    out.wave = w as unknown as IlhamV4Wave;
+  const moveGroup = (key: 'wave' | 'oscillate', olds: Array<Record<string, unknown>>) => {
+    const raw = out[key];
+    if (!raw || typeof raw !== 'object') return;
+    const g = { ...(raw as Record<string, unknown>) };
+    const d = D[key] as Record<string, unknown>;
+    for (const old of olds) for (const [k, o] of Object.entries(old)) if (g[k] === o) g[k] = d[k];
+    out[key] = g as never;
+  };
+  if (v < 2) {
+    if (r.gradientRow === undefined || r.gradientRow === 'row2') out.gradientRow = 'last';
+    if (r.size === 100) out.size = ILHAM_V4_DEFAULTS.size;
+    for (const [k, old] of Object.entries(V1_COLOURS)) if (typeof r[k] === 'string' && (r[k] as string).toUpperCase() === old) out[k] = D[k];
   }
-  if (r.size === 100) out.size = ILHAM_V4_DEFAULTS.size;
-  for (const [k, old] of Object.entries(V1_COLOURS)) if (typeof r[k] === 'string' && (r[k] as string).toUpperCase() === old) out[k] = (ILHAM_V4_DEFAULTS as unknown as Record<string, unknown>)[k];
+  // v1 and v2 defaults both move to today's (a v1 save never had v2 values it did not choose)
+  moveGroup('wave', v < 2 ? [V1_WAVE, V2_WAVE] : [V2_WAVE]);
+  moveGroup('oscillate', [V2_OSC]);
+  for (const [k, old] of Object.entries(V2_TOP)) if (out[k] === old) out[k] = D[k];
   return out;
 }
 
@@ -633,7 +671,7 @@ export interface IlhamV4BlockPose {
  * The text block's oscillation at time `t` (`phraseAge` s into the phrase). `unit` = frame height
  * / 720, so the reference's pixel values hold at any size.
  */
-export function ilhamV4BlockPose(s: IlhamV4Oscillate, t: number, phraseAge: number, unit: number, beats?: readonly number[] | null): IlhamV4BlockPose {
+export function ilhamV4BlockPose(s: IlhamV4Oscillate, t: number, phraseAge: number, unit: number, beats?: readonly number[] | null, blockW = 0): IlhamV4BlockPose {
   const grow = 1 + (s.grow / 100) * easeOut(Math.max(0, phraseAge) / 1.6) - (s.grow / 100) * 0.5;
   if (!s.enabled) return { dx: 0, dy: 0, rot: 0, scale: grow };
   const bp = s.beatSync ? beatPosition(t, beats) : null;
@@ -645,9 +683,18 @@ export function ilhamV4BlockPose(s: IlhamV4Oscillate, t: number, phraseAge: numb
   const mag = s.magnitude * unit;
   const drift = s.drift * unit;
   // main axis along `direction` (90 = down), drift across it
-  const dx = Math.cos(a) * mag * main + Math.cos(a - Math.PI / 2) * drift * side;
-  const dy = Math.sin(a) * mag * main + Math.sin(a - Math.PI / 2) * drift * side;
-  const rot = ((s.rotation * Math.PI) / 180) * Math.sin(2 * Math.PI * (cyc * 0.5 + ph));
+  let dx = Math.cos(a) * mag * main + Math.cos(a - Math.PI / 2) * drift * side;
+  let dy = Math.sin(a) * mag * main + Math.sin(a - Math.PI / 2) * drift * side;
+  // sway: its own rate (v3) or half the bob rate (rotationFreq 0, the v1 / v2 behaviour)
+  const rc = s.rotationFreq > 0 ? t * s.rotationFreq + (s.rotationPhase ?? 0) / 360 : cyc * 0.5 + ph + (s.rotationPhase ?? 0) / 360;
+  const rot = ((s.rotation * Math.PI) / 180) * Math.sin(2 * Math.PI * rc);
+  // the block turns about `pivot` % of its width (the layer itself turns about its left edge, so
+  // shift it by the difference): rotation about c = rotation about the edge + (c - R c)
+  const cx = ((s.pivot ?? 0) / 100) * blockW * grow;
+  if (cx !== 0 && rot !== 0) {
+    dx += cx * (1 - Math.cos(rot));
+    dy -= cx * Math.sin(rot);
+  }
   return { dx, dy, rot, scale: grow };
 }
 

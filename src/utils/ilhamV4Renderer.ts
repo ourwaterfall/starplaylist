@@ -624,7 +624,7 @@ export function renderIlhamV4Frame(o: IlhamV4FrameInput): void {
       const family = fontFamily(o.style);
       const L = layout(target, toks, s, W, H, family);
       const age = t - ph.line.start;
-      const pose = ilhamV4BlockPose(s.oscillate, t, age, unit, o.beats);
+      const pose = ilhamV4BlockPose(s.oscillate, t, age, unit, o.beats, L.blockW);
       const exitK = s.fadeOut > 0 ? smooth((t - ph.line.end) / s.fadeOut) : 0;
       const left = (s.textX / 100) * W;
       const midY = (L.blockTop + L.blockBottom) / 2;
