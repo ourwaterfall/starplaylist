@@ -172,3 +172,23 @@ test('progress: percent, speed factor and ETA', () => {
   assert.equal(exportProgress(0, 1800, 30, 0).etaSec, null);
   assert.equal(exportProgress(1800, 1800, 30, 20).pct, 100);
 });
+
+test('scaledDims: long edge capped, even sizes, small sizes untouched', async () => {
+  const { scaledDims } = await import('./exportPlan');
+  assert.deepEqual(scaledDims(1080, 1920, 1280), { width: 720, height: 1280 });
+  assert.deepEqual(scaledDims(1920, 1080, 854), { width: 854, height: 480 });
+  assert.deepEqual(scaledDims(720, 1280, 1280), { width: 720, height: 1280 });
+  const d = scaledDims(1081, 1921, 1280);
+  assert.equal(d.width % 2, 0);
+  assert.equal(d.height % 2, 0);
+});
+
+test('smallerExportSizes: 720p then 480p, only when smaller than the full size', async () => {
+  const { smallerExportSizes } = await import('./exportPlan');
+  assert.deepEqual(smallerExportSizes(1080, 1920), [
+    { width: 720, height: 1280 },
+    { width: 480, height: 854 },
+  ]);
+  assert.deepEqual(smallerExportSizes(720, 1280), [{ width: 480, height: 854 }]);
+  assert.deepEqual(smallerExportSizes(480, 854), []);
+});

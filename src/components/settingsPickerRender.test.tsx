@@ -40,9 +40,10 @@ test('Style tab: "Show all settings" is on the first time and every setting show
   const html = withStorage({}, render);
   assert.match(html, /role="switch" aria-checked="true" aria-label="Show all settings"/);
   assert.match(html, />Choose settings</);
-  for (const l of ['Line size', 'Word spacing', 'Glow', 'Strobe', 'ourplaylist v2 palette', 'Fill style']) assert.ok(has(html, l), l);
+  for (const l of ['Line size', 'Word spacing', 'Glow', 'Strobe', 'ourplaylist v2 palette']) assert.ok(has(html, l), l);
+  assert.ok(!has(html, 'Fill style'), 'Fill style was retired in v13 (no longer shown)');
   assert.ok(!html.includes('data-pick-body'), 'no filtering');
-  assert.equal(shownSections(html).length, 9);
+  assert.equal(shownSections(html).length, 12); // the panel has grown to 12 sections (Script overlay, Word fill-in, Watermark, ...)
 });
 
 test('Style tab: off, only the picked settings show (and the switch they sit under)', () => {
