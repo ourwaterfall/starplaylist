@@ -579,8 +579,8 @@ export function rainCircleRadius(seg: RainSeg, t: number, s: Pick<RainLyricsV1Se
   const target = r0 + g * (n - 1);
   const from = n === 1 ? r0 * 0.35 : r0 + g * (n - 2);
   const e = easeOut3((t - landed) / Math.max(0.01, s.circleGlideSec));
-  // and a slow swell while the word holds (+6 % H a second)
-  return from + (target - from) * e + 0.06 * Math.max(0, t - landed);
+  // and a slow, steady swell over the whole line (+6 % H a second)
+  return from + (target - from) * e + 0.06 * Math.max(0, t - seg.start);
 }
 
 /** Invert bar for word k of a segment: height (fraction of H) and tilt (degrees). */
@@ -642,10 +642,21 @@ export function rainLayoutCluster(texts: string[], W: number, H: number, s: Pick
       rowStart = (hash3(s.seed, key * 13 + row, 73) - 0.3) * big * 1.4;
       nx = rowStart;
     }
-    const y = row * big * 0.98;
-    words.push({ x: nx + w / 2, y, px, w, big: !small });
+    words.push({ x: nx + w / 2, y: row, px, w, big: !small });
     x = nx + w;
   });
+  // rows stacked tight but never touching: each baseline sits under the row above by that row's
+  // descent plus this row's ascent (reference "that's the" / "best part": ~0.9 of a big word apart)
+  const rows = Math.max(0, ...words.map((w) => w.y)) + 1;
+  const asc = new Array<number>(rows).fill(0);
+  const desc = new Array<number>(rows).fill(0);
+  for (const w of words) {
+    asc[w.y] = Math.max(asc[w.y], w.px * 0.72);
+    desc[w.y] = Math.max(desc[w.y], w.px * 0.2);
+  }
+  const base = new Array<number>(rows).fill(0);
+  for (let r = 1; r < rows; r++) base[r] = base[r - 1] + desc[r - 1] + asc[r] + 0.03 * big;
+  for (const w of words) w.y = base[w.y];
   return { words };
 }
 

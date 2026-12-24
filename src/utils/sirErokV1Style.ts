@@ -10,8 +10,8 @@
  *    building word by word, centred. Each new word re-fits the line inside a box: cap height at most
  *    ~0.24 H for one short word ("I'M", "SO"), otherwise the width set to ~0.72-0.75 W ("I KNEW YOU
  *    WERE" 0.74 W). It never leaves the box: lines too long for a readable size are squeezed (condensed)
- *    instead. While a word holds, the line zooms in, slow at first then faster (+1 % in 0.33 s, +6 % in
- *    0.73 s, +13 % by ~1 s), never wider than 0.92 W.
+ *    instead. While a word holds, the line zooms in, slow at first then faster, reaching ~+13 % by the
+ *    next word ((dt / hold)^2.2), never wider than 0.92 W.
  *  - BACKGROUND TEXT: the same line ~1.95x bigger behind it, 19-21 % of the text colour (grey 47 on
  *    black, ~192 on the white centre), soft, running off both edges and repeated, zooming with the line.
  *  - RED STRETCH: on some lines the last word lands in red (#F41A0A on black, #FD5E51 on white) as a
@@ -163,9 +163,9 @@ export interface SirErokV1Settings {
   refitSec: number;
 
   zoomOn: boolean;
-  /** How much a held line zooms in, % (reference ~14). */
+  /** How much a held line zooms in by the next word, % (reference ~13). */
   zoomAmount: number;
-  /** Time scale of the zoom, s (reference ~0.45: slow start, then faster). */
+  /** Shortest zoom time, s: a word held less than this zooms as if held this long (reference ~0.25). */
   zoomSec: number;
   /** Widest the zoom may take the line, % W (reference 92). */
   maxWidth: number;
@@ -252,8 +252,8 @@ export const SIR_EROK_V1_DEFAULTS: SirErokV1Settings = {
   textY: 50,
   refitSec: 0,
   zoomOn: true,
-  zoomAmount: 14,
-  zoomSec: 0.45,
+  zoomAmount: 13,
+  zoomSec: 0.25,
   maxWidth: 92,
   bgTextOn: true,
   bgScale: 195,
@@ -301,7 +301,7 @@ export const SIR_EROK_V1_SPEC = {
   textY: { min: 25, max: 75, step: 1 },
   refitSec: { min: 0, max: 0.4, step: 0.01 },
   zoomAmount: { min: 0, max: 40, step: 1 },
-  zoomSec: { min: 0.1, max: 2, step: 0.05 },
+  zoomSec: { min: 0.05, max: 2, step: 0.05 },
   maxWidth: { min: 60, max: 98, step: 1 },
   bgScale: { min: 110, max: 400, step: 5 },
   bgOpacity: { min: 3, max: 100, step: 1 },
@@ -613,13 +613,23 @@ export function sirLightAt(seg: SirSeg | null, s: Pick<SirErokV1Settings, 'flipB
 // ---- motion ------------------------------------------------------------------------------------------------
 
 /**
- * The held-line zoom: 1 at the word's landing, then slow-then-faster growth toward 1 + amount
- * (measured +1 % at 0.33 s, +6 % at 0.73 s, +13 % at ~1.1 s: a smooth ease-in that settles).
+ * The held-line zoom: 1 when a word lands, growing as (dt / hold)^2.2 to 1 + amount by the time the
+ * next word lands (or the line ends), so it starts slow and speeds up, short words zoom quickly and
+ * long holds slowly. Measured: "OF ANYTHING" (1.13 s hold) +1 % at 0.33 s, +5.5 % at 0.7 s, +13 % at the
+ * end; "I KNEW" (0.27 s) +8 %; "CAREFULLY" (0.77 s) +10.6 %. `minSec` keeps very short words calm.
  */
-export function sirZoom(dt: number, amountPct: number, sec: number): number {
+export function sirZoom(dt: number, hold: number, amountPct: number, minSec: number): number {
   if (dt <= 0 || amountPct <= 0) return 1;
-  const u = dt / Math.max(0.05, sec);
-  return 1 + (amountPct / 100) * (1 - Math.exp(-(u * u) / 2.2));
+  const u = Math.min(1.15, dt / Math.max(0.05, hold, minSec));
+  return 1 + (amountPct / 100) * Math.pow(u, 2.2);
+}
+
+/** How long the newest shown word holds: to the next word, or to the end of the line. */
+export function sirHoldOf(seg: SirSeg, n: number): number {
+  if (n <= 0) return 0;
+  const w = seg.words[n - 1];
+  const next = seg.words[n];
+  return Math.max(0.05, (next ? next.start : seg.until) - w.start);
 }
 
 /** Red word height (fraction of H) at u in 0..1 of its time on screen: accelerating growth (u^1.6). */

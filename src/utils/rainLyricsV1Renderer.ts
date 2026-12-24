@@ -339,7 +339,8 @@ function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
   c.globalAlpha = alpha;
   for (let i = 0; i < n; i++) {
     const p = cl.c.words[i];
-    const sp = textSprite({ text: texts[i], family: face.family, weight: face.weight, px: p.px * Math.max(1, zoom), color: ink, tracking: -0.01 });
+    // one sprite per word; the exit zoom scales it up (fast motion, no new sprites per frame)
+    const sp = textSprite({ text: texts[i], family: face.family, weight: face.weight, px: p.px * 1.6, color: ink, tracking: -0.01 });
     if (!sp) continue;
     const cx = org.x + p.x;
     const cy = org.y + p.y - sp.cap * (p.px / sp.px) * 0.5;
@@ -381,7 +382,9 @@ function drawBig(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainL
     const f0 = seg.until - Math.min(s.fadeSec, Math.max(0, (seg.until - landed) * 0.6));
     if (t > f0) alpha = Math.max(0, 1 - (t - f0) / Math.max(0.01, seg.until - f0));
   }
-  const sp = textSprite({ text: word, family: face.family, weight: face.weight, px: fit.px * Math.max(1, k), color: ink });
+  // one sprite per word at its largest size (the scale-down start), scaled every frame
+  const top = i === 0 && seg.scaleDown ? Math.max(1, s.scaleDownFrom / 100) : 1;
+  const sp = textSprite({ text: word, family: face.family, weight: face.weight, px: fit.px * top, color: ink });
   if (!sp) return;
   c.save();
   c.globalAlpha = alpha;

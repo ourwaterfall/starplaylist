@@ -44,7 +44,10 @@ export interface SpriteSpec {
 }
 
 const MAX = 160;
+/** Pixel budget of all cached sprites (~10 M px, ~40 MB): big words are big, phones are small. */
+const MAX_PX = 10_000_000;
 const cache = new Map<string, TextSprite | null>();
+let cachedPx = 0;
 const BUCKET = 1.08;
 
 /** The px bucket at or above `px` (8 % steps from 4 px), capped so a sprite stays small. */
@@ -158,8 +161,11 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
   // only keep sprites drawn with the real face (a fallback face is redrawn once the font loads)
   if (canvasFontReady(font)) {
     cache.set(key, sp);
-    while (cache.size > MAX) {
+    cachedPx += w * h;
+    while (cache.size > 1 && (cache.size > MAX || cachedPx > MAX_PX)) {
       const first = cache.keys().next().value as string;
+      const old = cache.get(first);
+      if (old) cachedPx -= old.w * old.h;
       cache.delete(first);
     }
   }
@@ -169,6 +175,7 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
 /** Clears every sprite (tests). */
 export function clearTextSprites(): void {
   cache.clear();
+  cachedPx = 0;
   metric.clear();
 }
 

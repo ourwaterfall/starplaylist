@@ -17,6 +17,8 @@ import { PRIMO_DEFAULTS } from '../utils/primoStyle';
 import { RIRI3_DEFAULTS } from '../utils/riri3Style';
 import { VIBEY_V1_DEFAULTS } from '../utils/vibeyV1Style';
 import { RINCVZ_V1_DEFAULTS } from '../utils/rincvzV1Style';
+import { SIR_EROK_V1_DEFAULTS } from '../utils/sirErokV1Style';
+import { RAIN_LYRICS_V1_DEFAULTS } from '../utils/rainLyricsV1Style';
 import { RIRI_DEFAULTS } from '../utils/ririStyle';
 import { THUNDER1_DEFAULTS } from '../utils/thunder1Style';
 import { THUNDER2_DEFAULTS } from '../utils/thunder2Style';
@@ -45,6 +47,8 @@ const DEFAULTS: Record<string, object> = {
   riri3: RIRI3_DEFAULTS,
   vibeyV1: VIBEY_V1_DEFAULTS,
   rincvzV1: RINCVZ_V1_DEFAULTS,
+  sirErokV1: SIR_EROK_V1_DEFAULTS,
+  rainLyricsV1: RAIN_LYRICS_V1_DEFAULTS,
   ilhamV4: ILHAM_V4_DEFAULTS,
   riri: RIRI_DEFAULTS,
   thunder1: THUNDER1_DEFAULTS,
@@ -103,7 +107,7 @@ test('the Effects quick-switch card is gone and every style panel is built from 
   const insp = read('src/components/LyricsInspector.tsx');
   assert.ok(!insp.includes('StyleEffectsCard'), 'the simplified Effects card is back in the Style tab');
   assert.ok(/<SettingsHost[\s>]/.test(insp), 'Style tab is not organised in sections');
-  for (const f of ['Kenn', 'Natlus', 'Evx', 'Ourplaylist', 'Ourplaylist2', 'Primo', 'Riri3', 'Thunder1', 'Thunder2', 'VibeyV1', 'RincvzV1']) {
+  for (const f of ['Kenn', 'Natlus', 'Evx', 'Ourplaylist', 'Ourplaylist2', 'Primo', 'Riri3', 'Thunder1', 'Thunder2', 'VibeyV1', 'RincvzV1', 'SirErokV1', 'RainLyricsV1']) {
     const src = read(`src/components/${f}Panel.tsx`);
     assert.ok(src.includes('<PSection'), `${f}Panel has no sections`);
     assert.ok(!src.includes('className={panelBox}'), `${f}Panel still has an unsectioned box`);
@@ -121,6 +125,8 @@ const INTERFACES: Record<string, [string, string]> = {
   riri3: ['src/utils/riri3Style.ts', 'Riri3Settings'],
   vibeyV1: ['src/utils/vibeyV1Style.ts', 'VibeyV1Settings'],
   rincvzV1: ['src/utils/rincvzV1Style.ts', 'RincvzV1Settings'],
+  sirErokV1: ['src/utils/sirErokV1Style.ts', 'SirErokV1Settings'],
+  rainLyricsV1: ['src/utils/rainLyricsV1Style.ts', 'RainLyricsV1Settings'],
   ilhamV4: ['src/utils/ilhamV4Style.ts', 'IlhamV4Settings'],
   riri: ['src/types/studio.ts', 'RiriSettings'],
   thunder1: ['src/utils/thunder1Style.ts', 'Thunder1Settings'],

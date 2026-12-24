@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'rincvz' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'rincvz' | 'sirerok' | 'rainlyrics' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
 
 /**
  * WATERMARK CREATORS: the handle each family's styles draw when the watermark text box is left
@@ -27,6 +27,9 @@ export const FAMILY_CREATORS: Record<StyleFamilyId, string> = {
   kenn: '@Ken lyrics',
   vibey: '@vibey',
   rincvz: '@rincvz',
+  // the reference clips' own credits (sir.erok draws it without the '@' by default)
+  sirerok: '@sir.erok',
+  rainlyrics: '@rainnlyricsss',
   natlusmd: '@natlusmd',
   evxlyrics: '@evxlyrics',
   thunderclouds: '@thunderclouds',
@@ -142,6 +145,38 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Navy and pale blue-grey cut on every syllable: a small bold line typing in ("No~", "Nobo~", "Nobody"), the sung word huge and see-through behind it, giant ultra-condensed words one at a time, outlined giant words filling in part by part, with distressed letters and hair scratches.',
         tags: ['big words', 'two colour', 'syllables', 'outline', 'typing', 'grunge'],
+      },
+    ],
+  },
+  {
+    id: 'sirerok',
+    name: 'sir.erok',
+    creator: FAMILY_CREATORS.sirerok,
+    tagline: 'Serif word type that always fits its box, a giant faint line behind and red stretching words',
+    exampleId: 'poster',
+    styles: [
+      {
+        id: 'sir-erok-v1',
+        version: 'v1',
+        description:
+          'Black and vignetted white swapping per line: a serif line builds word by word, re-fitting its box on every word and zooming in slowly, the same line huge and 20 % see-through behind it; the last word of some lines stretches tall in red with a glow, plus red lines, stretching and tilted lines, hair cracks and slices.',
+        tags: ['serif', 'word type', 'fit to box', 'red', 'stretch', 'black and white'],
+      },
+    ],
+  },
+  {
+    id: 'rainlyrics',
+    name: 'rain lyrics',
+    creator: FAMILY_CREATORS.rainlyrics,
+    tagline: 'Random big and small words, giant popping words, a growing inverting circle and invert bars',
+    exampleId: 'neon',
+    styles: [
+      {
+        id: 'rain-lyrics-v1',
+        version: 'v1',
+        description:
+          'A soft grey cloud and black swapping on every word: big and small Arial Narrow words gathering in random clusters and gliding away, giant Bebas Neue words with torn edges that pop in or scale down, a circle growing word by word with the colours inverting, wide invert bars, and a paw print.',
+        tags: ['random words', 'big words', 'circle', 'invert', 'pop', 'black and white'],
       },
     ],
   },

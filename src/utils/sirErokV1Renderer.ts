@@ -26,6 +26,7 @@ import {
   sirErokV1Settings,
   sirFitLine,
   sirFontFamily,
+  sirHoldOf,
   sirLightAt,
   sirMaxZoom,
   sirRedHeight,
@@ -311,7 +312,7 @@ function drawSegment(c: Ctx, seg: SirSeg, t: number, W: number, H: number, unit:
     fit = { ...fit, px: pf.px + (fit.px - pf.px) * e, sx: pf.sx + (fit.sx - pf.sx) * e };
   }
   const sy = seg.effect === 'stretch' ? sirStretch((t - seg.start) / Math.max(0.2, seg.until - seg.start), s.stretchTo) : 1;
-  let z = s.zoomOn && seg.effect !== 'stretch' ? sirZoom(t - landed, s.zoomAmount, s.zoomSec) : 1;
+  let z = s.zoomOn && seg.effect !== 'stretch' ? sirZoom(t - landed, sirHoldOf(seg, n), s.zoomAmount, s.zoomSec) : 1;
   const zMax = sirMaxZoom(adv1 * fit.px * fit.sx, fit.cap * sy * 1.25, deg, (s.maxWidth / 100) * W, 0.86 * H);
   z = Math.min(z, Math.max(zMax, 0.05));
   const px = fit.px * z;
@@ -325,7 +326,9 @@ function drawSegment(c: Ctx, seg: SirSeg, t: number, W: number, H: number, unit:
   // ---- background text: the line ~2x, faint, repeated across ----
   if (s.bgTextOn && !lingering) {
     const bpx = px * (s.bgScale / 100);
-    const sp = textSprite({ text, family: fam, weight: wt, px: s.bgSoft ? bpx * 0.45 : bpx, color: isRedLine ? k.accentInk : k.ink, tracking: tr });
+    // one sprite per line (sized for the end of the zoom), scaled every frame
+    const bTop = fit.px * (1 + s.zoomAmount / 100) * (s.bgScale / 100);
+    const sp = textSprite({ text, family: fam, weight: wt, px: s.bgSoft ? bTop * 0.45 : bTop, color: isRedLine ? k.accentInk : k.ink, tracking: tr });
     if (sp) {
       c.globalAlpha = s.bgOpacity / 100;
       const bw = adv1 * bpx * fit.sx;
