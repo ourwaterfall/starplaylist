@@ -436,3 +436,74 @@ export function renderEvxFrame(i: EvxFrameInput): void {
   drawVignette(ctx, W, H, s.vignette);
   ctx.restore();
 }
+
+// ---- one line in the evxlyrics look, on another style's frame ---------------------------------------
+
+export interface EvxLineInput {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  timeSec: number;
+  /** The line's words with their timing (every word that has started stays on screen). */
+  words: ReadonlyArray<{ text: string; start: number; end?: number }>;
+  /** When the line comes on / goes off (it is drawn for start <= t < end). */
+  start: number;
+  end: number;
+  /** Seeds the random sizes / placement / camera / tilt side, like evxlyrics' line index. */
+  line: number;
+  style: LyricStyleConfig;
+  /** Text colour (the host style's paint). */
+  color: string;
+  /** Overrides of evxlyrics' own settings (the host style's look; defaults are evxlyrics v1's). */
+  settings?: Partial<EvxSettings>;
+}
+
+/**
+ * Draws one lyric line EXACTLY as evxlyrics v1 lays out and moves a phrase - Arial Narrow (Liberation
+ * Sans Narrow fallback, the same stack), random word sizes and random packed placement, the camera
+ * glide from word to word, the push-in and the 3D tilt - onto any style's frame in `color`, with no
+ * background, echoes, vignette or watermark. Every word stays once it has appeared (nothing hides
+ * after it is typed); the line fades out only at `end`. For other styles' "evxlyrics" effect (vibey v1).
+ * Returns false when nothing was drawn.
+ */
+export function drawEvxLine(i: EvxLineInput): boolean {
+  const { ctx, width: W, height: H, style } = i;
+  const t = i.timeSec;
+  if (!(t >= i.start) || !(t < i.end) || !i.words.length) return false;
+  const s = { ...evxSettings(style), ...(i.settings ?? {}) } as EvxSettings;
+  const prevW = WEIGHT;
+  const prevT = TRACK_EM;
+  WEIGHT = s.bold ? 700 : 400;
+  TRACK_EM = s.bold ? -0.025 : -0.01;
+  try {
+    const words = i.words.map((w, k) => {
+      const next = i.words[k + 1];
+      const end = Number.isFinite(w.end) ? (w.end as number) : next ? next.start : i.end;
+      return { text: w.text, start: w.start, end, holdEnd: i.end };
+    });
+    const p: NatPhrase = { kind: 'words', line: i.line, words, start: i.start, end: i.end };
+    const u = evxUnit(W, H);
+    const layer = scratchCanvas('evx-line-layer', W, H);
+    const c: ScratchCtx = layer ? layer.ctx : (ctx as unknown as ScratchCtx);
+    if (layer) {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalAlpha = 1;
+      c.filter = 'none';
+      c.clearRect(0, 0, W, H);
+    }
+    // its own layout slot (negative index), so it never shares a cached layout with evxlyrics' phrases
+    const lay = getLayout(-1 - Math.abs(i.line), p, c, W, H, u, s, style);
+    drawCluster(c, W, H, lay, p, t, s, style, i.color, phraseAlpha(p, t, 0));
+    if (layer) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.drawImage(layer.canvas as CanvasImageSource, 0, 0);
+      ctx.restore();
+    }
+    return true;
+  } finally {
+    WEIGHT = prevW;
+    TRACK_EM = prevT;
+  }
+}
