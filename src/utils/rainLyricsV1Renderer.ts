@@ -1,33 +1,37 @@
 /**
- * rain lyrics v1 renderer: a drifting grey cloud and black swapping on every word; random-word
- * clusters (Arial Narrow, big and small, gliding, zooming or smearing away), giant Bebas words with torn
- * slices that pop in or scale down, a growing circle that inverts on every word, invert bars, a paw
- * print and the handle in the gaps. Rules, timings and measurements live in rainLyricsV1Style.ts (pure,
- * tested).
+ * rain lyrics v1 renderer: a grey cloud (morphing under Fractal Warp) and black swapping on every word;
+ * random-word clusters (Arial Narrow, big and small, each word sliding into place, the cluster pushed
+ * along as words land, zooming or sliding away), giant Bebas words that stretch in or scale down and keep
+ * growing while they hold, a circle growing at an even speed that inverts on every word, invert bars
+ * gliding between heights, a paw print and the handle in the gaps. Rules, timings and measurements live
+ * in rainLyricsV1Style.ts (pure, tested).
  *
  * Everything is a function of the lyric clock, so the preview and the export draw the same frame for
- * the same time, and every motion is continuous in it (no stepped ticks): torn slices, the torn circle
- * edge and the smear move on smooth noise, glides and growth are summed eased steps, fades are
- * smoothstep. Words are cached sprites (textSpriteCache.ts); the cloud is upscaled ONCE into a tile at
- * the frame's own resolution and copied 1:1 at whole-pixel offsets every frame (the old per-frame
- * 'high'-quality 20x upscale cost ~70 ms a frame at 1080p and made the light words stutter). Per frame:
- * drawImage / fillRect / one arc, no text layout, no filters, no getImageData.
+ * the same time, and every motion is continuous in it (no stepped ticks, no still frames while a word
+ * holds). v2 (2026-12-24): the glitches are gone (torn slices, torn circle edge, smear exit); the
+ * cloud morphs continuously under Fractal Warp (v1's whole-pixel drift of 23 px/s moved it once every
+ * 2-3 frames at 60 fps: duplicate frames in exports). Words are cached sprites (textSpriteCache.ts); the
+ * cloud is upscaled ONCE into a tile and copied every frame. Fractal Warp is the app's (kenn v1) field:
+ * on the cloud only (default) it is computed on the CPU on a 256 px wide copy (the cloud is soft, so
+ * nothing is lost; no GPU readback: ~1-2 ms), on the whole video it is kenn's WebGL renderWarpedFullFrame.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { newCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import { withResolvedWatermark } from './watermarkCreator';
 import { capOf, hash3, measureAdvance, textSprite, type TextSprite } from './textSpriteCache';
+import { computeFractalWarpDisplacement, renderWarpedFullFrame, type FractalWarpFieldContext, type FractalWarpParams } from './fractalWarp';
+import { scratchCanvas } from './scratchCanvas';
 import {
   planRain,
-  rainBar,
+  rainBarAt,
   rainBigFace,
+  rainBigScale,
   rainBigFit,
   rainCircleRadius,
   rainClusterFit,
   rainClusterOrigin,
   rainColors,
-  rainEntryScale,
   rainLayoutCluster,
   rainLightAt,
   rainLyricsV1Settings,
@@ -35,9 +39,8 @@ import {
   rainSegAt,
   rainShownAt,
   rainSmallFace,
+  rainWordSlide,
   smooth01,
-  smoothNoise1,
-  tearShape,
   type RainCluster,
   type RainLyricsV1Settings,
   type RainPlan,
@@ -196,15 +199,42 @@ function cloudTile(W: number, H: number, s: RainLyricsV1Settings, col: ReturnTyp
   return out ? { cv: out, tw, th, full: r >= 1 } : null;
 }
 
-function drawLightBg(c: Ctx, W: number, H: number, t: number, s: RainLyricsV1Settings, col: ReturnType<typeof rainColors>) {
-  const tile = s.cloudOn ? cloudTile(W, H, s, col) : null;
-  if (!tile) {
-    c.fillStyle = mix(col.cloudLo, col.cloudHi, 0.55);
-    c.fillRect(0, 0, W, H);
-    return;
-  }
-  // the tile covers the frame at cloudScale, drifting slowly (wraps: the texture tiles). Whole-pixel
-  // offsets: a 1:1 copy is a plain blit (the soft cloud shows no 1 px steps)
+/** Width the cloud is warped at (it is a 96 x 54 noise texture blown up: nothing finer to lose). */
+export const RAIN_WARP_BG_W = 256;
+
+/** The app's Fractal Warp parameters for rain's own settings (whole layer = the frame). */
+export function rainWarpParams(s: RainLyricsV1Settings): FractalWarpParams | null {
+  if (!s.fwOn || s.fwMagnitude <= 0) return null;
+  return {
+    enabled: true,
+    posXEnabled: true,
+    posYEnabled: true,
+    parallaxXEnabled: true,
+    parallaxYEnabled: true,
+    posX: 0,
+    posY: 0,
+    posXSpeed: s.fwSpeedX,
+    posYSpeed: s.fwSpeedY,
+    parallaxX: s.fwParallaxX,
+    parallaxY: s.fwParallaxY,
+    parallaxXSpeed: s.fwParallaxSpeed,
+    parallaxYSpeed: s.fwParallaxSpeed,
+    magnitude: s.fwMagnitude,
+    detail: s.fwDetail,
+    lacunarity: s.fwLacunarity,
+    octaves: s.fwOctaves,
+    screenSpace: true,
+  };
+}
+
+const field = (w: number, h: number, t: number): FractalWarpFieldContext => ({ width: w, height: h, layerCenterX: w / 2, layerCenterY: h / 2, layerScale: 1, currentTimeSec: t });
+
+/**
+ * The cloud tile drawn over the frame at its drift offset: whole-pixel offsets, so it is a plain 1:1
+ * blit (a scaled / sub-pixel draw resamples the whole frame: ~5 ms a frame on a software canvas). With
+ * Fractal Warp on (default) the cloud is drawn by drawWarpedCloud instead, which moves continuously.
+ */
+function drawCloud(c: Ctx, W: number, H: number, t: number, s: RainLyricsV1Settings, tile: { cv: ScratchCanvas; tw: number; th: number; full: boolean }) {
   const { tw, th } = tile;
   const sp = (s.cloudDrift / 100) * 0.018;
   const ox = Math.round((((t * sp * W) % tw) + tw) % tw);
@@ -215,6 +245,143 @@ function drawLightBg(c: Ctx, W: number, H: number, t: number, s: RainLyricsV1Set
       if (tile.full) c.drawImage(img, x, y);
       else c.drawImage(img, x, y, tw, th);
     }
+}
+
+/**
+ * The cloud's smooth source for the warp: the noise texture padded with its own wrap and upscaled 4x
+ * (bicubic) ONCE, kept as pixels so the warp reads it without touching the GPU.
+ */
+const HI_P = 2;
+let hiCache: { key: string; data: Uint8ClampedArray; w: number; h: number } | null = null;
+function cloudHi(col: ReturnType<typeof rainColors>, s: RainLyricsV1Settings): { data: Uint8ClampedArray; w: number; h: number } | null {
+  const key = `${col.cloudLo}|${col.cloudHi}|${s.cloudContrast}|${s.seed}`;
+  if (hiCache && hiCache.key === key) return hiCache;
+  const small = cloud(col.cloudLo, col.cloudHi, s.cloudContrast, s.seed);
+  const pw = 96 + HI_P * 2;
+  const ph = 54 + HI_P * 2;
+  const pad = newCanvas(pw, ph);
+  const mid = newCanvas(pw * 4, ph * 4);
+  const pc = pad?.getContext('2d') as ScratchCtx | null | undefined;
+  const mc = mid?.getContext('2d') as ScratchCtx | null | undefined;
+  if (!small || !pad || !mid || !pc || !mc) return null;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) pc.drawImage(small as unknown as CanvasImageSource, HI_P + dx * 96, HI_P + dy * 54);
+  if ('imageSmoothingQuality' in mc) (mc as CanvasRenderingContext2D).imageSmoothingQuality = 'high';
+  mc.drawImage(pad as unknown as CanvasImageSource, 0, 0, pw * 4, ph * 4);
+  const data = mc.getImageData(0, 0, pw * 4, ph * 4).data;
+  hiCache = { key, data, w: pw * 4, h: ph * 4 };
+  return hiCache;
+}
+
+let warpImg: { img: ImageData; w: number; h: number } | null = null;
+let gridU = new Float32Array(0);
+let gridV = new Float32Array(0);
+
+/**
+ * The cloud through the app's Fractal Warp (fractalWarp.ts computeFractalWarpDisplacement: the same
+ * field as kenn v1's warp, in frame px), on the CPU at RAIN_WARP_BG_W px wide: the displacement on an
+ * 8 px grid, bilinear between, each pixel read from the smooth 4x cloud with wrap, then drawn up to the
+ * frame. ~37 k pixels and no GPU readback, so preview and export draw the same morph. False when no
+ * canvas could be made (the plain cloud is drawn instead).
+ */
+function drawWarpedCloud(c: Ctx, W: number, H: number, t: number, s: RainLyricsV1Settings, col: ReturnType<typeof rainColors>, warp: FractalWarpParams): boolean {
+  const hi = cloudHi(col, s);
+  const ow = Math.min(Math.round(W), RAIN_WARP_BG_W);
+  const oh = Math.max(9, Math.round((H * ow) / W));
+  const dst = hi ? scratchCanvas('rain-cloud-warp', ow, oh) : null;
+  if (!hi || !dst) return false;
+  if (!warpImg || warpImg.w !== ow || warpImg.h !== oh) warpImg = { img: dst.ctx.createImageData(ow, oh), w: ow, h: oh };
+  const out = warpImg.img.data;
+  // the tile (frame px) and its drift, as drawCloud
+  const tw = Math.max(16, W * (s.cloudScale / 100));
+  const th = tw * (54 / 96);
+  const sp = (s.cloudDrift / 100) * 0.018;
+  const ox = t * sp * W;
+  const oy = t * sp * 0.6 * H + Math.sin(t * 0.21) * 0.04 * H;
+  const fc = field(W, H, t);
+  const G = 8;
+  const gw = Math.ceil(ow / G) + 1;
+  const gh = Math.ceil(oh / G) + 1;
+  if (gridU.length < gw * gh) {
+    gridU = new Float32Array(gw * gh);
+    gridV = new Float32Array(gw * gh);
+  }
+  const fx = W / ow;
+  const fy = H / oh;
+  for (let gy = 0; gy < gh; gy++)
+    for (let gx = 0; gx < gw; gx++) {
+      const X = gx * G * fx;
+      const Y = gy * G * fy;
+      const d = computeFractalWarpDisplacement(X, Y, warp, fc);
+      // texture units (0..96 across a tile), unwrapped so the interpolation never crosses a seam
+      gridU[gy * gw + gx] = ((X + d.dx + ox) / tw) * 96;
+      gridV[gy * gw + gx] = ((Y + d.dy + oy) / th) * 54;
+    }
+  const { data: src, w: sw } = hi;
+  const inv = 1 / G;
+  for (let y = 0; y < oh; y++) {
+    const gyf = y * inv;
+    const gy0 = gyf | 0;
+    const ty = gyf - gy0;
+    const r0 = gy0 * gw;
+    const r1 = Math.min(gh - 1, gy0 + 1) * gw;
+    for (let x = 0; x < ow; x++) {
+      const gxf = x * inv;
+      const gx0 = gxf | 0;
+      const tx = gxf - gx0;
+      const gx1 = Math.min(gw - 1, gx0 + 1);
+      const uT = gridU[r0 + gx0] + (gridU[r0 + gx1] - gridU[r0 + gx0]) * tx;
+      const uB = gridU[r1 + gx0] + (gridU[r1 + gx1] - gridU[r1 + gx0]) * tx;
+      const vT = gridV[r0 + gx0] + (gridV[r0 + gx1] - gridV[r0 + gx0]) * tx;
+      const vB = gridV[r1 + gx0] + (gridV[r1 + gx1] - gridV[r1 + gx0]) * tx;
+      let u = uT + (uB - uT) * ty;
+      let v = vT + (vB - vT) * ty;
+      u -= Math.floor(u / 96) * 96;
+      v -= Math.floor(v / 54) * 54;
+      const hx = (HI_P + u) * 4;
+      const hy = (HI_P + v) * 4;
+      const x0 = hx | 0;
+      const y0 = hy | 0;
+      const ax = hx - x0;
+      const ay = hy - y0;
+      const p00 = (y0 * sw + x0) * 4;
+      const p10 = p00 + 4;
+      const p01 = p00 + sw * 4;
+      const p11 = p01 + 4;
+      const w00 = (1 - ax) * (1 - ay);
+      const w10 = ax * (1 - ay);
+      const w01 = (1 - ax) * ay;
+      const w11 = ax * ay;
+      const o = (y * ow + x) * 4;
+      out[o] = src[p00] * w00 + src[p10] * w10 + src[p01] * w01 + src[p11] * w11;
+      out[o + 1] = src[p00 + 1] * w00 + src[p10 + 1] * w10 + src[p01 + 1] * w01 + src[p11 + 1] * w11;
+      out[o + 2] = src[p00 + 2] * w00 + src[p10 + 2] * w10 + src[p01 + 2] * w01 + src[p11 + 2] * w11;
+      out[o + 3] = 255;
+    }
+  }
+  dst.ctx.putImageData(warpImg.img, 0, 0);
+  c.save();
+  c.imageSmoothingEnabled = true;
+  if ('imageSmoothingQuality' in c) (c as CanvasRenderingContext2D).imageSmoothingQuality = 'low';
+  c.drawImage(dst.canvas as unknown as CanvasImageSource, 0, 0, W, H);
+  c.restore();
+  return true;
+}
+
+function drawLightBg(c: Ctx, W: number, H: number, t: number, s: RainLyricsV1Settings, col: ReturnType<typeof rainColors>, warp: FractalWarpParams | null) {
+  if (!s.cloudOn) {
+    c.fillStyle = mix(col.cloudLo, col.cloudHi, 0.55);
+    c.fillRect(0, 0, W, H);
+    return;
+  }
+  // the cloud alone through the Fractal Warp (the words stay crisp on top)
+  if (warp && s.fwBgOnly && drawWarpedCloud(c, W, H, t, s, col, warp)) return;
+  const tile = cloudTile(W, H, s, col);
+  if (!tile) {
+    c.fillStyle = mix(col.cloudLo, col.cloudHi, 0.55);
+    c.fillRect(0, 0, W, H);
+    return;
+  }
+  drawCloud(c, W, H, t, s, tile);
 }
 
 function mix(a: string, b: string, t: number): string {
@@ -231,33 +398,6 @@ function drawCentered(c: Ctx, sp: TextSprite, cx: number, cy: number, px: number
   const kx = k * sx;
   const ky = k * sy;
   c.drawImage(sp.canvas as unknown as CanvasImageSource, cx - (sp.adv * kx) / 2 - sp.ox * kx, cy + (sp.cap * ky) / 2 - sp.oy * ky, sp.w * kx, sp.h * ky);
-}
-
-/**
- * A giant word with torn edges: drawn in horizontal strips, some pushed sideways. Each strip's push
- * follows its own smooth noise (eases out and back, mostly at rest), so the tear crawls fluidly
- * instead of re-rolling 10 times a second.
- */
-function drawTorn(c: Ctx, sp: TextSprite, cx: number, cy: number, px: number, sx: number, amount: number, seed: number, key: number, t: number) {
-  const k = px / sp.px;
-  const kx = k * sx;
-  const x0 = cx - (sp.adv * kx) / 2 - sp.ox * kx;
-  const y0 = cy + (sp.cap * k) / 2 - sp.oy * k;
-  const img = sp.canvas as unknown as CanvasImageSource;
-  if (amount <= 0) {
-    c.drawImage(img, x0, y0, sp.w * kx, sp.h * k);
-    return;
-  }
-  // strips ~0.19 cap high (as the old 14 strips of a full line box)
-  const n = Math.max(4, Math.round(sp.h / (sp.cap * 0.19)));
-  const amp = sp.cap * kx * 0.09 * (amount / 100);
-  const sh = sp.h / n;
-  for (let i = 0; i < n; i++) {
-    const sy0 = sh * i;
-    const dx = tearShape(smoothNoise1(seed, key * 131 + i, t * 6 + i * 0.37)) * amp;
-    // strips overlap by half a pixel (no hairline seams between them)
-    c.drawImage(img, 0, sy0, sp.w, Math.min(sh + 0.5, sp.h - sy0), x0 + dx, y0 + sy0 * k, sp.w * kx, Math.min(sh + 0.5, sp.h - sy0) * k);
-  }
 }
 
 /** The paw print (one pad, four toes), centred at (x, y), size = its height. */
@@ -300,12 +440,29 @@ function drawPawShape(c: Ctx, x: number, y: number, size: number, color: string)
 // ---- frame -------------------------------------------------------------------------------------------------
 
 export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput) {
+  const s = settingsFor(o.style);
+  const warp = rainWarpParams(s);
+  if (warp && !s.fwBgOnly) {
+    // the whole video through the Fractal Warp (as kenn v1 / ourplaylist v2): drawn offscreen, warped
+    const scene = scratchCanvas('rain-scene', o.width, o.height);
+    if (scene) {
+      scene.ctx.save();
+      scene.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      drawFrame({ ...o, ctx: scene.ctx as CanvasRenderingContext2D }, s, null);
+      scene.ctx.restore();
+      renderWarpedFullFrame(o.ctx, o.width, o.height, scene.canvas as HTMLCanvasElement, field(o.width, o.height, o.timeSec), warp, { quality: o.exporting ? 'export' : 'preview' });
+      return;
+    }
+  }
+  drawFrame(o, s, warp);
+}
+
+function drawFrame(o: RainLyricsV1FrameInput, s: RainLyricsV1Settings, warp: FractalWarpParams | null) {
   const c = o.ctx as Ctx;
   const W = o.width;
   const H = o.height;
   const t = o.timeSec;
   const style = o.style;
-  const s = settingsFor(style);
   const col = rainColors(s);
   const plan = planFor(Array.isArray(o.lyrics) ? o.lyrics : [], s);
   const si = rainSegAt(plan, t);
@@ -317,29 +474,27 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput) {
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalAlpha = 1;
   c.globalCompositeOperation = 'source-over';
-  const paintBg = (isLight: boolean) => {
-    if (isLight) drawLightBg(c, W, H, t, s, col);
-    else {
-      c.fillStyle = col.dark;
-      c.fillRect(0, 0, W, H);
-    }
-  };
-  paintBg(light);
+  if (light) drawLightBg(c, W, H, t, s, col, warp);
+  else {
+    c.fillStyle = col.dark;
+    c.fillRect(0, 0, W, H);
+  }
 
   if (seg) {
-    // the last big word of the line before fades out over the start of this one (reference: "ME"
-    // fading as the circle starts)
+    // the last big word of the line before leaves over the start of this one, zooming up past the
+    // frame as it fades (reference: "LOVE" huge and see-through over the cloud, ~0.2 s)
     const prev = si > 0 ? plan.segs[si - 1] : null;
-    if (prev && prev.effect === 'big' && s.fadeSec > 0 && t < seg.start + s.fadeSec * 0.5 && prev.until >= seg.start - 1e-6) {
+    if (prev && prev.effect === 'big' && s.fadeSec > 0 && t < seg.start + s.fadeSec && prev.until >= seg.start - 1e-6) {
+      const u = smooth01((t - seg.start) / s.fadeSec);
       c.save();
-      c.globalAlpha = 0.6 * (1 - smooth01((t - seg.start) / (s.fadeSec * 0.5)));
-      drawBig(c, prev, prev.until - 1e-3, W, H, s, style, ink, light, paintBg, true);
+      c.globalAlpha = 0.6 * (1 - u);
+      drawBig(c, prev, prev.until - 1e-3, W, H, s, style, ink, 1 + (s.bigExitZoom / 100 - 1) * u);
       c.restore();
     }
-    if (seg.effect === 'random') drawRandom(c, seg, t, W, H, s, style, ink, light, paintBg);
-    else if (seg.effect === 'big') drawBig(c, seg, t, W, H, s, style, ink, light, paintBg);
-    else if (seg.effect === 'circle') drawCircle(c, seg, t, W, H, s, style, light, col, paintBg);
-    else drawBars(c, seg, t, W, H, s, style, light, col, paintBg);
+    if (seg.effect === 'random') drawRandom(c, seg, t, W, H, s, style, ink);
+    else if (seg.effect === 'big') drawBig(c, seg, t, W, H, s, style, ink);
+    else if (seg.effect === 'circle') drawCircle(c, seg, t, W, H, s, style, light, col);
+    else drawBars(c, seg, t, W, H, s, style, light, col);
   } else if (s.wmShow) {
     const txt = withResolvedWatermark(s, style).wmText.trim();
     if (txt) {
@@ -358,9 +513,7 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput) {
   c.restore();
 }
 
-type PaintBg = (light: boolean) => void;
-
-function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string, light: boolean, paintBg: PaintBg) {
+function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string) {
   const { n } = rainShownAt(seg, t);
   if (n <= 0) return;
   const face = rainRandomFace(s.randomFont);
@@ -377,17 +530,19 @@ function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
     clusterCache.set(key, cl);
   }
   const org = rainClusterOrigin(seg, cl.c, t, W, H, s);
-  // exit: the last exitSec of the hold (after the last word): zoom up past the frame and fade, or smear
+  // exit: the last exitSec of the hold (after the last word): zoom up past the frame and fade, or
+  // slide away to the side (each word a beat after the one before) and fade
   const lastStart = seg.words[seg.words.length - 1].start;
   const win = Math.min(s.exitSec, Math.max(0, (seg.until - lastStart) * 0.5));
   const u = win > 0 ? Math.max(0, (t - (seg.until - win)) / win) : 0;
   let zoom = 1;
   let alpha = 1;
-  let smear = 0;
   if (u > 0 && seg.exit === 'zoom') {
     zoom = 1 + (s.exitZoom / 100 - 1) * u * u;
     alpha = 1 - smooth01((u - 0.6) / 0.4) * 0.35;
-  } else if (u > 0 && seg.exit === 'smear') smear = smooth01(u);
+  }
+  const sliding = u > 0 && seg.exit === 'slide';
+  const dir = hash3(s.seed, seg.index, 9) < 0.5 ? -1 : 1;
   // the zoom grows from the middle of the words (a little below: "trust" rushes at the camera)
   const bx = cl.c.words.slice(0, n);
   const fcx = org.x + bx.reduce((a, p) => a + p.x, 0) / Math.max(1, bx.length);
@@ -398,58 +553,48 @@ function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
     c.scale(zoom, zoom);
     c.translate(-fcx, -fcy);
   }
-  c.globalAlpha = alpha;
   for (let i = 0; i < n; i++) {
     const p = cl.c.words[i];
     // one sprite per word; the exit zoom scales it up (fast motion, no new sprites per frame)
     const sp = textSprite({ text: texts[i], family: face.family, weight: face.weight, px: p.px * 1.6, color: ink, tracking: -0.01, tight: true });
     if (!sp) continue;
-    const cx = org.x + p.x;
-    const cy = org.y + p.y - sp.cap * (p.px / sp.px) * 0.5;
-    if (smear > 0) {
-      // the words torn sideways into streaks
-      const k = p.px / sp.px;
-      const n2 = 8;
-      for (let j = 0; j < n2; j++) {
-        const sy0 = (sp.h * j) / n2;
-        const sh = sp.h / n2;
-        // each streak slides one way (seeded) and wobbles on smooth noise: fluid, no per-frame re-roll
-        const dx = (hash3(s.seed, seg.index * 97 + i * 11 + j, 3) - 0.5 + 0.35 * smoothNoise1(s.seed, seg.index * 97 + i * 11 + j, t * 4)) * W * 0.25 * smear;
-        const stretch = 1 + 3 * smear * hash3(s.seed, i * 7 + j, 5);
-        const x0 = cx - (sp.adv * k * stretch) / 2 - sp.ox * k * stretch + dx;
-        c.drawImage(sp.canvas as unknown as CanvasImageSource, 0, sy0, sp.w, sh, x0, cy + (sp.cap * k) / 2 - sp.oy * k + sy0 * k, sp.w * k * stretch, sh * k);
-      }
-    } else drawCentered(c, sp, cx, cy, p.px);
+    const sl = rainWordSlide(cl.c, i, seg.words[i].start, t, W, H, s);
+    let ox = sl.dx;
+    let a = alpha;
+    if (sliding) {
+      const ui = Math.max(0, Math.min(1, (u - (i / Math.max(1, n)) * 0.35) / 0.65));
+      const e = ui * ui * (3 - 2 * ui);
+      ox += dir * e * e * 0.45 * W;
+      a *= 1 - e;
+    }
+    if (a <= 0.002) continue;
+    c.globalAlpha = a;
+    const cx = org.x + p.x + ox;
+    const cy = org.y + p.y + sl.dy - sp.cap * (p.px / sp.px) * 0.5;
+    drawCentered(c, sp, cx, cy, p.px);
   }
   c.restore();
-  void light;
-  void paintBg;
 }
 
-function drawBig(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string, light: boolean, paintBg: PaintBg, ghost = false) {
+function drawBig(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string, exitZoom = 0) {
   const { n, landed } = rainShownAt(seg, t);
   if (n <= 0) return;
   const i = n - 1;
   const big = bigSprite(seg, i, W, H, s, style, ink);
   if (!big) return;
   const { sp, fit } = big;
-  const dt = t - landed;
-  let k = 1;
-  if (i === 0 && seg.scaleDown) k = rainEntryScale(dt, s.scaleDownFrom / 100, s.scaleDownSec);
-  else if (s.popOn) k = rainEntryScale(dt, i === 0 ? s.popFrom / 100 : 1 - (1 - s.popFrom / 100) * 0.6, s.popSec);
-  // the last word fades away at the end of the hold
+  const { kx, ky } = rainBigScale(t - landed, i === 0, seg.scaleDown, s);
+  // the last word fades a little at the end of the hold (and leaves zooming over the next line)
   let alpha = 1;
-  if (!ghost && i === seg.words.length - 1 && s.fadeSec > 0) {
-    // fades over the last half of fadeSec here, the rest over the start of the next line
+  if (!exitZoom && i === seg.words.length - 1 && s.fadeSec > 0) {
     const f0 = seg.until - Math.min(s.fadeSec * 0.5, Math.max(0, (seg.until - landed) * 0.6));
     if (t > f0) alpha = 1 - 0.4 * smooth01((t - f0) / Math.max(0.01, seg.until - f0));
   }
+  const z = exitZoom || 1;
   c.save();
   c.globalAlpha *= alpha;
-  drawTorn(c, sp, W / 2, (s.textY / 100) * H, fit.px * k, fit.sx, s.slices, s.seed, seg.index * 64 + i, t);
+  drawCentered(c, sp, W / 2, (s.textY / 100) * H, fit.px * z, fit.sx * kx, ky);
   c.restore();
-  void light;
-  void paintBg;
 }
 
 /**
@@ -495,7 +640,7 @@ function prefetchBig(plan: RainPlan, si: number, t: number, W: number, H: number
   bigSprite(seg, i, W, H, s, style, light ? col.inkLight : col.inkDark);
 }
 
-function drawCircle(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, light: boolean, col: ReturnType<typeof rainColors>, paintBg: PaintBg) {
+function drawCircle(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, light: boolean, col: ReturnType<typeof rainColors>) {
   const { n } = rainShownAt(seg, t);
   if (n <= 0) return;
   const disc = light ? col.inkLight : col.inkDark;
@@ -505,33 +650,22 @@ function drawCircle(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
   const r = rainCircleRadius(seg, t, s) * H;
   c.save();
   c.fillStyle = disc;
-  c.beginPath();
-  c.arc(cx, cy, r, 0, Math.PI * 2);
-  c.fill();
-  // torn edge: a few horizontal slices of the disc pushed sideways, each sliding on smooth noise
-  // (drifting up and down slowly, easing out and back): fluid, not re-rolled 10 times a second
-  if (s.circleTear > 0) {
-    const m = 6;
-    for (let j = 0; j < m; j++) {
-      const dx = tearShape(smoothNoise1(s.seed, seg.index * 31 + j * 7 + 1, t * 5 + j * 0.61)) * 2 * r * 0.04 * (s.circleTear / 100);
-      if (dx === 0) continue;
-      const yy = Math.max(-0.95, Math.min(0.95, (hash3(s.seed, seg.index * 31 + j, 10) * 2 - 1) * 0.9 + smoothNoise1(s.seed, seg.index * 31 + j + 40, t * 0.7) * 0.3)) * r;
-      const bh = r * (0.015 + 0.03 * hash3(s.seed, seg.index, j + 20));
-      const hw = Math.sqrt(Math.max(0, r * r - yy * yy));
-      c.fillRect(cx - hw + dx, cy + yy, hw * 2, bh);
-    }
+  if (r * r > (W * W + H * H) / 4 + 4) c.fillRect(0, 0, W, H);
+  else {
+    c.beginPath();
+    c.arc(cx, cy, r, 0, Math.PI * 2);
+    c.fill();
   }
   c.restore();
   drawSmallLine(c, seg, n, cx, cy, H, s, style, txtColor, Math.min(W * 0.9, r * 1.7));
-  void paintBg;
 }
 
-function drawBars(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, light: boolean, col: ReturnType<typeof rainColors>, paintBg: PaintBg) {
+function drawBars(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, light: boolean, col: ReturnType<typeof rainColors>) {
   const { n } = rainShownAt(seg, t);
   if (n <= 0) return;
   const band = light ? col.inkLight : col.inkDark;
   const txtColor = light ? col.inkDark : col.dark;
-  const { h, deg } = rainBar(seg, n - 1, s);
+  const { h, deg } = rainBarAt(seg, t, s);
   const lastStart = seg.words[seg.words.length - 1].start;
   let alpha = 1;
   if (s.barFadeSec > 0) {
@@ -552,7 +686,6 @@ function drawBars(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Rain
   c.globalAlpha = alpha;
   drawSmallLine(c, seg, n, cx, cy, H, s, style, txtColor, W * 0.86);
   c.restore();
-  void paintBg;
 }
 
 /** The small Coolvetica line (circle / bars), centred, shrunk to fit maxW. */

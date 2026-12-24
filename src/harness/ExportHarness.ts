@@ -47,10 +47,29 @@ function toneWav(sec: number, rate = 44_100): Blob {
 const q = new URLSearchParams(location.search);
 const sec = Number(q.get('sec') || 4);
 const style = (q.get('style') || 'kenn-v1') as LyricAnimationStyle;
+// ratio=16:9, fps=60, seed=<n> (style's own field seed), lyricsUrl=<json [[word, start]..., end] per line>
+const ratio = (q.get('ratio') || '9:16') as LyricProject['aspectRatio'];
+const fps = (Number(q.get('fps')) === 60 ? 60 : 30) as 30 | 60;
 let project: LyricProject = switchProjectStyle(createDemoProject(), style);
-project = { ...project, aspectRatio: '9:16', durationSec: sec, lyrics: lyricSet(undefined) };
+project = { ...project, aspectRatio: ratio, durationSec: sec, lyrics: lyricSet(undefined) };
 project = normalizeProjectStyles(JSON.parse(JSON.stringify(project))) as LyricProject;
 const song = toneWav(sec);
+async function loadLyricsUrl() {
+  const u = q.get('lyricsUrl');
+  if (!u) return;
+  const raw = (await (await fetch(u)).json()) as Array<Array<[string, number] | number>>;
+  const lyrics = raw.map((l, i) => {
+    const end = l[l.length - 1] as number;
+    const ws = l.slice(0, -1) as Array<[string, number]>;
+    const words = ws.map(([text, start], k) => ({ text, start, end: ws[k + 1]?.[1] ?? end }));
+    return { id: 'l' + i, text: words.map((w) => w.text).join(' '), start: words[0].start, end, words };
+  });
+  const seed = Number(q.get('seed'));
+  const st = project.style as unknown as Record<string, Record<string, unknown> | undefined>;
+  const field = style === 'rain-lyrics-v1' ? 'rainLyricsV1' : style === 'sir-erok-v1' ? 'sirErokV1' : null;
+  if (field && Number.isFinite(seed)) st[field] = { ...(st[field] ?? {}), seed };
+  project = { ...project, lyrics: lyrics as unknown as LyricProject['lyrics'] };
+}
 // fault=die: the first video encoder dies at frame 10 (checks the fallback to the next encoder)
 if (q.get('fault')) (globalThis as { __cadenceExportFault?: string }).__cadenceExportFault = q.get('fault') ?? undefined;
 const out: Record<string, unknown> = { done: false, log: [] as string[] };
@@ -60,7 +79,12 @@ const log = (m: string) => (out.log as string[]).push(m);
 async function direct(forceRealtime: boolean) {
   const { exportLyricVideo } = await import('../utils/videoExport');
   const { width, height } = getExportDimensions(project.aspectRatio, '720p');
-  const r = await exportLyricVideo({ project, width, height, resolution: '720p', fps: 30, mediaBlob: song, forceRealtime });
+  const r = await exportLyricVideo({ project, width, height, resolution: '720p', fps, mediaBlob: song, forceRealtime });
+  // save=1: hand the file to the browser as the app does (same-page <a download>)
+  if (q.get('save') === '1') {
+    const { downloadBlobInPage } = await import('../utils/exportQueue/saveSupport');
+    downloadBlobInPage(r.blob, `${forceRealtime ? 'realtime' : 'webcodecs'}-${fps}fps.mp4`);
+  }
   return { size: r.blob.size, mime: r.mimeType, path: r.path, encoder: r.videoEncoder, audio: r.audioCodec, dur: r.durationSec, frameErrors: r.frameErrors, fallbackNotes: r.fallbackNotes ?? [] };
 }
 
@@ -80,7 +104,7 @@ async function queued() {
   const added = await qq.add([
     {
       snapshot: project,
-      settings: { aspectRatio: '9:16', resolution: '720p', fps: 30, qualityPct: 75, videoBitrateBps: 6_000_000 },
+      settings: { aspectRatio: ratio, resolution: '720p', fps, qualityPct: 75, videoBitrateBps: 6_000_000 },
       styleLabel: style,
       nameWithStyle: false,
       thumbnail: '',
@@ -95,7 +119,8 @@ async function queued() {
     if (j && (j.status === 'done' || j.status === 'failed' || j.status === 'cancelled')) {
       await new Promise((r) => setTimeout(r, 300));
       const jj = qq.manager.getState().jobs.find((x) => x.id === id);
-      const openVideoError = q.get('open') === '1' ? await qq.openVideo(id) : 'skipped';
+      // again=1: press the bar's Download again (same page, never a tab)
+      if (q.get('again') === '1') await qq.saveNow(id);
       // link=1: make the https download link (needs the app server: scripts/export-check/server.ts)
       let link: unknown = 'skipped';
       if (q.get('link') === '1') {
@@ -121,7 +146,7 @@ async function queued() {
       }
       return {
         embedded: qq.isEmbedded(),
-        openVideoError, link, status: jj?.status, error: jj?.error, result: jj?.result, downloaded: jj?.downloaded, clicks, ui: qq.getUi().toasts.map((t) => t.title + ': ' + t.body) };
+        saveReady: qq.getUi().saveReady, link, status: jj?.status, error: jj?.error, result: jj?.result, downloaded: jj?.downloaded, clicks, ui: qq.getUi().toasts.map((t) => t.title + ': ' + t.body) };
     }
     if (performance.now() - t0 > 60_000) return { status: j?.status ?? 'missing', timeout: true, clicks, owner: qq.manager.isOwner(), runnerTab: qq.getUi().isRunnerTab, jobs: qq.manager.getState().jobs.map((x) => x.id + ':' + x.status + ':' + x.error) };
     await new Promise((r) => setTimeout(r, 250));
@@ -129,6 +154,7 @@ async function queued() {
 }
 
 void (async () => {
+  await loadLyricsUrl();
   log(`VideoEncoder=${typeof VideoEncoder} MediaRecorder=${typeof MediaRecorder} sandbox-iframe=${window.self !== window.top}`);
   for (const [name, fn] of [
     ['webcodecs', () => direct(false)],
