@@ -6,17 +6,21 @@
  *  - Background: a soft grey cloud texture (mean ~186, 155..235, slowly drifting) and black #000000,
  *    swapping on (almost) every word. Text is black #010101 on the cloud, light grey #EDEDED on black.
  *  - RANDOM WORDS (Arial Narrow): the line builds word by word into a loose cluster of big and small
- *    words (content words big ~0.15 H font, short words ~half), in rows, from the upper left of the
- *    middle (first word at 0.19 W, 0.29 H), the cluster gliding smoothly as words land; it leaves by
- *    zooming up past the frame (~0.3 s) or smearing sideways.
+ *    words (content words big ~0.15 H font, short words ~half), in two rows, from the upper left of the
+ *    middle (first word at 0.19 W, 0.29 H), the whole cluster sliding right ~0.04 W over the line (fast,
+ *    then slowing); it leaves by zooming from the frame centre, accelerating (1.76x at 0.3 s, ~4x at 0.47 s).
  *  - BIG WORDS (Bebas Neue): one giant capital word at a time, fitted to ~0.72 W with the cap at most
- *    0.53 H, torn horizontal slices along its edges; a word POPS in (0.78 -> 1 in ~0.27 s, ease-out) or,
- *    the first of a line, comes in huge and SCALES DOWN to size (~0.12 s); the last word fades out.
- *  - CIRCLE: a circle that grows with every word (radius ~0.22 H, x1.4 per word, until it covers the
- *    frame), the circle and the background swapping colours on each word, the words small inside
+ *    0.53 H. The first word of a line comes in: POP (0.5 -> 1, power-6 ease-out over 0.75 s, so it keeps
+ *    growing while it is on screen), STRETCH up (42 % tall -> full, 0.72 s) or SCALE DOWN (1.26 -> 1,
+ *    0.55 s); the other words cut in at full size. The last word dissolves into the next scene (0.3 s),
+ *    growing a little.
+ *  - CIRCLE: a circle that grows EVERY FRAME (not per word) from 0.15 H to covering the frame as the line
+ *    ends, the circle and the background swapping colours on each word, the words small inside
  *    (Coolvetica Rg, cap ~0.036 H).
- *  - INVERT BARS: a wide band across the middle (0.3..0.85 H high, slightly tilted) in the other colour,
- *    swapping on each word, the words small inside; it fades out when the line ends.
+ *  - INVERT BARS: a band across the middle in the other colour that comes in covering the frame and eases
+ *    (0.23 s) to a new height on every word (0.63, 0.39, 0.57 H ...), turning slowly (+-0.5 deg),
+ *    swapping colours on each word; it dissolves into the next scene.
+ *  - No glitch: the torn slices / torn circle / smear of v1 were removed (2026-12-24).
  *  - A small paw print at the bottom centre (0.94 H), and "@rainnlyricsss" small in the middle of gaps.
  *
  * Which line gets which effect is decided here (planRain), deterministically from the lyrics, the
@@ -24,8 +28,24 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3 } from './textSpriteCache';
+import { wordChunks } from './wordChunks';
+import { syllableSteps } from './syllableTiming';
 
-export const RAIN_LYRICS_V1_VERSION = 1;
+/** Shortest time a syllable step stays (the reference's "ba" / "wan" show ~0.15-0.25 s). */
+export const RAIN_MIN_STEP = 0.12;
+
+/** Syllable parts of a word and their start times (whole word when it has one syllable). */
+export function rainWordParts(w: RainWord): { parts: string[]; partStarts: number[] } {
+  const parts = wordChunks(w.text).map((c) => c.text);
+  if (parts.length <= 1) return { parts: [w.text], partStarts: [w.start] };
+  const st = syllableSteps(parts, w.start, w.end, { minGap: RAIN_MIN_STEP });
+  const keptParts = st.idx.map((i) => parts[i]);
+  return { parts: keptParts, partStarts: st.times.slice() };
+}
+
+/** v2 (2026-12-24): motion re-measured on the reference (continuous circle, easing bars, long pops,
+ * scene dissolves, sliding clusters), glitch removed, fractal warp on the cloud. */
+export const RAIN_LYRICS_V1_VERSION = 2;
 
 export type RainEffect = 'random' | 'big' | 'circle' | 'bars';
 export const RAIN_EFFECTS: RainEffect[] = ['random', 'big', 'circle', 'bars'];
@@ -36,7 +56,10 @@ export const RAIN_EFFECT_LABELS: Record<RainEffect, string> = {
   bars: 'Invert bars',
 };
 export type RainOnly = 'auto' | RainEffect;
-export type RainExit = 'auto' | 'zoom' | 'smear' | 'cut';
+/** 'auto' = zoom (fading out when a gap follows). The old 'smear' exit (torn streaks) was removed with the glitch. */
+export type RainExit = 'auto' | 'zoom' | 'cut';
+/** How the first big word of a line comes in (reference: pop after random words, stretch after bars, scale-down after the circle). */
+export type RainEntry = 'pop' | 'stretch' | 'scaleDown' | 'none';
 
 // ---- palettes --------------------------------------------------------------------------------------------
 
@@ -54,7 +77,7 @@ export interface RainPalette {
   inkLight: string;
 }
 export const RAIN_PALETTES: RainPalette[] = [
-  { id: 'storm', label: 'Storm grey / black (reference)', dark: '#000000', cloudLo: '#9A9A9A', cloudHi: '#E9E9E9', inkDark: '#EDEDED', inkLight: '#050505' },
+  { id: 'storm', label: 'Storm grey / black (reference)', dark: '#000000', cloudLo: '#9A9A9A', cloudHi: '#E8E8E8', inkDark: '#EDEDED', inkLight: '#050505' },
   { id: 'paper', label: 'Paper / ink', dark: '#0B0B0C', cloudLo: '#BDB5A6', cloudHi: '#F2ECE0', inkDark: '#F2ECE0', inkLight: '#0B0B0C' },
   { id: 'fog-blue', label: 'Fog blue / navy', dark: '#030816', cloudLo: '#8C9AAE', cloudHi: '#E2E9F2', inkDark: '#E8EEF7', inkLight: '#030816' },
   { id: 'rose', label: 'Rose / wine', dark: '#16040A', cloudLo: '#B78F99', cloudHi: '#F4DDE3', inkDark: '#F7E3E8', inkLight: '#16040A' },
@@ -96,9 +119,9 @@ export const RAIN_RANDOM_FONTS = [
   { id: 'onest', label: 'Onest', family: '"Onest", "Cadence Arial", sans-serif', weight: 500, load: '500 64px "Onest"' },
 ] as const;
 export const RAIN_BIG_FONTS = [
-  { id: 'bebas', label: 'Bebas Neue (reference)', family: '"OPB Bebas Neue", "League Gothic", Impact, sans-serif', weight: 400, squeeze: 1, load: '400 96px "OPB Bebas Neue"' },
+  { id: 'bebas', label: 'Bebas Neue', family: '"OPB Bebas Neue", "League Gothic", Impact, sans-serif', weight: 400, squeeze: 1, load: '400 96px "OPB Bebas Neue"' },
   { id: 'league', label: 'League Gothic', family: '"League Gothic", "OPB Bebas Neue", Impact, sans-serif', weight: 400, squeeze: 1, load: '400 96px "League Gothic"' },
-  { id: 'anton', label: 'Anton', family: '"Op2 Big", "OPB Bebas Neue", Impact, sans-serif', weight: 400, squeeze: 0.9, load: '400 96px "Op2 Big"' },
+  { id: 'anton', label: 'Anton (closest to the reference)', family: '"Op2 Big", "OPB Bebas Neue", Impact, sans-serif', weight: 400, squeeze: 0.95, load: '400 96px "Op2 Big"' },
   { id: 'oswald', label: 'Oswald', family: '"OPB Oswald", "OPB Bebas Neue", Impact, sans-serif', weight: 700, squeeze: 0.85, load: '700 96px "OPB Oswald"' },
 ] as const;
 export const RAIN_SMALL_FONTS = [
@@ -145,12 +168,20 @@ export interface RainLyricsV1Settings {
   inkLight: string;
   /** The light background is the drifting cloud texture (reference) or flat. */
   cloudOn: boolean;
-  /** Cloud size, % (100 = reference). */
+  /** Cloud size, % (100 = the old tile; the reference's few big soft lumps measure ~220). */
   cloudScale: number;
-  /** Cloud drift speed, % (100 = reference). */
+  /** Cloud drift speed, % (100 = 0.018 W/s; the reference cloud barely travels, it sways: 20). */
   cloudDrift: number;
   /** Cloud contrast, % (100 = reference). */
   cloudContrast: number;
+  /** Fractal warp: the cloud is domain-warped by slowly moving fbm noise (reference: swaying, veined clouds). */
+  warpOn: boolean;
+  /** Warp strength, % (how far the cloud is pushed). */
+  warpStrength: number;
+  /** Warp speed, % (how fast the warp field moves). */
+  warpSpeed: number;
+  /** Warp scale, % (size of the warp swirls; bigger = broader). */
+  warpScale: number;
   /** Swap the background on every word (reference). Off = per line. */
   flipWords: boolean;
   /** The first word on the light background (reference: yes). */
@@ -173,41 +204,50 @@ export interface RainLyricsV1Settings {
   randomSmallShare: number;
   /** Size jitter, % (reference ~12). */
   randomJitter: number;
-  /** Widest row, % of the frame width (reference ~40: "that's the" / "best part", "that you right" / "need it now"). */
+  /** Widest row, % of the frame width (reference "that you right": 0.51 W). */
   randomRowWidth: number;
-  /** Cluster glide toward the middle as words land, % (reference ~20: it mostly grows from the upper left). */
+  /** Two rows, the words split in half (reference: "that's the / best part", "baby, the / trust"). */
+  randomTwoRows: boolean;
+  /** Cluster glide toward the middle as words land, % (reference: none, it slides right instead). */
   randomFollow: number;
-  /** Glide time, s (reference ~0.45). */
+  /** Glide time, s. */
   randomGlideSec: number;
-  /** Slow drift of the cluster, % of the reference. */
+  /** Slide of the cluster over the line, % of the reference (0.045 W to the right, fast then slowing). */
   randomDrift: number;
   /** How a random-word line leaves. */
   randomExit: RainExit;
-  /** Zoom exit: how big it gets, % (reference ~340). */
+  /** Zoom exit: how big it gets, % (reference: 1.76x after 0.3 s, ~400 % at 0.47 s, accelerating). */
   exitZoom: number;
-  /** Exit time, s (reference ~0.3). */
+  /** Exit time, s (reference ~0.47). */
   exitSec: number;
 
   // big words
   bigFont: string;
   /** Largest cap height, % of the frame height (reference 53-62). */
   bigCap: number;
-  /** Width a long word is fitted to, % W (reference 72). */
+  /** Width a long word is fitted to, % W (reference TRUST 73, OTHER 80). */
   bigWidth: number;
+  /** Extra weight on the big words, % (100 = an outline of 0.03 em: the reference's caps are heavier than Anton). */
+  bigBold: number;
   popOn: boolean;
-  /** Pop: size it lands at, % (reference 78). */
+  /** Pop: size the first word of a line starts at, % (reference TRUST: ~50). */
   popFrom: number;
-  /** Pop time, s (reference 0.27). */
+  /** Pop time, s (reference: 0.75, a long ease-out that keeps growing until the next word). */
   popSec: number;
   scaleDownOn: boolean;
-  /** Scale-down: size it comes in at, % (reference ~170). */
+  /** Scale-down: size it comes in at, % (reference OTHER: 126). */
   scaleDownFrom: number;
-  /** Scale-down time, s (reference ~0.12). */
+  /** Scale-down time, s (reference 0.55, ease-out). */
   scaleDownSec: number;
-  /** Torn slices along the edges, % of the reference. */
-  slices: number;
-  /** The last big word fades out over this, s (reference ~0.3). */
+  stretchOn: boolean;
+  /** Stretch: height it starts at, % (reference IN: 42 % tall, full width). */
+  stretchFrom: number;
+  /** Stretch time, s (reference 0.72). */
+  stretchSec: number;
+  /** The last big word dissolves into the next scene over this, s (reference LOVE / EYES / ME ~0.3). */
   fadeSec: number;
+  /** ...growing to this size while it dissolves, % (reference LOVE ~120). */
+  fadeZoom: number;
 
   // small text (circle / bars)
   smallFont: string;
@@ -215,21 +255,21 @@ export interface RainLyricsV1Settings {
   smallSize: number;
 
   // circle
-  /** First radius, % H (reference 24). */
+  /** First radius, % of the frame's short side (reference 15: 0.15 H). */
   circleStart: number;
-  /** Radius added per word, % H (reference ~13: 0.24 -> 0.40 -> 0.48 -> 0.60 H). */
-  circleGrow: number;
-  /** Glide to the new size, s (reference ~0.2). */
-  circleGlideSec: number;
-  /** Torn circle edge, % of the reference. */
-  circleTear: number;
+  /** Radius reached at the end of the line, % of the half diagonal (reference ~98: it covers the frame as the line ends). */
+  circleEnd: number;
 
   // bars
+  /** Thinnest band, % H (reference "can": 0.39 H). */
   barMin: number;
+  /** Widest band, % H (reference "I": 0.63 H). */
   barMax: number;
-  /** Band tilt, degrees (reference ~1.5). */
+  /** Band height glide when a word lands, s (reference ~0.23, ease-out). */
+  barGlideSec: number;
+  /** Band tilt, degrees (reference: +0.4 -> -0.3 turning slowly). */
   barTilt: number;
-  /** The band fades out when the line ends, s (reference ~0.27). */
+  /** The bars dissolve into the next scene over this, s (reference ~0.25). */
   barFadeSec: number;
 
   /** Height of the text centre, % (reference 50). */
@@ -252,9 +292,13 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   inkDark: RAIN_PALETTES[0].inkDark,
   inkLight: RAIN_PALETTES[0].inkLight,
   cloudOn: true,
-  cloudScale: 100,
-  cloudDrift: 100,
+  cloudScale: 220,
+  cloudDrift: 20,
   cloudContrast: 100,
+  warpOn: true,
+  warpStrength: 100,
+  warpSpeed: 100,
+  warpScale: 100,
   flipWords: true,
   startLight: true,
   only: 'auto',
@@ -268,34 +312,38 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   randomSmall: 52,
   randomSmallShare: 100,
   randomJitter: 12,
-  randomRowWidth: 40,
-  randomFollow: 8,
+  randomRowWidth: 55,
+  randomTwoRows: true,
+  randomFollow: 0,
   randomGlideSec: 0.45,
   randomDrift: 100,
   randomExit: 'auto',
-  exitZoom: 340,
-  exitSec: 0.3,
-  bigFont: 'bebas',
+  exitZoom: 500,
+  exitSec: 0.5,
+  bigFont: 'anton',
   bigCap: 55,
-  bigWidth: 72,
+  bigWidth: 80,
+  bigBold: 15,
   popOn: true,
-  popFrom: 78,
-  popSec: 0.27,
+  popFrom: 50,
+  popSec: 0.75,
   scaleDownOn: true,
-  scaleDownFrom: 170,
-  scaleDownSec: 0.12,
-  slices: 100,
+  scaleDownFrom: 126,
+  scaleDownSec: 0.55,
+  stretchOn: true,
+  stretchFrom: 42,
+  stretchSec: 0.72,
   fadeSec: 0.3,
+  fadeZoom: 118,
   smallFont: 'coolvetica',
   smallSize: 72,
-  circleStart: 24,
-  circleGrow: 13,
-  circleGlideSec: 0.2,
-  circleTear: 100,
-  barMin: 30,
-  barMax: 85,
-  barTilt: 1.5,
-  barFadeSec: 0.27,
+  circleStart: 14,
+  circleEnd: 94,
+  barMin: 36,
+  barMax: 63,
+  barGlideSec: 0.23,
+  barTilt: 0.5,
+  barFadeSec: 0.25,
   textY: 50,
   pawShow: true,
   pawSize: 100,
@@ -309,6 +357,9 @@ export const RAIN_LYRICS_V1_SPEC = {
   cloudScale: { min: 40, max: 300, step: 5 },
   cloudDrift: { min: 0, max: 400, step: 5 },
   cloudContrast: { min: 0, max: 200, step: 5 },
+  warpStrength: { min: 0, max: 300, step: 5 },
+  warpSpeed: { min: 0, max: 400, step: 5 },
+  warpScale: { min: 30, max: 300, step: 5 },
   wRandom: { min: 0, max: 100, step: 1 },
   wBig: { min: 0, max: 100, step: 1 },
   wCircle: { min: 0, max: 100, step: 1 },
@@ -321,24 +372,26 @@ export const RAIN_LYRICS_V1_SPEC = {
   randomRowWidth: { min: 25, max: 90, step: 1 },
   randomFollow: { min: 0, max: 100, step: 1 },
   randomGlideSec: { min: 0.1, max: 1.5, step: 0.05 },
-  randomDrift: { min: 0, max: 300, step: 5 },
-  exitZoom: { min: 110, max: 500, step: 10 },
-  exitSec: { min: 0.1, max: 1, step: 0.05 },
+  randomDrift: { min: 0, max: 400, step: 5 },
+  exitZoom: { min: 110, max: 800, step: 10 },
+  exitSec: { min: 0.1, max: 1.2, step: 0.01 },
   bigCap: { min: 20, max: 75, step: 1 },
   bigWidth: { min: 40, max: 95, step: 1 },
-  popFrom: { min: 40, max: 99, step: 1 },
-  popSec: { min: 0.05, max: 0.8, step: 0.01 },
-  scaleDownFrom: { min: 105, max: 400, step: 5 },
-  scaleDownSec: { min: 0.04, max: 0.6, step: 0.01 },
-  slices: { min: 0, max: 300, step: 1 },
+  bigBold: { min: 0, max: 200, step: 5 },
+  popFrom: { min: 20, max: 99, step: 1 },
+  popSec: { min: 0.05, max: 1.5, step: 0.01 },
+  scaleDownFrom: { min: 105, max: 400, step: 1 },
+  scaleDownSec: { min: 0.04, max: 1.5, step: 0.01 },
+  stretchFrom: { min: 10, max: 99, step: 1 },
+  stretchSec: { min: 0.05, max: 1.5, step: 0.01 },
   fadeSec: { min: 0, max: 1, step: 0.05 },
+  fadeZoom: { min: 100, max: 200, step: 1 },
   smallSize: { min: 15, max: 120, step: 1 },
-  circleStart: { min: 5, max: 60, step: 1 },
-  circleGrow: { min: 2, max: 40, step: 1 },
-  circleGlideSec: { min: 0.03, max: 0.8, step: 0.01 },
-  circleTear: { min: 0, max: 300, step: 1 },
+  circleStart: { min: 3, max: 60, step: 1 },
+  circleEnd: { min: 20, max: 130, step: 1 },
   barMin: { min: 10, max: 95, step: 1 },
   barMax: { min: 10, max: 100, step: 1 },
+  barGlideSec: { min: 0.03, max: 1, step: 0.01 },
   barTilt: { min: 0, max: 8, step: 0.1 },
   barFadeSec: { min: 0, max: 1, step: 0.05 },
   textY: { min: 25, max: 75, step: 1 },
@@ -346,6 +399,29 @@ export const RAIN_LYRICS_V1_SPEC = {
   wmSize: { min: 40, max: 300, step: 1 },
 } as const;
 export type RainNumKey = keyof typeof RAIN_LYRICS_V1_SPEC;
+
+/**
+ * v1 saves (before 2026-12-24) stored every setting, so their motion would keep the old (too short,
+ * stepped) values: a v1 value still equal to the old default moves to the new measured default; a
+ * value the user changed is kept. The glitch keys (slices, circleTear, smear exit) are not read at all.
+ */
+const V1_DEFAULTS: Partial<Record<RainNumKey, number>> = {
+  cloudScale: 100,
+  cloudDrift: 100,
+  randomRowWidth: 40,
+  randomFollow: 8,
+  exitZoom: 340,
+  exitSec: 0.3,
+  popFrom: 78,
+  popSec: 0.27,
+  scaleDownFrom: 170,
+  scaleDownSec: 0.12,
+  circleStart: 24,
+  barMin: 30,
+  barMax: 85,
+  barTilt: 1.5,
+  barFadeSec: 0.27,
+};
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const hex = (v: unknown, d: string) => (typeof v === 'string' && HEX.test(v) ? v.toUpperCase() : d);
@@ -358,19 +434,23 @@ export function rainLyricsV1Settings(style: Pick<LyricStyleConfig, 'rainLyricsV1
   const D = RAIN_LYRICS_V1_DEFAULTS;
   const out = { ...D } as RainLyricsV1Settings;
   const o = out as unknown as Record<string, unknown>;
+  const oldSave = typeof r.v === 'number' && r.v < 2;
   for (const k of Object.keys(RAIN_LYRICS_V1_SPEC) as RainNumKey[]) {
     const sp = RAIN_LYRICS_V1_SPEC[k];
-    const v = r[k];
+    let v = r[k];
+    if (oldSave && typeof v === 'number' && V1_DEFAULTS[k] !== undefined && Math.abs(v - (V1_DEFAULTS[k] as number)) < 1e-9) v = D[k];
     o[k] = typeof v === 'number' && Number.isFinite(v) ? Math.min(sp.max, Math.max(sp.min, v)) : D[k];
   }
   out.maxWords = Math.round(out.maxWords);
-  for (const k of ['cloudOn', 'flipWords', 'startLight', 'popOn', 'scaleDownOn', 'pawShow', 'wmShow'] as const) out[k] = bool(r[k], D[k]);
+  for (const k of ['cloudOn', 'warpOn', 'flipWords', 'startLight', 'randomTwoRows', 'popOn', 'scaleDownOn', 'stretchOn', 'pawShow', 'wmShow'] as const) out[k] = bool(r[k], D[k]);
   for (const k of ['dark', 'cloudLo', 'cloudHi', 'inkDark', 'inkLight'] as const) out[k] = hex(r[k], D[k]);
   out.palette = typeof r.palette === 'string' && (r.palette === 'custom' || RAIN_PALETTES.some((p) => p.id === r.palette)) ? r.palette : D.palette;
   out.only = oneOf(r.only, ['auto', ...RAIN_EFFECTS] as const, D.only);
-  out.randomExit = oneOf(r.randomExit, ['auto', 'zoom', 'smear', 'cut'] as const, D.randomExit);
+  // 'smear' (torn streaks, removed with the glitch) falls back to the zoom
+  out.randomExit = oneOf(r.randomExit, ['auto', 'zoom', 'cut'] as const, D.randomExit);
   out.randomFont = face(r.randomFont, RANDOM_IDS, D.randomFont);
-  out.bigFont = face(r.bigFont, BIG_IDS, D.bigFont);
+  // v1's default big font was Bebas Neue; Anton (+ extra weight) is much closer to the reference's caps
+  out.bigFont = oldSave && r.bigFont === 'bebas' ? D.bigFont : face(r.bigFont, BIG_IDS, D.bigFont);
   out.smallFont = face(r.smallFont, SMALL_IDS, D.smallFont);
   out.wmText = typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText;
   out.seed = typeof r.seed === 'number' && Number.isFinite(r.seed) ? Math.round(Math.min(99999, Math.max(0, r.seed))) : D.seed;
@@ -396,6 +476,13 @@ export interface RainWord {
   text: string;
   start: number;
   end: number;
+  /**
+   * The word revealed syllable by syllable (reference: "ba" -> "baby,", "not" -> "nothin'", "wan" ->
+   * "wanna", the background swapping on each step): cumulative texts and when each shows. Big words
+   * show whole (one part).
+   */
+  parts?: string[];
+  partStarts?: number[];
 }
 export interface RainSeg {
   index: number;
@@ -404,9 +491,11 @@ export interface RainSeg {
   start: number;
   until: number;
   /** Random words: how the line leaves. */
-  exit: 'zoom' | 'smear' | 'cut';
-  /** Big words: does the first word come in huge and scale down (else it pops)? */
-  scaleDown: boolean;
+  exit: 'zoom' | 'cut';
+  /** Big words: how the first word comes in. */
+  entry: RainEntry;
+  /** Something else starts right as this line ends (else a gap with the handle follows). */
+  joined: boolean;
   /** Background light at the line's first word (it then swaps per word when flipWords). */
   light0: boolean;
 }
@@ -477,7 +566,11 @@ function wordsOf(line: LyricLine): RainWord[] {
   return words.sort((a, b) => a.start - b.start);
 }
 
-export function planRain(lines: LyricLine[], s: RainLyricsV1Settings): RainPlan {
+/**
+ * Plans the lyrics into line segments with one effect each. `force` pins the effect of line part i
+ * (frame harnesses matching a reference clip, tests); missing entries are picked as usual.
+ */
+export function planRain(lines: LyricLine[], s: RainLyricsV1Settings, force?: ReadonlyArray<RainEffect | null | undefined>): RainPlan {
   const sorted = (Array.isArray(lines) ? lines : []).filter((l) => l && Number.isFinite(l.start)).slice().sort((a, b) => a.start - b.start);
   const parts: Array<{ words: RainWord[]; lineEnd: number }> = [];
   for (const line of sorted) {
@@ -496,30 +589,45 @@ export function planRain(lines: LyricLine[], s: RainLyricsV1Settings): RainPlan 
     const ws = p.words;
     const span = Math.max(0.05, ws[ws.length - 1].end - ws[0].start);
     const shape: RainLineShape = { nWords: ws.length, secPerWord: span / ws.length, short: ws.filter((w) => letters(w.text).length <= 3).length };
-    const effect = rainPickEffect(s, i, shape, prev);
-    const prevWasBig = prev === 'big';
+    const effect = force?.[i] ?? rainPickEffect(s, i, shape, prev);
     // a big-word line cuts to the other colour on its first word; other lines start on the colour the
     // last line ended on (reference: "part" -> "baby," both on the cloud, "trust" -> "TRUST" a cut)
-    if (i > 0 && (effect === 'big' || !s.flipWords)) light = !light;
+    // (after the circle the frame is all disc colour, the background's opposite: the big word's cut is
+    // to the background colour, OTHER / GET in the reference)
+    // after a gap (the light background with the handle) a line carries on from the light background
+    // (reference: LOVE dissolves into the handle, then the bars come in on the cloud)
+    const before = segs[segs.length - 1];
+    if (before && s.flipWords && ws[0].start - before.until > 0.3) light = true;
+    if (i > 0 && (!s.flipWords || (effect === 'big' && prev !== 'circle'))) light = !light;
     prev = effect;
-    const exitPick: 'zoom' | 'smear' | 'cut' = s.randomExit === 'auto' ? (hash3(s.seed, i, 7) < 0.62 ? 'zoom' : 'smear') : s.randomExit;
+    const exitPick: 'zoom' | 'cut' = s.randomExit === 'cut' ? 'cut' : 'zoom';
+    const prevEffect = i > 0 ? segs[i - 1].effect : null;
+    // reference: TRUST pops after random words, IN stretches up after the bars, OTHER scales down after
+    // the circle; otherwise a pop (or whichever entry is switched on)
+    const want: RainEntry = prevEffect === 'circle' ? 'scaleDown' : prevEffect === 'bars' ? 'stretch' : 'pop';
+    const on = (e: RainEntry) => (e === 'pop' ? s.popOn : e === 'stretch' ? s.stretchOn : e === 'scaleDown' ? s.scaleDownOn : true);
+    const entry: RainEntry = on(want) ? want : (['pop', 'stretch', 'scaleDown'] as const).find((e) => on(e)) ?? 'none';
     segs.push({
       index: i,
       effect,
-      words: ws.map((w) => ({ ...w })),
+      words: ws.map((w) => (effect === 'big' ? { ...w, parts: [w.text], partStarts: [w.start] } : { ...w, ...rainWordParts(w) })),
       start: ws[0].start,
       until: Math.max(p.lineEnd, ws[ws.length - 1].start + RAIN_HOLD_SEC),
       exit: exitPick,
-      // the scale-down entry alternates with the pop: not twice in a row for big lines in a row
-      scaleDown: s.scaleDownOn && (!prevWasBig ? hash3(s.seed, i, 8) < 0.55 : hash3(s.seed, i, 8) < 0.25),
+      entry,
+      joined: false,
       light0: light,
     });
     // the line ends on this colour (it swaps on every word after the first)
-    if (s.flipWords && ws.length % 2 === 0) light = !light;
+    if (s.flipWords) {
+      const steps = segs[segs.length - 1].words.reduce((a, w) => a + (w.parts?.length ?? 1), 0);
+      if (steps % 2 === 0) light = !light;
+    }
   });
   for (let i = 0; i < segs.length; i++) {
     const next = segs[i + 1];
     if (next) segs[i].until = Math.min(Math.max(segs[i].until, segs[i].start + 0.1), next.start);
+    segs[i].joined = Boolean(next && next.start - segs[i].until < 0.06);
   }
   return { segs };
 }
@@ -541,23 +649,30 @@ export function rainSegAt(plan: Pick<RainPlan, 'segs'>, t: number): number {
 }
 
 /** Words shown at t and when the last of them landed. */
-export function rainShownAt(seg: RainSeg, t: number): { n: number; landed: number } {
+export function rainShownAt(seg: RainSeg, t: number): { n: number; landed: number; steps: number; part: string } {
   let n = 0;
   let landed = seg.start;
+  let steps = 0;
+  let part = '';
   for (const w of seg.words) {
     if (w.start <= t + 1e-9) {
       n++;
       landed = w.start;
+      const ps = w.partStarts ?? [w.start];
+      let k = 0;
+      while (k + 1 < ps.length && ps[k + 1] <= t + 1e-9) k++;
+      steps += k + 1;
+      part = w.parts?.[k] ?? w.text;
     } else break;
   }
-  return { n, landed };
+  return { n, landed, steps, part };
 }
 
 /** Background light at t inside a segment (swapping per word when flipWords). */
 export function rainLightAt(seg: RainSeg, s: Pick<RainLyricsV1Settings, 'flipWords'>, t: number): boolean {
   if (!s.flipWords) return seg.light0;
-  const { n } = rainShownAt(seg, t);
-  return Math.max(0, n - 1) % 2 === 0 ? seg.light0 : !seg.light0;
+  const { steps } = rainShownAt(seg, t);
+  return Math.max(0, steps - 1) % 2 === 0 ? seg.light0 : !seg.light0;
 }
 
 // ---- motion ------------------------------------------------------------------------------------------------
@@ -577,7 +692,7 @@ export const smooth01 = (u: number) => {
 /**
  * Smooth 1-D value noise in -0.5..0.5: seeded values at whole x, quintic-blended in between (no
  * steps, no kinks). Continuous in x, so an effect driven by noise(t * rate) moves fluidly at any
- * frame rate (the old torn edges / smear re-rolled their offsets 10-30 times a second and read as glitches).
+ * frame rate.
  */
 export function smoothNoise1(seed: number, a: number, x: number): number {
   const i = Math.floor(x);
@@ -587,45 +702,146 @@ export function smoothNoise1(seed: number, a: number, x: number): number {
   const v1 = hash3(seed, a, i + 1);
   return v0 + (v1 - v0) * u - 0.5;
 }
-/** A torn-slice push from smooth noise: zero most of the time, easing out to +-0.5 and back. */
-export function tearShape(v: number): number {
-  const m = Math.abs(v);
-  if (m <= 0.12) return 0;
-  const k = smooth01((m - 0.12) / 0.3) * 0.5;
-  return v < 0 ? -k : k;
+
+/** Ease-out with power p: 1 - (1 - u)^p (p 5-6 is the reference's long, settling pop). */
+export const easeOutPow = (u: number, p: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, u)), p);
+
+/**
+ * Big word entry scale at dt after it lands: from -> 1 on a power-6 ease-out over `sec` (measured on
+ * the reference: TRUST 0.39 -> 0.68 -> 0.77 -> 0.83 ... of its size frame by frame, still growing 0.4 s
+ * later; OTHER 1.23 -> 1.14 -> 1.09 -> 1.06 ...). The old 0.27 s cubic stopped after 8 frames and the
+ * word then stood still, which read as "static".
+ */
+export function rainEntryScale(dt: number, from: number, sec: number, p = 6): number {
+  if (sec <= 0 || dt >= sec) return 1;
+  return from + (1 - from) * easeOutPow(dt / sec, p);
 }
 
-/** Big word entry scale at dt after it lands (pop: from -> 1 ease-out; scale-down: from > 1 -> 1). */
-export function rainEntryScale(dt: number, from: number, sec: number): number {
-  if (dt >= sec || sec <= 0) return 1;
-  return from + (1 - from) * easeOut3(dt / sec);
+/** Big word i of a big line at dt after it landed: x / y scale for its entry (only the line's first word moves). */
+export function rainBigEntry(seg: RainSeg, i: number, dt: number, s: Pick<RainLyricsV1Settings, 'popFrom' | 'popSec' | 'scaleDownFrom' | 'scaleDownSec' | 'stretchFrom' | 'stretchSec'>): { sx: number; sy: number } {
+  if (i > 0) return { sx: 1, sy: 1 };
+  if (seg.entry === 'pop') {
+    const k = rainEntryScale(dt, s.popFrom / 100, s.popSec, 6);
+    return { sx: k, sy: k };
+  }
+  if (seg.entry === 'scaleDown') {
+    const k = rainEntryScale(dt, s.scaleDownFrom / 100, s.scaleDownSec, 6);
+    return { sx: k, sy: k };
+  }
+  if (seg.entry === 'stretch') return { sx: 1, sy: rainEntryScale(dt, s.stretchFrom / 100, s.stretchSec, 5) };
+  return { sx: 1, sy: 1 };
 }
 
 /**
- * Circle radius (fraction of H) at t: grows by `circleGrow` % H per word, gliding to each new size, and
- * swells slowly. Each word's growth is its own eased step added on top of the others, so a word that
- * lands while the last glide is still running carries on from where the circle is (no snap).
+ * Circle radius in px at t. Measured on the reference: the circle does NOT step with the words, it
+ * grows every frame from ~0.15 H to covering the frame as the line ends (diameter +16 px a frame at
+ * 640 x 360 slowing to +12.5, i.e. speed falling ~25 %), while the colours swap on each word.
  */
-export function rainCircleRadius(seg: RainSeg, t: number, s: Pick<RainLyricsV1Settings, 'circleStart' | 'circleGrow' | 'circleGlideSec'>): number {
+export function rainCircleRadius(seg: RainSeg, t: number, s: Pick<RainLyricsV1Settings, 'circleStart' | 'circleEnd'>, W: number, H: number): number {
   const words = seg.words;
   if (!words.length || words[0].start > t + 1e-9) return 0;
-  const g = s.circleGrow / 100;
-  const r0 = s.circleStart / 100;
-  const glide = Math.max(0.01, s.circleGlideSec);
-  let r = r0 * 0.35 + r0 * 0.65 * easeOut3((t - words[0].start) / glide);
-  for (let k = 1; k < words.length && words[k].start <= t + 1e-9; k++) r += g * easeOut3((t - words[k].start) / glide);
-  // and a slow, steady swell over the whole line (+6 % H a second)
-  return r + 0.06 * Math.max(0, t - seg.start);
+  const r0 = (s.circleStart / 100) * Math.min(W, H);
+  const r1 = Math.max(r0, (s.circleEnd / 100) * Math.hypot(W / 2, H / 2));
+  const dur = Math.max(0.2, seg.until - seg.start);
+  const u = Math.max(0, (t - seg.start) / dur);
+  // g(u) = u (1.14 - 0.14 u): speed 1.14 -> 0.86, the reference's gentle slow-down; past the end it keeps going
+  const g = u <= 1 ? u * (1.14 - 0.14 * u) : 1 + (u - 1) * 0.86;
+  return r0 + (r1 - r0) * g;
 }
 
-/** Invert bar for word k of a segment: height (fraction of H) and tilt (degrees). */
-export function rainBar(seg: RainSeg, k: number, s: Pick<RainLyricsV1Settings, 'barMin' | 'barMax' | 'barTilt' | 'seed'>): { h: number; deg: number } {
+/** Target band height (fraction of H) for word k: tall first, then thin / wide by turns (reference 0.63, 0.39, 0.57, then thin). */
+export function rainBarTarget(seg: RainSeg, k: number, s: Pick<RainLyricsV1Settings, 'barMin' | 'barMax' | 'seed'>): number {
   const u = hash3(s.seed, seg.index * 64 + k, 61);
-  // the first word gets a tall band (reference "I": 0.85 H), the others vary
-  const h = k === 0 ? s.barMax / 100 : (s.barMin + (s.barMax - s.barMin) * u * 0.75) / 100;
-  const deg = (hash3(s.seed, seg.index * 64 + k, 62) - 0.5) * 2 * s.barTilt;
-  return { h, deg };
+  const lo = s.barMin / 100;
+  const hi = s.barMax / 100;
+  if (k === 0) return hi;
+  // the line's last word pulls the band in thin as the scene dissolves (reference "it": 0.55 -> 0.24 H)
+  if (k === seg.words.length - 1 && k >= 2) return lo * 0.62;
+  return k % 2 === 1 ? lo + (hi - lo) * 0.25 * u : lo + (hi - lo) * (0.7 + 0.25 * u);
 }
+
+/**
+ * Band height (fraction of H) at t: it comes in covering the frame (1.0 H, reference first frame 0.94 H) and every word eases the band
+ * (ease-out, barGlideSec) from where it is to that word's height, each step summed on the others, so the
+ * band is always moving between words and never snaps (reference edges per frame at 360 p:
+ * 11, 27, 39, 48, 56, 61, 65 ... then 74, 86, 95, 103, 108 ...).
+ */
+export function rainBarHeight(seg: RainSeg, t: number, s: Pick<RainLyricsV1Settings, 'barMin' | 'barMax' | 'barGlideSec' | 'seed'>): number {
+  const glide = Math.max(0.01, s.barGlideSec);
+  let prev = 1.0;
+  let h = prev;
+  for (let k = 0; k < seg.words.length && seg.words[k].start <= t + 1e-9; k++) {
+    const target = rainBarTarget(seg, k, s);
+    h += (target - prev) * easeOutPow((t - seg.words[k].start) / glide, 2);
+    prev = target;
+  }
+  return h;
+}
+
+/** Band tilt (degrees) at t: a slow continuous turn within +-barTilt (reference +0.4 -> -0.3 over 0.7 s). */
+export function rainBarTilt(seg: RainSeg, t: number, s: Pick<RainLyricsV1Settings, 'barTilt' | 'seed'>): number {
+  return s.barTilt * 2 * smoothNoise1(s.seed, seg.index * 13 + 5, (t - seg.start) * 0.9 + seg.index * 0.37);
+}
+
+/**
+ * Random-word exit zoom at t: (exitZoom)^(u^2) over the last exitSec of the hold (measured: ln zoom
+ * = 6.3 t^2, 1.76x after 0.3 s, ~4x at 0.47 s), and how opaque the words are (they fade out only when a
+ * gap follows; into the next line they stay solid and the next line cuts in).
+ */
+export function rainExitZoom(seg: RainSeg, t: number, s: Pick<RainLyricsV1Settings, 'exitZoom' | 'exitSec'>): { zoom: number; alpha: number } {
+  if (seg.exit !== 'zoom') return { zoom: 1, alpha: 1 };
+  const lastStart = seg.words[seg.words.length - 1].start;
+  const win = Math.min(s.exitSec, Math.max(0, (seg.until - lastStart) * 0.75));
+  if (win <= 0) return { zoom: 1, alpha: 1 };
+  const u = Math.max(0, Math.min(1, (t - (seg.until - win)) / win));
+  const zoom = Math.pow(s.exitZoom / 100, u * u);
+  const alpha = seg.joined ? 1 : 1 - smooth01((u - 0.3) / 0.7);
+  return { zoom, alpha };
+}
+
+/** The scene that dissolves out at t (a big-word or bars line just ending), with its own clock, opacity and zoom. */
+export interface RainDissolve {
+  seg: RainSeg;
+  /** Time to draw the outgoing scene at (it keeps moving until its end, then holds). */
+  tScene: number;
+  alpha: number;
+  zoom: number;
+}
+
+/**
+ * Scene dissolves, measured on the reference: the last big word of a line (ME, LOVE, EYES) fades into
+ * the next scene over ~0.3 s from the moment it starts, growing a little (LOVE ~1.2x); the bars scene
+ * fades into the next one around the change (starting ~0.15 s before it, done ~0.1 s after). Random
+ * words and the circle cut (the zoom exit / the full circle carry those changes).
+ */
+export function rainDissolveAt(plan: Pick<RainPlan, 'segs'>, t: number, s: Pick<RainLyricsV1Settings, 'fadeSec' | 'fadeZoom' | 'barFadeSec'>): RainDissolve | null {
+  for (let i = plan.segs.length - 1; i >= 0; i--) {
+    const a = plan.segs[i];
+    if (a.until < t - 1.2) break;
+    let pre = 0;
+    let post = 0;
+    if (a.effect === 'big') post = s.fadeSec;
+    else if (a.effect === 'bars') {
+      pre = s.barFadeSec * 0.6;
+      post = s.barFadeSec * 0.4;
+    } else continue;
+    if (pre + post <= 0) continue;
+    // never start before the line's last word has landed
+    const lastStart = a.words[a.words.length - 1].start;
+    const w0 = Math.max(a.until - pre, Math.min(a.until, lastStart + 0.05));
+    const w1 = a.until + post;
+    if (t < w0 || t >= w1) continue;
+    const u = (t - w0) / Math.max(1e-3, w1 - w0);
+    return {
+      seg: a,
+      tScene: Math.min(t, a.until - 1e-4),
+      alpha: 1 - smooth01(u),
+      zoom: a.effect === 'big' ? 1 + (s.fadeZoom / 100 - 1) * u : 1,
+    };
+  }
+  return null;
+}
+
 
 // ---- random-word cluster layout ------------------------------------------------------------------------------
 
@@ -657,13 +873,23 @@ export function rainIsSmall(text: string, i: number, s: Pick<RainLyricsV1Setting
  * advance widths. Words never overlap: each one starts after the previous one plus a gap, and rows
  * are a full big line apart.
  */
-export function rainLayoutCluster(texts: string[], W: number, H: number, s: Pick<RainLyricsV1Settings, 'randomSize' | 'randomSmall' | 'randomSmallShare' | 'randomJitter' | 'randomRowWidth' | 'seed'>, key: number, measure: (text: string, px: number) => number): RainCluster {
+export function rainLayoutCluster(
+  texts: string[],
+  W: number,
+  H: number,
+  s: Pick<RainLyricsV1Settings, 'randomSize' | 'randomSmall' | 'randomSmallShare' | 'randomJitter' | 'randomRowWidth' | 'seed'> & Partial<Pick<RainLyricsV1Settings, 'randomTwoRows'>>,
+  key: number,
+  measure: (text: string, px: number) => number
+): RainCluster {
   const big = (s.randomSize / 100) * H;
   const maxRow = (s.randomRowWidth / 100) * W;
   const words: RainPlaced[] = [];
   let x = 0;
   let row = 0;
   let rowStart = 0;
+  // reference: two rows, the words split in half ("that's the / best part", "baby, the / trust",
+  // "that you right / need it now"); a row wider than rowWidth still wraps
+  const split = s.randomTwoRows && texts.length >= 3 && texts.length <= 8 ? Math.ceil(texts.length / 2) : -1;
   texts.forEach((text, i) => {
     const small = rainIsSmall(text, i, s, key);
     const jit = 1 + ((hash3(s.seed, key * 17 + i, 72) - 0.5) * 2 * s.randomJitter) / 100;
@@ -671,7 +897,7 @@ export function rainLayoutCluster(texts: string[], W: number, H: number, s: Pick
     const w = measure(text, px);
     const gap = 0.16 * Math.min(px, big);
     let nx = i === 0 ? 0 : x + gap;
-    if (i > 0 && nx + w - rowStart > maxRow && !small) {
+    if (i > 0 && (i === split || (nx + w - rowStart > maxRow && !small))) {
       row++;
       // the next row starts under the previous one, nudged right or left
       rowStart = (hash3(s.seed, key * 13 + row, 73) - 0.3) * big * 1.4;
@@ -760,11 +986,8 @@ export function rainClusterOrigin(
     gy += (cur.y - prev.y) * e;
     prev = cur;
   }
-  const drift = (s.randomDrift / 100) * 0.03;
-  const dt = Math.max(0, t - seg.start);
-  const dir = hash3(s.seed, seg.index, 76) * Math.PI * 2;
-  let x = ax + gx + Math.cos(dir) * drift * W * dt;
-  let y = ay + gy + Math.sin(dir) * drift * H * dt * 0.5;
+  let x = ax + gx;
+  let y = ay + gy;
   // keep the whole line (every word, shown or not yet) inside the frame
   const box = rainClusterBox(c, c.words.length);
   const mx = 0.05 * W;
@@ -773,6 +996,19 @@ export function rainClusterOrigin(
   else x = W / 2 - (box.x0 + box.x1) / 2;
   if (box.y1 - box.y0 <= H * 0.86 - 2 * my) y = Math.min(H * 0.86 - my - box.y1, Math.max(my - box.y0, y));
   else y = (s.textY / 100) * H - (box.y0 + box.y1) / 2;
+  // the slide (reference: the cluster's left edge 129 -> 155 px at 640 wide over the 1.8 s line, quick
+  // at first then slowing, ~0.04 W to the right; same in all three random lines). Added after the
+  // clamp so a big line still slides instead of being pinned to the margin; it stays a few % inside.
+  const dur = Math.max(0.3, seg.until - seg.start);
+  const u = Math.max(0, Math.min(1.2, (t - seg.start) / dur));
+  const g = Math.pow(u, 0.7);
+  const dir = (hash3(s.seed, seg.index, 76) - 0.5) * 0.5;
+  const dist = (s.randomDrift / 100) * 0.045 * W;
+  x += Math.cos(dir) * dist * g;
+  y += Math.sin(dir) * dist * g * 0.4;
+  // never past the frame edge, whatever the drift setting
+  if (box.x1 - box.x0 <= W * 0.99) x = Math.min(W * 0.995 - box.x1, Math.max(W * 0.005 - box.x0, x));
+  if (box.y1 - box.y0 <= H * 0.99) y = Math.min(H * 0.995 - box.y1, Math.max(H * 0.005 - box.y0, y));
   return { x, y };
 }
 
@@ -795,7 +1031,7 @@ export function rainBigFit(adv1: number, capEm: number, W: number, H: number, s:
 
 // ---- fonts -------------------------------------------------------------------------------------------------
 
-export const RAIN_LYRICS_V1_FONT_LOADS: readonly string[] = ['400 64px "Liberation Sans Narrow"', '400 96px "OPB Bebas Neue"', '500 48px "Onest"', '400 48px "Coolvetica"', '400 32px "Cadence Arial"'];
+export const RAIN_LYRICS_V1_FONT_LOADS: readonly string[] = ['400 64px "Liberation Sans Narrow"', '400 96px "Op2 Big"', '400 96px "OPB Bebas Neue"', '500 48px "Onest"', '400 48px "Coolvetica"', '400 32px "Cadence Arial"'];
 
 export function rainLyricsV1FontLoads(style: Pick<LyricStyleConfig, 'animationStyle' | 'rainLyricsV1'> | null | undefined): string[] {
   if (style?.animationStyle !== 'rain-lyrics-v1') return [];

@@ -95,7 +95,8 @@ async function queued() {
     if (j && (j.status === 'done' || j.status === 'failed' || j.status === 'cancelled')) {
       await new Promise((r) => setTimeout(r, 300));
       const jj = qq.manager.getState().jobs.find((x) => x.id === id);
-      const openVideoError = q.get('open') === '1' ? await qq.openVideo(id) : 'skipped';
+      // open=1 used to try "Open video" (a new tab); removed 2026-12-24: every save stays in the page
+      const openVideoError = 'removed';
       // link=1: make the https download link (needs the app server: scripts/export-check/server.ts)
       let link: unknown = 'skipped';
       if (q.get('link') === '1') {

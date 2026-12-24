@@ -614,7 +614,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'rain-lyrics-v1',
     label: 'rain lyrics v1',
-    summary: 'Grey cloud and black swapping on every word: random big and small Arial Narrow words gliding in clusters, giant Bebas Neue words with torn edges that pop in or scale down, a growing circle and invert bars that swap colours word by word, a paw print, 16:9',
+    summary: 'Grey cloud and black swapping on every word: random big and small Arial Narrow words gliding in clusters, giant Bebas Neue words that pop, stretch or scale down and dissolve, a circle growing every frame and easing invert bars that swap colours word by word, fractal-warped clouds, a paw print, 16:9',
     swatchBg: '#000000',
     swatchFg: '#BDBDBD',
     patch: {

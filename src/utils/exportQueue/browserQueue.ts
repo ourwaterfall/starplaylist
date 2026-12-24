@@ -17,7 +17,7 @@ import { loadJobInputs } from './jobInputs';
 import { listenForOpenQueue, notificationPermission, registerQueueServiceWorker, requestNotificationPermission, showSystemNotification } from './notify';
 import type { LyricProject } from '../../types/studio';
 import type { PreparedPhoto } from '../photoBackdrop';
-import { downloadCountsAsSaved, EMBEDDED_SAVE_HELP, isEmbeddedFrame } from './saveSupport';
+import { autoSavePlan, downloadCountsAsSaved, downloadFile, downloadUrl, isEmbeddedFrame } from './saveSupport';
 import { uploadForDownloadLink } from './downloadLink';
 // Loaded with the app, never on demand: an on-demand load failed in the AI Studio preview with
 // "Failed to fetch dynamically imported module .../videoExport.ts".
@@ -359,20 +359,14 @@ class BrowserExportQueue {
         () => this.openPanel(job.id)
       );
     }
-    if (ok && this.ui.settings.autoDownload) {
-      if (this.isEmbedded()) {
-        // A download without a tap inside the sandboxed preview is always dropped: make a real
-        // download link right away (opens in a new tab / any browser) and say how to save it.
-        // Auto download (2026-12-23): the link opens by itself when the browser allows it, else the
-        // "Save video" bar asks for the one tap browsers need (no toast wall of text).
-        void this.makeDownloadLink(job.id).then((l) => {
-          if (l.state !== 'ready') {
-            this.toast({ jobId: job.id, tone: 'info', title: 'Save your video', body: EMBEDDED_SAVE_HELP });
-            return;
-          }
-          if (!this.openSaveLink(job.id, l.url)) this.setUi({ saveReady: Array.from(new Set([...this.ui.saveReady, job.id])) });
-        });
-      } else {
+    if (ok) {
+      // 2026-12-24: the finished video downloads in THIS page (blob: URL on an <a download>, no
+      // window.open / new tab: the old embedded path opened the upload link in a tab the user could
+      // not reach). Inside a frame the "Save video" bar (Download / Share, same page) stays up too,
+      // since a sandbox drops downloads without telling the page.
+      const plan = autoSavePlan({ embedded: this.isEmbedded(), autoDownload: this.ui.settings.autoDownload, visible: document.visibilityState === 'visible' });
+      if (plan.showBar) this.setUi({ saveReady: Array.from(new Set([...this.ui.saveReady, job.id])) });
+      if (this.ui.settings.autoDownload) {
         this.pendingDownloads.add(job.id);
         void this.flushPendingDownloads();
       }
@@ -468,18 +462,11 @@ class BrowserExportQueue {
       this.toast({ jobId: id, tone: 'error', title: 'File not found', body: 'This video is no longer stored. Tap Retry to render it again.' });
       return false;
     }
-    const url = URL.createObjectURL(file);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = file.name;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    downloadFile(file, file.name);
     if (!downloadCountsAsSaved({ embedded: this.isEmbedded() })) {
-      // The browser gives no signal when a sandboxed frame's download is dropped: never claim "saved".
-      this.toast({ jobId: id, tone: 'info', title: 'Download blocked?', body: EMBEDDED_SAVE_HELP });
-      this.openPanel(id);
+      // The browser gives no signal when a sandboxed frame's download is dropped: never claim "saved";
+      // the "Save video" bar (Download / Share) stays in this page
+      this.setUi({ saveReady: Array.from(new Set([...this.ui.saveReady, id])) });
       return false;
     }
     this.manager.run({ name: 'markDownloaded', id });
@@ -518,34 +505,28 @@ class BrowserExportQueue {
     }
   }
 
-  /** Opens the https download link (downloads the file). False when the browser blocked it. */
+  /** Downloads the https link in this page (an <a download>, same frame: never a new tab). */
   openSaveLink(id: string, url: string): boolean {
-    let w: Window | null = null;
-    try {
-      w = window.open(url, '_blank');
-    } catch {
-      w = null;
-    }
-    if (!w) return false;
-    try {
-      w.opener = null;
-    } catch {
-      /* cross-origin */
-    }
-    this.manager.run({ name: 'markDownloaded', id });
-    this.setUi({ saveReady: this.ui.saveReady.filter((x) => x !== id) });
+    const j = getJob(this.manager.getState(), id);
+    if (!downloadUrl(url, j?.fileName || 'cadence-video.mp4')) return false;
+    if (downloadCountsAsSaved({ embedded: this.isEmbedded() })) this.manager.run({ name: 'markDownloaded', id });
     return true;
   }
 
-  /** The "Save video" bar's tap: download now (direct file when allowed, else the link). */
+  /** The "Save video" bar's Download tap: the file again, in this page (a tap counts as a user gesture). */
   async saveNow(id: string): Promise<void> {
-    const l = this.ui.links[id];
-    if (l?.state === 'ready' && this.openSaveLink(id, l.url)) return;
-    if (!this.isEmbedded()) {
-      if (await this.download(id)) this.setUi({ saveReady: this.ui.saveReady.filter((x) => x !== id) });
-      return;
+    if (await this.download(id)) this.setUi({ saveReady: this.ui.saveReady.filter((x) => x !== id) });
+  }
+
+  /** Can this browser hand the finished video to the share sheet (Android: Save to Files / Gallery)? */
+  canShareFiles(): boolean {
+    if (typeof navigator === 'undefined' || typeof File === 'undefined') return false;
+    const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean; share?: unknown };
+    try {
+      return typeof nav.share === 'function' && Boolean(nav.canShare?.({ files: [new File([new Uint8Array(1)], 'x.mp4', { type: 'video/mp4' })] }));
+    } catch {
+      return false;
     }
-    this.openPanel(id);
   }
 
   dismissSave(id: string) {
@@ -557,39 +538,19 @@ class BrowserExportQueue {
     return isEmbeddedFrame();
   }
 
-  /** Opens the finished video in its own tab (play it, or ⋮ → Download). Returns an error message or null. */
-  async openVideo(id: string): Promise<string | null> {
-    const file = await this.getFile(id);
-    if (!file) return 'This video is no longer stored. Tap Retry to render it again.';
-    const url = URL.createObjectURL(file);
-    const win = window.open(url, '_blank');
-    setTimeout(() => URL.revokeObjectURL(url), 10 * 60_000);
-    if (!win) {
-      URL.revokeObjectURL(url);
-      return 'The browser blocked the new tab. Open Cadence in its own tab and export there.';
-    }
-    return null;
-  }
-
-  /** Opens Cadence itself in a new tab, where downloads work (exports there start fresh). */
-  openAppInNewTab(): string | null {
-    // 'noopener' makes window.open return null even when the tab opened, so there is nothing to check.
-    window.open(window.location.href, '_blank', 'noopener');
-    return null;
-  }
-
   /** Opens the phone's share sheet (save to gallery, send to an app). Returns an error message or null. */
   async share(id: string): Promise<string | null> {
     const file = await this.getFile(id);
     if (!file) return 'This video is no longer stored. Tap Retry to render it again.';
     const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
     const fallback = this.isEmbedded()
-      ? 'Sharing is blocked inside this preview. Tap Open video (then ⋮ → Download) or Open Cadence in new tab.'
+      ? 'Sharing is blocked inside this preview. Tap Download link and paste the link into Chrome.'
       : 'Sharing files is not supported here. Use Download, then share from your gallery.';
     if (!nav.share || !nav.canShare?.({ files: [file] })) return fallback;
     try {
       await nav.share({ files: [file], title: file.name });
       this.manager.run({ name: 'markDownloaded', id });
+      this.setUi({ saveReady: this.ui.saveReady.filter((x) => x !== id) });
       return null;
     } catch (err) {
       const name = (err as Error)?.name;

@@ -46,6 +46,8 @@ export interface SpriteSpec {
    * Giant caps then cost ~40 % of the pixels to draw and to copy every frame.
    */
   tight?: boolean;
+  /** Faux bold: an outline of this many em on each side of every stroke, in the text colour (rain lyrics v1 big words). */
+  bold?: number;
 }
 
 const MAX = 160;
@@ -133,7 +135,7 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
   const px = spriteBucket(spec.px);
   const tr = spec.tracking ?? 0;
   const g = spec.glow;
-  const key = [spec.family, spec.weight, spec.fontStyle ?? '', px, spec.color, tr, g ? `${g.em}|${g.color}|${g.strength ?? 1}` : '', spec.tight ? 'T' : '', spec.text].join('\u0001');
+  const key = [spec.family, spec.weight, spec.fontStyle ?? '', px, spec.color, tr, g ? `${g.em}|${g.color}|${g.strength ?? 1}` : '', spec.tight ? 'T' : '', spec.bold ? `b${spec.bold}` : '', spec.text].join('\u0001');
   const hit = cache.get(key);
   if (hit !== undefined) {
     cache.delete(key);
@@ -143,7 +145,8 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
   const font = fontString(spec.weight, px, spec.family, spec.fontStyle);
   const adv = measureAdvance(spec.text, spec.family, spec.weight, px, tr, spec.fontStyle);
   const cap = capOf(spec.family, spec.weight, 0.7, spec.fontStyle) * px;
-  const glowPad = g ? g.em * px * 2.2 : 0;
+  const boldPx = Math.max(0, spec.bold ?? 0) * px;
+  const glowPad = (g ? g.em * px * 2.2 : 0) + boldPx;
   const pad = Math.ceil(px * 0.25 + glowPad);
   let w = Math.ceil(adv + pad * 2 + px * 0.2);
   let h = Math.ceil(px * 1.35 + pad * 2);
@@ -190,6 +193,20 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
   }
   c.fillStyle = spec.color;
   draw();
+  if (boldPx > 0) {
+    c.strokeStyle = spec.color;
+    c.lineWidth = boldPx * 2;
+    c.lineJoin = 'miter';
+    c.miterLimit = 3;
+    if (hasLS || !tr) c.strokeText(spec.text, ox, oy);
+    else {
+      let x = ox;
+      for (const ch of Array.from(spec.text)) {
+        c.strokeText(ch, x, oy);
+        x += c.measureText(ch).width + tr * px;
+      }
+    }
+  }
   const sp: TextSprite = { canvas: cv, w, h, ox, oy, px, adv, cap };
   // only keep sprites drawn with the real face (a fallback face is redrawn once the font loads)
   if (canvasFontReady(font)) {

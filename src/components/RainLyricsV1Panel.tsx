@@ -80,13 +80,21 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       {/* ---------------- background ---------------- */}
-      <PSection group="background" title="Cloud" testId="rainlyricsv1-cloud" keywords="cloud texture drift rain grey">
+      <PSection group="background" title="Cloud" testId="rainlyricsv1-cloud" keywords="cloud texture drift rain grey fractal warp noise distortion">
         <PToggle label="Cloud texture on the light background" checked={s.cloudOn} onChange={(v) => set({ cloudOn: v })}>
           <Grid>
             {sl('cloudScale', 'Cloud size', '%')}
             {sl('cloudDrift', 'Drift', '%')}
             {sl('cloudContrast', 'Contrast', '%')}
           </Grid>
+          <PToggle label="Fractal warp" checked={s.warpOn} onChange={(v) => set({ warpOn: v })}>
+            <Grid>
+              {sl('warpStrength', 'Strength', '%')}
+              {sl('warpSpeed', 'Speed', '%')}
+              {sl('warpScale', 'Scale', '%')}
+            </Grid>
+            <p className={panelHint}>Folds and sways the clouds with slowly moving fractal noise (like the reference). Light on the phone: drawn on a small grid.</p>
+          </PToggle>
         </PToggle>
       </PSection>
 
@@ -138,10 +146,11 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
               {sl('randomSmallShare', 'Small share', '%')}
               {sl('randomJitter', 'Size jitter', '%')}
               {sl('randomRowWidth', 'Row width', '%')}
+              {sl('randomDrift', 'Slide', '%')}
               {sl('randomFollow', 'Glide to centre', '%')}
-              {sl('randomGlideSec', 'Glide time', ' s', 2)}
-              {sl('randomDrift', 'Drift', '%')}
+              {s.randomFollow > 0 && sl('randomGlideSec', 'Glide time', ' s', 2)}
             </Grid>
+            <PToggle label="Two rows (split in half)" checked={s.randomTwoRows} onChange={(v) => set({ randomTwoRows: v })} />
             <span className="text-[11px] text-[var(--text-muted)]">Leaves by</span>
             <PSeg<RainExit>
               label="Random words exit"
@@ -149,7 +158,6 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
               options={[
                 ['auto', 'Mix'],
                 ['zoom', 'Zoom'],
-                ['smear', 'Smear'],
                 ['cut', 'Cut'],
               ]}
               onChange={(v) => set({ randomExit: v })}
@@ -169,22 +177,27 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <Grid>
               {sl('bigCap', 'Height', '%')}
               {sl('bigWidth', 'Widest', '%')}
-              {sl('fadeSec', 'Last word fades', ' s', 2)}
+              {sl('bigBold', 'Extra weight', '%')}
+              {sl('fadeSec', 'Last word dissolves', ' s', 2)}
+              {sl('fadeZoom', 'Grows while it dissolves', '%')}
             </Grid>
-            <PToggle label="Word pop" checked={s.popOn} onChange={(v) => set({ popOn: v })}>
+            <PToggle label="Word pop (first word of a line)" checked={s.popOn} onChange={(v) => set({ popOn: v })}>
               <Grid>
-                {sl('popFrom', 'Lands at', '%')}
+                {sl('popFrom', 'Starts at', '%')}
                 {sl('popSec', 'Pop time', ' s', 2)}
               </Grid>
             </PToggle>
-            <PToggle label="Big word scales down" checked={s.scaleDownOn} onChange={(v) => set({ scaleDownOn: v })}>
+            <PToggle label="Stretch up (after the bars)" checked={s.stretchOn} onChange={(v) => set({ stretchOn: v })}>
+              <Grid>
+                {sl('stretchFrom', 'Starts at height', '%')}
+                {sl('stretchSec', 'Stretch time', ' s', 2)}
+              </Grid>
+            </PToggle>
+            <PToggle label="Scales down (after the circle)" checked={s.scaleDownOn} onChange={(v) => set({ scaleDownOn: v })}>
               <Grid>
                 {sl('scaleDownFrom', 'Comes in at', '%')}
                 {sl('scaleDownSec', 'Scale time', ' s', 2)}
               </Grid>
-            </PToggle>
-            <PToggle label="Torn edges" checked={s.slices > 0} onChange={(v) => set({ slices: v ? 100 : 0 })}>
-              {sl('slices', 'Amount', '%')}
             </PToggle>
           </>
         )}
@@ -193,9 +206,7 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           'Growing circle',
           <Grid>
             {sl('circleStart', 'First size', '%')}
-            {sl('circleGrow', 'Growth per word', '%')}
-            {sl('circleGlideSec', 'Grow time', ' s', 2)}
-            {sl('circleTear', 'Torn edge', '%')}
+            {sl('circleEnd', 'Size at line end', '%')}
           </Grid>
         )}
         {weightSwitch(
@@ -204,8 +215,9 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           <Grid>
             {sl('barMin', 'Thinnest', '%')}
             {sl('barMax', 'Widest', '%')}
+            {sl('barGlideSec', 'Band glide', ' s', 2)}
             {sl('barTilt', 'Tilt', '°', 1)}
-            {sl('barFadeSec', 'Fade out', ' s', 2)}
+            {sl('barFadeSec', 'Dissolve', ' s', 2)}
           </Grid>
         )}
         <div className="flex gap-1.5 flex-wrap">

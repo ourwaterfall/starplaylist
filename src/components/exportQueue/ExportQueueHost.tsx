@@ -4,7 +4,7 @@
  * as soon as Cadence opens.
  */
 import React, { useEffect, useMemo, useRef } from 'react';
-import { AlertCircle, Bell, CheckCircle2, Download, Info, ListVideo, X } from 'lucide-react';
+import { AlertCircle, Bell, CheckCircle2, Download, Info, ListVideo, Share2, X } from 'lucide-react';
 import { exportQueue } from '../../utils/exportQueue/browserQueue';
 import { formatEta, isActiveStatus, isFinishedStatus, sortJobs, summarize } from '../../utils/exportQueue/queueModel';
 import { ExportJobCard } from './ExportJobCard';
@@ -76,9 +76,15 @@ export const ExportQueueHost: React.FC = () => {
               <div className="text-sm font-semibold text-[var(--text-primary)]">Video ready</div>
               <div className="text-[11px] text-[var(--text-secondary)] truncate">{job.projectTitle}</div>
             </div>
-            <button type="button" className="ui-btn-primary px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-1.5" onClick={() => void q.saveNow(id)}>
-              <Download className="w-4 h-4" /> Save video
+            {/* both in this page (no new tab): Download = <a download>, Share = the phone's share sheet */}
+            <button type="button" className="ui-btn-primary px-3 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-1.5" onClick={() => void q.saveNow(id)}>
+              <Download className="w-4 h-4" /> Download
             </button>
+            {q.isEmbedded() && q.canShareFiles() && (
+              <button type="button" className="ui-btn px-3 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-1.5 border border-[var(--border-strong)]" onClick={() => void q.share(id)}>
+                <Share2 className="w-4 h-4" /> Share
+              </button>
+            )}
             <button type="button" aria-label="Dismiss" className="text-[var(--text-muted)]" onClick={() => q.dismissSave(id)}>
               <X className="w-4 h-4" />
             </button>
