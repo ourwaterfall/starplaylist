@@ -301,6 +301,8 @@ interface LyricsInspectorProps {
   aiResyncProgress?: number;
   /** Improve sync: every model times the whole song, votes, close-up pass, polish (~3x a normal sync). One undo step. */
   onImproveSync?: (effort: 'powerful' | 'max') => void;
+  /** Stops a running Powerful / Ultra Max (the lyrics stay as they were). */
+  onCancelImprove?: () => void;
   improveBusy?: boolean;
   improveStage?: string;
   /** 0..1 while Improve sync runs. */
@@ -388,6 +390,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   aiResyncStage = '',
   aiResyncProgress = 0,
   onImproveSync,
+  onCancelImprove,
   improveBusy = false,
   improveStage = '',
   improveProgress = 0,
@@ -1037,7 +1040,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     data-improve="powerful"
                     disabled={improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
                     onClick={() => onImproveSync('powerful')}
-                    title="Powerful (3x effort): every timing model listens to the whole song, they vote on each word, each line gets a close-up pass, then a final polish. Locked lines stay exactly. One undo step."
+                    title="Powerful (3x effort): the AI models time every word (3 Gemini passes on different audio windows plus every other model with a key) and vote, then every word is re-timed against the vocals in the audio itself (3 onset detectors). Locked lines stay exactly. One undo step."
                     className="ui-btn ui-btn-primary w-full !rounded-xl !text-[13px] flex-col !h-auto py-2"
                   >
                     <span className="inline-flex items-center gap-1.5">
@@ -1050,7 +1053,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     data-improve="max"
                     disabled={improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
                     onClick={() => onImproveSync('max')}
-                    title="Ultra Max (10x effort): everything Powerful does, then a second full round where every model listens again to the corrected lines. Takes longest; kept only when it keeps your words. Locked lines stay exactly. One undo step."
+                    title="Ultra Max (10x effort): 6 Gemini passes on different audio windows, a close-up pass on every line and a second full round of the AI vote, then every word is re-timed against the vocals with 10+ onset detectors at finer resolution (and the isolated vocals). Takes longest. Locked lines stay exactly. One undo step."
                     className="ui-btn ui-btn-primary w-full !rounded-xl !text-[13px] flex-col !h-auto py-2"
                   >
                     <span className="inline-flex items-center gap-1.5">
@@ -1068,7 +1071,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     <div className="mt-2 h-1 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] overflow-hidden" aria-hidden="true">
                       <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-500 ease-out" style={{ width: `${Math.max(4, Math.round(improveProgress * 100))}%` }} />
                     </div>
-                    <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">Locked lines stay as they are. Undo puts everything back in one step.</p>
+                    <div className="mt-1.5 flex items-center justify-between gap-2">
+                      <p className="text-[11px] text-[var(--text-muted)]">Locked lines stay as they are. Undo puts everything back in one step.</p>
+                      {onCancelImprove ? (
+                        <button type="button" data-improve="cancel" onClick={() => onCancelImprove()} className="ui-btn ui-btn-secondary !h-7 !min-h-7 !px-2.5 !text-[11px] shrink-0">
+                          Cancel
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                 ) : null}
                 {!improveBusy && (

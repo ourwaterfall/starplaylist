@@ -66,6 +66,11 @@ export const SOURCE_WEIGHT: Record<string, number> = {
   'gemini-closeup': 0.9,
   'gemini-words': 0.7,
   'gemini-words-b': 0.7,
+  // Powerful / Ultra Max extra windowings (server geminiWordPasses)
+  'gemini-words-c': 0.7,
+  'gemini-words-d': 0.7,
+  'gemini-words-e': 0.7,
+  'gemini-words-f': 0.7,
 };
 /** A vote further than this from the weighted median is an outlier. */
 export const OUTLIER_SEC = 0.35;

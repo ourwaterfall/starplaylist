@@ -8,6 +8,7 @@
  *
  * Returns null when `signal` was aborted; throws on a failure.
  */
+import { describePrecision, runPrecisionOnBuffer } from './precisionSync';
 import { encodeAudioSliceToWav, extractAudioAndWaveform } from './audioExtract';
 import { createSafeId, formatTimecode, MAX_LYRIC_LINES, normalizeLyricLines, snapLinesToAudioOnsets } from './lyrics';
 import { consumeTranscriptionStreamResponse, type StreamResultEnvelope } from './transcribeStream';
@@ -872,6 +873,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         referenceText: verifiedText || null,
         lines: finalized.lines,
         signal: deepRun.ctrl.signal,
+        effort: (ultraDeep ? 'ultra' : 'power') as 'ultra' | 'power',
       };
       // Powerful: one deep sync, no close-up (unchanged). Ultra Max: close-up on every line, then a
       // second round on its own result (runDeepSyncUltra), with twice the time per round.
@@ -883,15 +885,28 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         'Deep sync',
         () => deepRun.ctrl.abort()
       ).finally(deepRun.done);
-      if (deep.changed && deep.lines.length) {
-        const dl = normalizeLyricLines(deep.lines, extracted.durationSec);
-        finalized.lines = syncPrefs.revealLeadMs ? applyRevealLead(dl, syncPrefs.revealLeadMs, extracted.durationSec) : dl;
-      } else if (syncPrefs.revealLeadMs) finalized.lines = applyRevealLead(finalized.lines, syncPrefs.revealLeadMs, extracted.durationSec);
+      if (deep.changed && deep.lines.length) finalized.lines = normalizeLyricLines(deep.lines, extracted.durationSec);
     } catch (err) {
       if (controller.signal.aborted) throw err;
       console.warn('Deep sync on import skipped:', err instanceof Error ? err.message : String(err));
-      if (syncPrefs.revealLeadMs) finalized.lines = applyRevealLead(finalized.lines, syncPrefs.revealLeadMs, extracted.durationSec);
     }
+    // Precision sync (2026-12-24): every word re-timed against the vocals in the audio itself
+    // (Powerful 3 onset detectors, Ultra Max 10+ and the isolated vocals). Runs after the AI vote,
+    // before the reveal lead; a failure keeps the AI timing.
+    try {
+      const prec = await runPrecisionOnBuffer(extracted.audioBuffer, finalized.lines, syncEffort === 'max' ? 'ultra' : 'power', {
+        signal: controller.signal,
+        onProgress: (label) => setStageLabel(label),
+      });
+      if (prec && prec.lines.length) {
+        finalized.lines = normalizeLyricLines(prec.lines, extracted.durationSec);
+        console.info(`Precision sync on import: ${describePrecision(prec.report)} (${prec.report.runtimeMs} ms)`);
+      }
+    } catch (err) {
+      if (controller.signal.aborted) throw err;
+      console.warn('Precision sync on import skipped:', err instanceof Error ? err.message : String(err));
+    }
+    if (syncPrefs.revealLeadMs) finalized.lines = applyRevealLead(finalized.lines, syncPrefs.revealLeadMs, extracted.durationSec);
     v3Ok = finalized.lines.length > 0;
   }
   const normalizedLines = normalizeLyricLines(mergedLines, extracted.durationSec);

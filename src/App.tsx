@@ -144,11 +144,12 @@ import { decodeForAnalysis, type LrclibPayload } from './utils/syncPipeline';
 import { finalizeSyncV3, finalizeWithOfficialLyrics } from './utils/syncEngineV3';
 import { analyzeVocalOnsets, applyRevealLead, type VocalAnalysis } from './utils/audioRefine';
 import { runDeepSync, runDeepSyncUltra } from './utils/deepSyncClient';
+import { describePrecision, describeTimingChange, runPrecisionOnBuffer, timingChange } from './utils/precisionSync';
 import { finishLyricsToEnd, runAddMissingWords } from './utils/missingWordsClient';
 import { grewPastHeard, sungPartOfLyrics } from './utils/sungSection';
 import { mergeWithLockedLines } from './utils/lyricLocks';
 import { consumeTranscriptionStreamResponse } from './utils/transcribeStream';
-import { loadSyncSettings, saveSyncEffort, setAppliedRevealLead } from './utils/syncSettings';
+import { getAppliedRevealLead, loadSyncSettings, saveSyncEffort, setAppliedRevealLead } from './utils/syncSettings';
 import {
   fetchLrclibTrack,
   identifySong,
@@ -4091,14 +4092,26 @@ export default function App() {
   const [improveProgress, setImproveProgress] = useState(0);
   const [improveSummary, setImproveSummary] = useState<{ projectId: string; text: string } | null>(null);
 
+  const improveAbortRef = useRef<AbortController | null>(null);
+  const handleCancelImprove = useCallback(() => improveAbortRef.current?.abort(), []);
+
+  // Powerful / Ultra Max (reworked 2026-12-24): (1) deep sync - the AI models vote (more Gemini
+  // passes on more audio windows for Ultra Max, see server /api/improve-sync `effort`); a run where
+  // no AI source answers no longer stops here: (2) precision sync re-times every word against the
+  // audio itself in the browser (src/utils/precisionSync.ts: Powerful 3 onset curves, Ultra Max 10+
+  // curves x 3 prior widths). The result is always applied (one undo step) and the before / after is
+  // shown ("moved 143 of 160 words, avg 82 ms"). Cancel stops it and keeps the lyrics as they were.
   const handleImproveSync = useCallback(async (effort: 'powerful' | 'max' = 'powerful') => {
     if (!activeProject || improveBusy || aiResyncBusy || songAgentBusy || isRefining) return;
     const projectId = activeProject.id;
     const before = activeProject.lyrics;
     if (before.length === 0) return;
+    const ctrl = new AbortController();
+    improveAbortRef.current = ctrl;
+    const title = effort === 'max' ? 'Ultra Max' : 'Powerful';
     setImproveBusy(true);
     setImproveProgress(0.04);
-    setImproveStage('Preparing the audio…');
+    setImproveStage(`${title}: preparing the audio…`);
     let creep: number | undefined;
     const startCreep = (to: number, stages: string[]) => {
       if (creep !== undefined) window.clearInterval(creep);
@@ -4106,62 +4119,95 @@ export default function App() {
       creep = window.setInterval(() => {
         tick++;
         setImproveProgress((p) => Math.min(to, p + (to - p) * 0.05));
-        if (stages.length && tick % 7 === 0) setImproveStage(stages[Math.min(stages.length - 1, Math.floor(tick / 7) - 1)]);
+        if (stages.length && tick % 7 === 0) setImproveStage(`${title}: ${stages[Math.min(stages.length - 1, Math.floor(tick / 7) - 1)]}`);
       }, 1000);
+    };
+    const stopCreep = () => {
+      if (creep !== undefined) window.clearInterval(creep);
+      creep = undefined;
     };
     try {
       const audio = await loadActiveAudioForAgent();
+      if (ctrl.signal.aborted) throw new DOMException('Sync cancelled', 'AbortError');
       const known = loadSongMatch(projectId);
       const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
-      // Deep sync (Dec 2026): vocal-focus audio + every model + the official lyrics (lyric check)
-      // + per-word vote + close-up + final vote; see src/utils/deepSyncClient.ts.
-      startCreep(0.55, ['Whisper models are timing every word…', 'Timing the isolated vocals too…', 'Gemini is timing every word (two passes)…', 'Waiting for the slowest model…']);
-      // Powerful = the deep sync below exactly as before; Ultra Max = two full rounds (runDeepSyncUltra)
-      const run = effort === 'max' ? runDeepSyncUltra : runDeepSync;
-      if (effort === 'max') setImproveStage('Ultra Max: round 1 of 2…');
-      const outcome = await run({
-        audio: audio.blob,
-        audioBuffer: audio.audioBuffer,
-        durationSec: effectiveDur,
-        fileName: activeProject.sourceFileName || 'track.wav',
-        title: known?.confirmed ? known.title : activeProject.title,
-        artist: known?.confirmed ? known.artist : activeProject.artist,
-        lrclibId: known?.lrclibId,
-        lines: before,
-        onStage: (label, p) => {
-          setImproveStage(label);
-          setImproveProgress((cur) => Math.max(cur, p));
-          if (p >= 0.58 && creep !== undefined) {
-            window.clearInterval(creep);
-            creep = undefined;
-            if (p < 0.9) startCreep(0.88, ['Close-up pass on every line…', 'Checking each line by ear…']);
-          }
-        },
-      });
-      if (!outcome.changed) throw new Error(`${outcome.summary.charAt(0).toUpperCase()}${outcome.summary.slice(1)}. Your lyrics were not changed.`);
-      if (creep !== undefined) window.clearInterval(creep);
-      creep = undefined;
-      setImproveProgress(0.95);
       const syncPrefs = loadSyncSettings();
-      const finalLines = outcome.lines as LyricLine[];
+      // the AI vote and the audio work on sung times: take the lead already baked into the words out
+      const appliedLead = getAppliedRevealLead(projectId);
+      const unled = appliedLead ? applyRevealLead(before, -appliedLead, effectiveDur) : before;
+      // 1. the AI vote (0 - 60 %)
+      startCreep(0.5, ['the AI models are timing every word…', 'timing the isolated vocals too…', 'Gemini is timing every word on several audio windows…', 'waiting for the slowest model…']);
+      const run = effort === 'max' ? runDeepSyncUltra : runDeepSync;
+      let aiLines: LyricLine[] = unled;
+      let aiSummary = '';
+      let aiSources: string[] = [];
+      try {
+        const outcome = await run({
+          audio: audio.blob,
+          audioBuffer: audio.audioBuffer,
+          durationSec: effectiveDur,
+          fileName: activeProject.sourceFileName || 'track.wav',
+          title: known?.confirmed ? known.title : activeProject.title,
+          artist: known?.confirmed ? known.artist : activeProject.artist,
+          lrclibId: known?.lrclibId,
+          lines: unled,
+          effort: effort === 'max' ? 'ultra' : 'power',
+          signal: ctrl.signal,
+          onStage: (label, p) => {
+            setImproveStage(`${title}: ${label.charAt(0).toLowerCase()}${label.slice(1)}`);
+            setImproveProgress((cur) => Math.max(cur, Math.min(0.58, p * 0.6)));
+            if (p >= 0.58) stopCreep();
+          },
+        });
+        if (outcome.changed && outcome.lines.length) {
+          aiLines = normalizeLyricLines(outcome.lines as LyricLine[], effectiveDur);
+          aiSummary = outcome.summary;
+          aiSources = outcome.sources;
+        } else aiSummary = `AI vote skipped (${outcome.summary})`;
+      } catch (err) {
+        if (ctrl.signal.aborted) throw err;
+        aiSummary = `AI vote skipped (${err instanceof Error ? err.message : 'failed'})`;
+      }
+      stopCreep();
+      // 2. precision sync on the audio itself (60 - 95 %)
+      let finalLines = aiLines;
+      let audioSummary = '';
+      if (audio.audioBuffer) {
+        const prec = await runPrecisionOnBuffer(audio.audioBuffer, aiLines, effort === 'max' ? 'ultra' : 'power', {
+          signal: ctrl.signal,
+          onProgress: (label, p) => {
+            setImproveStage(label);
+            setImproveProgress((cur) => Math.max(cur, 0.6 + p * 0.35));
+          },
+        });
+        if (prec) {
+          finalLines = normalizeLyricLines(prec.lines, effectiveDur);
+          audioSummary = `audio: ${describePrecision(prec.report)}`;
+        }
+      } else audioSummary = 'audio: no decoded audio in this browser';
+      if (ctrl.signal.aborted) throw new DOMException('Sync cancelled', 'AbortError');
+      setImproveProgress(0.96);
       const led = syncPrefs.revealLeadMs ? applyRevealLead(finalLines, syncPrefs.revealLeadMs, effectiveDur) : finalLines;
       // locked lines stay exactly as they were (the reveal lead must not move them either)
       const kept = led.length === before.length ? led.map((l, i) => (before[i]?.locked ? before[i] : l)) : led;
-      
       const done = await completeLyricsToEnd(projectId, normalizeLyricLines(kept, effectiveDur), audio, effectiveDur, { title: known?.title || activeProject.title, artist: known?.artist || activeProject.artist, fileName: activeProject.sourceFileName, language: activeProject.language }, (l) => setImproveStage(l));
       const nextLyrics = done.lines;
+      const change = timingChange(before, nextLyrics);
       pushHistory(before);
       clearedProjectIdsRef.current.delete(projectId);
       updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: nextLyrics } : p));
       setAppliedRevealLead(projectId, syncPrefs.revealLeadMs);
       setImproveProgress(1);
-      setImproveSummary({ projectId, text: `${outcome.summary} · ${outcome.sources.length} timings (${outcome.sources.join(', ')})` });
-      showToast(`Improve sync: ${outcome.summary} (Undo to go back)`);
-      celebrate();
+      const headline = `${title}: ${describeTimingChange(change)}`;
+      setImproveSummary({ projectId, text: [headline, aiSummary + (aiSources.length ? ` (${aiSources.join(', ')})` : ''), audioSummary].filter(Boolean).join(' · ') });
+      showToast(`${headline} (Undo to go back)`);
+      if (change.moved) celebrate();
     } catch (err) {
-      showToast(formatFetchErrorMessage(err, 'Improve sync'), 'error');
+      if (ctrl.signal.aborted || (err instanceof Error && err.name === 'AbortError')) showToast(`${title} cancelled: your lyrics were not changed.`);
+      else showToast(formatFetchErrorMessage(err, 'Improve sync'), 'error');
     } finally {
-      if (creep !== undefined) window.clearInterval(creep);
+      stopCreep();
+      if (improveAbortRef.current === ctrl) improveAbortRef.current = null;
       setImproveBusy(false);
       setImproveStage('');
       setImproveProgress(0);
@@ -4433,6 +4479,7 @@ export default function App() {
         aiResyncStage={aiResyncStage}
         aiResyncProgress={aiResyncProgress}
         onImproveSync={(effort) => void handleImproveSync(effort)}
+        onCancelImprove={handleCancelImprove}
         improveBusy={improveBusy}
         improveStage={improveStage}
         improveProgress={improveProgress}
