@@ -24,12 +24,14 @@ import type { VibeyEffect } from './vibeyV1Style';
 export const VIBEY_ORIG_EFFECTS = ['big', 'script', 'type', 'stack', 'single', 'italic', 'fade'] as const;
 /** Effects recreated from the 2nd reference video. */
 export const VIBEY_REF_EFFECTS = ['slam', 'outline', 'scatter', 'corner', 'build', 'caps', 'band', 'stutter', 'spell'] as const;
+/** Effects from the 3rd reference video (1000033510): natlusmd-style random words, camera focus. */
+export const VIBEY_REF3_EFFECTS = ['natlus', 'camera'] as const;
 
 export interface VibeyEffectInfo {
   id: VibeyEffect;
   label: string;
-  /** 'orig' = vibey v1's own, 'ref' = from the 2nd video. */
-  family: 'orig' | 'ref';
+  /** 'orig' = vibey v1's own, 'ref' = from the 2nd video, 'ref3' = from the 3rd video (counts as 'ref' in the mix). */
+  family: 'orig' | 'ref' | 'ref3';
   /** 1 calm .. 3 big hit. */
   intensity: number;
   /** The settings key of its weight (0 = off). */
@@ -54,6 +56,8 @@ export const VIBEY_EFFECT_INFO: VibeyEffectInfo[] = [
   { id: 'band', label: 'Slit band', family: 'ref', intensity: 2, weightKey: 'wBand', hint: 'A band slices open across the last frame and the new line builds inside it.' },
   { id: 'stutter', label: 'Letter stutter', family: 'ref', intensity: 3, weightKey: 'wStutter', hint: 'A held last word stutters through its letters on the beat, then fades out.' },
   { id: 'spell', label: 'Letter fade', family: 'ref', intensity: 1, weightKey: 'wSpell', hint: 'Bold words whose letters fade in one after another.' },
+  { id: 'natlus', label: 'Random words (natlusmd)', family: 'ref3', intensity: 2, weightKey: 'wNatlus', hint: 'natlusmd v1 for a line: words at random spots and sizes in Arial Narrow, each sliding in from the left, right, top or bottom and settling, the cluster staying together.' },
+  { id: 'camera', label: 'Camera focus', family: 'ref3', intensity: 1, weightKey: 'wCamera', hint: 'A normal line; a camera zooms in on the word being sung and glides to the next one, then zooms back out when the next line uses another effect.' },
 ];
 
 export const VIBEY_ALL_EFFECTS: VibeyEffect[] = VIBEY_EFFECT_INFO.map((e) => e.id);
@@ -182,6 +186,11 @@ export function vibeyFit(effect: VibeyEffect, n: number, spw: number, hold: numb
       return (n <= 3 ? 1.4 : n <= 5 ? 0.6 : 0.05) * (hold >= 0.8 ? 1.5 : hold >= 0.5 ? 0.7 : 0.08);
     case 'spell':
       return n <= 3 ? 1.3 : n <= 5 ? 0.8 : 0.15;
+    case 'natlus':
+      return (n <= 1 ? 0.4 : n <= 6 ? 1.3 : n <= 8 ? 0.7 : 0.25) * (spw < 0.15 ? 0.5 : 1);
+    case 'camera':
+      // the camera needs time on each word to read as a move
+      return (n <= 1 ? 0.15 : n <= 7 ? 1.2 : 0.6) * (spw < 0.18 ? 0.35 : spw >= 0.3 ? 1.2 : 1);
     default:
       return 0.5;
   }
@@ -246,7 +255,7 @@ export function vibeyDirect(parts: VibeyPartInfo[], o: VibeyDirectorInput): Vibe
   const info = new Map(VIBEY_EFFECT_INFO.map((e) => [e.id, e]));
   const r = Math.max(0, Math.min(1, o.refMix / 100));
   const hasOrig = pool.some((e) => info.get(e)!.family === 'orig');
-  const hasRef = pool.some((e) => info.get(e)!.family === 'ref');
+  const hasRef = pool.some((e) => info.get(e)!.family !== 'orig');
   const order = (o.order ?? []).filter((e): e is VibeyEffect => pool.includes(e as VibeyEffect) && enabled.includes(e as VibeyEffect));
   const pinFor = (i: number, key: string): VibeyEffect | null => {
     const p = (o.pins ?? []).find((x) => x.i === i);
@@ -302,8 +311,9 @@ export function vibeyDirect(parts: VibeyPartInfo[], o: VibeyDirectorInput): Vibe
           // keep the original / 2nd-video balance near the slider
           let fam = 1;
           if (hasOrig && hasRef) {
-            const want = meta.family === 'ref' ? r : 1 - r;
-            const have = meta.family === 'ref' ? refShare : 1 - refShare;
+            const isRef = meta.family !== 'orig';
+            const want = isRef ? r : 1 - r;
+            const have = isRef ? refShare : 1 - refShare;
             fam = want <= 0 ? 0 : Math.max(0.05, want * (1 + 2.2 * (want - have)));
           }
           let novelty = 1;
@@ -341,7 +351,7 @@ export function vibeyDirect(parts: VibeyPartInfo[], o: VibeyDirectorInput): Vibe
     out.push({ effect: fx, reason, pinned: pinned || undefined, energy: e });
     uses.set(fx, (uses.get(fx) ?? 0) + 1);
     total++;
-    if (info.get(fx)!.family === 'ref') refCount++;
+    if (info.get(fx)!.family !== 'orig') refCount++;
     if (!firstLook.has(p.key)) firstLook.set(p.key, fx);
   }
   return out;
