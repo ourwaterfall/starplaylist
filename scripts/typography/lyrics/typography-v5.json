@@ -1,76 +1,16 @@
 {
-  "_note": "PLACEHOLDER lyrics spread over the reference length. Replace with the reference clip's real words and word start times (seconds) - owned by the typography v5 builder.",
+  "_note": "Transcribed from the reference clip (word start times in seconds, read off 10 fps frame sheets). Grey section 0-4.0 s, teal section from the cyan word POUR (4.0 s) to the white flash at 8.1 s, grey again after.",
   "reference": "1000033639-65251e0effb2.mp4",
   "width": 1024,
   "height": 576,
   "fps": 30,
-  "duration": 12.5,
+  "duration": 12.47,
   "lines": [
-    {
-      "text": "you were never mine to keep",
-      "starts": [
-        0.5,
-        0.753,
-        1.006,
-        1.258,
-        1.511,
-        1.764
-      ],
-      "end": 2.217
-    },
-    {
-      "text": "but i held you like the sky",
-      "starts": [
-        2.417,
-        2.633,
-        2.85,
-        3.067,
-        3.283,
-        3.5,
-        3.717
-      ],
-      "end": 4.133
-    },
-    {
-      "text": "every word i never said",
-      "starts": [
-        4.333,
-        4.637,
-        4.94,
-        5.243,
-        5.547
-      ],
-      "end": 6.05
-    },
-    {
-      "text": "falling through the dark",
-      "starts": [
-        6.25,
-        6.629,
-        7.008,
-        7.388
-      ],
-      "end": 7.967
-    },
-    {
-      "text": "so never ever leave",
-      "starts": [
-        8.167,
-        8.546,
-        8.925,
-        9.304
-      ],
-      "end": 9.883
-    },
-    {
-      "text": "stay with me tonight",
-      "starts": [
-        10.083,
-        10.463,
-        10.842,
-        11.221
-      ],
-      "end": 11.8
-    }
+    { "text": "inside this place is warm", "starts": [0.1, 0.6, 0.82, 1.0, 1.33], "end": 2.22 },
+    { "text": "outside it starts to pour", "starts": [2.3, 2.52, 2.85, 3.55, 3.68], "end": 4.82 },
+    { "text": "coming down", "starts": [4.9, 5.48], "end": 6.08 },
+    { "text": "one love two mouths", "starts": [6.12, 6.28, 7.22, 7.45], "end": 8.08 },
+    { "text": "one love one house", "starts": [8.15, 8.32, 9.1, 9.25], "end": 10.0 },
+    { "text": "no shirt no blouse", "starts": [10.04, 10.17, 11.05, 11.18], "end": 12.0 }
   ]
 }
