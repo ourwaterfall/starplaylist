@@ -18,6 +18,14 @@ import { TextShadowControls } from './textShadowControls';
 import type { AutoInvertMode } from '../utils/smartInvert';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { tiktokWmSettings } from '../utils/tiktokWatermark';
+import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2FxTarget, type Op2Liq1Melt, type Op2Liq1MeltWhen, type Op2PopTarget } from '../utils/op2LiquidFx';
+
+const FX_TARGETS: Array<[Op2FxTarget, string]> = [
+  ['both', 'All words'],
+  ['big', 'Big words'],
+  ['normal', 'Normal lines'],
+];
+const R = OP2_FX_RANGES;
 
 const WM_TARGETS: Array<[Op2WmTarget, string]> = [
   ['normal', 'Normal words'],
@@ -161,6 +169,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <PSlider label="Flicker (dims both colours)" value={s.flicker} min={0} max={100} unit="%" onChange={(v) => set({ flicker: v })} />
           </div>
         </PAdvanced>
+        <PToggle label="Keep colours steady (no invert)" checked={s.invertOff} onChange={(v) => set({ invertOff: v })} hint="The background and text never swap (the Liquid text looks use this)." />
         <PToggle label="First word on the dark colour" checked={s.startDark} onChange={(v) => set({ startDark: v })} />
         <p className={panelHint}>By default (Smart) the background, text, watermark and symbols invert on every word, syllable and word-finisher step while lyrics are sung, and on the beat in the gaps. Per screen swaps only once per screen, in step with the normal / BIG screens. Beat swaps: 0 s = off, otherwise at least 0.35 s apart.</p>
       </PSection>
@@ -291,6 +300,108 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <PSlider label="Up / down" value={s.scriptOffsetY} min={-60} max={60} unit="%" onChange={(v) => set({ scriptOffsetY: v })} />
           </div>
           <p className={panelHint}>The script shows what the big word shows (word finisher syllables too) and stretches with it. Text colour inverts on every step; an own colour stays put unless Follow invert is on (then it flips to its opposite on the inverted screens). The watermark stays on top.</p>
+        </PToggle>
+      </PSection>
+
+      <PSection group="effects" title="Word extend" order={20.6} testId="op2-extend" keywords="stretch trail echo long word loveeee last letter">
+        <PToggle label="Extend long words" checked={s.extendOn} onChange={(v) => set({ extendOn: v })} hint="On a held word the last letter streams out into a trail (loveeeeee) at half opacity, like an echo; the word itself stays put.">
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Held at least" value={s.extendMinSec} min={R.extendMinSec[0]} max={R.extendMinSec[1]} step={0.05} digits={2} unit=" s" onChange={(v) => set({ extendMinSec: v })} />
+            <PSlider label="Trail length" value={s.extendLength} min={R.extendLength[0]} max={R.extendLength[1]} step={5} unit="%" onChange={(v) => set({ extendLength: v })} />
+            <PSlider label="Trail opacity" value={s.extendOpacity} min={R.extendOpacity[0]} max={R.extendOpacity[1]} unit="%" onChange={(v) => set({ extendOpacity: v })} />
+            <PSlider label="Stream speed" value={s.extendSpeed} min={R.extendSpeed[0]} max={R.extendSpeed[1]} step={5} unit="%" onChange={(v) => set({ extendSpeed: v })} />
+          </div>
+        </PToggle>
+      </PSection>
+
+      <PSection group="effects" title="Word pop" order={20.7} testId="op2-pop" keywords="burst explode echo particles big word emphasis">
+        <PToggle label="Pop words" checked={s.popOn} onChange={(v) => set({ popOn: v })} hint="The word springs in and bursts outward: echo copies of it scale out and fade, particles fly off its edges.">
+          <PSeg<Op2PopTarget>
+            label="Which words"
+            value={s.popTarget}
+            options={[
+              ['big', 'Big words'],
+              ['last', 'Last word of a line'],
+              ['all', 'Every word'],
+            ]}
+            onChange={(v) => set({ popTarget: v })}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Burst size" value={s.popSize} min={R.popSize[0]} max={R.popSize[1]} step={5} unit="%" onChange={(v) => set({ popSize: v })} />
+            <PSlider label="Echo copies" value={s.popEchoes} min={R.popEchoes[0]} max={R.popEchoes[1]} onChange={(v) => set({ popEchoes: v })} />
+            <PSlider label="Particles" value={s.popParticles} min={R.popParticles[0]} max={R.popParticles[1]} unit="%" onChange={(v) => set({ popParticles: v })} />
+            <PSlider label="Pop length" value={s.popMs} min={R.popMs[0]} max={R.popMs[1]} step={10} unit=" ms" onChange={(v) => set({ popMs: v })} />
+          </div>
+        </PToggle>
+      </PSection>
+
+      <PSection group="effects" title="Liquid drops" order={20.8} testId="op2-drops" keywords="drip dripping gooey melt drops liquid">
+        <PToggle label="Liquid drops" checked={s.dropsOn} onChange={(v) => set({ dropsOn: v })} hint="Gooey drips hang from the bottoms of the letters, swell, let go as round drops and fall.">
+          <PSeg<Op2FxTarget> label="On" value={s.dropsTarget} options={FX_TARGETS} onChange={(v) => set({ dropsTarget: v })} />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Drips per word" value={s.dropsAmount} min={R.dropsAmount[0]} max={R.dropsAmount[1]} onChange={(v) => set({ dropsAmount: v })} />
+            <PSlider label="Drip length" value={s.dropsLength} min={R.dropsLength[0]} max={R.dropsLength[1]} step={5} unit="%" onChange={(v) => set({ dropsLength: v })} />
+            <PSlider label="Drop size" value={s.dropsSize} min={R.dropsSize[0]} max={R.dropsSize[1]} step={5} unit="%" onChange={(v) => set({ dropsSize: v })} />
+            <PSlider label="Drip speed" value={s.dropsSpeed} min={R.dropsSpeed[0]} max={R.dropsSpeed[1]} step={5} unit="%" onChange={(v) => set({ dropsSpeed: v })} />
+          </div>
+        </PToggle>
+      </PSection>
+
+      <PSection group="effects" title="Liquid text v1" order={20.9} testId="op2-liq1" keywords="liquid melt bodoni serif ghost glow green matrix">
+        <PToggle label="Liquid text v1" checked={s.liq1On} onChange={(v) => set({ liq1On: v })} hint="Didone capitals that come in dim and brighten, a soft glow, a huge ghost copy behind; accent lines melt into vertical liquid streaks at their end.">
+          <button type="button" className={panelBtn} data-testid="op2-liq1-look" onClick={() => set({ ...OP2_FX_PRESETS.liq1 })}>
+            Reference look (black, white / green)
+          </button>
+          <PToggle label="Reference typeface (Bodoni capitals)" checked={s.liq1Serif} onChange={(v) => set({ liq1Serif: v })} />
+          <div className="grid grid-cols-2 gap-3 items-end">
+            <PColor label="Accent colour" value={s.liq1Accent} onChange={(v) => set({ liq1Accent: v })} />
+            <PSlider label="Accent every" value={s.liq1AccentEvery} min={R.liq1AccentEvery[0]} max={R.liq1AccentEvery[1]} unit={s.liq1AccentEvery === 1 ? ' line' : ' lines'} onChange={(v) => set({ liq1AccentEvery: v })} />
+            <PSlider label="Ghost copy" value={s.liq1Ghost} min={R.liq1Ghost[0]} max={R.liq1Ghost[1]} step={5} unit="%" onChange={(v) => set({ liq1Ghost: v })} />
+            <PSlider label="Glow" value={s.liq1Glow} min={R.liq1Glow[0]} max={R.liq1Glow[1]} step={5} unit="%" onChange={(v) => set({ liq1Glow: v })} />
+          </div>
+          <PToggle label="New words flash white (accent lines)" checked={s.liq1Shine} onChange={(v) => set({ liq1Shine: v })} />
+          <PSeg<Op2Liq1Melt>
+            label="Melt"
+            value={s.liq1Melt}
+            options={[
+              ['accent', 'Accent lines'],
+              ['all', 'Every line'],
+              ['off', 'Off'],
+            ]}
+            onChange={(v) => set({ liq1Melt: v })}
+          />
+          {s.liq1Melt !== 'off' && (
+            <div className="grid grid-cols-2 gap-3 items-end">
+              <PSeg<Op2Liq1MeltWhen>
+                label="Melts"
+                value={s.liq1MeltWhen}
+                options={[
+                  ['sung', 'Once sung'],
+                  ['leave', 'As it leaves'],
+                ]}
+                onChange={(v) => set({ liq1MeltWhen: v })}
+              />
+              <PSlider label="Melt length" value={s.liq1MeltMs} min={R.liq1MeltMs[0]} max={R.liq1MeltMs[1]} step={10} unit=" ms" onChange={(v) => set({ liq1MeltMs: v })} />
+            </div>
+          )}
+          <PToggle label="Other lines leave with a sideways smear" checked={s.liq1Smear} onChange={(v) => set({ liq1Smear: v })} />
+          <p className={panelHint}>Reference look: black screen, white lines and every other line green, long lines in two rows, no invert and no big screens. Once sung = the line melts right after its last word (the reference); As it leaves = it melts away just before the next line.</p>
+        </PToggle>
+      </PSection>
+
+      <PSection group="effects" title="Liquid text v2" order={20.95} testId="op2-liq2" keywords="liquid drip dripping stretch drop hollow">
+        <PToggle label="Liquid text v2" checked={s.liq2On} onChange={(v) => set({ liq2On: v })} hint="One drip at a time: a letter's bottom stretches down ever faster into a long drip that pinches off and falls, then the next letter.">
+          <button type="button" className={panelBtn} data-testid="op2-liq2-look" onClick={() => set({ ...OP2_FX_PRESETS.liq2 })}>
+            Reference look (dark grey on light grey)
+          </button>
+          <PSeg<Op2FxTarget> label="On" value={s.liq2Target} options={FX_TARGETS} onChange={(v) => set({ liq2Target: v })} />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="A drip every" value={s.liq2Every} min={R.liq2Every[0]} max={R.liq2Every[1]} step={0.01} digits={2} unit=" s" onChange={(v) => set({ liq2Every: v })} />
+            <PSlider label="Drip length" value={s.liq2Length} min={R.liq2Length[0]} max={R.liq2Length[1]} step={5} unit="%" onChange={(v) => set({ liq2Length: v })} />
+            <PSlider label="Drip width" value={s.liq2Width} min={R.liq2Width[0]} max={R.liq2Width[1]} step={5} unit="%" onChange={(v) => set({ liq2Width: v })} />
+          </div>
+          <PToggle label="Hollow drips from round letters" checked={s.liq2Hollow} onChange={(v) => set({ liq2Hollow: v })} />
+          <p className={panelHint}>Big words drip from the moment they land; normal lines once complete. 100 % = the reference (a drip a second, 4 caps long when it lets go).</p>
         </PToggle>
       </PSection>
 

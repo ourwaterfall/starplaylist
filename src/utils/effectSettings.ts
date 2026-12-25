@@ -656,6 +656,18 @@ const OURPLAYLIST: Record<string, EffectSetting[]> = {
 
 const OURPLAYLIST2: Record<string, EffectSetting[]> = {
   flicker: [pct('ourplaylist2.flicker', 'Amount', 1, 100)],
+  wordExtend: [sl('ourplaylist2.extendMinSec', 'Held at least', 0.15, 2, 's', 0.05, 2), pct('ourplaylist2.extendLength', 'Trail length', 20, 200), pct('ourplaylist2.extendOpacity', 'Trail opacity', 10, 100)],
+  wordPop: [
+    seg('ourplaylist2.popTarget', 'Which words', [
+      ['big', 'Big words'],
+      ['last', 'Last word'],
+      ['all', 'Every word'],
+    ]),
+    pct('ourplaylist2.popSize', 'Burst size', 30, 250),
+  ],
+  liquidDrops: [sl('ourplaylist2.dropsAmount', 'Drips per word', 1, 8), pct('ourplaylist2.dropsLength', 'Drip length', 30, 250)],
+  liquidV1: [pct('ourplaylist2.liq1Ghost', 'Ghost copy', 0, 200), pct('ourplaylist2.liq1Glow', 'Glow', 0, 200)],
+  liquidV2: [sl('ourplaylist2.liq2Every', 'A drip every', 0.4, 3, 's', 0.01, 2), pct('ourplaylist2.liq2Length', 'Drip length', 30, 200)],
   star: [
     pct('ourplaylist2.symbolSize', 'Size', 30, 800),
     sl('ourplaylist2.symbolPoints', 'Points', 4, 12),

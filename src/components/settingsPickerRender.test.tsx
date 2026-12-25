@@ -43,7 +43,7 @@ test('Style tab: "Show all settings" is on the first time and every setting show
   for (const l of ['Line size', 'Word spacing', 'Glow', 'Strobe', 'ourplaylist v2 palette']) assert.ok(has(html, l), l);
   assert.ok(!has(html, 'Fill style'), 'Fill style was retired in v13 (no longer shown)');
   assert.ok(!html.includes('data-pick-body'), 'no filtering');
-  assert.equal(shownSections(html).length, 12); // the panel has grown to 12 sections (Script overlay, Word fill-in, Watermark, ...)
+  assert.equal(shownSections(html).length, 17); // the panel has grown to 17 sections (Script overlay, Word fill-in, Watermark, v19: Word extend, Word pop, Liquid drops, Liquid text v1 / v2, ...)
 });
 
 test('Style tab: off, only the picked settings show (and the switch they sit under)', () => {

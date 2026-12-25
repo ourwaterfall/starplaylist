@@ -82,6 +82,9 @@ import { OP_DECO_R, drawCornerDecos, opBigFace, opLineFace } from './ourplaylist
 import { drawOpSymbol } from './opSymbols';
 import { opApplyPose } from './opSymbolFlip';
 import { ShadowSpriteCache, buildShadowSprite, drawShadowSprite, resolveTextShadow, type ResolvedTextShadow } from './textShadow';
+import { op2FxAny, op2Liq1IsAccent } from './op2LiquidFx';
+import { composeOp2Fx, type FxRun } from './op2LiquidFxRender';
+import { liq1SerifRuns, paintFxRuns } from './op2Liq1Type';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -147,7 +150,7 @@ function linesSig(lines: LyricLine[]): string {
 
 export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec: number, fin?: Op2Finisher, beats: number[] | null = null): Op2Plan {
   const f = fin ?? { mode: 'none', sym: '', keepMark: false };
-  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.invertMode, s.beatOffsetMs, s.beatsPerInvert, s.invertMode === 'smart' ? beatsSig(beats) : '', s.holdSec, s.wmEvery, s.normalMaxWords, Math.round(durationSec * 10), f.mode, f.sym, f.keepMark, syllableTimingKey()].join('/');
+  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.invertMode, s.beatOffsetMs, s.beatsPerInvert, s.invertMode === 'smart' ? beatsSig(beats) : '', s.holdSec, s.wmEvery, s.normalMaxWords, s.invertOff, Math.round(durationSec * 10), f.mode, f.sym, f.keepMark, syllableTimingKey()].join('/');
   if (lastPlan && lastPlan.key === key) return lastPlan.plan;
   const plan = buildOp2Plan(lines, s, durationSec, f, beats);
   lastPlan = { key, plan };
@@ -488,6 +491,78 @@ function drawLine(
 ): void {
   const vis = op2Visible(line, t);
   if (!vis.text) return;
+  if (op2FxAny(s)) {
+    drawLineFx(ctx, W, H, u, k, t, line, s, style, ink, scriptCol, vis);
+    return;
+  }
+  drawLineText(ctx, W, H, u, k, t, line, s, style, ink, scriptCol, vis);
+}
+
+/**
+ * v19: word extend / word pop / liquid drops / Liquid text v1 / v2 on. The line's text is painted
+ * into a full-frame layer (the same code as without them, or the Liquid text v1 typeface), the runs
+ * it drew are noted, and op2LiquidFxRender builds the frame's text from that layer.
+ */
+let fxCapture: FxRun[] | null = null;
+
+function drawLineFx(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  u: number,
+  k: number,
+  t: number,
+  line: Op2Line,
+  s: Ourplaylist2Settings,
+  style: LyricStyleConfig,
+  ink: string,
+  scriptCol: string,
+  vis: Op2Vis
+): void {
+  const layer = scratchCanvas('op2-fx-layer', W, H);
+  if (!layer) {
+    drawLineText(ctx, W, H, u, k, t, line, s, style, ink, scriptCol, vis);
+    return;
+  }
+  const lc = layer.ctx as CanvasRenderingContext2D;
+  lc.save();
+  lc.setTransform(1, 0, 0, 1, 0, 0);
+  lc.globalAlpha = 1;
+  lc.globalCompositeOperation = 'source-over';
+  lc.clearRect(0, 0, W, H);
+  // Liquid text v1: every 2nd line (by default) in the accent colour
+  const color = s.liq1On && op2Liq1IsAccent(s, line.index) ? s.liq1Accent : ink;
+  let runs: FxRun[];
+  if (s.liq1On && s.liq1Serif) {
+    runs = liq1SerifRuns(lc, W, H, u, line, vis, s, (w, mode) => shown(w, mode, style), s.liq1On && op2Liq1IsAccent(s, line.index));
+    paintFxRuns(lc, runs, color);
+  } else {
+    fxCapture = [];
+    try {
+      drawLineText(lc, W, H, u, k, t, line, s, style, color, scriptCol === ink ? color : scriptCol, vis);
+      runs = fxCapture;
+    } finally {
+      fxCapture = null;
+    }
+  }
+  lc.restore();
+  composeOp2Fx({ ctx, W, H, t, line, s, layer: layer.canvas, runs, ink: color, word: vis.word });
+}
+
+function drawLineText(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  u: number,
+  k: number,
+  t: number,
+  line: Op2Line,
+  s: Ourplaylist2Settings,
+  style: LyricStyleConfig,
+  ink: string,
+  scriptCol: string,
+  vis: Op2Vis
+): void {
   const shR = s.textShadow.lyrics ? resolveTextShadow(s.textShadow, u) : null;
   const shadowFor = (key: string) => (shR ? { r: shR, key } : null);
   // v13: the first word of a normal line (and of a big screen with "Also on big words") comes in
@@ -650,6 +725,7 @@ function drawBigWord(
           target.restore();
         }
       }, shadowFor(['fill', full, font, x.toFixed(1), baseline.toFixed(1), toW.toFixed(1), s.fillUnfilled].join('|')));
+      fxCapture?.push({ text: full, x, w: fullW, baseline, cap, font, sq, ls: 0, word: vis.word });
       return { baseline, cap };
     }
     const pw = measure(ctx, font, part) * sq;
@@ -662,6 +738,7 @@ function drawBigWord(
       stretching && vis.word === 0 ? paintStretched([{ text: part, x }], font, sq, baseline, ink, baseline - cap / 2, st) : paintRuns([{ text: part, x }], font, sq, baseline, ink),
       shadowFor(['big', part, font, x.toFixed(1), baseline.toFixed(1), vis.word === 0 ? `${st.sx.toFixed(3)},${st.sy.toFixed(3)}` : ''].join('|'))
     );
+    fxCapture?.push({ text: part, x, w: pw, baseline, cap, font, sq, ls: 0, word: vis.word });
     return { baseline, cap };
   }
 }
@@ -725,6 +802,7 @@ function drawNormalLine(
     x += measure(ctx, font, w) * sq;
   });
   const lineBox = { x0: x0 - px * 0.1, x1: x0 + visW + px * 0.1, top: baseline - px * 0.95, bottom: baseline + px * 0.3 };
+  if (fxCapture) runs.forEach((r, i) => fxCapture!.push({ text: r.text, x: r.x, w: measure(ctx, font, r.text) * sq, baseline, cap, font, sq, ls: 0, word: i }));
   if (stretching && runs.length) {
     // only the first word stretches; any word already in with it stays as it is
     const r0 = runs[0];
