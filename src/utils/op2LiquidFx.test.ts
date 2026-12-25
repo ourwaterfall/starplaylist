@@ -12,6 +12,8 @@ import {
   op2DripSites,
   op2DropState,
   op2ExtendGlide,
+  op2ExtendIndex,
+  op2Liq2Order,
   op2ExtendTrail,
   op2FxAny,
   op2FxTargets,
@@ -131,9 +133,10 @@ test('word extend: copies of the last letter slide in from the right into a 50 %
   const v = xs.slice(1).map((x, i) => x - xs[i]);
   const dv = v.slice(1).map((x, i) => Math.abs(x - v[i]));
   assert.ok(Math.max(...dv) < Math.max(...v.map(Math.abs)) * 0.2, 'no sudden speed changes');
-  // over: slides back left into the word and fades; gone after 0.28 s
+  // over: the row retracts left behind the word's end (copies that reach it are dropped) and fades a little; gone after 0.28 s
   const out = op2ExtendTrail(s, word, 2.35, 100, 20, 900);
-  assert.ok(out.every((c, i) => c.x < full[i].x && c.alpha < full[i].alpha));
+  assert.ok(out.length > 0 && out.length < full.length);
+  assert.ok(out.every((c) => c.x + 20 > 100 && c.alpha < 0.5 && c.alpha >= 0.25));
   assert.deepEqual(op2ExtendTrail(s, word, 2.5, 100, 20, 900), []);
   // capped to the room on the right (at least 4 letters), longer with Trail length
   assert.equal(op2ExtendTrail({ ...s, extendFollow: false }, word, 2.15, 100, 20, 60).length, 4);
@@ -297,4 +300,45 @@ test('Liquid text v1: accent lines, word reveal, melt timing, rows', () => {
   assert.equal(liq1RowBreak(["THAT'S", 'OKAY', 'BABY,']), 1);
   assert.equal(liq1RowBreak(['ONLY', 'WORDS', 'BLEED']), 2);
   assert.equal(liq1RowBreak(['LET', 'YOU', 'GO']), 0);
+});
+
+test('v20 settings: new defaults, older saves keep working, no other typeface and no glow', () => {
+  const d = OP2_LIQUID_DEFAULTS;
+  assert.equal(d.extendMotion, 'smooth');
+  assert.equal(d.extendLetter, 'vowel');
+  assert.equal(d.extendFollow, true);
+  assert.equal(d.extendOpacity, 50);
+  // a v19 save (no new keys, the Bodoni switch and glow on): migrates without error, fonts / glow dropped
+  const old = sanitizeOp2Liquid({ extendOn: true, liq1On: true, liq1Serif: true, liq1Glow: 140, extendMotion: 'wobbly', extendLetter: 7 });
+  assert.equal(old.extendOn, true);
+  assert.equal(old.liq1Serif, false);
+  assert.equal(old.liq1Glow, 0);
+  assert.equal(old.extendMotion, 'smooth');
+  assert.equal(old.extendLetter, 'vowel');
+  assert.equal(sanitizeOp2Liquid({ extendMotion: 'instant', extendLetter: 'last', extendFollow: false }).extendMotion, 'instant');
+  assert.equal(sanitizeOp2Liquid({ extendLetter: 'last' }).extendLetter, 'last');
+  assert.equal(sanitizeOp2Liquid({ extendFollow: false }).extendFollow, false);
+  // through the style's own migration too
+  const st = ourplaylist2Settings({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 19, liq1On: true, liq1Serif: true, liq1Glow: 100 } } as never);
+  assert.equal(st.liq1Serif, false);
+  assert.equal(st.liq1Glow, 0);
+  assert.equal(OP2_FX_PRESETS.liq1.liq1Serif, false);
+  assert.equal(OP2_FX_PRESETS.liq1.liq1Glow, 0);
+});
+
+test('word extend: which letter stretches', () => {
+  assert.equal(op2ExtendIndex('love', 'vowel'), 3, 'loveeee');
+  assert.equal(op2ExtendIndex('MAN', 'vowel'), 1, 'maaaan (video 3)');
+  assert.equal(op2ExtendIndex('MAN', 'last'), 2);
+  assert.equal(op2ExtendIndex('night', 'vowel'), 1);
+  assert.equal(op2ExtendIndex('baby', 'vowel'), 3);
+  assert.equal(op2ExtendIndex('hmm', 'vowel'), 2, 'no vowel: the last letter');
+});
+
+test('Liquid text v2: drip order spreads over the word like the reference (I, then D, then U for LIQUID)', () => {
+  const xs = [0, 1, 2, 3, 4, 5];
+  const o = op2Liq2Order(xs);
+  assert.deepEqual(o.slice(0, 3), [1, 5, 3]);
+  assert.equal(new Set(o).size, 6);
+  assert.deepEqual(op2Liq2Order([7]), [0]);
 });

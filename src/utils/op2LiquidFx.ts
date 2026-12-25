@@ -410,16 +410,16 @@ export function op2ExtendTrail(
     for (let k = 0; k < n; k++) {
       const at = 0.04 + (fill - 0.04) * (n > 1 ? k / (n - 1) : 0);
       if (q < at) continue;
-      let x = xEnd + k * adv;
-      let alpha = base;
-      if (collapse > 0) {
-        x = x + (xEnd - adv * 0.6 - x) * collapse;
-        alpha *= 1 - collapse;
-      }
+      // over: the row retracts left behind the word's end (it is clipped there), like the conveyor
+      // running backwards, and fades a little
+      const back = collapse * n * adv;
+      const x = xEnd + k * adv - back;
+      const alpha = base * (1 - 0.5 * collapse);
+      if (info) info.head = Math.max(info.head, xEnd + (k + 1) * adv - back);
+      if (x + adv <= xEnd + 0.5) continue;
       if (alpha > 0.002) copies.push({ x, alpha });
-      if (info) info.head = Math.max(info.head, x + adv);
     }
-    if (info && collapse > 0) info.head = info.head + (xEnd - info.head) * collapse;
+    if (info) info.head = Math.max(xEnd, info.head);
     // instant: the view jumps with each new copy
     if (info) info.pan = overflow * Math.min(1, (info.head - xEnd) / Math.max(1e-6, n * adv)) * (1 - collapse);
     return copies;
@@ -428,21 +428,19 @@ export function op2ExtendTrail(
   const travel = Math.max(room, adv * 2) + adv * 0.5;
   const g = op2ExtendGlide((q - 0.02) / Math.max(0.05, fill - 0.02));
   const off = travel * (1 - g);
+  const back = collapse * n * adv;
   if (info) {
-    info.head = xEnd + n * adv + off + (xEnd - (xEnd + n * adv + off)) * collapse;
+    info.head = Math.max(xEnd, xEnd + n * adv + off - back);
     // smooth: the view glides with the row (the same easing, so the row and the view stop together)
     info.pan = overflow * g * (1 - collapse);
   }
   for (let k = 0; k < n; k++) {
-    let x = xEnd + k * adv + off;
+    const x = xEnd + k * adv + off - back;
     // not yet on screen (the view pans with the row when following)
     if (x - (follow ? overflow * g : 0) > xEnd + room + adv * 0.25) continue;
-    let alpha = base;
-    if (collapse > 0) {
-      // the trail slides back left into the word and fades
-      x = x + (xEnd - adv * 0.6 - x) * collapse;
-      alpha *= 1 - collapse;
-    }
+    // over: the row retracts left behind the word's end (clipped there) and fades a little
+    if (x + adv <= xEnd + 0.5) continue;
+    const alpha = base * (1 - 0.5 * collapse);
     if (alpha > 0.002) copies.push({ x, alpha });
   }
   return copies;
