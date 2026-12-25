@@ -1,76 +1,14 @@
 {
-  "_note": "PLACEHOLDER lyrics spread over the reference length. Replace with the reference clip's real words and word start times (seconds) - owned by the typography v1 builder.",
+  "_note": "Transcribed from the reference clip 1000033635 (word start = the first frame the word shows, grey). Words keep the clip's own case (Earrings, And); the style draws caps by default.",
   "reference": "1000033635-2f5176ecd839.mp4",
   "width": 720,
   "height": 720,
   "fps": 30,
   "duration": 14.9,
   "lines": [
-    {
-      "text": "you were never mine to keep",
-      "starts": [
-        0.5,
-        0.819,
-        1.139,
-        1.458,
-        1.778,
-        2.097
-      ],
-      "end": 2.617
-    },
-    {
-      "text": "but i held you like the sky",
-      "starts": [
-        2.817,
-        3.09,
-        3.364,
-        3.638,
-        3.912,
-        4.186,
-        4.46
-      ],
-      "end": 4.933
-    },
-    {
-      "text": "every word i never said",
-      "starts": [
-        5.133,
-        5.517,
-        5.9,
-        6.283,
-        6.667
-      ],
-      "end": 7.25
-    },
-    {
-      "text": "falling through the dark",
-      "starts": [
-        7.45,
-        7.9,
-        8.35,
-        8.8
-      ],
-      "end": 9.567
-    },
-    {
-      "text": "so never ever leave",
-      "starts": [
-        9.767,
-        10.217,
-        10.667,
-        11.117
-      ],
-      "end": 11.883
-    },
-    {
-      "text": "stay with me tonight",
-      "starts": [
-        12.083,
-        12.533,
-        12.983,
-        13.433
-      ],
-      "end": 14.2
-    }
+    { "text": "her love is in your hand", "starts": [3.03, 3.37, 3.77, 4.07, 4.4, 4.77], "end": 5.33 },
+    { "text": "you lost your Earrings in her bed", "starts": [5.33, 5.47, 5.8, 6.37, 6.97, 7.23, 7.57], "end": 8.05 },
+    { "text": "you couldnt tell her that you lost her", "starts": [8.05, 8.33, 9.4, 9.8, 9.97, 10.57, 10.87, 11.17], "end": 11.53 },
+    { "text": "cause your scared And your not talking", "starts": [11.53, 12.1, 12.3, 12.83, 13.05, 13.43, 13.87], "end": 14.4 }
   ]
 }
