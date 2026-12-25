@@ -217,7 +217,8 @@ const shiftsBy = {};
 for (const s of ui?.shifts || []) {
   allBy[s.phase] = (allBy[s.phase] || 0) + s.value;
   (shiftsBy[s.phase] ||= []).push(s);
-  if (!s.input) clsBy[s.phase] = (clsBy[s.phase] || 0) + s.value;
+  // counted as unexpected unless it came within 500 ms of a tap / key in this frame
+  if (!s.input && !(s.sinceInput >= 0 && s.sinceInput < 500)) clsBy[s.phase] = (clsBy[s.phase] || 0) + s.value;
 }
 const sum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
 const rows = steps.map((s) => ({

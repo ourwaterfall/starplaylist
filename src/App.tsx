@@ -1,6 +1,6 @@
 import { setActiveAudio } from './utils/beatStore';
 import { setActiveVocalAudio } from './utils/vocalOnsetStore';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -4583,9 +4583,32 @@ export default function App() {
       /* private mode */
     }
   }, []);
+  // Turning the floating preview on / off takes the stage out of (or back into) the page above the
+  // settings. Keep what is under the finger where it is: remember where the tab bar sat, and after
+  // the change scroll by however far it moved (as far as the page can scroll), instead of letting
+  // the whole settings column jump up or down by the stage's height.
+  const pipAnchorRef = useRef<number | null>(null);
+  const togglePreview = useCallback(() => {
+    const tabs = phoneScrollRef.current?.querySelector('.inspector-tabs');
+    pipAnchorRef.current = tabs ? tabs.getBoundingClientRect().top : null;
+    setLivePreview((v) => !v);
+  }, []);
+  useLayoutEffect(() => {
+    const before = pipAnchorRef.current;
+    pipAnchorRef.current = null;
+    const scroller = phoneScrollRef.current;
+    const tabs = scroller?.querySelector('.inspector-tabs');
+    if (before === null || !scroller || !tabs) return;
+    const moved = tabs.getBoundingClientRect().top - before;
+    if (Math.abs(moved) < 1) return;
+    const prevBehavior = scroller.style.scrollBehavior;
+    scroller.style.scrollBehavior = 'auto';
+    scroller.scrollTop += moved;
+    scroller.style.scrollBehavior = prevBehavior;
+  }, [pipOn]);
   const previewToggle = useMemo(
-    () => (isDesktopLayout ? undefined : { on: livePreview, onToggle: () => setLivePreview((v) => !v) }),
-    [isDesktopLayout, livePreview]
+    () => (isDesktopLayout ? undefined : { on: livePreview, onToggle: togglePreview }),
+    [isDesktopLayout, livePreview, togglePreview]
   );
   useEffect(() => {
     const stage = mobileStageRef.current;
@@ -5248,7 +5271,7 @@ export default function App() {
                     stageRef={mobileStageRef}
                     isPlaying={isPlaying}
                     onTogglePlay={() => void handleTogglePlay()}
-                    onClose={() => setLivePreview(false)}
+                    onClose={togglePreview}
                     corner={pipCorner}
                     onCorner={handlePipCorner}
                     getProgress={() => {

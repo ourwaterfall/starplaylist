@@ -28,10 +28,15 @@
     if (al) s += `[aria-label="${al}"]`;
     return s;
   };
+  // last tap / key in this document: a shift soon after one is a response to the user (the browser's
+  // own hadRecentInput misses taps dispatched into a cross-origin frame in headless Chrome)
+  ui.lastInput = -1e9;
+  for (const t of ['pointerdown', 'keydown', 'touchstart', 'mousedown']) addEventListener(t, (e) => (ui.lastInput = e.timeStamp || performance.now()), { capture: true, passive: true });
   try {
     new PerformanceObserver((list) => {
       for (const e of list.getEntries()) {
         ui.shifts.push({
+          sinceInput: Math.round(e.startTime - ui.lastInput),
           phase: ui.phase,
           t: Math.round(e.startTime),
           value: e.value,
