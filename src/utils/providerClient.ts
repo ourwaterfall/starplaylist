@@ -26,6 +26,14 @@ export function saveLocalProviderPrefs(p: SongProviderPrefs): void {
   }
 }
 
+/**
+ * Opt-in flags the server's model passes read (2026-12-25): Gemini Transcribe 1 only votes in deep
+ * sync / add-missing-words when the user turned it on. Reads this device's copy of the picks.
+ */
+export function appendTranscriptionFlags(form: FormData, prefs: SongProviderPrefs = loadLocalProviderPrefs()): void {
+  if (prefs.geminiTranscribe1) form.append('geminiTranscribe1', '1');
+}
+
 /** Preferences win (they follow the user across devices); this device's copy fills in. */
 export function resolveProviderPrefs(fromPreferences: unknown): SongProviderPrefs {
   return fromPreferences && typeof fromPreferences === 'object' ? normalizeProviderPrefs(fromPreferences) : loadLocalProviderPrefs();

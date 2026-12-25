@@ -1,13 +1,16 @@
 import React from 'react';
 import {
+  LOCAL_WHISPER_SIZES,
   PROVIDER_IDS,
   PROVIDER_LABELS,
   TRANSCRIPTION_MODELS,
   type ApiKeyProvider,
+  type LocalWhisperSize,
   type ProviderChoice,
   type SongProviderPrefs,
   type TranscriptionModelId,
 } from '../utils/songProviders';
+import { LOCAL_WHISPER_OPTIONS, describeLocalModel, isLowMemoryDevice } from '../utils/localWhisper';
 
 export interface SongProviderPickerProps {
   prefs: SongProviderPrefs;
@@ -108,6 +111,33 @@ export const SongProviderPicker: React.FC<SongProviderPickerProps> = ({ prefs, o
         </select>
         <span className="block text-[var(--text-muted)] leading-snug">
           {TRANSCRIPTION_MODELS.find((m) => m.id === prefs.transcription)?.detail}. Whatever model listens, the words are then put on the official lyrics and synced last.
+        </span>
+      </label>
+      <label className="block space-y-0.5">
+        <span className="text-[var(--text-muted)]">On-device model</span>
+        <select
+          className="ui-field w-full !h-8 text-xs"
+          aria-label="On-device model"
+          value={prefs.localModel}
+          disabled={disabled}
+          onChange={(e) => set({ localModel: e.target.value as LocalWhisperSize })}
+        >
+          {LOCAL_WHISPER_SIZES.map((size) => (
+            <option key={size} value={size}>
+              {LOCAL_WHISPER_OPTIONS[size].label}
+            </option>
+          ))}
+        </select>
+        <span className="block text-[var(--text-muted)] leading-snug">
+          Used by “On-device Whisper” and as the backup when the server can’t make the lyrics.{' '}
+          {describeLocalModel(prefs.localModel, { webgpu: typeof navigator !== 'undefined' && 'gpu' in navigator, lowMemory: isLowMemoryDevice() })}
+        </span>
+      </label>
+
+      <label className="inline-flex items-start gap-1.5 cursor-pointer">
+        <input type="checkbox" className="mt-0.5" checked={prefs.geminiTranscribe1} disabled={disabled} onChange={(e) => set({ geminiTranscribe1: e.target.checked })} />
+        <span className="leading-snug">
+          Gemini Transcribe 1 also votes in deep sync and “Add missing words” <span className="text-[var(--text-muted)]">(off by default; uses the app’s Gemini quota)</span>
         </span>
       </label>
       <p className="text-[var(--text-muted)] leading-snug">

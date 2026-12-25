@@ -9,7 +9,7 @@ import express from 'express';
 import type { Queryable } from './presetDb.ts';
 import { API_KEY_ENV, type ApiKeyProvider } from '../utils/songProviders.ts';
 
-export const API_KEY_PROVIDERS: ApiKeyProvider[] = ['groq', 'replicate', 'genius', 'openrouter', 'sambanova', 'deepgram', 'assemblyai', 'elevenlabs'];
+export const API_KEY_PROVIDERS: ApiKeyProvider[] = ['groq', 'replicate', 'genius', 'openrouter', 'sambanova', 'deepgram', 'assemblyai', 'elevenlabs', 'cohere', 'huggingface', 'gpuserver'];
 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS user_api_keys (
   owner_id TEXT NOT NULL,
@@ -23,6 +23,9 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS user_api_keys (
 /** "gsk_abcd…wxyz" style preview: enough to recognise, never enough to use. */
 export function maskKey(key: string): string {
   const k = String(key || '').trim();
+  // the GPU server value is "https://host… token": show the host, never the token
+  const server = /^https?:\/\/([^/\s]+)\S*(?:\s+(\S+))?$/i.exec(k);
+  if (server) return `${server[1]}${server[2] ? ' · token …' + server[2].slice(-4) : ''}`;
   if (k.length <= 8) return '••••';
   return `${k.slice(0, 4)}…${k.slice(-4)}`;
 }
@@ -60,6 +63,10 @@ const KEY_SHAPE: Record<ApiKeyProvider, RegExp> = {
   deepgram: /^[A-Za-z0-9_\-]{20,200}$/,
   assemblyai: /^[A-Za-z0-9_\-]{20,200}$/,
   elevenlabs: /^[A-Za-z0-9_\-]{20,200}$/,
+  cohere: /^[A-Za-z0-9_\-]{20,200}$/,
+  huggingface: /^hf_[A-Za-z0-9]{20,200}$/,
+  // "https://<app>.modal.run <token>" (http only for a local test server)
+  gpuserver: /^(https:\/\/[A-Za-z0-9.\-]+(:\d+)?(\/[\w.\-/]*)?|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/[\w.\-/]*)?)(\s+[A-Za-z0-9_\-.~+=]{8,300})?$/,
 };
 
 export function createApiKeyStore(db: Queryable | null) {

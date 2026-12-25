@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  parseGpuServerOutput,
+  parseGpuServerSecret,
   buildCustomVocabulary,
   buildWhisperPrompt,
   fillMissingTimes,
@@ -191,4 +193,28 @@ test('parseGeminiTranscribe falls back to timed segments when word_info offsets 
   assert.deepEqual(t.words.map((w) => w.text), ['sing', 'along', 'now']);
   assert.equal(t.words[0].start, 2.0);
   assert.ok(Math.abs(t.words[2].end - 3.5) < 1e-9);
+});
+
+/* ----------------------- My GPU server (2026-12-25) ----------------------- */
+
+test('GPU server secret: "URL token" → url + token; https only (http for localhost)', () => {
+  assert.deepEqual(parseGpuServerSecret('https://me--cadence-stt-web.modal.run/ tok_12345678'), { url: 'https://me--cadence-stt-web.modal.run', token: 'tok_12345678' });
+  assert.deepEqual(parseGpuServerSecret('https://x.modal.run/v1'), { url: 'https://x.modal.run', token: '' });
+  assert.deepEqual(parseGpuServerSecret('http://localhost:8000 abc'), { url: 'http://localhost:8000', token: 'abc' });
+  assert.equal(parseGpuServerSecret('http://evil.example.com tok'), null);
+  assert.equal(parseGpuServerSecret(''), null);
+});
+
+test('GPU server reply: words (text or word) → common transcript; segments only → words spread inside', () => {
+  const t = parseGpuServerOutput({ model: 'gpu-whisper', language: 'en', words: [{ text: 'hello', start: 0.5, end: 0.9 }, { word: 'world', start: 1, end: 1.4, confidence: 0.8 }], segments: [] }, 'gpu-whisper');
+  assert.equal(t.model, 'gpu-whisper');
+  assert.deepEqual(t.words.map((w) => w.text), ['hello', 'world']);
+  assert.equal(t.words[1].confidence, 0.8);
+  assert.equal(t.language, 'en');
+  const v = parseGpuServerOutput({ words: [], segments: [{ text: 'one two three four', start: 2, end: 4 }] }, 'gpu-vibevoice');
+  assert.equal(v.words.length, 4);
+  assert.equal(v.words[0].start, 2);
+  assert.equal(v.words[3].end, 4);
+  assert.equal(v.segments.length, 1);
+  assert.equal(parseGpuServerOutput(null).words.length, 0);
 });

@@ -62,6 +62,14 @@ export const SOURCE_WEIGHT: Record<string, number> = {
   'groq-whisper-focus': 1.2,
   'whisperx-focus': 1.2,
   'groq-whisper-plain': 1.0,
+  // 2026-12-25: more free word-timestamp models; the forced aligner times the official words
+  // themselves, so it places words best of all
+  'groq-whisper-turbo': 1.1,
+  'cohere-transcribe': 1.25,
+  'gpu-whisper': 1.2,
+  'gpu-cohere': 1.25,
+  'gpu-align': 1.4,
+  'hf-whisper-large-v3-turbo': 1.1,
   'gemini-transcribe-1': 1,
   'gemini-closeup': 0.9,
   'gemini-words': 0.7,

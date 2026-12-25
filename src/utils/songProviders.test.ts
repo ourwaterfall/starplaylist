@@ -42,9 +42,9 @@ test('prefs: defaults, cleaning, and Auto orders (identify: Shazam first; lyrics
   assert.ok(normalizeProviderPrefs({ enabled: { shazam: false, genius: false, lrclib: false, gemini: false } }).enabled.shazam);
 });
 
-test('transcription model falls back to Gemini when its key is missing', () => {
+test('transcription model falls back to "Free models first" when its key is missing (2026-12-25, was Gemini)', () => {
   const p = { ...DEFAULT_SONG_PROVIDER_PREFS, transcription: 'whisperx' as const };
-  assert.equal(effectiveTranscriptionModel(p, {}), 'gemini');
+  assert.equal(effectiveTranscriptionModel(p, {}), 'free-auto');
   assert.equal(effectiveTranscriptionModel(p, { replicate: true }), 'whisperx');
   assert.equal(effectiveTranscriptionModel({ ...p, transcription: 'gemini-transcribe-1' }, {}), 'gemini-transcribe-1');
 });

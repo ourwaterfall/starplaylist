@@ -133,7 +133,7 @@ import {
   shazamSamplesFromAudioBuffer,
   type KeyStatus,
 } from './utils/providerClient';
-import { effectiveTranscriptionModel, identifyOrder, lyricsOrder, type SongProviderPrefs } from './utils/songProviders';
+import { effectiveTranscriptionModel, identifyOrder, lyricsOrder, type ApiKeyProvider, type SongProviderPrefs } from './utils/songProviders';
 import type { SongRunOverride } from './components/SongAgentPanel';
 
 // provider / transcription calls carry the sign-in so the server can use keys saved in Settings
@@ -3329,6 +3329,11 @@ export default function App() {
     },
     [handleUpdatePreferences]
   );
+  // keep this device's copy in step with the synced picks (deep sync / add-missing-words and the
+  // on-device model size read it)
+  useEffect(() => {
+    saveLocalProviderPrefs(songProviderPrefs);
+  }, [songProviderPrefs]);
   const [apiKeyStatus, setApiKeyStatus] = useState<KeyStatus | null>(null);
   useEffect(() => {
     if (!user?.uid) {
@@ -3344,7 +3349,9 @@ export default function App() {
     };
   }, [user?.uid]);
   const apiKeyAvailable = useMemo(
-    () => (apiKeyStatus ? { groq: apiKeyStatus.groq?.available, replicate: apiKeyStatus.replicate?.available, genius: apiKeyStatus.genius?.available } : null),
+    // every key the server knows about (2026-12-25: was groq / replicate / genius only, so a picked
+    // Deepgram / ElevenLabs / Cohere / HF / GPU-server model silently fell back)
+    () => (apiKeyStatus ? (Object.fromEntries(Object.entries(apiKeyStatus).map(([k, v]) => [k, Boolean(v?.available)])) as Partial<Record<ApiKeyProvider, boolean>>) : null),
     [apiKeyStatus]
   );
   const apiKeyAvailableRef = useRef(apiKeyAvailable);
@@ -3508,7 +3515,7 @@ export default function App() {
           form.append('verifiedOnly', 'true');
           if (audio.energyHints) form.append('energyHints', audio.energyHints);
           form.append('quality', loadSyncSettings().quality);
-          // the transcription model the user picked (falls back to Gemini without its key)
+          // the transcription model the user picked ("Free models first" when its key is missing)
           form.append('transcriptionModel', effectiveTranscriptionModel(songProviderPrefs, apiKeyAvailable || {}));
           return form;
         };
