@@ -115,9 +115,6 @@ function bool(v: unknown, d: boolean): boolean {
 function pick<T extends string>(v: unknown, all: readonly T[], d: T): T {
   return typeof v === 'string' && (all as readonly string[]).includes(v) ? (v as T) : d;
 }
-function hex(v: unknown, d: string): string {
-  return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : d;
-}
 
 /** Ranges of the numeric controls (panel sliders use the same). */
 export const OP2_FX_RANGES = {
@@ -557,36 +554,6 @@ export function op2DripSites(
   return out;
 }
 
-/**
- * Liquid text v2 drip order (reference "LIQUID": the I, then the D, then the U): the second letter
- * first, then always the letter farthest from the ones that dripped most recently, so consecutive drips
- * are spread over the word (ties go to the right). Repeats once every letter has dripped.
- */
-export function op2Liq2Order(xs: readonly number[], ys?: readonly number[]): number[] {
-  const n = xs.length;
-  const dist = (i: number, j: number) => (ys ? Math.hypot(xs[i] - xs[j], ys[i] - ys[j]) : Math.abs(xs[i] - xs[j]));
-  if (n <= 1) return n ? [0] : [];
-  const out = [n > 2 ? 1 : 0];
-  const used = new Set(out);
-  while (out.length < n) {
-    let best = -1;
-    let bd = -1;
-    for (let i = 0; i < n; i++) {
-      if (used.has(i)) continue;
-      // distance to the nearest letter that dripped
-      let d = Infinity;
-      for (const j of out) d = Math.min(d, dist(i, j));
-      if (d > bd + 1e-6 || (Math.abs(d - bd) <= 1e-6 && xs[i] > xs[best])) {
-        bd = d;
-        best = i;
-      }
-    }
-    out.push(best);
-    used.add(best);
-  }
-  return out;
-}
-
 // ---- 3. Liquid text v2: the reference drip (timing) -----------------------------------------------------
 //
 // Measured on liquid-text-v2-ref.mp4 at 2160x3840, 30 fps (work/liquid2/spec.md), cap = 248 px:
@@ -639,22 +606,32 @@ export function op2TableSmooth(tab: readonly number[], x: number): number {
   return 0.5 * (2 * p1 + (-p0 + p2) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f2 + (-p0 + 3 * p1 - 3 * p2 + p3) * f3);
 }
 
+/** The growth table continued smoothly (each step 0.05 caps longer than the one before) for long drips. */
+const GROW_EXT: readonly number[] = (() => {
+  const g = [...OP2_LIQ2_GROW];
+  let v = g[g.length - 1] - g[g.length - 2];
+  while (g.length < 90) {
+    v += 0.05;
+    g.push(g[g.length - 1] + v);
+  }
+  return g;
+})();
+
 /** Tip depth (caps) after `n` frames (fractional) of growth. */
 export function op2Liq2Depth(n: number): number {
   if (n <= 0) return 0;
-  const g = OP2_LIQ2_GROW;
-  const last = g.length - 1;
+  const g = GROW_EXT;
+  const last = g.length - 3;
   if (n <= last) return Math.max(0, op2TableSmooth(g, n));
-  // keeps accelerating like the last measured steps
   const v = g[last] - g[last - 1];
-  return g[last] + v * (n - last) * (1 + 0.04 * (n - last));
+  return g[last] + v * (n - last);
 }
 
 /** Frames of growth until the tip reaches `depth` caps (the inverse of op2Liq2Depth). */
 export function op2Liq2GrowFrames(depth: number): number {
   if (depth <= 0) return 0;
   let lo = 0;
-  let hi = 80;
+  let hi = 200;
   for (let i = 0; i < 40; i++) {
     const m = (lo + hi) / 2;
     if (op2Liq2Depth(m) < depth) lo = m;
@@ -663,20 +640,14 @@ export function op2Liq2GrowFrames(depth: number): number {
   return (lo + hi) / 2;
 }
 
-/** How far the drop's top has fallen (fraction of the drip's length) `m` frames after it let go. */
+/**
+ * How far the drop's top has fallen (fraction of the drip's length) `m` frames after it let go: a cubic
+ * fitted to the measured table (residual < 0.002), smooth, accelerating ever faster (gravity + the
+ * drop thinning as it stretches).
+ */
 export function op2Liq2Fall(m: number): number {
-  const f = OP2_LIQ2_FALL;
-  const last = f.length - 1;
-  if (m <= last) return op2TableSmooth(f, Math.max(0, m));
-  let v = f[last] - f[last - 1];
-  let y = f[last];
-  let k = last;
-  while (k + 1 <= m) {
-    v *= 1.12;
-    y += v;
-    k++;
-  }
-  return y + v * 1.12 * (m - k);
+  const x = Math.max(0, m);
+  return 0.06771 * x - 0.00118 * x * x + 0.000316 * x * x * x;
 }
 
 /**

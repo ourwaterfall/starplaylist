@@ -1,8 +1,9 @@
 /**
- * ourplaylist v2, v19 effects drawn for real (needs @napi-rs/canvas; set CANVAS_MOD to run): every
+ * ourplaylist v2, v19+ effects drawn for real (needs @napi-rs/canvas; set CANVAS_MOD to run): every
  * effect changes the frame only while it acts, the preview and the export draw the same pixels, a
  * frame does not depend on the frames drawn before it, and a save with every effect off draws exactly
- * what it drew before v19.
+ * what it drew before v19. Liquid text v2 warps on WebGL2, which node has not: there it must draw the
+ * clean text, pixel for pixel the same as with the effect off (layout and letter order untouched).
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +13,8 @@ import { OP2_DEFAULTS } from './ourplaylist2Style';
 import { renderOurplaylist2Frame } from './ourplaylist2Renderer';
 import { setScratchCanvasFactory } from './scratchCanvas';
 import { presetDefaults } from './styleSettings';
-import { OP2_FX_PRESETS, OP2_LIQ2_LEAD } from './op2LiquidFx';
+import { liq2Drips, probeSites } from './op2LiquidFxRender';
+import { OP2_LIQUID_DEFAULTS } from './op2LiquidFx';
 
 type Napi = { createCanvas: (w: number, h: number) => { getContext: (k: '2d') => CanvasRenderingContext2D }; GlobalFonts?: { registerFromPath: (p: string, f: string) => void } };
 
@@ -78,9 +80,6 @@ function withNapi(t: { skip: (m: string) => void }, fn: (napi: Napi) => void) {
 const EFFECTS: Array<[string, Record<string, unknown>, number[]]> = [
   ['word extend', { extendOn: true }, [1.6, 2.1]],
   ['word pop', { popOn: true }, [3.3, 3.9]],
-  ['liquid drops', { dropsOn: true, dropsAmount: 6, dropsLength: 200, dropsSize: 200 }, [6.6, 7.4]],
-  ['Liquid text v1', { liq1On: true }, [1.6, 2.8, 6.2]],
-  ['Liquid text v2', { liq2On: true, liq2Length: 200 }, [3.2 + OP2_LIQ2_LEAD + 0.4, 7.0]],
 ];
 
 test('every effect changes the frame while it acts; preview == export; frames do not depend on history', (t) => {
@@ -103,7 +102,7 @@ test('every effect changes the frame while it acts; preview == export; frames do
 
 test('a save with every effect off draws exactly what it drew before v19', (t) => {
   withNapi(t, (napi) => {
-    const allOff = { extendOn: false, popOn: false, dropsOn: false, liq1On: false, liq2On: false, invertOff: false };
+    const allOff = { extendOn: false, popOn: false, liq2On: false, invertOff: false };
     for (const time of [0.9, 2.0, 3.4, 5.9, 7.5]) {
       const style = { ...presetDefaults('ourplaylist-v2'), ourplaylist2: { v: 18, wmShow: false } } as LyricStyleConfig;
       const cv = napi.createCanvas(W, H);
@@ -114,21 +113,53 @@ test('a save with every effect off draws exactly what it drew before v19', (t) =
   });
 });
 
-test('where each effect draws: the trail right of the word, drips below the letters, the melt below the line', (t) => {
+test('where each effect draws: the trail right of the word', (t) => {
   withNapi(t, (napi) => {
-    // word extend: "i love" is centred, the trail runs to its right
     const ext = frame(napi, { extendOn: true }, 2.1);
     const plain = frame(napi, {}, 2.1);
     assert.ok(diff(plain, ext, [0, H], [Math.round(W * 0.62), W]) > 0.002, 'trail right of the word');
-    // Liquid text v2: ink below the big word only once a drip has started
-    const v2 = { liq2On: true, liq2Length: 200 };
-    assert.equal(diff(frame(napi, {}, 3.21), frame(napi, v2, 3.21), [Math.round(H * 0.8), H]), 0, 'nothing before the first drip');
-    assert.ok(diff(frame(napi, {}, 3.2 + OP2_LIQ2_LEAD + 0.45), frame(napi, v2, 3.2 + OP2_LIQ2_LEAD + 0.45), [Math.round(H * 0.5), H]) > 0.0005, 'a drip below the word');
-    // Liquid text v1 (reference look): the accent line melts below itself at its end
-    const look = { ...OP2_FX_PRESETS.liq1 } as Record<string, unknown>;
-    const before = frame(napi, look, 3.7);
-    const melting = frame(napi, look, 4.55);
-    assert.ok(diff(before, melting, [Math.round(H * 0.6), H]) > 0.003, 'melt streaks below the line');
+  });
+});
+
+test('Liquid text v2 without WebGL2: the clean text, exactly as with the effect off (layout and letter order untouched)', (t) => {
+  withNapi(t, (napi) => {
+    for (const patch of [{ liq2On: true }, { liq2On: true, liq2Count: 4, liq2Timing: 'sequential', liq2Length: 200 }]) {
+      for (const time of [1.0, 2.9, 3.5, 4.4, 5.9, 7.5]) {
+        const a = frame(napi, patch, time);
+        assert.equal(diff(frame(napi, {}, time), a), 0, `at ${time}`);
+        // no NaN / blank frame: the text is there
+        let ink = 0;
+        for (let i = 0; i < a.length; i += 4) if (a[i] + a[i + 1] + a[i + 2] > 0) ink++;
+        assert.ok(ink > 0);
+      }
+    }
+  });
+});
+
+test('Liquid text v2: drip sites over the whole line, drips deterministic and finite', (t) => {
+  withNapi(t, (napi) => {
+    const layer = napi.createCanvas(W * 2, H * 2);
+    const c = layer.getContext('2d');
+    c.font = '700 40px Onest';
+    c.fillStyle = '#fff';
+    c.fillText('drip drop slowly', 40, 200);
+    const w = c.measureText('drip drop slowly').width;
+    const runs = [{ text: 'drip drop slowly', x: 40, w, baseline: 200, cap: 29, font: c.font, sq: 1, ls: 0, word: 0 }];
+    const pr = probeSites(layer as never, runs, W * 2, H * 2);
+    assert.ok(pr.sites.length >= 8, `${pr.sites.length} sites`);
+    const xs = pr.sites.map((st) => st.x);
+    assert.ok(Math.min(...xs) < 40 + w * 0.2 && Math.max(...xs) > 40 + w * 0.8, 'sites span the line');
+    const s = { ...OP2_LIQUID_DEFAULTS, liq2On: true };
+    const used = new Set<number>();
+    for (let tt = 0; tt < 8; tt += 1 / 30) {
+      const ds = liq2Drips(pr.sites, tt, 0, s, H * 2, 99, 2);
+      assert.deepEqual(ds, liq2Drips(pr.sites, tt, 0, s, H * 2, 99, 2), 'deterministic');
+      for (const d of ds) {
+        for (const v of [d.x, d.y, d.depth, d.neck, d.shift, d.stretch, d.body, d.funnel]) assert.ok(Number.isFinite(v), 'finite');
+        used.add(Math.round(d.x));
+      }
+    }
+    assert.ok(used.size >= 5, `drips from ${used.size} letters`);
   });
 });
 
