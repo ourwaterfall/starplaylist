@@ -102,6 +102,11 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (style.sirErokV1) copy.sirErokV1 = { ...style.sirErokV1 };
   if (style.rainLyricsV1) copy.rainLyricsV1 = { ...style.rainLyricsV1 };
   if (style.ilhamV5) copy.ilhamV5 = { ...style.ilhamV5 };
+  if (style.typographyEditV1) copy.typographyEditV1 = { ...style.typographyEditV1 };
+  if (style.typographyEditV2) copy.typographyEditV2 = { ...style.typographyEditV2 };
+  if (style.typographyEditV3) copy.typographyEditV3 = { ...style.typographyEditV3 };
+  if (style.typographyEditV4) copy.typographyEditV4 = { ...style.typographyEditV4 };
+  if (style.typographyEditV5) copy.typographyEditV5 = { ...style.typographyEditV5 };
   if (style.thunder1) copy.thunder1 = { ...style.thunder1 };
   if (style.ourplaylist) {
     const o = style.ourplaylist;

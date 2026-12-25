@@ -60,6 +60,11 @@ import { renderSirErokV1Frame } from './sirErokV1Renderer';
 import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { renderIlhamV5Frame } from './ilhamV5Renderer';
+import { renderTypographyEditV1Frame } from './typographyEditV1Renderer';
+import { renderTypographyEditV2Frame } from './typographyEditV2Renderer';
+import { renderTypographyEditV3Frame } from './typographyEditV3Renderer';
+import { renderTypographyEditV4Frame } from './typographyEditV4Renderer';
+import { renderTypographyEditV5Frame } from './typographyEditV5Renderer';
 import { ilhamV5Settings } from './ilhamV5Style';
 import { renderThunder1Lazy } from './thunder1Lazy';
 import { sharedWatermarkText } from './watermarkCreator';
@@ -771,6 +776,96 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
       );
     });
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'typography-edit-v1') {
+    // typography edit v1: self-contained, a pure function of the lyric clock (see typographyEditV1Style.ts).
+    drawWithDeepGlow((target) =>
+      renderTypographyEditV1Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+      })
+    );
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'typography-edit-v2') {
+    // typography edit v2: self-contained, a pure function of the lyric clock (see typographyEditV2Style.ts).
+    drawWithDeepGlow((target) =>
+      renderTypographyEditV2Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+      })
+    );
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'typography-edit-v3') {
+    // typography edit v3: self-contained, a pure function of the lyric clock (see typographyEditV3Style.ts).
+    drawWithDeepGlow((target) =>
+      renderTypographyEditV3Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+      })
+    );
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'typography-edit-v4') {
+    // typography edit v4: self-contained, a pure function of the lyric clock (see typographyEditV4Style.ts).
+    drawWithDeepGlow((target) =>
+      renderTypographyEditV4Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+      })
+    );
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'typography-edit-v5') {
+    // typography edit v5: self-contained, a pure function of the lyric clock (see typographyEditV5Style.ts).
+    drawWithDeepGlow((target) =>
+      renderTypographyEditV5Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+      })
+    );
     ctx.restore();
     return;
   }

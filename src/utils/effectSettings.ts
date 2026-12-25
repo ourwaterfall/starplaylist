@@ -431,6 +431,68 @@ const ILHAM5: Record<string, EffectSetting[]> = {
   watermark: [pct('ilhamV5.wmSize', 'Size', 40, 300), pct('ilhamV5.wmOpacity', 'Opacity', 5, 100)],
 };
 
+const TYPO1: Record<string, EffectSetting[]> = {
+  underline: [seg('typographyEditV1.underline', 'Under', [['first', 'First line'], ['every', 'Every line']]), sl('typographyEditV1.underlineSize', 'Thickness', 30, 300, '%', 1)],
+  land: [sl('typographyEditV1.landSec', 'Land time', 0, 0.5, ' s', 0.01, 2), sl('typographyEditV1.landScale', 'Land size', 100, 160, '%', 1)],
+  roll: [sl('typographyEditV1.rollChance', 'How often', 0, 100, '%', 1), tg('typographyEditV1.flipOn', 'Upside-down blocks')],
+  intro: [sl('typographyEditV1.introSec', 'Intro length', 0.5, 5, ' s', 0.1, 1)],
+  camBlur: [sl('typographyEditV1.camBlur', 'Amount', 0, 100, '%', 1)],
+  drift: [sl('typographyEditV1.driftAmount', 'Amount', 0, 100, '%', 1)],
+  watermark: [sl('typographyEditV1.wmSize', 'Size', 40, 300, '%', 1), sl('typographyEditV1.wmOpacity', 'Opacity', 5, 100, '%', 1)],
+};
+
+const TYPO2: Record<string, EffectSetting[]> = {
+  letters: [sl('typographyEditV2.letterStagger', 'Letter gap', 0, 0.2, ' s', 0.005, 3), sl('typographyEditV2.letterSec', 'Letter time', 0.05, 1, ' s', 0.01, 2), sl('typographyEditV2.letterDepth', 'From how far', 0, 300, '%', 1)],
+  orbit: [sl('typographyEditV2.tiltX', 'Tilt X', 0, 60, '°', 1), sl('typographyEditV2.tiltY', 'Tilt Y', 0, 70, '°', 1), sl('typographyEditV2.roll', 'Roll', 0, 45, '°', 1)],
+  exit: [sl('typographyEditV2.exitSec', 'Time', 0.15, 1.5, ' s', 0.01, 2), sl('typographyEditV2.smear', 'Smear', 0, 100, '%', 1)],
+  bokeh: [sl('typographyEditV2.bokehCount', 'How many', 0, 250, '', 1), sl('typographyEditV2.bokehSize', 'Size', 20, 300, '%', 1), sl('typographyEditV2.bokehSpeed', 'Speed', 0, 100, '%', 1), sl('typographyEditV2.bokehDof', 'Depth of field', 0, 100, '%', 1)],
+  stars: [sl('typographyEditV2.bigStarChance', 'Big star how often', 0, 100, '%', 1), sl('typographyEditV2.bigStarSize', 'Big star size', 30, 250, '%', 1), sl('typographyEditV2.smallStars', 'Small stars', 0, 30, '', 1)],
+  accent: [sl('typographyEditV2.accentEvery', 'Every N lines', 2, 12, '', 1), sl('typographyEditV2.accentDepth', 'Extrude depth', 0, 150, '%', 1), tg('typographyEditV2.floorOn', 'Floor')],
+  red: [sl('typographyEditV2.redEvery', 'Every N lines', 1, 12, '', 1)],
+  glow: [sl('typographyEditV2.glow', 'Amount', 0, 100, '%', 1)],
+  vignette: [sl('typographyEditV2.vignette', 'Amount', 0, 100, '%', 1)],
+  watermark: [sl('typographyEditV2.wmSize', 'Size', 40, 300, '%', 1), sl('typographyEditV2.wmOpacity', 'Opacity', 5, 100, '%', 1)],
+};
+
+const TYPO3: Record<string, EffectSetting[]> = {
+  cascade: [sl('typographyEditV3.cascadeStagger', 'Letter gap', 0, 0.2, ' s', 0.005, 3), sl('typographyEditV3.cascadeSec', 'Letter time', 0.03, 0.8, ' s', 0.01, 2), sl('typographyEditV3.cascadeFrom', 'Start size', 0, 100, '%', 1), sl('typographyEditV3.cascadeArc', 'Arc', 0, 100, '%', 1)],
+  roll: [sl('typographyEditV3.rollRange', 'Turn', 0, 90, '°', 1), sl('typographyEditV3.rollDrift', 'Drift', 0, 60, '°', 1)],
+  persp: [sl('typographyEditV3.perspY', 'Tilt Y', 0, 70, '°', 1), sl('typographyEditV3.perspX', 'Tilt X', 0, 60, '°', 1)],
+  whip: [sl('typographyEditV3.whipSec', 'Time', 0.08, 0.8, ' s', 0.01, 2), sl('typographyEditV3.whipTurn', 'Turn', 0, 180, '°', 1), sl('typographyEditV3.whipScale', 'Grow', 100, 500, '%', 1), sl('typographyEditV3.vanishChance', 'Letters vanish instead', 0, 100, '%', 1)],
+  shatter: [sl('typographyEditV3.shatterChance', 'How often', 0, 100, '%', 1), sl('typographyEditV3.shatterSpread', 'Spread', 20, 300, '%', 1)],
+  smear: [sl('typographyEditV3.smear', 'Amount', 0, 100, '%', 1)],
+  sig: [sl('typographyEditV3.sigSize', 'Size', 40, 300, '%', 1), sl('typographyEditV3.sigSec', 'Time', 0.4, 5, ' s', 0.1, 1)],
+  watermark: [sl('typographyEditV3.wmSize', 'Size', 40, 300, '%', 1), sl('typographyEditV3.wmOpacity', 'Opacity', 5, 100, '%', 1)],
+};
+
+const TYPO4: Record<string, EffectSetting[]> = {
+  spin: [sl('typographyEditV4.spinTurn', 'Turn', 0, 180, '°', 1), sl('typographyEditV4.entrySec', 'Entry time', 0.1, 1, ' s', 0.01, 2)],
+  flip: [sl('typographyEditV4.entrySec', 'Entry time', 0.1, 1, ' s', 0.01, 2)],
+  spread: [sl('typographyEditV4.spreadAmount', 'Spread', 20, 300, '%', 1)],
+  tilt: [sl('typographyEditV4.tilt', 'Tilt', 0, 60, '°', 1), sl('typographyEditV4.turnSpeed', 'Turn speed', 0, 60, '°', 1)],
+  swing: [sl('typographyEditV4.swingAmount', 'Amount', 0, 100, '%', 1)],
+  shade: [sl('typographyEditV4.shade', 'Amount', 0, 100, '%', 1)],
+  fly: [sl('typographyEditV4.exitSec', 'Exit time', 0.1, 1, ' s', 0.01, 2), sl('typographyEditV4.flyScale', 'Grow', 120, 800, '%', 1)],
+  portal: [sl('typographyEditV4.portalChance', 'How often', 0, 100, '%', 1), sl('typographyEditV4.portalSec', 'Dive time', 0.2, 1.2, ' s', 0.01, 2)],
+  rewind: [sl('typographyEditV4.rewindLen', 'Length', 1, 10, ' s', 0.1, 1), sl('typographyEditV4.rewindSpeed', 'Speed', 0.5, 4, '×', 0.1, 1)],
+  smear: [sl('typographyEditV4.smear', 'Amount', 0, 100, '%', 1)],
+  watermark: [sl('typographyEditV4.wmSize', 'Size', 40, 300, '%', 1), sl('typographyEditV4.wmOpacity', 'Opacity', 5, 100, '%', 1)],
+};
+
+const TYPO5: Record<string, EffectSetting[]> = {
+  letters: [sl('typographyEditV5.letterStagger', 'Letter gap', 0, 0.2, ' s', 0.005, 3), sl('typographyEditV5.letterSec', 'Letter time', 0.05, 1, ' s', 0.01, 2), sl('typographyEditV5.letterDepth', 'From how far', 0, 300, '%', 1)],
+  orbit: [sl('typographyEditV5.tiltX', 'Tilt X', 0, 60, '°', 1), sl('typographyEditV5.tiltY', 'Tilt Y', 0, 80, '°', 1), sl('typographyEditV5.roll', 'Roll', 0, 45, '°', 1)],
+  echo: [sl('typographyEditV5.echoCount', 'Copies', 1, 8, '', 1), sl('typographyEditV5.echoGap', 'Gap', 0.01, 0.2, ' s', 0.005, 3), sl('typographyEditV5.echoAlpha', 'Strength', 5, 80, '%', 1)],
+  zoomBlur: [sl('typographyEditV5.zoomBlur', 'Amount', 0, 100, '%', 1)],
+  scenes: [sl('typographyEditV5.sceneLines', 'Lines per scene', 1, 8, '', 1)],
+  flash: [sl('typographyEditV5.flash', 'Amount', 0, 100, '%', 1)],
+  particles: [sl('typographyEditV5.particleCount', 'How many', 0, 250, '', 1), sl('typographyEditV5.particleSize', 'Size', 20, 300, '%', 1), sl('typographyEditV5.particleSpeed', 'Speed', 0, 100, '%', 1), sl('typographyEditV5.dof', 'Depth of field', 0, 100, '%', 1)],
+  shapes: [sl('typographyEditV5.shapeCount', 'How many', 0, 20, '', 1)],
+  glow: [sl('typographyEditV5.glow', 'Amount', 0, 100, '%', 1)],
+  vignette: [sl('typographyEditV5.vignette', 'Amount', 0, 100, '%', 1)],
+  watermark: [sl('typographyEditV5.wmSize', 'Size', 40, 300, '%', 1), sl('typographyEditV5.wmOpacity', 'Opacity', 5, 100, '%', 1)],
+};
+
 const RINCVZ1: Record<string, EffectSetting[]> = {
   line: [pct('rincvzV1.wLine', 'How often', 1, 100), pct('rincvzV1.smallSize', 'Size', 40, 250)],
   ghost: [pct('rincvzV1.wGhost', 'How often', 1, 100), pct('rincvzV1.ghostOpacity', 'Giant word opacity', 5, 100)],
@@ -728,6 +790,11 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'sir-erok-v1': SIREROK1,
   'rain-lyrics-v1': RAINLYRICS1,
   'ilham-v5': ILHAM5,
+  'typography-edit-v1': TYPO1,
+  'typography-edit-v2': TYPO2,
+  'typography-edit-v3': TYPO3,
+  'typography-edit-v4': TYPO4,
+  'typography-edit-v5': TYPO5,
   'ourplaylist-v1': OURPLAYLIST,
   'ourplaylist-v2': OURPLAYLIST2,
   'kenn-v1': KENN,
@@ -740,6 +807,8 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
  * tests can tell a deliberate gap from a forgotten one).
  */
 export const NO_SETTINGS = new Set<string>([
+  'typography-edit-v5:tunnel',
+  'typography-edit-v5:bigStar',
   'kinetic-flip:sheen',
   'editorial:sheen',
   'boxed-narrow:sheen',

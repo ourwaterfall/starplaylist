@@ -15,6 +15,11 @@ import type { RincvzV1Settings } from '../utils/rincvzV1Style';
 import type { SirErokV1Settings } from '../utils/sirErokV1Style';
 import type { RainLyricsV1Settings } from '../utils/rainLyricsV1Style';
 import type { IlhamV5Settings } from '../utils/ilhamV5Style';
+import type { TypographyEditV1Settings } from '../utils/typographyEditV1Style';
+import type { TypographyEditV2Settings } from '../utils/typographyEditV2Style';
+import type { TypographyEditV3Settings } from '../utils/typographyEditV3Style';
+import type { TypographyEditV4Settings } from '../utils/typographyEditV4Style';
+import type { TypographyEditV5Settings } from '../utils/typographyEditV5Style';
 export type { AccentThemeId as ThemeId } from '../theme/accentThemes';
 import type { AccentThemeId as ThemeId, ThemeGroup } from '../theme/accentThemes';
 
@@ -62,6 +67,11 @@ export type LyricAnimationStyle =
   /** removed style: old projects draw as ilham v1 glow */
   | 'ilham-v2'
   | 'ilham-v5'
+  | 'typography-edit-v1'
+  | 'typography-edit-v2'
+  | 'typography-edit-v3'
+  | 'typography-edit-v4'
+  | 'typography-edit-v5'
   | 'riri-v1'
   | 'riri-v2'
   | 'riri-v3'
@@ -559,6 +569,16 @@ export interface LyricStyleConfig {
   rainLyricsV1?: Partial<RainLyricsV1Settings>;
   /** ilham v5 settings (nested in ONE field for the Firestore 80-key cap; see ilhamV5Style.ts). */
   ilhamV5?: Partial<IlhamV5Settings>;
+  /** typography edit v1 settings (nested in ONE field for the Firestore 80-key cap; see typographyEditV1Style.ts). */
+  typographyEditV1?: Partial<TypographyEditV1Settings>;
+  /** typography edit v2 settings (nested in ONE field for the Firestore 80-key cap; see typographyEditV2Style.ts). */
+  typographyEditV2?: Partial<TypographyEditV2Settings>;
+  /** typography edit v3 settings (nested in ONE field for the Firestore 80-key cap; see typographyEditV3Style.ts). */
+  typographyEditV3?: Partial<TypographyEditV3Settings>;
+  /** typography edit v4 settings (nested in ONE field for the Firestore 80-key cap; see typographyEditV4Style.ts). */
+  typographyEditV4?: Partial<TypographyEditV4Settings>;
+  /** typography edit v5 settings (nested in ONE field for the Firestore 80-key cap; see typographyEditV5Style.ts). */
+  typographyEditV5?: Partial<TypographyEditV5Settings>;
   /** Word finisher (nested in one field, see WordFinisherSettings). Missing = off. */
   finisher?: Partial<WordFinisherSettings>;
   /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */

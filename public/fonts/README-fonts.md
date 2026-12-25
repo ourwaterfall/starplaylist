@@ -162,3 +162,16 @@ replace a font a video style asks for.
   reserved), re-wrapped from the supplied OTF as WOFF2 (no glyph changes). Added at the owner's
   request for the (since removed) ilham v4 flower edit; ilham v2's Mickten option uses it. Commercial font:
   keep it only if your licence covers web embedding.
+
+## Roboto, Oswald, Old Standard TT (typography edit v1-v5)
+
+- `Roboto-Typo-VF.woff2`: the upstream variable font `Roboto[wdth,wght].ttf` from google/fonts with
+  the width axis pinned at 100 and the weight axis cut to 400-900 (fontTools `varLib.instancer`),
+  re-wrapped as WOFF2; glyphs and names otherwise unchanged. typography edit v1 draws Roboto Black.
+  Licence: SIL Open Font License 1.1 (`Roboto-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/roboto
+- `Oswald-VF.woff2`: the upstream variable font `Oswald[wght].ttf` (200-700), only re-wrapped as
+  WOFF2. typography edit v3. Licence: SIL OFL 1.1 (`Oswald-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/oswald
+- `OldStandard-Regular.woff2`, `OldStandard-Bold.woff2`: the upstream `OldStandard-Regular.ttf` /
+  `OldStandard-Bold.ttf`, only re-wrapped as WOFF2: the closest free face to the transitional serif
+  of the v2 / v5 references (the originals' exact face is not identified; users can upload theirs).
+  Licence: SIL OFL 1.1 (`OldStandard-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/oldstandardtt
