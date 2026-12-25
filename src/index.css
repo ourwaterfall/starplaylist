@@ -1540,6 +1540,23 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
   font-display: swap;
 }
 
+/* liquid text v2 (SIL OFL, see public/fonts/README-fonts.md): Gabarito Black (the word), Roboto 400-900
+   (caption + handle). */
+@font-face {
+  font-family: 'Liquid Gabarito';
+  src: url('/fonts/Gabarito-Black.woff2') format('woff2');
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Liquid Roboto';
+  src: url('/fonts/Roboto-VF.woff2') format('woff2');
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Vogue (riri v2) is a commercial font and is NOT bundled: picked up from the device, from
    public/fonts/Vogue.woff2 once a licensed copy is added, or from an upload in the Style tab
    (registered under the name "Vogue"). Playfair Display draws until then. */

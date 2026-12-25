@@ -17,6 +17,7 @@ import { creatorHandle } from '../utils/watermarkCreator';
 import { TextShadowControls } from './textShadowControls';
 import type { AutoInvertMode } from '../utils/smartInvert';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
+import { WordFxControls } from './WordFxControls';
 import { tiktokWmSettings } from '../utils/tiktokWatermark';
 
 const WM_TARGETS: Array<[Op2WmTarget, string]> = [
@@ -294,6 +295,8 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         </PToggle>
       </PSection>
 
+      {/* Word Extend / Word Pop / Liquid Drops (wordFx.ts): off by default */}
+      <WordFxControls s={s} set={set} order={20.8} />
       <PSection group="effects" title="First-word stretch" order={21} testId="op2-stretch">
         <PToggle label="Stretch the first word of each line" checked={s.stretchOn} onChange={(v) => set({ stretchOn: v })}>
           <div className="grid grid-cols-2 gap-3">

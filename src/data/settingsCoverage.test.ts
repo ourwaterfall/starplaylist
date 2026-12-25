@@ -18,6 +18,8 @@ import { RIRI3_DEFAULTS } from '../utils/riri3Style';
 import { VIBEY_V1_DEFAULTS } from '../utils/vibeyV1Style';
 import { RINCVZ_V1_DEFAULTS } from '../utils/rincvzV1Style';
 import { SIR_EROK_V1_DEFAULTS } from '../utils/sirErokV1Style';
+import { LIQUID_V1_DEFAULTS } from '../utils/liquidTextV1Style';
+import { LIQUID_V2_DEFAULTS } from '../utils/liquidTextV2Style';
 import { RAIN_LYRICS_V1_DEFAULTS } from '../utils/rainLyricsV1Style';
 import { RIRI_DEFAULTS } from '../utils/ririStyle';
 import { THUNDER1_DEFAULTS } from '../utils/thunder1Style';
@@ -49,6 +51,8 @@ const DEFAULTS: Record<string, object> = {
   vibeyV1: VIBEY_V1_DEFAULTS,
   rincvzV1: RINCVZ_V1_DEFAULTS,
   sirErokV1: SIR_EROK_V1_DEFAULTS,
+  liquidTextV1: LIQUID_V1_DEFAULTS,
+  liquidTextV2: LIQUID_V2_DEFAULTS,
   rainLyricsV1: RAIN_LYRICS_V1_DEFAULTS,
   ilhamV5: ILHAM_V5_DEFAULTS,
   riri: RIRI_DEFAULTS,
@@ -109,7 +113,7 @@ test('the Effects quick-switch card is gone and every style panel is built from 
   const insp = read('src/components/LyricsInspector.tsx');
   assert.ok(!insp.includes('StyleEffectsCard'), 'the simplified Effects card is back in the Style tab');
   assert.ok(/<SettingsHost[\s>]/.test(insp), 'Style tab is not organised in sections');
-  for (const f of ['Kenn', 'Natlus', 'Evx', 'Ourplaylist', 'Ourplaylist2', 'Primo', 'Riri3', 'Thunder1', 'Thunder2', 'VibeyV1', 'RincvzV1', 'SirErokV1', 'RainLyricsV1']) {
+  for (const f of ['Kenn', 'Natlus', 'Evx', 'Ourplaylist', 'Ourplaylist2', 'Primo', 'Riri3', 'Thunder1', 'Thunder2', 'VibeyV1', 'RincvzV1', 'SirErokV1', 'RainLyricsV1', 'LiquidTextV1', 'LiquidTextV2']) {
     const src = read(`src/components/${f}Panel.tsx`);
     assert.ok(src.includes('<PSection'), `${f}Panel has no sections`);
     assert.ok(!src.includes('className={panelBox}'), `${f}Panel still has an unsectioned box`);
@@ -128,6 +132,8 @@ const INTERFACES: Record<string, [string, string]> = {
   vibeyV1: ['src/utils/vibeyV1Style.ts', 'VibeyV1Settings'],
   rincvzV1: ['src/utils/rincvzV1Style.ts', 'RincvzV1Settings'],
   sirErokV1: ['src/utils/sirErokV1Style.ts', 'SirErokV1Settings'],
+  liquidTextV1: ['src/utils/liquidTextV1Style.ts', 'LiquidTextV1Settings'],
+  liquidTextV2: ['src/utils/liquidTextV2Style.ts', 'LiquidTextV2Settings'],
   rainLyricsV1: ['src/utils/rainLyricsV1Style.ts', 'RainLyricsV1Settings'],
   ilhamV5: ['src/utils/ilhamV5Style.ts', 'IlhamV5Settings'],
   riri: ['src/types/studio.ts', 'RiriSettings'],
@@ -157,7 +163,7 @@ test('every key of each nested settings interface has a default (so Reset, prese
 
 test('Deep glow (shown for every style) is applied to the self-contained styles too', () => {
   const src = read('src/utils/canvasRenderer.ts');
-  for (const fn of ['renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderRincvzV1Frame', 'renderSirErokV1Frame', 'renderPrimoFrame']) {
+  for (const fn of ['renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderRincvzV1Frame', 'renderSirErokV1Frame', 'renderPrimoFrame', 'renderLiquidTextV1Frame', 'renderLiquidTextV2Frame']) {
     assert.ok(new RegExp(`drawWithDeepGlow\\(\\(target\\) =>\\s*${fn}\\(\\{\\s*ctx: target`).test(src), `${fn} is drawn without Deep glow`);
   }
   for (const fn of ['renderEvxFrame', 'renderNatlusFrame', 'renderKennFrame']) {

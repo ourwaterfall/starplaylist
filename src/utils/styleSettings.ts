@@ -104,6 +104,8 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (style.vibeyV1) copy.vibeyV1 = { ...style.vibeyV1 };
   if (style.rincvzV1) copy.rincvzV1 = { ...style.rincvzV1 };
   if (style.sirErokV1) copy.sirErokV1 = { ...style.sirErokV1 };
+  if (style.liquidTextV1) copy.liquidTextV1 = { ...style.liquidTextV1 };
+  if (style.liquidTextV2) copy.liquidTextV2 = { ...style.liquidTextV2 };
   if (style.rainLyricsV1) copy.rainLyricsV1 = { ...style.rainLyricsV1 };
   if (style.ilhamV5) copy.ilhamV5 = { ...style.ilhamV5 };
   if (style.thunder1) copy.thunder1 = { ...style.thunder1 };

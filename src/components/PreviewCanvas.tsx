@@ -6,6 +6,8 @@ import { ourplaylistFontLoads } from '../utils/ourplaylistShared';
 import { vibeyV1FontLoads } from '../utils/vibeyV1Style';
 import { rincvzV1FontLoads } from '../utils/rincvzV1Style';
 import { sirErokV1FontLoads } from '../utils/sirErokV1Style';
+import { liquidTextV1FontLoads } from '../utils/liquidTextV1Style';
+import { liquidTextV2FontLoads } from '../utils/liquidTextV2Style';
 import { rainLyricsV1FontLoads } from '../utils/rainLyricsV1Style';
 import { ilhamV5FontLoads } from '../utils/ilhamV5Style';
 import type { LyricProject } from '../types/studio';
@@ -115,7 +117,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       const crispStyle = ['kenn-v1', 'natlusmd-v1', 'evxlyrics-v1'].includes(styleId);
       // sir.erok v1 / rain lyrics v1 only copy cached sprites (~5 ms a frame on a 4x-throttled phone
       // canvas), so they can afford a sharper buffer on HiDPI phones (still capped at the native size)
-      const spriteStyle = styleId === 'sir-erok-v1' || styleId === 'rain-lyrics-v1';
+      const spriteStyle = styleId === 'sir-erok-v1' || styleId === 'rain-lyrics-v1' || styleId === 'liquid-text-v2';
       const dprCap = Math.min(window.devicePixelRatio || 1, spriteStyle ? 2 : crispStyle ? 1.6 : 1.35);
       const rect = el.getBoundingClientRect();
       if (rect.width > 40 && rect.height > 40) {
@@ -166,7 +168,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
 
   // ourplaylist v1 / v2: load the chosen big-word face (and the line faces) up front, repaint when in
   // (vibey v1: its big / script / line / stack / fade faces the same way)
-  const ourFontKey = [...ourplaylistFontLoads(project.style), ...vibeyV1FontLoads(project.style), ...rincvzV1FontLoads(project.style), ...sirErokV1FontLoads(project.style), ...rainLyricsV1FontLoads(project.style), ...ilhamV5FontLoads(project.style)].join('|');
+  const ourFontKey = [...ourplaylistFontLoads(project.style), ...vibeyV1FontLoads(project.style), ...rincvzV1FontLoads(project.style), ...sirErokV1FontLoads(project.style), ...liquidTextV1FontLoads(project.style), ...liquidTextV2FontLoads(project.style), ...rainLyricsV1FontLoads(project.style), ...ilhamV5FontLoads(project.style)].join('|');
   useEffect(() => {
     if (!ourFontKey || typeof document === 'undefined' || !document.fonts?.load) return;
     let active = true;

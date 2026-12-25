@@ -9,6 +9,7 @@
  * Cheap on phones: one fillRect for the background, a handful of fillText calls into a scratch layer
  * the size of the text, one pattern fill (destination-out) for the grunge, one path for the star.
  */
+import { anyWordFx, drawWordFxBehind, drawWordFxFront, wordPopScale, type FxWord } from './wordFx';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
@@ -615,6 +616,8 @@ function drawBigWord(
       const fillsAll = fromW <= 0.5 && toW >= fullW - 0.5;
       const fillCol = s.fillColorMode === 'custom' ? s.fillColor : ink;
       const box = { x0: x - px * 0.1, x1: x + fullW + px * 0.1, top: baseline - cap * 1.12, bottom: baseline + px * 0.08 };
+      const fxw = anyWordFx(s) ? op2FxWord(line, vis.word, true, full, font, sq, x, fullW, baseline, cap, box, ink, (f, w) => measure(ctx, f, w)) : null;
+      if (fxw) drawWordFxBehind(ctx, fxw, s, t);
       drawTextLayer(ctx, W, H, box, s.grunge, k, s.seed, line.index, (target, ox, oy) => {
         target.font = font;
         target.textAlign = 'left';
@@ -650,18 +653,27 @@ function drawBigWord(
           target.restore();
         }
       }, shadowFor(['fill', full, font, x.toFixed(1), baseline.toFixed(1), toW.toFixed(1), s.fillUnfilled].join('|')));
+      if (fxw) drawWordFxFront(ctx, fxw, s, t, H);
       return { baseline, cap };
     }
     const pw = measure(ctx, font, part) * sq;
     const x = W / 2 - pw / 2;
     const bigBox = { x0: x - px * 0.1, x1: x + pw + px * 0.1, top: baseline - cap * 1.12, bottom: baseline + px * 0.08 };
+    // word effects (wordFx.ts, off by default): Word Pop scales the word about its centre
+    const fxw = anyWordFx(s) ? op2FxWord(line, vis.word, true, part, font, sq, x, pw, baseline, cap, bigBox, ink, (f, w) => measure(ctx, f, w)) : null;
+    const pop = fxw ? wordPopScale(s, fxw, t) : 1;
+    const firstStretch = stretching && vis.word === 0;
+    const useSt = firstStretch || pop !== 1;
+    const st2 = firstStretch ? { sx: st.sx * pop, sy: st.sy * pop } : { sx: pop, sy: pop };
+    if (fxw) drawWordFxBehind(ctx, fxw, s, t);
     drawTextLayer(
       ctx, W, H,
-      stretching && vis.word === 0 ? stretchBox(bigBox, W / 2, baseline - cap / 2, st) : bigBox,
+      useSt ? stretchBox(bigBox, W / 2, baseline - cap / 2, st2) : bigBox,
       s.grunge, k, s.seed, line.index,
-      stretching && vis.word === 0 ? paintStretched([{ text: part, x }], font, sq, baseline, ink, baseline - cap / 2, st) : paintRuns([{ text: part, x }], font, sq, baseline, ink),
-      shadowFor(['big', part, font, x.toFixed(1), baseline.toFixed(1), vis.word === 0 ? `${st.sx.toFixed(3)},${st.sy.toFixed(3)}` : ''].join('|'))
+      useSt ? paintStretched([{ text: part, x }], font, sq, baseline, ink, baseline - cap / 2, st2) : paintRuns([{ text: part, x }], font, sq, baseline, ink),
+      shadowFor(['big', part, font, x.toFixed(1), baseline.toFixed(1), useSt ? `${st2.sx.toFixed(3)},${st2.sy.toFixed(3)}` : ''].join('|'))
     );
+    if (fxw) drawWordFxFront(ctx, fxw, s, t, H);
     return { baseline, cap };
   }
 }
@@ -725,6 +737,17 @@ function drawNormalLine(
     x += measure(ctx, font, w) * sq;
   });
   const lineBox = { x0: x0 - px * 0.1, x1: x0 + visW + px * 0.1, top: baseline - px * 0.95, bottom: baseline + px * 0.3 };
+  // word effects (wordFx.ts, off by default): one FxWord per word on screen
+  const fxws = anyWordFx(s)
+    ? runs.map((r, i) => {
+        const rw = measure(ctx, font, r.text) * sq;
+        return op2FxWord(line, i, false, r.text, font, sq, r.x, rw, baseline, cap, { x0: r.x - px * 0.05, x1: r.x + rw + px * 0.05, top: lineBox.top, bottom: lineBox.bottom }, ink, (f, w) => measure(ctx, f, w));
+      })
+    : [];
+  for (const w of fxws) drawWordFxBehind(ctx, w, s, t);
+  drawNormalRuns();
+  for (const w of fxws) drawWordFxFront(ctx, w, s, t, H);
+  function drawNormalRuns() {
   if (stretching && runs.length) {
     // only the first word stretches; any word already in with it stays as it is
     const r0 = runs[0];
@@ -741,6 +764,40 @@ function drawNormalLine(
   } else {
     drawTextLayer(ctx, W, H, lineBox, s.grunge, k, s.seed, line.index, paintRuns(runs, font, sq, baseline, ink), shadowFor(['line', runs.map((r) => `${r.text}@${r.x.toFixed(1)}`).join(' '), font, baseline.toFixed(1)].join('|')));
   }
+  }
+}
+
+/** The word handed to the word effects (wordFx.ts): its box, sung times and how to paint it. */
+function op2FxWord(
+  line: Op2Line,
+  wi: number,
+  big: boolean,
+  text: string,
+  font: string,
+  sq: number,
+  x: number,
+  w: number,
+  baseline: number,
+  cap: number,
+  box: { x0: number; x1: number; top: number; bottom: number },
+  ink: string,
+  measureW: (font: string, text: string) => number
+): FxWord {
+  const wt = line.wordTimes[wi] ?? { start: line.start, end: line.end, sungEnd: line.end };
+  const lastX0 = text.length > 1 ? x + measureW(font, text.slice(0, -1)) * sq : x;
+  return {
+    id: `${line.index}:${wi}`,
+    spriteKey: `op2|${big ? 'b' : 'n'}|${text}|${font}|${sq.toFixed(3)}|${ink}`,
+    box,
+    baseline,
+    cap,
+    color: ink,
+    start: wt.start,
+    end: Math.max(wt.start + 0.05, wt.sungEnd ?? wt.end),
+    big,
+    paint: paintRuns([{ text, x }], font, sq, baseline, ink),
+    lastLetter: { x0: lastX0, x1: x + w },
+  };
 }
 
 // ---- v14: watermarks (Watermark v1 / v2 on normal lines and / or big words) ------------------------

@@ -57,6 +57,8 @@ import { renderRiri3Frame } from './riri3Renderer';
 import { renderVibeyV1Frame } from './vibeyV1Renderer';
 import { renderRincvzV1Frame } from './rincvzV1Renderer';
 import { renderSirErokV1Frame } from './sirErokV1Renderer';
+import { renderLiquidTextV1Frame } from './liquidTextV1Renderer';
+import { renderLiquidTextV2Frame } from './liquidTextV2Renderer';
 import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { renderIlhamV5Frame } from './ilhamV5Renderer';
@@ -771,6 +773,42 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
       );
     });
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'liquid-text-v1') {
+    // liquid text v1: self-contained, a pure function of the lyric clock (see liquidTextV1Style.ts).
+    drawWithDeepGlow((target) =>
+      renderLiquidTextV1Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+      })
+    );
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'liquid-text-v2') {
+    // liquid text v2: self-contained, a pure function of the lyric clock (see liquidTextV2Style.ts).
+    drawWithDeepGlow((target) =>
+      renderLiquidTextV2Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+      })
+    );
     ctx.restore();
     return;
   }

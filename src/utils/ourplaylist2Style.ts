@@ -71,6 +71,7 @@
  *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
+import { WORD_FX_DEFAULTS, wordFxFrom, type WordFxSettings } from './wordFx';
 import { opFlipPose, type OpFlipPose } from './opSymbolFlip';
 import { AUTO_INVERT_MODES, SMART_BEATS_PER_INVERT, SMART_BEAT_OFFSET_MS, smartBeatFlips, sungWindows, type AutoInvertMode } from './smartInvert';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
@@ -289,7 +290,7 @@ export type Op2ScriptColorMode = 'custom' | 'ink';
 export const OP2_SCRIPT_STACK = '"Thunder Script", "Italianno", "Great Vibes", "Snell Roundhand", cursive';
 export const OP2_SCRIPT_FONT_LOAD = '400 96px "Thunder Script"';
 
-export interface Ourplaylist2Settings extends OpDecoSettings {
+export interface Ourplaylist2Settings extends OpDecoSettings, WordFxSettings {
   v: number;
   palette: string;
   /** Own colours ('custom'): the two colours that invert. Text on each is the other one. */
@@ -512,6 +513,8 @@ export const OP2_WM_ANIM_LABELS: Record<Op2WmAnim, string> = {
 export const OP2_VERSION = 18;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
+  // Word Extend / Word Pop / Liquid Drops (wordFx.ts): all off, so existing looks do not change
+  ...WORD_FX_DEFAULTS,
   v: OP2_VERSION,
   palette: 'light-blue',
   bgDark: '#00314D',
@@ -1028,6 +1031,8 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     wmSeed: Math.round(num(r.wmSeed, 0, 99999, D.wmSeed)),
     textShadow: sanitizeTextShadow(r.textShadow),
     ...sanitizeDeco(r, D),
+    // word effects (2026-12-25): missing in older saves = off
+    ...wordFxFrom(r),
   };
   return r[OP2_INK_FIX] === true ? op2FixFrozenInk(out) : out;
 }

@@ -66,7 +66,7 @@ test('typography edit v1-v5 are removed: saved projects open on the default styl
     const p = normalizeProjectStyles({
       style: { animationStyle: id, watermarkText: '@me', [`typographyEditV${n}`]: { v: 1, palette: 'x' } },
       styleSettings: { [id]: { animationStyle: id }, 'kenn-v1': { animationStyle: 'kenn-v1', kenn: { v: 1 } } },
-    } as never);
+    } as unknown as Parameters<typeof normalizeProjectStyles>[0]);
     assert.equal(p.style.animationStyle, DEFAULT_STYLE_CONFIG.animationStyle);
     assert.equal(p.style.watermarkText, '@me');
     assert.ok(!(`typographyEditV${n}` in p.style));

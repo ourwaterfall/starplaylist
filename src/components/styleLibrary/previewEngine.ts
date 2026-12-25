@@ -21,6 +21,8 @@ import { onMovingBackdropUpdate } from '../../utils/movingBackdrop';
 import { VIBEY_V1_FONT_LOADS } from '../../utils/vibeyV1Style';
 import { RINCVZ_V1_FONT_LOADS } from '../../utils/rincvzV1Style';
 import { SIR_EROK_V1_FONT_LOADS } from '../../utils/sirErokV1Style';
+import { LIQUID_V1_FONT_LOADS } from '../../utils/liquidTextV1Style';
+import { LIQUID_V2_FONT_LOADS } from '../../utils/liquidTextV2Style';
 import { RAIN_LYRICS_V1_FONT_LOADS } from '../../utils/rainLyricsV1Style';
 import { ILHAM_V5_FONT_LOADS } from '../../utils/ilhamV5Style';
 
@@ -77,6 +79,9 @@ const FONT_LOADS = [
   ...RINCVZ_V1_FONT_LOADS,
   // sir.erok v1 (Vogue / Bodoni Moda, Bebas end handle) and rain lyrics v1 (Arial Narrow, Bebas, Onest)
   ...SIR_EROK_V1_FONT_LOADS,
+  // liquid text v1 (Playfair Display) / v2 (Gabarito Black, Roboto)
+  ...LIQUID_V1_FONT_LOADS,
+  ...LIQUID_V2_FONT_LOADS,
   ...RAIN_LYRICS_V1_FONT_LOADS,
   // ilham v5 (Arial Narrow / Liberation Sans Narrow lyrics, Arial handle)
   ...ILHAM_V5_FONT_LOADS,

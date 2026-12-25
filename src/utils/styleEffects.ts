@@ -25,6 +25,8 @@ import { riri3Settings } from './riri3Style';
 import { vibeyV1Settings } from './vibeyV1Style';
 import { rincvzV1Settings } from './rincvzV1Style';
 import { sirErokV1Settings } from './sirErokV1Style';
+import { liquidTextV1Settings } from './liquidTextV1Style';
+import { liquidTextV2Settings } from './liquidTextV2Style';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { ourplaylist2Settings } from './ourplaylist2Style';
 import { ourplaylistSettings } from './ourplaylistStyle';
@@ -51,6 +53,8 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   vibeyV1: (s) => vibeyV1Settings(s) as unknown as Obj,
   rincvzV1: (s) => rincvzV1Settings(s) as unknown as Obj,
   sirErokV1: (s) => sirErokV1Settings(s) as unknown as Obj,
+  liquidTextV1: (s) => liquidTextV1Settings(s) as unknown as Obj,
+  liquidTextV2: (s) => liquidTextV2Settings(s) as unknown as Obj,
   rainLyricsV1: (s) => rainLyricsV1Settings(s) as unknown as Obj,
   ilhamV5: (s) => ilhamV5Settings(s) as unknown as Obj,
   ourplaylist2: (s) => ourplaylist2Settings(s) as unknown as Obj,
@@ -534,6 +538,8 @@ const KEEP_NESTED: Record<string, string[]> = {
   vibeyV1: ['wmText'],
   rincvzV1: ['wmText', 'seed'],
   sirErokV1: ['wmText', 'seed'],
+  liquidTextV1: ['wmText', 'seed'],
+  liquidTextV2: ['wmText', 'topText', 'seed'],
   rainLyricsV1: ['wmText', 'seed'],
   ilhamV5: ['wmText', 'seed'],
   ourplaylist2: ['wmText'],

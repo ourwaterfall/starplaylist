@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'rincvz' | 'sirerok' | 'rainlyrics' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'rincvz' | 'sirerok' | 'liquid' | 'rainlyrics' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
 
 /**
  * WATERMARK CREATORS: the handle each family's styles draw when the watermark text box is left
@@ -29,6 +29,8 @@ export const FAMILY_CREATORS: Record<StyleFamilyId, string> = {
   rincvz: '@rincvz',
   // the reference clips' own credits (sir.erok draws it without the '@' by default)
   sirerok: '@sir.erok',
+  // liquid text v1 / v2: v2's reference credits NOMAD VIKAS (v1's shows no handle)
+  liquid: '@nomadvikas',
   rainlyrics: '@rainnlyricsss',
   natlusmd: '@natlusmd',
   evxlyrics: '@evxlyrics',
@@ -145,6 +147,28 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Navy and pale blue-grey cut on every syllable: a small bold line typing in ("No~", "Nobo~", "Nobody"), the sung word huge and see-through behind it, giant ultra-condensed words one at a time, outlined giant words filling in part by part, with distressed letters and hair scratches.',
         tags: ['big words', 'two colour', 'syllables', 'outline', 'typing', 'grunge'],
+      },
+    ],
+  },
+  {
+    id: 'liquid',
+    name: 'liquid text',
+    creator: FAMILY_CREATORS.liquid,
+    tagline: 'Text that turns liquid: melting matrix-green serif lines and letters that drip',
+    exampleId: 'poster',
+    styles: [
+      {
+        id: 'liquid-text-v1',
+        version: 'v1',
+        description:
+          'A blurred green matrix HUD; small spaced serif lines build word by word, white with a glow or green, the same line huge and faint behind; green lines melt at the end (letters stretch down into liquid streaks) and lines leave in a sideways smear. 1:1.',
+        tags: ['liquid', 'melt', 'matrix', 'green', 'serif', 'glow'],
+      },
+      {
+        id: 'liquid-text-v2',
+        version: 'v2',
+        description: 'Heavy rounded black caps on light grey; one letter at a time sags, oozes a long drip that pinches off and falls as a thin shiny drop while the stub springs back. Caption on top, handle below. 9:16.',
+        tags: ['liquid', 'drip', 'minimal', 'black and white', 'bold', 'goo'],
       },
     ],
   },

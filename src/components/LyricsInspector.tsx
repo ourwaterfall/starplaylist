@@ -87,6 +87,8 @@ import { Riri3Panel } from './Riri3Panel';
 import { VibeyV1Panel } from './VibeyV1Panel';
 import { RincvzV1Panel } from './RincvzV1Panel';
 import { SirErokV1Panel } from './SirErokV1Panel';
+import { LiquidTextV1Panel } from './LiquidTextV1Panel';
+import { LiquidTextV2Panel } from './LiquidTextV2Panel';
 import { RainLyricsV1Panel, RainWarpOptions } from './RainLyricsV1Panel';
 import { IlhamV5Panel, IlhamV5WarpOptions } from './IlhamV5Panel';
 import { resetStyleLookPatch } from '../utils/styleEffects';
@@ -538,10 +540,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isRincvzV1 = style.animationStyle === 'rincvz-v1';
   // sir.erok v1 / rain lyrics v1: own panels (palettes, fonts, effect mix with settings under each switch, watermark)
   const isSirErokV1 = style.animationStyle === 'sir-erok-v1';
+  // liquid text v1 / v2: own panels (palettes, font + upload, liquid effects, watermark)
+  const isLiquidText = style.animationStyle === 'liquid-text-v1' || style.animationStyle === 'liquid-text-v2';
   const isRainLyricsV1 = style.animationStyle === 'rain-lyrics-v1';
   // ilham v5: own panel (colour combos, type-in smear, small / big, first-word stretch, background, watermark)
   const isIlhamV5 = style.animationStyle === 'ilham-v5';
-  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isPrimoCd || isOurplaylist2 || isThunder2 || isRiri3 || isThunder1 || isVibeyV1 || isRincvzV1 || isSirErokV1 || isRainLyricsV1 || isIlhamV5;
+  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isPrimoCd || isOurplaylist2 || isThunder2 || isRiri3 || isThunder1 || isVibeyV1 || isRincvzV1 || isSirErokV1 || isRainLyricsV1 || isIlhamV5 || isLiquidText;
   const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
@@ -1782,6 +1786,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isRiri3 && <Riri3Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isVibeyV1 && <VibeyV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} lyrics={project.lyrics} durationSec={project.durationSec} />}
             {isRincvzV1 && <RincvzV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
+            {style.animationStyle === 'liquid-text-v1' && <LiquidTextV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
+            {style.animationStyle === 'liquid-text-v2' && <LiquidTextV2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isSirErokV1 && <SirErokV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isRainLyricsV1 && <RainLyricsV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isIlhamV5 && <IlhamV5Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
@@ -2878,7 +2884,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
-            {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && !isVibeyV1 && !isRincvzV1 && !isSirErokV1 && !isRainLyricsV1 && !isIlhamV5 && (
+            {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && !isVibeyV1 && !isRincvzV1 && !isSirErokV1 && !isRainLyricsV1 && !isIlhamV5 && !isLiquidText && (
             <PSection group="watermark" testId="watermark-section">
               <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
               <ToggleSection label="Show watermark" hint="Your handle on the video." checked={wmMode !== 'off'} onChange={(v) => onUpdateStyle({ watermarkMode: v ? 'always' : 'off' })} testId="watermark-toggle">
