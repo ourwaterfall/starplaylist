@@ -8,6 +8,7 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { textSprite, measureAdvance } from './textSpriteCache';
+import { scratchCanvas } from './scratchCanvas';
 import { clipFadeAlpha, coarsePx, drawHandle, luma, typoDisplay, type TypoWord } from './typoEditCommon';
 import { withResolvedWatermark } from './watermarkCreator';
 import {
@@ -64,18 +65,34 @@ function lineStartsFor(words: TypoWord[]): number[] {
   return starts;
 }
 
-/** Sets ctx to map world units to the screen for camera `c`. */
-function camTransform(ctx: CanvasRenderingContext2D, base: DOMMatrix | null, W: number, H: number, c: TypoV1Camera): void {
+/** The camera's world -> screen affine [a, b, c, d, e, f] (screen = centre + R(rot) * S * (world - cam)). */
+function camMatrix(W: number, H: number, c: TypoV1Camera): [number, number, number, number, number, number] {
   const S = Math.min(W, H) * c.zoom;
   const cs = Math.cos(c.rot) * S;
   const sn = Math.sin(c.rot) * S;
-  // screen = centre + R(rot) * S * (world - cam)
-  const e = W / 2 - (cs * c.x - sn * c.y);
-  const f = H / 2 - (sn * c.x + cs * c.y);
-  if (base) ctx.setTransform(base);
-  else ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.transform(cs, sn, -sn, cs, e, f);
+  return [cs, sn, -sn, cs, W / 2 - (cs * c.x - sn * c.y), H / 2 - (sn * c.x + cs * c.y)];
 }
+
+type Aff = [number, number, number, number, number, number];
+function affMul(m: Aff, n: Aff): Aff {
+  return [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+}
+function affInv(m: Aff): Aff {
+  const det = m[0] * m[3] - m[1] * m[2] || 1e-9;
+  const a = m[3] / det, b = -m[1] / det, c = -m[2] / det, d = m[0] / det;
+  return [a, b, c, d, -(a * m[4] + c * m[5]), -(b * m[4] + d * m[5])];
+}
+
+/** Sets ctx to map world units to the screen for camera `c` (after `base`, or a uniform `pre` scale). */
+function camTransform(ctx: CanvasRenderingContext2D, base: DOMMatrix | null, W: number, H: number, c: TypoV1Camera, pre = 1): void {
+  if (base) ctx.setTransform(base);
+  else ctx.setTransform(pre, 0, 0, pre, 0, 0);
+  const m = camMatrix(W, H, c);
+  ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
+}
+
+/** Linear size of the motion-blur buffer vs the frame: the trail copies are soft anyway. */
+export const TYPO_V1_BLUR_SCALE = 0.25;
 
 export function renderTypographyEditV1Frame(input: TypographyEditV1FrameInput): void {
   const { ctx, width: W, height: H, timeSec: t, lyrics, style } = input;
@@ -100,9 +117,9 @@ export function renderTypographyEditV1Frame(input: TypographyEditV1FrameInput): 
   const cur = wordIndexAt(words, t);
   const curLine = cur >= 0 ? words[cur].line : -1;
 
-  const drawWorld = (c: TypoV1Camera, alphaMul: number) => {
-    camTransform(ctx, base, W, H, c);
-    const px2screen = S * c.zoom;
+  const drawWorld = (ctx: CanvasRenderingContext2D, base: DOMMatrix | null, c: TypoV1Camera, alphaMul: number, pre = 1) => {
+    camTransform(ctx, base, W, H, c, pre);
+    const px2screen = S * c.zoom * pre;
     // underline bars
     ctx.fillStyle = col.text;
     const intro = plan.placed.length ? typoV1IntroAt(s, plan.placed[0].w.start, t) : -1;
@@ -158,7 +175,9 @@ export function renderTypographyEditV1Frame(input: TypographyEditV1FrameInput): 
     }
   };
 
-  // camera motion blur: faint copies where the camera was a moment ago while it moves fast
+  // camera motion blur: faint copies where the camera was a moment ago while it moves fast. The world
+  // is drawn once into a quarter-size buffer; the copies are that buffer re-projected through each trail
+  // camera (exact for a flat world), accumulated at low res and laid under the sharp frame in one blit.
   if (s.camBlurOn && s.camBlur > 0) {
     const back = typoV1CameraAt(plan, s, t - 1 / 40);
     const dx = (back.x - cam.x) * S * cam.zoom;
@@ -168,18 +187,57 @@ export function renderTypographyEditV1Frame(input: TypographyEditV1FrameInput): 
     const speed = Math.hypot(dx, dy) + dz + dr;
     if (speed > S * 0.03) {
       const amt = Math.min(1, (speed / (S * 0.08)) * (s.camBlur / 100));
-      for (const f of [0.8, 0.6, 0.4, 0.2]) {
-        const c = {
-          x: cam.x + (back.x - cam.x) * f * 1.6,
-          y: cam.y + (back.y - cam.y) * f * 1.6,
-          zoom: cam.zoom * Math.pow(back.zoom / cam.zoom, f * 1.6),
-          rot: cam.rot + (back.rot - cam.rot) * f * 1.6,
-        };
-        drawWorld(c, 0.16 * amt);
+      const k = TYPO_V1_BLUR_SCALE;
+      const bw = Math.max(1, Math.ceil(W * k));
+      const bh = Math.max(1, Math.ceil(H * k));
+      const src = scratchCanvas('typoV1-blur-src', bw, bh);
+      const acc = scratchCanvas('typoV1-blur-acc', bw, bh);
+      if (src && acc) {
+        const sc = src.ctx as CanvasRenderingContext2D;
+        const ac = acc.ctx as CanvasRenderingContext2D;
+        sc.setTransform(1, 0, 0, 1, 0, 0);
+        sc.clearRect(0, 0, bw, bh);
+        sc.save();
+        drawWorld(sc, null, cam, 1, k);
+        sc.restore();
+        ac.setTransform(1, 0, 0, 1, 0, 0);
+        ac.clearRect(0, 0, bw, bh);
+        ac.imageSmoothingEnabled = true;
+        // buffer px -> world (via the live camera) -> buffer px of trail camera f
+        const toWorld = affInv(camMatrix(W, H, cam));
+        for (const f of [0.8, 0.6, 0.4, 0.2]) {
+          const c = {
+            x: cam.x + (back.x - cam.x) * f * 1.6,
+            y: cam.y + (back.y - cam.y) * f * 1.6,
+            zoom: cam.zoom * Math.pow(back.zoom / cam.zoom, f * 1.6),
+            rot: cam.rot + (back.rot - cam.rot) * f * 1.6,
+          };
+          const m = affMul(camMatrix(W, H, c), toWorld); // main px -> main px
+          ac.setTransform(m[0], m[1], m[2], m[3], m[4] * k, m[5] * k);
+          ac.globalAlpha = 0.16 * amt;
+          ac.drawImage(src.canvas, 0, 0);
+        }
+        ac.globalAlpha = 1;
+        if (base) ctx.setTransform(base);
+        else ctx.setTransform(1, 0, 0, 1, 0, 0);
+        // upscale in two steps: a smoothed 2x (cheap at this size), then a nearest-neighbour 2x to the
+        // frame. A smoothed full-frame upscale costs ~5x a plain copy on a software canvas; the ghosts
+        // are soft enough that the final 2x2 pixel steps do not show.
+        const mid = scratchCanvas('typoV1-blur-mid', bw * 2, bh * 2);
+        if (mid) {
+          const mc = mid.ctx as CanvasRenderingContext2D;
+          mc.setTransform(1, 0, 0, 1, 0, 0);
+          mc.clearRect(0, 0, bw * 2, bh * 2);
+          mc.imageSmoothingEnabled = true;
+          mc.drawImage(acc.canvas, 0, 0, bw * 2, bh * 2);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(mid.canvas, 0, 0, bw * 2, bh * 2, 0, 0, bw / k, bh / k);
+          ctx.imageSmoothingEnabled = true;
+        }
       }
     }
   }
-  drawWorld(cam, 1);
+  drawWorld(ctx, base, cam, 1);
 
   // intro stroke (screen space)
   if (base) ctx.setTransform(base);
