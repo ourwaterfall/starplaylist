@@ -60,6 +60,13 @@ export type TikTokWmShow = 'first' | 'every' | 'lines' | 'always' | 'interval';
 export type TikTokWmPlace = 'smart' | 'follow' | 'below-left' | 'below-centre' | 'below-right' | 'above-left' | 'above-centre' | 'above-right' | 'beside';
 /** A fixed spot around the text (what smart random and "Like Watermark v1" resolve to). */
 export type TikTokWmSpotName = Exclude<TikTokWmPlace, 'smart' | 'follow'>;
+/**
+ * How the stamp follows the text when its spot moves (a new word grows the line, the big word changes,
+ * the line wraps, a new line replaces the old one while it shows): 'smooth' (default) glides there
+ * with an ease-in-out over `glide` s; 'instant' jumps. Both are worked out from the video time, so the
+ * preview and the export agree.
+ */
+export type TikTokWmFollow = 'smooth' | 'instant';
 /** The fixed spots (smart random picks among these). 'beside' = right of the line's end (left when it would clip). */
 export type TikTokWmSpot = TikTokWmSpotName | 'beside-left';
 export const TIKTOK_WM_SPOTS: readonly TikTokWmSpotName[] = ['below-left', 'below-centre', 'below-right', 'above-left', 'above-centre', 'above-right', 'beside'];
@@ -71,6 +78,10 @@ export interface TikTokWmSettings {
   show: TikTokWmShow;
   /** Where it sits around the lyric text (default smart random). */
   place: TikTokWmPlace;
+  /** How it follows the text when its spot moves (default smooth glide). */
+  follow: TikTokWmFollow;
+  /** s the smooth glide takes. */
+  glide: number;
   /** s after the screen starts (first / every) or after the video starts (always / interval). */
   start: number;
   /** s it stays; 0 = as long as the screen (first / every) or forever (always). */
@@ -123,6 +134,11 @@ export interface TikTokWmSettings {
   logoColor: string;
   /** Faint cyan / red offset copies behind the note (the TikTok logo's colours). */
   logoGlitch: boolean;
+  /**
+   * Primo v1 / v2, riri v1 / v2: while the stamp is on, the style's old text handle (Watermark v1)
+   * and its bottom symbol are not drawn, so the stamp is the only mark (default on).
+   */
+  hideOld: boolean;
 }
 
 /** Styles that get the TikTok watermark (on by default). */
@@ -152,6 +168,23 @@ export function tiktokWmCanWarp(id: LyricAnimationStyle | string | undefined): b
   return TIKTOK_WM_WARP_STYLES.includes(id as LyricAnimationStyle);
 }
 
+/** Styles whose old text handle and bottom symbol step aside for the stamp (Primo v1 / v2, riri v1 / v2). */
+export const TIKTOK_WM_REPLACES_OLD: readonly LyricAnimationStyle[] = ['editorial', 'kinetic-flip', 'riri-v1', 'riri-v2'];
+
+export function tiktokWmCanHideOld(id: LyricAnimationStyle | string | undefined): boolean {
+  return TIKTOK_WM_REPLACES_OLD.includes(id as LyricAnimationStyle);
+}
+
+/**
+ * Whether this frame leaves out the style's old text handle (Watermark v1) and its bottom symbol:
+ * Primo v1 / v2 and riri v1 / v2 with Watermark v3 on and "Hide the old handle and symbol" on (default).
+ */
+export function tiktokHidesOldMarks(style: Pick<LyricStyleConfig, 'tiktokWm' | 'animationStyle'> | null | undefined): boolean {
+  if (!tiktokWmCanHideOld(style?.animationStyle)) return false;
+  const s = tiktokWmSettings(style);
+  return s.enabled && s.hideOld;
+}
+
 export function hasTikTokWatermark(id: LyricAnimationStyle | string | undefined): boolean {
   return TIKTOK_WM_STYLES.includes(id as LyricAnimationStyle);
 }
@@ -162,6 +195,8 @@ export const TIKTOK_WM_DEFAULTS: TikTokWmSettings = {
   // every lyric screen, so smart random placement lands somewhere new on each one
   show: 'every',
   place: 'smart',
+  follow: 'smooth',
+  glide: 0.35,
   start: 0,
   duration: 0,
   every: 8,
@@ -189,6 +224,7 @@ export const TIKTOK_WM_DEFAULTS: TikTokWmSettings = {
   textColor: '#F2F2F2', // the reference's name is a soft white, a touch under the logo
   logoColor: '#FFFFFF',
   logoGlitch: false,
+  hideOld: true,
 };
 
 export interface TikTokWmSlider {
@@ -204,6 +240,7 @@ export interface TikTokWmSlider {
 
 /** Every slider (shared by the Style-tab section and the effects registry). */
 export const TIKTOK_WM_SLIDERS: TikTokWmSlider[] = [
+  { key: 'glide', label: 'Glide time', min: 0.1, max: 1.5, step: 0.05, unit: ' s', digits: 2 },
   { key: 'start', label: 'Start after', min: 0, max: 30, step: 0.05, unit: ' s', digits: 2 },
   { key: 'duration', label: 'Duration (0 = whole screen)', min: 0, max: 30, step: 0.1, unit: ' s', digits: 1 },
   { key: 'every', label: 'Every', min: 1, max: 60, step: 0.5, unit: ' s', digits: 1 },
@@ -234,6 +271,11 @@ export const TIKTOK_WM_SHOW_OPTIONS: Array<[TikTokWmShow, string]> = [
   ['lines', 'Every N lines'],
   ['always', 'Always'],
   ['interval', 'Every N s'],
+];
+
+export const TIKTOK_WM_FOLLOW_OPTIONS: Array<[TikTokWmFollow, string]> = [
+  ['smooth', 'Smooth'],
+  ['instant', 'Instant'],
 ];
 
 export const TIKTOK_WM_PLACE_OPTIONS: Array<[TikTokWmPlace, string]> = [
@@ -278,6 +320,8 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
   if (style?.animationStyle === 'sir-erok-v1' && r.enabled !== true) out.enabled = false;
   out.username = typeof r.username === 'string' ? r.username.slice(0, 40) : '';
   out.show = r.show === 'first' || r.show === 'every' || r.show === 'lines' || r.show === 'always' || r.show === 'interval' ? r.show : D.show;
+  // saves from before the choice existed (or anything unknown) follow smoothly
+  out.follow = r.follow === 'instant' ? 'instant' : 'smooth';
   out.place = TIKTOK_WM_PLACE_OPTIONS.some(([v]) => v === r.place) ? (r.place as TikTokWmPlace) : D.place;
   // rain lyrics v1's stamp takes Watermark v1's spot unless the user picked another placement
   if (style?.animationStyle === 'rain-lyrics-v1' && r.place === undefined) out.place = 'follow';
@@ -303,6 +347,7 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
   }
   out.sweep = r.sweep !== false;
   out.logoGlitch = r.logoGlitch === true;
+  out.hideOld = r.hideOld !== false;
   out.textColor = typeof r.textColor === 'string' && HEX.test(r.textColor) ? r.textColor : D.textColor;
   out.logoColor = typeof r.logoColor === 'string' && HEX.test(r.logoColor) ? r.logoColor : D.logoColor;
   return out;
@@ -728,9 +773,12 @@ export function tiktokSweepAt(s: TikTokWmSettings, t: number, shownAt: number, u
   let speed = s.sweepSpeed;
   if (Number.isFinite(until)) {
     const room = until - Math.max(0.05, s.fadeOut * 0.6) - shownAt;
-    if (room > 0 && delay + speed > room) {
-      const k = room / (delay + speed);
-      speed = Math.max(Math.min(0.28, s.sweepSpeed), speed * k);
+    if (delay + speed > room) {
+      // a short showing still gets its glint: a shorter delay and a quicker crossing (a showing
+      // shorter than the quickest crossing gets it straight away, crossing while it fades)
+      const minSpeed = Math.min(0.28, s.sweepSpeed);
+      const k = room > 0 ? room / (delay + speed) : 0;
+      speed = Math.max(minSpeed, speed * k);
       delay = Math.max(0, room - speed);
     }
   }
@@ -740,6 +788,173 @@ export function tiktokSweepAt(s: TikTokWmSettings, t: number, shownAt: number, u
   if (s.sweepEvery > 0) local %= Math.max(speed + 0.05, s.sweepEvery);
   if (local > speed) return null;
   return sweepEase(local / speed);
+}
+
+// ---- following the text (moves, glide, a glint on every appearance) -----------------------------
+
+/** One stream's memory of the stamp (the preview and the export each have their own, by frame size). */
+export interface TikTokFollowTrack {
+  /** Video time of the last frame drawn. */
+  t: number;
+  /** Whether the stamp showed on that frame. */
+  visible: boolean;
+  /** The lyric screen it was on. */
+  key: number;
+  /** The side of the text it was on (a glide never crosses to another side). */
+  side: string;
+  /** Its spot next to the text (before the float) and where it was drawn (mid-glide: between two spots). */
+  target: { x: number; y: number } | null;
+  shown: { x: number; y: number } | null;
+  /** The glide in progress: from where, since when. */
+  from: { x: number; y: number } | null;
+  jumpAt: number;
+  /** When this appearance began: the glint counts from here. */
+  appStart: number;
+  /** The appearance before (its glint finishes while the next one waits its turn). */
+  prevAppStart: number;
+}
+
+export interface TikTokFollowInput {
+  t: number;
+  visible: boolean;
+  key: number;
+  /** The side of the text the spot is on ('below-left', 'beside', ...). */
+  side?: string;
+  /** This frame's spot next to the text (circle's left edge, centre line). */
+  x: number;
+  y: number;
+  /** Circle radius and min(W, H) (px): what counts as a move rather than the text drifting. */
+  r: number;
+  minWH: number;
+  /** When the stamp is due on this screen (pure, from its timing settings). */
+  shownAt: number;
+  follow: TikTokWmFollow;
+  glide: number;
+  /** The glint of the current appearance is in its first half: a move keeps it going rather than restarting it. */
+  keepGlint?: boolean;
+  /**
+   * A glint in its second half when the stamp moves: the new appearance's glint (its `appStart`) waits
+   * until this time so the running one is never cut off mid-crossing (they play back to back).
+   */
+  queueAt?: number;
+}
+
+export interface TikTokFollowResult {
+  track: TikTokFollowTrack;
+  /** Where to draw the stamp (before the float). */
+  x: number;
+  y: number;
+  /** When the current appearance began (glint timing). */
+  appStart: number;
+  /** The appearance before: a glint it started that is still crossing finishes first. */
+  prevAppStart: number;
+  /** This frame is a new appearance (it landed, moved, or changed line). */
+  arrived: boolean;
+}
+
+/** A gap longer than this between two frames is a seek (or a different stream): start afresh. */
+const SEEK_GAP = 0.25;
+
+function easeInOutCubic(x: number): number {
+  const k = x < 0 ? 0 : x > 1 ? 1 : x;
+  return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+}
+
+/**
+ * One frame of the stamp following the text (pure: the state goes in and comes out). A new
+ * appearance is: the stamp landing (fade-in / after a seek), its lyric screen changing while it
+ * shows, or its spot jumping (a new word grows the line, the big word changes, a new row): each one
+ * restarts the glint, so it plays EVERY time. Smooth glides from where it was drawn to the new spot
+ * (ease in-out over `glide` s); instant jumps. Everything is timed from the video time, so a preview
+ * at any frame rate and the export land within a frame of each other; after a seek it lands straight
+ * on its spot and the glint counts from the screen's own start (the same as the export there).
+ */
+export function tiktokFollowStep(prev: TikTokFollowTrack | null, i: TikTokFollowInput): TikTokFollowResult {
+  const P = { x: i.x, y: i.y };
+  if (!i.visible) {
+    const track: TikTokFollowTrack = { t: i.t, visible: false, key: i.key, side: '', target: null, shown: null, from: null, jumpAt: Number.NEGATIVE_INFINITY, appStart: i.shownAt, prevAppStart: Number.NEGATIVE_INFINITY };
+    return { track, x: P.x, y: P.y, appStart: i.shownAt, prevAppStart: Number.NEGATIVE_INFINITY, arrived: false };
+  }
+  const seq = !!prev && i.t >= prev.t - 0.05 && i.t - prev.t <= SEEK_GAP;
+  if (!prev || !seq || !prev.visible || !prev.shown || !prev.target) {
+    // landing (or after a seek): on its spot. The glint counts from when it was due, unless it was
+    // due before the last frame and only shows now (its text appeared late): then from now.
+    const appStart = seq && prev && i.shownAt <= prev.t ? i.t : i.shownAt;
+    const track: TikTokFollowTrack = { t: i.t, visible: true, key: i.key, side: i.side ?? '', target: P, shown: P, from: null, jumpAt: Number.NEGATIVE_INFINITY, appStart, prevAppStart: Number.NEGATIVE_INFINITY };
+    return { track, x: P.x, y: P.y, appStart, prevAppStart: Number.NEGATIVE_INFINITY, arrived: true };
+  }
+  let { from, jumpAt, appStart, prevAppStart } = prev;
+  let arrived = false;
+  if (i.t > prev.t) {
+    const dt = i.t - prev.t;
+    const d = Math.hypot(P.x - prev.target.x, P.y - prev.target.y);
+    // a jump, not the text drifting / zooming: well over a circle radius in one frame
+    const thr = Math.max(1.2 * i.r, 0.5 * i.minWH * dt);
+    const keyChanged = i.key !== prev.key;
+    const sideChanged = (i.side ?? '') !== prev.side;
+    if (keyChanged || sideChanged || d > thr) {
+      arrived = true;
+      // a glide stays on its side of the text: to another side (above <-> below) it jumps, so it
+      // never slides across the words
+      from = sideChanged ? null : prev.shown;
+      jumpAt = i.t;
+      const q = Number.isFinite(i.queueAt) ? (i.queueAt as number) : Number.NEGATIVE_INFINITY;
+      const was = appStart;
+      if (keyChanged) appStart = Math.max(i.shownAt > prev.t ? i.shownAt : i.t, q);
+      else if (!i.keepGlint) appStart = Math.max(i.t, q);
+      if (appStart !== was) prevAppStart = was;
+    }
+  }
+  let x = P.x;
+  let y = P.y;
+  if (i.follow === 'smooth' && from && i.t < jumpAt + i.glide) {
+    const k = easeInOutCubic((i.t - jumpAt) / Math.max(0.01, i.glide));
+    x = from.x + (P.x - from.x) * k;
+    y = from.y + (P.y - from.y) * k;
+  } else from = null;
+  const track: TikTokFollowTrack = { t: Math.max(i.t, prev.t), visible: true, key: i.key, side: i.side ?? '', target: P, shown: { x, y }, from, jumpAt, appStart, prevAppStart };
+  return { track, x, y, appStart, prevAppStart, arrived };
+}
+
+/**
+ * Keeps a stamp at (x0, cy) on its side of the text box (`gap` clear), e.g. while it glides down to a
+ * spot under a new row, so it never sits on the words. Pure; exported for tests.
+ */
+export function tiktokKeepClear(spot: TikTokWmSpot, x0: number, cy: number, box: TikTokBox, sw: number, r: number, gap: number): { x0: number; cy: number } {
+  if (spot.startsWith('below')) return { x0, cy: Math.max(cy, box.y1 + gap + r) };
+  if (spot.startsWith('above')) return { x0, cy: Math.min(cy, box.y0 - gap - r) };
+  if (spot === 'beside') return { x0: Math.max(x0, box.x1 + gap), cy };
+  return { x0: Math.min(x0, box.x0 - gap - sw), cy };
+}
+
+/**
+ * The glint at `t` (0..1 across the stamp, or null): the current appearance's, else (while that one
+ * waits its turn) the previous appearance's glint finishing its crossing. Pure; exported for tests.
+ */
+export function tiktokGlintAt(s: TikTokWmSettings, t: number, f: Pick<TikTokFollowResult, 'appStart' | 'prevAppStart'>, until = Number.POSITIVE_INFINITY): number | null {
+  const cur = tiktokSweepAt(s, t, f.appStart, until);
+  if (cur !== null || !Number.isFinite(f.prevAppStart) || t >= f.appStart + s.sweepDelay) return cur;
+  return tiktokSweepAt(s, t, f.prevAppStart, until);
+}
+
+/**
+ * What a move does to the glint of the appearance the stamp is on: still to start (it will play) or
+ * crossing its first half -> keep it; crossing its second half -> the next glint is queued straight
+ * after it (never cut off mid-crossing). Pure; exported for tests.
+ */
+export function tiktokGlintHold(s: TikTokWmSettings, t: number, prev: TikTokFollowTrack | null, until = Number.POSITIVE_INFINITY): Pick<TikTokFollowInput, 'keepGlint' | 'queueAt'> {
+  if (!prev || !prev.visible || !s.sweep) return { keepGlint: false };
+  const pending = t < prev.appStart + s.sweepDelay;
+  const p = tiktokSweepAt(s, t, prev.appStart, until);
+  if (p !== null && p >= 0.5) return { keepGlint: false, queueAt: t + (1 - p) * s.sweepSpeed - s.sweepDelay };
+  return { keepGlint: pending || p !== null };
+}
+
+const followTracks = new Map<string, TikTokFollowTrack>();
+
+/** Tests: forget every stream's memory. */
+export function _resetTikTokFollow(): void {
+  followTracks.clear();
 }
 
 // ---- drawing -------------------------------------------------------------------------------------
@@ -1080,7 +1295,7 @@ function defaultAnchor(W: number, H: number): Anchor {
   return { x: W * 0.12, y: H * 0.42, cap, screen: -1, start: 0, end: Number.POSITIVE_INFINITY, fx: W * 0.12, fy: H * 0.42, fcap: cap, fNextTop: null, fbox: null };
 }
 
-export const tiktokStats: { drawn: boolean; alpha: number; x: number; y: number; F: number; w: number; r: number; spot: TikTokWmSpot | null; box: TikTokBox | null } = { drawn: false, alpha: 0, x: 0, y: 0, F: 0, w: 0, r: 0, spot: null, box: null };
+export const tiktokStats: { drawn: boolean; alpha: number; x: number; y: number; F: number; w: number; r: number; spot: TikTokWmSpot | null; box: TikTokBox | null; sweep: number | null; screen: number; shownAt: number; arrived: boolean } = { drawn: false, alpha: 0, x: 0, y: 0, F: 0, w: 0, r: 0, spot: null, box: null, sweep: null, screen: -1, shownAt: 0, arrived: false };
 
 /**
  * Draws the stamp for this frame (after the style, before the raindrops). `t` = the lyric time
@@ -1094,11 +1309,15 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   drawnThisFrame = true;
   const anchor = frameAnchor;
   if (anchor) lastAnchor = anchor;
+  const trackKey = `${Math.round(W)}x${Math.round(H)}`;
+  const hidden = () => {
+    followTracks.set(trackKey, tiktokFollowStep(followTracks.get(trackKey) ?? null, { t, visible: false, key: -1, x: 0, y: 0, r: 1, minWH: Math.min(W, H), shownAt: 0, follow: s.follow, glide: s.glide }).track);
+  };
   // no lyric text on screen this frame: nothing to stick to, so it is not drawn (it used to stay
   // frozen where the last line was, which read as "not following the text")
-  if (!anchor && lastAnchor && s.show !== 'interval') return;
+  if (!anchor && lastAnchor && s.show !== 'interval') return hidden();
   const st = tiktokWmState(s, t, anchor);
-  if (st.alpha <= 0.002) return;
+  if (st.alpha <= 0.002) return hidden();
   const a = anchor ?? lastAnchor ?? defaultAnchor(W, H);
   Object.assign(s, tiktokInkColours(s, a.ink));
   kickFonts();
@@ -1109,7 +1328,7 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   const F = Math.max(7, ((lyricCap * 0.26) / CAP) * (s.size / 100));
   const g = tiktokGeom(F);
   const sprite = spriteFor(s, text, F);
-  if (!sprite) return;
+  if (!sprite) return hidden();
 
   // place it around the text on screen NOW (the box the renderer reported this frame, with its
   // transform), so it moves, scales and turns with the lyrics: smart random / fixed spot, a gap of
@@ -1129,6 +1348,28 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   // the user's nudge, relative to the chosen spot
   x0 += (s.offsetX / 100) * g.D;
   cy += (s.offsetY / 100) * g.D;
+  // follow the text: smooth glide / instant jump to a new spot, and a new appearance (landing, a new
+  // line, a move to a new word) restarts the glint so it plays every time
+  const prevTrack = followTracks.get(trackKey) ?? null;
+  const fol = tiktokFollowStep(prevTrack, {
+    t,
+    visible: true,
+    key: a.screen,
+    side: pl.spot,
+    x: x0,
+    y: cy,
+    r: g.r,
+    minWH: Math.min(W, H),
+    shownAt: st.shownAt,
+    follow: s.follow,
+    glide: s.glide,
+    ...tiktokGlintHold(s, t, prevTrack, st.until),
+  });
+  followTracks.set(trackKey, fol.track);
+  x0 = fol.x;
+  cy = fol.y;
+  // mid-glide it stays clear of the words on screen now (the nudge sliders can still move it anywhere)
+  if (fol.track.from && pl.fits && s.offsetX === 0 && s.offsetY === 0) ({ x0, cy } = tiktokKeepClear(pl.spot, x0, cy, box, sw, g.r, gap));
   // gentle float (slow figure-of-eight, < 0.1 D)
   if (fl > 0) {
     cy += Math.sin((t * Math.PI * 2) / 3.1) * floatY;
@@ -1154,7 +1395,7 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   // glint (the reference's light sweep): a narrow "/" band of white light, ~22 deg off vertical,
   // crossing left -> right. Only the glyphs catch it (ring, note, name): each lit glyph turns pure
   // white with a soft bloom around it that washes its drop shadow out, exactly like the clip.
-  const sweep = tiktokSweepAt(s, t, st.shownAt, st.until);
+  const sweep = tiktokGlintAt(s, t, fol, st.until);
   if (sweep !== null && s.sweepBright > 0) {
     const sc = scratchCanvas('tiktok-wm-sweep', sprite.w, sprite.h);
     if (sc) {
@@ -1220,4 +1461,8 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   tiktokStats.r = g.r;
   tiktokStats.spot = pl.spot;
   tiktokStats.box = box;
+  tiktokStats.sweep = sweep;
+  tiktokStats.screen = a.screen;
+  tiktokStats.shownAt = fol.appStart;
+  tiktokStats.arrived = fol.arrived;
 }

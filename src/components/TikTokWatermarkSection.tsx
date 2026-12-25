@@ -10,10 +10,12 @@ import React from 'react';
 import type { LyricStyleConfig } from '../types/studio';
 import {
   TIKTOK_WM_DEFAULTS,
+  TIKTOK_WM_FOLLOW_OPTIONS,
   TIKTOK_WM_PLACE_OPTIONS,
   TIKTOK_WM_SHOW_OPTIONS,
   TIKTOK_WM_SLIDERS,
   hasTikTokWatermark,
+  tiktokWmCanHideOld,
   tiktokWmCanWarp,
   tiktokWmHandle,
   tiktokWmSettings,
@@ -95,6 +97,19 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
             />
             {wm.place !== 'smart' && wm.place !== 'follow' && <PSeg label="Spot" value={wm.place as FixedPlace} options={FIXED} onChange={(v) => set('place', v)} />}
           </PGroup>
+          <PGroup
+            label="Follow"
+            hint={
+              wm.follow === 'smooth'
+                ? 'When its spot moves (a new word, a new line), it glides there with a soft ease. The light sweep plays again every time it lands somewhere new.'
+                : 'When its spot moves (a new word, a new line), it jumps straight there. The light sweep plays again every time it lands somewhere new.'
+            }
+          >
+            <div data-testid="tiktok-wm-follow">
+              <PSeg label="Follow" value={wm.follow} options={TIKTOK_WM_FOLLOW_OPTIONS} onChange={(v) => set('follow', v)} />
+            </div>
+            {wm.follow === 'smooth' && S('glide')}
+          </PGroup>
           <PGroup label="Timing" hint={wm.show === 'first' || wm.show === 'every' || wm.show === 'lines' ? 'Times count from when the lyric line appears.' : 'Times count from the start of the video.'}>
             <div className="grid grid-cols-2 gap-3">
               {S('start')}
@@ -127,7 +142,7 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
               {S('shadowBlur')}
             </div>
           </PGroup>
-          <PToggle label="Light sweep" hint="A soft glint that runs left to right across the logo and the name." checked={wm.sweep} onChange={(on) => set('sweep', on)}>
+          <PToggle label="Light sweep" hint="A soft glint that runs left to right across the logo and the name, every time the stamp appears or moves to a new word or line." checked={wm.sweep} onChange={(on) => set('sweep', on)}>
             <div className="grid grid-cols-2 gap-3">
               {S('sweepDelay')}
               {S('sweepSpeed')}
@@ -141,6 +156,16 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
             <PColor label="Logo" value={wm.logoColor} onChange={(c) => set('logoColor', c)} />
             <PToggle label="Cyan / red logo edges" checked={wm.logoGlitch} onChange={(on) => set('logoGlitch', on)} />
           </PGroup>
+          {tiktokWmCanHideOld(p.style.animationStyle) && (
+            <div data-testid="tiktok-wm-hide-old">
+              <PToggle
+                label="Hide the old handle and symbol"
+                hint="While Watermark v3 is on, this style's text handle and its bottom symbol are left out, so the stamp is the only mark."
+                checked={wm.hideOld}
+                onChange={(on) => set('hideOld', on)}
+              />
+            </div>
+          )}
           {tiktokWmCanWarp(p.style.animationStyle) && p.style.animationStyle !== 'rain-lyrics-v1' && <TikTokWarpToggle style={p.style} onUpdateStyle={p.onUpdateStyle} />}
           <p className={panelHint}>Drawn before the raindrops, so the drops bend it like the lyrics.</p>
           <div className="flex justify-end">

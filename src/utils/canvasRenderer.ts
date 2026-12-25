@@ -29,7 +29,7 @@ import { renderIlhamFxFrame } from './ilhamFxRenderer';
 import { formatCanvasFontStack } from './fonts';
 import { drawStyleWatermark } from './watermark';
 import { raindropSettings } from './raindrops';
-import { beginTikTokFrame, drawTikTokWatermark, extendTikTokBox, hasTikTokWatermark, noteTikTokAnchor, tiktokWarpsWithFrame } from './tiktokWatermark';
+import { beginTikTokFrame, drawTikTokWatermark, extendTikTokBox, hasTikTokWatermark, noteTikTokAnchor, tiktokHidesOldMarks, tiktokWarpsWithFrame } from './tiktokWatermark';
 import { applyRain } from './rain/applyRain';
 import { beginTextFrame, watchText } from './rain/textIsolation';
 import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
@@ -1236,7 +1236,10 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   drawCtx.fillRect(0, 0, width, height);
 
   const symbolId = style.bottomSymbol ?? 'star';
-  const hasSymbol = symbolId !== 'none';
+  // Primo v1 / v2 with Watermark v3 (the TikTok stamp) on: the stamp is the only mark, so the old
+  // text handle and the bottom symbol step aside
+  const hidesOldMarks = tiktokHidesOldMarks(style);
+  const hasSymbol = symbolId !== 'none' && !hidesOldMarks;
 
   const renderSymbol = (symbolColor: string) => {
     if (!hasSymbol) return;
@@ -2023,6 +2026,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       // Watermark (shared with every style): off / always / big / normal / every N / random lines
       const wmMode = style.watermarkMode ?? 'always';
       if (
+        !hidesOldMarks &&
         sharedWatermarkText(style) &&
         shouldShowWatermark(wmMode, isBigWordLine, active.lineIndex, style.watermarkEveryLines ?? 1)
       ) {

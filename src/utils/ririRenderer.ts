@@ -64,7 +64,7 @@ import { computeTypingState, drawStyleWatermark } from './watermark';
 import { drawBlurredTextToken, shouldBlurLyricWord } from './profanity';
 import type { PreparedPhoto } from './photoBackdrop';
 import { sharedWatermarkText } from './watermarkCreator';
-import { noteTikTokAnchor } from './tiktokWatermark';
+import { noteTikTokAnchor, tiktokHidesOldMarks } from './tiktokWatermark';
 
 export interface RiriFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -582,7 +582,8 @@ export function renderRiriFrame(o: RiriFrameOptions) {
   const sampleCams = Array.from({ length: nS }, (_, j) => computeRiriCamera(sampleT(j + 1), ctrl));
 
   // typed text, or the creator handle when blank; '' when the watermark is off
-  const wmText = sharedWatermarkText(style);
+  // (riri v1 / v2 with Watermark v3 on: the stamp is the only mark, the old handle steps aside)
+  const wmText = tiktokHidesOldMarks(style) ? '' : sharedWatermarkText(style);
   const wmOn = Boolean(wmText);
   const wmPlayerPos = (style.watermarkPosition ?? 'player-right') === 'player-right';
 

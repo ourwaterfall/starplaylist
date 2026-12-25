@@ -78,7 +78,7 @@ import {
   ririV2Tracking,
 } from './ririV2';
 import { sharedWatermarkText } from './watermarkCreator';
-import { extendTikTokBox, noteTikTokAnchor } from './tiktokWatermark';
+import { extendTikTokBox, noteTikTokAnchor, tiktokHidesOldMarks } from './tiktokWatermark';
 
 export const ILHAM_V1_FONT_STACK = '"Playfair Display", "Bodoni Moda", "Didot", Georgia, serif';
 export const ILHAM_V2_FONT_STACK = '"Mickten", "Berkshire Swash", "Lobster Two", Georgia, cursive';
@@ -1671,7 +1671,8 @@ export function renderIlhamFxFrame(o: IlhamFxFrameOptions): void {
     }
   }
 
-  if (sharedWatermarkText(style)) {
+  // riri v2 with Watermark v3 on: the stamp is the only mark, the old handle steps aside
+  if (sharedWatermarkText(style) && !tiktokHidesOldMarks(style)) {
     ctx.save();
     ctx.globalAlpha = fade;
     drawStyleWatermark({

@@ -139,7 +139,7 @@ test('app styles (bottom symbol): the symbol mirrors on the very frame every wor
       const sym = APP_SYMBOLS[(MARKS.indexOf(m) * 3 + APP_STYLES.indexOf(anim)) % APP_SYMBOLS.length];
       const shape = bottomSymbolFlipShape(sym);
       for (const autoInvert of [true, false]) {
-        const style = { ...presetDefaults(anim), animationStyle: anim, autoInvertEnabled: autoInvert, invertMode: 'word', bottomSymbol: sym, blackFlashEnabled: false, fractalWarpEnabled: false, deepGlow: { enabled: false }, finisher: finisher(m) } as unknown as LyricStyleConfig;
+        const style = { ...presetDefaults(anim), animationStyle: anim, autoInvertEnabled: autoInvert, invertMode: 'word', bottomSymbol: sym, blackFlashEnabled: false, fractalWarpEnabled: false, deepGlow: { enabled: false }, finisher: finisher(m), tiktokWm: { hideOld: false } } as unknown as LyricStyleConfig;
         assert.notEqual(style.symbolMirrorOnSteps, false, 'on by default');
         for (const fps of [24, 30, 60]) {
           const quality = fps === 30 ? 'preview' : 'export';
