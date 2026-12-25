@@ -1,76 +1,98 @@
 {
-  "_note": "PLACEHOLDER lyrics spread over the reference length. Replace with the reference clip's real words and word start times (seconds) - owned by the typography v4 builder.",
+  "_note": "Transcribed from the reference (1000033638). 0-6.7 s plays forward: get in / your car / and / you lean / to / kiss me / we will / talk / for / hours / and lie / on the / backseat. 6.7-13.4 s is the same clip played in REVERSE (an edit trick), so the second half lists the words in the order they appear backwards; our renderer always plays forward, so frame comparisons only line up in the first half.",
   "reference": "1000033638-a08632c6f31f.mp4",
   "width": 1024,
   "height": 576,
   "fps": 24,
-  "duration": 13.4,
+  "duration": 13.375,
   "lines": [
     {
-      "text": "you were never mine to keep",
+      "text": "get in your car",
       "starts": [
-        0.5,
-        0.778,
-        1.056,
-        1.333,
-        1.611,
-        1.889
+        0.0,
+        0.6,
+        1.05,
+        1.17
       ],
-      "end": 2.367
+      "end": 1.53
     },
     {
-      "text": "but i held you like the sky",
+      "text": "and you lean to kiss me",
       "starts": [
-        2.567,
-        2.805,
-        3.043,
-        3.281,
-        3.519,
-        3.757,
-        3.995
+        1.55,
+        1.79,
+        2.04,
+        2.27,
+        2.5,
+        2.6
       ],
-      "end": 4.433
+      "end": 3.18
     },
     {
-      "text": "every word i never said",
+      "text": "we will talk for hours",
       "starts": [
-        4.633,
-        4.967,
-        5.3,
-        5.633,
-        5.967
+        3.2,
+        3.33,
+        3.46,
+        3.85,
+        4.08
       ],
-      "end": 6.5
+      "end": 4.28
     },
     {
-      "text": "falling through the dark",
+      "text": "and lie on the backseat",
       "starts": [
-        6.7,
-        7.117,
-        7.533,
-        7.95
+        4.3,
+        4.4,
+        4.95,
+        5.02,
+        5.22
       ],
-      "end": 8.567
+      "end": 6.2
     },
     {
-      "text": "so never ever leave",
+      "text": "backseat the on lie and",
       "starts": [
-        8.767,
-        9.183,
-        9.6,
-        10.017
+        6.675,
+        8.155,
+        8.355,
+        8.425,
+        8.975
       ],
-      "end": 10.633
+      "end": 9.055
     },
     {
-      "text": "stay with me tonight",
+      "text": "hours for talk will we",
       "starts": [
-        10.833,
-        11.25,
-        11.667,
-        12.083
+        9.075,
+        9.295,
+        9.525,
+        9.915,
+        10.045
       ],
-      "end": 12.7
+      "end": 10.155
+    },
+    {
+      "text": "me kiss to lean you and",
+      "starts": [
+        10.175,
+        10.775,
+        10.875,
+        11.105,
+        11.335,
+        11.585
+      ],
+      "end": 11.805
+    },
+    {
+      "text": "car your in get",
+      "starts": [
+        11.825,
+        12.205,
+        12.325,
+        12.775
+      ],
+      "end": 13.3
     }
   ]
 }
