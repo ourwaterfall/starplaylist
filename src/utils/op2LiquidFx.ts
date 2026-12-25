@@ -689,7 +689,7 @@ export function op2Liq2Fall(m: number): number {
  * (reference I 4.17 -> U 6.74), from the funnel's width in caps; a seeded +-6 % so no two are alike.
  */
 export function op2Liq2Length(funnelCaps: number, vary = 0.5): number {
-  const k = clamp01((funnelCaps - 0.3) / 0.62);
+  const k = clamp01((funnelCaps - 0.3) / 0.45);
   return (OP2_LIQ2_LEN_MIN + (OP2_LIQ2_LEN_MAX - OP2_LIQ2_LEN_MIN) * k) * (0.94 + 0.12 * clamp01(vary));
 }
 

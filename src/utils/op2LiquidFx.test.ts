@@ -282,7 +282,7 @@ test('Liquid text v2: the measured drip (reference 30 fps): growth curve, length
   for (const len of [0.5, 2, 4.17, 5.35, 6.74]) assert.ok(Math.abs(op2Liq2Depth(op2Liq2GrowFrames(len)) - len) < 1e-6);
   // wider letters hang longer (reference: I 4.17, D 5.35, U 6.74 caps)
   assert.ok(Math.abs(op2Liq2Length(0.3) - OP2_LIQ2_LEN_MIN) < 1e-9);
-  assert.ok(Math.abs(op2Liq2Length(0.92) - OP2_LIQ2_LEN_MAX) < 1e-9);
+  assert.ok(Math.abs(op2Liq2Length(0.75) - OP2_LIQ2_LEN_MAX) < 1e-9);
   assert.ok(op2Liq2Length(0.6) > op2Liq2Length(0.3));
   // a drip's life: grow (pinch closes in the last frames), let go, fall (accelerating), gone
   const len = 4.17;

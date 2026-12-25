@@ -236,10 +236,10 @@ export function liq2Drips(
     const d = op2Liq2State(t, p.start, p.len, pace, maxDepth);
     if (!d) continue;
     if (!d.fall && d.depth * cap < 0.05) continue;
-    // the body: about the letter's stroke (an I's stem, a D's bowl); a wide round bottom (U, O)
-    // narrows to a tube a little over a third of its width (reference, measured side by side)
+    // the body (reference, side by side): an I's stem thins to ~0.62 of itself, a bowl (D, U, Q)
+    // narrows to a tube ~0.42 of its width
     // (a foot's drip is cut at 0.8 of its drawn-in funnel, so its body is set 1/0.8 wider)
-    const body = Math.min(site.funnel, (Math.max(site.stroke, 0.37 * site.funnel) * wk) / (site.band > 0 ? 0.8 : 1));
+    const body = Math.min(site.funnel, (Math.max(0.62 * site.stroke, 0.42 * site.funnel) * wk) / (site.band > 0 ? 0.8 : 1));
     out.push({
       x: site.x,
       y: site.bottom,
