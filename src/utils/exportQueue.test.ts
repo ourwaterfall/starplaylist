@@ -222,7 +222,7 @@ test('stored records round-trip; broken records are skipped', () => {
   const loaded = loadState([rec, rec, null, { id: 'x' }, { id: 'y', snapshot: {}, settings: {} }, 'junk']);
   assert.equal(loaded.jobs.length, 1, 'duplicates and invalid records dropped');
   const partial = deserializeJob({ id: 'z', snapshot: project(), settings: { fps: 99, resolution: 'weird' } })!;
-  assert.equal(partial.settings.fps, 30);
+  assert.equal(partial.settings.fps, 60);
   assert.equal(partial.settings.resolution, '1080p');
   assert.equal(partial.status, 'queued');
   assert.deepEqual([...blobKeysInUse(state.jobs)].sort(), ['in:b', 'in:m', 'in:p', 'in:v']);

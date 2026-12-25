@@ -1834,7 +1834,7 @@ export function sanitizePreferencesForCloud(prefs: UserPreferences, ownerId: str
     defaultTimingOffsetMs: Math.round(clamp(Number(prefs.defaultTimingOffsetMs) || 0, -5000, 5000)),
     autoSaveEnabled: Boolean(prefs.autoSaveEnabled),
     defaultExportResolution: (prefs.defaultExportResolution === '720p' ? '720p' : '1080p') as '720p' | '1080p',
-    defaultExportFps: ([24, 30, 60].includes(prefs.defaultExportFps) ? prefs.defaultExportFps : 30) as 24 | 30 | 60,
+    defaultExportFps: ([24, 30, 60].includes(prefs.defaultExportFps) ? prefs.defaultExportFps : 60) as 24 | 30 | 60,
     defaultStyle: safeStyle,
   };
 }
