@@ -1,44 +1,40 @@
-/** ourplaylist v2, v19: word extend, word pop, liquid drops, Liquid text v1 / v2 (pure parts). */
+/** ourplaylist v2: word extend, word pop, Liquid text v2 (pure parts); Liquid drops / Liquid text v1 removed in v21. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OP2_DEFAULTS, OP2_VERSION, buildOp2Plan, migrateOp2, ourplaylist2Settings } from './ourplaylist2Style';
 import { ourplaylistFontLoads } from './ourplaylistShared';
 import {
   OP2_FX_PRESETS,
-  OP2_LIQ2_DETACH,
+  OP2_LIQ2_FALL,
   OP2_LIQ2_GROW,
-  OP2_LIQ2_LEAD,
+  OP2_LIQ2_LEN_MAX,
+  OP2_LIQ2_LEN_MIN,
   OP2_LIQUID_DEFAULTS,
   op2DripSites,
-  op2DropState,
   op2ExtendGlide,
   op2ExtendIndex,
-  op2Liq2Order,
   op2ExtendTrail,
   op2FxAny,
   op2FxTargets,
-  op2Liq1IsAccent,
-  op2Liq1MeltLen,
-  op2Liq1MeltP,
-  op2Liq1Melts,
-  op2Liq1Word,
+  op2Liq2AutoCount,
   op2Liq2Depth,
-  op2Liq2DropWidth,
-  op2Liq2FallTop,
-  op2Liq2Hollow,
-  op2Liq2Phase,
-  op2Liq2Width,
+  op2Liq2Duration,
+  op2Liq2Fall,
+  op2Liq2GrowFrames,
+  op2Liq2Length,
+  op2Liq2Plan,
+  op2Liq2State,
+  op2TableSmooth,
+  op2TextHash,
   op2PopFrame,
   op2PopParticles,
-  op2SiteOrder,
   sanitizeOp2Liquid,
 } from './op2LiquidFx';
-import { liq1RowBreak } from './op2Liq1Type';
 import type { LyricLine } from '../types/studio';
 
-const FX = ['extendOn', 'popOn', 'dropsOn', 'liq1On', 'liq2On'] as const;
+const FX = ['extendOn', 'popOn', 'liq2On'] as const;
 
-test('v19: all five effects are off by default and on every older save; nothing else moves', () => {
+test('v19: the effects are off by default and on every older save; nothing else moves', () => {
   assert.equal(OP2_VERSION, 19);
   for (const k of FX) assert.equal(OP2_DEFAULTS[k], false, k);
   assert.equal(OP2_DEFAULTS.invertOff, false);
@@ -58,16 +54,14 @@ test('v19: all five effects are off by default and on every older save; nothing 
 });
 
 test('settings: clamped, unknown values fall back, round-trip through the save', () => {
-  const s = sanitizeOp2Liquid({ extendOn: true, extendOpacity: 400, extendMinSec: -1, popEchoes: 9.6, popTarget: 'x', dropsAmount: 0, liq1Accent: 'green', liq1AccentEvery: 7, liq1Melt: 'never', liq2Every: 0.01, liq2Width: 999 });
+  const s = sanitizeOp2Liquid({ extendOn: true, extendOpacity: 400, extendMinSec: -1, popEchoes: 9.6, popTarget: 'x', liq2Every: 0.01, liq2Width: 999, liq2Count: 9, liq2Timing: 'random' });
   assert.equal(s.extendOn, true);
   assert.equal(s.extendOpacity, 100);
   assert.equal(s.extendMinSec, 0.15);
   assert.equal(s.popEchoes, 6);
   assert.equal(s.popTarget, 'big');
-  assert.equal(s.dropsAmount, 1);
-  assert.equal(s.liq1Accent, OP2_LIQUID_DEFAULTS.liq1Accent);
-  assert.equal(s.liq1AccentEvery, 4);
-  assert.equal(s.liq1Melt, 'accent');
+  assert.equal(s.liq2Count, 4);
+  assert.equal(s.liq2Timing, 'overlap');
   assert.equal(s.liq2Every, 0.4);
   assert.equal(s.liq2Width, 200);
   // the trail is 50 % by default (the ask)
@@ -96,10 +90,8 @@ test('presets: every key of the two reference looks is a real setting and surviv
     assert.equal(buildOp2Plan(lyr, s, 4).flips.length, 0);
   }
   assert.ok(buildOp2Plan(lyr, OP2_DEFAULTS, 4).flips.length > 0, 'the default still inverts');
-  // Liquid text v1's face is loaded up front (preview + export) only when it is on
-  // v20: never another typeface, so the Bodoni face is not even loaded
+  // never another typeface: the Bodoni face of the old Liquid text v1 is not even loaded
   assert.ok(!ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { liq1On: true } }).some((f) => f.includes('Bodoni Moda')));
-  assert.ok(!ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { liq1On: true, liq1Serif: false } }).some((f) => f.includes('Bodoni Moda')));
   assert.ok(!ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: {} }).some((f) => f.includes('Bodoni Moda')));
 });
 
@@ -209,97 +201,19 @@ test('drip sites: from the letters bottom profile (baseline runs, stroke, funnel
   assert.ok(Math.abs(sites[1].x - 30) < 1);
   assert.equal(sites[1].counter, true);
   assert.ok(sites[1].funnel > sites[1].stroke, 'a round bottom pulls in a wider funnel');
-  // the order visits every site once before repeating, and depends on the seed
-  const o = op2SiteOrder(6, 3);
-  assert.deepEqual([...o].sort(), [0, 1, 2, 3, 4, 5]);
-  assert.notDeepEqual(op2SiteOrder(6, 3), op2SiteOrder(6, 4));
-});
-
-test('Liquid text v2: the reference drip curve (30 fps), pinch, fall, one drip a beat', () => {
-  // the measured curve: grows ever faster to 3.95 caps when it lets go after 30.5 frames
-  for (let i = 1; i < OP2_LIQ2_GROW.length; i++) assert.ok(OP2_LIQ2_GROW[i] > OP2_LIQ2_GROW[i - 1]);
-  for (let i = 3; i < OP2_LIQ2_GROW.length; i++) assert.ok(OP2_LIQ2_GROW[i] - OP2_LIQ2_GROW[i - 1] >= OP2_LIQ2_GROW[i - 1] - OP2_LIQ2_GROW[i - 2] - 0.01, `accelerates at ${i}`);
-  assert.equal(op2Liq2Depth(30), 3.95);
-  assert.ok(Math.abs(op2Liq2Depth(10) - 0.405) < 1e-9);
-  const s = OP2_LIQUID_DEFAULTS;
-  const t0 = 5;
-  assert.equal(op2Liq2Phase(t0, t0, 0, s, 20), null, 'the first drip starts 4 frames after the word lands');
-  const g = op2Liq2Phase(t0 + OP2_LIQ2_LEAD + 20 / 30, t0, 0, s, 20)!;
-  assert.equal(g.kind, 'grow');
-  assert.ok(g.kind === 'grow' && Math.abs(g.depth - op2Liq2Depth(20 * (1.0167 / 1.02))) < 0.05);
-  const pinching = op2Liq2Phase(t0 + OP2_LIQ2_LEAD + 29.5 / 30, t0, 0, s, 20)!;
-  assert.ok(pinching.kind === 'grow' && pinching.pinch > 0.5);
-  const fall1 = op2Liq2Phase(t0 + OP2_LIQ2_LEAD + (OP2_LIQ2_DETACH + 1) / 30, t0, 0, s, 20)!;
-  const fall5 = op2Liq2Phase(t0 + OP2_LIQ2_LEAD + (OP2_LIQ2_DETACH + 5) / 30, t0, 0, s, 20)!;
-  assert.ok(fall1.kind === 'fall' && fall5.kind === 'fall');
-  if (fall1.kind === 'fall' && fall5.kind === 'fall') {
-    assert.ok(fall5.top > fall1.top && fall5.len > fall1.len, 'falls and stretches');
-    assert.ok(fall1.stub > fall5.stub, 'the stub springs back');
-  }
-  assert.equal(op2Liq2Phase(t0 + 3, t0, 0, s, 2), null, 'gone once off the frame');
-  // drip k starts k intervals later
-  const k1 = op2Liq2Phase(t0 + OP2_LIQ2_LEAD + s.liq2Every + 0.1, t0, 1, s, 20)!;
-  assert.ok(k1.kind === 'grow' && k1.n > 2 && k1.n < 4);
-  // falling drop keeps accelerating past the measured frames
-  assert.ok(op2Liq2FallTop(20) - op2Liq2FallTop(19) > op2Liq2FallTop(12) - op2Liq2FallTop(11));
-  // shape: the funnel starts at the full stroke (or the round bottom's width), the long body is
-  // 0.66 of the stroke, the tip closes, the pinch nearly closes the neck
-  assert.ok(Math.abs(op2Liq2Width(0, 3, 0) - 1) < 1e-9);
-  assert.ok(Math.abs(op2Liq2Width(1.5, 3, 0) - 0.66) < 0.02);
-  assert.ok(op2Liq2Width(2.99, 3, 0) < 0.15);
-  assert.ok(op2Liq2Width(0.6, 3.5, 1) < 0.05);
-  assert.ok(op2Liq2Width(0, 3, 0, 100, 2) > 1.9);
-  assert.equal(op2Liq2DropWidth(0), 0);
-  assert.ok(op2Liq2DropWidth(0.6) > op2Liq2DropWidth(0.1), 'pointed top, fat middle');
-  assert.equal(op2Liq2Hollow(0.6, 1), 0, 'no hollow while short');
-  assert.ok(op2Liq2Hollow(0.6, 3) > 0.1);
-});
-
-test('liquid drops: swell, pinch, drop falls with gravity, then the next one', () => {
-  const s = OP2_LIQUID_DEFAULTS;
-  const seen = { hang: 0, drops: 0 };
-  let lastY = -1;
-  for (let t = 0; t < 6; t += 1 / 30) {
-    const st = op2DropState(t, 0, 0, s, 7);
-    seen.hang = Math.max(seen.hang, st.hang);
-    if (st.drops.length) {
-      seen.drops++;
-      if (lastY >= 0 && st.drops.length === 1) assert.ok(st.drops[0].y >= lastY - 1e-9 || st.drops[0].y < 2, 'drops only fall');
-      lastY = st.drops[0].y;
-    }
-  }
-  assert.ok(seen.hang > 0.6 && seen.drops > 10);
-  assert.deepEqual(op2DropState(-1, 0, 0, s, 7).drops, []);
-  assert.deepEqual(op2DropState(2.5, 0, 3, s, 7), op2DropState(2.5, 0, 3, s, 7));
-});
-
-test('Liquid text v1: accent lines, word reveal, melt timing, rows', () => {
-  const s = OP2_LIQUID_DEFAULTS;
-  assert.deepEqual([0, 1, 2, 3].map((i) => op2Liq1IsAccent(s, i)), [false, true, false, true]);
-  assert.deepEqual([0, 1, 2, 3].map((i) => op2Liq1IsAccent({ liq1AccentEvery: 0 }, i)), [false, false, false, false]);
-  assert.deepEqual([0, 1].map((i) => op2Liq1Melts(s, i)), [false, true]);
-  assert.deepEqual([0, 1].map((i) => op2Liq1Melts({ ...s, liq1Melt: 'all' }, i)), [true, true]);
-  assert.deepEqual([0, 1].map((i) => op2Liq1Melts({ ...s, liq1Melt: 'off' }, i)), [false, false]);
-  // a word comes in dim and brightens in ~0.2 s; on accent lines it flashes white first
-  assert.ok(op2Liq1Word(1, 1, false, true).alpha < 0.4);
-  assert.equal(op2Liq1Word(1.3, 1, false, true).alpha, 1);
-  assert.equal(op2Liq1Word(1.05, 1, true, true).white, 1);
-  assert.equal(op2Liq1Word(1.6, 1, true, true).white, 0);
-  assert.equal(op2Liq1Word(1.05, 1, true, false).white, 0);
-  // melt: once sung (reference) it starts when the voice ends; 'leave' ends with the line
-  assert.equal(op2Liq1MeltP(11.2, 12.3, 800, 'sung', 11.25), 0);
-  assert.ok(op2Liq1MeltP(11.65, 12.3, 800, 'sung', 11.25) > 0.45);
-  assert.equal(op2Liq1MeltP(12.1, 12.3, 800, 'sung', 11.25), 1);
-  assert.ok(Math.abs(op2Liq1MeltP(11.65, 12.3, 800, 'leave', 11.25) - (11.65 - 11.5) / 0.8) < 1e-9);
-  assert.equal(op2Liq1MeltP(12.0, 12.3, 800, 'sung', 12.2), (12.0 - 11.5) / 0.8, 'never so late it cannot finish');
-  for (let i = 0; i < 20; i++) assert.ok(op2Liq1MeltLen(0.8, i, 7) > op2Liq1MeltLen(0.4, i, 7), 'longer as it melts');
-  assert.equal(op2Liq1MeltLen(0, 3, 7), 0);
-  // two rows like the reference
-  assert.equal(liq1RowBreak(['WAIT', 'FOR', 'ME', 'TO', 'COME', 'HOME']), 3);
-  assert.equal(liq1RowBreak(['AND', 'IF', 'YOU', 'HURT', 'ME']), 3);
-  assert.equal(liq1RowBreak(["THAT'S", 'OKAY', 'BABY,']), 1);
-  assert.equal(liq1RowBreak(['ONLY', 'WORDS', 'BLEED']), 2);
-  assert.equal(liq1RowBreak(['LET', 'YOU', 'GO']), 0);
+  // with the ink thickness per column: the bar of an L drips, its stem does not
+  const lb = new Float64Array(30).fill(100);
+  const walls = new Float64Array(30);
+  for (let i = 0; i < 30; i++) walls[i] = i < 10 ? 40 : 8;
+  const feet = op2DripSites(lb, new Uint8Array(30), 0, 1, 100, 40, new Uint8Array(30).fill(1), walls);
+  assert.equal(feet.length, 1);
+  assert.ok(feet[0].x > 10, 'the drip is on the bar, not the stem');
+  assert.ok(feet[0].x - feet[0].funnel / 2 >= 10 - 1e-6, 'the funnel never takes in the stem');
+  assert.ok(feet[0].band > 0 && feet[0].band < 40 * 0.62 + 1e-6, 'only the bar flows');
+  // a long flat bottom (z) keeps most of its bar
+  const z = op2DripSites(new Float64Array(30).fill(100), new Uint8Array(30), 0, 1, 100, 40, undefined, new Float64Array(30).fill(8));
+  assert.equal(z.length, 1);
+  assert.ok(z[0].funnel <= 30 * 0.55 + 1e-6);
 });
 
 test('v20 settings: new defaults, older saves keep working, no other typeface and no glow', () => {
@@ -308,22 +222,13 @@ test('v20 settings: new defaults, older saves keep working, no other typeface an
   assert.equal(d.extendLetter, 'vowel');
   assert.equal(d.extendFollow, true);
   assert.equal(d.extendOpacity, 50);
-  // a v19 save (no new keys, the Bodoni switch and glow on): migrates without error, fonts / glow dropped
   const old = sanitizeOp2Liquid({ extendOn: true, liq1On: true, liq1Serif: true, liq1Glow: 140, extendMotion: 'wobbly', extendLetter: 7 });
   assert.equal(old.extendOn, true);
-  assert.equal(old.liq1Serif, false);
-  assert.equal(old.liq1Glow, 0);
   assert.equal(old.extendMotion, 'smooth');
   assert.equal(old.extendLetter, 'vowel');
   assert.equal(sanitizeOp2Liquid({ extendMotion: 'instant', extendLetter: 'last', extendFollow: false }).extendMotion, 'instant');
   assert.equal(sanitizeOp2Liquid({ extendLetter: 'last' }).extendLetter, 'last');
   assert.equal(sanitizeOp2Liquid({ extendFollow: false }).extendFollow, false);
-  // through the style's own migration too
-  const st = ourplaylist2Settings({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 19, liq1On: true, liq1Serif: true, liq1Glow: 100 } } as never);
-  assert.equal(st.liq1Serif, false);
-  assert.equal(st.liq1Glow, 0);
-  assert.equal(OP2_FX_PRESETS.liq1.liq1Serif, false);
-  assert.equal(OP2_FX_PRESETS.liq1.liq1Glow, 0);
 });
 
 test('word extend: which letter stretches', () => {
@@ -335,10 +240,143 @@ test('word extend: which letter stretches', () => {
   assert.equal(op2ExtendIndex('hmm', 'vowel'), 2, 'no vowel: the last letter');
 });
 
-test('Liquid text v2: drip order spreads over the word like the reference (I, then D, then U for LIQUID)', () => {
-  const xs = [0, 1, 2, 3, 4, 5];
-  const o = op2Liq2Order(xs);
-  assert.deepEqual(o.slice(0, 3), [1, 5, 3]);
-  assert.equal(new Set(o).size, 6);
-  assert.deepEqual(op2Liq2Order([7]), [0]);
+test('v21: Liquid drops and Liquid text v1 are gone; old saves migrate safely', () => {
+  // a save with Liquid drops on gets the letters dripping (Liquid text v2); v1 is simply off
+  const drops = ourplaylist2Settings({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 19, dropsOn: true, dropsAmount: 5, dropsTarget: 'big' } } as never);
+  assert.equal(drops.liq2On, true);
+  const v1 = ourplaylist2Settings({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 19, liq1On: true, liq1Melt: 'all', liq1Serif: true, liq1Glow: 100 } } as never);
+  assert.equal(v1.liq2On, false);
+  assert.equal(op2FxAny(v1), false, 'a v1-only save takes the plain path again');
+  for (const st of [drops, v1]) {
+    const keys = Object.keys(st);
+    assert.ok(!keys.some((k) => k.startsWith('drops') || k.startsWith('liq1')), `removed keys dropped: ${keys.filter((k) => k.startsWith('drops') || k.startsWith('liq1'))}`);
+    // and the result round-trips
+    assert.deepEqual(ourplaylist2Settings({ ourplaylist2: st } as never), st);
+  }
+  // both on: v2 on, nothing else carried over
+  const both = sanitizeOp2Liquid({ dropsOn: true, liq1On: true, liq2On: false });
+  assert.equal(both.liq2On, true);
+  assert.ok(!('dropsOn' in both) && !('liq1On' in both));
+  // the new drip settings: Auto count and Overlap slightly by default
+  assert.equal(OP2_LIQUID_DEFAULTS.liq2Count, 0);
+  assert.equal(OP2_LIQUID_DEFAULTS.liq2Timing, 'overlap');
+  assert.equal(sanitizeOp2Liquid({ liq2Count: 3, liq2Timing: 'sequential' }).liq2Count, 3);
+  assert.equal(sanitizeOp2Liquid({ liq2Count: 3, liq2Timing: 'sequential' }).liq2Timing, 'sequential');
+  assert.equal(sanitizeOp2Liquid({ liq2Count: 2.6 }).liq2Count, 3);
+});
+
+test('Liquid text v2: the measured drip (reference 30 fps): growth curve, length by letter, fall, stub', () => {
+  // growth: the I's measured curve, smooth (C1) and accelerating; the inverse finds the frames back
+  assert.equal(op2Liq2Depth(0), 0);
+  assert.ok(Math.abs(op2Liq2Depth(31) - 4.133) < 1e-9, 'the I: 4.13 caps after 31 frames');
+  let prev = 0;
+  let prevStep = 0;
+  for (let n = 0.25; n < OP2_LIQ2_GROW.length + 10; n += 0.25) {
+    const d = op2Liq2Depth(n);
+    assert.ok(d >= prev - 1e-9, `monotonic at ${n}`);
+    const step = d - prev;
+    if (n > 4) assert.ok(step >= prevStep - 0.02, `accelerating, no jerk at ${n}`);
+    prev = d;
+    prevStep = step;
+  }
+  for (const len of [0.5, 2, 4.17, 5.35, 6.74]) assert.ok(Math.abs(op2Liq2Depth(op2Liq2GrowFrames(len)) - len) < 1e-6);
+  // wider letters hang longer (reference: I 4.17, D 5.35, U 6.74 caps)
+  assert.ok(Math.abs(op2Liq2Length(0.3) - OP2_LIQ2_LEN_MIN) < 1e-9);
+  assert.ok(Math.abs(op2Liq2Length(0.75) - OP2_LIQ2_LEN_MAX) < 1e-9);
+  assert.ok(op2Liq2Length(0.6) > op2Liq2Length(0.3));
+  // a drip's life: grow (pinch closes in the last frames), let go, fall (accelerating), gone
+  const len = 4.17;
+  const nd = op2Liq2GrowFrames(len);
+  assert.ok(Math.abs(nd - 31.1) < 0.6, `the I lets go after ~31 frames (${nd})`);
+  const at = (f: number) => op2Liq2State(f / 30, 0, len, 1, 50)!;
+  assert.equal(at(5).fall, false);
+  assert.equal(at(5).pinch, 0);
+  assert.ok(at(nd - 1).pinch > 0.5);
+  assert.equal(at(nd + 0.5).fall, true);
+  let last = -1;
+  let lastV = 0;
+  for (let m = 0.5; m < 14; m += 0.5) {
+    const st = at(nd + m);
+    const v = st.shift - last;
+    if (last >= 0 && m > 2) assert.ok(v >= lastV - 1e-6, 'the drop accelerates');
+    last = st.shift;
+    lastV = v;
+    assert.ok(st.stretch >= 1);
+  }
+  // the measured fall table, and scaled by the drip's length: the I's top 1.08 -> 4.59 caps in 10 frames
+  OP2_LIQ2_FALL.forEach((v, m) => assert.ok(Math.abs(op2Liq2Fall(m) - v) < 0.003, `frame ${m}`));
+  assert.ok(Math.abs(0.26 * len + op2Liq2Fall(10) * len - 4.59) < 0.2, "I and D averaged");
+  assert.equal(op2Liq2State(-0.1, 0, len, 1, 50), null, 'nothing before it starts');
+  assert.equal(op2Liq2State(5, 0, len, 1, 6), null, 'gone once the drop has left the screen');
+  // C1 table reading
+  assert.equal(op2TableSmooth([0, 1, 2], 1), 1);
+  assert.ok(Math.abs(op2TableSmooth([0, 1, 2, 3], 1.5) - 1.5) < 1e-9);
+});
+
+const sites = (n: number) => Array.from({ length: n }, (_, i) => ({ funnelCaps: 0.3 + (i % 3) * 0.25 }));
+
+test('Liquid text v2: letters picked at random over the whole line, never the same twice in a row, deterministic', () => {
+  for (const timing of ['overlap', 'sequential'] as const)
+    for (const count of [1, 2, 3, 4]) {
+      const opts = { count, timing, pace: 1, lengthPct: 100, seed: 1234 };
+      const plan = op2Liq2Plan(sites(12), 0, 30, opts);
+      assert.ok(plan.length > 10, `${timing} x${count}: drips keep coming`);
+      for (let i = 1; i < plan.length; i++) {
+        assert.notEqual(plan[i].site, plan[i - 1].site, `${timing} x${count}: same letter back to back at ${i}`);
+        assert.ok(plan[i].start >= plan[i - 1].start, 'in start order');
+        // never a letter that is still hanging
+        for (let j = Math.max(0, i - 8); j < i; j++) if (plan[j].detach > plan[i].start) assert.notEqual(plan[i].site, plan[j].site);
+      }
+      // over the whole line, not just its first letter
+      const used = new Set(plan.map((p) => p.site));
+      assert.ok(used.size >= 9, `${timing} x${count}: ${used.size} of 12 letters drip`);
+      assert.ok(!plan.every((p) => p.site === 0));
+      // deterministic: the same plan from the same seed, whatever time it is asked at (preview == export, scrubbing)
+      assert.deepEqual(op2Liq2Plan(sites(12), 0, 30, opts), plan);
+      const early = op2Liq2Plan(sites(12), 0, 12, opts);
+      assert.deepEqual(early, plan.slice(0, early.length));
+    }
+  // another line (seed) picks other letters
+  const a = op2Liq2Plan(sites(12), 0, 10, { count: 1, timing: 'overlap', pace: 1, lengthPct: 100, seed: op2TextHash('everyone thinks im crazy') });
+  const b = op2Liq2Plan(sites(12), 0, 10, { count: 1, timing: 'overlap', pace: 1, lengthPct: 100, seed: op2TextHash('liquid') });
+  assert.notDeepEqual(a.map((p) => p.site), b.map((p) => p.site));
+  // a one-letter word still drips (the same letter, again and again)
+  const one = op2Liq2Plan(sites(1), 0, 5, { count: 2, timing: 'overlap', pace: 1, lengthPct: 100, seed: 1 });
+  assert.ok(one.length >= 3 && one.every((p) => p.site === 0));
+});
+
+test('Liquid text v2: drips at a time and the timing (one after another / overlap slightly)', () => {
+  const hanging = (plan: ReturnType<typeof op2Liq2Plan>, t: number) => plan.filter((p) => p.start <= t && p.detach > t).length;
+  for (const count of [1, 2, 3, 4]) {
+    const seq = op2Liq2Plan(sites(20), 0, 20, { count, timing: 'sequential', pace: 1, lengthPct: 100, seed: 7 });
+    const ovl = op2Liq2Plan(sites(20), 0, 20, { count, timing: 'overlap', pace: 1, lengthPct: 100, seed: 7 });
+    let maxSeq = 0;
+    let maxOvl = 0;
+    for (let t = 0; t < 20; t += 1 / 60) {
+      maxSeq = Math.max(maxSeq, hanging(seq, t));
+      maxOvl = Math.max(maxOvl, hanging(ovl, t));
+    }
+    assert.equal(maxSeq, count, `one after another: at most ${count} hanging`);
+    assert.ok(maxOvl > count && maxOvl <= count * 2, `overlap: briefly ${maxOvl} hanging`);
+  }
+  // overlap: in one lane the next starts 80 % through the one before (reference 83-94 %)
+  const one = op2Liq2Plan(sites(8), 0, 10, { count: 1, timing: 'overlap', pace: 1, lengthPct: 100, seed: 3 });
+  for (let i = 1; i < one.length; i++) {
+    const f = (one[i].start - one[i - 1].start) / (one[i - 1].detach - one[i - 1].start);
+    assert.ok(Math.abs(f - 0.8) < 1e-6, `${f}`);
+  }
+  // one after another: the next starts only once the one before has let go
+  const seq = op2Liq2Plan(sites(8), 0, 10, { count: 1, timing: 'sequential', pace: 1, lengthPct: 100, seed: 3 });
+  for (let i = 1; i < seq.length; i++) assert.ok(seq[i].start >= seq[i - 1].detach);
+  // a reference-length drip takes about a second at pace 1
+  const d = op2Liq2Duration(op2Liq2Length(0.6), 1);
+  assert.ok(d > 0.9 && d < 1.3, `${d}`);
+  // Auto: one at a time on a word / short line, more on long or fast lines, never more than letters
+  assert.equal(op2Liq2AutoCount(6, 1), 1);
+  assert.equal(op2Liq2AutoCount(12, 1), 2);
+  assert.equal(op2Liq2AutoCount(20, 1), 3);
+  assert.equal(op2Liq2AutoCount(30, 1), 4);
+  assert.equal(op2Liq2AutoCount(12, 4), 3, 'a fast line gets one more');
+  assert.equal(op2Liq2AutoCount(2, 9), 1, 'a short word stays at one');
+  assert.equal(op2Liq2AutoCount(40, 9), 4);
 });

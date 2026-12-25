@@ -82,9 +82,8 @@ import { OP_DECO_R, drawCornerDecos, opBigFace, opLineFace } from './ourplaylist
 import { drawOpSymbol } from './opSymbols';
 import { opApplyPose } from './opSymbolFlip';
 import { ShadowSpriteCache, buildShadowSprite, drawShadowSprite, resolveTextShadow, type ResolvedTextShadow } from './textShadow';
-import { op2FxAny, op2Liq1IsAccent } from './op2LiquidFx';
+import { op2FxAny } from './op2LiquidFx';
 import { composeOp2Fx, type FxRun } from './op2LiquidFxRender';
-import { liq1SerifRuns, paintFxRuns } from './op2Liq1Type';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -499,9 +498,9 @@ function drawLine(
 }
 
 /**
- * v19: word extend / word pop / liquid drops / Liquid text v1 / v2 on. The line's text is painted
- * into a full-frame layer (the same code as without them, or the Liquid text v1 typeface), the runs
- * it drew are noted, and op2LiquidFxRender builds the frame's text from that layer.
+ * v19+: word extend / word pop / Liquid text v2 on. The line's text is painted into a full-frame
+ * layer by the same code as without them (same fonts, layout, colours), the runs it drew are noted,
+ * and op2LiquidFxRender builds the frame's text from that layer.
  */
 let fxCapture: FxRun[] | null = null;
 
@@ -530,23 +529,14 @@ function drawLineFx(
   lc.globalAlpha = 1;
   lc.globalCompositeOperation = 'source-over';
   lc.clearRect(0, 0, W, H);
-  // Liquid text v1: every 2nd line (by default) in the accent colour
-  const color = s.liq1On && op2Liq1IsAccent(s, line.index) ? s.liq1Accent : ink;
+  const color = ink;
   let runs: FxRun[];
-  if (s.liq1On) {
-    // the reference layout (one or two rows, wide tracking, the accent row taller and condensed), in
-    // this style's own line font
-    const lf = lineFont(lc, style, s);
-    runs = liq1SerifRuns(lc, W, H, u, line, vis, s, (w, mode) => shown(w, mode, style), op2Liq1IsAccent(s, line.index), { stack: lf.stack, weight: lf.weight, cap: lf.cap });
-    paintFxRuns(lc, runs, color);
-  } else {
-    fxCapture = [];
-    try {
-      drawLineText(lc, W, H, u, k, t, line, s, style, color, scriptCol === ink ? color : scriptCol, vis);
-      runs = fxCapture;
-    } finally {
-      fxCapture = null;
-    }
+  fxCapture = [];
+  try {
+    drawLineText(lc, W, H, u, k, t, line, s, style, color, scriptCol, vis);
+    runs = fxCapture;
+  } finally {
+    fxCapture = null;
   }
   lc.restore();
   composeOp2Fx({ ctx, W, H, t, line, s, layer: layer.canvas, runs, ink: color, word: vis.word });

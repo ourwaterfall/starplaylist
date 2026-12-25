@@ -1,90 +1,69 @@
 /**
- * ourplaylist v2 liquid effects on WebGL2 (v20): the liquid looks are drawn by warping the actual
- * rendered lyric text (the text layer the renderer painted), not by drawing shapes next to it.
+ * ourplaylist v2, Liquid text v2 on WebGL2 (v21 rebuild): the LETTERS THEMSELVES drip. Nothing is
+ * drawn next to the text: every output pixel is a sample of the text layer the renderer painted, read
+ * through a smooth, time-continuous inverse warp (a displacement field), so all the liquid's mass,
+ * colour, fill and outline come from the glyphs.
  *
- *  - Liquid text v2 / Liquid drops ("goo" pass): every drip is a signed-distance shape (funnel ->
- *    body -> round tip, a long spindle once it lets go, a pointed stub springing back, bulb drops)
- *    joined to the letters with a smooth minimum (a metaball fillet, so the drip grows out of the
- *    glyph's own bottom edge), and the glyph itself sags: the pixels of the letter's lower part are
- *    pulled down over the drip (real displacement of the text). Anti-aliased from the distance field
- *    at any size. The drip's colour is read from the letter it hangs from.
- *  - Liquid text v1 ("melt" pass): each line's glyphs stretch down from the row's top by a smooth,
- *    column-varying amount (stems run into long streaks), with a vertical smear (motion blur in the
- *    stretch direction), a slight liquid sway, and a fade; lines that do not melt leave with a
- *    horizontal smear.
+ * Per drip (a site at the bottom of a letter: centre cx, bottom B, funnel width F, row cap):
+ *  - Horizontal: below the letter's middle the material is drawn in towards the drip's axis (the
+ *    funnel narrows to the drip's body width; a U turns into a V, an I's stem thins), monotonic and
+ *    confined to the letter and the free space beside it, so the neighbouring letters never move.
+ *  - Vertical: a taffy stretch. Source height σ (0 = the letter's bottom) goes to σ + D·prof(x)·w(s),
+ *    s the position in the lower band of the letter, w a smooth monotonic weight: the lower part of the
+ *    letter (its counter too, which becomes the hollow inside the drip, like the reference) is pulled
+ *    down to the tip D, the centre columns furthest (a round tip). Inverted per pixel by bisection.
+ *  - Neck: in the last frames the drawing-in closes completely 0.6 caps under the letter: the thread
+ *    thins to nothing. After it lets go the material under the neck (frozen as it was) falls,
+ *    accelerating and stretching (narrower as it stretches: the same volume), while the stub left on
+ *    the letter springs back into the letter's own shape.
+ * Edges: the warped text is thresholded at half coverage and anti-aliased with fwidth, so a stretched
+ * edge stays crisp at any size. Away from the drips the original pixels are kept exactly.
  *
- * Everything is a pure function of the song time (the uniforms come from op2LiquidFx.ts), so the live
- * preview and the export draw the same frames. One GL canvas at frame size; only the region that
- * changes is drawn (scissor) and copied back. Returns false when WebGL2 is unavailable: the caller
- * keeps the Canvas 2D approximation (op2LiquidFxRender.ts).
+ * A pure function of the song time (op2LiquidFx.op2Liq2Drip): preview == export. One GL canvas at
+ * frame size; only the drips' region is drawn (scissor) and copied back. Returns false when WebGL2 is
+ * unavailable: the caller keeps the clean, undistorted text.
  */
+
+import { OP2_LIQ2_STUB_FRAMES } from './op2LiquidFx';
 
 type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
 
-/** Max drip shapes per goo pass. */
-export const OP2_GL_MAX_BLOBS = 24;
+/** Max drips per pass. */
+export const OP2_GL_MAX_DRIPS = 8;
 
-/** Shape kinds (keep in sync with FS_GOO). */
-export const BlobKind = {
-  /** Liquid text v2 attached drip: a = depth (caps), b = pinch 0-1, c = funnel / stroke, d = width k. */
-  Grow: 0,
-  /** Liquid text v2 stub left on the letter: a = stub length (caps), d = width k. */
-  Stub: 1,
-  /** Liquid text v2 falling spindle: a = top (caps below the letter), b = length (caps), d = width k. */
-  Spindle: 2,
-  /** Liquid drops hanging drip: a = hang (caps), b = bulb radius (caps), c = neck 0-1, d = shoulder half-width (px). */
-  Hang: 3,
-  /** Liquid drops falling drop: a = centre (caps below the letter), b = radius (caps), c = vertical stretch. */
-  Drop: 4,
-} as const;
-export type BlobKind = (typeof BlobKind)[keyof typeof BlobKind];
-
-export interface GooBlob {
-  kind: BlobKind;
-  /** Centre x and the letter's bottom at that x (frame px, top-down). */
+export interface LiqDrip {
+  /** Drip axis x and the letter's bottom there (frame px, top-down). */
   x: number;
   y: number;
-  /** The letter's stroke there (px). */
-  stroke: number;
-  a: number;
-  b: number;
-  c: number;
-  d: number;
-  /** Hollow (stretched counter) inside a v2 drip. */
+  /** Funnel width (the letter's bottom the drip pulls in), px. */
+  funnel: number;
+  /** Body width the funnel narrows to, px. */
+  body: number;
+  /** Free space beside the funnel (px). */
+  gapL: number;
+  gapR: number;
+  /** Cap of the letter's row, px. */
+  cap: number;
+  /** The counter stretches into a hollow (on) or only the bottom stroke runs (off). */
   hollow: boolean;
+  /** A foot (bar of an L / E): how much of the letter flows, px; 0 = the default band. */
+  band: number;
+  /** Phase: grow (false) / fall (true). Lengths in px. */
+  fall: boolean;
+  depth: number;
+  pinch: number;
+  neck: number;
+  /** Fall only: how far the drop has fallen / stretched, frames since it let go. */
+  shift: number;
+  stretch: number;
+  m: number;
 }
 
-export interface GooParams {
+export interface LiqParams {
   W: number;
   H: number;
-  /** Cap height, px. */
-  cap: number;
-  blobs: GooBlob[];
+  drips: LiqDrip[];
   /** Region to redraw (frame px). */
-  region: { x0: number; y0: number; x1: number; y1: number };
-}
-
-export interface MeltRow {
-  /** The row's band in the text layer (frame px). */
-  top: number;
-  bottom: number;
-  x0: number;
-  x1: number;
-  /** Cap of the row, px. */
-  cap: number;
-  /** Melt progress 0-1 (0 = untouched). */
-  p: number;
-  /** Seed for the row's streak pattern. */
-  seed: number;
-}
-
-export interface MeltParams {
-  W: number;
-  H: number;
-  rows: MeltRow[];
-  /** Sideways leave smear 0-1 (0 = none), and its reach (px). */
-  smear: number;
-  smearReach: number;
   region: { x0: number; y0: number; x1: number; y1: number };
 }
 
@@ -92,325 +71,212 @@ const VS = `#version 300 es
 layout(location = 0) in vec2 a_pos;
 void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`;
 
-const HEAD = `#version 300 es
+const STUB_F = OP2_LIQ2_STUB_FRAMES.toFixed(1);
+
+export const FS_LIQ = `#version 300 es
 precision highp float;
 precision highp int;
+#define MAXD ${OP2_GL_MAX_DRIPS}
 uniform sampler2D u_tex;   // the text layer, premultiplied, uploaded flipped (v = 0 is the bottom row)
+uniform sampler2D u_fld;   // its coverage, softened (Gaussian): a smooth distance-like field for the edges
 uniform vec2 u_size;       // frame size, px
-out vec4 o;
-vec2 frag() { return vec2(gl_FragCoord.x, u_size.y - gl_FragCoord.y); } // frame px, top-down
-vec4 tex(vec2 p) { return texture(u_tex, vec2(p.x / u_size.x, 1.0 - p.y / u_size.y)); }
-float sstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
-`;
-
-// ---- goo: drips joined to the letters (Liquid text v2, Liquid drops) ---------------------------------
-const FS_GOO = `${HEAD}
-#define MAXB ${OP2_GL_MAX_BLOBS}
 uniform int u_n;
-uniform float u_cap;
-uniform vec4 u_A[MAXB]; // kind, x, y (letter bottom), stroke
-uniform vec4 u_B[MAXB]; // a, b, c, d
-uniform float u_hol[MAXB];
+uniform vec4 u_S[MAXD];    // cx, bottom, funnel half-width, cap
+uniform vec4 u_G[MAXD];    // gapL, gapR, body half-width, hollow
+uniform vec4 u_P[MAXD];    // fall (0/1), depth, pinch, neck
+uniform vec4 u_F[MAXD];    // shift, stretch, m, band (px; 0 = default)
+out vec4 o;
 
-const float PINCH = 0.6;
+const vec2 FAR = vec2(-1.0e6);
 
-// half-width (fraction of the stroke) of an attached v2 drip at depth d (caps) - op2Liq2Width
-float growW(float d, float depth, float pinch, float wk, float funnel) {
-  if (d > depth) return 0.0;
-  d = max(d, 0.0);
-  float body = (1.0 - 0.34 * sstep(0.8, 2.2, depth)) * wk;
-  float top = max(body, funnel);
-  float shoulder = 1.0 - sstep(0.0, 0.45 + 0.3 * clamp(funnel - 1.0, 0.0, 1.0), d);
-  float w = body + (top - body) * shoulder;
-  float tip = 0.4 + 0.2 * depth;
-  float fromTip = depth - d;
-  if (fromTip < tip) w *= sqrt(max(0.0, fromTip / tip));
-  if (pinch > 0.0) {
-    float dist = abs(d - PINCH);
-    float neck = 1.0 - pinch * exp(-pow(dist / (0.28 + (d > PINCH ? 0.25 : 0.0)), 2.0));
-    w *= max(0.0, neck);
-    if (d > PINCH) w *= 1.0 - 0.18 * pinch * exp(-pow((d - PINCH) / 0.5, 2.0));
-  }
-  return max(0.0, w);
+vec2 frag() { return vec2(gl_FragCoord.x, u_size.y - gl_FragCoord.y); } // frame px, top-down
+vec4 texAt(vec2 p) {
+  if (p.x < 0.0 || p.y < 0.0 || p.x > u_size.x || p.y > u_size.y) return vec4(0.0);
+  return texture(u_tex, vec2(p.x / u_size.x, 1.0 - p.y / u_size.y));
 }
-float spindleW(float u, float wk) {
-  if (u <= 0.0 || u >= 1.0) return 0.0;
-  float m = 0.58 * wk;
-  if (u < 0.45) return m * pow(u / 0.45, 0.62);
-  if (u > 0.82) return m * sqrt((1.0 - u) / 0.18);
-  return m;
+float fldAt(vec2 p) {
+  if (p.x < 0.0 || p.y < 0.0 || p.x > u_size.x || p.y > u_size.y) return 0.0;
+  return texture(u_fld, vec2(p.x / u_size.x, 1.0 - p.y / u_size.y)).r;
 }
-float stubW(float d, float stub) {
-  if (d > stub || stub <= 0.0) return 0.0;
-  d = max(d, 0.0);
-  return (1.0 - sstep(0.0, 0.45, d)) * 0.34 + 0.66 * pow(1.0 - d / stub, 1.3);
+float sstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+
+// how far each column of the funnel runs: all of it to the tip D, tapering off just past the funnel
+float colRun(float xn, float D, float Rt) {
+  // (the round end itself is shaped in growMap, as a teardrop in screen space; a per-column circle
+  // here on top of it would sharpen the tip to a point)
+  return D * (1.0 - sstep(0.82, 1.0, xn));
 }
-float hollowW(float u, float depth) {
-  if (depth < 1.2) return 0.0;
-  float g = sstep(1.2, 2.4, depth);
-  if (u <= 0.36 || u >= 0.93) return 0.0;
-  float v = (u - 0.36) / 0.57;
-  return g * 0.34 * pow(sin(3.14159265 * pow(v, 0.8)), 0.9);
+// stretch weight of the source position s (0 = top of the band .. 1 = the letter's bottom): the lower
+// part of the letter is pulled, the very bottom moves as one piece (the drip's round end)
+float wS(float s, float hol) {
+  return hol > 0.5 ? sstep(0.2, 0.84, s) : sstep(0.55, 0.96, s);
 }
 
-// half-width in px of blob i at depth dpx (px below its letter bottom); also its vertical extent
-float halfW(int i, float dpx, out float lo, out float hi) {
-  vec4 A = u_A[i];
-  vec4 B = u_B[i];
-  int kind = int(A.x + 0.5);
-  float S = A.w;
-  float cap = u_cap;
-  if (kind == 0) {
-    lo = -0.12 * cap; hi = B.x * cap;
-    return 0.5 * S * growW(dpx / cap, B.x, B.y, B.w, B.z);
-  }
-  if (kind == 1) {
-    lo = -0.12 * cap; hi = B.x * cap;
-    return 0.5 * S * stubW(dpx / cap, B.x) * B.w;
-  }
-  if (kind == 2) {
-    lo = B.x * cap; hi = (B.x + B.y) * cap;
-    return 0.5 * S * spindleW((dpx - lo) / (hi - lo), B.w);
-  }
-  if (kind == 3) {
-    // shoulders -> neck -> bulb (Liquid drops)
-    float hang = B.x * cap, R = B.y * cap, neck = B.z, sw = B.w;
-    lo = -0.1 * cap; hi = hang + R;
-    if (hang <= 0.5) return 0.0;
-    float yc = hang;
-    float nw = max(R * 0.18, R * neck * 0.62);
-    float w;
-    if (neck > 0.02 && R > 0.3) {
-      if (dpx > yc - R) { float q = (dpx - yc) / R; w = R * sqrt(max(0.0, 1.0 - q * q)); w = max(w, dpx < yc ? nw : 0.0); }
-      else { float s = sstep(lo, hang * 0.45, dpx); w = mix(sw, nw, s); }
-    } else {
-      float nub = max(hang, cap * 0.05);
-      hi = nub;
-      w = sw * pow(max(0.0, 1.0 - (dpx - lo) / (nub - lo)), 0.7);
+// set by growMap: signed distance (px, + inside) to the drip's own side below the letter, so its
+// silhouette is a smooth curve anti-aliased in screen space (not the texel grid of the funnel's edge)
+float g_side;
+
+// The warp of one drip in its "grow" form: output point o (relative to cx / bottom, px) -> source
+// point (relative). D tip depth, pinch 0-1 at depth P (all px).
+vec2 growMap(vec2 o, float hw, float gl, float gr, float bodyHalf, float hol, float cap, float D, float pinch, float P, float band) {
+  g_side = 1.0e4;
+  if (D < 0.02) return o;
+  // a foot (bar of an L / E / z): only the bar's own bottom runs, nothing above it is hollowed out
+  if (band > 0.0) hol = 0.0;
+  float d = o.y;
+  // drawing-in towards the axis: grows with the drip, from the letter's middle down
+  float a = sstep(0.0, 1.0 * cap, D);
+  // (a foot - the bar of an L / E / Z - keeps its upper half: only its lower edge is drawn in)
+  // (a stem or a bowl keeps its own width down to its bottom; the funnel forms below it, reference)
+  float cz = band > 0.0 ? sstep(-0.35 * band, 0.5 * cap, d) : sstep(-0.3 * cap, 0.7 * cap, d);
+  float cmin = min(1.0, bodyHalf / hw);
+  float c = mix(1.0, cmin, a * cz);
+  // the tip: a rounded teardrop, narrowing over the last ~quarter of the drip (reference I: 0.58 of
+  // the body 0.25 cap above the tip, 0.77 at 0.5, 0.88 at 0.75)
+  // (a drip shorter than that is a round bulge: the whole of it is the round end)
+  float tl = min(max(0.24 * D, 1.2 * bodyHalf), D);
+  float tq = clamp((d - (D - tl)) / tl, 0.0, 1.0);
+  c *= sqrt(max(1.0 - tq * tq, 0.0));
+  // the neck closes around depth P
+  // the neck thins away over ~0.16 of the drip's length (reference: stub to 0.1, drop from 0.26)
+  float nw = 0.45 * P + 0.04 * cap;
+  float nk = pinch * exp(-((d - P) * (d - P)) / (nw * nw));
+  c *= 1.0 - nk;
+  c = max(c, 1.0e-4);
+  float u = abs(o.x);
+  float g = o.x < 0.0 ? gl : gr;
+  float R = hw + g;
+  float ch = c * hw;
+  float xs;
+  bool gapBand = false;
+  if (u <= ch) {
+    xs = u / c;
+    // a foot's funnel edge is inside the bar (ink on both sides): under the letter the drip's sides
+    // are cut a little inside it, smoothly (a stem's or a bowl's edge is the ink's own edge)
+    if (band > 0.0) {
+      // (inside the bar nothing is cut; under it the cut eases in, so there is no step)
+      g_side = (d < 0.0 ? 12.0 : mix(1.0, 0.8, sstep(0.0, 0.5 * cap, d))) * ch - u;
     }
-    return w;
+  } else if (u < R) {
+    xs = hw + (u - ch) * g / max(R - ch, 1.0e-4);
+    gapBand = true;
+  } else xs = u;
+  // under the letter the free space beside the drip is just that: nothing is drawn in there (a
+  // neighbour's descender stays exactly where it is)
+  if (gapBand && d > 0.08 * cap) return vec2(o.x, d);
+  float Dx = colRun(xs / hw, D, bodyHalf);
+  float Hb = band > 0.0 ? band : (hol > 0.5 ? 0.72 : 0.5) * cap;
+  float sg = d;
+  if (d > -Hb && Dx > 1.0e-3) {
+    // invert d = σ + Dx·w((σ + Hb) / Hb) (monotonic in σ) by bisection
+    float lo = max(-Hb, d - Dx);
+    float hi = d;
+    for (int i = 0; i < 22; i++) {
+      float m = 0.5 * (lo + hi);
+      float f = m + Dx * wS((m + Hb) / Hb, hol) - d;
+      if (f > 0.0) hi = m; else lo = m;
+    }
+    sg = 0.5 * (lo + hi);
   }
-  // kind 4: falling drop (ellipse)
-  float R = B.y * cap;
-  lo = B.x * cap - R * B.z; hi = B.x * cap + R * B.z;
-  float q = (dpx - B.x * cap) / (R * B.z);
-  return R * sqrt(max(0.0, 1.0 - q * q));
+  return vec2(o.x < 0.0 ? -xs : xs, sg);
 }
 
-// signed distance (px) to blob i (negative inside)
-float blobDist(int i, vec2 p) {
-  vec4 A = u_A[i];
-  float dpx = p.y - A.z;
-  float lo, hi;
-  float w = halfW(i, dpx, lo, hi);
-  float dx = abs(p.x - A.y);
-  float d;
-  if (dpx < lo || dpx > hi) {
-    // beyond the ends: distance to the end point (the shapes close to a point / round end there)
-    float yEnd = dpx < lo ? lo : hi;
-    float lo2, hi2;
-    float wEnd = halfW(i, yEnd + (dpx < lo ? 0.5 : -0.5), lo2, hi2);
-    d = length(vec2(max(dx - wEnd, 0.0), dpx - yEnd));
+// One drip's warp at output point p (frame px) -> source point (frame px), or FAR (nothing there)
+float g_dm;
+
+vec2 dripMap(int i, vec2 p) {
+  vec4 S = u_S[i];
+  vec4 G = u_G[i];
+  vec4 P = u_P[i];
+  vec4 F = u_F[i];
+  float cap = S.w;
+  float hw = max(S.z, 0.5);
+  float gl = max(G.x, 0.03 * cap);
+  float gr = max(G.y, 0.03 * cap);
+  vec2 o = vec2(p.x - S.x, p.y - S.y);
+  if (abs(o.x) > hw + max(gl, gr) + 2.0 || o.y < -0.9 * cap) return p;
+  vec2 q;
+  if (P.x < 0.5) {
+    q = growMap(o, hw, gl, gr, G.z, G.w, cap, P.y, P.z, P.w, F.w);
+    g_dm = min(g_dm, g_side);
   } else {
-    // slope-corrected horizontal distance
-    float lo2, hi2;
-    float w1 = halfW(i, dpx + 1.0, lo2, hi2);
-    float g = w1 - w;
-    d = (dx - w) / sqrt(1.0 + g * g);
-  }
-  // the hollow (a stretched counter) inside v2 drips
-  if (u_hol[i] > 0.5) {
-    int kind = int(A.x + 0.5);
-    float hw = 0.0;
-    if (kind == 0) { float dep = u_B[i].x * u_cap; hw = 0.5 * A.w * hollowW(dpx / max(dep, 1.0), u_B[i].x) * u_B[i].w; }
-    else if (kind == 2) { float u = (dpx - u_B[i].x * u_cap) / (u_B[i].y * u_cap); if (u > 0.0 && u < 1.0) hw = 0.5 * A.w * hollowW(0.35 + 0.6 * u, 3.95) * 0.8 * u_B[i].w; }
-    if (hw > 0.25) d = max(d, hw - dx);
-  }
-  return d;
-}
-
-float smin(float a, float b, float k) {
-  float h = max(k - abs(a - b), 0.0) / k;
-  return min(a, b) - h * h * k * 0.25;
-}
-
-// distance (px) straight up to the letter's ink (alpha > 0.5), up to maxD; maxD+ when none
-float upInk(vec2 p, float maxD) {
-  float stepL = maxD / 20.0;
-  float prev = tex(p).a;
-  if (prev > 0.5) return 0.0;
-  for (int k = 1; k <= 20; k++) {
-    float y = p.y - float(k) * stepL;
-    float a = tex(vec2(p.x, y)).a;
-    if (a > 0.5) {
-      float f = (0.5 - prev) / max(a - prev, 1e-3);
-      return (float(k) - 1.0 + f) * stepL;
+    float Pn = P.w;
+    float shift = F.x;
+    float split = Pn + 0.5 * shift;
+    if (o.y < split) {
+      // the stub left on the letter springs back: its neck rises and opens, its pull relaxes
+      float m = F.z;
+      // reference: 0.1 of the drip's length right after, 0.03 ten frames later, settled by ~16
+      float lam = pow(m + 1.0, -0.6) * (1.0 - sstep(${STUB_F} - 6.0, ${STUB_F}, m));
+      float Ps = Pn * lam;
+      float Ds = Ps + (P.y - Pn) * exp(-m * 1.1);
+      float pin = 1.0 - sstep(5.0, 12.0, m);
+      if (o.y > Ps + 0.12 * cap * (1.0 - pin) + 0.5 && pin > 0.02) return FAR;
+      q = growMap(o, hw, gl, gr, G.z, G.w, cap, Ds, pin, Ps, F.w);
+      g_dm = min(g_dm, g_side);
+    } else {
+      // the drop: the material under the closed neck, as it was when it let go, fallen and stretched
+      float sv = max(F.y, 1.0);
+      float d2 = Pn + (o.y - Pn - shift) / sv;
+      if (d2 <= Pn) return FAR;
+      q = growMap(vec2(o.x * sqrt(sv), d2), hw, gl, gr, G.z, G.w, cap, P.y, 1.0, Pn, F.w);
+      g_dm = min(g_dm, g_side / sqrt(sv));
     }
-    prev = a;
   }
-  return maxD + 1.0;
+  return q + vec2(S.x, S.y);
+}
+
+// coverage of the warped text at a source point: hw-coverage threshold, anti-aliased with fwidth
+float cover(float a) {
+  // (capped: where the warp folds between neighbouring pixels - a drip's side meeting a bar - fwidth
+  // spikes and would leave a hairline seam inside solid ink)
+  float fw = clamp(fwidth(a), 1.0e-3, 0.45);
+  return clamp((a - 0.5) / fw + 0.5, 0.0, 1.0);
 }
 
 void main() {
   vec2 p = frag();
-  // 1. the glyphs sag over the drips that grow from them (real displacement of the text)
-  float pull = 0.0;
-  for (int i = 0; i < MAXB; i++) {
+  vec2 q = p;
+  g_dm = 1.0e4;
+  // under a drip's own letter row, whatever else is there (another row of the text) stays on top
+  float under = 0.0;
+  for (int i = 0; i < MAXD; i++) {
     if (i >= u_n) break;
-    vec4 A = u_A[i];
-    int kind = int(A.x + 0.5);
-    if (kind != 0 && kind != 3) continue;
-    float amt = kind == 0 ? min(u_B[i].x, 0.35) * (1.0 - u_B[i].y) : min(u_B[i].x, 0.3) * u_B[i].z;
-    float sx = max(A.w * 0.55, 1.0);
-    float gx = exp(-pow((p.x - A.y) / sx, 2.0));
-    // only the lower part of the letter (0.45 caps above its bottom down to it) moves
-    float gy = sstep(A.z - 0.45 * u_cap, A.z, p.y) * (1.0 - sstep(A.z, A.z + 0.5 * u_cap, p.y));
-    pull += 0.16 * u_cap * amt * gx * gy;
+    vec2 o = p - u_S[i].xy;
+    float win = u_S[i].z + max(u_G[i].x, u_G[i].y) + 2.0;
+    if (o.y > 0.45 * u_S[i].w && abs(o.x) <= win) under = 1.0;
+    q = dripMap(i, q);
   }
-  vec4 text = tex(vec2(p.x, p.y - pull));
-  // 2. the drips: smooth union of every shape, joined to the letter above with a metaball fillet
-  float best = 1e5;
-  float bestI = -1.0;
-  float kF = 0.0;
-  for (int i = 0; i < MAXB; i++) {
-    if (i >= u_n) break;
-    float d = blobDist(i, p);
-    float k = max(2.0, u_A[i].w * 0.35);
-    if (best > 1e4) { best = d; bestI = float(i); kF = k; }
-    else { if (d < best) bestI = float(i); best = smin(best, d, k); kF = max(kF, k); }
-  }
-  vec4 col = text;
-  if (bestI >= 0.0) {
-    float aa = 0.75;
-    float covD = clamp(0.5 - best / aa, 0.0, 1.0);
-    // fillet with the letter: only below the ink, only near a drip
-    float up = upInk(p, kF * 1.5);
-    float fil = 0.0;
-    if (up > 0.0 && up < kF * 1.5 && best < kF) {
-      float sm = smin(best, up, kF);
-      float covS = clamp(0.5 - sm / aa, 0.0, 1.0);
-      float covL = clamp(0.5 - up / aa, 0.0, 1.0);
-      fil = max(0.0, covS - covL);
-    }
-    float cov = max(covD, fil);
-    if (cov > 0.0) {
-      int bi = int(bestI);
-      vec4 A = u_A[bi];
-      // the drip takes the colour of the letter it hangs from
-      vec4 ink = tex(vec2(A.y, A.z - 0.08 * u_cap));
-      vec3 c = ink.a > 0.02 ? ink.rgb / ink.a : vec3(0.0);
-      vec4 goo = vec4(c * cov, cov);
-      col = text + goo * (1.0 - text.a);
-    }
-  }
+  vec4 orig = texAt(p);
+  vec4 sm = texAt(q);
+  float cm = cover(fldAt(q));
+  float fw = clamp(fwidth(g_dm), 1.0e-3, 1.5);
+  cm *= clamp(g_dm / fw + 0.5, 0.0, 1.0);
+  vec3 colM = sm.a > 0.003 ? sm.rgb / sm.a : orig.a > 0.003 ? orig.rgb / orig.a : vec3(0.0);
+  float disp = length(q - p);
+  float wgt = sstep(0.15, 0.85, disp);
+  vec4 col = mix(orig, vec4(colM * cm, cm), wgt);
+  if (under > 0.5 && wgt > 0.0) col = orig + col * (1.0 - orig.a);
   o = col;
 }`;
 
-// ---- melt: Liquid text v1 ---------------------------------------------------------------------------
-const FS_MELT = `${HEAD}
-#define MAXR 4
-uniform int u_n;
-uniform vec4 u_R[MAXR];   // top, bottom, x0, x1
-uniform vec4 u_P[MAXR];   // cap, p, seed, -
-uniform float u_smear, u_reach;
-uniform float u_taps;
-
-float h1(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
-// smooth value noise along x (one value per column of width 1)
-float vnoise(float x, float seed) {
-  float i = floor(x);
-  float f = fract(x);
-  float u = f * f * (3.0 - 2.0 * f);
-  return mix(h1(i + seed * 17.0), h1(i + 1.0 + seed * 17.0), u);
-}
-// how many caps this column's streak runs down at melt progress p (reference, "HURT ME" at 30 fps: the
-// letters sag ~0.8 caps over the first 0.13 s, then the streaks shoot down ~6 caps (past the frame's
-// bottom) within the next 0.13 s and keep going); smooth across the letters, so each stem becomes one
-// long streak and neighbouring columns differ a little
-float meltLen(float x, float cap, float p, float seed) {
-  float c = x / (cap * 0.07);
-  float a = h1(seed + 81.0) * 6.28;
-  float b = h1(seed + 82.0) * 6.28;
-  float slow = 0.5 + 0.5 * sin(c * 0.31 + a) * sin(c * 0.097 + b);
-  float fast = vnoise(c, seed);
-  float n = 0.5 + 0.6 * slow + 0.2 * fast;
-  return n * (0.8 * sstep(0.0, 0.2, p) + 7.5 * pow(sstep(0.16, 0.42, p), 1.4) + 3.0 * sstep(0.4, 1.0, p));
-}
-
-vec4 rowSample(int r, vec2 p) {
-  vec4 R = u_R[r];
-  vec4 P = u_P[r];
-  float cap = P.x, pr = P.y, seed = P.z;
-  float top = R.x, bot = R.y, h = bot - top;
-  if (p.x < R.z - cap || p.x > R.w + cap) return vec4(0.0);
-  if (pr <= 0.0) {
-    if (p.y < top || p.y > bot) return vec4(0.0);
-    return tex(p);
-  }
-  // taffy: the whole glyph grows taller (x1.55) and its lower part runs into a streak; the row drifts
-  // down as it goes. Output offset from the row's top for source position u (0 top .. 1 bottom):
-  //   D(u) = off + h * s1 * u + L * u^4   (monotonic), inverted per pixel with Newton steps
-  float off = cap * (0.35 * pr * pr + 1.5 * pow(pr, 4.0));
-  float s1 = 1.0 + 0.55 * sstep(0.05, 0.6, pr);
-  float L = meltLen(p.x, cap, pr, seed) * cap;
-  float dy = p.y - top;
-  if (dy < off - 1.0) return vec4(0.0);
-  float u = clamp((dy - off) / (h * s1 + L), 0.0, 1.0);
-  for (int i = 0; i < 6; i++) {
-    float f = off + h * s1 * u + L * u * u * u * u - dy;
-    float fp = h * s1 + 4.0 * L * u * u * u;
-    u = clamp(u - f / fp, 0.0, 1.0);
-  }
-  float D1 = off + h * s1 + L;
-  if (dy > D1 + 1.0) return vec4(0.0);
-  float ys = top + u * h;
-  vec4 c = tex(vec2(p.x, ys));
-  // vertical smear: the streak drags the colour above it down (motion blur along the stretch); longer
-  // where the stretch is stronger
-  float stretch = s1 + 4.0 * L * u * u * u / h;
-  float sm = min(h * 0.6, cap * 0.12 * stretch * pr);
-  vec4 acc = vec4(0.0);
-  float wsum = 0.0;
-  for (int j = 1; j <= 10; j++) {
-    float s = float(j) / 10.0;
-    float y2 = ys - s * sm;
-    if (y2 < top) break;
-    float w = 1.0 - s;
-    acc += tex(vec2(p.x, y2)) * w;
-    wsum += w;
-  }
-  if (wsum > 0.0) acc /= wsum;
-  vec4 outc = c + acc * (0.6 * pr) * (1.0 - c.a);
-  // streak ends thin out softly; the whole row fades at the end
-  float fadeEnd = 1.0 - sstep(0.72, 1.0, pr);
-  float tail = 1.0 - 0.75 * sstep(0.55, 1.0, u) * sstep(0.2, 0.5, pr);
-  return outc * fadeEnd * tail;
-}
-
+// separable Gaussian of the text's coverage (sigma ~1.6 px), written to a single-channel field
+const FS_BLUR = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+uniform vec2 u_size;
+uniform vec2 u_dir;    // (1,0) then (0,1), in px
+uniform int u_alpha;   // 1: read the text layer's alpha; 0: read the field (red)
+out vec4 o;
 void main() {
-  vec2 p = frag();
-  vec4 col = vec4(0.0);
-  for (int r = 0; r < MAXR; r++) {
-    if (r >= u_n) break;
-    vec4 c = rowSample(r, p);
-    col = c + col * (1.0 - c.a);
+  vec2 uv = gl_FragCoord.xy / u_size;
+  const float W[5] = float[5](0.2496, 0.1924, 0.0882, 0.0240, 0.0039);
+  float acc = 0.0;
+  for (int k = -4; k <= 4; k++) {
+    vec4 c = texture(u_src, uv + u_dir * float(k) / u_size);
+    acc += W[k < 0 ? -k : k] * (u_alpha == 1 ? c.a : c.r);
   }
-  if (u_smear > 0.0) {
-    // sideways smear as the line leaves (the rows are not melting)
-    vec4 acc = vec4(0.0);
-    float ws = 0.0;
-    for (int j = -7; j <= 7; j++) {
-      float s = float(j) / 7.0;
-      float w = 1.0 - abs(s) * 0.6;
-      vec2 q = vec2(p.x + s * u_reach * u_smear, p.y);
-      vec4 c = vec4(0.0);
-      for (int r = 0; r < MAXR; r++) { if (r >= u_n) break; vec4 cr = rowSample(r, q); c = cr + c * (1.0 - cr.a); }
-      acc += c * w;
-      ws += w;
-    }
-    col = acc / ws * (1.0 - u_smear);
-  }
-  o = col;
+  o = vec4(acc / 1.0001, 0.0, 0.0, 1.0);
 }`;
 
 interface Prog {
@@ -423,8 +289,12 @@ interface GlState {
   vao: WebGLVertexArrayObject;
   tex: WebGLTexture;
   texSize: [number, number];
-  goo: Prog;
-  melt: Prog;
+  liq: Prog;
+  blur: Prog;
+  /** Ping-pong field textures and their framebuffers (frame size). */
+  fld: [WebGLTexture, WebGLTexture];
+  fb: [WebGLFramebuffer, WebGLFramebuffer];
+  fldSize: [number, number];
   lost: boolean;
 }
 
@@ -494,12 +364,16 @@ function getGl(): GlState | null {
       disabled = true;
       return null;
     }
-    const goo = program(gl, FS_GOO, ['u_tex', 'u_size', 'u_n', 'u_cap', 'u_A', 'u_B', 'u_hol']);
-    const melt = program(gl, FS_MELT, ['u_tex', 'u_size', 'u_n', 'u_R', 'u_P', 'u_smear', 'u_reach']);
+    const liq = program(gl, FS_LIQ, ['u_tex', 'u_fld', 'u_size', 'u_n', 'u_S', 'u_G', 'u_P', 'u_F']);
+    const blur = program(gl, FS_BLUR, ['u_src', 'u_size', 'u_dir', 'u_alpha']);
     const vao = gl.createVertexArray();
     const buf = gl.createBuffer();
     const tex = gl.createTexture();
-    if (!goo || !melt || !vao || !buf || !tex) {
+    const f0 = gl.createTexture();
+    const f1 = gl.createTexture();
+    const b0 = gl.createFramebuffer();
+    const b1 = gl.createFramebuffer();
+    if (!liq || !blur || !vao || !buf || !tex || !f0 || !f1 || !b0 || !b1) {
       disabled = true;
       return null;
     }
@@ -513,7 +387,14 @@ function getGl(): GlState | null {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    const st: GlState = { canvas, gl, vao, tex, texSize: [0, 0], goo, melt, lost: false };
+    for (const t of [f0, f1]) {
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    }
+    const st: GlState = { canvas, gl, vao, tex, texSize: [0, 0], liq, blur, fld: [f0, f1], fb: [b0, b1], fldSize: [0, 0], lost: false };
     (canvas as HTMLCanvasElement).addEventListener?.(
       'webglcontextlost',
       (e: Event) => {
@@ -546,115 +427,115 @@ function clampRegion(r: Region, W: number, H: number): Region | null {
   return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null;
 }
 
-/** Upload the text layer and set up the frame-size target, scissored to the region. */
-function begin(st: GlState, src: AnyCanvas, W: number, H: number, r: Region): void {
-  const { gl, canvas } = st;
-  if (canvas.width !== W || canvas.height !== H) {
-    canvas.width = W;
-    canvas.height = H;
+/** The uniforms of a pass (exported for tests). */
+export function liqUniforms(drips: LiqDrip[]): { n: number; S: Float32Array; G: Float32Array; P: Float32Array; F: Float32Array } {
+  const N = OP2_GL_MAX_DRIPS;
+  const S = new Float32Array(N * 4);
+  const G = new Float32Array(N * 4);
+  const P = new Float32Array(N * 4);
+  const F = new Float32Array(N * 4);
+  const n = Math.min(N, drips.length);
+  for (let i = 0; i < n; i++) {
+    const d = drips[i];
+    S.set([d.x, d.y, d.funnel / 2, d.cap], i * 4);
+    G.set([Number.isFinite(d.gapL) ? d.gapL : d.cap, Number.isFinite(d.gapR) ? d.gapR : d.cap, d.body / 2, d.hollow ? 1 : 0], i * 4);
+    P.set([d.fall ? 1 : 0, d.depth, d.pinch, d.neck], i * 4);
+    F.set([d.shift, d.stretch, d.m, d.band || 0], i * 4);
   }
-  gl.bindVertexArray(st.vao);
-  gl.disable(gl.BLEND);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, st.tex);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-  if (st.texSize[0] !== W || st.texSize[1] !== H) {
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
-    st.texSize = [W, H];
-  } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  gl.viewport(0, 0, W, H);
-  gl.enable(gl.SCISSOR_TEST);
-  // GL rows count from the bottom
-  gl.scissor(r.x0, H - r.y1, r.x1 - r.x0, r.y1 - r.y0);
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-}
-
-/** Copy the region back over the text layer (`dst`'s 2D context; the region is replaced). */
-function end(st: GlState, dst: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, r: Region): void {
-  st.gl.disable(st.gl.SCISSOR_TEST);
-  const w = r.x1 - r.x0;
-  const h = r.y1 - r.y0;
-  dst.save();
-  dst.setTransform(1, 0, 0, 1, 0, 0);
-  dst.globalAlpha = 1;
-  dst.globalCompositeOperation = 'source-over';
-  dst.clearRect(r.x0, r.y0, w, h);
-  dst.drawImage(st.canvas as CanvasImageSource, r.x0, r.y0, w, h, r.x0, r.y0, w, h);
-  dst.restore();
+  return { n, S, G, P, F };
 }
 
 /**
- * Liquid text v2 / Liquid drops: replaces `region` of the text layer `layer` (drawn through `dst`) with
- * the text plus its drips. False when WebGL2 is unavailable (nothing drawn).
+ * Liquid text v2: replaces `region` of the text layer `layer` (drawn through `dst`) with the text,
+ * warped by its drips. False when WebGL2 is unavailable (nothing drawn: the text stays clean).
  */
-export function renderOp2Goo(layer: AnyCanvas, dst: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, g: GooParams): boolean {
+export function renderOp2Liquid(layer: AnyCanvas, dst: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, g: LiqParams): boolean {
   const st = getGl();
   if (!st) return false;
   const r = clampRegion(g.region, g.W, g.H);
-  if (!r) return true;
+  if (!r || !g.drips.length) return true;
   try {
-    begin(st, layer, g.W, g.H, r);
-    const { gl } = st;
-    const P = st.goo;
-    gl.useProgram(P.p);
-    gl.uniform1i(P.u.u_tex, 0);
-    gl.uniform2f(P.u.u_size, g.W, g.H);
-    const n = Math.min(OP2_GL_MAX_BLOBS, g.blobs.length);
-    const A = new Float32Array(OP2_GL_MAX_BLOBS * 4);
-    const B = new Float32Array(OP2_GL_MAX_BLOBS * 4);
-    const Hh = new Float32Array(OP2_GL_MAX_BLOBS);
-    for (let i = 0; i < n; i++) {
-      const b = g.blobs[i];
-      A.set([b.kind, b.x, b.y, b.stroke], i * 4);
-      B.set([b.a, b.b, b.c, b.d], i * 4);
-      Hh[i] = b.hollow ? 1 : 0;
+    const { gl, canvas } = st;
+    const { W, H } = g;
+    if (canvas.width !== W || canvas.height !== H) {
+      canvas.width = W;
+      canvas.height = H;
     }
-    gl.uniform1i(P.u.u_n, n);
-    gl.uniform1f(P.u.u_cap, g.cap);
-    gl.uniform4fv(P.u.u_A, A);
-    gl.uniform4fv(P.u.u_B, B);
-    gl.uniform1fv(P.u.u_hol, Hh);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    end(st, dst, r);
-    return true;
-  } catch {
-    disabled = true;
-    state = null;
-    return false;
-  }
-}
-
-/** Liquid text v1 melt / leave smear over `region` of the text layer. False when WebGL2 is unavailable. */
-export function renderOp2Melt(layer: AnyCanvas, dst: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, m: MeltParams): boolean {
-  const st = getGl();
-  if (!st) return false;
-  const r = clampRegion(m.region, m.W, m.H);
-  if (!r) return true;
-  try {
-    begin(st, layer, m.W, m.H, r);
-    const { gl } = st;
-    const P = st.melt;
-    gl.useProgram(P.p);
-    gl.uniform1i(P.u.u_tex, 0);
-    gl.uniform2f(P.u.u_size, m.W, m.H);
-    const n = Math.min(4, m.rows.length);
-    const R = new Float32Array(16);
-    const Q = new Float32Array(16);
-    for (let i = 0; i < n; i++) {
-      const w = m.rows[i];
-      R.set([w.top, w.bottom, w.x0, w.x1], i * 4);
-      Q.set([w.cap, w.p, w.seed, 0], i * 4);
+    gl.bindVertexArray(st.vao);
+    gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, st.tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    if (st.texSize[0] !== W || st.texSize[1] !== H) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, layer as TexImageSource);
+      st.texSize = [W, H];
+    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, layer as TexImageSource);
+    // the soft coverage field, only over the region (+ the blur's reach): two separable passes
+    if (st.fldSize[0] !== W || st.fldSize[1] !== H) {
+      for (let k = 0; k < 2; k++) {
+        gl.bindTexture(gl.TEXTURE_2D, st.fld[k]);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, st.fb[k]);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, st.fld[k], 0);
+      }
+      st.fldSize = [W, H];
     }
-    gl.uniform1i(P.u.u_n, n);
-    gl.uniform4fv(P.u.u_R, R);
-    gl.uniform4fv(P.u.u_P, Q);
-    gl.uniform1f(P.u.u_smear, m.smear);
-    gl.uniform1f(P.u.u_reach, m.smearReach);
+    gl.viewport(0, 0, W, H);
+    gl.enable(gl.SCISSOR_TEST);
+    const pad = 8;
+    const sx0 = Math.max(0, r.x0 - pad);
+    const sy0 = Math.max(0, H - r.y1 - pad);
+    const sx1 = Math.min(W, r.x1 + pad);
+    const sy1 = Math.min(H, H - r.y0 + pad);
+    gl.scissor(sx0, sy0, sx1 - sx0, sy1 - sy0);
+    const B = st.blur;
+    gl.useProgram(B.p);
+    gl.uniform2f(B.u.u_size, W, H);
+    gl.uniform1i(B.u.u_src, 0);
+    // pass 1: text alpha -> field 0, horizontally
+    gl.bindFramebuffer(gl.FRAMEBUFFER, st.fb[0]);
+    gl.bindTexture(gl.TEXTURE_2D, st.tex);
+    gl.uniform2f(B.u.u_dir, 1, 0);
+    gl.uniform1i(B.u.u_alpha, 1);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    end(st, dst, r);
+    // pass 2: field 0 -> field 1, vertically
+    gl.bindFramebuffer(gl.FRAMEBUFFER, st.fb[1]);
+    gl.bindTexture(gl.TEXTURE_2D, st.fld[0]);
+    gl.uniform2f(B.u.u_dir, 0, 1);
+    gl.uniform1i(B.u.u_alpha, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    // the warp, into the canvas
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.scissor(r.x0, H - r.y1, r.x1 - r.x0, r.y1 - r.y0);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, st.fld[1]);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, st.tex);
+    const P = st.liq;
+    gl.useProgram(P.p);
+    const U = liqUniforms(g.drips);
+    gl.uniform1i(P.u.u_tex, 0);
+    gl.uniform1i(P.u.u_fld, 1);
+    gl.uniform2f(P.u.u_size, W, H);
+    gl.uniform1i(P.u.u_n, U.n);
+    gl.uniform4fv(P.u.u_S, U.S);
+    gl.uniform4fv(P.u.u_G, U.G);
+    gl.uniform4fv(P.u.u_P, U.P);
+    gl.uniform4fv(P.u.u_F, U.F);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.SCISSOR_TEST);
+    const w = r.x1 - r.x0;
+    const h = r.y1 - r.y0;
+    dst.save();
+    dst.setTransform(1, 0, 0, 1, 0, 0);
+    dst.globalAlpha = 1;
+    dst.globalCompositeOperation = 'source-over';
+    dst.clearRect(r.x0, r.y0, w, h);
+    dst.drawImage(canvas as CanvasImageSource, r.x0, r.y0, w, h, r.x0, r.y0, w, h);
+    dst.restore();
     return true;
   } catch {
     disabled = true;
