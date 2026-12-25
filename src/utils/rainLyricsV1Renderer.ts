@@ -31,6 +31,7 @@ import {
   rainCircleRadius,
   rainClusterFit,
   rainClusterOrigin,
+  rainBandColors,
   rainColors,
   rainDissolveAt,
   rainExitZoom,
@@ -583,8 +584,7 @@ function drawCircle(c: Ctx, tc: Ctx, seg: RainSeg, t: number, W: number, H: numb
 function drawBars(c: Ctx, tc: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, light: boolean, col: ReturnType<typeof rainColors>): ShapeOut | null {
   const { n } = rainShownAt(seg, t);
   if (n <= 0) return null;
-  const band = light ? col.inkLight : col.inkDark;
-  const txtColor = light ? col.inkDark : col.dark;
+  const { band, text: txtColor } = rainBandColors(col, light);
   const h = rainBarHeight(seg, t, s);
   const deg = rainBarTilt(seg, t, s);
   const cx = W / 2;

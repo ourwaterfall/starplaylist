@@ -94,39 +94,51 @@ export interface RainPalette {
   /** Text on the light background (and the dark band / circle). */
   inkLight: string;
 }
+/**
+ * 37 palettes (2026-12-24 pass): each built in OKLCH from one hue so the cloud shadow, the cloud
+ * highlight, the dark background and both inks belong together; tinted darks (navy, wine, forest, plum,
+ * espresso ...) instead of near-black everywhere, the ink on the cloud the palette's own deep shade, and
+ * every ink at least 4.5:1 (most 7:1+) on both cloud tones. Four dark-cloud palettes keep light text on
+ * both backgrounds. Every id of the earlier 32 is kept (old saves open on the improved colours).
+ */
 export const RAIN_PALETTES: RainPalette[] = [
   { id: 'storm', label: 'Storm grey / black (reference)', dark: '#000000', cloudLo: '#9A9A9A', cloudHi: '#E8E8E8', inkDark: '#EDEDED', inkLight: '#050505' },
-  { id: 'paper', label: 'Paper / ink', dark: '#0B0B0C', cloudLo: '#BDB5A6', cloudHi: '#F2ECE0', inkDark: '#F2ECE0', inkLight: '#0B0B0C' },
-  { id: 'fog-blue', label: 'Fog blue / navy', dark: '#030816', cloudLo: '#8C9AAE', cloudHi: '#E2E9F2', inkDark: '#E8EEF7', inkLight: '#030816' },
-  { id: 'rose', label: 'Rose / wine', dark: '#16040A', cloudLo: '#B78F99', cloudHi: '#F4DDE3', inkDark: '#F7E3E8', inkLight: '#16040A' },
-  { id: 'sage', label: 'Sage / forest', dark: '#04110A', cloudLo: '#8FA594', cloudHi: '#E1ECE2', inkDark: '#E6F0E7', inkLight: '#04110A' },
-  { id: 'lilac', label: 'Lilac / plum', dark: '#0F0617', cloudLo: '#A096B5', cloudHi: '#EAE3F5', inkDark: '#EEE7F8', inkLight: '#0F0617' },
-  { id: 'sand', label: 'Sand / espresso', dark: '#120A05', cloudLo: '#B7A285', cloudHi: '#F1E5D2', inkDark: '#F3E8D6', inkLight: '#120A05' },
-  { id: 'mint', label: 'Mint / teal', dark: '#021413', cloudLo: '#86B3AC', cloudHi: '#DDF3EF', inkDark: '#E2F6F2', inkLight: '#021413' },
-  { id: 'peach', label: 'Peach / brown', dark: '#140803', cloudLo: '#C79B82', cloudHi: '#FBE6D9', inkDark: '#FCEADF', inkLight: '#140803' },
-  { id: 'ice', label: 'Ice / black', dark: '#000000', cloudLo: '#A3B6C2', cloudHi: '#EEF6FA', inkDark: '#F0F7FA', inkLight: '#000000' },
-  { id: 'ash', label: 'Ash / charcoal', dark: '#161616', cloudLo: '#8A8A8A', cloudHi: '#D8D8D8', inkDark: '#E4E4E4', inkLight: '#101010' },
-  { id: 'bone', label: 'Bone / black', dark: '#000000', cloudLo: '#B8B19F', cloudHi: '#EEE9DD', inkDark: '#EEE9DD', inkLight: '#000000' },
-  { id: 'butter', label: 'Butter / cobalt', dark: '#06135A', cloudLo: '#CDBE7C', cloudHi: '#FBF1C3', inkDark: '#FBF1C3', inkLight: '#06135A' },
-  { id: 'blush-navy', label: 'Blush / navy', dark: '#050B24', cloudLo: '#C9A1A8', cloudHi: '#F8E2E6', inkDark: '#F8E2E6', inkLight: '#050B24' },
-  { id: 'lavender-ink', label: 'Lavender / ink', dark: '#07070D', cloudLo: '#9D9BC0', cloudHi: '#E7E6F8', inkDark: '#E9E8F8', inkLight: '#07070D' },
-  { id: 'olive', label: 'Olive / black', dark: '#050600', cloudLo: '#A2A27A', cloudHi: '#E6E6CC', inkDark: '#ECECD6', inkLight: '#050600' },
-  { id: 'coral', label: 'Coral / deep red', dark: '#1A0303', cloudLo: '#D28C7E', cloudHi: '#FBDCD3', inkDark: '#FCE2DA', inkLight: '#1A0303' },
-  { id: 'sky', label: 'Sky / midnight', dark: '#020A1C', cloudLo: '#86A8CF', cloudHi: '#DDEBFA', inkDark: '#E3EEFB', inkLight: '#020A1C' },
-  { id: 'cement', label: 'Cement / black', dark: '#000000', cloudLo: '#7F7F7F', cloudHi: '#C9C9C9', inkDark: '#DCDCDC', inkLight: '#000000' },
-  { id: 'cream-red', label: 'Cream / blood red', dark: '#3A0306', cloudLo: '#C9B79E', cloudHi: '#F6EBDA', inkDark: '#F6EBDA', inkLight: '#3A0306' },
-  { id: 'pink-black', label: 'Bubblegum / black', dark: '#000000', cloudLo: '#D891B8', cloudHi: '#FBDDEE', inkDark: '#FBDDEE', inkLight: '#000000' },
-  { id: 'acid', label: 'Acid / black', dark: '#000000', cloudLo: '#A7C25A', cloudHi: '#E8F7B5', inkDark: '#EAF8BB', inkLight: '#000000' },
-  { id: 'gold', label: 'Gold / black', dark: '#000000', cloudLo: '#B8954A', cloudHi: '#F2DFA8', inkDark: '#F3E2B0', inkLight: '#000000' },
-  { id: 'steel', label: 'Steel / navy', dark: '#06101E', cloudLo: '#8796A4', cloudHi: '#D8E0E8', inkDark: '#E0E7EE', inkLight: '#06101E' },
-  { id: 'mauve', label: 'Mauve / aubergine', dark: '#14051A', cloudLo: '#AE8CA7', cloudHi: '#EEDCEA', inkDark: '#F1E2EE', inkLight: '#14051A' },
-  { id: 'denim', label: 'Denim / white', dark: '#0B1B3A', cloudLo: '#7E93B4', cloudHi: '#D6E0F0', inkDark: '#F4F7FC', inkLight: '#0B1B3A' },
-  { id: 'clay', label: 'Clay / umber', dark: '#1A0C06', cloudLo: '#B98A6E', cloudHi: '#EED6C6', inkDark: '#F0DCCD', inkLight: '#1A0C06' },
-  { id: 'aqua', label: 'Aqua / black', dark: '#000000', cloudLo: '#6FB7C0', cloudHi: '#CFF1F4', inkDark: '#D8F4F6', inkLight: '#000000' },
-  { id: 'smoke-violet', label: 'Smoke / violet', dark: '#12002A', cloudLo: '#9A9A9F', cloudHi: '#E4E4E8', inkDark: '#E8E6F0', inkLight: '#12002A' },
-  { id: 'night-amber', label: 'Amber / night', dark: '#07060F', cloudLo: '#C59A52', cloudHi: '#F7E0B2', inkDark: '#F8E4BC', inkLight: '#07060F' },
-  { id: 'eclipse', label: 'Eclipse (dark cloud)', dark: '#000000', cloudLo: '#2A2A2A', cloudHi: '#5C5C5C', inkDark: '#F0F0F0', inkLight: '#F0F0F0' },
-  { id: 'snow', label: 'Snow / black', dark: '#000000', cloudLo: '#C4C4C4', cloudHi: '#FAFAFA', inkDark: '#FAFAFA', inkLight: '#000000' },
+  { id: 'paper', label: 'Paper / sepia', dark: '#241407', cloudLo: '#A8A18E', cloudHi: '#ECE9E0', inkDark: '#F1EEE7', inkLight: '#241407' },
+  { id: 'fog-blue', label: 'Fog blue / navy', dark: '#061431', cloudLo: '#899EB4', cloudHi: '#E1EBF5', inkDark: '#E8EFF8', inkLight: '#061431' },
+  { id: 'rose', label: 'Rose / wine', dark: '#2E0410', cloudLo: '#BA8E95', cloudHi: '#F9E3E6', inkDark: '#FBE9EC', inkLight: '#2E0410' },
+  { id: 'sage', label: 'Sage / forest', dark: '#021C0D', cloudLo: '#8AA38E', cloudHi: '#E2EDE3', inkDark: '#E8F1EA', inkLight: '#021C0D' },
+  { id: 'lilac', label: 'Lilac / plum', dark: '#1E0B2F', cloudLo: '#A393B7', cloudHi: '#EDE6F7', inkDark: '#F1EBF9', inkLight: '#1E0B2F' },
+  { id: 'sand', label: 'Sand / espresso', dark: '#1B0700', cloudLo: '#AA9167', cloudHi: '#F4E8D4', inkDark: '#F6EDE0', inkLight: '#1B0700' },
+  { id: 'mint', label: 'Mint / deep teal', dark: '#001B1B', cloudLo: '#7FB0A4', cloudHi: '#D9EFE9', inkDark: '#E2F3EE', inkLight: '#001B1B' },
+  { id: 'peach', label: 'Peach / brown', dark: '#2C0903', cloudLo: '#CBA182', cloudHi: '#F9E5D7', inkDark: '#F9ECE2', inkLight: '#2C0903' },
+  { id: 'ice', label: 'Ice / black', dark: '#000000', cloudLo: '#98A8AE', cloudHi: '#EAF2F5', inkDark: '#EAF0F2', inkLight: '#000000' },
+  { id: 'ash', label: 'Ash / charcoal', dark: '#1B1B1B', cloudLo: '#868686', cloudHi: '#D7D7D7', inkDark: '#EEEEEE', inkLight: '#1B1B1B' },
+  { id: 'bone', label: 'Bone / black', dark: '#000000', cloudLo: '#A6A194', cloudHi: '#EBE9E3', inkDark: '#F0EEE9', inkLight: '#000000' },
+  { id: 'butter', label: 'Butter / cobalt', dark: '#051163', cloudLo: '#AD9B58', cloudHi: '#F2EACC', inkDark: '#F2EFE0', inkLight: '#051163' },
+  { id: 'blush-navy', label: 'Blush / navy', dark: '#030B36', cloudLo: '#B88F93', cloudHi: '#F8E4E5', inkDark: '#FAEAEB', inkLight: '#030B36' },
+  { id: 'lavender-ink', label: 'Lavender / ink', dark: '#05050D', cloudLo: '#9191B3', cloudHi: '#E7E8F9', inkDark: '#EDEDFA', inkLight: '#05050D' },
+  { id: 'olive', label: 'Olive / black', dark: '#090A01', cloudLo: '#93966C', cloudHi: '#E9ECD7', inkDark: '#EEF0E1', inkLight: '#090A01' },
+  { id: 'coral', label: 'Coral / deep red', dark: '#360003', cloudLo: '#D3877D', cloudHi: '#FFE2DD', inkDark: '#FCEAE7', inkLight: '#360003' },
+  { id: 'sky', label: 'Sky / midnight', dark: '#001437', cloudLo: '#69AED5', cloudHi: '#D3EEFF', inkDark: '#E2F1FA', inkLight: '#001437' },
+  { id: 'cement', label: 'Cement / black', dark: '#000000', cloudLo: '#808080', cloudHi: '#CACACA', inkDark: '#EEEEEE', inkLight: '#000000' },
+  { id: 'cream-red', label: 'Cream / blood red', dark: '#420105', cloudLo: '#B6A98F', cloudHi: '#F4EEE1', inkDark: '#F3EEE4', inkLight: '#420105' },
+  { id: 'pink-black', label: 'Bubblegum / black', dark: '#000000', cloudLo: '#D08DAC', cloudHi: '#FFE0ED', inkDark: '#FAE9F0', inkLight: '#000000' },
+  { id: 'acid', label: 'Acid / black', dark: '#000000', cloudLo: '#98B958', cloudHi: '#E0F1C7', inkDark: '#EBF1E3', inkLight: '#000000' },
+  { id: 'gold', label: 'Gold / black', dark: '#030101', cloudLo: '#BD9851', cloudHi: '#F9E7C8', inkDark: '#F5EEE0', inkLight: '#030101' },
+  { id: 'steel', label: 'Steel / navy', dark: '#011227', cloudLo: '#848E95', cloudHi: '#D4D8DB', inkDark: '#EBEFF2', inkLight: '#011227' },
+  { id: 'mauve', label: 'Mauve / aubergine', dark: '#24061F', cloudLo: '#AC8598', cloudHi: '#F7E3EC', inkDark: '#F9EAF1', inkLight: '#24061F' },
+  { id: 'denim', label: 'Denim / white', dark: '#041F4C', cloudLo: '#748EB1', cloudHi: '#DEEBFC', inkDark: '#F5F8FC', inkLight: '#041F4C' },
+  { id: 'clay', label: 'Clay / umber', dark: '#230900', cloudLo: '#A7715E', cloudHi: '#F0D4CA', inkDark: '#FBEAE5', inkLight: '#230900' },
+  { id: 'aqua', label: 'Aqua / black', dark: '#000000', cloudLo: '#69BAC3', cloudHi: '#CFF1F5', inkDark: '#E0F3F5', inkLight: '#000000' },
+  { id: 'smoke-violet', label: 'Smoke / violet', dark: '#150033', cloudLo: '#9B9BA0', cloudHi: '#E9E9EC', inkDark: '#EEEEF0', inkLight: '#150033' },
+  { id: 'night-amber', label: 'Amber / night', dark: '#08081B', cloudLo: '#CB9A5B', cloudHi: '#FDE5C9', inkDark: '#F7EDE0', inkLight: '#08081B' },
+  { id: 'petrichor', label: 'Petrichor / umber (wet stone)', dark: '#1B0E04', cloudLo: '#7B8377', cloudHi: '#CED2CC', inkDark: '#ECF0EB', inkLight: '#1B0E04' },
+  { id: 'monsoon', label: 'Monsoon teal / ink', dark: '#001015', cloudLo: '#638086', cloudHi: '#C0CDD0', inkDark: '#E6F1F3', inkLight: '#001015' },
+  { id: 'eclipse', label: 'Eclipse (dark cloud)', dark: '#000000', cloudLo: '#2B2B2E', cloudHi: '#5E5E63', inkDark: '#F2F2F2', inkLight: '#F2F2F2' },
+  { id: 'thunder-violet', label: 'Thunder violet (dark cloud)', dark: '#04020B', cloudLo: '#302844', cloudHi: '#5A5176', inkDark: '#EFECFB', inkLight: '#EFECFB' },
+  { id: 'ember-storm', label: 'Ember storm (dark cloud)', dark: '#070201', cloudLo: '#41261A', cloudHi: '#714F3C', inkDark: '#FAECDD', inkLight: '#FAECDD' },
+  { id: 'midnight-cloud', label: 'Midnight cloud (dark blue)', dark: '#01030C', cloudLo: '#1B2C44', cloudHi: '#3C5776', inkDark: '#EBF3FC', inkLight: '#EBF3FC' },
+  { id: 'snow', label: 'Snow / black', dark: '#000000', cloudLo: '#C6C6C6', cloudHi: '#FAFAFA', inkDark: '#FAFAFA', inkLight: '#000000' },
 ];
 
 // ---- fonts -------------------------------------------------------------------------------------------------
@@ -506,6 +518,31 @@ export function rainColors(s: Pick<RainLyricsV1Settings, 'palette' | 'dark' | 'c
   const p = RAIN_PALETTES.find((x) => x.id === s.palette);
   if (p) return { dark: p.dark, cloudLo: p.cloudLo, cloudHi: p.cloudHi, inkDark: p.inkDark, inkLight: p.inkLight };
   return { dark: s.dark, cloudLo: s.cloudLo, cloudHi: s.cloudHi, inkDark: s.inkDark, inkLight: s.inkLight };
+}
+
+/** WCAG contrast ratio of two #rrggbb colours (1 .. 21). */
+export function rainContrast(a: string, b: string): number {
+  const lum = (h: string) => {
+    const n = parseInt(h.slice(1), 16);
+    const f = (c: number) => {
+      const x = c / 255;
+      return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * f((n >> 16) & 255) + 0.7152 * f((n >> 8) & 255) + 0.0722 * f(n & 255);
+  };
+  const x = lum(a);
+  const y = lum(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/**
+ * The invert band's colour and the words on it. On the cloud the band is the cloud's ink and the words
+ * the other ink; a dark-cloud palette (light ink on both backgrounds, e.g. Eclipse) would put light words
+ * on a light band there, so its words take the dark background colour instead.
+ */
+export function rainBandColors(col: Pick<RainPalette, 'dark' | 'inkDark' | 'inkLight'>, light: boolean): { band: string; text: string } {
+  if (!light) return { band: col.inkDark, text: col.dark };
+  return { band: col.inkLight, text: rainContrast(col.inkLight, col.inkDark) >= 3 ? col.inkDark : col.dark };
 }
 
 export function rainResetToReference(s: RainLyricsV1Settings): RainLyricsV1Settings {

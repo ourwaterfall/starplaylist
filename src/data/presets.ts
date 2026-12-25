@@ -463,7 +463,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'vibey-v1',
     label: 'vibey v1',
-    summary: 'Espresso and greige hard-cutting on every word: a star intro, giant Bebas Neue words (sliding in at first), script words over a transparent giant word, typed lines zooming in, condensed stacks and single words, italic lines and soft serif rows fading in, random natlusmd-style word clusters in Arial Narrow, a camera that follows the sung word, 28 colour combos, 16:9',
+    summary: 'Espresso and greige hard-cutting on every word: a star intro, giant Bebas Neue words (sliding in at first), script words over a transparent giant word, typed lines zooming in, condensed stacks and single words, italic lines and soft serif rows fading in, random natlusmd-style word clusters in Arial Narrow, a camera that follows the sung word, 33 colour combos, 16:9',
     swatchBg: '#120E0A',
     swatchFg: '#CAC6C2',
     patch: {

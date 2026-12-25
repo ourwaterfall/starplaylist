@@ -207,36 +207,47 @@ function combo(id: string, label: string, dark: string, light: string, scriptOnD
   };
 }
 
-/** Combo #1 is the reference (espresso / greige, script in the text colour). */
+/**
+ * Combo #1 is the reference (espresso / greige, script in the text colour). 33 combos (2026-12-24
+ * pass): softer, dreamier lights (muted, never paper-white except Cherry / Snow), deep tinted darks,
+ * and each script colour picked to harmonise with its pair (analogous or a soft complement) at 4.5:1+
+ * on both backgrounds, so the script reads where it crosses the transparent giant word. Every id of
+ * the earlier 28 is kept (old saves open on the improved colours); five are new.
+ */
 export const VIBEY_COMBOS: VibeyCombo[] = [
   combo('espresso-greige', 'Espresso / Greige (reference)', '#120E0A', '#CAC6C2', '#D2CEC9', '#120E0A', 0),
-  combo('midnight-ice', 'Midnight / Ice', '#0B1020', '#D6DEE8', '#7FB2FF', '#2B59C3'),
-  combo('wine-blush', 'Wine / Blush', '#24090F', '#EBD3D3', '#FF8FA3', '#A3123A'),
-  combo('forest-sage', 'Forest / Sage', '#0E1A12', '#CFDACB', '#9BE07A', '#2E7D32'),
-  combo('cocoa-cream', 'Cocoa / Cream', '#1E130C', '#EDE3D1', '#E3A869', '#8A4B14'),
-  combo('ink-lilac', 'Ink / Lilac', '#140F24', '#DAD2EC', '#B79CFF', '#5B3FC4'),
-  combo('carbon-lemon', 'Carbon / Lemon', '#111111', '#F0EBA0', '#F5E663', '#6E5A00'),
-  combo('navy-coral', 'Navy / Coral', '#0D1530', '#F2C9BC', '#FF7A5C', '#C2410C'),
-  combo('teal-mint', 'Deep teal / Mint', '#06201F', '#CBE8DF', '#3FE0C5', '#0F766E'),
-  combo('charcoal-bone-red', 'Charcoal / Bone, red script', '#151515', '#E8E4DC', '#E63946', '#C1121F', 0.1),
-  combo('plum-peach', 'Plum / Peach', '#22102A', '#F3D5C0', '#FFB38A', '#9D3C72'),
-  combo('olive-linen', 'Olive / Linen', '#1B1C10', '#E6E1CB', '#C9D46C', '#5E6B12'),
-  combo('concrete-orange', 'Concrete / Orange', '#1F1F1F', '#CFCFCF', '#FF6B00', '#D45500', 0.1),
-  combo('burgundy-gold', 'Burgundy / Gold', '#2A0A10', '#EAD9AE', '#E8C25A', '#8C1C2C'),
-  combo('denim-powder', 'Denim / Powder, yellow script', '#101C33', '#C9D6EA', '#F4D35E', '#1D4E89'),
-  combo('brick-terracotta', 'Brick / Terracotta', '#3A0F05', '#F0B79A', '#FFD08A', '#8F2D0B'),
-  combo('aubergine-mauve', 'Aubergine / Mauve', '#1F0C20', '#DDC2D6', '#F28AC6', '#7A1F5C'),
-  combo('pine-butter', 'Pine / Butter', '#0C1C16', '#EFE6BD', '#F2D45C', '#1F5E45'),
-  combo('graphite-lime', 'Graphite / Lime', '#0F1A0A', '#D9F99D', '#A3E635', '#3F6212'),
-  combo('black-fuchsia', 'Black / Fuchsia', '#0D0610', '#F9D3EC', '#FF3DB8', '#B0127A'),
-  combo('abyss-aqua', 'Abyss / Aqua', '#031621', '#CDEBF2', '#4CC9F0', '#0A6C8A'),
-  combo('mocha-lavender', 'Mocha / Lavender, gold script', '#241A17', '#E6E0F2', '#F2C14E', '#7A5A12'),
-  combo('black-white-acid', 'Black / White, acid script', '#0A0A0A', '#EDEDED', '#D4FF3A', '#3D7A00', 0.06),
-  combo('night-tangerine', 'Night / Tangerine', '#0F0E1A', '#F6D2A8', '#FF8C32', '#B8520A'),
-  combo('moss-clay', 'Moss / Clay', '#17190F', '#E3C9B5', '#D97B4F', '#5C6B2E'),
-  combo('indigo-cream', 'Indigo / Cream, gold script', '#120E33', '#F1E9CF', '#FFD166', '#3D2C8D'),
-  combo('cherry-snow', 'Cherry / Snow', '#3D0010', '#FFF5F5', '#FFC2CC', '#E0002A', 0.1),
-  combo('cobalt-sun', 'Cobalt / Sun', '#0A1F66', '#FFE9A8', '#FFD23F', '#0A3FD1'),
+  combo('midnight-ice', 'Midnight / Ice blue', '#0A0F1D', '#D2DAE5', '#8EB6F5', '#22489E'),
+  combo('wine-blush', 'Wine / Blush', '#22080E', '#EAD2D2', '#F592A8', '#9C1A3C'),
+  combo('forest-sage', 'Forest / Sage', '#0C1610', '#CBD5C6', '#A9D59A', '#2D5F33'),
+  combo('cocoa-cream', 'Cocoa / Cream, toffee script', '#1B120C', '#E8DECB', '#E3A486', '#80391F'),
+  combo('ink-lilac', 'Ink / Lilac', '#120E21', '#D7D0E8', '#BCA7F5', '#4C34A6'),
+  combo('carbon-lemon', 'Carbon / Butter', '#131312', '#EFE7A9', '#F3DD62', '#5E4E06'),
+  combo('navy-coral', 'Navy / Coral', '#0C1430', '#EED3C8', '#FF9478', '#A63A1B'),
+  combo('teal-mint', 'Deep teal / Mint', '#062120', '#CAE3DA', '#6ADCC4', '#0C625B'),
+  combo('charcoal-bone-red', 'Charcoal / Bone, red script', '#151413', '#E4DFD6', '#EC5560', '#A8141F', 0.1),
+  combo('plum-peach', 'Plum / Peach', '#200E27', '#F0DACA', '#FFBC98', '#87306A'),
+  combo('olive-linen', 'Olive / Linen, plum script', '#191A0F', '#E3DECA', '#D9A0C8', '#6E2A5C'),
+  combo('concrete-orange', 'Concrete / Orange', '#1B1C1E', '#CFD1D4', '#FF8030', '#963700', 0.1),
+  combo('burgundy-gold', 'Burgundy / Gold', '#25090F', '#E8DBB9', '#E7C46E', '#7E1A2A'),
+  combo('denim-powder', 'Denim / Powder, yellow script', '#0F1B31', '#CCD7E7', '#F1D36C', '#1D4880'),
+  combo('brick-terracotta', 'Brick / Terracotta', '#320F09', '#ECC4AD', '#FFD3A0', '#86290D'),
+  combo('aubergine-mauve', 'Aubergine / Mauve', '#1C0B1D', '#DCC8D7', '#F2A2CD', '#6F1F57'),
+  combo('pine-butter', 'Pine / Butter', '#0B1A14', '#ECE4C4', '#EFD26C', '#1D5640'),
+  combo('graphite-lime', 'Graphite / Lime', '#10160C', '#DDF2A6', '#B4EA4E', '#3A5C14'),
+  combo('black-fuchsia', 'Black / Fuchsia', '#0E0711', '#F7DDEC', '#FF4FBF', '#9C1269'),
+  combo('abyss-aqua', 'Abyss / Aqua', '#04151E', '#CFE6EE', '#6CCFEE', '#0A5F7C'),
+  combo('mocha-lavender', 'Mocha / Lavender, gold script', '#221916', '#E2DCEC', '#EEC463', '#6A4D10'),
+  combo('black-white-acid', 'Black / White, acid script', '#0B0B0B', '#E9E9E7', '#D6FB57', '#386C04', 0.06),
+  combo('night-tangerine', 'Night / Tangerine', '#140C18', '#F9D0A6', '#FFA545', '#8F3F00'),
+  combo('moss-clay', 'Moss / Clay, sea-green script', '#16180F', '#E0CDBC', '#8FC9BE', '#245A53'),
+  combo('indigo-cream', 'Indigo / Cream, gold script', '#110D2E', '#EFE8D3', '#FFD574', '#372985'),
+  combo('cherry-snow', 'Cherry / Snow', '#33010E', '#FAF2F2', '#FFB8C4', '#C8072D', 0.1),
+  combo('cobalt-sun', 'Cobalt / Sun', '#0A1C58', '#FFE7A0', '#FFD23F', '#0B3CC4'),
+  combo('mint-raspberry', 'Spruce / Mint cream, raspberry script', '#0F1F1A', '#D8EEDF', '#FF7AA2', '#A81E4E'),
+  combo('sky-rose', 'Harbour / Sky, rose script', '#0A1A2E', '#CFE1F0', '#FF9EB0', '#A3294A'),
+  combo('haze-teal', 'Violet night / Lavender haze, teal script', '#17122A', '#E0D8F0', '#6FE3D2', '#0C6A62'),
+  combo('sand-cobalt', 'Umber / Sand, cobalt script', '#1A150E', '#E2CFAE', '#7FA0FF', '#2238A0'),
+  combo('lagoon-coral', 'Lagoon / Coral', '#05252B', '#D7EAE6', '#FF9784', '#B23B2B'),
 ];
 
 // ---- settings ---------------------------------------------------------------------------------------
