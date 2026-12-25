@@ -1,3 +1,4 @@
+import type { MotionBlurSettings } from '../utils/motionBlur';
 import type { FractalRidgesSettings } from '../utils/fractalRidges';
 import type { OurplaylistSettings } from '../utils/ourplaylistStyle';
 import type { KennSettings } from '../utils/kennStyle';
@@ -558,6 +559,8 @@ export interface LyricStyleConfig {
   deepGlow?: Partial<DeepGlowSettings>;
   /** Raindrops v1 / v2 / v3 over the frame, every style (nested on purpose, see RaindropSettings). */
   raindrops?: Partial<RaindropSettings>;
+  /** Motion blur (every style; frame blending after f0e/blur), nested in ONE field; see motionBlur.ts. Off by default. */
+  motionBlur?: Partial<MotionBlurSettings>;
   /** TikTok watermark (glass circle + note + @username) on the styles in TIKTOK_WM_STYLES (nested, see tiktokWatermark.ts). */
   tiktokWm?: Partial<import('../utils/tiktokWatermark').TikTokWmSettings>;
   /** ilham v1 glow / ilham v2 settings (nested on purpose, see IlhamFxSettings). */
