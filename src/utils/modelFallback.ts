@@ -99,7 +99,7 @@ function errorText(err: unknown): string {
  */
 export function isModelUnavailableError(err: unknown): boolean {
   const msg = errorText(err);
-  if (/API_KEY_INVALID|invalid api key|PERMISSION_DENIED|\b401\b|\b403\b/i.test(msg)) return false;
+  if (/API_KEY_INVALID|invalid api key|PERMISSION_DENIED|PAYMENT_REQUIRED|prepayment credits|credits? (?:are )?(?:depleted|exhausted)|insufficient credits?|\b401\b|\b402\b|\b403\b/i.test(msg)) return false;
   return /\b(404|408|429|500|502|503|504)\b|NOT_FOUND|not found|is not supported|RESOURCE_EXHAUSTED|quota|rate limit|UNAVAILABLE|overloaded|INTERNAL|DEADLINE_EXCEEDED|timed? ?out|timeout|aborted|ECONNRESET|socket hang up|fetch failed|temporar/i.test(
     msg
   );

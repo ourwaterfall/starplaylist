@@ -14,10 +14,10 @@
  * words shown are exactly the published ones and the AI only decides WHEN they are sung.
  * Pure: no DOM, no network (shared by the browser and server.ts).
  */
-import { findSungSection, lyricLines } from './instantSync';
-import { isNonLyricTag, tagWordIndexes } from './lyricTags';
-import { alignTokenSequences } from './lyricReconcile';
-import { dropHallucinatedWords, isHallucinationText } from './whisperHallucination';
+import { findSungSection, lyricLines } from './instantSync.ts';
+import { isNonLyricTag, tagWordIndexes } from './lyricTags.ts';
+import { alignTokenSequences } from './lyricReconcile.ts';
+import { dropHallucinatedWords, isHallucinationText } from './whisperHallucination.ts';
 
 /** Fewer real words than this is never a song's lyrics. */
 export const MIN_REAL_WORDS = 4;

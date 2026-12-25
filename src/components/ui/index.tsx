@@ -6,7 +6,34 @@ export { StarGlyph } from './StarGlyph';
 export { CoverArt } from './CoverArt';
 export { ProgressRing } from './ProgressRing';
 
-const CrystalScene = React.lazy(() => import('./CrystalScene'));
+import { reloadForFreshCode, resolveDefaultModule } from '../../utils/moduleLoad';
+
+const StarGlyphLazyFallback: React.FC = () => <StarGlyphImpl className="crystal-fallback" />;
+
+const CrystalFallbackView: React.FC<CrystalProps> = ({ variant = 'hero', className = '' }) => (
+  <div className={`crystal-scene ${className}`} data-variant={variant} aria-hidden="true">
+    <span className="crystal-halo" />
+    <StarGlyphLazyFallback />
+  </div>
+);
+
+const CrystalScene = React.lazy(() =>
+  resolveDefaultModule<React.ComponentType<CrystalProps>>(
+    () => import('./CrystalScene'),
+    CrystalFallbackView,
+    () => { reloadForFreshCode(); }
+  )
+);
+
+class CrystalErrorBoundary extends React.Component<{ fallback: React.ReactNode; children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
 
 export interface CrystalProps {
   variant?: 'hero' | 'badge';
@@ -19,21 +46,16 @@ export interface CrystalProps {
  * stands in while it loads and wherever WebGL is missing.
  */
 export const Crystal: React.FC<CrystalProps> = ({ variant = 'hero', paused, className = '' }) => {
-  const fallback = (
-    <div className={`crystal-scene ${className}`} data-variant={variant} aria-hidden="true">
-      <span className="crystal-halo" />
-      <StarGlyphLazyFallback />
-    </div>
-  );
+  const fallback = <CrystalFallbackView variant={variant} className={className} />;
   if (typeof window === 'undefined') return fallback;
   return (
-    <React.Suspense fallback={fallback}>
-      <CrystalScene variant={variant} paused={paused} className={className} />
-    </React.Suspense>
+    <CrystalErrorBoundary fallback={fallback}>
+      <React.Suspense fallback={fallback}>
+        <CrystalScene variant={variant} paused={paused} className={className} />
+      </React.Suspense>
+    </CrystalErrorBoundary>
   );
 };
-
-const StarGlyphLazyFallback: React.FC = () => <StarGlyphImpl className="crystal-fallback" />;
 
 export interface BrandMarkProps {
   size?: 'sm' | 'md' | 'lg';

@@ -19,8 +19,9 @@ import { dismissIntroNow, installIntro } from './utils/introController';
 import { installMotionMode } from './utils/motionPref';
 
 window.addEventListener('vite:preloadError', (event) => {
-  event.preventDefault();
-  reloadForFreshCode();
+  if (reloadForFreshCode()) {
+    event.preventDefault();
+  }
 });
 
 // <html data-motion="calm|full">: calm on phones / tablets / embedded previews unless Settings says

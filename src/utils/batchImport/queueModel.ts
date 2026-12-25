@@ -162,17 +162,19 @@ export function backoffDelayMs(attempt: number, s: Pick<BatchSettings, 'baseDela
 /** A failure the provider told us to slow down for. */
 export function isRateLimitError(err: unknown): boolean {
   const msg = errorMessage(err);
+  if (/\b402\b|prepayment credits|credits? (?:are )?(?:depleted|exhausted)|insufficient credits?/i.test(msg)) return false;
   return /\b429\b|rate.?limit|too many requests|quota|resource.?exhausted/i.test(msg);
 }
 
 /**
- * Failures that trying again can't fix (an unsupported or unreadable file). Everything else
- * (network, a busy or failing AI provider, a timeout) is retried automatically.
+ * Failures that trying again can't fix (an unsupported or unreadable file, missing key, depleted
+ * billing credits). Everything else (network, a busy or failing AI provider, a timeout) is retried
+ * automatically.
  */
 export function isPermanentError(err: unknown): boolean {
   if (err && typeof err === 'object' && (err as { permanent?: unknown }).permanent === true) return true;
   const msg = errorMessage(err);
-  return /unsupported (file|format)|cannot be used|not an audio|no audio track|file (is )?too (large|big)|file (was )?not kept|could not read the file|could not be decoded|api key (is )?missing|not set up on this server|key on this server was refused|refused this key|declined to write out/i.test(msg);
+  return /unsupported (file|format)|cannot be used|not an audio|no audio track|file (is )?too (large|big)|file (was )?not kept|could not read the file|could not be decoded|api key (is )?missing|not set up on this server|key on this server was refused|refused this key|declined to write out|prepayment credits|credits? (?:are )?(?:depleted|exhausted)|insufficient credits?|\b402\b/i.test(msg);
 }
 
 export function errorMessage(err: unknown): string {

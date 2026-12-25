@@ -32,7 +32,7 @@
  * Pure: no DOM, no network.
  */
 import type { LyricLine, LyricWord } from '../types/studio';
-import { isNonLyricTag, tagWordIndexes } from './lyricTags';
+import { isNonLyricTag, tagWordIndexes } from './lyricTags.ts';
 
 const OPEN = '[({\uFF08\uFF3B\u3010\uFF5B\u3014\u3008<';
 const CLOSE = '])}\uFF09\uFF3D\u3011\uFF5D\u3015\u3009>';

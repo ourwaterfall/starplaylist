@@ -12,6 +12,7 @@
 export type AiErrorCode =
   | 'no_key'
   | 'bad_key'
+  | 'billing'
   | 'permission'
   | 'rate_limit'
   | 'busy'
@@ -82,6 +83,14 @@ export function humanizeAiError(err: unknown, what = 'The AI'): ReadableAiError 
   if (has(/API_KEY_INVALID|invalid api key|api key not valid|API key expired/i)) {
     return { status: 401, code: 'bad_key', retryable: false, message: 'The Gemini API key on this server was refused (invalid or expired). Check GEMINI_API_KEY in AI Studio > Secrets.' };
   }
+  if (has(/\b402\b|PAYMENT_REQUIRED|prepayment credits|credits? (?:are )?(?:depleted|exhausted)|insufficient credits?/i) || status === 402) {
+    return {
+      status: 402,
+      code: 'billing',
+      retryable: false,
+      message: 'Your Gemini API prepayment credits are depleted. Add billing funds or select a funded API key in AI Studio > Settings > Secrets.',
+    };
+  }
   if (has(/PERMISSION_DENIED|SERVICE_DISABLED|has not been used in project|billing.*(disabled|required)/i) || status === 403) {
     return { status: 403, code: 'permission', retryable: false, message: 'The Gemini API refused this key (permission or billing). Check the key and its project in AI Studio.' };
   }
@@ -125,7 +134,7 @@ export function humanizeAiError(err: unknown, what = 'The AI'): ReadableAiError 
 /** True for a failure that no retry can fix (missing / refused key, content filter, too large). */
 export function isPermanentAiError(err: unknown): boolean {
   const code = humanizeAiError(err).code;
-  return code === 'no_key' || code === 'bad_key' || code === 'permission' || code === 'blocked' || code === 'too_large';
+  return code === 'no_key' || code === 'bad_key' || code === 'billing' || code === 'permission' || code === 'blocked' || code === 'too_large';
 }
 
 /**

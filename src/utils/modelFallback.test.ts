@@ -78,7 +78,12 @@ test('unavailable errors are recognised, auth and input errors are not', () => {
   ]) {
     assert.equal(isModelUnavailableError(new Error(msg)), true, msg);
   }
-  for (const msg of ['400 API_KEY_INVALID', '403 PERMISSION_DENIED', '400 INVALID_ARGUMENT: bad schema']) {
+  for (const msg of [
+    '400 API_KEY_INVALID',
+    '402 {"error":{"code":402,"message":"Your prepayment credits are depleted. Adding funds can also move you to a higher tier with higher rate limits."}}',
+    '403 PERMISSION_DENIED',
+    '400 INVALID_ARGUMENT: bad schema',
+  ]) {
     assert.equal(isModelUnavailableError(new Error(msg)), false, msg);
   }
 });

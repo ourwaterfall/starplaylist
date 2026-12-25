@@ -2649,6 +2649,7 @@ async function geminiIdentifySong(params: {
   artistHint: string;
   fileName: string;
 }): Promise<{ title: string; artist: string; confidence: number; tempo: string; heardLyrics: string } | null> {
+  if (Date.now() < groundedQuotaCooldownUntil) return null;
   try {
     // Fast optional audio hint: stick to primary + lite models (skip slow gemini-3.8-flash here)
     const interaction = await withModelFallback(
@@ -2682,7 +2683,7 @@ async function geminiIdentifySong(params: {
         ),
       'Song identify',
       (msg) => {
-        if (!/\b429\b|RESOURCE_EXHAUSTED|quota|timed? ?out/i.test(msg)) console.warn(msg);
+        if (!/\b(402|429)\b|RESOURCE_EXHAUSTED|prepayment credits|credits? (?:are )?(?:depleted|exhausted)|quota|timed? ?out/i.test(msg)) console.warn(msg);
       }
     );
     const raw = (interaction as { output_text?: string }).output_text;
@@ -2697,7 +2698,9 @@ async function geminiIdentifySong(params: {
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (!/\b429\b|RESOURCE_EXHAUSTED|quota|timed? ?out/i.test(msg)) {
+    if (isGroundedQuotaError(err)) {
+      noteGroundedCooldown(err);
+    } else if (!/timed? ?out/i.test(msg)) {
       console.warn('Song identify (audio) failed:', msg);
     }
     return null;
@@ -2706,6 +2709,7 @@ async function geminiIdentifySong(params: {
 
 /** Verbatim transcript of the sung vocals (the same transcribe model the import stream uses). */
 async function geminiTranscribeVocals(base64Audio: string, mimeType: string, languageHint: string): Promise<string> {
+  if (Date.now() < groundedQuotaCooldownUntil) return '';
   try {
     const out = await runTimed(
       withModelFallback(TRANSCRIBE_MODELS, (model) => audioAi.interactions.create({
@@ -2724,7 +2728,11 @@ async function geminiTranscribeVocals(base64Audio: string, mimeType: string, lan
     );
     return String((out as { output_text?: string } | null)?.output_text || '').trim();
   } catch (err) {
-    console.warn('Agent transcription failed:', err instanceof Error ? err.message : String(err));
+    if (isGroundedQuotaError(err)) {
+      noteGroundedCooldown(err);
+    } else {
+      console.warn('Agent transcription failed:', err instanceof Error ? err.message : String(err));
+    }
     return '';
   }
 }
@@ -2735,12 +2743,32 @@ type GroundedPart = { text: string } | { inlineData: { mimeType: string; data: s
 
 let groundedQuotaCooldownUntil = 0;
 
+function isBillingDepletedError(err: unknown): boolean {
+  if (!err) return false;
+  const status = (err as { status?: number }).status;
+  const msg = err instanceof Error ? err.message : String(err);
+  return status === 402 || /\b402\b|PAYMENT_REQUIRED|prepayment credits|credits? (?:are )?(?:depleted|exhausted)|insufficient credits?/i.test(msg);
+}
+
 function isGroundedQuotaError(err: unknown): boolean {
   if (!err) return false;
   if ((err as { isQuotaCooldown?: boolean }).isQuotaCooldown) return true;
+  if (isBillingDepletedError(err)) return true;
   const status = (err as { status?: number }).status;
   const msg = err instanceof Error ? err.message : String(err);
   return status === 429 || /\b429\b|RESOURCE_EXHAUSTED|quota|rate limit/i.test(msg);
+}
+
+function noteGroundedCooldown(err: unknown): void {
+  const wasCooling = Date.now() < groundedQuotaCooldownUntil;
+  groundedQuotaCooldownUntil = Date.now() + 5 * 60_000;
+  if (!wasCooling) {
+    if (isBillingDepletedError(err)) {
+      console.info('[search] Gemini prepayment credits depleted — pausing optional Gemini lookup for 5m and continuing with Shazam/LRCLIB/local audio.');
+    } else {
+      console.info('[search] Grounded web lookup quota reached — pausing for 5m and continuing with LRCLIB/local audio.');
+    }
+  }
 }
 
 function logGroundedFailure(label: string, err: unknown): void {
@@ -2755,7 +2783,7 @@ function logGroundedFailure(label: string, err: unknown): void {
  */
 async function groundedGenerate(label: string, parts: GroundedPart[], timeoutMs: number) {
   if (Date.now() < groundedQuotaCooldownUntil) {
-    throw Object.assign(new Error('Google Search grounding paused briefly due to rate limit.'), {
+    throw Object.assign(new Error('Google Search grounding paused briefly due to quota or billing limit.'), {
       isQuotaCooldown: true,
       status: 429,
     });
@@ -2775,18 +2803,14 @@ async function groundedGenerate(label: string, parts: GroundedPart[], timeoutMs:
         ),
       label,
       (msg) => {
-        if (!/\b429\b|RESOURCE_EXHAUSTED|quota|rate limit/i.test(msg)) console.warn(msg);
+        if (!/\b(402|429)\b|RESOURCE_EXHAUSTED|prepayment credits|credits? (?:are )?(?:depleted|exhausted)|quota|rate limit/i.test(msg)) console.warn(msg);
       }
     );
     const meta = (resp.candidates?.[0]?.groundingMetadata || null) as Parameters<typeof groundingSourceUrls>[0];
     return { text: String(resp.text || ''), meta };
   } catch (err) {
     if (isGroundedQuotaError(err)) {
-      const wasCooling = Date.now() < groundedQuotaCooldownUntil;
-      groundedQuotaCooldownUntil = Date.now() + 5 * 60_000;
-      if (!wasCooling) {
-        console.info('[search] Grounded web lookup quota reached — pausing for 5m and continuing with LRCLIB/local audio.');
-      }
+      noteGroundedCooldown(err);
     }
     throw err;
   }

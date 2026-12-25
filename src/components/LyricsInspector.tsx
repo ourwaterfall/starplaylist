@@ -95,8 +95,19 @@ import { TypographyEditV3Panel } from './TypographyEditV3Panel';
 import { TypographyEditV4Panel } from './TypographyEditV4Panel';
 import { TypographyEditV5Panel } from './TypographyEditV5Panel';
 import { resetStyleLookPatch } from '../utils/styleEffects';
+import { reloadForFreshCode, resolveDefaultModule } from '../utils/moduleLoad';
 // thunderclouds v1: loaded with the style (its renderer is lazy too)
-const Thunder1Panel = React.lazy(() => import('./Thunder1Panel'));
+const Thunder1ReloadFallback: React.ComponentType<React.ComponentProps<typeof import('./Thunder1Panel').default>> = () => (
+  <div className="p-3 rounded-lg bg-white/[0.04] border border-white/10 text-xs text-white/75 space-y-2">
+    <p>This panel needs the latest app update to load.</p>
+    <button type="button" onClick={() => window.location.reload()} className="ui-btn ui-btn-secondary ui-btn-sm">
+      Reload Studio
+    </button>
+  </div>
+);
+const Thunder1Panel = React.lazy(() =>
+  resolveDefaultModule(() => import('./Thunder1Panel'), Thunder1ReloadFallback, () => { reloadForFreshCode(); })
+);
 import { CommunityPresetsSection } from './CommunityPresetsSection';
 import { InspectorTabBar, normalizeInspectorTab } from './InspectorTabBar';
 import { PanelErrorBoundary } from './PanelErrorBoundary';

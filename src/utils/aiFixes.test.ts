@@ -44,10 +44,17 @@ test('aiErrors: provider failures become short plain messages, never raw JSON', 
   assert.equal(humanizeAiError(Object.assign(new Error('nope'), { status: 403 })).code, 'permission');
 });
 
-test('aiErrors: missing / refused keys and content refusals are permanent; busy and rate limits are not', () => {
+test('aiErrors: missing / refused keys, depleted credits and content refusals are permanent; busy and rate limits are not', () => {
   assert.equal(isPermanentAiError(new Error('GEMINI_API_KEY is not configured on the server.')), true);
   assert.equal(isPermanentAiError(new Error('API_KEY_INVALID')), true);
   assert.equal(isPermanentAiError(new Error('finish_reason: "SAFETY"')), true);
+  const depleted = new Error('402 Your prepayment credits are depleted. Adding funds can also move you to a higher tier with higher rate limits.');
+  const dh = humanizeAiError(depleted);
+  assert.equal(dh.code, 'billing');
+  assert.equal(dh.status, 402);
+  assert.equal(dh.retryable, false);
+  assert.equal(isPermanentAiError(depleted), true);
+  assert.equal(isPermanentError(depleted), true);
   assert.equal(isPermanentAiError(new Error('503 UNAVAILABLE')), false);
   assert.equal(isPermanentAiError(new Error('429 quota')), false);
   assert.equal(isQuietSkipReason('not available'), true);

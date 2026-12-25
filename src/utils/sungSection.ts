@@ -6,7 +6,7 @@
  * the full text). Every step now cuts the official lyrics down to the part the audio actually sings
  * and refuses a result that grew far past what was heard.
  */
-import { findSungSection, lyricLines } from './instantSync';
+import { findSungSection, lyricLines } from './instantSync.ts';
 
 const nWords = (t: string) => String(t || '').split(/\s+/).filter(Boolean).length;
 

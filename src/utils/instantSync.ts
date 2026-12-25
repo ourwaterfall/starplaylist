@@ -8,7 +8,7 @@
  * lines are word-timed against the audio in one request (/api/refine-timing) - no full
  * transcription. Anything that does not check out falls back to the normal path.
  */
-import { wordOverlap } from './lyricCoverage';
+import { wordOverlap } from './lyricCoverage.ts';
 
 const clean = (t: string) =>
   t

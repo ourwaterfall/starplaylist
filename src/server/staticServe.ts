@@ -106,6 +106,98 @@ export function resolveDistFile(distPath: string, reqPath: string): string | nul
 
 const gzipCache = new Map<string, { mtimeMs: number; size: number; body: Buffer; etag: string }>();
 
+interface IndexHtmlEntry {
+  mtimeMs: number;
+  size: number;
+  raw: Buffer;
+  gzip: Buffer;
+  etag: string;
+}
+
+const indexHtmlCache = new Map<string, IndexHtmlEntry>();
+
+function readIndexHtml(indexPath: string): IndexHtmlEntry | null {
+  try {
+    const st = fs.statSync(indexPath);
+    if (!st.isFile()) return null;
+    const cached = indexHtmlCache.get(indexPath);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return cached;
+    }
+    const raw = fs.readFileSync(indexPath);
+    const gzip = zlib.gzipSync(raw, { level: 6 });
+    const etag = `W/"${raw.length.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+    const entry: IndexHtmlEntry = { mtimeMs: st.mtimeMs, size: st.size, raw, gzip, etag };
+    indexHtmlCache.set(indexPath, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+function sendIndexEntry(req: Request, res: Response, entry: IndexHtmlEntry): void {
+  if (res.headersSent || res.writableEnded) return;
+  res.setHeader('Content-Type', GZIP_TYPES['.html']);
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.setHeader('Vary', 'Accept-Encoding');
+  res.setHeader('ETag', entry.etag);
+  if (req.headers['if-none-match'] === entry.etag) {
+    res.status(304).end();
+    return;
+  }
+  const wantsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+  if (wantsGzip) {
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Content-Length', String(entry.gzip.length));
+    res.end(entry.gzip);
+  } else {
+    res.setHeader('Content-Length', String(entry.raw.length));
+    res.end(entry.raw);
+  }
+}
+
+async function sendIndexHtmlResilient(
+  req: Request,
+  res: Response,
+  indexPath: string,
+  waitMs: number,
+  pollMs: number
+): Promise<void> {
+  const immediate = readIndexHtml(indexPath);
+  if (immediate) {
+    sendIndexEntry(req, res, immediate);
+    return;
+  }
+
+  // `vite build` empties `dist/` briefly while rewriting `dist/index.html` and hashed chunks.
+  // Poll briefly so incoming requests receive the freshly built bundle instead of ENOENT 500.
+  const deadline = Date.now() + Math.max(0, waitMs);
+  while (Date.now() < deadline) {
+    if (res.writableEnded || req.destroyed) return;
+    await new Promise((r) => setTimeout(r, Math.max(10, pollMs)));
+    const ready = readIndexHtml(indexPath);
+    if (ready) {
+      sendIndexEntry(req, res, ready);
+      return;
+    }
+  }
+
+  const fallback = indexHtmlCache.get(indexPath);
+  if (fallback) {
+    sendIndexEntry(req, res, fallback);
+    return;
+  }
+
+  if (!res.headersSent && !res.writableEnded) {
+    res
+      .status(503)
+      .setHeader('Cache-Control', 'no-store')
+      .setHeader('Retry-After', '2')
+      .type('text/html; charset=utf-8')
+      .send('<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Updating studio…</title></head><body style="background:#0A0E15;color:#F2F7FC;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0"><p>Updating studio, refreshing automatically…</p></body></html>');
+  }
+}
+
 function sendFileMaybeGzip(req: Request, res: Response, filePath: string, cacheControl: string): void {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = GZIP_TYPES[ext];
@@ -137,7 +229,14 @@ function sendFileMaybeGzip(req: Request, res: Response, filePath: string, cacheC
       /* fall back to sendFile below */
     }
   }
-  res.sendFile(filePath);
+  res.sendFile(filePath, (err) => {
+    if (!err) return;
+    if (!res.headersSent) {
+      res.status(404).setHeader('Cache-Control', 'no-store').type('text/plain').send('Asset not found.');
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  });
 }
 
 /** True when a request path targets a static asset or dev-source directory that must 404 instead of falling back to index.html. */
@@ -145,13 +244,26 @@ export function isStaticAssetPath(reqPath: string): boolean {
   return /^\/(?:assets|fonts|style-thumbs|src)\//.test(reqPath);
 }
 
+export interface StaticDistOptions {
+  /** Maximum time to wait for `dist/index.html` if a rebuild temporarily cleared `dist/`. */
+  indexWaitMs?: number;
+  /** Polling interval while waiting for `dist/index.html`. */
+  indexPollMs?: number;
+}
+
 /**
  * Serves a built `dist/` bundle with gzip compression on JS/CSS/HTML/SVG/JSON and long-lived
  * cache headers on hashed `/assets/*` and `/fonts/*` so mobile reloads stay tiny and avoid
  * tripping reverse-proxy request rate limits.
  */
-export function mountGzipStaticDist(app: Express | Router, distPath: string): void {
+export function mountGzipStaticDist(app: Express | Router, distPath: string, options: StaticDistOptions = {}): void {
   const router = express.Router();
+  const indexPath = path.join(distPath, 'index.html');
+  const indexWaitMs = options.indexWaitMs ?? 4500;
+  const indexPollMs = options.indexPollMs ?? 100;
+
+  // Pre-warm the in-memory index.html copy so a concurrent rebuild never causes an ENOENT crash.
+  readIndexHtml(indexPath);
 
   router.get('/assets/*', (req, res, next) => {
     const filePath = resolveDistFile(distPath, req.path);
@@ -189,7 +301,7 @@ export function mountGzipStaticDist(app: Express | Router, distPath: string): vo
       res.status(404).setHeader('Cache-Control', 'no-store').type('text/plain').send('Asset not found.');
       return;
     }
-    sendFileMaybeGzip(req, res, path.join(distPath, 'index.html'), 'no-cache, must-revalidate');
+    void sendIndexHtmlResilient(req, res, indexPath, indexWaitMs, indexPollMs);
   });
 
   (app as Router).use(router);

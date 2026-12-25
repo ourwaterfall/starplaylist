@@ -58,7 +58,13 @@ export function cachedImport<T>(load: () => Promise<T>, tries = 3, waitMs = 600)
         let last: unknown;
         for (let i = 0; i < tries; i++) {
           try {
-            return await load();
+            const mod = await load();
+            // Vite's __vitePreload resolves to `undefined` when a `vite:preloadError` listener
+            // calls `event.preventDefault()`; treat that as a retriable module-load failure.
+            if (mod === undefined) {
+              throw new TypeError('Failed to fetch dynamically imported module');
+            }
+            return mod;
           } catch (e) {
             last = e;
             if (!isModuleLoadError(e)) break;
@@ -73,6 +79,34 @@ export function cachedImport<T>(load: () => Promise<T>, tries = 3, waitMs = 600)
     }
     return p;
   };
+}
+
+/**
+ * Safely resolves a dynamic `import()` for `React.lazy`.
+ *
+ * When a browser tab holds an older bundle after a rebuild, Vite's `__vitePreload` fires
+ * `vite:preloadError` and resolves to `undefined` if `event.preventDefault()` is called — or
+ * rejects with a chunk-fetch error otherwise. Returning `{ default: fallback }` prevents
+ * `TypeError: Cannot read properties of undefined (reading 'default')` from crashing the UI.
+ */
+export async function resolveDefaultModule<T>(
+  load: () => Promise<{ default?: T } | undefined>,
+  fallback: T,
+  onStaleChunk?: () => void
+): Promise<{ default: T }> {
+  try {
+    const mod = await load();
+    if (mod && typeof mod === 'object' && mod.default !== undefined && mod.default !== null) {
+      return { default: mod.default };
+    }
+    onStaleChunk?.();
+    return { default: fallback };
+  } catch (err) {
+    if (isModuleLoadError(err)) {
+      onStaleChunk?.();
+    }
+    return { default: fallback };
+  }
 }
 
 /** mediabunny (video encode/decode), shared by export, background clips and audio import. */
