@@ -13,6 +13,7 @@ import { DEEP_GLOW_MAX_EXPOSURE, DEEP_GLOW_MAX_RADIUS, DEEP_GLOW_MAX_SMOOTH, DEE
 import { RIDGE_WIDTH_MAX, RIDGE_WIDTH_MIN } from './fractalRidges';
 import { FX_FADE_OUT_MAX } from './ilhamFx';
 import { SYMBOL_OPTIONS } from '../data/presets';
+import { TYPOGRAPHY_MODULES } from './typography/typographyStyle';
 import { RAINDROP_SLIDERS, RAINDROP_V2_SLIDERS, RAINDROP_V3_SLIDERS, RAINDROP_VERSIONS, RAINDROP_WATER_SLIDERS, type RaindropSlider } from './raindrops';
 
 type Style = LyricStyleConfig;
@@ -728,6 +729,8 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'sir-erok-v1': SIREROK1,
   'rain-lyrics-v1': RAINLYRICS1,
   'ilham-v5': ILHAM5,
+  // typography v1-v5: each module declares its own (src/utils/typography/typographyVN.ts)
+  ...Object.fromEntries(TYPOGRAPHY_MODULES.map((m) => [m.id, m.effectSettings])),
   'ourplaylist-v1': OURPLAYLIST,
   'ourplaylist-v2': OURPLAYLIST2,
   'kenn-v1': KENN,

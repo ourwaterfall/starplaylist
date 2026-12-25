@@ -162,3 +162,24 @@ replace a font a video style asks for.
   reserved), re-wrapped from the supplied OTF as WOFF2 (no glyph changes). Added at the owner's
   request for the (since removed) ilham v4 flower edit; ilham v2's Mickten option uses it. Commercial font:
   keep it only if your licence covers web embedding.
+
+## Old Standard TT (typography v2)
+
+- Files: `OldStandard-Regular.woff2`, `OldStandard-Italic.woff2`, `OldStandard-Bold.woff2` — the
+  upstream `OldStandard-Regular.ttf`, `OldStandard-Italic.ttf`, `OldStandard-Bold.ttf` from
+  google/fonts, only re-wrapped as WOFF2 (fontTools, no glyph or name changes). Loaded as the
+  `Typo Old Standard` @font-face (400, 400 italic, 700).
+- Licence: SIL Open Font License 1.1 (see `OldStandard-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/oldstandardtt
+
+## Roboto Bold / Black (typography v1)
+
+- Files: `Roboto-Bold.woff2`, `Roboto-Black.woff2` — static instances (wght 700 / 900, wdth 100) of
+  the upstream variable font `Roboto[wdth,wght].ttf` from google/fonts, made with fontTools
+  `varLib.instancer`, subset to Latin (Basic Latin, Latin-1, Latin Extended-A, curly quotes and
+  dashes) and wrapped as WOFF2. Loaded as the `Typo Roboto` @font-face (700, 900).
+- Licence: SIL Open Font License 1.1 (see `Roboto-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/roboto
+
+The other typography v1-v5 faces are already bundled: Archivo Black (`OPB Archivo Black`, a v1 alternative),
+Oswald Bold (`OPB Oswald`, v3), Bebas Neue (`OPB Bebas Neue`, v4), Playfair Display (v5).

@@ -61,6 +61,8 @@ import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { renderIlhamV5Frame } from './ilhamV5Renderer';
 import { ilhamV5Settings } from './ilhamV5Style';
+import { renderTypographyFrame } from './typography/typographyRenderer';
+import { isTypographyStyle } from './typography/typographyStyle';
 import { renderThunder1Lazy } from './thunder1Lazy';
 import { sharedWatermarkText } from './watermarkCreator';
 import { prepareMotionBlurReference, renderMotionBlurGpu } from './motionBlurGl';
@@ -770,6 +772,27 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         warpParams,
         { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
       );
+    });
+    ctx.restore();
+    return;
+  }
+
+  if (isTypographyStyle(style.animationStyle)) {
+    // typography v1-v5: self-contained 3D kinetic type, each style in its own module
+    // (src/utils/typography/typographyVN.ts, dispatched by typographyRenderer.ts); a pure function of the clock.
+    drawWithDeepGlow((target) => {
+      renderTypographyFrame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+        backdropVideo: opts.backdropVideo ?? null,
+        backdropImage: opts.backdropImage ?? null,
+      });
     });
     ctx.restore();
     return;

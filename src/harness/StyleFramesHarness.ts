@@ -10,7 +10,8 @@
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { presetDefaults } from '../utils/styleSettings';
 import { lyricSet } from '../../scripts/style-frames/lyrics';
-import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
+import type { LyricAnimationStyle, LyricLine, LyricStyleConfig } from '../types/studio';
+import { typoRenderOptions, typoRenderStats } from '../utils/typography/shared';
 
 interface FrameRequest {
   style: LyricAnimationStyle;
@@ -20,6 +21,10 @@ interface FrameRequest {
   /** 'preview' draws like PreviewCanvas, 'export' like videoExport (export quality). */
   mode?: 'preview' | 'export';
   lyrics?: string;
+  /** Inline lyrics (wins over `lyrics`), e.g. a typography reference transcript (scripts/typography/lyrics/*.json). */
+  lines?: LyricLine[];
+  /** typography v1-v5 scene backend: 'webgl' (default when available) or 'canvas2d' (forced fallback). */
+  backend?: 'webgl' | 'canvas2d';
   patch?: Partial<LyricStyleConfig>;
   duration?: number;
   /** Pass the live preview's "falling behind" flag (fast warp sampling) like PreviewCanvas does when slow. */
@@ -55,7 +60,8 @@ async function render(req: FrameRequest): Promise<string> {
   canvas.width = req.w;
   canvas.height = req.h;
   const ctx = canvas.getContext('2d', { alpha: false })!;
-  const lyrics = lyricSet(req.lyrics);
+  const lyrics = req.lines ?? lyricSet(req.lyrics);
+  typoRenderOptions.forceCanvas2D = req.backend === 'canvas2d';
   const img = await bgImage(req.bg);
   const frame = (t: number) =>
     renderLyricFrame({
@@ -85,7 +91,8 @@ async function bench(req: FrameRequest, n = 60): Promise<{ median: number; p90: 
   canvas.width = req.w;
   canvas.height = req.h;
   const ctx = canvas.getContext('2d', { alpha: false })!;
-  const lyrics = lyricSet(req.lyrics);
+  const lyrics = req.lines ?? lyricSet(req.lyrics);
+  typoRenderOptions.forceCanvas2D = req.backend === 'canvas2d';
   const img = await bgImage(req.bg);
   const ms: number[] = [];
   for (let i = 0; i < n; i++) {
@@ -197,7 +204,7 @@ async function mbStats() {
 
 declare global {
   interface Window {
-    styleFrames: { render: typeof render; bench: typeof bench; rainCheck: typeof rainCheck; loadAllFonts: typeof loadAllFonts; fonts: () => string[]; mbStats: typeof mbStats };
+    styleFrames: { render: typeof render; bench: typeof bench; rainCheck: typeof rainCheck; loadAllFonts: typeof loadAllFonts; fonts: () => string[]; mbStats: typeof mbStats; typoStats: () => typeof typoRenderStats };
   }
 }
 window.styleFrames = {
@@ -206,6 +213,7 @@ window.styleFrames = {
   rainCheck,
   loadAllFonts,
   mbStats,
+  typoStats: () => ({ ...typoRenderStats }),
   fonts: () => Array.from(document.fonts).map((f) => `${f.family} ${f.weight} ${f.style} ${f.status}`),
 };
 document.title = 'style-frames ready';

@@ -8,6 +8,8 @@ import { rincvzV1FontLoads } from '../utils/rincvzV1Style';
 import { sirErokV1FontLoads } from '../utils/sirErokV1Style';
 import { rainLyricsV1FontLoads } from '../utils/rainLyricsV1Style';
 import { ilhamV5FontLoads } from '../utils/ilhamV5Style';
+import { typographyFontLoads } from '../utils/typography/typographyStyle';
+import { isTypographyStyle } from '../utils/typography/typographyStyle';
 import type { LyricProject } from '../types/studio';
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { computeAdaptivePreviewBudget } from '../utils/playbackClock';
@@ -166,7 +168,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
 
   // ourplaylist v1 / v2: load the chosen big-word face (and the line faces) up front, repaint when in
   // (vibey v1: its big / script / line / stack / fade faces the same way)
-  const ourFontKey = [...ourplaylistFontLoads(project.style), ...vibeyV1FontLoads(project.style), ...rincvzV1FontLoads(project.style), ...sirErokV1FontLoads(project.style), ...rainLyricsV1FontLoads(project.style), ...ilhamV5FontLoads(project.style)].join('|');
+  const ourFontKey = [...ourplaylistFontLoads(project.style), ...vibeyV1FontLoads(project.style), ...rincvzV1FontLoads(project.style), ...sirErokV1FontLoads(project.style), ...rainLyricsV1FontLoads(project.style), ...ilhamV5FontLoads(project.style), ...typographyFontLoads(project.style)].join('|');
   useEffect(() => {
     if (!ourFontKey || typeof document === 'undefined' || !document.fonts?.load) return;
     let active = true;
@@ -214,7 +216,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
         const budget = computeAdaptivePreviewBudget(
           lastFrameCostMsRef.current,
           previewScaleRef.current,
-          warpActive || deepGlowActive || rainActive || p.style.animationStyle === 'ilham-v1-glow' || p.style.animationStyle === 'ilham-v2' || p.style.animationStyle === 'ilham-v5' || p.style.animationStyle === 'riri-v2' ||
+          warpActive || deepGlowActive || rainActive || p.style.animationStyle === 'ilham-v1-glow' || p.style.animationStyle === 'ilham-v2' || p.style.animationStyle === 'ilham-v5' || isTypographyStyle(p.style.animationStyle) || p.style.animationStyle === 'riri-v2' ||
             // layered styles (offscreen text layer, smear / echo blur passes)
             p.style.animationStyle === 'kenn-v1' || p.style.animationStyle === 'natlusmd-v1' || p.style.animationStyle === 'evxlyrics-v1'
         );

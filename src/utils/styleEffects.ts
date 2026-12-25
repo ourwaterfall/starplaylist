@@ -34,6 +34,7 @@ import { normalizeDeepGlow } from './deepGlow';
 import { wordFinisherSettings } from './wordFinisher';
 import { raindropSettings } from './raindrops';
 import { ilhamV5Settings } from './ilhamV5Style';
+import { TYPOGRAPHY_MODULES } from './typography/typographyStyle';
 import { tiktokWmSettings } from './tiktokWatermark';
 
 type Style = LyricStyleConfig;
@@ -53,6 +54,8 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   sirErokV1: (s) => sirErokV1Settings(s) as unknown as Obj,
   rainLyricsV1: (s) => rainLyricsV1Settings(s) as unknown as Obj,
   ilhamV5: (s) => ilhamV5Settings(s) as unknown as Obj,
+  // typography v1-v5: each module normalises its own field
+  ...Object.fromEntries(TYPOGRAPHY_MODULES.map((m) => [m.field, (s: Style) => m.settings(s) as unknown as Obj])),
   ourplaylist2: (s) => ourplaylist2Settings(s) as unknown as Obj,
   ourplaylist: (s) => ourplaylistSettings(s) as unknown as Obj,
   riri: (s) => ririSettings(s) as unknown as Obj,
@@ -314,6 +317,8 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('vignette', 'Vignette', 'Darker corners over the video.', 'ilhamV5.vignette', 35),
     toggle('watermark', 'Watermark', 'Your handle, small, at the bottom centre.', 'ilhamV5.wmShow'),
   ],
+  // typography v1-v5: each module declares its own switches
+  ...Object.fromEntries(TYPOGRAPHY_MODULES.map((m) => [m.id, [...m.effects, DEEP_GLOW]])),
   'sir-erok-v1': [
     toggle('zoom', 'Letter spacing opens', 'Letters spread apart while a word holds; their height stays.', 'sirErokV1.zoomOn'),
     toggle('bgText', 'Giant faint line behind', 'The line again about twice as big and see-through behind it.', 'sirErokV1.bgTextOn'),
@@ -536,6 +541,7 @@ const KEEP_NESTED: Record<string, string[]> = {
   sirErokV1: ['wmText', 'seed'],
   rainLyricsV1: ['wmText', 'seed'],
   ilhamV5: ['wmText', 'seed'],
+  ...Object.fromEntries(TYPOGRAPHY_MODULES.map((m) => [m.field, ['seed']])),
   ourplaylist2: ['wmText'],
   ourplaylist: ['clips', 'cutPoints'],
   riri: ['cdImageId'],

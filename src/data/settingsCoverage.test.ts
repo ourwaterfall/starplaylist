@@ -29,6 +29,11 @@ import { WORD_FINISHER_DEFAULTS } from '../utils/wordFinisher';
 import { RAINDROP_DEFAULTS } from '../utils/raindrops';
 import { TIKTOK_WM_DEFAULTS } from '../utils/tiktokWatermark';
 import { ILHAM_V5_DEFAULTS } from '../utils/ilhamV5Style';
+import { TYPOGRAPHY_V1_DEFAULTS } from '../utils/typography/typographyV1';
+import { TYPOGRAPHY_V2_DEFAULTS } from '../utils/typography/typographyV2';
+import { TYPOGRAPHY_V3_DEFAULTS } from '../utils/typography/typographyV3';
+import { TYPOGRAPHY_V4_DEFAULTS } from '../utils/typography/typographyV4';
+import { TYPOGRAPHY_V5_DEFAULTS } from '../utils/typography/typographyV5';
 import { MOTION_BLUR_DEFAULTS } from '../utils/motionBlur';
 
 const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
@@ -51,6 +56,11 @@ const DEFAULTS: Record<string, object> = {
   sirErokV1: SIR_EROK_V1_DEFAULTS,
   rainLyricsV1: RAIN_LYRICS_V1_DEFAULTS,
   ilhamV5: ILHAM_V5_DEFAULTS,
+  typographyV1: TYPOGRAPHY_V1_DEFAULTS,
+  typographyV2: TYPOGRAPHY_V2_DEFAULTS,
+  typographyV3: TYPOGRAPHY_V3_DEFAULTS,
+  typographyV4: TYPOGRAPHY_V4_DEFAULTS,
+  typographyV5: TYPOGRAPHY_V5_DEFAULTS,
   riri: RIRI_DEFAULTS,
   thunder1: THUNDER1_DEFAULTS,
   thunder2: THUNDER2_DEFAULTS,
@@ -130,6 +140,11 @@ const INTERFACES: Record<string, [string, string]> = {
   sirErokV1: ['src/utils/sirErokV1Style.ts', 'SirErokV1Settings'],
   rainLyricsV1: ['src/utils/rainLyricsV1Style.ts', 'RainLyricsV1Settings'],
   ilhamV5: ['src/utils/ilhamV5Style.ts', 'IlhamV5Settings'],
+  typographyV1: ['src/utils/typography/typographyV1.ts', 'TypographyV1Settings'],
+  typographyV2: ['src/utils/typography/typographyV2.ts', 'TypographyV2Settings'],
+  typographyV3: ['src/utils/typography/typographyV3.ts', 'TypographyV3Settings'],
+  typographyV4: ['src/utils/typography/typographyV4.ts', 'TypographyV4Settings'],
+  typographyV5: ['src/utils/typography/typographyV5.ts', 'TypographyV5Settings'],
   riri: ['src/types/studio.ts', 'RiriSettings'],
   thunder1: ['src/utils/thunder1Style.ts', 'Thunder1Settings'],
   thunder2: ['src/utils/thunder2Style.ts', 'Thunder2Settings'],

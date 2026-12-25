@@ -1,0 +1,76 @@
+{
+  "_note": "PLACEHOLDER lyrics spread over the reference length. Replace with the reference clip's real words and word start times (seconds) - owned by the typography v4 builder.",
+  "reference": "1000033638-a08632c6f31f.mp4",
+  "width": 1024,
+  "height": 576,
+  "fps": 24,
+  "duration": 13.4,
+  "lines": [
+    {
+      "text": "you were never mine to keep",
+      "starts": [
+        0.5,
+        0.778,
+        1.056,
+        1.333,
+        1.611,
+        1.889
+      ],
+      "end": 2.367
+    },
+    {
+      "text": "but i held you like the sky",
+      "starts": [
+        2.567,
+        2.805,
+        3.043,
+        3.281,
+        3.519,
+        3.757,
+        3.995
+      ],
+      "end": 4.433
+    },
+    {
+      "text": "every word i never said",
+      "starts": [
+        4.633,
+        4.967,
+        5.3,
+        5.633,
+        5.967
+      ],
+      "end": 6.5
+    },
+    {
+      "text": "falling through the dark",
+      "starts": [
+        6.7,
+        7.117,
+        7.533,
+        7.95
+      ],
+      "end": 8.567
+    },
+    {
+      "text": "so never ever leave",
+      "starts": [
+        8.767,
+        9.183,
+        9.6,
+        10.017
+      ],
+      "end": 10.633
+    },
+    {
+      "text": "stay with me tonight",
+      "starts": [
+        10.833,
+        11.25,
+        11.667,
+        12.083
+      ],
+      "end": 12.7
+    }
+  ]
+}

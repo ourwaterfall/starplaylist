@@ -15,6 +15,11 @@ import type { RincvzV1Settings } from '../utils/rincvzV1Style';
 import type { SirErokV1Settings } from '../utils/sirErokV1Style';
 import type { RainLyricsV1Settings } from '../utils/rainLyricsV1Style';
 import type { IlhamV5Settings } from '../utils/ilhamV5Style';
+import type { TypographyV1Settings } from '../utils/typography/typographyV1';
+import type { TypographyV2Settings } from '../utils/typography/typographyV2';
+import type { TypographyV3Settings } from '../utils/typography/typographyV3';
+import type { TypographyV4Settings } from '../utils/typography/typographyV4';
+import type { TypographyV5Settings } from '../utils/typography/typographyV5';
 export type { AccentThemeId as ThemeId } from '../theme/accentThemes';
 import type { AccentThemeId as ThemeId, ThemeGroup } from '../theme/accentThemes';
 
@@ -62,6 +67,12 @@ export type LyricAnimationStyle =
   /** removed style: old projects draw as ilham v1 glow */
   | 'ilham-v2'
   | 'ilham-v5'
+  /** typography v1-v5: 3D kinetic type, one module each (src/utils/typography/typographyVN.ts) */
+  | 'typography-v1'
+  | 'typography-v2'
+  | 'typography-v3'
+  | 'typography-v4'
+  | 'typography-v5'
   | 'riri-v1'
   | 'riri-v2'
   | 'riri-v3'
@@ -559,6 +570,16 @@ export interface LyricStyleConfig {
   rainLyricsV1?: Partial<RainLyricsV1Settings>;
   /** ilham v5 settings (nested in ONE field for the Firestore 80-key cap; see ilhamV5Style.ts). */
   ilhamV5?: Partial<IlhamV5Settings>;
+  /** typography v1 settings (nested in ONE field; see src/utils/typography/typographyV1.ts). */
+  typographyV1?: Partial<TypographyV1Settings>;
+  /** typography v2 settings (nested in ONE field; see src/utils/typography/typographyV2.ts). */
+  typographyV2?: Partial<TypographyV2Settings>;
+  /** typography v3 settings (nested in ONE field; see src/utils/typography/typographyV3.ts). */
+  typographyV3?: Partial<TypographyV3Settings>;
+  /** typography v4 settings (nested in ONE field; see src/utils/typography/typographyV4.ts). */
+  typographyV4?: Partial<TypographyV4Settings>;
+  /** typography v5 settings (nested in ONE field; see src/utils/typography/typographyV5.ts). */
+  typographyV5?: Partial<TypographyV5Settings>;
   /** Word finisher (nested in one field, see WordFinisherSettings). Missing = off. */
   finisher?: Partial<WordFinisherSettings>;
   /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */

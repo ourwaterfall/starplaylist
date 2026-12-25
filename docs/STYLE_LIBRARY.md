@@ -19,6 +19,9 @@ never runs a renderer. "Full example" plays one style with the real renderer; th
    (needs `playwright`). It draws the card's example frame with the real renderer and fonts and
    writes `public/style-thumbs/<style id>.webp`. Commit it.
 
+The typography family (v1-v5, 3D kinetic type) has its own module contract and frame-render script:
+see `docs/TYPOGRAPHY.md`.
+
 `src/data/styleLibrary.test.ts` fails until the entry exists and `src/data/styleThumbs.test.ts`
 fails until the thumbnail exists. A card whose thumbnail is missing shows the style's swatch colours.
 After regenerating every thumbnail, bump `STYLE_THUMB_VERSION` in `src/data/styleThumbs.ts`.

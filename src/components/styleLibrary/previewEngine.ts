@@ -23,6 +23,7 @@ import { RINCVZ_V1_FONT_LOADS } from '../../utils/rincvzV1Style';
 import { SIR_EROK_V1_FONT_LOADS } from '../../utils/sirErokV1Style';
 import { RAIN_LYRICS_V1_FONT_LOADS } from '../../utils/rainLyricsV1Style';
 import { ILHAM_V5_FONT_LOADS } from '../../utils/ilhamV5Style';
+import { TYPOGRAPHY_FONT_LOADS } from '../../utils/typography/typographyStyle';
 
 // ---------------------------------------------------------------------------------------------
 // Shared example media (lazy, loaded once): fonts + bundled backdrop photos
@@ -80,6 +81,8 @@ const FONT_LOADS = [
   ...RAIN_LYRICS_V1_FONT_LOADS,
   // ilham v5 (Arial Narrow / Liberation Sans Narrow lyrics, Arial handle)
   ...ILHAM_V5_FONT_LOADS,
+  // typography v1-v5 (Archivo Black, Old Standard, Oswald, Bebas Neue, Playfair Display)
+  ...TYPOGRAPHY_FONT_LOADS,
 ];
 
 export function loadLibraryMedia(): Promise<LibraryMedia> {

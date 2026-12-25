@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'rincvz' | 'sirerok' | 'rainlyrics' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
+export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'rincvz' | 'sirerok' | 'rainlyrics' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri' | 'typography';
 
 /**
  * WATERMARK CREATORS: the handle each family's styles draw when the watermark text box is left
@@ -36,6 +36,7 @@ export const FAMILY_CREATORS: Record<StyleFamilyId, string> = {
   ourplaylist: '@ourplaylist',
   ilham: '@ilham',
   riri: '@riri',
+  typography: '@typography',
 };
 
 export interface StyleLibraryEntry {
@@ -320,6 +321,50 @@ export const STYLE_FAMILIES: StyleFamily[] = [
       },
     ],
   },
+  {
+    id: 'typography',
+    name: 'typography',
+    creator: FAMILY_CREATORS.typography,
+    tagline: '3D kinetic type: words and letters flying on planes in depth, extrusion, glow and camera moves',
+    exampleId: 'stars',
+    styles: [
+      {
+        id: 'typography-v1',
+        version: 'v1',
+        description:
+          'White page, black heavy grotesk caps popping in word by word with punch scale; thick black bars slash in and draw across, words stack in rows, stand vertical, slide and push off the frame, with quick grey flash frames. 1:1.',
+        tags: ['grotesk', 'black and white', 'bars', 'kinetic', 'word by word', 'square'],
+      },
+      {
+        id: 'typography-v2',
+        version: 'v2',
+        description:
+          'Black space with white bokeh and drifting particles: glowing white serif words fly in 3D inside spinning outlined stars, mixed sizes and italics on one line, one coloured word, letters scattering and assembling as the camera dollies through.',
+        tags: ['serif', '3d', 'glow', 'stars', 'bokeh', 'particles'],
+      },
+      {
+        id: 'typography-v3',
+        version: 'v3',
+        description:
+          'Black with white tall condensed caps: letters fly in from scattered positions and assemble into words, words tumble on a 3D plane, the camera flies through giant letters, with a mirrored reflection and grey letters fading into depth.',
+        tags: ['condensed', '3d', 'letters', 'fly through', 'reflection', 'black'],
+      },
+      {
+        id: 'typography-v4',
+        version: 'v4',
+        description:
+          'Black with white and grey Bebas Neue words on tilted 3D planes at different depths, the camera swinging between them; a giant O zooms in with the next word inside it and old words recede into the dark.',
+        tags: ['bebas neue', '3d', 'planes', 'depth', 'camera', 'black'],
+      },
+      {
+        id: 'typography-v5',
+        version: 'v5',
+        description:
+          'Dark radial glow with white serif caps in real 3D extrusion turning in space, letters arriving staggered, glowing outlined stars and triangles, hearts, snowflakes and bokeh, a light-streak flash and a cyan accent word.',
+        tags: ['serif', '3d', 'extruded', 'glow', 'stars', 'bokeh'],
+      },
+    ],
+  },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -391,7 +436,7 @@ export function matchesLibraryQuery(item: StyleLibraryItem, query: string): bool
 // ---------------------------------------------------------------------------------------------
 // Example lyrics (original lines written for the library, not from any song)
 
-export type StyleExampleId = 'neon' | 'poster' | 'drift' | 'flash' | 'night' | 'disc' | 'vibe' | 'ghost';
+export type StyleExampleId = 'neon' | 'poster' | 'drift' | 'flash' | 'night' | 'disc' | 'vibe' | 'ghost' | 'stars';
 
 export interface StyleExample {
   title: string;
@@ -497,6 +542,18 @@ export const STYLE_EXAMPLES: Record<StyleExampleId, StyleExample> = {
       'sounds like you somehow~',
       'round and round the silver ring',
       'never let it end~',
+    ],
+  },
+  stars: {
+    title: 'Paper Stars',
+    artist: 'Example',
+    lines: [
+      'you were never mine to keep',
+      'but i held you like the SKY~',
+      'every word i never said',
+      'falling through the dark',
+      'so never ever LEAVE~',
+      'stay with me tonight',
     ],
   },
 };

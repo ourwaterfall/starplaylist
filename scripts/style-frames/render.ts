@@ -49,6 +49,12 @@ GlobalFonts.registerFromPath(F + 'LiberationSans-Bold.woff2', 'VibeyV1 Italic');
 GlobalFonts.registerFromPath(F + 'Mickten.woff2', 'Mickten');
 // primo v1 handle
 GlobalFonts.registerFromPath(F + 'CedarvilleCursive-Regular.ttf', 'Primo Hand');
+// typography v1 (Roboto) / v2 (Old Standard); v3 / v4 / v5 use the OPB faces and Playfair Display above
+GlobalFonts.registerFromPath(F + 'OldStandard-Regular.woff2', 'Typo Old Standard');
+GlobalFonts.registerFromPath(F + 'OldStandard-Italic.woff2', 'Typo Old Standard');
+GlobalFonts.registerFromPath(F + 'OldStandard-Bold.woff2', 'Typo Old Standard');
+GlobalFonts.registerFromPath(F + 'Roboto-Bold.woff2', 'Typo Roboto');
+GlobalFonts.registerFromPath(F + 'Roboto-Black.woff2', 'Typo Roboto');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
 for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {
   const [path, family] = pair.split('=');

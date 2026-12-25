@@ -1530,6 +1530,51 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
   font-display: swap;
 }
 
+@font-face {
+  /* typography v2 serif (SIL OFL; see public/fonts/README-fonts.md) */
+  font-family: 'Typo Old Standard';
+  src: url('/fonts/OldStandard-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* typography v2 serif (SIL OFL; see public/fonts/README-fonts.md) */
+  font-family: 'Typo Old Standard';
+  src: url('/fonts/OldStandard-Italic.woff2') format('woff2');
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  /* typography v2 serif (SIL OFL; see public/fonts/README-fonts.md) */
+  font-family: 'Typo Old Standard';
+  src: url('/fonts/OldStandard-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* typography v1 grotesk (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
+  font-family: 'Typo Roboto';
+  src: url('/fonts/Roboto-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* typography v1 grotesk (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
+  font-family: 'Typo Roboto';
+  src: url('/fonts/Roboto-Black.woff2') format('woff2');
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Bodoni Moda (SIL OFL), pinned at its 11 pt optical size (thicker hairlines, like Vogue's), weights
    400-900: the free stand-in for Vogue in sir.erok v1. See public/fonts/README-fonts.md. */
 @font-face {
