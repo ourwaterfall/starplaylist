@@ -78,6 +78,7 @@ precision highp float;
 precision highp int;
 #define MAXD ${OP2_GL_MAX_DRIPS}
 uniform sampler2D u_tex;   // the text layer, premultiplied, uploaded flipped (v = 0 is the bottom row)
+uniform sampler2D u_fld;   // its coverage, softened (Gaussian): a smooth distance-like field for the edges
 uniform vec2 u_size;       // frame size, px
 uniform int u_n;
 uniform vec4 u_S[MAXD];    // cx, bottom, funnel half-width, cap
@@ -92,6 +93,10 @@ vec2 frag() { return vec2(gl_FragCoord.x, u_size.y - gl_FragCoord.y); } // frame
 vec4 texAt(vec2 p) {
   if (p.x < 0.0 || p.y < 0.0 || p.x > u_size.x || p.y > u_size.y) return vec4(0.0);
   return texture(u_tex, vec2(p.x / u_size.x, 1.0 - p.y / u_size.y));
+}
+float fldAt(vec2 p) {
+  if (p.x < 0.0 || p.y < 0.0 || p.x > u_size.x || p.y > u_size.y) return 0.0;
+  return texture(u_fld, vec2(p.x / u_size.x, 1.0 - p.y / u_size.y)).r;
 }
 float sstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 
@@ -110,10 +115,17 @@ float wS(float s, float hol) {
   return hol > 0.5 ? sstep(0.2, 0.84, s) : sstep(0.55, 0.96, s);
 }
 
+// set by growMap: signed distance (px, + inside) to the drip's own side below the letter, so its
+// silhouette is a smooth curve anti-aliased in screen space (not the texel grid of the funnel's edge)
+float g_side;
+
 // The warp of one drip in its "grow" form: output point o (relative to cx / bottom, px) -> source
 // point (relative). D tip depth, pinch 0-1 at depth P (all px).
 vec2 growMap(vec2 o, float hw, float gl, float gr, float bodyHalf, float hol, float cap, float D, float pinch, float P, float band) {
+  g_side = 1.0e4;
   if (D < 0.02) return o;
+  // a foot (bar of an L / E / z): only the bar's own bottom runs, nothing above it is hollowed out
+  if (band > 0.0) hol = 0.0;
   float d = o.y;
   // drawing-in towards the axis: grows with the drip, from the letter's middle down
   float a = sstep(0.0, 1.0 * cap, D);
@@ -132,9 +144,22 @@ vec2 growMap(vec2 o, float hw, float gl, float gr, float bodyHalf, float hol, fl
   float R = hw + g;
   float ch = c * hw;
   float xs;
-  if (u <= ch) xs = u / c;
-  else if (u < R) xs = hw + (u - ch) * g / max(R - ch, 1.0e-4);
-  else xs = u;
+  bool gapBand = false;
+  if (u <= ch) {
+    xs = u / c;
+    // a foot's funnel edge is inside the bar (ink on both sides): under the letter the drip's sides
+    // are cut a little inside it, smoothly (a stem's or a bowl's edge is the ink's own edge)
+    if (band > 0.0) {
+      float k = sstep(0.0, 0.15 * cap, d);
+      g_side = mix(12.0, 0.8, k) * ch - u;
+    }
+  } else if (u < R) {
+    xs = hw + (u - ch) * g / max(R - ch, 1.0e-4);
+    gapBand = true;
+  } else xs = u;
+  // under the letter the free space beside the drip is just that: nothing is drawn in there (a
+  // neighbour's descender stays exactly where it is)
+  if (gapBand && d > 0.08 * cap) return vec2(o.x, d);
   float Dx = colRun(xs / hw, D, bodyHalf);
   float Hb = band > 0.0 ? band : (hol > 0.5 ? 0.72 : 0.5) * cap;
   float sg = d;
@@ -153,6 +178,8 @@ vec2 growMap(vec2 o, float hw, float gl, float gr, float bodyHalf, float hol, fl
 }
 
 // One drip's warp at output point p (frame px) -> source point (frame px), or FAR (nothing there)
+float g_dm;
+
 vec2 dripMap(int i, vec2 p) {
   vec4 S = u_S[i];
   vec4 G = u_G[i];
@@ -167,6 +194,7 @@ vec2 dripMap(int i, vec2 p) {
   vec2 q;
   if (P.x < 0.5) {
     q = growMap(o, hw, gl, gr, G.z, G.w, cap, P.y, P.z, P.w, F.w);
+    g_dm = min(g_dm, g_side);
   } else {
     float Pn = P.w;
     float shift = F.x;
@@ -181,12 +209,14 @@ vec2 dripMap(int i, vec2 p) {
       float pin = 1.0 - sstep(5.0, 12.0, m);
       if (o.y > Ps + 0.12 * cap * (1.0 - pin) + 0.5 && pin > 0.02) return FAR;
       q = growMap(o, hw, gl, gr, G.z, G.w, cap, Ds, pin, Ps, F.w);
+      g_dm = min(g_dm, g_side);
     } else {
       // the drop: the material under the closed neck, as it was when it let go, fallen and stretched
       float sv = max(F.y, 1.0);
       float d2 = Pn + (o.y - Pn - shift) / sv;
       if (d2 <= Pn) return FAR;
       q = growMap(vec2(o.x * sqrt(sv), d2), hw, gl, gr, G.z, G.w, cap, P.y, 1.0, Pn, F.w);
+      g_dm = min(g_dm, g_side / sqrt(sv));
     }
   }
   return q + vec2(S.x, S.y);
@@ -201,31 +231,46 @@ float cover(float a) {
 void main() {
   vec2 p = frag();
   vec2 q = p;
-  vec2 ex[MAXD];
-  // below its own letter row a drip is laid over whatever else is there (another row of the text)
+  g_dm = 1.0e4;
+  // under a drip's own letter row, whatever else is there (another row of the text) stays on top
+  float under = 0.0;
   for (int i = 0; i < MAXD; i++) {
-    ex[i] = FAR;
-    if (i >= u_n) continue;
-    float below = p.y - u_S[i].y;
-    if (below > 0.45 * u_S[i].w) ex[i] = dripMap(i, p);
-    else q = dripMap(i, q);
+    if (i >= u_n) break;
+    vec2 o = p - u_S[i].xy;
+    float win = u_S[i].z + max(u_G[i].x, u_G[i].y) + 2.0;
+    if (o.y > 0.45 * u_S[i].w && abs(o.x) <= win) under = 1.0;
+    q = dripMap(i, q);
   }
   vec4 orig = texAt(p);
   vec4 sm = texAt(q);
-  float am = sm.a;
-  float cm = cover(am);
+  float cm = cover(fldAt(q));
+  float fw = max(fwidth(g_dm), 1.0e-3);
+  cm *= clamp(g_dm / fw + 0.5, 0.0, 1.0);
   vec3 colM = sm.a > 0.003 ? sm.rgb / sm.a : orig.a > 0.003 ? orig.rgb / orig.a : vec3(0.0);
   float disp = length(q - p);
   float wgt = sstep(0.15, 0.85, disp);
   vec4 col = mix(orig, vec4(colM * cm, cm), wgt);
-  for (int i = 0; i < MAXD; i++) {
-    if (i >= u_n) break;
-    vec4 se = texAt(ex[i]);
-    float ce = cover(se.a);
-    vec3 c = se.a > 0.003 ? se.rgb / se.a : vec3(0.0);
-    col = vec4(c * ce, ce) + col * (1.0 - ce);
-  }
+  if (under > 0.5 && wgt > 0.0) col = orig + col * (1.0 - orig.a);
   o = col;
+}`;
+
+// separable Gaussian of the text's coverage (sigma ~1.6 px), written to a single-channel field
+const FS_BLUR = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+uniform vec2 u_size;
+uniform vec2 u_dir;    // (1,0) then (0,1), in px
+uniform int u_alpha;   // 1: read the text layer's alpha; 0: read the field (red)
+out vec4 o;
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_size;
+  const float W[5] = float[5](0.2496, 0.1924, 0.0882, 0.0240, 0.0039);
+  float acc = 0.0;
+  for (int k = -4; k <= 4; k++) {
+    vec4 c = texture(u_src, uv + u_dir * float(k) / u_size);
+    acc += W[k < 0 ? -k : k] * (u_alpha == 1 ? c.a : c.r);
+  }
+  o = vec4(acc / 1.0001, 0.0, 0.0, 1.0);
 }`;
 
 interface Prog {
@@ -239,6 +284,11 @@ interface GlState {
   tex: WebGLTexture;
   texSize: [number, number];
   liq: Prog;
+  blur: Prog;
+  /** Ping-pong field textures and their framebuffers (frame size). */
+  fld: [WebGLTexture, WebGLTexture];
+  fb: [WebGLFramebuffer, WebGLFramebuffer];
+  fldSize: [number, number];
   lost: boolean;
 }
 
@@ -308,11 +358,16 @@ function getGl(): GlState | null {
       disabled = true;
       return null;
     }
-    const liq = program(gl, FS_LIQ, ['u_tex', 'u_size', 'u_n', 'u_S', 'u_G', 'u_P', 'u_F']);
+    const liq = program(gl, FS_LIQ, ['u_tex', 'u_fld', 'u_size', 'u_n', 'u_S', 'u_G', 'u_P', 'u_F']);
+    const blur = program(gl, FS_BLUR, ['u_src', 'u_size', 'u_dir', 'u_alpha']);
     const vao = gl.createVertexArray();
     const buf = gl.createBuffer();
     const tex = gl.createTexture();
-    if (!liq || !vao || !buf || !tex) {
+    const f0 = gl.createTexture();
+    const f1 = gl.createTexture();
+    const b0 = gl.createFramebuffer();
+    const b1 = gl.createFramebuffer();
+    if (!liq || !blur || !vao || !buf || !tex || !f0 || !f1 || !b0 || !b1) {
       disabled = true;
       return null;
     }
@@ -326,7 +381,14 @@ function getGl(): GlState | null {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    const st: GlState = { canvas, gl, vao, tex, texSize: [0, 0], liq, lost: false };
+    for (const t of [f0, f1]) {
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    }
+    const st: GlState = { canvas, gl, vao, tex, texSize: [0, 0], liq, blur, fld: [f0, f1], fb: [b0, b1], fldSize: [0, 0], lost: false };
     (canvas as HTMLCanvasElement).addEventListener?.(
       'webglcontextlost',
       (e: Event) => {
@@ -403,16 +465,54 @@ export function renderOp2Liquid(layer: AnyCanvas, dst: CanvasRenderingContext2D 
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, layer as TexImageSource);
       st.texSize = [W, H];
     } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, layer as TexImageSource);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // the soft coverage field, only over the region (+ the blur's reach): two separable passes
+    if (st.fldSize[0] !== W || st.fldSize[1] !== H) {
+      for (let k = 0; k < 2; k++) {
+        gl.bindTexture(gl.TEXTURE_2D, st.fld[k]);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, st.fb[k]);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, st.fld[k], 0);
+      }
+      st.fldSize = [W, H];
+    }
     gl.viewport(0, 0, W, H);
     gl.enable(gl.SCISSOR_TEST);
+    const pad = 8;
+    const sx0 = Math.max(0, r.x0 - pad);
+    const sy0 = Math.max(0, H - r.y1 - pad);
+    const sx1 = Math.min(W, r.x1 + pad);
+    const sy1 = Math.min(H, H - r.y0 + pad);
+    gl.scissor(sx0, sy0, sx1 - sx0, sy1 - sy0);
+    const B = st.blur;
+    gl.useProgram(B.p);
+    gl.uniform2f(B.u.u_size, W, H);
+    gl.uniform1i(B.u.u_src, 0);
+    // pass 1: text alpha -> field 0, horizontally
+    gl.bindFramebuffer(gl.FRAMEBUFFER, st.fb[0]);
+    gl.bindTexture(gl.TEXTURE_2D, st.tex);
+    gl.uniform2f(B.u.u_dir, 1, 0);
+    gl.uniform1i(B.u.u_alpha, 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    // pass 2: field 0 -> field 1, vertically
+    gl.bindFramebuffer(gl.FRAMEBUFFER, st.fb[1]);
+    gl.bindTexture(gl.TEXTURE_2D, st.fld[0]);
+    gl.uniform2f(B.u.u_dir, 0, 1);
+    gl.uniform1i(B.u.u_alpha, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    // the warp, into the canvas
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.scissor(r.x0, H - r.y1, r.x1 - r.x0, r.y1 - r.y0);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, st.fld[1]);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, st.tex);
     const P = st.liq;
     gl.useProgram(P.p);
     const U = liqUniforms(g.drips);
     gl.uniform1i(P.u.u_tex, 0);
+    gl.uniform1i(P.u.u_fld, 1);
     gl.uniform2f(P.u.u_size, W, H);
     gl.uniform1i(P.u.u_n, U.n);
     gl.uniform4fv(P.u.u_S, U.S);

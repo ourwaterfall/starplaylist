@@ -489,7 +489,11 @@ export function op2DripSites(
         }
         c = e;
       }
-      if (hasThick && (bj - bi + 1) * colW >= cap * 0.15) {
+      // thick on both sides of the thin part is a bowl (U, D, O, Q: the whole bottom flows, like the
+      // reference); thick on one side only is a bar beside a stem (L, E)
+      const thickL = bi > i;
+      const thickR = bj < j;
+      if (hasThick && !(thickL && thickR) && (bj - bi + 1) * colW >= cap * 0.15) {
         i = bi;
         j = bj;
         foot = true;
@@ -497,8 +501,36 @@ export function op2DripSites(
     }
     // a long flat bottom (the bar of a z, an E) is a foot too: a drip runs from its middle, the
     // rest of the bar stays (the letter stays readable)
-    if (!foot && walls && (j - i + 1) * colW > cap * 0.42) foot = true;
-    const ok = (c: number, tol: number) => near(c, tol) && !(foot && thick(c));
+    if (!foot && walls && (j - i + 1) * colW > cap * 0.42) {
+      let anyThick = false;
+      for (let c = i; c <= j; c++) if (thick(c)) anyThick = true;
+      if (!anyThick) foot = true;
+    }
+    // a foot drips from where it is only the bar (not where a stem or a diagonal joins it)
+    let barWall = 0;
+    if (foot && walls) {
+      let mn = Infinity;
+      for (let c = i; c <= j; c++) mn = Math.min(mn, walls[c]);
+      const lim = mn * 1.6 + 1;
+      let bi = i;
+      let bj = i - 1;
+      for (let c = i; c <= j; c++) {
+        if (walls[c] > lim) continue;
+        let e = c;
+        while (e + 1 <= j && walls[e + 1] <= lim) e++;
+        if (e - c > bj - bi) {
+          bi = c;
+          bj = e;
+        }
+        c = e;
+      }
+      if (bj >= bi) {
+        i = bi;
+        j = bj;
+      }
+      barWall = mn;
+    }
+    const ok = (c: number, tol: number) => near(c, tol) && !(foot && thick(c)) && !(foot && walls && walls[c] > barWall * 1.6 + 1);
     const mid = (i + j) / 2;
     let a = i;
     let b = j;
@@ -535,23 +567,25 @@ export function op2DripSites(
       const lEdge = cx - funnel / 2;
       const rEdge = cx + funnel / 2;
       for (let c = Math.floor((lEdge - x0) / colW) - 1; c >= 0; c--) {
-        if (inked[c] && !(c >= i && c <= j)) {
+        if (inked[c]) {
           gapL = Math.max(0, lEdge - (x0 + (c + 1) * colW));
           break;
         }
       }
       for (let c = Math.ceil((rEdge - x0) / colW) + 1; c < n; c++) {
-        if (inked[c] && !(c >= i && c <= j)) {
+        if (inked[c]) {
           gapR = Math.max(0, x0 + c * colW - rEdge);
           break;
         }
       }
     }
-    const band = foot ? Math.min(cap * 0.62, Math.max(cap * 0.2, maxWall * 1.4)) : 0;
+    const band = foot ? Math.min(cap * 0.62, Math.max(cap * 0.2, barWall * 2.2)) : 0;
     out.push({ x: cx, stroke, bottom: bot, counter: all > 0 && cnt / all >= 0.5, funnel, cap, gapL, gapR, band });
     i = Math.max(j + 1, next);
   }
-  return out;
+  // two sites whose funnels overlap (the bowl of a Q and its tail) are one letter's bottom: keep the
+  // wider one, so a drip never pulls a thin bit beside a bowl and no two warps fight over one place
+  return out.filter((a) => !out.some((b) => b !== a && Math.abs(b.x - a.x) < (a.funnel + b.funnel) / 2 && (b.funnel > a.funnel || (b.funnel === a.funnel && b.x < a.x))));
 }
 
 // ---- 3. Liquid text v2: the reference drip (timing) -----------------------------------------------------
