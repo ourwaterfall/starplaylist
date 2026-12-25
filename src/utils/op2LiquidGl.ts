@@ -100,14 +100,11 @@ float fldAt(vec2 p) {
 }
 float sstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 
-// how far each column of the funnel runs: all of it to the tip D, less towards the funnel's edges in
-// a circle of the body's radius Rt (the drip's round end), tapering off just past the funnel
+// how far each column of the funnel runs: all of it to the tip D, tapering off just past the funnel
 float colRun(float xn, float D, float Rt) {
-  float xe = min(xn, 1.0);
-  float r = D - Rt * (1.0 - sqrt(max(0.0, 1.0 - xe * xe)));
-  // a drip shorter than its radius is a round bulge
-  r = max(r, D * sqrt(max(0.0, 1.0 - xe * xe)));
-  return r * (1.0 - sstep(0.82, 1.0, xn));
+  // (the round end itself is shaped in growMap, as a teardrop in screen space; a per-column circle
+  // here on top of it would sharpen the tip to a point)
+  return D * (1.0 - sstep(0.82, 1.0, xn));
 }
 // stretch weight of the source position s (0 = top of the band .. 1 = the letter's bottom): the lower
 // part of the letter is pulled, the very bottom moves as one piece (the drip's round end)
@@ -130,9 +127,16 @@ vec2 growMap(vec2 o, float hw, float gl, float gr, float bodyHalf, float hol, fl
   // drawing-in towards the axis: grows with the drip, from the letter's middle down
   float a = sstep(0.0, 1.0 * cap, D);
   // (a foot - the bar of an L / E / Z - keeps its upper half: only its lower edge is drawn in)
-  float cz = sstep(band > 0.0 ? -0.35 * band : -0.62 * cap, 0.5 * cap, d);
+  // (a stem or a bowl keeps its own width down to its bottom; the funnel forms below it, reference)
+  float cz = band > 0.0 ? sstep(-0.35 * band, 0.5 * cap, d) : sstep(-0.3 * cap, 0.7 * cap, d);
   float cmin = min(1.0, bodyHalf / hw);
   float c = mix(1.0, cmin, a * cz);
+  // the tip: a rounded teardrop, narrowing over the last ~quarter of the drip (reference I: 0.58 of
+  // the body 0.25 cap above the tip, 0.77 at 0.5, 0.88 at 0.75)
+  // (a drip shorter than that is a round bulge: the whole of it is the round end)
+  float tl = min(max(0.24 * D, 1.2 * bodyHalf), D);
+  float tq = clamp((d - (D - tl)) / tl, 0.0, 1.0);
+  c *= sqrt(max(1.0 - tq * tq, 0.0));
   // the neck closes around depth P
   // the neck thins away over ~0.16 of the drip's length (reference: stub to 0.1, drop from 0.26)
   float nw = 0.45 * P + 0.04 * cap;
@@ -150,8 +154,8 @@ vec2 growMap(vec2 o, float hw, float gl, float gr, float bodyHalf, float hol, fl
     // a foot's funnel edge is inside the bar (ink on both sides): under the letter the drip's sides
     // are cut a little inside it, smoothly (a stem's or a bowl's edge is the ink's own edge)
     if (band > 0.0) {
-      float k = sstep(0.0, 0.15 * cap, d);
-      g_side = mix(12.0, 0.8, k) * ch - u;
+      // (inside the bar nothing is cut; under it the cut eases in, so there is no step)
+      g_side = (d < 0.0 ? 12.0 : mix(1.0, 0.8, sstep(0.0, 0.5 * cap, d))) * ch - u;
     }
   } else if (u < R) {
     xs = hw + (u - ch) * g / max(R - ch, 1.0e-4);
@@ -224,7 +228,9 @@ vec2 dripMap(int i, vec2 p) {
 
 // coverage of the warped text at a source point: hw-coverage threshold, anti-aliased with fwidth
 float cover(float a) {
-  float fw = max(fwidth(a), 1.0e-3);
+  // (capped: where the warp folds between neighbouring pixels - a drip's side meeting a bar - fwidth
+  // spikes and would leave a hairline seam inside solid ink)
+  float fw = clamp(fwidth(a), 1.0e-3, 0.45);
   return clamp((a - 0.5) / fw + 0.5, 0.0, 1.0);
 }
 
@@ -244,7 +250,7 @@ void main() {
   vec4 orig = texAt(p);
   vec4 sm = texAt(q);
   float cm = cover(fldAt(q));
-  float fw = max(fwidth(g_dm), 1.0e-3);
+  float fw = clamp(fwidth(g_dm), 1.0e-3, 1.5);
   cm *= clamp(g_dm / fw + 0.5, 0.0, 1.0);
   vec3 colM = sm.a > 0.003 ? sm.rgb / sm.a : orig.a > 0.003 ? orig.rgb / orig.a : vec3(0.0);
   float disp = length(q - p);
