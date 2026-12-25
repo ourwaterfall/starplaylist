@@ -657,13 +657,9 @@ const OURPLAYLIST: Record<string, EffectSetting[]> = {
 const OURPLAYLIST2: Record<string, EffectSetting[]> = {
   flicker: [pct('ourplaylist2.flicker', 'Amount', 1, 100)],
   wordExtend: [
-    seg('ourplaylist2.extendMotion', 'Slide', [
-      ['smooth', 'Smooth'],
-      ['instant', 'Instant'],
-    ]),
-    sl('ourplaylist2.extendMinSec', 'Held at least', 0.15, 2, 's', 0.05, 2),
-    pct('ourplaylist2.extendLength', 'Trail length', 20, 200),
-    pct('ourplaylist2.extendOpacity', 'Trail opacity', 10, 100),
+    sl('ourplaylist2.extendMinSec', 'Held at least', 0.5, 4, 's', 0.05, 2),
+    sl('ourplaylist2.extendRatio', 'Times a typical word', 1, 6, 'x', 0.1, 1),
+    pct('ourplaylist2.extendAlpha', 'Repeated letters opacity', 10, 100),
   ],
   wordPop: [
     seg('ourplaylist2.popTarget', 'Which words', [

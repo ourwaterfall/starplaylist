@@ -18,7 +18,7 @@ import { TextShadowControls } from './textShadowControls';
 import type { AutoInvertMode } from '../utils/smartInvert';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { tiktokWmSettings } from '../utils/tiktokWatermark';
-import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2ExtendLetter, type Op2ExtendMotion, type Op2FxTarget, type Op2Liq2Timing, type Op2PopTarget } from '../utils/op2LiquidFx';
+import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2ExtendLetter, type Op2FxTarget, type Op2Liq2Timing, type Op2PopTarget } from '../utils/op2LiquidFx';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
   ['both', 'All words'],
@@ -303,19 +303,10 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         </PToggle>
       </PSection>
 
-      <PSection group="effects" title="Word extend" order={20.6} testId="op2-extend" keywords="stretch trail echo long word loveeee last letter">
-        <PToggle label="Extend long words" checked={s.extendOn} onChange={(v) => set({ extendOn: v })} hint="On a held word the last letter's copies slide in from the right into a trail (loveeeeee) at half opacity, like an echo; the word itself stays one crisp copy. Smooth glides the row in and eases it to a stop; Instant puts each copy straight in its place.">
-          <PSeg<Op2ExtendMotion>
-            label="Slide"
-            value={s.extendMotion}
-            options={[
-              ['smooth', 'Smooth'],
-              ['instant', 'Instant'],
-            ]}
-            onChange={(v) => set({ extendMotion: v })}
-          />
+      <PSection group="effects" title="Word extend" order={20.6} testId="op2-extend" keywords="stretch extend held long word maaaan vowel scroll">
+        <PToggle label="Extend long words" checked={s.extendOn} onChange={(v) => set({ extendOn: v })} hint="Only a word that is really held (sung at least 'Held at least' long AND more than 'Times a typical word' x the song's median word) stretches: it is laid out again as one row with its vowel repeated (MAAAAAAN), lands with its first letter at the right, scrolls left at a steady pace and brakes to a stop with its last letter near the right edge, like the reference clip. Normal words never trigger it.">
           <PSeg<Op2ExtendLetter>
-            label="Letter that stretches"
+            label="Letter that repeats"
             value={s.extendLetter}
             options={[
               ['vowel', 'Last vowel (maaaan)'],
@@ -323,18 +314,17 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             ]}
             onChange={(v) => set({ extendLetter: v })}
           />
-          <PToggle label="Follow a long trail (the row pans left)" checked={s.extendFollow} onChange={(v) => set({ extendFollow: v })} />
           <div className="grid grid-cols-2 gap-3">
             <PSlider label="Held at least" value={s.extendMinSec} min={R.extendMinSec[0]} max={R.extendMinSec[1]} step={0.05} digits={2} unit=" s" onChange={(v) => set({ extendMinSec: v })} />
-            <PSlider label="Trail length" value={s.extendLength} min={R.extendLength[0]} max={R.extendLength[1]} step={5} unit="%" onChange={(v) => set({ extendLength: v })} />
-            <PSlider label="Trail opacity" value={s.extendOpacity} min={R.extendOpacity[0]} max={R.extendOpacity[1]} unit="%" onChange={(v) => set({ extendOpacity: v })} />
-            <PSlider label="Stream speed" value={s.extendSpeed} min={R.extendSpeed[0]} max={R.extendSpeed[1]} step={5} unit="%" onChange={(v) => set({ extendSpeed: v })} />
+            <PSlider label="Times a typical word" value={s.extendRatio} min={R.extendRatio[0]} max={R.extendRatio[1]} step={0.1} digits={1} unit="x" onChange={(v) => set({ extendRatio: v })} />
+            <PSlider label="Repeated letters opacity" value={s.extendAlpha} min={R.extendAlpha[0]} max={R.extendAlpha[1]} unit="%" onChange={(v) => set({ extendAlpha: v })} />
+            <PSlider label="Scroll speed" value={s.extendSpeed} min={R.extendSpeed[0]} max={R.extendSpeed[1]} step={5} unit="%" onChange={(v) => set({ extendSpeed: v })} />
           </div>
         </PToggle>
       </PSection>
 
-      <PSection group="effects" title="Word pop" order={20.7} testId="op2-pop" keywords="burst explode echo particles big word emphasis">
-        <PToggle label="Pop words" checked={s.popOn} onChange={(v) => set({ popOn: v })} hint="The word springs in and bursts outward: echo copies of it scale out and fade, particles fly off its edges.">
+      <PSection group="effects" title="Word pop" order={20.7} testId="op2-pop" keywords="burst echo big word emphasis">
+        <PToggle label="Pop words" checked={s.popOn} onChange={(v) => set({ popOn: v })} hint="The word springs in and one echo copy of it scales out and fades.">
           <PSeg<Op2PopTarget>
             label="Which words"
             value={s.popTarget}
@@ -347,8 +337,6 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           />
           <div className="grid grid-cols-2 gap-3">
             <PSlider label="Burst size" value={s.popSize} min={R.popSize[0]} max={R.popSize[1]} step={5} unit="%" onChange={(v) => set({ popSize: v })} />
-            <PSlider label="Echo copies" value={s.popEchoes} min={R.popEchoes[0]} max={R.popEchoes[1]} onChange={(v) => set({ popEchoes: v })} />
-            <PSlider label="Particles" value={s.popParticles} min={R.popParticles[0]} max={R.popParticles[1]} unit="%" onChange={(v) => set({ popParticles: v })} />
             <PSlider label="Pop length" value={s.popMs} min={R.popMs[0]} max={R.popMs[1]} step={10} unit=" ms" onChange={(v) => set({ popMs: v })} />
           </div>
         </PToggle>
