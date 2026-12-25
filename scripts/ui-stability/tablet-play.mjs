@@ -1,5 +1,5 @@
 // Records the navigation from Star's tablet clip (Dec 25 2026): the studio in AI Studio's preview
-// frame on a landscape touch tablet, Style tab open, then play / pause / play / pause. Headless
+// frame on a landscape touch tablet, Style tab open, then play / pause / play / pause, then the top nav. Headless
 // Chrome gets a small GPU memory budget, like a tablet under load, so dropped tiles show up.
 //
 //   node scripts/ui-stability/tablet-play.mjs [--iframe] --base http://127.0.0.1:5301/ --out /tmp/tab-after.mp4 [--mb 48]
@@ -9,7 +9,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { startShotLoop } = await import(path.join(path.dirname(fileURLToPath(import.meta.url)), 'screencast.mjs'));
+const { startShotLoop, startScreencast } = await import(path.join(path.dirname(fileURLToPath(import.meta.url)), 'screencast.mjs'));
 
 const args = process.argv.slice(2);
 const opt = (k, d) => {
@@ -56,7 +56,8 @@ for (let i = 0; i < 100 && !F; i++) {
 await F.waitForSelector('[aria-label="Play playback"]', { timeout: 60000 });
 await page.waitForTimeout(1500);
 const readyAt = (Date.now() - t0) / 1000;
-const rec = startShotLoop(page);
+// --screencast: the compositor's own frames (smoother); default: screenshots (slower, but each one is a full repaint)
+const rec = args.includes('--screencast') ? await startScreencast(page) : startShotLoop(page);
 await page.waitForTimeout(800);
 await F.getByRole('tab', { name: 'Style' }).first().click();
 await page.waitForTimeout(1500);
@@ -64,6 +65,11 @@ for (let k = 0; k < 2; k++) {
   await F.locator('[aria-label="Play playback"]').first().click();
   await page.waitForTimeout(3500);
   await F.locator('[aria-label="Pause playback"]').first().click();
+  await page.waitForTimeout(1500);
+}
+// then the top nav, like her clip: Projects, Settings, Export and back to the studio
+for (const name of ['Projects', 'Settings', 'Export', 'Studio']) {
+  await F.locator(`[aria-label="${name}"]`).first().click({ timeout: 8000 });
   await page.waitForTimeout(1500);
 }
 const n = await rec.stop(OUT);
