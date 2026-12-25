@@ -200,6 +200,18 @@ function normalizeComparableText(text: string): string {
  * Merges chunked transcription results onto the global timeline, keeping lines
  * inside each chunk's core window and removing duplicate overlap lines.
  */
+/**
+ * Two hearings of one sung line from neighbouring parts: their times overlap by at least 35 % of
+ * the shorter one (a part that cut the line short still overlaps the fuller hearing), or they start
+ * within 0.6 s of each other.
+ */
+export function sameSungStretch(a: { start: number; end: number }, b: { start: number; end: number }): boolean {
+  if (Math.abs(a.start - b.start) <= 0.6) return true;
+  const inter = Math.min(a.end, b.end) - Math.max(a.start, b.start);
+  const shorter = Math.max(0.05, Math.min(a.end - a.start, b.end - b.start));
+  return inter / shorter >= 0.35;
+}
+
 export function mergeChunkTranscriptionLines(
   chunkOutputs: Array<{ chunk: AudioChunkSpec; lines: RawAlignedLine[] }>,
   totalDurationSec: number,
@@ -234,18 +246,23 @@ export function mergeChunkTranscriptionLines(
 
       const comparable = normalizeComparableText(text);
       const prev = merged[merged.length - 1];
+      // The same sung line heard by both parts of an overlap sits on the SAME stretch of audio. A line
+      // sung again right after (a chant "dam dam di di" every 2 s, "so far away" x3) is the same text
+      // at a different time: it used to count as a twin when it started < 2.2 s (or < 5 s) away and
+      // was dropped at every split. Twins must overlap in time.
       if (
         prev &&
         prev.part !== chunk.index && // a quick repeat in one part ("oh oh", "oh oh") is sung twice
         Math.abs(prev.start - globalStart) < 2.2 &&
-        normalizeComparableText(prev.text) === comparable
+        normalizeComparableText(prev.text) === comparable &&
+        sameSungStretch(prev, { start: globalStart, end: globalEnd })
       ) {
         continue;
       }
       // the same line heard by two neighbouring parts (often cut short by one of them): keep the
       // fuller one. Repeats inside one part (a chorus) are never merged.
       const twin = merged.findIndex(
-        (m) => m.part !== chunk.index && Math.abs(m.start - globalStart) < 5 && isBoundaryDuplicate(m, { text, start: globalStart, end: globalEnd })
+        (m) => m.part !== chunk.index && Math.abs(m.start - globalStart) < 5 && sameSungStretch(m, { start: globalStart, end: globalEnd }) && isBoundaryDuplicate(m, { text, start: globalStart, end: globalEnd })
       );
       if (twin >= 0) {
         if (text.split(/\s+/).length <= merged[twin].text.split(/\s+/).length) continue;

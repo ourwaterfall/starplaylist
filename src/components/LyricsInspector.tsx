@@ -336,6 +336,12 @@ interface LyricsInspectorProps {
   onAiFindAndSync?: (override?: SongRunOverride) => void;
   /** Add missing words: singing with no words gets them from every model (2026-12-23). */
   onAddMissingWords?: () => void;
+  /** AI Review & Fix: the Lyrics Review agent reviews the whole edit and fixes it live (Dec 2026). */
+  onLyricsReview?: () => void;
+  reviewBusy?: boolean;
+  /** Run the review automatically after every lyrics generation. */
+  autoReview?: boolean;
+  onAutoReviewChange?: (on: boolean) => void;
   missingBusy?: boolean;
   missingStage?: string;
   missingProgress?: number;
@@ -419,6 +425,10 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   songAgentStage = '',
   onAiFindAndSync,
   onAddMissingWords,
+  onLyricsReview,
+  reviewBusy,
+  autoReview,
+  onAutoReviewChange,
   missingBusy = false,
   missingStage = '',
   missingProgress = 0,
@@ -1167,6 +1177,27 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   onProviderPrefsChange={onSongProviderPrefsChange}
                   keyStatus={apiKeyStatus}
                 />
+                {onLyricsReview && (
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      data-testid="ai-review-fix"
+                      disabled={reviewBusy || missingBusy || improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
+                      onClick={() => onLyricsReview()}
+                      title="The AI reviews the whole edit: compares every word with the official lyrics, finds missing words, collapsed repeats and singing with no words, re-listens to just those parts, adds and fixes words, re-times them and verifies the lyrics are complete. You watch every fix as it happens. One undo step, plus Undo all / per fix."
+                      className="ui-btn ui-btn-primary w-full !rounded-xl !text-[13px]"
+                    >
+                      <Sparkles className={`w-4 h-4 ${reviewBusy ? 'animate-pulse' : ''}`} />
+                      {reviewBusy ? 'Reviewing & fixing…' : 'AI Review & Fix'}
+                    </button>
+                    {onAutoReviewChange ? (
+                      <label className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--text-muted)] cursor-pointer select-none">
+                        <input type="checkbox" data-testid="auto-review" checked={Boolean(autoReview)} onChange={(e) => onAutoReviewChange(e.target.checked)} />
+                        Review &amp; fix automatically after every lyrics generation
+                      </label>
+                    ) : null}
+                  </div>
+                )}
                 {onAddMissingWords && (
                   <div className="mt-2">
                     <button

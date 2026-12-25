@@ -1,0 +1,1311 @@
+{
+ "about": "Synthetic regression fixture (Dec 2026) for the Lyrics Review agent: a 5-section song where the first generation (Gemini) dropped the whole second chorus (a collapsed repeat), lost 'baby i' at the start of a verse line and 'the' inside another, misheard 'knife' as 'nice', and left a zero-length and an overlapping word. 'truth' = what is sung (word times), 'generated' = the lyrics the app had, 'vocalPhrases' = vocal activity, 'reference' = LRCLIB-style synced lyrics (repeats written out) and a lyric-site sheet that only marks the repeats ('[Chorus]' with no body, '(x2)'). No audio is committed; tests answer the agent's re-listens from 'truth'.",
+ "durationSec": 62.191,
+ "truth": [
+  {
+   "section": "Verse 1",
+   "text": "walking down the empty street tonight",
+   "start": 1.2,
+   "end": 3.205,
+   "words": [
+    {
+     "text": "walking",
+     "start": 1.2,
+     "end": 1.487
+    },
+    {
+     "text": "down",
+     "start": 1.538,
+     "end": 1.799
+    },
+    {
+     "text": "the",
+     "start": 1.845,
+     "end": 2.182
+    },
+    {
+     "text": "empty",
+     "start": 2.242,
+     "end": 2.491
+    },
+    {
+     "text": "street",
+     "start": 2.535,
+     "end": 2.855
+    },
+    {
+     "text": "tonight",
+     "start": 2.911,
+     "end": 3.205
+    }
+   ]
+  },
+  {
+   "section": "Verse 1",
+   "text": "every window shining like a star",
+   "start": 3.78,
+   "end": 5.688,
+   "words": [
+    {
+     "text": "every",
+     "start": 3.78,
+     "end": 4.095
+    },
+    {
+     "text": "window",
+     "start": 4.151,
+     "end": 4.395
+    },
+    {
+     "text": "shining",
+     "start": 4.438,
+     "end": 4.742
+    },
+    {
+     "text": "like",
+     "start": 4.796,
+     "end": 5.045
+    },
+    {
+     "text": "a",
+     "start": 5.089,
+     "end": 5.341
+    },
+    {
+     "text": "star",
+     "start": 5.385,
+     "end": 5.688
+    }
+   ]
+  },
+  {
+   "section": "Verse 1",
+   "text": "i keep your letters in my pocket",
+   "start": 6.572,
+   "end": 9.161,
+   "words": [
+    {
+     "text": "i",
+     "start": 6.572,
+     "end": 6.829
+    },
+    {
+     "text": "keep",
+     "start": 6.874,
+     "end": 7.146
+    },
+    {
+     "text": "your",
+     "start": 7.194,
+     "end": 7.528
+    },
+    {
+     "text": "letters",
+     "start": 7.587,
+     "end": 7.97
+    },
+    {
+     "text": "in",
+     "start": 8.038,
+     "end": 8.364
+    },
+    {
+     "text": "my",
+     "start": 8.422,
+     "end": 8.72
+    },
+    {
+     "text": "pocket",
+     "start": 8.773,
+     "end": 9.161
+    }
+   ]
+  },
+  {
+   "section": "Verse 1",
+   "text": "counting all the miles to where you are",
+   "start": 9.748,
+   "end": 12.525,
+   "words": [
+    {
+     "text": "counting",
+     "start": 9.748,
+     "end": 10.118
+    },
+    {
+     "text": "all",
+     "start": 10.183,
+     "end": 10.465
+    },
+    {
+     "text": "the",
+     "start": 10.515,
+     "end": 10.775
+    },
+    {
+     "text": "miles",
+     "start": 10.821,
+     "end": 11.077
+    },
+    {
+     "text": "to",
+     "start": 11.122,
+     "end": 11.408
+    },
+    {
+     "text": "where",
+     "start": 11.458,
+     "end": 11.821
+    },
+    {
+     "text": "you",
+     "start": 11.885,
+     "end": 12.151
+    },
+    {
+     "text": "are",
+     "start": 12.198,
+     "end": 12.525
+    }
+   ]
+  },
+  {
+   "section": "Chorus",
+   "text": "baby i will find you",
+   "start": 14.839,
+   "end": 16.416,
+   "words": [
+    {
+     "text": "baby",
+     "start": 14.839,
+     "end": 15.134
+    },
+    {
+     "text": "i",
+     "start": 15.186,
+     "end": 15.508
+    },
+    {
+     "text": "will",
+     "start": 15.565,
+     "end": 15.812
+    },
+    {
+     "text": "find",
+     "start": 15.856,
+     "end": 16.103
+    },
+    {
+     "text": "you",
+     "start": 16.147,
+     "end": 16.416
+    }
+   ]
+  },
+  {
+   "section": "Chorus",
+   "text": "no matter how far you go",
+   "start": 17.236,
+   "end": 19.371,
+   "words": [
+    {
+     "text": "no",
+     "start": 17.236,
+     "end": 17.539
+    },
+    {
+     "text": "matter",
+     "start": 17.593,
+     "end": 17.879
+    },
+    {
+     "text": "how",
+     "start": 17.93,
+     "end": 18.257
+    },
+    {
+     "text": "far",
+     "start": 18.315,
+     "end": 18.623
+    },
+    {
+     "text": "you",
+     "start": 18.677,
+     "end": 18.961
+    },
+    {
+     "text": "go",
+     "start": 19.011,
+     "end": 19.371
+    }
+   ]
+  },
+  {
+   "section": "Chorus",
+   "text": "baby i will find you",
+   "start": 20.214,
+   "end": 22.083,
+   "words": [
+    {
+     "text": "baby",
+     "start": 20.214,
+     "end": 20.489
+    },
+    {
+     "text": "i",
+     "start": 20.538,
+     "end": 20.864
+    },
+    {
+     "text": "will",
+     "start": 20.921,
+     "end": 21.24
+    },
+    {
+     "text": "find",
+     "start": 21.296,
+     "end": 21.668
+    },
+    {
+     "text": "you",
+     "start": 21.734,
+     "end": 22.083
+    }
+   ]
+  },
+  {
+   "section": "Chorus",
+   "text": "so far, far away",
+   "start": 22.76,
+   "end": 24.226,
+   "words": [
+    {
+     "text": "so",
+     "start": 22.76,
+     "end": 23.148
+    },
+    {
+     "text": "far,",
+     "start": 23.216,
+     "end": 23.472
+    },
+    {
+     "text": "far",
+     "start": 23.517,
+     "end": 23.819
+    },
+    {
+     "text": "away",
+     "start": 23.872,
+     "end": 24.226
+    }
+   ]
+  },
+  {
+   "section": "Verse 2",
+   "text": "baby i remember how you held me",
+   "start": 26.349,
+   "end": 28.929,
+   "words": [
+    {
+     "text": "baby",
+     "start": 26.349,
+     "end": 26.662
+    },
+    {
+     "text": "i",
+     "start": 26.717,
+     "end": 26.961
+    },
+    {
+     "text": "remember",
+     "start": 27.004,
+     "end": 27.344
+    },
+    {
+     "text": "how",
+     "start": 27.404,
+     "end": 27.759
+    },
+    {
+     "text": "you",
+     "start": 27.822,
+     "end": 28.148
+    },
+    {
+     "text": "held",
+     "start": 28.205,
+     "end": 28.577
+    },
+    {
+     "text": "me",
+     "start": 28.643,
+     "end": 28.929
+    }
+   ]
+  },
+  {
+   "section": "Verse 2",
+   "text": "dancing in the kitchen after dark",
+   "start": 29.757,
+   "end": 32.081,
+   "words": [
+    {
+     "text": "dancing",
+     "start": 29.757,
+     "end": 30.086
+    },
+    {
+     "text": "in",
+     "start": 30.144,
+     "end": 30.47
+    },
+    {
+     "text": "the",
+     "start": 30.528,
+     "end": 30.836
+    },
+    {
+     "text": "kitchen",
+     "start": 30.89,
+     "end": 31.256
+    },
+    {
+     "text": "after",
+     "start": 31.321,
+     "end": 31.703
+    },
+    {
+     "text": "dark",
+     "start": 31.771,
+     "end": 32.081
+    }
+   ]
+  },
+  {
+   "section": "Verse 2",
+   "text": "your words cut deeper than a knife",
+   "start": 32.902,
+   "end": 35.51,
+   "words": [
+    {
+     "text": "your",
+     "start": 32.902,
+     "end": 33.149
+    },
+    {
+     "text": "words",
+     "start": 33.193,
+     "end": 33.538
+    },
+    {
+     "text": "cut",
+     "start": 33.599,
+     "end": 33.936
+    },
+    {
+     "text": "deeper",
+     "start": 33.995,
+     "end": 34.385
+    },
+    {
+     "text": "than",
+     "start": 34.454,
+     "end": 34.818
+    },
+    {
+     "text": "a",
+     "start": 34.882,
+     "end": 35.163
+    },
+    {
+     "text": "knife",
+     "start": 35.213,
+     "end": 35.51
+    }
+   ]
+  },
+  {
+   "section": "Verse 2",
+   "text": "still you left a fire in my heart",
+   "start": 36.329,
+   "end": 38.875,
+   "words": [
+    {
+     "text": "still",
+     "start": 36.329,
+     "end": 36.57
+    },
+    {
+     "text": "you",
+     "start": 36.613,
+     "end": 36.922
+    },
+    {
+     "text": "left",
+     "start": 36.976,
+     "end": 37.239
+    },
+    {
+     "text": "a",
+     "start": 37.286,
+     "end": 37.542
+    },
+    {
+     "text": "fire",
+     "start": 37.587,
+     "end": 37.834
+    },
+    {
+     "text": "in",
+     "start": 37.878,
+     "end": 38.233
+    },
+    {
+     "text": "my",
+     "start": 38.296,
+     "end": 38.554
+    },
+    {
+     "text": "heart",
+     "start": 38.599,
+     "end": 38.875
+    }
+   ]
+  },
+  {
+   "section": "Chorus",
+   "text": "baby i will find you",
+   "start": 41.08,
+   "end": 42.925,
+   "words": [
+    {
+     "text": "baby",
+     "start": 41.08,
+     "end": 41.451
+    },
+    {
+     "text": "i",
+     "start": 41.517,
+     "end": 41.768
+    },
+    {
+     "text": "will",
+     "start": 41.812,
+     "end": 42.119
+    },
+    {
+     "text": "find",
+     "start": 42.173,
+     "end": 42.495
+    },
+    {
+     "text": "you",
+     "start": 42.552,
+     "end": 42.925
+    }
+   ]
+  },
+  {
+   "section": "Chorus",
+   "text": "no matter how far you go",
+   "start": 43.819,
+   "end": 46.108,
+   "words": [
+    {
+     "text": "no",
+     "start": 43.819,
+     "end": 44.19
+    },
+    {
+     "text": "matter",
+     "start": 44.255,
+     "end": 44.535
+    },
+    {
+     "text": "how",
+     "start": 44.585,
+     "end": 44.887
+    },
+    {
+     "text": "far",
+     "start": 44.94,
+     "end": 45.233
+    },
+    {
+     "text": "you",
+     "start": 45.285,
+     "end": 45.658
+    },
+    {
+     "text": "go",
+     "start": 45.724,
+     "end": 46.108
+    }
+   ]
+  },
+  {
+   "section": "Chorus",
+   "text": "baby i will find you",
+   "start": 46.736,
+   "end": 48.387,
+   "words": [
+    {
+     "text": "baby",
+     "start": 46.736,
+     "end": 47.001
+    },
+    {
+     "text": "i",
+     "start": 47.048,
+     "end": 47.322
+    },
+    {
+     "text": "will",
+     "start": 47.37,
+     "end": 47.644
+    },
+    {
+     "text": "find",
+     "start": 47.692,
+     "end": 48.004
+    },
+    {
+     "text": "you",
+     "start": 48.059,
+     "end": 48.387
+    }
+   ]
+  },
+  {
+   "section": "Chorus",
+   "text": "so far, far away",
+   "start": 49.05,
+   "end": 50.357,
+   "words": [
+    {
+     "text": "so",
+     "start": 49.05,
+     "end": 49.289
+    },
+    {
+     "text": "far,",
+     "start": 49.331,
+     "end": 49.633
+    },
+    {
+     "text": "far",
+     "start": 49.686,
+     "end": 49.98
+    },
+    {
+     "text": "away",
+     "start": 50.032,
+     "end": 50.357
+    }
+   ]
+  },
+  {
+   "section": "Outro",
+   "text": "dam dam di di di di",
+   "start": 52.795,
+   "end": 55.031,
+   "words": [
+    {
+     "text": "dam",
+     "start": 52.795,
+     "end": 53.138
+    },
+    {
+     "text": "dam",
+     "start": 53.199,
+     "end": 53.516
+    },
+    {
+     "text": "di",
+     "start": 53.572,
+     "end": 53.904
+    },
+    {
+     "text": "di",
+     "start": 53.963,
+     "end": 54.305
+    },
+    {
+     "text": "di",
+     "start": 54.365,
+     "end": 54.611
+    },
+    {
+     "text": "di",
+     "start": 54.655,
+     "end": 55.031
+    }
+   ]
+  },
+  {
+   "section": "Outro",
+   "text": "dam dam di di di di",
+   "start": 55.909,
+   "end": 58.107,
+   "words": [
+    {
+     "text": "dam",
+     "start": 55.909,
+     "end": 56.28
+    },
+    {
+     "text": "dam",
+     "start": 56.346,
+     "end": 56.706
+    },
+    {
+     "text": "di",
+     "start": 56.77,
+     "end": 57.068
+    },
+    {
+     "text": "di",
+     "start": 57.121,
+     "end": 57.42
+    },
+    {
+     "text": "di",
+     "start": 57.473,
+     "end": 57.727
+    },
+    {
+     "text": "di",
+     "start": 57.772,
+     "end": 58.107
+    }
+   ]
+  }
+ ],
+ "generated": [
+  {
+   "section": "Verse 1",
+   "text": "walking down the empty street tonight",
+   "start": 1.2,
+   "end": 3.205,
+   "words": [
+    {
+     "text": "walking",
+     "start": 1.2,
+     "end": 1.487
+    },
+    {
+     "text": "down",
+     "start": 1.538,
+     "end": 1.799
+    },
+    {
+     "text": "the",
+     "start": 1.845,
+     "end": 2.182
+    },
+    {
+     "text": "empty",
+     "start": 2.242,
+     "end": 2.491
+    },
+    {
+     "text": "street",
+     "start": 2.535,
+     "end": 2.855
+    },
+    {
+     "text": "tonight",
+     "start": 2.911,
+     "end": 3.205
+    }
+   ],
+   "id": "g0"
+  },
+  {
+   "section": "Verse 1",
+   "text": "every window shining like a star",
+   "start": 3.78,
+   "end": 5.688,
+   "words": [
+    {
+     "text": "every",
+     "start": 3.78,
+     "end": 4.095
+    },
+    {
+     "text": "window",
+     "start": 4.151,
+     "end": 4.395
+    },
+    {
+     "text": "shining",
+     "start": 4.438,
+     "end": 4.742
+    },
+    {
+     "text": "like",
+     "start": 4.796,
+     "end": 5.045
+    },
+    {
+     "text": "a",
+     "start": 5.089,
+     "end": 5.341
+    },
+    {
+     "text": "star",
+     "start": 5.385,
+     "end": 5.688
+    }
+   ],
+   "id": "g1"
+  },
+  {
+   "section": "Verse 1",
+   "text": "i keep your letters in my pocket",
+   "start": 6.572,
+   "end": 9.161,
+   "words": [
+    {
+     "text": "i",
+     "start": 6.572,
+     "end": 6.829
+    },
+    {
+     "text": "keep",
+     "start": 6.874,
+     "end": 6.874
+    },
+    {
+     "text": "your",
+     "start": 7.194,
+     "end": 7.528
+    },
+    {
+     "text": "letters",
+     "start": 7.587,
+     "end": 8.238
+    },
+    {
+     "text": "in",
+     "start": 8.038,
+     "end": 8.364
+    },
+    {
+     "text": "my",
+     "start": 8.422,
+     "end": 8.72
+    },
+    {
+     "text": "pocket",
+     "start": 8.773,
+     "end": 9.161
+    }
+   ],
+   "id": "g2"
+  },
+  {
+   "section": "Verse 1",
+   "text": "counting all the miles to where you are",
+   "start": 9.748,
+   "end": 12.525,
+   "words": [
+    {
+     "text": "counting",
+     "start": 9.748,
+     "end": 10.118
+    },
+    {
+     "text": "all",
+     "start": 10.183,
+     "end": 10.465
+    },
+    {
+     "text": "the",
+     "start": 10.515,
+     "end": 10.775
+    },
+    {
+     "text": "miles",
+     "start": 10.821,
+     "end": 11.077
+    },
+    {
+     "text": "to",
+     "start": 11.122,
+     "end": 11.408
+    },
+    {
+     "text": "where",
+     "start": 11.458,
+     "end": 11.821
+    },
+    {
+     "text": "you",
+     "start": 11.885,
+     "end": 12.151
+    },
+    {
+     "text": "are",
+     "start": 12.198,
+     "end": 12.525
+    }
+   ],
+   "id": "g3"
+  },
+  {
+   "section": "Chorus",
+   "text": "baby i will find you",
+   "start": 14.839,
+   "end": 16.416,
+   "words": [
+    {
+     "text": "baby",
+     "start": 14.839,
+     "end": 15.134
+    },
+    {
+     "text": "i",
+     "start": 15.186,
+     "end": 15.508
+    },
+    {
+     "text": "will",
+     "start": 15.565,
+     "end": 15.812
+    },
+    {
+     "text": "find",
+     "start": 15.856,
+     "end": 16.103
+    },
+    {
+     "text": "you",
+     "start": 16.147,
+     "end": 16.416
+    }
+   ],
+   "id": "g4"
+  },
+  {
+   "section": "Chorus",
+   "text": "no matter how far you go",
+   "start": 17.236,
+   "end": 19.371,
+   "words": [
+    {
+     "text": "no",
+     "start": 17.236,
+     "end": 17.539
+    },
+    {
+     "text": "matter",
+     "start": 17.593,
+     "end": 17.879
+    },
+    {
+     "text": "how",
+     "start": 17.93,
+     "end": 18.257
+    },
+    {
+     "text": "far",
+     "start": 18.315,
+     "end": 18.623
+    },
+    {
+     "text": "you",
+     "start": 18.677,
+     "end": 18.961
+    },
+    {
+     "text": "go",
+     "start": 19.011,
+     "end": 19.371
+    }
+   ],
+   "id": "g5"
+  },
+  {
+   "section": "Chorus",
+   "text": "baby i will find you",
+   "start": 20.214,
+   "end": 22.083,
+   "words": [
+    {
+     "text": "baby",
+     "start": 20.214,
+     "end": 20.489
+    },
+    {
+     "text": "i",
+     "start": 20.538,
+     "end": 20.864
+    },
+    {
+     "text": "will",
+     "start": 20.921,
+     "end": 21.24
+    },
+    {
+     "text": "find",
+     "start": 21.296,
+     "end": 21.668
+    },
+    {
+     "text": "you",
+     "start": 21.734,
+     "end": 22.083
+    }
+   ],
+   "id": "g6"
+  },
+  {
+   "section": "Chorus",
+   "text": "so far, far away",
+   "start": 22.76,
+   "end": 24.226,
+   "words": [
+    {
+     "text": "so",
+     "start": 22.76,
+     "end": 23.148
+    },
+    {
+     "text": "far,",
+     "start": 23.216,
+     "end": 23.472
+    },
+    {
+     "text": "far",
+     "start": 23.517,
+     "end": 23.819
+    },
+    {
+     "text": "away",
+     "start": 23.872,
+     "end": 24.226
+    }
+   ],
+   "id": "g7"
+  },
+  {
+   "section": "Verse 2",
+   "text": "remember how you held me",
+   "start": 27.004,
+   "end": 28.929,
+   "words": [
+    {
+     "text": "remember",
+     "start": 27.004,
+     "end": 27.344
+    },
+    {
+     "text": "how",
+     "start": 27.404,
+     "end": 27.759
+    },
+    {
+     "text": "you",
+     "start": 27.822,
+     "end": 28.148
+    },
+    {
+     "text": "held",
+     "start": 28.205,
+     "end": 28.577
+    },
+    {
+     "text": "me",
+     "start": 28.643,
+     "end": 28.929
+    }
+   ],
+   "id": "g8"
+  },
+  {
+   "section": "Verse 2",
+   "text": "dancing in kitchen after dark",
+   "start": 29.757,
+   "end": 32.081,
+   "words": [
+    {
+     "text": "dancing",
+     "start": 29.757,
+     "end": 30.086
+    },
+    {
+     "text": "in",
+     "start": 30.144,
+     "end": 30.47
+    },
+    {
+     "text": "kitchen",
+     "start": 30.89,
+     "end": 31.256
+    },
+    {
+     "text": "after",
+     "start": 31.321,
+     "end": 31.703
+    },
+    {
+     "text": "dark",
+     "start": 31.771,
+     "end": 32.081
+    }
+   ],
+   "id": "g9"
+  },
+  {
+   "section": "Verse 2",
+   "text": "your words cut deeper than a nice",
+   "start": 32.902,
+   "end": 35.51,
+   "words": [
+    {
+     "text": "your",
+     "start": 32.902,
+     "end": 33.149
+    },
+    {
+     "text": "words",
+     "start": 33.193,
+     "end": 33.538
+    },
+    {
+     "text": "cut",
+     "start": 33.599,
+     "end": 33.936
+    },
+    {
+     "text": "deeper",
+     "start": 33.995,
+     "end": 34.385
+    },
+    {
+     "text": "than",
+     "start": 34.454,
+     "end": 34.818
+    },
+    {
+     "text": "a",
+     "start": 34.882,
+     "end": 35.163
+    },
+    {
+     "text": "nice",
+     "start": 35.213,
+     "end": 35.51
+    }
+   ],
+   "id": "g10"
+  },
+  {
+   "section": "Verse 2",
+   "text": "still you left a fire in my heart",
+   "start": 36.329,
+   "end": 38.875,
+   "words": [
+    {
+     "text": "still",
+     "start": 36.329,
+     "end": 36.57
+    },
+    {
+     "text": "you",
+     "start": 36.613,
+     "end": 36.922
+    },
+    {
+     "text": "left",
+     "start": 36.976,
+     "end": 37.239
+    },
+    {
+     "text": "a",
+     "start": 37.286,
+     "end": 37.542
+    },
+    {
+     "text": "fire",
+     "start": 37.587,
+     "end": 37.834
+    },
+    {
+     "text": "in",
+     "start": 37.878,
+     "end": 38.233
+    },
+    {
+     "text": "my",
+     "start": 38.296,
+     "end": 38.554
+    },
+    {
+     "text": "heart",
+     "start": 38.599,
+     "end": 38.875
+    }
+   ],
+   "id": "g11"
+  },
+  {
+   "section": "Outro",
+   "text": "dam dam di di di di",
+   "start": 52.795,
+   "end": 55.031,
+   "words": [
+    {
+     "text": "dam",
+     "start": 52.795,
+     "end": 53.138
+    },
+    {
+     "text": "dam",
+     "start": 53.199,
+     "end": 53.516
+    },
+    {
+     "text": "di",
+     "start": 53.572,
+     "end": 53.904
+    },
+    {
+     "text": "di",
+     "start": 53.963,
+     "end": 54.305
+    },
+    {
+     "text": "di",
+     "start": 54.365,
+     "end": 54.611
+    },
+    {
+     "text": "di",
+     "start": 54.655,
+     "end": 55.031
+    }
+   ],
+   "id": "g16"
+  },
+  {
+   "section": "Outro",
+   "text": "dam dam di di di di",
+   "start": 55.909,
+   "end": 58.107,
+   "words": [
+    {
+     "text": "dam",
+     "start": 55.909,
+     "end": 56.28
+    },
+    {
+     "text": "dam",
+     "start": 56.346,
+     "end": 56.706
+    },
+    {
+     "text": "di",
+     "start": 56.77,
+     "end": 57.068
+    },
+    {
+     "text": "di",
+     "start": 57.121,
+     "end": 57.42
+    },
+    {
+     "text": "di",
+     "start": 57.473,
+     "end": 57.727
+    },
+    {
+     "text": "di",
+     "start": 57.772,
+     "end": 58.107
+    }
+   ],
+   "id": "g17"
+  }
+ ],
+ "vocalPhrases": [
+  {
+   "start": 1.15,
+   "end": 3.305
+  },
+  {
+   "start": 3.73,
+   "end": 5.788
+  },
+  {
+   "start": 6.522,
+   "end": 9.261
+  },
+  {
+   "start": 9.698,
+   "end": 12.625
+  },
+  {
+   "start": 14.789,
+   "end": 16.516
+  },
+  {
+   "start": 17.186,
+   "end": 19.471
+  },
+  {
+   "start": 20.164,
+   "end": 22.183
+  },
+  {
+   "start": 22.71,
+   "end": 24.326
+  },
+  {
+   "start": 26.299,
+   "end": 29.029
+  },
+  {
+   "start": 29.707,
+   "end": 32.181
+  },
+  {
+   "start": 32.852,
+   "end": 35.61
+  },
+  {
+   "start": 36.279,
+   "end": 38.975
+  },
+  {
+   "start": 41.03,
+   "end": 43.025
+  },
+  {
+   "start": 43.769,
+   "end": 46.208
+  },
+  {
+   "start": 46.686,
+   "end": 48.487
+  },
+  {
+   "start": 49.0,
+   "end": 50.457
+  },
+  {
+   "start": 52.745,
+   "end": 55.131
+  },
+  {
+   "start": 55.859,
+   "end": 58.207
+  }
+ ],
+ "reference": {
+  "lrclibSynced": "[00:01.200]walking down the empty street tonight\n[00:03.780]every window shining like a star\n[00:06.572]i keep your letters in my pocket\n[00:09.748]counting all the miles to where you are\n[00:14.839]baby i will find you\n[00:17.236]no matter how far you go\n[00:20.214]baby i will find you\n[00:22.760]so far, far away\n[00:26.349]baby i remember how you held me\n[00:29.757]dancing in the kitchen after dark\n[00:32.902]your words cut deeper than a knife\n[00:36.329]still you left a fire in my heart\n[00:41.080]baby i will find you\n[00:43.819]no matter how far you go\n[00:46.736]baby i will find you\n[00:49.050]so far, far away\n[00:52.795]dam dam di di di di\n[00:55.909]dam dam di di di di",
+  "sheetPlain": "[Verse 1]\nwalking down the empty street tonight\nevery window shining like a star\ni keep your letters in my pocket\ncounting all the miles to where you are\n\n[Chorus]\nbaby i will find you\nno matter how far you go\nbaby i will find you\nso far, far away\n\n[Verse 2]\nbaby i remember how you held me\ndancing in the kitchen after dark\nyour words cut deeper than a knife\nstill you left a fire in my heart\n\n[Chorus]\n\n[Outro]\ndam dam di di di di (x2)\n"
+ }
+}
