@@ -30,6 +30,7 @@ import { RAINDROP_DEFAULTS } from '../utils/raindrops';
 import { TIKTOK_WM_DEFAULTS } from '../utils/tiktokWatermark';
 import { ILHAM_V4_DEFAULTS } from '../utils/ilhamV4Style';
 import { ILHAM_V5_DEFAULTS } from '../utils/ilhamV5Style';
+import { MOTION_BLUR_DEFAULTS } from '../utils/motionBlur';
 
 const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
 
@@ -61,6 +62,7 @@ const DEFAULTS: Record<string, object> = {
   finisher: WORD_FINISHER_DEFAULTS,
   raindrops: RAINDROP_DEFAULTS,
   tiktokWm: TIKTOK_WM_DEFAULTS,
+  motionBlur: MOTION_BLUR_DEFAULTS,
 };
 
 function styleConfigKeys(): Set<string> {
@@ -140,6 +142,7 @@ const INTERFACES: Record<string, [string, string]> = {
   finisher: ['src/types/studio.ts', 'WordFinisherSettings'],
   raindrops: ['src/types/studio.ts', 'RaindropSettings'],
   tiktokWm: ['src/utils/tiktokWatermark.ts', 'TikTokWmSettings'],
+  motionBlur: ['src/utils/motionBlur.ts', 'MotionBlurSettings'],
 };
 
 test('every key of each nested settings interface has a default (so Reset, presets and export carry it)', () => {

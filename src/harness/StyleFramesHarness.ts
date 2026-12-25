@@ -28,6 +28,8 @@ interface FrameRequest {
   warmup?: number;
   /** An image URL that stands in for the imported background video / photo. */
   bg?: string;
+  /** Export frame rate (export mode; motion blur spreads its sub-frames over one frame of it). Default 30. */
+  fps?: number;
 }
 
 const bgImages = new Map<string, HTMLImageElement>();
@@ -68,7 +70,7 @@ async function render(req: FrameRequest): Promise<string> {
       lyrics,
       style,
       timingOffsetMs: 0,
-      ...(req.mode === 'export' ? { renderQuality: 'export' as const } : { previewScale: 1, isPlaying: !!req.fastSample, fastSample: !!req.fastSample }),
+      ...(req.mode === 'export' ? { renderQuality: 'export' as const, fps: req.fps ?? 30 } : { previewScale: 1, isPlaying: !!req.fastSample, fastSample: !!req.fastSample }),
     } as never);
   for (let i = req.warmup ?? 0; i > 0; i--) frame(Math.max(0, req.t - i / 30));
   frame(req.t);
@@ -88,7 +90,7 @@ async function bench(req: FrameRequest, n = 60): Promise<{ median: number; p90: 
   const ms: number[] = [];
   for (let i = 0; i < n; i++) {
     const t0 = performance.now();
-    renderLyricFrame({ ...(img ? { backdropImage: img, backdropVideo: img as unknown as HTMLVideoElement } : {}), ctx, width: req.w, height: req.h, currentTimeSec: req.t + i / 30, durationSec: req.duration ?? 24, title: '', artist: '', lyrics, style, timingOffsetMs: 0, ...(req.mode === 'export' ? { renderQuality: 'export' as const } : { previewScale: 1, isPlaying: true }) } as never);
+    renderLyricFrame({ ...(img ? { backdropImage: img, backdropVideo: img as unknown as HTMLVideoElement } : {}), ctx, width: req.w, height: req.h, currentTimeSec: req.t + i / 30, durationSec: req.duration ?? 24, title: '', artist: '', lyrics, style, timingOffsetMs: 0, ...(req.mode === 'export' ? { renderQuality: 'export' as const, fps: req.fps ?? 30 } : { previewScale: 1, isPlaying: true }) } as never);
     ctx.getImageData(0, 0, 1, 1); // wait for the GPU like a presented frame would
     ms.push(performance.now() - t0);
     acc.simMs += rainStats.simMs;

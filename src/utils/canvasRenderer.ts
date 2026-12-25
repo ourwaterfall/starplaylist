@@ -64,6 +64,8 @@ import { renderIlhamV5Frame } from './ilhamV5Renderer';
 import { ilhamV5Settings } from './ilhamV5Style';
 import { renderThunder1Lazy } from './thunder1Lazy';
 import { sharedWatermarkText } from './watermarkCreator';
+import { accumulateFrame, motionBlurActive, motionBlurSettings, motionBlurTimes, motionBlurTrailKeep, motionBlurWeights, resolveFrame, type MotionBlurSettings } from './motionBlur';
+import { newCanvas, scratchCanvas, type ScratchCanvas } from './scratchCanvas';
 
 export interface RenderFrameOptions {
   ctx: CanvasRenderingContext2D;
@@ -295,6 +297,94 @@ function safeLineWords(
  * over the finished frame of every style (Raindrops v1 / v2 / v3). A pure function of time.
  */
 export function renderLyricFrame(opts: RenderFrameOptions) {
+  // Motion blur (every style, off by default): one cheap check when off
+  const mb = motionBlurSettings(opts.style);
+  if (mb.enabled) {
+    if (opts.renderQuality === 'export') {
+      if (motionBlurActive(mb, opts.fps) && renderMotionBlurred(opts, mb)) return;
+    } else if (mb.preview && opts.isPlaying && !opts.fastSample) {
+      renderComposedFrame(opts);
+      previewTrail(opts, mb);
+      return;
+    }
+  }
+  renderComposedFrame(opts);
+}
+
+/** Export motion blur: `samples` sub-frames over the shutter, summed exactly (see motionBlur.ts). */
+function renderMotionBlurred(opts: RenderFrameOptions, mb: MotionBlurSettings): boolean {
+  const W = Math.max(1, Math.round(opts.width));
+  const H = Math.max(1, Math.round(opts.height));
+  const sub = scratchCanvas('motion-blur-sub', W, H);
+  const outC = scratchCanvas('motion-blur-out', W, H);
+  if (!sub || !outC) return false;
+  const times = motionBlurTimes(opts.currentTimeSec, opts.fps as number, mb);
+  const weights = motionBlurWeights(times.length, mb.weighting);
+  let acc = mbAcc;
+  if (!acc || acc.length !== W * H * 4) acc = mbAcc = new Float32Array(W * H * 4);
+  else acc.fill(0);
+  const sctx = sub.ctx as CanvasRenderingContext2D;
+  for (let i = 0; i < times.length; i++) {
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.globalAlpha = 1;
+    sctx.globalCompositeOperation = 'source-over';
+    // an opaque black start, like the export's own (alpha: false) canvas: styles that lay a
+    // see-through background over the frame must come out the same as without motion blur
+    sctx.fillStyle = '#000';
+    sctx.fillRect(0, 0, W, H);
+    renderComposedFrame({ ...opts, ctx: sctx, width: W, height: H, currentTimeSec: times[i] });
+    motionBlurStats.subFrames++;
+    accumulateFrame(acc, sctx.getImageData(0, 0, W, H).data, weights[i]);
+  }
+  const img = (outC.ctx as CanvasRenderingContext2D).createImageData(W, H);
+  resolveFrame(acc, img.data);
+  motionBlurStats.frames++;
+  (outC.ctx as CanvasRenderingContext2D).putImageData(img, 0, 0);
+  const c = opts.ctx;
+  c.save();
+  c.globalAlpha = 1;
+  c.globalCompositeOperation = 'copy';
+  c.drawImage(outC.canvas as CanvasImageSource, 0, 0, W, H, 0, 0, opts.width, opts.height);
+  c.restore();
+  return true;
+}
+let mbAcc: Float32Array | null = null;
+/** Sub-frames drawn by the export motion blur (for tests / cost checks). */
+export const motionBlurStats = { subFrames: 0, frames: 0 };
+
+/** Live preview approximation while playing: the new frame over a short fading trail of the last ones. */
+const trails = new WeakMap<object, { t: number; canvas: ScratchCanvas }>();
+function previewTrail(opts: RenderFrameOptions, mb: MotionBlurSettings) {
+  const c = opts.ctx;
+  const cv = c.canvas as HTMLCanvasElement | OffscreenCanvas | undefined;
+  if (!cv) return;
+  const prev = trails.get(c);
+  const keep = prev ? motionBlurTrailKeep(mb, opts.currentTimeSec - prev.t) : 0;
+  let tc = prev?.canvas;
+  if (!tc || tc.width !== cv.width || tc.height !== cv.height) {
+    const made = newCanvas(cv.width, cv.height);
+    if (!made) return;
+    tc = made;
+  }
+  const tctx = tc.getContext('2d') as CanvasRenderingContext2D | null;
+  if (!tctx) return;
+  if (keep > 0.01 && prev && prev.canvas === tc) {
+    // out = keep x trail + (1 - keep) x new frame, drawn back onto the frame
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = keep;
+    c.drawImage(tc as CanvasImageSource, 0, 0);
+    c.restore();
+  }
+  tctx.setTransform(1, 0, 0, 1, 0, 0);
+  tctx.globalAlpha = 1;
+  tctx.globalCompositeOperation = 'copy';
+  tctx.drawImage(cv as CanvasImageSource, 0, 0);
+  trails.set(c, { t: opts.currentTimeSec, canvas: tc });
+}
+
+function renderComposedFrame(opts: RenderFrameOptions) {
   // know which canvases hold text (cached word sprites too) before anything is drawn, so
   // "keep lyrics sharp" can leave every bit of text out of the rain
   watchText(opts.ctx);

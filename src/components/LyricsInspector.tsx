@@ -101,6 +101,7 @@ import { formatApproxDuration, loadSyncSettings, powerfulExtraSeconds, REVEAL_LE
 import { SyncEffortPicker } from './SyncEffortPicker';
 import { PAdvanced, PSection, Reveal, SettingsHost, ToggleSection, WatermarkTextField } from './styleControls';
 import { RaindropsSection } from './RaindropsSection';
+import { MotionBlurSection } from './MotionBlurSection';
 import { TikTokWarpToggle, TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
 
@@ -3757,6 +3758,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 
           {/* Raindrops v1 / v2 / v3 (every style): over the finished frame */}
           <RaindropsSection style={style} onUpdateStyle={onUpdateStyle} />
+
+          {/* Motion blur (every style): frame blending in the export, a light trail in the preview */}
+          <MotionBlurSection style={style} onUpdateStyle={onUpdateStyle} />
 
           {/* Advanced: put the whole look back to the reference (keeps your own text, photos, clips, font) */}
           <PSection group="advanced" title="Reset look" order={90} testId="reset-look" keywords="reset effects defaults reference">

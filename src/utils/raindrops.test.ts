@@ -173,7 +173,7 @@ test('rain survives a cloud save as one protected key and is copied with the sty
 
 test('hooked into the shared frame pipeline, after every style is drawn', () => {
   const r = src('canvasRenderer.ts');
-  assert.match(r, /export function renderLyricFrame\(opts: RenderFrameOptions\) \{[\s\S]{0,300}renderStyleFrame\(opts\);[\s\S]{0,900}applyRain\(opts\.ctx/);
+  assert.match(r, /function renderComposedFrame\(opts: RenderFrameOptions\) \{[\s\S]{0,300}renderStyleFrame\(opts\);[\s\S]{0,900}applyRain\(opts\.ctx/);
   // the GLSL mirrors the TypeScript maths (same constants)
   const gl = src('raindropsGl.ts');
   for (const k of ['* 1.85', '97.0', '33.33', '0.1031', '* 40.0', '0.75', 'sstep(0.3, 1.0']) assert.ok(gl.includes(k), `shader has ${k}`);
