@@ -4,6 +4,7 @@ import { AMBIENT_EVENT, getAmbientPref } from '../../utils/ambientField';
 import { createCrystalRenderer, parseColor, type CrystalColors, type CrystalRenderer, type CrystalVariant } from '../../utils/crystal3d';
 import { exportQueue } from '../../utils/exportQueue/browserQueue';
 import { isActiveStatus } from '../../utils/exportQueue/queueModel';
+import { isCalmMotion, onMotionChange } from '../../utils/motionPref';
 import { followParallax, subscribeParallax } from '../../utils/parallax';
 import { StarGlyph } from './StarGlyph';
 
@@ -40,7 +41,9 @@ const CrystalScene: React.FC<CrystalSceneProps> = ({ variant = 'hero', paused = 
 
   React.useEffect(() => wakeRef.current(), [paused]);
 
-  React.useEffect(() => {
+  // layout effect: the first still frame is drawn before the screen paints, so a freshly opened
+  // screen never shows an empty canvas for a frame
+  React.useLayoutEffect(() => {
     const canvas = canvasRef.current;
     const wrap = wrapRef.current;
     if (!canvas || !wrap) return undefined;
@@ -52,6 +55,9 @@ const CrystalScene: React.FC<CrystalSceneProps> = ({ variant = 'hero', paused = 
     const reduceMq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     const saveData = !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
     let motionOn = getAmbientPref();
+    // calm motion (phones / tablets / embedded previews by default): a still star that only moves
+    // while it is dragged or spinning down from a tap
+    let calm = isCalmMotion();
     let onScreen = true;
     let exporting = false;
     let raf = 0;
@@ -80,8 +86,16 @@ const CrystalScene: React.FC<CrystalSceneProps> = ({ variant = 'hero', paused = 
       renderer.resize(r.width, r.height, dpr);
       draw();
     };
+    const interacting = () => dragging || Math.abs(boostVel) > 0.05 || Math.abs(pitch) > 0.01;
     const running = () =>
-      motionOn && !reduceMq?.matches && !saveData && onScreen && !pausedRef.current && !exporting && document.visibilityState === 'visible';
+      motionOn &&
+      (!calm || interacting()) &&
+      !reduceMq?.matches &&
+      !saveData &&
+      onScreen &&
+      !pausedRef.current &&
+      !exporting &&
+      document.visibilityState === 'visible';
 
     const scheduleNext = () => {
       if (!running()) return;
@@ -152,6 +166,10 @@ const CrystalScene: React.FC<CrystalSceneProps> = ({ variant = 'hero', paused = 
     }
 
     const unsubTilt = subscribeParallax();
+    const unsubMotion = onMotionChange(() => {
+      calm = isCalmMotion();
+      wake();
+    });
     const onPref = () => {
       motionOn = getAmbientPref();
       wake();
@@ -213,6 +231,7 @@ const CrystalScene: React.FC<CrystalSceneProps> = ({ variant = 'hero', paused = 
       mo.disconnect();
       unsubQueue?.();
       unsubTilt();
+      unsubMotion();
       canvas.removeEventListener('webglcontextlost', onLost);
       wrap.removeEventListener('pointerdown', onDown);
       wrap.removeEventListener('pointermove', onMove);

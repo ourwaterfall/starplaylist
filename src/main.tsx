@@ -9,17 +9,23 @@ import './components/reactbits/TechText.css';
 import './components/reactbits/LineSpiral.css';
 import './styles/flagship.css';
 import './styles/polish.css';
+import './styles/calm.css';
 import { installSliderFill } from './utils/sliderFill';
 import { installTilt } from './utils/tilt';
 import { installSpatialGlow } from './utils/spatialPolish';
 import { reloadForFreshCode } from './utils/moduleLoad';
 import { applyThemeVars } from './theme/accentThemes';
 import { dismissIntroNow, installIntro } from './utils/introController';
+import { installMotionMode } from './utils/motionPref';
 
 window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
   reloadForFreshCode();
 });
+
+// <html data-motion="calm|full">: calm on phones / tablets / embedded previews unless Settings says
+// otherwise (src/utils/motionPref.ts); set before anything paints so no screen swings in first
+installMotionMode();
 
 // the opening intro index.html is already playing: tap to skip, and it leaves once it has played
 // and the app signals ready (App, once the account check is done)

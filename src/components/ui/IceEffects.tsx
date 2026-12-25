@@ -11,6 +11,7 @@
 import React from 'react';
 import StarBorderJs from '../reactbits/StarBorder.jsx';
 import { StarGlyph } from './StarGlyph';
+import { isCalmMotion, onMotionChange } from '../../utils/motionPref';
 
 // the React Bits sources are plain JS: their props are typed by the wrappers below
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -47,27 +48,45 @@ export function useIcePalette(): IcePalette {
       surface: v('--bg-surface', FALLBACK.surface),
     };
   }, []);
-  const [pal, setPal] = React.useState<IcePalette>(FALLBACK);
+  const [pal, setPal] = React.useState<IcePalette>(read);
   React.useEffect(() => {
-    setPal(read());
+    // keep the same object while the colours are the same: <html>'s class also changes for things
+    // that are not the theme (e.g. a screen change), and a new palette object re-rendered every
+    // WebGL effect that reads it
+    const upd = () =>
+      setPal((prev) => {
+        const next = read();
+        return (Object.keys(next) as (keyof IcePalette)[]).every((k) => next[k] === prev[k]) ? prev : next;
+      });
+    upd();
     if (typeof MutationObserver === 'undefined') return undefined;
-    const mo = new MutationObserver(() => setPal(read()));
+    const mo = new MutationObserver(upd);
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] });
     return () => mo.disconnect();
   }, [read]);
   return pal;
 }
 
-/** True when animation should stand still (reduced motion or data saver). */
+/** True when animation should stand still: calm motion (src/utils/motionPref.ts: phones, tablets,
+ *  embedded previews, Settings → Reduce motion, the device's reduced-motion setting) or data saver.
+ *  Read synchronously on the first render, so nothing starts moving and then stops. */
+function readCalm(): boolean {
+  if (typeof window === 'undefined') return false;
+  const saveData = !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+  return isCalmMotion() || saveData;
+}
 export function useCalmMotion(): boolean {
-  const [calm, setCalm] = React.useState(false);
+  const [calm, setCalm] = React.useState(readCalm);
   React.useEffect(() => {
     const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    const saveData = !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
-    const upd = () => setCalm(!!mq?.matches || saveData);
+    const upd = () => setCalm(readCalm());
     upd();
     mq?.addEventListener?.('change', upd);
-    return () => mq?.removeEventListener?.('change', upd);
+    const off = onMotionChange(upd);
+    return () => {
+      mq?.removeEventListener?.('change', upd);
+      off();
+    };
   }, []);
   return calm;
 }
@@ -246,10 +265,18 @@ export interface IceTunnelProps {
   interactive?: boolean;
 }
 
+// The tunnel's fade-in intro plays once per visit: it is unmounted while the studio is open (it is
+// paused there anyway), and replaying the intro on every return to Projects read as a flash.
+let tunnelIntroPlayed = false;
+
 export const IceTunnel: React.FC<IceTunnelProps> = ({ className = '', paused = false, opacity = 0.85, fade = 0.55, interactive = true }) => {
   const p = useIcePalette();
   const calm = useCalmMotion();
   const hidden = usePageHidden();
+  const [intro] = React.useState(() => !tunnelIntroPlayed && !readCalm());
+  React.useEffect(() => {
+    tunnelIntroPlayed = true;
+  }, []);
   return (
     <div className={`ice-tunnel ${className}`} aria-hidden="true">
       <React.Suspense fallback={null}>
@@ -265,11 +292,13 @@ export const IceTunnel: React.FC<IceTunnelProps> = ({ className = '', paused = f
           blur={0.35}
           fade={fade}
           opacity={opacity}
-          intro={!calm}
+          intro={intro}
           mouseInteraction={interactive}
           clickBurst={interactive}
           paused={paused || calm || hidden}
-          dpr={1.5}
+          // a still tunnel on a phone / tablet: 1x pixels (it sits under glass and a fade; the
+          // full-screen buffer at 1.5x cost ~2.25x the GPU memory for no visible gain)
+          dpr={calm ? 1 : 1.5}
         />
       </React.Suspense>
     </div>

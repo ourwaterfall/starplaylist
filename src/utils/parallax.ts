@@ -1,3 +1,5 @@
+import { isCalmMotion, isEmbedded } from './motionPref';
+
 /**
  * One shared parallax source for the 3D scenes: the pointer on a computer, the phone's tilt on a
  * phone (Android Chrome sends `deviceorientation` with no permission prompt; where the browser
@@ -42,17 +44,45 @@ function onOrientation(e: DeviceOrientationEvent) {
   target.y = t.y;
 }
 
+/**
+ * Phone tilt is read only when this page may (inside a cross-origin frame such as AI Studio's
+ * preview the permissions policy blocks the sensors, and merely listening logged a
+ * "Permissions policy violation: accelerometer" error + a warning on every screen with a 3D star)
+ * and only with full motion (calm motion: phones / tablets by default, where sensor noise made the
+ * star jitter non-stop while the phone was held).
+ */
+export function orientationAllowed(doc: Document | undefined = typeof document !== 'undefined' ? document : undefined): boolean {
+  if (!doc || typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) return false;
+  if (isCalmMotion()) return false;
+  const policy = (doc as Document & { permissionsPolicy?: { allowsFeature(f: string): boolean }; featurePolicy?: { allowsFeature(f: string): boolean } })
+    .permissionsPolicy ?? (doc as Document & { featurePolicy?: { allowsFeature(f: string): boolean } }).featurePolicy;
+  if (policy) {
+    try {
+      return policy.allowsFeature('accelerometer') && policy.allowsFeature('gyroscope');
+    } catch {
+      return false;
+    }
+  }
+  return !isEmbedded();
+}
+
+let listeningOrientation = false;
 export function subscribeParallax(): () => void {
   if (typeof window === 'undefined') return () => undefined;
   if (users++ === 0) {
     window.addEventListener('pointermove', onPointer, { passive: true });
-    window.addEventListener('deviceorientation', onOrientation, { passive: true });
+    listeningOrientation = orientationAllowed();
+    if (listeningOrientation) window.addEventListener('deviceorientation', onOrientation, { passive: true });
   }
   return () => {
     if (--users === 0) {
       window.removeEventListener('pointermove', onPointer);
-      window.removeEventListener('deviceorientation', onOrientation);
+      if (listeningOrientation) window.removeEventListener('deviceorientation', onOrientation);
+      listeningOrientation = false;
       baseBeta = null;
+      orientationSeen = false;
+      target.x = 0;
+      target.y = 0;
     }
   };
 }

@@ -1,0 +1,69 @@
+/* =============================================================================================
+   Calm motion (interface only): <html data-motion="calm">, set by src/utils/motionPref.ts.
+   ---------------------------------------------------------------------------------------------
+   On by default on phones / tablets and inside embedded previews (AI Studio), or everywhere with
+   Settings → Reduce motion → On, or when the device asks for reduced motion.
+
+   Why: on a phone / tablet GPU the moving glass costs the most memory (blurred backdrops,
+   oversized drifting aurora layers, a composited layer per 3D-tilted card, a WebGL tunnel behind
+   everything). Past the budget Chrome drops whole tiles of the page: the stage, the time readout
+   and half the top nav flash to the background while the video plays. Entrance animations on
+   every screen / tab change (fade + slide + 3D swing) and scroll-linked section animations also
+   read as flicker and "jumping" on a touch screen.
+
+   The look stays: same colours, gradients, borders and glows, just still. Functional motion
+   (spinners, progress bars, skeleton shimmer, the playhead) keeps moving. Loaded last; never read
+   by the lyric-video renderer.
+   ============================================================================================= */
+
+/* 1. Decoration and entrance animations stop (the intro overlay keeps its own modes). */
+html[data-motion="calm"] body :not(#cadence-intro, #cadence-intro *),
+html[data-motion="calm"] body :not(#cadence-intro, #cadence-intro *)::before,
+html[data-motion="calm"] body :not(#cadence-intro, #cadence-intro *)::after {
+  animation: none !important;
+  animation-timeline: auto !important;
+}
+/* ... but things that say "working" keep moving */
+html[data-motion="calm"] body .animate-spin {
+  animation: spin 1s linear infinite !important;
+}
+html[data-motion="calm"] body .animate-pulse {
+  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite !important;
+}
+html[data-motion="calm"] body .ui-skeleton::after {
+  animation: ui-shimmer 1.6s var(--ease-out) infinite !important;
+}
+html[data-motion="calm"] body .progress-ring[data-state="spin"] {
+  animation: ring-spin 1.4s linear infinite !important;
+}
+html[data-motion="calm"] body [role="progressbar"][aria-label="Batch progress"] > div {
+  animation: bar-flow 2.2s linear infinite !important;
+}
+
+/* 2. No glass blur: every glass surface already has a mostly opaque tinted fill, so it looks the
+      same over the still background, without a blurred copy of the screen per surface. */
+html[data-motion="calm"] body *,
+html[data-motion="calm"] body *::before,
+html[data-motion="calm"] body *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* 3. No standing compositor layers for still things. */
+html[data-motion="calm"] .ambient-aurora {
+  inset: 0;
+  will-change: auto;
+  transform: none;
+}
+/* tilt follows a mouse only; a touch keeps the soft press-in */
+html[data-motion="calm"] [data-tilt]:not(:active) {
+  transform: none !important;
+}
+html[data-motion="calm"] [data-testid^="library-card-"] > button:first-child,
+html[data-motion="calm"] [data-testid="recent-list"] > article > button:first-child {
+  transform: none;
+}
+/* the time readout changes every frame while playing: keep its repaint to its own box */
+html[data-motion="calm"] .font-mono-time {
+  contain: layout paint;
+}

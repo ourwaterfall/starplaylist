@@ -177,7 +177,7 @@ import { ExportQueueButton } from './components/exportQueue/ExportQueueButton';
 import { AmbientField, BrandMark, Crystal, PillNav, Segmented } from './components/ui';
 import { CelebrationHost } from './components/ui/CelebrationHost';
 import { celebrate } from './utils/celebrate';
-import { transitionDirection, withViewTransition } from './utils/viewTransition';
+import { canViewTransition, transitionDirection, withViewTransition } from './utils/viewTransition';
 import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
 import { BatchUploadView } from './components/batch/BatchUploadView';
 import { BatchQueueButton } from './components/batch/BatchQueueButton';
@@ -844,9 +844,9 @@ export default function App() {
     const root = document.documentElement;
     const apply = () => applyThemeVars(root, meta.id);
     const vt = (document as Document & { startViewTransition?: (cb: () => void) => unknown }).startViewTransition;
-    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (vt && !calm && root.getAttribute('data-theme') && root.getAttribute('data-theme') !== meta.id) vt.call(document, apply);
-    else apply();
+    // canViewTransition: not on phones / tablets / embedded previews (calm motion), not with reduced motion
+    if (vt && canViewTransition() && root.getAttribute('data-theme') && root.getAttribute('data-theme') !== meta.id) vt.call(document, apply);
+    else if (root.getAttribute('data-theme') !== meta.id) apply();
     // Android Chrome paints its address bar in this colour: match the theme's canvas
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', meta.swatches[0]);
     document.documentElement.style.background = meta.swatches[0];
@@ -4820,7 +4820,7 @@ export default function App() {
     <div className="app-shell w-full flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* immersive 3D background (interface only). It holds still in the Studio (the preview owns the
           frame budget there) and while anything plays or exports; it moves on the other screens. */}
-      <AmbientField paused={isPlaying || (!!user && section === 'studio')} dim={!!user && section === 'studio'} />
+      <AmbientField paused={isPlaying || (!!user && section === 'studio')} dim={!!user && section === 'studio'} tunnel={!(user && section === 'studio')} />
       {!authReady ? (
         <main className="relative flex-1 flex flex-col items-center justify-center px-6 py-12 overflow-hidden">
           <div className="relative ui-fade flex flex-col items-center gap-4 text-center">

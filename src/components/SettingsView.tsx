@@ -9,6 +9,7 @@ import { IceStarButton } from './ui/IceEffects';
 import { Crystal } from './ui';
 import { ApiKeysSection } from './ApiKeysSection';
 import { getAmbientPref, setAmbientPref } from '../utils/ambientField';
+import { getMotionPref, isCalmMotion, setMotionPref, type MotionPref } from '../utils/motionPref';
 import { readIntroSetting, writeIntroSetting, type IntroSetting } from '../utils/introTiming';
 import { resolveProviderPrefs, saveLocalProviderPrefs, type KeyStatus } from '../utils/providerClient';
 
@@ -129,7 +130,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           })}
         </section>
 
-        {/* Motion & depth: the 3D background */}
+        {/* Motion & depth: how much the interface moves, and the 3D background */}
+        <ReduceMotionSetting />
         <AmbientSetting />
 
         {/* the opening intro when the app opens */}
@@ -347,6 +349,59 @@ const AmbientSetting: React.FC = () => {
           }}
         />
       </label>
+    </section>
+  );
+};
+
+const MOTION_OPTIONS: Array<{ id: MotionPref; label: string; hint: string }> = [
+  { id: 'auto', label: 'Auto', hint: 'On for phones, tablets & previews' },
+  { id: 'reduce', label: 'On', hint: 'Everything stays still' },
+  { id: 'full', label: 'Off', hint: 'Full motion everywhere' },
+];
+
+/** Settings → Reduce motion: auto (default), on or off. Kept on this device (src/utils/motionPref.ts). */
+export const ReduceMotionSetting: React.FC = () => {
+  const [value, setValue] = React.useState<MotionPref>(() => getMotionPref());
+  const [calmNow, setCalmNow] = React.useState<boolean>(() => isCalmMotion());
+  return (
+    <section className="ui-card !rounded-2xl p-4 sm:p-5 space-y-3" data-testid="reduce-motion-setting">
+      <div className="min-w-0">
+        <h2 id="reduce-motion-title" className="ui-section-title">Reduce motion</h2>
+        <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed max-w-[60ch]">
+          Stops screen swings, entrance animations, glass blur and the moving 3D star and background, so nothing flickers or jumps.
+          Same colours and look, just still. The video preview and your exports are not affected. Kept on this device.
+        </p>
+      </div>
+      <div role="radiogroup" aria-labelledby="reduce-motion-title" className="grid grid-cols-3 gap-2">
+        {MOTION_OPTIONS.map((o) => {
+          const on = value === o.id;
+          return (
+            <button
+              key={o.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              data-testid={`reduce-motion-${o.id}`}
+              onClick={() => {
+                setValue(o.id);
+                setMotionPref(o.id);
+                setCalmNow(isCalmMotion());
+              }}
+              className={`rounded-xl px-3 py-2.5 text-left ring-1 transition-colors ${
+                on
+                  ? 'ring-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)]'
+                  : 'ring-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--text-primary)_3%,transparent)]'
+              }`}
+            >
+              <span className="block text-[13px] font-semibold">{o.label}</span>
+              <span className="block text-[11px] text-[var(--text-muted)] mt-0.5">{o.hint}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-[11px] text-[var(--text-muted)]" data-testid="reduce-motion-status">
+        {calmNow ? 'Motion is reduced on this device right now.' : 'Full motion on this device right now.'}
+      </p>
     </section>
   );
 };

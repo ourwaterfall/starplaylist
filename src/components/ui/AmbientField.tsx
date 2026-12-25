@@ -9,6 +9,14 @@ export interface AmbientFieldProps {
   paused?: boolean;
   /** Draw it fainter (e.g. behind the studio, where the video is the subject). */
   dim?: boolean;
+  /**
+   * Draw the WebGL line tunnel (default on). The studio turns it off: it was only ever a paused,
+   * dimmed frame there, but it kept a full-screen WebGL canvas and its compositor layer alive
+   * under the stage. On a tablet that pushed Chrome past its GPU memory budget while the video
+   * played, and Chrome dropped tiles of the stage, time readout and top bar (they flashed to the
+   * background). The aurora gradients behind it stay.
+   */
+  tunnel?: boolean;
 }
 
 /** True while any export renders (subscribed directly to the queue: no re-render per progress tick). */
@@ -36,7 +44,7 @@ function useExporting(): boolean {
  * export renders, while the tab is hidden, and holds still with reduced motion or data saver
  * (IceTunnel handles those). It can be turned off in Settings (then nothing is drawn at all).
  */
-export const AmbientField: React.FC<AmbientFieldProps> = ({ paused = false, dim = false }) => {
+export const AmbientField: React.FC<AmbientFieldProps> = ({ paused = false, dim = false, tunnel = true }) => {
   const [enabled, setEnabled] = React.useState<boolean>(() => getAmbientPref());
   const exporting = useExporting();
 
@@ -55,7 +63,7 @@ export const AmbientField: React.FC<AmbientFieldProps> = ({ paused = false, dim 
     <div className="ambient-field ambient-spiral" data-dim={dim ? 'true' : 'false'} aria-hidden="true" data-testid="ambient-field">
       <div className="ambient-aurora ambient-aurora--a" />
       <div className="ambient-aurora ambient-aurora--b" />
-      <IceTunnel paused={paused || exporting} opacity={1} fade={0.5} interactive={false} />
+      {tunnel && <IceTunnel paused={paused || exporting} opacity={1} fade={0.5} interactive={false} />}
     </div>
   );
 };
