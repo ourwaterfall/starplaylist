@@ -10,6 +10,7 @@
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { presetDefaults } from '../utils/styleSettings';
 import { lyricSet } from '../../scripts/style-frames/lyrics';
+import { glassWmLastFrame } from '../utils/glassWatermark';
 import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
 
 interface FrameRequest {
@@ -93,13 +94,21 @@ async function loadAllFonts(): Promise<string[]> {
   return out;
 }
 
+/** Renders a frame and returns it with the lyric rectangles and the glass watermark's box / sweep. */
+async function glass(req: FrameRequest): Promise<{ png: string; info: ReturnType<typeof glassWmLastFrame> }> {
+  const png = await render(req);
+  const info = glassWmLastFrame();
+  return { png, info: { rects: info.rects.map((r) => ({ ...r })), box: info.box ? { ...info.box } : null, sweep: info.sweep } };
+}
+
 declare global {
   interface Window {
-    styleFrames: { render: typeof render; bench: typeof bench; loadAllFonts: typeof loadAllFonts; fonts: () => string[] };
+    styleFrames: { render: typeof render; glass: typeof glass; bench: typeof bench; loadAllFonts: typeof loadAllFonts; fonts: () => string[] };
   }
 }
 window.styleFrames = {
   render,
+  glass,
   bench,
   loadAllFonts,
   fonts: () => Array.from(document.fonts).map((f) => `${f.family} ${f.weight} ${f.style} ${f.status}`),

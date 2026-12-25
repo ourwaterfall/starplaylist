@@ -86,6 +86,7 @@ import { Ourplaylist2Panel } from './Ourplaylist2Panel';
 import { Riri3Panel } from './Riri3Panel';
 import { VibeyV1Panel } from './VibeyV1Panel';
 import { RincvzV1Panel } from './RincvzV1Panel';
+import { GlassWatermarkSection } from './GlassWatermarkSection';
 import { resetStyleLookPatch } from '../utils/styleEffects';
 // thunderclouds v1: loaded with the style (its renderer is lazy too)
 const Thunder1Panel = React.lazy(() => import('./Thunder1Panel'));
@@ -2826,6 +2827,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             </PSection>
             </>
             )}
+
+            {/* Glass TikTok watermark (ring + note + handle + light sweep), shared by the styles that draw it */}
+            <GlassWatermarkSection style={style} onUpdateStyle={onUpdateStyle} />
 
             {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
             {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && !isVibeyV1 && !isRincvzV1 && (

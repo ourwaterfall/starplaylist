@@ -1,4 +1,6 @@
 import type { AspectRatio, LyricLine, LyricStyleConfig } from '../types/studio';
+import { noteLyricBackground, beginLyricInk, endLyricInkFrame, noteLyricRect, type InkRect } from './lyricInk';
+import { drawGlassWatermark, glassWmSettings } from './glassWatermark';
 import {
   applyTextCase,
   clamp,
@@ -281,6 +283,35 @@ function safeLineWords(
 }
 
 export function renderLyricFrame(opts: RenderFrameOptions) {
+  // Glass TikTok watermark (glassWatermark.ts): the style notes where it drew the lyrics while it
+  // renders, then the watermark goes near them on top of the finished frame (preview and export alike).
+  const glass = glassWmSettings(opts.style).on;
+  if (!glass) {
+    renderLyricFrameInner(opts);
+    return;
+  }
+  beginLyricInk(opts.width, opts.height);
+  let rects: InkRect[] = [];
+  let bg: string | null = null;
+  try {
+    renderLyricFrameInner(opts);
+  } finally {
+    ({ rects, bg } = endLyricInkFrame());
+  }
+  const t = Math.max(0, opts.currentTimeSec - (opts.timingOffsetMs || 0) / 1000);
+  drawGlassWatermark({
+    ctx: opts.ctx,
+    W: opts.width,
+    H: opts.height,
+    t,
+    style: opts.style,
+    lyrics: Array.isArray(opts.lyrics) ? opts.lyrics : [],
+    rects,
+    bg,
+  });
+}
+
+function renderLyricFrameInner(opts: RenderFrameOptions) {
   const {
     ctx,
     width,
@@ -821,6 +852,7 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   }
 
   const bgColor = isInverted ? colorB : colorA;
+  noteLyricBackground(bgColor);
   const fgColor = isInverted ? colorA : colorB;
   const symbolOutlined = animStyle === 'editorial' && isLightHexColor(bgColor);
 
@@ -1606,6 +1638,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
           currentTimeSec: adjustedTime,
         };
       }
+
+      // where the lyric block sits on the frame (the glass watermark keeps clear of it)
+      noteLyricRect(drawCtx, inkBox.left, inkBox.top, inkBox.right - inkBox.left, inkBox.bottom - inkBox.top);
 
       // Watermark (shared with every style): off / always / big / normal / every N / random lines
       const wmMode = style.watermarkMode ?? 'always';

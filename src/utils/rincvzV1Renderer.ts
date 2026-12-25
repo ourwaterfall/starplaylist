@@ -10,6 +10,7 @@
  * fillText calls into one or two layers, a few hundred tiny holes / specks, ~100 strip copies for the
  * wobble.
  */
+import { noteLyricBackground, noteLyricFrameRect, noteLyricRect, noteLyricText } from './lyricInk';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { canvasFontReady } from './fonts';
@@ -358,6 +359,8 @@ function drawSmallLine(c: Ctx, f: Frame, seg: RincSeg, rv: RincReveal, tilde: bo
     right = x + w;
     base = y;
     const b = { x0: x, y0: y - m.cap * 1.05, x1: x + w, y1: y + m.cap * 0.3 };
+    // where the lyric sits on the frame (the glass watermark keeps clear of it)
+    noteLyricRect(c, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
     box = box ? { x0: Math.min(box.x0, b.x0), y0: Math.min(box.y0, b.y0), x1: Math.max(box.x1, b.x1), y1: Math.max(box.y1, b.y1) } : b;
   });
   if ('letterSpacing' in c) c.letterSpacing = '0px';
@@ -465,6 +468,8 @@ function drawWatermarkAt(c: Ctx, f: Frame, txt: string, x: number, base: number,
   c.textBaseline = 'alphabetic';
   c.fillStyle = f.ink;
   c.fillText(txt, x, base);
+  // the style's own handle is kept clear too (the glass watermark never lands on it)
+  noteLyricText(c, txt, x, base);
   if ('letterSpacing' in c) c.letterSpacing = '0px';
   c.restore();
 }
@@ -482,6 +487,7 @@ export function renderRincvzV1Frame(o: RincvzV1FrameInput) {
   const plan = planFor(Array.isArray(o.lyrics) ? o.lyrics : [], s, o.durationSec, o.beats ?? null);
   const light = rincBgLight(plan, s, t);
   const bg = light ? col.light : col.dark;
+  noteLyricBackground(bg);
   const ink = light ? col.dark : col.light;
   main.save();
   main.setTransform(1, 0, 0, 1, 0, 0);
@@ -504,6 +510,7 @@ export function renderRincvzV1Frame(o: RincvzV1FrameInput) {
         const full = clean(w.text, style).toUpperCase();
         const L = layer('rinc-giant', main, W, H);
         const box = drawGiant(L.ctx, f, full, rincPartText(full, rv.chars[rv.word], s.tilde && !rv.done[rv.word]));
+        noteLyricFrameRect(box.x0, box.y0, box.x1, box.y1);
         if (L.canvas) punchHoles(L.ctx, box, unit, s.distress, s.seed, key, t);
         composite(main, L, W, H, box, { wobble: s.wobble, wobbleSeed: key, t, glitch: f.glitch, seed: s.seed });
         dust(main, box, unit, s.distress, ink, s.seed, key, t);
@@ -511,6 +518,7 @@ export function renderRincvzV1Frame(o: RincvzV1FrameInput) {
         const L = layer('rinc-giant', main, W, H);
         const box = drawFill(L.ctx, f, seg, rv);
         if (box) {
+          noteLyricFrameRect(box.x0, box.y0, box.x1, box.y1);
           if (L.canvas) punchHoles(L.ctx, box, unit, s.distress * 0.6, s.seed, key, t);
           composite(main, L, W, H, { ...box, x0: box.x0 - 0.3 * (box.x1 - box.x0), x1: box.x1 + 0.3 * (box.x1 - box.x0), y0: box.y0 - 0.3 * (box.y1 - box.y0), y1: box.y1 + 0.3 * (box.y1 - box.y0) }, { wobble: s.wobble, wobbleSeed: key, t, glitch: f.glitch, seed: s.seed });
           dust(main, box, unit, s.distress * 0.7, ink, s.seed, key, t);

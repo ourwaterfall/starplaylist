@@ -12,6 +12,7 @@
  * Fallback (no WebCodecs encoder): realtime MediaRecorder capture, ended by the audio's own `ended`
  * event, waiting for the final chunk, with the missing WebM Duration patched in afterwards.
  */
+import { glassWatermarkFontLoads } from './glassWatermark';
 import { loadAacEncoder, loadMediabunny } from './moduleLoad';
 import { ourplaylistFontLoads } from './ourplaylistShared';
 import { prepareThunder2Export } from './thunder2Export';
@@ -212,6 +213,8 @@ async function loadExportFontsInner(project: LyricProject) {
     ...vibeyV1FontLoads(project.style).map((f) => document.fonts.load(f)),
     // rincvz v1: its line / giant-word faces (uploaded ones included)
     ...rincvzV1FontLoads(project.style).map((f) => document.fonts.load(f)),
+    // glass TikTok watermark: Arial Narrow / Liberation Sans Narrow handle
+    ...glassWatermarkFontLoads(project.style).map((f) => document.fonts.load(f)),
     // primo v1 (CD case): handwritten watermark
     document.fonts.load('400 62px "Primo Hand"'),
     ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),

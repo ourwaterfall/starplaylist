@@ -9,6 +9,7 @@
  * Cheap on phones: one fillRect for the background, a handful of fillText calls into a scratch layer
  * the size of the text, one pattern fill (destination-out) for the grunge, one path for the star.
  */
+import { noteLyricBackground, noteLyricRect, noteLyricText } from './lyricInk';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
@@ -285,6 +286,8 @@ function drawTextLayer(
   paint: (target: Target, ox: number, oy: number) => void,
   shadow?: { r: ResolvedTextShadow; key: string } | null
 ): void {
+  // where the lyric sits on the frame (the glass watermark keeps clear of it)
+  noteLyricRect(ctx, box.x0, box.top, box.x1 - box.x0, box.bottom - box.top);
   if (shadow) {
     // Text shadow: one cached sprite per text state, under the text (never under the glyphs)
     const sk = [W, H, Math.round(box.x0), Math.round(box.top), Math.round(box.x1), Math.round(box.bottom), shadow.key, shadow.r.key].join('|');
@@ -367,6 +370,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   ctx.globalCompositeOperation = 'source-over';
   ctx.filter = 'none';
   const bg = op2DipColor(toned.bg, dipF);
+  noteLyricBackground(bg);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
   const ink = op2DipColor(toned.ink, dipF);
@@ -1020,6 +1024,8 @@ function paintWm(ctx: CanvasRenderingContext2D, r: WmResolved, label: string, an
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   if (text) ctx.fillText(text, spot.x, spot.y);
+  // the style's own handle is kept clear too (the glass watermark never lands on it)
+  if (text) noteLyricText(ctx, text, spot.x, spot.y);
   ctx.restore();
 }
 

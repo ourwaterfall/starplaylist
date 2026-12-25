@@ -3,6 +3,7 @@
  * flips with the text always the opposite colour, dark crushed night-video sections, and a small
  * serif watermark by the words. Timeline and numbers: thunder2Style.ts (pure, unit-tested).
  */
+import { noteLyricBackground, noteLyricText } from './lyricInk';
 import { syllableTimingKey } from './syllableTiming';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
@@ -252,6 +253,7 @@ export function renderThunder2Frame(i: Thunder2FrameInput): void {
     ctx.fillStyle = grey(bg.level);
     ctx.fillRect(0, 0, W, H);
   }
+  noteLyricBackground(bg.kind === 'video' ? '#000000' : grey(bg.level));
 
   // 2) the line
   const L = lineAt(plan, t);
@@ -303,6 +305,8 @@ export function renderThunder2Frame(i: Thunder2FrameInput): void {
     ctx.save();
     ctx.scale(wx, 1);
     ctx.fillText(text, 0, base);
+    // where the lyric sits on the frame (the glass watermark keeps clear of it)
+    noteLyricText(ctx, text, 0, base);
     ctx.restore();
 
     // 3) watermark by the words
@@ -315,9 +319,11 @@ export function renderThunder2Frame(i: Thunder2FrameInput): void {
       if (L.wm.spot === 'right') {
         ctx.textAlign = 'right';
         ctx.fillText(s.wmText, fullTw / 2 + T2_WM_RIGHT_PAD * u, y);
+        noteLyricText(ctx, s.wmText, fullTw / 2 + T2_WM_RIGHT_PAD * u, y); // the style's own handle is kept clear too
       } else {
         ctx.textAlign = 'left';
         ctx.fillText(s.wmText, -fullTw / 2 + T2_WM_RIGHT_PAD * u, y);
+        noteLyricText(ctx, s.wmText, -fullTw / 2 + T2_WM_RIGHT_PAD * u, y); // the style's own handle is kept clear too
       }
     }
     ctx.restore();
@@ -332,6 +338,7 @@ export function renderThunder2Frame(i: Thunder2FrameInput): void {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(s.wmText, L.wm.bx * W + sw.dx * u * 0.5, L.wm.by * H + sw.dy * u * 0.5);
+      noteLyricText(ctx, s.wmText, L.wm.bx * W + sw.dx * u * 0.5, L.wm.by * H + sw.dy * u * 0.5); // the style's own handle is kept clear too
       ctx.restore();
     }
   }

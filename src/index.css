@@ -1865,6 +1865,19 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
   font-display: swap;
 }
 
+/* Glass TikTok watermark handle (glassWatermark.ts): the device's Arial Narrow when installed (Windows,
+   macOS, Office), else the bundled Liberation Sans Narrow (metric-compatible with Arial Narrow; GPLv2 +
+   font exception, see public/fonts/README-fonts.md). Arial Narrow is a commercial Monotype face and is
+   never bundled. Used by the watermark only, never by the lyrics. */
+@font-face {
+  font-family: 'Glass Watermark Narrow';
+  src: local('Arial Narrow'), local('ArialNarrow'), local('Arial Narrow Regular'), local('Liberation Sans Narrow'),
+    local('LiberationSansNarrow-Regular'), url('/fonts/LiberationSansNarrow-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 @font-face {
   font-family: 'Liberation Sans Narrow';
   src: local('Liberation Sans Narrow'), local('LiberationSansNarrow-Regular'),

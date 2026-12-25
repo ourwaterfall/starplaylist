@@ -11,6 +11,7 @@ import type { Riri3Settings } from '../utils/riri3Style';
 import type { Thunder1Settings } from '../utils/thunder1Style';
 import type { VibeyV1Settings } from '../utils/vibeyV1Style';
 import type { RincvzV1Settings } from '../utils/rincvzV1Style';
+import type { GlassWmSettings } from '../utils/glassWatermark';
 export type ThemeId = 'obsidian' | 'paper' | 'midnight' | 'amber';
 
 export type AspectRatio = '16:9' | '4:3' | '9:16' | '1:1';
@@ -458,6 +459,12 @@ export interface LyricStyleConfig {
   thunder2?: Partial<Thunder2Settings>;
   /** thunderclouds v1 (night drive + CD case) settings (nested in ONE field for the Firestore 80-key cap; see thunder1Style.ts). */
   thunder1?: Partial<Thunder1Settings>;
+  /**
+   * Glass TikTok watermark (ring + note + handle + light sweep) for Primo v1 / v2, primo v1 CD, kenn,
+   * rincvz, natlusmd, evxlyrics, thunderclouds v1 / v2, ourplaylist v2, riri v1 / v2 / v3. One nested
+   * field (Firestore 80-key cap); missing = the defaults (on). See glassWatermark.ts.
+   */
+  glassWm?: Partial<GlassWmSettings>;
 }
 
 export interface LyricProject {

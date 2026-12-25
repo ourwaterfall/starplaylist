@@ -24,6 +24,7 @@ import { ILHAM_V1_GLOW_DEFAULTS, ILHAM_V2_DEFAULTS, ILHAM_V2_NEW_DEFAULTS, RIRI_
 import { FRACTAL_RIDGES_DEFAULTS } from '../utils/fractalRidges';
 import { DEEP_GLOW_DEFAULTS } from '../utils/deepGlow';
 import { WORD_FINISHER_DEFAULTS } from '../utils/wordFinisher';
+import { GLASS_WM_DEFAULTS } from '../utils/glassWatermark';
 
 const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
 
@@ -49,6 +50,7 @@ const DEFAULTS: Record<string, object> = {
   'ilhamFx.fractal': FRACTAL_RIDGES_DEFAULTS,
   deepGlow: DEEP_GLOW_DEFAULTS,
   finisher: WORD_FINISHER_DEFAULTS,
+  glassWm: GLASS_WM_DEFAULTS,
 };
 
 function styleConfigKeys(): Set<string> {
@@ -121,6 +123,7 @@ const INTERFACES: Record<string, [string, string]> = {
   'ilhamFx.fractal': ['src/utils/fractalRidges.ts', 'FractalRidgesSettings'],
   deepGlow: ['src/types/studio.ts', 'DeepGlowSettings'],
   finisher: ['src/types/studio.ts', 'WordFinisherSettings'],
+  glassWm: ['src/utils/glassWatermark.ts', 'GlassWmSettings'],
 };
 
 test('every key of each nested settings interface has a default (so Reset, presets and export carry it)', () => {

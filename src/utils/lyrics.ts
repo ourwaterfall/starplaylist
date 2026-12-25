@@ -1402,6 +1402,7 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     'vibeyV1',
     'rincvzV1',
     'thunder1',
+    'glassWm',
     'rain',
     'deepGlow',
     'activeColor',
@@ -1608,7 +1609,7 @@ export function capStyleKeysForCloud(safe: Record<string, unknown>, max = CLOUD_
   }
   if (Object.keys(safe).length > max) {
     const keys = Object.keys(safe);
-    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'riri3', 'thunder1', 'vibeyV1', 'rincvzV1', 'deepGlow', 'finisher', 'ilhamFx', 'textWidthPct', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity']);
+    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'riri3', 'thunder1', 'vibeyV1', 'rincvzV1', 'glassWm', 'deepGlow', 'finisher', 'ilhamFx', 'textWidthPct', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity']);
     const droppable = keys.filter((k) => !keep.has(k));
     let excess = keys.length - max;
     for (let i = droppable.length - 1; i >= 0 && excess > 0; i--) {

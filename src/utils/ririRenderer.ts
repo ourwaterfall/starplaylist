@@ -9,6 +9,7 @@
  * The disc picture is the style's first background photo (backgroundPhotoIds[0]), so the existing
  * export path (which already passes the prepared photos) needs no change.
  */
+import { lyricInkActive, noteLyricText } from './lyricInk';
 import { syllableTimingKey } from './syllableTiming';
 import type { LyricLine, LyricStyleConfig, RiriSettings } from '../types/studio';
 import {
@@ -210,10 +211,22 @@ function drawUnitText(
   y: number,
   fit: number,
   strokeW = 0,
-  isProfane = false
+  isProfane = false,
+  note = false
 ) {
   const { ctx } = tc;
   const sx = tc.widthK * fit;
+  if (note && lyricInkActive()) {
+    // where the lyric sits on the frame (the glass watermark keeps clear of it)
+    ctx.save();
+    ctx.font = tc.font;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.translate(x, y);
+    if (sx !== 1) ctx.scale(sx, 1);
+    noteLyricText(ctx, text, 0, 0);
+    ctx.restore();
+  }
   if (isProfane) {
     drawBlurredTextToken(ctx, text, x, y, {
       font: tc.font,
@@ -291,7 +304,7 @@ function drawBlock(
       ctx.shadowBlur = 0;
       ctx.globalAlpha = a;
     }
-    drawUnitText(tc, u.text, x, y, L.fit, 0, u.isProfane);
+    drawUnitText(tc, u.text, x, y, L.fit, 0, u.isProfane, !opts.ghost);
     // vertical smear while the block re-centres or swaps
     const vs = opts.vSmear + Math.abs(shiftV) / (em * 0.6);
     if (vs > 0.02 && !opts.ghost) {

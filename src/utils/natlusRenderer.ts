@@ -4,6 +4,7 @@
  * blurred echo copies of the cluster at the frame edges (depth of field), "..." in gaps, and a
  * small "@natlusmd" handle next to the words. Timing and layout come from natlusStyle.ts (pure).
  */
+import { noteLyricBackground, noteLyricRect } from './lyricInk';
 import { syllableTimingKey } from './syllableTiming';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
@@ -275,6 +276,8 @@ function drawCluster(c: ScratchCtx, lay: NatLayout, p: NatPhrase, t: number, u: 
       c.globalAlpha = a;
       blit(c, wordSprite(b.text, b.px, stack, color, sk), b.x + ox, b.y + oy, () => c.fillText(b.text, b.x + ox, b.y + oy));
     }
+    // where the lyric (and the style's own handle) sits on the frame: the glass watermark keeps clear of it
+    noteLyricRect(c, b.x + ox, b.y + oy - b.asc, b.w, b.asc + b.desc);
     if (clip) c.restore();
   }
   c.restore();
@@ -306,6 +309,7 @@ export function renderNatlusFrame(i: NatlusFrameInput): void {
   const u = natUnit(W, H);
   const light = natBgLight(plan, t);
   const bg = light ? col.bgLight : col.bgDark;
+  noteLyricBackground(bg);
   const fg = light ? col.textOnLight : col.textOnDark;
 
   ctx.save();

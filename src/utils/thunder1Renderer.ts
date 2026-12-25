@@ -9,6 +9,7 @@
  * glow bitmaps per word (the glow is drawn once per word, never per frame). Everything is a
  * function of media time, so preview and export match frame for frame.
  */
+import { lyricInkActive, noteLyricText } from './lyricInk';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import {
   THUNDER1_CASE,
@@ -529,6 +530,13 @@ export function renderThunder1Frame(o: Thunder1FrameOptions): void {
         ctx.globalAlpha = a;
         const gs = fs;
         ctx.drawImage(gw.canvas as CanvasImageSource, x + gw.dx / gs, y + gw.dy / gs, gw.w / gs, gw.h / gs);
+        if (lyricInkActive()) {
+          // where the lyric sits on the frame (the glass watermark keeps clear of it)
+          ctx.font = font;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+          noteLyricText(ctx, w.text, x, y);
+        }
       }
       ctx.restore();
       ctx.globalAlpha = 1;

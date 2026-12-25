@@ -1,4 +1,5 @@
 import { onActiveBeats } from '../utils/beatStore';
+import { glassWatermarkFontLoads } from '../utils/glassWatermark';
 import { onActiveVocalOnsets } from '../utils/vocalOnsetStore';
 import { onSyllableTimingChange } from '../utils/syllableTiming';
 import React, { useEffect, useRef } from 'react';
@@ -159,7 +160,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
 
   // ourplaylist v1 / v2: load the chosen big-word face (and the line faces) up front, repaint when in
   // (vibey v1: its big / script / line / stack / fade faces the same way)
-  const ourFontKey = [...ourplaylistFontLoads(project.style), ...vibeyV1FontLoads(project.style), ...rincvzV1FontLoads(project.style)].join('|');
+  const ourFontKey = [...ourplaylistFontLoads(project.style), ...vibeyV1FontLoads(project.style), ...rincvzV1FontLoads(project.style), ...glassWatermarkFontLoads(project.style)].join('|');
   useEffect(() => {
     if (!ourFontKey || typeof document === 'undefined' || !document.fonts?.load) return;
     let active = true;

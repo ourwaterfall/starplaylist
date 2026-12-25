@@ -7,6 +7,7 @@
  * Cheap on budget phones: one fill or one video draw, a handful of fillText calls and a few strokes
  * per frame, no offscreen passes or filters.
  */
+import { noteLyricBackground, noteLyricText } from './lyricInk';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { flipPoseWith } from './opSymbolFlip';
@@ -340,6 +341,8 @@ function drawWords(ctx: CanvasRenderingContext2D, lay: Layout, count: number, s:
     // left-aligned at the finished word's slot: a finisher step ("per-") never moves its neighbours
     if (lw > 0.05) ctx.strokeText(texts[i], 0, 0);
     ctx.fillText(texts[i], 0, 0);
+    // where the lyric sits on the frame (the glass watermark keeps clear of it)
+    noteLyricText(ctx, texts[i], 0, 0);
     ctx.restore();
     lastBaseline = pos[i].y;
   }
@@ -368,6 +371,7 @@ export function renderRiri3Frame(o: Riri3FrameInput): void {
     ctx.fillStyle = bgFill;
     ctx.fillRect(0, 0, W, H);
   } else light = false;
+  noteLyricBackground(onVideo ? '#202020' : bgFill);
   const textCol = light ? col.textOnLight : col.textOnDark;
 
   // 2) lyrics
@@ -418,6 +422,7 @@ export function renderRiri3Frame(o: Riri3FrameInput): void {
           ctx.strokeText(s.wmText.trim(), 0, 0);
         }
         ctx.fillText(s.wmText.trim(), 0, 0);
+        noteLyricText(ctx, s.wmText.trim(), 0, 0); // the style's own handle is kept clear too
         ctx.restore();
       }
     }

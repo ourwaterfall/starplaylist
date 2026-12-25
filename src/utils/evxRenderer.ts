@@ -6,6 +6,7 @@
  * Words are drawn as cached bitmaps blitted at sub-pixel positions (smooth motion even where canvas
  * text snaps to whole pixels).
  */
+import { noteLyricBackground, lyricInkActive, noteLyricRect } from './lyricInk';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { finisherDrawText, finisherSymbol, finisherText, typingFinisherFor, typingSchedule, wordFinisherSettings } from './wordFinisher';
@@ -287,11 +288,39 @@ function drawCluster(c: ScratchCtx, W: number, H: number, lay: EvxLayout, p: Nat
     if (!w) continue;
     const shown = fin ? finisherDrawText(fin, w.text, w.start, w.end, t, prep, sym) : null;
     draw(box, w.start, WEIGHT, !all && evxFlickers(s, p.line, box.word), shown ?? box.text);
+    // where the lyric sits on the frame (the glass watermark keeps clear of it; not the style's own handle)
+    if (!all && t >= w.start && lyricInkActive()) {
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      for (const [x, y] of [
+        [box.x, box.y - box.asc],
+        [box.x + box.w, box.y - box.asc],
+        [box.x, box.y + box.desc],
+        [box.x + box.w, box.y + box.desc],
+      ]) {
+        const [qx, qy] = proj(x, y);
+        x0 = Math.min(x0, qx);
+        x1 = Math.max(x1, qx);
+        y0 = Math.min(y0, qy);
+        y1 = Math.max(y1, qy);
+      }
+      noteLyricRect(c, x0, y0, x1 - x0, y1 - y0);
+    }
   }
   if (!all && lay.wm && lay.wmWith >= 0 && p.words[lay.wmWith]) {
     // the watermark flickers in like a word, then blinks now and then while it is up
     const ws = p.words[lay.wmWith].start;
     draw(lay.wm, ws, 400, s.wmFlicker, lay.wm.text, s.wmFlicker ? evxWmBlink(s.seed, p.line, t - ws) : 1);
+    // the style's own handle is kept clear too (the glass watermark never lands on it)
+    if (t >= ws && lyricInkActive()) {
+      const b = lay.wm;
+      const pts = [proj(b.x, b.y - b.asc), proj(b.x + b.w, b.y - b.asc), proj(b.x, b.y + b.desc), proj(b.x + b.w, b.y + b.desc)];
+      const xs = pts.map((q) => q[0]);
+      const ys = pts.map((q) => q[1]);
+      noteLyricRect(c, Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    }
   }
   c.globalAlpha = 1;
   return Number.isFinite(bb.x0) ? bb : null;
@@ -379,6 +408,7 @@ export function renderEvxFrame(i: EvxFrameInput): void {
   const u = evxUnit(W, H);
   const light = evxBgLight(plan, t);
   const bg = light ? col.bgLight : col.bgDark;
+  noteLyricBackground(bg);
   const fg = light ? col.textOnLight : col.textOnDark;
 
   ctx.save();

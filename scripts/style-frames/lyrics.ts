@@ -171,7 +171,18 @@ export const RINCVZ1_LYRICS: LyricLine[] = [
   wordsAt('Waiting for you to call', [[21.91, 22.71], [22.71, 22.91], [22.91, 23.31], [23.31, 23.75], [23.75, 24.3]], 24.7),
 ];
 
+// glass TikTok watermark: the reference clip's opening (1000033482: "Didn't we?" lands at 1.633 s)
+export const GLASS_REF_LYRICS: LyricLine[] = [
+  timed("Didn't we?", [1.633, 1.633], 3.6),
+  timed('So I grab my stuff', [3.7, 3.95, 4.3, 4.7, 5.1], 6.0),
+  timed('Courtney just pulled up', [6.1, 6.6, 7.0, 7.4], 8.0),
+  timed('in the driveway', [8.1, 8.5, 8.9], 10.0),
+  timed("It's time", [10.2, 10.7], 12.0),
+  timed("It's over, it's over, oh, yeah", [12.2, 12.6, 13.0, 13.4, 13.8, 14.2], 16.0),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'glassref') return GLASS_REF_LYRICS;
   if (name === 'rincvz1') return RINCVZ1_LYRICS;
   if (name === 'op2creep') return OP2_CREEP_LYRICS;
   if (name === 'vibey1') return VIBEY1_LYRICS;

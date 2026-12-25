@@ -4,6 +4,7 @@
  * rain / drip / scratch overlay that swaps the two colours under it, and the "@Ken lyrics" mark.
  * All timing comes from kennStyle.ts (pure, tested), so the preview and the export draw the same frames.
  */
+import { noteLyricBackground, lyricInkActive, noteLyricRect } from './lyricInk';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { finisherDrawText, finisherSymbol, finisherText, typingFinisherFor, typingSchedule, wordFinisherSettings, type TypingFinisher } from './wordFinisher';
@@ -244,6 +245,8 @@ function textWidth(ink: Ink, text: string, trackPx: number): number {
 
 function drawText(ink: Ink, text: string, x: number, y: number, trackPx: number, mode: 'fill' | 'stroke' = 'fill'): void {
   const c = ink.c;
+  // where the lyric sits on the frame (the glass watermark keeps clear of it)
+  if (lyricInkActive()) noteLyricRect(c, x, y - (parseFloat(/([\d.]+)px/.exec(ink.font)?.[1] ?? '16') * 0.78), textWidth(ink, text, trackPx), parseFloat(/([\d.]+)px/.exec(ink.font)?.[1] ?? '16') * 0.98);
   if (Number.isNaN(ink.track)) {
     const w0 = Math.max(1, c.measureText(text).width);
     const k = textWidth(ink, text, trackPx) / w0;
@@ -635,6 +638,7 @@ function drawGiant(sc: Scene, scene: KennScene): void {
   } else {
     drawGiantMain(sc, scene, g, n, build, chunk);
   }
+  if (lyricInkActive()) noteLyricRect(c, g.left, g.base - g.px * LG_CAP, g.width, g.px * LG_CAP);
   c.restore();
   if (scene.script) drawScript(sc, scene);
   if (scene.companion && open > 0) {
@@ -692,6 +696,7 @@ function drawSqueeze(sc: Scene, scene: KennScene, line: number): void {
   c.translate(left, sc.H / 2 + cap / 2);
   c.scale(sx, 1);
   c.fillText(text, 0, 0);
+  if (lyricInkActive()) noteLyricRect(c, 0, -cap, natural, cap);
   c.restore();
 }
 
@@ -770,6 +775,7 @@ export function renderKennFrame(i: KennFrameInput): void {
   const flipOff = s.flip === 'off';
   const light = kennBgLight(plan, t, flipOff);
   const bg = light ? s.light : s.dark;
+  noteLyricBackground(bg);
   const fg = light ? s.dark : s.light;
   const face = kennLineFace(ctx, style.customFontFamily || '');
   // word finisher ("typing") on the small lines; the giant words keep their own letter build

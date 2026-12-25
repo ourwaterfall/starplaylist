@@ -7,6 +7,7 @@
  * keeps its frame rate on budget phones. Everything is a function of media time: preview and export
  * match frame for frame. The disc picture is the style's first background photo.
  */
+import { noteLyricBackground, noteLyricText } from './lyricInk';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import {
   PRIMO_CASE,
@@ -143,13 +144,15 @@ interface TextCtx {
   blur: boolean;
 }
 
-function drawWord(tc: TextCtx, text: string, x: number, y: number) {
+function drawWord(tc: TextCtx, text: string, x: number, y: number, note = false) {
   const { ctx } = tc;
   const wt = tc.ps.weight;
   ctx.save();
   ctx.translate(x, y);
   if (tc.widthK !== 1) ctx.scale(tc.widthK, 1);
   ctx.fillText(text, 0, 0);
+  // where the lyric sits on the frame (the glass watermark keeps clear of it)
+  if (note) noteLyricText(ctx, text, 0, 0);
   if (wt > 0) {
     ctx.lineWidth = wt;
     ctx.lineJoin = 'round';
@@ -232,7 +235,7 @@ function drawBlock(tc: TextCtx, L: PhraseLayout, t: number, o: { alpha: number; 
       ctx.restore();
     }
     ctx.globalAlpha = core;
-    drawWord(tc, text, x, y);
+    drawWord(tc, text, x, y, true);
   }
   ctx.globalAlpha = 1;
 }
@@ -474,6 +477,7 @@ export function renderPrimoFrame(o: PrimoFrameOptions): void {
   ctx.globalCompositeOperation = 'source-over';
   ctx.fillStyle = ps.bgColor;
   ctx.fillRect(0, 0, width, height);
+  noteLyricBackground(ps.bgColor);
 
   const intro = primoIntro(t, o.durationSec, Boolean(o.introOutro) && ps.intro);
   const content = intro.content;

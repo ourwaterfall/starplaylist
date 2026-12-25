@@ -13,6 +13,7 @@
  *  4. The Deep Glow engine adds the lyric bloom in linear light (WebGL2; Canvas 2D fallback),
  *     then the watermark and the clip fades. Phrase exits fade text + glow over `fadeOut`.
  */
+import { noteLyricRect } from './lyricInk';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import type { PreparedPhoto } from './photoBackdrop';
 import {
@@ -982,6 +983,8 @@ function renderStacked(
     box.right = Math.max(box.right, left + total);
     box.top = Math.min(box.top, baseY - capH);
     box.bottom = Math.max(box.bottom, baseY);
+    // where the front lyric row sits on the frame (the glass watermark keeps clear of it; the big copy is background)
+    if (row.some((wi) => t >= toks[wi].start)) noteLyricRect(T, left, baseY - capH, total, capH * 1.08);
     const bigBase = cy + (baseY - cy) * SC;
     const accentRow = il2 && ilhamV2AccentRow(n, ri, row.length);
     const owner: number[] = [];

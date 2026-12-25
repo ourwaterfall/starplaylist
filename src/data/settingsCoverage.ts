@@ -145,4 +145,5 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'ilhamFx.fractal', ui: [INSPECTOR], internal: {} },
   { field: 'deepGlow', ui: [INSPECTOR], internal: {} },
   { field: 'finisher', ui: [INSPECTOR], internal: {} },
+  { field: 'glassWm', ui: ['src/components/GlassWatermarkSection.tsx'], internal: { v: VERSION } },
 ];
