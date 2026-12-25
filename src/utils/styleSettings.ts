@@ -22,8 +22,12 @@ const LEGACY_PRESET_WATERMARK = '@ilhmzhm';
  * these opens on the default style with that style's own clean defaults; only what the user added
  * themselves (their photos, a handle they typed) is kept. Their nested settings are dropped.
  */
-export const REMOVED_STYLE_IDS: readonly string[] = ['rainlyrics-v1', 'dhanlyrics-v1', 'vibeylyrics-v1'];
-const REMOVED_STYLE_KEYS = ['rain', 'dhan', 'vibey'] as const;
+export const REMOVED_STYLE_IDS: readonly string[] = [
+  'rainlyrics-v1', 'dhanlyrics-v1', 'vibeylyrics-v1',
+  // 2026-12-25: typography edit v1-v5 removed at the owner's request
+  'typography-edit-v1', 'typography-edit-v2', 'typography-edit-v3', 'typography-edit-v4', 'typography-edit-v5',
+];
+const REMOVED_STYLE_KEYS = ['rain', 'dhan', 'vibey', 'typographyEditV1', 'typographyEditV2', 'typographyEditV3', 'typographyEditV4', 'typographyEditV5'] as const;
 
 /**
  * Styles folded into a newer style of the same family (2026-12-24: ilham v4 -> ilham v5). A project

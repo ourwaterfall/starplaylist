@@ -56,3 +56,22 @@ test('a vibey project with nothing of the user\'s keeps a blank watermark', () =
   assert.equal(p.style.watermarkText, '');
   assert.ok(!('vibey' in p.style));
 });
+
+test('typography edit v1-v5 are removed: saved projects open on the default style', () => {
+  for (const n of [1, 2, 3, 4, 5]) {
+    const id = `typography-edit-v${n}`;
+    assert.ok(isRemovedStyleId(id), id);
+    assert.ok(!ANIMATION_STYLES.some((p) => p.id === id), id);
+    assert.ok(!libraryItems().some((i) => i.id === (id as never)), id);
+    const p = normalizeProjectStyles({
+      style: { animationStyle: id, watermarkText: '@me', [`typographyEditV${n}`]: { v: 1, palette: 'x' } },
+      styleSettings: { [id]: { animationStyle: id }, 'kenn-v1': { animationStyle: 'kenn-v1', kenn: { v: 1 } } },
+    } as never);
+    assert.equal(p.style.animationStyle, DEFAULT_STYLE_CONFIG.animationStyle);
+    assert.equal(p.style.watermarkText, '@me');
+    assert.ok(!(`typographyEditV${n}` in p.style));
+    assert.ok(!(id in p.styleSettings));
+    assert.ok('kenn-v1' in p.styleSettings);
+  }
+  assert.ok(!STYLE_FAMILIES.some((f) => /typography ?edit/i.test(f.id + f.name)));
+});
