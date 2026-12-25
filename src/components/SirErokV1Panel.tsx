@@ -30,6 +30,7 @@ import { aliasFamilyFor, type UserFont } from '../utils/fontStore';
 import { isFontFamilyAvailable } from '../utils/fonts';
 import { CensorToggle, PColor, PSection, PSeg, PSlider, PToggle, PaletteGrid, WatermarkTextField, panelBtn, panelHint } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { FacePicker } from './FacePicker';
 
 interface Props {
@@ -292,6 +293,9 @@ export const SirErokV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           {tg('wmHideAt', 'Without the "@"')}
           <p className={panelHint}>At the end: alone, small and bold on black after the last line (the last 2.7 s when lines hold to the end).</p>
         </PToggle>
+        {/* the shared TikTok stamp (off until switched on): beside the line on screen, following it */}
+        <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
+        <p className={panelHint}>Watermark v3 sits right next to the line on screen and moves with it (tilts and stretches included). Shows: Always, or Every N lines to put it on every Nth line only.</p>
       </PSection>
     </div>
   );

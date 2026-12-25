@@ -12,6 +12,8 @@
  *   logo and the name, and it fades out as the screen ends (the look of the TikTok "save" stamp
  *   in Brody's reference clip 1000033482).
  *
+ * ilham v5 (Watermark position "Near the lyrics") and sir.erok v1 (opt-in) have it too.
+ *
  * How the styles use it (one shared module, no per-style drawing):
  *   - each renderer reports where its first lyric line is with `noteTikTokAnchor` (left edge,
  *     baseline, cap height, which screen and when that screen starts / ends) plus the box of the
@@ -125,6 +127,8 @@ export interface TikTokWmSettings {
 
 /** Styles that get the TikTok watermark (on by default). */
 export const TIKTOK_WM_STYLES: readonly LyricAnimationStyle[] = [
+  'ilham-v5', // when its Watermark position is "Near the lyrics"
+  'sir-erok-v1', // opt-in (off until switched on: the style had no stamp)
   'editorial', // Primo v1
   'kinetic-flip', // Primo v2
   'primo-v1', // primo v1 CD
@@ -264,6 +268,14 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
     const rl = ((style as { rainLyricsV1?: unknown }).rainLyricsV1 ?? {}) as { wmMode?: unknown; wmShow?: unknown };
     if (rl.wmMode !== 'v3' || rl.wmShow === false) out.enabled = false;
   }
+  // ilham v5: its handle sits at the bottom centre (reference) or, with Watermark position "Near the
+  // lyrics", as this stamp beside the line it is on
+  if (style?.animationStyle === 'ilham-v5') {
+    const v5 = ((style as { ilhamV5?: unknown }).ilhamV5 ?? {}) as { wmPos?: unknown; wmShow?: unknown };
+    if (v5.wmPos !== 'lyrics' || v5.wmShow === false) out.enabled = false;
+  }
+  // sir.erok v1 never had a stamp: off until the user switches it on
+  if (style?.animationStyle === 'sir-erok-v1' && r.enabled !== true) out.enabled = false;
   out.username = typeof r.username === 'string' ? r.username.slice(0, 40) : '';
   out.show = r.show === 'first' || r.show === 'every' || r.show === 'lines' || r.show === 'always' || r.show === 'interval' ? r.show : D.show;
   out.place = TIKTOK_WM_PLACE_OPTIONS.some(([v]) => v === r.place) ? (r.place as TikTokWmPlace) : D.place;
@@ -299,8 +311,10 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
 /** "@handle" to draw: the typed name, else the video's watermark text, else the creator handle. */
 export function tiktokWmHandle(s: Pick<TikTokWmSettings, 'username'>, style: Pick<LyricStyleConfig, 'animationStyle' | 'watermarkCreator' | 'watermarkText'> | null | undefined): string {
   const typed = s.username.trim();
-  // rain lyrics v1 keeps its handle in its own settings (shared by its Watermark v1 / v2 / v3)
-  const own = style?.animationStyle === 'rain-lyrics-v1' ? String(((style as { rainLyricsV1?: { wmText?: unknown } }).rainLyricsV1?.wmText as string) ?? '').trim() : '';
+  // rain lyrics v1, ilham v5 and sir.erok v1 keep their handle in their own settings (shared with their own watermark)
+  const ownField = style?.animationStyle === 'rain-lyrics-v1' ? 'rainLyricsV1' : style?.animationStyle === 'ilham-v5' ? 'ilhamV5' : style?.animationStyle === 'sir-erok-v1' ? 'sirErokV1' : null;
+  const ownWm = ownField ? (style as unknown as Record<string, { wmText?: unknown } | undefined>)[ownField]?.wmText : undefined;
+  const own = typeof ownWm === 'string' ? ownWm.trim() : '';
   const raw = typed || own || resolveWatermarkText(style?.watermarkText, style ?? null);
   const t = raw.trim().replace(/^@+/, '');
   return t ? `@${t}` : '@username';
@@ -340,6 +354,12 @@ export interface TikTokAnchorInput {
   box?: TikTokBox;
   /** The spot the style's Watermark v1 takes around the text this frame (for the 'follow' placement). */
   followSpot?: TikTokWmSpotName;
+  /**
+   * Optional: the colour the lyrics are drawn in this frame (#RRGGBB). While the stamp keeps its
+   * default white name / note, it takes this colour, so it reads on a light background too (sir.erok
+   * v1's light scenes, ilham v5's light colour combos).
+   */
+  ink?: string;
 }
 
 interface Anchor extends TikTokAnchorInput {
@@ -1043,6 +1063,17 @@ export function tiktokWarpsWithFrame(style: LyricStyleConfig): boolean {
   return s.enabled && s.warp;
 }
 
+/** The stamp's name / note colours for a frame whose lyrics are drawn in `ink`: the default white takes dark lyrics' colour (so it reads on a light background); light lyrics and picked colours keep theirs. */
+export function tiktokInkColours(s: Pick<TikTokWmSettings, 'textColor' | 'logoColor'>, ink: string | undefined): Pick<TikTokWmSettings, 'textColor' | 'logoColor'> {
+  const keep = { textColor: s.textColor, logoColor: s.logoColor };
+  if (!ink || !HEX.test(ink) || s.textColor !== TIKTOK_WM_DEFAULTS.textColor || s.logoColor !== TIKTOK_WM_DEFAULTS.logoColor) return keep;
+  // light lyrics (on a dark background): the reference's soft white stays
+  const n = parseInt(ink.slice(1), 16);
+  const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  if (lum >= 0.5) return keep;
+  return { textColor: ink.toUpperCase(), logoColor: ink.toUpperCase() };
+}
+
 /** Fallback spot when no lyric is on screen ('always' / 'interval' before any line). */
 function defaultAnchor(W: number, H: number): Anchor {
   const cap = Math.min(W, H) * 0.075;
@@ -1069,6 +1100,7 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   const st = tiktokWmState(s, t, anchor);
   if (st.alpha <= 0.002) return;
   const a = anchor ?? lastAnchor ?? defaultAnchor(W, H);
+  Object.assign(s, tiktokInkColours(s, a.ink));
   kickFonts();
   const text = tiktokWmHandle(s, style);
   // username cap height = 26 % of the lyric cap height (reference: 17 px under a 65 px cap). A giant

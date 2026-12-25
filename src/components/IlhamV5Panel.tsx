@@ -22,11 +22,13 @@ import {
   type IlhamV5Settings,
   type IlhamV5SmearDir,
   type IlhamV5WarpTarget,
+  type IlhamV5WmPos,
 } from '../utils/ilhamV5Style';
 import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PSection, CensorToggle } from './styleControls';
 import { FacePicker } from './FacePicker';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 interface Props {
   style: LyricStyleConfig;
@@ -265,12 +267,30 @@ export const IlhamV5Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
       <PSection group="watermark" testId="ilhamv5-watermark">
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
           <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="ilham v5 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
-          <Grid>
-            {sl('wmSize', 'Size', '%')}
-            {sl('wmOpacity', 'Opacity', '%')}
-            {sl('wmY', 'Height on screen', '%', 1)}
-          </Grid>
-          <p className={panelHint}>Small, at the bottom centre, in the text colour.</p>
+          <PSeg<IlhamV5WmPos>
+            label="Position"
+            value={s.wmPos}
+            options={[
+              ['bottom', 'Bottom centre'],
+              ['lyrics', 'Near the lyrics'],
+            ]}
+            onChange={(v) => set({ wmPos: v })}
+          />
+          {s.wmPos === 'bottom' ? (
+            <>
+              <Grid>
+                {sl('wmSize', 'Size', '%')}
+                {sl('wmOpacity', 'Opacity', '%')}
+                {sl('wmY', 'Height on screen', '%', 1)}
+              </Grid>
+              <p className={panelHint}>Small, at the bottom centre, in the text colour (the reference).</p>
+            </>
+          ) : (
+            <>
+              <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
+              <p className={panelHint}>The TikTok glass stamp with your @handle, right next to the line on screen and moving with it. Shows: Always, or Every N lines to put it on every Nth line only.</p>
+            </>
+          )}
         </PToggle>
       </PSection>
     </div>

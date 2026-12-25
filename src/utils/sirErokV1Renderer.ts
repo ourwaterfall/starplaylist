@@ -11,6 +11,7 @@
  * calls, one cached vignette and one cached red glow.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { noteTikTokAnchor } from './tiktokWatermark';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { newCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import { withResolvedWatermark } from './watermarkCreator';
@@ -444,6 +445,21 @@ function drawSegment(c: Ctx, seg: SirSeg, t: number, W: number, H: number, unit:
       drawCentered(c, sp, inkShift, 0, px, fit.sx, sy, sl, s.seed);
       drawCracks(c, { x0: -lineW / 2, x1: lineW / 2, cy: 0, cap: lineCap }, unit, k.bg, k.ink, s.cracks, s.seed, sirSegKey(seg), n);
     }
+    // Watermark v3 (the shared TikTok stamp, opt-in): the line reports where it is, under the
+    // centred / tilted transform (the stamp follows it; its Shows setting picks Always / every Nth line).
+    // The cap is the unstretched one so the stamp stays the same size while a line stretches tall.
+    const cap0 = capEm * px;
+    noteTikTokAnchor(c, {
+      x: -lineW / 2,
+      y: cap0 / 2,
+      cap: Math.max(1, cap0),
+      screen: seg.index,
+      line: seg.index,
+      start: seg.start,
+      end: seg.until,
+      box: { x0: -lineW / 2, y0: -lineCap / 2, x1: lineW / 2, y1: lineCap / 2 + cap0 * 0.2 },
+      ink: k.ink,
+    });
   }
   c.restore();
 }

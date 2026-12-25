@@ -102,6 +102,8 @@ export function ilhamV5Face(id: string): IlhamV5Face {
 
 // ---- settings ------------------------------------------------------------------------------------------
 
+/** Where the handle sits: bottom centre (reference) or the TikTok stamp beside the line. */
+export type IlhamV5WmPos = 'bottom' | 'lyrics';
 export type IlhamV5Case = 'lower' | 'asis' | 'upper';
 export type IlhamV5PopMode = 'alternate' | 'pop' | 'off';
 export type IlhamV5SmearDir = 'horizontal' | 'vertical' | 'mixed';
@@ -229,6 +231,12 @@ export interface IlhamV5Settings {
 
   wmText: string;
   wmShow: boolean;
+  /**
+   * Where the handle sits: 'bottom' = small at the bottom centre (reference); 'lyrics' = the app's
+   * TikTok glass stamp (Watermark v3, `style.tiktokWm`) right beside the line on screen, following it,
+   * shown Always or on every Nth line (its own Shows setting).
+   */
+  wmPos: IlhamV5WmPos;
   /** Watermark size, %. */
   wmSize: number;
   /** Watermark opacity, %. */
@@ -292,6 +300,7 @@ export const ILHAM_V5_DEFAULTS: IlhamV5Settings = {
   warpTarget: 'text',
   wmText: '',
   wmShow: true,
+  wmPos: 'bottom',
   wmSize: 100,
   wmOpacity: 60,
   wmY: 95.8,
@@ -406,6 +415,7 @@ export function ilhamV5Settings(style: Pick<LyricStyleConfig, 'ilhamV5'> | null 
     warpTarget: oneOf(r.warpTarget, ['text', 'video'] as const, D.warpTarget),
     wmText: typeof r.wmText === 'string' ? r.wmText.slice(0, 64) : D.wmText,
     wmShow: bool(r.wmShow, D.wmShow),
+    wmPos: oneOf(r.wmPos, ['bottom', 'lyrics'] as const, D.wmPos),
     wmSize: n('wmSize'),
     wmOpacity: n('wmOpacity'),
     wmY: n('wmY'),
