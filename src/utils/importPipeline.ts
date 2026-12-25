@@ -36,6 +36,7 @@ import { classifyMediaFile, geminiAudioMime } from './uploadMedia';
 import { identifySong, providerMatchFields, saveSongMatch, type IdentifiedSong, type SongMatchInfo } from './songAgentClient';
 import { type LrclibPayload } from './syncPipeline';
 import { finalizeWithOfficialLyrics } from './syncEngineV3';
+import { placeLrcOnClip } from './excerptAlign';
 import { runDeepSync, runDeepSyncUltra } from './deepSyncClient';
 import { finishLyricsToEnd, runAddMissingWords } from './missingWordsClient';
 import { countWords, grewPastHeard, sungPartOfLyrics } from './sungSection';
@@ -779,7 +780,31 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       syncedLrc: (agentLrclib || streamLrclib)?.syncedLyrics || '',
     });
     if (outcome.kind === 'error') throw outcome.error;
-    if (outcome.kind === 'lrc') lrcFallbackLines = lrcEntriesToRawLines(parseSyncedLrc((agentLrclib || streamLrclib)?.syncedLyrics || ''), extracted.durationSec);
+    if (outcome.kind === 'lrc') {
+      // (Dec 2026) placed where the clip IS in the song (Shazam's position, or the words heard while
+      // finding the song), not from the song's start: a mid-song clip used to get the intro's lines
+      let fbAnalysis: ReturnType<typeof analyzeVocalOnsets> | null = null;
+      try {
+        fbAnalysis = analyzeVocalOnsets(mixToMono(extracted.audioBuffer), extracted.audioBuffer.sampleRate);
+      } catch {
+        fbAnalysis = null;
+      }
+      const placed = placeLrcOnClip({
+        entries: parseSyncedLrc((agentLrclib || streamLrclib)?.syncedLyrics || ''),
+        durationSec: extracted.durationSec,
+        songSecAtClipStart: agentFound?.providers?.shazam?.songSecAtClipStart ?? null,
+        speed: agentFound?.providers?.shazam?.speed ?? null,
+        heardText: agentFound?.transcript || '',
+        analysis: fbAnalysis,
+      });
+      if (!placed) {
+        const err = settleTranscribedParts({ total: chunks.length, ok: 0, failed: chunks.length, firstError: (partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined)?.reason });
+        if (err.kind === 'error') throw err.error;
+      } else {
+        lrcFallbackLines = placed.lines as RawAlignedLine[];
+        console.info(`Official synced lyrics placed on the clip (${placed.how}).`);
+      }
+    }
     if (outcome.note) {
       console.warn(outcome.note);
       updateStep('align', 'active', outcome.note);
@@ -863,6 +888,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       lrclib: agentLrclib || streamLrclib,
       referenceText: null,
       officialText: verifiedText || null,
+      fullLyrics: verifiedFull || null,
+      songSecAtClipStart: agentFound?.providers?.shazam?.songSecAtClipStart ?? null,
       speedHint: (bestMeta as { playbackSpeed?: number } | undefined)?.playbackSpeed ?? null,
       analysis: importAnalysis,
       // the reveal lead is applied once, after deep sync
@@ -873,8 +900,14 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   const finalized = withOfficial.result;
   // Verified song (2026-12-24): the words are exactly the official lyrics of the sung part, whatever
   // the listen heard; the steps below only re-time them (keepWords) and never add heard words.
-  const officialSung = agentConfidence === 'verified' && verifiedText ? officialLines(verifiedText) : instantLines ? officialLines(instantLines.map((l) => String(l.text || '')).join('\n')) : [];
-  let wordsAreOfficial = Boolean(instantLines);
+  // Excerpt alignment (Dec 2026 overhaul): the lines ARE the official words of the part located in
+  // the song (word-level alignment, every chorus repeat weighed), so they are the words to keep -
+  // a separately guessed "sung part" must not overwrite them (it could be another verse).
+  const excerptAligned = /excerpt/.test(finalized.report.v3?.candidate || '');
+  const officialSung = excerptAligned
+    ? finalized.lines.map((l) => String(l.text || ''))
+    : agentConfidence === 'verified' && verifiedText ? officialLines(verifiedText) : instantLines ? officialLines(instantLines.map((l) => String(l.text || '')).join('\n')) : [];
+  let wordsAreOfficial = Boolean(instantLines) || excerptAligned;
   if (officialSung.length >= 2 && finalized.lines.length) {
     if (readsAsOfficial(finalized.lines, officialSung)) wordsAreOfficial = true;
     else {

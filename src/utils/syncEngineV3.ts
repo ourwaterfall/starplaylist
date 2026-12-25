@@ -27,6 +27,7 @@ import { applyRevealLead, type VocalAnalysis } from './audioRefine';
 import { finalizeSyncedLines, type FinalizeResult, type LrclibPayload } from './syncPipeline';
 import { fitLrcToClip, parseSyncedLrc, relaxRushedLines, repairAlignedLines, type SyncLine } from './syncCore';
 import { alignTokenSequences, tokenSimilarity } from './lyricReconcile';
+import { alignExcerpt, placeLrcOnClip, type ExcerptResult } from './excerptAlign';
 
 export const ENGINE_VERSION = 'v3';
 
@@ -49,6 +50,10 @@ export interface V3Params {
   durationSec: number;
   lrclib?: LrclibPayload | null;
   referenceText?: string | null;
+  /** The song's whole official lyrics (plain), used to locate the sung part when no LRC is synced. */
+  fullLyrics?: string | null;
+  /** Where the clip starts in the song (Shazam's match), when known: places the LRC when the heard words cannot. */
+  songSecAtClipStart?: number | null;
   speedHint?: number | null;
   analysis?: VocalAnalysis | null;
   revealLeadMs?: number;
@@ -263,7 +268,105 @@ function heardShareOf(r: FinalizeResult): number | undefined {
  * The v3 finalize: candidates -> audio verdict -> polish -> report. Never throws for bad AI output
  * (an empty result has no lines; callers keep the old lyrics then).
  */
+/**
+ * Excerpt alignment first (Dec 2026 accuracy overhaul): the heard words are located in the song's
+ * official lyrics word by word (every repeat of a section weighed, the heard times checked against
+ * the LRC tempo), and the clip gets every official word of the part it sings. Null when the song's
+ * lyrics are not known or the heard words cannot be placed in them with confidence.
+ */
+export function excerptFromLyrics(p: Pick<V3Params, 'rawLines' | 'durationSec' | 'lrclib' | 'referenceText' | 'fullLyrics' | 'analysis' | 'songSecAtClipStart' | 'speedHint'>): ExcerptResult | null {
+  try {
+    const entries = p.lrclib?.syncedLyrics ? parseSyncedLrc(p.lrclib.syncedLyrics) : [];
+    if (entries.some((e) => e.text)) {
+      const r = alignExcerpt({ heardLines: p.rawLines, durationSec: p.durationSec, entries, analysis: p.analysis ?? null });
+      if (r) return r;
+      // the heard words could not be placed (another language model's garble, a chant): Shazam's
+      // position of the clip in the song places the synced lines, and the heard words time them
+      if (Number.isFinite(p.songSecAtClipStart as number)) {
+        const placed = placeLrcOnClip({ entries, durationSec: p.durationSec, songSecAtClipStart: p.songSecAtClipStart, speed: p.speedHint ?? 1 });
+        if (placed) {
+          const heardOn = alignExcerpt({ heardLines: placed.lines, durationSec: p.durationSec, entries });
+          if (heardOn) return { ...heardOn, confidence: Math.min(heardOn.confidence, 0.6) };
+        }
+      }
+    }
+    // the whole lyrics first: the alignment finds the sung part itself (a pre-cut part can be the wrong one)
+    const plain = String(p.lrclib?.plainLyrics || p.fullLyrics || p.referenceText || '')
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]\s*/, '').trim())
+      .filter((l) => l && !/^\[[^\]]*\]$/.test(l) && !/^\([^)]*\)$/.test(l));
+    if (plain.length) return alignExcerpt({ heardLines: p.rawLines, durationSec: p.durationSec, plainLines: plain });
+  } catch (err) {
+    console.warn('excerpt alignment failed:', err instanceof Error ? err.message : String(err));
+  }
+  return null;
+}
+
 export function finalizeSyncV3(p: V3Params): V3Result {
+  const dur = p.durationSec;
+  const ex = p.lrclib || p.referenceText || p.fullLyrics ? excerptFromLyrics(p) : null;
+  if (ex) {
+    const exLines = ex.lines.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words.map((w) => ({ text: w.text, start: w.start, end: w.end })) }));
+    const r = finalizeSyncedLines({ rawLines: exLines, durationSec: dur, lrclib: null, reconcile: false, analysis: p.analysis ?? null, audioSnap: p.audioSnap, revealLeadMs: 0, previousLines: p.previousLines });
+    if (r.lines.length) {
+      let lines = polishLines(r.lines as LyricLine[], dur);
+      if (p.revealLeadMs) lines = applyRevealLead(lines, p.revealLeadMs, dur);
+      const total = lines.reduce((n, l) => n + (Array.isArray(l.words) ? l.words.length : 0), 0);
+      const heardShare = total ? Math.min(1, ex.heardWords / total) : undefined;
+      const audio = p.analysis ? scoreAgainstAudio(lines, p.analysis, dur) : undefined;
+      const warnings: string[] = [];
+      if (heardShare !== undefined && heardShare < 0.6) warnings.push(`${Math.round((1 - heardShare) * 100)}% of the words were placed from the official lyrics' timing (the AI did not hear them clearly).`);
+      const report: V3Report = {
+        engine: ENGINE_VERSION,
+        candidate: 'excerpt-align',
+        candidates: ex.alternatives.slice(0, 4).map((c, i) => ({ name: i === 0 ? 'excerpt-align' : `excerpt-alt-${i}`, score: Number(c.textScore.toFixed(2)), speed: c.timeTrusted ? Number((1 / c.scale).toFixed(3)) : undefined, anchored: c.pairs.length, plausible: c.timeTrusted })),
+        speed: ex.speed,
+        heardShare,
+        reconciled: true,
+        audio,
+        confidence: ex.confidence,
+        warnings,
+      };
+      const exResult: V3Result = { lines, report: { ...r.report, lrcScale: ex.candidate.timeTrusted ? ex.candidate.scale : undefined, speed: ex.speed, v3: report } };
+      // The excerpt alignment decides the WORDS. The audio-checked candidates below still decide the
+      // timing when they found the AI's own times wrong (a speed the audio confirms, not the AI's
+      // fit), or when there is no audio to check against (the pre-v3 behaviour) - as long as they end
+      // with exactly the same official words. Otherwise the excerpt's timing (the heard times,
+      // misheard words included, with the LRC between them) measured closer on the user's clips.
+      try {
+        const legacy = finalizeSyncLegacy(p);
+        const lv3 = legacy.report.v3;
+        if (lv3 && legacy.lines.length && sameWords(legacy.lines as LyricLine[], lines)) {
+          if (!p.analysis || (lv3.candidate !== 'ai-fit' && lv3.candidate !== 'none')) {
+            return { ...legacy, report: { ...legacy.report, v3: { ...lv3, candidate: `${lv3.candidate}+excerpt-words` } } };
+          }
+          // keep what the audio check found out about the AI's speed claim
+          report.warnings.push(...lv3.warnings.filter((w) => /said the audio plays|Timing follows/.test(w)));
+        }
+      } catch (err) {
+        console.warn('sync v3 audio-checked candidates failed:', err instanceof Error ? err.message : String(err));
+      }
+      return exResult;
+    }
+  }
+  return finalizeSyncLegacy(p);
+}
+
+const wordKey = (t: string) => String(t || '').toLowerCase().replace(/[\u2018\u2019`]/g, "'").replace(/[^a-z0-9']/g, '');
+function wordSeq(lines: LyricLine[]): string {
+  return lines
+    .flatMap((l) => (Array.isArray(l.words) && l.words.length ? l.words.map((w) => w.text) : String(l.text || '').split(/\s+/)))
+    .map(wordKey)
+    .filter(Boolean)
+    .join(' ');
+}
+function sameWords(a: LyricLine[], b: LyricLine[]): boolean {
+  const x = wordSeq(a);
+  return Boolean(x) && x === wordSeq(b);
+}
+
+/** The pre-overhaul v3 path: the AI's transcript reconciled with the LRC by several timing candidates. */
+function finalizeSyncLegacy(p: V3Params): V3Result {
   const dur = p.durationSec;
   const base = { rawLines: p.rawLines, durationSec: dur, referenceText: p.referenceText, analysis: p.analysis ?? null, revealLeadMs: 0, audioSnap: p.audioSnap, previousLines: p.previousLines };
   const hasSynced = Boolean(p.lrclib?.syncedLyrics);
@@ -373,6 +476,8 @@ export function finalizeWithOfficialLyrics(
   const official = (p.officialText || '').trim();
   const referenceText = official || p.referenceText || null;
   const direct = finalizeSyncV3({ ...p, referenceText });
+  // the official words of the located part, timed: nothing left for the line merge to do
+  if (/excerpt/.test(direct.report.v3?.candidate || '')) return { result: direct, correctedLines: 0, path: 'reconcile' };
   if (direct.report.reconcile?.applied || (!official && !p.lrclib?.syncedLyrics && !p.lrclib?.plainLyrics)) {
     return { result: direct, correctedLines: 0, path: direct.report.reconcile?.applied ? 'reconcile' : 'none' };
   }

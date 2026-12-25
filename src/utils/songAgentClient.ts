@@ -21,7 +21,7 @@ export interface ProviderReport {
   lyricsFrom: { provider: ProviderId; title: string; artist: string; synced: boolean; url?: string; lrclibId?: number | null; match?: number | null } | null;
   lyricsTried?: ProviderId[];
   candidates: ProviderCandidate[];
-  shazam?: { tried: number; matched: boolean; speed?: number; error?: string } | null;
+  shazam?: { tried: number; matched: boolean; speed?: number; error?: string; songSecAtClipStart?: number } | null;
   speed?: number | null;
   trace?: string[];
 }

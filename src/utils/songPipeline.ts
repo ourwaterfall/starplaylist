@@ -27,7 +27,7 @@ import {
 
 export interface StageOneDeps {
   /** 1a — Shazam (null: no match / not available). */
-  shazam?: () => Promise<{ match: ProviderCandidate | null; lyrics: string | null; tried: number; error?: string } | null>;
+  shazam?: () => Promise<{ match: ProviderCandidate | null; lyrics: string | null; tried: number; error?: string; offsetSec?: number; sample?: { atSec: number; speed: number } } | null>;
   /** 1b — the existing Gemini/LRCLIB/web agent; receives the Shazam candidate as a hint. */
   agent: (hint: ProviderCandidate | null) => Promise<IdentifyOutcome>;
   /** 1c — Genius candidates for heard lines / a name. */
@@ -47,7 +47,8 @@ export interface StageOneResult {
   lyrics: LyricsVersion | null;
   lyricsTried: ProviderId[];
   foundBy: ProviderId | null;
-  shazam: { tried: number; matched: boolean; speed?: number; error?: string } | null;
+  /** songSecAtClipStart: where the clip starts in the song (Shazam's match offset), when it matched. */
+  shazam: { tried: number; matched: boolean; speed?: number; error?: string; songSecAtClipStart?: number } | null;
   /** Order the steps actually ran in (for the UI log and tests). */
   trace: string[];
 }
@@ -179,7 +180,18 @@ export async function runStageOne(prefs: SongProviderPrefs, deps: StageOneDeps):
     lyrics: chosen,
     lyricsTried: tried,
     foundBy,
-    shazam: shazamOut ? { tried: shazamOut.tried, matched: Boolean(shazamOut.match), speed: shazamOut.match?.speed, error: shazamOut.error } : null,
+    shazam: shazamOut
+      ? {
+          tried: shazamOut.tried,
+          matched: Boolean(shazamOut.match),
+          speed: shazamOut.match?.speed,
+          error: shazamOut.error,
+          // the song position of the clip's first second: places the synced lyrics on a clip when the AI cannot listen
+          ...(shazamOut.match && Number.isFinite(shazamOut.offsetSec) && shazamOut.sample
+            ? { songSecAtClipStart: Number(((shazamOut.offsetSec as number) - shazamOut.sample.atSec * (shazamOut.match.speed || 1)).toFixed(3)) }
+            : {}),
+        }
+      : null,
     trace,
   };
 }
