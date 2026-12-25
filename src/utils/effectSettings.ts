@@ -440,6 +440,35 @@ const ILHAM4: Record<string, EffectSetting[]> = {
   bokeh: [pct('ilhamV4.bokeh', 'Amount')],
 };
 
+const ILHAM5: Record<string, EffectSetting[]> = {
+  type: [
+    sl('ilhamV5.typeSec', 'Smear time', 0.01, 0.4, ' s', 0.005, 3),
+    sl('ilhamV5.typePre', 'Smear before next word', 0, 0.3, ' s', 0.005, 3),
+    pct('ilhamV5.typeSmear', 'New word smear', 0, 300),
+    pct('ilhamV5.lineSmear', 'Line smear', 0, 300),
+    pct('ilhamV5.typeFade', 'New word fade'),
+    seg('ilhamV5.smearDir', 'Direction', [['horizontal', 'Sideways'], ['vertical', 'Up / down'], ['mixed', 'Mixed']]),
+  ],
+  syllables: [sl('ilhamV5.syllableMinLetters', 'Words from (letters)', 2, 12, '', 1), sl('ilhamV5.syllableMinSec', 'Sung at least', 0, 2, ' s', 0.05, 2), seg('ilhamV5.syllableMark', 'After a part-sung word', [['dash', '–'], ['hyphen', '-'], ['tilde', '~'], ['none', 'None']])],
+  pop: [
+    seg('ilhamV5.popMode', 'Size on every word', [['alternate', 'Small then big'], ['pop', 'Pop & settle']]),
+    pct('ilhamV5.popScale', 'Big size', 100, 160),
+    sl('ilhamV5.popSec', 'Change time', 0, 0.5, ' s', 0.01, 2),
+    when(tg('ilhamV5.startBig', 'First word big'), is('ilhamV5.popMode', 'alternate')),
+  ],
+  stretch: [
+    pct('ilhamV5.stretchAmount', 'Stretch height', 100, 600),
+    pct('ilhamV5.stretchWidth', 'Width while stretched', 40, 160),
+    sl('ilhamV5.stretchHold', 'Hold at full', 0, 0.4, ' s', 0.01, 2),
+    sl('ilhamV5.stretchSec', 'Back to normal by', 0.03, 0.8, ' s', 0.01, 2),
+    pct('ilhamV5.stretchBlur', 'Streaks', 0, 300),
+  ],
+  exit: [sl('ilhamV5.exitSec', 'Smear-out time', 0.01, 0.4, ' s', 0.005, 3), pct('ilhamV5.exitSmear', 'Smear-out length', 0, 300)],
+  glow: [pct('ilhamV5.glow', 'Amount'), pct('ilhamV5.glowSize', 'Size', 20, 300)],
+  vignette: [pct('ilhamV5.vignette', 'Amount')],
+  watermark: [pct('ilhamV5.wmSize', 'Size', 40, 300), pct('ilhamV5.wmOpacity', 'Opacity', 5, 100)],
+};
+
 const RINCVZ1: Record<string, EffectSetting[]> = {
   line: [pct('rincvzV1.wLine', 'How often', 1, 100), pct('rincvzV1.smallSize', 'Size', 40, 250)],
   ghost: [pct('rincvzV1.wGhost', 'How often', 1, 100), pct('rincvzV1.ghostOpacity', 'Giant word opacity', 5, 100)],
@@ -722,6 +751,7 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'sir-erok-v1': SIREROK1,
   'rain-lyrics-v1': RAINLYRICS1,
   'ilham-v4': ILHAM4,
+  'ilham-v5': ILHAM5,
   'ourplaylist-v1': OURPLAYLIST,
   'ourplaylist-v2': OURPLAYLIST2,
   'kenn-v1': KENN,

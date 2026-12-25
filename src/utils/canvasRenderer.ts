@@ -60,6 +60,8 @@ import { renderSirErokV1Frame } from './sirErokV1Renderer';
 import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { renderIlhamV4Frame } from './ilhamV4Renderer';
+import { renderIlhamV5Frame } from './ilhamV5Renderer';
+import { ilhamV5Settings } from './ilhamV5Style';
 import { renderThunder1Lazy } from './thunder1Lazy';
 import { sharedWatermarkText } from './watermarkCreator';
 
@@ -606,6 +608,49 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         backdropImage: opts.backdropImage ?? null,
       })
     );
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'ilham-v5') {
+    // ilham v5: self-contained (centred Arial Narrow lines typing in with a smear, small / big on every
+    // step, first-word stretch, over the graded imported video). It takes the app's Fractal warp
+    // (Effects) on the lyrics only (default) or on the whole video.
+    const v5T = Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000);
+    const v5Input = {
+      width,
+      height,
+      timeSec: v5T,
+      lyrics: heldLyrics,
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+      backdropVideo: opts.backdropVideo ?? null,
+      backdropImage: opts.backdropImage ?? null,
+    };
+    drawWithDeepGlow((target) => {
+      const layer = shouldWarp ? getSceneCanvas(width, height) : null;
+      const lc = layer ? layer.getContext('2d') : null;
+      if (!layer || !lc) {
+        renderIlhamV5Frame({ ...v5Input, ctx: target });
+        return;
+      }
+      lc.save();
+      lc.setTransform(1, 0, 0, 1, 0, 0);
+      lc.clearRect(0, 0, width, height);
+      if (ilhamV5Settings(style).warpTarget === 'video') renderIlhamV5Frame({ ...v5Input, ctx: lc });
+      else renderIlhamV5Frame({ ...v5Input, ctx: target, textCtx: lc });
+      lc.restore();
+      renderWarpedFullFrame(
+        target,
+        width,
+        height,
+        layer,
+        { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: v5T },
+        warpParams,
+        { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
+      );
+    });
     ctx.restore();
     return;
   }

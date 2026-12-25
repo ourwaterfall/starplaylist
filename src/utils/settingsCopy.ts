@@ -35,7 +35,7 @@ export const DEFAULT_COPY_GROUPS: SettingsGroupId[] = ['style', 'look', 'text', 
 type StyleKey = keyof LyricStyleConfig;
 
 /** Nested per-style settings objects (one field each, see types/studio.ts). */
-const LOOK_KEYS: StyleKey[] = ['riri', 'riri3', 'vibeyV1', 'rincvzV1', 'sirErokV1', 'rainLyricsV1', 'ilhamV4', 'ilhamFx', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'thunder1'];
+const LOOK_KEYS: StyleKey[] = ['riri', 'riri3', 'vibeyV1', 'rincvzV1', 'sirErokV1', 'rainLyricsV1', 'ilhamV4', 'ilhamV5', 'ilhamFx', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'thunder1'];
 const TEXT_KEYS: StyleKey[] = [
   'fontFamily', 'fontSize', 'fontWeight', 'textAlign', 'textCase', 'lineSpacing', 'verticalPosition', 'customFontFamily',
   'textWidthPct', 'normalTextSize', 'bigWordSize', 'finisher', 'showContextLines', 'blurInactive', 'blurProfanity',

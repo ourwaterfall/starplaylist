@@ -26,6 +26,7 @@ import { rincvzV1FontLoads } from './rincvzV1Style';
 import { sirErokV1FontLoads } from './sirErokV1Style';
 import { rainLyricsV1FontLoads } from './rainLyricsV1Style';
 import { ilhamV4FontLoads } from './ilhamV4Style';
+import { ilhamV5FontLoads } from './ilhamV5Style';
 import { preloadIlhamV4Flower } from './ilhamV4Renderer';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
@@ -170,7 +171,7 @@ function yieldToEventLoop(): Promise<void> {
  * cuts and bands the flats, so they get 40 % more bits (still within the clamp).
  */
 function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
-  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2' && animationStyle !== 'thunderclouds-v1' && animationStyle !== 'vibey-v1' && animationStyle !== 'rincvz-v1' && animationStyle !== 'sir-erok-v1' && animationStyle !== 'rain-lyrics-v1' && animationStyle !== 'ilham-v4') return undefined;
+  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2' && animationStyle !== 'thunderclouds-v1' && animationStyle !== 'vibey-v1' && animationStyle !== 'rincvz-v1' && animationStyle !== 'sir-erok-v1' && animationStyle !== 'rain-lyrics-v1' && animationStyle !== 'ilham-v4' && animationStyle !== 'ilham-v5') return undefined;
   return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
 }
 
@@ -223,6 +224,8 @@ async function loadExportFontsInner(project: LyricProject) {
     ...rainLyricsV1FontLoads(project.style).map((f) => document.fonts.load(f)),
     // ilham v4: Mickten, and the flower sprite decoded before the first frame
     ...ilhamV4FontLoads(project.style).map((f) => document.fonts.load(f)),
+    // ilham v5: its lyric face (an uploaded one included) and the handle
+    ...ilhamV5FontLoads(project.style).map((f) => document.fonts.load(f)),
     ...(project.style.animationStyle === 'ilham-v4' ? [preloadIlhamV4Flower()] : []),
     // primo v1 (CD case): handwritten watermark
     document.fonts.load('400 62px "Primo Hand"'),

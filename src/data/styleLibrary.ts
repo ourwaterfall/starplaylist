@@ -289,6 +289,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description: 'Flower edit: Mickten lyrics on the left, a white row over a glowing pink-to-violet gradient row, words landing one by one, a breathing purple flower on the right, wave warp, fractal warp and oscillate. 16:9.',
         tags: ['flower', 'glow', 'gradient', 'wave warp', 'fractal'],
       },
+      {
+        id: 'ilham-v5',
+        version: 'v5',
+        description:
+          'Centred lower-case Arial Narrow lyrics over your dark grey video (or black): each word and syllable types in with a sideways smear, the line goes small then big on every word, and the first word of a line lands stretched tall. 34 colour combos, Black & White by default.',
+        tags: ['arial narrow', 'typing', 'word by word', 'syllables', 'stretch', 'video', 'black and white'],
+      },
     ],
   },
   {

@@ -103,6 +103,8 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   'riri-v3': { styles: ['riri-v3'], renderers: ['src/utils/riri3Renderer.ts'], ui: ['src/components/Riri3Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'textCase', 'riri3', 'finisher'] },
   // vibey v1 takes the app's Fractal warp (Inspector section), drawn in canvasRenderer.ts
   'vibey-v1': { styles: ['vibey-v1'], renderers: ['src/utils/vibeyV1Renderer.ts'], ui: ['src/components/VibeyV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'vibeyV1', 'customFontFamily', ...WARP_KEYS] },
+  // ilham v5 takes the app's Fractal warp (Inspector section), drawn in canvasRenderer.ts
+  'ilham-v5': { styles: ['ilham-v5'], renderers: ['src/utils/ilhamV5Renderer.ts'], ui: ['src/components/IlhamV5Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ilhamV5', ...WARP_KEYS] },
   'ilham-v4': { styles: ['ilham-v4'], renderers: ['src/utils/ilhamV4Renderer.ts'], ui: ['src/components/IlhamV4Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ilhamV4', 'fontFamily', 'customFontFamily'] },
   'sir-erok-v1': { styles: ['sir-erok-v1'], renderers: ['src/utils/sirErokV1Renderer.ts'], ui: ['src/components/SirErokV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'sirErokV1'] },
   'rain-lyrics-v1': { styles: ['rain-lyrics-v1'], renderers: ['src/utils/rainLyricsV1Renderer.ts'], ui: ['src/components/RainLyricsV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'rainLyricsV1'] },
@@ -149,6 +151,7 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'sirErokV1', ui: ['src/components/SirErokV1Panel.tsx'], internal: { v: VERSION } },
   { field: 'rainLyricsV1', ui: ['src/components/RainLyricsV1Panel.tsx'], internal: { v: VERSION } },
   { field: 'ilhamV4', ui: ['src/components/IlhamV4Panel.tsx'], internal: { v: VERSION } },
+  { field: 'ilhamV5', ui: ['src/components/IlhamV5Panel.tsx'], internal: { v: VERSION, seed: 'kept for future random choices; nothing random is drawn yet except the Mixed smear direction, which has no reroll button' } },
   { field: 'thunder1', ui: ['src/components/Thunder1Panel.tsx'], internal: { caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE, look: 'records the last Look button pressed (informational, not read when drawing)' } },
   { field: 'thunder2', ui: ['src/components/Thunder2Panel.tsx'], internal: { v: VERSION } },
   { field: 'ilhamFx', ui: [INSPECTOR], internal: { motionRev: VERSION, bgDesat: 'kept for old saves; no renderer reads it' } },
