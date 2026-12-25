@@ -12,8 +12,10 @@ import {
   op2ExtendIndex,
   op2ExtendTrail,
   op2FxTargets,
-  op2Liq2Drip,
-  op2Liq2Order,
+  op2Liq2AutoCount,
+  op2Liq2Plan,
+  op2Liq2State,
+  op2TextHash,
   op2PopFrame,
   op2PopParticles,
   type Op2DripSite,
@@ -168,6 +170,7 @@ export function probeSites(layer: ScratchCanvas, runs: FxRun[], W: number, H: nu
     const bottoms = new Float64Array(pw).fill(NaN);
     const counters = new Uint8Array(pw);
     const inked = new Uint8Array(pw);
+    const walls = new Float64Array(pw);
     const a = (x: number, y: number) => data[(y * pw + x) * 4 + 3];
     const capP = cap * f;
     // the baseline in probe rows: only ink above it (and a little below) counts for the profile
@@ -187,6 +190,7 @@ export function probeSites(layer: ScratchCanvas, runs: FxRun[], W: number, H: nu
       let y = yb;
       while (y > 0 && a(x, y) > 110) y--;
       const wall = yb - y;
+      walls[x] = wall / f;
       let gap = 0;
       while (y > 0 && a(x, y) <= 110 && gap < capP * 0.75) {
         y--;
@@ -194,29 +198,42 @@ export function probeSites(layer: ScratchCanvas, runs: FxRun[], W: number, H: nu
       }
       if (wall < capP * 0.5 && gap >= capP * 0.15) counters[x] = 1;
     }
-    out.sites.push(...op2DripSites(bottoms, counters, x0, 1 / f, baseline, cap, inked));
+    out.sites.push(...op2DripSites(bottoms, counters, x0, 1 / f, baseline, cap, inked, walls));
   }
   return out;
 }
 
 /**
- * Liquid text v2 at time t: the drips (warp parameters, px) for the sites, one started every
- * `liq2Every` seconds from t0 in the reference order, the last few still falling.
+ * Liquid text v2 at time t: the drips (warp parameters, px) planned for the line's letters
+ * (op2Liq2Plan: seeded letters over the whole line, `liq2Count` at a time, overlapping or one after
+ * another), each still hanging or falling.
  */
-export function liq2Drips(sites: Op2DripSite[], t: number, t0: number, s: Pick<Op2LiquidSettings, 'liq2Every' | 'liq2Length' | 'liq2Width' | 'liq2Hollow'>, H: number): LiqDrip[] {
+export function liq2Drips(
+  sites: Op2DripSite[],
+  t: number,
+  t0: number,
+  s: Pick<Op2LiquidSettings, 'liq2Every' | 'liq2Length' | 'liq2Width' | 'liq2Hollow' | 'liq2Count' | 'liq2Timing'>,
+  H: number,
+  seed: number,
+  wordsPerSec = 2
+): LiqDrip[] {
   const out: LiqDrip[] = [];
   if (!sites.length || !(t >= t0)) return out;
-  const order = op2Liq2Order(
-    sites.map((st) => st.x),
-    sites.map((st) => st.bottom)
+  const pace = s.liq2Every / 1.02;
+  const count = s.liq2Count > 0 ? s.liq2Count : op2Liq2AutoCount(sites.length, wordsPerSec);
+  const plan = op2Liq2Plan(
+    sites.map((st) => ({ funnelCaps: st.funnel / st.cap })),
+    t0,
+    t,
+    { count, timing: s.liq2Timing, pace, lengthPct: s.liq2Length, seed }
   );
-  const kNow = Math.floor((t - t0) / s.liq2Every);
   const wk = s.liq2Width / 100;
-  for (let k = Math.max(0, kNow - 5); k <= kNow; k++) {
-    const site = sites[order[k % sites.length]];
+  // only the last few can still be on screen
+  for (const p of plan.slice(-24)) {
+    const site = sites[p.site];
     const cap = site.cap;
     const maxDepth = (H - site.bottom) / cap + 1;
-    const d = op2Liq2Drip(t, t0, k, s, maxDepth);
+    const d = op2Liq2State(t, p.start, p.len, pace, maxDepth);
     if (!d) continue;
     if (!d.fall && d.depth * cap < 0.05) continue;
     // the body: about the letter's stroke (an I's stem, a D's bowl); a wide round bottom (U, O)
@@ -231,6 +248,7 @@ export function liq2Drips(sites: Op2DripSite[], t: number, t0: number, s: Pick<O
       gapR: site.gapR,
       cap,
       hollow: s.liq2Hollow,
+      band: site.band,
       fall: d.fall,
       depth: d.depth * cap,
       pinch: d.pinch,
@@ -448,7 +466,10 @@ export function composeOp2Fx(inp: FxInput): void {
     const pr = probeSites(layer, runs, W, H);
     // big words: each word drips from when it lands; normal lines once they are complete
     const t0 = big ? stepAt(line, t) : Math.max(line.doneAt, line.start);
-    const drips = liq2Drips(pr.sites, t, t0, s, H);
+    // seeded by the line's text (and the screen's word on big screens): preview == export
+    const seed = (s.seed + op2TextHash(line.words.join(' ')) + (big ? Math.round(t0 * 30) : 0)) % 1000003;
+    const span = Math.max(0.3, line.doneAt - line.start);
+    const drips = liq2Drips(pr.sites, t, t0, s, H, seed, line.words.length / span);
     if (drips.length) {
       let x0 = Infinity;
       let x1 = -Infinity;

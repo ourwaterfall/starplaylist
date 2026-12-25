@@ -46,6 +46,8 @@ export interface LiqDrip {
   cap: number;
   /** The counter stretches into a hollow (on) or only the bottom stroke runs (off). */
   hollow: boolean;
+  /** A foot (bar of an L / E): how much of the letter flows, px; 0 = the default band. */
+  band: number;
   /** Phase: grow (false) / fall (true). Lengths in px. */
   fall: boolean;
   depth: number;
@@ -81,7 +83,7 @@ uniform int u_n;
 uniform vec4 u_S[MAXD];    // cx, bottom, funnel half-width, cap
 uniform vec4 u_G[MAXD];    // gapL, gapR, body half-width, hollow
 uniform vec4 u_P[MAXD];    // fall (0/1), depth, pinch, neck
-uniform vec4 u_F[MAXD];    // shift, stretch, m, -
+uniform vec4 u_F[MAXD];    // shift, stretch, m, band (px; 0 = default)
 out vec4 o;
 
 const vec2 FAR = vec2(-1.0e6);
@@ -100,7 +102,7 @@ float colRun(float xn, float D, float Rt) {
   float r = D - Rt * (1.0 - sqrt(max(0.0, 1.0 - xe * xe)));
   // a drip shorter than its radius is a round bulge
   r = max(r, D * sqrt(max(0.0, 1.0 - xe * xe)));
-  return r * (1.0 - sstep(0.9, 1.3, xn));
+  return r * (1.0 - sstep(0.82, 1.0, xn));
 }
 // stretch weight of the source position s (0 = top of the band .. 1 = the letter's bottom): the lower
 // part of the letter is pulled, the very bottom moves as one piece (the drip's round end)
@@ -110,16 +112,18 @@ float wS(float s, float hol) {
 
 // The warp of one drip in its "grow" form: output point o (relative to cx / bottom, px) -> source
 // point (relative). D tip depth, pinch 0-1 at depth P (all px).
-vec2 growMap(vec2 o, float hw, float gl, float gr, float bodyHalf, float hol, float cap, float D, float pinch, float P) {
+vec2 growMap(vec2 o, float hw, float gl, float gr, float bodyHalf, float hol, float cap, float D, float pinch, float P, float band) {
   if (D < 0.02) return o;
   float d = o.y;
   // drawing-in towards the axis: grows with the drip, from the letter's middle down
   float a = sstep(0.0, 1.0 * cap, D);
-  float cz = sstep(-0.62 * cap, 0.5 * cap, d);
+  // (a foot - the bar of an L / E / Z - keeps its upper half: only its lower edge is drawn in)
+  float cz = sstep(band > 0.0 ? -0.35 * band : -0.62 * cap, 0.5 * cap, d);
   float cmin = min(1.0, bodyHalf / hw);
   float c = mix(1.0, cmin, a * cz);
   // the neck closes around depth P
-  float nw = 0.16 * cap + 0.12 * P;
+  // the neck thins away over ~0.16 of the drip's length (reference: stub to 0.1, drop from 0.26)
+  float nw = 0.45 * P + 0.04 * cap;
   float nk = pinch * exp(-((d - P) * (d - P)) / (nw * nw));
   c *= 1.0 - nk;
   c = max(c, 1.0e-4);
@@ -132,7 +136,7 @@ vec2 growMap(vec2 o, float hw, float gl, float gr, float bodyHalf, float hol, fl
   else if (u < R) xs = hw + (u - ch) * g / max(R - ch, 1.0e-4);
   else xs = u;
   float Dx = colRun(xs / hw, D, bodyHalf);
-  float Hb = (hol > 0.5 ? 0.72 : 0.5) * cap;
+  float Hb = band > 0.0 ? band : (hol > 0.5 ? 0.72 : 0.5) * cap;
   float sg = d;
   if (d > -Hb && Dx > 1.0e-3) {
     // invert d = σ + Dx·w((σ + Hb) / Hb) (monotonic in σ) by bisection
@@ -156,13 +160,13 @@ vec2 dripMap(int i, vec2 p) {
   vec4 F = u_F[i];
   float cap = S.w;
   float hw = max(S.z, 0.5);
-  float gl = max(G.x, 0.08 * cap);
-  float gr = max(G.y, 0.08 * cap);
+  float gl = max(G.x, 0.03 * cap);
+  float gr = max(G.y, 0.03 * cap);
   vec2 o = vec2(p.x - S.x, p.y - S.y);
   if (abs(o.x) > hw + max(gl, gr) + 2.0 || o.y < -0.9 * cap) return p;
   vec2 q;
   if (P.x < 0.5) {
-    q = growMap(o, hw, gl, gr, G.z, G.w, cap, P.y, P.z, P.w);
+    q = growMap(o, hw, gl, gr, G.z, G.w, cap, P.y, P.z, P.w, F.w);
   } else {
     float Pn = P.w;
     float shift = F.x;
@@ -170,18 +174,19 @@ vec2 dripMap(int i, vec2 p) {
     if (o.y < split) {
       // the stub left on the letter springs back: its neck rises and opens, its pull relaxes
       float m = F.z;
-      float lam = exp(-m / 3.0) * (1.0 - sstep(${STUB_F} - 3.0, ${STUB_F}, m));
+      // reference: 0.1 of the drip's length right after, 0.03 ten frames later, settled by ~16
+      float lam = pow(m + 1.0, -0.6) * (1.0 - sstep(${STUB_F} - 6.0, ${STUB_F}, m));
       float Ps = Pn * lam;
       float Ds = Ps + (P.y - Pn) * exp(-m * 1.1);
-      float pin = 1.0 - sstep(3.0, 8.0, m);
+      float pin = 1.0 - sstep(5.0, 12.0, m);
       if (o.y > Ps + 0.12 * cap * (1.0 - pin) + 0.5 && pin > 0.02) return FAR;
-      q = growMap(o, hw, gl, gr, G.z, G.w, cap, Ds, pin, Ps);
+      q = growMap(o, hw, gl, gr, G.z, G.w, cap, Ds, pin, Ps, F.w);
     } else {
       // the drop: the material under the closed neck, as it was when it let go, fallen and stretched
       float sv = max(F.y, 1.0);
       float d2 = Pn + (o.y - Pn - shift) / sv;
       if (d2 <= Pn) return FAR;
-      q = growMap(vec2(o.x * sqrt(sv), d2), hw, gl, gr, G.z, G.w, cap, P.y, 1.0, Pn);
+      q = growMap(vec2(o.x * sqrt(sv), d2), hw, gl, gr, G.z, G.w, cap, P.y, 1.0, Pn, F.w);
     }
   }
   return q + vec2(S.x, S.y);
@@ -367,7 +372,7 @@ export function liqUniforms(drips: LiqDrip[]): { n: number; S: Float32Array; G: 
     S.set([d.x, d.y, d.funnel / 2, d.cap], i * 4);
     G.set([Number.isFinite(d.gapL) ? d.gapL : d.cap, Number.isFinite(d.gapR) ? d.gapR : d.cap, d.body / 2, d.hollow ? 1 : 0], i * 4);
     P.set([d.fall ? 1 : 0, d.depth, d.pinch, d.neck], i * 4);
-    F.set([d.shift, d.stretch, d.m, 0], i * 4);
+    F.set([d.shift, d.stretch, d.m, d.band || 0], i * 4);
   }
   return { n, S, G, P, F };
 }

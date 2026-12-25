@@ -18,7 +18,7 @@ import { TextShadowControls } from './textShadowControls';
 import type { AutoInvertMode } from '../utils/smartInvert';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { tiktokWmSettings } from '../utils/tiktokWatermark';
-import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2ExtendLetter, type Op2ExtendMotion, type Op2FxTarget, type Op2PopTarget } from '../utils/op2LiquidFx';
+import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2ExtendLetter, type Op2ExtendMotion, type Op2FxTarget, type Op2Liq2Timing, type Op2PopTarget } from '../utils/op2LiquidFx';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
   ['both', 'All words'],
@@ -361,12 +361,33 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           </button>
           <PSeg<Op2FxTarget> label="On" value={s.liq2Target} options={FX_TARGETS} onChange={(v) => set({ liq2Target: v })} />
           <div className="grid grid-cols-2 gap-3">
-            <PSlider label="A drip every" value={s.liq2Every} min={R.liq2Every[0]} max={R.liq2Every[1]} step={0.01} digits={2} unit=" s" onChange={(v) => set({ liq2Every: v })} />
+            <PSlider label="Drip pace" value={s.liq2Every} min={R.liq2Every[0]} max={R.liq2Every[1]} step={0.01} digits={2} unit=" s" onChange={(v) => set({ liq2Every: v })} />
             <PSlider label="Drip length" value={s.liq2Length} min={R.liq2Length[0]} max={R.liq2Length[1]} step={5} unit="%" onChange={(v) => set({ liq2Length: v })} />
             <PSlider label="Drip width" value={s.liq2Width} min={R.liq2Width[0]} max={R.liq2Width[1]} step={5} unit="%" onChange={(v) => set({ liq2Width: v })} />
           </div>
+          <PSeg<string>
+            label="Drips at a time"
+            value={String(s.liq2Count)}
+            options={[
+              ['0', 'Auto'],
+              ['1', '1'],
+              ['2', '2'],
+              ['3', '3'],
+              ['4', '4'],
+            ]}
+            onChange={(v) => set({ liq2Count: Number(v) })}
+          />
+          <PSeg<Op2Liq2Timing>
+            label="Next drip"
+            value={s.liq2Timing}
+            options={[
+              ['overlap', 'Overlap slightly'],
+              ['sequential', 'One after another'],
+            ]}
+            onChange={(v) => set({ liq2Timing: v })}
+          />
           <PToggle label="Hollow drips from round letters (the counter stretches)" checked={s.liq2Hollow} onChange={(v) => set({ liq2Hollow: v })} />
-          <p className={panelHint}>Big words drip from the moment they land; normal lines once complete. 100 % = the reference (a drip a second, 4 caps long when it lets go).</p>
+          <p className={panelHint}>Letters are picked at random over the whole line (never the same one twice in a row). Auto = one drip at a time on a word or short line, more on long or fast lines. Overlap slightly = the next drip starts just before the last lets go (the reference). Big words drip from the moment they land; normal lines once complete. Pace 1.02 s and 100 % = the reference.</p>
         </PToggle>
       </PSection>
 
