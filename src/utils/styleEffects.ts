@@ -305,10 +305,10 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('wmOnDark', 'Watermark on flips', 'Also show the handle on the black flips.', 'thunder2.wmOnDark'),
   ],
   'ilham-v4': [
-    toggle('wave', 'Wave Warp', 'The letters bend in a soft travelling wave.', 'ilhamV4.wave.enabled'),
-    toggle('fractal', 'Fractal Warp', 'A liquid wobble on the text (or the whole video).', 'ilhamV4.fractal.enabled'),
+    toggle('wave', 'Wave Warp', 'Text and flower bend in a smooth travelling wave.', 'ilhamV4.wave.enabled'),
+    toggle('fractal', 'Fractal Warp', 'A liquid wobble on the text & flower (or the whole video).', 'ilhamV4.fractal.enabled'),
     toggle('osc', 'Oscillate', 'The lyrics bob once per beat and drift sideways.', 'ilhamV4.oscillate.enabled'),
-    toggle('flower', 'Flower', 'The purple flower breathing beside the lyrics.', 'ilhamV4.flower'),
+    toggle('flower', 'Flower', 'The purple flower breathing and waving beside the lyrics.', 'ilhamV4.flower'),
     amount('glow', 'Lyric glow', 'White glow on the first row, purple on the gradient row.', 'ilhamV4.glow', 72),
     amount('bokeh', 'Light specks', 'Faint bokeh specks drifting over the background.', 'ilhamV4.bokeh', 40),
   ],

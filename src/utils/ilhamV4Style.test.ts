@@ -6,6 +6,7 @@ import {
   beatPosition,
   ilhamV4BlockPose,
   ilhamV4FlowerPose,
+  ilhamV4FlowerWarp,
   ilhamV4GradientRows,
   ilhamV4Rows,
   ilhamV4RowLimit,
@@ -222,4 +223,43 @@ test('gradient defaults are the brightened reference magenta -> violet', () => {
   const s = ilhamV4Settings({ ilhamV4: { v: 2, wave: { magnitude: 5 } } } as never);
   assert.equal(s.wave.magnitude, 5);
   assert.equal(s.wave.rowTilt, ILHAM_V4_DEFAULTS.wave.rowTilt);
+});
+
+test('v3: wave + fractal warp run on both text and flower by default, with calibrated bend and clean v2->v3 migration', () => {
+  assert.equal(ILHAM_V4_DEFAULTS.fractal.target, 'both');
+  assert.equal(ILHAM_V4_DEFAULTS.wave.onFlower, true);
+  assert.equal(ILHAM_V4_DEFAULTS.flowerWarp, 100);
+  // Flower warp helper derives active Wave + Fractal warps for the flower, and disables cleanly
+  const fw = ilhamV4FlowerWarp(ILHAM_V4_DEFAULTS);
+  assert.ok(fw.wave && fw.wave.magnitude > 10 && fw.wave.spacing > 350);
+  assert.ok(fw.fractal && fw.fractal.magnitude > 10);
+  assert.deepEqual(ilhamV4FlowerWarp({ ...ILHAM_V4_DEFAULTS, flowerWarp: 0 }), { wave: null, fractal: null });
+  assert.equal(ilhamV4FlowerWarp({ ...ILHAM_V4_DEFAULTS, fractal: { ...ILHAM_V4_DEFAULTS.fractal, target: 'text' } }).fractal, null);
+  assert.equal(ilhamV4FlowerWarp({ ...ILHAM_V4_DEFAULTS, wave: { ...ILHAM_V4_DEFAULTS.wave, onFlower: false } }).wave, null);
+  // Calibrated text Wave + Fractal bend across a 400 px word spans the measured reference arch (~14–36 px)
+  const fr = { originX: 160, originY: 360, rot: 0, scale: 1, spanW: 420, spanH: 180, unit: 1, t: 1.4 };
+  const job = { wave: ILHAM_V4_DEFAULTS.wave, fractal: ILHAM_V4_DEFAULTS.fractal, frame: fr };
+  let maxSpanY = 0;
+  for (let t = 0; t < 2.2; t += 0.15) {
+    const ys: number[] = [];
+    for (let x = 160; x <= 560; x += 40) ys.push(warpDisplacement({ ...job, frame: { ...fr, t } }, x, 390).dy);
+    maxSpanY = Math.max(maxSpanY, Math.max(...ys) - Math.min(...ys));
+  }
+  assert.ok(maxSpanY >= 14 && maxSpanY <= 36, `measured bend span ${maxSpanY.toFixed(1)} px`);
+  // v2 saves holding v2 defaults migrate to v3 reference defaults; custom v2 overrides stay
+  const v2Default = ilhamV4Settings({
+    ilhamV4: {
+      v: 2,
+      wave: { ...ILHAM_V4_DEFAULTS.wave, magnitude: 8, spacing: 600, direction: 35, phaseSpeed: 200, rowTilt: 0.6, rowTiltSpeed: 0.55 },
+      oscillate: { ...ILHAM_V4_DEFAULTS.oscillate, drift: 10, rotation: 0.6, grow: 8 },
+      fractal: { ...ILHAM_V4_DEFAULTS.fractal, target: 'text', magnitude: 7, detail: 90, evolution: 55, flow: 20 },
+    } as never,
+  });
+  assert.equal(v2Default.wave.magnitude, ILHAM_V4_DEFAULTS.wave.magnitude);
+  assert.equal(v2Default.wave.spacing, ILHAM_V4_DEFAULTS.wave.spacing);
+  assert.equal(v2Default.oscillate.rotation, ILHAM_V4_DEFAULTS.oscillate.rotation);
+  assert.equal(v2Default.fractal.target, 'both');
+  assert.equal(v2Default.fractal.magnitude, ILHAM_V4_DEFAULTS.fractal.magnitude);
+  // v3 save with explicit 'text' target stays 'text'
+  assert.equal(ilhamV4Settings({ ilhamV4: { v: 3, fractal: { ...ILHAM_V4_DEFAULTS.fractal, target: 'text' } } as never }).fractal.target, 'text');
 });

@@ -19,6 +19,7 @@ import {
   ilhamV4Settings,
   type IlhamV4Fractal,
   type IlhamV4FractalPreset,
+  type IlhamV4FractalTarget,
   type IlhamV4GradientRow,
   type IlhamV4Oscillate,
   type IlhamV4Settings,
@@ -186,6 +187,7 @@ export const IlhamV4Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts,
               {wsl('rowTiltSpeed', 'Row tilt speed', ' Hz', 0.05)}
             </Grid>
             <p className={panelHint}>Each row leans on its own, with its own timing, like the reference.</p>
+            <PToggle label="Bend the flower with Wave Warp too (reference)" checked={s.wave.onFlower} onChange={(v) => setWave({ onFlower: v })} />
             <PToggle label="Screen space (text moves through the wave)" checked={s.wave.screenSpace} onChange={(v) => setWave({ screenSpace: v })} />
             <p className={panelHint}>Magnitude and spacing are in pixels of a 720p frame, like Alight Motion; they scale with the video.</p>
           </>
@@ -193,11 +195,20 @@ export const IlhamV4Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts,
       </PSection>
 
       {/* ---------------- fractal warp ---------------- */}
-      <PSection group="effects" title="Fractal Warp" order={11} testId="ilhamv4-fractal" keywords="fractal warp noise wobble liquid shimmer whole video">
+      <PSection group="effects" title="Fractal Warp" order={11} testId="ilhamv4-fractal" keywords="fractal warp noise wobble liquid shimmer flower whole video">
         <PToggle label="Fractal Warp" checked={s.fractal.enabled} onChange={(v) => setFr({ enabled: v })} />
         {s.fractal.enabled && (
           <>
-            <PSeg<'text' | 'video'> label="Warp" value={s.fractal.target} options={[['text', 'Text only'], ['video', 'Whole video']]} onChange={(v) => setFr({ target: v })} />
+            <PSeg<IlhamV4FractalTarget>
+              label="Warp"
+              value={s.fractal.target}
+              options={[
+                ['both', 'Text & flower'],
+                ['text', 'Text only'],
+                ['video', 'Whole video'],
+              ]}
+              onChange={(v) => setFr({ target: v })}
+            />
             <TikTokWarpToggle style={style} onUpdateStyle={onUpdateStyle} />
             <PSeg<IlhamV4FractalPreset>
               label="Settings"
@@ -257,6 +268,7 @@ export const IlhamV4Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts,
               {sl('flowerSize', 'Size', '%')}
               {sl('flowerPulse', 'Breathing', '%')}
               {sl('flowerSway', 'Drift & turn', '%')}
+              {sl('flowerWarp', 'Wave & fractal warp', '%')}
               {sl('flowerGlow', 'Glow', '%')}
               {sl('flowerX', 'Across', '%', 0.1, 1)}
               {sl('flowerY', 'Height', '%', 0.1, 1)}

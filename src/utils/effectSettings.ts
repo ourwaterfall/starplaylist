@@ -417,9 +417,10 @@ const ILHAM4: Record<string, EffectSetting[]> = {
     tg('ilhamV4.wave.screenSpace', 'Screen space'),
     sl('ilhamV4.wave.rowTilt', 'Row tilt', 0, 12, '°', 0.1, 1),
     sl('ilhamV4.wave.rowTiltSpeed', 'Row tilt speed', 0, 4, ' Hz', 0.05, 2),
+    tg('ilhamV4.wave.onFlower', 'Bend flower too'),
   ],
   fractal: [
-    seg('ilhamV4.fractal.target', 'Warp', [['text', 'Text only'], ['video', 'Whole video']]),
+    seg('ilhamV4.fractal.target', 'Warp', [['both', 'Text & flower'], ['text', 'Text only'], ['video', 'Whole video']]),
     seg('ilhamV4.fractal.preset', 'Settings', [['setting1', 'Setting 1'], ['setting2', 'Setting 2'], ['custom', 'Custom']]),
     when(sl('ilhamV4.fractal.magnitude', 'Magnitude', 0, 60, ' px', 0.5), is('ilhamV4.fractal.preset', 'custom')),
     when(pct('ilhamV4.fractal.detail', 'Detail', 10, 400), is('ilhamV4.fractal.preset', 'custom')),
@@ -434,7 +435,7 @@ const ILHAM4: Record<string, EffectSetting[]> = {
     sl('ilhamV4.oscillate.drift', 'Side drift', 0, 80, ' px'),
     sl('ilhamV4.oscillate.rotation', 'Sway', 0, 15, '°', 0.1, 1),
   ],
-  flower: [pct('ilhamV4.flowerSize', 'Size', 20, 250), pct('ilhamV4.flowerPulse', 'Breathing'), pct('ilhamV4.flowerSway', 'Drift & turn')],
+  flower: [pct('ilhamV4.flowerSize', 'Size', 20, 250), pct('ilhamV4.flowerPulse', 'Breathing'), pct('ilhamV4.flowerSway', 'Drift & turn'), pct('ilhamV4.flowerWarp', 'Warp amount', 0, 150)],
   glow: [pct('ilhamV4.glow', 'Amount'), pct('ilhamV4.glowSize', 'Size')],
   bokeh: [pct('ilhamV4.bokeh', 'Amount')],
 };

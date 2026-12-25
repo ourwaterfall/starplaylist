@@ -18,6 +18,7 @@ import {
   V4_ROW_GAP,
   ilhamV4BlockPose,
   ilhamV4FlowerPose,
+  ilhamV4FlowerWarp,
   ilhamV4GradientRows,
   ilhamV4Rows,
   ilhamV4RowTilt,
@@ -29,7 +30,7 @@ import {
   smooth,
   type IlhamV4Settings,
 } from './ilhamV4Style';
-import { drawWarpedLayer, type WarpJob } from './ilhamV4Warp';
+import { drawWarpedLayer, warpActive, type WarpJob } from './ilhamV4Warp';
 import { drawTikTokWatermark, noteTikTokAnchor, tiktokStats, tiktokWarpsWithFrame } from './tiktokWatermark';
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -557,7 +558,10 @@ function reportTikTok(
   };
   const pts = [map(x0, y0), map(x1, y0), map(x0, y1), map(x1, y1)];
   const tiltReach = s.wave.enabled ? Math.tan((s.wave.rowTilt * Math.PI) / 180) * L.blockW * 0.5 * pose.scale : 0;
-  const reach = tiltReach + (s.wave.enabled ? s.wave.magnitude : 0) * unit + (s.fractal.enabled && s.fractal.target === 'text' ? s.fractal.magnitude : 0) * unit;
+  const reach =
+    tiltReach +
+    (s.wave.enabled ? s.wave.magnitude : 0) * unit +
+    (s.fractal.enabled && (s.fractal.target === 'text' || s.fractal.target === 'both') ? s.fractal.magnitude : 0) * unit;
   const box = {
     x0: Math.min(...pts.map((p) => p.x)) - reach,
     y0: Math.min(...pts.map((p) => p.y)) - reach,
@@ -579,7 +583,7 @@ export function renderIlhamV4Frame(o: IlhamV4FrameInput): void {
   const unit = Math.min(H, W * (9 / 16)) / 720;
 
   const fractalOnVideo = s.fractal.enabled && s.fractal.target === 'video' && s.fractal.magnitude > 0;
-  const fractalOnText = s.fractal.enabled && s.fractal.target === 'text' && s.fractal.magnitude > 0;
+  const fractalOnText = s.fractal.enabled && (s.fractal.target === 'text' || s.fractal.target === 'both') && s.fractal.magnitude > 0;
   // whole-video fractal: compose into a layer first
   const frameLayer = fractalOnVideo ? scratchCanvas('ilham-v4-frame', W, H) : null;
   const target: Ctx = frameLayer ? frameLayer.ctx : ctx;
@@ -590,7 +594,7 @@ export function renderIlhamV4Frame(o: IlhamV4FrameInput): void {
 
   drawBackground(target, W, H, t, s, o);
 
-  // the flower
+  // the flower (breathing + Oscillate + optional Wave Warp & Fractal Warp on its own layer)
   const fl = s.flower ? flowerHued(s.flowerHue) : null;
   if (fl) {
     const pose = ilhamV4FlowerPose(s, t, unit, o.beats);
@@ -601,20 +605,42 @@ export function renderIlhamV4Frame(o: IlhamV4FrameInput): void {
     const size = V4_FLOWER_H * Math.min(H, portrait ? W * 1.1 : H) * (s.flowerSize / 100) * pose.scale * 1.22;
     const fadeIn = smooth((t - 0.1) / 0.45);
     const fadeOutEnd = o.durationSec > 0 ? smooth((o.durationSec - t) / 0.5) : 1;
-    target.save();
-    target.globalAlpha = fadeIn * fadeOutEnd;
-    target.translate(cx + pose.dx, cy + pose.dy);
-    target.rotate(pose.rot);
-    if (s.flowerGlow > 0) {
-      const gr = target.createRadialGradient(0, 0, size * 0.1, 0, 0, size * 0.62);
-      const ac = rgb(s.accent);
-      gr.addColorStop(0, css(ac, 0.22 * (s.flowerGlow / 50)));
-      gr.addColorStop(1, css(ac, 0));
-      target.fillStyle = gr;
-      target.fillRect(-size * 0.7, -size * 0.7, size * 1.4, size * 1.4);
+    const drawFlower = (fctx: Ctx) => {
+      fctx.save();
+      fctx.globalAlpha = fadeIn * fadeOutEnd;
+      fctx.translate(cx + pose.dx, cy + pose.dy);
+      fctx.rotate(pose.rot);
+      if (s.flowerGlow > 0) {
+        const gr = fctx.createRadialGradient(0, 0, size * 0.1, 0, 0, size * 0.62);
+        const ac = rgb(s.accent);
+        gr.addColorStop(0, css(ac, 0.22 * (s.flowerGlow / 50)));
+        gr.addColorStop(1, css(ac, 0));
+        fctx.fillStyle = gr;
+        fctx.fillRect(-size * 0.7, -size * 0.7, size * 1.4, size * 1.4);
+      }
+      fctx.drawImage(fl, -size / 2, -size / 2, size, size);
+      fctx.restore();
+    };
+    const fw = ilhamV4FlowerWarp(s);
+    const flowerJob: WarpJob = {
+      wave: fw.wave,
+      fractal: fw.fractal,
+      frame: { originX: cx + pose.dx, originY: cy + pose.dy, rot: pose.rot, scale: pose.scale, spanW: size, spanH: size, unit, t },
+      box: (() => {
+        const reach = ((fw.wave?.magnitude ?? 0) + (fw.fractal?.magnitude ?? 0) * 1.8) * unit;
+        const half = size * 0.72 + reach;
+        return { x: cx + pose.dx - half, y: cy + pose.dy - half, w: half * 2, h: half * 2 };
+      })(),
+    };
+    const flLayer = warpActive(flowerJob) ? scratchCanvas('ilham-v4-flower', W, H) : null;
+    if (flLayer) {
+      flLayer.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      flLayer.ctx.clearRect(0, 0, W, H);
+      drawFlower(flLayer.ctx);
+      drawWarpedLayer(target, flLayer.canvas, W, H, flowerJob);
+    } else {
+      drawFlower(target);
     }
-    target.drawImage(fl, -size / 2, -size / 2, size, size);
-    target.restore();
   }
 
   // the lyrics
@@ -641,10 +667,11 @@ export function renderIlhamV4Frame(o: IlhamV4FrameInput): void {
         lc.translate(-left, -midY);
         drawText(lc, L, toks, s, t, exitK, unit, ph.index);
         lc.restore();
-        const pad = L.px * 1.4;
+        const warpReach = ((s.wave.enabled ? s.wave.magnitude : 0) + (fractalOnText ? s.fractal.magnitude * 1.8 : 0)) * unit;
+        const pad = L.px * 1.4 + warpReach;
         const job: WarpJob = {
           wave: s.wave,
-          fractal: s.fractal.target === 'text' ? s.fractal : null,
+          fractal: fractalOnText ? s.fractal : null,
           frame: { originX: left + pose.dx, originY: midY + pose.dy, rot: pose.rot, scale: pose.scale, spanW: L.blockW, spanH: L.blockBottom - L.blockTop, unit, t },
           box: { x: left + pose.dx - pad, y: L.blockTop + pose.dy - pad, w: L.blockW * pose.scale + pad * 2, h: (L.blockBottom - L.blockTop) * pose.scale + pad * 2 },
         };

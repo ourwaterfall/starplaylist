@@ -92,7 +92,7 @@ export function fractalOffset(f: IlhamV4Fractal, lx: number, ly: number, t: numb
   let ax = 0;
   let ay = 0;
   let amp = 1;
-  let norm = 0;
+  let norm2 = 0;
   let px = lx * freq + fx;
   let py = ly * freq + fy;
   const c = 0.7986355;
@@ -100,14 +100,15 @@ export function fractalOffset(f: IlhamV4Fractal, lx: number, ly: number, t: numb
   for (let o = 0; o < f.octaves; o++) {
     ax += noise2(px + ev * 0.37, py) * amp;
     ay += noise2(px + 31.7, py - 17.3 - ev * 0.29) * amp;
-    norm += amp;
+    norm2 += amp * amp;
     amp *= 0.5;
     const nx = (px * c - py * s) * 2;
     const ny = (px * s + py * c) * 2;
     px = nx + 3.1;
     py = ny + 1.7;
   }
-  const m = (f.magnitude * unit) / Math.max(0.001, norm) / 0.55;
+  // RMS normalization of independent octaves; unit-gradient Perlin peaks near ~0.42
+  const m = (f.magnitude * unit) / Math.max(0.001, Math.sqrt(norm2)) / 0.42;
   return { dx: ax * m, dy: ay * m };
 }
 
@@ -215,7 +216,8 @@ uniform float u_clamp;
 
 vec2 hash2(vec2 p) {
   p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-  return -1.0 + 2.0 * fract(sin(p) * 43758.5453123);
+  vec2 h = -1.0 + 2.0 * fract(sin(p) * 43758.5453123);
+  return h * inversesqrt(max(0.0001, dot(h, h)));
 }
 float gnoise(vec2 p) {
   vec2 i = floor(p);
@@ -258,16 +260,16 @@ void main() {
     vec2 q = lp * u_fFreq + u_fFlow;
     vec2 acc = vec2(0.0);
     float amp = 1.0;
-    float norm = 0.0;
+    float norm2 = 0.0;
     for (int o = 0; o < 8; o++) {
       if (o >= u_fOct) break;
       acc.x += gnoise(q + vec2(u_fEv * 0.37, 0.0)) * amp;
       acc.y += gnoise(q + vec2(31.7, -17.3 - u_fEv * 0.29)) * amp;
-      norm += amp;
+      norm2 += amp * amp;
       amp *= 0.5;
       q = mat2(0.7986355, 0.601815, -0.601815, 0.7986355) * q * 2.0 + vec2(3.1, 1.7);
     }
-    disp += acc / max(0.001, norm) / 0.55 * u_fMag;
+    disp += acc / max(0.001, sqrt(norm2)) / 0.42 * u_fMag;
   }
   vec2 src = (p - disp) / u_res;
   if (u_clamp > 0.5) src = clamp(src, 0.5 / u_res, 1.0 - 0.5 / u_res);
@@ -437,7 +439,10 @@ function drawWarpedCpu(dst: CanvasRenderingContext2D | OffscreenCanvasRenderingC
   const bw = Math.min(W - bx, Math.ceil(b.w));
   const bh = Math.min(H - by, Math.ceil(b.h));
   if (bw <= 0 || bh <= 0) return;
-  const pad = Math.ceil(80 * job.frame.unit);
+  const maxDisp =
+    (job.wave && job.wave.enabled ? job.wave.magnitude : 0) +
+    (job.fractal && job.fractal.enabled ? job.fractal.magnitude * 2 : 0);
+  const pad = Math.ceil(Math.max(80, maxDisp + 24) * job.frame.unit);
   const sx = Math.max(0, bx - pad);
   const sy = Math.max(0, by - pad);
   const sw = Math.min(W - sx, bw + pad * 2);

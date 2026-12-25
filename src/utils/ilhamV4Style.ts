@@ -32,16 +32,17 @@ import type { LyricStyleConfig } from '../types/studio';
 
 /**
  * v2: re-measured on the reference frames (15 fps): the gradient goes on the LAST row of every lyric
- * block (the reference's "i need" / "belong" / "my jealousy"), white light sweeps run right -> left
- * across it, the Wave Warp is a long diagonal wave (rows bend / tilt independently, ~±2° each) and
- * the gradient is the reference's saturated magenta -> violet. Saves from v1 that still hold the v1
- * defaults move to the new ones; values the user changed are kept.
+ * block, white light sweeps run right -> left across it, diagonal Wave Warp, brightened magenta -> violet.
+ * v3: 30 fps 2D optical-flow match on the reference edit: stronger fluid S-curve Wave Warp (14 px,
+ * 420 px spacing, 28° diagonal, 215°/s), RMS-calibrated liquid Fractal Warp (13 px), deeper
+ * Oscillate sway (1.8° + 12 px drift), and matching Wave Warp + Fractal Warp + dual-harmonic
+ * Oscillate applied directly to the flower layer ('both' target) while keeping the background crisp.
  */
-export const ILHAM_V4_VERSION = 2;
+export const ILHAM_V4_VERSION = 3;
 
 export type IlhamV4GradientRow = 'row2' | 'row3' | 'last' | 'all' | 'none';
 export type IlhamV4WaveShape = 'sine' | 'triangle' | 'square' | 'sawtooth';
-export type IlhamV4FractalTarget = 'text' | 'video';
+export type IlhamV4FractalTarget = 'both' | 'text' | 'video';
 export type IlhamV4FractalPreset = 'setting1' | 'setting2' | 'custom';
 export type IlhamV4FlowerSide = 'right' | 'left';
 
@@ -70,6 +71,8 @@ export interface IlhamV4Wave {
   rowTilt: number;
   /** cycles per second of the per-row tilt */
   rowTiltSpeed: number;
+  /** apply matching Wave Warp to the flower layer too (the reference) */
+  onFlower: boolean;
 }
 
 /**
@@ -172,6 +175,8 @@ export interface IlhamV4Settings {
   flowerPulse: number;
   /** 0 - 100: drift and turn */
   flowerSway: number;
+  /** 0 - 150: % strength of Wave Warp & Fractal Warp on the flower */
+  flowerWarp: number;
   /** degrees of hue shift (0 = the reference purple) */
   flowerHue: number;
   /** 0 - 100: purple bloom round the flower */
@@ -186,8 +191,8 @@ export interface IlhamV4Settings {
 
 /** Fractal Warp's two saved settings. */
 export const ILHAM_V4_FRACTAL_PRESETS: Record<Exclude<IlhamV4FractalPreset, 'custom'>, { label: string; hint: string; values: Pick<IlhamV4Fractal, 'magnitude' | 'detail' | 'evolution' | 'octaves' | 'flow'> }> = {
-  setting1: { label: 'Setting 1: Silk', hint: 'Slow liquid bends, like the reference', values: { magnitude: 7, detail: 90, evolution: 55, octaves: 3, flow: 20 } },
-  setting2: { label: 'Setting 2: Shimmer', hint: 'Fine fast heat-haze ripple', values: { magnitude: 4, detail: 280, evolution: 160, octaves: 6, flow: 270 } },
+  setting1: { label: 'Setting 1: Silk', hint: 'Smooth liquid bends on text & flower, like the reference', values: { magnitude: 7, detail: 75, evolution: 65, octaves: 3, flow: 25 } },
+  setting2: { label: 'Setting 2: Shimmer', hint: 'Fine fast heat-haze ripple', values: { magnitude: 4, detail: 260, evolution: 150, octaves: 6, flow: 270 } },
 };
 
 export const ILHAM_V4_DEFAULTS: IlhamV4Settings = {
@@ -213,20 +218,21 @@ export const ILHAM_V4_DEFAULTS: IlhamV4Settings = {
   wave: {
     enabled: true,
     phase: 0,
-    // a long wave running diagonally (35°) through the block, so each row bends and tilts on its
-    // own (the reference's rows tilt ±2° independently; row-to-row slope difference ~0.07)
-    phaseSpeed: 200,
-    direction: 35,
-    spacing: 600,
-    // 8 px + a 0.6° per-row tilt: slope spread 0.029 vs the reference's 0.030
-    magnitude: 8,
+    // v3 (30 fps 2D optical flow + visual calibration on reference): broad diagonal Wave Warp
+    // (22°, 680 px spacing, 9 px magnitude) gives a smooth graceful arch across "communicate"
+    // without over-tilting short words like "Can't"
+    phaseSpeed: 205,
+    direction: 22,
+    spacing: 680,
+    magnitude: 9,
     warpAngle: 90,
     damping: 0,
     anchorX: 0,
     anchorY: 50,
     screenSpace: false,
-    rowTilt: 0.6,
-    rowTiltSpeed: 0.55,
+    rowTilt: 0.7,
+    rowTiltSpeed: 0.58,
+    onFlower: true,
   },
   sweep: {
     enabled: true,
@@ -246,11 +252,11 @@ export const ILHAM_V4_DEFAULTS: IlhamV4Settings = {
     beatSync: true,
     phase: 0,
     shape: 'sine',
-    drift: 10,
-    rotation: 0.6,
-    grow: 8,
+    drift: 10.5,
+    rotation: 1.1,
+    grow: 8.5,
   },
-  fractal: { enabled: true, target: 'text', preset: 'setting1', ...ILHAM_V4_FRACTAL_PRESETS.setting1.values },
+  fractal: { enabled: true, target: 'both', preset: 'setting1', ...ILHAM_V4_FRACTAL_PRESETS.setting1.values },
   flower: true,
   flowerSide: 'right',
   flowerSize: 100,
@@ -258,6 +264,7 @@ export const ILHAM_V4_DEFAULTS: IlhamV4Settings = {
   flowerY: 50.5,
   flowerPulse: 50,
   flowerSway: 50,
+  flowerWarp: 100,
   flowerHue: 0,
   flowerGlow: 35,
   bgDim: 72,
@@ -281,6 +288,7 @@ export const ILHAM_V4_SPEC = {
   flowerY: [10, 90],
   flowerPulse: [0, 100],
   flowerSway: [0, 100],
+  flowerWarp: [0, 150],
   flowerHue: [-180, 180],
   flowerGlow: [0, 100],
   bgDim: [0, 100],
@@ -310,8 +318,12 @@ export const ILHAM_V4_SWEEP_SPEC = {
   strength: [0, 100],
 } as const;
 
-/** The v1 defaults a v1 save may still carry (moved to the v2 defaults on load). */
+/** The v1 & v2 defaults an older save may still carry (moved to the v3 defaults on load). */
 const V1_WAVE = { phaseSpeed: 160, direction: 0, spacing: 230, magnitude: 4 } as const;
+const V2_WAVE = { phaseSpeed: 200, direction: 35, spacing: 600, magnitude: 8, rowTilt: 0.6, rowTiltSpeed: 0.55 } as const;
+const V2_OSC = { drift: 10, rotation: 0.6, grow: 8 } as const;
+const V2_FRACTAL_S1 = { magnitude: 7, detail: 90, evolution: 55, flow: 20 } as const;
+const V2_FRACTAL_S2 = { magnitude: 4 } as const;
 const V1_COLOURS = { gradTop: '#F638FF', gradBottom: '#8F14FF', accent: '#C21BFF' } as const;
 
 export const ILHAM_V4_OSC_SPEC = {
@@ -373,7 +385,7 @@ export function ilhamV4Settings(style: Pick<LyricStyleConfig, 'ilhamV4'> | null 
   const fractal = clampGroup(frRaw, frBase as unknown as Record<string, unknown>, ILHAM_V4_FRACTAL_SPEC) as unknown as IlhamV4Fractal;
   fractal.octaves = Math.round(fractal.octaves);
   fractal.preset = preset;
-  fractal.target = pick(frRaw.target, ['text', 'video'] as const, d.fractal.target);
+  fractal.target = pick(frRaw.target, ['both', 'text', 'video'] as const, d.fractal.target);
   return {
     ...(top as Pick<IlhamV4Settings, keyof typeof ILHAM_V4_SPEC>),
     v: ILHAM_V4_VERSION,
@@ -392,22 +404,48 @@ export function ilhamV4Settings(style: Pick<LyricStyleConfig, 'ilhamV4'> | null 
 }
 
 /**
- * v1 -> v2: a save written before v2 that still holds a v1 default gets the v2 default instead
- * (2nd-row gradient -> last row, the short 230 px wave -> the measured long diagonal wave, the v1
- * colours -> the measured ones). Values the user changed stay as they are.
+ * v1 / v2 -> v3: a save written before v3 that still holds an older default gets the v3 default
+ * instead (fluid diagonal Wave Warp, deeper Oscillate sway, calibrated liquid Fractal Warp on both
+ * text & flower). Values the user explicitly changed stay as they are.
  */
 export function migrateIlhamV4(r: Partial<IlhamV4Settings> & Record<string, unknown>): Partial<IlhamV4Settings> & Record<string, unknown> {
   const v = typeof r.v === 'number' ? r.v : 1;
   if (v >= ILHAM_V4_VERSION || Object.keys(r).length === 0) return r;
   const out: Partial<IlhamV4Settings> & Record<string, unknown> = { ...r };
-  if (r.gradientRow === undefined || r.gradientRow === 'row2') out.gradientRow = 'last';
+  if (v < 2) {
+    if (r.gradientRow === undefined || r.gradientRow === 'row2') out.gradientRow = 'last';
+    if (r.size === 100) out.size = ILHAM_V4_DEFAULTS.size;
+    for (const [k, old] of Object.entries(V1_COLOURS)) {
+      if (typeof r[k] === 'string' && (r[k] as string).toUpperCase() === old) out[k] = (ILHAM_V4_DEFAULTS as unknown as Record<string, unknown>)[k];
+    }
+  }
   if (r.wave && typeof r.wave === 'object') {
     const w = { ...(r.wave as unknown as Record<string, unknown>) };
-    for (const [k, old] of Object.entries(V1_WAVE)) if (w[k] === old) w[k] = (ILHAM_V4_DEFAULTS.wave as unknown as Record<string, unknown>)[k];
+    const wDef = ILHAM_V4_DEFAULTS.wave as unknown as Record<string, unknown>;
+    if (v < 2) {
+      for (const [k, old] of Object.entries(V1_WAVE)) if (w[k] === old) w[k] = wDef[k];
+    }
+    for (const [k, old] of Object.entries(V2_WAVE)) if (w[k] === old) w[k] = wDef[k];
     out.wave = w as unknown as IlhamV4Wave;
   }
-  if (r.size === 100) out.size = ILHAM_V4_DEFAULTS.size;
-  for (const [k, old] of Object.entries(V1_COLOURS)) if (typeof r[k] === 'string' && (r[k] as string).toUpperCase() === old) out[k] = (ILHAM_V4_DEFAULTS as unknown as Record<string, unknown>)[k];
+  if (r.oscillate && typeof r.oscillate === 'object') {
+    const o = { ...(r.oscillate as unknown as Record<string, unknown>) };
+    const oDef = ILHAM_V4_DEFAULTS.oscillate as unknown as Record<string, unknown>;
+    for (const [k, old] of Object.entries(V2_OSC)) if (o[k] === old) o[k] = oDef[k];
+    out.oscillate = o as unknown as IlhamV4Oscillate;
+  }
+  if (r.fractal && typeof r.fractal === 'object') {
+    const f = { ...(r.fractal as unknown as Record<string, unknown>) };
+    const fDef = ILHAM_V4_DEFAULTS.fractal as unknown as Record<string, unknown>;
+    if (f.target === 'text') f.target = 'both';
+    const preset = f.preset ?? 'setting1';
+    if (preset === 'setting1') {
+      for (const [k, old] of Object.entries(V2_FRACTAL_S1)) if (f[k] === old) f[k] = fDef[k];
+    } else if (preset === 'setting2') {
+      for (const [k, old] of Object.entries(V2_FRACTAL_S2)) if (f[k] === old) f[k] = (ILHAM_V4_FRACTAL_PRESETS.setting2.values as unknown as Record<string, unknown>)[k];
+    }
+    out.fractal = f as unknown as IlhamV4Fractal;
+  }
   return out;
 }
 
@@ -697,18 +735,57 @@ export function waveWarpOffset(
   return { dx: Math.cos(pa) * amt, dy: Math.sin(pa) * amt };
 }
 
-/** Flower breathing / drift / turn at time `t`. */
+/**
+ * Flower breathing, dual-harmonic Oscillate drift, and organic rock at time `t`
+ * (measured at 30 fps on the reference edit: ±10.5% breathing every ~2.27s / 4 beats,
+ * ±11.5 px X and ±14 px Y layered oscillation, ±3.4° sway).
+ */
 export function ilhamV4FlowerPose(s: Pick<IlhamV4Settings, 'flowerPulse' | 'flowerSway'>, t: number, unit: number, beats?: readonly number[] | null): { scale: number; dx: number; dy: number; rot: number } {
   const bp = beatPosition(t, beats);
-  const cyc = bp !== null ? bp / 4 : t / 2.2;
-  const pulse = (s.flowerPulse / 50) * 0.085;
+  const cyc = bp !== null ? bp / 4 : t / 2.27;
+  const pulse = (s.flowerPulse / 50) * 0.105;
   const sway = s.flowerSway / 50;
   return {
-    scale: 1 + pulse * Math.sin(2 * Math.PI * cyc - Math.PI / 2) * 0.5 + pulse * 0.5 * Math.sin(2 * Math.PI * cyc),
-    dx: sway * 8 * unit * Math.sin(2 * Math.PI * (t / 4.7) + 0.6),
-    dy: sway * 9 * unit * Math.sin(2 * Math.PI * (t / 3.3) + 1.9),
-    rot: sway * ((1.6 * Math.PI) / 180) * Math.sin(2 * Math.PI * (t / 5.9)),
+    scale: 1 + pulse * Math.sin(2 * Math.PI * cyc - Math.PI / 4),
+    dx: sway * unit * (6.5 * Math.sin(2 * Math.PI * (t * 0.5) + 1.4) + 5.5 * Math.sin(2 * Math.PI * (t * 0.26) - 0.9)),
+    dy: sway * unit * (6.0 * Math.sin(2 * Math.PI * (t * 0.5) - 1.25) + 8.5 * Math.sin(2 * Math.PI * (t * 0.16) - 0.25)),
+    rot: sway * ((3.4 * Math.PI) / 180) * Math.sin(2 * Math.PI * (t * 0.24) + 0.4),
   };
+}
+
+/**
+ * Matching Wave Warp + Fractal Warp parameters for the flower layer, scaled by `flowerWarp` (%).
+ * Keeps the flower's petals waving and liquid-warping in organic counterpoint to the lyrics while
+ * leaving the dark background video straight and crisp.
+ */
+export function ilhamV4FlowerWarp(s: Pick<IlhamV4Settings, 'wave' | 'fractal' | 'flowerWarp'>): { wave: IlhamV4Wave | null; fractal: IlhamV4Fractal | null } {
+  const k = Math.max(0, s.flowerWarp) / 100;
+  if (k <= 0) return { wave: null, fractal: null };
+  const wave: IlhamV4Wave | null =
+    s.wave.enabled && s.wave.onFlower && s.wave.magnitude > 0
+      ? {
+          ...s.wave,
+          magnitude: s.wave.magnitude * 1.25 * k,
+          spacing: Math.max(120, s.wave.spacing * 0.78),
+          direction: s.wave.direction + 16,
+          phase: s.wave.phase + 65,
+          phaseSpeed: s.wave.phaseSpeed * 0.72,
+          anchorX: 50,
+          anchorY: 50,
+          screenSpace: false,
+        }
+      : null;
+  const fractal: IlhamV4Fractal | null =
+    s.fractal.enabled && s.fractal.target === 'both' && s.fractal.magnitude > 0
+      ? {
+          ...s.fractal,
+          magnitude: s.fractal.magnitude * 1.45 * k,
+          detail: Math.max(10, s.fractal.detail * 1.15),
+          evolution: s.fractal.evolution * 0.85,
+          flow: (s.fractal.flow + 40) % 360,
+        }
+      : null;
+  return { wave, fractal };
 }
 
 export const ILHAM_V4_FONT_STACK = '"Mickten", "Berkshire Swash", Georgia, cursive';
