@@ -89,10 +89,8 @@ export function ourplaylistFontLoads(style: { animationStyle?: string; ourplayli
   const big = id === 'ourplaylist-v1' ? (typeof raw?.bigFont === 'string' ? raw.bigFont : '') : op2SavedBigFont(raw as { bigFont?: unknown; v?: unknown } | undefined);
   // v16 Script overlay on ourplaylist v2 big words: Italianno ("Thunder Script", src/index.css)
   const script = id === 'ourplaylist-v2' && (raw as { scriptOn?: unknown } | undefined)?.scriptOn === true ? ['400 96px "Thunder Script"'] : [];
-  // v19 Liquid text v1 with its reference typeface: Bodoni Moda (src/index.css)
-  const liq = raw as { liq1On?: unknown; liq1Serif?: unknown } | undefined;
-  const liq1 = id === 'ourplaylist-v2' && liq?.liq1On === true && liq?.liq1Serif !== false ? ['600 64px "Bodoni Moda"'] : [];
-  return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big), ...script, ...liq1];
+  // (v19's Liquid text v1 Bodoni face is no longer used since v20: the style keeps its own fonts)
+  return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big), ...script];
 }
 
 // ---- Corner decorations ------------------------------------------------------------------------------

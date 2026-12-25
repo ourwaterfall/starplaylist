@@ -26,6 +26,7 @@ import {
   op2Liq1Word,
   op2Liq2DropWidth,
   op2Liq2Hollow,
+  op2Liq2Order,
   op2Liq2Phase,
   op2Liq2StubWidth,
   op2Liq2Width,
@@ -35,6 +36,7 @@ import {
   type Op2DripSite,
   type Op2LiquidSettings,
 } from './op2LiquidFx';
+import { BlobKind, OP2_GL_MAX_BLOBS, renderOp2Goo, renderOp2Melt, type GooBlob, type MeltRow } from './op2LiquidGl';
 
 /** One run of text as the renderer drew it into the layer. */
 export interface FxRun {
@@ -272,10 +274,67 @@ function addBlob(c: Ctx, x: number, y: number, d0: number, d1: number, hw: (d: n
   c.closePath();
 }
 
+/** Liquid text v2 drips at time t as distance-field shapes for the WebGL2 goo pass (same timing as drawLiq2). */
+export function liq2Blobs(sites: Op2DripSite[], t: number, t0: number, s: Pick<Op2LiquidSettings, 'liq2Every' | 'liq2Length' | 'liq2Width' | 'liq2Hollow'>, cap: number, H: number, seed: number): GooBlob[] {
+  const out: GooBlob[] = [];
+  if (!sites.length || t < t0) return out;
+  const order = op2Liq2Order(sites.map((st) => st.x));
+  const kNow = Math.floor((t - t0) / s.liq2Every);
+  const wk = s.liq2Width / 100;
+  for (let k = Math.max(0, kNow - 3); k <= kNow; k++) {
+    const site = sites[order[k % sites.length]];
+    const maxDepth = (H - site.bottom) / cap + 1;
+    const ph = op2Liq2Phase(t, t0, k, s, maxDepth);
+    if (!ph) continue;
+    const hollow = s.liq2Hollow && site.counter;
+    const base = { x: site.x, y: site.bottom, stroke: site.stroke, hollow };
+    if (ph.kind === 'grow') {
+      if (ph.depth * cap < 0.5) continue;
+      out.push({ ...base, kind: BlobKind.Grow, a: ph.depth, b: ph.pinch, c: site.funnel / site.stroke, d: wk });
+    } else {
+      if (ph.stub > 0.01) out.push({ ...base, hollow: false, kind: BlobKind.Stub, a: ph.stub, b: 0, c: 0, d: wk });
+      out.push({ ...base, kind: BlobKind.Spindle, a: ph.top, b: ph.len, c: 0, d: wk });
+    }
+  }
+  return out;
+}
+
+/** Liquid drops at time t as distance-field shapes (same timing / sites as drawDrops). */
+export function dropBlobs(sites: Op2DripSite[], words: number[], line: Op2Line, t: number, s: Pick<Op2LiquidSettings, 'dropsAmount' | 'dropsLength' | 'dropsSpeed' | 'dropsSize'> & { seed: number }, cap: number, H: number): GooBlob[] {
+  const out: GooBlob[] = [];
+  const byWord = new Map<number, number[]>();
+  sites.forEach((_, i) => {
+    const w = words[i];
+    if (!byWord.has(w)) byWord.set(w, []);
+    byWord.get(w)!.push(i);
+  });
+  for (const [w, idx] of byWord) {
+    const order = op2SiteOrder(idx.length, s.seed + 31 + w * 7);
+    const take = order.slice(0, Math.min(s.dropsAmount, idx.length));
+    const t0 = fxWordStart(line, w);
+    for (const j of take) {
+      const site = sites[idx[j]];
+      const id = w * 37 + j;
+      const st = op2DropState(t, t0, id, s, s.seed);
+      const R = st.bulb * cap;
+      const x = site.x + (fxHash(s.seed, 73, id) - 0.5) * site.stroke * 0.3;
+      const sw = Math.max(Math.min(site.stroke * 0.48, cap * 0.2), R * 1.15);
+      const base = { x, y: site.bottom, stroke: site.stroke, hollow: false };
+      if (st.hang * cap > 0.5) out.push({ ...base, kind: BlobKind.Hang, a: st.hang, b: st.bulb, c: st.neck, d: sw });
+      for (const d of st.drops) {
+        if (site.bottom + (d.y - d.r) * cap > H) continue;
+        out.push({ ...base, kind: BlobKind.Drop, a: d.y, b: d.r, c: d.stretch, d: 0 });
+      }
+    }
+  }
+  return out;
+}
+
 /** Liquid text v2: the reference drips (one a beat, in a seeded order over the letters). */
 function drawLiq2(c: Ctx, sites: Op2DripSite[], t: number, t0: number, s: FxInput['s'], cap: number, H: number, ink: string, seed: number) {
   if (!sites.length) return;
-  const order = op2SiteOrder(sites.length, seed + 17);
+  void seed;
+  const order = op2Liq2Order(sites.map((st) => st.x));
   const every = s.liq2Every;
   const kNow = Math.floor((t - t0) / every);
   c.save();
@@ -531,14 +590,29 @@ export function composeOp2Fx(inp: FxInput): void {
       const adv = runAdvance(tc, r, ch) * 0.92;
       const xEnd = startX + adv / 0.92;
       const copies = op2ExtendTrail(s, { start: fxWordStart(line, inp.word), sungEnd: Math.max(wt.sungEnd, fxWordStart(line, inp.word)) }, t, xEnd, adv, W * 0.985 - xEnd);
-      tc.save();
-      tc.fillStyle = ink;
       const a0 = mods.get(ri)?.alpha ?? 1;
-      for (const cp of copies) {
-        tc.globalAlpha = cp.alpha * a0;
-        paintGlyph(tc, r, ch, cp.x);
+      const base = s.extendOpacity / 100;
+      // the copies go on their own layer at full strength, then that layer goes on at the trail
+      // opacity: overlapping copies never add up past it (the echo is exactly 50 % by default), and
+      // the layer is clipped at the word's end so the word stays one crisp copy
+      const TL = copies.length ? scratchCanvas('op2-fx-trail', W, H) : null;
+      if (TL) {
+        const lc2 = TL.ctx;
+        clearCanvas(lc2, W, H);
+        lc2.fillStyle = ink;
+        for (const cp of copies) {
+          lc2.globalAlpha = Math.min(1, cp.alpha / Math.max(1e-3, base));
+          paintGlyph(lc2, r, ch, cp.x);
+        }
+        lc2.globalAlpha = 1;
+        tc.save();
+        tc.beginPath();
+        tc.rect(xEnd, 0, W - xEnd, H);
+        tc.clip();
+        tc.globalAlpha = base * a0;
+        tc.drawImage(img(TL.canvas), 0, 0);
+        tc.restore();
       }
-      tc.restore();
     }
   }
 
@@ -552,7 +626,24 @@ export function composeOp2Fx(inp: FxInput): void {
     const mp = melts ? op2Liq1MeltP(t, line.end, s.liq1MeltMs, s.liq1MeltWhen, sungEnd) : 0;
     const sp = !melts && s.liq1Smear ? clamp01((t - (line.end - OP2_LIQ1_SMEAR)) / OP2_LIQ1_SMEAR) : 0;
     if (mp > 0 || sp > 0) {
-      const M = scratchCanvas('op2-fx-melt', W, H);
+      const x0g = all.x0 - cap * 1.2;
+      const x1g = all.x1 + cap * 1.2;
+      const rowsY = Array.from(new Set(runs.map((r) => Math.round(r.baseline)))).sort((a, b) => a - b);
+      const meltRows: MeltRow[] = rowsY.map((by, ri) => {
+        const rc = Math.max(...runs.filter((r) => Math.round(r.baseline) === by).map((r) => r.cap));
+        const lower = ri === rowsY.length - 1;
+        const p = mp > 0 ? (lower ? clamp01(mp * 1.3) : clamp01((mp - 0.12) / 0.88)) : 0;
+        return { top: by - rc * 1.25, bottom: by + rc * 0.3, x0: x0g, x1: x1g, cap: rc, p, seed: (s.seed % 997) + ri * 7.31 };
+      });
+      const glDone = renderOp2Melt(T.canvas, tc, {
+        W,
+        H,
+        rows: meltRows,
+        smear: sp,
+        smearReach: cap * 1.6,
+        region: { x0: sp > 0 ? x0g - cap * 1.7 : x0g, y0: all.top - cap * 0.3, x1: sp > 0 ? x1g + cap * 1.7 : x1g, y1: mp > 0 ? H : all.bottom + cap * 0.3 },
+      });
+      const M = glDone ? null : scratchCanvas('op2-fx-melt', W, H);
       if (M) {
         const mc = M.ctx;
         clearCanvas(mc, W, H);
@@ -613,12 +704,20 @@ export function composeOp2Fx(inp: FxInput): void {
   if (dripsV2 || drops) {
     const pr = probeSites(layer, runs, W, H);
     const dc = srcCtx;
-    if (dripsV2) {
-      // big words: each word drips from when it lands; normal lines once they are complete
-      const t0 = big ? stepAt(line, t) : Math.max(line.doneAt, line.start);
-      if (t >= t0) drawLiq2(dc, pr.sites, t, t0, s, cap, H, ink, s.seed + line.index * 7);
+    // big words: each word drips from when it lands; normal lines once they are complete
+    const t0 = big ? stepAt(line, t) : Math.max(line.doneAt, line.start);
+    const blobs: GooBlob[] = [];
+    if (dripsV2) blobs.push(...liq2Blobs(pr.sites, t, t0, s, cap, H, s.seed + line.index * 7));
+    if (drops) blobs.push(...dropBlobs(pr.sites, pr.words, line, t, s, cap, H));
+    // WebGL2: the drips grow out of the glyphs (distance fields + metaball fillets + the letters sag)
+    const glDone =
+      blobs.length === 0 ||
+      (blobs.length <= OP2_GL_MAX_BLOBS &&
+        renderOp2Goo(src, dc, { W, H, cap, blobs, region: { x0: all.x0 - cap, y0: all.top - cap * 0.2, x1: all.x1 + cap, y1: H } }));
+    if (!glDone) {
+      if (dripsV2 && t >= t0) drawLiq2(dc, pr.sites, t, t0, s, cap, H, ink, s.seed + line.index * 7);
+      if (drops) drawDrops(dc, pr.sites, pr.words, line, t, s, cap, ink, H);
     }
-    if (drops) drawDrops(dc, pr.sites, pr.words, line, t, s, cap, ink, H);
   }
 
   // -- onto the frame: v1 ghost + glow under the text

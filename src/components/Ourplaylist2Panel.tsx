@@ -18,7 +18,7 @@ import { TextShadowControls } from './textShadowControls';
 import type { AutoInvertMode } from '../utils/smartInvert';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { tiktokWmSettings } from '../utils/tiktokWatermark';
-import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2FxTarget, type Op2Liq1Melt, type Op2Liq1MeltWhen, type Op2PopTarget } from '../utils/op2LiquidFx';
+import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2ExtendMotion, type Op2FxTarget, type Op2Liq1Melt, type Op2Liq1MeltWhen, type Op2PopTarget } from '../utils/op2LiquidFx';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
   ['both', 'All words'],
@@ -304,7 +304,16 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       <PSection group="effects" title="Word extend" order={20.6} testId="op2-extend" keywords="stretch trail echo long word loveeee last letter">
-        <PToggle label="Extend long words" checked={s.extendOn} onChange={(v) => set({ extendOn: v })} hint="On a held word the last letter streams out into a trail (loveeeeee) at half opacity, like an echo; the word itself stays put.">
+        <PToggle label="Extend long words" checked={s.extendOn} onChange={(v) => set({ extendOn: v })} hint="On a held word the last letter's copies slide in from the right into a trail (loveeeeee) at half opacity, like an echo; the word itself stays one crisp copy. Smooth glides the row in and eases it to a stop; Instant puts each copy straight in its place.">
+          <PSeg<Op2ExtendMotion>
+            label="Slide"
+            value={s.extendMotion}
+            options={[
+              ['smooth', 'Smooth'],
+              ['instant', 'Instant'],
+            ]}
+            onChange={(v) => set({ extendMotion: v })}
+          />
           <div className="grid grid-cols-2 gap-3">
             <PSlider label="Held at least" value={s.extendMinSec} min={R.extendMinSec[0]} max={R.extendMinSec[1]} step={0.05} digits={2} unit=" s" onChange={(v) => set({ extendMinSec: v })} />
             <PSlider label="Trail length" value={s.extendLength} min={R.extendLength[0]} max={R.extendLength[1]} step={5} unit="%" onChange={(v) => set({ extendLength: v })} />
@@ -348,16 +357,14 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       <PSection group="effects" title="Liquid text v1" order={20.9} testId="op2-liq1" keywords="liquid melt bodoni serif ghost glow green matrix">
-        <PToggle label="Liquid text v1" checked={s.liq1On} onChange={(v) => set({ liq1On: v })} hint="Didone capitals that come in dim and brighten, a soft glow, a huge ghost copy behind; accent lines melt into vertical liquid streaks at their end.">
+        <PToggle label="Liquid text v1" checked={s.liq1On} onChange={(v) => set({ liq1On: v })} hint="Words come in dim and brighten, a huge ghost copy sits behind; accent lines melt at their end: the letters themselves stretch down into long liquid streaks (GPU warp of the real text). Uses this style's own fonts.">
           <button type="button" className={panelBtn} data-testid="op2-liq1-look" onClick={() => set({ ...OP2_FX_PRESETS.liq1 })}>
             Reference look (black, white / green)
           </button>
-          <PToggle label="Reference typeface (Bodoni capitals)" checked={s.liq1Serif} onChange={(v) => set({ liq1Serif: v })} />
           <div className="grid grid-cols-2 gap-3 items-end">
             <PColor label="Accent colour" value={s.liq1Accent} onChange={(v) => set({ liq1Accent: v })} />
             <PSlider label="Accent every" value={s.liq1AccentEvery} min={R.liq1AccentEvery[0]} max={R.liq1AccentEvery[1]} unit={s.liq1AccentEvery === 1 ? ' line' : ' lines'} onChange={(v) => set({ liq1AccentEvery: v })} />
             <PSlider label="Ghost copy" value={s.liq1Ghost} min={R.liq1Ghost[0]} max={R.liq1Ghost[1]} step={5} unit="%" onChange={(v) => set({ liq1Ghost: v })} />
-            <PSlider label="Glow" value={s.liq1Glow} min={R.liq1Glow[0]} max={R.liq1Glow[1]} step={5} unit="%" onChange={(v) => set({ liq1Glow: v })} />
           </div>
           <PToggle label="New words flash white (accent lines)" checked={s.liq1Shine} onChange={(v) => set({ liq1Shine: v })} />
           <PSeg<Op2Liq1Melt>
@@ -390,7 +397,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       <PSection group="effects" title="Liquid text v2" order={20.95} testId="op2-liq2" keywords="liquid drip dripping stretch drop hollow">
-        <PToggle label="Liquid text v2" checked={s.liq2On} onChange={(v) => set({ liq2On: v })} hint="One drip at a time: a letter's bottom stretches down ever faster into a long drip that pinches off and falls, then the next letter.">
+        <PToggle label="Liquid text v2" checked={s.liq2On} onChange={(v) => set({ liq2On: v })} hint="One drip at a time: a letter's own bottom sags and stretches down ever faster into a long drip that pinches off and falls, then the next letter (GPU warp of the real text, smooth metaball joins).">
           <button type="button" className={panelBtn} data-testid="op2-liq2-look" onClick={() => set({ ...OP2_FX_PRESETS.liq2 })}>
             Reference look (dark grey on light grey)
           </button>
