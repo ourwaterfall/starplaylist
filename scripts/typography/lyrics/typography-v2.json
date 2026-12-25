@@ -1,76 +1,15 @@
 {
-  "_note": "PLACEHOLDER lyrics spread over the reference length. Replace with the reference clip's real words and word start times (seconds) - owned by the typography v2 builder.",
+  "_note": "Transcribed from the reference clip 1000033636 (word start times in seconds, read frame by frame). Line end = when the line has faded to black (or hands over to the next line).",
   "reference": "1000033636-8af5a3f3c08d.mp4",
   "width": 1280,
   "height": 720,
   "fps": 30,
   "duration": 29.6,
   "lines": [
-    {
-      "text": "you were never mine to keep",
-      "starts": [
-        0.5,
-        0.95,
-        1.4,
-        1.85,
-        2.3,
-        2.75
-      ],
-      "end": 5.067
-    },
-    {
-      "text": "but i held you like the sky",
-      "starts": [
-        5.267,
-        5.717,
-        6.167,
-        6.617,
-        7.067,
-        7.517,
-        7.967
-      ],
-      "end": 9.833
-    },
-    {
-      "text": "every word i never said",
-      "starts": [
-        10.033,
-        10.483,
-        10.933,
-        11.383,
-        11.833
-      ],
-      "end": 14.6
-    },
-    {
-      "text": "falling through the dark",
-      "starts": [
-        14.8,
-        15.25,
-        15.7,
-        16.15
-      ],
-      "end": 19.367
-    },
-    {
-      "text": "so never ever leave",
-      "starts": [
-        19.567,
-        20.017,
-        20.467,
-        20.917
-      ],
-      "end": 24.133
-    },
-    {
-      "text": "stay with me tonight",
-      "starts": [
-        24.333,
-        24.783,
-        25.233,
-        25.683
-      ],
-      "end": 28.9
-    }
+    { "text": "'Cause He'll never leave", "starts": [-0.3, 0.15, 0.75, 1.9], "end": 3.3 },
+    { "text": "No, He'll never leave", "starts": [6.3, 6.55, 7.15, 8.3], "end": 10.3 },
+    { "text": "Will he ever pull her hair like she likes?", "starts": [11.75, 11.9, 12.15, 12.8, 13.3, 13.6, 14.0, 14.3, 14.7], "end": 16.4 },
+    { "text": "No, but that's alright", "starts": [19.6, 20.3, 20.75, 21.1], "end": 23.55 },
+    { "text": "Maddie Klein and her fabulous loving machine", "starts": [23.6, 24.88, 25.8, 26.0, 26.25, 27.0, 27.45], "end": 28.0 }
   ]
 }
