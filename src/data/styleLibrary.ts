@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'rincvz' | 'sirerok' | 'rainlyrics' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri' | 'typoedit';
+export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'rincvz' | 'sirerok' | 'rainlyrics' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri';
 
 /**
  * WATERMARK CREATORS: the handle each family's styles draw when the watermark text box is left
@@ -36,9 +36,6 @@ export const FAMILY_CREATORS: Record<StyleFamilyId, string> = {
   ourplaylist: '@ourplaylist',
   ilham: '@ilham',
   riri: '@riri',
-  // typography edit v1-v5: no single creator across the five references (v3 signs "Xlorix", v5 credits
-  // LEGENDAVFX; those are drawn by the styles' own signature / watermark settings)
-  typoedit: '@typographyedit',
 };
 
 export interface StyleLibraryEntry {
@@ -292,45 +289,6 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Centred lower-case Arial Narrow lyrics over your dark grey video (or black): each word and syllable types in with a sideways smear, the line goes small then big on every word, and the first word of a line lands stretched tall. 34 colour combos, Black & White by default.',
         tags: ['arial narrow', 'typing', 'word by word', 'syllables', 'stretch', 'video', 'black and white'],
-      },
-    ],
-  },
-  {
-    id: 'typoedit',
-    name: 'typography edit',
-    creator: FAMILY_CREATORS.typoedit,
-    tagline: 'Kinetic typography edits: 3D cards, cameras gliding over words, glowing serif in starry scenes',
-    exampleId: 'night',
-    styles: [
-      {
-        id: 'typography-edit-v1',
-        version: 'v1',
-        description: 'Heavy black caps on white laid out as one big world: a camera glides, zooms and rolls from word to word over rows, justified stacks and upside-down blocks. 1:1.',
-        tags: ['camera', 'roboto', 'black and white', 'stack', 'rotate', 'kinetic'],
-      },
-      {
-        id: 'typography-edit-v2',
-        version: 'v2',
-        description: 'Glowing serif lyrics floating in 3D over bokeh: letters fly in, lines orbit and fly past the camera, a big star spins behind, and a yellow extruded word becomes a floor under a red one.',
-        tags: ['3d', 'serif', 'glow', 'bokeh', 'stars', 'extrude'],
-      },
-      {
-        id: 'typography-edit-v3',
-        version: 'v3',
-        description: 'One huge condensed word at a time in 3D: letters cascade in, the card turns in perspective, then whips away with a smear or breaks apart. Signature at the end.',
-        tags: ['3d', 'oswald', 'cascade', 'whip', 'perspective', 'black'],
-      },
-      {
-        id: 'typography-edit-v4',
-        version: 'v4',
-        description: 'Bebas cards spin, flip and converge in, swing in 3D, fly at the camera or dive through a letter into the next words, and the ending rewinds.',
-        tags: ['3d', 'bebas', 'flip', 'zoom through', 'rewind', 'black'],
-      },
-      {
-        id: 'typography-edit-v5',
-        version: 'v5',
-        description: 'Glowing serif caps in 3D across a grey, a cyan and a hearts scene with flashes between: bokeh, triangles, snow, a light tunnel, echo trails and zoom blur.',
-        tags: ['3d', 'serif', 'glow', 'cyan', 'hearts', 'particles'],
       },
     ],
   },

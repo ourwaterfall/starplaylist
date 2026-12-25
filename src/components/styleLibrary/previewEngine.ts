@@ -23,11 +23,6 @@ import { RINCVZ_V1_FONT_LOADS } from '../../utils/rincvzV1Style';
 import { SIR_EROK_V1_FONT_LOADS } from '../../utils/sirErokV1Style';
 import { RAIN_LYRICS_V1_FONT_LOADS } from '../../utils/rainLyricsV1Style';
 import { ILHAM_V5_FONT_LOADS } from '../../utils/ilhamV5Style';
-import { TYPO_V1_FONT_LOADS } from '../../utils/typographyEditV1Style';
-import { TYPO_V2_FONT_LOADS } from '../../utils/typographyEditV2Style';
-import { TYPO_V3_FONT_LOADS } from '../../utils/typographyEditV3Style';
-import { TYPO_V4_FONT_LOADS } from '../../utils/typographyEditV4Style';
-import { TYPO_V5_FONT_LOADS } from '../../utils/typographyEditV5Style';
 
 // ---------------------------------------------------------------------------------------------
 // Shared example media (lazy, loaded once): fonts + bundled backdrop photos
@@ -83,12 +78,6 @@ const FONT_LOADS = [
   // sir.erok v1 (Vogue / Bodoni Moda, Bebas end handle) and rain lyrics v1 (Arial Narrow, Bebas, Onest)
   ...SIR_EROK_V1_FONT_LOADS,
   ...RAIN_LYRICS_V1_FONT_LOADS,
-  // typography edit v1-v5 (Roboto, Old Standard, Oswald, Bebas, Allison signature)
-  ...TYPO_V1_FONT_LOADS,
-  ...TYPO_V2_FONT_LOADS,
-  ...TYPO_V3_FONT_LOADS,
-  ...TYPO_V4_FONT_LOADS,
-  ...TYPO_V5_FONT_LOADS,
   // ilham v5 (Arial Narrow / Liberation Sans Narrow lyrics, Arial handle)
   ...ILHAM_V5_FONT_LOADS,
 ];

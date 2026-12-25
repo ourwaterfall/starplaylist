@@ -34,11 +34,6 @@ import { normalizeDeepGlow } from './deepGlow';
 import { wordFinisherSettings } from './wordFinisher';
 import { raindropSettings } from './raindrops';
 import { ilhamV5Settings } from './ilhamV5Style';
-import { typographyEditV1Settings } from './typographyEditV1Style';
-import { typographyEditV2Settings } from './typographyEditV2Style';
-import { typographyEditV3Settings } from './typographyEditV3Style';
-import { typographyEditV4Settings } from './typographyEditV4Style';
-import { typographyEditV5Settings } from './typographyEditV5Style';
 import { tiktokWmSettings } from './tiktokWatermark';
 
 type Style = LyricStyleConfig;
@@ -58,11 +53,6 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   sirErokV1: (s) => sirErokV1Settings(s) as unknown as Obj,
   rainLyricsV1: (s) => rainLyricsV1Settings(s) as unknown as Obj,
   ilhamV5: (s) => ilhamV5Settings(s) as unknown as Obj,
-  typographyEditV1: (s) => typographyEditV1Settings(s) as unknown as Obj,
-  typographyEditV2: (s) => typographyEditV2Settings(s) as unknown as Obj,
-  typographyEditV3: (s) => typographyEditV3Settings(s) as unknown as Obj,
-  typographyEditV4: (s) => typographyEditV4Settings(s) as unknown as Obj,
-  typographyEditV5: (s) => typographyEditV5Settings(s) as unknown as Obj,
   ourplaylist2: (s) => ourplaylist2Settings(s) as unknown as Obj,
   ourplaylist: (s) => ourplaylistSettings(s) as unknown as Obj,
   riri: (s) => ririSettings(s) as unknown as Obj,
@@ -314,65 +304,6 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('watermark', 'Watermark', 'Shows your handle by the words.', 'thunder2.wmShow'),
     toggle('wmOnDark', 'Watermark on flips', 'Also show the handle on the black flips.', 'thunder2.wmOnDark'),
   ],
-  'typography-edit-v1': [
-    toggle('land', 'Words land grey', 'A new word lands light and darkens to the text colour.', 'typographyEditV1.landOn'),
-    toggle('roll', 'Turned blocks', 'Some lines sit turned 90 / 180 / 30 deg; the camera rolls to them.', 'typographyEditV1.rollOn'),
-    toggle('underline', 'Underline bar', 'A thick bar under the first line (or every line).', 'typographyEditV1.underline', 'first', 'off'),
-    toggle('intro', 'Intro strokes', 'A diagonal stroke and a bar sweep in before the first lyric.', 'typographyEditV1.introOn'),
-    toggle('camBlur', 'Camera blur', 'Motion blur while the camera glides fast.', 'typographyEditV1.camBlurOn'),
-    toggle('drift', 'Camera drift', 'A slow push-in and sway while a word holds.', 'typographyEditV1.driftOn'),
-    toggle('watermark', 'Watermark', 'Your handle, small, at the bottom.', 'typographyEditV1.wmShow'),
-  ],
-  'typography-edit-v2': [
-    toggle('letters', 'Letters fly in', 'Each letter flies in from the distance, one after another.', 'typographyEditV2.letterOn'),
-    toggle('orbit', '3D orbit', 'Each line floats tilted in 3D and slowly turns.', 'typographyEditV2.orbitOn'),
-    toggle('exit', 'Fly past', 'The old line flies past the camera when the next arrives.', 'typographyEditV2.exitOn'),
-    toggle('bokeh', 'Bokeh', 'White dots drifting at the camera, out of focus.', 'typographyEditV2.bokehOn'),
-    toggle('stars', 'Stars', 'Small outline stars, and a big glowing star behind some lines.', 'typographyEditV2.starsOn'),
-    toggle('accent', 'Yellow & red accent', 'A yellow extruded word lies down as a floor under a red word.', 'typographyEditV2.accentOn'),
-    toggle('red', 'Red word', 'One word of a line in red.', 'typographyEditV2.redWordOn'),
-    amount('glow', 'Lyric glow', 'Soft glow around the letters.', 'typographyEditV2.glow', 60),
-    amount('vignette', 'Vignette', 'Darker corners.', 'typographyEditV2.vignette', 55),
-    toggle('watermark', 'Watermark', 'Your handle, small, bottom left.', 'typographyEditV2.wmShow'),
-  ],
-  'typography-edit-v3': [
-    toggle('cascade', 'Letter cascade', 'Letters type in one by one, growing from small.', 'typographyEditV3.cascadeOn'),
-    toggle('roll', 'Turn', 'Each card sits turned and keeps turning slowly.', 'typographyEditV3.rollOn'),
-    toggle('persp', 'Perspective', 'Cards tilt in 3D, one end nearer.', 'typographyEditV3.perspOn'),
-    toggle('whip', 'Whip exit', 'The card whips on, grows and fades grey.', 'typographyEditV3.whipOn'),
-    toggle('shatter', 'Break apart', 'A long last word breaks apart and spins away.', 'typographyEditV3.shatterOn'),
-    amount('smear', 'Motion smear', 'Smeared copies while a card whips away.', 'typographyEditV3.smear', 55),
-    toggle('sig', 'Signature', 'A handwritten signature after the last line.', 'typographyEditV3.sigOn'),
-    toggle('watermark', 'Watermark', 'Your handle, small, at the bottom.', 'typographyEditV3.wmShow'),
-  ],
-  'typography-edit-v4': [
-    toggle('spin', 'Spin-zoom in', 'A card grows from tiny while it turns upright.', 'typographyEditV4.spinIn'),
-    toggle('flip', 'Flip in', 'A card flips over into place.', 'typographyEditV4.flipIn'),
-    toggle('spread', 'Letters converge', 'Letters start spread out and close up.', 'typographyEditV4.spreadIn'),
-    toggle('tilt', '3D tilt', 'Cards hold tilted in perspective and keep turning.', 'typographyEditV4.tiltOn'),
-    toggle('swing', 'Long-hold swing', 'A long word swings round its vertical axis.', 'typographyEditV4.swingOn'),
-    toggle('shade', 'Turn shading', 'A card dims as it turns away.', 'typographyEditV4.shadeOn'),
-    toggle('fly', 'Fly at camera', 'A card leaves by flying at the camera.', 'typographyEditV4.flyOut'),
-    toggle('portal', 'Dive through letters', 'The camera dives through an O / D / A into the next words.', 'typographyEditV4.portalOn'),
-    toggle('rewind', 'Rewind ending', 'The end plays backwards, fast.', 'typographyEditV4.rewindOn'),
-    amount('smear', 'Motion smear', 'Smeared copies while cards move fast.', 'typographyEditV4.smear', 55),
-    toggle('watermark', 'Watermark', 'Your handle, small, at the bottom.', 'typographyEditV4.wmShow'),
-  ],
-  'typography-edit-v5': [
-    toggle('letters', 'Letters fly in', 'Each letter flies in from the distance, one after another.', 'typographyEditV5.letterOn'),
-    toggle('orbit', '3D orbit', 'Lines tilt strongly in 3D and turn.', 'typographyEditV5.orbitOn'),
-    toggle('echo', 'Echo trail', 'Earlier copies of the letters trail behind as a line turns.', 'typographyEditV5.echoOn'),
-    toggle('zoomBlur', 'Zoom blur', 'A zoom blur as a line arrives and flies past.', 'typographyEditV5.zoomBlurOn'),
-    toggle('scenes', 'Scenes', 'Grey, cyan and hearts scenes, a few lines each.', 'typographyEditV5.scenesOn'),
-    toggle('flash', 'Scene flash', 'A white flash when the scene changes.', 'typographyEditV5.flashOn'),
-    toggle('tunnel', 'Light tunnel', 'Light streaks rush out as the cyan scene starts.', 'typographyEditV5.tunnelOn'),
-    toggle('particles', 'Particles', 'Bokeh, snow and hearts drifting at the camera.', 'typographyEditV5.particlesOn'),
-    toggle('shapes', 'Outline shapes', 'Small stars and big outline triangles floating.', 'typographyEditV5.shapesOn'),
-    toggle('bigStar', 'Big star', 'A big glowing star outline behind the first line.', 'typographyEditV5.bigStarOn'),
-    amount('glow', 'Lyric glow', 'Soft glow around the letters.', 'typographyEditV5.glow', 70),
-    amount('vignette', 'Vignette', 'Darker corners.', 'typographyEditV5.vignette', 60),
-    toggle('watermark', 'Watermark', 'The credit, small, bottom left.', 'typographyEditV5.wmShow'),
-  ],
   'ilham-v5': [
     toggle('type', 'Smooth type-in', 'Each new word or syllable smears in sideways for a frame.', 'ilhamV5.typeOn'),
     toggle('syllables', 'Syllable by syllable', 'Long words type in part by part ("in–" then "inside").', 'ilhamV5.syllables'),
@@ -605,11 +536,6 @@ const KEEP_NESTED: Record<string, string[]> = {
   sirErokV1: ['wmText', 'seed'],
   rainLyricsV1: ['wmText', 'seed'],
   ilhamV5: ['wmText', 'seed'],
-  typographyEditV1: ['wmText', 'seed'],
-  typographyEditV2: ['wmText', 'seed'],
-  typographyEditV3: ['wmText', 'seed', 'sigText'],
-  typographyEditV4: ['wmText', 'seed'],
-  typographyEditV5: ['wmText', 'seed'],
   ourplaylist2: ['wmText'],
   ourplaylist: ['clips', 'cutPoints'],
   riri: ['cdImageId'],
@@ -643,7 +569,6 @@ export function resetStyleLook(style: Style): Style {
     if (field === 'vibeyV1' && typeof src.scriptFont === 'string' && src.scriptFont.startsWith('custom:')) kept.scriptFont = src.scriptFont;
     if (field === 'sirErokV1' && typeof src.font === 'string' && src.font.startsWith('custom:')) kept.font = src.font;
     if (field === 'ilhamV5' && typeof src.font === 'string' && src.font.startsWith('custom:')) kept.font = src.font;
-    if (field.startsWith('typographyEditV') && typeof src.font === 'string' && src.font.startsWith('custom:')) kept.font = src.font;
     if (field === 'rainLyricsV1') for (const f of ['randomFont', 'bigFont', 'smallFont']) if (typeof src[f] === 'string' && (src[f] as string).startsWith('custom:')) kept[f] = src[f];
     if (field === 'rincvzV1') {
       if (typeof src.smallFont === 'string' && src.smallFont.startsWith('custom:')) kept.smallFont = src.smallFont;

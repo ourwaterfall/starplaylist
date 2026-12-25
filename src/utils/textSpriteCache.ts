@@ -56,8 +56,7 @@ export interface SpriteSpec {
   transient?: string;
 }
 
-/** Per-letter styles (typography edit) keep a sprite per glyph and size step, so the count is generous; MAX_PX bounds memory. */
-const MAX = 800;
+const MAX = 160;
 /** Pixel budget of all cached sprites (~10 M px, ~40 MB): big words are big, phones are small. */
 const MAX_PX = 10_000_000;
 const cache = new Map<string, TextSprite | null>();
