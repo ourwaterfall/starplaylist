@@ -7,7 +7,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { capOf, fontString, measureAdvance, textSprite } from './textSpriteCache';
 import { canvasFontReady } from './fonts';
-import { clipFadeAlpha, coarsePx, drawHandle, drawSpritePlane, glyphLayout, poseApply, smooth, typoDisplay, type Cam, type Pose } from './typoEditCommon';
+import { clipFadeAlpha, coarsePx, drawHandle, drawGlyphPlane, drawSpritePlane, VECTOR_GLYPH_PX, glyphLayout, poseApply, smooth, typoDisplay, type Cam, type Pose } from './typoEditCommon';
 import { withResolvedWatermark } from './watermarkCreator';
 import {
   planTypoV4,
@@ -117,10 +117,10 @@ export function renderTypographyEditV4Frame(input: TypographyEditV4FrameInput): 
     return { letters, px };
   };
 
-  const drawCard = (c: TypoV4Card, tt: number, alphaMul: number) => {
+  const drawCard = (ctx: CanvasRenderingContext2D, c: TypoV4Card, tt: number, alphaMul: number): boolean => {
     const m = typoV4MotionAt(c, s, tt);
     let alpha = m.alpha * alphaMul * (1 - m.dim * 0.75) * afterRewind;
-    if (alpha <= 0.003) return;
+    if (alpha <= 0.003) return false;
     const { letters } = layout(c);
     const pose: Pose = { x: m.x * W, y: m.y * H, z: cam.f, rx: m.rx, ry: m.ry, rz: m.rz, s: m.s };
     if (m.dive > 0 && c.portal >= 0) {
@@ -143,19 +143,23 @@ export function renderTypographyEditV4Frame(input: TypographyEditV4FrameInput): 
       const sx2 = cam.cx + (p[0] * cam.f) / p[2];
       const sy2 = cam.cy + (p[1] * cam.f) / p[2];
       if (sx2 < -screen * 1.2 || sx2 > W + screen * 1.2 || sy2 < -screen * 1.2 || sy2 > H + screen * 1.2) continue;
-      const sp = textSprite({ text: L.ch, family: face.family, weight: face.weight, px: coarsePx(screen), color: col.text, tight: true });
+      // a letter seen huge (the dive) is filled as a path at the size of a capped sprite's metrics
+      const big = screen > VECTOR_GLYPH_PX;
+      const sp = textSprite({ text: L.ch, family: face.family, weight: face.weight, px: coarsePx(Math.min(screen, VECTOR_GLYPH_PX)), color: col.text, tight: true });
       if (!sp) continue;
-      drawSpritePlane(ctx, sp, L.px, lp, cam, alpha, 1);
+      if (big) drawGlyphPlane(ctx, sp, L.ch, fontString(face.weight, sp.px, face.family), col.text, L.px, lp, cam, alpha);
+      else drawSpritePlane(ctx, sp, L.px, lp, cam, alpha, 1);
     }
+    return true;
   };
 
   for (const c of typoV4CardsAt(cards, s, t)) {
     const moving = t > c.leave || t - c.start < s.entrySec * 0.7 || rewinding;
     if (s.smear > 0 && moving) {
       const step = (rewinding ? -1 : 1) * Math.max(typoV4ExitLen(c, s), s.entrySec) * 0.05;
-      for (let k = 3; k >= 1; k--) drawCard(c, t - k * step, (0.2 * s.smear) / 100);
+      for (let k = 3; k >= 1; k--) drawCard(ctx, c, t - k * step, (0.2 * s.smear) / 100);
     }
-    drawCard(c, t, 1);
+    drawCard(ctx, c, t, 1);
   }
   if (s.wmShow && s.wmText) drawHandle(ctx, W, H, s.wmText, { pos: 'bottom', size: s.wmSize, opacity: s.wmOpacity, color: col.text, family: face.family, weight: face.weight, tracking: 0.08 });
   const fa = clipFadeAlpha(t0, input.durationSec, s.fadeIn, s.fadeOut);

@@ -7,7 +7,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { capOf, measureAdvance, textSprite, fontString } from './textSpriteCache';
 import { canvasFontReady } from './fonts';
-import { clipFadeAlpha, coarsePx, drawHandle, drawSpritePlane, glyphLayout, hash3, poseApply, smooth, typoDisplay, type Cam, type Pose } from './typoEditCommon';
+import { clipFadeAlpha, coarsePx, drawHandle, drawGlyphPlane, drawSpritePlane, VECTOR_GLYPH_PX, glyphLayout, hash3, poseApply, smooth, typoDisplay, type Cam, type Pose } from './typoEditCommon';
 import { withResolvedWatermark } from './watermarkCreator';
 import {
   exitLength,
@@ -130,10 +130,13 @@ export function renderTypographyEditV3Frame(input: TypographyEditV3FrameInput): 
       const p = poseApply(pose, ox, oy);
       const lp: Pose = { x: p[0], y: p[1], z: p[2], rx: pose.rx, ry: pose.ry, rz: pose.rz + rz, s: pose.s * sc };
       const screen = (px * lp.s * cam.f) / Math.max(8, lp.z);
-      const sp = textSprite({ text: g.ch, family: face.family, weight: face.weight, px: coarsePx(screen), color: col.text, tight: true });
+      // a letter seen huge (the whip zoom) is filled as a path at the metrics of a capped sprite
+      const big = screen > VECTOR_GLYPH_PX;
+      const sp = textSprite({ text: g.ch, family: face.family, weight: face.weight, px: coarsePx(Math.min(screen, VECTOR_GLYPH_PX)), color: col.text, tight: true });
       if (!sp) continue;
       // drawSpritePlane centres the letter's cap box on the pose
-      drawSpritePlane(ctx, sp, px, lp, cam, alpha * la, 1);
+      if (big) drawGlyphPlane(ctx, sp, g.ch, fontString(face.weight, sp.px, face.family), col.text, px, lp, cam, alpha * la);
+      else drawSpritePlane(ctx, sp, px, lp, cam, alpha * la, 1);
     }
   };
 

@@ -268,7 +268,7 @@ type Img = CanvasImageSource;
  * most (each strip its own affine), so the image keeps straight edges and true perspective.
  * Returns false when the plane is behind the camera (nothing drawn).
  */
-export function drawPlane(ctx: DrawCtx, img: Img, sx: number, sy: number, sw: number, sh: number, w: number, h: number, pose: Pose, cam: Cam, opts: { alpha?: number; maxStrips?: number; ax?: number; ay?: number } = {}): boolean {
+export function drawPlane(ctx: DrawCtx, img: Img, sx: number, sy: number, sw: number, sh: number, w: number, h: number, pose: Pose, cam: Cam, opts: { alpha?: number; maxStrips?: number; ax?: number; ay?: number; vector?: (c: DrawCtx) => void } = {}): boolean {
   const a = opts.alpha ?? 1;
   if (a <= 0.003 || sw <= 0 || sh <= 0) return false;
   // anchor in the image: 0.5 = centre
@@ -333,7 +333,10 @@ export function drawPlane(ctx: DrawCtx, img: Img, sx: number, sy: number, sw: nu
     const d1 = (p3[1] - p0[1]) / bh;
     ctx.save();
     ctx.transform(a1, b1, c1, d1, p0[0], p0[1]);
-    ctx.drawImage(img, ssx, ssy, ssw, ssh, 0, 0, ssw, ssh);
+    // a vector draw in the image's own pixel space (one strip only): a huge glyph filled as a path
+    // costs a fraction of a filtered copy of its sprite
+    if (opts.vector && n === 1) opts.vector(ctx);
+    else ctx.drawImage(img, ssx, ssy, ssw, ssh, 0, 0, ssw, ssh);
     ctx.restore();
   }
   ctx.globalAlpha = prev;
@@ -349,6 +352,35 @@ export function drawSpritePlane(ctx: DrawCtx, sp: TextSprite, px: number, pose: 
   const ax = (sp.ox + sp.adv / 2) / sp.w;
   const ay = (sp.oy - sp.cap / 2) / sp.h;
   return drawPlane(ctx, sp.canvas, 0, 0, sp.w, sp.h, w, h, pose, cam, { alpha, maxStrips, ax, ay });
+}
+
+/** Screen size (px) above which a single glyph is filled as a path instead of copied from its sprite. */
+export const VECTOR_GLYPH_PX = 48;
+/**
+ * drawSpritePlane for a glyph seen big (a dive into a letter, a fly-past): the sprite only gives the
+ * metrics and the glyph is filled as text in the sprite's pixel space, so a letter covering the frame
+ * costs a path fill instead of a filtered full-frame copy. `font` must be the font the sprite was drawn
+ * with at sp.px (fontString(weight, sp.px, family)).
+ */
+export function drawGlyphPlane(ctx: DrawCtx, sp: TextSprite, text: string, font: string, color: string, px: number, pose: Pose, cam: Cam, alpha = 1): boolean {
+  const k = px / sp.px;
+  const w = sp.w * k;
+  const h = sp.h * k;
+  const ax = (sp.ox + sp.adv / 2) / sp.w;
+  const ay = (sp.oy - sp.cap / 2) / sp.h;
+  return drawPlane(ctx, sp.canvas, 0, 0, sp.w, sp.h, w, h, pose, cam, {
+    alpha,
+    maxStrips: 1,
+    ax,
+    ay,
+    vector: (c) => {
+      c.font = font;
+      c.textAlign = 'left';
+      c.textBaseline = 'alphabetic';
+      c.fillStyle = color;
+      c.fillText(text, sp.ox, sp.oy);
+    },
+  });
 }
 
 /**
@@ -490,7 +522,48 @@ export function particleSprite(shape: ParticleShape, color: string, blur: number
     c.restore();
   }
   dotCache.set(k, cv);
+  dotExtent.set(cv, Math.min(S / 2, shape === 'dot' ? r * (1 + soft * 1.4) + 1 : r * 1.25 + 3 + (2 + b * 5) * 1.1));
   return cv;
+}
+
+/** Pre-scaled copies of particle sprites' lit middles at 8 % size buckets (LRU, ~3 M px). */
+const dotSized = new Map<string, ScratchCanvas>();
+let dotSizedPx = 0;
+const dotIds = new WeakMap<object, number>();
+let dotIdNext = 1;
+function dotAtSize(sp: ScratchCanvas, e: number, size: number): ScratchCanvas | null {
+  if (size > 640) return null;
+  const b = Math.max(2, Math.ceil(Math.pow(1.08, Math.ceil(Math.log(Math.max(2, size)) / Math.log(1.08) - 1e-9))));
+  let id = dotIds.get(sp);
+  if (!id) dotIds.set(sp, (id = dotIdNext++));
+  const k = id + '|' + b;
+  const hit = dotSized.get(k);
+  if (hit) {
+    dotSized.delete(k);
+    dotSized.set(k, hit);
+    return hit;
+  }
+  const cv = newCanvas(b, b);
+  if (!cv) return null;
+  const c = cv.getContext('2d') as ScratchCtx;
+  c.imageSmoothingEnabled = true;
+  (c as CanvasRenderingContext2D).imageSmoothingQuality = 'high';
+  c.drawImage(sp, 32 - e, 32 - e, 2 * e, 2 * e, 0, 0, b, b);
+  dotSized.set(k, cv);
+  dotSizedPx += b * b;
+  while (dotSized.size > 1 && (dotSized.size > 400 || dotSizedPx > 3e6)) {
+    const first = dotSized.keys().next().value as string;
+    const old = dotSized.get(first);
+    if (old) dotSizedPx -= old.width * old.height;
+    dotSized.delete(first);
+  }
+  return cv;
+}
+
+/** Half-size (px of the 64 px sprite) of a particle sprite's visible content around its centre. */
+const dotExtent = new WeakMap<object, number>();
+function particleExtent(sp: ScratchCanvas): number {
+  return dotExtent.get(sp) ?? 32;
 }
 
 export function heartPath(c: DrawCtx, r: number): void {
@@ -540,13 +613,21 @@ export interface FieldOpts {
 }
 
 /** Draws a deterministic 3D particle field drifting towards the camera (a pure function of t). */
-export function drawField(ctx: DrawCtx, W: number, H: number, t: number, o: FieldOpts): void {
+/**
+ * A drifting depth field of particles. With `soft`, the out-of-focus ones (blur level 1.5+) go to the
+ * quarter-size soft layer instead of the frame: they are a blur anyway, and big bokeh discs are most
+ * of the field's pixels.
+ */
+export function drawField(ctx: DrawCtx, W: number, H: number, t: number, o: FieldOpts, soft?: SoftLayer | null): void {
   if (o.count <= 0 || o.alpha <= 0) return;
   const parts = particleField(o.seed, Math.min(400, Math.round(o.count)));
   const u = Math.min(W, H) / 720;
   const prev = ctx.globalAlpha;
+  const prevSoft = soft ? soft.ctx.globalAlpha : 1;
+  const main = ctx;
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
+    ctx = main;
     // depth wraps: 1 = far, 0 = at the camera
     let z = (p.z - t * o.speed) % 1;
     if (z < 0) z += 1;
@@ -566,18 +647,35 @@ export function drawField(ctx: DrawCtx, W: number, H: number, t: number, o: Fiel
     const sp = particleSprite(o.shape, o.color, blur);
     if (!sp) continue;
     const tw = o.twinkle ? 1 - o.twinkle * 0.5 * (1 + Math.sin(t * (2 + p.spin * 3) + i)) * 0.5 : 1;
-    ctx.globalAlpha = prev * o.alpha * p.b * fade * tw * (blur > 2 ? 0.7 : 1);
-    const d = size * 3.2;
-    if (o.shape === 'dot') ctx.drawImage(sp, xx - d / 2, yy - d / 2, d, d);
+    if (soft && blur >= 1.5 && o.shape !== 'dot') {
+      ctx = soft.ctx;
+      soft.used = true;
+    }
+    ctx.globalAlpha = (ctx === main ? prev : prevSoft) * o.alpha * p.b * fade * tw * (blur > 2 ? 0.7 : 1);
+    // only the sprite's lit middle is copied: the transparent margin costs as much to blend as ink
+    const e = particleExtent(sp);
+    const de = ((size * 3.2) / 64) * e;
+    if (o.shape === 'dot') {
+      // a round dot needs no rotation: copy a copy pre-scaled to a size bucket, unfiltered (a filtered
+      // scaled copy costs ~5x on a software canvas; the bucket is within 8 % of the wanted size)
+      const pre = dotAtSize(sp, e, 2 * de);
+      if (pre) {
+        const prevS = ctx.imageSmoothingEnabled;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(pre, xx - de, yy - de, 2 * de, 2 * de);
+        ctx.imageSmoothingEnabled = prevS;
+      } else ctx.drawImage(sp, 32 - e, 32 - e, 2 * e, 2 * e, xx - de, yy - de, 2 * de, 2 * de);
+    }
     else {
       ctx.save();
       ctx.translate(xx, yy);
       ctx.rotate(p.spin * t * 0.8 + i);
-      ctx.drawImage(sp, -d / 2, -d / 2, d, d);
+      ctx.drawImage(sp, 32 - e, 32 - e, 2 * e, 2 * e, -de, -de, 2 * de, 2 * de);
       ctx.restore();
     }
   }
-  ctx.globalAlpha = prev;
+  main.globalAlpha = prev;
+  if (soft) soft.ctx.globalAlpha = prevSoft;
 }
 function wrapCoord(v: number, span: number, pad: number): number {
   const lo = -pad * 2;
@@ -623,30 +721,42 @@ export function outlineShape(kind: 'star' | 'triangle', color: string, glow: num
 // ---- backgrounds --------------------------------------------------------------------------------------
 
 const bgCache = new Map<string, ScratchCanvas>();
+/** Full-frame caches are kept to this many pixels (1080p fits); bigger frames cache at half size. */
+const BG_FULL_MAX_PX = 2.2e6;
+function bgPut(k: string, cv: ScratchCanvas): void {
+  if (bgCache.size >= 10) bgCache.delete(bgCache.keys().next().value as string);
+  bgCache.set(k, cv);
+}
+/** Device pixels per frame unit of ctx (its current scale, e.g. the preview's DPR). */
+function deviceScale(ctx: DrawCtx): number {
+  const m = typeof (ctx as CanvasRenderingContext2D).getTransform === 'function' ? (ctx as CanvasRenderingContext2D).getTransform() : null;
+  if (!m) return 1;
+  const k = Math.hypot(m.a, m.b);
+  return Number.isFinite(k) && k > 0.05 ? k : 1;
+}
 /**
- * A radial glow background (inner colour at the centre, outer at the corners), drawn once into a
- * small canvas and stretched (a smooth gradient survives upscaling without banding at 1/4 size).
+ * A full-frame layer painted once at the frame's own device resolution and cached, so each frame
+ * is one unscaled copy. (A stretched small canvas looked the same but its filtered upscale cost
+ * ~5x a plain copy every frame on a software canvas.)
  */
-export function radialBackground(ctx: DrawCtx, W: number, H: number, inner: string, outer: string, cx = 0.5, cy = 0.5, radius = 0.75, key = ''): void {
-  const w = Math.max(32, Math.round(W / 4));
-  const h = Math.max(18, Math.round(H / 4));
-  const k = [key, inner, outer, cx, cy, radius, w, h].join('|');
+function frameLayer(ctx: DrawCtx, W: number, H: number, key: string, paint: (c: ScratchCtx, w: number, h: number) => void): void {
+  const dev = deviceScale(ctx);
+  let w = Math.max(32, Math.round(W * dev));
+  let h = Math.max(18, Math.round(H * dev));
+  if (w * h > BG_FULL_MAX_PX) {
+    w = Math.round(w / 2);
+    h = Math.round(h / 2);
+  }
+  const k = [key, w, h].join('|');
   let cv = bgCache.get(k);
   if (!cv) {
     cv = newCanvas(w, h) ?? undefined;
-    if (!cv) {
-      ctx.fillStyle = outer;
-      ctx.fillRect(0, 0, W, H);
-      return;
-    }
-    const c = cv.getContext('2d') as ScratchCtx;
-    const g = c.createRadialGradient(w * cx, h * cy, 0, w * cx, h * cy, Math.hypot(w, h) * 0.5 * radius);
-    g.addColorStop(0, inner);
-    g.addColorStop(0.45, mix(inner, outer, 0.45));
-    g.addColorStop(1, outer);
-    c.fillStyle = g;
-    c.fillRect(0, 0, w, h);
-    if (bgCache.size > 40) bgCache.delete(bgCache.keys().next().value as string);
+    if (!cv) return;
+    paint(cv.getContext('2d') as ScratchCtx, w, h);
+    bgPut(k, cv);
+  } else {
+    // keep recently used entries at the end (LRU)
+    bgCache.delete(k);
     bgCache.set(k, cv);
   }
   const prevS = ctx.imageSmoothingEnabled;
@@ -655,27 +765,30 @@ export function radialBackground(ctx: DrawCtx, W: number, H: number, inner: stri
   ctx.imageSmoothingEnabled = prevS;
 }
 
+/** A radial glow background (inner colour at the centre, outer at the corners). */
+export function radialBackground(ctx: DrawCtx, W: number, H: number, inner: string, outer: string, cx = 0.5, cy = 0.5, radius = 0.75, key = ''): void {
+  frameLayer(ctx, W, H, ['rad', key, inner, outer, cx, cy, radius].join('|'), (c, w, h) => {
+    const g = c.createRadialGradient(w * cx, h * cy, 0, w * cx, h * cy, Math.hypot(w, h) * 0.5 * radius);
+    g.addColorStop(0, inner);
+    g.addColorStop(0.45, mix(inner, outer, 0.45));
+    g.addColorStop(1, outer);
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+  });
+}
+
 /** Dark corners: a cached radial alpha mask. */
 export function vignette(ctx: DrawCtx, W: number, H: number, amount: number, color = '#000000'): void {
   if (amount <= 0) return;
-  const w = Math.max(32, Math.round(W / 4));
-  const h = Math.max(18, Math.round(H / 4));
-  const k = ['vig', color, w, h].join('|');
-  let cv = bgCache.get(k);
-  if (!cv) {
-    cv = newCanvas(w, h) ?? undefined;
-    if (!cv) return;
-    const c = cv.getContext('2d') as ScratchCtx;
+  const prev = ctx.globalAlpha;
+  ctx.globalAlpha = prev * Math.min(1, amount);
+  frameLayer(ctx, W, H, ['vig', color].join('|'), (c, w, h) => {
     const g = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.hypot(w, h) * 0.55);
     g.addColorStop(0, rgba(color, 0));
     g.addColorStop(1, rgba(color, 1));
     c.fillStyle = g;
     c.fillRect(0, 0, w, h);
-    bgCache.set(k, cv);
-  }
-  const prev = ctx.globalAlpha;
-  ctx.globalAlpha = prev * Math.min(1, amount);
-  ctx.drawImage(cv, 0, 0, W, H);
+  });
   ctx.globalAlpha = prev;
 }
 
@@ -852,4 +965,60 @@ export function glyphLayout(text: string, key: string, measure: (s: string) => n
   if (glyphCache.size > 3000) glyphCache.clear();
   glyphCache.set(k, out);
   return out;
+}
+
+// ---- soft layer ------------------------------------------------------------------------------------------
+
+/**
+ * A quarter-resolution layer for what is soft anyway (glow halos, motion trails, echoes, zoom-blur
+ * copies). Drawing those at full size cost several times the sharp frame on a software canvas; here
+ * they cost 1/16 of the pixels and land in one composite (`compositeSoft`). ctx maps frame units to
+ * the layer, so the same draw calls work unchanged.
+ */
+export interface SoftLayer {
+  ctx: CanvasRenderingContext2D;
+  canvas: ScratchCanvas;
+  w: number;
+  h: number;
+  used: boolean;
+}
+export const SOFT_SCALE = 0.25;
+export function softLayer(main: DrawCtx, key: string, W: number, H: number): SoftLayer | null {
+  const k = deviceScale(main) * SOFT_SCALE;
+  const w = Math.max(1, Math.ceil(W * k));
+  const h = Math.max(1, Math.ceil(H * k));
+  const l = scratchCanvas('soft-' + key, w, h);
+  if (!l) return null;
+  const c = l.ctx as CanvasRenderingContext2D;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalAlpha = 1;
+  c.globalCompositeOperation = 'source-over';
+  c.clearRect(0, 0, w, h);
+  c.imageSmoothingEnabled = true;
+  c.setTransform(k, 0, 0, k, 0, 0);
+  return { ctx: c, canvas: l.canvas, w, h, used: false };
+}
+/**
+ * Lays the soft layer over main: a smoothed 2x into a half-size buffer, then an unfiltered 2x to the
+ * frame (a smoothed full-frame stretch costs ~5x a plain copy; the 2x2 steps do not show in a halo).
+ */
+export function compositeSoft(main: DrawCtx, soft: SoftLayer, W: number, H: number, key: string, alpha = 1): void {
+  if (!soft.used || alpha <= 0.003) return;
+  const mid = scratchCanvas('softmid-' + key, soft.w * 2, soft.h * 2);
+  if (!mid) return;
+  const mc = mid.ctx as CanvasRenderingContext2D;
+  mc.setTransform(1, 0, 0, 1, 0, 0);
+  mc.globalAlpha = 1;
+  mc.globalCompositeOperation = 'copy';
+  mc.imageSmoothingEnabled = true;
+  mc.drawImage(soft.canvas, 0, 0, soft.w * 2, soft.h * 2);
+  mc.globalCompositeOperation = 'source-over';
+  const prevA = main.globalAlpha;
+  const prevS = main.imageSmoothingEnabled;
+  main.globalAlpha = prevA * alpha;
+  main.imageSmoothingEnabled = false;
+  const k = deviceScale(main) * SOFT_SCALE;
+  main.drawImage(mid.canvas, 0, 0, soft.w * 2, soft.h * 2, 0, 0, soft.w / k, soft.h / k);
+  main.imageSmoothingEnabled = prevS;
+  main.globalAlpha = prevA;
 }

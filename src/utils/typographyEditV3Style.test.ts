@@ -59,7 +59,7 @@ test('v3 renders the sample without throwing', () => {
   for (let t = 0; t < 15; t += 0.31) {
     const rec: Rec = { draws: 0, fills: 0, maxAlpha: 0, texts: [] };
     renderTypographyEditV3Frame({ ctx: fakeCtx(1280, 720, rec), width: 1280, height: 720, timeSec: t, lyrics: L, style, durationSec: 15 });
-    drew += rec.draws;
+    drew += rec.draws + rec.texts.length; // sprite copies or glyphs filled as text
   }
   assert.ok(drew > 50);
 });

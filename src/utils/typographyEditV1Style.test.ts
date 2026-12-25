@@ -72,6 +72,7 @@ test('v1 renders every frame of the sample without throwing, drawing words once 
   for (let t = 0; t < 14; t += 0.37) {
     const rec: Rec = { draws: 0, fills: 0, maxAlpha: 0, texts: [] };
     renderTypographyEditV1Frame({ ctx: fakeCtx(720, 720, rec), width: 720, height: 720, timeSec: t, lyrics: L, style, durationSec: 14 });
-    if (t > 1.1 && t < 8) assert.ok(rec.draws > 0, `words drawn at ${t}`);
+    // words are copied from sprites or, at readable sizes, filled as text
+    if (t > 1.1 && t < 8) assert.ok(rec.draws + rec.texts.length > 0, `words drawn at ${t}`);
   }
 });

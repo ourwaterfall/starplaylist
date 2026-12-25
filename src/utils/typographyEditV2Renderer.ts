@@ -9,6 +9,8 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { textSprite } from './textSpriteCache';
 import {
   clipFadeAlpha,
+  compositeSoft,
+  softLayer,
   coarsePx,
   drawExtruded,
   drawField,
@@ -125,11 +127,16 @@ export function renderTypographyEditV2Frame(input: TypographyEditV2FrameInput): 
     }
     ctx.globalAlpha = 1;
   }
+  // the soft layer (quarter size): out-of-focus bokeh, glow halos and fly-past smear copies, laid
+  // under the sharp glyphs in one composite
+  const soft = softLayer(ctx, 'v2', W, H);
   // bokeh + small stars
   const pLevel = 0.2 + 0.8 * level;
-  if (s.bokehOn) drawField(ctx, W, H, t, { count: s.bokehCount, speed: (s.bokehSpeed / 100) * 0.12, size: s.bokehSize, dof: s.bokehDof / 100, color: '#F4FAFF', shape: 'dot', alpha: 0.85 * pLevel, seed: s.seed + 101, twinkle: 0.25 });
+  if (s.bokehOn) drawField(ctx, W, H, t, { count: s.bokehCount, speed: (s.bokehSpeed / 100) * 0.12, size: s.bokehSize, dof: s.bokehDof / 100, color: '#F4FAFF', shape: 'dot', alpha: 0.85 * pLevel, seed: s.seed + 101, twinkle: 0.25 }, soft);
   if (s.starsOn && s.smallStars > 0) drawField(ctx, W, H, t, { count: s.smallStars, speed: 0.05, size: 140, dof: 0.4, color: '#DDE8EE', shape: 'star', alpha: 0.7 * pLevel, seed: s.seed + 202 });
 
+  const sharpLook: SerifLook = { ...look, glow: 0 };
+  const sharp: (() => void)[] = [];
   for (const l of lines) {
     if (t < l.start - 0.001) break;
     const st = serifLineState(l, look, t);
@@ -155,12 +162,18 @@ export function renderTypographyEditV2Frame(input: TypographyEditV2FrameInput): 
       }
     }
     // motion smear while flying past
+    const tgt = soft ? soft.ctx : ctx;
     if (st.exit > 0 && s.smear > 0) {
-      for (const k of [3, 2, 1]) drawSerifLine(ctx, cam, W, H, l, look, style, t - k * 0.022, wordLook, (0.18 * s.smear) / 100);
+      for (const k of [3, 2, 1]) if (drawSerifLine(tgt, cam, W, H, l, look, style, t - k * 0.022, wordLook, (0.18 * s.smear) / 100) && soft) soft.used = true;
     }
-    drawSerifLine(ctx, cam, W, H, l, look, style, t, wordLook);
-    if (accent) drawAccent(ctx, cam, W, H, l, lay, gp.pose, gp.alpha, s, col, look, style, t);
+    if (soft && look.glow > 0) {
+      if (drawSerifLine(soft.ctx, cam, W, H, l, look, style, t, wordLook)) soft.used = true;
+      sharp.push(() => drawSerifLine(ctx, cam, W, H, l, sharpLook, style, t, wordLook));
+    } else sharp.push(() => drawSerifLine(ctx, cam, W, H, l, look, style, t, wordLook));
+    if (accent) sharp.push(() => drawAccent(ctx, cam, W, H, l, lay, gp.pose, gp.alpha, s, col, look, style, t));
   }
+  if (soft) compositeSoft(ctx, soft, W, H, 'v2');
+  for (const f of sharp) f();
   vignette(ctx, W, H, s.vignette / 100);
   if (s.wmShow && s.wmText) drawHandle(ctx, W, H, s.wmText, { pos: 'bottomLeft', size: s.wmSize, opacity: s.wmOpacity, color: col.text, family: look.family, tracking: 0.12 });
   const fa = clipFadeAlpha(t, input.durationSec, s.fadeIn, s.fadeOut);

@@ -9,7 +9,9 @@ import { capOf, fontString, measureAdvance, textSprite } from './textSpriteCache
 import { canvasFontReady } from './fonts';
 import {
   coarsePx,
+  drawGlyphPlane,
   drawSpritePlane,
+  VECTOR_GLYPH_PX,
   easeOutCubic,
   easeInCubic,
   easeInOutCubic,
@@ -290,9 +292,16 @@ export function drawSerifLine(
     if (screen < 1.2) continue;
     const color = wl.color ?? look.color;
     const gc = wl.glowColor ?? look.glowColor;
-    const sp = textSprite({ text: gl.ch, family: look.family, weight: look.weight, px: coarsePx(screen), color, tight: true, glow: look.glow > 0 ? { em: 0.12 * look.glow, color: gc, strength: 2 } : undefined });
+    // a letter flying in from the distance uses the sprite of its resting size (drawn downscaled):
+    // one sprite per letter instead of one per size step on the way in
+    const rest = (lay.px * pose.s * cam.f) / Math.max(8, poseApply(pose, gl.x, gl.y, 0)[2]);
+    // without a glow, a letter at a readable size is filled as a path (a filtered sprite copy costs
+    // several times more on a software canvas)
+    const vec = look.glow <= 0 && screen >= VECTOR_GLYPH_PX * 0.5;
+    const sp = textSprite({ text: gl.ch, family: look.family, weight: look.weight, px: vec ? coarsePx(Math.min(VECTOR_GLYPH_PX, Math.max(screen, rest))) : coarsePx(Math.max(screen, rest)), color, tight: true, glow: look.glow > 0 ? { em: 0.12 * look.glow, color: gc, strength: 2 } : undefined });
     if (!sp) continue;
-    drawSpritePlane(ctx, sp, lay.px, lp, cam, alpha * la, 1);
+    if (vec) drawGlyphPlane(ctx, sp, gl.ch, fontString(look.weight, sp.px, look.family), color, lay.px, lp, cam, alpha * la);
+    else drawSpritePlane(ctx, sp, lay.px, lp, cam, alpha * la, 1);
   }
   return { pose, alpha };
 }

@@ -7,9 +7,9 @@
  * and each frame copies cached word sprites through one transform each (no per-frame text layout).
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
-import { textSprite, measureAdvance } from './textSpriteCache';
+import { fontString, textSprite, measureAdvance } from './textSpriteCache';
 import { scratchCanvas } from './scratchCanvas';
-import { clipFadeAlpha, coarsePx, drawHandle, luma, typoDisplay, type TypoWord } from './typoEditCommon';
+import { VECTOR_GLYPH_PX, clipFadeAlpha, coarsePx, drawHandle, luma, typoDisplay, type TypoWord } from './typoEditCommon';
 import { withResolvedWatermark } from './watermarkCreator';
 import {
   TYPO_V1_CAP,
@@ -157,7 +157,10 @@ export function renderTypographyEditV1Frame(input: TypographyEditV1FrameInput): 
       const screenPx = p.em * px2screen * pop;
       if (screenPx < 1.5) continue;
       // cull: the word's centre far outside the frame
-      const sp = textSprite({ text: p.text, family: face.family, weight: face.weight, px: coarsePx(screenPx), color: col.text, tight: true });
+      // a word at a readable size is filled as text (a filtered sprite copy under the camera's
+      // turn costs several times more on a software canvas); the capped sprite gives the metrics
+      const vec = screenPx >= VECTOR_GLYPH_PX;
+      const sp = textSprite({ text: p.text, family: face.family, weight: face.weight, px: coarsePx(vec ? VECTOR_GLYPH_PX : screenPx), color: col.text, tight: true });
       if (!sp) continue;
       const k = (p.em * pop) / sp.px;
       ctx.save();
@@ -170,7 +173,14 @@ export function renderTypographyEditV1Frame(input: TypographyEditV1FrameInput): 
       ctx.scale(k, k);
       ctx.translate(-(sp.adv / 2), sp.cap / 2);
       ctx.globalAlpha = alpha * alphaMul;
-      ctx.drawImage(sp.canvas, -sp.ox, -sp.oy);
+      if (vec) {
+        ctx.font = fontString(face.weight, sp.px, face.family);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        if (typeof (ctx as { letterSpacing?: unknown }).letterSpacing === 'string') (ctx as { letterSpacing: string }).letterSpacing = '0px';
+        ctx.fillStyle = col.text;
+        ctx.fillText(p.text, 0, 0);
+      } else ctx.drawImage(sp.canvas, -sp.ox, -sp.oy);
       ctx.restore();
     }
   };

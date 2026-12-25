@@ -6,7 +6,7 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { newCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
-import { clipFadeAlpha, drawField, drawHandle, drawPlane, mix, outlineShape, radialBackground, rgba, smooth, typoDisplay, vignette, type Cam, type ParticleShape, type Pose } from './typoEditCommon';
+import { clipFadeAlpha, compositeSoft, softLayer, drawField, drawHandle, drawPlane, mix, outlineShape, radialBackground, rgba, smooth, typoDisplay, vignette, type Cam, type ParticleShape, type Pose } from './typoEditCommon';
 import { drawSerifLine, groupLyricLines, planSerifLines, serifFitScale, serifGroupPose, serifLayout, serifLineState, type SerifLine, type SerifLook } from './typoEditSerif';
 import { withResolvedWatermark } from './watermarkCreator';
 import { typoV5Colors, typoV5Face, typoV5SceneOf, typoV5SceneStarts, typographyEditV5Settings, type TypoV5Scene, type TypographyEditV5Settings } from './typographyEditV5Style';
@@ -156,11 +156,13 @@ export function renderTypographyEditV5Frame(input: TypographyEditV5FrameInput): 
       }
     }
   }
+  // the soft layer (quarter size): out-of-focus particles, glow halos, echo and zoom-blur copies
+  const soft = softLayer(ctx, 'v5', W, H);
   // particles per scene
   if (s.particlesOn) {
     const pl = 0.25 + 0.75 * level;
     const field = (shape: ParticleShape, color: string, count: number, size: number, alpha: number, seed: number) =>
-      alpha > 0.003 && drawField(ctx, W, H, t, { count, speed: (s.particleSpeed / 100) * 0.12, size, dof: s.dof / 100, color, shape, alpha: alpha * pl, seed, twinkle: 0.3 });
+      alpha > 0.003 && drawField(ctx, W, H, t, { count, speed: (s.particleSpeed / 100) * 0.12, size, dof: s.dof / 100, color, shape, alpha: alpha * pl, seed, twinkle: 0.3 }, soft);
     const wg = w('grey');
     const wh = w('hearts');
     field('dot', '#FFFFFF', s.particleCount, s.particleSize, 0.85 * (wg + wh * 0.5), s.seed + 11);
@@ -172,7 +174,9 @@ export function renderTypographyEditV5Frame(input: TypographyEditV5FrameInput): 
       field('triangle', col.accent, s.shapeCount, 300, 0.85 * wCyan, s.seed + 16);
     }
   }
-  // lines
+  // lines: the sharp glyphs go straight to the frame; their glow, the echo trail and the zoom-blur
+  // copies go to a quarter-size soft layer laid under them in one composite
+  const sharp: { l: (typeof lines)[number]; lk: SerifLook }[] = [];
   for (const l of lines) {
     if (t < l.start - 0.001) break;
     const lk = look(s, col.text, typoV5SceneOf(s, l.li) === 'cyan' ? mix(col.text, col.accent, 0.6) : col.text);
@@ -191,17 +195,23 @@ export function renderTypographyEditV5Frame(input: TypographyEditV5FrameInput): 
         drawPlane(ctx, star, 0, 0, 256, 256, size, size, sp, cam, { alpha: gp.alpha * 0.9 });
       }
     }
+    const tgt = soft ? soft.ctx : ctx;
     // echo trail while the line turns
     if (s.echoOn && s.orbitOn) {
-      for (let k = s.echoCount; k >= 1; k--) drawSerifLine(ctx, cam, W, H, l, lk, style, t - k * s.echoGap, plain, (s.echoAlpha / 100) * (1 - k / (s.echoCount + 1)));
+      for (let k = s.echoCount; k >= 1; k--) if (drawSerifLine(tgt, cam, W, H, l, lk, style, t - k * s.echoGap, plain, (s.echoAlpha / 100) * (1 - k / (s.echoCount + 1))) && soft) soft.used = true;
     }
     // zoom blur on arrival and while flying past
     if (s.zoomBlurOn && s.zoomBlur > 0) {
       const a = Math.max(1 - smooth((t - l.start) / 0.35), st.exit);
-      if (a > 0.02) for (const k of [3, 2, 1]) drawSerifLine(ctx, cam, W, H, l, lk, style, t, plain, (0.16 * a * s.zoomBlur) / 100, 1 + k * 0.07 * a);
+      if (a > 0.02) for (const k of [3, 2, 1]) if (drawSerifLine(tgt, cam, W, H, l, lk, style, t, plain, (0.16 * a * s.zoomBlur) / 100, 1 + k * 0.07 * a) && soft) soft.used = true;
     }
-    drawSerifLine(ctx, cam, W, H, l, lk, style, t, plain);
+    if (soft && lk.glow > 0) {
+      if (drawSerifLine(soft.ctx, cam, W, H, l, lk, style, t, plain)) soft.used = true;
+      sharp.push({ l, lk: { ...lk, glow: 0 } });
+    } else sharp.push({ l, lk });
   }
+  if (soft) compositeSoft(ctx, soft, W, H, 'v5');
+  for (const { l, lk } of sharp) drawSerifLine(ctx, cam, W, H, l, lk, style, t, () => ({}));
   // white flash at a scene change
   if (s.flashOn && s.flash > 0 && sceneStart > -Infinity) {
     const d = t - sceneStart;
