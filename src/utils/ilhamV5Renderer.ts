@@ -16,6 +16,7 @@ import { canvasFontReady } from './fonts';
 import { scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import { syllableTimingKey } from './syllableTiming';
 import { withResolvedWatermark } from './watermarkCreator';
+import { noteTikTokAnchor } from './tiktokWatermark';
 import {
   ILHAM_V5_GEOM,
   ilhamV5Case,
@@ -377,7 +378,8 @@ function composite(out: Ctx, src: ScratchCanvas, box: Box, xf: { cx: number; cy:
 // ---- watermark ------------------------------------------------------------------------------------------
 
 function drawWatermark(ctx: Ctx, W: number, H: number, s: IlhamV5Settings, text: Rgb, unit: number, alpha: number) {
-  if (!s.wmShow || !s.wmText || alpha <= 0) return;
+  // "Near the lyrics": the shared TikTok stamp draws the handle instead (reported in drawSegment)
+  if (!s.wmShow || !s.wmText || alpha <= 0 || s.wmPos === 'lyrics') return;
   const em = ILHAM_V5_GEOM.wmEm * unit * (s.wmSize / 100);
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -518,6 +520,7 @@ function drawSegment(out: Ctx, seg: IlhamV5Seg, si: number, t: number, s: IlhamV
   }
   const xf = { cx, cy: top + blockH / 2, sx: sc * sxk, sy: sc * sy };
   const ex = ilhamV5ExitAt(s, seg, t);
+  if (s.wmShow && s.wmPos === 'lyrics') reportStamp(seg, si, cx, top, blockH, Math.max(...rowWidths), L, sc, ilhamV5Colors(s).text);
   const u720 = unit;
   const smear = ilhamV5SmearAt(s, dt);
   const vertical = ilhamV5SmearVertical(s, si, k);
@@ -538,4 +541,31 @@ function drawSegment(out: Ctx, seg: IlhamV5Seg, si: number, t: number, s: IlhamV
   const exitVertical = ex.smear > 0 && !smear ? false : vertical;
   if (boxA) composite(out, A.canvas, boxA, xf, { len: oldLen, vertical: ex.smear > 0 ? exitVertical : vertical }, ex.alpha, W, H, unit);
   if (boxB) composite(out, B.canvas, boxB, xf, { len: newLen, vertical: ex.smear > 0 && stretch <= 1 ? exitVertical : newVertical }, ex.alpha * newAlpha, W, H, unit);
+}
+
+/**
+ * Watermark position "Near the lyrics": reports the line on screen to the shared TikTok stamp
+ * (Watermark v3), in frame px at the block's current small / big size (not the first-word stretch,
+ * so the stamp does not jump while the first word lands tall). Every line reports; the stamp's own
+ * Shows setting (Always / Every N lines ...) picks when it is on.
+ */
+function reportStamp(seg: IlhamV5Seg, si: number, cx: number, top: number, blockH: number, widest: number, L: SegLayout, sc: number, ink: string) {
+  const cy = top + blockH / 2;
+  const mx = (x: number) => cx + (x - cx) * sc;
+  const my = (y: number) => cy + (y - cy) * sc;
+  const x0 = mx(cx - widest / 2);
+  const x1 = mx(cx + widest / 2);
+  const y0 = my(top);
+  const y1 = my(top + blockH + L.em * 0.22);
+  noteTikTokAnchor(null, {
+    x: x0,
+    y: my(top + L.asc),
+    cap: Math.max(1, L.asc * sc),
+    screen: si,
+    line: seg.index,
+    start: seg.start,
+    end: seg.until,
+    box: { x0, y0, x1, y1 },
+    ink,
+  });
 }

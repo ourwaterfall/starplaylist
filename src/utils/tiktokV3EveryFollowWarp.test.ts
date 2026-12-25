@@ -22,8 +22,10 @@ const st = (o: Record<string, unknown>) => o as unknown as LyricStyleConfig;
 test('Watermark v3 "Every N lines": offered, saved, clamped on every style that has v3', () => {
   assert.ok(TIKTOK_WM_SHOW_OPTIONS.some(([v]) => v === 'lines'), 'the Shows picker offers Every N lines');
   for (const id of TIKTOK_WM_STYLES) {
-    const extra = id === 'rain-lyrics-v1' ? { rainLyricsV1: { wmMode: 'v3' } } : id === 'ourplaylist-v2' ? { ourplaylist2: { wmMode: 'v3' } } : {};
-    const s = tiktokWmSettings(st({ animationStyle: id, ...extra, tiktokWm: { show: 'lines', everyLines: 3 } }));
+    const extra = id === 'rain-lyrics-v1' ? { rainLyricsV1: { wmMode: 'v3' } } : id === 'ourplaylist-v2' ? { ourplaylist2: { wmMode: 'v3' } } : id === 'ilham-v5' ? { ilhamV5: { wmPos: 'lyrics' } } : {};
+    // sir.erok v1's stamp is opt-in
+    const on = id === 'sir-erok-v1' ? { enabled: true } : {};
+    const s = tiktokWmSettings(st({ animationStyle: id, ...extra, tiktokWm: { ...on, show: 'lines', everyLines: 3 } }));
     assert.equal(s.enabled, true, id);
     assert.equal(s.show, 'lines', id);
     assert.equal(s.everyLines, 3, id);
