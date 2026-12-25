@@ -150,6 +150,12 @@ export interface LyricWord {
    * on screen longer; syllable typing and syllable splits follow the sung time, not the hold.
    */
   sungEnd?: number;
+  /**
+   * Saved: a backing vocal / ad-lib the published lyrics or the AI wrote in brackets ("(oh-oh)").
+   * The brackets themselves are never kept (lyricClean.ts); styles that place backing vocals apart
+   * (ilham) read this instead.
+   */
+  backing?: boolean;
 }
 
 export interface LyricLine {

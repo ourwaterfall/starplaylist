@@ -114,10 +114,11 @@ export function buildIlhamTokens(line: LyricLine): IlhamToken[] {
             layout: w.layoutText ? String(w.layoutText).trim() : undefined,
             start: w.start,
             end: Math.max(w.start, w.end),
+            backing: w.backing === true,
           }))
       : [];
 
-  let raw: Array<{ text: string; layout?: string; start: number; end: number }> = fromWords;
+  let raw: Array<{ text: string; layout?: string; start: number; end: number; backing?: boolean }> = fromWords;
   if (raw.length === 0) {
     const parts = String(line.text || '').split(/\s+/).filter(Boolean);
     const span = Math.max(0.05, safeEnd - safeStart) / Math.max(1, parts.length);
@@ -134,7 +135,8 @@ export function buildIlhamTokens(line: LyricLine): IlhamToken[] {
     const full = w.layout || w.text;
     const opens = full.includes('[');
     const closes = full.includes(']');
-    const bracket = inBracket || opens;
+    // lyrics no longer keep brackets (lyricClean.ts): a saved backing-vocal word counts the same
+    const bracket = inBracket || opens || w.backing === true;
     if (opens) inBracket = true;
     if (closes) inBracket = false;
     const dur = Math.max(0, w.end - w.start);
@@ -177,7 +179,7 @@ export function layoutIlhamRows(
     const limitEm = tok.bracket || tok.caps ? ILHAM_MAX_CAPS_ROW_EM : ILHAM_MAX_ROW_EM;
     const limit = limitEm * fontPx;
     const cur = open[kind];
-    const startsNewGroup = tok.bracket && (tok.layout ?? tok.text).includes('[');
+    const startsNewGroup = tok.bracket && ((tok.layout ?? tok.text).includes('[') || (idx > 0 && !tokens[idx - 1].bracket));
     if (!cur || startsNewGroup || cur.w + spaceW + w > limit) {
       const row = { tokenIdx: [idx], bracket: tok.bracket };
       rows.push(row);

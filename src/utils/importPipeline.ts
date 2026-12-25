@@ -39,6 +39,7 @@ import { finalizeWithOfficialLyrics } from './syncEngineV3';
 import { runDeepSync, runDeepSyncUltra } from './deepSyncClient';
 import { finishLyricsToEnd, runAddMissingWords } from './missingWordsClient';
 import { countWords, grewPastHeard, sungPartOfLyrics } from './sungSection';
+import { cleanLyricLinesBrackets } from './lyricClean';
 import { assessTimedLyrics, chooseVerifiedLines, cleanTimedLines, enforceOfficialWords, officialLines, readsAsOfficial } from './lyricQuality';
 import { humanizeAiError, isPermanentAiError } from './aiErrors';
 import { parseSyncedLrc, type LrcEntry } from './syncCore';
@@ -529,7 +530,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       const wordsDone = Number(data.wordsDone) || 0;
       const estTotal = Number(data.estimatedTotalLines) || 0;
       const pct = Math.max(0, Math.min(100, Number(data.progressPct) || 0));
-      const recent = Array.isArray(data.recentLines) ? (data.recentLines as StreamedLyricLine[]) : [];
+      // the live preview shows clean lyrics too (no brackets / tags)
+      const recent = Array.isArray(data.recentLines) ? cleanLyricLinesBrackets(data.recentLines as StreamedLyricLine[]) : [];
       const chunkDone = typeof data.chunkDone === 'number' ? data.chunkDone : undefined;
       const chunkTotal = typeof data.chunkTotal === 'number' ? data.chunkTotal : undefined;
       setWordProgress((prev) => ({
@@ -1074,6 +1076,9 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       console.warn('Finish the lyrics skipped:', err instanceof Error ? err.message : String(err));
     }
   }
+
+  // clean lyrics: no [ ] ( ) { } or tags in the new project (lyricClean.ts), pasted lyrics included
+  cleanedLines = cleanLyricLinesBrackets(cleanedLines);
 
   const wordCount = cleanedLines.reduce(
     (sum, ln) => sum + (ln.words?.length || ln.text.trim().split(/\s+/).filter(Boolean).length),

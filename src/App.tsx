@@ -144,6 +144,7 @@ import { decodeForAnalysis, type LrclibPayload } from './utils/syncPipeline';
 import { finalizeSyncV3, finalizeWithOfficialLyrics } from './utils/syncEngineV3';
 import { analyzeVocalOnsets, applyRevealLead, type VocalAnalysis } from './utils/audioRefine';
 import { countLyricWords } from './utils/deepSyncClient';
+import { cleanLyricLinesBrackets, lyricsTextForSync } from './utils/lyricClean';
 import { assessLyricsText, assessTimedLyrics, chooseVerifiedLines, cleanLyricsText, cleanTimedLines, enforceOfficialWords, officialLines, readsAsOfficial } from './utils/lyricQuality';
 import { EFFORT_TITLE, polishLyrics } from './utils/lyricsPolish';
 import { parseSyncedLrc } from './utils/syncCore';
@@ -3203,7 +3204,7 @@ export default function App() {
         form.append('audio', uploadBlob, `track.${ext}`);
         form.append('mimeType', blobMime);
         form.append('durationSec', String(activeProject.durationSec));
-        form.append('lyricsText', activeProject.lyrics.map((l) => l.text).join('\n'));
+        form.append('lyricsText', lyricsTextForSync(activeProject.lyrics));
         form.append('quality', loadSyncSettings().quality);
         const known = loadSongMatch(activeProject.id);
         const knownTitle = known?.confirmed ? known.title : activeProject.title;
@@ -3268,13 +3269,14 @@ export default function App() {
         rawLines: payload.result.lines,
         durationSec: effectiveDur,
         lrclib: payload.lrclib || null,
-        referenceText: activeProject.lyrics.map((l) => l.text).join('\n'),
+        referenceText: lyricsTextForSync(activeProject.lyrics),
         speedHint: (payload.result as { playbackSpeed?: number }).playbackSpeed ?? loadSongMatch(activeProject.id)?.speed ?? null,
         analysis: await analyzeBlobForSync(uploadBlob),
         revealLeadMs: syncPrefs.revealLeadMs,
         previousLines: activeProject.lyrics,
       });
-      const aligned = finalized.lines.length > 0 ? finalized.lines : normalizeLyricLines(payload.result.lines, effectiveDur);
+      // clean lyrics: no [ ] ( ) { } or tags in what is saved / shown (lyricClean.ts)
+      const aligned = cleanLyricLinesBrackets(finalized.lines.length > 0 ? finalized.lines : normalizeLyricLines(payload.result.lines, effectiveDur));
       if (finalized.lines.length > 0) setAppliedRevealLead(activeProject.id, syncPrefs.revealLeadMs);
       if (aligned.length > 0) clearedProjectIdsRef.current.delete(activeProject.id);
       updateActiveProject((p) => ({ ...p, lyrics: aligned }));
@@ -3381,7 +3383,7 @@ export default function App() {
         const titleHint = /^untitled track$/i.test(typedTitle) ? '' : typedTitle;
         const artistHint = /^unknown artist$/i.test(typedArtist) ? '' : typedArtist;
         setSongAgentStage('Listening to the song…');
-        const projectLyricsText = activeProject.lyrics.map((l) => l.text).filter((t) => t && t.trim()).join('\n');
+        const projectLyricsText = lyricsTextForSync(activeProject.lyrics.filter((l) => l.text && l.text.trim()));
         // Stage 1 starts with Shazam: fingerprints of the decoded audio (tiny; the audio itself is not sent to Shazam)
         const shazamSamples =
           audio.audioBuffer && (identifyOrder(songProviderPrefs).includes('shazam') || lyricsOrder(songProviderPrefs).includes('shazam')) && !override?.title ? await shazamSamplesFromAudioBuffer(audio.audioBuffer) : [];
@@ -3713,7 +3715,7 @@ export default function App() {
           const done = await completeLyricsToEnd(projectId, finalized.lines as LyricLine[], audio, effectiveDur, { title: songTitle, artist: songArtist, fileName: activeProject.sourceFileName, language: activeProject.language }, (l) => setSongAgentStage(l));
           if (done.wordsAdded) finalized.lines = done.lines;
         }
-        finalized.lines = cleanTimedLines(finalized.lines as LyricLine[]);
+        finalized.lines = cleanLyricLinesBrackets(cleanTimedLines(finalized.lines as LyricLine[]));
         if (syncPrefs.revealLeadMs) finalized.lines = applyRevealLead(finalized.lines as LyricLine[], syncPrefs.revealLeadMs, effectiveDur);
         if (!assessTimedLyrics(finalized.lines, { durationSec: effectiveDur }).ok && !assessTimedLyrics(finalized.lines).ok) {
           throw new Error(`${songTitle ? `Found "${songTitle}", but t` : 'T'}he lyrics could not be heard clearly enough. Your lyrics were not changed.`);
@@ -4160,7 +4162,7 @@ export default function App() {
           durationSec: effectiveDur,
           lrclib: payload.lrclib || null,
           // whole song: the project's own words restore anything the AI skipped
-          referenceText: scopeLineId ? null : before.map((l) => l.text).join('\n'),
+          referenceText: scopeLineId ? null : lyricsTextForSync(before),
           speedHint: payload.result.playbackSpeed ?? known?.speed ?? null,
           analysis: await analysisPromise,
           revealLeadMs: syncPrefs.revealLeadMs,
@@ -4177,6 +4179,7 @@ export default function App() {
           const done = await completeLyricsToEnd(projectId, nextLyrics, audio, effectiveDur, { title: known?.title || activeProject.title, artist: known?.artist || activeProject.artist, fileName: activeProject.sourceFileName, language: activeProject.language }, (l) => setAiResyncStage(l));
           nextLyrics = done.lines;
         }
+        nextLyrics = cleanLyricLinesBrackets(nextLyrics);
         pushHistory(before);
         clearedProjectIdsRef.current.delete(projectId);
         updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: nextLyrics } : p));
@@ -4375,7 +4378,7 @@ export default function App() {
       setImproveProgress(0.96);
       const led = syncPrefs.revealLeadMs ? applyRevealLead(lines, syncPrefs.revealLeadMs, effectiveDur) : lines;
       // locked lines stay exactly as they were (words, timing and id)
-      const nextLyrics = hasLocked ? normalizeLyricLines(mergeWithLockedLines(before, led, { durationSec: effectiveDur }).lines as LyricLine[], effectiveDur) : normalizeLyricLines(led, effectiveDur);
+      const nextLyrics = cleanLyricLinesBrackets(hasLocked ? normalizeLyricLines(mergeWithLockedLines(before, led, { durationSec: effectiveDur }).lines as LyricLine[], effectiveDur) : normalizeLyricLines(led, effectiveDur));
       if (!assessTimedLyrics(nextLyrics).ok && assessTimedLyrics(before).ok) throw new Error('The models could not hear the lyrics clearly enough. Your lyrics were not changed.');
       const change = timingChange(before, nextLyrics);
       pushHistory(before);
@@ -4465,7 +4468,7 @@ export default function App() {
         showToast(`Every model listened to the whole song (${outcome.models.join(', ')}): no sung words are missing from your lyrics.`);
         return;
       }
-      const nextLyrics = normalizeLyricLines(outcome.lines as LyricLine[], effectiveDur);
+      const nextLyrics = cleanLyricLinesBrackets(normalizeLyricLines(outcome.lines as LyricLine[], effectiveDur));
       pushHistory(before);
       clearedProjectIdsRef.current.delete(projectId);
       updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: nextLyrics } : p));
