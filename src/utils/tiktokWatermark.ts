@@ -830,6 +830,11 @@ export interface TikTokFollowInput {
   glide: number;
   /** The glint of the current appearance is in its first half: a move keeps it going rather than restarting it. */
   keepGlint?: boolean;
+  /**
+   * A glint in its second half when the stamp moves: the new appearance's glint (its `appStart`) waits
+   * until this time so the running one is never cut off mid-crossing (they play back to back).
+   */
+  queueAt?: number;
 }
 
 export interface TikTokFollowResult {
@@ -889,8 +894,9 @@ export function tiktokFollowStep(prev: TikTokFollowTrack | null, i: TikTokFollow
       // never slides across the words
       from = sideChanged ? null : prev.shown;
       jumpAt = i.t;
-      if (keyChanged) appStart = i.shownAt > prev.t ? i.shownAt : i.t;
-      else if (!i.keepGlint) appStart = i.t;
+      const q = Number.isFinite(i.queueAt) ? (i.queueAt as number) : Number.NEGATIVE_INFINITY;
+      if (keyChanged) appStart = Math.max(i.shownAt > prev.t ? i.shownAt : i.t, q);
+      else if (!i.keepGlint) appStart = Math.max(i.t, q);
     }
   }
   let x = P.x;
@@ -1332,6 +1338,8 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
     // a glint still waiting to start, or in its first half, carries on through a move (words landing
     // a few frames apart would otherwise keep pushing it back)
     keepGlint: !!prevTrack && prevTrack.visible && s.sweep && ((busy !== null && busy < 0.5) || (busy === null && t >= prevTrack.appStart && t < prevTrack.appStart + s.sweepDelay)),
+    // in its second half: the next glint starts the moment this one has crossed (never cut off)
+    ...(busy !== null && busy >= 0.5 && prevTrack ? { queueAt: t + (1 - busy) * s.sweepSpeed - s.sweepDelay } : {}),
   });
   followTracks.set(trackKey, fol.track);
   x0 = fol.x;

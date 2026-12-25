@@ -104,6 +104,7 @@ function run(fps: number, follow: TikTokWmFollow, from = 0, to = 6) {
       follow,
       glide: 0.35,
       keepGlint: !!track && track.visible && ((busy !== null && busy < 0.5) || (busy === null && t >= track.appStart && t < track.appStart + S.sweepDelay)),
+      ...(busy !== null && busy >= 0.5 ? { queueAt: t + (1 - busy) * S.sweepSpeed - S.sweepDelay } : {}),
     });
     track = r.track;
     frames.push({ t, x: r.x, y: r.y, appStart: r.appStart, sweep: sg ? tiktokSweepAt(S, t, r.appStart, sg.t1) : null, visible: !!sg });
@@ -123,13 +124,28 @@ test('the sweep plays on every appearance: landing, each move to a new word, eac
   }
 });
 
-test('a glint starts within one frame after each move (it does not wait for the next line)', () => {
+test('each move starts its glint at once, or straight after the glint still crossing (never the next line)', () => {
   const frames = run(30, 'smooth');
   for (const sg of TIMELINE) {
     const first = frames.find((f) => f.visible && f.t >= sg.t0 - 1e-9);
     assert.ok(first);
-    assert.ok(first.appStart >= sg.t0 - 1e-9 && first.appStart <= sg.t0 + 1 / 30 + 1e-9, `appearance at ${sg.t0}s starts its glint at ${first.appStart}`);
+    // its glint: a new one now, the one already crossing (it carries on through the move), or the next
+    // one queued straight after it; and some glint is crossing within delay + crossing of the move
+    assert.ok(first.appStart <= sg.t0 + 1 / 30 + S.sweepSpeed + 1e-9, `appearance at ${sg.t0}s starts its glint at ${first.appStart}`);
+    assert.ok(frames.some((f) => f.t >= sg.t0 - 1e-9 && f.t <= sg.t0 + S.sweepDelay + S.sweepSpeed + 1 / 30 && f.sweep !== null), `no glint right after ${sg.t0}s`);
   }
+});
+
+test('a move while a glint is in its second half never cuts it off: the next one follows straight after', () => {
+  // words landing 0.7 s apart: each move comes while the previous glint is past half way
+  const frames = run(60, 'smooth');
+  let cut = 0;
+  for (let k = 1; k < frames.length; k++) {
+    const a = frames[k - 1];
+    const b = frames[k];
+    if (a.visible && b.visible && a.sweep !== null && a.sweep < 0.9 && b.sweep === null) cut++;
+  }
+  assert.equal(cut, 0, 'a glint vanished mid-crossing');
 });
 
 test('Smooth glides with an ease and lands on the spot; Instant jumps', () => {
