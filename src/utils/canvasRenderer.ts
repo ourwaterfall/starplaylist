@@ -63,7 +63,8 @@ import { renderIlhamV5Frame } from './ilhamV5Renderer';
 import { ilhamV5Settings } from './ilhamV5Style';
 import { renderThunder1Lazy } from './thunder1Lazy';
 import { sharedWatermarkText } from './watermarkCreator';
-import { accumulateFrame, motionBlurActive, motionBlurSettings, motionBlurTimes, motionBlurTrailKeep, motionBlurWeights, resolveFrame, type MotionBlurSettings } from './motionBlur';
+import { prepareMotionBlurReference, renderMotionBlurGpu } from './motionBlurGl';
+import { accumulateFrame, motionBlurActive, motionBlurGpuWanted, motionBlurSettings, motionBlurTimes, motionBlurTrailKeep, motionBlurWeights, resolveFrame, type MotionBlurSettings } from './motionBlur';
 import { newCanvas, scratchCanvas, type ScratchCanvas } from './scratchCanvas';
 
 export interface RenderFrameOptions {
@@ -299,7 +300,10 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   // Motion blur (every style, off by default): one cheap check when off
   const mb = motionBlurSettings(opts.style);
   if (mb.enabled) {
-    if (opts.renderQuality === 'export') {
+    if (mb.version !== 'v1') {
+      // v2 (JFA) / v3 (CapCut-style): per-pixel velocity + a GPU gather, the same in preview and export
+      if ((opts.renderQuality === 'export' || (mb.preview && !opts.fastSample)) && motionBlurGpuWanted(mb, opts.currentTimeSec) && renderMotionBlurV23(opts, mb)) return;
+    } else if (opts.renderQuality === 'export') {
       if (motionBlurActive(mb, opts.fps) && renderMotionBlurred(opts, mb)) return;
     } else if (mb.preview && opts.isPlaying && !opts.fastSample) {
       renderComposedFrame(opts);
@@ -348,6 +352,55 @@ function renderMotionBlurred(opts: RenderFrameOptions, mb: MotionBlurSettings): 
   return true;
 }
 let mbAcc: Float32Array | null = null;
+
+/**
+ * Motion blur v2 / v3 (motionBlurGl.ts): the reference frame 1 / shutterFps s earlier is drawn first
+ * when no recent frame fits (so time only moves forward), then the frame itself, then the GPU blur is
+ * drawn over it. False only when nothing was drawn (the caller then draws the plain frame).
+ */
+function renderMotionBlurV23(opts: RenderFrameOptions, mb: MotionBlurSettings): boolean {
+  const cv = opts.ctx.canvas as HTMLCanvasElement | OffscreenCanvas | undefined;
+  const W = Math.max(1, Math.round(opts.width));
+  const H = Math.max(1, Math.round(opts.height));
+  if (!cv || cv.width !== W || cv.height !== H) return false;
+  const key = mbKey(opts);
+  const ok = prepareMotionBlurReference(opts.currentTimeSec, W, H, key, mb, (tRef) => {
+    const ref = scratchCanvas('motion-blur-ref', W, H);
+    if (!ref) return null;
+    const rctx = ref.ctx as CanvasRenderingContext2D;
+    rctx.setTransform(1, 0, 0, 1, 0, 0);
+    rctx.globalAlpha = 1;
+    rctx.globalCompositeOperation = 'source-over';
+    rctx.fillStyle = '#000';
+    rctx.fillRect(0, 0, W, H);
+    renderComposedFrame({ ...opts, ctx: rctx, width: W, height: H, currentTimeSec: tRef });
+    return ref.canvas;
+  });
+  if (!ok) return false; // no WebGL2: the plain frame
+  renderComposedFrame(opts);
+  const out = renderMotionBlurGpu({ frame: cv, w: W, h: H, t: opts.currentTimeSec, key, s: mb });
+  if (out) {
+    const c = opts.ctx;
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = 'copy';
+    c.drawImage(out as CanvasImageSource, 0, 0, W, H);
+    c.restore();
+  }
+  return true;
+}
+/** Cached frames are only compared within one composition: the same style, lyrics and media. */
+const mbKeys = new WeakMap<object, WeakMap<object, object>>();
+function mbKey(opts: RenderFrameOptions): object {
+  const a = opts.style as object;
+  const b = (Array.isArray(opts.lyrics) ? opts.lyrics : mbKeys) as object;
+  let m = mbKeys.get(a);
+  if (!m) mbKeys.set(a, (m = new WeakMap()));
+  let k = m.get(b);
+  if (!k) m.set(b, (k = {}));
+  return k;
+}
 /** Sub-frames drawn by the export motion blur (for tests / cost checks). */
 export const motionBlurStats = { subFrames: 0, frames: 0 };
 

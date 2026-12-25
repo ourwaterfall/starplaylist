@@ -3780,7 +3780,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
           <RaindropsSection style={style} onUpdateStyle={onUpdateStyle} />
 
           {/* Motion blur (every style): frame blending in the export, a light trail in the preview */}
-          <MotionBlurSection style={style} onUpdateStyle={onUpdateStyle} />
+          <MotionBlurSection style={style} onUpdateStyle={onUpdateStyle} durationSec={project.durationSec} />
 
           {/* Advanced: put the whole look back to the reference (keeps your own text, photos, clips, font) */}
           <PSection group="advanced" title="Reset look" order={90} testId="reset-look" keywords="reset effects defaults reference">

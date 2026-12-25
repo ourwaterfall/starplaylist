@@ -188,9 +188,16 @@ async function loadAllFonts(): Promise<string[]> {
   return out;
 }
 
+/** Motion blur v2 / v3 counters (reference frames drawn / reused, blurred frames, skipped). */
+async function mbStats() {
+  const { motionBlurGpuStats, isMotionBlurGpuAvailable } = await import('../utils/motionBlurGl');
+  motionBlurGpuStats.measure = true;
+  return { ...motionBlurGpuStats, gpu: isMotionBlurGpuAvailable() };
+}
+
 declare global {
   interface Window {
-    styleFrames: { render: typeof render; bench: typeof bench; rainCheck: typeof rainCheck; loadAllFonts: typeof loadAllFonts; fonts: () => string[] };
+    styleFrames: { render: typeof render; bench: typeof bench; rainCheck: typeof rainCheck; loadAllFonts: typeof loadAllFonts; fonts: () => string[]; mbStats: typeof mbStats };
   }
 }
 window.styleFrames = {
@@ -198,6 +205,7 @@ window.styleFrames = {
   bench,
   rainCheck,
   loadAllFonts,
+  mbStats,
   fonts: () => Array.from(document.fonts).map((f) => `${f.family} ${f.weight} ${f.style} ${f.status}`),
 };
 document.title = 'style-frames ready';
