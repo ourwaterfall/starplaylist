@@ -673,8 +673,6 @@ const OURPLAYLIST2: Record<string, EffectSetting[]> = {
     ]),
     pct('ourplaylist2.popSize', 'Burst size', 30, 250),
   ],
-  liquidDrops: [sl('ourplaylist2.dropsAmount', 'Drips per word', 1, 8), pct('ourplaylist2.dropsLength', 'Drip length', 30, 250)],
-  liquidV1: [pct('ourplaylist2.liq1Ghost', 'Ghost copy', 0, 200), sl('ourplaylist2.liq1MeltMs', 'Melt length', 250, 1500, 'ms', 10)],
   liquidV2: [sl('ourplaylist2.liq2Every', 'A drip every', 0.4, 3, 's', 0.01, 2), pct('ourplaylist2.liq2Length', 'Drip length', 30, 200)],
   star: [
     pct('ourplaylist2.symbolSize', 'Size', 30, 800),
