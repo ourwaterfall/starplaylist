@@ -1,5 +1,6 @@
 import { normalizeThemeId } from '../theme/accentThemes';
 import { lineLayoutText } from './wordFinisher';
+import { cleanLyricLinesBrackets } from './lyricClean';
 import { knownStyleId, packStyleSettingsForCloud, presetDefaults, resolveStyleId } from './styleSettings';
 import type {
   AspectRatio,
@@ -243,7 +244,7 @@ export function normalizeWordTimings(
   text: string,
   start: number,
   end: number,
-  rawWords?: Array<{ text?: string; start?: number; end?: number }>
+  rawWords?: Array<{ text?: string; start?: number; end?: number; backing?: boolean }>
 ): LyricWord[] {
   const safeStart = Number(Math.max(0, start).toFixed(3));
   const safeEnd = Number(Math.max(safeStart + 0.12, end).toFixed(3));
@@ -257,6 +258,7 @@ export function normalizeWordTimings(
       text: String(w?.text ?? '').trim(),
       start: Number(w?.start),
       end: Number(w?.end),
+      backing: w?.backing === true,
     }))
     .filter((w) => w.text.length > 0 && Number.isFinite(w.start) && Number.isFinite(w.end));
 
@@ -274,6 +276,7 @@ export function normalizeWordTimings(
       text: w.text,
       start: Number(clampedStart.toFixed(3)),
       end: Number(Math.max(clampedStart + 0.02, clampedEnd).toFixed(3)),
+      ...(w.backing ? { backing: true } : {}),
     };
   });
 
@@ -298,7 +301,7 @@ export interface RawLyricLineInput {
   end?: number | string;
   startSec?: number | string;
   endSec?: number | string;
-  words?: Array<{ text?: string; start?: number | string; end?: number | string; startSec?: number | string; endSec?: number | string }>;
+  words?: Array<{ text?: string; start?: number | string; end?: number | string; startSec?: number | string; endSec?: number | string; backing?: boolean }>;
 }
 
 export function normalizeLyricLines(
@@ -319,6 +322,7 @@ export function normalizeLyricLines(
             text: w?.text,
             start: parseFiniteTime(w?.start) ?? parseFiniteTime(w?.startSec) ?? NaN,
             end: parseFiniteTime(w?.end) ?? parseFiniteTime(w?.endSec) ?? NaN,
+            ...(w?.backing === true ? { backing: true } : {}),
           }))
         : undefined;
       return {
@@ -386,7 +390,8 @@ export function sanitizeLoadedLyricLines(rawLyrics: unknown, durationSecHint?: n
     ? durationSecHint
     : 0;
   const effectiveDuration = Math.max(hint, maxRawEnd, 1);
-  return normalizeLyricLines(entries, effectiveDuration);
+  // saved projects from before clean lyrics: no brackets / tags once loaded (lyricClean.ts)
+  return cleanLyricLinesBrackets(normalizeLyricLines(entries, effectiveDuration));
 }
 
 /** Effective track duration that never truncates valid lyric lines. */
@@ -1298,8 +1303,10 @@ export function stretchAllLines(lines: LyricLine[], factor: number, durationSec:
 }
 
 // Exporters
+// Exports never carry a bracket or tag in the lyric text (lyricClean.ts); the LRC time / header
+// tags ([00:12.34], [ti:...]) are the format itself.
 export function exportToSRT(lines: LyricLine[], offsetMs = 0): string {
-  return lines
+  return cleanLyricLinesBrackets(lines)
     .map((line, i) => {
       const start = Math.max(0, line.start + offsetMs / 1000);
       const end = Math.max(start + 0.2, line.end + offsetMs / 1000);
@@ -1309,7 +1316,7 @@ export function exportToSRT(lines: LyricLine[], offsetMs = 0): string {
 }
 
 export function exportToVTT(lines: LyricLine[], offsetMs = 0): string {
-  const cues = lines
+  const cues = cleanLyricLinesBrackets(lines)
     .map((line) => {
       const start = Math.max(0, line.start + offsetMs / 1000);
       const end = Math.max(start + 0.2, line.end + offsetMs / 1000);
@@ -1328,7 +1335,7 @@ export function exportToLRC(project: Pick<LyricProject, 'title' | 'artist' | 'al
     '',
   ].filter((v, idx) => idx === 3 || idx === 4 || Boolean(v));
 
-  const body = project.lyrics.map((line) => `[${formatLrcTime(line.start)}]${line.text.trim()}`);
+  const body = cleanLyricLinesBrackets(project.lyrics).map((line) => `[${formatLrcTime(line.start)}]${line.text.trim()}`);
   return [...header, ...body].join('\n');
 }
 
@@ -1341,7 +1348,7 @@ export function exportToEnhancedLRC(project: Pick<LyricProject, 'title' | 'artis
     '',
   ].filter((v, idx) => idx === 3 || idx === 4 || Boolean(v));
 
-  const body = project.lyrics.map((line) => {
+  const body = cleanLyricLinesBrackets(project.lyrics).map((line) => {
     const words = line.words?.length ? line.words : distributeWordsProportionally(line.text, line.start, line.end);
     const tagged = words.map((w) => `<${formatLrcTime(w.start)}>${w.text}`).join(' ');
     return `[${formatLrcTime(line.start)}]${tagged}`;
@@ -1352,10 +1359,10 @@ export function exportToEnhancedLRC(project: Pick<LyricProject, 'title' | 'artis
 export function exportToTXT(project: Pick<LyricProject, 'title' | 'artist' | 'lyrics'>): string {
   const lines: string[] = [project.title, project.artist ? `by ${project.artist}` : '', ''];
   let prevSection = '';
-  for (const line of project.lyrics) {
+  for (const line of cleanLyricLinesBrackets(project.lyrics)) {
+    // a new section starts after a blank line (no "[Chorus]" header: lyrics only, no brackets)
     if (line.section && line.section !== prevSection) {
       if (prevSection) lines.push('');
-      lines.push(`[${line.section}]`);
       prevSection = line.section;
     }
     lines.push(line.text.trim());
@@ -1502,6 +1509,7 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
             text: String(w?.text || '').slice(0, 64),
             start: Number(clamp(ws, 0, 7200).toFixed(3)),
             end: Number(clamp(Math.max(ws + 0.02, we), 0, 7200).toFixed(3)),
+            ...(w?.backing === true ? { backing: true } : {}),
           };
         })
         .filter((w) => w.text.length > 0);
@@ -1704,6 +1712,7 @@ export function sanitizePublicSongForCloud(
             text: String(w?.text || '').slice(0, 64),
             start: Number(clamp(ws, 0, 7200).toFixed(3)),
             end: Number(clamp(Math.max(ws + 0.02, we), 0, 7200).toFixed(3)),
+            ...(w?.backing === true ? { backing: true } : {}),
           };
         })
         .filter((w) => w.text.length > 0);
@@ -1785,7 +1794,7 @@ export function createProjectFromPublicSong(
     hasLocalAudio: false,
     aspectRatio: userOwnStyle.aspectRatio || preferences.defaultAspectRatio || '16:9',
     timingOffsetMs: Number.isFinite(preferences.defaultTimingOffsetMs) ? preferences.defaultTimingOffsetMs : 0,
-    lyrics: structuredClone(song.lyrics || []),
+    lyrics: cleanLyricLinesBrackets(structuredClone(song.lyrics || [])),
     waveformPeaks: [...(song.waveformPeaks || [])],
     style: userOwnStyle,
     styleSettings: {},

@@ -16,7 +16,8 @@
  * that contains the time, so an overlap would hide the next line's start).
  */
 import type { LyricLine, LyricWord } from '../types/studio';
-import { stripLineTags, tagWordIndexes } from './lyricTags';
+import { tagWordIndexes } from './lyricTags';
+import { cleanLyricLineBrackets } from './lyricClean';
 
 export interface DisplayHoldSettings {
   /** Longest a line stays after its sung end when the next line is further away (s). 0 = no hold. */
@@ -159,7 +160,8 @@ export function holdLyricsForDisplay(input: LyricLine[], durationSec: number, se
   const s = settings;
   const ordered = orderLyricsForDisplay(input, s.minWordSec);
   // non-lyric tags ("[music]", "(applause)", "♪") are never shown (lyricTags.ts): dropped here, and
-  // where one starts the line before stops holding (its time is a gap, not more of that line)
+  // where one starts the line before stops holding (its time is a gap, not more of that line).
+  // No bracket ever reaches the screen either: sung "(oh-oh)" shows as "oh-oh" (lyricClean.ts).
   const barriers: number[] = [];
   let tagged = false;
   const lines: LyricLine[] = [];
@@ -168,7 +170,7 @@ export function holdLyricsForDisplay(input: LyricLine[], durationSec: number, se
       lines.push(l);
       continue;
     }
-    const st = stripLineTags(l);
+    const st = cleanLyricLineBrackets(l);
     if (st === l) {
       lines.push(l);
       continue;
@@ -178,7 +180,8 @@ export function holdLyricsForDisplay(input: LyricLine[], durationSec: number, se
     if (ws.length) {
       const tags = tagWordIndexes(ws);
       ws.forEach((w, i) => tags.has(i) && Number.isFinite(w?.start) && barriers.push(w.start));
-    } else barriers.push(l.start);
+      if (!st && !tags.size && Number.isFinite(l.start)) barriers.push(l.start);
+    } else if (!st) barriers.push(l.start);
     if (st) lines.push(st);
   }
   barriers.sort((a, b) => a - b);
