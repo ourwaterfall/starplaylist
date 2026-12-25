@@ -84,6 +84,10 @@ import { transcriptToParsed, type ModelTranscript } from './src/utils/transcript
 import { sungPartOfLyrics } from './src/utils/sungSection.ts';
 import { cleanLyricsText, cleanTimedLines, isPlaceholderLyrics } from './src/utils/lyricQuality.ts';
 import { geminiWordPasses } from './src/server/wordPasses.ts';
+import { createLyricsReviewRouter } from './src/server/lyricsReviewRoute.ts';
+import type { ReviewDeps } from './src/server/lyricsReview.ts';
+import { buildCheckPrompt, buildListenPrompt, CHECK_SCHEMA, CHECK_SYSTEM, checkPieces, LISTEN_SCHEMA, LISTEN_SYSTEM, parseCheckAnswer, parseListenAnswer } from './src/server/lyricsReviewPrompts.ts';
+import { lrcToPlainText } from './src/utils/lyricsAgent.ts';
 import {
   cleanShazamSamples,
   createSongProviderRoutes,
@@ -3702,6 +3706,89 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
     res.status(status).json({ error: message });
   }
 });
+
+/**
+ * Lyrics Review agent (Dec 2026, the user: "an AI that reviews the whole entire edit then
+ * automatically decides what to add ... add every missing word ... make sure I can see it work").
+ * Streams every step as SSE; see src/server/lyricsReview.ts. Free: Gemini through the server's
+ * GEMINI_API_KEY with the usual model fallback chain, official lyrics from LRCLIB / Genius (no key).
+ */
+app.use(
+  createLyricsReviewRouter({
+    upload,
+    makeDeps: (info, signal): ReviewDeps => {
+      const bytes = new Uint8Array(info.audio.buffer, info.audio.byteOffset, info.audio.byteLength);
+      const wav = /wav/i.test(info.mimeType) ? parseWavHeader(bytes) : null;
+      const mime = wav ? 'audio/wav' : normalizeMimeType(info.mimeType, 'clip');
+      const askJson = async (label: string, audio: Buffer, audioMime: string, system: string, prompt: string, schema: object): Promise<unknown> => {
+        if (signal.aborted) throw new Error('aborted');
+        const interaction = await runTimedOrThrow(
+          retryWithFallback(HELIUM_MODELS, label, (model) =>
+            withSamplingFallback('high', (generation_config) =>
+              ai.interactions.create({
+                model,
+                system_instruction: system,
+                input: [
+                  { type: 'audio', data: audio.toString('base64'), mime_type: audioMime },
+                  { type: 'text', text: prompt },
+                ],
+                generation_config: generationConfigFor(model, generation_config),
+                response_format: { type: 'text', mime_type: 'application/json', schema },
+                store: false,
+              })
+            )
+          ),
+          75_000,
+          label
+        );
+        const text = interaction.output_text;
+        if (!text) throw new Error(`${label}: the AI sent back nothing`);
+        return parseModelJson(text);
+      };
+      const hasKey = Boolean(process.env.GEMINI_API_KEY);
+      return {
+        reference: async () => {
+          if (info.officialLyrics.trim()) return { text: info.officialLyrics, source: 'official lyrics' };
+          const hit = info.lrclibId ? await runTimed(fetchLrclibById(info.lrclibId), 4500, null) : null;
+          const lr = hit || (info.title ? await runTimed(fetchLrclib(info.title, info.artist), 4500, null) : null);
+          // synced lyrics write every repeat out; plain sheets often only mark them
+          if (lr?.syncedLyrics && lrcToPlainText(lr.syncedLyrics).trim()) return { text: lrcToPlainText(lr.syncedLyrics), source: 'LRCLIB synced' };
+          if (lr?.plainLyrics?.trim()) return { text: lr.plainLyrics, source: 'LRCLIB' };
+          if (info.title) {
+            const token = await apiKeyStore.resolve('genius', null).catch(() => undefined);
+            const cands = await runTimed(geniusCandidates(fetch, { title: info.title, artist: info.artist }, token || undefined), 9000, []);
+            const url = cands.find((c) => c.url)?.url;
+            const g = url ? await runTimed(geniusLyrics(fetch, url, geminiReadLyricsPage), 15_000, null) : null;
+            if (g?.withHeaders?.trim()) return { text: g.withHeaders, source: 'Genius' };
+          }
+          return null;
+        },
+        listen: hasKey
+          ? async (req) => {
+              const sliced = wav ? Buffer.from(sliceWav(bytes, req.start, req.end)) : null;
+              const prompt = buildListenPrompt({ start: req.start, end: req.end, wholeFile: !sliced, totalSec: info.durationSec, context: req.context, expected: req.expected });
+              const parsed = await askJson('Lyrics review listen', sliced || info.audio, sliced ? 'audio/wav' : mime, LISTEN_SYSTEM, prompt, LISTEN_SCHEMA);
+              return parseListenAnswer(parsed, { start: req.start, end: req.end, wholeFile: !sliced });
+            }
+          : undefined,
+        finalCheck: hasKey
+          ? async (lines) => {
+              const pieces = wav ? checkPieces(info.durationSec) : [{ start: 0, end: info.durationSec }];
+              const issues = [];
+              for (const piece of pieces) {
+                if (signal.aborted) break;
+                const whole = piece.start <= 0.01 && piece.end >= info.durationSec - 0.01;
+                const audio = whole || !wav ? info.audio : Buffer.from(sliceWav(bytes, piece.start, piece.end));
+                const parsed = await askJson('Lyrics review final check', audio, whole || !wav ? mime : 'audio/wav', CHECK_SYSTEM, buildCheckPrompt({ lines, start: piece.start, end: piece.end, totalSec: info.durationSec }), CHECK_SCHEMA);
+                issues.push(...parseCheckAnswer(parsed, piece.start, piece.end - piece.start));
+              }
+              return issues;
+            }
+          : undefined,
+      };
+    },
+  })
+);
 
 app.post('/api/ai-resync', upload.single('audio'), async (req, res) => {
   try {

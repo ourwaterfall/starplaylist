@@ -18,6 +18,7 @@ import { findSungSection, lyricLines } from './instantSync.ts';
 import { isNonLyricTag, tagWordIndexes } from './lyricTags.ts';
 import { alignTokenSequences } from './lyricReconcile.ts';
 import { dropHallucinatedWords, isHallucinationText } from './whisperHallucination.ts';
+import { expandRepeatMarks } from './lyricRepeats.ts';
 
 /** Fewer real words than this is never a song's lyrics. */
 export const MIN_REAL_WORDS = 4;
@@ -149,7 +150,9 @@ export function assessTimedLyrics(lines: ReadonlyArray<TimedLike> | null | undef
 
 /** Official lyrics as clean lines (tags, headers and time stamps removed); [] when not real lyrics. */
 export function officialLines(text: string | null | undefined): string[] {
-  const clean = cleanLyricsText(text);
+  // "(x2)" / "[Chorus x2]" / an empty "[Chorus]" are written out first: the cleaner drops the marks,
+  // and a repeat the sheet only marked used to vanish from the reference (and from the result)
+  const clean = cleanLyricsText(expandRepeatMarks(text));
   if (!assessLyricsText(clean).ok) return [];
   return lyricLines(clean);
 }
@@ -194,6 +197,8 @@ export interface EnforceResult {
   matched: number;
   /** Official words that replaced a different heard word. */
   respelled: number;
+  /** Heard words kept that the sheet does not have (a repeat it wrote once, an echoed word). */
+  added?: number;
 }
 
 /**
@@ -203,8 +208,9 @@ export interface EnforceResult {
  * nobody timed are spread between their timed neighbours. Lines follow the official line breaks.
  * Null when too few words match to trust the mapping (under 35 %).
  */
-export function enforceOfficialWords(timed: ReadonlyArray<TimedLike>, official: ReadonlyArray<string>, durationSec: number): EnforceResult | null {
+export function enforceOfficialWords(timed: ReadonlyArray<TimedLike>, officialIn: ReadonlyArray<string>, durationSec: number): EnforceResult | null {
   const dur = Math.max(0.5, Number(durationSec) || 0);
+  const official = sungOrderOfficial(timed, officialIn);
   const heard: WordLike[] = cleanTimedLines(timed)
     .flatMap((l) => (Array.isArray(l.words) && l.words.length ? l.words : []))
     .map((w) => ({ text: String(w.text || ''), start: Number(w.start), end: Number(w.end) }))
@@ -250,6 +256,7 @@ export function enforceOfficialWords(timed: ReadonlyArray<TimedLike>, official: 
   const timedIdx = starts.map((s, i) => (s === null ? -1 : i)).filter((i) => i >= 0);
   const matched = timedIdx.length / refTok.length;
   if (matched < 0.35) return null;
+  const heardExtras = keptHeardExtras(heard, ops, refTok, starts, ends);
   // words nobody timed: spread between their timed neighbours (edges: ~0.3 s a word, inside the audio)
   const WORD = 0.3;
   for (let i = 0; i < refTok.length; ) {
@@ -301,7 +308,137 @@ export function enforceOfficialWords(timed: ReadonlyArray<TimedLike>, official: 
     for (let k = 0; k < words.length - 1; k++) if (words[k].end > words[k + 1].start) words[k].end = Math.max(words[k].start + 0.02, words[k + 1].start);
     lines.push({ text: String(text).trim(), start: words[0].start, end: words[words.length - 1].end, words });
   });
-  return { lines, matched: Number(matched.toFixed(3)), respelled };
+  // heard words the sheet does not have (a repeat it only wrote once, an echoed word): kept on
+  // their own heard times - a short echo joins the line it follows, a run becomes its own line
+  let added = 0;
+  for (const run of heardExtras) {
+    const words = run.words.map((w) => ({ text: w.text, start: round3(w.start), end: round3(Math.max(w.start + 0.04, w.end)) }));
+    added += words.length;
+    const prev = run.prevRef >= 0 ? lines.find((l) => l.words.some((w) => Math.abs(w.start - round3(starts[run.prevRef] as number)) < 0.0015 && w.text === refTok[run.prevRef].text)) : undefined;
+    if (prev && words.length <= 2 && words[0].start - prev.words[prev.words.length - 1].end < 0.6) {
+      prev.words = [...prev.words, ...words].sort((a, b) => a.start - b.start);
+      prev.text = prev.words.map((w) => w.text).join(' ');
+      prev.start = prev.words[0].start;
+      prev.end = Math.max(...prev.words.map((w) => w.end));
+      continue;
+    }
+    lines.push({ text: words.map((w) => w.text).join(' '), start: words[0].start, end: words[words.length - 1].end, words });
+  }
+  if (added) lines.sort((a, b) => a.start - b.start);
+  return { lines, matched: Number(matched.toFixed(3)), respelled, ...(added ? { added } : {}) };
+}
+
+/**
+ * The official lines in the order they were heard, repeats included, when the heard lines sing some
+ * official line(s) more often than the sheet writes them (a chorus written once, sung twice) and every
+ * official line is still in it. Otherwise the official lines as given.
+ */
+function sungOrderOfficial(timed: ReadonlyArray<TimedLike>, official: ReadonlyArray<string>): ReadonlyArray<string> {
+  if (official.length < 2) return official;
+  const heardText = cleanTimedLines(timed)
+    .map((l) => String(l.text || ''))
+    .filter(Boolean)
+    .join('\n');
+  const offWords = official.reduce((n, l) => n + wordsOf(l).length, 0);
+  if (wordsOf(heardText).length < offWords * 1.15) return official;
+  const sec = findSungSection(official.join('\n'), heardText, { minMatched: 0.6 });
+  if (!sec || sec.lines.length <= official.length) return official;
+  const count = new Map<string, number>();
+  for (const l of sec.lines) count.set(l, (count.get(l) || 0) + 1);
+  for (const l of official) {
+    const n = count.get(l) || 0;
+    if (n <= 0) return official;
+    count.set(l, n - 1);
+  }
+  return sec.lines;
+}
+
+/**
+ * Heard words the official sheet does not have, worth keeping (root cause of "missing words", Dec
+ * 2026): sheets write a repeated line / chorus once ("(x2)", "[Chorus]") or an echoed word once
+ * ("so far, far away" -> "so far away"). The aligner maps the official words onto ONE hearing and the
+ * other hearing used to be thrown away. A run of unmatched heard words is kept only when it is
+ * really sung on its own: it lies in a hole between two consecutive official words that both got a
+ * heard time (so it cannot be official words that were misheard), it does not overlap them, and it is
+ * either 2+ words, or one word that echoes the word sung right before / after it. A run of 3+ words
+ * that matches an official line is written in the official spelling.
+ */
+function keptHeardExtras(
+  heard: ReadonlyArray<WordLike>,
+  ops: ReadonlyArray<{ a: number; r: number }>,
+  refTok: ReadonlyArray<{ text: string; line: number }>,
+  starts: ReadonlyArray<number | null>,
+  ends: ReadonlyArray<number | null>
+): Array<{ words: WordLike[]; prevRef: number }> {
+  const unmatched = new Set<number>();
+  const used = new Set<number>();
+  for (const op of ops) {
+    if (op.a < 0) continue;
+    if (op.r < 0) unmatched.add(op.a);
+    else used.add(op.a);
+  }
+  for (const a of used) unmatched.delete(a);
+  if (!unmatched.size) return [];
+  const runs: number[][] = [];
+  for (let a = 0; a < heard.length; a++) {
+    if (!unmatched.has(a)) continue;
+    const r = runs[runs.length - 1];
+    if (r && r[r.length - 1] === a - 1 && heard[a].start - heard[a - 1].end < 1.2) r.push(a);
+    else runs.push([a]);
+  }
+  const timed = refTok.map((_, i) => starts[i] !== null);
+  const out: Array<{ words: WordLike[]; prevRef: number }> = [];
+  for (const run of runs) {
+    const ws = run.map((a) => heard[a]);
+    const s = ws[0].start;
+    const e = ws[ws.length - 1].end;
+    const per = (e - s) / ws.length;
+    if (!(per >= 0.06 && per <= 3)) continue;
+    // the timed official words around the run (by time)
+    let prev = -1;
+    let next = refTok.length;
+    for (let i = 0; i < refTok.length; i++) {
+      if (!timed[i]) continue;
+      if ((ends[i] as number) <= s + 0.15) prev = i;
+      else if ((starts[i] as number) >= e - 0.15) {
+        next = i;
+        break;
+      } else {
+        prev = -2; // overlaps a timed official word
+        break;
+      }
+    }
+    if (prev === -2) continue;
+    // nothing official between them: no official word could stand for these heard words
+    let between = false;
+    for (let i = prev + 1; i < next; i++) if (!timed[i]) between = true;
+    if (between) continue;
+    if (ws.length === 1) {
+      const a = run[0];
+      const n = normWord(ws[0].text);
+      const echo = (k: number) => k >= 0 && k < heard.length && normWord(heard[k].text) === n && Math.abs(heard[k].start - ws[0].start) < 2.5;
+      if (!n || !(echo(a - 1) || echo(a + 1))) continue;
+    }
+    out.push({ words: respellRun(ws, refTok), prevRef: prev });
+  }
+  return out;
+}
+
+/** A heard run of 3+ words that matches an official line well takes that line's spelling. */
+function respellRun(ws: WordLike[], refTok: ReadonlyArray<{ text: string; line: number }>): WordLike[] {
+  if (ws.length < 3) return ws.map((w) => ({ ...w }));
+  const byLine = new Map<number, string[]>();
+  for (const t of refTok) byLine.set(t.line, [...(byLine.get(t.line) || []), t.text]);
+  let best: { ops: Array<{ a: number; r: number; sim?: number }>; toks: string[]; score: number } | null = null;
+  for (const toks of byLine.values()) {
+    const { ops, matched } = alignTokenSequences(ws.map((w) => w.text), toks, undefined, { fuzzy: true });
+    const score = matched / Math.max(ws.length, toks.length);
+    if (!best || score > best.score) best = { ops, toks, score };
+  }
+  const out = ws.map((w) => ({ ...w }));
+  if (!best || best.score < 0.6) return out;
+  for (const op of best.ops) if (op.a >= 0 && op.r >= 0 && (op.sim ?? 1) > 0 && !('part' in op && op.part)) out[op.a].text = best.toks[op.r];
+  return out;
 }
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;

@@ -63,6 +63,10 @@ if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).g
   void import('./harness/BatchHarness').then(({ BatchHarness }) => root.render(<BatchHarness />));
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'export') {
   void import('./harness/ExportHarness');
+} else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'lyrics-review') {
+  applyThemeVars(document.documentElement, new URLSearchParams(location.search).get('theme') || 'amber');
+  document.documentElement.classList.add('dark');
+  void import('./harness/LyricsReviewHarness').then(({ LyricsReviewHarness }) => root.render(<LyricsReviewHarness />));
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'preview') {
   void import('./harness/PreviewHarness').then(({ PreviewHarness }) => root.render(<PreviewHarness />));
 } else {
