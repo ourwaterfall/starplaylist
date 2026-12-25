@@ -33,7 +33,6 @@ import { ilhamFxSettings } from './ilhamFx';
 import { normalizeDeepGlow } from './deepGlow';
 import { wordFinisherSettings } from './wordFinisher';
 import { raindropSettings } from './raindrops';
-import { ilhamV4Settings } from './ilhamV4Style';
 import { ilhamV5Settings } from './ilhamV5Style';
 import { tiktokWmSettings } from './tiktokWatermark';
 
@@ -53,7 +52,6 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   rincvzV1: (s) => rincvzV1Settings(s) as unknown as Obj,
   sirErokV1: (s) => sirErokV1Settings(s) as unknown as Obj,
   rainLyricsV1: (s) => rainLyricsV1Settings(s) as unknown as Obj,
-  ilhamV4: (s) => ilhamV4Settings(s) as unknown as Obj,
   ilhamV5: (s) => ilhamV5Settings(s) as unknown as Obj,
   ourplaylist2: (s) => ourplaylist2Settings(s) as unknown as Obj,
   ourplaylist: (s) => ourplaylistSettings(s) as unknown as Obj,
@@ -305,14 +303,6 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('videoMono', 'Black & white video', 'Night video in black and white.', 'thunder2.videoMono'),
     toggle('watermark', 'Watermark', 'Shows your handle by the words.', 'thunder2.wmShow'),
     toggle('wmOnDark', 'Watermark on flips', 'Also show the handle on the black flips.', 'thunder2.wmOnDark'),
-  ],
-  'ilham-v4': [
-    toggle('wave', 'Wave Warp', 'Text and flower bend in a smooth travelling wave.', 'ilhamV4.wave.enabled'),
-    toggle('fractal', 'Fractal Warp', 'A liquid wobble on the text & flower (or the whole video).', 'ilhamV4.fractal.enabled'),
-    toggle('osc', 'Oscillate', 'The lyrics bob once per beat and drift sideways.', 'ilhamV4.oscillate.enabled'),
-    toggle('flower', 'Flower', 'The purple flower breathing and waving beside the lyrics.', 'ilhamV4.flower'),
-    amount('glow', 'Lyric glow', 'White glow on the first row, purple on the gradient row.', 'ilhamV4.glow', 72),
-    amount('bokeh', 'Light specks', 'Faint bokeh specks drifting over the background.', 'ilhamV4.bokeh', 40),
   ],
   'ilham-v5': [
     toggle('type', 'Smooth type-in', 'Each new word or syllable smears in sideways for a frame.', 'ilhamV5.typeOn'),

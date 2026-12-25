@@ -19,7 +19,6 @@ import {
 } from './tiktokWatermark';
 
 const STYLES: LyricAnimationStyle[] = [
-  'ilham-v4',
   'editorial',
   'kinetic-flip',
   'primo-v1',

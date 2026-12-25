@@ -1,6 +1,6 @@
 import { normalizeThemeId } from '../theme/accentThemes';
 import { lineLayoutText } from './wordFinisher';
-import { knownStyleId, packStyleSettingsForCloud, presetDefaults } from './styleSettings';
+import { knownStyleId, packStyleSettingsForCloud, presetDefaults, resolveStyleId } from './styleSettings';
 import type {
   AspectRatio,
   LyricAnimationStyle,
@@ -1404,7 +1404,6 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     'rincvzV1',
     'sirErokV1',
     'rainLyricsV1',
-    'ilhamV4',
     'ilhamV5',
     'thunder1',
     'rain',
@@ -1615,7 +1614,7 @@ export function capStyleKeysForCloud(safe: Record<string, unknown>, max = CLOUD_
   }
   if (Object.keys(safe).length > max) {
     const keys = Object.keys(safe);
-    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'riri3', 'thunder1', 'vibeyV1', 'rincvzV1', 'sirErokV1', 'rainLyricsV1', 'ilhamV4', 'ilhamV5', 'deepGlow', 'finisher', 'ilhamFx', 'textWidthPct', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity']);
+    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'riri3', 'thunder1', 'vibeyV1', 'rincvzV1', 'sirErokV1', 'rainLyricsV1', 'ilhamV5', 'deepGlow', 'finisher', 'ilhamFx', 'textWidthPct', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity']);
     const droppable = keys.filter((k) => !keep.has(k));
     let excess = keys.length - max;
     for (let i = droppable.length - 1; i >= 0 && excess > 0; i--) {
@@ -1757,13 +1756,12 @@ export function createProjectFromPublicSong(
   preferences: Pick<UserPreferences, 'defaultStyle' | 'defaultAspectRatio' | 'defaultTimingOffsetMs'>
 ): LyricProject {
   const now = Date.now();
-  const preferredStyleId: LyricAnimationStyle = knownStyleId(preferences.defaultStyle?.animationStyle)
-    ? preferences.defaultStyle.animationStyle
-    : 'kinetic-flip';
+  const preferredStyleId: LyricAnimationStyle = resolveStyleId(preferences.defaultStyle?.animationStyle) ?? 'kinetic-flip';
   const freshBase = presetDefaults(preferredStyleId);
   const userOwnStyle = cleanStyleForCloudMap({
     ...freshBase,
-    ...(preferences.defaultStyle || {}),
+    // a retired default style (ilham v4) starts on its successor's own look
+    ...(knownStyleId(preferences.defaultStyle?.animationStyle) ? preferences.defaultStyle || {} : {}),
     animationStyle: preferredStyleId,
     backgroundPhotoIds: [],
   });

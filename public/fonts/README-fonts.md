@@ -156,9 +156,9 @@ replace a font a video style asks for.
 - League Gothic (88 % width) for stacks and single words, Onest 700 for typed lines and Liberation
   Sans Bold (slanted) for italic lines, all already bundled.
 
-## Mickten (ilham v4)
+## Mickten (ilham v2 font option)
 
 - File: `Mickten.woff2`, the owner's own copy of Mickten (Sronstudio, (c) 2024, all rights
   reserved), re-wrapped from the supplied OTF as WOFF2 (no glyph changes). Added at the owner's
-  request for the ilham v4 flower edit (and picked up by ilham v2's Mickten option). Commercial font:
+  request for the (since removed) ilham v4 flower edit; ilham v2's Mickten option uses it. Commercial font:
   keep it only if your licence covers web embedding.

@@ -171,19 +171,6 @@ export const RINCVZ1_LYRICS: LyricLine[] = [
   wordsAt('Waiting for you to call', [[21.91, 22.71], [22.71, 22.91], [22.91, 23.31], [23.31, 23.75], [23.75, 24.3]], 24.7),
 ];
 
-// ilham v4: reference clip 1000033503, word starts read off its frames (15 fps)
-export const ILHAM4_LYRICS: LyricLine[] = [
-  timed("Can't communicate", [0.73, 1.13], 2.3),
-  timed('all these tho- thoughts', [2.53, 2.73, 2.93, 3.2], 3.4),
-  timed("i can't escape", [3.67, 3.93, 4.27], 5.45),
-  timed("No, i'm not okay", [5.73, 6.07, 6.4, 6.73], 7.3),
-  timed("I can't change this face", [7.6, 7.93, 8.27, 8.67, 9.0], 9.8),
-  timed("This ain't what i want", [10.13, 10.4, 10.73, 11.0, 11.33], 11.8),
-  timed('this is everything i need', [12.07, 12.47, 12.93, 13.33, 13.8], 15.0),
-  timed("No, i don't belong", [15.27, 15.6, 15.93, 16.27], 16.8),
-  timed("Can't contain my jealousy", [17.07, 17.53, 18.07, 18.53], 19.4),
-];
-
 // vibey v1, 3rd reference (1000033510, 960x720): the random-words part ("never planned that one
 // day,", word starts read from its background cuts) and the camera-focus check line ("we'd keep all
 // our promises", word starts read from the frames)
@@ -212,11 +199,18 @@ export const ILHAM5_LYRICS: LyricLine[] = [
   startsAt("but i'm smiling for you", [14.867, 15.1, 15.4, 15.8, 16.033], 16.4, 16.42),
 ];
 
+// ilham v5 row checks (Most rows 1-5): a short line, a medium one, a long one (word starts 0.3 s apart)
+export const ILHAM5_LONG_LYRICS: LyricLine[] = [
+  startsAt('i hate', [0.1, 0.4], 0.8, 0.9),
+  startsAt('my love is dying inside of me tonight', [1, 1.3, 1.6, 1.9, 2.2, 2.5, 2.8, 3.1], 3.5, 3.6),
+  startsAt('and every night i keep on thinking about the way you look at me', [3.6, 3.9, 4.2, 4.5, 4.8, 5.1, 5.4, 5.7, 6.0, 6.3, 6.6, 6.9, 7.2, 7.5], 8.2, 9),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'ilham5long') return ILHAM5_LONG_LYRICS;
   if (name === 'ilham5') return ILHAM5_LYRICS;
   if (name === 'sirerok') return SIR_EROK_LYRICS;
   if (name === 'vibey3') return VIBEY3_LYRICS;
-  if (name === 'ilham4') return ILHAM4_LYRICS;
   if (name === 'rincvz1') return RINCVZ1_LYRICS;
   if (name === 'op2creep') return OP2_CREEP_LYRICS;
   if (name === 'vibey1') return VIBEY1_LYRICS;

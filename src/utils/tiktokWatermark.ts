@@ -1,6 +1,6 @@
 /**
  * TikTok watermark, shared by every style that has it (primo v1 / v2 / v1 CD, kenn v1, rincvz v1,
- * natlusmd v1, evxlyrics v1, thunderclouds v1 / v2, ourplaylist v2, riri v1 / v2 / v3, ilham v4), so it looks
+ * natlusmd v1, evxlyrics v1, thunderclouds v1 / v2, ourplaylist v2, riri v1 / v2 / v3), so it looks
  * exactly the same on all of them:
  *
  *   a small glass circle (thin semi-transparent white ring, brighter top-left arc, faint inner
@@ -138,12 +138,11 @@ export const TIKTOK_WM_STYLES: readonly LyricAnimationStyle[] = [
   'riri-v1',
   'riri-v2',
   'riri-v3',
-  'ilham-v4',
   'rain-lyrics-v1', // when its Watermark style is v3
 ];
 
 /** Styles with the TikTok stamp AND a Fractal warp: their stamp can bend with it ("Warp the watermark too"). */
-export const TIKTOK_WM_WARP_STYLES: readonly LyricAnimationStyle[] = ['editorial', 'kinetic-flip', 'kenn-v1', 'ourplaylist-v2', 'ilham-v4', 'rain-lyrics-v1'];
+export const TIKTOK_WM_WARP_STYLES: readonly LyricAnimationStyle[] = ['editorial', 'kinetic-flip', 'kenn-v1', 'ourplaylist-v2', 'rain-lyrics-v1'];
 
 export function tiktokWmCanWarp(id: LyricAnimationStyle | string | undefined): boolean {
   return TIKTOK_WM_WARP_STYLES.includes(id as LyricAnimationStyle);

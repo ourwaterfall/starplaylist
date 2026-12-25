@@ -7,6 +7,7 @@ import React from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
 import {
+  ILHAM_V5_AUTO_MIN_GAP,
   ILHAM_V5_COMBOS,
   ILHAM_V5_FONTS,
   ILHAM_V5_SPEC,
@@ -17,6 +18,7 @@ import {
   type IlhamV5Mark,
   type IlhamV5NumKey,
   type IlhamV5PopMode,
+  type IlhamV5Reveal,
   type IlhamV5Settings,
   type IlhamV5SmearDir,
   type IlhamV5WarpTarget,
@@ -85,7 +87,24 @@ export const IlhamV5Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
       </PSection>
 
       {/* ---------------- type-in ---------------- */}
-      <PSection group="motion" title="Type-in" order={5} testId="ilhamv5-type" keywords="smear smooth type in blur syllable dash">
+      <PSection group="motion" title="Type-in" order={5} testId="ilhamv5-type" keywords="smear smooth type in blur syllable dash reveal auto every word by line">
+        <PSeg<IlhamV5Reveal>
+          label="Lyrics appear"
+          value={s.reveal}
+          options={[
+            ['auto', 'Auto'],
+            ['word', 'Every word'],
+            ['line', 'By line'],
+          ]}
+          onChange={(v) => set({ reveal: v })}
+        />
+        <p className={panelHint} data-testid="ilhamv5-reveal-hint">
+          {s.reveal === 'word'
+            ? 'Every word (and syllable) types in on its own beat.'
+            : s.reveal === 'line'
+              ? 'The whole line appears at once, with the same smear and small / big pop.'
+              : `Auto picks per line: word by word when the line has its own word timings and its words are at least ${ILHAM_V5_AUTO_MIN_GAP.toFixed(2)} s apart (on average, the middle gap); otherwise the whole line appears at once (only the line was timed, or it is sung too fast to read word by word).`}
+        </p>
         {tg(
           'typeOn',
           'Smooth type-in (smear)',
@@ -160,13 +179,14 @@ export const IlhamV5Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
         {tg(
           'stretchOn',
           'First word of a line lands stretched',
-          <Grid>
-            {sl('stretchAmount', 'Stretch height', '%')}
-            {sl('stretchWidth', 'Width while stretched', '%')}
-            {sl('stretchHold', 'Hold at full', ' s', 2)}
-            {sl('stretchSec', 'Back to normal by', ' s', 2)}
-            {sl('stretchBlur', 'Streaks', '%')}
-          </Grid>
+          <>
+            <Grid>
+              {sl('stretchX', 'Intensity X (width)', '×', 2)}
+              {sl('stretchY', 'Intensity Y (height)', '×', 2)}
+              {sl('stretchSmooth', 'Smoothness', '%')}
+            </Grid>
+            <p className={panelHint}>Intensity is how wide (X) and how tall (Y) the first word lands: 1× = no change, the reference is 1× wide and 3.4× tall. Smoothness is how slowly and softly it settles back: low snaps back (the reference is 25 %), high eases back over about half a second.</p>
+          </>
         )}
       </PSection>
 
@@ -217,12 +237,12 @@ export const IlhamV5Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
           {sl('letterSpacing', 'Letter spacing', '%')}
           {sl('lineGap', 'Row spacing', '%')}
           {sl('rowWidth', 'Row width before wrap', '%')}
-          {sl('maxRows', 'Most rows')}
+          {sl('maxRows', 'Most rows (1-5)')}
           {sl('maxWords', 'Most words per line')}
           {sl('textX', 'Across', '%')}
           {sl('textY', 'Height on screen', '%')}
         </Grid>
-        <p className={panelHint}>Lines wrap into balanced rows ("i hate to / see you cry"); longer lines are cut into parts.</p>
+        <p className={panelHint}>Lines wrap into balanced rows ("i hate to / see you cry"). Most rows is a maximum: each line takes only the rows its length needs (a short line stays on one row); past the maximum the rows widen, then the text gets smaller. Longer lines are cut into parts (Most words per line).</p>
       </PSection>
 
       {/* ---------------- background ---------------- */}

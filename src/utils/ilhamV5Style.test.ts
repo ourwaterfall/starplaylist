@@ -24,6 +24,14 @@ import {
   ilhamV5StepAt,
   ilhamV5StepScale,
   ilhamV5StretchAt,
+  ilhamV5FitRows,
+  ilhamV5StretchEnvelope,
+  ilhamV5StretchTiming,
+  ilhamV5SmoothFromSec,
+  ilhamV5AutoByWord,
+  ilhamV5RevealsByWord,
+  ILHAM_V5_AUTO_MIN_GAP,
+  ILHAM_V5_WHOLE_LINE,
   ilhamV5Unit,
   planIlhamV5,
   type IlhamV5NumKey,
@@ -65,8 +73,10 @@ test('settings: missing, broken and out-of-range values fall back to the default
       wmText: 'x'.repeat(200),
       seed: -3,
       warpTarget: 'both',
-      stretchHold: 0.4,
-      stretchSec: 0.05,
+      stretchY: 99,
+      stretchX: 'wide',
+      stretchSmooth: -4,
+      reveal: 'sometimes',
     })
   );
   assert.equal(s.combo, ILHAM_V5_DEFAULTS.combo);
@@ -86,7 +96,10 @@ test('settings: missing, broken and out-of-range values fall back to the default
   assert.equal(s.wmText.length, 64);
   assert.equal(s.seed, 0);
   assert.equal(s.warpTarget, 'text');
-  assert.ok(s.stretchSec > s.stretchHold, 'the stretch always ends after its hold');
+  assert.equal(s.stretchY, ILHAM_V5_SPEC.stretchY.max);
+  assert.equal(s.stretchX, ILHAM_V5_DEFAULTS.stretchX);
+  assert.equal(s.stretchSmooth, 0);
+  assert.equal(s.reveal, 'auto');
 });
 
 test('settings: every number has a spec range, every default sits inside it, and valid values are kept', () => {
@@ -96,8 +109,7 @@ test('settings: every number has a spec range, every default sits inside it, and
     assert.ok(d >= sp.min && d <= sp.max, `${k} default ${d} outside ${sp.min}..${sp.max}`);
     const mid = Math.round(((sp.min + sp.max) / 2) / sp.step) * sp.step;
     const got = ilhamV5Settings(style({ [k]: mid }))[k] as number;
-    if (k === 'stretchSec') assert.ok(got >= mid);
-    else assert.ok(Math.abs(got - (k === 'maxRows' || k === 'maxWords' || k === 'syllableMinLetters' ? Math.round(mid) : mid)) < 1e-9, `${k} kept`);
+    assert.ok(Math.abs(got - (k === 'maxRows' || k === 'maxWords' || k === 'syllableMinLetters' || k === 'stretchSmooth' ? Math.round(mid) : mid)) < 1e-9, `${k} kept`);
   }
   for (const [k, v] of Object.entries(ILHAM_V5_DEFAULTS)) if (typeof v === 'number' && k !== 'v' && k !== 'seed') assert.ok(k in ILHAM_V5_SPEC, `${k} has no spec range`);
   const custom = ilhamV5Settings(style({ font: 'custom:My Narrow', combo: 'custom', bg: '#102030', text: '#fafafa', popMode: 'pop', smearDir: 'mixed', syllableMark: 'tilde', textCase: 'asis', warpTarget: 'video' }));
@@ -209,15 +221,91 @@ test('small then big: the block alternates on every step, first word big; it swi
   assert.equal(ilhamV5ScaleAt({ ...s, popMode: 'off' }, 2, 0), 1);
 });
 
-test('first word stretch: tall for the hold, back to normal by stretchSec; off = never', () => {
+test('first word stretch: Intensity X / Y at the peak, Smoothness sets how it settles; default = reference 3.4x tall, ~0.05 s hold, normal by ~0.13 s', () => {
   const s = ILHAM_V5_DEFAULTS;
-  assert.equal(ilhamV5StretchAt(s, 0), s.stretchAmount / 100);
-  assert.equal(ilhamV5StretchAt(s, s.stretchHold * 0.9), s.stretchAmount / 100);
-  const mid = ilhamV5StretchAt(s, (s.stretchHold + s.stretchSec) / 2);
-  assert.ok(mid > 1 && mid < s.stretchAmount / 100);
-  assert.equal(ilhamV5StretchAt(s, s.stretchSec), 1);
-  assert.equal(ilhamV5StretchAt({ ...s, stretchOn: false }, 0), 1);
-  assert.equal(ilhamV5StretchAt(s, -0.01), 1);
+  assert.equal(s.stretchX, 1);
+  assert.equal(s.stretchY, 3.4);
+  assert.equal(s.stretchSmooth, 25);
+  const tm = ilhamV5StretchTiming(s.stretchSmooth);
+  assert.ok(Math.abs(tm.sec - 0.13) < 1e-9, `back to normal by ${tm.sec}`);
+  assert.ok(Math.abs(tm.hold - 0.05) < 0.002, `hold ${tm.hold}`);
+  assert.deepEqual(ilhamV5StretchAt(s, 0), { x: 1, y: 3.4 });
+  assert.deepEqual(ilhamV5StretchAt(s, tm.hold * 0.9), { x: 1, y: 3.4 });
+  const mid = ilhamV5StretchAt(s, (tm.hold + tm.sec) / 2);
+  assert.ok(mid.y > 1 && mid.y < 3.4);
+  assert.deepEqual(ilhamV5StretchAt(s, tm.sec), { x: 1, y: 1 });
+  assert.deepEqual(ilhamV5StretchAt({ ...s, stretchOn: false }, 0), { x: 1, y: 1 });
+  // X stretches the width the same way
+  const wide = { ...s, stretchX: 2, stretchY: 1 };
+  assert.deepEqual(ilhamV5StretchAt(wide, 0), { x: 2, y: 1 });
+  // smoother = longer and softer; 0 snaps
+  const t0 = ilhamV5StretchTiming(0);
+  const t100 = ilhamV5StretchTiming(100);
+  assert.ok(t0.sec < tm.sec && tm.sec < t100.sec);
+  assert.ok(t100.sec > 0.5 && t100.hold === 0 && t100.soft === 1);
+  assert.equal(tm.soft, 0, 'the reference keeps its fast quadratic snap');
+  // the envelope only goes down after the hold
+  let prev = 2;
+  for (let dt = 0; dt <= t100.sec; dt += 0.01) {
+    const e = ilhamV5StretchEnvelope({ stretchOn: true, stretchSmooth: 100 }, dt);
+    assert.ok(e <= prev + 1e-9);
+    prev = e;
+  }
+});
+
+test('stretch: settings saved before v2 map to Intensity X / Y and Smoothness', () => {
+  // the old defaults land on the new defaults
+  const old = ilhamV5Settings(style({ v: 1, stretchAmount: 340, stretchWidth: 100, stretchHold: 0.05, stretchSec: 0.13, stretchBlur: 25 }));
+  assert.equal(old.stretchY, 3.4);
+  assert.equal(old.stretchX, 1);
+  assert.equal(old.stretchSmooth, 25);
+  // customised old values
+  const c = ilhamV5Settings(style({ stretchAmount: 500, stretchWidth: 70, stretchSec: 0.4 }));
+  assert.equal(c.stretchY, 5);
+  assert.equal(c.stretchX, 0.7);
+  assert.ok(Math.abs(ilhamV5StretchTiming(c.stretchSmooth).sec - 0.4) < 0.01, `smooth ${c.stretchSmooth}`);
+  assert.equal(ilhamV5SmoothFromSec(0.03), 0);
+  assert.equal(ilhamV5SmoothFromSec(5), 100);
+  // new keys win over old ones
+  const both = ilhamV5Settings(style({ stretchAmount: 500, stretchY: 2, stretchSec: 0.4, stretchSmooth: 10 }));
+  assert.equal(both.stretchY, 2);
+  assert.equal(both.stretchSmooth, 10);
+  assert.ok(!('stretchAmount' in both) && !('stretchSec' in both) && !('stretchBlur' in both), 'old keys are not carried');
+});
+
+test('reveal: Every word types word by word, By line shows the whole line in one step, Auto picks per line', () => {
+  const lyr = [line('i hate to see you cry', [0.033, 0.2, 0.433, 0.7, 0.933, 1.167], 1.55), line('so fast it all blurs', [2, 2.05, 2.1, 2.15, 2.2], 3)];
+  const byWord = planIlhamV5(lyr, { ...ILHAM_V5_DEFAULTS, reveal: 'word' }, 0, evenSteps);
+  assert.deepEqual(byWord.map((g) => g.byWord), [true, true]);
+  assert.equal(byWord[1].steps.length, 5);
+  const byLine = planIlhamV5(lyr, { ...ILHAM_V5_DEFAULTS, reveal: 'line' }, 0, evenSteps);
+  assert.deepEqual(byLine.map((g) => g.byWord), [false, false]);
+  assert.deepEqual(byLine[0].steps, [{ t: 0.033, word: ILHAM_V5_WHOLE_LINE, chars: 0 }]);
+  assert.deepEqual(ilhamV5CharsAt(byLine[0], 0), [1, 4, 2, 3, 3, 3], 'every word whole at once');
+  assert.equal(byLine[0].until, byLine[1].start);
+  assert.equal(byLine[0].backToBack, true);
+  // auto: the reference-paced line types word by word, the 0.05 s-apart line appears at once
+  const auto = planIlhamV5(lyr, { ...ILHAM_V5_DEFAULTS, reveal: 'auto' }, 0, evenSteps);
+  assert.deepEqual(auto.map((g) => g.byWord), [true, false]);
+  // auto: a line with no word timings (the app spreads its words evenly) appears at once
+  const lineOnly: LyricLine = { id: 'x', text: 'only the line was timed', start: 4, end: 8, words: [] };
+  assert.equal(planIlhamV5([lineOnly], ILHAM_V5_DEFAULTS, 0, evenSteps)[0].byWord, false);
+  assert.equal(planIlhamV5([lineOnly], { ...ILHAM_V5_DEFAULTS, reveal: 'word' }, 0, evenSteps)[0].byWord, true);
+  // by line never splits syllables
+  const syl = planIlhamV5([line('dying inside', [2.5, 2.933], 3.45)], { ...ILHAM_V5_DEFAULTS, reveal: 'line' }, 0, evenSteps);
+  assert.equal(syl[0].steps.length, 1);
+});
+
+test('reveal: the Auto rule (word timings + median gap >= 0.12 s)', () => {
+  assert.equal(ILHAM_V5_AUTO_MIN_GAP, 0.12);
+  assert.equal(ilhamV5AutoByWord([0, 0.2, 0.4], true), true);
+  assert.equal(ilhamV5AutoByWord([0, 0.12, 0.24], true), true, 'exactly at the threshold');
+  assert.equal(ilhamV5AutoByWord([0, 0.05, 0.1, 0.6], true), false, 'one long gap does not make a fast line slow');
+  assert.equal(ilhamV5AutoByWord([0, 0.3, 0.35, 0.65], true), true, 'median of 0.3 / 0.05 / 0.3');
+  assert.equal(ilhamV5AutoByWord([0, 0.5], false), false, 'no word timings');
+  assert.equal(ilhamV5AutoByWord([1], true), true, 'one word');
+  assert.equal(ilhamV5RevealsByWord('word', [0, 0.01], false), true);
+  assert.equal(ilhamV5RevealsByWord('line', [0, 1], true), false);
 });
 
 test('smear: full at the step, gone after typeSec; the words already there pre-smear right before the next step', () => {
@@ -283,4 +371,63 @@ test('registered: preset (Black & White, Arial Narrow), library entry in the ilh
   const fam = STYLE_FAMILIES.find((f) => f.id === 'ilham');
   assert.ok(fam?.styles.some((s) => s.id === 'ilham-v5' && s.version === 'v5'));
   assert.equal(styleUsesVideoBackdrop({ animationStyle: 'ilham-v5', backdropMode: 'solid' }), true);
+});
+
+test('rows: Most rows goes 1-5 (default 2, the reference) and is a maximum, never padded', () => {
+  assert.equal(ILHAM_V5_DEFAULTS.maxRows, 2);
+  assert.equal(ILHAM_V5_SPEC.maxRows.min, 1);
+  assert.equal(ILHAM_V5_SPEC.maxRows.max, 5);
+  assert.equal(ilhamV5Settings(style({ maxRows: 5 })).maxRows, 5);
+  assert.equal(ilhamV5Settings(style({ maxRows: 9 })).maxRows, 5);
+  assert.equal(ilhamV5Settings(style({ maxRows: 0 })).maxRows, 1);
+});
+
+// fake measuring: every letter 0.42 em wide, a space 0.25 em (about Arial Narrow)
+const fakeFit = (words: string[]) => (em: number) => ({ widths: words.map((w) => w.length * 0.42 * em), space: 0.25 * em });
+const fitFor = (text: string, W: number, H: number, maxRows: number) => {
+  const unit = ilhamV5Unit(W, H);
+  const words = text.split(' ');
+  const s = ILHAM_V5_DEFAULTS;
+  const r = ilhamV5FitRows(fakeFit(words), { em: 69 * unit, rowMax: (s.rowWidth / 100) * 960 * unit, maxRows, maxBlockW: W * 0.92, frameH: H, lineGap: s.lineGap, popMax: s.popScale / 100 });
+  const rowW = r.rows.map((row) => row.reduce((a, i, j) => a + r.widths[i] + (j ? r.space : 0), 0));
+  return { ...r, rowW, words, unit };
+};
+
+test('rows: with max 5 a short line stays on 1 row and longer lines take only the rows they need (9:16 and 16:9)', () => {
+  for (const [W, H] of [[1080, 1920], [1920, 1080]] as const) {
+    const short = fitFor('i hate', W, H, 5);
+    assert.equal(short.rows.length, 1, `${W}x${H}: short line one row`);
+    assert.equal(short.em, 69 * short.unit, 'not shrunk');
+    const two = fitFor('i hate to see you cry', W, H, 5);
+    assert.ok(two.rows.length <= 2, `${W}x${H}: reference line ${two.rows.length} rows`);
+    // the same short line with max 1 / 2 / 5 is identical: the max never adds rows
+    assert.deepEqual(fitFor('i hate', W, H, 1).rows, short.rows);
+    assert.deepEqual(fitFor('i hate', W, H, 2).rows, short.rows);
+  }
+});
+
+test('rows: long lines use 3-5 balanced rows up to the max, keep every word in order, and fit the frame (9:16 and 16:9)', () => {
+  const long = 'and every single night i keep on thinking about the way you used to look at me';
+  for (const [W, H] of [[1080, 1920], [1920, 1080]] as const) {
+    let prevRows = 0;
+    for (const maxRows of [1, 2, 3, 4, 5]) {
+      const r = fitFor(long, W, H, maxRows);
+      assert.ok(r.rows.length >= 1 && r.rows.length <= maxRows, `${W}x${H} max ${maxRows}: ${r.rows.length} rows`);
+      assert.deepEqual(r.rows.flat(), r.words.map((_, i) => i), 'every word once, in order');
+      const big = r.em * (ILHAM_V5_DEFAULTS.popScale / 100);
+      assert.ok(Math.max(...r.rowW) * (ILHAM_V5_DEFAULTS.popScale / 100) <= W * 0.92 + 1e-6, `${W}x${H} max ${maxRows}: fits the width`);
+      assert.ok(big * (ILHAM_V5_DEFAULTS.lineGap / 100) * r.rows.length <= H * 0.85 + 1e-6, `${W}x${H} max ${maxRows}: fits the height`);
+      assert.ok(r.rows.length >= prevRows, 'a higher max never gives fewer rows');
+      prevRows = r.rows.length;
+    }
+    // with room for 5 rows the 17-word line wraps to more than 2 rows in portrait instead of shrinking
+    if (W < H) {
+      const r5 = fitFor(long, W, H, 5);
+      const r2 = fitFor(long, W, H, 2);
+      assert.ok(r5.rows.length >= 3, `portrait max 5: ${r5.rows.length} rows`);
+      assert.ok(r5.em >= r2.em, 'more rows = bigger text than squeezing into 2');
+      // balanced: no row more than ~2x as wide as another
+      assert.ok(Math.max(...r5.rowW) <= 2.2 * Math.min(...r5.rowW), `balanced: ${r5.rowW.map((w) => w.toFixed(0)).join(' / ')}`);
+    }
+  }
 });
