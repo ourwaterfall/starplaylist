@@ -323,16 +323,18 @@ float vnoise(float x, float seed) {
   float u = f * f * (3.0 - 2.0 * f);
   return mix(h1(i + seed * 17.0), h1(i + 1.0 + seed * 17.0), u);
 }
-// how many caps this column runs down at melt progress p (smooth across the letters: stems become
-// long streaks, neighbouring columns differ a little) - op2Liq1MeltLen, made continuous
+// how many caps this column's streak runs down at melt progress p (reference, "HURT ME" at 30 fps: the
+// letters sag ~0.8 caps over the first 0.13 s, then the streaks shoot down ~6 caps (past the frame's
+// bottom) within the next 0.13 s and keep going); smooth across the letters, so each stem becomes one
+// long streak and neighbouring columns differ a little
 float meltLen(float x, float cap, float p, float seed) {
   float c = x / (cap * 0.07);
   float a = h1(seed + 81.0) * 6.28;
   float b = h1(seed + 82.0) * 6.28;
   float slow = 0.5 + 0.5 * sin(c * 0.31 + a) * sin(c * 0.097 + b);
   float fast = vnoise(c, seed);
-  float n = 0.35 + 0.55 * slow + 0.1 * fast;
-  return pow(p, 1.2) * (0.6 + 4.5 * n);
+  float n = 0.5 + 0.6 * slow + 0.2 * fast;
+  return n * (0.8 * sstep(0.0, 0.2, p) + 7.5 * pow(sstep(0.16, 0.42, p), 1.4) + 3.0 * sstep(0.4, 1.0, p));
 }
 
 vec4 rowSample(int r, vec2 p) {
@@ -345,17 +347,28 @@ vec4 rowSample(int r, vec2 p) {
     if (p.y < top || p.y > bot) return vec4(0.0);
     return tex(p);
   }
-  // the whole row drifts down a little and fades as it goes
-  float off = cap * 0.35 * pr * pr;
-  float len = meltLen(p.x, cap, pr, seed) * cap;
-  float k = 1.0 + len / h;
-  // a slight sway along the streaks (liquid)
-  float sway = cap * 0.035 * pr * sin((p.y - top) / cap * 2.3 + seed);
-  float ys = top + (p.y - top - off) / k;
-  if (ys < top - 1.0 || ys > bot + 1.0) return vec4(0.0);
-  vec4 c = tex(vec2(p.x + sway, ys));
-  // vertical smear: the streak drags the colour above it down (motion blur along the stretch)
-  float sm = cap * 1.4 * pr / k;
+  // taffy: the whole glyph grows taller (x1.55) and its lower part runs into a streak; the row drifts
+  // down as it goes. Output offset from the row's top for source position u (0 top .. 1 bottom):
+  //   D(u) = off + h * s1 * u + L * u^4   (monotonic), inverted per pixel with Newton steps
+  float off = cap * (0.35 * pr * pr + 1.5 * pow(pr, 4.0));
+  float s1 = 1.0 + 0.55 * sstep(0.05, 0.6, pr);
+  float L = meltLen(p.x, cap, pr, seed) * cap;
+  float dy = p.y - top;
+  if (dy < off - 1.0) return vec4(0.0);
+  float u = clamp((dy - off) / (h * s1 + L), 0.0, 1.0);
+  for (int i = 0; i < 6; i++) {
+    float f = off + h * s1 * u + L * u * u * u * u - dy;
+    float fp = h * s1 + 4.0 * L * u * u * u;
+    u = clamp(u - f / fp, 0.0, 1.0);
+  }
+  float D1 = off + h * s1 + L;
+  if (dy > D1 + 1.0) return vec4(0.0);
+  float ys = top + u * h;
+  vec4 c = tex(vec2(p.x, ys));
+  // vertical smear: the streak drags the colour above it down (motion blur along the stretch); longer
+  // where the stretch is stronger
+  float stretch = s1 + 4.0 * L * u * u * u / h;
+  float sm = min(h * 0.6, cap * 0.12 * stretch * pr);
   vec4 acc = vec4(0.0);
   float wsum = 0.0;
   for (int j = 1; j <= 10; j++) {
@@ -363,14 +376,14 @@ vec4 rowSample(int r, vec2 p) {
     float y2 = ys - s * sm;
     if (y2 < top) break;
     float w = 1.0 - s;
-    acc += tex(vec2(p.x + sway, y2)) * w;
+    acc += tex(vec2(p.x, y2)) * w;
     wsum += w;
   }
   if (wsum > 0.0) acc /= wsum;
-  vec4 outc = c + acc * (0.55 * pr) * (1.0 - c.a);
-  // streak ends fade softly; the whole row fades at the end
-  float fadeEnd = 1.0 - sstep(0.62, 1.0, pr);
-  float tail = 1.0 - sstep(bot + off + len * 0.75, bot + off + len + cap * 0.2, p.y);
+  vec4 outc = c + acc * (0.6 * pr) * (1.0 - c.a);
+  // streak ends thin out softly; the whole row fades at the end
+  float fadeEnd = 1.0 - sstep(0.72, 1.0, pr);
+  float tail = 1.0 - 0.75 * sstep(0.55, 1.0, u) * sstep(0.2, 0.5, pr);
   return outc * fadeEnd * tail;
 }
 

@@ -18,7 +18,7 @@ import { TextShadowControls } from './textShadowControls';
 import type { AutoInvertMode } from '../utils/smartInvert';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { tiktokWmSettings } from '../utils/tiktokWatermark';
-import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2ExtendMotion, type Op2FxTarget, type Op2Liq1Melt, type Op2Liq1MeltWhen, type Op2PopTarget } from '../utils/op2LiquidFx';
+import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2ExtendLetter, type Op2ExtendMotion, type Op2FxTarget, type Op2Liq1Melt, type Op2Liq1MeltWhen, type Op2PopTarget } from '../utils/op2LiquidFx';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
   ['both', 'All words'],
@@ -314,6 +314,16 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             ]}
             onChange={(v) => set({ extendMotion: v })}
           />
+          <PSeg<Op2ExtendLetter>
+            label="Letter that stretches"
+            value={s.extendLetter}
+            options={[
+              ['vowel', 'Last vowel (maaaan)'],
+              ['last', 'Last letter (mannnn)'],
+            ]}
+            onChange={(v) => set({ extendLetter: v })}
+          />
+          <PToggle label="Follow a long trail (the row pans left)" checked={s.extendFollow} onChange={(v) => set({ extendFollow: v })} />
           <div className="grid grid-cols-2 gap-3">
             <PSlider label="Held at least" value={s.extendMinSec} min={R.extendMinSec[0]} max={R.extendMinSec[1]} step={0.05} digits={2} unit=" s" onChange={(v) => set({ extendMinSec: v })} />
             <PSlider label="Trail length" value={s.extendLength} min={R.extendLength[0]} max={R.extendLength[1]} step={5} unit="%" onChange={(v) => set({ extendLength: v })} />

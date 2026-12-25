@@ -17,6 +17,7 @@ import {
   fxHash,
   op2DripSites,
   op2DropState,
+  op2ExtendIndex,
   op2ExtendTrail,
   op2FxTargets,
   op2Liq1IsAccent,
@@ -580,21 +581,49 @@ export function composeOp2Fx(inp: FxInput): void {
     const ri = runs.findIndex((r) => r.word === inp.word);
     const r = runs[ri];
     const wt = line.wordTimes[inp.word];
-    const ch = r ? Array.from(r.text.replace(/[\s.,!?;:"'’)\]-]+$/u, '')).pop() : undefined;
+    const trimmed = r ? r.text.replace(/[\s.,!?;:"'’)\]-]+$/u, '') : '';
+    const letters = Array.from(trimmed);
+    const vi = op2ExtendIndex(trimmed, s.extendLetter);
+    const ch = vi >= 0 ? letters[vi] : undefined;
     if (r && wt && ch) {
-      const trimmed = r.text.replace(/[\s.,!?;:"'’)\]-]+$/u, '');
       tc.font = r.font;
-      const before = Array.from(trimmed).slice(0, -1).join('');
-      // where the last letter starts / its advance
-      const startX = r.x + (before ? tc.measureText(before).width * r.sq + r.ls * Array.from(before).length : 0);
+      const wOf = (str: string) => (str ? tc.measureText(str).width * r.sq + r.ls * Array.from(str).length : 0);
+      const before = letters.slice(0, vi).join('');
+      // the letters after the stretched one ("N" of "MAN") ride at the end of the trail
+      const after = letters.slice(vi + 1).join('');
+      // where the stretched letter starts / its advance
+      const startX = r.x + wOf(before);
       const adv = runAdvance(tc, r, ch) * 0.92;
       const xEnd = startX + adv / 0.92;
-      const copies = op2ExtendTrail(s, { start: fxWordStart(line, inp.word), sungEnd: Math.max(wt.sungEnd, fxWordStart(line, inp.word)) }, t, xEnd, adv, W * 0.985 - xEnd);
+      const afterW = after ? r.x + r.w - xEnd : 0;
+      const info: { head: number; pan?: number; tail?: number } = { head: xEnd, tail: afterW };
+      const copies = op2ExtendTrail(s, { start: fxWordStart(line, inp.word), sungEnd: Math.max(wt.sungEnd, fxWordStart(line, inp.word)) }, t, xEnd, adv, W * 0.985 - xEnd - afterW, info);
+      // with Follow, the view pans with a long row (reference video 3): the whole line moves left
+      const pan = info.pan ?? 0;
+      if (pan > 0.25) {
+        const PN = scratchCanvas('op2-fx-pan', W, H);
+        if (PN) {
+          clearCanvas(PN.ctx, W, H);
+          PN.ctx.drawImage(img(T.canvas), 0, 0);
+          clearCanvas(tc, W, H);
+          tc.drawImage(img(PN.canvas), -pan, 0);
+        }
+      }
+      if (after && (copies.length || info.head > xEnd + 0.5)) {
+        // lift the trailing letters off the text and put them back at the row's head (crisp, full strength)
+        const top = r.baseline - r.cap * 1.45;
+        const hgt = r.cap * 1.95;
+        const x0 = Math.floor(xEnd);
+        const x1 = Math.ceil(r.x + r.w + r.cap * 0.08);
+        tc.clearRect(x0 - pan, top, x1 - x0, hgt);
+        tc.drawImage(img(layer), x0, top, x1 - x0, hgt, x0 + (info.head - xEnd) - pan, top, x1 - x0, hgt);
+      }
       const a0 = mods.get(ri)?.alpha ?? 1;
       const base = s.extendOpacity / 100;
       // the copies go on their own layer at full strength, then that layer goes on at the trail
       // opacity: overlapping copies never add up past it (the echo is exactly 50 % by default), and
-      // the layer is clipped at the word's end so the word stays one crisp copy
+      // the layer is clipped between the word's end and the trailing letters, so the word stays one
+      // crisp copy
       const TL = copies.length ? scratchCanvas('op2-fx-trail', W, H) : null;
       if (TL) {
         const lc2 = TL.ctx;
@@ -602,12 +631,12 @@ export function composeOp2Fx(inp: FxInput): void {
         lc2.fillStyle = ink;
         for (const cp of copies) {
           lc2.globalAlpha = Math.min(1, cp.alpha / Math.max(1e-3, base));
-          paintGlyph(lc2, r, ch, cp.x);
+          paintGlyph(lc2, r, ch, cp.x - pan);
         }
         lc2.globalAlpha = 1;
         tc.save();
         tc.beginPath();
-        tc.rect(xEnd, 0, W - xEnd, H);
+        tc.rect(xEnd - pan, 0, (after ? info.head : W + pan) - xEnd, H);
         tc.clip();
         tc.globalAlpha = base * a0;
         tc.drawImage(img(TL.canvas), 0, 0);
@@ -632,7 +661,8 @@ export function composeOp2Fx(inp: FxInput): void {
       const meltRows: MeltRow[] = rowsY.map((by, ri) => {
         const rc = Math.max(...runs.filter((r) => Math.round(r.baseline) === by).map((r) => r.cap));
         const lower = ri === rowsY.length - 1;
-        const p = mp > 0 ? (lower ? clamp01(mp * 1.3) : clamp01((mp - 0.12) / 0.88)) : 0;
+        // reference: the lower (accent) row melts first; the row above grows taller, then runs ~0.3 s later
+        const p = mp > 0 ? (lower ? clamp01(mp * 1.3) : clamp01((mp - 0.33) / 0.67)) : 0;
         return { top: by - rc * 1.25, bottom: by + rc * 0.3, x0: x0g, x1: x1g, cap: rc, p, seed: (s.seed % 997) + ri * 7.31 };
       });
       const glDone = renderOp2Melt(T.canvas, tc, {

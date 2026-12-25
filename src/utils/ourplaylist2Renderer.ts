@@ -533,8 +533,11 @@ function drawLineFx(
   // Liquid text v1: every 2nd line (by default) in the accent colour
   const color = s.liq1On && op2Liq1IsAccent(s, line.index) ? s.liq1Accent : ink;
   let runs: FxRun[];
-  if (s.liq1On && s.liq1Serif) {
-    runs = liq1SerifRuns(lc, W, H, u, line, vis, s, (w, mode) => shown(w, mode, style), s.liq1On && op2Liq1IsAccent(s, line.index));
+  if (s.liq1On) {
+    // the reference layout (one or two rows, wide tracking, the accent row taller and condensed), in
+    // this style's own line font
+    const lf = lineFont(lc, style, s);
+    runs = liq1SerifRuns(lc, W, H, u, line, vis, s, (w, mode) => shown(w, mode, style), op2Liq1IsAccent(s, line.index), { stack: lf.stack, weight: lf.weight, cap: lf.cap });
     paintFxRuns(lc, runs, color);
   } else {
     fxCapture = [];

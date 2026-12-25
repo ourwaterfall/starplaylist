@@ -1,5 +1,6 @@
 /**
- * ourplaylist v2, Liquid text v1 (v19): the reference typeface and layout. Reference
+ * ourplaylist v2, Liquid text v1 (v19): the reference layout (v20: always in the style's own line face,
+ * passed in as `face`; the Bodoni constants below are only the fallback when none is given). Reference
  * liquid-text-v1-ref.mp4: a high-contrast Didone (Bodoni Moda here, SIL OFL, bundled) in capitals
  * with wide tracking (~0.15 em) on the normal rows, a long line in two rows; the emphasised row (row 2
  * of an accent line, and the style's big words) in the same face squeezed to ~64 % and ~1.6x as tall.
@@ -73,14 +74,17 @@ export function liq1SerifRuns(
   vis: { word: number; part: string },
   s: Ourplaylist2Settings,
   shown: (w: string, mode: TextCaseMode) => string,
-  accent = false
+  accent = false,
+  /** The style's own line face (v20: always passed, so the layout never changes the font). */
+  face?: { stack: string; weight: number; cap: number }
 ): FxRun[] {
+  const CAP_EM = face ? face.cap : LIQ1_CAP_EM;
   const mode: TextCaseMode = s.lineCase === 'lower' ? 'lower' : s.lineCase === 'asis' ? 'none' : 'upper';
   const lineCap = OP2_LINE_CAP * u * (s.lineSize / 100);
-  const fontAt = (p: number) => `${LIQ1_WEIGHT} ${p.toFixed(2)}px ${LIQ1_FAMILY}`;
+  const fontAt = (p: number) => (face ? `${face.weight} ${p.toFixed(2)}px ${face.stack}` : `${LIQ1_WEIGHT} ${p.toFixed(2)}px ${LIQ1_FAMILY}`);
   if (line.big) {
     let cap = lineCap * LIQ1_BIG_RATIO * Math.max(0.3, s.bigSize / 100);
-    let px = cap / LIQ1_CAP_EM;
+    let px = cap / CAP_EM;
     const sq = LIQ1_BIG_SQUEEZE * (s.bigSqueeze / 100);
     const word = shown(vis.part, s.bigCaps ? 'upper' : mode);
     c.font = fontAt(px);
@@ -109,7 +113,7 @@ export function liq1SerifRuns(
   });
   const rowWidth = (ws: string[], r: number, k: number) => {
     const L = look[r];
-    const px = (L.cap * k) / LIQ1_CAP_EM;
+    const px = (L.cap * k) / CAP_EM;
     c.font = fontAt(px);
     return ws.reduce((a, x, i) => a + charsWidth(c, x, L.sq, px * L.track) + (i ? px * (L.gap + L.track) : 0), 0);
   };
@@ -135,7 +139,7 @@ export function liq1SerifRuns(
     }
     if (!shownWords.length) return;
     const L = look[r];
-    const px = caps[r] / LIQ1_CAP_EM;
+    const px = caps[r] / CAP_EM;
     const vw = rowWidth(shownWords, r, k);
     c.font = fontAt(px);
     let x = W / 2 - vw / 2;

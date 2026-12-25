@@ -136,7 +136,11 @@ test('word extend: copies of the last letter slide in from the right into a 50 %
   assert.ok(out.every((c, i) => c.x < full[i].x && c.alpha < full[i].alpha));
   assert.deepEqual(op2ExtendTrail(s, word, 2.5, 100, 20, 900), []);
   // capped to the room on the right (at least 4 letters), longer with Trail length
-  assert.equal(op2ExtendTrail(s, word, 2.15, 100, 20, 60).length, 4);
+  assert.equal(op2ExtendTrail({ ...s, extendFollow: false }, word, 2.15, 100, 20, 60).length, 4);
+  // Follow (default): the whole trail, panned so its head stays in view
+  const fi: { head: number; pan?: number } = { head: 0 };
+  assert.equal(op2ExtendTrail(s, word, 2.15, 100, 20, 60, fi).length, 10);
+  assert.ok(Math.abs((fi.pan ?? 0) - (10 * 20 - 60)) < 1e-6, 'pans by the overflow once settled');
   assert.equal(op2ExtendTrail({ ...s, extendLength: 200 }, word, 2.15, 100, 20, 900).length, 20);
   assert.ok(op2ExtendTrail({ ...s, extendOpacity: 80 }, word, 2.15, 100, 20, 900)[0].alpha > 0.7);
 });
