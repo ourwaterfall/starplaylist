@@ -69,6 +69,10 @@
  * syllable and every 0.55 s. Now the colours swap once per screen, the strobe is off by default and
  * never faster than 2.5 flashes a second, and no two swaps come closer than 1/6 s.
  *
+ * v19 (2026-12-25, the user's asks): five lyric effects, all off by default - Word extend, Word pop,
+ * Liquid drops, Liquid text v1 and Liquid text v2 (op2LiquidFx.ts, drawn by op2LiquidFxRender.ts) - and
+ * 'Keep colours steady' (no auto invert at all), which the two Liquid text reference looks use.
+ *
  * Everything here is a pure function of the lyrics + time, so the preview and the export match.
  */
 import { opFlipPose, type OpFlipPose } from './opSymbolFlip';
@@ -92,6 +96,7 @@ import {
   OP_FILL_STYLES,
   type OpUnfilled,
 } from './ourplaylistShared';
+import { OP2_LIQUID_DEFAULTS, sanitizeOp2Liquid, type Op2LiquidSettings } from './op2LiquidFx';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -289,7 +294,7 @@ export type Op2ScriptColorMode = 'custom' | 'ink';
 export const OP2_SCRIPT_STACK = '"Thunder Script", "Italianno", "Great Vibes", "Snell Roundhand", cursive';
 export const OP2_SCRIPT_FONT_LOAD = '400 96px "Thunder Script"';
 
-export interface Ourplaylist2Settings extends OpDecoSettings {
+export interface Ourplaylist2Settings extends OpDecoSettings, Op2LiquidSettings {
   v: number;
   palette: string;
   /** Own colours ('custom'): the two colours that invert. Text on each is the other one. */
@@ -484,6 +489,11 @@ export interface Ourplaylist2Settings extends OpDecoSettings {
   wmSeed: number;
   /** Text shadow for the lyrics and the watermark (shared setting, textShadow.ts; None by default). */
   textShadow: TextShadowSettings;
+  /**
+   * v19: keep the two colours steady (no auto invert at all: no swaps per screen, step or beat). Off
+   * by default; the Liquid text quick looks switch it on (both references keep one background).
+   */
+  invertOff: boolean;
 }
 
 /** v1 / v2: this style's own watermark; v3: the shared TikTok stamp (Watermark v3) instead. */
@@ -509,7 +519,7 @@ export const OP2_WM_ANIM_LABELS: Record<Op2WmAnim, string> = {
   wipe: 'Mask wipe',
 };
 
-export const OP2_VERSION = 18;
+export const OP2_VERSION = 19;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -620,6 +630,9 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   wm2AnimMs: 300,
   wmSeed: 1,
   textShadow: { ...TEXT_SHADOW_DEFAULTS },
+  invertOff: false,
+  // v19 (2026-12-25): word extend, word pop, liquid drops, Liquid text v1 / v2 - all off by default
+  ...OP2_LIQUID_DEFAULTS,
   ...OP_DECO_DEFAULTS,
   // v3: slow, mirrored side symbols (the left one turns right, the right one turns left)
   decoSpin: 8,
@@ -851,6 +864,8 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
     // off in its own section), so they keep it: the stamp still follows its own on / off switch.
     if (r.wmStampToo === undefined) r.wmStampToo = true;
   }
+  // v19 (2026-12-25): word extend, word pop, liquid drops, Liquid text v1 / v2 and 'Keep colours
+  // steady' are new keys that read as off when missing, so older saves look exactly as before.
   r.v = OP2_VERSION;
   return r;
 }
@@ -1027,6 +1042,8 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     wm2AnimMs: Math.round(num(r.wm2AnimMs, 80, 1000, D.wm2AnimMs)),
     wmSeed: Math.round(num(r.wmSeed, 0, 99999, D.wmSeed)),
     textShadow: sanitizeTextShadow(r.textShadow),
+    invertOff: bool(r.invertOff, D.invertOff),
+    ...sanitizeOp2Liquid(r, D),
     ...sanitizeDeco(r, D),
   };
   return r[OP2_INK_FIX] === true ? op2FixFrozenInk(out) : out;
@@ -1507,7 +1524,8 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   flips.sort((a, b) => a - b);
   if (s.invertMode !== 'screen') {
     // per-step inversion (Every step / Smart): the symbol mirrors exactly when the colours invert
-    return { lines: out, flips, flashes: op2FlashTimes(out, s.blackWhere), mirrors: flips.slice() };
+    // (v19 'Keep colours steady': the symbol still mirrors on those moments, the colours stay put)
+    return { lines: out, flips: s.invertOff ? [] : flips, flashes: op2FlashTimes(out, s.blackWhere), mirrors: flips.slice() };
   }
   // v14: the spinning symbol mirrors once on every reveal step (steps are >= OP2_MIN_REVEAL_GAP apart)
   // (one toggle per step; steps closer than OP2_MIN_REVEAL_GAP - only possible with 'Swap colours on
@@ -1517,7 +1535,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   all.sort((a, b) => a - b);
   const mirrors: number[] = [];
   for (const x of all) if (!mirrors.length || x - mirrors[mirrors.length - 1] >= OP2_MIN_REVEAL_GAP - 1e-9) mirrors.push(x);
-  return { lines: out, flips, flashes: op2FlashTimes(out, s.blackWhere), mirrors };
+  return { lines: out, flips: s.invertOff ? [] : flips, flashes: op2FlashTimes(out, s.blackWhere), mirrors };
 }
 
 /** When a strobe burst starts: each new line (not the very first), and / or each big word as it lands. 'continuous' has no burst starts. */

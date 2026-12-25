@@ -1,0 +1,133 @@
+/**
+ * ourplaylist v2, v19 effects drawn for real (needs @napi-rs/canvas; set CANVAS_MOD to run): every
+ * effect changes the frame only while it acts, the preview and the export draw the same pixels, a
+ * frame does not depend on the frames drawn before it, and a save with every effect off draws exactly
+ * what it drew before v19.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { OP2_DEFAULTS } from './ourplaylist2Style';
+import { renderOurplaylist2Frame } from './ourplaylist2Renderer';
+import { setScratchCanvasFactory } from './scratchCanvas';
+import { presetDefaults } from './styleSettings';
+import { OP2_FX_PRESETS, OP2_LIQ2_LEAD } from './op2LiquidFx';
+
+type Napi = { createCanvas: (w: number, h: number) => { getContext: (k: '2d') => CanvasRenderingContext2D }; GlobalFonts?: { registerFromPath: (p: string, f: string) => void } };
+
+const W = 320;
+const H = 180;
+const DUR = 9;
+const w = (text: string, start: number, end: number, sungEnd = end) => ({ text, start, end, sungEnd });
+const SONG = [
+  { id: 'a', text: 'i love you', start: 0.5, end: 3, words: [w('i', 0.5, 0.8), w('love', 0.8, 2.3, 2.2), w('you', 2.3, 3, 2.8)] },
+  { id: 'b', text: 'BREAK DOWN', start: 3.2, end: 4.6, words: [w('BREAK', 3.2, 3.8, 3.7), w('DOWN', 3.8, 4.6, 4.5)] },
+  { id: 'c', text: 'drip drop slowly', start: 4.8, end: 8, words: [w('drip', 4.8, 5.2), w('drop', 5.2, 5.6), w('slowly', 5.6, 8, 6.5)] },
+] as unknown as LyricLine[];
+
+function loadNapi(t: { skip: (m: string) => void }): Napi | null {
+  try {
+    const napi = createRequire(import.meta.url)(process.env.CANVAS_MOD || '@napi-rs/canvas') as Napi;
+    const F = new URL('../../public/fonts/', import.meta.url).pathname;
+    napi.GlobalFonts?.registerFromPath(F + 'Onest-VF.woff2', 'Onest');
+    napi.GlobalFonts?.registerFromPath(F + 'BebasNeue-Regular.woff2', 'OPB Bebas Neue');
+    napi.GlobalFonts?.registerFromPath(F + 'ArchivoBlack-Regular.woff2', 'OPB Archivo Black');
+    napi.GlobalFonts?.registerFromPath(F + 'BodoniModa-VogueCut-VF.woff2', 'Bodoni Moda');
+    return napi;
+  } catch {
+    t.skip('@napi-rs/canvas not installed (set CANVAS_MOD to run)');
+    return null;
+  }
+}
+
+function frame(napi: Napi, patch: Record<string, unknown>, time: number, exporting = false): Uint8ClampedArray {
+  const style = { ...presetDefaults('ourplaylist-v2'), ourplaylist2: { ...OP2_DEFAULTS, wmShow: false, ...patch } } as LyricStyleConfig;
+  const cv = napi.createCanvas(W, H);
+  const ctx = cv.getContext('2d');
+  renderOurplaylist2Frame({ ctx, width: W, height: H, timeSec: time, lyrics: SONG, style, durationSec: DUR, exporting } as never);
+  return ctx.getImageData(0, 0, W, H).data;
+}
+
+/** Share of pixels that differ by more than 24 levels in any channel. */
+function diff(a: Uint8ClampedArray, b: Uint8ClampedArray, rows?: [number, number], cols?: [number, number]): number {
+  let n = 0;
+  let all = 0;
+  const [y0, y1] = rows ?? [0, H];
+  const [x0, x1] = cols ?? [0, W];
+  for (let y = y0; y < y1; y++)
+    for (let x = x0; x < x1; x++) {
+      const i = (y * W + x) * 4;
+      all++;
+      if (Math.abs(a[i] - b[i]) > 24 || Math.abs(a[i + 1] - b[i + 1]) > 24 || Math.abs(a[i + 2] - b[i + 2]) > 24) n++;
+    }
+  return n / all;
+}
+
+function withNapi(t: { skip: (m: string) => void }, fn: (napi: Napi) => void) {
+  const napi = loadNapi(t);
+  if (!napi) return;
+  setScratchCanvasFactory((cw, ch) => napi.createCanvas(cw, ch) as never);
+  try {
+    fn(napi);
+  } finally {
+    setScratchCanvasFactory(null);
+  }
+}
+
+const EFFECTS: Array<[string, Record<string, unknown>, number[]]> = [
+  ['word extend', { extendOn: true }, [1.6, 2.1]],
+  ['word pop', { popOn: true }, [3.3, 3.9]],
+  ['liquid drops', { dropsOn: true, dropsAmount: 6, dropsLength: 200, dropsSize: 200 }, [6.6, 7.4]],
+  ['Liquid text v1', { liq1On: true }, [1.6, 2.8, 6.2]],
+  ['Liquid text v2', { liq2On: true, liq2Length: 200 }, [3.2 + OP2_LIQ2_LEAD + 0.4, 7.0]],
+];
+
+test('every effect changes the frame while it acts; preview == export; frames do not depend on history', (t) => {
+  withNapi(t, (napi) => {
+    for (const [name, patch, times] of EFFECTS) {
+      for (const time of times) {
+        const off = frame(napi, {}, time);
+        const on = frame(napi, patch, time);
+        assert.ok(diff(off, on) > 0.002, `${name} at ${time}: no visible change`);
+        assert.equal(diff(on, frame(napi, patch, time, true)), 0, `${name} at ${time}: preview and export differ`);
+      }
+      // scrubbing: drawing other frames in between leaves a frame the same
+      const a = frame(napi, patch, times[0]);
+      frame(napi, patch, times[times.length - 1]);
+      frame(napi, patch, 0.2);
+      assert.equal(diff(a, frame(napi, patch, times[0])), 0, `${name}: depends on the frames drawn before`);
+    }
+  });
+});
+
+test('a save with every effect off draws exactly what it drew before v19', (t) => {
+  withNapi(t, (napi) => {
+    const allOff = { extendOn: false, popOn: false, dropsOn: false, liq1On: false, liq2On: false, invertOff: false };
+    for (const time of [0.9, 2.0, 3.4, 5.9, 7.5]) {
+      const style = { ...presetDefaults('ourplaylist-v2'), ourplaylist2: { v: 18, wmShow: false } } as LyricStyleConfig;
+      const cv = napi.createCanvas(W, H);
+      const ctx = cv.getContext('2d');
+      renderOurplaylist2Frame({ ctx, width: W, height: H, timeSec: time, lyrics: SONG, style, durationSec: DUR } as never);
+      assert.equal(diff(ctx.getImageData(0, 0, W, H).data, frame(napi, allOff, time)), 0, `at ${time}`);
+    }
+  });
+});
+
+test('where each effect draws: the trail right of the word, drips below the letters, the melt below the line', (t) => {
+  withNapi(t, (napi) => {
+    // word extend: "i love" is centred, the trail runs to its right
+    const ext = frame(napi, { extendOn: true }, 2.1);
+    const plain = frame(napi, {}, 2.1);
+    assert.ok(diff(plain, ext, [0, H], [Math.round(W * 0.62), W]) > 0.002, 'trail right of the word');
+    // Liquid text v2: ink below the big word only once a drip has started
+    const v2 = { liq2On: true, liq2Length: 200 };
+    assert.equal(diff(frame(napi, {}, 3.21), frame(napi, v2, 3.21), [Math.round(H * 0.8), H]), 0, 'nothing before the first drip');
+    assert.ok(diff(frame(napi, {}, 3.2 + OP2_LIQ2_LEAD + 0.45), frame(napi, v2, 3.2 + OP2_LIQ2_LEAD + 0.45), [Math.round(H * 0.5), H]) > 0.0005, 'a drip below the word');
+    // Liquid text v1 (reference look): the accent line melts below itself at its end
+    const look = { ...OP2_FX_PRESETS.liq1 } as Record<string, unknown>;
+    const before = frame(napi, look, 3.7);
+    const melting = frame(napi, look, 4.55);
+    assert.ok(diff(before, melting, [Math.round(H * 0.6), H]) > 0.003, 'melt streaks below the line');
+  });
+});

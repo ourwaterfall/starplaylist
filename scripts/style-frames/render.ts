@@ -23,6 +23,8 @@ GlobalFonts.registerFromPath(F + 'Onest-VF.woff2', 'Onest');
 GlobalFonts.registerFromPath(F + 'Allison-Regular.woff2', 'Allison');
 GlobalFonts.registerFromPath(F + 'BerkshireSwash-Regular.woff2', 'Berkshire Swash');
 GlobalFonts.registerFromPath(F + 'PlayfairDisplay-VF.woff2', 'Playfair Display');
+// ourplaylist v2 Liquid text v1 (and sir.erok v1)
+GlobalFonts.registerFromPath(F + 'BodoniModa-VogueCut-VF.woff2', 'Bodoni Moda');
 // ourplaylist v2
 GlobalFonts.registerFromPath(F + 'Archivo-ExtraCondensedExtraBold.woff', 'Op2 Lines');
 GlobalFonts.registerFromPath(F + 'Anton-Regular.woff', 'Op2 Big');
@@ -67,7 +69,8 @@ const fps = Number(process.argv[6] ?? 2);
 const W = Number(process.env.FRAME_W ?? 640);
 const H = Number(process.env.FRAME_H ?? 360);
 
-const lyrics: LyricLine[] = lyricSet(process.env.LYRICS_SET);
+// LYRICS_JSON=/path/lyrics.json: your own LyricLine[] (e.g. a reference clip's words and times)
+const lyrics: LyricLine[] = process.env.LYRICS_JSON ? JSON.parse((await import('node:fs')).readFileSync(process.env.LYRICS_JSON, 'utf8')) : lyricSet(process.env.LYRICS_SET);
 const extra = process.env.STYLE_PATCH ? JSON.parse(process.env.STYLE_PATCH) : {};
 const st = { ...presetDefaults(style), ...extra };
 
