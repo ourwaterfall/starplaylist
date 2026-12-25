@@ -183,3 +183,12 @@ replace a font a video style asks for.
 
 The other typography v1-v5 faces are already bundled: Archivo Black (`OPB Archivo Black`, a v1 alternative),
 Oswald Bold (`OPB Oswald`, v3), Bebas Neue (`OPB Bebas Neue`, v4), Playfair Display (v5).
+
+## Oswald Regular (typography v3)
+
+- File: `Oswald-Regular.woff2` — a static instance (wght 400) of the upstream variable font
+  `Oswald[wght].ttf` from google/fonts, made with fontTools `varLib.instancer`, subset to Latin (Basic
+  Latin, Latin-1, Latin Extended-A, curly quotes, dashes, ellipsis, euro) and wrapped as WOFF2. Loaded
+  as the `Typo Oswald` @font-face (400): the reference's tall condensed caps are lighter than Bold.
+- Licence: SIL Open Font License 1.1 (see `Oswald-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/oswald

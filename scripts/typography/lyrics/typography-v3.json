@@ -1,5 +1,5 @@
 {
-  "_note": "PLACEHOLDER lyrics spread over the reference length. Replace with the reference clip's real words and word start times (seconds) - owned by the typography v3 builder.",
+  "_note": "Transcribed from the reference (word onsets read from 1/12 s frame steps). The clip plays the phrase twice; the second pass is the first shifted by 11.17 s.",
   "reference": "1000033637-6e33c0393d98.mp4",
   "width": 1280,
   "height": 720,
@@ -7,70 +7,62 @@
   "duration": 25.4,
   "lines": [
     {
-      "text": "you were never mine to keep",
+      "text": "sometimes you wait a little while to see what’s wrong and right",
       "starts": [
-        0.5,
-        0.95,
-        1.4,
+        0.17,
         1.85,
-        2.3,
-        2.75
+        2.22,
+        2.8,
+        2.92,
+        3.45,
+        4.62,
+        4.68,
+        5.35,
+        5.7,
+        6.05,
+        6.4
       ],
-      "end": 4.367
+      "end": 7.45
     },
     {
-      "text": "but i held you like the sky",
+      "text": "you wait a little while",
       "starts": [
-        4.567,
-        5.017,
-        5.467,
-        5.917,
-        6.367,
-        6.817,
-        7.267
+        7.45,
+        7.85,
+        8.3,
+        8.42,
+        8.92
       ],
-      "end": 8.433
+      "end": 11.0
     },
     {
-      "text": "every word i never said",
+      "text": "sometimes you wait a little while to see what’s wrong and right",
       "starts": [
-        8.633,
-        9.083,
-        9.533,
-        9.983,
-        10.433
+        11.34,
+        13.02,
+        13.39,
+        13.97,
+        14.09,
+        14.62,
+        15.79,
+        15.85,
+        16.52,
+        16.87,
+        17.22,
+        17.57
       ],
-      "end": 12.5
+      "end": 18.62
     },
     {
-      "text": "falling through the dark",
+      "text": "you wait a little while",
       "starts": [
-        12.7,
-        13.15,
-        13.6,
-        14.05
+        18.62,
+        19.02,
+        19.47,
+        19.59,
+        20.09
       ],
-      "end": 16.567
-    },
-    {
-      "text": "so never ever leave",
-      "starts": [
-        16.767,
-        17.217,
-        17.667,
-        18.117
-      ],
-      "end": 20.633
-    },
-    {
-      "text": "stay with me tonight",
-      "starts": [
-        20.833,
-        21.283,
-        21.733,
-        22.183
-      ],
-      "end": 24.7
+      "end": 22.17
     }
   ]
 }
