@@ -101,6 +101,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   const lastBgReadyRef = useRef<boolean>(false);
   // slow-phone resolution governor (utils/previewGovernor.ts): smaller frames while they are slow
   const governorRef = useRef(initialGovernor());
+  // scratch canvas for the governor's smaller frames (scaled onto the on-screen canvas)
+  const smallRef = useRef<{ canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null>(null);
 
   projectRef.current = project;
   isPlayingRef.current = isPlaying;
@@ -258,19 +260,41 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
           const fitRatio = Math.min(1, Math.max(0.58, Math.max(box.w / base.w, box.h / base.h)));
           governorRef.current = governorOnStyle(governorRef.current, String(p.style.animationStyle), now);
           const govScale = governorRef.current.scale;
+          // The on-screen canvas keeps one size (it changes only when the layout does). The
+          // governor's smaller frames are drawn into a scratch canvas and scaled up onto it: resizing
+          // the on-screen canvas wipes it to black, and a governor stepping while the video played
+          // left the preview black / flashing on slower tablets and phones.
+          const shownW = Math.round((base.w * fitRatio) / 2) * 2;
+          const shownH = Math.round((base.h * fitRatio) / 2) * 2;
           const targetW = Math.round((base.w * fitRatio * govScale) / 2) * 2;
           const targetH = Math.round((base.h * fitRatio * govScale) / 2) * 2;
 
-          if (canvas.width !== targetW || canvas.height !== targetH) {
-            canvas.width = targetW;
-            canvas.height = targetH;
+          if (canvas.width !== shownW || canvas.height !== shownH) {
+            canvas.width = shownW;
+            canvas.height = shownH;
+          }
+          let drawCtx = ctx;
+          if (targetW !== shownW || targetH !== shownH) {
+            let small = smallRef.current;
+            if (!small) {
+              const c = document.createElement('canvas');
+              const sctx = c.getContext('2d', { alpha: false });
+              small = smallRef.current = sctx ? { canvas: c, ctx: sctx } : null;
+            }
+            if (small) {
+              if (small.canvas.width !== targetW || small.canvas.height !== targetH) {
+                small.canvas.width = targetW;
+                small.canvas.height = targetH;
+              }
+              drawCtx = small.ctx;
+            }
           }
 
           const t0 = performance.now();
           renderLyricFrame({
-            ctx,
-            width: canvas.width,
-            height: canvas.height,
+            ctx: drawCtx,
+            width: drawCtx.canvas.width,
+            height: drawCtx.canvas.height,
             currentTimeSec: mediaTime,
             durationSec: computeEffectiveDurationSec(p.durationSec, p.lyrics) || p.durationSec || 1,
             title: p.title,
@@ -287,6 +311,16 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
             isPlaying: playing,
             bgHint: true,
           });
+          if (drawCtx !== ctx) {
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.globalAlpha = 1;
+            ctx.globalCompositeOperation = 'copy';
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'medium';
+            ctx.drawImage(drawCtx.canvas, 0, 0, shownW, shownH);
+            ctx.restore();
+          }
           lastFrameCostMsRef.current = performance.now() - t0;
           governorRef.current = governorAfterFrame(governorRef.current, lastFrameCostMsRef.current, performance.now(), playing);
           // paused: redraw once more when the governor allows a sharper frame

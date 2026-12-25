@@ -1,6 +1,6 @@
 import { setActiveAudio } from './utils/beatStore';
 import { setActiveVocalAudio } from './utils/vocalOnsetStore';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -177,7 +177,7 @@ import { ExportQueueButton } from './components/exportQueue/ExportQueueButton';
 import { AmbientField, BrandMark, Crystal, PillNav, Segmented } from './components/ui';
 import { CelebrationHost } from './components/ui/CelebrationHost';
 import { celebrate } from './utils/celebrate';
-import { transitionDirection, withViewTransition } from './utils/viewTransition';
+import { canViewTransition, transitionDirection, withViewTransition } from './utils/viewTransition';
 import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
 import { BatchUploadView } from './components/batch/BatchUploadView';
 import { BatchQueueButton } from './components/batch/BatchQueueButton';
@@ -844,9 +844,9 @@ export default function App() {
     const root = document.documentElement;
     const apply = () => applyThemeVars(root, meta.id);
     const vt = (document as Document & { startViewTransition?: (cb: () => void) => unknown }).startViewTransition;
-    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (vt && !calm && root.getAttribute('data-theme') && root.getAttribute('data-theme') !== meta.id) vt.call(document, apply);
-    else apply();
+    // canViewTransition: not on phones / tablets / embedded previews (calm motion), not with reduced motion
+    if (vt && canViewTransition() && root.getAttribute('data-theme') && root.getAttribute('data-theme') !== meta.id) vt.call(document, apply);
+    else if (root.getAttribute('data-theme') !== meta.id) apply();
     // Android Chrome paints its address bar in this colour: match the theme's canvas
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', meta.swatches[0]);
     document.documentElement.style.background = meta.swatches[0];
@@ -4583,9 +4583,32 @@ export default function App() {
       /* private mode */
     }
   }, []);
+  // Turning the floating preview on / off takes the stage out of (or back into) the page above the
+  // settings. Keep what is under the finger where it is: remember where the tab bar sat, and after
+  // the change scroll by however far it moved (as far as the page can scroll), instead of letting
+  // the whole settings column jump up or down by the stage's height.
+  const pipAnchorRef = useRef<number | null>(null);
+  const togglePreview = useCallback(() => {
+    const tabs = phoneScrollRef.current?.querySelector('.inspector-tabs');
+    pipAnchorRef.current = tabs ? tabs.getBoundingClientRect().top : null;
+    setLivePreview((v) => !v);
+  }, []);
+  useLayoutEffect(() => {
+    const before = pipAnchorRef.current;
+    pipAnchorRef.current = null;
+    const scroller = phoneScrollRef.current;
+    const tabs = scroller?.querySelector('.inspector-tabs');
+    if (before === null || !scroller || !tabs) return;
+    const moved = tabs.getBoundingClientRect().top - before;
+    if (Math.abs(moved) < 1) return;
+    const prevBehavior = scroller.style.scrollBehavior;
+    scroller.style.scrollBehavior = 'auto';
+    scroller.scrollTop += moved;
+    scroller.style.scrollBehavior = prevBehavior;
+  }, [pipOn]);
   const previewToggle = useMemo(
-    () => (isDesktopLayout ? undefined : { on: livePreview, onToggle: () => setLivePreview((v) => !v) }),
-    [isDesktopLayout, livePreview]
+    () => (isDesktopLayout ? undefined : { on: livePreview, onToggle: togglePreview }),
+    [isDesktopLayout, livePreview, togglePreview]
   );
   useEffect(() => {
     const stage = mobileStageRef.current;
@@ -4820,7 +4843,7 @@ export default function App() {
     <div className="app-shell w-full flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* immersive 3D background (interface only). It holds still in the Studio (the preview owns the
           frame budget there) and while anything plays or exports; it moves on the other screens. */}
-      <AmbientField paused={isPlaying || (!!user && section === 'studio')} dim={!!user && section === 'studio'} />
+      <AmbientField paused={isPlaying || (!!user && section === 'studio')} dim={!!user && section === 'studio'} tunnel={!(user && section === 'studio')} />
       {!authReady ? (
         <main className="relative flex-1 flex flex-col items-center justify-center px-6 py-12 overflow-hidden">
           <div className="relative ui-fade flex flex-col items-center gap-4 text-center">
@@ -5060,6 +5083,17 @@ export default function App() {
             </div>
           </header>
 
+      {/* Studio while the account's projects are still loading (a new device has none on it yet):
+          a steady placeholder instead of an empty screen that the studio then pops into */}
+      {section === 'studio' && !activeProject && syncState === 'saving' && (
+        <div className="flex-1 flex items-center justify-center min-h-0" data-testid="studio-loading">
+          <p className="text-sm font-medium text-[var(--text-secondary)] inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--bg-surface)_76%,transparent)] border border-[var(--border-subtle)]">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" aria-hidden="true" />
+            Opening your projects…
+          </p>
+        </div>
+      )}
+
       {/* Main content area */}
       {section === 'studio' && activeProject && (
         <div className="flex-1 flex flex-col min-h-0">
@@ -5248,7 +5282,7 @@ export default function App() {
                     stageRef={mobileStageRef}
                     isPlaying={isPlaying}
                     onTogglePlay={() => void handleTogglePlay()}
-                    onClose={() => setLivePreview(false)}
+                    onClose={togglePreview}
                     corner={pipCorner}
                     onCorner={handlePipCorner}
                     getProgress={() => {

@@ -826,6 +826,12 @@ export function renderMotionBlurGpu(req: MotionBlurGpuRequest): AnyCanvas | null
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
       motionBlurGpuStats.gpuMs += performance.now() - t0;
     }
+    // a context lost mid-frame (a phone / tablet out of GPU memory) leaves a blank canvas: copying
+    // it over the frame turned the whole preview black; keep the sharp frame instead
+    if (gl.isContextLost()) {
+      st.lost = true;
+      return null;
+    }
     return canvas;
   } catch (e) {
     if (typeof console !== 'undefined') console.warn('motion blur v2/v3 failed:', e);

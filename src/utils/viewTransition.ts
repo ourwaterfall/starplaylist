@@ -1,9 +1,14 @@
 import { flushSync } from 'react-dom';
+import { isCalmMotion } from './motionPref';
 
 /**
  * Screen changes with a short 3D swing (the CSS lives in src/styles/motion3d.css), using the
- * browser's View Transitions where it has them (Chrome / Android Chrome). Anywhere else, with
- * reduced motion, or when a change is already running, the update simply happens at once.
+ * browser's View Transitions where it has them (desktop Chrome). Anywhere else, with calm motion
+ * (phones, tablets, embedded previews such as AI Studio, Settings → Reduce motion, the device's
+ * reduced-motion setting: src/utils/motionPref.ts), or when a change is already running, the
+ * update simply happens at once. On a touch screen the swing showed the old and new screens on top
+ * of each other (one zoomed, one sliding) and the page snapshot could come up blank: a flash on
+ * every tap of the nav.
  */
 
 type VTDocument = Document & {
@@ -27,6 +32,7 @@ export function canViewTransition(doc: Document | undefined = typeof document !=
   } catch {
     /* ignore */
   }
+  if (isCalmMotion()) return false;
   return doc.visibilityState !== 'hidden';
 }
 
