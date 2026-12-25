@@ -96,7 +96,7 @@ import { CommunityPresetsSection } from './CommunityPresetsSection';
 import { InspectorTabBar, normalizeInspectorTab } from './InspectorTabBar';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { presetDefaults } from '../utils/styleSettings';
-import { formatApproxDuration, loadSyncSettings, powerfulExtraSeconds, REVEAL_LEAD_MAX_MS, saveSyncSettings, syncEffortPatch, SYNC_SETTINGS_EVENT, type SyncSettings } from '../utils/syncSettings';
+import { estimateSyncSeconds, formatApproxDuration, IMPROVE_TARGET_LABELS, IMPROVE_TARGETS, loadImproveTarget, loadSyncSettings, REVEAL_LEAD_MAX_MS, saveImproveTarget, saveSyncSettings, syncEffortPatch, SYNC_EFFORT_LABELS, SYNC_SETTINGS_EVENT, type ImproveTarget, type SyncEffort, type SyncSettings } from '../utils/syncSettings';
 import { SyncEffortPicker } from './SyncEffortPicker';
 import { PAdvanced, PSection, Reveal, SettingsHost, ToggleSection, WatermarkTextField } from './styleControls';
 import { RaindropsSection } from './RaindropsSection';
@@ -300,7 +300,8 @@ interface LyricsInspectorProps {
   /** 0..1 while AI Resync runs. */
   aiResyncProgress?: number;
   /** Improve sync: every model times the whole song, votes, close-up pass, polish (~3x a normal sync). One undo step. */
-  onImproveSync?: (effort: 'powerful' | 'max') => void;
+  /** Improve sync with the picked effort (Normal / Powerful / Ultra Max) and what to improve. */
+  onImproveSync?: (effort: SyncEffort, target: ImproveTarget) => void;
   /** Stops a running Powerful / Ultra Max (the lyrics stay as they were). */
   onCancelImprove?: () => void;
   improveBusy?: boolean;
@@ -440,6 +441,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const [confirmResetStyle, setConfirmResetStyle] = useState(false);
   const [confirmResetLook, setConfirmResetLook] = useState(false);
   const [syncSettings, setSyncSettings] = useState<SyncSettings>(() => loadSyncSettings());
+  const [improveTarget, setImproveTarget] = useState<ImproveTarget>(() => loadImproveTarget());
   const updateSyncSettings = (patch: Partial<SyncSettings>) => {
     const next = { ...syncSettings, ...patch };
     saveSyncSettings(next);
@@ -1033,34 +1035,53 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 
             {onImproveSync && (
               <div className="mb-3">
-                <div className="text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">Improve sync: pick a mode</div>
-                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Improve sync mode">
-                  <button
-                    type="button"
-                    data-improve="powerful"
-                    disabled={improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
-                    onClick={() => onImproveSync('powerful')}
-                    title="Powerful (3x effort): the AI models time every word (3 Gemini passes on different audio windows plus every other model with a key) and vote, then every word is re-timed against the vocals in the audio itself (3 onset detectors). Locked lines stay exactly. One undo step."
-                    className="ui-btn ui-btn-primary w-full !rounded-xl !text-[13px] flex-col !h-auto py-2"
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <Sparkles className={`w-4 h-4 ${improveBusy ? 'animate-pulse' : ''}`} /> Powerful
-                    </span>
-                    <span className="text-[10px] font-medium opacity-80">3x effort</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-improve="max"
-                    disabled={improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
-                    onClick={() => onImproveSync('max')}
-                    title="Ultra Max (10x effort): 6 Gemini passes on different audio windows, a close-up pass on every line and a second full round of the AI vote, then every word is re-timed against the vocals with 10+ onset detectors at finer resolution (and the isolated vocals). Takes longest. Locked lines stay exactly. One undo step."
-                    className="ui-btn ui-btn-primary w-full !rounded-xl !text-[13px] flex-col !h-auto py-2"
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <Crown className="w-4 h-4" /> Ultra Max
-                    </span>
-                    <span className="text-[10px] font-medium opacity-80">10x effort · 2 rounds</span>
-                  </button>
+                <div className="text-[11px] font-medium text-[var(--text-secondary)] mb-1.5" id="improve-target-label">Improve: what to fix</div>
+                <div className="grid grid-cols-4 gap-1.5 mb-2" role="radiogroup" aria-labelledby="improve-target-label">
+                  {IMPROVE_TARGETS.map((t) => {
+                    const on = improveTarget === t;
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        data-improve-target={t}
+                        disabled={improveBusy}
+                        title={IMPROVE_TARGET_LABELS[t].hint}
+                        onClick={() => {
+                          setImproveTarget(t);
+                          saveImproveTarget(t);
+                        }}
+                        className={`min-h-[36px] rounded-lg border px-1.5 text-[11.5px] font-semibold leading-tight transition-colors disabled:opacity-50 ${
+                          on
+                            ? 'border-[color-mix(in_srgb,var(--accent)_70%,transparent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:border-[color-mix(in_srgb,var(--accent)_45%,transparent)]'
+                        }`}
+                      >
+                        {IMPROVE_TARGET_LABELS[t].title}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="-mt-1 mb-2 text-[11px] text-[var(--text-muted)]" data-testid="improve-target-hint">{IMPROVE_TARGET_LABELS[improveTarget].hint}</p>
+                <div className="text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">Effort: tap to start</div>
+                <div className="grid grid-cols-3 gap-2" role="group" aria-label="Improve sync effort">
+                  {(['fastest', 'powerful', 'max'] as const).map((e) => (
+                    <button
+                      key={e}
+                      type="button"
+                      data-improve={e}
+                      disabled={improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
+                      onClick={() => onImproveSync(e, improveTarget)}
+                      title={`${SYNC_EFFORT_LABELS[e].title} (${SYNC_EFFORT_LABELS[e].sub}): ${IMPROVE_TARGET_LABELS[improveTarget].hint}. Every model with a key votes on every word (also on the isolated vocals), then every word is re-timed on the vocals in the audio itself. Locked lines stay exactly. One undo step.`}
+                      className="ui-btn ui-btn-primary w-full !rounded-xl !text-[13px] flex-col !h-auto py-2 !px-1"
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        {e === 'max' ? <Crown className="w-4 h-4" /> : <Sparkles className={`w-4 h-4 ${improveBusy ? 'animate-pulse' : ''}`} />} {SYNC_EFFORT_LABELS[e].title}
+                      </span>
+                      <span className="text-[10px] font-medium opacity-80 leading-tight text-center">{SYNC_EFFORT_LABELS[e].sub}</span>
+                    </button>
+                  ))}
                 </div>
                 {improveBusy ? (
                   <div role="status" aria-live="polite" className="ui-fade mt-2 rounded-xl border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[var(--accent-soft)] px-3 py-2.5">
@@ -1083,13 +1104,15 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 ) : null}
                 {!improveBusy && (
                   <p className="mt-1 text-[11px] text-[var(--text-muted)]" data-testid="improve-effort">
-                    Powerful (3x effort){project.durationSec > 0 ? ` · about ${formatApproxDuration(powerfulExtraSeconds(project.durationSec)).replace(/^about /, '')} longer than a normal sync` : ''} · Ultra Max (10x effort, two rounds) takes about twice as long as Powerful
+                    {project.durationSec > 0
+                      ? `Normal ${formatApproxDuration(estimateSyncSeconds(project.durationSec, 'fastest'))} · Powerful ${formatApproxDuration(estimateSyncSeconds(project.durationSec, 'powerful'))} · Ultra Max ${formatApproxDuration(estimateSyncSeconds(project.durationSec, 'max'))} for this song`
+                      : 'Powerful takes about 2x as long as Normal, Ultra Max about 5x'}
                   </p>
                 )}
                 {improveBusy ? null : improveSummary ? (
                   <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">Last Improve sync: {improveSummary}</p>
                 ) : (
-                  <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">Words early, late or held too long? Improve sync re-times every word with every model and keeps what they agree on.</p>
+                  <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">Pick what to fix, then an effort. When the song is verified, its official lyrics are used for the words; otherwise every model votes on what is sung.</p>
                 )}
               </div>
             )}
@@ -3957,12 +3980,12 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 
 <div>
                 <SyncEffortPicker
-                  label="Sync effort on import"
+                  label="Sync effort (import and Find song + sync)"
                   value={syncSettings.syncEffort}
                   onChange={(v) => updateSyncSettings(syncEffortPatch(v))}
                   durationSec={project.durationSec}
                 />
-                <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">Fastest runs the normal sync. Powerful adds deep sync (every model, isolated vocals, official lyrics check). Ultra Max double-checks the song, transcribes every part in full, adds a close-up pass on every line and a second deep-sync round.</p>
+                <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">Verified songs use their official lyrics; the AI only times them. Normal: every model votes (6 Gemini passes) and every word is re-timed on the vocals. Powerful: 12 passes, every model on the isolated vocals and a close-up on every line. Ultra Max: double song check, 24 passes and a second round.</p>
               </div>
 
               <div className="space-y-2">

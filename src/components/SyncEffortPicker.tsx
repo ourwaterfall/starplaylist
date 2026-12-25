@@ -3,7 +3,7 @@ import { Crown, Gauge, Zap } from 'lucide-react';
 import { estimateSyncSeconds, formatApproxDuration, maxExtraSeconds, powerfulExtraSeconds, SYNC_EFFORT_LABELS, type SyncEffort } from '../utils/syncSettings';
 
 /**
- * The sync effort choice (Dec 2026): "Fastest (normal effort)", "Powerful (3x effort)" or "Ultra Max (10x effort)"; was "Most powerful (3x
+ * The sync effort choice (Dec 2026; 5x effort 2026-12-24): "Normal (6 AI passes)", "Powerful (12 AI passes + close-up)" or "Ultra Max (24 AI passes · 2 rounds)"; was "Most powerful (3x
  * effort)". Shown when audio is imported and in the sync settings; the choice is remembered on
  * this device. `durationSec` (when known) turns the estimate into real numbers for this clip.
  */
@@ -20,19 +20,19 @@ export const SyncEffortPicker: React.FC<{
     {
       id: 'fastest',
       icon: <Zap className="w-4 h-4" />,
-      hint: known ? `Normal sync · ${formatApproxDuration(estimateSyncSeconds(durationSec, 'fastest'))}` : 'Normal sync pipeline',
+      hint: known ? `Every model votes + audio re-timing · ${formatApproxDuration(estimateSyncSeconds(durationSec, 'fastest'))}` : 'Every model votes + audio re-timing',
     },
     {
       id: 'powerful',
       icon: <Gauge className="w-4 h-4" />,
-      hint: extra !== null ? `Every model + deep sync · ${formatApproxDuration(extra)} more` : 'Every model + deep sync · about 3x as long',
+      hint: extra !== null ? `Twice the AI passes, close-up on every line · ${formatApproxDuration(extra)} more` : 'Twice the AI passes, close-up on every line · about 2x as long',
     },
     {
       id: 'max',
       icon: <Crown className="w-4 h-4" />,
       hint: known
-        ? `Double song check, close-up on every line, 2 deep-sync rounds · ${formatApproxDuration(maxExtraSeconds(durationSec))} more`
-        : 'Double song check, close-up on every line, 2 deep-sync rounds · about 10x as long',
+        ? `Double song check, 4x the AI passes, 2 deep-sync rounds · ${formatApproxDuration(maxExtraSeconds(durationSec))} more`
+        : 'Double song check, 4x the AI passes, 2 deep-sync rounds · about 5x as long',
     },
   ];
   return (

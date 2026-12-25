@@ -210,3 +210,23 @@ test('fuzzy votes: a word heard in pieces votes with its first piece', () => {
   assert.equal(v[0]!.end, 1.2);
   assert.ok(v[0]!.q! < 1);
 });
+
+test('5x effort: many Gemini passes share their say and never outvote the word-timestamp models', async () => {
+  const { balanceSourceWeights, SOURCE_WEIGHT } = await import('./improveSync');
+  const w = [{ text: 'a', start: 1, end: 1.2 }];
+  type C = { source: string; words: typeof w; weight?: number };
+  const two = balanceSourceWeights<C>([{ source: 'gemini-words', words: w }, { source: 'gemini-words-b', words: w }]);
+  assert.equal(two[0].weight, undefined, '2 passes: unchanged');
+  const many = balanceSourceWeights<C>([
+    { source: 'whisperx', words: w },
+    ...Array.from({ length: 24 }, (_, k) => ({ source: k ? `gemini-words-${String.fromCharCode(97 + k)}` : 'gemini-words', words: w })),
+  ]);
+  assert.equal(many[0].weight, undefined, 'other sources keep their weight');
+  const gem = many.slice(1).map((c) => c.weight as number);
+  const total = gem.reduce((a, b) => a + b, 0);
+  assert.ok(gem.every((x) => x < SOURCE_WEIGHT['gemini-words']));
+  assert.ok(total > 2 * SOURCE_WEIGHT['gemini-words'] && total < 8 * SOURCE_WEIGHT['gemini-words'], `family weight ${total}`);
+  // a weight the caller set is kept
+  const kept = balanceSourceWeights<C>([{ source: 'gemini-words', words: w, weight: 2 }, { source: 'gemini-words-b', words: w }, { source: 'gemini-words-c', words: w }]);
+  assert.equal(kept[0].weight, 2);
+});

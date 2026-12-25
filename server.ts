@@ -82,6 +82,8 @@ import { runStageOne } from './src/utils/songPipeline.ts';
 import { buildShazamSamples } from './src/utils/shazamSignature.ts';
 import { transcriptToParsed, type ModelTranscript } from './src/utils/transcriptionModels.ts';
 import { sungPartOfLyrics } from './src/utils/sungSection.ts';
+import { cleanLyricsText, cleanTimedLines, isPlaceholderLyrics } from './src/utils/lyricQuality.ts';
+import { geminiWordPasses } from './src/server/wordPasses.ts';
 import {
   cleanShazamSamples,
   createSongProviderRoutes,
@@ -416,7 +418,10 @@ function postProcessAlignedResult(raw: unknown, durationSec: number) {
   if (!raw || typeof raw !== 'object') return raw;
   const data = raw as { lines?: unknown; [k: string]: unknown };
   if (!Array.isArray(data.lines)) return data;
-  const { lines, report } = repairAlignedLines(data.lines, durationSec);
+  const repaired = repairAlignedLines(data.lines, durationSec);
+  const report = repaired.report;
+  // never a "[Music]" / "♪" / "(applause)" line or a made-up caption in the lyrics (2026-12-24)
+  const lines = cleanTimedLines(repaired.lines);
   return {
     ...data,
     lines: lines.map((l) => ({
@@ -1755,7 +1760,10 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
           STAGE1_TRANSCRIBE_MS,
           null
         );
-        const text = transcribeInteraction?.output_text?.trim();
+        // "[Music]" / "(instrumental)" / one repeated word is not a transcript (2026-12-24): it must never
+        // replace the given lyrics or become the alignment model's reference
+        const rawText = transcribeInteraction?.output_text?.trim();
+        const text = rawText && !isPlaceholderLyrics(rawText) ? cleanLyricsText(rawText) : '';
         if (text && text.length > 0 && cutGivenLyrics) {
           const sung = sungPartOfLyrics(existingLyrics, text);
           if (sung) verbatimTranscript = sung;
@@ -2086,7 +2094,9 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
           STAGE1_TRANSCRIBE_MS,
           null
         );
-        const text = transcribeInteraction?.output_text?.trim();
+        // a placeholder listen ("[Music]", "♪", one repeated word) is ignored (2026-12-24)
+        const rawText = transcribeInteraction?.output_text?.trim();
+        const text = rawText && !isPlaceholderLyrics(rawText) ? cleanLyricsText(rawText) : '';
         const sungGiven = text && cutGivenLyricsStream ? sungPartOfLyrics(existingLyrics, text) : null;
         if (sungGiven) {
           verbatimTranscript = sungGiven;
@@ -3413,30 +3423,9 @@ function readImproveLines(raw: unknown): Array<{ text: string; start: number; en
   }
 }
 
-/** The Gemini word passes of /api/improve-sync per effort ([source, chunk s, overlap s]). */
-function geminiWordPasses(effort: string): ReadonlyArray<readonly [string, number, number]> {
-  if (effort === 'ultra') {
-    return [
-      ['gemini-words', 60, 6],
-      ['gemini-words-b', 30, 4],
-      ['gemini-words-c', 20, 3],
-      ['gemini-words-d', 45, 5],
-      ['gemini-words-e', 25, 3],
-      ['gemini-words-f', 15, 2],
-    ];
-  }
-  if (effort === 'power') {
-    return [
-      ['gemini-words', 60, 6],
-      ['gemini-words-b', 30, 4],
-      ['gemini-words-c', 20, 3],
-    ];
-  }
-  return [
-    ['gemini-words', 60, 6],
-    ['gemini-words-b', 30, 4],
-  ];
-}
+const GEMINI_PASS_CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.GEMINI_PASS_CONCURRENCY) || 4));
+/** No new Gemini pass starts after this long into a request (each has its own 85 s cap). */
+const GEMINI_PASS_START_CUTOFF_MS = 150_000;
 
 const cleanWords = (ws: Array<{ text: string; start: number; end: number }>) =>
   ws.filter((w) => w && typeof w.text === 'string' && w.text.trim() && Number.isFinite(w.start) && Number.isFinite(w.end)).map((w) => ({ text: w.text.trim(), start: w.start, end: Math.max(w.end, w.start + 0.04) }));
@@ -3491,10 +3480,19 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
     // Deep sync (Dec 2026): the same Whisper models once more on the vocal-focus audio, and Groq
     // without the lyrics prompt (a prompted Whisper can copy the prompt instead of listening) -
     // independent votes. A source without its key is skipped like the others.
-    const extraPasses: Array<{ source: string; model: 'groq-whisper' | 'whisperx'; audio: Buffer; mime: string; name: string; lyrics: string }> = [];
+    const extraPasses: Array<{ source: string; model: Parameters<typeof runPickedTranscription>[0]['model']; audio: Buffer; mime: string; name: string; lyrics: string }> = [];
+    const effortName = String(req.body.effort || '');
     if (vocal?.buffer?.length) {
       extraPasses.push({ source: 'groq-whisper-focus', model: 'groq-whisper', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
       extraPasses.push({ source: 'whisperx-focus', model: 'whisperx', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
+      // 5x effort (2026-12-24): Powerful / Ultra Max also hear the isolated vocals with every other
+      // model that has a key (each one more independent vote; a model without its key is skipped)
+      if (effortName === 'power' || effortName === 'ultra') {
+        for (const m of ['deepgram', 'elevenlabs-scribe', 'assemblyai', 'openrouter-whisper', 'ovh-whisper'] as const) {
+          extraPasses.push({ source: `${m}-focus`, model: m, audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
+        }
+      }
+      if (effortName === 'ultra') extraPasses.push({ source: 'gemini-transcribe-1-focus', model: 'gemini-transcribe-1', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
     }
     extraPasses.push({ source: 'groq-whisper-plain', model: 'groq-whisper', audio: file.buffer, mime: mimeType, name: fileName, lyrics: '' });
     for (const x of extraPasses) {
@@ -3558,18 +3556,25 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
       // Powerful / Ultra Max (2026-12-24): more Gemini word passes, each on its own audio windows, so
       // the vote has independent answers (a 60 s window on a 45 s clip is the very pass the import
       // already ran - the reason extra effort used to come back with the same times).
-      for (const [source, chunkSec, overlapSec] of geminiWordPasses(String(req.body.effort || ''))) {
-        jobs.push(
-          (async () => {
-            try {
-              const r = await runTimed(geminiWordSync({ audio: file.buffer, mimeType, lines: sheet, durationSec, quality: 'precise', chunkSec, overlapSec, closeUp: false }), 85_000, null);
-              add(source, flat(r), r ? 'no words' : 'timed out');
-            } catch (err) {
-              skipped.push({ source, reason: err instanceof Error ? err.message.slice(0, 160) : 'failed' });
-            }
-          })()
-        );
-      }
+      // 5x effort (2026-12-24): many more passes, a few at a time, none started late in the request
+      const queue = geminiWordPasses(String(req.body.effort || ''), durationSec).slice();
+      const t0 = Date.now();
+      const worker = async () => {
+        for (let next = queue.shift(); next; next = queue.shift()) {
+          const [source, chunkSec, overlapSec] = next;
+          if (Date.now() - t0 > GEMINI_PASS_START_CUTOFF_MS) {
+            skipped.push({ source, reason: 'not available' });
+            continue;
+          }
+          try {
+            const r = await runTimed(geminiWordSync({ audio: file.buffer, mimeType, lines: sheet, durationSec, quality: 'precise', chunkSec, overlapSec, closeUp: false }), 85_000, null);
+            add(source, flat(r), r ? 'no words' : 'timed out');
+          } catch (err) {
+            skipped.push({ source, reason: err instanceof Error ? err.message.slice(0, 160) : 'failed' });
+          }
+        }
+      };
+      for (let w = 0; w < GEMINI_PASS_CONCURRENCY; w++) jobs.push(worker());
     } else skipped.push({ source: 'gemini-words', reason: 'GEMINI_API_KEY is not configured on the server.' });
     await Promise.all(jobs);
     res.json({ candidates, skipped, reference });

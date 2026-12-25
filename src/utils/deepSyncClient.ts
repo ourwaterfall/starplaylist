@@ -17,7 +17,7 @@ import { humanizeAiError, isQuietSkipReason } from './aiErrors';
 import type { LyricLine } from '../types/studio';
 import { analyzeVocalOnsets, type VocalOnset } from './audioRefine';
 import { deepSyncLines, describeDeepSync, type DeepReference, type DeepSyncReport } from './deepSync';
-import { describeImprove, type ImproveLine, type SyncCandidate } from './improveSync';
+import { balanceSourceWeights, describeImprove, type ImproveLine, type SyncCandidate } from './improveSync';
 import { providerAuthHeaders } from './providerClient';
 import { isNetworkFetchError, isRetryableHttpStatus } from './transcriptionPlan';
 import { encodeMonoWav, vocalFocus } from './vocalFocus';
@@ -69,6 +69,12 @@ export interface DeepSyncRun<T extends ImproveLine> {
    * Missing: the server's old 2 passes.
    */
   effort?: 'power' | 'ultra';
+  /**
+   * Timing only (2026-12-24, verified lyrics): the words stay exactly as given - no lyric check,
+   * no text repair from what the models heard, no rebuilding from the heard words. The models only
+   * decide WHEN each word is sung.
+   */
+  keepWords?: boolean;
 }
 
 export interface DeepSyncOutcome {
@@ -181,7 +187,8 @@ export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): P
   g.append('linesJson', toJson(run.lines));
   if (focus) g.append('vocalAudio', focus.wav, 'vocals.wav');
   const gathered = await postImprove(g, 'Improve sync', run.signal, (n) => stage(`Reconnecting (${n}/3)…`, 0.2));
-  const candidates = (gathered.candidates || []).filter((c) => Array.isArray(c.words) && c.words.length > 0);
+  // many Gemini passes share their say (5x effort): they never outvote the word-timestamp models
+  const candidates = balanceSourceWeights((gathered.candidates || []).filter((c) => Array.isArray(c.words) && c.words.length > 0));
   const skipped = gathered.skipped || [];
   if (!candidates.length) return none(describeNoTiming(skipped), skipped);
   // Lyrics crammed in (2026-12-23): when the lines hold far more words than ANY model heard in this
@@ -189,7 +196,7 @@ export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): P
   // the vote below then times them. Never with locked lines.
   let lines = run.lines as ImproveLine[];
   const heardMost = candidates.reduce((best, c) => (c.words.length > best.words.length ? c : best), candidates[0]);
-  if (!lines.some((l) => l.locked) && grewPastHeard([{ words: heardMost.words }], lines)) {
+  if (!run.keepWords && !lines.some((l) => l.locked) && grewPastHeard([{ words: heardMost.words }], lines)) {
     const rebuilt = mergeFilledLines([], [{ words: heardMost.words.map((w) => ({ text: w.text, start: w.start, end: w.end })) }], run.durationSec).lines;
     if (rebuilt.length) {
       stage(`Kept only the lyrics sung in this audio (${countLyricWords(rebuilt)} of ${countLyricWords(lines)} words)…`, 0.56);
@@ -200,9 +207,9 @@ export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): P
     { lrclib: gathered.reference || run.lrclib || null, referenceText: run.referenceText || null },
     lines.map((l) => String(l.text || '')).join('\n')
   );
-  const hasRef = Boolean(reference.lrclib?.syncedLyrics || reference.lrclib?.plainLyrics || reference.referenceText);
+  const hasRef = !run.keepWords && Boolean(reference.lrclib?.syncedLyrics || reference.lrclib?.plainLyrics || reference.referenceText);
   stage(`Voting across ${candidates.length} timings…`, 0.58);
-  const first = deepSyncLines({ lines, candidates, durationSec: run.durationSec, reference: hasRef ? reference : null, onsets: focus?.onsets ?? null });
+  const first = deepSyncLines({ lines, candidates, durationSec: run.durationSec, reference: hasRef ? reference : null, onsets: focus?.onsets ?? null, ...(run.keepWords ? { fixWords: false, repairText: false } : {}) });
   let all = candidates;
   if (!run.skipCloseUp) {
     stage('Close-up pass on every line…', 0.66);
@@ -210,11 +217,11 @@ export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): P
     c.append('stage', 'closeup');
     c.append('linesJson', toJson(first.lines as ImproveLine[]));
     const close = await postImprove(c, 'Improve sync close-up', run.signal).catch(() => ({ candidates: [] as SyncCandidate[] }));
-    all = [...candidates, ...((close.candidates || []) as SyncCandidate[]).filter((x) => x.words?.length)];
+    all = balanceSourceWeights([...candidates, ...((close.candidates || []) as SyncCandidate[]).filter((x) => x.words?.length)]);
   }
   stage('Final vote and polish…', 0.92);
   // the lyric check already ran: the final vote times the checked lines with every source
-  const final = all.length > candidates.length ? deepSyncLines({ lines: first.lines as ImproveLine[], candidates: all, durationSec: run.durationSec, reference: null, onsets: focus?.onsets ?? null, fixWords: false }) : first;
+  const final = all.length > candidates.length ? deepSyncLines({ lines: first.lines as ImproveLine[], candidates: all, durationSec: run.durationSec, reference: null, onsets: focus?.onsets ?? null, fixWords: false, repairText: false }) : first;
   const report: DeepSyncReport = { ...final.report, lyricCheck: first.report.lyricCheck };
   const sources = Array.from(new Set(all.map((x) => x.source)));
   const extra = describeDeepSync(report);

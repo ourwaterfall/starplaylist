@@ -17,7 +17,7 @@ import { runPool, transcribeConcurrency, withAiSlot } from './runPool';
 import { STEP_LIMITS } from './importLimits';
 import { localWhisperSupported, transcribeLocally } from './localWhisper';
 import { childController, withTimeout } from './stepTimeout';
-import { findSungSection, instantResultOk, lyricLines } from './instantSync';
+import { instantResultOk } from './instantSync';
 import { droppedHeardLines, findUncoveredVocalSpans, linesFromRepair } from './lyricCoverage';
 import {
   buildAudioChunks,
@@ -39,6 +39,7 @@ import { finalizeWithOfficialLyrics } from './syncEngineV3';
 import { runDeepSync, runDeepSyncUltra } from './deepSyncClient';
 import { finishLyricsToEnd, runAddMissingWords } from './missingWordsClient';
 import { countWords, grewPastHeard, sungPartOfLyrics } from './sungSection';
+import { assessTimedLyrics, chooseVerifiedLines, cleanTimedLines, enforceOfficialWords, officialLines, readsAsOfficial } from './lyricQuality';
 import { humanizeAiError, isPermanentAiError } from './aiErrors';
 import { parseSyncedLrc, type LrcEntry } from './syncCore';
 import { analyzeVocalOnsets, applyRevealLead, mixToMono } from './audioRefine';
@@ -646,13 +647,15 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // the part cannot be placed or the timing does not check out.
   let instantLines: RawAlignedLine[] | null = null;
   const instantText = agentConfidence !== 'low' ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || '' : '';
-  // (Ultra Max never takes the shortcut: every part is transcribed, then reconciled with the lyrics)
-  if (instantText && !resolvedRef.lyrics && syncEffort !== 'max' && !controller.signal.aborted) {
+  // Verified lyrics first, at every effort (2026-12-24, the user: "when found verified lyrics it uses
+  // that instead of generating its own lyrics and guessing"; Ultra Max used to skip this and
+  // re-transcribe). A placeholder listen ("[Music]") no longer hides the part that is sung: the
+  // whole lyrics are used when the audio is the whole song (sped-up / slowed edits included).
+  if (instantText && !resolvedRef.lyrics && !controller.signal.aborted) {
     const heardAll = extracted.durationSec <= 92; // the agent listened to the first 90 s
     const lrcDur = Number(agentFound?.lrclib?.duration) || 0;
-    const fullSong = lrcDur > 0 && Math.abs(extracted.durationSec - lrcDur) / lrcDur < 0.08;
-    const section = heardAll ? findSungSection(instantText, agentFound?.transcript || '') : null;
-    const sectionLines = section ? section.lines : fullSong ? lyricLines(instantText) : [];
+    const choice = chooseVerifiedLines({ official: instantText, heard: heardAll ? agentFound?.transcript || '' : '', durationSec: extracted.durationSec, officialDurationSec: lrcDur || null });
+    const sectionLines = choice ? choice.lines : [];
     if (sectionLines.length >= 2) {
       try {
         setStageLabel(`Song found: syncing its ${sectionLines.length} lines to your audio…`);
@@ -677,8 +680,11 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         try {
           const resp = await fetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal: watchdog.signal });
           const data = (await resp.json().catch(() => null)) as { result?: { lines?: RawAlignedLine[] }; lrclib?: LrclibPayload | null } | null;
-          const got = (data?.result?.lines || []) as RawAlignedLine[];
-          if (resp.ok && instantResultOk(got, sectionLines.length, extracted.durationSec)) {
+          const gotRaw = (data?.result?.lines || []) as RawAlignedLine[];
+          // the official words exactly, on the timing the audio gave (never the model's spelling)
+          const enforcedGot = gotRaw.length ? enforceOfficialWords(gotRaw as Parameters<typeof enforceOfficialWords>[0], sectionLines, extracted.durationSec) : null;
+          const got = (enforcedGot ? enforcedGot.lines : gotRaw) as RawAlignedLine[];
+          if (resp.ok && instantResultOk(got, sectionLines.length, extracted.durationSec) && assessTimedLyrics(got as Parameters<typeof assessTimedLyrics>[0], { durationSec: extracted.durationSec }).ok) {
             instantLines = got;
             bestMeta = { title: agentTitle || undefined, artist: agentArtist || undefined, isIdentified: true, lines: got } as StreamResultEnvelope['result'];
             if (data?.lrclib) streamLrclib = data.lrclib;
@@ -714,7 +720,16 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       if (!env.result) continue;
       if (!bestMeta || (env.result.isIdentified && !bestMeta.isIdentified)) bestMeta = env.result;
       if (!streamLrclib && env.lrclib) streamLrclib = env.lrclib;
-      chunkOutputs.push({ chunk, lines: (env.result.lines || []) as RawAlignedLine[] });
+      chunkOutputs.push({ chunk, lines: cleanTimedLines((env.result.lines || []) as Array<RawAlignedLine & { text?: string }>) as RawAlignedLine[] });
+    }
+    // Lyric quality gate (2026-12-24): parts that came back as "[Music]" / one line of junk / far too
+    // few words for the audio are not lyrics. They no longer count as a transcript, so the free
+    // models (and then the official synced lyrics) take over instead of a one-line "[music]" result.
+    let junkOutputs: typeof chunkOutputs = [];
+    if (chunkOutputs.length && !assessTimedLyrics(chunkOutputs.flatMap((c) => c.lines) as Parameters<typeof assessTimedLyrics>[0], { durationSec: extracted.durationSec }).ok) {
+      console.warn('The transcript was not real lyrics (only tags / too few words); asking the free models.');
+      junkOutputs = chunkOutputs;
+      chunkOutputs.length = 0;
     }
     if (!chunkOutputs.length && !controller.signal.aborted) {
       // Last resort (2026-12-23): the Gemini sync gave nothing back, so the free listeners
@@ -743,11 +758,15 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           STEP_LIMITS.fillMissingMs,
           'Free models'
         );
-        if (free.wordsAdded) chunkOutputs.push({ chunk: chunks[0], lines: free.lines.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words })) as RawAlignedLine[] });
+        const freeLines = cleanTimedLines(free.lines.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words })));
+        if (free.wordsAdded && assessTimedLyrics(freeLines, { durationSec: extracted.durationSec }).ok) chunkOutputs.push({ chunk: chunks[0], lines: freeLines as RawAlignedLine[] });
       } catch (err) {
         if (controller.signal.aborted) return null;
         console.warn('Free models backup failed:', err instanceof Error ? err.message : String(err));
       }
+    }
+    if (!chunkOutputs.length && junkOutputs.length && !(agentLrclib || streamLrclib)?.syncedLyrics) {
+      throw new Error('The AI could not hear real lyrics in this audio (it only returned tags like [Music]). Try Find song + sync with the song name, or paste the lyrics.');
     }
     const failedParts = partResults.filter((r) => r.status === 'rejected').length;
     const outcome = settleTranscribedParts({
@@ -780,7 +799,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // the song or a line lost at a split - that stretch alone is transcribed again and what it hears
   // is added. A failed repair never fails the import.
   const gapSpans = findUncoveredVocalSpans(alignedLines, extracted.energyHints?.vocalPhrases, extracted.durationSec, {
-    maxSpans: syncEffort === 'max' ? 8 : syncEffort === 'powerful' ? 4 : 3,
+    maxSpans: syncEffort === 'max' ? 16 : syncEffort === 'powerful' ? 10 : 6,
   });
   if (gapSpans.length) setStageLabel(`Filling in missed lyrics (${gapSpans.length} ${gapSpans.length === 1 ? 'stretch' : 'stretches'})…`);
   const repairs = await runPool(
@@ -825,7 +844,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // AI agent, step 3+4: repair, then anchor lines on LRCLIB's human timestamps; the tempo of a
   // sped-up / nightcore / slowed upload is detected from the line times and scaled.
   // the effort picked in this window decides deep sync (Powerful / Ultra Max) or not (Fastest)
-  const syncPrefs = { ...loadSyncSettings(), syncEffort, deepSyncOnImport: syncEffort !== 'fastest' };
+  // 5x effort (2026-12-24): deep sync + precision now run at every effort (Normal too)
+  const syncPrefs = { ...loadSyncSettings(), syncEffort, deepSyncOnImport: true };
   // v3 engine on every import: audio-checked timing candidates, real-lyrics reconcile, polish.
   // The old onset snap below is only the fallback when v3 has nothing usable.
   let importAnalysis: ReturnType<typeof analyzeVocalOnsets> | null = null;
@@ -849,6 +869,25 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     (ls, text) => mergeOfficialIntoTimedLines(ls as Parameters<typeof mergeOfficialIntoTimedLines>[0], text)
   );
   const finalized = withOfficial.result;
+  // Verified song (2026-12-24): the words are exactly the official lyrics of the sung part, whatever
+  // the listen heard; the steps below only re-time them (keepWords) and never add heard words.
+  const officialSung = agentConfidence === 'verified' && verifiedText ? officialLines(verifiedText) : instantLines ? officialLines(instantLines.map((l) => String(l.text || '')).join('\n')) : [];
+  let wordsAreOfficial = Boolean(instantLines);
+  if (officialSung.length >= 2 && finalized.lines.length) {
+    if (readsAsOfficial(finalized.lines, officialSung)) wordsAreOfficial = true;
+    else {
+      const e = enforceOfficialWords(finalized.lines, officialSung, extracted.durationSec);
+      if (e) {
+        finalized.lines = normalizeLyricLines(e.lines, extracted.durationSec);
+        wordsAreOfficial = true;
+      }
+    }
+  }
+  const keepOfficial = <L extends LyricLine>(ls: L[]): L[] => {
+    if (!wordsAreOfficial || officialSung.length < 2 || readsAsOfficial(ls, officialSung)) return ls;
+    const e = enforceOfficialWords(ls, officialSung, extracted.durationSec);
+    return e ? (normalizeLyricLines(e.lines, extracted.durationSec) as L[]) : ls;
+  };
   const mergedLines = withOfficial.path === 'line-merge' && verifiedText ? mergeOfficialIntoTimedLines(alignedLines, verifiedText).lines : alignedLines;
   let v3Ok = finalized.lines.length > 0;
   // Deep sync on import (Dec 2026): the same strongest pipeline as the Improve sync button -
@@ -870,22 +909,25 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         artist: effectiveArtistHint || agentArtist || '',
         lrclibId: agentLrclib?.id,
         lrclib: agentLrclib || streamLrclib || null,
-        referenceText: verifiedText || null,
+        referenceText: wordsAreOfficial ? null : verifiedText || null,
         lines: finalized.lines,
         signal: deepRun.ctrl.signal,
-        effort: (ultraDeep ? 'ultra' : 'power') as 'ultra' | 'power',
+        // 5x effort: Normal 6 Gemini passes, Powerful 12, Ultra Max 24 (server geminiWordPasses)
+        effort: (ultraDeep ? 'ultra' : syncEffort === 'powerful' ? 'power' : undefined) as 'ultra' | 'power' | undefined,
+        keepWords: wordsAreOfficial,
       };
-      // Powerful: one deep sync, no close-up (unchanged). Ultra Max: close-up on every line, then a
-      // second round on its own result (runDeepSyncUltra), with twice the time per round.
+      // Normal: one deep sync without close-up. Powerful (5x effort): one deep sync WITH the close-up
+      // pass on every line. Ultra Max: close-up on every line, then a second round on its own result
+      // (runDeepSyncUltra), with twice the time per round.
       const deep = await withTimeout(
         ultraDeep
           ? runDeepSyncUltra({ ...deepArgs, onStage: (label) => setStageLabel(`Ultra Max: ${label}`) }, { roundMs: STEP_LIMITS.deepSyncMs * 2 })
-          : runDeepSync({ ...deepArgs, skipCloseUp: true, onStage: (label) => setStageLabel(`Deep sync: ${label.charAt(0).toLowerCase()}${label.slice(1)}`) }),
+          : runDeepSync({ ...deepArgs, skipCloseUp: syncEffort === 'fastest', onStage: (label) => setStageLabel(`Deep sync: ${label.charAt(0).toLowerCase()}${label.slice(1)}`) }),
         STEP_LIMITS.deepSyncMs * (ultraDeep ? 5 : 1),
         'Deep sync',
         () => deepRun.ctrl.abort()
       ).finally(deepRun.done);
-      if (deep.changed && deep.lines.length) finalized.lines = normalizeLyricLines(deep.lines, extracted.durationSec);
+      if (deep.changed && deep.lines.length) finalized.lines = keepOfficial(normalizeLyricLines(deep.lines, extracted.durationSec));
     } catch (err) {
       if (controller.signal.aborted) throw err;
       console.warn('Deep sync on import skipped:', err instanceof Error ? err.message : String(err));
@@ -899,7 +941,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         onProgress: (label) => setStageLabel(label),
       });
       if (prec && prec.lines.length) {
-        finalized.lines = normalizeLyricLines(prec.lines, extracted.durationSec);
+        finalized.lines = keepOfficial(normalizeLyricLines(prec.lines, extracted.durationSec));
         console.info(`Precision sync on import: ${describePrecision(prec.report)} (${prec.report.runtimeMs} ms)`);
       }
     } catch (err) {
@@ -925,7 +967,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // Only what is sung (2026-12-23): when the steps after listening (official lyrics, LRCLIB anchors,
   // deep sync) left far more words than the audio was heard singing, the song's other lyrics were
   // crammed in: go back to what was heard (spellings from the sung part of the official lyrics).
-  if (alignedLines.length && grewPastHeard(alignedLines, cleanedLines)) {
+  if (!wordsAreOfficial && alignedLines.length && grewPastHeard(alignedLines, cleanedLines)) {
     console.warn(`Kept only the sung lyrics: ${countWords(cleanedLines)} words after sync vs ${countWords(alignedLines)} heard.`);
     const heardOnly = verifiedText ? mergeOfficialIntoTimedLines(alignedLines, verifiedText).lines : alignedLines;
     cleanedLines = snapLinesToAudioOnsets(
@@ -949,7 +991,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       for (const p of phrases) v += Math.max(0, Math.min(p.end, l.end) - Math.max(p.start, l.start));
       return v >= 0.35 * Math.max(0.3, l.end - l.start);
     };
-    const lost = droppedHeardLines(cleanedLines, heard).filter(sung);
+    // (verified official words: a heard line that is not in the official lyrics is not put back)
+    const lost = wordsAreOfficial ? [] : droppedHeardLines(cleanedLines, heard).filter(sung);
     if (lost.length) {
       console.info(`Restored ${lost.length} heard line(s) a later step dropped.`);
       cleanedLines = [...cleanedLines, ...lost].sort((a, b) => a.start - b.start);
@@ -961,8 +1004,9 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // with a key at once and the agreed words are added. Existing words never move; a failure keeps
   // the lyrics as they are.
   // Fastest: only the stretches with no words; Powerful / Ultra Max: the whole song is heard again
+  // (never for verified official words: they are the song's lyrics already, nothing heard is added)
   const fullListen = syncEffort !== 'fastest';
-  if (cleanedLines.length && !controller.signal.aborted && (fullListen || extracted.energyHints?.vocalPhrases?.length)) {
+  if (!wordsAreOfficial && cleanedLines.length && !controller.signal.aborted && (fullListen || extracted.energyHints?.vocalPhrases?.length)) {
     try {
       const fill = await withTimeout(
         runAddMissingWords({
@@ -976,7 +1020,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           artist: agentArtist,
           officialLyrics: verifiedText || undefined,
           language: languageHint.trim() || undefined,
-          maxSpans: syncEffort === 'max' ? 12 : syncEffort === 'powerful' ? 8 : 4,
+          maxSpans: syncEffort === 'max' ? 24 : syncEffort === 'powerful' ? 16 : 8,
           signal: controller.signal,
           onStage: (label) => {
             setStageLabel(`Adding missing words: ${label.charAt(0).toLowerCase()}${label.slice(1)}`);
@@ -999,7 +1043,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // Finish to the end (2026-12-23, every effort): lyrics that stop part-way while the audio goes
   // on get the rest heard again by every model and the lyric agent (each part asked twice), with
   // the song's WHOLE official lyrics as the vocabulary (the sung-part cut can end too early).
-  if (cleanedLines.length && !controller.signal.aborted) {
+  if (!wordsAreOfficial && cleanedLines.length && !controller.signal.aborted) {
     try {
       const fin = await withTimeout(
         finishLyricsToEnd({
