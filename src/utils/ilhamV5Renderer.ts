@@ -18,12 +18,14 @@ import { syllableTimingKey } from './syllableTiming';
 import { withResolvedWatermark } from './watermarkCreator';
 import {
   ILHAM_V5_GEOM,
+  ILHAM_V5_WHOLE_LINE,
   ilhamV5Case,
   ilhamV5CharsAt,
   ilhamV5Colors,
   ilhamV5Curly,
   ilhamV5ExitAt,
   ilhamV5Face,
+  ilhamV5FitRows,
   ilhamV5PartText,
   ilhamV5PreSmearAt,
   ilhamV5Rows,
@@ -71,7 +73,7 @@ function settingsFor(style: LyricStyleConfig): IlhamV5Settings {
 
 let planCache: { lyrics: LyricLine[]; key: string; segs: IlhamV5Seg[] } | null = null;
 function planFor(lyrics: LyricLine[], s: IlhamV5Settings, durationSec: number): IlhamV5Seg[] {
-  const key = [s.maxWords, s.syllables, s.syllableMinLetters, s.syllableMinSec, s.holdSec, Math.round(durationSec * 10), syllableTimingKey()].join('|');
+  const key = [s.reveal, s.maxWords, s.syllables, s.syllableMinLetters, s.syllableMinSec, s.holdSec, Math.round(durationSec * 10), syllableTimingKey()].join('|');
   if (planCache && planCache.lyrics === lyrics && planCache.key === key) return planCache.segs;
   const segs = planIlhamV5(lyrics, s, durationSec);
   planCache = { lyrics, key, segs };
@@ -229,25 +231,11 @@ function segLayout(ctx: Ctx, seg: IlhamV5Seg, s: IlhamV5Settings, style: LyricSt
     const space = measure(ctx, font, ' ', spacing) * sx;
     return { font, spacing, widths, space };
   };
-  const maxBlockW = W * 0.92;
-  let m = fit(em);
-  let rowMax = Math.min(maxBlockW, (s.rowWidth / 100) * ILHAM_V5_GEOM.refW * unit);
-  let rows = ilhamV5Rows(m.widths, m.space, rowMax);
-  // too many rows: widen the rows (up to the frame), then make the text smaller
-  while (rows.length > s.maxRows && rowMax < maxBlockW - 1) {
-    rowMax = Math.min(maxBlockW, rowMax * 1.15);
-    rows = ilhamV5Rows(m.widths, m.space, rowMax);
-  }
   const popMax = Math.max(1, s.popMode === 'off' ? 1 : s.popScale / 100);
-  for (let guard = 0; guard < 12; guard++) {
-    const widest = Math.max(...rows.map((r) => r.reduce((a, i, j) => a + m.widths[i] + (j ? m.space : 0), 0)));
-    const tooWide = widest * popMax > maxBlockW;
-    const tooTall = rows.length > s.maxRows || em * (s.lineGap / 100) * rows.length * popMax > H * 0.85;
-    if (!tooWide && !tooTall) break;
-    em *= 0.88;
-    m = fit(em);
-    rows = ilhamV5Rows(m.widths, m.space, rowMax);
-  }
+  const fitted = ilhamV5FitRows(fit, { em, rowMax: (s.rowWidth / 100) * ILHAM_V5_GEOM.refW * unit, maxRows: s.maxRows, maxBlockW: W * 0.92, frameH: H, lineGap: s.lineGap, popMax });
+  em = fitted.em;
+  const rows = fitted.rows;
+  const m = fit(em);
   const asc = ascRatio(ctx, face) * em;
   const L: SegLayout = { key, words, rows, em, sx, spacing: m.spacing, space: m.space, asc, pitch: em * (s.lineGap / 100), font: m.font, face };
   layoutCache = { seg, key, L };
@@ -433,6 +421,9 @@ export function renderIlhamV5Frame(o: IlhamV5FrameInput): void {
   }
 }
 
+/** Streaks along the first-word stretch (the reference's 25 %; no longer a setting since v2). */
+const STRETCH_STREAKS = 0.25;
+
 const smooth = (x: number) => {
   const u = Math.max(0, Math.min(1, x));
   return u * u * (3 - 2 * u);
@@ -447,9 +438,12 @@ function drawSegment(out: Ctx, seg: IlhamV5Seg, si: number, t: number, s: IlhamV
   const chars = ilhamV5CharsAt(seg, k);
   const prevChars = k > 0 ? ilhamV5CharsAt(seg, k - 1) : seg.words.map(() => 0);
 
-  // visible text per word, split into the part that was there and the part this step adds
+  // visible text per word, split into the part that was there and the part this step adds (by line:
+  // the whole line is new)
+  const wholeLine = step.word === ILHAM_V5_WHOLE_LINE;
+  const isNew = (i: number) => wholeLine || i === step.word;
   const shown = L.words.map((w, i) => ilhamV5PartText(w, chars[i], s.syllableMark));
-  const oldText = L.words.map((w, i) => (i === step.word ? (prevChars[i] > 0 ? Array.from(w).slice(0, prevChars[i]).join('').replace(/[\s\-\u2013\u2014]+$/, '') : '') : shown[i]));
+  const oldText = L.words.map((w, i) => (wholeLine ? '' : i === step.word ? (prevChars[i] > 0 ? Array.from(w).slice(0, prevChars[i]).join('').replace(/[\s\-\u2013\u2014]+$/, '') : '') : shown[i]));
 
   // rows of the finished line that have something to show; each row centred on what it shows
   const cx = (s.textX / 100) * W;
@@ -484,7 +478,7 @@ function drawSegment(out: Ctx, seg: IlhamV5Seg, si: number, t: number, s: IlhamV
           drawRun(A.ctx, before, x, y, L, fill, glow, shadow);
           boxA = grow(boxA, x - reach, y - L.asc - reach, x + bw + reach, y + L.em * 0.3 + reach);
         }
-        if (i === step.word) {
+        if (isNew(i)) {
           const added = Array.from(shown[i]).slice(Array.from(before).length).join('');
           if (added) {
             drawRun(B.ctx, added, x + bw, y, L, fill, glow, shadow);
@@ -511,10 +505,11 @@ function drawSegment(out: Ctx, seg: IlhamV5Seg, si: number, t: number, s: IlhamV
   let sy = 1;
   let sxk = 1;
   const firstStep = k === 0;
-  const stretch = firstStep ? ilhamV5StretchAt(s, dt) : 1;
-  if (stretch > 1) {
-    sy = stretch;
-    sxk = 1 + ((s.stretchWidth / 100) - 1) * ((stretch - 1) / Math.max(0.01, s.stretchAmount / 100 - 1));
+  const st = firstStep ? ilhamV5StretchAt(s, dt) : { x: 1, y: 1 };
+  const stretching = st.x !== 1 || st.y !== 1;
+  if (stretching) {
+    sy = st.y;
+    sxk = st.x;
   }
   const xf = { cx, cy: top + blockH / 2, sx: sc * sxk, sy: sc * sy };
   const ex = ilhamV5ExitAt(s, seg, t);
@@ -530,12 +525,14 @@ function drawSegment(out: Ctx, seg: IlhamV5Seg, si: number, t: number, s: IlhamV
   const oldLen = Math.max(smear * ILHAM_V5_GEOM.lineSmear * u720 * (s.lineSmear / 100), exitLen, preLen);
   let newLen = Math.max(smear * ILHAM_V5_GEOM.typeSmear * u720 * (s.typeSmear / 100), exitLen, preLen);
   let newVertical = vertical;
-  if (stretch > 1) {
-    // the stretched first word streaks up and down
-    newLen = Math.max(newLen * 0.4, (stretch - 1) * L.em * 0.22 * (s.stretchBlur / 100) * sc);
-    newVertical = true;
+  if (stretching) {
+    // the stretched first word streaks along its stretch (up and down at the reference's tall stretch)
+    const ay = Math.abs(st.y - 1);
+    const ax = Math.abs(st.x - 1);
+    newLen = Math.max(newLen * 0.4, Math.max(ay, ax) * L.em * 0.22 * STRETCH_STREAKS * sc);
+    newVertical = ay >= ax;
   }
   const exitVertical = ex.smear > 0 && !smear ? false : vertical;
   if (boxA) composite(out, A.canvas, boxA, xf, { len: oldLen, vertical: ex.smear > 0 ? exitVertical : vertical }, ex.alpha, W, H, unit);
-  if (boxB) composite(out, B.canvas, boxB, xf, { len: newLen, vertical: ex.smear > 0 && stretch <= 1 ? exitVertical : newVertical }, ex.alpha * newAlpha, W, H, unit);
+  if (boxB) composite(out, B.canvas, boxB, xf, { len: newLen, vertical: ex.smear > 0 && !stretching ? exitVertical : newVertical }, ex.alpha * newAlpha, W, H, unit);
 }

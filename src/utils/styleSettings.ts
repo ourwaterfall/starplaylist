@@ -25,6 +25,38 @@ const LEGACY_PRESET_WATERMARK = '@ilhmzhm';
 export const REMOVED_STYLE_IDS: readonly string[] = ['rainlyrics-v1', 'dhanlyrics-v1', 'vibeylyrics-v1'];
 const REMOVED_STYLE_KEYS = ['rain', 'dhan', 'vibey'] as const;
 
+/**
+ * Styles folded into a newer style of the same family (2026-12-24: ilham v4 -> ilham v5). A project
+ * saved on one opens on its successor with the successor's look (the user's own saved settings for
+ * it when the project has them), keeping what the user added themselves: their photos, a handle they
+ * typed, the frame ratio and the censor switch. The retired style's nested settings are dropped.
+ */
+export const RETIRED_STYLE_SUCCESSORS: Readonly<Record<string, LyricAnimationStyle>> = { 'ilham-v4': 'ilham-v5' };
+const RETIRED_STYLE_KEYS = ['ilhamV4'] as const;
+
+/** The style a retired style id now opens as (null when `id` is not retired). */
+export function successorStyleId(id: unknown): LyricAnimationStyle | null {
+  return typeof id === 'string' && Object.prototype.hasOwnProperty.call(RETIRED_STYLE_SUCCESSORS, id) ? RETIRED_STYLE_SUCCESSORS[id] : null;
+}
+
+/** A known style id, a retired one mapped to its successor, else null. */
+export function resolveStyleId(id: unknown): LyricAnimationStyle | null {
+  return knownStyleId(id) ? id : successorStyleId(id);
+}
+
+const ASPECTS: readonly AspectRatio[] = ['16:9', '4:3', '9:16', '1:1'];
+
+/** The user's own content from a retired style's saved map, laid over `base` (the successor's look). */
+function carryUserContent(base: LyricStyleConfig, old: Record<string, unknown>): LyricStyleConfig {
+  const out = { ...base } as LyricStyleConfig;
+  const photos = Array.isArray(old.backgroundPhotoIds) ? (old.backgroundPhotoIds as unknown[]).filter((x): x is string => typeof x === 'string') : [];
+  if (photos.length) out.backgroundPhotoIds = [...new Set([...(out.backgroundPhotoIds ?? []), ...photos])];
+  if (typeof old.watermarkText === 'string' && old.watermarkText && old.watermarkText !== LEGACY_PRESET_WATERMARK && !out.watermarkText) out.watermarkText = old.watermarkText;
+  if (typeof old.aspectRatio === 'string' && (ASPECTS as readonly string[]).includes(old.aspectRatio)) out.aspectRatio = old.aspectRatio as AspectRatio;
+  if (typeof old.blurProfanity === 'boolean') out.blurProfanity = old.blurProfanity;
+  return out;
+}
+
 export function isRemovedStyleId(id: unknown): boolean {
   return typeof id === 'string' && REMOVED_STYLE_IDS.includes(id);
 }
@@ -68,7 +100,6 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (style.rincvzV1) copy.rincvzV1 = { ...style.rincvzV1 };
   if (style.sirErokV1) copy.sirErokV1 = { ...style.sirErokV1 };
   if (style.rainLyricsV1) copy.rainLyricsV1 = { ...style.rainLyricsV1 };
-  if (style.ilhamV4) copy.ilhamV4 = JSON.parse(JSON.stringify(style.ilhamV4));
   if (style.ilhamV5) copy.ilhamV5 = { ...style.ilhamV5 };
   if (style.thunder1) copy.thunder1 = { ...style.thunder1 };
   if (style.ourplaylist) {
@@ -153,9 +184,18 @@ export function referencedPhotoIds(project: Pick<LyricProject, 'style' | 'styleS
   return ids;
 }
 
-function normalizeStyleObject(raw: unknown, legacy: boolean): LyricStyleConfig {
+function normalizeStyleObject(raw: unknown, legacy: boolean, successorBase?: Record<string, unknown> | null): LyricStyleConfig {
   const obj = { ...((raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>) };
   for (const k of REMOVED_STYLE_KEYS) delete obj[k];
+  for (const k of RETIRED_STYLE_KEYS) delete obj[k];
+  const successor = successorStyleId(obj.animationStyle);
+  if (successor) {
+    // a retired style: open on its successor's own look (saved settings for it win, see normalizeProjectStyles)
+    const base = successorBase ? normalizeStyleObject({ ...successorBase, animationStyle: successor }, false) : presetDefaults(successor);
+    const out = carryUserContent(base, obj);
+    if (!Array.isArray(out.backgroundPhotoIds)) out.backgroundPhotoIds = [];
+    return out;
+  }
   if (isRemovedStyleId(obj.animationStyle)) {
     // A removed style: its top-level look (fonts, colours, frame) belonged to that style, so the
     // project gets the default style as a new project would, keeping only the user's own content.
@@ -205,12 +245,19 @@ export function normalizeProjectStyles<P extends { style?: unknown; styleSetting
     | Record<string, unknown>
     | null;
   const legacy = source === null;
-  const style = normalizeStyleObject(rawStyle, legacy);
+  // active style retired (ilham v4): the project's own saved settings for its successor, if any, are the base
+  const successor = successorStyleId(rawStyle.animationStyle);
+  const savedSuccessor = successor && source && source[successor] && typeof source[successor] === 'object' ? (source[successor] as Record<string, unknown>) : null;
+  const style = normalizeStyleObject(rawStyle, legacy, savedSuccessor);
   const styleSettings: StyleSettingsMap = {};
   if (source) {
     for (const [k, v] of Object.entries(source)) {
-      if (!knownStyleId(k) || k === style.animationStyle || !v || typeof v !== 'object') continue;
-      styleSettings[k] = normalizeStyleObject({ ...(v as object), animationStyle: k }, false);
+      if (!v || typeof v !== 'object') continue;
+      // a retired style saved as an inactive style: kept as its successor's settings unless those exist
+      const id = knownStyleId(k) ? k : successorStyleId(k);
+      if (!id || id === style.animationStyle) continue;
+      if (id !== k && (styleSettings[id] || source[id])) continue;
+      styleSettings[id] = normalizeStyleObject({ ...(v as object), animationStyle: k }, false);
     }
   }
   return { ...project, style, styleSettings };

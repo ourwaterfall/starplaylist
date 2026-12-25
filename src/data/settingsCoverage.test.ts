@@ -28,7 +28,6 @@ import { DEEP_GLOW_DEFAULTS } from '../utils/deepGlow';
 import { WORD_FINISHER_DEFAULTS } from '../utils/wordFinisher';
 import { RAINDROP_DEFAULTS } from '../utils/raindrops';
 import { TIKTOK_WM_DEFAULTS } from '../utils/tiktokWatermark';
-import { ILHAM_V4_DEFAULTS } from '../utils/ilhamV4Style';
 import { ILHAM_V5_DEFAULTS } from '../utils/ilhamV5Style';
 
 const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
@@ -50,7 +49,6 @@ const DEFAULTS: Record<string, object> = {
   rincvzV1: RINCVZ_V1_DEFAULTS,
   sirErokV1: SIR_EROK_V1_DEFAULTS,
   rainLyricsV1: RAIN_LYRICS_V1_DEFAULTS,
-  ilhamV4: ILHAM_V4_DEFAULTS,
   ilhamV5: ILHAM_V5_DEFAULTS,
   riri: RIRI_DEFAULTS,
   thunder1: THUNDER1_DEFAULTS,
@@ -129,7 +127,6 @@ const INTERFACES: Record<string, [string, string]> = {
   rincvzV1: ['src/utils/rincvzV1Style.ts', 'RincvzV1Settings'],
   sirErokV1: ['src/utils/sirErokV1Style.ts', 'SirErokV1Settings'],
   rainLyricsV1: ['src/utils/rainLyricsV1Style.ts', 'RainLyricsV1Settings'],
-  ilhamV4: ['src/utils/ilhamV4Style.ts', 'IlhamV4Settings'],
   ilhamV5: ['src/utils/ilhamV5Style.ts', 'IlhamV5Settings'],
   riri: ['src/types/studio.ts', 'RiriSettings'],
   thunder1: ['src/utils/thunder1Style.ts', 'Thunder1Settings'],

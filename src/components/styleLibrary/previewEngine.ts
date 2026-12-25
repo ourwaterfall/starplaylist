@@ -80,8 +80,6 @@ const FONT_LOADS = [
   ...RAIN_LYRICS_V1_FONT_LOADS,
   // ilham v5 (Arial Narrow / Liberation Sans Narrow lyrics, Arial handle)
   ...ILHAM_V5_FONT_LOADS,
-  // ilham v4 (Mickten)
-  '400 82px "Mickten"',
 ];
 
 export function loadLibraryMedia(): Promise<LibraryMedia> {

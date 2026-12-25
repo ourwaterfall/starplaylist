@@ -403,45 +403,9 @@ const VIBEY1: Record<string, EffectSetting[]> = {
   watermark: [pct('vibeyV1.wmSize', 'Size', 40, 250)],
 };
 
-const ILHAM4: Record<string, EffectSetting[]> = {
-  wave: [
-    sl('ilhamV4.wave.magnitude', 'Magnitude', 0, 80, ' px', 0.5),
-    sl('ilhamV4.wave.spacing', 'Spacing', 20, 1200, ' px', 5),
-    sl('ilhamV4.wave.phase', 'Phase', -360, 360, '°'),
-    sl('ilhamV4.wave.phaseSpeed', 'Phase speed', -720, 720, '°/s', 5),
-    sl('ilhamV4.wave.direction', 'Direction', -180, 180, '°'),
-    sl('ilhamV4.wave.warpAngle', 'Warp angle', -180, 180, '°'),
-    pct('ilhamV4.wave.damping', 'Damping'),
-    pct('ilhamV4.wave.anchorX', 'Anchor X'),
-    pct('ilhamV4.wave.anchorY', 'Anchor Y'),
-    tg('ilhamV4.wave.screenSpace', 'Screen space'),
-    sl('ilhamV4.wave.rowTilt', 'Row tilt', 0, 12, '°', 0.1, 1),
-    sl('ilhamV4.wave.rowTiltSpeed', 'Row tilt speed', 0, 4, ' Hz', 0.05, 2),
-    tg('ilhamV4.wave.onFlower', 'Bend flower too'),
-  ],
-  fractal: [
-    seg('ilhamV4.fractal.target', 'Warp', [['both', 'Text & flower'], ['text', 'Text only'], ['video', 'Whole video']]),
-    seg('ilhamV4.fractal.preset', 'Settings', [['setting1', 'Setting 1'], ['setting2', 'Setting 2'], ['custom', 'Custom']]),
-    when(sl('ilhamV4.fractal.magnitude', 'Magnitude', 0, 60, ' px', 0.5), is('ilhamV4.fractal.preset', 'custom')),
-    when(pct('ilhamV4.fractal.detail', 'Detail', 10, 400), is('ilhamV4.fractal.preset', 'custom')),
-    when(pct('ilhamV4.fractal.evolution', 'Evolution', 0, 300), is('ilhamV4.fractal.preset', 'custom')),
-    when(sl('ilhamV4.fractal.octaves', 'Complexity', 1, 8, '', 1), is('ilhamV4.fractal.preset', 'custom')),
-  ],
-  osc: [
-    tg('ilhamV4.oscillate.beatSync', 'Once per beat'),
-    sl('ilhamV4.oscillate.magnitude', 'Magnitude', 0, 120, ' px'),
-    sl('ilhamV4.oscillate.frequency', 'Frequency', 0.05, 8, ' Hz', 0.05, 2),
-    sl('ilhamV4.oscillate.direction', 'Direction', -180, 180, '°'),
-    sl('ilhamV4.oscillate.drift', 'Side drift', 0, 80, ' px'),
-    sl('ilhamV4.oscillate.rotation', 'Sway', 0, 15, '°', 0.1, 1),
-  ],
-  flower: [pct('ilhamV4.flowerSize', 'Size', 20, 250), pct('ilhamV4.flowerPulse', 'Breathing'), pct('ilhamV4.flowerSway', 'Drift & turn'), pct('ilhamV4.flowerWarp', 'Warp amount', 0, 150)],
-  glow: [pct('ilhamV4.glow', 'Amount'), pct('ilhamV4.glowSize', 'Size')],
-  bokeh: [pct('ilhamV4.bokeh', 'Amount')],
-};
-
 const ILHAM5: Record<string, EffectSetting[]> = {
   type: [
+    seg('ilhamV5.reveal', 'Lyrics appear', [['auto', 'Auto'], ['word', 'Every word'], ['line', 'By line']]),
     sl('ilhamV5.typeSec', 'Smear time', 0.01, 0.4, ' s', 0.005, 3),
     sl('ilhamV5.typePre', 'Smear before next word', 0, 0.3, ' s', 0.005, 3),
     pct('ilhamV5.typeSmear', 'New word smear', 0, 300),
@@ -457,11 +421,9 @@ const ILHAM5: Record<string, EffectSetting[]> = {
     when(tg('ilhamV5.startBig', 'First word big'), is('ilhamV5.popMode', 'alternate')),
   ],
   stretch: [
-    pct('ilhamV5.stretchAmount', 'Stretch height', 100, 600),
-    pct('ilhamV5.stretchWidth', 'Width while stretched', 40, 160),
-    sl('ilhamV5.stretchHold', 'Hold at full', 0, 0.4, ' s', 0.01, 2),
-    sl('ilhamV5.stretchSec', 'Back to normal by', 0.03, 0.8, ' s', 0.01, 2),
-    pct('ilhamV5.stretchBlur', 'Streaks', 0, 300),
+    sl('ilhamV5.stretchX', 'Intensity X (width)', 0.3, 4, '×', 0.05, 2),
+    sl('ilhamV5.stretchY', 'Intensity Y (height)', 0.3, 6, '×', 0.05, 2),
+    pct('ilhamV5.stretchSmooth', 'Smoothness'),
   ],
   exit: [sl('ilhamV5.exitSec', 'Smear-out time', 0.01, 0.4, ' s', 0.005, 3), pct('ilhamV5.exitSmear', 'Smear-out length', 0, 300)],
   glow: [pct('ilhamV5.glow', 'Amount'), pct('ilhamV5.glowSize', 'Size', 20, 300)],
@@ -765,7 +727,6 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'rincvz-v1': RINCVZ1,
   'sir-erok-v1': SIREROK1,
   'rain-lyrics-v1': RAINLYRICS1,
-  'ilham-v4': ILHAM4,
   'ilham-v5': ILHAM5,
   'ourplaylist-v1': OURPLAYLIST,
   'ourplaylist-v2': OURPLAYLIST2,

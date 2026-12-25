@@ -156,7 +156,7 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
 
 /**
  * "Warp the watermark too" for Watermark v3 on the styles with a Fractal warp (Primo v1 / v2, kenn v1,
- * ourplaylist v2, ilham v4): on = the stamp bends with the warp (drawn into the warped frame / text
+ * ourplaylist v2): on = the stamp bends with the warp (drawn into the warped frame / text
  * layer), off = it stays straight over it. Shown in the stamp's controls and in the style's Fractal warp
  * section. rain lyrics v1 has its own switch (RainWarpOptions) that covers its v1 / v2 / v3.
  */

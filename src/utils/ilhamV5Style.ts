@@ -28,7 +28,8 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
 
-export const ILHAM_V5_VERSION = 1;
+/** v2 (2026-12-24): lyric reveal mode, and the first-word stretch is Intensity X / Y + Smoothness. */
+export const ILHAM_V5_VERSION = 2;
 
 // ---- colour combos --------------------------------------------------------------------------------
 
@@ -106,6 +107,8 @@ export type IlhamV5PopMode = 'alternate' | 'pop' | 'off';
 export type IlhamV5SmearDir = 'horizontal' | 'vertical' | 'mixed';
 export type IlhamV5Mark = 'dash' | 'hyphen' | 'tilde' | 'none';
 export type IlhamV5WarpTarget = 'text' | 'video';
+/** How a line's lyrics appear: word by word (and syllable by syllable), the whole line at once, or chosen per line. */
+export type IlhamV5Reveal = 'auto' | 'word' | 'line';
 
 export interface IlhamV5Settings {
   v: number;
@@ -130,11 +133,20 @@ export interface IlhamV5Settings {
   textY: number;
   /** A row wraps when it is wider than this, % of the reference width (960 px at 720p; the width in 9:16). */
   rowWidth: number;
-  /** Most rows a line may take before it gets smaller. */
+  /**
+   * Most rows a line may take (1-5) before its rows widen and then it gets smaller. A maximum only:
+   * each line takes the fewest rows its length needs (a short line stays on one row).
+   */
   maxRows: number;
   /** Lines with more words are cut into balanced parts, one after the other. */
   maxWords: number;
 
+  /**
+   * Lyric reveal: 'word' = every word (and syllable) types in; 'line' = the whole line appears at
+   * once with the same smear / pop; 'auto' = word by word when the line has its own word timings
+   * and its words are sung at least ILHAM_V5_AUTO_MIN_GAP apart (median), else by line.
+   */
+  reveal: IlhamV5Reveal;
   /** Type each word syllable by syllable ("in–" -> "inside"). */
   syllables: boolean;
   /** Only words of at least this many letters split into syllables (reference 6: "inside", "hiding"). */
@@ -171,16 +183,15 @@ export interface IlhamV5Settings {
 
   /** First word of every line lands stretched tall. */
   stretchOn: boolean;
-  /** Peak height, % of normal (reference ~340). */
-  stretchAmount: number;
-  /** Width while stretched, % of normal. */
-  stretchWidth: number;
-  /** Held at the peak this long, s (reference ~0.05) ... */
-  stretchHold: number;
-  /** ... and back to normal by this time, s (reference ~0.13). */
-  stretchSec: number;
-  /** Vertical streaks while stretched, %. */
-  stretchBlur: number;
+  /** Intensity X: width at the peak, x normal (1 = no change; reference 1). */
+  stretchX: number;
+  /** Intensity Y: height at the peak, x normal (reference ~3.4). */
+  stretchY: number;
+  /**
+   * Smoothness 0..100: how long and how softly it eases back (see ilhamV5StretchTiming). 25 = the
+   * reference (held ~0.05 s, back to normal by ~0.13 s); 0 = a snap; 100 = a slow, soft ease (~0.6 s).
+   */
+  stretchSmooth: number;
 
   /** Old line smears out before the next one. */
   exitOn: boolean;
@@ -243,6 +254,7 @@ export const ILHAM_V5_DEFAULTS: IlhamV5Settings = {
   rowWidth: 44,
   maxRows: 2,
   maxWords: 8,
+  reveal: 'auto',
   syllables: true,
   syllableMinLetters: 6,
   syllableMinSec: 0.3,
@@ -260,11 +272,9 @@ export const ILHAM_V5_DEFAULTS: IlhamV5Settings = {
   typeFade: 20,
   smearDir: 'horizontal',
   stretchOn: true,
-  stretchAmount: 340,
-  stretchWidth: 100,
-  stretchHold: 0.05,
-  stretchSec: 0.13,
-  stretchBlur: 25,
+  stretchX: 1,
+  stretchY: 3.4,
+  stretchSmooth: 25,
   exitOn: true,
   exitSec: 0.04,
   exitSmear: 100,
@@ -297,7 +307,7 @@ export const ILHAM_V5_SPEC = {
   textX: { min: 10, max: 90, step: 1 },
   textY: { min: 15, max: 85, step: 1 },
   rowWidth: { min: 20, max: 95, step: 1 },
-  maxRows: { min: 1, max: 4, step: 1 },
+  maxRows: { min: 1, max: 5, step: 1 },
   maxWords: { min: 2, max: 14, step: 1 },
   popScale: { min: 100, max: 160, step: 1 },
   popSec: { min: 0, max: 0.5, step: 0.01 },
@@ -308,11 +318,9 @@ export const ILHAM_V5_SPEC = {
   typeSmear: { min: 0, max: 300, step: 1 },
   lineSmear: { min: 0, max: 300, step: 1 },
   typeFade: { min: 0, max: 100, step: 1 },
-  stretchAmount: { min: 100, max: 600, step: 5 },
-  stretchWidth: { min: 40, max: 160, step: 1 },
-  stretchHold: { min: 0, max: 0.4, step: 0.01 },
-  stretchSec: { min: 0.03, max: 0.8, step: 0.01 },
-  stretchBlur: { min: 0, max: 300, step: 1 },
+  stretchX: { min: 0.3, max: 4, step: 0.05 },
+  stretchY: { min: 0.3, max: 6, step: 0.05 },
+  stretchSmooth: { min: 0, max: 100, step: 1 },
   exitSec: { min: 0.01, max: 0.4, step: 0.005 },
   exitSmear: { min: 0, max: 300, step: 1 },
   holdSec: { min: 0.2, max: 6, step: 0.1 },
@@ -362,6 +370,7 @@ export function ilhamV5Settings(style: Pick<LyricStyleConfig, 'ilhamV5'> | null 
     rowWidth: n('rowWidth'),
     maxRows: Math.round(n('maxRows')),
     maxWords: Math.round(n('maxWords')),
+    reveal: oneOf(r.reveal, ['auto', 'word', 'line'] as const, D.reveal),
     syllables: bool(r.syllables, D.syllables),
     syllableMinLetters: Math.round(n('syllableMinLetters')),
     syllableMinSec: n('syllableMinSec'),
@@ -379,11 +388,7 @@ export function ilhamV5Settings(style: Pick<LyricStyleConfig, 'ilhamV5'> | null 
     typeFade: n('typeFade'),
     smearDir: oneOf(r.smearDir, ['horizontal', 'vertical', 'mixed'] as const, D.smearDir),
     stretchOn: bool(r.stretchOn, D.stretchOn),
-    stretchAmount: n('stretchAmount'),
-    stretchWidth: n('stretchWidth'),
-    stretchHold: n('stretchHold'),
-    stretchSec: Math.max(n('stretchSec'), n('stretchHold') + 0.01),
-    stretchBlur: n('stretchBlur'),
+    ...ilhamV5StretchFromSaved(r),
     exitOn: bool(r.exitOn, D.exitOn),
     exitSec: n('exitSec'),
     exitSmear: n('exitSmear'),
@@ -406,6 +411,26 @@ export function ilhamV5Settings(style: Pick<LyricStyleConfig, 'ilhamV5'> | null 
     wmY: n('wmY'),
     seed: typeof r.seed === 'number' && Number.isFinite(r.seed) ? Math.round(Math.min(99999, Math.max(0, r.seed))) : D.seed,
   };
+}
+
+/** Smoothness for an old saved "back to normal by" time (inverse of ilhamV5StretchTiming's sec). */
+export function ilhamV5SmoothFromSec(sec: number): number {
+  const x = Math.max(0, (sec - STRETCH_MIN_SEC) / STRETCH_SPAN_SEC);
+  return Math.round(Math.min(100, Math.max(0, 100 * Math.pow(x, 2 / 3))));
+}
+
+/**
+ * The stretch settings from a saved map. Saved before v2 (stretchAmount %, stretchWidth %,
+ * stretchHold / stretchSec s, stretchBlur %): height % -> Intensity Y (x), width % -> Intensity X (x),
+ * the "back to normal by" time -> Smoothness. New keys win over old ones.
+ */
+export function ilhamV5StretchFromSaved(r: Record<string, unknown>): Pick<IlhamV5Settings, 'stretchX' | 'stretchY' | 'stretchSmooth'> {
+  const D = ILHAM_V5_DEFAULTS;
+  const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  const y = fin(r.stretchY) ? r.stretchY : fin(r.stretchAmount) ? r.stretchAmount / 100 : D.stretchY;
+  const x = fin(r.stretchX) ? r.stretchX : fin(r.stretchWidth) ? r.stretchWidth / 100 : D.stretchX;
+  const sm = fin(r.stretchSmooth) ? r.stretchSmooth : fin(r.stretchSec) ? ilhamV5SmoothFromSec(r.stretchSec) : D.stretchSmooth;
+  return { stretchX: num(x, 'stretchX', D.stretchX), stretchY: num(y, 'stretchY', D.stretchY), stretchSmooth: Math.round(num(sm, 'stretchSmooth', D.stretchSmooth)) };
 }
 
 /** The two colours in use (the combo's, or the custom pair). */
@@ -433,12 +458,14 @@ export function ilhamV5Hash(seed: number, a: number, b = 0): number {
 
 // ---- plan ----------------------------------------------------------------------------------------------
 
-/** One reveal step: from `t` the first `chars` characters of word `word` are shown. */
+/** One reveal step: from `t` the first `chars` characters of word `word` are shown (word -1 = the whole line at once). */
 export interface IlhamV5Step {
   t: number;
   word: number;
   chars: number;
 }
+/** `word` of a step that shows the whole line at once (by-line reveal). */
+export const ILHAM_V5_WHOLE_LINE = -1;
 export interface IlhamV5Seg {
   index: number;
   words: Array<{ text: string; start: number; end: number }>;
@@ -448,10 +475,38 @@ export interface IlhamV5Seg {
   until: number;
   /** The next line starts right at `until` (smear out), else the line fades out. */
   backToBack: boolean;
+  /** Revealed word by word (false: the whole line at once). */
+  byWord: boolean;
 }
 
 /** Shortest time between two reveal steps (one frame at 30 fps). */
 export const ILHAM_V5_MIN_GAP = 1 / 30;
+/** Auto reveal: a line types word by word when its words are sung at least this far apart (median), s. */
+export const ILHAM_V5_AUTO_MIN_GAP = 0.12;
+
+/**
+ * Auto reveal rule for one line (or part of a line): word by word when the lyric has its own word
+ * timings (not spread evenly by the app because only the line was timed) and the median gap between
+ * word starts is at least ILHAM_V5_AUTO_MIN_GAP (about 4 frames at 30 fps: slower than that each
+ * step would barely show); otherwise the whole line appears at once. A one-word line is word by word.
+ */
+export function ilhamV5AutoByWord(starts: number[], hasWordTimes: boolean): boolean {
+  if (!hasWordTimes) return false;
+  if (starts.length <= 1) return true;
+  const gaps: number[] = [];
+  for (let i = 1; i < starts.length; i++) gaps.push(Math.max(0, starts[i] - starts[i - 1]));
+  gaps.sort((a, b) => a - b);
+  const m = gaps.length >> 1;
+  const median = gaps.length % 2 ? gaps[m] : (gaps[m - 1] + gaps[m]) / 2;
+  return median >= ILHAM_V5_AUTO_MIN_GAP - 1e-9;
+}
+
+/** Does this line / part reveal word by word under reveal mode `mode`? */
+export function ilhamV5RevealsByWord(mode: IlhamV5Reveal, starts: number[], hasWordTimes: boolean): boolean {
+  if (mode === 'word') return true;
+  if (mode === 'line') return false;
+  return ilhamV5AutoByWord(starts, hasWordTimes);
+}
 
 export type IlhamV5StepFn = (parts: string[], start: number, end: number) => number[];
 const defaultStepFn: IlhamV5StepFn = (parts, start, end) => {
@@ -492,9 +547,10 @@ export function ilhamV5ChunkWords<T>(words: T[], maxWords: number): T[][] {
  * syllables on, every syllable) is a step. A segment stays until the next one starts, or `holdSec`
  * after its last word (then it fades).
  */
-export function planIlhamV5(lines: LyricLine[], s: Pick<IlhamV5Settings, 'maxWords' | 'syllables' | 'holdSec'> & Partial<Pick<IlhamV5Settings, 'syllableMinLetters' | 'syllableMinSec'>>, durationSec = 0, stepFn: IlhamV5StepFn = defaultStepFn): IlhamV5Seg[] {
+export function planIlhamV5(lines: LyricLine[], s: Pick<IlhamV5Settings, 'maxWords' | 'syllables' | 'holdSec'> & Partial<Pick<IlhamV5Settings, 'syllableMinLetters' | 'syllableMinSec' | 'reveal'>>, durationSec = 0, stepFn: IlhamV5StepFn = defaultStepFn): IlhamV5Seg[] {
   type Raw = { text: string; start: number; end: number; holdEnd?: number };
-  const parts: Raw[][] = [];
+  const parts: Array<{ ws: Raw[]; timed: boolean }> = [];
+  const mode: IlhamV5Reveal = s.reveal ?? 'word';
   const sorted = (Array.isArray(lines) ? lines : []).filter((l) => l && typeof l.start === 'number' && Number.isFinite(l.start)).slice().sort((a, b) => a.start - b.start);
   for (const line of sorted) {
     let words: Raw[] = (Array.isArray(line.words) ? line.words : [])
@@ -505,6 +561,7 @@ export function planIlhamV5(lines: LyricLine[], s: Pick<IlhamV5Settings, 'maxWor
         end: Number.isFinite(w.sungEnd ?? w.end) ? ((w.sungEnd ?? w.end) as number) : w.start + 0.3,
         holdEnd: Number.isFinite(w.end) ? w.end : undefined,
       }));
+    const timed = words.length > 0;
     if (!words.length) {
       const toks = String(line.text || '').split(/\s+/).filter(Boolean);
       const span = Math.max(0.2, (Number.isFinite(line.end) ? line.end : line.start + 2) - line.start);
@@ -515,13 +572,25 @@ export function planIlhamV5(lines: LyricLine[], s: Pick<IlhamV5Settings, 'maxWor
       const last = words[words.length - 1];
       last.holdEnd = Math.max(last.holdEnd ?? Number.NEGATIVE_INFINITY, line.end);
     }
-    for (const c of ilhamV5ChunkWords(words, s.maxWords)) if (c.length) parts.push(c);
+    for (const c of ilhamV5ChunkWords(words, s.maxWords)) if (c.length) parts.push({ ws: c, timed });
   }
 
   const segs: IlhamV5Seg[] = [];
   let lastReveal = Number.NEGATIVE_INFINITY;
-  parts.forEach((ws, i) => {
+  parts.forEach(({ ws, timed }, i) => {
     const steps: IlhamV5Step[] = [];
+    const byWord = ilhamV5RevealsByWord(mode, ws.map((w) => w.start), timed);
+    if (!byWord) {
+      // the whole line at once, at its first word
+      const start = Math.max(ws[0].start, lastReveal + ILHAM_V5_MIN_GAP);
+      steps.push({ t: start, word: ILHAM_V5_WHOLE_LINE, chars: 0 });
+      lastReveal = start;
+      const words = ws.map((w) => ({ text: w.text, start: Math.max(w.start, start), end: Math.max(Math.max(w.start, start) + 0.05, w.end) }));
+      const last = ws[ws.length - 1];
+      const lastEnd = Math.max(words[words.length - 1].end, start);
+      segs.push({ index: i, words, steps, start, until: Math.max(lastEnd + s.holdSec, Math.min(last.holdEnd ?? Number.NEGATIVE_INFINITY, lastEnd + 6)), backToBack: false, byWord: false });
+      return;
+    }
     const words = ws.map((w, wi) => {
       const start = Math.max(w.start, lastReveal + ILHAM_V5_MIN_GAP);
       const end = Math.max(start + 0.05, w.end);
@@ -546,6 +615,7 @@ export function planIlhamV5(lines: LyricLine[], s: Pick<IlhamV5Settings, 'maxWor
       start: steps[0].t,
       until: Math.max(lastEnd + s.holdSec, Math.min(last.holdEnd ?? Number.NEGATIVE_INFINITY, lastEnd + 6)),
       backToBack: false,
+      byWord: true,
     });
   });
   for (let i = 0; i < segs.length; i++) {
@@ -589,7 +659,11 @@ export function ilhamV5StepAt(seg: IlhamV5Seg, t: number): number {
 /** Characters shown of each word after step k (0 = not yet). */
 export function ilhamV5CharsAt(seg: IlhamV5Seg, k: number): number[] {
   const chars = seg.words.map(() => 0);
-  for (let i = 0; i <= k && i < seg.steps.length; i++) chars[seg.steps[i].word] = seg.steps[i].chars;
+  for (let i = 0; i <= k && i < seg.steps.length; i++) {
+    const st = seg.steps[i];
+    if (st.word === ILHAM_V5_WHOLE_LINE) seg.words.forEach((w, j) => (chars[j] = Array.from(w.text).length));
+    else chars[st.word] = st.chars;
+  }
   return chars;
 }
 
@@ -645,13 +719,36 @@ export function ilhamV5ScaleAt(s: Pick<IlhamV5Settings, 'popMode' | 'popScale' |
   return prev + (cur - prev) * easeOutCubic(dt / s.popSec);
 }
 
-/** First-word stretch: height multiplier at `dt` s after the line's first word landed (1 = normal). */
-export function ilhamV5StretchAt(s: Pick<IlhamV5Settings, 'stretchOn' | 'stretchAmount' | 'stretchHold' | 'stretchSec'>, dt: number): number {
-  if (!s.stretchOn || dt < 0 || dt >= s.stretchSec) return 1;
-  const peak = s.stretchAmount / 100;
-  if (dt < s.stretchHold) return peak;
-  const u = clamp01((dt - s.stretchHold) / Math.max(0.005, s.stretchSec - s.stretchHold));
-  return 1 + (peak - 1) * Math.pow(1 - u, 2);
+const STRETCH_MIN_SEC = 0.06;
+const STRETCH_SPAN_SEC = 0.56;
+
+/**
+ * Smoothness -> stretch timing: back to normal by `sec` = 0.06 + 0.56 (s/100)^1.5 s (25 -> 0.13 s, the
+ * reference; 100 -> 0.62 s), held at the peak for `hold` = sec x 0.5 x (1 - s/100) (25 -> ~0.05 s),
+ * and eased back with a curve that goes from the reference's fast quadratic snap (up to 25) to a
+ * soft ease-in-out (100).
+ */
+export function ilhamV5StretchTiming(smooth: number): { hold: number; sec: number; soft: number } {
+  const k = clamp01(smooth / 100);
+  const sec = STRETCH_MIN_SEC + STRETCH_SPAN_SEC * Math.pow(k, 1.5);
+  return { sec, hold: sec * 0.5 * (1 - k), soft: clamp01((smooth - 25) / 75) };
+}
+
+/** Stretch envelope 0..1 at `dt` s after the line's first word landed (1 = at the peak, 0 = normal). */
+export function ilhamV5StretchEnvelope(s: Pick<IlhamV5Settings, 'stretchOn' | 'stretchSmooth'>, dt: number): number {
+  if (!s.stretchOn || dt < 0) return 0;
+  const tm = ilhamV5StretchTiming(s.stretchSmooth);
+  if (dt >= tm.sec) return 0;
+  if (dt < tm.hold) return 1;
+  const u = clamp01((dt - tm.hold) / Math.max(0.005, tm.sec - tm.hold));
+  return (1 - tm.soft) * Math.pow(1 - u, 2) + tm.soft * (0.5 + 0.5 * Math.cos(Math.PI * u));
+}
+
+/** First-word stretch: width / height multipliers at `dt` s after the line's first word landed (1 = normal). */
+export function ilhamV5StretchAt(s: Pick<IlhamV5Settings, 'stretchOn' | 'stretchX' | 'stretchY' | 'stretchSmooth'>, dt: number): { x: number; y: number } {
+  const e = ilhamV5StretchEnvelope(s, dt);
+  if (e <= 0) return { x: 1, y: 1 };
+  return { x: 1 + (s.stretchX - 1) * e, y: 1 + (s.stretchY - 1) * e };
 }
 
 /** Smear strength 0..1 of a step at `dt` s after it landed (1 = full, at the step). */
@@ -766,6 +863,39 @@ export function ilhamV5Rows(widths: number[], space: number, maxW: number): numb
     }
   }
   return widths.map((_, i) => [i]);
+}
+
+/** Measured widths of a line's words (and a space) at text size `em`. */
+export type IlhamV5Fit = (em: number) => { widths: number[]; space: number };
+
+/**
+ * Fits a line into rows (pure; the renderer passes its canvas measuring): the fewest balanced rows
+ * within the row width (never more than the line needs, so a short line is one row); more than
+ * maxRows -> the rows widen up to the frame's usable width; still too many, too wide or too tall
+ * (rows x row pitch x the big size over 85 % of the frame height) -> the text gets smaller.
+ */
+export function ilhamV5FitRows(
+  fit: IlhamV5Fit,
+  o: { em: number; rowMax: number; maxRows: number; maxBlockW: number; frameH: number; lineGap: number; popMax: number }
+): { rows: number[][]; em: number; rowMax: number; widths: number[]; space: number } {
+  let em = o.em;
+  let m = fit(em);
+  let rowMax = Math.min(o.maxBlockW, o.rowMax);
+  let rows = ilhamV5Rows(m.widths, m.space, rowMax);
+  while (rows.length > o.maxRows && rowMax < o.maxBlockW - 1) {
+    rowMax = Math.min(o.maxBlockW, rowMax * 1.15);
+    rows = ilhamV5Rows(m.widths, m.space, rowMax);
+  }
+  for (let guard = 0; guard < 24; guard++) {
+    const widest = Math.max(0, ...rows.map((r) => r.reduce((a, i, j) => a + m.widths[i] + (j ? m.space : 0), 0)));
+    const tooWide = widest * o.popMax > o.maxBlockW;
+    const tooTall = rows.length > o.maxRows || em * (o.lineGap / 100) * rows.length * o.popMax > o.frameH * 0.85;
+    if (!tooWide && !tooTall) break;
+    em *= 0.88;
+    m = fit(em);
+    rows = ilhamV5Rows(m.widths, m.space, rowMax);
+  }
+  return { rows, em, rowMax, widths: m.widths, space: m.space };
 }
 
 // ---- fonts ---------------------------------------------------------------------------------------------

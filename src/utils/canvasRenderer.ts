@@ -59,7 +59,6 @@ import { renderRincvzV1Frame } from './rincvzV1Renderer';
 import { renderSirErokV1Frame } from './sirErokV1Renderer';
 import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
-import { renderIlhamV4Frame } from './ilhamV4Renderer';
 import { renderIlhamV5Frame } from './ilhamV5Renderer';
 import { ilhamV5Settings } from './ilhamV5Style';
 import { renderThunder1Lazy } from './thunder1Lazy';
@@ -584,28 +583,6 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         isPlaying: Boolean(opts.isPlaying),
         clipFrame: opts.ourClipFrame,
         bgHint: Boolean(opts.bgHint) && opts.renderQuality !== 'export',
-      })
-    );
-    ctx.restore();
-    return;
-  }
-
-  if (style.animationStyle === 'ilham-v4') {
-    // ilham v4 (flower edit): self-contained (graded background, flower, Mickten rows with glow,
-    // wave / fractal warp and oscillate on the text or fractal warp on the whole video)
-    drawWithDeepGlow((target) =>
-      renderIlhamV4Frame({
-        ctx: target,
-        width,
-        height,
-        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-        lyrics: heldLyrics,
-        style,
-        durationSec,
-        exporting: opts.renderQuality === 'export',
-        beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
-        backdropVideo: opts.backdropVideo ?? null,
-        backdropImage: opts.backdropImage ?? null,
       })
     );
     ctx.restore();

@@ -284,12 +284,6 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         tags: ['glow', 'colour cycle', 'particles', 'square'],
       },
       {
-        id: 'ilham-v4',
-        version: 'v4',
-        description: 'Flower edit: Mickten lyrics on the left, a white row over a glowing pink-to-violet gradient row, words landing one by one, a breathing purple flower on the right, wave warp, fractal warp and oscillate. 16:9.',
-        tags: ['flower', 'glow', 'gradient', 'wave warp', 'fractal'],
-      },
-      {
         id: 'ilham-v5',
         version: 'v5',
         description:
