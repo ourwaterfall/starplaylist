@@ -19,8 +19,13 @@ import {
   sirResetToReference,
   sirSegAt,
   sirShownAt,
+  sirMaxSpread,
+  sirSpread,
+  sirSpreadTracking,
   sirStretch,
   sirZoom,
+  SIR_EROK_V1_SPEC,
+  SIR_RED_EVERY_OPTIONS,
   type SirErokV1Settings,
   sirFontFamily,
 } from './sirErokV1Style';
@@ -100,7 +105,7 @@ test('plan is deterministic for the same lyrics, settings and seed (preview == e
 
 test('effects: "only" forces one, weights at 0 never pick it, repeated words lean to the tilt', () => {
   for (const e of SIR_EFFECTS) for (const sg of planSirErok(REF, S({ only: e })).segs) assert.equal(sg.effect, e);
-  const none = S({ wRed: 0, wRedLine: 0, wStretch: 0, wTilt: 0 });
+  const none = S({ redEvery: 0, wRedLine: 0, wStretch: 0, wTilt: 0 });
   for (let seed = 0; seed < 40; seed++) for (const sg of planSirErok(REF, { ...none, seed }).segs) assert.equal(sg.effect, 'fit');
   let tilts = 0;
   for (let seed = 0; seed < 200; seed++) if (planSirErok(REF, S({ seed })).segs[4].effect === 'tilt') tilts++;
@@ -210,4 +215,76 @@ test('a red word can cut the background as it lands; the next line swaps from th
   const none = planSirErok(REF.slice(0, 2), S({ only: 'red', redCut: 0 }));
   assert.ok(!none.segs[0].redCut);
   assert.notEqual(none.segs[1].light, none.segs[0].light);
+});
+
+/** n plain lines, one per second, three words each (all able to carry the red word). */
+const LINES = (n: number): LyricLine[] => Array.from({ length: n }, (_, i) => L([['ONE', i * 2], ['TWO', i * 2 + 0.3], ['THREE', i * 2 + 0.6]], i * 2 + 1.5));
+
+test('red word frequency: "every N lines" (1-6) puts it on line 1 then exactly every Nth line', () => {
+  assert.deepEqual([...SIR_RED_EVERY_OPTIONS], [1, 2, 3, 4, 5, 6]);
+  assert.equal(SIR_EROK_V1_DEFAULTS.redEvery, 3);
+  for (const n of [1, 2, 3, 4, 5, 6]) {
+    for (const seed of [1, 7, 4242]) {
+      const segs = planSirErok(LINES(24), S({ redEvery: n, seed })).segs;
+      const reds = segs.filter((sg) => sg.effect === 'red').map((sg) => sg.index);
+      const want = segs.map((sg) => sg.index).filter((i) => i % n === 0);
+      assert.deepEqual(reds, want, `every ${n} (seed ${seed})`);
+    }
+  }
+  // 0 = off: no red word at all, whatever the seed
+  for (let seed = 0; seed < 30; seed++) assert.ok(planSirErok(LINES(12), S({ redEvery: 0, seed })).segs.every((sg) => sg.effect !== 'red'));
+  // the reference opening at the default: "I KNEW YOU WERE" (line 1) and "AND HERE YOU ARE" (line 4) are red
+  const ref = planSirErok(REF, S()).segs;
+  assert.equal(ref[0].effect, 'red');
+  assert.equal(ref[3].effect, 'red');
+  assert.notEqual(ref[1].effect, 'red');
+  assert.notEqual(ref[2].effect, 'red');
+  // a line whose last word has no letter passes the red word on to the next line, then the count restarts
+  const odd = [L([['ONE', 0], ['—', 0.3]], 1), ...LINES(6).map((l, i) => ({ ...l, start: l.start + 2, words: l.words!.map((w) => ({ ...w, start: w.start + 2, end: w.end + 2 })), end: l.end + 2, id: `o${i}` }) as LyricLine)];
+  const os = planSirErok(odd, S({ redEvery: 3 })).segs.map((sg) => sg.effect === 'red');
+  assert.deepEqual(os.slice(0, 5), [false, true, false, false, true]);
+  // "only" still wins over the count
+  for (const sg of planSirErok(LINES(6), S({ only: 'stretch', redEvery: 1 })).segs) assert.equal(sg.effect, 'stretch');
+});
+
+test('red word frequency: range clamps, old saves migrate (v2 wRed off stays off, on moves to every 3rd)', () => {
+  assert.equal(sirErokV1Settings({ sirErokV1: { redEvery: 9 } as never }).redEvery, 6);
+  assert.equal(sirErokV1Settings({ sirErokV1: { redEvery: -2 } as never }).redEvery, 0);
+  // a fractional value (a slider mid-drag) counts as the nearest whole number of lines
+  const frac = planSirErok(LINES(9), S({ redEvery: 2.4 })).segs.filter((sg) => sg.effect === 'red').map((sg) => sg.index);
+  assert.deepEqual(frac, [0, 2, 4, 6, 8]);
+  assert.equal(SIR_EROK_V1_SPEC.redEvery.max, 6);
+  assert.equal(sirErokV1Settings({ sirErokV1: { v: 2, wRed: 0 } as never }).redEvery, 0);
+  assert.equal(sirErokV1Settings({ sirErokV1: { v: 2, wRed: 45 } as never }).redEvery, 3);
+  assert.equal(sirErokV1Settings({ sirErokV1: { v: 2 } as never }).redEvery, 3);
+  assert.equal(sirErokV1Settings({ sirErokV1: { v: 3, wRed: 0, redEvery: 5 } as never }).redEvery, 5);
+  assert.ok(!('wRed' in sirErokV1Settings({ sirErokV1: { v: 2, wRed: 45 } as never })));
+});
+
+test('held line: the letter spacing opens (cap height fixed) ~13 % by the next word, fitted on the clip', () => {
+  assert.equal(SIR_EROK_V1_DEFAULTS.holdMotion, 'spacing');
+  assert.equal(sirErokV1Settings({ sirErokV1: { v: 2 } as never }).holdMotion, 'spacing');
+  assert.equal(sirErokV1Settings({ sirErokV1: { holdMotion: 'zoom' } as never }).holdMotion, 'zoom');
+  assert.equal(sirErokV1Settings({ sirErokV1: { holdMotion: 'x' } as never }).holdMotion, 'spacing');
+  // measured "COME TO ME" (0.37 s hold, 598 -> 660 px): 29 % of its opening done at half the hold, 68 % at 0.8
+  const come = (u: number) => sirSpread(u * 0.37, 0.37, 13, 0.25) - 1;
+  assert.ok(Math.abs(come(0.5) / come(1) - 0.29) < 0.05, String(come(0.5) / come(1)));
+  assert.ok(Math.abs(come(0.8) / come(1) - 0.68) < 0.05, String(come(0.8) / come(1)));
+  // monotone
+  for (let u = 0.05; u <= 1; u += 0.05) assert.ok(come(u) >= come(u - 0.05));
+  // measured "OF ANYTHING" (1.13 s): +12.8 % at the end
+  assert.ok(Math.abs(sirSpread(1.13, 1.13, 13, 0.25) - 1.13) < 1e-9);
+  assert.equal(sirSpread(0, 1, 13, 0.25), 1);
+  assert.equal(sirSpread(0.5, 1, 0, 0.25), 1);
+  // tracking that gives the width: adv grows by perEm per em of spacing
+  const adv1 = 6.2; // "COME TO ME" at 1 px
+  const dtr = sirSpreadTracking(adv1, 10, 1.104);
+  assert.ok(Math.abs(adv1 + 10 * dtr - adv1 * 1.104) < 1e-9);
+  assert.equal(sirSpreadTracking(adv1, 0, 1.2), 0); // a single letter has nothing to open
+  assert.equal(sirSpreadTracking(adv1, 10, 1), 0);
+  // never wider than the frame allows (tilt included); the height plays no part
+  const f = sirMaxSpread(600, 80, 18, 0.92 * 768);
+  const a = (18 * Math.PI) / 180;
+  assert.ok(600 * f * Math.cos(a) + 80 * Math.sin(a) <= 0.92 * 768 + 1e-6);
+  assert.equal(sirMaxSpread(800, 80, 0, 700), 1);
 });

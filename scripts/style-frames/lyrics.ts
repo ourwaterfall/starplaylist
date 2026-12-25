@@ -214,6 +214,7 @@ export const ILHAM5_LYRICS: LyricLine[] = [
 
 export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'ilham5') return ILHAM5_LYRICS;
+  if (name === 'sirerok') return SIR_EROK_LYRICS;
   if (name === 'vibey3') return VIBEY3_LYRICS;
   if (name === 'ilham4') return ILHAM4_LYRICS;
   if (name === 'rincvz1') return RINCVZ1_LYRICS;
@@ -252,4 +253,20 @@ export const STAR_LYRICS: LyricLine[] = [
   starLine("i'mma fight a man tonight", [25.2, 25.6, 25.9, 26.1, 26.5], 27.4),
   starLine("i'mma fight a man tonight", [27.5, 27.9, 28.2, 28.4, 28.8], 29.6),
   starLine('a man', [29.8, 30.2], 32.6),
+];
+
+// sir.erok v1: the reference clip's first 16 s (1000033511, 768x576), word starts read frame by frame
+export const SIR_EROK_LYRICS: LyricLine[] = [
+  timed('I KNEW YOU WERE', [0.4, 0.4, 0.667, 0.967], 1.967),
+  timed('YOU WERE GONNA', [2.37, 2.4, 2.667], 3.03),
+  timed('COME TO ME', [3.03, 3.23, 3.57], 3.93),
+  timed('AND HERE YOU ARE', [3.93, 4.1, 4.23, 4.5], 5.23),
+  timed('BUT YOU BETTER', [5.3, 5.5, 5.833], 6.3),
+  timed('CHOOSE CAREFULLY', [6.33, 6.733], 7.5),
+  timed("'CAUSE I", [7.53, 7.733], 8.93),
+  timed("I'M CAPABLE OF ANYTHING", [9.333, 9.533, 10.167, 10.433], 10.93),
+  timed('OF ANYTHING', [12.03, 12.267], 13.4),
+  timed('AND EVERYTHING', [13.767, 14.1], 14.767),
+  timed('MAKE ME YOUR', [14.967, 15.3, 15.567], 15.967),
+  timed('APHRODITE', [15.967], 16.667),
 ];

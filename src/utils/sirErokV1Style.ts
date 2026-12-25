@@ -10,11 +10,15 @@
  *    building word by word, centred. Each new word re-fits the line inside a box: cap height at most
  *    ~0.24 H for one short word ("I'M", "SO"), otherwise the width set to ~0.72-0.75 W ("I KNEW YOU
  *    WERE" 0.74 W). It never leaves the box: lines too long for a readable size are squeezed (condensed)
- *    instead. While a word holds, the line zooms in, slow at first then faster, reaching ~+13 % by the
- *    next word ((dt / hold)^2.2), never wider than 0.92 W.
+ *    instead. While a word holds, the LETTER SPACING OPENS: the line gets ~+12-13 % wider by the next
+ *    word (slow at first then faster, (dt / hold)^1.75) while the cap height stays exactly the same
+ *    (measured on 26 holds of the clip: "COME TO ME" 598 -> 660 px wide, cap 72 -> 73 px; "OF ANYTHING"
+ *    593 -> 669 px, cap 68 px throughout; the ink of the letters themselves does not grow). Never wider
+ *    than 0.92 W. (v1 / v2 zoomed the whole line instead, so the spacing never moved: fixed in v3.)
  *  - BACKGROUND TEXT: the same line ~1.95x bigger behind it, 19-21 % of the text colour (grey 47 on
  *    black, ~192 on the white centre), soft, running off both edges and repeated, zooming with the line.
- *  - RED STRETCH: on some lines the last word lands in red (#F41A0A on black, #FD5E51 on white) as a
+ *  - RED STRETCH: every few lines (reference: lines 1, 4, ... ~every 3rd line, 9 red words in ~55 lines,
+ *    clustered; `redEvery` picks every 1-6 lines) the last word lands in red (#F41A0A on black, #FD5E51 on white) as a
  *    tall condensed word behind the (now small, cap 0.08 H) white line: 0.52 W wide, its height growing
  *    from 0.23 H to 0.43 H over the word (accelerating), with a red glow and a dim red glow in the
  *    background (top-middle 18 -> 50 red), the red word huge and faint behind; when the line ends the
@@ -32,7 +36,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3, strHash } from './textSpriteCache';
 
-export const SIR_EROK_V1_VERSION = 2;
+export const SIR_EROK_V1_VERSION = 3;
 
 export type SirEffect = 'fit' | 'red' | 'redLine' | 'stretch' | 'tilt';
 export const SIR_EFFECTS: SirEffect[] = ['fit', 'red', 'redLine', 'stretch', 'tilt'];
@@ -48,6 +52,8 @@ export type SirFlipBy = 'line' | 'word' | 'off';
 export type SirBgAlign = 'center' | 'left';
 export type SirWmPlace = 'end' | 'always';
 export type SirCase = 'upper' | 'asis';
+/** What a held line does: its letter spacing opens (reference) or the whole line zooms in (v1 / v2). */
+export type SirHoldMotion = 'spacing' | 'zoom';
 
 // ---- palettes --------------------------------------------------------------------------------------------
 
@@ -163,12 +169,15 @@ export interface SirErokV1Settings {
   /** Re-fit glide when a word lands, s (reference 0: a cut). */
   refitSec: number;
 
+  /** The held-line motion on/off (letter spacing opening, or the zoom). */
   zoomOn: boolean;
-  /** How much a held line zooms in by the next word, % (reference ~13). */
+  /** Letter spacing opens (reference) or the whole line zooms in. */
+  holdMotion: SirHoldMotion;
+  /** How much wider a held line gets by the next word, % (reference ~13). */
   zoomAmount: number;
-  /** Shortest zoom time, s: a word held less than this zooms as if held this long (reference ~0.25). */
+  /** Shortest motion time, s: a word held less than this moves as if held this long (reference ~0.25). */
   zoomSec: number;
-  /** Widest the zoom may take the line, % W (reference 92). */
+  /** Widest the motion may take the line, % W (reference 92). */
   maxWidth: number;
 
   bgTextOn: boolean;
@@ -184,8 +193,9 @@ export interface SirErokV1Settings {
 
   /** Effect mix: only one effect, or picked per line. */
   only: SirOnly;
+  /** Red stretching word on every Nth line (1-6; 0 = off). Reference ~3 (lines 1, 4, ...). */
+  redEvery: number;
   wFit: number;
-  wRed: number;
   wRedLine: number;
   wStretch: number;
   wTilt: number;
@@ -255,6 +265,7 @@ export const SIR_EROK_V1_DEFAULTS: SirErokV1Settings = {
   textY: 50,
   refitSec: 0,
   zoomOn: true,
+  holdMotion: 'spacing',
   zoomAmount: 13,
   zoomSec: 0.25,
   maxWidth: 92,
@@ -265,8 +276,8 @@ export const SIR_EROK_V1_DEFAULTS: SirErokV1Settings = {
   bgSoft: true,
   bgAlign: 'center',
   only: 'auto',
+  redEvery: 3,
   wFit: 100,
-  wRed: 45,
   wRedLine: 15,
   wStretch: 18,
   wTilt: 12,
@@ -309,8 +320,8 @@ export const SIR_EROK_V1_SPEC = {
   maxWidth: { min: 60, max: 98, step: 1 },
   bgScale: { min: 110, max: 400, step: 5 },
   bgOpacity: { min: 3, max: 100, step: 1 },
+  redEvery: { min: 0, max: 6, step: 1 },
   wFit: { min: 0, max: 100, step: 1 },
-  wRed: { min: 0, max: 100, step: 1 },
   wRedLine: { min: 0, max: 100, step: 1 },
   wStretch: { min: 0, max: 100, step: 1 },
   wTilt: { min: 0, max: 100, step: 1 },
@@ -332,6 +343,8 @@ export const SIR_EROK_V1_SPEC = {
   wmSize: { min: 40, max: 300, step: 1 },
 } as const;
 export type SirNumKey = keyof typeof SIR_EROK_V1_SPEC;
+/** The choices of "red word every … lines" (0 = off is the switch). */
+export const SIR_RED_EVERY_OPTIONS = [1, 2, 3, 4, 5, 6] as const;
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const hex = (v: unknown, d: string) => (typeof v === 'string' && HEX.test(v) ? v.toUpperCase() : d);
@@ -350,6 +363,10 @@ export function sirErokV1Settings(style: Pick<LyricStyleConfig, 'sirErokV1'> | n
   const o = out as unknown as Record<string, unknown>;
   for (const k of Object.keys(SIR_EROK_V1_SPEC) as SirNumKey[]) o[k] = num(r[k], k, D[k] as number);
   out.maxWords = Math.round(out.maxWords);
+  // v1 / v2 had no redEvery: the red word was a weighted draw (wRed, 0 = off) that came out too rarely.
+  // They move to the reference rhythm (every 3rd line), or stay off when wRed was switched off.
+  if (typeof r.redEvery !== 'number' && r.wRed === 0) out.redEvery = 0;
+  out.holdMotion = oneOf(r.holdMotion, ['spacing', 'zoom'] as const, D.holdMotion);
   out.fontWeight = Math.round(out.fontWeight / 100) * 100;
   for (const k of ['gapDark', 'startLight', 'zoomOn', 'bgTextOn', 'bgRepeat', 'bgSoft', 'wmShow', 'wmHideAt'] as const) out[k] = bool(r[k], D[k]);
   for (const k of ['dark', 'light', 'inkDark', 'inkLight', 'accent'] as const) out[k] = hex(r[k], D[k]);
@@ -466,12 +483,23 @@ export function sirShapeFit(e: SirEffect, sh: SirLineShape): number {
 }
 
 function weightOf(s: SirErokV1Settings, e: SirEffect): number {
-  return e === 'fit' ? s.wFit : e === 'red' ? s.wRed : e === 'redLine' ? s.wRedLine : e === 'stretch' ? s.wStretch : s.wTilt;
+  // the red word is placed by its own count (redEvery), never drawn
+  return e === 'fit' ? s.wFit : e === 'red' ? 0 : e === 'redLine' ? s.wRedLine : e === 'stretch' ? s.wStretch : s.wTilt;
 }
 
-/** The effect of line `i`: a seeded draw over weight x shape fit, never the same special effect twice in a row. */
-export function sirPickEffect(s: SirErokV1Settings, i: number, sh: SirLineShape, prev: SirEffect | null): SirEffect {
+/** Can line's last word carry the red stretching word (it needs a letter or digit)? */
+export function sirRedFits(sh: Pick<SirLineShape, 'lastLetters'>): boolean {
+  return sh.lastLetters >= 1;
+}
+
+/**
+ * The effect of line `i`. The red word comes on every `redEvery`-th line (`redDue`, counted by
+ * planSirErok); the other lines are a seeded draw over weight x shape fit, never the same special
+ * effect twice in a row.
+ */
+export function sirPickEffect(s: SirErokV1Settings, i: number, sh: SirLineShape, prev: SirEffect | null, redDue = false): SirEffect {
   if (s.only !== 'auto') return s.only;
+  if (redDue) return 'red';
   const ws = SIR_EFFECTS.map((e) => {
     let w = weightOf(s, e) * sirShapeFit(e, sh);
     if (e !== 'fit' && e === prev) w *= 0.15;
@@ -528,6 +556,10 @@ export function planSirErok(lines: LyricLine[], s: SirErokV1Settings, durationSe
   const segs: SirSeg[] = [];
   let prev: SirEffect | null = null;
   let light = s.startLight;
+  // "every N lines": the first line gets the red word (reference: "I KNEW YOU WERE"), then every Nth;
+  // a line whose last word has no letter passes it on to the next line
+  let redNext = 0;
+  const redEvery = Math.round(s.redEvery);
   parts.forEach((p, i) => {
     const ws = p.words;
     const last = ws[ws.length - 1];
@@ -544,7 +576,9 @@ export function planSirErok(lines: LyricLine[], s: SirErokV1Settings, durationSe
       emphasis: ws.some((w) => /[?!]/.test(w.text)),
       chars: ws.reduce((a, w) => a + letters(w.text).length, 0),
     };
-    const effect = sirPickEffect(s, i, shape, prev);
+    const redDue = s.only === 'auto' && redEvery > 0 && i >= redNext && sirRedFits(shape);
+    if (redDue) redNext = i + redEvery;
+    const effect = sirPickEffect(s, i, shape, prev, redDue);
     prev = effect;
     const start = ws[0].start;
     segs.push({
@@ -636,6 +670,37 @@ export function sirZoom(dt: number, hold: number, amountPct: number, minSec: num
   if (dt <= 0 || amountPct <= 0) return 1;
   const u = Math.min(1.15, dt / Math.max(0.05, hold, minSec));
   return 1 + (amountPct / 100) * Math.pow(u, 2.2);
+}
+
+/**
+ * The held-line letter-spacing opening (reference): the line's width factor, 1 when a word lands,
+ * growing as (dt / hold)^1.75 to 1 + amount by the next word (or the line end); the cap height does
+ * not change. Fitted on the clip: "COME TO ME" +3.0 % at half its 0.37 s hold, +7.0 % at 0.8, +10.4 %
+ * by "AND"; "OF ANYTHING" +4.6 % / +9.4 % / +12.8 % over 1.13 s; 26 holds land at +6..14 % (median
+ * +12 %). `minSec` keeps very short words calm (they open less).
+ */
+export function sirSpread(dt: number, hold: number, amountPct: number, minSec: number): number {
+  if (dt <= 0 || amountPct <= 0) return 1;
+  const u = Math.min(1.15, dt / Math.max(0.05, hold, minSec));
+  return 1 + (amountPct / 100) * Math.pow(u, 1.75);
+}
+
+/**
+ * Extra letter spacing (em) that makes a line `factor` x as wide: `adv1` is its advance at 1 px font
+ * size with the base tracking, `perEm` how much that advance grows per em of tracking (the number of
+ * spacings the canvas adds, measured, so it holds whether or not the face's canvas adds one after the
+ * last letter). 0 for a single letter (nothing to open).
+ */
+export function sirSpreadTracking(adv1: number, perEm: number, factor: number): number {
+  if (!(perEm > 0.5) || !(factor > 1) || !(adv1 > 0)) return 0;
+  return (adv1 * (factor - 1)) / perEm;
+}
+
+/** Largest width factor that keeps a line `w` wide and `h` tall (turned `deg`) inside maxW (the height does not grow). */
+export function sirMaxSpread(w: number, h: number, deg: number, maxW: number): number {
+  const a = (Math.abs(deg) * Math.PI) / 180;
+  const free = maxW - h * Math.sin(a);
+  return Math.max(1, free / Math.max(1e-6, w * Math.cos(a)));
 }
 
 /** How long the newest shown word holds: to the next word, or to the end of the line. */

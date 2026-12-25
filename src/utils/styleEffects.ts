@@ -325,9 +325,9 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('watermark', 'Watermark', 'Your handle, small, at the bottom centre.', 'ilhamV5.wmShow'),
   ],
   'sir-erok-v1': [
-    toggle('zoom', 'Slow zoom', 'A held line zooms in, slowly at first, never out of its box.', 'sirErokV1.zoomOn'),
+    toggle('zoom', 'Letter spacing opens', 'Letters spread apart while a word holds; their height stays.', 'sirErokV1.zoomOn'),
     toggle('bgText', 'Giant faint line behind', 'The line again about twice as big and see-through behind it.', 'sirErokV1.bgTextOn'),
-    amount('red', 'Red stretching word', 'The last word lands tall in red with a glow and keeps stretching.', 'sirErokV1.wRed', 45),
+    amount('red', 'Red stretching word', 'Every few lines the last word lands tall in red, glowing and stretching.', 'sirErokV1.redEvery', 3),
     amount('redLine', 'Red lines', 'Now and then a whole line in red with a glow.', 'sirErokV1.wRedLine', 15),
     amount('stretch', 'Stretching lines', 'Short held lines grow taller while they hold.', 'sirErokV1.wStretch', 18),
     amount('tilt', 'Tilted lines', 'Repeated words ("hey, hey, hey") turn the line at an angle.', 'sirErokV1.wTilt', 12),

@@ -30,12 +30,15 @@ import {
   sirFontFamily,
   sirHoldOf,
   sirLightAt,
+  sirMaxSpread,
   sirMaxZoom,
   sirRedHeight,
   sirSegAt,
   sirSegKey,
   sirShownAt,
   sirSlicesAt,
+  sirSpread,
+  sirSpreadTracking,
   sirStretch,
   sirText,
   sirZoom,
@@ -74,7 +77,7 @@ function settingsFor(style: LyricStyleConfig): SirErokV1Settings {
 
 let planCache: { lyrics: LyricLine[]; key: string; plan: SirPlan } | null = null;
 function planFor(lyrics: LyricLine[], s: SirErokV1Settings, durationSec: number): SirPlan {
-  const key = [s.only, s.wFit, s.wRed, s.wRedLine, s.wStretch, s.wTilt, s.maxWords, s.flipBy, s.startLight, s.redLinger, s.redCut, s.seed].join('|');
+  const key = [s.only, s.redEvery, s.wFit, s.wRedLine, s.wStretch, s.wTilt, s.maxWords, s.flipBy, s.startLight, s.redLinger, s.redCut, s.seed].join('|');
   if (planCache && planCache.lyrics === lyrics && planCache.key === key) return planCache.plan;
   const plan = planSirErok(lyrics, s, durationSec);
   planCache = { lyrics, key, plan };
@@ -329,12 +332,31 @@ function drawSegment(c: Ctx, seg: SirSeg, t: number, W: number, H: number, unit:
     fit = { ...fit, px: pf.px + (fit.px - pf.px) * e, sx: pf.sx + (fit.sx - pf.sx) * e };
   }
   const sy = seg.effect === 'stretch' ? sirStretch((t - seg.start) / Math.max(0.2, seg.until - seg.start), s.stretchTo) : 1;
-  let z = s.zoomOn && seg.effect !== 'stretch' ? sirZoom(t - landed, sirHoldOf(seg, n), s.zoomAmount, s.zoomSec) : 1;
-  const zMax = sirMaxZoom(adv1 * fit.px * fit.sx, fit.cap * sy * 1.25, deg, (s.maxWidth / 100) * W, 0.86 * H);
-  z = Math.min(z, Math.max(zMax, 0.05));
+  const moving = s.zoomOn && seg.effect !== 'stretch';
+  // the held-line motion: the letter spacing opens with the cap height fixed (reference), or the
+  // whole line zooms (v1 / v2 look). A single letter has no spacing to open, so it zooms.
+  const perEm = moving && s.holdMotion === 'spacing' ? (measureAdvance(text, fam, wt, 1, tr + 0.1) - adv1) / 0.1 : 0;
+  const spacing = moving && s.holdMotion === 'spacing' && perEm > 0.5;
+  let z = 1;
+  let dtr = 0;
+  if (moving && spacing) {
+    let f = sirSpread(t - landed, sirHoldOf(seg, n), s.zoomAmount, s.zoomSec);
+    f = Math.min(f, sirMaxSpread(adv1 * fit.px * fit.sx, fit.cap * sy, deg, (s.maxWidth / 100) * W));
+    dtr = sirSpreadTracking(adv1, perEm, f);
+  } else if (moving) {
+    z = sirZoom(t - landed, sirHoldOf(seg, n), s.zoomAmount, s.zoomSec);
+    const zMax = sirMaxZoom(adv1 * fit.px * fit.sx, fit.cap * sy * 1.25, deg, (s.maxWidth / 100) * W, 0.86 * H);
+    z = Math.min(z, Math.max(zMax, 0.05));
+  }
   const px = fit.px * z;
-  const lineW = adv1 * px * fit.sx;
+  const trNow = tr + dtr;
+  const advNow = dtr > 0 ? adv1 + perEm * dtr : adv1;
+  const lineW = advNow * px * fit.sx;
   const lineCap = capEm * px * sy;
+  // the canvas may add a spacing after the last letter too: shift right by half of it so the ink stays centred
+  const nChars = Array.from(text).length;
+  const trailing = perEm > nChars - 0.5 ? 1 : 0;
+  const inkShift = (trailing * trNow * px * fit.sx) / 2;
 
   c.save();
   c.translate(cx, cy);
@@ -344,11 +366,13 @@ function drawSegment(c: Ctx, seg: SirSeg, t: number, W: number, H: number, unit:
   if (s.bgTextOn && !lingering) {
     const bpx = px * (s.bgScale / 100);
     // one sprite per line (sized for the end of the zoom), scaled every frame
-    const bTop = fit.px * (1 + s.zoomAmount / 100) * (s.bgScale / 100);
-    const sp = textSprite({ text, family: fam, weight: wt, px: s.bgSoft ? bTop * 0.45 : bTop, color: isRedLine ? k.accentInk : k.ink, tracking: tr });
+    const bTop = (spacing ? fit.px : fit.px * (1 + s.zoomAmount / 100)) * (s.bgScale / 100);
+    const bSpec = { text, family: fam, weight: wt, px: s.bgSoft ? bTop * 0.45 : bTop, color: isRedLine ? k.accentInk : k.ink, tracking: trNow };
+    // while the spacing opens the background line opens with it (redrawn each frame, outside the cache)
+    const sp = textSprite(dtr > 0 ? { ...bSpec, transient: 'sir-bg' } : bSpec);
     if (sp) {
       c.globalAlpha = s.bgOpacity / 100;
-      const bw = adv1 * bpx * fit.sx;
+      const bw = advNow * bpx * fit.sx;
       const gap = 0.45 * bpx;
       const startX = s.bgAlign === 'left' ? -lineW / 2 - 0.02 * W + bw / 2 : 0;
       const reach = (Math.hypot(W, H) / 2) * 1.05;
@@ -356,7 +380,7 @@ function drawSegment(c: Ctx, seg: SirSeg, t: number, W: number, H: number, unit:
       for (let j = -kMax; j <= kMax; j++) {
         const x = startX + j * (bw + gap);
         if (x + bw / 2 < -reach || x - bw / 2 > reach) continue;
-        drawCentered(c, sp, x, 0, bpx, fit.sx, sy);
+        drawCentered(c, sp, x + (inkShift * bpx) / Math.max(1e-6, px), 0, bpx, fit.sx, sy);
       }
       c.globalAlpha = 1;
     }
@@ -408,10 +432,16 @@ function drawSegment(c: Ctx, seg: SirSeg, t: number, W: number, H: number, unit:
 
   // ---- the line ----
   if (!lingering) {
-    const sp = textSprite({ text, family: fam, weight: wt, px: Math.max(px, fit.px * (1 + s.zoomAmount / 100)), color: lineInk, tracking: tr, glow: isRedLine && !k.light && s.redGlow > 0 ? { em: 0.14 * (s.redGlow / 100), color: k.accent, strength: 2 } : undefined });
+    const glow = isRedLine && !k.light && s.redGlow > 0 ? { em: 0.14 * (s.redGlow / 100), color: k.accent, strength: 2 } : undefined;
+    // zoom: one cached sprite sized for the end of the zoom; opening spacing: drawn at the line's own
+    // size every frame (sharp at any spacing), in a reused canvas outside the cache
+    const sp =
+      dtr > 0
+        ? textSprite({ text, family: fam, weight: wt, px, color: lineInk, tracking: trNow, glow, transient: 'sir-line' })
+        : textSprite({ text, family: fam, weight: wt, px: spacing ? px : Math.max(px, fit.px * (1 + s.zoomAmount / 100)), color: lineInk, tracking: tr, glow });
     if (sp) {
       const sl = sirSlicesAt(seg, s, t);
-      drawCentered(c, sp, 0, 0, px, fit.sx, sy, sl, s.seed);
+      drawCentered(c, sp, inkShift, 0, px, fit.sx, sy, sl, s.seed);
       drawCracks(c, { x0: -lineW / 2, x1: lineW / 2, cy: 0, cap: lineCap }, unit, k.bg, k.ink, s.cracks, s.seed, sirSegKey(seg), n);
     }
   }
