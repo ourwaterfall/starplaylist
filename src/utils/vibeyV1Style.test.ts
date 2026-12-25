@@ -4,6 +4,9 @@ import type { LyricLine } from '../types/studio';
 import { hexDeltaE } from './colorDedupe';
 import { isRemovedStyleId, presetDefaults } from './styleSettings';
 import {
+  vibeySplitTwo,
+  vibeyRowAt,
+  vibeyItalicRowTilts,
   VIBEY_COMBOS,
   VIBEY_V1_DEFAULTS,
   VIBEY_V1_SPEC,
@@ -88,8 +91,11 @@ test('25+ colour combos, combo #1 is the reference, no near-duplicates', () => {
   for (const c of VIBEY_COMBOS) {
     for (const k of ['dark', 'light', 'textOnDark', 'textOnLight', 'scriptOnDark', 'scriptOnLight', 'ghostOnDark', 'ghostOnLight'] as const) assert.match(c[k], /^#[0-9A-F]{6}$/, `${c.id}.${k}`);
     // readable: text and script stand off their background
-    assert.ok(hexDeltaE(c.dark, c.textOnDark) > 40 && hexDeltaE(c.light, c.textOnLight) > 40, `${c.id} text contrast`);
-    assert.ok(hexDeltaE(c.dark, c.scriptOnDark) > 25 && hexDeltaE(c.light, c.scriptOnLight) > 25, `${c.id} script contrast`);
+    // the red reference (1000032824) is deliberately dim: text 92 on 22 and 23 on 96 (red channel)
+    const tf = c.id === 'blood-black' ? 18 : 40;
+    const sf = c.id === 'blood-black' ? 18 : 25;
+    assert.ok(hexDeltaE(c.dark, c.textOnDark) > tf && hexDeltaE(c.light, c.textOnLight) > tf, `${c.id} text contrast`);
+    assert.ok(hexDeltaE(c.dark, c.scriptOnDark) > sf && hexDeltaE(c.light, c.scriptOnLight) > sf, `${c.id} script contrast`);
   }
   for (let i = 0; i < VIBEY_COMBOS.length; i++) {
     for (let j = i + 1; j < VIBEY_COMBOS.length; j++) {
@@ -167,6 +173,20 @@ test('effects vary like the reference: big words for short punchy lines, never t
   assert.notDeepEqual(other.segs.map((g) => g.effect), plan.segs.map((g) => g.effect));
   assert.equal(vibeyPickEffect(S({ only: 'stack' }), 0, 5, 0.3, null, null), 'stack');
 });
+
+test('the red-pass effects join the default mix (they count as 2nd-video effects for the slider)', () => {
+  const lines: LyricLine[] = [];
+  for (let i = 0; i < 60; i++) {
+    const n = 1 + (i * 7) % 8;
+    const words = Array.from({ length: n }, (_, k) => `w${k}`).join(' ');
+    lines.push(timed(words, Array.from({ length: n }, (_, k) => i * 4 + k * 0.3), i * 4 + n * 0.3 + 0.2));
+  }
+  const red = ['words', 'walk', 'serif', 'redOutline', 'left', 'redStutter'];
+  const used = new Set(buildVibeyPlan(lines, S({ refMix: 100 }), 300).segs.map((g) => g.effect));
+  assert.ok(red.filter((e) => used.has(e as VibeyEffect)).length >= 3, [...used].join(','));
+  assert.ok(buildVibeyPlan(lines, S({ refMix: 0 }), 300).segs.every((g) => !red.includes(g.effect)));
+});
+
 
 test('the first four big words slide in from left, top, right, bottom', () => {
   const plan = buildVibeyPlan(REF, S({ only: 'big', scriptInBig: 0 }), 23);
@@ -375,4 +395,74 @@ test('fade layout: no row ends on "a" at 4:3 or in a portrait frame (Fraunces wi
   // a short word that cannot avoid the row end at any sane size still lays out (last resort)
   const forced = vibeyFadeLayout([4, 0.5, 4], 0.4, 960, 110, 3, [false, true, false]);
   assert.equal(forced.rows.flat().length, 3);
+});
+
+test('fade layout: a line longer than 3 reference rows (1000033474) stays readable at every aspect', () => {
+  // "i'm covering my ears like": Fraunces Soft Bold widths in em (tracking 0.035 em), space + word gap.
+  // 15.6 em does not fit 3 rows of the reference 4.8 em wrap at any size, which used to fall back to
+  // one row shrunk 0.92^24 (~13 % of the size): a tiny sliver of text.
+  const wEm = [1.517, 4.322, 1.532, 2.12, 1.856];
+  const spaceEm = 0.194 + 0.2;
+  for (const [W, H] of [[960, 720], [1920, 1080], [1080, 1080], [1080, 1920], [1080, 1350]]) {
+    const S = vibeyFontPxScale(W, H);
+    const em0 = 0.154 * S;
+    const { em, rows } = vibeyFadeLayout(wEm, spaceEm, W, em0, 3);
+    const label = `${W}x${H}`;
+    assert.ok(em >= em0 * 0.6, `${label}: em ${em.toFixed(1)} of ${em0.toFixed(1)}`);
+    assert.ok(rows.length >= 2 && rows.length <= 3, label);
+    assert.deepEqual(rows.flat(), [0, 1, 2, 3, 4], label);
+    for (const r of rows) assert.ok(r.reduce((a, i, j) => a + wEm[i] * em + (j ? spaceEm * em : 0), 0) <= 0.86 * W + 1e-6, label);
+  }
+  // a 7-word line fits too (wider wrap), and one row of fade text is never the outcome at 4:3
+  const seven = [2.051, 4.056, 3.019, 2.317, 4.098, 2.709, 1.816];
+  const r7 = vibeyFadeLayout(seven, 0.394, 960, 0.154 * 720, 3);
+  assert.ok(r7.rows.length === 3 && r7.em >= 0.154 * 720 * 0.5, `7 words: ${r7.em}`);
+  // even 1 row max: fits the frame instead of a sliver
+  const one = vibeyFadeLayout(wEm, spaceEm, 960, 0.154 * 720, 1);
+  assert.equal(one.rows.length, 1);
+  assert.ok(one.em > 0.154 * 720 * 0.3);
+});
+
+test('fade layout: wider wraps and the readable minimum work together (main x #153)', () => {
+  const wEm = [1.517, 4.322, 1.532, 2.12, 1.856];
+  const spaceEm = 0.394;
+  for (const [W, H] of [[960, 720], [1080, 1920]]) {
+    const S = vibeyFontPxScale(W, H);
+    const em0 = 0.154 * S;
+    const minEm = em0 * 0.55;
+    const { em, rows } = vibeyFadeLayout(wEm, spaceEm, W, em0, 3, [], minEm);
+    assert.ok(em >= minEm - 1e-9, `${W}x${H}: em ${em} below the readable minimum ${minEm}`);
+    assert.deepEqual(rows.flat(), [0, 1, 2, 3, 4]);
+  }
+  // nothing fits 1 row at the minimum: main's fallback adds rows instead of going below it
+  const tight = vibeyFadeLayout([6, 6, 6, 6], 0.4, 400, 100, 1, [], 60);
+  assert.ok(tight.em >= 60 - 1e-9);
+  assert.ok(tight.rows.length > 1);
+});
+
+test('italic / typed lines: one row at a time, split in two balanced rows, evx tilt alternates', () => {
+  // "new messiah 'cause / your theories catch fire" (1000033476)
+  const w = [2.0, 4.0, 3.0, 2.3, 4.1, 2.7, 1.8];
+  assert.deepEqual(vibeySplitTwo(w, 0.3), [[0, 1, 2], [3, 4, 5, 6]]);
+  // never ends the first row on a one-letter word when another split exists
+  assert.deepEqual(vibeySplitTwo([1, 1, 0.4, 1], 0.3, [false, false, true, false]), [[0, 1], [2, 3]]);
+  assert.deepEqual(vibeySplitTwo([2], 0.3), [[0]]);
+  assert.equal(vibeyRowAt([1, 2, 3], 0.5), -1);
+  assert.equal(vibeyRowAt([1, 2, 3], 2), 1);
+  assert.equal(vibeyRowAt([1, 2, 3], 9), 2);
+  // rows: flat, tilted, flat; one-row lines alternate between italic lines
+  assert.deepEqual([0, 1, 2].map((r) => vibeyItalicRowTilts(r, 3, 0)), [false, true, false]);
+  assert.deepEqual([0, 1, 2, 3].map((a) => vibeyItalicRowTilts(0, 1, a)), [false, true, false, true]);
+  // the plan numbers italic segments in order
+  const lines: LyricLine[] = [0, 1, 2].map((i) => ({ id: `l${i}`, text: 'one two three four', start: i * 3, end: i * 3 + 2 } as LyricLine));
+  const plan = buildVibeyPlan(lines, { ...VIBEY_V1_DEFAULTS, director: 'custom', only: 'italic' });
+  assert.deepEqual(plan.segs.map((sg) => sg.alt), [0, 1, 2]);
+});
+
+test('settings: one row at a time and the italic evx tilt default on, old saves get them, both clamp', () => {
+  assert.equal(vibeyV1Settings({ vibeyV1: {} as never }).oneRow, true);
+  assert.equal(vibeyV1Settings({ vibeyV1: { v: 1, italicSize: 120 } as never }).italicTilt, 100);
+  assert.equal(vibeyV1Settings({ vibeyV1: { oneRow: false, italicTilt: 999 } as never }).oneRow, false);
+  assert.equal(vibeyV1Settings({ vibeyV1: { italicTilt: 999 } as never }).italicTilt, 200);
+  assert.equal(vibeyV1Settings({ vibeyV1: { italicTilt: -5 } as never }).italicTilt, 0);
 });

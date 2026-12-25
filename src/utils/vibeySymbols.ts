@@ -267,6 +267,7 @@ const heartPath = (b: PB, s = 1, cx = 0, cy = 0) => {
 
 export const VIBEY_SYMBOLS: VibeySymbolDef[] = [
   def('star5', 'Star (reference)', (b) => b.poly(starPts(5, 1, 0.5))),
+  def('star5sharp', 'Sharp star (red reference)', (b) => b.poly(starPts(5, 1, 0.382))),
   def('star4', '4-point star', (b) => b.poly(starPts(4, 1, 0.36))),
   def('star6', '6-point star', (b) => b.poly(starPts(6, 1, 0.55))),
   def('star8', '8-point star', (b) => b.poly(starPts(8, 1, 0.6))),

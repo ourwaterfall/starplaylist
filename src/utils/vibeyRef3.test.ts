@@ -50,7 +50,7 @@ test('saves from before keep their mix (new effects off); new / partial saves ge
   assert.equal(S({ wBig: 10 }).wCamera, 50);
   assert.equal(S({ v: 2 }).wCamera, 50);
   assert.deepEqual(migrateVibeyV1({}), {});
-  assert.equal(S({ v: 1 }).v, 3);
+  assert.equal(S({ v: 1 }).v, 4);
 });
 
 test('pinned lines get the effects; camera zooms in after another effect and out before one', () => {

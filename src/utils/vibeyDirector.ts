@@ -26,12 +26,17 @@ export const VIBEY_ORIG_EFFECTS = ['big', 'script', 'type', 'stack', 'single', '
 export const VIBEY_REF_EFFECTS = ['slam', 'outline', 'scatter', 'corner', 'build', 'caps', 'band', 'stutter', 'spell'] as const;
 /** Effects from the 3rd reference video (1000033510): natlusmd-style random words, camera focus. */
 export const VIBEY_REF3_EFFECTS = ['natlus', 'camera'] as const;
+/** A second pass over the 2nd (red / black) reference video: its own six looks. */
+export const VIBEY_RED_PASS_EFFECTS = ['words', 'walk', 'serif', 'redOutline', 'left', 'redStutter'] as const;
 
 export interface VibeyEffectInfo {
   id: VibeyEffect;
   label: string;
-  /** 'orig' = vibey v1's own, 'ref' = from the 2nd video, 'ref3' = from the 3rd video (counts as 'ref' in the mix). */
-  family: 'orig' | 'ref' | 'ref3';
+  /** 'orig' = vibey v1's own, 'ref' = from the 2nd video, 'ref3' = from the 3rd video, 'red' = the
+   * second pass over the 2nd (red / black) video ('ref3' and 'red' count as 'ref' in the mix). */
+  family: 'orig' | 'ref' | 'ref3' | 'red';
+  /** Effects picker group: giant words, whole lines, or words one at a time / placed. */
+  group: 'big' | 'lines' | 'words';
   /** 1 calm .. 3 big hit. */
   intensity: number;
   /** The settings key of its weight (0 = off). */
@@ -40,24 +45,30 @@ export interface VibeyEffectInfo {
 }
 
 export const VIBEY_EFFECT_INFO: VibeyEffectInfo[] = [
-  { id: 'big', label: 'Big words', family: 'orig', intensity: 3, weightKey: 'wBig', hint: 'Giant capitals filling the frame, one word at a time.' },
-  { id: 'script', label: 'Script words', family: 'orig', intensity: 2, weightKey: 'wScript', hint: 'A script word over a see-through giant word.' },
-  { id: 'type', label: 'Typed lines', family: 'orig', intensity: 1, weightKey: 'wType', hint: 'Lines typing in letter by letter, zooming in.' },
-  { id: 'stack', label: 'Stacked words', family: 'orig', intensity: 2, weightKey: 'wStack', hint: 'Condensed words stacking up in rows.' },
-  { id: 'single', label: 'Single words', family: 'orig', intensity: 2, weightKey: 'wSingle', hint: 'One condensed word at a time, centred.' },
-  { id: 'italic', label: 'Italic lines', family: 'orig', intensity: 1, weightKey: 'wItalic', hint: 'A bold italic line building word by word.' },
-  { id: 'fade', label: 'Fading rows', family: 'orig', intensity: 1, weightKey: 'wFade', hint: 'Soft serif rows fading in word by word.' },
-  { id: 'slam', label: 'Motion-blur slam', family: 'ref', intensity: 3, weightKey: 'wSlam', hint: 'One giant word per beat, smearing in with motion blur, then slowly pushing in.' },
-  { id: 'outline', label: 'Outline + fill stack', family: 'ref', intensity: 2, weightKey: 'wOutline', hint: 'An outlined giant word, the next one rising in filled below it.' },
-  { id: 'scatter', label: 'Scattered words', family: 'ref', intensity: 2, weightKey: 'wScatter', hint: 'One word at a time, each in a new spot on the screen.' },
-  { id: 'corner', label: 'Corner stack + side tag', family: 'ref', intensity: 2, weightKey: 'wCorner', hint: 'Words stacking from the top left, a heavy last word, and a sideways tag sliding in on the right.' },
-  { id: 'build', label: 'Word build', family: 'ref', intensity: 1, weightKey: 'wBuild', hint: 'A lower-case line building word by word, each word softly fading in.' },
-  { id: 'caps', label: 'Caps build + flash', family: 'ref', intensity: 3, weightKey: 'wCaps', hint: 'An upper-case line building word by word, its strongest word flashing giant for a beat.' },
-  { id: 'band', label: 'Slit band', family: 'ref', intensity: 2, weightKey: 'wBand', hint: 'A band slices open across the last frame and the new line builds inside it.' },
-  { id: 'stutter', label: 'Letter stutter', family: 'ref', intensity: 3, weightKey: 'wStutter', hint: 'A held last word stutters through its letters on the beat, then fades out.' },
-  { id: 'spell', label: 'Letter fade', family: 'ref', intensity: 1, weightKey: 'wSpell', hint: 'Bold words whose letters fade in one after another.' },
-  { id: 'natlus', label: 'Random words (natlusmd)', family: 'ref3', intensity: 2, weightKey: 'wNatlus', hint: 'natlusmd v1 for a line: each word appears as it is sung at its own random spot and size (spread out, never overlapping) in Arial Narrow, sliding in from the left, right, top or bottom, and every word stays until the line ends.' },
-  { id: 'camera', label: 'Camera focus', family: 'ref3', intensity: 1, weightKey: 'wCamera', hint: 'A normal line; a camera zooms in on the word being sung and glides to the next one, then zooms back out when the next line uses another effect.' },
+  { id: 'big', label: 'Big words', family: 'orig', intensity: 3, weightKey: 'wBig', group: 'big', hint: 'Giant capitals filling the frame, one word at a time.' },
+  { id: 'script', label: 'Script words', family: 'orig', intensity: 2, weightKey: 'wScript', group: 'big', hint: 'A script word over a see-through giant word.' },
+  { id: 'type', label: 'Typed lines', family: 'orig', intensity: 1, weightKey: 'wType', group: 'lines', hint: 'Lines typing in letter by letter, zooming in.' },
+  { id: 'stack', label: 'Stacked words', family: 'orig', intensity: 2, weightKey: 'wStack', group: 'words', hint: 'Condensed words stacking up in rows.' },
+  { id: 'single', label: 'Single words', family: 'orig', intensity: 2, weightKey: 'wSingle', group: 'words', hint: 'One condensed word at a time, centred.' },
+  { id: 'italic', label: 'Italic lines', family: 'orig', intensity: 1, weightKey: 'wItalic', group: 'lines', hint: 'A bold italic line building word by word.' },
+  { id: 'fade', label: 'Fading rows', family: 'orig', intensity: 1, weightKey: 'wFade', group: 'lines', hint: 'Soft serif rows fading in word by word.' },
+  { id: 'slam', label: 'Motion-blur slam', family: 'ref', intensity: 3, weightKey: 'wSlam', group: 'big', hint: 'One giant word per beat, smearing in with motion blur, then slowly pushing in.' },
+  { id: 'outline', label: 'Outline + fill stack', family: 'ref', intensity: 2, weightKey: 'wOutline', group: 'big', hint: 'An outlined giant word, the next one rising in filled below it.' },
+  { id: 'scatter', label: 'Scattered words', family: 'ref', intensity: 2, weightKey: 'wScatter', group: 'words', hint: 'One word at a time, each in a new spot on the screen.' },
+  { id: 'corner', label: 'Corner stack + side tag', family: 'ref', intensity: 2, weightKey: 'wCorner', group: 'words', hint: 'Words stacking from the top left, a heavy last word, and a sideways tag sliding in on the right.' },
+  { id: 'build', label: 'Word build', family: 'ref', intensity: 1, weightKey: 'wBuild', group: 'lines', hint: 'A lower-case line building word by word, each word softly fading in.' },
+  { id: 'caps', label: 'Caps build + flash', family: 'ref', intensity: 3, weightKey: 'wCaps', group: 'lines', hint: 'An upper-case line building word by word, its strongest word flashing giant for a beat.' },
+  { id: 'band', label: 'Slit band', family: 'ref', intensity: 2, weightKey: 'wBand', group: 'lines', hint: 'A band slices open across the last frame and the new line builds inside it.' },
+  { id: 'stutter', label: 'Letter stutter', family: 'ref', intensity: 3, weightKey: 'wStutter', group: 'big', hint: 'A held last word stutters through its letters on the beat, then fades out.' },
+  { id: 'spell', label: 'Letter fade', family: 'ref', intensity: 1, weightKey: 'wSpell', group: 'lines', hint: 'Bold words whose letters fade in one after another.' },
+  { id: 'natlus', label: 'Random words (natlusmd)', family: 'ref3', intensity: 2, weightKey: 'wNatlus', group: 'words', hint: 'natlusmd v1 for a line: each word appears as it is sung at its own random spot and size (spread out, never overlapping) in Arial Narrow, sliding in from the left, right, top or bottom, and every word stays until the line ends.' },
+  { id: 'camera', label: 'Camera focus', family: 'ref3', intensity: 1, weightKey: 'wCamera', group: 'lines', hint: 'A normal line; a camera zooms in on the word being sung and glides to the next one, then zooms back out when the next line uses another effect.' },
+  { id: 'words', label: 'Word-by-word line', family: 'red', group: 'lines', intensity: 1, weightKey: 'wWords', hint: 'A small bold line building word by word; a repeated line comes back in CAPS with one-frame flashes, long words stretch-snap.' },
+  { id: 'walk', label: 'Scattered words (in place)', family: 'red', group: 'words', intensity: 2, weightKey: 'wWalk', hint: 'One small word at a time, each where it sits in the line, the colours swapping.' },
+  { id: 'serif', label: 'Big serif words', family: 'red', group: 'big', intensity: 3, weightKey: 'wSerif', hint: 'Heavy condensed serif capitals with a blur or a vertical smear coming in.' },
+  { id: 'redOutline', label: 'Outline + filled + band', family: 'red', group: 'big', intensity: 2, weightKey: 'wRedOutline', hint: 'An outline-only serif word on top, a filled one under it, more words in a band across the middle.' },
+  { id: 'left', label: 'Left stack + side panel', family: 'red', group: 'words', intensity: 2, weightKey: 'wLeft', hint: 'Bold soft serif rows from the top left, the last big in CAPS; the final word turned 90° in a side panel that sweeps across at the end.' },
+  { id: 'redStutter', label: 'Held-word stutter', family: 'red', group: 'big', intensity: 3, weightKey: 'wRedStutter', hint: 'A held big serif word flickers through its letters (A, MA, AN), the colours swapping on each beat.' },
 ];
 
 export const VIBEY_ALL_EFFECTS: VibeyEffect[] = VIBEY_EFFECT_INFO.map((e) => e.id);
@@ -191,6 +202,18 @@ export function vibeyFit(effect: VibeyEffect, n: number, spw: number, hold: numb
     case 'camera':
       // the camera needs time on each word to read as a move
       return (n <= 1 ? 0.15 : n <= 7 ? 1.2 : 0.6) * (spw < 0.18 ? 0.35 : spw >= 0.3 ? 1.2 : 1);
+    case 'words':
+      return n <= 2 ? 0.7 : n <= 9 ? 1.0 : 0.8;
+    case 'walk':
+      return (n < 3 ? 0.25 : n <= 8 ? 1.1 : 0.4) * (spw < 0.15 ? 0.5 : 1);
+    case 'serif':
+      return (n <= 2 ? 2.0 : n <= 4 ? 1.3 : n <= 6 ? 0.6 : 0.25) * slowish;
+    case 'redOutline':
+      return n === 2 ? 2.0 : n === 3 ? 1.5 : n === 1 ? 0.2 : n <= 5 ? 0.5 : 0;
+    case 'left':
+      return n < 2 ? 0 : n <= 6 ? 1.2 : 0.3;
+    case 'redStutter':
+      return (n <= 2 ? 1.6 : n <= 3 ? 0.6 : 0) * (hold >= 0.8 ? 1.5 : hold >= 0.5 ? 0.8 : 0.1);
     default:
       return 0.5;
   }
@@ -324,9 +347,9 @@ export function vibeyDirect(parts: VibeyPartInfo[], o: VibeyDirectorInput): Vibe
           const used = uses.get(fx) ?? 0;
           novelty /= 1 + 0.45 * used;
           if (used > 1 && used / Math.max(1, total) > 2.4 / pool.length) novelty *= 0.55;
-          if (sectionStart && (fx === 'band' || fx === 'slam' || fx === 'outline')) novelty *= 1.3;
+          if (sectionStart && (fx === 'band' || fx === 'slam' || fx === 'outline' || fx === 'redOutline')) novelty *= 1.3;
           // a held last word before a pause (or the end) is the stutter's moment
-          if (fx === 'stutter' && p.lastHold >= 1 && p.gapAfter >= 1.2) novelty *= 1.8;
+          if ((fx === 'stutter' || fx === 'redStutter') && p.lastHold >= 1 && p.gapAfter >= 1.2) novelty *= 1.8;
           // the user's own weights still lean the mix (50 = neutral)
           const uw = Math.max(0.2, (o.weights[fx] ?? 50) / 50);
           const score = fit * match * fam * novelty * uw * (0.55 + 0.9 * hash(o.seed, i, k + 1));
@@ -342,7 +365,7 @@ export function vibeyDirect(parts: VibeyPartInfo[], o: VibeyDirectorInput): Vibe
           else if (p.n <= 2) why.push('short punchy line');
           if (e >= 0.7) why.push('high energy');
           else if (e <= 0.3) why.push('laid-back part');
-          if (pick === 'stutter') why.push('held last word');
+          if (pick === 'stutter' || pick === 'redStutter') why.push('held last word');
           reason = why.join(', ') || 'balanced mix';
         }
       }

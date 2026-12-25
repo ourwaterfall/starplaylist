@@ -114,6 +114,9 @@ class RecCtx {
   stroke() {}
   setLineDash() {}
   drawImage() {}
+  createLinearGradient() {
+    return { addColorStop() {} };
+  }
 }
 
 function timed(text: string, starts: number[], end: number): LyricLine {

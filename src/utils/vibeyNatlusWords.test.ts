@@ -179,17 +179,17 @@ test('random words: the background flips once per line like natlusmd v1 (or per 
   assert.equal(pw.steps.length, 7);
 });
 
-test('settings v3: defaults + migration (v2 saves take the natlusmd v1 look, v1 saves keep their mix)', () => {
-  assert.equal(VIBEY_V1_VERSION, 3);
+test('settings v3+: defaults + migration (v2 saves take the natlusmd v1 look, v1 saves keep their mix)', () => {
+  assert.equal(VIBEY_V1_VERSION, 4);
   const d = S({});
   assert.equal(d.natInvertBy, 'line');
   assert.equal(d.natEcho, true);
   const v2 = S({ v: 2, wNatlus: 70 });
-  assert.equal(v2.v, 3);
+  assert.equal(v2.v, VIBEY_V1_VERSION);
   assert.equal(v2.wNatlus, 70);
   assert.equal(v2.natInvertBy, 'line');
   assert.equal(S({ v: 1 }).wNatlus, 0, 'pre-natlus saves still start with it off');
-  assert.equal(migrateVibeyV1({ v: 2 }).v, 3);
+  assert.equal(migrateVibeyV1({ v: 2 }).v, VIBEY_V1_VERSION);
   assert.equal(S({ natInvertBy: 'nope' }).natInvertBy, 'line');
   assert.equal(S({ natInvertBy: 'word', natEcho: false }).natEcho, false);
 });

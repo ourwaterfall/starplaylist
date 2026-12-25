@@ -141,6 +141,16 @@ export function vibeyIntroFrame(o: VibeyIntroOpts, t: number, dur: number, W: nu
   let main: VibeyIntroItem | null = null;
 
   switch (o.anim as VibeyIntroAnim) {
+    case 'zoomStar': {
+      // red reference (1000032824): the upright symbol sits at ~13.5 % of the short side, then grows
+      // geometrically, slowly at first (1.1x, 1.4x a frame) and covers the frame at 80 % of the intro
+      const from = 0.75 * s0;
+      // log-size measured per frame: 0.04, 0.14, 0.27, 0.39, 0.50, 0.60 of the way at 1/11 .. 6/11
+      const v = clamp01(u / 0.8);
+      main = place(mainSym, cx, cy, from * Math.pow((sCover * 1.08) / Math.max(1e-3, from), Math.pow(v, 1.15)), 0);
+      if (u >= 0.8) return { covered: true, items: [main] };
+      break;
+    }
     case 'grow': {
       main = place(mainSym, cx, cy, sEndP * Math.pow(u, 1.45), 0);
       break;
