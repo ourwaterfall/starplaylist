@@ -5,6 +5,9 @@ import {
   RAIN_EFFECTS,
   RAIN_LYRICS_V1_DEFAULTS,
   RAIN_PALETTES,
+  rainBandColors,
+  rainColors,
+  rainContrast,
   planRain,
   rainBarHeight,
   rainBarTarget,
@@ -378,4 +381,27 @@ test('v2 settings: old v1 saves lose the glitch and take the measured motion, us
   // a v2 save keeps Bebas when picked
   assert.equal(rainLyricsV1Settings({ rainLyricsV1: { v: 2, bigFont: 'bebas' } as never }).bigFont, 'bebas');
   assert.equal(RAIN_LYRICS_V1_DEFAULTS.warpOn, true);
+});
+
+/** The palette ids before the 2026-12-24 colour pass (saves may hold any of them). */
+const OLD_RAIN_PALETTES = ["storm", "paper", "fog-blue", "rose", "sage", "lilac", "sand", "mint", "peach", "ice", "ash", "bone", "butter", "blush-navy", "lavender-ink", "olive", "coral", "sky", "cement", "cream-red", "pink-black", "acid", "gold", "steel", "mauve", "denim", "clay", "aqua", "smoke-violet", "night-amber", "eclipse", "snow"];
+
+test('colour pass: every old palette id still opens; inks 4.5:1+ on the dark and on both cloud tones', () => {
+  for (const id of OLD_RAIN_PALETTES) assert.equal(rainLyricsV1Settings({ rainLyricsV1: { palette: id } as never }).palette, id, id);
+  for (const p of RAIN_PALETTES) {
+    for (const c of [p.dark, p.cloudLo, p.cloudHi, p.inkDark, p.inkLight]) assert.match(c, /^#[0-9A-F]{6}$/, p.id);
+    assert.ok(rainContrast(p.dark, p.inkDark) >= 12, `${p.id} ink on dark ${rainContrast(p.dark, p.inkDark).toFixed(1)}`);
+    assert.ok(rainContrast(p.cloudLo, p.inkLight) >= 4.5 && rainContrast(p.cloudHi, p.inkLight) >= 4.5, `${p.id} ink on cloud`);
+    // the invert band always carries readable words
+    for (const light of [true, false]) {
+      const b = rainBandColors(p, light);
+      assert.ok(rainContrast(b.band, b.text) >= 4.5, `${p.id} band (${light ? 'cloud' : 'dark'})`);
+    }
+  }
+  // a dark-cloud palette (light ink on both) used to put light words on a light band
+  const ecl = rainColors({ ...RAIN_LYRICS_V1_DEFAULTS, palette: 'eclipse' });
+  assert.equal(rainBandColors(ecl, true).text, ecl.dark);
+  // the reference keeps its band: black band, light words on the cloud
+  const ref = RAIN_PALETTES[0];
+  assert.deepEqual(rainBandColors(ref, true), { band: ref.inkLight, text: ref.inkDark });
 });

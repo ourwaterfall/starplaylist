@@ -77,8 +77,8 @@ test('settings fill in defaults and clamp broken values', () => {
   assert.equal(S({ scriptFont: 'custom:My Hand' }).scriptFont, 'custom:My Hand');
 });
 
-test('25+ colour combos, combo #1 is the reference, no near-duplicates', () => {
-  assert.ok(VIBEY_COMBOS.length >= 25, `${VIBEY_COMBOS.length} combos`);
+test('30+ colour combos, combo #1 is the reference, no near-duplicates', () => {
+  assert.ok(VIBEY_COMBOS.length >= 30, `${VIBEY_COMBOS.length} combos`);
   assert.equal(new Set(VIBEY_COMBOS.map((c) => c.id)).size, VIBEY_COMBOS.length);
   const ref = VIBEY_COMBOS[0];
   assert.equal(ref.dark, '#120E0A');
@@ -375,4 +375,29 @@ test('fade layout: no row ends on "a" at 4:3 or in a portrait frame (Fraunces wi
   // a short word that cannot avoid the row end at any sane size still lays out (last resort)
   const forced = vibeyFadeLayout([4, 0.5, 4], 0.4, 960, 110, 3, [false, true, false]);
   assert.equal(forced.rows.flat().length, 3);
+});
+
+/** The combo ids before the 2026-12-24 colour pass (saves may hold any of them). */
+const OLD_VIBEY_COMBOS = ["espresso-greige", "midnight-ice", "wine-blush", "forest-sage", "cocoa-cream", "ink-lilac", "carbon-lemon", "navy-coral", "teal-mint", "charcoal-bone-red", "plum-peach", "olive-linen", "concrete-orange", "burgundy-gold", "denim-powder", "brick-terracotta", "aubergine-mauve", "pine-butter", "graphite-lime", "black-fuchsia", "abyss-aqua", "mocha-lavender", "black-white-acid", "night-tangerine", "moss-clay", "indigo-cream", "cherry-snow", "cobalt-sun"];
+
+test('colour pass: every old combo id still opens (on its improved colours); text 9:1+ and script 4.5:1+ on both backgrounds', () => {
+  for (const id of OLD_VIBEY_COMBOS) {
+    const s = S({ combo: id });
+    assert.equal(s.combo, id, id);
+    const c = VIBEY_COMBOS.find((x) => x.id === id)!;
+    assert.deepEqual(vibeyColors(s), vibeyColors({ ...c, combo: id }));
+  }
+  const lum = (h: string) => {
+    const n = parseInt(h.slice(1), 16);
+    const f = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * f((n >> 16) & 255) + 0.7152 * f((n >> 8) & 255) + 0.0722 * f(n & 255);
+  };
+  const cr = (a: string, b: string) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  for (const c of VIBEY_COMBOS) {
+    assert.ok(cr(c.dark, c.textOnDark) >= 9 && cr(c.light, c.textOnLight) >= 9, `${c.id} text`);
+    assert.ok(cr(c.dark, c.scriptOnDark) >= 4.5 && cr(c.light, c.scriptOnLight) >= 4.5, `${c.id} script`);
+  }
+  // a save on the old colours of a combo, now changed, takes the combo's new colours (the id wins)
+  const old = vibeyColors(S({ combo: 'concrete-orange', scriptOnLight: '#D45500' }));
+  assert.notEqual(old.scriptOnLight, '#D45500');
 });
