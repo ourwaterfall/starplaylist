@@ -35,6 +35,12 @@ export type Op2FxTarget = 'big' | 'normal' | 'both';
 export const OP2_FX_TARGETS: readonly Op2FxTarget[] = ['big', 'normal', 'both'];
 export type Op2PopTarget = 'big' | 'all' | 'last';
 export const OP2_POP_TARGETS: readonly Op2PopTarget[] = ['big', 'all', 'last'];
+/** How the word-extend copies move: glide in from the right (reference) or appear in place. */
+export type Op2ExtendMotion = 'smooth' | 'instant';
+export const OP2_EXTEND_MOTIONS: readonly Op2ExtendMotion[] = ['smooth', 'instant'];
+/** Which letter repeats: the last vowel ("loveeee", "maaaan", reference video 3) or the last letter ("mannnn"). */
+export type Op2ExtendLetter = 'vowel' | 'last';
+export const OP2_EXTEND_LETTERS: readonly Op2ExtendLetter[] = ['vowel', 'last'];
 export type Op2Liq1Melt = 'accent' | 'all' | 'off';
 export const OP2_LIQ1_MELTS: readonly Op2Liq1Melt[] = ['accent', 'all', 'off'];
 /** When a line melts: once its last word is sung (reference) or as it leaves the screen. */
@@ -52,6 +58,12 @@ export interface Op2LiquidSettings {
   extendOpacity: number;
   /** Speed of the stream, % (100 = the trail is full 80 % into the word). */
   extendSpeed: number;
+  /** Smooth: the copies glide in from the right edge like a conveyor and ease to a stop; instant: each copy appears in its place. */
+  extendMotion: Op2ExtendMotion;
+  /** Which letter stretches (the letters after it ride at the end of the trail). */
+  extendLetter: Op2ExtendLetter;
+  /** A trail longer than the room on the right: the view follows its head (the row pans left, video 3) instead of cutting the trail short. */
+  extendFollow: boolean;
   /** 2. Word pop. */
   popOn: boolean;
   popTarget: Op2PopTarget;
@@ -115,6 +127,9 @@ export const OP2_LIQUID_DEFAULTS: Op2LiquidSettings = {
   extendLength: 100,
   extendOpacity: 50,
   extendSpeed: 100,
+  extendMotion: 'smooth',
+  extendLetter: 'vowel',
+  extendFollow: true,
   popOn: false,
   popTarget: 'big',
   popSize: 100,
@@ -128,11 +143,12 @@ export const OP2_LIQUID_DEFAULTS: Op2LiquidSettings = {
   dropsSpeed: 100,
   dropsSize: 100,
   liq1On: false,
-  liq1Serif: true,
+  // v20: the style's own fonts and no glow on the lyrics (the user's rule): both stay off
+  liq1Serif: false,
   liq1Accent: '#2FD24A',
   liq1AccentEvery: 2,
   liq1Ghost: 100,
-  liq1Glow: 100,
+  liq1Glow: 0,
   liq1Shine: true,
   liq1Melt: 'accent',
   liq1MeltMs: 800,
@@ -195,6 +211,9 @@ export function sanitizeOp2Liquid(r: Record<string, unknown>, D: Op2LiquidSettin
     extendLength: n('extendLength', D.extendLength),
     extendOpacity: n('extendOpacity', D.extendOpacity),
     extendSpeed: n('extendSpeed', D.extendSpeed),
+    extendMotion: pick(r.extendMotion, OP2_EXTEND_MOTIONS, D.extendMotion),
+    extendLetter: pick(r.extendLetter, OP2_EXTEND_LETTERS, D.extendLetter),
+    extendFollow: bool(r.extendFollow, D.extendFollow),
     popOn: bool(r.popOn, D.popOn),
     popTarget: pick(r.popTarget, OP2_POP_TARGETS, D.popTarget),
     popSize: n('popSize', D.popSize),
@@ -208,11 +227,13 @@ export function sanitizeOp2Liquid(r: Record<string, unknown>, D: Op2LiquidSettin
     dropsSpeed: n('dropsSpeed', D.dropsSpeed),
     dropsSize: n('dropsSize', D.dropsSize),
     liq1On: bool(r.liq1On, D.liq1On),
-    liq1Serif: bool(r.liq1Serif, D.liq1Serif),
+    // never another typeface (v20): older saves with the Bodoni switch on keep the style's fonts
+    liq1Serif: false,
     liq1Accent: hex(r.liq1Accent, D.liq1Accent),
     liq1AccentEvery: n('liq1AccentEvery', D.liq1AccentEvery, true),
     liq1Ghost: n('liq1Ghost', D.liq1Ghost),
-    liq1Glow: n('liq1Glow', D.liq1Glow),
+    // no glow on the lyrics (v20): older saves' glow is dropped
+    liq1Glow: 0,
     liq1Shine: bool(r.liq1Shine, D.liq1Shine),
     liq1Melt: pick(r.liq1Melt, OP2_LIQ1_MELTS, D.liq1Melt),
     liq1MeltMs: n('liq1MeltMs', D.liq1MeltMs, true),
@@ -241,11 +262,11 @@ export const OP2_FX_PRESETS = {
   /** Liquid text v1 reference: white / green on black, no auto invert, no big screens, Bodoni. */
   liq1: {
     liq1On: true,
-    liq1Serif: true,
+    liq1Serif: false,
     liq1Accent: '#2FD24A',
     liq1AccentEvery: 2,
     liq1Ghost: 100,
-    liq1Glow: 100,
+    liq1Glow: 0,
     liq1Shine: true,
     liq1Melt: 'accent',
     liq1MeltMs: 800,
@@ -282,6 +303,9 @@ export const OP2_FX_PRESETS = {
     invertOff: true,
     bigFont: 'archivo-black',
     bigCaps: true,
+    // one heavy word on screen, shown whole (the reference)
+    bigRule: 'all',
+    reveal: 'word',
     fillOn: false,
     symbol: false,
     decoOn: false,
@@ -323,51 +347,113 @@ export interface Op2TrailCopy {
 export const OP2_EXTEND_OUT = 0.28;
 
 /**
+ * Reference speed profile of the smooth slide (video 3, "MAAAAN"): the row moves left at a constant
+ * speed for the first 40 % of the fill, then eases to a stop (C1-continuous: no jump in speed).
+ * f(0) = 0, f(1) = 1.
+ */
+export function op2ExtendGlide(q: number): number {
+  const a = 0.4;
+  const v = 2 / (1 + a);
+  const x = clamp01(q);
+  if (x <= a) return v * x;
+  const r = x - a;
+  return v * a + v * r - (v * r * r) / (2 * (1 - a));
+}
+
+/**
  * The trail of a held word at time t. `xEnd`: where the word's last letter ends (the first copy's
  * slot); `adv`: the step between copies; `room`: px available to the right of the word (the trail is
  * capped to it, at least 4 copies). Empty when the word is too short or not on screen.
+ *
+ * Smooth: the copies ride one row (a conveyor) that slides in from the right edge (`room` px away)
+ * and glides left to rest, so every copy moves at the same, continuous speed and none overlaps
+ * another or the word; the word itself never moves (one crisp copy). Instant: each copy appears in its
+ * slot as the word is held (no movement).
  */
 export function op2ExtendTrail(
-  s: Pick<Op2LiquidSettings, 'extendMinSec' | 'extendLength' | 'extendOpacity' | 'extendSpeed'>,
+  s: Pick<Op2LiquidSettings, 'extendMinSec' | 'extendLength' | 'extendOpacity' | 'extendSpeed'> & Partial<Pick<Op2LiquidSettings, 'extendMotion' | 'extendFollow'>>,
   word: { start: number; sungEnd: number },
   t: number,
   xEnd: number,
   adv: number,
-  room: number
+  room: number,
+  /**
+   * Filled with where the row ends (its head, px; the letters after the stretched one ride there) and,
+   * with Follow on, how far the whole word + trail is panned left so the head stays in view (`tail`:
+   * px of letters after the stretched one, counted in the row's length).
+   */
+  info?: { head: number; pan?: number; tail?: number }
 ): Op2TrailCopy[] {
+  if (info) {
+    info.head = xEnd;
+    info.pan = 0;
+  }
   const dur = word.sungEnd - word.start;
   if (!(dur >= s.extendMinSec) || adv <= 0 || t < word.start) return [];
   const out = t - word.sungEnd;
   if (out >= OP2_EXTEND_OUT) return [];
   const want = Math.max(1, Math.round(10 * (s.extendLength / 100)));
   const fit = Math.floor(Math.max(0, room) / adv);
-  const n = Math.max(Math.min(want, 4), Math.min(want, fit));
+  const follow = s.extendFollow === true;
+  const n = follow ? want : Math.max(Math.min(want, 4), Math.min(want, fit));
+  // with Follow: how far the settled row would run past the room, panned away as the row fills
+  const overflow = follow ? Math.max(0, n * adv + (info?.tail ?? 0) - Math.max(0, room)) : 0;
   const q = (t - word.start) / dur;
   const speed = s.extendSpeed / 100;
-  // copy k (0-based) starts streaming in at a(k) and settles over `ent` of the word; the last copy is
-  // in place 80 % into the word at 100 % speed
-  const ent = Math.min(0.35, Math.max(0.12 / dur, 0.2)) / speed;
-  const span = Math.max(0, 0.8 / speed - ent);
+  // the row is full 80 % into the word at 100 % speed, and never takes longer than 1.6 s (a long hold
+  // fills at the reference pace, ~7 letters a second, then stays)
+  const fill = Math.min(1, Math.min(0.8, 1.6 / dur) / speed);
   const collapse = out > 0 ? easeInOutCubic(out / OP2_EXTEND_OUT) : 0;
   const base = s.extendOpacity / 100;
   const copies: Op2TrailCopy[] = [];
-  for (let k = 0; k < n; k++) {
-    const a = 0.04 + (n > 1 ? (span * k) / (n - 1) : 0);
-    const e = (q - a) / ent;
-    if (e <= 0) continue;
-    const p = easeOutCubic(e);
-    const slot = xEnd + k * adv;
-    // streams in from the right (two letters out), sliding left into its slot
-    let x = slot + (1 - p) * adv * 2.2;
-    let alpha = base * Math.min(1, e * 1.6);
-    if (collapse > 0) {
-      // the trail slides back left into the word and fades
-      x = x + (xEnd - adv * 0.6 - x) * collapse;
-      alpha *= 1 - collapse;
+  if (s.extendMotion === 'instant') {
+    for (let k = 0; k < n; k++) {
+      const at = 0.04 + (fill - 0.04) * (n > 1 ? k / (n - 1) : 0);
+      if (q < at) continue;
+      // over: the row retracts left behind the word's end (it is clipped there), like the conveyor
+      // running backwards, and fades a little
+      const back = collapse * n * adv;
+      const x = xEnd + k * adv - back;
+      const alpha = base * (1 - 0.5 * collapse);
+      if (info) info.head = Math.max(info.head, xEnd + (k + 1) * adv - back);
+      if (x + adv <= xEnd + 0.5) continue;
+      if (alpha > 0.002) copies.push({ x, alpha });
     }
+    if (info) info.head = Math.max(xEnd, info.head);
+    // instant: the view jumps with each new copy
+    if (info) info.pan = overflow * Math.min(1, (info.head - xEnd) / Math.max(1e-6, n * adv)) * (1 - collapse);
+    return copies;
+  }
+  // the conveyor: offset from rest, from a full row's length + the room (first copy at the edge) to 0
+  const travel = Math.max(room, adv * 2) + adv * 0.5;
+  const g = op2ExtendGlide((q - 0.02) / Math.max(0.05, fill - 0.02));
+  const off = travel * (1 - g);
+  const back = collapse * n * adv;
+  if (info) {
+    info.head = Math.max(xEnd, xEnd + n * adv + off - back);
+    // smooth: the view glides with the row (the same easing, so the row and the view stop together)
+    info.pan = overflow * g * (1 - collapse);
+  }
+  for (let k = 0; k < n; k++) {
+    const x = xEnd + k * adv + off - back;
+    // not yet on screen (the view pans with the row when following)
+    if (x - (follow ? overflow * g : 0) > xEnd + room + adv * 0.25) continue;
+    // over: the row retracts left behind the word's end (clipped there) and fades a little
+    if (x + adv <= xEnd + 0.5) continue;
+    const alpha = base * (1 - 0.5 * collapse);
     if (alpha > 0.002) copies.push({ x, alpha });
   }
   return copies;
+}
+
+/** Index of the letter that stretches in `word` (trailing punctuation already trimmed). */
+export function op2ExtendIndex(word: string, mode: Op2ExtendLetter): number {
+  const cs = Array.from(word);
+  if (!cs.length) return -1;
+  if (mode === 'vowel') {
+    for (let i = cs.length - 1; i >= 0; i--) if (/[aeiouyáéíóúàèìòùäëïöüâêîôûåæøœ]/i.test(cs[i])) return i;
+  }
+  return cs.length - 1;
 }
 
 // ---- 2. Word pop ----------------------------------------------------------------------------------------
@@ -509,12 +595,41 @@ export function op2SiteOrder(n: number, seed: number): number[] {
   return idx;
 }
 
+/**
+ * Liquid text v2 drip order (reference "LIQUID": the I, then the D, then the U): the second letter
+ * first, then always the letter farthest from the ones that dripped most recently, so consecutive drips
+ * are spread over the word (ties go to the right). Repeats once every letter has dripped.
+ */
+export function op2Liq2Order(xs: readonly number[]): number[] {
+  const n = xs.length;
+  if (n <= 1) return n ? [0] : [];
+  const out = [n > 2 ? 1 : 0];
+  const used = new Set(out);
+  while (out.length < n) {
+    let best = -1;
+    let bd = -1;
+    for (let i = 0; i < n; i++) {
+      if (used.has(i)) continue;
+      // distance to the nearest letter that dripped
+      let d = Infinity;
+      for (const j of out) d = Math.min(d, Math.abs(xs[i] - xs[j]));
+      if (d > bd + 1e-6 || (Math.abs(d - bd) <= 1e-6 && xs[i] > xs[best])) {
+        bd = d;
+        best = i;
+      }
+    }
+    out.push(best);
+    used.add(best);
+  }
+  return out;
+}
+
 // ---- 5. Liquid text v2: the reference drip ------------------------------------------------------------
 
 /** Reference frame rate the drip was measured at. */
 export const OP2_LIQ2_FPS = 30;
-/** The first drip starts 4 frames after the word lands (reference). */
-export const OP2_LIQ2_LEAD = 4 / 30;
+/** The first drip starts 2 frames after the word lands (reference, checked side by side at 30 fps). */
+export const OP2_LIQ2_LEAD = 2 / 30;
 /** Frames from a drip's start to the moment it lets go (30.5 at 30 fps). */
 export const OP2_LIQ2_DETACH = 30.5;
 /**

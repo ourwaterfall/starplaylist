@@ -206,7 +206,17 @@ export const ILHAM5_LONG_LYRICS: LyricLine[] = [
   startsAt('and every night i keep on thinking about the way you look at me', [3.6, 3.9, 4.2, 4.5, 4.8, 5.1, 5.4, 5.7, 6.0, 6.3, 6.6, 6.9, 7.2, 7.5], 8.2, 9),
 ];
 
+// ourplaylist v2 Word extend reference (video 3, 1280x720 30 fps, read off the frames): "MY / MOON / MY /
+// MAAAAAAAN", one word a screen, "MAN" held ~6 s while the row of A's slides in from the right
+export const EXTEND3_LYRICS: LyricLine[] = [
+  timed('MY', [2.87], 3.4),
+  timed('MOON', [3.4], 3.87),
+  timed('MY', [3.87], 4.37),
+  timed('MAN', [4.37], 10.7),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'extend3') return EXTEND3_LYRICS;
   if (name === 'liquid1') return LIQUID1_LYRICS;
   if (name === 'liquid2') return LIQUID2_LYRICS;
   if (name === 'ilham5long') return ILHAM5_LONG_LYRICS;

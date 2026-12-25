@@ -131,3 +131,48 @@ test('where each effect draws: the trail right of the word, drips below the lett
     assert.ok(diff(before, melting, [Math.round(H * 0.6), H]) > 0.003, 'melt streaks below the line');
   });
 });
+
+test('word extend (drawn): the held word stays one crisp copy, the echo trail is exactly 50 % and never darker where copies overlap', (t) =>
+  withNapi(t, (napi) => {
+    const fx = { extendOn: true, extendFollow: false, invertOff: true };
+    const at = 2.15; // "love" held 0.8 - 2.2 s: the trail is settled
+    // the same path with the word too short to stretch: the frame without a trail
+    const plain = frame(napi, { ...fx, extendMinSec: 2 }, at);
+    const ext = frame(napi, fx, at);
+    const px = (a: Uint8ClampedArray, x: number, y: number) => [a[(y * W + x) * 4], a[(y * W + x) * 4 + 1], a[(y * W + x) * 4 + 2]];
+    const bg = px(plain, 2, 2);
+    const dist = (c: number[]) => Math.max(Math.abs(c[0] - bg[0]), Math.abs(c[1] - bg[1]), Math.abs(c[2] - bg[2]));
+    // the text (the band through the middle; the corner decorations stay out of it): its left and
+    // right edges and its ink (the pixel farthest from the background)
+    const band: [number, number] = [Math.round(H * 0.45), Math.round(H * 0.57)];
+    let left = W;
+    let right = -1;
+    let inkD = 0;
+    for (let y = band[0]; y < band[1]; y++)
+      for (let x = Math.round(W * 0.3); x < W; x++) {
+        const d = dist(px(plain, x, y));
+        if (d > 40) {
+          right = Math.max(right, x);
+          left = Math.min(left, x);
+        }
+        inkD = Math.max(inkD, d);
+      }
+    assert.ok(right > 0 && inkD > 80, 'text found');
+    // over the words nothing changes: the held word is the same single crisp copy
+    assert.equal(diff(plain, ext, band, [left, right - 1]), 0, 'the word itself is untouched');
+    // right of it: the trail, never stronger than half the ink (overlapping copies do not add up)
+    let trailMax = 0;
+    for (let y = band[0]; y < band[1]; y++) for (let x = right + 2; x < W; x++) trailMax = Math.max(trailMax, dist(px(ext, x, y)));
+    assert.ok(Math.abs(trailMax / inkD - 0.5) < 0.06, `echo strength ${(trailMax / inkD).toFixed(3)} of the ink`);
+  }));
+
+test('word extend (drawn): smooth and instant draw the same settled trail; the same time gives the same frame', (t) =>
+  withNapi(t, (napi) => {
+    const a = frame(napi, { extendOn: true, extendFollow: false }, 2.15);
+    const b = frame(napi, { extendOn: true, extendFollow: false, extendMotion: 'instant' }, 2.15);
+    assert.ok(diff(a, b) < 0.002, 'settled trails match');
+    const mid1 = frame(napi, { extendOn: true }, 1.3);
+    frame(napi, { extendOn: true }, 2.0);
+    const mid2 = frame(napi, { extendOn: true }, 1.3);
+    assert.equal(diff(mid1, mid2), 0, 'deterministic from the song time');
+  }));
