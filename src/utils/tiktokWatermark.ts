@@ -800,6 +800,8 @@ export interface TikTokFollowTrack {
   visible: boolean;
   /** The lyric screen it was on. */
   key: number;
+  /** The side of the text it was on (a glide never crosses to another side). */
+  side: string;
   /** Its spot next to the text (before the float) and where it was drawn (mid-glide: between two spots). */
   target: { x: number; y: number } | null;
   shown: { x: number; y: number } | null;
@@ -814,6 +816,8 @@ export interface TikTokFollowInput {
   t: number;
   visible: boolean;
   key: number;
+  /** The side of the text the spot is on ('below-left', 'beside', ...). */
+  side?: string;
   /** This frame's spot next to the text (circle's left edge, centre line). */
   x: number;
   y: number;
@@ -859,7 +863,7 @@ function easeInOutCubic(x: number): number {
 export function tiktokFollowStep(prev: TikTokFollowTrack | null, i: TikTokFollowInput): TikTokFollowResult {
   const P = { x: i.x, y: i.y };
   if (!i.visible) {
-    const track: TikTokFollowTrack = { t: i.t, visible: false, key: i.key, target: null, shown: null, from: null, jumpAt: Number.NEGATIVE_INFINITY, appStart: i.shownAt };
+    const track: TikTokFollowTrack = { t: i.t, visible: false, key: i.key, side: '', target: null, shown: null, from: null, jumpAt: Number.NEGATIVE_INFINITY, appStart: i.shownAt };
     return { track, x: P.x, y: P.y, appStart: i.shownAt, arrived: false };
   }
   const seq = !!prev && i.t >= prev.t - 0.05 && i.t - prev.t <= SEEK_GAP;
@@ -867,7 +871,7 @@ export function tiktokFollowStep(prev: TikTokFollowTrack | null, i: TikTokFollow
     // landing (or after a seek): on its spot. The glint counts from when it was due, unless it was
     // due before the last frame and only shows now (its text appeared late): then from now.
     const appStart = seq && prev && i.shownAt <= prev.t ? i.t : i.shownAt;
-    const track: TikTokFollowTrack = { t: i.t, visible: true, key: i.key, target: P, shown: P, from: null, jumpAt: Number.NEGATIVE_INFINITY, appStart };
+    const track: TikTokFollowTrack = { t: i.t, visible: true, key: i.key, side: i.side ?? '', target: P, shown: P, from: null, jumpAt: Number.NEGATIVE_INFINITY, appStart };
     return { track, x: P.x, y: P.y, appStart, arrived: true };
   }
   let { from, jumpAt, appStart } = prev;
@@ -878,9 +882,12 @@ export function tiktokFollowStep(prev: TikTokFollowTrack | null, i: TikTokFollow
     // a jump, not the text drifting / zooming: well over a circle radius in one frame
     const thr = Math.max(1.2 * i.r, 0.5 * i.minWH * dt);
     const keyChanged = i.key !== prev.key;
-    if (keyChanged || d > thr) {
+    const sideChanged = (i.side ?? '') !== prev.side;
+    if (keyChanged || sideChanged || d > thr) {
       arrived = true;
-      from = prev.shown;
+      // a glide stays on its side of the text: to another side (above <-> below) it jumps, so it
+      // never slides across the words
+      from = sideChanged ? null : prev.shown;
       jumpAt = i.t;
       if (keyChanged) appStart = i.shownAt > prev.t ? i.shownAt : i.t;
       else if (!i.keepGlint) appStart = i.t;
@@ -893,8 +900,19 @@ export function tiktokFollowStep(prev: TikTokFollowTrack | null, i: TikTokFollow
     x = from.x + (P.x - from.x) * k;
     y = from.y + (P.y - from.y) * k;
   } else from = null;
-  const track: TikTokFollowTrack = { t: Math.max(i.t, prev.t), visible: true, key: i.key, target: P, shown: { x, y }, from, jumpAt, appStart };
+  const track: TikTokFollowTrack = { t: Math.max(i.t, prev.t), visible: true, key: i.key, side: i.side ?? '', target: P, shown: { x, y }, from, jumpAt, appStart };
   return { track, x, y, appStart, arrived };
+}
+
+/**
+ * Keeps a stamp at (x0, cy) on its side of the text box (`gap` clear), e.g. while it glides down to a
+ * spot under a new row, so it never sits on the words. Pure; exported for tests.
+ */
+export function tiktokKeepClear(spot: TikTokWmSpot, x0: number, cy: number, box: TikTokBox, sw: number, r: number, gap: number): { x0: number; cy: number } {
+  if (spot.startsWith('below')) return { x0, cy: Math.max(cy, box.y1 + gap + r) };
+  if (spot.startsWith('above')) return { x0, cy: Math.min(cy, box.y0 - gap - r) };
+  if (spot === 'beside') return { x0: Math.max(x0, box.x1 + gap), cy };
+  return { x0: Math.min(x0, box.x0 - gap - sw), cy };
 }
 
 const followTracks = new Map<string, TikTokFollowTrack>();
@@ -1303,6 +1321,7 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
     t,
     visible: true,
     key: a.screen,
+    side: pl.spot,
     x: x0,
     y: cy,
     r: g.r,
@@ -1317,6 +1336,8 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   followTracks.set(trackKey, fol.track);
   x0 = fol.x;
   cy = fol.y;
+  // mid-glide it stays clear of the words on screen now (the nudge sliders can still move it anywhere)
+  if (fol.track.from && pl.fits && s.offsetX === 0 && s.offsetY === 0) ({ x0, cy } = tiktokKeepClear(pl.spot, x0, cy, box, sw, g.r, gap));
   // gentle float (slow figure-of-eight, < 0.1 D)
   if (fl > 0) {
     cy += Math.sin((t * Math.PI * 2) / 3.1) * floatY;
