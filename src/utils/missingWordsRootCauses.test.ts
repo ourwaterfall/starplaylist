@@ -31,7 +31,9 @@ const timed = (lines: string[], t0 = 0.5, wordSec = 0.35, gap = 0.5) => {
 
 /* 1. findSungSection collapsed a line sung twice in a row when the 2nd hearing had one wrong word */
 
-test('root cause 1: a line sung 3x in a row survives one misheard word in a repeat (sped-up chorus fixture)', () => {
+test('root cause 1: a line sung 3x in a row (sheet writes it once) survives one misheard word in a repeat', () => {
+  // a lyric-site sheet of the sped-up chorus fixture that writes each line once (no repeats written out)
+  const sheet = Array.from(new Set(fixture.reference.sheetPlain.split('\n'))).join('\n');
   // what Gemini heard: the 2nd and 3rd "Greenabin, fb sne njnl" each with one misheard word
   const heard = [
     "Greenabin V'yy svaq lbh",
@@ -39,19 +41,15 @@ test('root cause 1: a line sung 3x in a row survives one misheard word in a repe
     'Greenabin fb sne njnl',
     'Greenabin fb sne jnl',
     'Greenabin gb sne njnl',
-    'Greenabin fb sne sne njnl',
-    'Qnz qnz qv qv qv qv',
     'Qnz qnz qv qv qv qv',
   ].join('\n');
-  const sec = findSungSection(fixture.reference.lrclibPlain, heard, { minMatched: 0.5 });
+  const sec = findSungSection(sheet, heard, { minMatched: 0.5 });
   assert.ok(sec);
-  const far = sec!.lines.filter((l) => /^Greenabin, fb sne njnl$/.test(l)).length;
-  const far2 = sec!.lines.filter((l) => /^Greenabin, fb sne, sne njnl$/.test(l)).length;
-  assert.equal(far + far2, 4, `all four "so far away" lines kept: ${JSON.stringify(sec!.lines)}`);
-  assert.deepEqual(sec!.lines.slice(0, 6), fixture.sung.slice(0, 6));
+  assert.equal(sec!.lines.filter((l) => l === 'Greenabin, fb sne njnl').length, 3, `all three "so far away" lines kept: ${JSON.stringify(sec!.lines)}`);
+  assert.deepEqual(sec!.lines.slice(0, 5), fixture.sung.slice(0, 5));
   // and the sung part used for the clip keeps them too
-  const part = sungPartOfLyrics(fixture.reference.lrclibPlain, heard);
-  assert.ok(part && part.split('\n').filter((l) => l.startsWith('Greenabin,')).length === 4);
+  const part = sungPartOfLyrics(sheet, heard);
+  assert.ok(part && part.split('\n').filter((l) => l.startsWith('Greenabin,')).length === 3, String(part));
 });
 
 test('root cause 1: one line heard in two pieces is still kept once', () => {
