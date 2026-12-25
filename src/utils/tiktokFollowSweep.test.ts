@@ -12,6 +12,8 @@ import {
   TIKTOK_WM_REPLACES_OLD,
   TIKTOK_WM_SPOTS,
   tiktokFollowStep,
+  tiktokGlintAt,
+  tiktokGlintHold,
   tiktokHidesOldMarks,
   tiktokKeepClear,
   tiktokPlace,
@@ -71,7 +73,9 @@ interface Seg {
 const TIMELINE: Seg[] = [
   { t0: 1.0, t1: 1.6, key: 0, shownAt: 1.0, x: 200, y: 500 },
   { t0: 1.6, t1: 2.3, key: 0, shownAt: 1.0, x: 290, y: 500 },
-  { t0: 2.3, t1: 3.4, key: 0, shownAt: 1.0, x: 380, y: 500 },
+  // 2.25 s: the glint that began after 1.6 s is past half way: the next one waits for it
+  { t0: 2.3, t1: 2.55, key: 0, shownAt: 1.0, x: 380, y: 500 },
+  { t0: 2.55, t1: 3.4, key: 0, shownAt: 1.0, x: 470, y: 500 },
   // hidden 3.4 - 3.6 (between lines), then line 1 lands somewhere else
   { t0: 3.6, t1: 4.8, key: 1, shownAt: 3.6, x: 120, y: 300 },
   // next line while it shows ('always'): another spot, same side
@@ -90,7 +94,6 @@ function run(fps: number, follow: TikTokWmFollow, from = 0, to = 6) {
   for (let i = Math.round(from * fps); i < Math.round(to * fps); i++) {
     const t = i / fps;
     const sg = segAt(t);
-    const busy = track && track.visible ? tiktokSweepAt(S, t, track.appStart) : null;
     const r = tiktokFollowStep(track, {
       t,
       visible: !!sg,
@@ -103,11 +106,10 @@ function run(fps: number, follow: TikTokWmFollow, from = 0, to = 6) {
       shownAt: sg?.shownAt ?? 0,
       follow,
       glide: 0.35,
-      keepGlint: !!track && track.visible && ((busy !== null && busy < 0.5) || (busy === null && t >= track.appStart && t < track.appStart + S.sweepDelay)),
-      ...(busy !== null && busy >= 0.5 ? { queueAt: t + (1 - busy) * S.sweepSpeed - S.sweepDelay } : {}),
+      ...tiktokGlintHold(S, t, track, sg?.t1),
     });
     track = r.track;
-    frames.push({ t, x: r.x, y: r.y, appStart: r.appStart, sweep: sg ? tiktokSweepAt(S, t, r.appStart, sg.t1) : null, visible: !!sg });
+    frames.push({ t, x: r.x, y: r.y, appStart: r.appStart, sweep: sg ? tiktokGlintAt(S, t, r, sg.t1) : null, visible: !!sg });
   }
   return frames;
 }

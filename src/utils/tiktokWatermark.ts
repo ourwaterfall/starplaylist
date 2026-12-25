@@ -810,6 +810,8 @@ export interface TikTokFollowTrack {
   jumpAt: number;
   /** When this appearance began: the glint counts from here. */
   appStart: number;
+  /** The appearance before (its glint finishes while the next one waits its turn). */
+  prevAppStart: number;
 }
 
 export interface TikTokFollowInput {
@@ -844,6 +846,8 @@ export interface TikTokFollowResult {
   y: number;
   /** When the current appearance began (glint timing). */
   appStart: number;
+  /** The appearance before: a glint it started that is still crossing finishes first. */
+  prevAppStart: number;
   /** This frame is a new appearance (it landed, moved, or changed line). */
   arrived: boolean;
 }
@@ -868,18 +872,18 @@ function easeInOutCubic(x: number): number {
 export function tiktokFollowStep(prev: TikTokFollowTrack | null, i: TikTokFollowInput): TikTokFollowResult {
   const P = { x: i.x, y: i.y };
   if (!i.visible) {
-    const track: TikTokFollowTrack = { t: i.t, visible: false, key: i.key, side: '', target: null, shown: null, from: null, jumpAt: Number.NEGATIVE_INFINITY, appStart: i.shownAt };
-    return { track, x: P.x, y: P.y, appStart: i.shownAt, arrived: false };
+    const track: TikTokFollowTrack = { t: i.t, visible: false, key: i.key, side: '', target: null, shown: null, from: null, jumpAt: Number.NEGATIVE_INFINITY, appStart: i.shownAt, prevAppStart: Number.NEGATIVE_INFINITY };
+    return { track, x: P.x, y: P.y, appStart: i.shownAt, prevAppStart: Number.NEGATIVE_INFINITY, arrived: false };
   }
   const seq = !!prev && i.t >= prev.t - 0.05 && i.t - prev.t <= SEEK_GAP;
   if (!prev || !seq || !prev.visible || !prev.shown || !prev.target) {
     // landing (or after a seek): on its spot. The glint counts from when it was due, unless it was
     // due before the last frame and only shows now (its text appeared late): then from now.
     const appStart = seq && prev && i.shownAt <= prev.t ? i.t : i.shownAt;
-    const track: TikTokFollowTrack = { t: i.t, visible: true, key: i.key, side: i.side ?? '', target: P, shown: P, from: null, jumpAt: Number.NEGATIVE_INFINITY, appStart };
-    return { track, x: P.x, y: P.y, appStart, arrived: true };
+    const track: TikTokFollowTrack = { t: i.t, visible: true, key: i.key, side: i.side ?? '', target: P, shown: P, from: null, jumpAt: Number.NEGATIVE_INFINITY, appStart, prevAppStart: Number.NEGATIVE_INFINITY };
+    return { track, x: P.x, y: P.y, appStart, prevAppStart: Number.NEGATIVE_INFINITY, arrived: true };
   }
-  let { from, jumpAt, appStart } = prev;
+  let { from, jumpAt, appStart, prevAppStart } = prev;
   let arrived = false;
   if (i.t > prev.t) {
     const dt = i.t - prev.t;
@@ -895,8 +899,10 @@ export function tiktokFollowStep(prev: TikTokFollowTrack | null, i: TikTokFollow
       from = sideChanged ? null : prev.shown;
       jumpAt = i.t;
       const q = Number.isFinite(i.queueAt) ? (i.queueAt as number) : Number.NEGATIVE_INFINITY;
+      const was = appStart;
       if (keyChanged) appStart = Math.max(i.shownAt > prev.t ? i.shownAt : i.t, q);
       else if (!i.keepGlint) appStart = Math.max(i.t, q);
+      if (appStart !== was) prevAppStart = was;
     }
   }
   let x = P.x;
@@ -906,8 +912,8 @@ export function tiktokFollowStep(prev: TikTokFollowTrack | null, i: TikTokFollow
     x = from.x + (P.x - from.x) * k;
     y = from.y + (P.y - from.y) * k;
   } else from = null;
-  const track: TikTokFollowTrack = { t: Math.max(i.t, prev.t), visible: true, key: i.key, side: i.side ?? '', target: P, shown: { x, y }, from, jumpAt, appStart };
-  return { track, x, y, appStart, arrived };
+  const track: TikTokFollowTrack = { t: Math.max(i.t, prev.t), visible: true, key: i.key, side: i.side ?? '', target: P, shown: { x, y }, from, jumpAt, appStart, prevAppStart };
+  return { track, x, y, appStart, prevAppStart, arrived };
 }
 
 /**
@@ -919,6 +925,29 @@ export function tiktokKeepClear(spot: TikTokWmSpot, x0: number, cy: number, box:
   if (spot.startsWith('above')) return { x0, cy: Math.min(cy, box.y0 - gap - r) };
   if (spot === 'beside') return { x0: Math.max(x0, box.x1 + gap), cy };
   return { x0: Math.min(x0, box.x0 - gap - sw), cy };
+}
+
+/**
+ * The glint at `t` (0..1 across the stamp, or null): the current appearance's, else (while that one
+ * waits its turn) the previous appearance's glint finishing its crossing. Pure; exported for tests.
+ */
+export function tiktokGlintAt(s: TikTokWmSettings, t: number, f: Pick<TikTokFollowResult, 'appStart' | 'prevAppStart'>, until = Number.POSITIVE_INFINITY): number | null {
+  const cur = tiktokSweepAt(s, t, f.appStart, until);
+  if (cur !== null || !Number.isFinite(f.prevAppStart) || t >= f.appStart + s.sweepDelay) return cur;
+  return tiktokSweepAt(s, t, f.prevAppStart, until);
+}
+
+/**
+ * What a move does to the glint of the appearance the stamp is on: still to start (it will play) or
+ * crossing its first half -> keep it; crossing its second half -> the next glint is queued straight
+ * after it (never cut off mid-crossing). Pure; exported for tests.
+ */
+export function tiktokGlintHold(s: TikTokWmSettings, t: number, prev: TikTokFollowTrack | null, until = Number.POSITIVE_INFINITY): Pick<TikTokFollowInput, 'keepGlint' | 'queueAt'> {
+  if (!prev || !prev.visible || !s.sweep) return { keepGlint: false };
+  const pending = t < prev.appStart + s.sweepDelay;
+  const p = tiktokSweepAt(s, t, prev.appStart, until);
+  if (p !== null && p >= 0.5) return { keepGlint: false, queueAt: t + (1 - p) * s.sweepSpeed - s.sweepDelay };
+  return { keepGlint: pending || p !== null };
 }
 
 const followTracks = new Map<string, TikTokFollowTrack>();
@@ -1322,7 +1351,6 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   // follow the text: smooth glide / instant jump to a new spot, and a new appearance (landing, a new
   // line, a move to a new word) restarts the glint so it plays every time
   const prevTrack = followTracks.get(trackKey) ?? null;
-  const busy = prevTrack && prevTrack.visible ? tiktokSweepAt(s, t, prevTrack.appStart, st.until) : null;
   const fol = tiktokFollowStep(prevTrack, {
     t,
     visible: true,
@@ -1335,11 +1363,7 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
     shownAt: st.shownAt,
     follow: s.follow,
     glide: s.glide,
-    // a glint still waiting to start, or in its first half, carries on through a move (words landing
-    // a few frames apart would otherwise keep pushing it back)
-    keepGlint: !!prevTrack && prevTrack.visible && s.sweep && ((busy !== null && busy < 0.5) || (busy === null && t >= prevTrack.appStart && t < prevTrack.appStart + s.sweepDelay)),
-    // in its second half: the next glint starts the moment this one has crossed (never cut off)
-    ...(busy !== null && busy >= 0.5 && prevTrack ? { queueAt: t + (1 - busy) * s.sweepSpeed - s.sweepDelay } : {}),
+    ...tiktokGlintHold(s, t, prevTrack, st.until),
   });
   followTracks.set(trackKey, fol.track);
   x0 = fol.x;
@@ -1371,7 +1395,7 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   // glint (the reference's light sweep): a narrow "/" band of white light, ~22 deg off vertical,
   // crossing left -> right. Only the glyphs catch it (ring, note, name): each lit glyph turns pure
   // white with a soft bloom around it that washes its drop shadow out, exactly like the clip.
-  const sweep = tiktokSweepAt(s, t, fol.appStart, st.until);
+  const sweep = tiktokGlintAt(s, t, fol, st.until);
   if (sweep !== null && s.sweepBright > 0) {
     const sc = scratchCanvas('tiktok-wm-sweep', sprite.w, sprite.h);
     if (sc) {
