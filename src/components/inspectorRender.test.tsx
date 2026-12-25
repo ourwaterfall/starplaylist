@@ -143,3 +143,12 @@ test('PanelErrorBoundary: a crash shows a message with Retry, and a new tab / st
     error: null,
   });
 });
+
+test('Improve sync picker: what to fix (All / Timing / Accuracy / Missing lines) and three efforts', () => {
+  const html = renderToStaticMarkup(<LyricsInspector {...inspectorProps('lyrics', { hasLocalMedia: true })} />);
+  for (const t of ['all', 'timing', 'words', 'missing']) assert.match(html, new RegExp(`data-improve-target="${t}"`), t);
+  assert.match(html, /role="radio" aria-checked="true"[^>]*data-improve-target="all"/, 'All is picked by default');
+  for (const label of ['>Timing<', '>Accuracy<', '>Missing lines<']) assert.ok(html.includes(label), label);
+  for (const e of ['fastest', 'powerful', 'max']) assert.match(html, new RegExp(`data-improve="${e}"`), e);
+  assert.ok(html.includes('Normal') && html.includes('Powerful') && html.includes('Ultra Max'));
+});

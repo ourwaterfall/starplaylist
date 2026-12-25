@@ -26,17 +26,25 @@ export type SyncQuality = 'fast' | 'precise';
  */
 export type SyncEffort = 'fastest' | 'powerful' | 'max';
 export const SYNC_EFFORTS: readonly SyncEffort[] = ['fastest', 'powerful', 'max'];
+/*
+ * 5x effort (2026-12-24, the user: "improve all of the lyrics generation modes to 5x more effort"):
+ * every mode now runs deep sync + precision sync. Gemini word passes in the vote: Normal 6 (was 0),
+ * Powerful 12 + close-up on every line (was 3, no close-up on import), Ultra Max 24 x 2 rounds
+ * (was 6 x 2). 'fastest' keeps its id (saved settings) and is shown as "Normal".
+ */
 export const SYNC_EFFORT_LABELS: Record<SyncEffort, { title: string; sub: string }> = {
-  fastest: { title: 'Fastest', sub: 'normal effort' },
-  powerful: { title: 'Powerful', sub: '3x effort' },
-  max: { title: 'Ultra Max', sub: '10x effort' },
+  fastest: { title: 'Normal', sub: '6 AI passes' },
+  powerful: { title: 'Powerful', sub: '12 AI passes + close-up' },
+  max: { title: 'Ultra Max', sub: '24 AI passes · 2 rounds' },
 };
-/** Ultra Max: how much more work than the normal sync. */
-export const SYNC_MAX_FACTOR = 10;
+/** Ultra Max: how much longer than Normal. */
+export const SYNC_MAX_FACTOR = 5;
 /** Deep sync runs after the normal sync (Powerful and Ultra Max). */
 export const effortRunsDeepSync = (e: SyncEffort): boolean => e !== 'fastest';
-/** How much more work the powerful mode does than the normal sync. */
-export const SYNC_POWERFUL_FACTOR = 3;
+/** How much longer Powerful takes than Normal. */
+export const SYNC_POWERFUL_FACTOR = 2;
+/** Normal (with its deep sync + precision since 2026-12-24) vs the old plain sync. */
+export const SYNC_NORMAL_FACTOR = 2.2;
 
 export interface SyncSettings {
   /**
@@ -115,7 +123,7 @@ export function syncEffortPatch(effort: SyncEffort): Pick<SyncSettings, 'syncEff
  */
 export function estimateSyncSeconds(durationSec: number, effort: SyncEffort): number {
   const d = Number.isFinite(durationSec) && durationSec > 0 ? Math.min(durationSec, 60 * 60) : 180;
-  const normal = 15 + d * 0.35;
+  const normal = (15 + d * 0.35) * SYNC_NORMAL_FACTOR;
   return Math.round(effort === 'max' ? normal * SYNC_MAX_FACTOR : effort === 'powerful' ? normal * SYNC_POWERFUL_FACTOR : normal);
 }
 
@@ -200,5 +208,39 @@ export function setAppliedRevealLead(projectId: string, leadMs: number): void {
     s.setItem(LEAD_KEY, JSON.stringify(map));
   } catch {
     /* storage full or blocked: lead just won't be remembered */
+  }
+}
+
+/**
+ * Improve sync: what to improve (2026-12-24, the user: "make sure I can pick, improve lyrics
+ * timing, accuracy, etc."). Every choice keeps locked lines exactly and is one undo step.
+ *  - timing: re-time every word (the words stay exactly as they are);
+ *  - words: fix misheard / wrong words (the verified official lyrics when the song is known,
+ *    otherwise what the models agree they hear), then time the corrected words;
+ *  - missing: add sung lines / words that have no lyrics yet;
+ *  - all: words, then missing lines, then timing.
+ */
+export type ImproveTarget = 'timing' | 'words' | 'missing' | 'all';
+export const IMPROVE_TARGETS: readonly ImproveTarget[] = ['all', 'timing', 'words', 'missing'];
+export const IMPROVE_TARGET_LABELS: Record<ImproveTarget, { title: string; hint: string }> = {
+  all: { title: 'All', hint: 'Words, missing lines, then timing' },
+  timing: { title: 'Timing', hint: 'Re-time every word; the words stay as they are' },
+  words: { title: 'Accuracy', hint: 'Fix wrong or misheard words (official lyrics when the song is verified)' },
+  missing: { title: 'Missing lines', hint: 'Add sung lines and words that have no lyrics yet' },
+};
+const IMPROVE_TARGET_KEY = 'cadence_improve_target_v1';
+export function loadImproveTarget(): ImproveTarget {
+  try {
+    const v = localStorage.getItem(IMPROVE_TARGET_KEY);
+    return (IMPROVE_TARGETS as readonly string[]).includes(v || '') ? (v as ImproveTarget) : 'all';
+  } catch {
+    return 'all';
+  }
+}
+export function saveImproveTarget(t: ImproveTarget): void {
+  try {
+    localStorage.setItem(IMPROVE_TARGET_KEY, t);
+  } catch {
+    /* private mode */
   }
 }

@@ -104,7 +104,8 @@ interface Active {
  * (and the songs queued behind it) forever.
  */
 export const STALL_MS = 6 * 60_000;
-export const MAX_TRY_MS: Record<'fastest' | 'powerful' | 'max', number> = { fastest: 25 * 60_000, powerful: 40 * 60_000, max: 80 * 60_000 };
+// 5x effort (2026-12-24): every mode does more work, so each try may run longer
+export const MAX_TRY_MS: Record<'fastest' | 'powerful' | 'max', number> = { fastest: 35 * 60_000, powerful: 55 * 60_000, max: 100 * 60_000 };
 const WATCH_EVERY_MS = 15_000;
 
 let idSeq = 0;

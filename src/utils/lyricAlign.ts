@@ -126,7 +126,7 @@ export const HEARD_LINE_SHARE = 0.6;
  */
 /** groq-whisper-plain → groq-whisper; gemini-words-b → gemini-words. */
 export function modelFamily(source: string): string {
-  const base = String(source || '').replace(/-(plain|focus|b|c|retry)$/i, '');
+  const base = String(source || '').replace(/^(gemini-words)-[a-z]\d*$/i, '$1').replace(/-(plain|focus|b|c|retry)$/i, '');
   // the same Whisper large-v3 weights on another host hear the same made-up words (2026-12-23)
   return /^(groq|openrouter|ovh)-whisper$/i.test(base) ? 'whisper-large-v3' : base;
 }

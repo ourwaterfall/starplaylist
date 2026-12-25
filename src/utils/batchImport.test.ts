@@ -386,13 +386,14 @@ test('watchdog: a song that keeps reporting but never ends is stopped at its who
   q.attach(m.runner);
   await q.add([file('long.mp3')], { syncEffort: 'fastest' });
   await flush();
-  for (let k = 0; k < 26; k++) {
+  // Normal's cap is 35 min since the 5x effort (2026-12-24)
+  for (let k = 0; k < 36; k++) {
     m.calls[0].ctx.report({ stage: `step ${k}` });
     await t.advance(60_000);
   }
   const it = q.getState().items[0];
   assert.equal(it.status, 'failed');
-  assert.match(it.error || '', /past 25 min/);
+  assert.match(it.error || '', /past 35 min/);
 });
 
 test('watchdog: a finished song leaves no timer behind', async () => {

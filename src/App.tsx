@@ -143,8 +143,11 @@ import { communityStyleWithCreator, communityToSavedPreset } from './utils/commu
 import { decodeForAnalysis, type LrclibPayload } from './utils/syncPipeline';
 import { finalizeSyncV3, finalizeWithOfficialLyrics } from './utils/syncEngineV3';
 import { analyzeVocalOnsets, applyRevealLead, type VocalAnalysis } from './utils/audioRefine';
-import { runDeepSync, runDeepSyncUltra } from './utils/deepSyncClient';
-import { describePrecision, describeTimingChange, runPrecisionOnBuffer, timingChange } from './utils/precisionSync';
+import { countLyricWords } from './utils/deepSyncClient';
+import { assessLyricsText, assessTimedLyrics, chooseVerifiedLines, cleanLyricsText, cleanTimedLines, enforceOfficialWords, officialLines, readsAsOfficial } from './utils/lyricQuality';
+import { EFFORT_TITLE, polishLyrics } from './utils/lyricsPolish';
+import { parseSyncedLrc } from './utils/syncCore';
+import { describeTimingChange, timingChange } from './utils/precisionSync';
 import { finishLyricsToEnd, runAddMissingWords } from './utils/missingWordsClient';
 import { grewPastHeard, sungPartOfLyrics } from './utils/sungSection';
 import { mergeWithLockedLines } from './utils/lyricLocks';
@@ -187,7 +190,8 @@ import { blobsForSnapshot, captureMedia, resolveSongBlob, styleLabelOf, variantS
 import { DEFAULT_EXPORT_QUALITY_PCT, videoBitrate } from './utils/exportPlan';
 import { buildBundle, bundleAudioBlob, bundleFileName, bundleToProject, parseBundle, serializeBundle } from './utils/timingBundle';
 import { saveOrShareFile } from './utils/saveFile';
-import type { SyncEffort } from './utils/syncSettings';
+import type { ImproveTarget, SyncEffort } from './utils/syncSettings';
+import { IMPROVE_TARGET_LABELS } from './utils/syncSettings';
 
 // Apply the device's lyric display settings (hold) before the first frame is drawn.
 loadSyncSettings();
@@ -3422,7 +3426,52 @@ export default function App() {
         // Official words for correcting what was heard: the verified song's lyrics, or (likely) the published form of the heard lines.
         const officialText = confidence !== 'low' ? verifiedText || found.officialLyrics?.text || '' : '';
         const verificationLine = describeIdentity({ title: songTitle, artist: songArtist, confidence });
-        setSongAgentStage(`${verificationLine}. Syncing every line…`);
+        // Lyric quality gate (2026-12-24): a listen that came back as "[Music]", "♪", a caption or one
+        // repeated word is not a transcript. It no longer replaces the real lyrics, cuts the official
+        // lyrics down to nothing, or counts as the result.
+        const heardUsable = (() => {
+          const clean = cleanLyricsText(found.transcript || '');
+          return assessLyricsText(clean).ok ? clean : '';
+        })();
+        const effortNow = loadSyncSettings().syncEffort;
+        const effortTitle = EFFORT_TITLE[effortNow];
+        const syncPrefs = loadSyncSettings();
+        const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
+        const analysis = await analyzeBlobForSync(audio.blob);
+
+        // Verified lyrics first (2026-12-24, the user: "when found verified lyrics it uses that instead
+        // of generating its own lyrics and guessing"): the official words of the part this audio sings
+        // are timed to the audio word by word (/api/refine-timing keeps every given word); the AI only
+        // decides WHEN each word is sung. The transcript path below runs only when this cannot apply.
+        const verifiedChoice = confirmed && verifiedText ? chooseVerifiedLines({ official: verifiedText, heard: heardUsable, durationSec: audio.durationSec, officialDurationSec: lrclib?.duration ?? null }) : null;
+        let verifiedTimed: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> | null = null;
+        let verifiedLrclib: LrclibPayload | null = null;
+        if (verifiedChoice) {
+          setSongAgentStage(`${verificationLine}: timing its ${verifiedChoice.lines.length} official lines to your audio…`);
+          try {
+            const form = new FormData();
+            form.append('audio', audio.blob, 'track.wav');
+            form.append('mimeType', audio.blob.type || 'audio/wav');
+            form.append('lyricsText', verifiedChoice.lines.join('\n'));
+            form.append('durationSec', String(audio.durationSec));
+            form.append('fileName', activeProject.sourceFileName || 'track.wav');
+            form.append('quality', 'precise');
+            if (songTitle) form.append('titleHint', songTitle);
+            if (songArtist) form.append('artistHint', songArtist);
+            if (lrclib?.id) form.append('lrclibId', String(lrclib.id));
+            const resp = await fetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form });
+            const data = (await resp.json().catch(() => null)) as { result?: { lines?: Array<{ text?: string; start?: number; end?: number; words?: Array<{ text: string; start: number; end: number }> }> }; lrclib?: LrclibPayload | null } | null;
+            const got = (data?.result?.lines || []).map((l) => ({ ...l, words: (l.words || []).map((w) => ({ text: String(w.text || ''), start: Number(w.start), end: Number(w.end) })) }));
+            const enforced = resp.ok && got.length ? enforceOfficialWords(got, verifiedChoice.lines, effectiveDur) : null;
+            if (enforced && assessTimedLyrics(enforced.lines, { durationSec: effectiveDur }).ok) {
+              verifiedTimed = enforced.lines;
+              verifiedLrclib = data?.lrclib || null;
+            } else console.warn('Verified lyrics timing did not check out; listening to the audio instead.');
+          } catch (err) {
+            console.warn('Verified lyrics timing skipped:', err instanceof Error ? err.message : String(err));
+          }
+        }
+        if (!verifiedTimed) setSongAgentStage(`${verificationLine}. Syncing every line…`);
 
         // 3: transcribe + align lines and words to the audio (stream with automatic retry + unary fallback)
         const buildAgentForm = () => {
@@ -3435,27 +3484,26 @@ export default function App() {
           if (confirmed && songArtist) form.append('artistHint', songArtist);
           if (confirmed && lrclib?.id) form.append('lrclibId', String(lrclib.id));
           if (activeProject.language) form.append('languageHint', activeProject.language);
-          // Words: the verified song's real lyrics when found; otherwise the agent's own transcript
-          // (already web-checked for misheard words) instead of transcribing twice.
-          // Only what is sung (2026-12-23): just the part of the real lyrics this audio sings
-          // (judged from the agent's own listen), never the whole song for a clip.
-          const sungVerified = confirmed && verifiedText ? (found.transcript ? sungPartOfLyrics(verifiedText, found.transcript) : verifiedText) : null;
-          const wording = sungVerified || found.transcript;
+          // Words: the verified song's real lyrics when found; otherwise the agent's own transcript.
+          // Only what is sung (2026-12-23). A placeholder listen ("[Music]") is never sent as the draft:
+          // then the verified lyrics go as they are and the server cuts them with its own listen.
+          const sungVerified = confirmed && verifiedText ? (heardUsable ? sungPartOfLyrics(verifiedText, heardUsable) || (verifiedChoice ? verifiedChoice.lines.join('\n') : null) : verifiedChoice ? verifiedChoice.lines.join('\n') : cleanLyricsText(verifiedText)) : null;
+          const wording = sungVerified || heardUsable;
           if (wording) {
             form.append('existingLyrics', wording.slice(0, 15000));
-            // The agent's own transcript can cover only part of the song: the server still listens to all of it.
             form.append('lyricsSource', sungVerified ? 'verified' : 'draft');
           }
           // Never let the sync step adopt a song name nobody verified.
           form.append('verifiedOnly', 'true');
           if (audio.energyHints) form.append('energyHints', audio.energyHints);
           form.append('quality', loadSyncSettings().quality);
-          // Stage 3 (last): the transcription model the user picked (falls back to Gemini without its key)
+          // the transcription model the user picked (falls back to Gemini without its key)
           form.append('transcriptionModel', effectiveTranscriptionModel(songProviderPrefs, apiKeyAvailable || {}));
           return form;
         };
 
-        const runAgentUnary = async () => {
+        type AgentEnv = { result?: { lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }>; playbackSpeed?: number }; lrclib?: LrclibPayload | null };
+        const runAgentUnary = async (): Promise<AgentEnv> => {
           setSongAgentStage('Switching to direct sync pass…');
           let lastUnaryErr: unknown;
           for (let attempt = 0; attempt < 3; attempt++) {
@@ -3469,9 +3517,7 @@ export default function App() {
               if (fbCt.includes('text/html')) {
                 throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
               }
-              const payload = (await fb.json().catch(() => null)) as
-                | { error?: string; result?: { lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> }; lrclib?: LrclibPayload | null }
-                | null;
+              const payload = (await fb.json().catch(() => null)) as (AgentEnv & { error?: string }) | null;
               if (!fb.ok || !payload?.result) {
                 const err = new Error(payload?.error || `AI sync failed (HTTP ${fb.status}).`);
                 if (isRetryableHttpStatus(fb.status) && attempt < 2) {
@@ -3494,9 +3540,28 @@ export default function App() {
           }
           throw lastUnaryErr;
         };
-
-        let env: { result?: { lines?: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> }; lrclib?: LrclibPayload | null };
-        try {
+        // the free listeners (Groq / ElevenLabs / Deepgram / AssemblyAI / Whisper...) hear the whole song
+        const freeListen = async (why: unknown): Promise<AgentEnv> => {
+          if (!audio.audioBuffer) throw why;
+          setSongAgentStage('The free models are listening to the whole song…');
+          const free = await runAddMissingWords({
+            lines: [],
+            audioBuffer: audio.audioBuffer,
+            durationSec: effectiveDur,
+            vocalPhrases: undefined,
+            fileName: activeProject.sourceFileName || 'track.wav',
+            title: confirmed ? songTitle : '',
+            artist: confirmed ? songArtist : '',
+            officialLyrics: officialText || undefined,
+            language: activeProject.language,
+            mode: 'full',
+            retries: 1,
+            onStage: (l) => setSongAgentStage(`Free models: ${l.charAt(0).toLowerCase()}${l.slice(1)}`),
+          });
+          if (!free.wordsAdded) throw why;
+          return { result: { lines: free.lines.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words })) } };
+        };
+        const runAgentStream = async (): Promise<AgentEnv> => {
           const authHeaders = await providerAuthHeaders();
           const resp = await fetch('/api/transcribe-stream', {
             method: 'POST',
@@ -3506,67 +3571,85 @@ export default function App() {
           if (!resp.ok) {
             const errCt = (resp.headers.get('content-type') || '').toLowerCase();
             if (isRetryableHttpStatus(resp.status) || errCt.includes('text/html') || resp.status === 404 || resp.status === 405) {
-              env = await runAgentUnary();
-            } else {
-              const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
-              throw new Error(errPayload.error || `AI sync failed (HTTP ${resp.status}).`);
+              const e = new Error(`stream HTTP ${resp.status}`);
+              e.name = 'NonSseFallbackError';
+              throw e;
             }
-          } else {
-            env = await consumeTranscriptionStreamResponse(resp, (eventName, data) => {
-              if (eventName === 'stage' && typeof data.label === 'string' && data.label) setSongAgentStage(data.label);
-            });
+            const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
+            throw new Error(errPayload.error || `AI sync failed (HTTP ${resp.status}).`);
           }
-        } catch (streamErr) {
-          // stream cut off / failed: the one-shot request, then the free listeners (2026-12-23)
-          const freeListen = async (why: unknown): Promise<typeof env> => {
-            if (!audio.audioBuffer) throw why;
-            setSongAgentStage('Gemini did not answer: the free models are listening to the whole song…');
-            const effDur = Math.max(activeProject.durationSec, audio.durationSec);
-            const free = await runAddMissingWords({
-              lines: [],
-              audioBuffer: audio.audioBuffer,
-              durationSec: effDur,
-              vocalPhrases: undefined,
-              fileName: activeProject.sourceFileName || 'track.wav',
-              title: confirmed ? songTitle : '',
-              artist: confirmed ? songArtist : '',
-              officialLyrics: officialText || undefined,
-              language: activeProject.language,
-              mode: 'full',
-              retries: 1,
-              onStage: (l) => setSongAgentStage(`Free models: ${l.charAt(0).toLowerCase()}${l.slice(1)}`),
-            });
-            if (!free.wordsAdded) throw why;
-            return { result: { lines: free.lines.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words })) } };
-          };
-          if (isNetworkFetchError(streamErr) || (streamErr instanceof Error && streamErr.name === 'NonSseFallbackError')) {
+          return consumeTranscriptionStreamResponse(resp, (eventName, data) => {
+            if (eventName === 'stage' && typeof data.label === 'string' && data.label) setSongAgentStage(data.label);
+          });
+        };
+
+        let env: AgentEnv = {};
+        let rawLines: NonNullable<NonNullable<AgentEnv['result']>['lines']> = [];
+        if (verifiedTimed) {
+          rawLines = verifiedTimed;
+          env = { result: { lines: verifiedTimed }, lrclib: verifiedLrclib };
+        } else {
+          // Every listener in turn until one gives REAL lyrics (2026-12-24): the stream, the one-shot
+          // request, then the free models. "[Music]" / one line of junk / far too few words for the
+          // audio is a failed answer, not a result.
+          const sungGuess = confirmed && verifiedText ? (heardUsable ? sungPartOfLyrics(verifiedText, heardUsable) : verifiedChoice?.lines.join('\n') || null) : null;
+          const expectedWords = sungGuess ? sungGuess.split(/\s+/).filter(Boolean).length : undefined;
+          const tries: Array<{ name: string; run: () => Promise<AgentEnv> }> = [
+            { name: 'stream', run: runAgentStream },
+            { name: 'direct', run: runAgentUnary },
+            { name: 'free models', run: () => freeListen(new Error('no model heard the lyrics')) },
+          ];
+          let lastWhy = '';
+          let lastErr: unknown = null;
+          for (const t of tries) {
             try {
-              env = await runAgentUnary();
-              if (!env?.result?.lines?.length) env = await freeListen(new Error('The AI returned no lyrics.'));
-            } catch (unaryErr) {
-              env = await freeListen(unaryErr);
+              const got = await t.run();
+              const cleaned = cleanTimedLines(got.result?.lines || []);
+              const verdict = assessTimedLyrics(cleaned, { durationSec: effectiveDur, expectedWords });
+              if (verdict.ok) {
+                env = got;
+                rawLines = cleaned;
+                break;
+              }
+              lastWhy = verdict.reason;
+              console.warn(`Find & sync: the ${t.name} answer was not real lyrics (${verdict.reason}); trying the next listener.`);
+              setSongAgentStage(`That listen gave ${verdict.reason}: asking another model…`);
+              // keep the best partial answer in case nothing better comes
+              if (cleaned.length && countLyricWords(cleaned) > countLyricWords(rawLines)) {
+                env = got;
+                rawLines = cleaned;
+              }
+            } catch (err) {
+              lastErr = err;
+              lastWhy = err instanceof Error ? err.message : String(err);
             }
-          } else {
-            env = await freeListen(streamErr);
+          }
+          if (!assessTimedLyrics(rawLines, { durationSec: effectiveDur, expectedWords }).ok) {
+            // the song's own synced lyrics (verified song) are better than a failed listen
+            const lrc = confirmed ? lrclib?.syncedLyrics || '' : '';
+            const fromLrc = lrc
+              ? parseSyncedLrc(lrc)
+                  .filter((e, i, all) => e.text && cleanLyricsText(e.text) && e.time < effectiveDur && all.indexOf(e) === i)
+                  .map((e, i, all) => ({ text: cleanLyricsText(e.text), start: e.time, end: Math.max(e.time + 0.3, Math.min(effectiveDur, all[i + 1] ? all[i + 1].time : e.time + 4, e.time + 8)) }))
+              : [];
+            if (fromLrc.length && assessTimedLyrics(fromLrc as typeof rawLines, { durationSec: effectiveDur }).ok && (!verifiedChoice || verifiedChoice.how === 'whole-song')) {
+              rawLines = fromLrc as typeof rawLines;
+              env = { result: { lines: rawLines }, lrclib: lrclib || null };
+              setSongAgentStage('Using the song’s published line timing…');
+            } else if (!rawLines.length || !assessTimedLyrics(rawLines).ok) {
+              if (lastErr && !lastWhy) throw lastErr;
+              throw new Error(`${songTitle ? `Found "${songTitle}", but n` : 'N'}o model could hear its lyrics (${lastWhy || 'no sung words'}). Your lyrics were not changed.`);
+            }
           }
         }
-        const rawLines = env.result?.lines || [];
         if (rawLines.length === 0) throw new Error('The AI could not hear any sung lyrics in this audio.');
         // only the sung part of the official lyrics corrects / anchors these lines (2026-12-23)
-        const heardText = found.transcript || rawLines.map((l) => String(l.text || '')).join('\n');
-        const sungReference = confirmed && verifiedText ? sungPartOfLyrics(verifiedText, heardText) : null;
-        const sungOfficial = officialText ? sungPartOfLyrics(officialText, heardText) : null;
-        // Verified song: its real words replace misheard ones (same word count only, so every
-        // word keeps exactly the time the sync gave it).
-        // Official lyrics fix misheard words line by line; every sung word keeps its time from the audio.
-        // (Dec 2026) the whole transcript is reconciled with the official lyrics in order; the old
-        // line-by-line replacement only runs when that cannot apply (finalizeWithOfficialLyrics).
+        const heardText = heardUsable || rawLines.map((l) => String(l.text || '')).join('\n');
+        const sungReference = verifiedChoice ? verifiedChoice.lines.join('\n') : confirmed && verifiedText ? sungPartOfLyrics(verifiedText, heardText) : null;
+        const sungOfficial = verifiedChoice ? sungReference : officialText ? sungPartOfLyrics(officialText, heardText) : null;
 
         // 4: repair + LRCLIB anchors with tempo detection for sped-up / slowed edits
         setSongAgentStage('Anchoring lines to the real song timing…');
-        const syncPrefs = loadSyncSettings();
-        const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
-        const analysis = await analyzeBlobForSync(audio.blob);
         const withOfficial = finalizeWithOfficialLyrics(
           {
             rawLines,
@@ -3574,23 +3657,66 @@ export default function App() {
             lrclib: (confirmed ? lrclib : null) || env.lrclib || null,
             referenceText: sungReference,
             officialText: sungOfficial,
-            speedHint: (env.result as { playbackSpeed?: number } | undefined)?.playbackSpeed ?? null,
+            speedHint: env.result?.playbackSpeed ?? null,
             analysis,
-            revealLeadMs: syncPrefs.revealLeadMs,
+            // the reveal lead is applied once, after the timing passes below
+            revealLeadMs: 0,
           },
           (ls, text) => mergeOfficialIntoTimedLines(ls as Parameters<typeof mergeOfficialIntoTimedLines>[0], text)
         );
         const finalized = withOfficial.result;
         // far more words than were heard: the song's other lines got crammed in - keep what was heard
-        if (grewPastHeard(rawLines, finalized.lines)) {
+        if (!verifiedTimed && grewPastHeard(rawLines, finalized.lines)) {
           finalized.lines = normalizeLyricLines(sungOfficial ? mergeOfficialIntoTimedLines(rawLines as Parameters<typeof mergeOfficialIntoTimedLines>[0], sungOfficial).lines : rawLines, effectiveDur);
         }
-        const correctedLines = withOfficial.correctedLines || finalized.report.reconcile?.wordsRespelled || 0;
+        let correctedLines = withOfficial.correctedLines || finalized.report.reconcile?.wordsRespelled || 0;
         if (finalized.lines.length === 0) throw new Error('The AI returned no usable lyric timing.');
-        // finish to the end: lyrics that stop part-way get the rest from every model (2026-12-23)
+        // Verified song: the words are exactly the official ones, whatever the listen heard.
+        const officialSung = sungReference ? officialLines(sungReference) : [];
+        const useOfficialWords = (ls: LyricLine[]): LyricLine[] => {
+          if (officialSung.length < 2 || readsAsOfficial(ls, officialSung)) return ls;
+          const e = enforceOfficialWords(ls, officialSung, effectiveDur);
+          if (!e) return ls;
+          correctedLines = Math.max(correctedLines, e.respelled);
+          return normalizeLyricLines(e.lines, effectiveDur);
+        };
+        if (verifiedTimed || (officialSung.length >= 2 && confirmed)) finalized.lines = useOfficialWords(finalized.lines as LyricLine[]);
+        // official words only when they really are on the lines now (a mapping that did not match keeps the heard words)
+        const wordsAreOfficial = officialSung.length >= 2 && readsAsOfficial(finalized.lines, officialSung);
+
+        // 5: accuracy + timing on by default (2026-12-24): the same deep sync + precision pass as
+        // Improve sync, at the effort picked in Sync settings (Normal / Powerful / Ultra Max).
+        // Verified words: timing only. Heard words: the models' vote also corrects misheard words.
         {
+          const polished = await polishLyrics({
+            lines: finalized.lines as LyricLine[],
+            audio: audio.blob,
+            audioBuffer: audio.audioBuffer,
+            durationSec: effectiveDur,
+            fileName: activeProject.sourceFileName || 'track.wav',
+            title: confirmed ? songTitle : '',
+            artist: confirmed ? songArtist : '',
+            lrclibId: confirmed ? lrclib?.id : undefined,
+            referenceText: sungOfficial || null,
+            keepWords: wordsAreOfficial,
+            effort: effortNow,
+            onStage: (l) => setSongAgentStage(`${effortTitle}: ${l.charAt(0).toLowerCase()}${l.slice(1)}`),
+          });
+          let next = normalizeLyricLines(polished.lines, effectiveDur);
+          if (wordsAreOfficial) next = useOfficialWords(next);
+          // never trade real lyrics for a worse answer
+          if (assessTimedLyrics(next, { durationSec: effectiveDur }).ok && countLyricWords(next) >= countLyricWords(finalized.lines) * 0.7) finalized.lines = next;
+        }
+        // finish to the end: lyrics that stop part-way get the rest from every model (2026-12-23).
+        // Not for verified words (they are the official lyrics of the sung part already).
+        if (!wordsAreOfficial) {
           const done = await completeLyricsToEnd(projectId, finalized.lines as LyricLine[], audio, effectiveDur, { title: songTitle, artist: songArtist, fileName: activeProject.sourceFileName, language: activeProject.language }, (l) => setSongAgentStage(l));
           if (done.wordsAdded) finalized.lines = done.lines;
+        }
+        finalized.lines = cleanTimedLines(finalized.lines as LyricLine[]);
+        if (syncPrefs.revealLeadMs) finalized.lines = applyRevealLead(finalized.lines as LyricLine[], syncPrefs.revealLeadMs, effectiveDur);
+        if (!assessTimedLyrics(finalized.lines, { durationSec: effectiveDur }).ok && !assessTimedLyrics(finalized.lines).ok) {
+          throw new Error(`${songTitle ? `Found "${songTitle}", but t` : 'T'}he lyrics could not be heard clearly enough. Your lyrics were not changed.`);
         }
 
         pushHistory();
@@ -3630,7 +3756,7 @@ export default function App() {
         saveSongMatch(projectId, info);
         setSongMatch(info);
         showToast(
-          `${verificationLine}${correctedLines ? ` · ${correctedLines} lines corrected from the official lyrics` : ''} · ${finalized.lines.length} lines${
+          `${verificationLine}${verifiedTimed ? ' · official lyrics, timed to your audio' : correctedLines ? ` · ${correctedLines} words corrected from the official lyrics` : ''} · ${finalized.lines.length} lines${
             confirmed && finalized.report.lrcAnchoredLines ? ` · ${finalized.report.lrcAnchoredLines} on LRCLIB timing` : ''
           }`
         );
@@ -4101,112 +4227,170 @@ export default function App() {
   // audio itself in the browser (src/utils/precisionSync.ts: Powerful 3 onset curves, Ultra Max 10+
   // curves x 3 prior widths). The result is always applied (one undo step) and the before / after is
   // shown ("moved 143 of 160 words, avg 82 ms"). Cancel stops it and keeps the lyrics as they were.
-  const handleImproveSync = useCallback(async (effort: 'powerful' | 'max' = 'powerful') => {
+  const handleImproveSync = useCallback(async (effort: SyncEffort = 'powerful', target: ImproveTarget = 'all') => {
     if (!activeProject || improveBusy || aiResyncBusy || songAgentBusy || isRefining) return;
     const projectId = activeProject.id;
     const before = activeProject.lyrics;
     if (before.length === 0) return;
     const ctrl = new AbortController();
     improveAbortRef.current = ctrl;
-    const title = effort === 'max' ? 'Ultra Max' : 'Powerful';
+    const title = `${EFFORT_TITLE[effort]} · ${IMPROVE_TARGET_LABELS[target].title}`;
     setImproveBusy(true);
     setImproveProgress(0.04);
     setImproveStage(`${title}: preparing the audio…`);
-    let creep: number | undefined;
-    const startCreep = (to: number, stages: string[]) => {
-      if (creep !== undefined) window.clearInterval(creep);
-      let tick = 0;
-      creep = window.setInterval(() => {
-        tick++;
-        setImproveProgress((p) => Math.min(to, p + (to - p) * 0.05));
-        if (stages.length && tick % 7 === 0) setImproveStage(`${title}: ${stages[Math.min(stages.length - 1, Math.floor(tick / 7) - 1)]}`);
-      }, 1000);
-    };
-    const stopCreep = () => {
-      if (creep !== undefined) window.clearInterval(creep);
-      creep = undefined;
+    const aborted = () => {
+      if (ctrl.signal.aborted) throw new DOMException('Sync cancelled', 'AbortError');
     };
     try {
       const audio = await loadActiveAudioForAgent();
-      if (ctrl.signal.aborted) throw new DOMException('Sync cancelled', 'AbortError');
+      aborted();
       const known = loadSongMatch(projectId);
       const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
       const syncPrefs = loadSyncSettings();
+      const songTitle = known?.confirmed ? known.title : activeProject.title;
+      const songArtist = known?.confirmed ? known.artist : activeProject.artist;
+      const hasLocked = before.some((l) => l.locked);
       // the AI vote and the audio work on sung times: take the lead already baked into the words out
       const appliedLead = getAppliedRevealLead(projectId);
-      const unled = appliedLead ? applyRevealLead(before, -appliedLead, effectiveDur) : before;
-      // 1. the AI vote (0 - 60 %)
-      startCreep(0.5, ['the AI models are timing every word…', 'timing the isolated vocals too…', 'Gemini is timing every word on several audio windows…', 'waiting for the slowest model…']);
-      const run = effort === 'max' ? runDeepSyncUltra : runDeepSync;
-      let aiLines: LyricLine[] = unled;
-      let aiSummary = '';
+      let lines: LyricLine[] = appliedLead ? applyRevealLead(before, -appliedLead, effectiveDur) : before;
+      const notes: string[] = [];
       let aiSources: string[] = [];
-      try {
-        const outcome = await run({
+      // verified song: its official lyrics are the words (only the part these lyrics / this audio sing)
+      const official = known?.confirmed ? await fetchKnownOfficial(projectId) : '';
+      const choice = official ? chooseVerifiedLines({ official, heard: before.map((l) => l.text).join('\n'), durationSec: effectiveDur }) : null;
+      const officialSung = choice ? choice.lines : [];
+      const doWords = target === 'words' || target === 'all';
+      const doMissing = target === 'missing' || target === 'all';
+      const doTiming = target === 'timing' || target === 'all';
+      const steps = [doWords, doMissing, doTiming].filter(Boolean).length;
+      let step = 0;
+      const progress = (p: number) => setImproveProgress((cur) => Math.max(cur, Math.min(0.95, 0.05 + ((step + p) / steps) * 0.9)));
+      const stage = (l: string, p: number) => {
+        setImproveStage(`${title}: ${l.charAt(0).toLowerCase()}${l.slice(1)}`);
+        progress(p);
+      };
+      let wordsOfficial = officialSung.length >= 2 && readsAsOfficial(lines, officialSung);
+
+      // 1. Accuracy: the official words (verified song), else the models' vote on what is sung
+      if (doWords) {
+        if (officialSung.length >= 2 && !wordsOfficial) {
+          stage('Putting in the official lyrics…', 0.1);
+          const e = enforceOfficialWords(lines, officialSung, effectiveDur);
+          if (e) {
+            lines = normalizeLyricLines(e.lines, effectiveDur);
+            wordsOfficial = true;
+            notes.push(e.respelled ? `${e.respelled} words set to the official lyrics` : 'words checked against the official lyrics');
+          }
+        }
+        if (!wordsOfficial) {
+          // no verified lyrics: every model listens and the vote fixes misheard words (lyric check +
+          // text repair), with the song's likely published lyrics as a hint when there are any
+          const out = await polishLyrics({
+            lines,
+            audio: audio.blob,
+            audioBuffer: audio.audioBuffer,
+            durationSec: effectiveDur,
+            fileName: activeProject.sourceFileName || 'track.wav',
+            title: songTitle,
+            artist: songArtist,
+            lrclibId: known?.lrclibId,
+            referenceText: official ? sungPartOfLyrics(official, before.map((l) => l.text).join('\n')) : null,
+            keepWords: false,
+            effort,
+            signal: ctrl.signal,
+            onStage: stage,
+          });
+          lines = normalizeLyricLines(out.lines, effectiveDur);
+          aiSources = out.aiSources;
+          notes.push(out.aiSummary);
+          // the vote just re-timed everything too: the timing step below only needs the audio pass
+        } else if (wordsOfficial && !notes.length) notes.push('the words already match the official lyrics');
+        step++;
+      }
+      aborted();
+      // 2. Missing lines: sung stretches with no words (never for verified words: they are complete)
+      if (doMissing) {
+        if (wordsOfficial && choice?.how === 'whole-song') notes.push('no missing lines: the official lyrics are complete');
+        else if (audio.audioBuffer) {
+          const hints = (() => {
+            try {
+              return JSON.parse(audio.energyHints || '{}') as { vocalPhrases?: Array<{ start: number; end: number }> };
+            } catch {
+              return {};
+            }
+          })();
+          const fill = await runAddMissingWords({
+            lines,
+            audioBuffer: audio.audioBuffer,
+            durationSec: effectiveDur,
+            vocalPhrases: hints.vocalPhrases,
+            fileName: activeProject.sourceFileName || 'track.wav',
+            title: songTitle,
+            artist: songArtist,
+            officialLyrics: official ? sungPartOfLyrics(official, lines.map((l) => l.text).join('\n')) || undefined : undefined,
+            mode: 'full',
+            maxSpans: effort === 'max' ? 24 : effort === 'powerful' ? 16 : 8,
+            signal: ctrl.signal,
+            onStage: (l, p) => stage(l, p),
+          });
+          let added = fill.wordsAdded;
+          lines = normalizeLyricLines(fill.lines as LyricLine[], effectiveDur);
+          const done = await completeLyricsToEnd(projectId, lines, audio, effectiveDur, { title: songTitle, artist: songArtist, fileName: activeProject.sourceFileName, language: activeProject.language }, (l) => stage(l, 0.9));
+          if (done.wordsAdded) {
+            lines = done.lines;
+            added += done.wordsAdded;
+          }
+          notes.push(added ? `${added} missing ${added === 1 ? 'word' : 'words'} added` : 'no sung words were missing');
+        }
+        step++;
+      }
+      aborted();
+      // 3. Timing: every model votes on WHEN each word is sung (the words stay), then the audio pass
+      if (doTiming) {
+        const out = await polishLyrics({
+          lines,
           audio: audio.blob,
           audioBuffer: audio.audioBuffer,
           durationSec: effectiveDur,
           fileName: activeProject.sourceFileName || 'track.wav',
-          title: known?.confirmed ? known.title : activeProject.title,
-          artist: known?.confirmed ? known.artist : activeProject.artist,
+          title: songTitle,
+          artist: songArtist,
           lrclibId: known?.lrclibId,
-          lines: unled,
-          effort: effort === 'max' ? 'ultra' : 'power',
+          keepWords: true,
+          effort,
           signal: ctrl.signal,
-          onStage: (label, p) => {
-            setImproveStage(`${title}: ${label.charAt(0).toLowerCase()}${label.slice(1)}`);
-            setImproveProgress((cur) => Math.max(cur, Math.min(0.58, p * 0.6)));
-            if (p >= 0.58) stopCreep();
-          },
+          onStage: stage,
         });
-        if (outcome.changed && outcome.lines.length) {
-          aiLines = normalizeLyricLines(outcome.lines as LyricLine[], effectiveDur);
-          aiSummary = outcome.summary;
-          aiSources = outcome.sources;
-        } else aiSummary = `AI vote skipped (${outcome.summary})`;
-      } catch (err) {
-        if (ctrl.signal.aborted) throw err;
-        aiSummary = `AI vote skipped (${err instanceof Error ? err.message : 'failed'})`;
+        lines = normalizeLyricLines(out.lines, effectiveDur);
+        aiSources = Array.from(new Set([...aiSources, ...out.aiSources]));
+        notes.push(out.aiSummary, out.audioSummary);
+        step++;
       }
-      stopCreep();
-      // 2. precision sync on the audio itself (60 - 95 %)
-      let finalLines = aiLines;
-      let audioSummary = '';
-      if (audio.audioBuffer) {
-        const prec = await runPrecisionOnBuffer(audio.audioBuffer, aiLines, effort === 'max' ? 'ultra' : 'power', {
-          signal: ctrl.signal,
-          onProgress: (label, p) => {
-            setImproveStage(label);
-            setImproveProgress((cur) => Math.max(cur, 0.6 + p * 0.35));
-          },
-        });
-        if (prec) {
-          finalLines = normalizeLyricLines(prec.lines, effectiveDur);
-          audioSummary = `audio: ${describePrecision(prec.report)}`;
-        }
-      } else audioSummary = 'audio: no decoded audio in this browser';
-      if (ctrl.signal.aborted) throw new DOMException('Sync cancelled', 'AbortError');
+      aborted();
+      if (wordsOfficial && officialSung.length >= 2 && !readsAsOfficial(lines, officialSung)) {
+        const e = enforceOfficialWords(lines, officialSung, effectiveDur);
+        if (e) lines = normalizeLyricLines(e.lines, effectiveDur);
+      }
+      lines = cleanTimedLines(lines);
       setImproveProgress(0.96);
-      const led = syncPrefs.revealLeadMs ? applyRevealLead(finalLines, syncPrefs.revealLeadMs, effectiveDur) : finalLines;
-      // locked lines stay exactly as they were (the reveal lead must not move them either)
-      const kept = led.length === before.length ? led.map((l, i) => (before[i]?.locked ? before[i] : l)) : led;
-      const done = await completeLyricsToEnd(projectId, normalizeLyricLines(kept, effectiveDur), audio, effectiveDur, { title: known?.title || activeProject.title, artist: known?.artist || activeProject.artist, fileName: activeProject.sourceFileName, language: activeProject.language }, (l) => setImproveStage(l));
-      const nextLyrics = done.lines;
+      const led = syncPrefs.revealLeadMs ? applyRevealLead(lines, syncPrefs.revealLeadMs, effectiveDur) : lines;
+      // locked lines stay exactly as they were (words, timing and id)
+      const nextLyrics = hasLocked ? normalizeLyricLines(mergeWithLockedLines(before, led, { durationSec: effectiveDur }).lines as LyricLine[], effectiveDur) : normalizeLyricLines(led, effectiveDur);
+      if (!assessTimedLyrics(nextLyrics).ok && assessTimedLyrics(before).ok) throw new Error('The models could not hear the lyrics clearly enough. Your lyrics were not changed.');
       const change = timingChange(before, nextLyrics);
       pushHistory(before);
       clearedProjectIdsRef.current.delete(projectId);
       updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: nextLyrics } : p));
       setAppliedRevealLead(projectId, syncPrefs.revealLeadMs);
       setImproveProgress(1);
-      const headline = `${title}: ${describeTimingChange(change)}`;
-      setImproveSummary({ projectId, text: [headline, aiSummary + (aiSources.length ? ` (${aiSources.join(', ')})` : ''), audioSummary].filter(Boolean).join(' · ') });
+      const headline = `${title}: ${describeTimingChange(change)}${change.wordsChanged ? ' · words changed' : ''}`;
+      setImproveSummary({ projectId, text: [headline, ...notes.filter(Boolean)].join(' · ') + (aiSources.length ? ` (${aiSources.join(', ')})` : '') });
       showToast(`${headline} (Undo to go back)`);
-      if (change.moved) celebrate();
+      if (change.moved || change.wordsChanged) celebrate();
     } catch (err) {
       if (ctrl.signal.aborted || (err instanceof Error && err.name === 'AbortError')) showToast(`${title} cancelled: your lyrics were not changed.`);
       else showToast(formatFetchErrorMessage(err, 'Improve sync'), 'error');
     } finally {
-      stopCreep();
       if (improveAbortRef.current === ctrl) improveAbortRef.current = null;
       setImproveBusy(false);
       setImproveStage('');
@@ -4478,7 +4662,7 @@ export default function App() {
         aiResyncBusy={aiResyncBusy}
         aiResyncStage={aiResyncStage}
         aiResyncProgress={aiResyncProgress}
-        onImproveSync={(effort) => void handleImproveSync(effort)}
+        onImproveSync={(effort, target) => void handleImproveSync(effort, target)}
         onCancelImprove={handleCancelImprove}
         improveBusy={improveBusy}
         improveStage={improveStage}

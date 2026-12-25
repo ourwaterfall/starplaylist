@@ -506,7 +506,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
               className="h-10 sm:h-9 px-2 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]"
             >
               <option value="">Effort…</option>
-              <option value="fastest">Fastest</option>
+              <option value="fastest">Normal</option>
               <option value="powerful">Powerful</option>
               <option value="max">Ultra Max</option>
             </select>

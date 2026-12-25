@@ -72,6 +72,28 @@ export const SOURCE_WEIGHT: Record<string, number> = {
   'gemini-words-e': 0.7,
   'gemini-words-f': 0.7,
 };
+/**
+ * 5x effort (2026-12-24): Powerful / Ultra Max now send up to 24 Gemini word passes. Counted one
+ * by one they would outvote the word-timestamp models (Whisper, WhisperX) that place words best,
+ * so the passes of one family share their say: each pass weighs base x sqrt(2 / passes) (2 passes:
+ * as before; 24 passes: about 3.5x the say of 2, not 12x). Weights set by the caller are kept.
+ */
+export function balanceSourceWeights<C extends { source: string; weight?: number }>(cands: C[]): C[] {
+  const familyOf = (s: string) => (/^gemini-words(?:-[a-z]\d*)?$/i.test(s) ? 'gemini-words' : null);
+  const count = new Map<string, number>();
+  for (const c of cands) {
+    const f = familyOf(c.source);
+    if (f) count.set(f, (count.get(f) || 0) + 1);
+  }
+  return cands.map((c) => {
+    const f = familyOf(c.source);
+    const n = f ? count.get(f) || 1 : 1;
+    if (c.weight !== undefined || n <= 2) return c;
+    const base = SOURCE_WEIGHT[c.source] ?? SOURCE_WEIGHT['gemini-words'] ?? 0.7;
+    return { ...c, weight: Number((base * Math.sqrt(2 / n)).toFixed(3)) };
+  });
+}
+
 /** A vote further than this from the weighted median is an outlier. */
 export const OUTLIER_SEC = 0.35;
 /** Shortest / longest a word is shown as sung. */

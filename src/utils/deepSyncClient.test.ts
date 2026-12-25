@@ -123,3 +123,22 @@ test('Ultra Max: a slow round 2 is stopped at its time budget and round 1 is kep
     globalThis.fetch = orig;
   }
 });
+
+test('keepWords (verified lyrics): the models only time the words, they never rewrite them', async () => {
+  // every model hears other words ("there are no va" for "Terranova", "far way" ...) and more of them
+  const heardWrong = [
+    { text: 'there', start: 0.1, end: 0.3 }, { text: 'are', start: 0.3, end: 0.5 }, { text: 'no', start: 0.5, end: 0.6 }, { text: 'va', start: 0.6, end: 0.8 },
+    { text: "I'll", start: 0.9, end: 1.4 }, { text: 'find', start: 1.7, end: 2.2 }, { text: 'you', start: 2.5, end: 3 },
+    ...lines[1].words.map((w) => ({ text: w.text === 'away' ? 'way' : w.text, start: w.start + 0.1, end: w.end + 0.1 })),
+    { text: 'extra', start: 7.2, end: 7.5 }, { text: 'words', start: 7.5, end: 7.8 }, { text: 'heard', start: 7.8, end: 8 },
+  ];
+  const f = stubFetch(() => ({ candidates: [{ source: 'groq-whisper', words: heardWrong }, { source: 'whisperx', words: heardWrong.map((w) => ({ ...w, start: w.start + 0.02, end: w.end + 0.02 })) }], skipped: [], reference: { plainLyrics: 'there are no va I will find you' } }));
+  try {
+    const out = await runDeepSync({ audio: new Blob([new Uint8Array(10)], { type: 'audio/wav' }), durationSec: 8, fileName: 'a.wav', lines, skipCloseUp: true, keepWords: true, referenceText: 'something else entirely' });
+    assert.equal(out.changed, true);
+    assert.deepEqual(out.lines.map((l) => l.text), lines.map((l) => l.text));
+    assert.deepEqual(out.lines.flatMap((l) => (l.words || []).map((w) => w.text)), lines.flatMap((l) => l.words.map((w) => w.text)));
+  } finally {
+    f.restore();
+  }
+});
