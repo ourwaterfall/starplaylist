@@ -9,15 +9,17 @@ import { scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCan
 import type { Op2Line } from './ourplaylist2Style';
 import {
   op2DripSites,
+  op2ExtendHeld,
   op2ExtendIndex,
-  op2ExtendTrail,
+  op2ExtendRow,
+  op2ExtendShift,
+  OP2_EXTEND_REF,
   op2FxTargets,
   op2Liq2AutoCount,
   op2Liq2Plan,
   op2Liq2State,
   op2TextHash,
   op2PopFrame,
-  op2PopParticles,
   type Op2DripSite,
   type Op2LiquidSettings,
 } from './op2LiquidFx';
@@ -72,6 +74,20 @@ function stepAt(line: Op2Line, t: number): number {
   let at = line.start;
   for (const st of line.steps) if (st.t <= t) at = st.t;
   return at;
+}
+
+/** The reveal step showing at t (the first one before it). */
+function stepAt2(line: Op2Line, t: number) {
+  let at: Op2Line['steps'][number] | null = null;
+  for (const st of line.steps) if (st.t <= t + 1e-9) at = st;
+  return at ?? line.steps[0] ?? null;
+}
+
+/** `part` in the case the drawn run `like` was shown in (upper / lower / as is). */
+function caseLike(part: string, like: string): string {
+  if (like !== like.toLowerCase() && like === like.toUpperCase()) return part.toUpperCase();
+  if (like !== like.toUpperCase() && like === like.toLowerCase()) return part.toLowerCase();
+  return part;
 }
 
 function wordBoxes(runs: FxRun[], W: number): Box[] {
@@ -215,17 +231,19 @@ export function liq2Drips(
   s: Pick<Op2LiquidSettings, 'liq2Every' | 'liq2Length' | 'liq2Width' | 'liq2Hollow' | 'liq2Count' | 'liq2Timing'>,
   H: number,
   seed: number,
-  wordsPerSec = 2
+  wordsPerSec = 2,
+  /** v22: the text grows (word / syllable steps): letters it will have, and sites on screen at a time. */
+  grow?: { letters: number; avail: (start: number) => number }
 ): LiqDrip[] {
   const out: LiqDrip[] = [];
   if (!sites.length || !(t >= t0)) return out;
   const pace = s.liq2Every / 1.02;
-  const count = s.liq2Count > 0 ? s.liq2Count : op2Liq2AutoCount(sites.length, wordsPerSec);
+  const count = s.liq2Count > 0 ? s.liq2Count : op2Liq2AutoCount(grow ? grow.letters : sites.length, wordsPerSec);
   const plan = op2Liq2Plan(
     sites.map((st) => ({ funnelCaps: st.funnel / st.cap })),
     t0,
     t,
-    { count, timing: s.liq2Timing, pace, lengthPct: s.liq2Length, seed }
+    { count, timing: s.liq2Timing, pace, lengthPct: s.liq2Length, seed, avail: grow?.avail }
   );
   const wk = s.liq2Width / 100;
   // only the last few can still be on screen
@@ -291,19 +309,18 @@ export function composeOp2Fx(inp: FxInput): void {
   const tc = T.ctx;
   clearCanvas(tc, W, H);
 
-  // -- per-word looks: pop (scale + echoes), v1 reveal (opacity, white flash)
+  // -- per-word looks: pop (scale + one echo), v1 reveal (opacity, white flash)
   interface Mod {
     scale: number;
     alpha: number;
     white: number;
     echoes: Array<{ scale: number; alpha: number }>;
-    burst: number;
   }
   const mods = new Map<number, Mod>();
   const modFor = (i: number) => {
     let m = mods.get(i);
     if (!m) {
-      m = { scale: 1, alpha: 1, white: 0, echoes: [], burst: -1 };
+      m = { scale: 1, alpha: 1, white: 0, echoes: [] };
       mods.set(i, m);
     }
     return m;
@@ -318,7 +335,6 @@ export function composeOp2Fx(inp: FxInput): void {
       const m = modFor(i);
       m.scale = pf.scale;
       m.echoes = pf.echoes;
-      m.burst = pf.p;
     });
   }
   // base: everything but the words drawn on their own
@@ -362,60 +378,42 @@ export function composeOp2Fx(inp: FxInput): void {
         tc.globalAlpha = 1;
       }
     }
-    if (m.burst >= 0 && s.popParticles > 0) {
-      const ps = op2PopParticles(s.seed, line.index * 16 + r.word, Math.round((24 * s.popParticles) / 100), m.burst, s.popSize);
-      tc.save();
-      tc.fillStyle = ink;
-      tc.strokeStyle = ink;
-      tc.lineCap = 'round';
-      const bw = r.w;
-      const bh = r.cap;
-      for (const p of ps) {
-        const sx = r.x + p.u * bw;
-        const sy = r.baseline - bh + p.v * bh;
-        const ex = sx + Math.cos(p.ang) * p.dist * r.cap;
-        const ey = sy + Math.sin(p.ang) * p.dist * r.cap;
-        tc.globalAlpha = p.alpha;
-        if (p.streak) {
-          tc.lineWidth = Math.max(1, p.r * r.cap * 0.9);
-          tc.beginPath();
-          tc.moveTo(ex - Math.cos(p.ang) * p.r * r.cap * 3, ey - Math.sin(p.ang) * p.r * r.cap * 3);
-          tc.lineTo(ex, ey);
-          tc.stroke();
-        } else {
-          tc.beginPath();
-          tc.arc(ex, ey, Math.max(0.6, p.r * r.cap), 0, Math.PI * 2);
-          tc.fill();
-        }
-      }
-      tc.restore();
-    }
   }
 
-  // -- 1. word extend: the trail of the held word's last letter
+  // -- 1. word extend (v22, rebuilt to the user's clip; timing and shapes in op2LiquidFx.ts): a
+  // genuinely long-held word is laid out again as ONE row with its vowel repeated ("MAAAAAAAN"), tight
+  // and at full opacity, that lands with its first letter at 69 % of the width, scrolls left at a
+  // steady pace and brakes to a stop with its last letter at 84 %; it stays until the next word cuts in
+  let extending = false;
   if (s.extendOn) {
     const ri = runs.findIndex((r) => r.word === inp.word);
     const r = runs[ri];
     const wt = line.wordTimes[inp.word];
-    const trimmed = r ? r.text.replace(/[\s.,!?;:"'’)\]-]+$/u, '') : '';
-    const letters = Array.from(trimmed);
+    const full = r ? caseLike(line.words[inp.word] ?? '', r.text) : '';
+    const trimmed = full.replace(/[\s.,!?;:"'’)\]-]+$/u, '');
     const vi = op2ExtendIndex(trimmed, s.extendLetter);
-    const ch = vi >= 0 ? letters[vi] : undefined;
-    if (r && wt && ch) {
+    if (r && wt && vi >= 0 && op2ExtendHeld(s, wt.sungEnd - wt.start, line.wordMedian ?? 0)) {
+      extending = true;
+      const t0 = fxWordStart(line, inp.word);
+      const letters = Array.from(full);
       tc.font = r.font;
-      const wOf = (str: string) => (str ? tc.measureText(str).width * r.sq + r.ls * Array.from(str).length : 0);
-      const before = letters.slice(0, vi).join('');
-      // the letters after the stretched one ("N" of "MAN") ride at the end of the trail
-      const after = letters.slice(vi + 1).join('');
-      // where the stretched letter starts / its advance
-      const startX = r.x + wOf(before);
-      const adv = runAdvance(tc, r, ch) * 0.92;
-      const xEnd = startX + adv / 0.92;
-      const afterW = after ? r.x + r.w - xEnd : 0;
-      const info: { head: number; pan?: number; tail?: number } = { head: xEnd, tail: afterW };
-      const copies = op2ExtendTrail(s, { start: fxWordStart(line, inp.word), sungEnd: Math.max(wt.sungEnd, fxWordStart(line, inp.word)) }, t, xEnd, adv, W * 0.985 - xEnd - afterW, info);
-      // with Follow, the view pans with a long row (reference video 3): the whole line moves left
-      const pan = info.pan ?? 0;
+      const gl = letters.map((ch) => {
+        const m = tc.measureText(ch);
+        const l = (m.actualBoundingBoxLeft ?? 0) * r.sq;
+        const w = Math.max(1, ((m.actualBoundingBoxLeft ?? 0) + (m.actualBoundingBoxRight ?? m.width)) * r.sq);
+        return { ch, l, w };
+      });
+      const gap = OP2_EXTEND_REF.gapCaps * r.cap;
+      const pitch = gl[vi].w + gap;
+      const baseW = gl.reduce((a, g) => a + g.w, 0) + gap * (gl.length - 1);
+      // big screen: the row lands at the clip's spot; a normal line: where the word already is
+      const startInk = big ? W * OP2_EXTEND_REF.startX : r.x - gl[0].l;
+      const row = op2ExtendRow(s, Math.max(0.05, wt.sungEnd - t0), pitch, baseW, startInk, W * OP2_EXTEND_REF.endX);
+      const shift = op2ExtendShift(row, t - t0);
+      // the word as the style drew it comes off; the rest of a normal line moves with the row
+      const b = boxes[ri];
+      tc.clearRect(b.x0, b.top, b.x1 - b.x0, b.bottom - b.top);
+      const pan = big ? 0 : shift;
       if (pan > 0.25) {
         const PN = scratchCanvas('op2-fx-pan', W, H);
         if (PN) {
@@ -425,52 +423,52 @@ export function composeOp2Fx(inp: FxInput): void {
           tc.drawImage(img(PN.canvas), -pan, 0);
         }
       }
-      if (after && (copies.length || info.head > xEnd + 0.5)) {
-        // lift the trailing letters off the text and put them back at the row's head (crisp, full strength)
-        const top = r.baseline - r.cap * 1.45;
-        const hgt = r.cap * 1.95;
-        const x0 = Math.floor(xEnd);
-        const x1 = Math.ceil(r.x + r.w + r.cap * 0.08);
-        tc.clearRect(x0 - pan, top, x1 - x0, hgt);
-        tc.drawImage(img(layer), x0, top, x1 - x0, hgt, x0 + (info.head - xEnd) - pan, top, x1 - x0, hgt);
-      }
       const a0 = mods.get(ri)?.alpha ?? 1;
-      const base = s.extendOpacity / 100;
-      // the copies go on their own layer at full strength, then that layer goes on at the trail
-      // opacity: overlapping copies never add up past it (the echo is exactly 50 % by default), and
-      // the layer is clipped between the word's end and the trailing letters, so the word stays one
-      // crisp copy
-      const TL = copies.length ? scratchCanvas('op2-fx-trail', W, H) : null;
-      if (TL) {
-        const lc2 = TL.ctx;
-        clearCanvas(lc2, W, H);
-        lc2.fillStyle = ink;
-        for (const cp of copies) {
-          lc2.globalAlpha = Math.min(1, cp.alpha / Math.max(1e-3, base));
-          paintGlyph(lc2, r, ch, cp.x - pan);
+      const copyA = s.extendAlpha / 100;
+      tc.save();
+      tc.fillStyle = ink;
+      let x = startInk - shift;
+      const place = (g: { ch: string; l: number; w: number }, alpha: number) => {
+        // only what can be on screen
+        if (x < W && x + g.w > 0) {
+          tc.globalAlpha = alpha * a0;
+          paintGlyph(tc, r, g.ch, x + g.l);
         }
-        lc2.globalAlpha = 1;
-        tc.save();
-        tc.beginPath();
-        tc.rect(xEnd - pan, 0, (after ? info.head : W + pan) - xEnd, H);
-        tc.clip();
-        tc.globalAlpha = base * a0;
-        tc.drawImage(img(TL.canvas), 0, 0);
-        tc.restore();
-      }
+        x += g.w + gap;
+      };
+      gl.forEach((g, i) => {
+        if (i !== vi) return place(g, 1);
+        for (let k = 0; k < row.count; k++) place(g, k ? copyA : 1);
+      });
+      tc.restore();
     }
   }
 
   // -- 3. liquid text v2: the letters themselves drip (a warp of the text's own pixels, WebGL2);
   // without WebGL2 the text stays clean and undistorted
-  if (s.liq2On && op2FxTargets(s.liq2Target, big)) {
+  // (not while a held word's row scrolls: its letters are no longer where the drips were found)
+  if (s.liq2On && !extending && op2FxTargets(s.liq2Target, big)) {
     const pr = probeSites(layer, runs, W, H);
-    // big words: each word drips from when it lands; normal lines once they are complete
-    const t0 = big ? stepAt(line, t) : Math.max(line.doneAt, line.start);
+    // v22 (the user: "it takes forever before dripping"): drips start the moment the text lands - a
+    // big word from when it lands, a normal line from its first word (no longer once it is complete);
+    // as the text grows each drip only picks letters already on screen when it starts
+    const t0 = big ? fxWordStart(line, inp.word) : line.start;
     // seeded by the line's text (and the screen's word on big screens): preview == export
     const seed = (s.seed + op2TextHash(line.words.join(' ')) + (big ? Math.round(t0 * 30) : 0)) % 1000003;
     const span = Math.max(0.3, line.doneAt - line.start);
-    const drips = liq2Drips(pr.sites, t, t0, s, H, seed, line.words.length / span);
+    const letters = Array.from((big ? (line.words[inp.word] ?? '') : line.words.join('')).replace(/[^\p{L}\p{N}]/gu, '')).length;
+    const avail = (start: number) => {
+      const st = stepAt2(line, Math.max(start, t0));
+      if (!st) return pr.sites.length;
+      const r = runs.find((q) => q.word === st.w) ?? runs[runs.length - 1];
+      tc.font = r.font;
+      const part = caseLike(st.part, r.text);
+      const right = r.x + tc.measureText(part).width * r.sq + r.ls * Array.from(part).length;
+      let n = 0;
+      for (const site of pr.sites) if (site.x < right + 0.5) n++;
+      return n;
+    };
+    const drips = liq2Drips(pr.sites, t, t0, s, H, seed, line.words.length / span, { letters: Math.max(1, letters), avail });
     if (drips.length) {
       let x0 = Infinity;
       let x1 = -Infinity;

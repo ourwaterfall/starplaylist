@@ -96,7 +96,7 @@ import {
   OP_FILL_STYLES,
   type OpUnfilled,
 } from './ourplaylistShared';
-import { OP2_LIQUID_DEFAULTS, sanitizeOp2Liquid, type Op2LiquidSettings } from './op2LiquidFx';
+import { OP2_LIQUID_DEFAULTS, op2SongWordMedian, sanitizeOp2Liquid, type Op2LiquidSettings } from './op2LiquidFx';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -1221,6 +1221,8 @@ export interface Op2Line {
   doneAt: number;
   /** Watermark shown under this line once complete. */
   wm: boolean;
+  /** v22: median sung length of the song's words, s (word extend only triggers well above it). */
+  wordMedian?: number;
 }
 
 export interface Op2Plan {
@@ -1484,6 +1486,9 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   for (let i = 0; i + 1 < out.length; i++) out[i].end = Math.min(out[i].end, out[i + 1].start);
   if (durationSec > 0 && out.length) out[out.length - 1].end = Math.max(out[out.length - 1].end, Math.min(durationSec, out[out.length - 1].end + 60));
   for (const l of out) l.end = Math.max(l.end, l.doneAt + 0.05);
+  // v22 word extend: a word extends only when held far longer than the song's typical word
+  const wordMedian = op2SongWordMedian(out.flatMap((l) => l.wordTimes));
+  for (const l of out) l.wordMedian = wordMedian;
 
   // colour swaps: every reveal step, and on the beat while a line holds
   const flips: number[] = [];

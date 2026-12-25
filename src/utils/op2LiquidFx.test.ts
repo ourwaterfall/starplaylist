@@ -11,9 +11,15 @@ import {
   OP2_LIQ2_LEN_MIN,
   OP2_LIQUID_DEFAULTS,
   op2DripSites,
-  op2ExtendGlide,
+  OP2_EXTEND_REF,
+  OP2_EXTEND_REF_SEC,
+  OP2_LIQ2_LEAD,
+  op2ExtendHeld,
   op2ExtendIndex,
-  op2ExtendTrail,
+  op2ExtendProgress,
+  op2ExtendRow,
+  op2ExtendShift,
+  op2SongWordMedian,
   op2FxAny,
   op2FxTargets,
   op2Liq2AutoCount,
@@ -27,7 +33,6 @@ import {
   op2TableSmooth,
   op2TextHash,
   op2PopFrame,
-  op2PopParticles,
   sanitizeOp2Liquid,
 } from './op2LiquidFx';
 import type { LyricLine } from '../types/studio';
@@ -54,18 +59,18 @@ test('v19: the effects are off by default and on every older save; nothing else 
 });
 
 test('settings: clamped, unknown values fall back, round-trip through the save', () => {
-  const s = sanitizeOp2Liquid({ extendOn: true, extendOpacity: 400, extendMinSec: -1, popEchoes: 9.6, popTarget: 'x', liq2Every: 0.01, liq2Width: 999, liq2Count: 9, liq2Timing: 'random' });
+  const s = sanitizeOp2Liquid({ extendOn: true, extendAlpha: 400, extendMinSec: -1, extendRatio: 99, popTarget: 'x', liq2Every: 0.01, liq2Width: 999, liq2Count: 9, liq2Timing: 'random' });
   assert.equal(s.extendOn, true);
-  assert.equal(s.extendOpacity, 100);
-  assert.equal(s.extendMinSec, 0.15);
-  assert.equal(s.popEchoes, 6);
+  assert.equal(s.extendAlpha, 100);
+  assert.equal(s.extendMinSec, 0.5);
+  assert.equal(s.extendRatio, 6);
   assert.equal(s.popTarget, 'big');
   assert.equal(s.liq2Count, 4);
   assert.equal(s.liq2Timing, 'overlap');
   assert.equal(s.liq2Every, 0.4);
   assert.equal(s.liq2Width, 200);
-  // the trail is 50 % by default (the ask)
-  assert.equal(OP2_LIQUID_DEFAULTS.extendOpacity, 50);
+  // the repeated letters are at full opacity by default (the clip)
+  assert.equal(OP2_LIQUID_DEFAULTS.extendAlpha, 100);
   const saved = ourplaylist2Settings({ ourplaylist2: { ...OP2_DEFAULTS, liq2On: true, liq2Every: 1.5, popOn: true, popTarget: 'all' } } as never);
   const again = ourplaylist2Settings({ ourplaylist2: saved } as never);
   assert.deepEqual(again, saved);
@@ -95,70 +100,75 @@ test('presets: every key of the two reference looks is a real setting and surviv
   assert.ok(!ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: {} }).some((f) => f.includes('Bodoni Moda')));
 });
 
-test('word extend: copies of the last letter slide in from the right into a 50 % trail, then slide back', () => {
+test('word extend: only genuinely long-held words trigger (>= 1.2 s AND > 2.5x the song median)', () => {
   const s = OP2_LIQUID_DEFAULTS;
-  assert.equal(s.extendMotion, 'smooth', 'smooth slide by default');
-  const word = { start: 1, sungEnd: 2.2 };
-  assert.deepEqual(op2ExtendTrail(s, { start: 1, sungEnd: 1.3 }, 1.2, 100, 20, 900), [], 'a short word gets no trail');
-  assert.deepEqual(op2ExtendTrail(s, word, 0.9, 100, 20, 900), [], 'nothing before the word');
-  const full = op2ExtendTrail(s, word, 2.15, 100, 20, 900);
-  assert.equal(full.length, 10, '100 % = 10 letters');
-  // settled: one copy per slot, left to right, never over the word, exactly the trail opacity (50 %)
-  full.forEach((c, k) => {
-    assert.ok(Math.abs(c.x - (100 + k * 20)) < 1e-6, `slot ${k} ${c.x}`);
-    assert.equal(c.alpha, 0.5);
-  });
-  // still sliding: every copy right of its slot, moving left, never left of the word's end
-  let prev = op2ExtendTrail(s, word, 1.02, 100, 20, 900);
-  for (let t = 1.04; t <= 2.2; t += 0.02) {
-    const cur = op2ExtendTrail(s, word, t, 100, 20, 900);
-    cur.forEach((c, k) => {
-      assert.ok(c.x >= 100 + k * 20 - 1e-6, 'never past its slot');
-      assert.ok(c.x >= 100 - 1e-6, 'never over the word');
-    });
-    if (prev.length && cur.length) assert.ok(cur[0].x <= prev[0].x + 1e-6, 'right -> left only');
-    prev = cur;
+  // a typical song: words of 0.3-0.6 s
+  const song = [0.3, 0.35, 0.4, 0.42, 0.45, 0.5, 0.5, 0.55, 0.6, 0.38, 0.47].map((d, i) => ({ start: i, sungEnd: i + d }));
+  const med = op2SongWordMedian(song);
+  assert.ok(Math.abs(med - 0.45) < 1e-9, `median ${med}`);
+  for (const d of [0.3, 0.4, 0.5, 0.6]) assert.equal(op2ExtendHeld(s, d, med), false, `a normal ${d} s word never extends`);
+  assert.equal(op2ExtendHeld(s, 0.5, med), false, 'the 0.5 s "MY" of the clip does not extend');
+  assert.equal(op2ExtendHeld(s, 0.5, 0.1), false, 'not even in a song of very short words (the 1.2 s floor)');
+  assert.equal(op2ExtendHeld(s, 1.1, 0.2), false, 'under the floor');
+  assert.equal(op2ExtendHeld(s, 1.2, 0.4), true, 'held 1.2 s, 3x the median');
+  assert.equal(op2ExtendHeld(s, 1.3, 0.6), false, 'held 1.3 s but only 2.2x a slow song median');
+  assert.equal(op2ExtendHeld(s, 5.3, med), true, 'the clip: MAN held ~5 s');
+  assert.equal(op2ExtendHeld(s, 1.4, 0), true, 'no median known: the floor alone');
+  assert.equal(op2ExtendHeld({ extendMinSec: 2, extendRatio: 2.5 }, 1.5, 0.3), false, 'the floor is a setting');
+  assert.equal(op2ExtendHeld({ extendMinSec: 1.2, extendRatio: 4 }, 1.5, 0.45), false, 'the ratio is a setting');
+  assert.equal(op2SongWordMedian([]), 0);
+  // the plan carries the song's median to every line (the renderer's trigger reads it)
+  const lyr = [
+    { id: 'a', text: 'my moon my', start: 1, end: 2.5, words: [{ text: 'my', start: 1, end: 1.5 }, { text: 'moon', start: 1.5, end: 2 }, { text: 'my', start: 2, end: 2.5 }] },
+    { id: 'b', text: 'man', start: 2.5, end: 8, words: [{ text: 'man', start: 2.5, end: 8 }] },
+  ] as unknown as LyricLine[];
+  const plan = buildOp2Plan(lyr, OP2_DEFAULTS, 10);
+  for (const l of plan.lines) assert.ok(Math.abs((l.wordMedian ?? 0) - 0.5) < 1e-9, `${l.wordMedian}`);
+  const all = plan.lines.flatMap((l) => l.wordTimes.map((w) => op2ExtendHeld(s, w.sungEnd - w.start, l.wordMedian ?? 0)));
+  assert.deepEqual(all, [false, false, false, true], 'only the held "man"');
+});
+
+test('word extend: the clip\'s motion - lands at 69 %, steady 38 px a frame, brakes to a stop at 84 %', () => {
+  assert.equal(op2ExtendProgress(0), 0);
+  assert.ok(Math.abs(op2ExtendProgress(1) - 1) < 1e-12);
+  const F = OP2_EXTEND_REF.cruise + OP2_EXTEND_REF.brake;
+  const v = (f: number) => (op2ExtendProgress((f + 0.01) / F) - op2ExtendProgress((f - 0.01) / F)) / 0.02;
+  assert.ok(Math.abs(v(5) - v(50)) < 1e-9, 'steady speed first');
+  assert.ok(Math.abs(v(OP2_EXTEND_REF.cruise - 0.05) - v(OP2_EXTEND_REF.cruise + 0.05)) < v(5) * 0.02, 'no jump into the brake');
+  for (let f = 56; f < F; f += 4) assert.ok(v(f + 4) <= v(f) + 1e-9, 'only slows down');
+  assert.ok(v(F - 0.05) < v(5) * 0.05, 'to a stop');
+  // the clip: 1280 px wide, A pitch 194 px, M+A+N ink 640 px, held past the end of the motion
+  const row = op2ExtendRow(OP2_LIQUID_DEFAULTS, 6, 194, 640, 881, 1069);
+  assert.equal(row.count, 21, 'MAAAAAAAAAAAAAAAAAAAAAN: 21 As');
+  assert.ok(Math.abs(row.travel - 4339) < 60, `travel ${row.travel} (measured 4339)`);
+  assert.ok(Math.abs(row.delay - 1 / 30) < 1e-9, 'one frame still');
+  assert.ok(Math.abs(row.delay + row.moveSec - OP2_EXTEND_REF_SEC) < 1e-9);
+  // measured row positions (px moved since the first frame), frame by frame
+  const measured: Array<[number, number]> = [[2, 39], [10, 344], [20, 726], [30, 1105], [50, 1871], [60, 2242], [80, 2901], [100, 3460], [120, 3914], [130, 4089], [140, 4226], [150, 4313], [159, 4339], [175, 4339]];
+  for (const [f, px] of measured) {
+    const got = op2ExtendShift(row, f / 30);
+    assert.ok(Math.abs(got - px) < 45, `frame ${f}: ${got.toFixed(0)} vs ${px}`);
   }
-  // smooth: the slide speed has no jumps (frame-to-frame steps change gradually)
-  const xs: number[] = [];
-  for (let t = 1.05; t < 1.95; t += 1 / 60) xs.push(op2ExtendTrail(s, word, t, 100, 20, 900)[0].x);
-  const v = xs.slice(1).map((x, i) => x - xs[i]);
-  const dv = v.slice(1).map((x, i) => Math.abs(x - v[i]));
-  assert.ok(Math.max(...dv) < Math.max(...v.map(Math.abs)) * 0.2, 'no sudden speed changes');
-  // over: the row retracts left behind the word's end (copies that reach it are dropped) and fades a little; gone after 0.28 s
-  const out = op2ExtendTrail(s, word, 2.35, 100, 20, 900);
-  assert.ok(out.length > 0 && out.length < full.length);
-  assert.ok(out.every((c) => c.x + 20 > 100 && c.alpha < 0.5 && c.alpha >= 0.25));
-  assert.deepEqual(op2ExtendTrail(s, word, 2.5, 100, 20, 900), []);
-  // capped to the room on the right (at least 4 letters), longer with Trail length
-  assert.equal(op2ExtendTrail({ ...s, extendFollow: false }, word, 2.15, 100, 20, 60).length, 4);
-  // Follow (default): the whole trail, panned so its head stays in view
-  const fi: { head: number; pan?: number } = { head: 0 };
-  assert.equal(op2ExtendTrail(s, word, 2.15, 100, 20, 60, fi).length, 10);
-  assert.ok(Math.abs((fi.pan ?? 0) - (10 * 20 - 60)) < 1e-6, 'pans by the overflow once settled');
-  assert.equal(op2ExtendTrail({ ...s, extendLength: 200 }, word, 2.15, 100, 20, 900).length, 20);
-  assert.ok(op2ExtendTrail({ ...s, extendOpacity: 80 }, word, 2.15, 100, 20, 900)[0].alpha > 0.7);
+  assert.equal(op2ExtendShift(row, 0), 0);
+  assert.equal(op2ExtendShift(row, 1 / 30), 0, 'frame 1 = frame 0 (still)');
+  const speed = op2ExtendShift(row, 20 / 30) - op2ExtendShift(row, 19 / 30);
+  assert.ok(Math.abs(speed - 38) < 1.2, `steady ${speed} px a frame`);
+  // first ink at 881 when it lands, last ink at 1069 once stopped
+  assert.ok(Math.abs(881 + 640 + 20 * 194 - row.travel - 1069) < 1e-6);
+  // a shorter hold: the same speed and curve, faster in time, fewer letters
+  const short = op2ExtendRow(OP2_LIQUID_DEFAULTS, 1.5, 194, 640, 881, 1069);
+  assert.ok(short.count >= 2 && short.count < 10, `${short.count}`);
+  assert.ok(short.delay + short.moveSec <= 1.5 + 1e-9, 'stops within the hold');
+  const ss = op2ExtendShift(short, 6 / 30) - op2ExtendShift(short, 5 / 30);
+  assert.ok(ss > 25 && ss < 60, `about the clip's speed: ${ss}`);
+  // always at least one extra letter and always moving left
+  const tiny = op2ExtendRow(OP2_LIQUID_DEFAULTS, 1.2, 194, 900, 881, 1069);
+  assert.ok(tiny.count >= 2 && tiny.travel > 0);
+  // Scroll speed: faster = more letters in the same time
+  assert.ok(op2ExtendRow({ extendSpeed: 150 }, 6, 194, 640, 881, 1069).count > row.count);
 });
 
-test('word extend: Instant puts each copy straight in its slot, one after another', () => {
-  const s = { ...OP2_LIQUID_DEFAULTS, extendMotion: 'instant' as const };
-  const word = { start: 1, sungEnd: 2.2 };
-  const early = op2ExtendTrail(s, word, 1.3, 100, 20, 900);
-  const late = op2ExtendTrail(s, word, 2.0, 100, 20, 900);
-  assert.ok(early.length > 0 && early.length < late.length);
-  for (const cs of [early, late]) cs.forEach((c, k) => assert.ok(Math.abs(c.x - (100 + k * 20)) < 1e-6 && c.alpha === 0.5));
-});
-
-test('word extend: the smooth glide runs at a steady speed, then eases to a stop (reference video 3)', () => {
-  assert.equal(op2ExtendGlide(0), 0);
-  assert.ok(Math.abs(op2ExtendGlide(1) - 1) < 1e-9);
-  const d = (q: number) => (op2ExtendGlide(q + 1e-4) - op2ExtendGlide(q - 1e-4)) / 2e-4;
-  assert.ok(Math.abs(d(0.1) - d(0.35)) < 1e-6, 'constant speed first');
-  assert.ok(Math.abs(d(0.4 - 1e-3) - d(0.4 + 1e-3)) < 0.01, 'no jump in speed');
-  assert.ok(d(0.999) < 0.01, 'eases to a stop');
-});
-
-test('word pop: springs in, echoes scale out and fade, particles fly out; over after its length', () => {
+test('word pop: springs in, exactly ONE echo copy scales out and fades; no particles; over after its length', () => {
   const s = OP2_LIQUID_DEFAULTS;
   assert.equal(op2PopFrame(s, 2, 1.99), null);
   assert.equal(op2PopFrame(s, 2, 2 + s.popMs / 1000), null);
@@ -167,20 +177,28 @@ test('word pop: springs in, echoes scale out and fade, particles fly out; over a
   const peak = Math.max(...Array.from({ length: 40 }, (_, i) => op2PopFrame(s, 2, 2 + (i / 40) * 0.52)!.scale));
   assert.ok(peak > 1.02, 'overshoots');
   assert.ok(Math.abs(op2PopFrame(s, 2, 2.5)!.scale - 1) < 0.02, 'settles');
+  for (let t = 2; t < 2.5; t += 0.01) assert.ok(op2PopFrame(s, 2, t)!.echoes.length <= 1, 'one echo copy');
   const f = op2PopFrame(s, 2, 2.15)!;
-  assert.equal(f.echoes.length, 3);
-  for (let j = 1; j < f.echoes.length; j++) {
-    assert.ok(f.echoes[j].scale > f.echoes[j - 1].scale, 'outer echoes bigger');
-    assert.ok(f.echoes[j].alpha < f.echoes[j - 1].alpha, 'and fainter');
-  }
+  assert.equal(f.echoes.length, 1);
+  assert.ok(f.echoes[0].scale > 1 && f.echoes[0].alpha > 0);
   assert.ok(op2PopFrame(s, 2, 2.45)!.echoes.every((e) => e.alpha < 0.1), 'fades out');
-  assert.equal(op2PopFrame({ ...s, popEchoes: 0 }, 2, 2.2)!.echoes.length, 0);
-  const p1 = op2PopParticles(7, 1, 14, 0.5, 100);
-  assert.deepEqual(p1, op2PopParticles(7, 1, 14, 0.5, 100), 'deterministic');
-  assert.ok(p1.length > 8);
-  const p2 = op2PopParticles(7, 1, 14, 0.8, 100);
-  const common = p1.filter((p) => p2.some((q) => q.ang === p.ang));
-  assert.ok(common.every((p) => p2.find((q) => q.ang === p.ang)!.dist >= p.dist), 'particles only move outward');
+  assert.ok(!('p' in f), 'no particle burst');
+});
+
+test('Liquid text v2: the first drip is already running when the text lands (v22)', () => {
+  assert.ok(OP2_LIQ2_LEAD <= 0, 'starts no later than the landing');
+  const plan = op2Liq2Plan(sites(6), 3, 3.1, { count: 1, timing: 'overlap', pace: 1, lengthPct: 100, seed: 5 });
+  assert.equal(plan.length, 1, 'a drip by 0.1 s after landing');
+  const st = op2Liq2State(3, plan[0].start, plan[0].len, 1, 50)!;
+  assert.ok(st && st.depth > 0.05, `visible on the landing frame: ${st?.depth}`);
+  assert.ok(op2Liq2State(3.1, plan[0].start, plan[0].len, 1, 50)!.depth > 0.12, 'and clearly growing 0.1 s later');
+  // a growing line: a drip only picks letters already on screen when it starts, and later letters
+  // never change an earlier pick
+  const avail = (t: number) => (t < 3.5 ? 2 : t < 4.2 ? 5 : 9);
+  const a = op2Liq2Plan(sites(9), 3, 8, { count: 2, timing: 'overlap', pace: 1, lengthPct: 100, seed: 11, avail });
+  for (const p of a) assert.ok(p.site < avail(p.start), `site ${p.site} at ${p.start}`);
+  const early = op2Liq2Plan(sites(5), 3, 4.1, { count: 2, timing: 'overlap', pace: 1, lengthPct: 100, seed: 11, avail });
+  assert.deepEqual(early, a.slice(0, early.length), 'the plan does not change as letters come in');
 });
 
 test('drip sites: from the letters bottom profile (baseline runs, stroke, funnel, counters)', () => {
@@ -216,19 +234,21 @@ test('drip sites: from the letters bottom profile (baseline runs, stroke, funnel
   assert.ok(z[0].funnel <= 30 * 0.55 + 1e-6);
 });
 
-test('v20 settings: new defaults, older saves keep working, no other typeface and no glow', () => {
+test('v22 settings: the rebuilt word extend drops the old trail keys; old saves keep working', () => {
   const d = OP2_LIQUID_DEFAULTS;
-  assert.equal(d.extendMotion, 'smooth');
   assert.equal(d.extendLetter, 'vowel');
-  assert.equal(d.extendFollow, true);
-  assert.equal(d.extendOpacity, 50);
-  const old = sanitizeOp2Liquid({ extendOn: true, liq1On: true, liq1Serif: true, liq1Glow: 140, extendMotion: 'wobbly', extendLetter: 7 });
+  assert.equal(d.extendMinSec, 1.2);
+  assert.equal(d.extendRatio, 2.5);
+  assert.equal(d.extendAlpha, 100);
+  assert.equal(d.extendSpeed, 100);
+  const old = sanitizeOp2Liquid({ extendOn: true, liq1On: true, extendMotion: 'instant', extendFollow: false, extendLength: 150, extendOpacity: 50, extendMinSec: 0.45, extendLetter: 7, popEchoes: 5, popParticles: 80 });
   assert.equal(old.extendOn, true);
-  assert.equal(old.extendMotion, 'smooth');
   assert.equal(old.extendLetter, 'vowel');
-  assert.equal(sanitizeOp2Liquid({ extendMotion: 'instant', extendLetter: 'last', extendFollow: false }).extendMotion, 'instant');
+  assert.equal(old.extendAlpha, 100, 'the old 50 % trail is not carried over');
+  assert.equal(old.extendMinSec, 1.2, 'an old (pre-v22) "held at least" is reset to the new default');
+  assert.equal(sanitizeOp2Liquid({ extendMinSec: 2, extendRatio: 3 }).extendMinSec, 2);
+  for (const k of ['extendMotion', 'extendFollow', 'extendLength', 'extendOpacity', 'popEchoes', 'popParticles']) assert.ok(!(k in old), k);
   assert.equal(sanitizeOp2Liquid({ extendLetter: 'last' }).extendLetter, 'last');
-  assert.equal(sanitizeOp2Liquid({ extendFollow: false }).extendFollow, false);
 });
 
 test('word extend: which letter stretches', () => {

@@ -163,47 +163,49 @@ test('Liquid text v2: drip sites over the whole line, drips deterministic and fi
   });
 });
 
-test('word extend (drawn): the held word stays one crisp copy, the echo trail is exactly 50 % and never darker where copies overlap', (t) =>
+test('word extend (drawn): only the genuinely held word extends; normal words draw exactly as with it off', (t) =>
   withNapi(t, (napi) => {
-    const fx = { extendOn: true, extendFollow: false, invertOff: true };
-    const at = 2.15; // "love" held 0.8 - 2.2 s: the trail is settled
-    // the same path with the word too short to stretch: the frame without a trail
-    const plain = frame(napi, { ...fx, extendMinSec: 2 }, at);
-    const ext = frame(napi, fx, at);
-    const px = (a: Uint8ClampedArray, x: number, y: number) => [a[(y * W + x) * 4], a[(y * W + x) * 4 + 1], a[(y * W + x) * 4 + 2]];
-    const bg = px(plain, 2, 2);
-    const dist = (c: number[]) => Math.max(Math.abs(c[0] - bg[0]), Math.abs(c[1] - bg[1]), Math.abs(c[2] - bg[2]));
-    // the text (the band through the middle; the corner decorations stay out of it): its left and
-    // right edges and its ink (the pixel farthest from the background)
-    const band: [number, number] = [Math.round(H * 0.45), Math.round(H * 0.57)];
-    let left = W;
-    let right = -1;
-    let inkD = 0;
-    for (let y = band[0]; y < band[1]; y++)
-      for (let x = Math.round(W * 0.3); x < W; x++) {
-        const d = dist(px(plain, x, y));
-        if (d > 40) {
-          right = Math.max(right, x);
-          left = Math.min(left, x);
-        }
-        inkD = Math.max(inkD, d);
-      }
-    assert.ok(right > 0 && inkD > 80, 'text found');
-    // over the words nothing changes: the held word is the same single crisp copy
-    assert.equal(diff(plain, ext, band, [left, right - 1]), 0, 'the word itself is untouched');
-    // right of it: the trail, never stronger than half the ink (overlapping copies do not add up)
-    let trailMax = 0;
-    for (let y = band[0]; y < band[1]; y++) for (let x = right + 2; x < W; x++) trailMax = Math.max(trailMax, dist(px(ext, x, y)));
-    assert.ok(Math.abs(trailMax / inkD - 0.5) < 0.06, `echo strength ${(trailMax / inkD).toFixed(3)} of the ink`);
+    // song median 0.5 s: "love" (sung 1.4 s) is held; i / you / BREAK / DOWN / drip / drop (0.3-0.7 s) are not
+    for (const at of [0.6, 2.5, 2.9, 3.4, 4.0, 5.0, 5.4]) {
+      assert.equal(diff(frame(napi, { extendOn: true }, at), frame(napi, {}, at)), 0, `a normal word at ${at} s is untouched`);
+    }
+    assert.ok(diff(frame(napi, { extendOn: true }, 1.6), frame(napi, {}, 1.6)) > 0.003, 'the held "love" extends');
+    // a higher ratio / floor switches it off
+    assert.equal(diff(frame(napi, { extendOn: true, extendRatio: 4 }, 1.6), frame(napi, {}, 1.6)), 0);
+    assert.equal(diff(frame(napi, { extendOn: true, extendMinSec: 2 }, 1.6), frame(napi, {}, 1.6)), 0);
   }));
 
-test('word extend (drawn): smooth and instant draw the same settled trail; the same time gives the same frame', (t) =>
+test('word extend (drawn): the repeated letters are full-strength ink by default, the opacity setting dims them; same time = same frame', (t) =>
   withNapi(t, (napi) => {
-    const a = frame(napi, { extendOn: true, extendFollow: false }, 2.15);
-    const b = frame(napi, { extendOn: true, extendFollow: false, extendMotion: 'instant' }, 2.15);
-    assert.ok(diff(a, b) < 0.002, 'settled trails match');
-    const mid1 = frame(napi, { extendOn: true }, 1.3);
+    const fx = { extendOn: true, invertOff: true };
+    const at = 2.1; // "love" held 0.8 - 2.2 s: the row has stopped
+    const full = frame(napi, fx, at);
+    const half = frame(napi, { ...fx, extendAlpha: 50 }, at);
+    const px = (a: Uint8ClampedArray, x: number, y: number) => [a[(y * W + x) * 4], a[(y * W + x) * 4 + 1], a[(y * W + x) * 4 + 2]];
+    const bg = px(full, 2, 2);
+    const dist = (c: number[]) => Math.max(Math.abs(c[0] - bg[0]), Math.abs(c[1] - bg[1]), Math.abs(c[2] - bg[2]));
+    const band: [number, number] = [Math.round(H * 0.45), Math.round(H * 0.57)];
+    // pixels that are ink in the full frame: in the half frame most of them are half way
+    let inkN = 0;
+    let fullStrong = 0;
+    let halfMid = 0;
+    let inkD = 0;
+    for (let y = band[0]; y < band[1]; y++) for (let x = 0; x < W; x++) inkD = Math.max(inkD, dist(px(full, x, y)));
+    for (let y = band[0]; y < band[1]; y++)
+      for (let x = Math.round(W * 0.2); x < Math.round(W * 0.8); x++) {
+        const d = dist(px(full, x, y));
+        if (d < inkD * 0.9) continue;
+        inkN++;
+        fullStrong++;
+        const h = dist(px(half, x, y)) / inkD;
+        if (h > 0.35 && h < 0.65) halfMid++;
+      }
+    assert.ok(inkN > 200, `a long row of ink: ${inkN}`);
+    assert.ok(halfMid / inkN > 0.5, `at 50 % most of the row is half strength (${(halfMid / inkN).toFixed(2)})`);
+    assert.ok(fullStrong === inkN);
+    // deterministic from the song time, whatever was drawn before
+    const m1 = frame(napi, { extendOn: true }, 1.3);
     frame(napi, { extendOn: true }, 2.0);
-    const mid2 = frame(napi, { extendOn: true }, 1.3);
-    assert.equal(diff(mid1, mid2), 0, 'deterministic from the song time');
+    assert.equal(diff(m1, frame(napi, { extendOn: true }, 1.3)), 0);
+    assert.equal(diff(frame(napi, { extendOn: true }, 1.3, true), m1), 0, 'preview == export');
   }));
