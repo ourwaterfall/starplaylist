@@ -487,10 +487,25 @@ const RINCVZ1: Record<string, EffectSetting[]> = {
 };
 
 const SIREROK1: Record<string, EffectSetting[]> = {
-  zoom: [pct('sirErokV1.zoomAmount', 'Amount', 0, 40), sl('sirErokV1.zoomSec', 'Shortest zoom time', 0.05, 2, ' s', 0.05, 2), pct('sirErokV1.maxWidth', 'Widest', 60, 98)],
+  zoom: [
+    seg('sirErokV1.holdMotion', 'While a word holds', [
+      ['spacing', 'Spacing opens'],
+      ['zoom', 'Line zooms in'],
+    ]),
+    pct('sirErokV1.zoomAmount', 'How much wider', 0, 40),
+    sl('sirErokV1.zoomSec', 'Shortest time', 0.05, 2, ' s', 0.05, 2),
+    pct('sirErokV1.maxWidth', 'Widest', 60, 98),
+  ],
   bgText: [pct('sirErokV1.bgScale', 'Size', 110, 400), pct('sirErokV1.bgOpacity', 'Opacity', 3, 100), tg('sirErokV1.bgRepeat', 'Repeat across the frame'), tg('sirErokV1.bgSoft', 'Soft')],
   red: [
-    pct('sirErokV1.wRed', 'How often', 1, 100),
+    seg('sirErokV1.redEvery', 'Every … lines', [
+      [1, 'Every'],
+      [2, '2'],
+      [3, '3'],
+      [4, '4'],
+      [5, '5'],
+      [6, '6'],
+    ]),
     pct('sirErokV1.redFrom', 'Height when it lands', 8, 60),
     pct('sirErokV1.redTo', 'Height at the end', 8, 85),
     pct('sirErokV1.redWidth', 'Width', 20, 90),

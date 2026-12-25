@@ -9,9 +9,11 @@ import type { LyricStyleConfig } from '../types/studio';
 import {
   SIR_EFFECTS,
   SIR_EFFECT_LABELS,
+  SIR_EROK_V1_DEFAULTS,
   SIR_EROK_V1_SPEC,
   SIR_FONTS,
   SIR_PALETTES,
+  SIR_RED_EVERY_OPTIONS,
   sirColors,
   sirErokV1Settings,
   sirResetToReference,
@@ -19,6 +21,7 @@ import {
   type SirCase,
   type SirErokV1Settings,
   type SirFlipBy,
+  type SirHoldMotion,
   type SirNumKey,
   type SirOnly,
   type SirWmPlace,
@@ -57,7 +60,7 @@ export const SirErokV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
   };
   const tg = (k: keyof SirErokV1Settings, label: string) => <PToggle key={k} label={label} checked={Boolean(s[k])} onChange={(v) => set({ [k]: v } as Partial<SirErokV1Settings>)} />;
   /** An effect weight as a switch (0 = off) with its settings beneath when on. */
-  const weightSwitch = (k: 'wRed' | 'wRedLine' | 'wStretch' | 'wTilt', label: string, def: number, children: React.ReactNode) => (
+  const weightSwitch = (k: 'wRedLine' | 'wStretch' | 'wTilt', label: string, def: number, children: React.ReactNode) => (
     <PToggle label={label} checked={s[k] > 0} onChange={(v) => set({ [k]: v ? def : 0 } as Partial<SirErokV1Settings>)}>
       {sl(k, 'How often')}
       {children}
@@ -171,13 +174,24 @@ export const SirErokV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
       </PSection>
 
       {/* ---------------- motion ---------------- */}
-      <PSection group="motion" testId="sirerokv1-motion" keywords="zoom refit glide speed">
-        <PToggle label="Slow zoom while a line holds" checked={s.zoomOn} onChange={(v) => set({ zoomOn: v })}>
+      <PSection group="motion" testId="sirerokv1-motion" keywords="zoom refit glide speed letter spacing tracking spread open widen">
+        <PToggle label="Letter spacing opens while a line holds" checked={s.zoomOn} onChange={(v) => set({ zoomOn: v })}>
+          <span className="text-[11px] text-[var(--text-muted)]">While a word holds</span>
+          <PSeg<SirHoldMotion>
+            label="While a word holds"
+            value={s.holdMotion}
+            options={[
+              ['spacing', 'Spacing opens'],
+              ['zoom', 'Line zooms in'],
+            ]}
+            onChange={(v) => set({ holdMotion: v })}
+          />
           <Grid>
-            {sl('zoomAmount', 'Amount', '%')}
-            {sl('zoomSec', 'Min. zoom time', ' s', 2)}
+            {sl('zoomAmount', s.holdMotion === 'spacing' ? 'How much wider' : 'Amount', '%')}
+            {sl('zoomSec', 'Min. time', ' s', 2)}
             {sl('maxWidth', 'Widest', '%')}
           </Grid>
+          <p className={panelHint}>Reference: the letters spread apart (the line ~13 % wider by the next word, slow then faster) while their height stays the same.</p>
         </PToggle>
         <Grid>{sl('refitSec', 'Re-fit glide (0 = cut)', ' s', 2)}</Grid>
       </PSection>
@@ -218,10 +232,17 @@ export const SirErokV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           ))}
         </select>
         {s.only === 'auto' && <Grid>{sl('wFit', 'Plain word type')}</Grid>}
-        {weightSwitch(
-          'wRed',
-          'Red stretching word',
-          45,
+        <PToggle label="Red stretching word" checked={s.redEvery > 0} onChange={(v) => set({ redEvery: v ? SIR_EROK_V1_DEFAULTS.redEvery : 0 })}>
+          <span className="text-[11px] text-[var(--text-muted)]">Red word every … lines</span>
+          <PSeg<string>
+            label="Red word every … lines"
+            value={String(Math.max(1, s.redEvery))}
+            options={SIR_RED_EVERY_OPTIONS.map((n) => [String(n), n === 1 ? 'Every' : `${n}`] as [string, string])}
+            onChange={(v) => set({ redEvery: Number(v) })}
+          />
+          <p className={panelHint}>
+            {s.redEvery === 1 ? 'Every line ends on the red word.' : `The red word lands on line 1, then every ${s.redEvery}${s.redEvery === 2 ? 'nd' : s.redEvery === 3 ? 'rd' : 'th'} line (reference: every 3rd).`}
+          </p>
           <Grid>
             {sl('redFrom', 'Height when it lands', '%')}
             {sl('redTo', 'Height at the end', '%')}
@@ -233,7 +254,7 @@ export const SirErokV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
             {sl('redLinger', 'Stays after the line', ' s', 2)}
             {sl('redCut', 'Cuts the background', '%')}
           </Grid>
-        )}
+        </PToggle>
         {weightSwitch('wRedLine', 'Red lines', 15, <p className={panelHint}>A whole line in the accent colour with the glow.</p>)}
         {weightSwitch('wStretch', 'Stretching lines', 18, <Grid>{sl('stretchTo', 'Grows to', '%')}</Grid>)}
         {weightSwitch('wTilt', 'Tilted lines', 12, <Grid>{sl('tiltDeg', 'Angle', '°')}</Grid>)}

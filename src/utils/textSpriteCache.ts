@@ -48,6 +48,12 @@ export interface SpriteSpec {
   tight?: boolean;
   /** Faux bold: an outline of this many em on each side of every stroke, in the text colour (rain lyrics v1 big words). */
   bold?: number;
+  /**
+   * A sprite that changes every frame (sir.erok v1's opening letter spacing): drawn into one reused
+   * canvas per slot name instead of the cache, so it never pushes the cached sprites out. The returned
+   * sprite is only valid until the next call with the same slot: draw it right away.
+   */
+  transient?: string;
 }
 
 const MAX = 160;
@@ -130,13 +136,27 @@ function inkBounds(text: string, font: string, spacingPx: number): { left: numbe
   return { left: Math.max(0, m.actualBoundingBoxLeft || 0), right: Math.max(0, (m.actualBoundingBoxRight || 0) + extra), ascent: Math.max(0, asc), descent: Math.max(0, desc) };
 }
 
+const transientSlots = new Map<string, ScratchCanvas>();
+/** The reused canvas of a transient slot, at least w x h (grown in 64 px steps, so it is rarely resized). */
+function transientCanvas(slot: string, w: number, h: number): ScratchCanvas | null {
+  let cv = transientSlots.get(slot) ?? null;
+  const gw = Math.ceil(w / 64) * 64;
+  const gh = Math.ceil(h / 64) * 64;
+  if (!cv || cv.width < w || cv.height < h || cv.width > gw * 2 || cv.height > gh * 2) {
+    cv = newCanvas(gw, gh);
+    if (!cv) return null;
+    transientSlots.set(slot, cv);
+  }
+  return cv;
+}
+
 /** The sprite for a spec (made on first use). Null when no canvas can be made. */
 export function textSprite(spec: SpriteSpec): TextSprite | null {
-  const px = spriteBucket(spec.px);
+  const px = spec.transient ? Math.max(4, Math.min(1400, spec.px)) : spriteBucket(spec.px);
   const tr = spec.tracking ?? 0;
   const g = spec.glow;
   const key = [spec.family, spec.weight, spec.fontStyle ?? '', px, spec.color, tr, g ? `${g.em}|${g.color}|${g.strength ?? 1}` : '', spec.tight ? 'T' : '', spec.bold ? `b${spec.bold}` : '', spec.text].join('\u0001');
-  const hit = cache.get(key);
+  const hit = spec.transient ? undefined : cache.get(key);
   if (hit !== undefined) {
     cache.delete(key);
     cache.set(key, hit);
@@ -163,10 +183,20 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
       h = Math.ceil(oy + b.descent + m);
     }
   }
-  const cv = newCanvas(w, h);
+  const cv = spec.transient ? transientCanvas(spec.transient, w, h) : newCanvas(w, h);
   if (!cv) return null;
   const c = cv.getContext('2d') as LCtx | null;
   if (!c) return null;
+  if (spec.transient) {
+    // the whole reused canvas is the sprite (its spare edge is transparent padding)
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = 'source-over';
+    c.shadowBlur = 0;
+    c.clearRect(0, 0, cv.width, cv.height);
+    w = cv.width;
+    h = cv.height;
+  }
   c.font = font;
   c.textAlign = 'left';
   c.textBaseline = 'alphabetic';
@@ -209,7 +239,7 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
   }
   const sp: TextSprite = { canvas: cv, w, h, ox, oy, px, adv, cap };
   // only keep sprites drawn with the real face (a fallback face is redrawn once the font loads)
-  if (canvasFontReady(font)) {
+  if (!spec.transient && canvasFontReady(font)) {
     cache.set(key, sp);
     cachedPx += w * h;
     while (cache.size > 1 && (cache.size > MAX || cachedPx > MAX_PX)) {

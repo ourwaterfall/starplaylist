@@ -614,7 +614,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'sir-erok-v1',
     label: 'sir.erok v1',
-    summary: 'Black and vignetted white swapping per line: a serif line building word by word that always fits its box and zooms in, the line huge and faint behind it, the last word stretching tall in red with a glow, red, stretching and tilted lines, hair cracks and slices, 4:3',
+    summary: 'Black and vignetted white swapping per line: a serif line building word by word that always fits its box while its letter spacing opens, the line huge and faint behind it, every few lines (you pick 1-6) the last word stretching tall in red with a glow, red, stretching and tilted lines, hair cracks and slices, 4:3',
     swatchBg: '#000000',
     swatchFg: '#F41A0A',
     patch: {
