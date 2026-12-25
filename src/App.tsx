@@ -5083,6 +5083,17 @@ export default function App() {
             </div>
           </header>
 
+      {/* Studio while the account's projects are still loading (a new device has none on it yet):
+          a steady placeholder instead of an empty screen that the studio then pops into */}
+      {section === 'studio' && !activeProject && syncState === 'saving' && (
+        <div className="flex-1 flex items-center justify-center min-h-0" data-testid="studio-loading">
+          <p className="text-sm font-medium text-[var(--text-secondary)] inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--bg-surface)_76%,transparent)] border border-[var(--border-subtle)]">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" aria-hidden="true" />
+            Opening your projects…
+          </p>
+        </div>
+      )}
+
       {/* Main content area */}
       {section === 'studio' && activeProject && (
         <div className="flex-1 flex flex-col min-h-0">

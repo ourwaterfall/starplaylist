@@ -84,3 +84,12 @@ test('motion blur on the GPU: a lost context keeps the sharp frame instead of a 
   const src = read('src', 'utils', 'motionBlurGl.ts');
   assert.match(src, /if \(gl\.isContextLost\(\)\) \{\s*st\.lost = true;\s*return null;/);
 });
+
+test('no late nudges: Preview / Hide share one width, the mono face is preloaded, the studio shows a steady placeholder while projects load', () => {
+  const polish = read('src', 'styles', 'polish.css');
+  assert.match(polish, /\.preview-toggle \{[^}]*min-width: 6\.75rem;/);
+  assert.match(read('index.html'), /<link rel="preload" href="\/fonts\/ui\/GeistMono-VF-latin\.woff2" as="font"/);
+  const app = read('src', 'App.tsx');
+  assert.match(app, /section === 'studio' && !activeProject && syncState === 'saving' && \(/);
+  assert.match(app, /data-testid="studio-loading"/);
+});
