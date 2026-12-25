@@ -34,6 +34,7 @@ import { normalizeDeepGlow } from './deepGlow';
 import { wordFinisherSettings } from './wordFinisher';
 import { raindropSettings } from './raindrops';
 import { ilhamV4Settings } from './ilhamV4Style';
+import { ilhamV5Settings } from './ilhamV5Style';
 import { tiktokWmSettings } from './tiktokWatermark';
 
 type Style = LyricStyleConfig;
@@ -53,6 +54,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   sirErokV1: (s) => sirErokV1Settings(s) as unknown as Obj,
   rainLyricsV1: (s) => rainLyricsV1Settings(s) as unknown as Obj,
   ilhamV4: (s) => ilhamV4Settings(s) as unknown as Obj,
+  ilhamV5: (s) => ilhamV5Settings(s) as unknown as Obj,
   ourplaylist2: (s) => ourplaylist2Settings(s) as unknown as Obj,
   ourplaylist: (s) => ourplaylistSettings(s) as unknown as Obj,
   riri: (s) => ririSettings(s) as unknown as Obj,
@@ -312,6 +314,16 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('glow', 'Lyric glow', 'White glow on the first row, purple on the gradient row.', 'ilhamV4.glow', 72),
     amount('bokeh', 'Light specks', 'Faint bokeh specks drifting over the background.', 'ilhamV4.bokeh', 40),
   ],
+  'ilham-v5': [
+    toggle('type', 'Smooth type-in', 'Each new word or syllable smears in sideways for a frame.', 'ilhamV5.typeOn'),
+    toggle('syllables', 'Syllable by syllable', 'Long words type in part by part ("in–" then "inside").', 'ilhamV5.syllables'),
+    toggle('pop', 'Small then big', 'The line switches between a small and a bigger size on every word.', 'ilhamV5.popMode', 'alternate', 'off'),
+    toggle('stretch', 'First word stretch', 'The first word of every line lands stretched tall, then snaps back.', 'ilhamV5.stretchOn'),
+    toggle('exit', 'Line smear-out', 'The old line smears away right before the next one.', 'ilhamV5.exitOn'),
+    amount('glow', 'Lyric glow', 'A soft glow around the letters.', 'ilhamV5.glow', 30),
+    amount('vignette', 'Vignette', 'Darker corners over the video.', 'ilhamV5.vignette', 35),
+    toggle('watermark', 'Watermark', 'Your handle, small, at the bottom centre.', 'ilhamV5.wmShow'),
+  ],
   'sir-erok-v1': [
     toggle('zoom', 'Slow zoom', 'A held line zooms in, slowly at first, never out of its box.', 'sirErokV1.zoomOn'),
     toggle('bgText', 'Giant faint line behind', 'The line again about twice as big and see-through behind it.', 'sirErokV1.bgTextOn'),
@@ -533,6 +545,7 @@ const KEEP_NESTED: Record<string, string[]> = {
   rincvzV1: ['wmText', 'seed'],
   sirErokV1: ['wmText', 'seed'],
   rainLyricsV1: ['wmText', 'seed'],
+  ilhamV5: ['wmText', 'seed'],
   ourplaylist2: ['wmText'],
   ourplaylist: ['clips', 'cutPoints'],
   riri: ['cdImageId'],
@@ -565,6 +578,7 @@ export function resetStyleLook(style: Style): Style {
     if (field === 'riri3' && typeof src.font === 'string' && src.font.startsWith('custom:')) kept.font = src.font;
     if (field === 'vibeyV1' && typeof src.scriptFont === 'string' && src.scriptFont.startsWith('custom:')) kept.scriptFont = src.scriptFont;
     if (field === 'sirErokV1' && typeof src.font === 'string' && src.font.startsWith('custom:')) kept.font = src.font;
+    if (field === 'ilhamV5' && typeof src.font === 'string' && src.font.startsWith('custom:')) kept.font = src.font;
     if (field === 'rainLyricsV1') for (const f of ['randomFont', 'bigFont', 'smallFont']) if (typeof src[f] === 'string' && (src[f] as string).startsWith('custom:')) kept[f] = src[f];
     if (field === 'rincvzV1') {
       if (typeof src.smallFont === 'string' && src.smallFont.startsWith('custom:')) kept.smallFont = src.smallFont;

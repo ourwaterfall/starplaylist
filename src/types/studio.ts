@@ -14,6 +14,7 @@ import type { RincvzV1Settings } from '../utils/rincvzV1Style';
 import type { SirErokV1Settings } from '../utils/sirErokV1Style';
 import type { RainLyricsV1Settings } from '../utils/rainLyricsV1Style';
 import type { IlhamV4Settings } from '../utils/ilhamV4Style';
+import type { IlhamV5Settings } from '../utils/ilhamV5Style';
 export type { AccentThemeId as ThemeId } from '../theme/accentThemes';
 import type { AccentThemeId as ThemeId, ThemeGroup } from '../theme/accentThemes';
 
@@ -61,6 +62,7 @@ export type LyricAnimationStyle =
   /** removed style: old projects draw as ilham v1 glow */
   | 'ilham-v2'
   | 'ilham-v4'
+  | 'ilham-v5'
   | 'riri-v1'
   | 'riri-v2'
   | 'riri-v3'
@@ -552,6 +554,8 @@ export interface LyricStyleConfig {
   rainLyricsV1?: Partial<RainLyricsV1Settings>;
   /** ilham v4 (flower edit) settings, nested in ONE field (see ilhamV4Style.ts). */
   ilhamV4?: Partial<IlhamV4Settings>;
+  /** ilham v5 settings (nested in ONE field for the Firestore 80-key cap; see ilhamV5Style.ts). */
+  ilhamV5?: Partial<IlhamV5Settings>;
   /** Word finisher (nested in one field, see WordFinisherSettings). Missing = off. */
   finisher?: Partial<WordFinisherSettings>;
   /** Deep Glow settings for all 5 styles (nested on purpose, see DeepGlowSettings). */

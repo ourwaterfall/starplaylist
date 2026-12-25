@@ -193,7 +193,27 @@ export const VIBEY3_LYRICS: LyricLine[] = [
   timed('be us against the world', [20.3, 20.9, 21.5, 22.0, 22.4], 24.1),
 ];
 
+/** Spans from word starts: each word ends where the next starts (the last at `lastEnd`). */
+function startsAt(text: string, starts: number[], lastEnd: number, lineEnd: number): LyricLine {
+  return wordsAt(text, starts.map((t, i) => [t, starts[i + 1] ?? lastEnd] as [number, number]), lineEnd);
+}
+
+// ilham v5: the reference clip 1000033619's lyric, word starts from the frames where each word lands
+// (30 fps; the smear frame is the step). "inside" types as "in–" (2.933) then "inside" (3.233).
+export const ILHAM5_LYRICS: LyricLine[] = [
+  startsAt('i hate to see you cry', [0.033, 0.2, 0.433, 0.7, 0.933, 1.167], 1.55, 1.567),
+  startsAt('my love is dying inside', [1.567, 1.833, 2.133, 2.5, 2.933], 3.45, 3.467),
+  startsAt('i can fix all those lies', [3.467, 4.033, 4.333, 4.6, 4.933, 5.233], 5.9, 5.933),
+  startsAt('oh, baby, babe, i run', [5.933, 6.233, 6.533, 6.9, 7.2], 7.6, 7.633),
+  startsAt("but i'm running to you", [7.633, 7.8, 8.1, 8.5, 8.733], 9.5, 9.567),
+  startsAt("you won't see me cry", [9.567, 9.833, 10.067, 10.333, 10.733], 11.4, 11.433),
+  startsAt("i'm hiding inside", [11.433, 11.633, 11.9], 13.1, 13.233),
+  startsAt('my heart is in pain', [13.233, 13.467, 13.733, 14.0, 14.367], 14.8, 14.867),
+  startsAt("but i'm smiling for you", [14.867, 15.1, 15.4, 15.8, 16.033], 16.4, 16.42),
+];
+
 export function lyricSet(name: string | undefined): LyricLine[] {
+  if (name === 'ilham5') return ILHAM5_LYRICS;
   if (name === 'vibey3') return VIBEY3_LYRICS;
   if (name === 'ilham4') return ILHAM4_LYRICS;
   if (name === 'rincvz1') return RINCVZ1_LYRICS;

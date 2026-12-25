@@ -22,7 +22,9 @@ export function styleUsesVideoBackdrop(style: Pick<LyricStyleConfig, 'backdropMo
     // riri v3: the imported video is its background video section until one is picked
     style.animationStyle === 'riri-v3' ||
     // thunderclouds v1: the imported video is the (graded) night-drive background
-    style.animationStyle === 'thunderclouds-v1'
+    style.animationStyle === 'thunderclouds-v1' ||
+    // ilham v5: the imported video is the (dark, grey) background, the lyrics over it
+    style.animationStyle === 'ilham-v5'
   );
 }
 
