@@ -157,10 +157,10 @@ export function strokeDropShine(ctx: Ctx, x: number, cy: number, rx: number, ry:
   ctx.globalAlpha *= alpha;
   ctx.strokeStyle = color;
   ctx.lineCap = 'round';
-  ctx.lineWidth = Math.max(0.6, rx * 0.22);
+  ctx.lineWidth = Math.max(0.6, rx * 0.3);
   ctx.beginPath();
-  ctx.moveTo(x - rx * 0.32, cy - ry * 0.55);
-  ctx.quadraticCurveTo(x - rx * 0.5, cy, x - rx * 0.34, cy + ry * 0.45);
+  ctx.moveTo(x - rx * 0.2, cy - ry * 0.6);
+  ctx.quadraticCurveTo(x - rx * 0.42, cy, x - rx * 0.22, cy + ry * 0.5);
   ctx.stroke();
   ctx.restore();
 }

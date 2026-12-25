@@ -4,7 +4,7 @@
  * Per frame: one bg fill; the HUD as two cached quarter-size layers (this slot and the next, cross-faded,
  * drifting), each one scaled drawImage, so it is soft like the reference; the words as cached sprites
  * (front with its glow baked in, the giant echo from a half-size sprite drawn 2x, which also softens
- * it); the melt as the word sprite stretched down from its cap top plus three copies of its bottom
+ * it); the melt as the word sprite stretched down from its cap top plus four copies of its bottom
  * rows stretched into long streaks (the glyph stems become the liquid runs, so it costs four drawImage
  * per word, no per-pixel work); the exit as a few offset copies. A pure function of the lyric clock.
  */
@@ -36,7 +36,7 @@ export interface LiquidTextV1FrameInput {
   exporting?: boolean;
 }
 
-const REF_CAP = 0.039;
+const REF_CAP = 0.045;
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (x: number) => {
   const u = clamp01(x);
@@ -184,9 +184,10 @@ function drawStreaks(ctx: CanvasRenderingContext2D, sp: TextSprite, x: number, b
   const capTop = baseline - sp.cap * k;
   const yStart = capTop + (sp.cap - sliceH - capPx * 0.02) * k * sy;
   const parts: Array<[number, number]> = [
-    [1, 0.32],
-    [0.55, 0.42],
-    [0.24, 0.6],
+    [1, 0.2],
+    [0.72, 0.24],
+    [0.46, 0.3],
+    [0.24, 0.42],
   ];
   for (const [f, a] of parts) {
     ctx.globalAlpha = alpha * a;
@@ -291,10 +292,11 @@ function drawLine(ctx: CanvasRenderingContext2D, W: number, H: number, t: number
         const sp = textSprite({ text: w.text, family: stack, weight: 400, px: ePx * 0.5, color: echoCol, tracking: tr, tight: true });
         if (!sp) continue;
         const x = ecx + (w.x - rcx) * ek;
-        const sy = 1 + melt * 1.6 * (s.meltStretch / 100);
+        const m = ri === layout.length - 1 ? melt : melt * 0.15;
+        const sy = 1 + m * 3.0 * (s.meltStretch / 100);
         const a = alphaMul * p * (s.echoOpacity / 100);
         drawWordSprite(ctx, sp, x, baseline, ePx, sy, a);
-        if (melt > 0.001) drawStreaks(ctx, sp, x, baseline, ePx, sy, H * 0.9 * melt * (s.meltDrip / 100), a * 0.9);
+        if (m > 0.001) drawStreaks(ctx, sp, x, baseline, ePx, sy, H * 0.9 * m * (s.meltDrip / 100), a * 0.9);
       }
     });
   }
@@ -309,7 +311,9 @@ function drawLine(ctx: CanvasRenderingContext2D, W: number, H: number, t: number
     const p = (t - line.start) / dur;
     return p > 0 && p < 1.15 ? { x: x0 + (x1 - x0 + cap * 4) * p - cap * 2, w: cap * 2.2 } : null;
   })();
-  for (const r of layout) {
+  layout.forEach((r, ri) => {
+    // the melt runs on the last row (the reference's "HURT ME", "BLEED", "HOLD ME"); the rows above barely move
+    const m = ri === layout.length - 1 ? melt : melt * 0.08;
     for (const w of r.words) {
       const p = s.wordFade > 0 ? smooth((t - w.start) / s.wordFade) : t >= w.start ? 1 : 0;
       if (p <= 0) continue;
@@ -318,9 +322,13 @@ function drawLine(ctx: CanvasRenderingContext2D, W: number, H: number, t: number
       const fpx = px * zoom;
       const sp = textSprite({ text: w.text, family: stack, weight: s.fontWeight, px: fpx, color: ink, tracking: tr, glow, tight: true });
       if (!sp) continue;
-      const sy = 1 + melt * 1.4 * (s.meltStretch / 100);
+      const sy = 1 + m * 3.2 * (s.meltStretch / 100);
       drawWordSprite(ctx, sp, fx, fBase, fpx, sy, p * alphaMul);
-      if (melt > 0.001) drawStreaks(ctx, sp, fx, fBase, fpx, sy, cap * zoom * 3 * melt * (s.meltDrip / 100), p * alphaMul);
+      if (m > 0.001) {
+        // streaks from the glyphs themselves (a sprite without the glow, so the halo does not smear)
+        const bare = glow ? textSprite({ text: w.text, family: stack, weight: s.fontWeight, px: fpx, color: ink, tracking: tr, tight: true }) : sp;
+        if (bare) drawStreaks(ctx, bare, fx, fBase, fpx, sy, cap * zoom * 6 * m * (s.meltDrip / 100), p * alphaMul);
+      }
       if (sheenX && fx < sheenX.x + sheenX.w && fx + w.w * zoom > sheenX.x - sheenX.w) {
         const white = textSprite({ text: w.text, family: stack, weight: s.fontWeight, px: fpx, color: '#FFFFFF', tracking: tr, tight: true });
         if (white) {
@@ -336,6 +344,6 @@ function drawLine(ctx: CanvasRenderingContext2D, W: number, H: number, t: number
         }
       }
     }
-  }
+  });
   ctx.globalAlpha = 1;
 }

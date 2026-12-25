@@ -5,14 +5,14 @@
  * - Background: near black (#020403) with a blurred, flickering green HUD (big seven-segment-like
  *   digits, small number strings, brackets, chevrons, thin rules, soft green glows at the edges); its
  *   layout changes about every 0.6 s, always soft.
- * - Lines: small spaced serif caps (front cap 0.039 H, tracking ~0.18 em, row pitch 1.6 cap), one
+ * - Lines: small spaced serif caps (front cap ~0.045 H as the block zooms, tracking ~0.18 em, row pitch 1.6 cap), one
  *   lyric line per screen in up to two balanced rows ("THAT'S / OKAY BABY,"), laid out at full width
  *   and revealed word by word in place (fade-up ~0.3 s). Lines alternate white (#F2F2F2, a soft white
  *   glow) and green (#3BD24F); behind each, the same line ~3.2x bigger and faint (grey #8C8C8C /
  *   dark green #1B6B2C at ~45 %), its words appearing with the front ones.
- * - The whole block zooms in slowly (~3.5 %/s) while the echo drifts left.
+ * - The whole block zooms in slowly (~5 %/s) while the echo drifts left.
  * - Liquid melt (the green lines): ~0.15 s after the last word lands, the letters stretch down
- *   (bottoms first: up to 2.4x tall, cap tops fixed) and the glyph bottoms run into long vertical
+ *   (the last row: up to ~4x tall, cap tops fixed) and the glyph bottoms run into long vertical
  *   liquid streaks, the echo melting further, while a white sheen slides across the green letters.
  * - Exit: a quick sideways smear + fade (~0.25 s), then the next line.
  *
@@ -102,9 +102,9 @@ export interface LiquidTextV1Settings {
   meltDelay: number;
   /** Melt time, s. */
   meltSec: number;
-  /** How tall the letters stretch, % (100 = 2.4x). */
+  /** How tall the letters stretch, % (100 = 4.2x). */
   meltStretch: number;
-  /** Streak length, % (100 = 3 caps). */
+  /** Streak length, % (100 = 6 caps). */
   meltDrip: number;
   /** White sheen across accent lines. */
   sheenOn: boolean;
@@ -142,7 +142,7 @@ export const LIQUID_V1_DEFAULTS: LiquidTextV1Settings = {
   alternate: true,
   startAccent: false,
   wordFade: 0.3,
-  zoom: 3.5,
+  zoom: 5,
   glow: 100,
   echoOn: true,
   echoScale: 3.2,
@@ -265,9 +265,9 @@ export function liquidV1IsAccent(i: number, s: Pick<LiquidTextV1Settings, 'alter
 export function liquidV1Melt(lastWordStart: number, s: Pick<LiquidTextV1Settings, 'meltDelay' | 'meltSec'>, t: number): number {
   const u = (t - lastWordStart - s.meltDelay) / Math.max(0.05, s.meltSec);
   if (u <= 0) return 0;
-  // liquid gives way slowly, then runs (ease-in), and keeps creeping a little after
+  // the letters give way at once and slow down as they run (ease-out), then keep creeping a little
   const x = Math.min(1, u);
-  return 0.88 * x * x * (2 - x) + 0.12 * Math.min(1, Math.max(0, u - 1) * 0.5 + x * 0);
+  return 0.88 * x * (2 - x) + 0.12 * Math.min(1, Math.max(0, u - 1) * 0.5);
 }
 
 /** The line on screen at t and its exit progress (0 = fully up, 1 = gone). */

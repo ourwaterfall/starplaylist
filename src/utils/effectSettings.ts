@@ -592,7 +592,80 @@ const OURPLAYLIST: Record<string, EffectSetting[]> = {
   endFade: [sl('ourplaylist.endFadeSec', 'Length', 0.05, 3, 's', 0.05, 2)],
 };
 
+const WX_TRIGGERS: Array<[string, string]> = [
+  ['long', 'Long words'],
+  ['big', 'Big words'],
+  ['all', 'All words'],
+];
+const OP2_WORD_FX: Record<string, EffectSetting[]> = {
+  wordExtend: [
+    seg('ourplaylist2.wxMode', 'Copies of', [['echo', 'Whole word'], ['letters', 'Last letter']]),
+    seg('ourplaylist2.wxDirection', 'Trails to', [['left', 'Left'], ['right', 'Right'], ['both', 'Both']]),
+    seg('ourplaylist2.wxTrigger', 'On', WX_TRIGGERS),
+    pct('ourplaylist2.wxOpacity', 'Opacity', 5, 100),
+    sl('ourplaylist2.wxCount', 'Copies', 1, 16),
+    pct('ourplaylist2.wxSpacing', 'Spacing', 5, 150),
+    pct('ourplaylist2.wxSpeed', 'Glide speed', 0, 300),
+    pct('ourplaylist2.wxFalloff', 'Fade toward tail', 0, 100),
+    sl('ourplaylist2.wxRise', 'Stretch-out time', 0.05, 2, ' s', 0.05, 2),
+    when(sl('ourplaylist2.wxMinSec', 'Long = held at least', 0.1, 3, ' s', 0.05, 2), is('ourplaylist2.wxTrigger', 'long')),
+  ],
+  wordPop: [
+    seg('ourplaylist2.wpTrigger', 'On', WX_TRIGGERS),
+    seg('ourplaylist2.wpShape', 'Burst', [['streaks', 'Streaks'], ['dots', 'Dots'], ['both', 'Both']]),
+    pct('ourplaylist2.wpStrength', 'Pop strength', 0, 200),
+    sl('ourplaylist2.wpCount', 'Particles', 4, 40),
+    pct('ourplaylist2.wpSize', 'Burst size', 20, 300),
+    sl('ourplaylist2.wpDuration', 'Duration', 0.2, 2, ' s', 0.05, 2),
+    tg('ourplaylist2.wpRing', 'Shockwave ring'),
+    seg('ourplaylist2.wpColorMode', 'Burst colour', [['text', 'Text colour'], ['custom', 'Own colour']]),
+    when(col('ourplaylist2.wpColor', 'Colour'), is('ourplaylist2.wpColorMode', 'custom')),
+  ],
+  liquidDrops: [
+    seg('ourplaylist2.ldTrigger', 'On', WX_TRIGGERS),
+    pct('ourplaylist2.ldAmount', 'Amount', 5, 100),
+    pct('ourplaylist2.ldLength', 'Drip length', 20, 300),
+    pct('ourplaylist2.ldSpeed', 'Speed', 20, 300),
+    pct('ourplaylist2.ldGoo', 'Gooeyness', 0, 100),
+    pct('ourplaylist2.ldSize', 'Size', 30, 200),
+    tg('ourplaylist2.ldFall', 'Drops fall'),
+    seg('ourplaylist2.ldColorMode', 'Drip colour', [['text', 'Text colour'], ['custom', 'Own colour']]),
+    when(col('ourplaylist2.ldColor', 'Colour'), is('ourplaylist2.ldColorMode', 'custom')),
+  ],
+};
+
+const LIQUID1: Record<string, EffectSetting[]> = {
+  melt: [
+    seg('liquidTextV1.meltOn', 'Melts', [['accent', 'Accent lines'], ['all', 'Every line']]),
+    sl('liquidTextV1.meltDelay', 'Starts after last word', 0, 2, ' s', 0.05, 2),
+    sl('liquidTextV1.meltSec', 'Melt time', 0.2, 3, ' s', 0.05, 2),
+    pct('liquidTextV1.meltStretch', 'Stretch', 0, 250),
+    pct('liquidTextV1.meltDrip', 'Streak length', 0, 300),
+  ],
+  glow: [pct('liquidTextV1.glow', 'Glow', 0, 200)],
+  echo: [sl('liquidTextV1.echoScale', 'Size', 1.5, 5, '×', 0.1, 1), pct('liquidTextV1.echoOpacity', 'Opacity', 0, 100), sl('liquidTextV1.echoDrift', 'Drift', -5, 5, ' %/s', 0.1, 1)],
+  smear: [sl('liquidTextV1.smearSec', 'Smear time', 0.05, 1, ' s', 0.01, 2)],
+  hud: [pct('liquidTextV1.hudOpacity', 'Opacity', 0, 200), sl('liquidTextV1.hudEvery', 'Changes every', 0.2, 3, ' s', 0.05, 2), pct('liquidTextV1.hudGlow', 'Edge glow', 0, 200)],
+  watermark: [pct('liquidTextV1.wmSize', 'Size', 40, 250)],
+};
+
+const LIQUID2: Record<string, EffectSetting[]> = {
+  drips: [
+    sl('liquidTextV2.dripEvery', 'New drip every', 0.4, 4, ' s', 0.05, 2),
+    sl('liquidTextV2.dripOoze', 'Ooze time', 0.3, 3, ' s', 0.05, 2),
+    pct('liquidTextV2.dripLength', 'Length', 20, 300),
+    pct('liquidTextV2.dripGoo', 'Gooeyness', 0, 100),
+    pct('liquidTextV2.dripWidth', 'Width', 30, 200),
+    sl('liquidTextV2.dripsAtOnce', 'Letters at once', 1, 6),
+    pct('liquidTextV2.fallSpeed', 'Fall speed', 20, 300),
+  ],
+  wordFade: [sl('liquidTextV2.wordFade', 'Word fade-up', 0, 1, ' s', 0.01, 2)],
+  caption: [pct('liquidTextV2.topSize', 'Size', 40, 250)],
+  watermark: [pct('liquidTextV2.wmSize', 'Size', 40, 250)],
+};
+
 const OURPLAYLIST2: Record<string, EffectSetting[]> = {
+  ...OP2_WORD_FX,
   flicker: [pct('ourplaylist2.flicker', 'Amount', 1, 100)],
   star: [
     pct('ourplaylist2.symbolSize', 'Size', 30, 800),
@@ -730,6 +803,8 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'ilham-v5': ILHAM5,
   'ourplaylist-v1': OURPLAYLIST,
   'ourplaylist-v2': OURPLAYLIST2,
+  'liquid-text-v1': LIQUID1,
+  'liquid-text-v2': LIQUID2,
   'kenn-v1': KENN,
   'natlusmd-v1': NATLUS,
   'evxlyrics-v1': EVX,
@@ -778,6 +853,8 @@ export const NO_SETTINGS = new Set<string>([
   'riri-v3:planetRise',
   'ourplaylist-v2:endFade',
   'ourplaylist-v2:wmDashes',
+  'liquid-text-v1:sheen',
+  'liquid-text-v2:shine',
   'kenn-v1:echo',
   'kenn-v1:build',
   'kenn-v1:outline',

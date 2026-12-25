@@ -181,8 +181,10 @@ function drawLine(ctx: CanvasRenderingContext2D, W: number, H: number, U: number
       if (st.root > 0.3) pathDrip(ctx, xCol, y, st);
       if (st.drop && y + st.drop.y - st.drop.ry * 1.2 < H) {
         // the falling drop is a long thin spindle (the reference's is ~1.5 cap long)
-        const rx = Math.max(1, st.drop.rx * 0.62);
-        const ry = Math.min(cap * 0.9, st.drop.ry * 1.25);
+        // it stretches with its fall (the reference's reaches ~4 caps long, ~0.2 cap wide)
+        const fallen = Math.max(0, st.drop.y - len);
+        const ry = cap * Math.min(2.3, 0.35 + fallen / (cap * 1.6));
+        const rx = Math.max(1, cap * (0.075 + 0.035 * Math.min(1, fallen / (cap * 2))) * (s.dripWidth / 100));
         ctx.moveTo(xCol, y + st.drop.y - ry);
         pathDrop(ctx, xCol, y + st.drop.y, rx, ry);
         shines.push([xCol, y + st.drop.y, rx, ry]);
