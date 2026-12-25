@@ -101,12 +101,13 @@ export function ilhamV5Face(id: string): IlhamV5Face {
 
 // ---- settings ------------------------------------------------------------------------------------------
 
+/** Where the handle sits: bottom centre (reference) or the TikTok stamp beside the line. */
+export type IlhamV5WmPos = 'bottom' | 'lyrics';
 export type IlhamV5Case = 'lower' | 'asis' | 'upper';
 export type IlhamV5PopMode = 'alternate' | 'pop' | 'off';
 export type IlhamV5SmearDir = 'horizontal' | 'vertical' | 'mixed';
 export type IlhamV5Mark = 'dash' | 'hyphen' | 'tilde' | 'none';
 export type IlhamV5WarpTarget = 'text' | 'video';
-export type IlhamV5WmPos = 'bottom' | 'lyrics';
 
 export interface IlhamV5Settings {
   v: number;
