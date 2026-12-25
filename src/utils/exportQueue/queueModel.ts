@@ -550,7 +550,7 @@ export function deserializeJob(raw: unknown): ExportJob | null {
   const s = r.settings as Partial<JobSettings>;
   const aspectRatio = (['16:9', '4:3', '9:16', '1:1'] as AspectRatio[]).includes(s.aspectRatio as AspectRatio) ? (s.aspectRatio as AspectRatio) : snap.aspectRatio || '16:9';
   const resolution: ExportResolution = s.resolution === '720p' ? '720p' : '1080p';
-  const fps: ExportFps = s.fps === 24 || s.fps === 60 ? s.fps : 30;
+  const fps: ExportFps = s.fps === 24 || s.fps === 30 ? s.fps : 60;
   const inputs = (r.inputs ?? {}) as Partial<JobInputs>;
   const status = STATUSES.includes(r.status as JobStatus) ? (r.status as JobStatus) : 'queued';
   const result = r.result && typeof r.result === 'object' ? (r.result as JobResultMeta) : null;

@@ -1440,7 +1440,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   defaultTimingOffsetMs: 0,
   autoSaveEnabled: true,
   defaultExportResolution: '1080p',
-  defaultExportFps: 30,
+  defaultExportFps: 60,
   defaultStyle: { ...DEFAULT_STYLE_CONFIG, ...ANIMATION_STYLES[0].patch },
   updatedAt: Date.now(),
 };

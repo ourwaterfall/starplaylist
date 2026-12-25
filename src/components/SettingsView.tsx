@@ -198,8 +198,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className={field}
               >
                 <option value={24}>24 fps (Cinema)</option>
-                <option value={30}>30 fps (Standard)</option>
-                <option value={60}>60 fps (Smooth)</option>
+                <option value={30}>30 fps</option>
+                <option value={60}>60 fps (Smooth, default)</option>
               </select>
             </div>
             <div className="space-y-1.5">

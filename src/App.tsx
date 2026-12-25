@@ -42,6 +42,7 @@ import type {
   UserPreferences,
 } from './types/studio';
 import { DEFAULT_PREFERENCES, THEMES, createDemoProject } from './data/presets';
+import { exportFpsUpgradedThisSession, upgradeExportFpsDefault, upgradeExportFpsDefaultOnce } from './utils/exportFpsDefault';
 import { signalIntroReady } from './utils/introController';
 import { applyThemeVars, normalizeThemeId } from './theme/accentThemes';
 import {
@@ -332,7 +333,7 @@ function loadUserLocalPrefs(uid?: string): UserPreferences {
     if (!raw) return { ...DEFAULT_PREFERENCES, ownerId: uid || 'local' };
     const parsed = JSON.parse(raw) as Partial<UserPreferences>;
     const validTheme: ThemeId = normalizeThemeId(parsed.theme);
-    return {
+    return upgradeExportFpsDefaultOnce({
       ...DEFAULT_PREFERENCES,
       ...parsed,
       ownerId: uid || parsed.ownerId || 'local',
@@ -341,7 +342,7 @@ function loadUserLocalPrefs(uid?: string): UserPreferences {
         ...DEFAULT_PREFERENCES.defaultStyle,
         ...(parsed.defaultStyle || {}),
       },
-    };
+    }, uid);
   } catch {
     return { ...DEFAULT_PREFERENCES, ownerId: uid || 'local' };
   }
@@ -1053,6 +1054,8 @@ export default function App() {
               ...(cloudPrefs.defaultStyle || {}),
             },
           };
+          // cloud copy saved while 30 fps was the default: follow this device's one-time move to 60
+          if (exportFpsUpgradedThisSession(nextUser.uid)) activePrefs = upgradeExportFpsDefault(activePrefs, false);
           setPreferences(activePrefs);
           try {
             localStorage.setItem(lsPrefsKey(nextUser.uid), JSON.stringify(activePrefs));
