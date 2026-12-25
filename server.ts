@@ -3125,7 +3125,10 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
             return [{ provider, title: v.title, artist: v.artist, text: lrclibText(v.lrclib || { plainLyrics: v.plainLyrics, syncedLyrics: v.syncedLyrics }).text || v.plainLyrics, synced: Boolean(v.syncedLyrics), syncedLyrics: v.syncedLyrics, lrclibId: v.lrclib?.id, match: v.overlap }];
           }
           const speed = song.candidates.find((c) => c.provider === 'shazam')?.speed || 1;
-          const list = await runTimed(lrclibVersions(fetch, { title: song.title, artist: song.artist, durationSec: audioDurationSec * speed }), 9000, []);
+          // (Dec 2026) the upload's length is the SONG's length only for a whole-song upload: a 30 s
+          // clip's length used to favour 30 s snippet / mis-tagged LRCLIB entries over the real song
+          const songLen = audioDurationSec * speed;
+          const list = await runTimed(lrclibVersions(fetch, { title: song.title, artist: song.artist, durationSec: songLen >= 90 ? songLen : undefined }), 9000, []);
           return list.map((t) => {
             const lt = lrclibText(t);
             return { provider, title: t.trackName || song.title, artist: t.artistName || song.artist, text: lt.text, synced: lt.synced, syncedLyrics: t.syncedLyrics || null, lrclibId: t.id, url: t.id ? `https://lrclib.net/api/get/${t.id}` : undefined, match: null };

@@ -18,6 +18,7 @@
  * them. Timing is NOT touched here (except LRCLIB's own synced timestamps, passed through as-is).
  */
 import { normToken } from './syncCore.ts';
+import { phoneticSimilarity } from './lyricReconcile.ts';
 
 /* ----------------------------------------- Types ----------------------------------------- */
 
@@ -115,6 +116,9 @@ export const EDIT_MAX_SLOWDOWN = 1 / 0.7;
 export const EDIT_OVERLAP_THRESHOLD = 0.75;
 /** ...measured on at least this many transcribed words. */
 export const EDIT_MIN_SNIPPET_WORDS = 10;
+/** A long snippet (this many words) needs less in-order share: chance matches do not add up over it. */
+export const LONG_SNIPPET_WORDS = 20;
+export const EDIT_OVERLAP_THRESHOLD_LONG = 0.6;
 export const SNIPPET_OVERLAP_THRESHOLD = 0.5;
 /** Fewer transcribed words than this cannot verify anything (instrumental / failed transcription). */
 export const MIN_SNIPPET_WORDS = 5;
@@ -168,7 +172,7 @@ function editDistanceAtMost1(a: string, b: string): boolean {
 /** Same word, allowing one-letter mishearings / spellings on longer words ("gonna"/"gona"). */
 export function fuzzyWordEqual(a: string, b: string): boolean {
   if (a === b) return true;
-  if (a.length >= 4 && b.length >= 4) return editDistanceAtMost1(a, b);
+  if (a.length >= 4 && b.length >= 4) return editDistanceAtMost1(a, b) || phoneticSimilarity(a, b) >= 0.8;
   return false;
 }
 
@@ -271,7 +275,11 @@ export function checkLrclibCandidate(
   const overlap = inOrderOverlap(params.snippet, lyrics);
   if (durationDelta > DURATION_TOLERANCE_SEC) {
     const fitsEdit = params.audioDurationSec <= duration * EDIT_MAX_SLOWDOWN;
-    const strong = overlap >= EDIT_OVERLAP_THRESHOLD && lyricWords(params.snippet).length >= EDIT_MIN_SNIPPET_WORDS;
+    // (Dec 2026) a clip's AI transcript of sung, sped-up / pitched vocals mishears a third of the
+    // words; a long snippet still matching in order (well above what another song's lyrics give)
+    // is the song. 0.75 threw the real lyrics of the user's clips away and left the misheard words.
+    const n = lyricWords(params.snippet).length;
+    const strong = n >= EDIT_MIN_SNIPPET_WORDS && overlap >= (n >= LONG_SNIPPET_WORDS ? EDIT_OVERLAP_THRESHOLD_LONG : EDIT_OVERLAP_THRESHOLD);
     if (fitsEdit && strong) return { ok: true, durationDelta, overlap, edit: true };
     return { ok: false, reason: 'duration_mismatch', durationDelta, overlap };
   }

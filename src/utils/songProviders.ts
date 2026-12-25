@@ -491,6 +491,9 @@ export function rankLrclib(list: LrclibTrackLite[], want: { title: string; artis
       let s = nameSimilarity(t.trackName || '', want.title) * 3;
       if (want.artist) s += nameSimilarity(t.artistName || '', want.artist) * 2;
       if (want.durationSec && t.duration) s += Math.abs(t.duration - want.durationSec) <= 4 ? 1.5 : Math.abs(t.duration - want.durationSec) <= 15 ? 0.5 : 0;
+      // (Dec 2026) no song length known (a clip): a full-length entry beats an entry whose length
+      // says it is a snippet / mis-tagged upload (they carry odd LRC timing or only part of the song)
+      else if (t.duration) s += t.duration >= 90 ? 0.4 : t.duration < 60 ? -0.6 : 0;
       if (t.syncedLyrics) s += 1;
       return { t, s };
     })

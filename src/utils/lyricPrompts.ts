@@ -86,7 +86,7 @@ export function buildAlignmentPromptLines(params: AlignmentPromptParams): string
         : `\nUnverified web notes (may be about a DIFFERENT song):\n"""\n${webVerifiedNotes.slice(0, 3000)}\n"""\nUse them only to spell a word you clearly hear. Never copy a line from them that is not sung in this audio.`
       : '',
     officialLyrics
-      ? `\nOfficial lyrics from LRCLIB (human-made; spellings to prefer, but only lines actually sung in THIS clip, in the order heard; a line sung twice in the clip is written twice; its timestamps, if any, are for the ORIGINAL recording and must not be copied):\n"""\n${officialLyrics.slice(0, 6000)}\n"""`
+      ? `\nOfficial lyrics from LRCLIB (human-made; spellings to prefer, but only lines actually sung in THIS clip, in the order heard; a line sung twice in the clip is written twice; its timestamps, if any, are for the ORIGINAL recording and must not be copied). The clip can be ANY part of the song (a later verse, a bridge, the last chorus): find the part from the words you hear, never assume it is the song's beginning or its first chorus:\n"""\n${officialLyrics.slice(0, 6000)}\n"""`
       : '',
     transcriptBlock,
     '\nTiming rules (karaoke grade — every number is checked against the waveform):',
