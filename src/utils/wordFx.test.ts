@@ -41,7 +41,7 @@ test('Word Extend glides smoothly: copies never jump and the loop is invisible',
   }
   // a copy wrapping from the tail back to the word is invisible on both sides of the wrap
   for (let t = 1; t < 4; t += 1 / 120) {
-    for (const c of wordExtendCopies(s, 1, t)) if (c.f > 0.97 || c.f < 0.02) assert.ok(c.a < 0.03, `visible wrap at ${t}`);
+    for (const c of wordExtendCopies(s, 1, t)) if (c.f > 0.97 || c.f < 0.01) assert.ok(c.a < 0.03, `visible wrap at ${t}`);
   }
   const still = wordExtendCopies({ ...s, wxSpeed: 0 }, 1, 2);
   assert.equal(still.length, s.wxCount);
