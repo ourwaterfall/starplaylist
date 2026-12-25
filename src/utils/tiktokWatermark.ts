@@ -353,15 +353,42 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
   return out;
 }
 
-/** "@handle" to draw: the typed name, else the video's watermark text, else the creator handle. */
+/**
+ * The nested settings that hold each style's own Watermark text box (the box at the top of its
+ * Watermark section). Styles not listed (Primo v1 / v2, riri v1 / v2) use the shared
+ * `style.watermarkText`.
+ */
+const OWN_WM_FIELD: Partial<Record<LyricAnimationStyle, string>> = {
+  'primo-v1': 'primo',
+  'kenn-v1': 'kenn',
+  'rincvz-v1': 'rincvzV1',
+  'natlusmd-v1': 'natlus',
+  'evxlyrics-v1': 'evx',
+  'thunderclouds-v1': 'thunder1',
+  'thunderclouds-v2': 'thunder2',
+  'ourplaylist-v2': 'ourplaylist2',
+  'riri-v3': 'riri3',
+  'rain-lyrics-v1': 'rainLyricsV1',
+  'ilham-v5': 'ilhamV5',
+  'sir-erok-v1': 'sirErokV1',
+};
+
+/** What the user typed in the style's own Watermark text box ('' when blank). */
+export function styleTypedWatermark(style: Pick<LyricStyleConfig, 'animationStyle' | 'watermarkText'> | null | undefined): string {
+  const field = style?.animationStyle ? OWN_WM_FIELD[style.animationStyle] : undefined;
+  const raw = field ? (style as unknown as Record<string, { wmText?: unknown } | undefined>)[field]?.wmText : style?.watermarkText;
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+/**
+ * "@handle" to draw: the name typed in the stamp's own username box, else the handle typed in the
+ * style's Watermark text box, else the shared watermark text, else the creator handle. A missing
+ * "@" is added; a typed one is kept (never doubled).
+ */
 export function tiktokWmHandle(s: Pick<TikTokWmSettings, 'username'>, style: Pick<LyricStyleConfig, 'animationStyle' | 'watermarkCreator' | 'watermarkText'> | null | undefined): string {
-  const typed = s.username.trim();
-  // rain lyrics v1, ilham v5 and sir.erok v1 keep their handle in their own settings (shared with their own watermark)
-  const ownField = style?.animationStyle === 'rain-lyrics-v1' ? 'rainLyricsV1' : style?.animationStyle === 'ilham-v5' ? 'ilhamV5' : style?.animationStyle === 'sir-erok-v1' ? 'sirErokV1' : null;
-  const ownWm = ownField ? (style as unknown as Record<string, { wmText?: unknown } | undefined>)[ownField]?.wmText : undefined;
-  const own = typeof ownWm === 'string' ? ownWm.trim() : '';
-  const raw = typed || own || resolveWatermarkText(style?.watermarkText, style ?? null);
-  const t = raw.trim().replace(/^@+/, '');
+  const typed = typeof s.username === 'string' ? s.username.trim() : '';
+  const raw = typed || styleTypedWatermark(style) || resolveWatermarkText(style?.watermarkText, style ?? null);
+  const t = raw.trim().replace(/^@+/, '').trim();
   return t ? `@${t}` : '@username';
 }
 
