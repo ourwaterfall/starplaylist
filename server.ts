@@ -1931,6 +1931,50 @@ app.post('/api/detect-video-lyrics', express.json({ limit: '6mb' }), async (req,
 });
 
 /**
+ * May Gemini transcribe for this request? (2026-12-26, the user: "I don't want Gemini to
+ * transcribe"). The app sends allowGemini=1 only when the user picked a Gemini model or turned the
+ * Gemini fallback on; an old client that sends no model at all still gets the old Gemini path.
+ */
+function geminiTranscribeAllowed(req: express.Request): boolean {
+  const model = String(req.body?.transcriptionModel || 'gemini');
+  if (model === 'gemini' || model === 'gemini-transcribe-1') return true;
+  return String(req.body?.allowGemini || '') === '1';
+}
+
+/** Gemini word passes / agent listens are off for this request (the app's noGemini flag). */
+function geminiPassesOff(req: express.Request): boolean {
+  return String(req.body?.noGemini || '') === '1';
+}
+
+/**
+ * With Gemini off and every non-Gemini model failed: the song's LRCLIB lyrics fitted to the clip
+ * (no AI call), or null (→ the client's own rescue: on-device Whisper, LRCLIB, editable timeline).
+ */
+async function rescueWithoutGemini(req: express.Request, lrclib: LrclibTrack | null, reason: string): Promise<{ result: Record<string, unknown>; quality: TranscriptQuality } | null> {
+  const file = req.file;
+  if (!file?.buffer?.length) return null;
+  const fileName = String(req.body?.fileName || file.originalname || 'track').slice(0, 200);
+  return rescueTranscription({
+    audio: file.buffer,
+    mimeType: normalizeMimeType(req.body?.mimeType || file.mimetype, fileName),
+    durationSec: Math.max(1, Math.min(7200, Number(req.body?.durationSec) || 180)),
+    energyHintsRaw: String(req.body?.energyHints || '').slice(0, 64000),
+    transcript: '',
+    lrclib,
+    languageHint: String(req.body?.languageHint || '').slice(0, 64),
+    title: String(req.body?.titleHint || '').slice(0, 160),
+    artist: String(req.body?.artistHint || '').slice(0, 160),
+    reason,
+    allowAi: false,
+  }).catch(() => null);
+}
+
+/** 502 that says no non-Gemini model could make the lyrics (the client then rescues on the device). */
+function noNonGeminiModel(res: express.Response, detail: string): void {
+  res.status(502).json({ error: `No Whisper model could transcribe this audio (${detail.slice(0, 200)}). Gemini is off in Settings → Transcription.`, code: 'no_model' });
+}
+
+/**
  * The one-shot request (/api/transcribe, the fallback when the stream drops) honours the picked
  * model and "Free models first" too (2026-12-25): their result, or null → the Gemini path.
  */
@@ -1984,6 +2028,17 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     const first = await firstChoiceTranscription(req).catch(() => null);
     if (first) {
       res.json({ result: first.result, lrclib: null, stageUsed: `model_${first.model}` });
+      return;
+    }
+    if (!geminiTranscribeAllowed(req)) {
+      const t = String(req.body?.titleHint || '').trim();
+      const lr = t ? await runTimed(fetchLrclib(t, String(req.body?.artistHint || '')), 4500, null).catch(() => null) : null;
+      const rescued = await rescueWithoutGemini(req, lr, 'every non-Gemini model failed');
+      if (rescued) {
+        res.json({ result: rescued.result, lrclib: lr, stageUsed: `rescue_${rescued.quality.source}`, rescue: rescued.quality });
+        return;
+      }
+      noNonGeminiModel(res, 'every free model failed or is out of quota');
       return;
     }
     if (!process.env.GEMINI_API_KEY) {
@@ -2420,6 +2475,21 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         return;
       }
       if (picked && 'error' in picked) sendEvent('stage', { step: 'transcribe', status: 'active', label: picked.error, progress: 22 });
+    }
+
+    // Gemini off (the default, 2026-12-26): no Gemini listen. LRCLIB lyrics fitted to the clip when
+    // the song is known, else an error event the client answers with its own rescue.
+    if (!geminiTranscribeAllowed(req)) {
+      const lr = await fastLrclibPromise.catch(() => null);
+      const rescued = await rescueWithoutGemini(req, lr, 'every non-Gemini model failed');
+      if (rescued && !clientClosed) {
+        sendEvent('stage', { step: 'align', status: 'done', label: rescued.quality.note, progress: 98 });
+        sendEvent('result', { result: rescued.result, lrclib: lr, stageUsed: `rescue_${rescued.quality.source}`, rescue: rescued.quality, sources: Array.from(seenUrls.values()), searchQueries: Array.from(seenQueries.values()), thoughtSummary: '', progress: 100 });
+      } else {
+        sendEvent('error', { error: 'No Whisper model could transcribe this audio. Gemini is off in Settings → Transcription.', code: 'no_model', retryable: false });
+      }
+      if (!res.writableEnded) res.end();
+      return;
     }
 
     // Stage 1: Verbatim vocal transcription with free-tier gemini-3.5-transcribe (v1beta)
@@ -3663,7 +3733,75 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
 
 // LRCLIB lookup for the client (Re-sync of an existing project). `id` fetches one exact track
 // (the song the user picked in "AI: find song + sync").
+/**
+ * Groq whisper-large-v3 for the app's Whisper ladder (2026-12-26): one ~30 s window in, its timed
+ * words out. Only when GROQ_API_KEY (or the user's saved Groq key) is set; a 429 stays a 429 so
+ * the app moves to the next service.
+ */
+app.post('/api/stt/groq', upload.single('audio'), async (req, res) => {
+  const file = req.file;
+  if (!file?.buffer?.length) {
+    res.status(400).json({ error: 'Attach the audio.' });
+    return;
+  }
+  const uid = await optionalUid(req).catch(() => null);
+  const key = await apiKeyStore.resolve('groq', uid).catch(() => undefined);
+  if (!key) {
+    res.status(503).json({ error: 'GROQ_API_KEY is not set on the server.', code: 'no_key' });
+    return;
+  }
+  try {
+    const transcript = await transcribeGroqWhisper({
+      audio: file.buffer,
+      mimeType: normalizeMimeType(req.body?.mimeType || file.mimetype, file.originalname || 'audio.wav'),
+      fileName: file.originalname || 'audio.wav',
+      language: String(req.body?.language || '').slice(0, 40),
+      prompt: String(req.body?.prompt || '').slice(0, 900),
+      apiKey: key,
+    });
+    res.json({ transcript });
+  } catch (err) {
+    const status = (err as { status?: number } | null)?.status;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (isQuotaError(err)) freeQuotaCooldown.mark('groq-whisper', key.slice(-12), 15 * 60_000);
+    res.status(status === 429 || isQuotaError(err) ? 429 : 502).json({ error: msg.slice(0, 200) });
+  }
+});
+
+/** LRCLIB full-text search by a few heard lyric words: the best few tracks with lyrics. */
+async function searchLrclibByLyrics(q: string): Promise<LrclibTrack[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const resp = await fetch(`https://lrclib.net/api/search?${new URLSearchParams({ q }).toString()}`, { headers: { 'User-Agent': LRCLIB_UA, Accept: 'application/json' }, signal: controller.signal });
+    if (!resp.ok) return [];
+    const list = (await resp.json()) as LrclibTrack[];
+    return (Array.isArray(list) ? list : [])
+      .filter((x) => x && !(x as { instrumental?: boolean }).instrumental && (x.syncedLyrics || x.plainLyrics))
+      .sort((a, b) => Number(Boolean(b.syncedLyrics)) - Number(Boolean(a.syncedLyrics)))
+      .slice(0, 5)
+      .map((x) => ({
+        id: x.id,
+        trackName: x.trackName,
+        artistName: x.artistName,
+        albumName: x.albumName,
+        duration: x.duration,
+        syncedLyrics: typeof x.syncedLyrics === 'string' ? x.syncedLyrics.slice(0, 60000) : null,
+        plainLyrics: typeof x.plainLyrics === 'string' ? x.plainLyrics.slice(0, 30000) : null,
+      }));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 app.get('/api/lrclib', async (req, res) => {
+  const lyricsQ = String(req.query.lyrics || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (lyricsQ) {
+    res.json({ tracks: lyricsQ.split(' ').length >= 4 ? await searchLrclibByLyrics(lyricsQ) : [] });
+    return;
+  }
   const title = String(req.query.title || '').trim().slice(0, 160);
   const artist = String(req.query.artist || '').trim().slice(0, 160);
   const idNum = Number(req.query.id);
@@ -3888,6 +4026,10 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
     const skipped: Array<{ source: string; reason: string }> = [];
 
     if (stage === 'closeup') {
+      if (geminiPassesOff(req)) {
+        res.json({ candidates, skipped: [{ source: 'gemini-closeup', reason: 'Gemini is off in Settings → Transcription.' }] });
+        return;
+      }
       if (!process.env.GEMINI_API_KEY) {
         res.json({ candidates, skipped: [{ source: 'gemini-closeup', reason: 'GEMINI_API_KEY is not configured on the server.' }] });
         return;
@@ -3990,7 +4132,7 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
         })()
       );
     }
-    if (process.env.GEMINI_API_KEY) {
+    if (process.env.GEMINI_API_KEY && !geminiPassesOff(req)) {
       const sheet = lines.map((l) => ({ text: l.text, start: l.start, end: l.end }));
       const flat = (r: Awaited<ReturnType<typeof geminiWordSync>>) => (r ? r.lines.flatMap((l) => l.words).filter((_, k) => r.timed[k]) : []);
       // Powerful / Ultra Max (2026-12-24): more Gemini word passes, each on its own audio windows, so
@@ -4062,6 +4204,10 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
     // the expert lyric editor hears the stretch with the lines it already has, writes every word
     // that is sung (the missing ones included), then the word pass times each word.
     const agentPass = async (): Promise<void> => {
+      if (geminiPassesOff(req)) {
+        skipped.push({ source: 'gemini-agent', reason: 'Gemini is off in Settings → Transcription' });
+        return;
+      }
       if (!process.env.GEMINI_API_KEY) {
         skipped.push({ source: 'gemini-agent', reason: 'no Gemini key on the server' });
         return;

@@ -100,7 +100,7 @@ export const API_KEY_ENV: Record<ApiKeyProvider, string> = {
  * free and unlimited first, Gemini last. "Free models first" is the default.
  */
 export const TRANSCRIPTION_MODELS: TranscriptionModelInfo[] = [
-  { id: 'free-auto', label: 'Free models first (default)', detail: 'Tries every free model you have a key for, moving to the next one when one is out of quota (Groq, Cohere, ElevenLabs, Deepgram, AssemblyAI, your GPU server, Hugging Face, OVH); Gemini only when none of them can', needsKey: null },
+  { id: 'free-auto', label: 'Whisper, free models first (default)', detail: 'Whisper large-v3-turbo on Cloudflare, then OVH (no key), then Groq when its key is set, then on this device; your keyed free models after that. Gemini never transcribes unless you turn it on below', needsKey: null },
   { id: 'local-whisper', label: 'On-device Whisper (free, no limits)', detail: 'Runs on this phone / computer: no key, no quota. Pick its size in Settings → On-device model (first use downloads it once)', needsKey: null },
   { id: 'groq-whisper', label: 'Groq Whisper large-v3', detail: 'Whisper with word + segment timestamps (free Groq key: 100 requests / 2 h of audio a day)', needsKey: 'groq' },
   { id: 'groq-whisper-turbo', label: 'Groq Whisper large-v3-turbo', detail: 'Faster Whisper, word timestamps, its own free Groq limit on top of large-v3 (same GROQ_API_KEY)', needsKey: 'groq' },
@@ -142,6 +142,11 @@ export interface SongProviderPrefs {
   /** Opt-in: Gemini Transcribe 1 also votes in deep sync / add-missing-words (off by default). */
   geminiTranscribe1: boolean;
   /**
+   * Opt-in (2026-12-26, default off): Gemini may transcribe / time the lyrics when every other
+   * model failed (and its word passes may vote in deep sync). Off: no Gemini call transcribes.
+   */
+  geminiFallback: boolean;
+  /**
    * 2 once the one-time move off the old Gemini default ran (2026-12-25): prefs saved while Gemini
    * was the default move to "Free models first" once; a later deliberate Gemini pick is kept.
    */
@@ -157,6 +162,7 @@ export const DEFAULT_SONG_PROVIDER_PREFS: SongProviderPrefs = {
   transcription: 'free-auto',
   localModel: 'base',
   geminiTranscribe1: false,
+  geminiFallback: false,
   defaultsVersion: TRANSCRIPTION_DEFAULTS_VERSION,
 };
 
@@ -192,8 +198,18 @@ export function normalizeProviderPrefs(raw: unknown): SongProviderPrefs {
     transcription: migrateTranscriptionDefault(r.transcription, r.defaultsVersion),
     localModel: (LOCAL_WHISPER_SIZES as unknown[]).includes(r.localModel) ? (r.localModel as LocalWhisperSize) : 'base',
     geminiTranscribe1: r.geminiTranscribe1 === true,
+    geminiFallback: r.geminiFallback === true,
     defaultsVersion: TRANSCRIPTION_DEFAULTS_VERSION,
   };
+}
+
+/**
+ * May Gemini transcribe or time lyrics? Only when the user picked a Gemini model or turned on the
+ * Gemini fallback (2026-12-26, the user: "I don't want Gemini to transcribe").
+ */
+export function geminiTranscriptionAllowed(prefs: Pick<SongProviderPrefs, 'transcription' | 'geminiFallback'> | null | undefined): boolean {
+  if (!prefs) return false;
+  return prefs.transcription === 'gemini' || prefs.transcription === 'gemini-transcribe-1' || prefs.geminiFallback === true;
 }
 
 /** Providers to try for identification, in order. A specific choice is used on its own. */

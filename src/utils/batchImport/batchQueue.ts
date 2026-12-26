@@ -56,6 +56,7 @@ export interface RunOutput {
   durationSec?: number;
   /** Set when a fallback made the lyrics (badge on the item). */
   quality?: BatchItem['quality'];
+  provider?: string;
 }
 
 /** Does the work for one item: the file in, a saved project out. Throws on failure. */
@@ -436,6 +437,7 @@ export class BatchQueue {
           lineCount: out.lineCount,
           wordCount: out.wordCount,
           quality: out.quality,
+          provider: out.provider,
           durationSec: out.durationSec ?? this.get(item.id)?.durationSec,
           finishedAt: this.now(),
         });

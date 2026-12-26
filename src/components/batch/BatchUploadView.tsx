@@ -20,7 +20,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { QualityBadge } from '../QualityBadge';
+import { ProviderBadge, QualityBadge } from '../QualityBadge';
 import type { LyricAnimationStyle, LyricProject } from '../../types/studio';
 import { ANIMATION_STYLES } from '../../data/presets';
 import { styleThumbUrl } from '../../data/styleThumbs';
@@ -597,6 +597,7 @@ const BatchItemCard: React.FC<{
               {it.attempts > 1 && !done ? ` ${it.attempts}/${maxAttempts}` : ''}
             </span>
             {done && it.quality && <QualityBadge level={it.quality.level} note={it.quality.note} />}
+            {done && !it.quality && it.provider && <ProviderBadge provider={it.provider} className="hidden min-[400px]:inline-flex" />}
             <span className="text-[11px] text-[var(--text-muted)] truncate">
               {done && it.artist ? `${it.artist} · ` : ''}
               {it.kind === 'video' ? 'Video → audio' : 'Audio'} · {formatSize(it.fileSize)}

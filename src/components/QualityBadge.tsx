@@ -2,6 +2,20 @@ import React from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { qualityBadge, type QualityLevel } from '../utils/transcribeRescue';
 
+/** Neutral pill naming the speech model that made the lyrics ("Whisper (Cloudflare)"). */
+export const ProviderBadge: React.FC<{ provider?: string; className?: string }> = ({ provider, className = '' }) => {
+  if (!provider) return null;
+  return (
+    <span
+      className={`shrink-0 inline-flex items-center h-5 px-1.5 rounded-full text-[10px] font-medium whitespace-nowrap text-[var(--text-muted)] bg-[var(--bg-input)] max-w-[11rem] truncate ${className}`}
+      title={`Lyrics transcribed by ${provider}`}
+      data-testid="lyrics-provider"
+    >
+      {provider}
+    </span>
+  );
+};
+
 /**
  * Small pill on a song whose lyrics came from a fallback (2026-12-26): "Partial", "From LRCLIB",
  * "Low confidence" or "Add lyrics". The note explains it (title / screen readers). Fits a 360 px row.

@@ -5,7 +5,7 @@
  * Shazam), and the masked API-key status.
  */
 import { makeShazamSample, shazamSamplePlan, type ShazamSample } from './shazamSignature.ts';
-import { DEFAULT_SONG_PROVIDER_PREFS, normalizeProviderPrefs, type ApiKeyProvider, type SongProviderPrefs } from './songProviders.ts';
+import { DEFAULT_SONG_PROVIDER_PREFS, geminiTranscriptionAllowed, normalizeProviderPrefs, type ApiKeyProvider, type SongProviderPrefs } from './songProviders.ts';
 
 const LS_KEY = 'starplaylist_song_providers_v1';
 
@@ -32,6 +32,8 @@ export function saveLocalProviderPrefs(p: SongProviderPrefs): void {
  */
 export function appendTranscriptionFlags(form: FormData, prefs: SongProviderPrefs = loadLocalProviderPrefs()): void {
   if (prefs.geminiTranscribe1) form.append('geminiTranscribe1', '1');
+  // no Gemini word passes / agent listens unless the user turned Gemini on (2026-12-26)
+  if (!geminiTranscriptionAllowed(prefs)) form.append('noGemini', '1');
 }
 
 /** Preferences win (they follow the user across devices); this device's copy fills in. */

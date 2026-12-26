@@ -16,6 +16,9 @@ import { transcribeResilient } from './transcribeRequest';
 import { runPool, transcribeConcurrency, withAiSlot } from './runPool';
 import { STEP_LIMITS } from './importLimits';
 import { localWhisperSupported, transcribeLocally } from './localWhisper';
+import { browserWorkerUrl, buildBrowserProviders, transcribeStretchWithWhisper, type OfficialCandidate } from './sttClient';
+import { STT_PROVIDER_LABEL, type SttProvider } from './sttLadder';
+import { sttWindowWav } from './sttAudio';
 import { childController, withTimeout } from './stepTimeout';
 import { instantResultOk } from './instantSync';
 import { droppedHeardLines, findUncoveredVocalSpans, linesFromRepair } from './lyricCoverage';
@@ -48,7 +51,7 @@ import { analyzeVocalOnsets, applyRevealLead, mixToMono } from './audioRefine';
 import { loadSyncSettings, setAppliedRevealLead, type SyncEffort } from './syncSettings';
 import { describeVerification } from './songVerify';
 import { describeIdentity, mergeOfficialIntoTimedLines } from './songIdentify';
-import { effectiveTranscriptionModel, identifyOrder, lyricsOrder, type ApiKeyProvider, type SongProviderPrefs } from './songProviders';
+import { effectiveTranscriptionModel, geminiTranscriptionAllowed, identifyOrder, lyricsOrder, type ApiKeyProvider, type SongProviderPrefs } from './songProviders';
 import { providerAuthHeaders, shazamSamplesFromAudioBuffer } from './providerClient';
 import { extractVideoContactSheets } from './videoFrameExtract';
 import { parseSongHintFromFileName } from './songSearch';
@@ -429,6 +432,61 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   const agentGuessArtist = agentConfidence === 'low' ? agentFound?.identity?.artist || '' : '';
   let streamLrclib: LrclibPayload | null = null;
 
+  // No-Gemini transcription (2026-12-26): the Whisper ladder is the default ("Free models first");
+  // Gemini only when the user picked it or turned its fallback on.
+  const geminiAllowed = geminiTranscriptionAllowed(providerPrefs);
+  const useWhisperLadder = providerPrefs.transcription === 'free-auto';
+  const agentLr = agentFound?.lrclib || null;
+  // lyrics known to be this song: the user's own, or the verified song search's
+  let whisperVerified: OfficialCandidate | null = resolvedRef.lyrics
+    ? { title: effectiveTitleHint, artist: effectiveArtistHint, plainLyrics: resolvedRef.lyrics }
+    : agentConfidence !== 'low' && (agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || agentLrclib?.plainLyrics || agentLrclib?.syncedLyrics)
+      ? {
+          title: agentTitle,
+          artist: agentArtist,
+          plainLyrics: agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || agentLrclib?.plainLyrics || null,
+          syncedLyrics: agentLrclib?.syncedLyrics || null,
+          songDurationSec: Number((agentLrclib as { duration?: number } | null)?.duration) || null,
+        }
+      : null;
+  // a guessed song's lyrics: a Whisper guide only once the heard words match them (>= 60 %)
+  const whisperCandidate: OfficialCandidate | null =
+    !whisperVerified && agentLr && (agentLr.plainLyrics || agentLr.syncedLyrics)
+      ? { title: agentLr.trackName || agentGuessTitle, artist: agentLr.artistName || agentGuessArtist, plainLyrics: agentLr.plainLyrics || null, syncedLyrics: agentLr.syncedLyrics || null, songDurationSec: Number((agentLr as { duration?: number }).duration) || null }
+      : null;
+  // Song candidates for the Whisper guide (each one is used only after the >= 60 % word check):
+  // the cleaned file name / typed title / the agent's guess on LRCLIB, then an LRCLIB full-text
+  // search with the first heard words (LRCLIB's q= matches names, so this mostly helps when a
+  // title is sung).
+  type LrTrack = { trackName?: string; artistName?: string; plainLyrics?: string | null; syncedLyrics?: string | null; duration?: number };
+  const toCandidate = (t: LrTrack): OfficialCandidate => ({ title: t.trackName, artist: t.artistName, plainLyrics: t.plainLyrics, syncedLyrics: t.syncedLyrics, songDurationSec: t.duration ?? null });
+  const lrclibGet = async (query: string): Promise<{ track?: LrTrack | null; tracks?: LrTrack[] } | null> => {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 6000);
+    try {
+      const resp = await fetch(`/api/lrclib?${query}`, { headers: { Accept: 'application/json' }, signal: ctrl.signal });
+      return resp.ok ? ((await resp.json().catch(() => null)) as { track?: LrTrack | null; tracks?: LrTrack[] } | null) : null;
+    } catch {
+      return null;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  };
+  const searchLrclibByLyrics = async (text: string): Promise<OfficialCandidate[]> => {
+    const out: OfficialCandidate[] = [];
+    const fileHint = parseSongHintFromFileName(selectedFile.name);
+    const guessTitle = searchableTitle(effectiveTitleHint || agentTitle || agentGuessTitle || fileHint.title);
+    if (guessTitle) {
+      const byName = await lrclibGet(`title=${encodeURIComponent(guessTitle)}&artist=${encodeURIComponent(effectiveArtistHint || agentArtist || agentGuessArtist || fileHint.artist || '')}`);
+      if (byName?.track) out.push(toCandidate(byName.track));
+    }
+    const byWords = await lrclibGet(`lyrics=${encodeURIComponent(text)}`);
+    for (const t of byWords?.tracks || []) out.push(toCandidate(t));
+    return out;
+  };
+  /** Which Whisper service made the words (label -> words), for the project's badge. */
+  const sttProviderCounts = new Map<string, number>();
+
   const useOriginalCompressed = shouldUseOriginalFileForUpload({
     fileName: selectedFile.name,
     fileType: selectedFile.type,
@@ -485,6 +543,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     form.append('quality', loadSyncSettings().quality);
     // Stage 3 (last): the transcription model the user picked ("Free models first" without its key)
     form.append('transcriptionModel', effectiveTranscriptionModel(providerPrefs, apiKeyStatus || {}));
+    // Gemini transcribes only when the user turned it on (2026-12-26)
+    form.append('allowGemini', geminiAllowed ? '1' : '0');
     if (languageHint.trim()) form.append('languageHint', languageHint.trim());
     if (includeExistingLyrics && resolvedRef.lyrics) {
       form.append('existingLyrics', resolvedRef.lyrics);
@@ -631,6 +691,49 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     };
     if (providerPrefs.transcription === 'local-whisper' && localWhisperSupported()) return await onDevice();
 
+    // Default (2026-12-26): Whisper on Cloudflare -> OVH -> Groq -> this device, ~30 s windows,
+    // the official lyrics as each window's prompt. Gemini is not called here.
+    let ladderTriedLocal = false;
+    if (useWhisperLadder) {
+      try {
+        const local: SttProvider | null = localWhisperSupported()
+          ? {
+              id: 'local',
+              label: STT_PROVIDER_LABEL.local,
+              transcribe: async (req) => {
+                ladderTriedLocal = true;
+                const abs = chunk.startSec + req.windowStart;
+                const parsed = await transcribeLocally({ audioBuffer: extracted.audioBuffer, startSec: abs, endSec: abs + req.durationSec, language: languageHint, signal: controller.signal, size: providerPrefs.localModel });
+                const words = parsed.lines.flatMap((l) => l.words || []);
+                return { model: 'local-whisper', text: words.map((w) => w.text).join(' '), words, segments: parsed.lines.map((l) => ({ text: l.text, start: l.start, end: l.end })) };
+              },
+            }
+          : null;
+        const providers = buildBrowserProviders({ fetchFn: (u, i) => fetch(u, i), workerUrl: browserWorkerUrl(), groqAvailable: Boolean(apiKeyStatus?.groq), authHeaders: () => providerAuthHeaders(), local });
+        const out = await transcribeStretchWithWhisper({
+          startSec: chunk.startSec,
+          endSec: chunk.endSec,
+          providers,
+          prepareAudio: (a, b) => sttWindowWav(extracted.audioBuffer, a, b),
+          language: languageHint,
+          title: effectiveTitleHint || agentTitle,
+          artist: effectiveArtistHint || agentArtist,
+          verified: includeExistingLyrics || chunk.index < REPAIR_PART ? whisperVerified : null,
+          candidate: whisperCandidate,
+          searchByLyrics: whisperVerified ? undefined : searchLrclibByLyrics,
+          signal: controller.signal,
+          onLabel: (l) => setStageLabel(`${partPrefix}${l}`),
+        });
+        if (out.providerLabel) sttProviderCounts.set(out.providerLabel, (sttProviderCounts.get(out.providerLabel) || 0) + out.ladder.transcript.words.length);
+        if (!whisperVerified && out.official && out.official !== whisperCandidate) whisperVerified = out.official;
+        updateStep('transcribe', 'done', `${partPrefix}${out.providerLabel}: ${out.ladder.transcript.words.length} words with timestamps`);
+        return { result: out.parsed as unknown as StreamResultEnvelope['result'] } as StreamResultEnvelope;
+      } catch (err) {
+        if (controller.signal.aborted) throw err;
+        console.warn('Whisper ladder could not transcribe this part:', err instanceof Error ? err.message : String(err));
+      }
+    }
+
     try {
     return await withAiSlot(() => transcribeResilient({
       fetch: (url, init) => fetch(url, init),
@@ -653,7 +756,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       },
     }), { signal: controller.signal, onWait: () => hooks.onAlive?.() });
     } catch (err) {
-      if (controller.signal.aborted || !localWhisperSupported()) throw err;
+      if (controller.signal.aborted || !localWhisperSupported() || ladderTriedLocal) throw err;
       console.warn('Server transcription failed; using on-device Whisper:', err instanceof Error ? err.message : String(err));
       return await onDevice();
     }
@@ -687,7 +790,9 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // that instead of generating its own lyrics and guessing"; Ultra Max used to skip this and
   // re-transcribe). A placeholder listen ("[Music]") no longer hides the part that is sung: the
   // whole lyrics are used when the audio is the whole song (sped-up / slowed edits included).
-  if (instantText && !resolvedRef.lyrics && !controller.signal.aborted) {
+  // (2026-12-26) instant sync is a Gemini word pass: with Gemini off the verified lyrics guide the
+  // Whisper ladder instead (official words, Whisper timing)
+  if (instantText && !resolvedRef.lyrics && geminiAllowed && !controller.signal.aborted) {
     const heardAll = extracted.durationSec <= 92; // the agent listened to the first 90 s
     const lrcDur = Number(agentFound?.lrclib?.duration) || 0;
     const choice = chooseVerifiedLines({ official: instantText, heard: heardAll ? agentFound?.transcript || '' : '', durationSec: extracted.durationSec, officialDurationSec: lrcDur || null });
@@ -1278,7 +1383,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   );
 
   const isVideo = isVideoFile;
-  const newProject: LyricProject = { ...buildProject(cleanedLines), ...(quality ? { transcriptQuality: quality } : {}) };
+  const transcribedBy = [...sttProviderCounts.entries()].sort((x, y) => y[1] - x[1])[0]?.[0];
+  const newProject: LyricProject = { ...buildProject(cleanedLines), ...(quality ? { transcriptQuality: quality } : {}), ...(transcribedBy && !lrcFallbackLines && !instantLines ? { transcribedBy } : {}) };
 
   if (v3Ok) setAppliedRevealLead(newProject.id, syncPrefs.revealLeadMs);
   if (agentFound) {

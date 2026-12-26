@@ -28,6 +28,8 @@ export interface TranscribeInput {
   officialLyrics?: string;
   /** BCP-47 / ISO-639-1 hint ("en", "en-US"); optional. */
   language?: string;
+  /** A ready Whisper prompt (overrides the one built from title / artist / lyrics). */
+  prompt?: string;
   fetchFn?: FetchLike;
   signal?: AbortSignal;
 }
@@ -318,7 +320,7 @@ export async function transcribeOpenAiWhisper(
     if (!chunks) throw new Error('This audio is over Groq’s 25 MB limit and is not a WAV the server can shrink. Use the default Gemini model for it.');
     pieces = chunks.map((c, i) => ({ wav: c.wav, offsetSec: c.offsetSec, mime: 'audio/wav', name: `part${i + 1}.wav` }));
   }
-  const prompt = api.prompt === false ? '' : buildWhisperPrompt({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics });
+  const prompt = api.prompt === false ? '' : input.prompt !== undefined ? input.prompt.slice(0, 900) : buildWhisperPrompt({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics });
   const granularities = api.granularities || ['word', 'segment'];
   const merged: ModelTranscript = { model: api.tag, text: '', words: [], segments: [] };
   for (const p of pieces) {

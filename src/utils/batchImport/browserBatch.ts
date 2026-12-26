@@ -236,6 +236,7 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       wordCount: res.wordCount,
       durationSec: project.durationSec,
       ...(res.quality ? { quality: { level: res.quality.level, note: res.quality.note } } : {}),
+      ...(project.transcribedBy ? { provider: project.transcribedBy } : {}),
     };
   } catch (err) {
     // a missing / refused AI key or a content refusal: retrying the item can't help
