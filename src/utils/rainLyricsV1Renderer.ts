@@ -281,6 +281,9 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput): RainFrameOut
   // circle grows over the fading ME, the bars' first band covers the fading OUT, IN lands over the
   // fading bars)
   drawSceneBg(c, seg, t, W, H, s, col);
+  // boxes of any OTHER scene still visible this frame (a dissolving outgoing scene, or the old scene
+  // inside the cutout shape): the stamp must stay clear of all visible text, not only the new scene
+  const extraBoxes: Array<{ box: RainBox; cap: number }> = [];
   if (dis) {
     const off = scratchCanvas('rain-lyrics-v1-dissolve', W, H);
     if (off) {
@@ -289,24 +292,55 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput): RainFrameOut
       oc.globalAlpha = 1;
       oc.globalCompositeOperation = 'source-over';
       drawSceneBg(oc, dis.seg, dis.tScene, W, H, s, col);
-      drawSceneFg(oc, oc, dis.seg, dis.tScene, W, H, s, style, col);
+      const dfg = drawSceneFg(oc, oc, dis.seg, dis.tScene, W, H, s, style, col);
       c.save();
       c.globalAlpha = dis.alpha;
       const cy = (s.textY / 100) * H;
       const z = dis.zoom;
+      if (dfg) {
+        const cx = W / 2;
+        const b = dfg.box;
+        extraBoxes.push({
+          box: { x0: cx + (b.x0 - cx) * z, y0: cy + (b.y0 - cy) * z, x1: cx + (b.x1 - cx) * z, y1: cy + (b.y1 - cy) * z },
+          cap: dfg.cap * z,
+        });
+      }
       c.drawImage(off.canvas as unknown as CanvasImageSource, 0, 0, W, H, W / 2 - (W / 2) * z, cy - cy * z, W * z, H * z);
       c.restore();
     }
   }
   const fg = drawSceneFg(c, tc, seg, t, W, H, s, style, col);
   const cut = findCut(plan, seg, t, s);
-  if (cut) drawCutOverlay(c, cut, W, H, s, style, col);
+  if (cut) {
+    const cfg = drawCutOverlay(c, cut, W, H, s, style, col);
+    if (cfg) {
+      // the old scene is only visible inside the cut shape; clip its box to the shape's bounding box
+      // (and the frame), and ignore it when that is still almost the whole frame (a zoomed-out old
+      // line that fills the cut): anchoring to the new text keeps the stamp near the words instead
+      // of pushing it to a corner for the length of the cut
+      const r = rainCutRadius(cut.u, W, H) * 1.1;
+      const cx = W / 2;
+      const cy = (s.textY / 100) * H;
+      const b = cfg.box;
+      const bx = {
+        x0: Math.max(0, cx - r, b.x0),
+        y0: Math.max(0, cy - r, b.y0),
+        x1: Math.min(W, cx + r, b.x1),
+        y1: Math.min(H, cy + r, b.y1),
+      };
+      // a zoomed-out old line can have a huge unclipped box even when the cut shows only a tiny
+      // piece of it; anchoring to that box would drag the stamp far from the new words
+      if (b.x1 - b.x0 < W * 0.8 && b.y1 - b.y0 < H * 0.75 && bx.x1 > bx.x0 + 1 && bx.y1 > bx.y0 + 1) {
+        extraBoxes.push({ box: bx, cap: cfg.cap });
+      }
+    }
+  }
   prefetchBig(plan, si, t, W, H, s, style, col);
   if (s.pawShow) drawPaw(c, W / 2, H * 0.942, 0.062 * H * (s.pawSize / 100), col.inkDark, light ? col.inkLight : null);
   const wmOn = s.wmShow && withResolvedWatermark(s, style).wmText.trim() !== '';
   // Watermark v3 (the shared TikTok stamp): report where the text is NOW (box + the spot Watermark v1
   // would take), so the stamp follows the words frame by frame like v1
-  if (wmOn && s.wmMode === 'v3') reportStamp(plan, si, seg, fg, t, W, H, s, style);
+  if (wmOn && s.wmMode === 'v3') reportStamp(plan, si, seg, fg, extraBoxes, t, W, H, s, style);
   const wm = (ctx: CanvasRenderingContext2D) => {
     if (wmOn && s.wmMode !== 'v3') drawRainWatermark(ctx as Ctx, seg, fg, t, W, H, s, style, col, light);
   };
@@ -376,16 +410,36 @@ function drawRainWatermark(c: Ctx, seg: RainSeg | null, fg: FgInfo | null, t: nu
  * middle of the text (tight, constant gap, never touching), and the middle of the frame when no lyric
  * is on screen, so the stamp follows the words closely instead of jumping to corners / old positions.
  */
-function reportStamp(plan: RainPlan, si: number, seg: RainSeg | null, fg: FgInfo | null, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig) {
-  if (!seg || !fg || si < 0) {
+function reportStamp(
+  plan: RainPlan,
+  si: number,
+  seg: RainSeg | null,
+  fg: FgInfo | null,
+  extra: Array<{ box: RainBox; cap: number }>,
+  t: number,
+  W: number,
+  H: number,
+  s: RainLyricsV1Settings,
+  style: LyricStyleConfig
+) {
+  const boxes: Array<{ box: RainBox; cap: number }> = [];
+  if (fg) boxes.push(fg);
+  boxes.push(...extra);
+  let box: RainBox | null = null;
+  let cap = 0;
+  for (const f of boxes) {
+    box = unionBox(box, f.box);
+    cap = Math.max(cap, f.cap);
+  }
+  if (!box) {
     // no text on screen: centre the stamp in the frame
     const next = plan.segs.findIndex((x) => x.start > t);
     const prev = next < 0 ? plan.segs.length - 1 : next - 1;
-    const cap = 0.04 * H;
+    const gapCap = 0.04 * H;
     noteTikTokAnchor(null, {
       x: W / 2,
       y: H / 2,
-      cap,
+      cap: gapCap,
       screen: 100000 + Math.max(0, next < 0 ? plan.segs.length : next),
       line: Math.max(0, next < 0 ? plan.segs.length : next),
       start: prev >= 0 ? plan.segs[prev].until : 0,
@@ -397,14 +451,34 @@ function reportStamp(plan: RainPlan, si: number, seg: RainSeg | null, fg: FgInfo
     });
     return;
   }
+  // the words fill the frame top to bottom (a giant zoom exit, a cut's zoomed old line): there is
+  // no clear band above or below them, so let the stamp hide for these frames instead of touching
+  const lc = Math.min(Math.max(1, cap), 0.12 * Math.min(W, H));
+  const need = 0.62 * lc;
+  if (H - box.y1 < need && box.y0 < need) return;
+  // during a cutout gap the old scene is still visible inside the shape, with no current segment
+  let screen: number;
+  let start: number;
+  let end: number;
+  if (seg && si >= 0) {
+    screen = seg.index;
+    start = seg.start;
+    end = seg.until;
+  } else {
+    const next = plan.segs.findIndex((x) => x.start > t);
+    const prev = next < 0 ? plan.segs.length - 1 : next - 1;
+    screen = 100000 + Math.max(0, next < 0 ? plan.segs.length : next);
+    start = prev >= 0 ? plan.segs[prev].until : 0;
+    end = next >= 0 ? plan.segs[next].start : Number.POSITIVE_INFINITY;
+  }
   noteTikTokAnchor(null, {
-    x: (fg.box.x0 + fg.box.x1) / 2,
-    y: fg.box.y1,
-    cap: Math.max(1, fg.cap),
-    screen: seg.index,
-    start: seg.start,
-    end: seg.until,
-    box: fg.box,
+    x: (box.x0 + box.x1) / 2,
+    y: box.y1,
+    cap: Math.max(1, cap),
+    screen,
+    start,
+    end,
+    box,
     followSpot: 'below-centre',
     fixedSpot: 'below-centre',
     tightGap: true,
@@ -1521,17 +1595,17 @@ function cutShapePath(c: Ctx, shape: Exclude<RainCutShape, 'none'>, cx: number, 
   c.closePath();
 }
 
-function drawCutOverlay(c: Ctx, cut: CutState, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, col: ReturnType<typeof rainColors>) {
+function drawCutOverlay(c: Ctx, cut: CutState, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, col: ReturnType<typeof rainColors>): FgInfo | null {
+  const r = rainCutRadius(cut.u, W, H);
+  if (r <= 0.5) return null;
   const off = scratchCanvas('rain-lyrics-v1-cut', W, H);
-  if (!off) return;
+  if (!off) return null;
   const oc = off.ctx;
   oc.setTransform(1, 0, 0, 1, 0, 0);
   oc.globalAlpha = 1;
   oc.globalCompositeOperation = 'source-over';
   drawSceneBg(oc, cut.prev, cut.tOld, W, H, s, col);
-  drawSceneFg(oc, oc, cut.prev, cut.tOld, W, H, s, style, col);
-  const r = rainCutRadius(cut.u, W, H);
-  if (r <= 0.5) return;
+  const oldFg = drawSceneFg(oc, oc, cut.prev, cut.tOld, W, H, s, style, col);
   c.save();
   c.beginPath();
   c.rect(0, 0, W, H);
@@ -1539,4 +1613,5 @@ function drawCutOverlay(c: Ctx, cut: CutState, W: number, H: number, s: RainLyri
   c.clip('evenodd');
   c.drawImage(off.canvas as unknown as CanvasImageSource, 0, 0);
   c.restore();
+  return oldFg;
 }

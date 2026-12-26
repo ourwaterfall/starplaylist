@@ -605,6 +605,8 @@ export interface TikTokPlaceInput {
   followSpot?: TikTokWmSpotName;
   /** Put the stamp's middle in the middle of the frame (rain lyrics v1's gap). */
   center?: boolean;
+  /** Only the wanted side and its vertical flip (rain v1's tight stamp never falls back to a side). */
+  strictSpot?: boolean;
 }
 
 export interface TikTokPlacement {
@@ -681,8 +683,8 @@ export function tiktokPlace(o: TikTokPlaceInput): TikTokPlacement {
   if (o.center) return { x0: (o.W - o.sw) / 2, cy: o.H / 2, spot: 'below-centre', fits: true };
   const want: TikTokWmSpot = o.place === 'smart' ? tiktokSmartSpot(o.screen) : o.place === 'follow' ? (o.followSpot ?? 'below-right') : o.place;
   const prev: TikTokWmSpot | null = o.place === 'smart' && o.screen > 0 ? tiktokSmartSpot(o.screen - 1) : null;
-  const order: TikTokWmSpot[] = [want, FLIP_V[want], FLIP_H[want], FLIP_H[FLIP_V[want]]];
-  for (const sp of ['beside', 'beside-left', 'below-left', 'below-centre', 'below-right', 'above-left', 'above-centre', 'above-right'] as TikTokWmSpot[]) if (!order.includes(sp)) order.push(sp);
+  const order: TikTokWmSpot[] = o.strictSpot ? [want, FLIP_V[want]] : [want, FLIP_V[want], FLIP_H[want], FLIP_H[FLIP_V[want]]];
+  if (!o.strictSpot) for (const sp of ['beside', 'beside-left', 'below-left', 'below-centre', 'below-right', 'above-left', 'above-centre', 'above-right'] as TikTokWmSpot[]) if (!order.includes(sp)) order.push(sp);
   // smart random: a flipped spot should not repeat the previous screen's spot either
   const ranked = prev ? [...order.filter((x) => x !== prev), ...order.filter((x) => x === prev)] : order;
   if (ranked[0] !== want) {
@@ -876,6 +878,8 @@ export interface TikTokFollowInput {
    * until this time so the running one is never cut off mid-crossing (they play back to back).
    */
   queueAt?: number;
+  /** Snap to the new spot on a move instead of gliding there from the old one (the tight rain stamp). */
+  snapMoves?: boolean;
 }
 
 export interface TikTokFollowResult {
@@ -935,7 +939,7 @@ export function tiktokFollowStep(prev: TikTokFollowTrack | null, i: TikTokFollow
       arrived = true;
       // a glide stays on its side of the text: to another side (above <-> below) it jumps, so it
       // never slides across the words
-      from = sideChanged ? null : prev.shown;
+      from = sideChanged || i.snapMoves ? null : prev.shown;
       jumpAt = i.t;
       const q = Number.isFinite(i.queueAt) ? (i.queueAt as number) : Number.NEGATIVE_INFINITY;
       const was = appStart;
@@ -1358,6 +1362,10 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   const st = tiktokWmState(s, t, anchor);
   if (st.alpha <= 0.002) return hidden();
   const a = anchor ?? lastAnchor ?? defaultAnchor(W, H);
+  // the tight rain stamp stays hidden for the first few percent of its fade-in: at the exact start
+  // of a screen the renderer may still report the centred gap spot while the first word is already
+  // drawn, and a faint stamp there would sit on the letters
+  if (a.tightGap && st.alpha < 0.05) return hidden();
   Object.assign(s, tiktokInkColours(s, a.ink));
   kickFonts();
   const text = tiktokWmHandle(s, style);
@@ -1379,11 +1387,13 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
   const box = tiktokTextBox(a);
   // sits right next to the words (reference: ~1/7 of the lyric cap clear of them)
   const gap = (a.tightGap ? 0.075 : 0.14) * lyricCap + Math.max(floatX, floatY);
-  const margin = Math.max(3, 0.025 * Math.min(W, H)) + Math.max(floatX, floatY);
+  // rain v1's stamp hugs the text even when the line fills the frame: its final clamp keeps it
+  // inside the frame, so the placement must not reject a below/above spot just for the 2.5% margin
+  const margin = a.tightGap ? 0 : Math.max(3, 0.025 * Math.min(W, H)) + Math.max(floatX, floatY);
   // rain v1's fixed stamp: one spot under the text every frame, centred when there is no text
   const fixed = !!a.center || !!a.fixedSpot;
   const followSpot = a.center ? 'below-centre' : fixed ? a.fixedSpot : s.place === 'follow' ? a.followSpot ?? tiktokFollowSpot(style, a.screen) : undefined;
-  const pl = tiktokPlace({ W, H, box, lineY: a.fy, lineCap: a.fcap, sw, r: g.r, gap, margin, place: fixed ? 'follow' : s.place, screen: a.screen, followSpot, center: a.center });
+  const pl = tiktokPlace({ W, H, box, lineY: a.fy, lineCap: a.fcap, sw, r: g.r, gap, margin, place: fixed ? 'follow' : s.place, screen: a.screen, followSpot, center: a.center, strictSpot: a.tightGap });
   let x0 = pl.x0;
   let cy = pl.cy;
   // the user's nudge, relative to the chosen spot
@@ -1404,13 +1414,16 @@ export function drawTikTokWatermark(ctx: Ctx2D, W: number, H: number, t: number,
     shownAt: st.shownAt,
     follow: s.follow,
     glide: s.glide,
+    snapMoves: a.tightGap && !a.center,
     ...tiktokGlintHold(s, t, prevTrack, st.until),
   });
   followTracks.set(trackKey, fol.track);
   x0 = fol.x;
   cy = fol.y;
-  // mid-glide it stays clear of the words on screen now (the nudge sliders can still move it anywhere)
-  if (fol.track.from && pl.fits && !a.center && s.offsetX === 0 && s.offsetY === 0) ({ x0, cy } = tiktokKeepClear(pl.spot, x0, cy, box, sw, g.r, gap));
+  // mid-glide it stays clear of the words on screen now (the nudge sliders can still move it anywhere).
+  // The tight rain stamp also clamps on its landing frame, so a fade-in that starts at the centred
+  // gap spot never paints even faintly over the first words of a screen.
+  if ((fol.track.from || a.tightGap) && (pl.fits || a.tightGap) && !a.center && s.offsetX === 0 && s.offsetY === 0) ({ x0, cy } = tiktokKeepClear(pl.spot, x0, cy, box, sw, g.r, gap));
   // gentle float (slow figure-of-eight, < 0.1 D)
   if (fl > 0) {
     cy += Math.sin((t * Math.PI * 2) / 3.1) * floatY;

@@ -14,6 +14,7 @@ import {
   extendTikTokBox,
   noteTikTokAnchor,
   tiktokPlace,
+  tiktokFollowStep,
   tiktokSmartSpot,
   tiktokStats,
   tiktokWmSettings,
@@ -363,4 +364,29 @@ test('rain v1 v3 stamp: fixed spot tight under the text, centred in gaps, glides
   } finally {
     setScratchCanvasFactory(null);
   }
+});
+
+test('rain v3 tight placement: strictSpot only keeps the spot under (or above) the text', () => {
+  const wide = { x0: 80, y0: 500, x1: 1000, y1: 620 };
+  const below = tiktokPlace(input(wide, 0, 'follow', { followSpot: 'below-centre', strictSpot: true }));
+  assert.equal(below.spot, 'below-centre');
+  assert.ok(below.fits);
+  assert.ok(below.cy - 20 >= wide.y1 + 14 - 1e-6, 'clear below the box');
+  // no room below: strict mode flips to the vertical opposite, never to a beside/inside fallback
+  const low = { x0: 80, y0: 1750, x1: 1000, y1: 1880 };
+  const above = tiktokPlace(input(low, 0, 'follow', { followSpot: 'below-centre', strictSpot: true }));
+  assert.equal(above.spot, 'above-centre');
+  assert.ok(above.cy + 20 <= low.y0 - 14 + 1e-6, 'clear above the box');
+});
+test('rain v3 tight stamp: snaps onto the new text on a move instead of gliding far from it', () => {
+  const base = { visible: true, side: 'below-centre', r: 20, minWH: 1080, shownAt: 1, follow: 'smooth' as const, glide: 0.35 };
+  const first = tiktokFollowStep(null, { ...base, t: 1, key: 0, x: 100, y: 900 });
+  const moved = { ...base, key: 0, x: 500, y: 400 };
+  const jump = tiktokFollowStep(first.track, { ...moved, t: 1.2 });
+  const glide = tiktokFollowStep(jump.track, { ...moved, t: 1.3 });
+  assert.ok(glide.x > 100 && glide.x < 500, 'normal smooth mode glides');
+  const snap = tiktokFollowStep(first.track, { ...moved, t: 1.2, snapMoves: true });
+  assert.equal(snap.x, 500);
+  assert.equal(snap.y, 400);
+  assert.ok(snap.arrived);
 });
