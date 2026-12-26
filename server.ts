@@ -109,6 +109,7 @@ import { sungPartOfLyrics } from './src/utils/sungSection.ts';
 import { cleanLyricsText, cleanTimedLines, isPlaceholderLyrics } from './src/utils/lyricQuality.ts';
 import { geminiWordPasses } from './src/server/wordPasses.ts';
 import { createLyricsReviewRouter } from './src/server/lyricsReviewRoute.ts';
+import { createFreeSttRouter } from './src/server/freeSttRoutes.ts';
 import type { ReviewDeps } from './src/server/lyricsReview.ts';
 import { buildCheckPrompt, buildListenPrompt, CHECK_SCHEMA, CHECK_SYSTEM, checkPieces, LISTEN_SCHEMA, LISTEN_SYSTEM, parseCheckAnswer, parseListenAnswer } from './src/server/lyricsReviewPrompts.ts';
 import { lrcToPlainText } from './src/utils/lyricsAgent.ts';
@@ -3767,6 +3768,61 @@ app.post('/api/stt/groq', upload.single('audio'), async (req, res) => {
     res.status(status === 429 || isQuotaError(err) ? 429 : 502).json({ error: msg.slice(0, 200) });
   }
 });
+
+/**
+ * The free transcription ensemble's server side (2026-12-26): Gemini's free models in rotation per
+ * window, keyed free models with the user's own key, the Models list status, and the free lyric /
+ * song search (NetEase, QQ, Kugou, lyrics.ovh, iTunes, Deezer, MusicBrainz). See freeSttRoutes.ts.
+ */
+const EXISTING_MODEL_KEY: Record<string, string> = { 'groq-whisper': 'groq', 'groq-whisper-turbo': 'groq', deepgram: 'deepgram', assemblyai: 'assemblyai', 'elevenlabs-scribe': 'elevenlabs', 'cohere-transcribe': 'cohere' };
+app.use(
+  createFreeSttRouter({
+    upload,
+    fetchFn: (url, init) => fetch(url, init),
+    hasGeminiKey: () => Boolean(process.env.GEMINI_API_KEY),
+    listGeminiModels: async () => {
+      const pager = await runTimedOrThrow(ai.models.list({ config: { pageSize: 200 } }), 10_000, 'Gemini models.list');
+      const out: Array<{ name: string; supportedActions?: string[] }> = [];
+      for await (const m of pager) {
+        out.push({ name: String(m.name || ''), supportedActions: (m as { supportedActions?: string[] }).supportedActions });
+        if (out.length > 400) break;
+      }
+      return out;
+    },
+    geminiGenerate: async ({ model, prompt, audioBase64, mimeType }) => {
+      const resp = await runTimedOrThrow(
+        ai.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: audioBase64 } }, { text: prompt }] }],
+          config: { temperature: 0, responseMimeType: 'application/json' },
+        }),
+        45_000,
+        `Gemini window transcription (${model})`
+      );
+      return { text: String(resp.text || ''), finishReason: String(resp.candidates?.[0]?.finishReason || resp.promptFeedback?.blockReason || '') };
+    },
+    uid: (req) => optionalUid(req),
+    resolveKey: async (name, uid) => ((Object.keys(API_KEY_ENV) as string[]).includes(name) ? apiKeyStore.resolve(name as ApiKeyProvider, uid) : process.env[name] || undefined),
+    runExistingModel: async (id, p) => {
+      const common = { audio: p.audio, mimeType: normalizeMimeType(p.mimeType, p.fileName), fileName: p.fileName, language: p.language, prompt: p.prompt || undefined, apiKey: p.apiKey };
+      const out =
+        id === 'groq-whisper'
+          ? await transcribeGroqWhisper(common)
+          : id === 'groq-whisper-turbo'
+            ? await transcribeGroqWhisperTurbo(common)
+            : id === 'deepgram'
+              ? await transcribeDeepgram(common)
+              : id === 'assemblyai'
+                ? await transcribeAssemblyAi(common)
+                : id === 'elevenlabs-scribe'
+                  ? await transcribeElevenLabs(common)
+                  : await transcribeCohere(common);
+      return out;
+    },
+    existingModelKey: EXISTING_MODEL_KEY,
+    log: (m) => console.info(m),
+  })
+);
 
 /** LRCLIB full-text search by a few heard lyric words: the best few tracks with lyrics. */
 async function searchLrclibByLyrics(q: string): Promise<LrclibTrack[]> {

@@ -22,6 +22,10 @@ import {
   type OfficialLyricsRef,
   type SttProvider,
 } from './sttLadder.ts';
+import { cloudflareAdapter, isolateVocals, ovhAdapter, serverAdapter, spaceAdapter, SPACE_SPECS, type AsrAdapter } from './sttAdapters.ts';
+import { runSttEnsemble, type EnsembleRunResult } from './sttRun.ts';
+import { focusOfficialLines, heardCoverage } from './lyricsSources.ts';
+import { isSourceOn, orderedAsr, SOURCE_BY_ID, sourceStatus, type AsrProviderId, type FreeSourcePrefs, type StatusContext } from './sttProviders.ts';
 
 export interface OfficialCandidate {
   title?: string;
@@ -56,7 +60,7 @@ export function heardMatchesOfficial(heard: ModelTranscript, ref: OfficialLyrics
 
 export interface StretchResult {
   parsed: ReturnType<typeof transcriptToParsed>;
-  ladder: LadderResult;
+  ladder: LadderResult | EnsembleRunResult;
   providerLabel: string;
   /** Official lyrics used as prompts / line cuts (verified, matched, or found on LRCLIB). */
   official: OfficialCandidate | null;
@@ -76,6 +80,46 @@ export function buildBrowserProviders(opts: {
   if (opts.groqAvailable) out.push(groqServerProvider({ fetchFn: opts.fetchFn, headers: opts.authHeaders }));
   if (opts.local) out.push(opts.local);
   return out;
+}
+
+/**
+ * The ensemble's adapters in the user's order (Models list): only sources that are on and can run
+ * here (keys set, Gemini allowed, the Worker serving the model). The on-device model is passed in.
+ */
+export function buildEnsembleAdapters(opts: {
+  prefs: FreeSourcePrefs;
+  ctx: StatusContext;
+  fetchFn: FetchFn;
+  workerUrl: string;
+  geminiAllowed: boolean;
+  authHeaders?: () => Promise<Record<string, string>>;
+  local?: SttProvider | null;
+}): AsrAdapter[] {
+  const out: AsrAdapter[] = [];
+  for (const id of orderedAsr(opts.prefs)) {
+    const info = SOURCE_BY_ID[id];
+    if (!info || !isSourceOn(opts.prefs, id)) continue;
+    const st = sourceStatus(info, opts.prefs, { ...opts.ctx, coolUntil: {}, busy: undefined });
+    if (st === 'needs-key' || st === 'needs-redeploy' || st === 'off') continue;
+    const a = buildOne(id, opts);
+    if (a) out.push(a);
+  }
+  return out;
+}
+
+function buildOne(id: AsrProviderId, opts: Parameters<typeof buildEnsembleAdapters>[0]): AsrAdapter | null {
+  if (id === 'gemini') return opts.geminiAllowed ? serverAdapter('gemini', { fetchFn: opts.fetchFn, headers: opts.authHeaders, timeoutMs: 75_000 }) : null;
+  if (id === 'cf-whisper-turbo' || id === 'cf-whisper' || id === 'cf-nova-3') return opts.workerUrl ? cloudflareAdapter(id, { url: opts.workerUrl, fetchFn: opts.fetchFn }) : null;
+  if (id === 'ovh-whisper-turbo' || id === 'ovh-whisper-v3') return ovhAdapter(id, { fetchFn: opts.fetchFn });
+  if (id === 'local-whisper') return opts.local ? { id: 'local-whisper', transcribe: opts.local.transcribe } : null;
+  if (SPACE_SPECS[id]) return spaceAdapter(id, { fetchFn: opts.fetchFn, timeoutMs: id === 'hf-qwen3-asr-demo' || id === 'hf-sensevoice' ? 45_000 : 75_000 });
+  if (SOURCE_BY_ID[id]?.setup === 'key') return serverAdapter(id, { fetchFn: opts.fetchFn, headers: opts.authHeaders });
+  return null;
+}
+
+/** Vocal isolation for the ensemble when the Models list has it on (else null = keep the mix). */
+export function buildIsolator(prefs: FreeSourcePrefs, fetchFn: FetchFn): ((audio: Blob, signal?: AbortSignal) => Promise<Blob | null>) | null {
+  return isSourceOn(prefs, 'sep-spleeter') ? (audio, signal) => isolateVocals(fetchFn, audio, { signal }) : null;
 }
 
 /** The Worker URL for this page (VITE_STT_WORKER_URL, the constant, or the same-origin route). */
@@ -102,6 +146,8 @@ export async function transcribeStretchWithWhisper(p: {
   searchByLyrics?: (text: string) => Promise<OfficialCandidate[]>;
   signal?: AbortSignal;
   onLabel?: (l: string) => void;
+  /** Several models per window, merged by vote (the default since 2026-12-26). */
+  ensemble?: { adapters: AsrAdapter[]; parallel: number; isolate?: ((audio: Blob, signal?: AbortSignal) => Promise<Blob | null>) | null; onCool?: (id: string, until: number) => void } | null;
 }): Promise<StretchResult> {
   const dur = Math.max(0.5, p.endSec - p.startSec);
   const windows = planSttWindows(dur, 30, 2.5);
@@ -109,33 +155,90 @@ export async function transcribeStretchWithWhisper(p: {
   let activeRef = officialRef(active);
   let candidates: OfficialCandidate[] = p.candidate ? [p.candidate] : [];
   let searched = !p.searchByLyrics;
-  const ladder = await runSttLadder({
-    windows,
-    providers: p.providers,
-    language: p.language,
-    signal: p.signal,
-    onLabel: p.onLabel,
-    prepareWindow: async (w) => ({ audio: await p.prepareAudio(p.startSec + w.start, p.startSec + w.end), mime: 'audio/wav' }),
-    promptFor: (w, heard) => buildWindowPrompt({ title: active?.title || p.title, artist: active?.artist || p.artist, official: activeRef, window: w, durationSec: dur, previousText: heard }),
-    onWindowDone: async (_w, t, _by, heardSoFar) => {
-      if (activeRef || !t) return;
-      const words = heardSoFar.split(/\s+/).filter(Boolean);
-      if (words.length < 8) return;
-      const heardT: ModelTranscript = { model: 'heard', text: heardSoFar, words: words.map((x, i) => ({ text: x, start: i * 0.4, end: i * 0.4 + 0.35 })), segments: [] };
-      if (!searched && candidates.every((c) => !heardMatchesOfficial(heardT, officialRef(c), dur))) {
-        searched = true;
-        const found = await p.searchByLyrics!(words.slice(0, 14).join(' ')).catch(() => [] as OfficialCandidate[]);
-        candidates = [...candidates, ...found.slice(0, 5)];
-      }
-      const hit = candidates.find((c) => heardMatchesOfficial(heardT, officialRef(c), dur));
-      if (hit) {
-        active = hit;
-        activeRef = officialRef(hit);
-        p.onLabel?.(`Song recognised${hit.title ? `: ${hit.title}` : ''} - using its lyrics as Whisper's guide`);
-      }
-    },
-  });
+  const onWindowDone = async (t: ModelTranscript | null, heardSoFar: string) => {
+    if (activeRef || !t) return;
+    const words = heardSoFar.split(/\s+/).filter(Boolean);
+    if (words.length < 8) return;
+    const heardT: ModelTranscript = { model: 'heard', text: heardSoFar, words: words.map((x, i) => ({ text: x, start: i * 0.4, end: i * 0.4 + 0.35 })), segments: [] };
+    if (!searched && candidates.every((c) => !heardMatchesOfficial(heardT, officialRef(c), dur))) {
+      searched = true;
+      const found = await p.searchByLyrics!(words.slice(0, 14).join(' ')).catch(() => [] as OfficialCandidate[]);
+      candidates = [...candidates, ...found.slice(0, 5)];
+    }
+    const hit = candidates.find((c) => heardMatchesOfficial(heardT, officialRef(c), dur));
+    if (hit) {
+      active = hit;
+      activeRef = officialRef(hit);
+      p.onLabel?.(`Song recognised${hit.title ? `: ${hit.title}` : ''} - using its lyrics as the models' guide`);
+    }
+  };
+  const prepareWindow = async (w: { start: number; end: number }) => ({ audio: await p.prepareAudio(p.startSec + w.start, p.startSec + w.end), mime: 'audio/wav' });
+  // a clip of a longer song: guide the models with the part of the lyrics it sings (found from
+  // what was heard), not the first verse
+  const focusRef = (heard: string): OfficialLyricsRef | null => {
+    if (!activeRef || !heard.trim()) return activeRef;
+    const songDur = Number(activeRef.songDurationSec) || 0;
+    if (songDur > 0 && dur >= songDur * 0.6) return activeRef;
+    const lines = focusOfficialLines(activeRef.plainLines || [], heard);
+    return lines.length ? { synced: null, plainLines: lines, songDurationSec: null } : activeRef;
+  };
+  const promptFor = (w: { start: number; end: number }, heard: string) => buildWindowPrompt({ title: active?.title || p.title, artist: active?.artist || p.artist, official: focusRef(heard), window: w, durationSec: dur, previousText: heard });
+  const foundDuringRun = () => Boolean(activeRef) && !p.verified;
+  let ladder: LadderResult | EnsembleRunResult =
+    p.ensemble && p.ensemble.adapters.length
+      ? await runSttEnsemble({
+          windows,
+          adapters: p.ensemble.adapters,
+          parallel: p.ensemble.parallel,
+          isolate: p.ensemble.isolate,
+          language: p.language,
+          signal: p.signal,
+          onLabel: p.onLabel,
+          onCool: p.ensemble.onCool,
+          prepareWindow,
+          promptFor,
+          onWindowDone: (_w, t, heardSoFar) => onWindowDone(t, heardSoFar),
+        })
+      : await runSttLadder({
+          windows,
+          providers: p.providers,
+          language: p.language,
+          signal: p.signal,
+          onLabel: p.onLabel,
+          prepareWindow,
+          promptFor,
+          onWindowDone: (_w, t, _by, heardSoFar) => onWindowDone(t, heardSoFar),
+        });
+  // second listen for a short clip whose song was only recognised after the first listen: the same
+  // models again, now guided by the part of the lyrics the clip sings; kept when it matches better
+  if (p.ensemble && p.ensemble.adapters.length && foundDuringRun() && windows.length <= 2 && !p.signal?.aborted) {
+    const firstHeard = ladder.transcript.text;
+    const focused = focusRef(firstHeard);
+    p.onLabel?.('Listening again with the song’s lyrics as the guide…');
+    const again = await runSttEnsemble({
+      windows,
+      adapters: p.ensemble.adapters,
+      parallel: p.ensemble.parallel,
+      isolate: p.ensemble.isolate,
+      language: p.language,
+      signal: p.signal,
+      onCool: p.ensemble.onCool,
+      prepareWindow,
+      promptFor: (w) => buildWindowPrompt({ title: active?.title || p.title, artist: active?.artist || p.artist, official: focused, window: w, durationSec: dur, previousText: firstHeard }),
+    }).catch(() => null);
+    const off = officialText(focused);
+    if (again && heardCoverage(again.transcript.text, off) >= heardCoverage(firstHeard, off)) ladder = again;
+  }
   const parsed = transcriptToParsed(ladder.transcript, { officialLyrics: officialText(activeRef), title: active?.title || p.title || '', artist: active?.artist || p.artist || '' });
-  parsed.syncMeta = { ...parsed.syncMeta, transcriptionModel: ladder.transcript.model, sttProvider: ladder.provider, sttWordsBy: ladder.wordsBy, sttFailedWindows: ladder.failedWindows } as typeof parsed.syncMeta;
-  return { parsed, ladder, providerLabel: ladder.providerLabel || (ladder.provider ? STT_PROVIDER_LABEL[ladder.provider] : ''), official: active };
+  const ens = 'contributors' in ladder ? ladder : null;
+  parsed.syncMeta = {
+    ...parsed.syncMeta,
+    transcriptionModel: ladder.transcript.model,
+    sttProvider: ladder.provider,
+    sttWordsBy: ladder.wordsBy,
+    sttFailedWindows: ladder.failedWindows,
+    ...(ens ? { sttContributors: ens.contributors, sttBadge: ens.badge, sttLowConfidence: ens.lowConfidence, sttVocalsIsolated: ens.vocalsIsolated } : {}),
+  } as typeof parsed.syncMeta;
+  const label = ladder.providerLabel || (ladder.provider && ladder.provider in STT_PROVIDER_LABEL ? STT_PROVIDER_LABEL[ladder.provider as keyof typeof STT_PROVIDER_LABEL] : '');
+  return { parsed, ladder, providerLabel: label, official: active };
 }
