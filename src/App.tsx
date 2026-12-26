@@ -195,10 +195,11 @@ import { saveOrShareFile } from './utils/saveFile';
 import type { ImproveTarget, SyncEffort } from './utils/syncSettings';
 import { IMPROVE_TARGET_LABELS } from './utils/syncSettings';
 import { LyricsReviewPanel } from './components/LyricsReviewPanel';
-import { runLyricsReviewClient, LyricsReviewError } from './utils/lyricsReviewClient';
+import { runLyricsReviewClient, LyricsReviewError, type ReviewEvent } from './utils/lyricsReviewClient';
 import { initialReviewState, reduceReviewEvent, type ReviewPanelState } from './utils/lyricsReviewState';
 import { undoFix as undoReviewFix, undoFixes as undoReviewFixes, type ReviewFix } from './utils/lyricsReview';
-import { loadAutoReview, saveAutoReview } from './utils/lyricsReviewSettings';
+import { loadAutoReview, loadFreeReviewListen, saveAutoReview, saveFreeReviewListen } from './utils/lyricsReviewSettings';
+import { runFreeReviewClient } from './utils/freeReviewClient';
 
 // Apply the device's lyric display settings (hold) before the first frame is drawn.
 loadSyncSettings();
@@ -4506,11 +4507,18 @@ export default function App() {
   // happens and the preview jumps to it. One undo step for the whole review, plus Undo all / per fix.
   const [review, setReview] = useState<ReviewPanelState | null>(null);
   const [autoReview, setAutoReview] = useState<boolean>(() => loadAutoReview());
+  const [freeReviewListen, setFreeReviewListen] = useState<boolean>(() => loadFreeReviewListen());
+  const handleFreeReviewListenChange = useCallback((on: boolean) => {
+    setFreeReviewListen(on);
+    saveFreeReviewListen(on);
+  }, []);
   const reviewAbortRef = useRef<AbortController | null>(null);
   const reviewLiveTimerRef = useRef<number | null>(null);
   const pendingAutoReviewRef = useRef<string | null>(null);
   const reviewBusy = review?.status === 'running';
-  const handleLyricsReview = useCallback(async (opts: { auto?: boolean } = {}) => {
+  const handleLyricsReview = useCallback(async (opts: { auto?: boolean; engine?: 'free' | 'gemini' } = {}) => {
+    // Free Review & Fix (2026-12-25) runs on this device with no key; the automatic review uses it
+    const engine = opts.engine ?? 'free';
     if (!activeProject || reviewBusy || missingBusy || improveBusy || aiResyncBusy || songAgentBusy || isRefining) return;
     if (!activeProject.lyrics.length) {
       if (!opts.auto) showToast('There are no lyrics to review yet. Generate or paste the lyrics first.', 'error');
@@ -4520,7 +4528,7 @@ export default function App() {
     const before = activeProject.lyrics;
     const ctrl = new AbortController();
     reviewAbortRef.current = ctrl;
-    setReview(initialReviewState(before));
+    setReview(initialReviewState(before, engine));
     let latest: LyricLine[] | null = null;
     const applyLive = (lines: LyricLine[]) => {
       latest = lines;
@@ -4545,7 +4553,29 @@ export default function App() {
       const known = loadSongMatch(projectId);
       const trusted = Boolean(known && (known.confirmed || known.confidence === 'likely'));
       const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
-      const out = await runLyricsReviewClient({
+      const onEvent = (e: ReviewEvent) => {
+        setReview((st) => (st ? reduceReviewEvent(st, e) : st));
+        if (e.type === 'lines') applyLive(normalizeLyricLines(cleanLyricLinesBrackets(e.lines as LyricLine[]), effectiveDur));
+        // the preview jumps to each change as it is made (a little before it, so it is heard)
+        if (e.type === 'fix' && (e.fix.kind !== 'retime' || (engine === 'free' && e.fix.issue && e.fix.issue !== 'offset'))) {
+          handleSeek(Math.max(0, e.fix.at - 0.6));
+          setSelectedLineId(e.fix.lineId);
+        }
+      };
+      const out = engine === 'free'
+        ? await runFreeReviewClient({
+            lines: before,
+            audioBuffer: audio.audioBuffer,
+            durationSec: effectiveDur,
+            vocalPhrases: hints.vocalPhrases,
+            title: trusted ? known!.title : activeProject.title,
+            artist: trusted ? known!.artist : activeProject.artist,
+            lrclibId: trusted ? known!.lrclibId : undefined,
+            listen: freeReviewListen,
+            signal: ctrl.signal,
+            onEvent,
+          })
+        : await runLyricsReviewClient({
         lines: before,
         audioBuffer: audio.audioBuffer,
         durationSec: effectiveDur,
@@ -4554,15 +4584,7 @@ export default function App() {
         artist: trusted ? known!.artist : activeProject.artist,
         lrclibId: trusted ? known!.lrclibId : undefined,
         signal: ctrl.signal,
-        onEvent: (e) => {
-          setReview((st) => (st ? reduceReviewEvent(st, e) : st));
-          if (e.type === 'lines') applyLive(normalizeLyricLines(cleanLyricLinesBrackets(e.lines as LyricLine[]), effectiveDur));
-          // the preview jumps to each change as it is made (a little before it, so it is heard)
-          if (e.type === 'fix' && e.fix.kind !== 'retime') {
-            handleSeek(Math.max(0, e.fix.at - 0.6));
-            setSelectedLineId(e.fix.lineId);
-          }
-        },
+        onEvent,
       });
       if (reviewLiveTimerRef.current !== null) {
         window.clearTimeout(reviewLiveTimerRef.current);
@@ -4585,13 +4607,13 @@ export default function App() {
       if (ctrl.signal.aborted) {
         setReview((st) => (st ? { ...st, status: 'cancelled', listening: null, lines: before } : st));
       } else {
-        const msg = err instanceof LyricsReviewError ? err.message : formatFetchErrorMessage(err, 'AI Review');
+        const msg = err instanceof LyricsReviewError ? err.message : formatFetchErrorMessage(err, engine === 'free' ? 'Free Review' : 'AI Review');
         setReview((st) => (st ? { ...st, status: 'error', listening: null, lines: before, error: st.error || { message: msg, code: err instanceof LyricsReviewError ? err.code : 'unknown', ...(err instanceof LyricsReviewError && err.retryAfterSec ? { retryAfterSec: err.retryAfterSec } : {}) } } : st));
       }
     } finally {
       if (reviewAbortRef.current === ctrl) reviewAbortRef.current = null;
     }
-  }, [activeProject, aiResyncBusy, handleSeek, improveBusy, isRefining, loadActiveAudioForAgent, missingBusy, pushHistory, reviewBusy, showToast, songAgentBusy, updateActiveProject]);
+  }, [activeProject, aiResyncBusy, freeReviewListen, handleSeek, improveBusy, isRefining, loadActiveAudioForAgent, missingBusy, pushHistory, reviewBusy, showToast, songAgentBusy, updateActiveProject]);
 
   const handleReviewUndoFix = useCallback((fix: ReviewFix) => {
     if (!activeProject || !review) return;
@@ -4623,7 +4645,7 @@ export default function App() {
     if (!pending || !autoReview || !activeProject || activeProject.id !== pending || !activeProject.lyrics.length) return;
     if (reviewBusy || missingBusy || improveBusy || aiResyncBusy || songAgentBusy || isRefining) return;
     pendingAutoReviewRef.current = null;
-    const t = window.setTimeout(() => void handleLyricsReview({ auto: true }), 900);
+    const t = window.setTimeout(() => void handleLyricsReview({ auto: true, engine: 'free' }), 900);
     return () => window.clearTimeout(t);
   }, [activeProject, aiResyncBusy, autoReview, handleLyricsReview, improveBusy, isRefining, missingBusy, reviewBusy, songAgentBusy]);
 
@@ -4844,7 +4866,10 @@ export default function App() {
         songAgentStage={songAgentStage}
         onAiFindAndSync={(override) => void handleAiFindAndSync(override)}
         onAddMissingWords={() => void handleAddMissingWords()}
-        onLyricsReview={() => void handleLyricsReview()}
+        onLyricsReview={() => void handleLyricsReview({ engine: 'gemini' })}
+        onFreeReview={() => void handleLyricsReview({ engine: 'free' })}
+        freeReviewListen={freeReviewListen}
+        onFreeReviewListenChange={handleFreeReviewListenChange}
         reviewBusy={reviewBusy}
         autoReview={autoReview}
         onAutoReviewChange={handleAutoReviewChange}

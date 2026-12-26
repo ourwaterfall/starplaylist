@@ -41,7 +41,7 @@ import {
   type VerifyReport,
 } from '../utils/lyricsReview.ts';
 
-export type ReviewStepId = 'reference' | 'compare' | 'gaps' | 'relisten' | 'retime' | 'verify' | 'final';
+export type ReviewStepId = 'timing' | 'reference' | 'compare' | 'gaps' | 'relisten' | 'retime' | 'verify' | 'final';
 export type ReviewStepStatus = 'active' | 'done' | 'skipped' | 'failed';
 
 export type ReviewEvent =
@@ -81,6 +81,20 @@ export interface ReviewDeps {
   finalCheck?: (lines: ReviewLine[]) => Promise<FinalCheckIssue[] | null>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /**
+   * Who listens (default Gemini on the server). The free on-device review (src/utils/freeReviewAgent.ts)
+   * runs this same loop in the browser with on-device Whisper and a rule-based play-through check.
+   */
+  engine?: {
+    /** Name used in error messages ("Gemini", "On-device Whisper"). */
+    name: string;
+    /** Log line when there is no listener. */
+    noListenNote?: string;
+    /** Step label when there is no listener. */
+    noListenStep?: string;
+    /** Step label while the final check runs. */
+    finalLabel?: string;
+  };
 }
 
 export interface ReviewInput {
@@ -118,6 +132,23 @@ export interface ReviewReport {
   remaining: string[];
   lines: ReviewLine[];
   durationMs: number;
+  /** Which review made this report (absent = the Gemini review). */
+  engine?: 'gemini' | 'free';
+  /** Free review: the play-through quality score and whether the video is ready. */
+  quality?: ReviewQuality;
+}
+
+export interface ReviewQuality {
+  /** 0-100 after the review. */
+  score: number;
+  /** 0-100 before the review. */
+  scoreBefore: number;
+  /** Everything checked out: the video is prepared. */
+  ready: boolean;
+  /** Issues found and fixed. */
+  fixed: number;
+  /** Flashing / hidden / overlapping / stray words left. */
+  timingIssuesLeft: number;
 }
 
 class FatalReviewError extends Error {
@@ -252,7 +283,7 @@ export async function runLyricsReview(input: ReviewInput, deps: ReviewDeps, emit
           if (!deps.listen) return null;
           return await deps.listen({ start: win.start, end: win.end, expected: win.expected, context, round });
         } catch (err) {
-          const h = humanizeAiError(err, 'Gemini');
+          const h = humanizeAiError(err, deps.engine?.name ?? 'Gemini');
           if (PERMANENT.has(h.code)) throw new FatalReviewError(h);
           if (h.code === 'rate_limit' && attempt < 3) {
             const wait = Math.min(30, h.retryAfterSec ?? 5 * 2 ** attempt);
@@ -274,7 +305,7 @@ export async function runLyricsReview(input: ReviewInput, deps: ReviewDeps, emit
 
     step('relisten', 'active', 'Re-listening to the parts that need it…');
     if (!deps.listen) {
-      log('AI listening is not set up on this server (GEMINI_API_KEY is missing): the review can only use the official lyrics and the audio analysis. Add the key in AI Studio > Secrets for the full review.', 'warn');
+      log(deps.engine?.noListenNote ?? 'AI listening is not set up on this server (GEMINI_API_KEY is missing): the review can only use the official lyrics and the audio analysis. Add the key in AI Studio > Secrets for the full review.', deps.engine ? 'info' : 'warn');
     }
     for (let round = 1; round <= maxRounds && deps.listen; round++) {
       if (aborted() || outOfTime()) break;
@@ -305,7 +336,7 @@ export async function runLyricsReview(input: ReviewInput, deps: ReviewDeps, emit
       log(describeVerify(lastVerify), lastVerify.ok ? 'ok' : 'warn');
       if (lastVerify.ok) break;
     }
-    if (!deps.listen) step('relisten', 'failed', 'Re-listening needs the Gemini key on the server (GEMINI_API_KEY)');
+    if (!deps.listen) step('relisten', deps.engine ? 'skipped' : 'failed', deps.engine?.noListenStep ?? 'Re-listening needs the Gemini key on the server (GEMINI_API_KEY)');
     else step('relisten', rounds ? 'done' : 'skipped', rounds ? `${windowsHeard} ${windowsHeard === 1 ? 'part' : 'parts'} re-heard in ${rounds} ${rounds === 1 ? 'round' : 'rounds'}` : 'Nothing needed re-listening');
 
     // official words no re-listen heard: only into anchored slots that have singing
@@ -330,13 +361,13 @@ export async function runLyricsReview(input: ReviewInput, deps: ReviewDeps, emit
     // final whole-clip check
     const finalInfo: ReviewReport['finalCheck'] = { ran: false, issues: [] };
     if (input.finalCheck !== false && deps.finalCheck && !aborted() && !outOfTime()) {
-      step('final', 'active', 'Final check: the AI listens to the whole clip with the finished lyrics…');
+      step('final', 'active', deps.engine?.finalLabel ?? 'Final check: the AI listens to the whole clip with the finished lyrics…');
       progress(80);
       try {
         const issues = (await deps.finalCheck(lines)) || [];
         finalInfo.ran = true;
         finalInfo.issues = issues.filter((i) => Number.isFinite(i.start) && Number.isFinite(i.end) && i.end >= i.start).slice(0, 20);
-        if (!finalInfo.issues.length) step('final', 'done', 'The AI heard nothing missing or wrong');
+        if (!finalInfo.issues.length) step('final', 'done', deps.engine ? 'The play-through found nothing missing or wrong' : 'The AI heard nothing missing or wrong');
         else {
           for (const i of finalInfo.issues.slice(0, 6)) log(`Final check: ${i.type} at ${fmtClock(i.start)}–${fmtClock(i.end)}${i.heard ? ` (heard "${i.heard}")` : ''}${i.note ? ` – ${i.note}` : ''}`, 'found');
           // one more listen on the places it flagged
@@ -348,10 +379,10 @@ export async function runLyricsReview(input: ReviewInput, deps: ReviewDeps, emit
             lines = s3.lines as ReviewLine[];
             if (s3.fixes.length) addFixes(s3.fixes);
           }
-          step('final', 'done', `The AI flagged ${finalInfo.issues.length} ${finalInfo.issues.length === 1 ? 'spot' : 'spots'}${checkWins.length ? ', re-heard' : ''}`);
+          step('final', 'done', `${deps.engine ? 'The play-through' : 'The AI'} flagged ${finalInfo.issues.length} ${finalInfo.issues.length === 1 ? 'spot' : 'spots'}${checkWins.length ? ', re-heard' : ''}`);
         }
       } catch (err) {
-        const h = humanizeAiError(err, 'Gemini');
+        const h = humanizeAiError(err, deps.engine?.name ?? 'Gemini');
         if (PERMANENT.has(h.code)) throw new FatalReviewError(h);
         finalInfo.note = h.message;
         step('final', 'failed', `Final check could not run: ${h.message}`);

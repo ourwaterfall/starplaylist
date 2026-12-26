@@ -68,6 +68,8 @@ export interface ReviewFix {
   round: number;
   /** One short sentence for the live panel. */
   label: string;
+  /** Free review: the kind of problem a timing fix solved (shown in the change list). */
+  issue?: 'flash' | 'cutoff' | 'stray' | 'overlap' | 'order' | 'duplicate' | 'offset' | 'line-shift' | 'backing';
 }
 
 export interface RefToken {
@@ -898,6 +900,17 @@ export function undoFix<T extends ReviewLine>(linesIn: ReadonlyArray<T>, fix: Re
     }
     return null;
   };
+  if (fix.kind === 'remove') {
+    // put the removed words back (into their line when it is still there, else as their own line)
+    let l = lines.find((x) => x.id === fix.lineId) as ReviewLine | undefined;
+    if (!l) {
+      l = { id: fix.lineId, text: '', start: fix.words[0]?.start ?? 0, end: fix.words[fix.words.length - 1]?.end ?? 0, words: [] };
+      lines.push(l);
+    }
+    for (const fw of fix.words) if (!l.words.some((w) => w.text === fw.text && near(w.start, fw.start))) l.words.push({ text: fw.text, start: fw.start, end: fw.end });
+    refreshLine(l);
+    return lines.filter((x) => x.words.length).sort((a, b) => a.start - b.start);
+  }
   for (const fw of fix.words) {
     const hit = findWord(fw);
     if (!hit) continue;

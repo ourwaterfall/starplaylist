@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, CircleDashed, Loader2, Minus, ShieldCheck, Sparkles, Undo2, X } from 'lucide-react';
 import { diffView, fmtClock, fmtTime, type ReviewFix } from '../utils/lyricsReview';
-import { REVIEW_STEPS, fixCounts, pct, type ReviewPanelState } from '../utils/lyricsReviewState';
+import { fixCounts, pct, reviewStepsFor, type ReviewPanelState } from '../utils/lyricsReviewState';
 
 export interface LyricsReviewPanelProps {
   state: ReviewPanelState;
@@ -42,7 +42,12 @@ export function LyricsReviewPanel({ state, onCancel, onClose, onUndoAll, onUndoF
   }, [state.log.length]);
   const running = state.status === 'running';
   const liveFixes = state.fixes.filter((f) => !state.undone.includes(f.id));
-  const visibleFixes = liveFixes.filter((f) => f.kind !== 'retime');
+  const free = state.engine === 'free' || state.report?.engine === 'free';
+  // the free review lists its timing fixes too (flashing, cut-off, stray, delayed lines)
+  const listed = (f: ReviewFix) => f.kind !== 'retime' || Boolean(free && f.issue);
+  const visibleFixes = liveFixes.filter(listed);
+  const q = state.report?.quality;
+  const title = free ? 'Free Review & Fix' : 'AI Review & Fix';
   const diff = useMemo(() => diffView(state.lines, liveFixes).filter((l) => l.tokens.some((t) => t.mark === 'added' || t.mark === 'fixed')), [state.lines, liveFixes]);
   const counts = fixCounts(state.fixes, state.undone);
   const r = state.report;
@@ -50,16 +55,19 @@ export function LyricsReviewPanel({ state, onCancel, onClose, onUndoAll, onUndoF
   return (
     <section
       role="dialog"
-      aria-label="AI Review & Fix"
+      aria-label={title}
       data-testid="lyrics-review-panel"
       className="ui-fade fixed z-[60] right-3 bottom-3 top-auto w-[min(440px,calc(100vw-24px))] max-h-[min(78vh,720px)] flex flex-col rounded-2xl border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[var(--bg-surface-raised,#12131a)] shadow-[0_24px_64px_rgba(0,0,0,0.55)] text-[var(--text-primary)] overflow-hidden"
     >
       <header className="px-4 pt-3 pb-2 border-b border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)]">
         <div className="flex items-center gap-2">
           <Sparkles className={`w-4 h-4 text-[var(--accent)] ${running ? 'animate-pulse' : ''}`} />
-          <h2 className="text-[14px] font-semibold flex-1">AI Review &amp; Fix</h2>
+          <h2 className="text-[14px] font-semibold flex-1">
+            {title}
+            {free ? <span className="ml-1.5 align-middle text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[#4ade80]/15 text-[#4ade80]" data-testid="review-free-badge">FREE · ON-DEVICE · NO KEY</span> : null}
+          </h2>
           <span className={`text-[11px] px-2 py-0.5 rounded-full ${state.status === 'done' ? (r?.ok ? 'bg-[#4ade80]/15 text-[#4ade80]' : 'bg-[#f5b84a]/15 text-[#f5b84a]') : state.status === 'error' ? 'bg-[#f87171]/15 text-[#f87171]' : 'bg-[var(--accent-soft)] text-[var(--accent)]'}`}>
-            {state.status === 'running' ? 'Working…' : state.status === 'done' ? (r?.ok ? 'Verified' : 'Needs a look') : state.status === 'error' ? 'Stopped' : 'Cancelled'}
+            {state.status === 'running' ? (free ? 'Reviewing…' : 'Working…') : state.status === 'done' ? (free ? (q?.ready ? 'Ready ✓' : 'Needs a look') : r?.ok ? 'Verified' : 'Needs a look') : state.status === 'error' ? 'Stopped' : 'Cancelled'}
           </span>
           {running ? (
             <button type="button" className="ui-btn ui-btn-secondary !py-1 !px-2 !text-[12px]" onClick={onCancel} data-testid="review-cancel">
@@ -81,6 +89,18 @@ export function LyricsReviewPanel({ state, onCancel, onClose, onUndoAll, onUndoF
         ) : null}
       </header>
 
+      {running && free && visibleFixes.length ? (
+        <p className="px-4 pt-2 text-[12px] text-[#4ade80]" data-testid="review-fixed-count">Fixed {visibleFixes.length} {visibleFixes.length === 1 ? 'issue' : 'issues'} so far…</p>
+      ) : null}
+      {r && q ? (
+        <div className={`mx-4 mt-3 rounded-xl px-3 py-2.5 flex items-center gap-3 ${q.ready ? 'bg-[#4ade80]/12 border border-[#4ade80]/35' : 'bg-[#f5b84a]/10 border border-[#f5b84a]/35'}`} data-testid="review-ready">
+          <div className={`text-[22px] font-bold leading-none ${q.ready ? 'text-[#4ade80]' : 'text-[#f5b84a]'}`} data-testid="review-quality">{q.score}</div>
+          <div className="flex-1 text-[12px] leading-snug">
+            <div className={`font-semibold ${q.ready ? 'text-[#4ade80]' : 'text-[#f5b84a]'}`}>{q.ready ? 'Ready ✓ video prepared' : 'Almost there: needs a look'}</div>
+            <div className="text-[var(--text-muted)]">Quality {q.scoreBefore} → {q.score}/100 · fixed {q.fixed} {q.fixed === 1 ? 'issue' : 'issues'}{q.timingIssuesLeft ? ` · ${q.timingIssuesLeft} timing ${q.timingIssuesLeft === 1 ? 'issue' : 'issues'} left` : ''}</div>
+          </div>
+        </div>
+      ) : null}
       {r ? (
         <div className="px-4 py-3 border-b border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)]" data-testid="review-report">
           <div className="grid grid-cols-3 gap-2 text-center">
@@ -102,7 +122,7 @@ export function LyricsReviewPanel({ state, onCancel, onClose, onUndoAll, onUndoF
             {counts.fromReference ? ` · ${counts.fromReference} from the official lyrics only (sung softly)` : ''}
           </p>
           {r.ok ? (
-            <p className="mt-1.5 flex items-center gap-1.5 text-[12px] text-[#4ade80]"><ShieldCheck className="w-3.5 h-3.5" /> Every official word present, no singing without words, timing clean.</p>
+            <p className="mt-1.5 flex items-center gap-1.5 text-[12px] text-[#4ade80]"><ShieldCheck className="w-3.5 h-3.5" /> {free ? 'No flashing or cut-off words, every line on the singing, no singing without words.' : 'Every official word present, no singing without words, timing clean.'}</p>
           ) : r.remaining.length ? (
             <ul className="mt-1.5 text-[11px] text-[#f5b84a] list-disc pl-4 space-y-0.5">
               {r.remaining.slice(0, 5).map((x) => (
@@ -142,7 +162,7 @@ export function LyricsReviewPanel({ state, onCancel, onClose, onUndoAll, onUndoF
       {tab === 'live' ? (
         <div className="flex-1 min-h-0 flex flex-col px-4 pb-3 pt-2 gap-2">
           <ol className="space-y-1" data-testid="review-steps">
-            {REVIEW_STEPS.map((s) => {
+            {reviewStepsFor(state.engine).map((s) => {
               const st = state.steps[s.id];
               return (
                 <li key={s.id} className="flex items-start gap-2 text-[12px]">
@@ -192,15 +212,15 @@ export function LyricsReviewPanel({ state, onCancel, onClose, onUndoAll, onUndoF
           ) : (
             <p className="text-[12px] text-[var(--text-muted)]">{running ? 'Changes appear here as the agent makes them.' : 'No words were changed.'}</p>
           )}
-          {state.fixes.filter((f) => f.kind !== 'retime').length ? (
+          {state.fixes.filter(listed).length ? (
             <ul className="space-y-1" data-testid="review-fix-list">
               {state.fixes
-                .filter((f) => f.kind !== 'retime')
+                .filter(listed)
                 .map((f) => {
                   const off = state.undone.includes(f.id);
                   return (
                     <li key={f.id} className="flex items-center gap-2 text-[12px]">
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${f.kind === 'add' ? 'bg-[#4ade80]' : 'bg-[#f5b84a]'}`} />
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${f.kind === 'add' ? 'bg-[#4ade80]' : f.kind === 'retime' ? 'bg-[#60a5fa]' : f.kind === 'remove' ? 'bg-[#f87171]' : 'bg-[#f5b84a]'}`} />
                       <button type="button" className={`flex-1 text-left truncate hover:underline ${off ? 'line-through opacity-50' : ''}`} onClick={() => onJump(f.at, f.lineId)} title={f.label}>
                         {f.label}
                       </button>

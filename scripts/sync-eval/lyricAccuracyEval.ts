@@ -193,6 +193,33 @@ export async function run() {
     }
   }
 
+  // Free Review & Fix (2026-12-25, no key): on top of each import, with the official sheet as the
+  // reference and an on-device listener that hears what another Whisper model heard (a stand-in for
+  // the browser's on-device Whisper: medium-focus, or small-focus for the medium-focus import). Flash / hidden counts are the timing doctor's measurements.
+  const fr = await mod('src/utils/freeReviewAgent.ts');
+  const td = await mod('src/utils/lyricTimingDoctor.ts');
+  if (fr?.runFreeReview) {
+    console.log('\n--- Free Review & Fix (on-device, no key) on top of each import ---');
+    const health = (ls: Line[]) => {
+      const h = td.measureTimingHealth(ls, { minWordSec: 0.1 });
+      return `flashing ${h.flashing}, hidden ${h.hidden}, overlaps ${h.overlaps}, strays ${h.strays}`;
+    };
+    for (const a of aiSources) {
+      // the on-device model is a different model from the one the import heard
+      const listener = cands[a === 'whisper-medium-focus' ? 'whisper-small-focus' : 'whisper-medium-focus'];
+      const base = imported[a];
+      const out = await fr.runFreeReview({
+        lines: base.map((l, i) => ({ id: `l${i}`, ...l })),
+        durationSec: dur,
+        reference: async () => ({ text: ref.sheetPlain, source: 'sheet' }),
+        listen: async (req: { start: number; end: number }) => listener.filter((w) => w.end > req.start && w.start < req.end),
+        onEvent: () => {},
+      });
+      console.log(`  import ${a}: before ${health(base)} | after ${health(out.lines)} | quality ${out.report.quality.scoreBefore} -> ${out.report.quality.score}${out.report.quality.ready ? ' (ready)' : ''}`);
+      add(`[import ${a.replace('whisper-', '')}] free review`, out.lines);
+    }
+  }
+
   // fixture 1 (the user's earlier sped-up edit, PR 105): timing only (no lyrics in that fixture)
   console.log('\n--- improve-sync-sped-up-clip.json (timing only; gt = mean of the two Whisper models, not independent) ---');
   const f1 = JSON.parse(readFileSync(new URL('src/utils/__fixtures__/improve-sync-sped-up-clip.json', here), 'utf8'));
