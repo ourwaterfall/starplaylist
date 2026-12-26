@@ -19,7 +19,7 @@ import type { AutoInvertMode } from '../utils/smartInvert';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { tiktokWmSettings } from '../utils/tiktokWatermark';
 import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2ExtendLetter, type Op2FxTarget, type Op2Liq2Timing, type Op2PopTarget } from '../utils/op2LiquidFx';
-import { OP2_ELEGANT_FONTS, OP2_TEXTFX_RANGES, type Op2FontApply, type Op2FontCase, type Op2FontPick, type Op2SpacingDir, type Op2SweepColorMode, type Op2SweepLook, type Op2SweepTarget } from '../utils/op2TextFx';
+import { OP2_ELEGANT_FONTS, OP2_TEXTFX_RANGES, type Op2FontApply, type Op2FontCase, type Op2FontPick, type Op2SpacingDir, type Op2SweepColorMode, type Op2SweepTarget } from '../utils/op2TextFx';
 import { OP2_PREVIEW_SCOPE, op2EffectPreview, type Op2EffectId } from '../utils/op2Preview';
 import { op2ThumbRenderer, type Op2ThumbRender } from '../utils/op2PreviewThumb';
 import { getLivePreview, startLivePreview, stopLivePreview, subscribeLivePreview } from '../utils/livePreview';
@@ -185,43 +185,35 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
   const fx: Record<Op2EffectId, { label: string; hint: string; on: boolean; toggle: () => void; settings: () => React.ReactNode }> = {
     sweep: {
       label: 'Line sweep',
-      hint: 'A clean, thin light bar sweeps across the text once it is complete (a big word once it is fully shown), eased and timed to fit before it leaves.',
+      hint: 'A deep, glowing light passes through the inside of the letters once the text is complete (a big word once it is fully shown), and always finishes before the text leaves.',
       on: s.sweepOn,
       toggle: () => set({ sweepOn: !s.sweepOn }),
       settings: () => (
         <>
           <span className={capCls}>Sweep on</span>
           <PSeg<Op2SweepTarget> label="Sweep on" value={s.sweepTarget} options={SWEEP_TARGETS} onChange={(v) => set({ sweepTarget: v })} />
+          <span className={capCls}>Sweep colour</span>
+          <PSeg<Op2SweepColorMode>
+            label="Sweep colour"
+            value={s.sweepColorMode}
+            options={[
+              ['opposite', 'Opposite colour'],
+              ['white', 'White'],
+            ]}
+            onChange={(v) => set({ sweepColorMode: v })}
+          />
           <PSlider label="How often (every N)" value={s.sweepEvery} min={TR.sweepEvery[0]} max={TR.sweepEvery[1]} unit={s.sweepEvery === 1 ? ' = every one' : s.sweepTarget === 'big' ? ' words' : s.sweepTarget === 'normal' ? ' lines' : ' lines / words'} onChange={(v) => set({ sweepEvery: v })} />
           <PSlider label="Sweep length" value={s.sweepMs} min={TR.sweepMs[0]} max={TR.sweepMs[1]} step={50} unit=" ms" onChange={(v) => set({ sweepMs: v })} />
           <Advanced testId="op2-sweep-advanced">
-            <PSeg<Op2SweepLook>
-              label="Sweep look"
-              value={s.sweepLook}
-              options={[
-                ['shine', 'Through the letters'],
-                ['line', 'Line over the text'],
-              ]}
-              onChange={(v) => set({ sweepLook: v })}
-            />
             <div className="grid grid-cols-2 gap-3">
-              <PSlider label="Thickness" value={s.sweepWidth} min={TR.sweepWidth[0]} max={TR.sweepWidth[1]} step={5} unit="%" onChange={(v) => set({ sweepWidth: v })} />
+              <PSlider label="Core thickness" value={s.sweepWidth} min={TR.sweepWidth[0]} max={TR.sweepWidth[1]} step={5} unit="%" onChange={(v) => set({ sweepWidth: v })} />
               <PSlider label="Sweep opacity" value={s.sweepOpacity} min={TR.sweepOpacity[0]} max={TR.sweepOpacity[1]} unit="%" onChange={(v) => set({ sweepOpacity: v })} />
-              <PSlider label="Soft glow" value={s.sweepGlow} min={TR.sweepGlow[0]} max={TR.sweepGlow[1]} unit="%" onChange={(v) => set({ sweepGlow: v })} />
+              <PSlider label="Glow" value={s.sweepGlow} min={TR.sweepGlow[0]} max={TR.sweepGlow[1]} unit="%" onChange={(v) => set({ sweepGlow: v })} />
               <PSlider label="Tilt" value={s.sweepAngle} min={TR.sweepAngle[0]} max={TR.sweepAngle[1]} unit="°" onChange={(v) => set({ sweepAngle: v })} />
             </div>
-            <span className={capCls}>Sweep colour</span>
-            <PSeg<Op2SweepColorMode>
-              label="Sweep colour"
-              value={s.sweepColorMode}
-              options={[
-                ['auto', 'The two colours'],
-                ['custom', 'Own colour'],
-              ]}
-              onChange={(v) => set({ sweepColorMode: v })}
-            />
+            <PToggle label="Own sweep colour" checked={s.sweepColorMode === 'custom'} onChange={(v) => set({ sweepColorMode: v ? 'custom' : 'opposite' })} />
             {s.sweepColorMode === 'custom' && <PColor label="Own sweep colour" value={s.sweepColor} onChange={(v) => set({ sweepColor: v })} />}
-            <p className={panelHint}>The two colours (default): the bar is the text colour over the background and the background colour through the letters, so the style stays two colours. Own colour (e.g. white) adds a third colour.</p>
+            <p className={panelHint}>Opposite colour (default) is the other colour of the pair, so the style stays two colours. White adds a white shine inside the letters. The light never leaves the letters, and it is shortened so it is always over at least 0.15 s before the text leaves.</p>
             <PToggle label="Right to left" checked={s.sweepReverse} onChange={(v) => set({ sweepReverse: v })} />
           </Advanced>
         </>

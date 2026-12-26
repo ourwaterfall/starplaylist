@@ -95,7 +95,7 @@ import {
   op2SpacingPeakEm,
   op2SweepAt,
   op2SweepBar,
-  op2SweepColors,
+  op2SweepColor,
   op2SweepProfile,
   op2SweepWindow,
   op2SweepX,
@@ -938,17 +938,15 @@ function drawBigWord(
   return { baseline, cap };
 }
 
-// ---- v20: Line sweep --------------------------------------------------------------------------------------
+// ---- v20 / v21: Line sweep (inside the letters only) ---------------------------------------------------
 
-/** Opacity of the sweep over the background, relative to inside the letters ('shine'). */
-const SWEEP_SPILL = 0.5;
-/** Stops of the bar's gradient across its band (both halves): the core's edges get their own stops. */
-const SWEEP_STOPS = 24;
+/** Stops across each half of the band's gradient (the core's edges get their own stops). */
+const SWEEP_STOPS = 40;
 const sweepGradients = new Map<string, CanvasGradient>();
 /**
- * The bar + its glow as one linear gradient across the band (-half .. +half), built once per look and
- * size and reused every frame: it is laid on a rectangle turned to the tilt, so the edges are
- * anti-aliased at any angle and nothing is blurred at draw time.
+ * The band (bright core + deep soft glow) as one linear gradient across it (-half .. +half), built once
+ * per look, size and colour and reused every frame: it is laid on a rectangle turned to the tilt, so
+ * it is anti-aliased at any angle and sub-pixel positioned, and nothing is blurred at draw time.
  */
 function sweepGradient(c: Target, half: number, coreFrac: number, glow01: number, color: string): CanvasGradient | null {
   const key = `${half.toFixed(2)}|${coreFrac.toFixed(4)}|${glow01.toFixed(2)}|${color}`;
@@ -958,11 +956,11 @@ function sweepGradient(c: Target, half: number, coreFrac: number, glow01: number
   const g = c.createLinearGradient(-half, 0, half, 0);
   if (!g || typeof g.addColorStop !== 'function') return null;
   const [r, gg, b] = hexRgb(color);
-  // sample the profile densely in the glow and exactly at the core's edges (crisp, still anti-aliased)
-  const us = new Set<number>([0, coreFrac, Math.min(1, coreFrac + 1 / Math.max(2, half)), 1]);
-  for (let i = 0; i <= SWEEP_STOPS / 2; i++) us.add(coreFrac + ((1 - coreFrac) * i) / (SWEEP_STOPS / 2));
-  const list = [...us].filter((u) => u >= 0 && u <= 1).sort((x, y) => x - y);
   const edge = Math.min(0.5, 1 / Math.max(2, half));
+  const us = new Set<number>([0, coreFrac, Math.min(1, coreFrac + edge), 1]);
+  // denser near the core (the bloom), sparser in the tail
+  for (let i = 0; i <= SWEEP_STOPS; i++) us.add(coreFrac + (1 - coreFrac) * Math.pow(i / SWEEP_STOPS, 1.6));
+  const list = [...us].filter((u) => u >= 0 && u <= 1).sort((x, y) => x - y);
   const alphaAt = (u: number) => (u <= coreFrac ? 1 : Math.max(op2SweepProfile(u, coreFrac, glow01, 1e9), u < coreFrac + edge ? 1 - (u - coreFrac) / edge : 0));
   for (const u of list) {
     const a = alphaAt(u).toFixed(4);
@@ -975,9 +973,9 @@ function sweepGradient(c: Target, half: number, coreFrac: number, glow01: number
 }
 
 /**
- * The sweep over a text box: 'shine' = the light runs through the letters (the text repainted into a
- * small layer the size of the band, the sprite laid on it source-in) with a faint glow around them;
- * 'line' = the thin line passes over the text, a little taller than it.
+ * The sweep over a text box, INSIDE the letters only: the text is repainted into a small layer the
+ * size of the band's reach, the band is laid on it with source-in (so it exists only where the glyphs
+ * are), and the layer is composited over the frame. Nothing is drawn outside the letters.
  */
 function drawSweep(ctx: CanvasRenderingContext2D, W: number, H: number, box: { x0: number; x1: number; top: number; bottom: number }, paint: (target: Target, ox: number, oy: number) => void, cap: number, at: { p: number; a: number }, s: Ourplaylist2Settings, big = false): void {
   const alpha = at.a * (s.sweepOpacity / 100) * ctx.globalAlpha;
@@ -987,61 +985,47 @@ function drawSweep(ctx: CanvasRenderingContext2D, W: number, H: number, box: { x
   const ang = (s.sweepAngle * Math.PI) / 180;
   const cos = Math.cos(ang);
   const sin = Math.sin(ang);
-  const ext = s.sweepLook === 'line' ? h * 0.14 : 0;
-  const xc = op2SweepX(at.p, box.x0, box.x1, h + 2 * ext, bar.half / Math.max(0.3, cos), s.sweepAngle, s.sweepReverse);
+  const halfX = bar.half / Math.max(0.3, cos);
+  const xc = op2SweepX(at.p, box.x0, box.x1, h, halfX, s.sweepAngle, s.sweepReverse);
   const cy = (box.top + box.bottom) / 2;
-  const len = (h + 2 * ext) / Math.max(0.3, cos) + 2 * bar.half * Math.abs(sin) + 4;
+  const len = h / Math.max(0.3, cos) + 2 * bar.half * Math.abs(sin) + 4;
   const glow01 = s.sweepGlow / 100;
-  const col = op2SweepColors(s, frameInk, frameBg);
+  const color = op2SweepColor(s, frameInk, frameBg);
   const coreFrac = bar.core / 2 / bar.half;
-  const reach = bar.half / Math.max(0.3, cos) + Math.abs(Math.tan(ang)) * (h / 2 + ext) + 2;
-  const rx0 = Math.max(0, Math.floor(xc - reach));
-  const rx1 = Math.min(W, Math.ceil(xc + reach));
-  const ry0 = Math.max(0, Math.floor(box.top - ext - 2));
-  const ry1 = Math.min(H, Math.ceil(box.bottom + ext + 2));
+  const reach = halfX + Math.abs(Math.tan(ang)) * (h / 2) + 2;
+  // the layer: the band's reach, inside the text box (and the frame)
+  const rx0 = Math.max(0, Math.floor(Math.max(box.x0 - 2, xc - reach)));
+  const rx1 = Math.min(W, Math.ceil(Math.min(box.x1 + 2, xc + reach)));
+  const ry0 = Math.max(0, Math.floor(box.top - 2));
+  const ry1 = Math.min(H, Math.ceil(box.bottom + 2));
   if (rx1 <= rx0 || ry1 <= ry0) return;
-  const band = (c: Target, ox: number, oy: number, a: number, color: string) => {
-    const g = sweepGradient(c, bar.half, coreFrac, glow01, color);
-    if (!g) return;
-    c.globalAlpha = a;
-    c.setTransform(cos, sin, -sin, cos, xc + ox, cy + oy);
-    c.fillStyle = g;
-    c.fillRect(-bar.half, -len / 2, bar.half * 2, len);
-  };
-  // over the background: 'line' = the full bar (a little taller than the text); 'shine' = the same bar,
-  // softer (SWEEP_SPILL) and within the text's height, so it reads as one continuous line that turns
-  // bright as it passes through the letters
-  // only over the text's own box, so the bar never floats beside the text as it enters / leaves
-  ctx.save();
-  ctx.beginPath();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.rect(box.x0, ry0, box.x1 - box.x0, ry1 - ry0);
-  ctx.clip();
-  // ... and it fades in / out as it crosses the box's ends, so the clip never shows as a seam
-  const inBox = Math.min(xc - box.x0, box.x1 - xc) / Math.max(1, reach);
-  const edgeK = inBox <= 0 ? 0 : inBox >= 1 ? 1 : inBox * inBox * (3 - 2 * inBox);
-  if (edgeK > 0) band(ctx, 0, 0, alpha * edgeK * (s.sweepLook === 'line' ? 1 : SWEEP_SPILL), col.over);
-  ctx.restore();
-  if (s.sweepLook === 'line' && col.inside === col.over) return;
   const rw = rx1 - rx0;
   const rh = ry1 - ry0;
-  // the band layer's size in 64 px steps: the bar's box moves by a pixel every frame, and resizing a
+  // the band layer's size in 64 px steps: the band's box moves by a pixel every frame, and resizing a
   // canvas every frame reallocates it (slow on phones); only the rw x rh corner is used
   const layer = scratchCanvas('op2-sweep', Math.ceil(rw / 64) * 64, Math.ceil(rh / 64) * 64);
   if (!layer) return;
   const lc = layer.ctx;
+  const g = sweepGradient(lc, bar.half, coreFrac, glow01, color);
+  if (!g) return;
   lc.save();
   lc.setTransform(1, 0, 0, 1, 0, 0);
   lc.globalAlpha = 1;
   lc.globalCompositeOperation = 'source-over';
   lc.clearRect(0, 0, rw + 1, rh + 1);
+  // the glyphs (the mask)
   paint(lc, -rx0, -ry0);
+  // the band, kept only where the glyphs are
   lc.globalCompositeOperation = 'source-in';
-  band(lc, -rx0, -ry0, 1, col.inside);
+  lc.globalAlpha = 1;
+  lc.setTransform(cos, sin, -sin, cos, xc - rx0, cy - ry0);
+  lc.fillStyle = g;
+  lc.fillRect(-bar.half, -len / 2, bar.half * 2, len);
   lc.restore();
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = alpha;
+  ctx.globalCompositeOperation = 'source-over';
   ctx.drawImage(layer.canvas as CanvasImageSource, 0, 0, rw, rh, rx0, ry0, rw, rh);
   ctx.restore();
 }

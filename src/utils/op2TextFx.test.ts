@@ -23,10 +23,14 @@ import {
   op2SpacingMaxEm,
   op2SweepAt,
   op2SweepBar,
+  op2SweepColor,
+  OP2_SWEEP_END_GAP,
+  OP2_SWEEP_MIN_SEC,
   op2SweepProfile,
   op2SweepWindow,
   op2SweepX,
   op2TextFxPreviewPatch,
+  op2WordGoneAt,
   op2WordShownAt,
   sanitizeFontList,
   sanitizeOp2TextFx,
@@ -126,8 +130,13 @@ test('sweep: which normal lines and big words take it (target + every N)', () =>
   const normals = plan.lines.filter((l) => !l.big).map((l) => op2SweepWindow(plan, l, null, s) !== null);
   assert.deepEqual(normals, [true, false, true, false]);
   const bigs = plan.lines.filter((l) => l.big).flatMap((l) => l.words.map((_, w) => op2SweepWindow(plan, l, w, s) !== null));
-  // big words counted over the song: 0 1 | 2 3 | 4 5 6 -> every 2nd from the first
-  assert.deepEqual(bigs, [true, false, true, false, true, false, true]);
+  // big words counted over the song: 0 1 | 2 3 | 4 5 6 -> every 2nd from the first (0 2 4 6), but the
+  // quick ones ("too", "for", "so": 0.2 - 0.3 s on screen) get none: a sweep could not finish 150 ms
+  // before they leave
+  assert.deepEqual(bigs, [false, false, false, false, false, false, true]);
+  const s1 = { ...s, sweepEvery: 1 };
+  const bigs1 = plan.lines.filter((l) => l.big).flatMap((l) => l.words.map((_, w) => op2SweepWindow(plan, l, w, s1) !== null));
+  assert.deepEqual(bigs1, [false, true, false, true, false, true, true]);
   const onlyBig = { ...s, sweepTarget: 'big' as const };
   assert.equal(op2SweepWindow(plan, plan.lines[0], null, onlyBig), null);
   const onlyNormal = { ...s, sweepTarget: 'normal' as const };
@@ -135,22 +144,42 @@ test('sweep: which normal lines and big words take it (target + every N)', () =>
   assert.equal(op2SweepWindow(plan, plan.lines[0], null, { ...s, sweepOn: false }), null);
 });
 
-test('sweep window: starts when the text is complete, fits before it leaves, never shorter than the minimum', () => {
-  const s = settings({ sweepOn: true, sweepEvery: 1, sweepMs: 700 });
+test('sweep window: starts when the text is complete and always finishes >= 150 ms before it leaves', () => {
+  const s = settings({ sweepOn: true, sweepEvery: 1, sweepMs: 900 });
   const plan = planOf(s);
   const l0 = plan.lines[0];
   const w0 = op2SweepWindow(plan, l0, null, s)!;
   assert.ok(Math.abs(w0.t0 - l0.doneAt) < 1e-9, 'starts when the line is complete');
-  assert.ok(Math.abs(w0.t1 - w0.t0 - 0.7) < 1e-9, 'its own length when there is room');
-  assert.ok(w0.t1 <= l0.end);
-  // big word "too" (shown 2.6, replaced at 2.9): only 0.3 s on screen -> squeezed into it
+  assert.ok(Math.abs(w0.t1 - w0.t0 - 0.9) < 1e-9, 'its own length when there is room');
+  assert.ok(w0.t1 <= l0.end - OP2_SWEEP_END_GAP + 1e-9);
+  // big word "too" (shown 2.6, replaced at 2.9): 0.3 s on screen, no room for a sweep that finishes in time
   const big = plan.lines[1];
-  const wt = op2SweepWindow(plan, big, 0, s)!;
-  assert.ok(wt.t0 >= op2WordShownAt(big, 0) - 1e-9 && wt.t1 <= op2WordShownAt(big, 1) + 1e-9, JSON.stringify(wt));
-  assert.ok(wt.t1 - wt.t0 >= 0.18 - 1e-9 || wt.t1 - wt.t0 >= (op2WordShownAt(big, 1) - op2WordShownAt(big, 0)) * 0.9 - 1e-9);
-  // the held "much": the full 0.7 s right after it is fully shown
+  assert.equal(op2SweepWindow(plan, big, 0, s), null);
+  // the held "much": its own length right after it is fully shown
   const wm = op2SweepWindow(plan, big, 1, s)!;
-  assert.ok(Math.abs(wm.t1 - wm.t0 - 0.7) < 1e-9);
+  assert.ok(Math.abs(wm.t1 - wm.t0 - 0.9) < 1e-9);
+  // every line / word, every length setting: the window ends >= 150 ms before the text leaves and is never a flash
+  for (const ms of [250, 700, 900, 2000]) {
+    const sx = settings({ sweepOn: true, sweepEvery: 1, sweepMs: ms });
+    const px = planOf(sx);
+    for (const l of px.lines) {
+      const targets = l.big ? l.words.map((_, w) => w) : [null];
+      for (const w of targets) {
+        const win = op2SweepWindow(px, l, w, sx);
+        if (!win) continue;
+        const gone = w === null ? l.end : op2WordGoneAt(l, w);
+        const shown = w === null ? l.start : op2WordShownAt(l, w);
+        assert.ok(win.t1 <= gone - 0.15 + 1e-9, `${ms}: ends before it leaves ${JSON.stringify(win)} ${gone}`);
+        assert.ok(win.t0 >= shown - 1e-9, 'never before the text shows');
+        assert.ok(win.t1 - win.t0 >= OP2_SWEEP_MIN_SEC - 1e-9, 'never a flash');
+      }
+    }
+  }
+  // a short line: the sweep starts during its reveal so it still finishes in time
+  const shortSong = [line([['quick', 1.0, 1.3], ['line', 1.65, 1.9]], 1.95), line([['next', 1.96, 2.3], ['one', 2.3, 2.6]], 3)];
+  const sp = buildOp2Plan(shortSong, { ...s, bigRule: 'none' }, 5);
+  const ws = op2SweepWindow(sp, sp.lines[0], null, s)!;
+  assert.ok(ws && ws.t1 <= sp.lines[0].end - 0.15 + 1e-9 && ws.t0 < sp.lines[0].doneAt, JSON.stringify({ ws, doneAt: sp.lines[0].doneAt }));
 });
 
 test('sweep motion: clean start and end (invisible, off the text), eased, monotonic, deterministic', () => {
@@ -180,21 +209,22 @@ test('sweep motion: clean start and end (invisible, off the text), eased, monoto
   assert.equal(op2SweepX(0, 100, 500, 80, 10, 14, true), x1, 'right to left mirrors it');
 });
 
-test('sweep bar: proportional to the text (preview == export at any size), thin on big words; soft-edged profile', () => {
-  const s = { sweepWidth: 100, sweepGlow: 45 };
+test('sweep band: proportional to the text (preview == export at any size); bright core + deep, wide, monotonic glow', () => {
+  const s = { sweepWidth: 100, sweepGlow: 70 };
   const a = op2SweepBar(40, s);
   const b = op2SweepBar(60, s);
   assert.ok(Math.abs(b.core / a.core - 1.5) < 1e-9 && Math.abs(b.glow / a.glow - 1.5) < 1e-9);
   assert.ok(op2SweepBar(200, s, true).core / 200 < op2SweepBar(200, s).core / 200);
   assert.equal(op2SweepBar(2, s).core, 1.2, 'never thinner than 1.2 px');
-  // profile: full in the core, falls off smoothly, 0 at the band's edge
-  assert.equal(op2SweepProfile(0, 0.2, 0.5), 1);
-  assert.ok(op2SweepProfile(0.5, 0.2, 0.5) > 0 && op2SweepProfile(0.5, 0.2, 0.5) < 0.55);
-  assert.ok(op2SweepProfile(0.999, 0.2, 0.5) < 0.02);
-  assert.equal(op2SweepProfile(0.6, 0.2, 0), 0, 'no glow: just the bar');
+  assert.ok(a.glow > a.core * 4, 'the glow is much wider than the core (a deep light, not a thin line)');
+  assert.equal(op2SweepProfile(0, 0.15, 0.7), 1);
+  assert.ok(op2SweepProfile(0.2, 0.15, 0.7) > 0.55, 'a strong bloom right next to the core');
+  assert.ok(op2SweepProfile(0.55, 0.15, 0.7) > 0.05, 'a wide soft tail');
+  assert.ok(op2SweepProfile(0.999, 0.15, 0.7) < 0.01, 'fades to nothing at the band edge');
+  assert.equal(op2SweepProfile(0.6, 0.15, 0), 0, 'no glow: just the core');
   let prev = 2;
   for (let u = 0; u <= 1; u += 0.01) {
-    const v = op2SweepProfile(u, 0.2, 0.5);
+    const v = op2SweepProfile(u, 0.15, 0.7);
     assert.ok(v <= prev + 1e-12, 'falls off monotonically from the centre');
     prev = v;
   }
@@ -346,9 +376,12 @@ test('previews: each effect on (on every line / word), only in the live player, 
   assert.equal(OP2_PREVIEW_SCOPE, 'ourplaylist-v2');
 });
 
-test('sweep colours: by default the style stays two colours (text colour over the background, background colour through the letters)', async () => {
-  const { op2SweepColors } = await import('./op2TextFx');
-  assert.deepEqual(op2SweepColors({ sweepColorMode: 'auto', sweepColor: '#FFFFFF' }, '#A6D8FA', '#00314D'), { over: '#A6D8FA', inside: '#00314D' });
-  assert.deepEqual(op2SweepColors({ sweepColorMode: 'custom', sweepColor: '#FFFFFF' }, '#A6D8FA', '#00314D'), { over: '#FFFFFF', inside: '#FFFFFF' });
-  assert.equal(OP2_TEXTFX_DEFAULTS.sweepColorMode, 'auto');
+test('sweep colour: opposite colour of the combo by default (the style stays two colours), white, own colour; old saves map', () => {
+  assert.equal(op2SweepColor({ sweepColorMode: 'opposite', sweepColor: '#123456' }, '#A6D8FA', '#00314D'), '#00314D');
+  assert.equal(op2SweepColor({ sweepColorMode: 'opposite', sweepColor: '#123456' }, '#00314D', '#A6D8FA'), '#A6D8FA');
+  assert.equal(op2SweepColor({ sweepColorMode: 'white', sweepColor: '#123456' }, '#A6D8FA', '#00314D'), '#FFFFFF');
+  assert.equal(op2SweepColor({ sweepColorMode: 'custom', sweepColor: '#123456' }, '#A6D8FA', '#00314D'), '#123456');
+  assert.equal(OP2_TEXTFX_DEFAULTS.sweepColorMode, 'opposite');
+  assert.equal(sanitizeOp2TextFx({ sweepColorMode: 'auto' }).sweepColorMode, 'opposite', 'pre-v21 "the two colours" = opposite inside');
+  assert.equal(sanitizeOp2TextFx({ sweepLook: 'line' }).sweepLook, 'shine', 'the old "line over the text" reads as inside the letters');
 });
