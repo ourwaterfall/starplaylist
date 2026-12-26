@@ -30,10 +30,10 @@ export const STT_PROVIDER_LABEL: Record<SttProviderId, string> = {
 };
 
 /**
- * The deployed Cloudflare Worker (ourstarplaylist-stt). Empty until it is deployed: fill in
- * "https://ourstarplaylist-stt.<subdomain>.workers.dev", or set VITE_STT_WORKER_URL at build time.
+ * The deployed Cloudflare Worker (ourstarplaylist-stt, Workers AI binding "AI"), live since 2026-12-26.
+ * Override with VITE_STT_WORKER_URL at build time.
  */
-export const DEFAULT_STT_WORKER_URL = '';
+export const DEFAULT_STT_WORKER_URL = 'https://ourstarplaylist-stt.ourstarplaylist.workers.dev';
 /** Same-origin route to the Worker when the app is served from ourstarplaylist.us. */
 export const STT_SAME_ORIGIN_ROUTE = '/__/stt';
 export const OVH_STT_URL = 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/audio/transcriptions';

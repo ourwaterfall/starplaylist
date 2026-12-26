@@ -203,8 +203,9 @@ test('prompt: plain lyrics share, no lyrics → title only, nothing → empty; l
 
 test('worker URL: env, then the constant, then the same-origin route on ourstarplaylist.us', () => {
   assert.equal(resolveSttWorkerUrl('https://ourstarplaylist-stt.x.workers.dev/', 'a.goog'), 'https://ourstarplaylist-stt.x.workers.dev');
-  assert.equal(resolveSttWorkerUrl('', 'www.ourstarplaylist.us'), '/__/stt');
-  assert.equal(resolveSttWorkerUrl(undefined, 'abc.goog'), '');
+  // the deployed Worker is the default everywhere
+  assert.equal(resolveSttWorkerUrl('', 'www.ourstarplaylist.us'), 'https://ourstarplaylist-stt.ourstarplaylist.workers.dev');
+  assert.equal(resolveSttWorkerUrl(undefined, 'abc.goog'), 'https://ourstarplaylist-stt.ourstarplaylist.workers.dev');
 });
 
 /* ---------------- providers (mocked fetch) ---------------- */
