@@ -30,7 +30,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3 } from './textSpriteCache';
 import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
-import { RAIN_FX_EFFECTS, RAIN_FX_LABELS, isRainFx, type RainFxEffect } from './rainFx';
+import { RAIN_TYPO_EFFECTS, RAIN_TYPO_LABELS, isRainTypo, type RainTypoEffect } from './rainTypo';
 
 /** Shortest time a syllable step stays (the reference's "ba" / "wan" show ~0.15-0.25 s). */
 export const RAIN_MIN_STEP = 0.12;
@@ -49,7 +49,8 @@ export function rainWordParts(w: RainWord): { parts: string[]; partStarts: numbe
  * v3 (2026-12-24): the app's real Fractal warp on the text (or the whole video), Watermark v1 / v2 / v3
  * following the text. */
 /**
- * 4: the six rain animations (Raindrops, Mist, Ripple, Puddle, Water rise, Rain on glass). Saves from
+ * 4: the six kinetic typography compositions (Split screen, Stacked blocks, Iris, Grid, Diagonal slash,
+ * Box tunnel; they replaced the short-lived word-level rain animations of the first v4). Saves from
  * before v4 open with them switched off (weight 0), so existing projects keep their exact look.
  */
 export const RAIN_LYRICS_V1_VERSION = 4;
@@ -70,27 +71,30 @@ export const RAIN_WM_PLACES: readonly RainWmPlace[] = ['jump', 'end', 'centre', 
 export type RainWm2Place = 'reference' | 'random';
 export const RAIN_WM2_PLACES: readonly RainWm2Place[] = ['reference', 'random'];
 
-export type RainEffect = 'random' | 'big' | 'circle' | 'bars' | RainFxEffect;
-/** The rain animations come last: with their weights at 0 the planner picks exactly what it did before v4. */
-export const RAIN_EFFECTS: RainEffect[] = ['random', 'big', 'circle', 'bars', ...RAIN_FX_EFFECTS];
+export type RainEffect = 'random' | 'big' | 'circle' | 'bars' | RainTypoEffect;
+/** The typography compositions come last: with their weights at 0 the planner picks exactly what it did before v4. */
+export const RAIN_EFFECTS: RainEffect[] = ['random', 'big', 'circle', 'bars', ...RAIN_TYPO_EFFECTS];
 export const RAIN_EFFECT_LABELS: Record<RainEffect, string> = {
   random: 'Random words',
   big: 'Big words',
   circle: 'Growing circle',
   bars: 'Invert bars',
-  ...RAIN_FX_LABELS,
+  ...RAIN_TYPO_LABELS,
 };
-/** Weight setting of each rain animation. */
-export const RAIN_FX_WEIGHT: Record<RainFxEffect, 'wDrop' | 'wMist' | 'wRipple' | 'wPuddle' | 'wRise' | 'wGlass'> = {
-  drop: 'wDrop',
-  mist: 'wMist',
-  ripple: 'wRipple',
-  puddle: 'wPuddle',
-  rise: 'wRise',
-  glass: 'wGlass',
+/** Weight setting of each typography composition. */
+export const RAIN_TYPO_WEIGHT: Record<RainTypoEffect, 'wSplit' | 'wStack' | 'wIris' | 'wGrid' | 'wSlash' | 'wTunnel'> = {
+  split: 'wSplit',
+  stack: 'wStack',
+  iris: 'wIris',
+  grid: 'wGrid',
+  slash: 'wSlash',
+  tunnel: 'wTunnel',
 };
-export type RainWeightKey = 'wRandom' | 'wBig' | 'wCircle' | 'wBars' | (typeof RAIN_FX_WEIGHT)[RainFxEffect];
-export const RAIN_WEIGHT_KEYS: readonly RainWeightKey[] = ['wRandom', 'wBig', 'wCircle', 'wBars', 'wDrop', 'wMist', 'wRipple', 'wPuddle', 'wRise', 'wGlass'];
+export type RainWeightKey = 'wRandom' | 'wBig' | 'wCircle' | 'wBars' | (typeof RAIN_TYPO_WEIGHT)[RainTypoEffect];
+export const RAIN_WEIGHT_KEYS: readonly RainWeightKey[] = ['wRandom', 'wBig', 'wCircle', 'wBars', 'wSplit', 'wStack', 'wIris', 'wGrid', 'wSlash', 'wTunnel'];
+/** Which of the style's three fonts the typography compositions set their words in. */
+export type RainTypoFont = 'narrow' | 'big' | 'small';
+export const RAIN_TYPO_FONTS: readonly RainTypoFont[] = ['narrow', 'big', 'small'];
 export type RainOnly = 'auto' | RainEffect;
 /** 'auto' = zoom (fading out when a gap follows). The old 'smear' exit (torn streaks) was removed with the glitch. */
 export type RainExit = 'auto' | 'zoom' | 'cut';
@@ -242,26 +246,28 @@ export interface RainLyricsV1Settings {
   wBig: number;
   wCircle: number;
   wBars: number;
-  /** The rain animations (v4): how often each is picked (0 = off). */
-  wDrop: number;
-  wMist: number;
-  wRipple: number;
-  wPuddle: number;
-  wRise: number;
-  wGlass: number;
+  /** The typography compositions (v4): how often each is picked (0 = off). */
+  wSplit: number;
+  wStack: number;
+  wIris: number;
+  wGrid: number;
+  wSlash: number;
+  wTunnel: number;
   maxWords: number;
 
-  // rain animations (shared)
-  /** Word size, % of the frame height (font px). */
-  fxSize: number;
-  /** Entry time of each word, s. */
-  fxSec: number;
-  /** Puddle: reflection opacity, %. */
-  fxReflect: number;
-  /** Water rise: opacity of the words still waiting to fill, %. */
-  fxDim: number;
-  /** Raindrops / Ripple: the thin rings under the words. */
-  fxRings: boolean;
+  // typography compositions (shared)
+  /** Word size: cap height, % of the frame height (shrunk to fit). */
+  typoSize: number;
+  /** Motion time of every shape / colour event (a word's wipe, glide, iris), s. */
+  typoSec: number;
+  /** Grid lines and tunnel outlines, thousandths of the frame height. */
+  typoStroke: number;
+  /** Diagonal slash: tilt of the text axis, degrees. */
+  slashAngle: number;
+  /** Font of the words: the style's random-word (Arial Narrow), big-word or small-line font. */
+  typoFont: RainTypoFont;
+  /** Words in capitals. */
+  typoUpper: boolean;
 
   // random words
   randomFont: string;
@@ -384,18 +390,19 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   wBig: 70,
   wCircle: 40,
   wBars: 35,
-  wDrop: 35,
-  wMist: 35,
-  wRipple: 30,
-  wPuddle: 30,
-  wRise: 30,
-  wGlass: 25,
+  wSplit: 30,
+  wStack: 30,
+  wIris: 30,
+  wGrid: 25,
+  wSlash: 25,
+  wTunnel: 25,
   maxWords: 7,
-  fxSize: 14,
-  fxSec: 0.6,
-  fxReflect: 30,
-  fxDim: 26,
-  fxRings: true,
+  typoSize: 7,
+  typoSec: 0.32,
+  typoStroke: 2.5,
+  slashAngle: -14,
+  typoFont: 'narrow',
+  typoUpper: true,
   randomFont: 'narrow',
   randomSize: 21,
   randomSmall: 52,
@@ -459,16 +466,16 @@ export const RAIN_LYRICS_V1_SPEC = {
   wBig: { min: 0, max: 100, step: 1 },
   wCircle: { min: 0, max: 100, step: 1 },
   wBars: { min: 0, max: 100, step: 1 },
-  wDrop: { min: 0, max: 100, step: 1 },
-  wMist: { min: 0, max: 100, step: 1 },
-  wRipple: { min: 0, max: 100, step: 1 },
-  wPuddle: { min: 0, max: 100, step: 1 },
-  wRise: { min: 0, max: 100, step: 1 },
-  wGlass: { min: 0, max: 100, step: 1 },
-  fxSize: { min: 5, max: 24, step: 0.5 },
-  fxSec: { min: 0.15, max: 1.5, step: 0.05 },
-  fxReflect: { min: 0, max: 70, step: 1 },
-  fxDim: { min: 0, max: 70, step: 1 },
+  wSplit: { min: 0, max: 100, step: 1 },
+  wStack: { min: 0, max: 100, step: 1 },
+  wIris: { min: 0, max: 100, step: 1 },
+  wGrid: { min: 0, max: 100, step: 1 },
+  wSlash: { min: 0, max: 100, step: 1 },
+  wTunnel: { min: 0, max: 100, step: 1 },
+  typoSize: { min: 3, max: 16, step: 0.5 },
+  typoSec: { min: 0.1, max: 1.2, step: 0.02 },
+  typoStroke: { min: 0.5, max: 10, step: 0.5 },
+  slashAngle: { min: -40, max: 40, step: 1 },
   maxWords: { min: 2, max: 12, step: 1 },
   randomSize: { min: 5, max: 35, step: 0.5 },
   randomSmall: { min: 25, max: 100, step: 1 },
@@ -547,11 +554,12 @@ export function rainLyricsV1Settings(style: Pick<LyricStyleConfig, 'rainLyricsV1
     if (oldSave && typeof v === 'number' && V1_DEFAULTS[k] !== undefined && Math.abs(v - (V1_DEFAULTS[k] as number)) < 1e-9) v = D[k];
     o[k] = typeof v === 'number' && Number.isFinite(v) ? Math.min(sp.max, Math.max(sp.min, v)) : D[k];
   }
-  // saves from before the rain animations (v < 4) keep their exact mix: the new effects stay off
-  if (typeof r.v === 'number' && r.v < 4) for (const e of RAIN_FX_EFFECTS) if (typeof r[RAIN_FX_WEIGHT[e]] !== 'number') out[RAIN_FX_WEIGHT[e]] = 0;
+  // saves from before the typography compositions (v < 4) keep their exact mix: the new effects stay off
+  if (typeof r.v === 'number' && r.v < 4) for (const e of RAIN_TYPO_EFFECTS) if (typeof r[RAIN_TYPO_WEIGHT[e]] !== 'number') out[RAIN_TYPO_WEIGHT[e]] = 0;
   out.maxWords = Math.round(out.maxWords);
-  for (const k of ['cloudOn', 'warpOn', 'flipWords', 'startLight', 'randomTwoRows', 'popOn', 'scaleDownOn', 'stretchOn', 'pawShow', 'wmShow', 'fxWarpWm', 'fxRings'] as const) out[k] = bool(r[k], D[k]);
+  for (const k of ['cloudOn', 'warpOn', 'flipWords', 'startLight', 'randomTwoRows', 'popOn', 'scaleDownOn', 'stretchOn', 'pawShow', 'wmShow', 'fxWarpWm', 'typoUpper'] as const) out[k] = bool(r[k], D[k]);
   out.wmEvery = Math.round(out.wmEvery);
+  out.typoFont = oneOf(r.typoFont, RAIN_TYPO_FONTS, D.typoFont);
   out.fxTarget = oneOf(r.fxTarget, ['text', 'video'] as const, D.fxTarget);
   out.wmMode = oneOf(r.wmMode, RAIN_WM_MODES, D.wmMode);
   // saves before v3 only had the handle in the gaps: they get Watermark v1 following the text (the
@@ -607,8 +615,8 @@ export function rainBandColors(col: Pick<RainPalette, 'dark' | 'inkDark' | 'inkL
 
 export function rainResetToReference(s: RainLyricsV1Settings): RainLyricsV1Settings {
   const keep = (k: 'randomFont' | 'bigFont' | 'smallFont') => (s[k].startsWith('custom:') ? s[k] : RAIN_LYRICS_V1_DEFAULTS[k]);
-  // the rain animations are not in the reference clip: their switches stay as the user set them
-  const fx = Object.fromEntries(RAIN_FX_EFFECTS.map((e) => [RAIN_FX_WEIGHT[e], s[RAIN_FX_WEIGHT[e]]])) as Pick<RainLyricsV1Settings, RainWeightKey>;
+  // the typography compositions are not in the reference clip: their switches stay as the user set them
+  const fx = Object.fromEntries(RAIN_TYPO_EFFECTS.map((e) => [RAIN_TYPO_WEIGHT[e], s[RAIN_TYPO_WEIGHT[e]]])) as Pick<RainLyricsV1Settings, RainWeightKey>;
   return { ...RAIN_LYRICS_V1_DEFAULTS, ...fx, wmText: s.wmText, seed: s.seed, randomFont: keep('randomFont'), bigFont: keep('bigFont'), smallFont: keep('smallFont') };
 }
 
@@ -666,18 +674,25 @@ export function rainShapeFit(e: RainEffect, sh: RainLineShape): number {
       return n >= 3 && n <= 6 ? 1 : n === 2 ? 0.4 : 0.15;
     case 'bars':
       return n >= 2 && n <= 5 ? 0.9 * (sh.short >= 2 ? 1.2 : 1) : 0.15;
-    // the rain animations read best on lines of a few words (one to three rows)
-    case 'rise':
-      return n >= 2 && n <= 8 ? 1 : 0.3;
-    case 'puddle':
-      return n >= 1 && n <= 5 ? 1 : 0.35;
+    // the typography compositions: a giant word per word wants short, unhurried lines; the layouts
+    // of one block / cell / box per word want a few words
+    case 'iris':
+      return (n <= 3 ? 1.3 : n === 4 ? 0.8 : 0.25) * (sh.secPerWord < 0.18 ? 0.5 : 1);
+    case 'split':
+      return n >= 2 && n <= 6 ? 1 : 0.25;
+    case 'stack':
+      return n >= 2 && n <= 5 ? 1 : n === 6 ? 0.6 : 0.2;
+    case 'grid':
+      return n >= 3 && n <= 6 ? 1 : n === 2 ? 0.5 : 0.25;
+    case 'slash':
+      return n >= 2 && n <= 7 ? 1 : 0.3;
     default:
-      return n >= 1 && n <= 7 ? 1 : 0.35;
+      return n >= 1 && n <= 6 ? 1 : 0.3;
   }
 }
 
 function weightOf(s: RainLyricsV1Settings, e: RainEffect): number {
-  if (isRainFx(e)) return s[RAIN_FX_WEIGHT[e]];
+  if (isRainTypo(e)) return s[RAIN_TYPO_WEIGHT[e]];
   return e === 'random' ? s.wRandom : e === 'big' ? s.wBig : e === 'circle' ? s.wCircle : s.wBars;
 }
 
@@ -760,8 +775,8 @@ export function planRain(lines: LyricLine[], s: RainLyricsV1Settings, force?: Re
     segs.push({
       index: i,
       effect,
-      // big words and the rain animations show whole words (no syllable steps)
-      words: ws.map((w) => (effect === 'big' || isRainFx(effect) ? { ...w, parts: [w.text], partStarts: [w.start] } : { ...w, ...rainWordParts(w) })),
+      // big words and the typography compositions show whole words (no syllable steps)
+      words: ws.map((w) => (effect === 'big' || isRainTypo(effect) ? { ...w, parts: [w.text], partStarts: [w.start] } : { ...w, ...rainWordParts(w) })),
       start: ws[0].start,
       until: Math.max(p.lineEnd, ws[ws.length - 1].start + RAIN_HOLD_SEC),
       exit: exitPick,
