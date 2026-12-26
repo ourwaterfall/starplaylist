@@ -1728,6 +1728,56 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
 }
 
 @font-face {
+  /* ourplaylist v2 Random font (big words): Great Vibes (SIL OFL), Latin subset; the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Op2 Great Vibes';
+  src: url('/fonts/GreatVibes-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v2 Random font (big words): Allura (SIL OFL), Latin subset; the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Op2 Allura';
+  src: url('/fonts/Allura-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v2 Random font (big words): Parisienne (SIL OFL), Latin subset; the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Op2 Parisienne';
+  src: url('/fonts/Parisienne-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v2 Random font (big words): Playfair Display Medium Italic (SIL OFL), Latin subset; the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Op2 Playfair Italic';
+  src: url('/fonts/PlayfairDisplay-MediumItalic.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v2 Random font (big words): Cormorant Garamond Medium Italic (SIL OFL), Latin subset; the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Op2 Cormorant Italic';
+  src: url('/fonts/CormorantGaramond-MediumItalic.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   /* vibey v1 fading rows: Fraunces (SIL OFL) instanced at wght 700, opsz 72, SOFT 100, WONK 0, Latin subset */
   font-family: 'VibeyV1 Fade';
   src: url('/fonts/FrauncesSoft-Bold.woff2') format('woff2');

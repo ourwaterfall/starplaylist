@@ -562,6 +562,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       exporting: opts.renderQuality === 'export',
       beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
       fps: opts.fps,
+      // a Style-panel "Preview" (5 s, not saved) shows only in the live player, never in an export
+      livePreview: Boolean(opts.livePreview) && opts.renderQuality !== 'export',
     };
     drawWithDeepGlow((target) => {
       const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;

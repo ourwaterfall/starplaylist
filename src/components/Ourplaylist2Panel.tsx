@@ -5,9 +5,9 @@
  * "Show all settings" / "Choose settings" (top of the Style tab) can hide the settings she does not
  * use; every control here is picked by its label (shared controls) or a PickItem (custom ones).
  */
-import React from 'react';
-import { Shuffle } from 'lucide-react';
-import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
+import React, { useMemo, useState, useSyncExternalStore } from 'react';
+import { ChevronDown, Shuffle } from 'lucide-react';
+import type { AspectRatio, LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Op2WmMode, type Op2WmTarget, type Op2Wm2Place, type Op2WmAnim, type Op2ScriptLines, type Op2ScriptWords, type Op2ScriptColorMode, OP2_WM_ANIMS, OP2_WM_ANIM_LABELS, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
 import { BigFontPicker, DecoControls, LineFontPicker, SYMBOL_THICKNESS_HINT, SpinSlider, SwatchRow, SymbolPaintSeg, SymbolPicker, symbolHasPoints } from './ourplaylistControls';
@@ -19,6 +19,13 @@ import type { AutoInvertMode } from '../utils/smartInvert';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { tiktokWmSettings } from '../utils/tiktokWatermark';
 import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2ExtendLetter, type Op2FxTarget, type Op2Liq2Timing, type Op2PopTarget } from '../utils/op2LiquidFx';
+import { OP2_ELEGANT_FONTS, OP2_TEXTFX_RANGES, type Op2FontApply, type Op2FontCase, type Op2FontPick, type Op2SpacingDir, type Op2SweepColorMode, type Op2SweepLook, type Op2SweepTarget } from '../utils/op2TextFx';
+import { OP2_PREVIEW_SCOPE, op2EffectPreview, type Op2EffectId } from '../utils/op2Preview';
+import { op2ThumbRenderer, type Op2ThumbRender } from '../utils/op2PreviewThumb';
+import { getLivePreview, startLivePreview, stopLivePreview, subscribeLivePreview } from '../utils/livePreview';
+import { thumbSize } from '../utils/effectPicker';
+import { applyTextShadowPreset } from '../utils/textShadow';
+import { EffectPicker, type PickerRow } from './EffectPicker';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
   ['both', 'All words'],
@@ -26,6 +33,74 @@ const FX_TARGETS: Array<[Op2FxTarget, string]> = [
   ['normal', 'Normal lines'],
 ];
 const R = OP2_FX_RANGES;
+const TR = OP2_TEXTFX_RANGES;
+const capCls = 'text-[11px] text-[var(--text-muted)]';
+const SWEEP_TARGETS: Array<[Op2SweepTarget, string]> = [
+  ['normal', 'Normal lines'],
+  ['big', 'Big words'],
+  ['both', 'Both'],
+];
+
+/** The effect rows, top to bottom (the four v20 type effects first). */
+export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'deco', 'symbol'];
+
+/** A closed-by-default group of the finer settings (always mounted, so search still finds them). */
+function Advanced(p: { children: React.ReactNode; label?: string; testId?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-testid={p.testId} className="rounded-md border border-[var(--border-subtle)]/70">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="w-full min-h-9 px-2.5 flex items-center justify-between gap-2 text-left text-[11.5px] text-[var(--text-secondary)]">
+        <span>{p.label ?? 'Advanced'}</span>
+        <ChevronDown className={`w-3.5 h-3.5 shrink-0 text-[var(--text-muted)] transition-transform ${open ? '' : '-rotate-90'}`} aria-hidden="true" />
+      </button>
+      <div hidden={!open} className="px-2.5 pb-2.5 space-y-3">
+        {p.children}
+      </div>
+    </div>
+  );
+}
+
+/** Random font: the faces to pick from, each a checkbox with its name written in that face (at least one stays on). */
+function FontChecklist(p: { value: string[]; onChange: (v: string[]) => void }) {
+  const on = new Set(p.value);
+  return (
+    <PickItem label="Random font faces">
+      <div role="group" aria-label="Random font faces" data-testid="op2-font-list" className="grid grid-cols-1 gap-1.5">
+        {OP2_ELEGANT_FONTS.map((f) => {
+          const checked = on.has(f.id);
+          const last = checked && on.size <= 1;
+          return (
+            <label key={f.id} className={`flex items-center gap-2 min-h-10 px-2 rounded-md border ${checked ? 'border-[var(--accent)]/60 bg-[var(--accent)]/[0.08]' : 'border-[var(--border-subtle)]'} ${last ? 'opacity-80' : ''}`} title={last ? 'At least one face stays selected' : undefined}>
+              <input
+                type="checkbox"
+                aria-label={f.label}
+                checked={checked}
+                disabled={last}
+                onChange={() => p.onChange(OP2_ELEGANT_FONTS.map((x) => x.id).filter((id) => (id === f.id ? !checked : on.has(id))))}
+                className="accent-[var(--accent)] w-4 h-4 shrink-0"
+              />
+              <span className="min-w-0 flex-1 truncate text-[19px] leading-tight text-[var(--text-primary)]" style={{ fontFamily: f.stack, fontWeight: f.weight }}>
+                {f.label}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </PickItem>
+  );
+}
+
+/** The running live-player preview's key ('' when none). */
+function usePreviewKey(): string {
+  return useSyncExternalStore(
+    subscribeLivePreview,
+    () => {
+      const p = getLivePreview();
+      return p && p.scope === OP2_PREVIEW_SCOPE ? p.key : '';
+    },
+    () => ''
+  );
+}
 
 const WM_TARGETS: Array<[Op2WmTarget, string]> = [
   ['normal', 'Normal words'],
@@ -79,10 +154,21 @@ interface Props {
   /** Fonts uploaded on this device (font override). */
   userFonts?: UserFont[];
   onUploadFont?: (file: File) => void;
+  /** The project's aspect (the effect thumbnails' shape). */
+  aspectRatio?: AspectRatio;
 }
 
-export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, onUploadFont }) => {
+export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, onUploadFont, aspectRatio }) => {
   const s = ourplaylist2Settings(style);
+  const previewKey = usePreviewKey();
+  const thumb = thumbSize(aspectRatio);
+  // thumbnail renderers, made again only when the settings (or the style around them) change
+  const op2Src = style.ourplaylist2;
+  const thumbs = useMemo(() => {
+    const cur = ourplaylist2Settings(style);
+    return Object.fromEntries(OP2_EFFECT_ORDER.map((id) => [id, op2ThumbRenderer(style, op2EffectPreview(id, cur), id, cur.lineSize)])) as Record<Op2EffectId, Op2ThumbRender>;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [op2Src, style.customFontFamily, style.textCase, style.blurProfanity]);
   const set = (patch: Partial<Ourplaylist2Settings>) => onUpdateStyle({ ourplaylist2: { ...s, ...patch } });
   // v11: the colours as drawn (after Saturation / Brightness / Hue shift) and the combo's own ones
   const info = op2ColorInfo(s);
@@ -93,6 +179,490 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
   // the chips show every combo with the current intensity, so what you pick is what you get
   const chip = (c: { bgDark: string; bgLight: string }) => op2ApplyIntensity(c, s).colors;
   const intensityTouched = s.darkSat !== 100 || s.darkBright !== 100 || s.lightSat !== 100 || s.lightBright !== 100 || s.hueShift !== 0;
+
+  // ---- effect rows (2026-12-26): the shared EffectPicker - each effect a row with a live thumbnail
+  // (tap = 5 s in the player, not saved), an on / off switch and a gear that opens its settings
+  const fx: Record<Op2EffectId, { label: string; hint: string; on: boolean; toggle: () => void; settings: () => React.ReactNode }> = {
+    sweep: {
+      label: 'Line sweep',
+      hint: 'A clean, thin light bar sweeps across the text once it is complete (a big word once it is fully shown), eased and timed to fit before it leaves.',
+      on: s.sweepOn,
+      toggle: () => set({ sweepOn: !s.sweepOn }),
+      settings: () => (
+        <>
+          <span className={capCls}>Sweep on</span>
+          <PSeg<Op2SweepTarget> label="Sweep on" value={s.sweepTarget} options={SWEEP_TARGETS} onChange={(v) => set({ sweepTarget: v })} />
+          <PSlider label="How often (every N)" value={s.sweepEvery} min={TR.sweepEvery[0]} max={TR.sweepEvery[1]} unit={s.sweepEvery === 1 ? ' = every one' : s.sweepTarget === 'big' ? ' words' : s.sweepTarget === 'normal' ? ' lines' : ' lines / words'} onChange={(v) => set({ sweepEvery: v })} />
+          <PSlider label="Sweep length" value={s.sweepMs} min={TR.sweepMs[0]} max={TR.sweepMs[1]} step={50} unit=" ms" onChange={(v) => set({ sweepMs: v })} />
+          <Advanced testId="op2-sweep-advanced">
+            <PSeg<Op2SweepLook>
+              label="Sweep look"
+              value={s.sweepLook}
+              options={[
+                ['shine', 'Through the letters'],
+                ['line', 'Line over the text'],
+              ]}
+              onChange={(v) => set({ sweepLook: v })}
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <PSlider label="Thickness" value={s.sweepWidth} min={TR.sweepWidth[0]} max={TR.sweepWidth[1]} step={5} unit="%" onChange={(v) => set({ sweepWidth: v })} />
+              <PSlider label="Sweep opacity" value={s.sweepOpacity} min={TR.sweepOpacity[0]} max={TR.sweepOpacity[1]} unit="%" onChange={(v) => set({ sweepOpacity: v })} />
+              <PSlider label="Soft glow" value={s.sweepGlow} min={TR.sweepGlow[0]} max={TR.sweepGlow[1]} unit="%" onChange={(v) => set({ sweepGlow: v })} />
+              <PSlider label="Tilt" value={s.sweepAngle} min={TR.sweepAngle[0]} max={TR.sweepAngle[1]} unit="°" onChange={(v) => set({ sweepAngle: v })} />
+            </div>
+            <span className={capCls}>Sweep colour</span>
+            <PSeg<Op2SweepColorMode>
+              label="Sweep colour"
+              value={s.sweepColorMode}
+              options={[
+                ['auto', 'The two colours'],
+                ['custom', 'Own colour'],
+              ]}
+              onChange={(v) => set({ sweepColorMode: v })}
+            />
+            {s.sweepColorMode === 'custom' && <PColor label="Own sweep colour" value={s.sweepColor} onChange={(v) => set({ sweepColor: v })} />}
+            <p className={panelHint}>The two colours (default): the bar is the text colour over the background and the background colour through the letters, so the style stays two colours. Own colour (e.g. white) adds a third colour.</p>
+            <PToggle label="Right to left" checked={s.sweepReverse} onChange={(v) => set({ sweepReverse: v })} />
+          </Advanced>
+        </>
+      ),
+    },
+    spacing: {
+      label: 'Text spacing',
+      hint: "Each big word's letter spacing animates smoothly. It takes as long as the word is sung: a quick word settles fast, a held word slowly opens up. Joined script faces (Random font) keep their own spacing.",
+      on: s.spacingOn,
+      toggle: () => set({ spacingOn: !s.spacingOn }),
+      settings: () => (
+        <>
+          <span className={capCls}>Spacing moves</span>
+          <PSeg<Op2SpacingDir>
+            label="Spacing moves"
+            value={s.spacingDir}
+            options={[
+              ['out', 'Normal → wide'],
+              ['in', 'Wide → normal'],
+              ['alternate', 'By turns'],
+            ]}
+            onChange={(v) => set({ spacingDir: v })}
+          />
+          <PSlider label="Intensity" value={s.spacingIntensity} min={TR.spacingIntensity[0]} max={TR.spacingIntensity[1]} unit="%" onChange={(v) => set({ spacingIntensity: v })} />
+          <Advanced testId="op2-spacing-advanced">
+            <PSlider label="Pace (of the word's length)" value={s.spacingPace} min={TR.spacingPace[0]} max={TR.spacingPace[1]} step={5} unit="%" onChange={(v) => set({ spacingPace: v })} />
+            <p className={panelHint}>100 % = the whole sung word (0.2 - 4 s); lower = it gets there sooner and holds. The word is sized for its widest spacing, so it never resizes while the letters move.</p>
+          </Advanced>
+        </>
+      ),
+    },
+    font: {
+      label: 'Random font',
+      hint: 'Big words in elegant faces, picked per word (the same every time you play or export), never the same face twice in a row.',
+      on: s.fontRandOn,
+      toggle: () => set({ fontRandOn: !s.fontRandOn }),
+      settings: () => (
+        <>
+          <span className={capCls}>Use on</span>
+          <PSeg<Op2FontApply>
+            label="Use on"
+            value={s.fontRandApply}
+            options={[
+              ['first', 'First big word'],
+              ['last', 'Last big word'],
+              ['every', 'Every N'],
+            ]}
+            onChange={(v) => set({ fontRandApply: v })}
+          />
+          {s.fontRandApply === 'every' && <PSlider label="Every Nth big word" value={s.fontRandEvery} min={TR.fontRandEvery[0]} max={TR.fontRandEvery[1]} onChange={(v) => set({ fontRandEvery: v })} />}
+          <FontChecklist value={s.fontRandList} onChange={(v) => set({ fontRandList: v })} />
+          <span className={capCls}>Pick from the selected faces</span>
+          <PSeg<Op2FontPick>
+            label="Pick"
+            value={s.fontRandPick}
+            options={[
+              ['random', 'Random'],
+              ['cycle', 'In turn'],
+            ]}
+            onChange={(v) => set({ fontRandPick: v })}
+          />
+          <Advanced testId="op2-font-advanced">
+            <PSeg<Op2FontCase>
+              label="Letter case (these faces)"
+              value={s.fontRandCase}
+              options={[
+                ['lower', 'lower case'],
+                ['title', 'Title'],
+                ['same', 'As big words'],
+              ]}
+              onChange={(v) => set({ fontRandCase: v })}
+            />
+            <PSlider label="Font size" value={s.fontRandSize} min={TR.fontRandSize[0]} max={TR.fontRandSize[1]} step={5} unit="%" onChange={(v) => set({ fontRandSize: v })} />
+          </Advanced>
+        </>
+      ),
+    },
+    fade: {
+      label: 'Fade in text',
+      hint: 'Normal lines: each word fades (and rises a touch) in as it is sung.',
+      on: s.fadeOn,
+      toggle: () => set({ fadeOn: !s.fadeOn }),
+      settings: () => (
+        <>
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="On every Nth line" value={s.fadeEvery} min={TR.fadeEvery[0]} max={TR.fadeEvery[1]} unit={s.fadeEvery === 1 ? ' (all)' : ''} onChange={(v) => set({ fadeEvery: v })} />
+            <PSlider label="Fade length" value={s.fadeMs} min={TR.fadeMs[0]} max={TR.fadeMs[1]} step={50} unit=" ms" onChange={(v) => set({ fadeMs: v })} />
+          </div>
+          <Advanced testId="op2-fade-advanced">
+            <PSlider label="Rise while fading" value={s.fadeRise} min={TR.fadeRise[0]} max={TR.fadeRise[1]} unit="%" onChange={(v) => set({ fadeRise: v })} />
+          </Advanced>
+        </>
+      ),
+    },
+    big: {
+      label: 'Big words',
+      hint: 'Lines that come in as huge words, one word at a time.',
+      on: s.bigRule !== 'none',
+      toggle: () => set({ bigRule: s.bigRule === 'none' ? 'alternate' : 'none' }),
+      settings: () => (
+        <>
+          <span className="text-[11px] text-[var(--text-muted)]">Which lines go big (one huge word at a time)</span>
+          <PSeg<Op2BigRule>
+            label="Which lines go big"
+            value={s.bigRule}
+            options={[
+              ['alternate', 'Every other'],
+              ['short', 'Short lines'],
+              ['all', 'All'],
+              ['none', 'None'],
+            ]}
+            onChange={(v) => set({ bigRule: v })}
+          />
+          <PSlider label="Most words on a normal line" value={s.normalMaxWords} min={1} max={6} unit=" words" onChange={(v) => set({ normalMaxWords: v })} />
+          <div className="grid grid-cols-2 gap-3">
+            {s.bigRule === 'alternate' && <PSlider label="Big on every" value={s.bigEvery} min={2} max={6} unit={s.bigEvery === 2 ? 'nd line' : s.bigEvery === 3 ? 'rd line' : 'th line'} onChange={(v) => set({ bigEvery: v })} />}
+            {s.bigRule === 'short' && <PSlider label="Big only up to" value={s.bigMaxWords} min={1} max={6} unit=" words" onChange={(v) => set({ bigMaxWords: v })} />}
+            <PSlider label="Big size" value={s.bigSize} min={30} max={150} unit="%" onChange={(v) => set({ bigSize: v })} />
+            <PSlider label="Big width" value={s.bigSqueeze} min={30} max={140} unit="%" onChange={(v) => set({ bigSqueeze: v })} />
+          </div>
+          <BigFontPicker id="op2-big-font" value={s.bigFont} onChange={(v) => set({ bigFont: v })} userFonts={userFonts} onUploadFont={onUploadFont} />
+          <PToggle label="Big words in CAPITALS" checked={s.bigCaps} onChange={(v) => set({ bigCaps: v })} />
+          <p className={panelHint}>Every other (default): every 2nd line comes in as big words, one huge word at a time, however long the line is. A lyric line longer than "Most words on a normal line" (4) shows its first words as a normal line and the rest as big words, then the next line starts normal again. Big words always fit the frame width; Big width 100 % = the font's own best width.</p>
+        </>
+      ),
+    },
+    script: {
+      label: 'Script overlay',
+      hint: 'The big word again in a handwritten script (Italianno), in front of it like a signature over block letters; the block word behind fades.',
+      on: s.scriptOn,
+      toggle: () => set({ scriptOn: !s.scriptOn }),
+      settings: () => (
+        <>
+          <PSeg<Op2ScriptLines>
+            label="Which lines"
+            value={s.scriptLines}
+            options={[
+              ['all', 'Every big-word line'],
+              ['alternate', 'Every other'],
+              ['none', 'None'],
+            ]}
+            onChange={(v) => set({ scriptLines: v })}
+          />
+          <PSeg<Op2ScriptWords>
+            label="Which words"
+            value={s.scriptWords}
+            options={[
+              ['all', 'All words'],
+              ['first', 'First'],
+              ['last', 'Last'],
+            ]}
+            onChange={(v) => set({ scriptWords: v })}
+          />
+          {s.scriptWords !== 'all' && <PSlider label={`${s.scriptWords === 'first' ? 'First' : 'Last'} how many words`} value={s.scriptCount} min={1} max={4} onChange={(v) => set({ scriptCount: v })} />}
+          <PSeg<Op2ScriptColorMode>
+            label="Script colour"
+            value={s.scriptColorMode}
+            options={[
+              ['custom', 'Own colour'],
+              ['ink', 'Text colour'],
+            ]}
+            onChange={(v) => set({ scriptColorMode: v })}
+          />
+          {s.scriptColorMode === 'custom' && <PColor label="Script colour" value={s.scriptColor} onChange={(v) => set({ scriptColor: v })} />}
+          {s.scriptColorMode === 'custom' && (
+            <PToggle label="Follow invert" checked={s.scriptFollowInvert} onChange={(v) => set({ scriptFollowInvert: v })} />
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Script size" value={s.scriptSize} min={40} max={200} step={5} unit="%" onChange={(v) => set({ scriptSize: v })} />
+            <PSlider label="Background word opacity" value={s.scriptBgOpacity} min={0} max={100} unit="%" onChange={(v) => set({ scriptBgOpacity: v })} />
+            <PSlider label="Tilt" value={s.scriptRotate} min={-20} max={20} step={0.5} unit="°" onChange={(v) => set({ scriptRotate: v })} />
+            <PSlider label="Sideways" value={s.scriptOffsetX} min={-60} max={60} unit="%" onChange={(v) => set({ scriptOffsetX: v })} />
+            <PSlider label="Up / down" value={s.scriptOffsetY} min={-60} max={60} unit="%" onChange={(v) => set({ scriptOffsetY: v })} />
+          </div>
+          <p className={panelHint}>The script shows what the big word shows (word finisher syllables too) and stretches with it. Text colour inverts on every step; an own colour stays put unless Follow invert is on (then it flips to its opposite on the inverted screens). The watermark stays on top.</p>
+        </>
+      ),
+    },
+    extend: {
+      label: 'Word extend',
+      hint: "Only a word that is really held stretches: it is laid out again as one row with its vowel repeated (MAAAAAAN), scrolls left and brakes to a stop. Normal words never trigger it.",
+      on: s.extendOn,
+      toggle: () => set({ extendOn: !s.extendOn }),
+      settings: () => (
+        <>
+          <PSeg<Op2ExtendLetter>
+            label="Letter that repeats"
+            value={s.extendLetter}
+            options={[
+              ['vowel', 'Last vowel (maaaan)'],
+              ['last', 'Last letter (mannnn)'],
+            ]}
+            onChange={(v) => set({ extendLetter: v })}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Held at least" value={s.extendMinSec} min={R.extendMinSec[0]} max={R.extendMinSec[1]} step={0.05} digits={2} unit=" s" onChange={(v) => set({ extendMinSec: v })} />
+            <PSlider label="Times a typical word" value={s.extendRatio} min={R.extendRatio[0]} max={R.extendRatio[1]} step={0.1} digits={1} unit="x" onChange={(v) => set({ extendRatio: v })} />
+            <PSlider label="Repeated letters opacity" value={s.extendAlpha} min={R.extendAlpha[0]} max={R.extendAlpha[1]} unit="%" onChange={(v) => set({ extendAlpha: v })} />
+            <PSlider label="Scroll speed" value={s.extendSpeed} min={R.extendSpeed[0]} max={R.extendSpeed[1]} step={5} unit="%" onChange={(v) => set({ extendSpeed: v })} />
+          </div>
+        </>
+      ),
+    },
+    pop: {
+      label: 'Word pop',
+      hint: 'The word springs in and one echo copy of it scales out and fades.',
+      on: s.popOn,
+      toggle: () => set({ popOn: !s.popOn }),
+      settings: () => (
+        <>
+          <PSeg<Op2PopTarget>
+            label="Which words"
+            value={s.popTarget}
+            options={[
+              ['big', 'Big words'],
+              ['last', 'Last word of a line'],
+              ['all', 'Every word'],
+            ]}
+            onChange={(v) => set({ popTarget: v })}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Burst size" value={s.popSize} min={R.popSize[0]} max={R.popSize[1]} step={5} unit="%" onChange={(v) => set({ popSize: v })} />
+            <PSlider label="Pop length" value={s.popMs} min={R.popMs[0]} max={R.popMs[1]} step={10} unit=" ms" onChange={(v) => set({ popMs: v })} />
+          </div>
+        </>
+      ),
+    },
+    liq2: {
+      label: 'Liquid text v2',
+      hint: "One drip at a time: the letter itself flows down into a long drip that falls away, while the letter springs back. The text's own pixels are warped (GPU); without GPU support the text stays clean.",
+      on: s.liq2On,
+      toggle: () => set({ liq2On: !s.liq2On }),
+      settings: () => (
+        <>
+          <button type="button" className={panelBtn} data-testid="op2-liq2-look" onClick={() => set({ ...OP2_FX_PRESETS.liq2 })}>
+            Reference look (dark grey on light grey)
+          </button>
+          <PSeg<Op2FxTarget> label="On" value={s.liq2Target} options={FX_TARGETS} onChange={(v) => set({ liq2Target: v })} />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Drip pace" value={s.liq2Every} min={R.liq2Every[0]} max={R.liq2Every[1]} step={0.01} digits={2} unit=" s" onChange={(v) => set({ liq2Every: v })} />
+            <PSlider label="Drip length" value={s.liq2Length} min={R.liq2Length[0]} max={R.liq2Length[1]} step={5} unit="%" onChange={(v) => set({ liq2Length: v })} />
+            <PSlider label="Drip width" value={s.liq2Width} min={R.liq2Width[0]} max={R.liq2Width[1]} step={5} unit="%" onChange={(v) => set({ liq2Width: v })} />
+          </div>
+          <PSeg<string>
+            label="Drips at a time"
+            value={String(s.liq2Count)}
+            options={[
+              ['0', 'Auto'],
+              ['1', '1'],
+              ['2', '2'],
+              ['3', '3'],
+              ['4', '4'],
+            ]}
+            onChange={(v) => set({ liq2Count: Number(v) })}
+          />
+          <PSeg<Op2Liq2Timing>
+            label="Next drip"
+            value={s.liq2Timing}
+            options={[
+              ['overlap', 'Overlap slightly'],
+              ['sequential', 'One after another'],
+            ]}
+            onChange={(v) => set({ liq2Timing: v })}
+          />
+          <PToggle label="Hollow drips from round letters (the counter stretches)" checked={s.liq2Hollow} onChange={(v) => set({ liq2Hollow: v })} />
+          <p className={panelHint}>Letters are picked at random over the whole line (never the same one twice in a row). Auto = one drip at a time on a word or short line, more on long or fast lines. Overlap slightly = the next drip starts just before the last lets go (the reference). Big words drip from the moment they land; normal lines once complete. Pace 1.02 s and 100 % = the reference.</p>
+        </>
+      ),
+    },
+    stretch: {
+      label: 'First-word stretch',
+      hint: 'The first word of every normal line comes in stretched tall for a split second, then snaps back.',
+      on: s.stretchOn,
+      toggle: () => set({ stretchOn: !s.stretchOn }),
+      settings: () => (
+        <>
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Stretch intensity" value={s.stretchIntensity} min={0} max={200} unit="%" onChange={(v) => set({ stretchIntensity: v })} />
+            <PSlider label="Stretch length" value={s.stretchFrames} min={1} max={8} unit={s.stretchFrames === 1 ? ' frame' : ' frames'} onChange={(v) => set({ stretchFrames: v })} />
+          </div>
+          <PToggle label="Also on the first big word" checked={s.stretchBig} onChange={(v) => set({ stretchBig: v })} />
+          <p className={panelHint}>The first word of every normal line comes in stretched tall for a split second, then snaps back. 100 % = the reference (5.3x as tall, 1.8x as wide, 2 frames); 0 % = off.</p>
+        </>
+      ),
+    },
+    fill: {
+      label: 'Word fill-in',
+      hint: 'A big word fills in as it is sung (outlined or dim until then).',
+      on: s.fillOn,
+      toggle: () => set({ fillOn: !s.fillOn }),
+      settings: () => (
+        <>
+          <PSeg<OpFillMode>
+            label="Fill moves"
+            value={s.fillMode}
+            options={[
+              ['syllable', 'By syllable'],
+              ['smooth', 'Smooth sweep'],
+            ]}
+            onChange={(v) => set({ fillMode: v })}
+          />
+          <span className="text-[11px] text-[var(--text-muted)]">Not sung yet</span>
+          <PSeg<OpUnfilled>
+            label="Not sung yet"
+            value={s.fillUnfilled}
+            options={[
+              ['outline', 'Outline'],
+              ['dim', 'Dim'],
+            ]}
+            onChange={(v) => set({ fillUnfilled: v })}
+          />
+          <PSeg<OpColorMode>
+            label="Fill colour"
+            value={s.fillColorMode}
+            options={[
+              ['ink', 'Text colour'],
+              ['custom', 'Own colour'],
+            ]}
+            onChange={(v) => set({ fillColorMode: v })}
+          />
+          {s.fillColorMode === 'custom' && (
+            <>
+              <SwatchRow label="Fill colour swatches" colors={OP_FILL_SWATCHES} value={s.fillColor} onPick={(c) => set({ fillColor: c })} />
+              <PColor label="Fill colour" value={s.fillColor} onChange={(v) => set({ fillColor: v })} />
+            </>
+          )}
+          <p className={panelHint}>
+            Only words that come in by syllables (syllable reveal or a word finisher) fill in: "CXN" fills, then "CXNNI", then the whole word, and it stays filled until the line ends. Plain one-step words just appear filled.
+          </p>
+        </>
+      ),
+    },
+    strobe: {
+      label: 'Strobe',
+      hint: 'The two colours swap (or the frame dims) and back, in bursts as lines / big words land, or continuously.',
+      on: s.blackOn,
+      toggle: () => set({ blackOn: !s.blackOn }),
+      settings: () => (
+        <>
+          <span className="text-[11px] text-[var(--text-muted)]">Each flash</span>
+          <PSeg<Op2StrobeMode>
+            label="Each strobe flash"
+            value={s.blackMode}
+            options={[
+              ['swap', 'Swaps the two colours'],
+              ['dim', 'Dims'],
+            ]}
+            onChange={(v) => set({ blackMode: v })}
+          />
+          <span className="text-[11px] text-[var(--text-muted)]">Strobe on</span>
+          <PSeg<Op2BlackWhere>
+            label="Strobe on"
+            value={s.blackWhere}
+            options={[
+              ['lines', 'New lines'],
+              ['big', 'Big words'],
+              ['both', 'Both'],
+              ['continuous', 'Continuous'],
+            ]}
+            onChange={(v) => set({ blackWhere: v })}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Speed" value={s.blackRate} min={OP2_STROBE_RATE_MIN} max={OP2_STROBE_RATE_MAX} step={0.5} digits={1} unit=" /s" onChange={(v) => set({ blackRate: v })} />
+            {s.blackMode === 'dim' && <PSlider label="Intensity" value={s.blackIntensity} min={0} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />}
+            {s.blackWhere !== 'continuous' && (
+              <PSlider label="Burst length" value={s.blackMs} min={OP2_STROBE_BURST_MIN} max={OP2_STROBE_BURST_MAX} step={10} unit=" ms" onChange={(v) => set({ blackMs: v })} />
+            )}
+          </div>
+          <p className={panelHint}>
+            {s.blackMode === 'swap' ? 'The two colours swap and swap back' : 'The frame flashes dark and back, at Intensity darkness,'} Speed times a second ({s.blackWhere === 'continuous'
+              ? 'the whole time lyrics are on screen'
+              : `a ${(s.blackMs / 1000).toFixed(2)} s burst ≈ ${Math.max(1, Math.round((s.blackMs / 1000) * s.blackRate))} flashes as each ${s.blackWhere === 'big' ? 'big word' : s.blackWhere === 'both' ? 'new line or big word' : 'new line'} lands`}).
+            Same in the preview and the export, on whole frames: up to {OP2_STROBE_RATE_MAX} flashes a second (at 30 fps that is 1 frame on, 1 frame off; a 24 fps export caps it at 12 / s so there is always at least one clear frame between flashes).
+            {s.blackRate > 3 ? ' Fast strobes can affect viewers with photosensitive epilepsy.' : ''}
+          </p>
+        </>
+      ),
+    },
+    shadow: {
+      label: 'Text shadow',
+      hint: 'A shadow or glow under the lyrics (and the watermark, if you like).',
+      on: s.textShadow.preset !== 'none',
+      toggle: () => set({ textShadow: applyTextShadowPreset(s.textShadow, s.textShadow.preset === 'none' ? 'soft' : 'none') }),
+      settings: () => <TextShadowControls value={s.textShadow} onChange={(v) => set({ textShadow: v })} testId="op2-shadow" />,
+    },
+    deco: {
+      label: 'Side & corner symbols',
+      hint: 'Spinning symbols in the corners / at the sides, in the text colour.',
+      on: s.decoOn,
+      toggle: () => set({ decoOn: !s.decoOn }),
+      settings: () => <DecoControls s={s} set={set} inkLabel="Text colour" bare />,
+    },
+    symbol: {
+      label: 'Bottom symbol',
+      hint: 'The small spinning star under the text.',
+      on: s.symbol,
+      toggle: () => set({ symbol: !s.symbol }),
+      settings: () => (
+        <>
+          <SymbolPicker label="Bottom symbol" value={s.symbolShape} points={s.symbolPoints} weight={s.symbolWeight / 100} mode={s.symbolFill} onChange={(v) => set({ symbolShape: v })} />
+          <SymbolPaintSeg label="Bottom symbol paint" value={s.symbolFill} onChange={(v) => set({ symbolFill: v })} />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Thickness" value={s.symbolWeight} min={0} max={100} unit="%" onChange={(v) => set({ symbolWeight: v })} />
+            <PSlider label="Size" value={s.symbolSize} min={30} max={OP_SYMBOL_MAX_SIZE} step={5} unit="%" onChange={(v) => set({ symbolSize: v })} />
+            <PSlider label="Opacity" value={s.symbolOpacity} min={5} max={100} unit="%" onChange={(v) => set({ symbolOpacity: v })} />
+            {s.symbolFill === 'both' && <PSlider label="Fill opacity" value={s.symbolFillOpacity} min={0} max={100} unit="%" onChange={(v) => set({ symbolFillOpacity: v })} />}
+            {symbolHasPoints(s.symbolShape) && <PSlider label="Points" value={s.symbolPoints} min={4} max={12} onChange={(v) => set({ symbolPoints: v })} />}
+            <PSlider label="Glow" value={s.symbolGlow} min={0} max={100} unit="%" onChange={(v) => set({ symbolGlow: v })} />
+            <PSlider label="Rotation" value={s.symbolRotate} min={-180} max={180} unit="°" onChange={(v) => set({ symbolRotate: v })} />
+            <PSlider label="Distance below" value={s.symbolDistance} min={30} max={150} unit="%" onChange={(v) => set({ symbolDistance: v })} />
+            <PSlider label="Sideways" value={s.symbolOffsetX} min={-45} max={45} step={0.5} unit="%" onChange={(v) => set({ symbolOffsetX: v })} />
+          </div>
+          <p className={panelHint}>{SYMBOL_THICKNESS_HINT}</p>
+          <SpinSlider label="Spin" value={s.symbolSpin} onChange={(v) => set({ symbolSpin: v })} hint="Right = clockwise, left = the other way; the middle of the track is very slow, ⏸ stops it." />
+          <PToggle label="Mirror symbols on each step" checked={s.mirrorOnSteps} onChange={(v) => set({ mirrorOnSteps: v })} hint="The bottom star and the corner symbols flip on every word, syllable and word-finisher step (and on every beat invert in Smart); symmetric stars jump half a point so the flip always shows." />
+          <PSeg<OpColorMode>
+            label="Bottom symbol colour"
+            value={s.symbolColorMode}
+            options={[
+              ['ink', 'Text colour'],
+              ['custom', 'Own colour'],
+            ]}
+            onChange={(v) => set({ symbolColorMode: v })}
+          />
+          {s.symbolColorMode === 'custom' && <PColor label="Bottom symbol colour" value={s.symbolColor} onChange={(v) => set({ symbolColor: v })} />}
+          <p className={panelHint}>Reference: the 7-point star. Up to 800 %; a big symbol moves up so it always stays inside the frame.</p>
+        </>
+      ),
+    },
+  };
+  const effectRows: PickerRow[] = OP2_EFFECT_ORDER.map((id) => ({
+    id,
+    label: fx[id].label,
+    hint: fx[id].hint,
+    on: fx[id].on,
+    render: thumbs[id],
+    settings: fx[id].settings,
+    previewing: previewKey === id,
+    onPreview: () => (previewKey === id ? stopLivePreview() : startLivePreview(OP2_PREVIEW_SCOPE, id, op2EffectPreview(id, s))),
+  }));
+
   return (
     <div data-testid="ourplaylist2-section" className="contents">
       <PSection group="colours" testId="op2-colours">
@@ -231,286 +801,9 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
-      <PSection group="effects" title="Big words" order={20} testId="op2-big">
-        <span className="text-[11px] text-[var(--text-muted)]">Which lines go big (one huge word at a time)</span>
-        <PSeg<Op2BigRule>
-          label="Which lines go big"
-          value={s.bigRule}
-          options={[
-            ['alternate', 'Every other'],
-            ['short', 'Short lines'],
-            ['all', 'All'],
-            ['none', 'None'],
-          ]}
-          onChange={(v) => set({ bigRule: v })}
-        />
-        <PSlider label="Most words on a normal line" value={s.normalMaxWords} min={1} max={6} unit=" words" onChange={(v) => set({ normalMaxWords: v })} />
-        <div className="grid grid-cols-2 gap-3">
-          {s.bigRule === 'alternate' && <PSlider label="Big on every" value={s.bigEvery} min={2} max={6} unit={s.bigEvery === 2 ? 'nd line' : s.bigEvery === 3 ? 'rd line' : 'th line'} onChange={(v) => set({ bigEvery: v })} />}
-          {s.bigRule === 'short' && <PSlider label="Big only up to" value={s.bigMaxWords} min={1} max={6} unit=" words" onChange={(v) => set({ bigMaxWords: v })} />}
-          <PSlider label="Big size" value={s.bigSize} min={30} max={150} unit="%" onChange={(v) => set({ bigSize: v })} />
-          <PSlider label="Big width" value={s.bigSqueeze} min={30} max={140} unit="%" onChange={(v) => set({ bigSqueeze: v })} />
-        </div>
-        <BigFontPicker id="op2-big-font" value={s.bigFont} onChange={(v) => set({ bigFont: v })} userFonts={userFonts} onUploadFont={onUploadFont} />
-        <PToggle label="Big words in CAPITALS" checked={s.bigCaps} onChange={(v) => set({ bigCaps: v })} />
-        <p className={panelHint}>Every other (default): every 2nd line comes in as big words, one huge word at a time, however long the line is. A lyric line longer than "Most words on a normal line" (4) shows its first words as a normal line and the rest as big words, then the next line starts normal again. Big words always fit the frame width; Big width 100 % = the font's own best width.</p>
-      </PSection>
-
-      <PSection group="effects" title="Script overlay" order={20.5} testId="op2-script" keywords="italianno signature cursive handwriting big word red">
-        <PToggle label="Script over big words" checked={s.scriptOn} onChange={(v) => set({ scriptOn: v })} hint="The big word again in a handwritten script (Italianno), in front of it like a signature over block letters; the block word behind fades.">
-          <PSeg<Op2ScriptLines>
-            label="Which lines"
-            value={s.scriptLines}
-            options={[
-              ['all', 'Every big-word line'],
-              ['alternate', 'Every other'],
-              ['none', 'None'],
-            ]}
-            onChange={(v) => set({ scriptLines: v })}
-          />
-          <PSeg<Op2ScriptWords>
-            label="Which words"
-            value={s.scriptWords}
-            options={[
-              ['all', 'All words'],
-              ['first', 'First'],
-              ['last', 'Last'],
-            ]}
-            onChange={(v) => set({ scriptWords: v })}
-          />
-          {s.scriptWords !== 'all' && <PSlider label={`${s.scriptWords === 'first' ? 'First' : 'Last'} how many words`} value={s.scriptCount} min={1} max={4} onChange={(v) => set({ scriptCount: v })} />}
-          <PSeg<Op2ScriptColorMode>
-            label="Script colour"
-            value={s.scriptColorMode}
-            options={[
-              ['custom', 'Own colour'],
-              ['ink', 'Text colour'],
-            ]}
-            onChange={(v) => set({ scriptColorMode: v })}
-          />
-          {s.scriptColorMode === 'custom' && <PColor label="Script colour" value={s.scriptColor} onChange={(v) => set({ scriptColor: v })} />}
-          {s.scriptColorMode === 'custom' && (
-            <PToggle label="Follow invert" checked={s.scriptFollowInvert} onChange={(v) => set({ scriptFollowInvert: v })} />
-          )}
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Script size" value={s.scriptSize} min={40} max={200} step={5} unit="%" onChange={(v) => set({ scriptSize: v })} />
-            <PSlider label="Background word opacity" value={s.scriptBgOpacity} min={0} max={100} unit="%" onChange={(v) => set({ scriptBgOpacity: v })} />
-            <PSlider label="Tilt" value={s.scriptRotate} min={-20} max={20} step={0.5} unit="°" onChange={(v) => set({ scriptRotate: v })} />
-            <PSlider label="Sideways" value={s.scriptOffsetX} min={-60} max={60} unit="%" onChange={(v) => set({ scriptOffsetX: v })} />
-            <PSlider label="Up / down" value={s.scriptOffsetY} min={-60} max={60} unit="%" onChange={(v) => set({ scriptOffsetY: v })} />
-          </div>
-          <p className={panelHint}>The script shows what the big word shows (word finisher syllables too) and stretches with it. Text colour inverts on every step; an own colour stays put unless Follow invert is on (then it flips to its opposite on the inverted screens). The watermark stays on top.</p>
-        </PToggle>
-      </PSection>
-
-      <PSection group="effects" title="Word extend" order={20.6} testId="op2-extend" keywords="stretch extend held long word maaaan vowel scroll">
-        <PToggle label="Extend long words" checked={s.extendOn} onChange={(v) => set({ extendOn: v })} hint="Only a word that is really held (sung at least 'Held at least' long AND more than 'Times a typical word' x the song's median word) stretches: it is laid out again as one row with its vowel repeated (MAAAAAAN), lands with its first letter at the right, scrolls left at a steady pace and brakes to a stop with its last letter near the right edge, like the reference clip. Normal words never trigger it.">
-          <PSeg<Op2ExtendLetter>
-            label="Letter that repeats"
-            value={s.extendLetter}
-            options={[
-              ['vowel', 'Last vowel (maaaan)'],
-              ['last', 'Last letter (mannnn)'],
-            ]}
-            onChange={(v) => set({ extendLetter: v })}
-          />
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Held at least" value={s.extendMinSec} min={R.extendMinSec[0]} max={R.extendMinSec[1]} step={0.05} digits={2} unit=" s" onChange={(v) => set({ extendMinSec: v })} />
-            <PSlider label="Times a typical word" value={s.extendRatio} min={R.extendRatio[0]} max={R.extendRatio[1]} step={0.1} digits={1} unit="x" onChange={(v) => set({ extendRatio: v })} />
-            <PSlider label="Repeated letters opacity" value={s.extendAlpha} min={R.extendAlpha[0]} max={R.extendAlpha[1]} unit="%" onChange={(v) => set({ extendAlpha: v })} />
-            <PSlider label="Scroll speed" value={s.extendSpeed} min={R.extendSpeed[0]} max={R.extendSpeed[1]} step={5} unit="%" onChange={(v) => set({ extendSpeed: v })} />
-          </div>
-        </PToggle>
-      </PSection>
-
-      <PSection group="effects" title="Word pop" order={20.7} testId="op2-pop" keywords="burst echo big word emphasis">
-        <PToggle label="Pop words" checked={s.popOn} onChange={(v) => set({ popOn: v })} hint="The word springs in and one echo copy of it scales out and fades.">
-          <PSeg<Op2PopTarget>
-            label="Which words"
-            value={s.popTarget}
-            options={[
-              ['big', 'Big words'],
-              ['last', 'Last word of a line'],
-              ['all', 'Every word'],
-            ]}
-            onChange={(v) => set({ popTarget: v })}
-          />
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Burst size" value={s.popSize} min={R.popSize[0]} max={R.popSize[1]} step={5} unit="%" onChange={(v) => set({ popSize: v })} />
-            <PSlider label="Pop length" value={s.popMs} min={R.popMs[0]} max={R.popMs[1]} step={10} unit=" ms" onChange={(v) => set({ popMs: v })} />
-          </div>
-        </PToggle>
-      </PSection>
-
-      <PSection group="effects" title="Liquid text v2" order={20.95} testId="op2-liq2" keywords="liquid drip dripping stretch drop hollow">
-        <PToggle label="Liquid text v2" checked={s.liq2On} onChange={(v) => set({ liq2On: v })} hint="One drip at a time: the letter itself flows - its lower part narrows and stretches down ever faster into a long drip, the neck thins to nothing and that piece of the letter falls away, while the letter springs back into shape. Nothing is drawn on top: the text's own pixels are warped (GPU). Without GPU support the text stays clean.">
-          <button type="button" className={panelBtn} data-testid="op2-liq2-look" onClick={() => set({ ...OP2_FX_PRESETS.liq2 })}>
-            Reference look (dark grey on light grey)
-          </button>
-          <PSeg<Op2FxTarget> label="On" value={s.liq2Target} options={FX_TARGETS} onChange={(v) => set({ liq2Target: v })} />
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Drip pace" value={s.liq2Every} min={R.liq2Every[0]} max={R.liq2Every[1]} step={0.01} digits={2} unit=" s" onChange={(v) => set({ liq2Every: v })} />
-            <PSlider label="Drip length" value={s.liq2Length} min={R.liq2Length[0]} max={R.liq2Length[1]} step={5} unit="%" onChange={(v) => set({ liq2Length: v })} />
-            <PSlider label="Drip width" value={s.liq2Width} min={R.liq2Width[0]} max={R.liq2Width[1]} step={5} unit="%" onChange={(v) => set({ liq2Width: v })} />
-          </div>
-          <PSeg<string>
-            label="Drips at a time"
-            value={String(s.liq2Count)}
-            options={[
-              ['0', 'Auto'],
-              ['1', '1'],
-              ['2', '2'],
-              ['3', '3'],
-              ['4', '4'],
-            ]}
-            onChange={(v) => set({ liq2Count: Number(v) })}
-          />
-          <PSeg<Op2Liq2Timing>
-            label="Next drip"
-            value={s.liq2Timing}
-            options={[
-              ['overlap', 'Overlap slightly'],
-              ['sequential', 'One after another'],
-            ]}
-            onChange={(v) => set({ liq2Timing: v })}
-          />
-          <PToggle label="Hollow drips from round letters (the counter stretches)" checked={s.liq2Hollow} onChange={(v) => set({ liq2Hollow: v })} />
-          <p className={panelHint}>Letters are picked at random over the whole line (never the same one twice in a row). Auto = one drip at a time on a word or short line, more on long or fast lines. Overlap slightly = the next drip starts just before the last lets go (the reference). Big words drip from the moment they land; normal lines once complete. Pace 1.02 s and 100 % = the reference.</p>
-        </PToggle>
-      </PSection>
-
-      <PSection group="effects" title="First-word stretch" order={21} testId="op2-stretch">
-        <PToggle label="Stretch the first word of each line" checked={s.stretchOn} onChange={(v) => set({ stretchOn: v })}>
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Stretch intensity" value={s.stretchIntensity} min={0} max={200} unit="%" onChange={(v) => set({ stretchIntensity: v })} />
-            <PSlider label="Stretch length" value={s.stretchFrames} min={1} max={8} unit={s.stretchFrames === 1 ? ' frame' : ' frames'} onChange={(v) => set({ stretchFrames: v })} />
-          </div>
-          <PToggle label="Also on the first big word" checked={s.stretchBig} onChange={(v) => set({ stretchBig: v })} />
-          <p className={panelHint}>The first word of every normal line comes in stretched tall for a split second, then snaps back. 100 % = the reference (5.3x as tall, 1.8x as wide, 2 frames); 0 % = off.</p>
-        </PToggle>
-      </PSection>
-
-      <PSection group="effects" title="Word fill-in" order={22} testId="op2-fill">
-        <PToggle label="Big word fills in as it is sung" checked={s.fillOn} onChange={(v) => set({ fillOn: v })}>
-          <PSeg<OpFillMode>
-            label="Fill moves"
-            value={s.fillMode}
-            options={[
-              ['syllable', 'By syllable'],
-              ['smooth', 'Smooth sweep'],
-            ]}
-            onChange={(v) => set({ fillMode: v })}
-          />
-          <span className="text-[11px] text-[var(--text-muted)]">Not sung yet</span>
-          <PSeg<OpUnfilled>
-            label="Not sung yet"
-            value={s.fillUnfilled}
-            options={[
-              ['outline', 'Outline'],
-              ['dim', 'Dim'],
-            ]}
-            onChange={(v) => set({ fillUnfilled: v })}
-          />
-          <PSeg<OpColorMode>
-            label="Fill colour"
-            value={s.fillColorMode}
-            options={[
-              ['ink', 'Text colour'],
-              ['custom', 'Own colour'],
-            ]}
-            onChange={(v) => set({ fillColorMode: v })}
-          />
-          {s.fillColorMode === 'custom' && (
-            <>
-              <SwatchRow label="Fill colour swatches" colors={OP_FILL_SWATCHES} value={s.fillColor} onPick={(c) => set({ fillColor: c })} />
-              <PColor label="Fill colour" value={s.fillColor} onChange={(v) => set({ fillColor: v })} />
-            </>
-          )}
-          <p className={panelHint}>
-            Only words that come in by syllables (syllable reveal or a word finisher) fill in: "CXN" fills, then "CXNNI", then the whole word, and it stays filled until the line ends. Plain one-step words just appear filled.
-          </p>
-        </PToggle>
-      </PSection>
-
-      <PSection group="effects" title="Text shadow" order={23} testId="op2-shadow-section" keywords="drop shadow glow long shadow watermark">
-        <TextShadowControls value={s.textShadow} onChange={(v) => set({ textShadow: v })} testId="op2-shadow" />
-      </PSection>
-
-      <PSection group="effects" title="Strobe" order={24} testId="op2-black">
-        <PToggle label="Strobe" checked={s.blackOn} onChange={(v) => set({ blackOn: v })}>
-          <span className="text-[11px] text-[var(--text-muted)]">Each flash</span>
-          <PSeg<Op2StrobeMode>
-            label="Each strobe flash"
-            value={s.blackMode}
-            options={[
-              ['swap', 'Swaps the two colours'],
-              ['dim', 'Dims'],
-            ]}
-            onChange={(v) => set({ blackMode: v })}
-          />
-          <span className="text-[11px] text-[var(--text-muted)]">Strobe on</span>
-          <PSeg<Op2BlackWhere>
-            label="Strobe on"
-            value={s.blackWhere}
-            options={[
-              ['lines', 'New lines'],
-              ['big', 'Big words'],
-              ['both', 'Both'],
-              ['continuous', 'Continuous'],
-            ]}
-            onChange={(v) => set({ blackWhere: v })}
-          />
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Speed" value={s.blackRate} min={OP2_STROBE_RATE_MIN} max={OP2_STROBE_RATE_MAX} step={0.5} digits={1} unit=" /s" onChange={(v) => set({ blackRate: v })} />
-            {s.blackMode === 'dim' && <PSlider label="Intensity" value={s.blackIntensity} min={0} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />}
-            {s.blackWhere !== 'continuous' && (
-              <PSlider label="Burst length" value={s.blackMs} min={OP2_STROBE_BURST_MIN} max={OP2_STROBE_BURST_MAX} step={10} unit=" ms" onChange={(v) => set({ blackMs: v })} />
-            )}
-          </div>
-          <p className={panelHint}>
-            {s.blackMode === 'swap' ? 'The two colours swap and swap back' : 'The frame flashes dark and back, at Intensity darkness,'} Speed times a second ({s.blackWhere === 'continuous'
-              ? 'the whole time lyrics are on screen'
-              : `a ${(s.blackMs / 1000).toFixed(2)} s burst ≈ ${Math.max(1, Math.round((s.blackMs / 1000) * s.blackRate))} flashes as each ${s.blackWhere === 'big' ? 'big word' : s.blackWhere === 'both' ? 'new line or big word' : 'new line'} lands`}).
-            Same in the preview and the export, on whole frames: up to {OP2_STROBE_RATE_MAX} flashes a second (at 30 fps that is 1 frame on, 1 frame off; a 24 fps export caps it at 12 / s so there is always at least one clear frame between flashes).
-            {s.blackRate > 3 ? ' Fast strobes can affect viewers with photosensitive epilepsy.' : ''}
-          </p>
-        </PToggle>
-      </PSection>
-
-      <PSection group="effects" title="Side & corner symbols" order={25} testId="op2-deco">
-        <DecoControls s={s} set={set} inkLabel="Text colour" />
-      </PSection>
-
-      <PSection group="effects" title="Bottom symbol" order={30} testId="op2-star">
-        <PToggle label="Show the bottom symbol" checked={s.symbol} onChange={(v) => set({ symbol: v })}>
-          <SymbolPicker label="Bottom symbol" value={s.symbolShape} points={s.symbolPoints} weight={s.symbolWeight / 100} mode={s.symbolFill} onChange={(v) => set({ symbolShape: v })} />
-          <SymbolPaintSeg label="Bottom symbol paint" value={s.symbolFill} onChange={(v) => set({ symbolFill: v })} />
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Thickness" value={s.symbolWeight} min={0} max={100} unit="%" onChange={(v) => set({ symbolWeight: v })} />
-            <PSlider label="Size" value={s.symbolSize} min={30} max={OP_SYMBOL_MAX_SIZE} step={5} unit="%" onChange={(v) => set({ symbolSize: v })} />
-            <PSlider label="Opacity" value={s.symbolOpacity} min={5} max={100} unit="%" onChange={(v) => set({ symbolOpacity: v })} />
-            {s.symbolFill === 'both' && <PSlider label="Fill opacity" value={s.symbolFillOpacity} min={0} max={100} unit="%" onChange={(v) => set({ symbolFillOpacity: v })} />}
-            {symbolHasPoints(s.symbolShape) && <PSlider label="Points" value={s.symbolPoints} min={4} max={12} onChange={(v) => set({ symbolPoints: v })} />}
-            <PSlider label="Glow" value={s.symbolGlow} min={0} max={100} unit="%" onChange={(v) => set({ symbolGlow: v })} />
-            <PSlider label="Rotation" value={s.symbolRotate} min={-180} max={180} unit="°" onChange={(v) => set({ symbolRotate: v })} />
-            <PSlider label="Distance below" value={s.symbolDistance} min={30} max={150} unit="%" onChange={(v) => set({ symbolDistance: v })} />
-            <PSlider label="Sideways" value={s.symbolOffsetX} min={-45} max={45} step={0.5} unit="%" onChange={(v) => set({ symbolOffsetX: v })} />
-          </div>
-          <p className={panelHint}>{SYMBOL_THICKNESS_HINT}</p>
-          <SpinSlider label="Spin" value={s.symbolSpin} onChange={(v) => set({ symbolSpin: v })} hint="Right = clockwise, left = the other way; the middle of the track is very slow, ⏸ stops it." />
-          <PToggle label="Mirror symbols on each step" checked={s.mirrorOnSteps} onChange={(v) => set({ mirrorOnSteps: v })} hint="The bottom star and the corner symbols flip on every word, syllable and word-finisher step (and on every beat invert in Smart); symmetric stars jump half a point so the flip always shows." />
-          <PSeg<OpColorMode>
-            label="Bottom symbol colour"
-            value={s.symbolColorMode}
-            options={[
-              ['ink', 'Text colour'],
-              ['custom', 'Own colour'],
-            ]}
-            onChange={(v) => set({ symbolColorMode: v })}
-          />
-          {s.symbolColorMode === 'custom' && <PColor label="Bottom symbol colour" value={s.symbolColor} onChange={(v) => set({ symbolColor: v })} />}
-          <p className={panelHint}>Reference: the 7-point star. Up to 800 %; a big symbol moves up so it always stays inside the frame.</p>
-        </PToggle>
+      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="line sweep text spacing tracking random font italianno great vibes playfair cormorant allura parisienne fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star">
+        <span className="text-[11px] text-[var(--text-muted)]">Switch = on / off · gear = settings · tap a preview to play it (5 s, not saved)</span>
+        <EffectPicker label="ourplaylist v2 effects" testId="op2-fx" mode="multi" thumb={thumb} rows={effectRows} onToggle={(id) => fx[id as Op2EffectId].toggle()} mountClosed={() => true} />
       </PSection>
 
       <PSection group="effects" title="Texture & ending" order={40} testId="op2-texture">

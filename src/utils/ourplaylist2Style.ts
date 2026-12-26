@@ -97,6 +97,7 @@ import {
   type OpUnfilled,
 } from './ourplaylistShared';
 import { OP2_LIQUID_DEFAULTS, op2SongWordMedian, sanitizeOp2Liquid, type Op2LiquidSettings } from './op2LiquidFx';
+import { OP2_TEXTFX_DEFAULTS, migrateOp2TextFx, sanitizeOp2TextFx, type Op2TextFxSettings } from './op2TextFx';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -294,7 +295,7 @@ export type Op2ScriptColorMode = 'custom' | 'ink';
 export const OP2_SCRIPT_STACK = '"Thunder Script", "Italianno", "Great Vibes", "Snell Roundhand", cursive';
 export const OP2_SCRIPT_FONT_LOAD = '400 96px "Thunder Script"';
 
-export interface Ourplaylist2Settings extends OpDecoSettings, Op2LiquidSettings {
+export interface Ourplaylist2Settings extends OpDecoSettings, Op2LiquidSettings, Op2TextFxSettings {
   v: number;
   palette: string;
   /** Own colours ('custom'): the two colours that invert. Text on each is the other one. */
@@ -519,7 +520,7 @@ export const OP2_WM_ANIM_LABELS: Record<Op2WmAnim, string> = {
   wipe: 'Mask wipe',
 };
 
-export const OP2_VERSION = 19;
+export const OP2_VERSION = 20;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -633,6 +634,9 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   invertOff: false,
   // v19 (2026-12-25): word extend, word pop, liquid drops, Liquid text v1 / v2 - all off by default
   ...OP2_LIQUID_DEFAULTS,
+  // v20 (2026-12-26): Line sweep + Text spacing on for new projects (off for older saves, migrateOp2);
+  // Random font and Fade in text off
+  ...OP2_TEXTFX_DEFAULTS,
   ...OP_DECO_DEFAULTS,
   // v3: slow, mirrored side symbols (the left one turns right, the right one turns left)
   decoSpin: 8,
@@ -866,6 +870,9 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
   }
   // v19 (2026-12-25): word extend, word pop, liquid drops, Liquid text v1 / v2 and 'Keep colours
   // steady' are new keys that read as off when missing, so older saves look exactly as before.
+  // v20 (2026-12-26): Line sweep and Text spacing are on by default for NEW projects; a save made
+  // before (it has keys) gets them off so it keeps its look. Random font / Fade in text read as off.
+  if (v < 20) migrateOp2TextFx(r, Object.keys(raw).length > 0);
   r.v = OP2_VERSION;
   return r;
 }
@@ -1044,6 +1051,7 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     textShadow: sanitizeTextShadow(r.textShadow),
     invertOff: bool(r.invertOff, D.invertOff),
     ...sanitizeOp2Liquid(r, D),
+    ...sanitizeOp2TextFx(r, D),
     ...sanitizeDeco(r, D),
   };
   return r[OP2_INK_FIX] === true ? op2FixFrozenInk(out) : out;
