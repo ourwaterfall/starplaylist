@@ -22,25 +22,22 @@ import { syllableTimingKey } from './syllableTiming';
 import { noteTikTokAnchor, type TikTokWmSpotName } from './tiktokWatermark';
 import { cloudGridSize, fillCloudGrid, rainCloudFields, rainWarpTable } from './rainCloudWarp';
 import {
-  isRainTypo,
-  rainTypoActive,
-  rainTypoCellFill,
-  rainTypoCellPx,
-  rainTypoEase,
-  rainTypoExit,
-  rainTypoGlide,
-  rainTypoGrid,
-  rainTypoIris,
-  rainTypoWrap,
-  rainTypoRings,
-  rainTypoSlash,
-  rainTypoStack,
-  rainTypoWipe,
-  SLASH_BAND,
-  SPLIT_GHOST,
-  type RainTypoEffect,
-  type TypoBox,
-} from './rainTypo';
+  basicAccentIndex,
+  basicActive,
+  basicBandHeight,
+  basicExit,
+  basicFadeIn,
+  basicHighlight,
+  basicOutlineSolid,
+  basicPartAt,
+  basicSyllableSpan,
+  basicTallFit,
+  basicWalkX,
+  isRainBasic,
+  basicLineLayout,
+  type BasicWrap,
+  type RainBasicEffect,
+} from './rainBasic';
 import {
   planRain,
   rainBarHeight,
@@ -64,6 +61,10 @@ import {
   rainSmallFace,
   rainWm2Spot,
   rainWmOnLine,
+  rainWordParts,
+  RAIN_ITALIC_FACE,
+  RAIN_SCRIPT_FONTS,
+  RAIN_SERIF_FONTS,
   rainWmSpot,
   type RainBox,
   type RainCluster,
@@ -122,7 +123,7 @@ function settingsFor(style: LyricStyleConfig): RainLyricsV1Settings {
 
 let planCache: { lyrics: LyricLine[]; key: string; plan: RainPlan } | null = null;
 function planFor(lyrics: LyricLine[], s: RainLyricsV1Settings): RainPlan {
-  const key = [s.only, s.wRandom, s.wBig, s.wCircle, s.wBars, s.wSplit, s.wStack, s.wIris, s.wGrid, s.wSlash, s.wTunnel, s.maxWords, s.flipWords, s.startLight, s.popOn, s.scaleDownOn, s.stretchOn, s.randomExit, s.seed, syllableTimingKey()].join('|');
+  const key = [s.only, s.wRandom, s.wBig, s.wCircle, s.wBars, s.wBuild, s.wHighlight, s.wFade, s.wScript, s.wOutline, s.wBackdrop, s.wOneWord, s.wWalk, s.wBand, s.maxWords, s.flipWords, s.startLight, s.popOn, s.scaleDownOn, s.stretchOn, s.randomExit, s.seed, syllableTimingKey()].join('|');
   if (planCache && planCache.lyrics === lyrics && planCache.key === key) return planCache.plan;
   const plan = planRain(lyrics, s);
   planCache = { lyrics, key, plan };
@@ -443,7 +444,7 @@ function drawSceneFg(c: Ctx, tc: Ctx, seg: RainSeg | null, t: number, W: number,
     r = seg.effect === 'random' ? drawRandom(tc, seg, t, W, H, s, style, ink) : drawBig(tc, seg, t, W, H, s, style, ink);
     return r ? { box: r.box, cap: r.cap, alpha: r.alpha ?? 1, ink, under: bg, inkAt: () => ink } : null;
   }
-  if (isRainTypo(seg.effect)) return drawTypo(c, tc, seg, seg.effect, t, W, H, s, style, light, col);
+  if (isRainBasic(seg.effect)) return drawBasic(c, tc, seg, seg.effect, t, W, H, s, style, light, col);
   if (seg.effect === 'circle') {
     const d = drawCircle(c, tc, seg, t, W, H, s, style, light, col);
     if (!d) return null;
@@ -642,117 +643,144 @@ function drawSmallLine(c: Ctx, seg: RainSeg, n: number, tNow: number, cx: number
   return { box: { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh }, cap: hh * 2 };
 }
 
-// ---- kinetic typography (Split screen, Stacked blocks, Iris, Grid, Diagonal slash, Box tunnel) -------------
+// ---- basic typography (Word build, Word highlight, Stacked fade-in, Script over caps, Outline words, --------
+// ---- Backdrop word, One word, Word walk, Band) ----------------------------------------------------------------
 //
-// Whole-frame compositions: shapes on c in the background's opposite ink, words on tc, knocked out
-// (drawn in the background colour) wherever a shape is under them, by drawing the words twice: once in
-// the ink, once clipped to the shapes. Words are cached sprites; per frame only fillRect / one arc /
-// a few strokes / clip paths and drawImage, no filters, no shadows, no text layout.
+// Matched to the user's reference clips (rainBasic.ts, work/rain-refs/spec.md). Words are cached sprites,
+// layouts are cached per line (and per build step); per frame only drawImage, one fillRect (band) and one
+// clip rect (outline syllable): no filters, no shadows, no per-frame text layout.
 
-interface TypoOut extends FgInfo {}
-
-interface TypoFont {
+interface BFace {
   family: string;
   weight: number;
-  /** outline em added to emboldening a regular-weight face (Arial Narrow) */
-  bold: number;
+  style?: string;
   tracking: number;
 }
 
-function typoFont(s: RainLyricsV1Settings): TypoFont {
-  if (s.typoFont === 'big') {
-    const f = rainBigFace(s.bigFont);
-    return { family: f.family, weight: f.weight, bold: 0, tracking: 0.01 };
-  }
-  if (s.typoFont === 'small') {
-    const f = rainSmallFace(s.smallFont);
-    return { family: f.family, weight: f.weight, bold: 0, tracking: -0.01 };
-  }
-  const f = rainRandomFace(s.randomFont);
-  return { family: f.family, weight: f.weight, bold: f.weight < 600 ? 0.016 : 0, tracking: 0.01 };
+function bxFaces(s: RainLyricsV1Settings): { sans: BFace; serif: BFace; script: BFace; tall: BFace & { squeeze: number }; italic: BFace } {
+  const sm = rainSmallFace(s.smallFont);
+  const se = RAIN_SERIF_FONTS.find((f) => f.id === s.bxSerif) ?? RAIN_SERIF_FONTS[0];
+  const sc = RAIN_SCRIPT_FONTS.find((f) => f.id === s.bxScript) ?? RAIN_SCRIPT_FONTS[1];
+  const tl = rainBigFace(s.bxTallFont);
+  return {
+    sans: { family: sm.family, weight: sm.weight, tracking: -0.02 },
+    serif: { family: se.family, weight: se.weight, tracking: -0.005 },
+    script: { family: sc.family, weight: sc.weight, tracking: 0 },
+    tall: { family: tl.family, weight: tl.weight, tracking: 0.005, squeeze: tl.squeeze },
+    italic: { family: RAIN_ITALIC_FACE.family, weight: RAIN_ITALIC_FACE.weight, style: RAIN_ITALIC_FACE.style, tracking: -0.01 },
+  };
 }
 
-function typoTexts(seg: RainSeg, s: RainLyricsV1Settings, style: LyricStyleConfig): string[] {
-  return seg.words.map((w) => {
-    const x = clean(w.text, style);
-    return s.typoUpper ? x.toUpperCase() : x;
-  });
+const bAdv1 = (text: string, f: BFace) => measureAdvance(text, f.family, f.weight, 100, f.tracking, f.style ?? '') / 100;
+const bCapEm = (f: BFace) => capOf(f.family, f.weight, 0.7, f.style ?? '');
+const bSpaceEm = (f: BFace) => Math.max(0.18, bAdv1('n n', f) - 2 * bAdv1('n', f));
+
+function bSprite(text: string, f: BFace, px: number, color: string, extra?: { bold?: number; stroke?: number }): TextSprite | null {
+  return textSprite({ text, family: f.family, weight: f.weight, px, color, tracking: f.tracking, tight: true, fontStyle: f.style, bold: extra?.bold, stroke: extra?.stroke });
 }
 
-const typoMeasureCache = new Map<string, { adv1: number[]; space: number; capEm: number }>();
-function typoMeasure(texts: string[], f: TypoFont): { adv1: number[]; space: number; capEm: number } {
-  const key = `${f.family}|${f.weight}|${f.bold}|${f.tracking}|${texts.join('\u0001')}`;
-  let m = typoMeasureCache.get(key);
-  if (!m) {
-    const adv1 = texts.map((tx) => measureAdvance(tx, f.family, f.weight, 100, f.tracking) / 100 + 2 * f.bold);
-    const n1 = measureAdvance('n', f.family, f.weight, 100, f.tracking) / 100;
-    const space = Math.max(0.2, measureAdvance('n n', f.family, f.weight, 100, f.tracking) / 100 - 2 * n1) * 1.1;
-    const capEm = capOf(f.family, f.weight, 0.7) + 2 * f.bold;
-    m = { adv1, space, capEm };
-    if (typoMeasureCache.size > 128) typoMeasureCache.clear();
-    typoMeasureCache.set(key, m);
-  }
-  return m;
-}
-
-function typoSprite(text: string, f: TypoFont, px: number, color: string, tracking = f.tracking): TextSprite | null {
-  return textSprite({ text, family: f.family, weight: f.weight, px, color, tracking, tight: true, bold: f.bold || undefined });
-}
-
-/** A word centred on (cx, cy) (advance middle, cap middle) at px. */
-function typoWord(c: Ctx, text: string, f: TypoFont, px: number, color: string, cx: number, cy: number, tracking?: number) {
-  const sp = typoSprite(text, f, px, color, tracking);
-  if (sp) drawCentered(c, sp, cx, cy, px);
-}
-
-const layoutCache = new Map<string, unknown>();
-function cached<T>(key: string, make: () => T): T {
-  let v = layoutCache.get(key) as T | undefined;
+const bLayouts = new Map<string, unknown>();
+function bCached<T>(key: string, make: () => T): T {
+  let v = bLayouts.get(key) as T | undefined;
   if (v === undefined) {
     v = make();
-    if (layoutCache.size > 96) layoutCache.clear();
-    layoutCache.set(key, v);
+    if (bLayouts.size > 160) bLayouts.clear();
+    bLayouts.set(key, v);
   }
   return v;
 }
 
-const emptyBox = () => ({ x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
-function grow(b: RainBox, x0: number, y0: number, x1: number, y1: number) {
+const bEmpty = (): RainBox => ({ x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+function bGrow(b: RainBox, x0: number, y0: number, x1: number, y1: number) {
   b.x0 = Math.min(b.x0, x0);
   b.y0 = Math.min(b.y0, y0);
   b.x1 = Math.max(b.x1, x1);
   b.y1 = Math.max(b.y1, y1);
 }
-const inBox = (x: number, y: number, b: TypoBox) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1;
 
-function drawTypo(c: Ctx, tc: Ctx, seg: RainSeg, e: RainTypoEffect, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, light: boolean, col: ReturnType<typeof rainColors>): TypoOut | null {
+interface BCtx {
+  c: Ctx;
+  tc: Ctx;
+  seg: RainSeg;
+  t: number;
+  W: number;
+  H: number;
+  /** short side */
+  S: number;
+  cy: number;
+  s: RainLyricsV1Settings;
+  style: LyricStyleConfig;
+  ink: string;
+  bg: string;
+  muted: string;
+  light: boolean;
+  col: ReturnType<typeof rainColors>;
+  texts: string[];
+  starts: number[];
+  act: { i: number; dt: number };
+  fx: ReturnType<typeof bxFaces>;
+  key: string;
+}
+type BOut = Omit<FgInfo, 'alpha'>;
+
+function drawBasic(c: Ctx, tc: Ctx, seg: RainSeg, e: RainBasicEffect, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, light: boolean, col: ReturnType<typeof rainColors>): FgInfo | null {
   const starts = seg.words.map((w) => w.start);
-  const act = rainTypoActive(starts, t);
+  const act = basicActive(starts, t);
   if (act.i < 0) return null;
-  const alpha = rainTypoExit(t, seg.until, seg.joined);
+  const alpha = basicExit(t, seg.until, seg.joined);
   if (alpha <= 0.003) return null;
   const ink = light ? col.inkLight : col.inkDark;
   const bg = light ? mix(col.cloudLo, col.cloudHi, 0.55) : col.dark;
-  const { band: shape, text: onShape } = rainBandColors(col, light);
-  const f = typoFont(s);
-  const texts = typoTexts(seg, s, style);
-  const m = typoMeasure(texts, f);
-  const cy = (s.textY / 100) * H;
-  const key = `${e}|${seg.index}|${W}x${H}|${texts.join(' ')}|${f.family}|${f.weight}|${s.typoSize}|${s.textY}|${s.slashAngle}`;
-  const lw = Math.max(1, (s.typoStroke / 1000) * H);
-  const sec = s.typoSec;
-  // word size: cap height as a share of H; landscape frames (short H, wide) set the type 45 % larger
-  const sz = (s.typoSize / 100) * (H >= W ? 1 : 1.45);
-  const ctx: TypoCtx = { c, tc, seg, t, W, H, s, style, ink, bg, shape, onShape, f, texts, m, cy, key, lw, sec, act, starts, col, light, sz };
+  const fx = bxFaces(s);
+  const texts = seg.words.map((w) => clean(w.text, style));
+  const x: BCtx = {
+    c,
+    tc,
+    seg,
+    t,
+    W,
+    H,
+    S: Math.min(W, H),
+    cy: (s.textY / 100) * H,
+    s,
+    style,
+    ink,
+    bg,
+    muted: mix(bg, ink, s.bxMuted / 100),
+    light,
+    col,
+    texts,
+    starts,
+    act,
+    fx,
+    key: `${e}|${seg.index}|${W}x${H}|${texts.join(' ')}|${s.textY}|${s.bxSize}|${s.bxTall}|${s.bxTallFont}|${s.bxSerif}|${s.smallFont}`,
+  };
   c.save();
   c.globalAlpha = alpha;
   if (tc !== c) {
     tc.save();
     tc.globalAlpha = alpha;
   }
-  let r: Omit<TypoOut, 'alpha'> | null = null;
+  let r: BOut | null = null;
   try {
-    r = e === 'split' ? typoSplit(ctx) : e === 'stack' ? typoStack(ctx) : e === 'iris' ? typoIris(ctx) : e === 'grid' ? typoGrid(ctx) : e === 'slash' ? typoSlash(ctx) : typoTunnel(ctx);
+    r =
+      e === 'build'
+        ? bxBuild(x)
+        : e === 'highlight'
+          ? bxHighlight(x)
+          : e === 'fade'
+            ? bxFade(x)
+            : e === 'script'
+              ? bxScript(x)
+              : e === 'outline'
+                ? bxOutline(x)
+                : e === 'backdrop'
+                  ? bxBackdrop(x)
+                  : e === 'oneword'
+                    ? bxOneWord(x)
+                    : e === 'walk'
+                      ? bxWalk(x)
+                      : bxBand(x);
   } finally {
     if (tc !== c) tc.restore();
     c.restore();
@@ -760,422 +788,269 @@ function drawTypo(c: Ctx, tc: Ctx, seg: RainSeg, e: RainTypoEffect, t: number, W
   return r && r.box.x1 > r.box.x0 ? { ...r, alpha } : null;
 }
 
-interface TypoCtx {
-  c: Ctx;
-  tc: Ctx;
-  seg: RainSeg;
-  t: number;
-  W: number;
-  H: number;
-  s: RainLyricsV1Settings;
-  style: LyricStyleConfig;
-  ink: string;
-  bg: string;
-  shape: string;
-  onShape: string;
-  f: TypoFont;
-  texts: string[];
-  m: { adv1: number[]; space: number; capEm: number };
-  cy: number;
-  key: string;
-  lw: number;
-  sec: number;
-  act: { i: number; dt: number };
-  starts: number[];
-  col: ReturnType<typeof rainColors>;
-  light: boolean;
-  /** word size: cap height as a share of H */
-  sz: number;
+/** The words shown so far (the last one possibly a syllable step), cleaned. */
+function bShownTexts(x: BCtx, upTo = Infinity): string[] {
+  const { n, part } = rainShownAt(x.seg, x.t);
+  const m = Math.min(n, upTo);
+  return x.texts.slice(0, m).map((tx, i) => (i === n - 1 && part && part !== x.seg.words[i].text ? clean(part, x.style) : tx));
 }
 
 /**
- * Split screen: an ink panel from one edge to the seam, the seam gliding to the middle of the sung word.
- * Portrait frames stack the words one per row with a horizontal seam (big type); landscape frames set
- * one line with a vertical seam.
+ * Wrapped small line of `words` in face f (cached), centred on cy. Its size and row width are decided on
+ * `full` (the whole line), so a building line keeps one size.
  */
-function typoSplit(x: TypoCtx): Omit<TypoOut, 'alpha'> {
-  const { c, tc, W, H, t, f, texts } = x;
-  const rows = H > W * 1.15 && texts.length <= 7;
-  const L = cached(x.key, () => (rows ? rainTypoWrap(x.m.adv1, x.m.space, x.m.capEm, W, H, x.sz * 1.9, x.cy, 0.84, 1, 1.4) : rainTypoWrap(x.m.adv1, x.m.space, x.m.capEm, W, H, x.sz * 1.5, x.cy, 0.88)));
-  const seam = rainTypoGlide(
-    L.words.map((w) => (rows ? w.y : w.x)),
-    x.starts,
-    t,
-    x.sec * 1.5,
-    0,
-  );
-  c.fillStyle = x.shape;
-  if (rows) c.fillRect(0, 0, W, seam);
-  else c.fillRect(0, 0, seam, H);
-  const words = (color: string, ghost: boolean) => {
-    const a0 = tc.globalAlpha;
-    L.words.forEach((w, i) => {
-      const sung = i <= x.act.i;
-      if (!sung && !ghost) return;
-      tc.globalAlpha = a0 * (sung ? 1 : SPLIT_GHOST);
-      typoWord(tc, texts[i], f, L.px, color, w.x, w.y);
-    });
-    tc.globalAlpha = a0;
-  };
-  tc.save();
-  tc.beginPath();
-  if (rows) tc.rect(0, seam, W, H - seam);
-  else tc.rect(seam, 0, W - seam, H);
-  tc.clip();
-  words(x.ink, true);
-  tc.restore();
-  tc.save();
-  tc.beginPath();
-  if (rows) tc.rect(0, 0, W, seam);
-  else tc.rect(0, 0, seam, H);
-  tc.clip();
-  words(x.onShape, false);
-  tc.restore();
-  const b = emptyBox();
-  for (const w of L.words) grow(b, w.x - w.w / 2, w.y - L.cap / 2, w.x + w.w / 2, w.y + L.cap / 2);
-  return { box: b, cap: L.cap, ink: x.ink, under: x.bg, inkAt: (px, py) => ((rows ? py < seam : px < seam) ? x.onShape : x.ink) };
-}
-
-/** Stacked blocks: one block per word, wiping in from alternating sides, the word knocked out. */
-function typoStack(x: TypoCtx): Omit<TypoOut, 'alpha'> {
-  const { c, tc, W, H, t, f, texts } = x;
-  const L = cached(x.key, () => rainTypoStack(x.m.adv1, x.m.capEm, W, H, x.sz * 1.3, x.cy));
-  const shown: TypoBox[] = [];
-  const b = emptyBox();
-  for (let i = 0; i <= x.act.i && i < L.rows.length; i++) {
-    const r = L.rows[i];
-    const u = rainTypoWipe(t - x.starts[i], x.sec);
-    const bw = (r.block.x1 - r.block.x0) * u;
-    const blk = r.fromLeft ? { x0: r.block.x0, x1: r.block.x0 + bw, y0: r.block.y0, y1: r.block.y1 } : { x0: r.block.x1 - bw, x1: r.block.x1, y0: r.block.y0, y1: r.block.y1 };
-    shown.push(blk);
-    c.fillStyle = x.shape;
-    c.fillRect(blk.x0, blk.y0, blk.x1 - blk.x0, blk.y1 - blk.y0);
-    // the word rides in with the wipe (a third of a cap behind it), knocked out of the block
-    const dx = (r.fromLeft ? -1 : 1) * (1 - u) * L.cap * 0.9;
-    tc.save();
-    tc.beginPath();
-    tc.rect(blk.x0, blk.y0, blk.x1 - blk.x0, blk.y1 - blk.y0);
-    tc.clip();
-    typoWord(tc, texts[i], f, L.px, x.onShape, r.x + dx, r.y);
-    tc.restore();
-    grow(b, r.block.x0, r.block.y0, r.block.x1, r.block.y1);
-  }
-  return { box: b, cap: L.cap, ink: x.onShape, under: x.shape, inkAt: (px, py) => (shown.some((k) => inBox(px, py, k)) ? x.onShape : x.ink) };
-}
-
-/** Iris: the new background irises open from the centre on every word, the giant word inverting as it passes. */
-function typoIris(x: TypoCtx): Omit<TypoOut, 'alpha'> {
-  const { c, tc, W, H, t, s, col, seg } = x;
-  const i = x.act.i;
-  const prevLight = i === 0 ? !x.light : rainLightAt(seg, s, x.starts[i] - 1e-6);
-  const oldInk = prevLight ? col.inkLight : col.inkDark;
-  const big = rainBigFace(s.bigFont);
-  const bf: TypoFont = { family: big.family, weight: big.weight, bold: 0, tracking: 0 };
-  const word = x.texts[i].toUpperCase();
-  const capEm = capOf(bf.family, bf.weight, 0.7);
-  const adv1 = measureAdvance(word, bf.family, bf.weight, 1, 0);
-  let px = Math.min(x.sz * 3.1 * H, 0.3 * W, 0.3 * H) / capEm;
-  if (adv1 * px * big.squeeze > 0.84 * W) px = (0.84 * W) / (adv1 * big.squeeze);
-  const bigCap = px * capEm;
-  // the caption: the line so far, small letter-spaced capitals under the giant word
-  const sm = rainSmallFace(s.smallFont);
-  const sf: TypoFont = { family: sm.family, weight: sm.weight, bold: 0, tracking: 0.2 };
-  const cap = x.texts
-    .slice(0, i + 1)
-    .map((w) => w.toUpperCase())
-    .join(' ');
-  const capEmS = capOf(sf.family, sf.weight, 0.7);
-  let spx = (0.017 * H) / capEmS;
-  const cw = measureAdvance(cap, sf.family, sf.weight, spx, sf.tracking);
-  if (cw > 0.8 * W) spx *= (0.8 * W) / cw;
-  const gap = Math.max(0.045 * H, bigCap * 0.3);
-  const total = bigCap + gap + spx * capEmS;
-  const wy = x.cy - total / 2 + bigCap / 2;
-  const cyCap = wy + bigCap / 2 + gap + (spx * capEmS) / 2;
-  const cx = W / 2;
-  const r = rainTypoIris(x.act.dt, x.sec, W, H, cx, wy);
-  const R = rainTypoIris(1e9, x.sec, W, H, cx, wy);
-  // the old background outside the circle (the new one is already under everything)
-  if (r < R) {
-    c.save();
-    c.beginPath();
-    c.rect(0, 0, W, H);
-    c.arc(cx, wy, Math.max(0, r), 0, Math.PI * 2, true);
-    c.clip('evenodd');
-    if (prevLight) drawLightBg(c, W, H, t, s, col);
-    else {
-      c.fillStyle = col.dark;
-      c.fillRect(0, 0, W, H);
-    }
-    // a thin ring riding just outside the opening circle
-    if (r > 0) {
-      c.strokeStyle = oldInk;
-      c.lineWidth = x.lw;
-      c.beginPath();
-      c.arc(cx, wy, r + 0.03 * Math.min(W, H), 0, Math.PI * 2);
-      c.stroke();
-    }
-    c.restore();
-  }
-  const sx = big.squeeze;
-  const drawAll = (color: string) => {
-    const sp = typoSprite(word, bf, px, color);
-    if (sp) drawCentered(tc, sp, cx, wy, px, sx);
-    typoWord(tc, cap, sf, spx, color, cx, cyCap, sf.tracking);
-  };
-  if (r < R) {
-    tc.save();
-    tc.beginPath();
-    tc.rect(0, 0, W, H);
-    tc.arc(cx, wy, Math.max(0, r), 0, Math.PI * 2, true);
-    tc.clip('evenodd');
-    drawAll(oldInk);
-    tc.restore();
-  }
-  if (r > 0) {
-    tc.save();
-    if (r < R) {
-      tc.beginPath();
-      tc.arc(cx, wy, r, 0, Math.PI * 2);
-      tc.clip();
-    }
-    drawAll(x.ink);
-    tc.restore();
-  }
-  const hw = Math.max((adv1 * px * sx) / 2, Math.min(0.4 * W, measureAdvance(cap, sf.family, sf.weight, spx, sf.tracking) / 2));
-  const box = { x0: cx - hw, y0: wy - bigCap / 2, x1: cx + hw, y1: cyCap + (spx * capEmS) / 2 };
-  return { box, cap: bigCap, ink: x.ink, under: x.bg, inkAt: (px2, py2) => (Math.hypot(px2 - cx, py2 - wy) < r ? x.ink : oldInk) };
-}
-
-/** Grid: thin poster grid, one cell per word; the sung word's cell fills, the last one empties. */
-function typoGrid(x: TypoCtx): Omit<TypoOut, 'alpha'> {
-  const { c, tc, W, H, t, f, texts, seg } = x;
-  const n = texts.length;
-  const G = cached(x.key, () => rainTypoGrid(n, W, H));
-  const capMax = x.sz * 1.7 * H;
-  // one size for every cell (the tightest fit), like a set poster
-  const pxs = cached(x.key + '|px', () => {
-    const one = Math.min(...G.cells.map((cell, i) => rainTypoCellPx(x.m.adv1[i], x.m.capEm, cell, capMax)));
-    return G.cells.map(() => one);
+function bLine(x: BCtx, words: string[], f: BFace, cap0: number, maxW: number, tag: string, pitchEm = 1.45, full: string[] = words): BasicWrap {
+  return bCached(`${x.key}|${tag}|${f.family}|${f.weight}|${cap0.toFixed(2)}|${maxW.toFixed(1)}|${words.join('\u0001')}|${full.length}`, () => {
+    const adv = (ws: string[]) => ws.map((w) => bAdv1(w, f));
+    return basicLineLayout(adv(full), adv(words), bSpaceEm(f), bCapEm(f), x.W, x.H, cap0, x.cy, maxW, pitchEm);
   });
-  // the grid draws itself in from the middle of every edge as the line starts
-  const g = rainTypoEase(t - seg.start, x.sec * 1.8);
-  c.strokeStyle = x.ink;
-  c.lineWidth = x.lw;
-  c.beginPath();
-  const seg2 = (x0: number, y0: number, x1: number, y1: number) => {
-    const mx = (x0 + x1) / 2;
-    const my = (y0 + y1) / 2;
-    c.moveTo(mx + (x0 - mx) * g, my + (y0 - my) * g);
-    c.lineTo(mx + (x1 - mx) * g, my + (y1 - my) * g);
-  };
-  for (const k of G.cells) {
-    seg2(k.x0, k.y0, k.x1, k.y0);
-    seg2(k.x0, k.y1, k.x1, k.y1);
-    seg2(k.x0, k.y0, k.x0, k.y1);
-    seg2(k.x1, k.y0, k.x1, k.y1);
+}
+
+function bDrawWords(c: Ctx, L: BasicWrap, words: string[], f: BFace, color: string, box: RainBox) {
+  for (let i = 0; i < words.length; i++) {
+    const p = L.words[i];
+    const sp = bSprite(words[i], f, L.px, color);
+    if (!sp) continue;
+    drawCentered(c, sp, p.x, p.y, L.px);
+    bGrow(box, p.x - p.w / 2, p.y - L.cap / 2, p.x + p.w / 2, p.y + L.cap / 2);
   }
-  c.stroke();
-  // fills: the sung cell grows from its middle, the one before shrinks away
-  const fills: TypoBox[] = [];
-  const i = x.act.i;
-  const fillOf = (k: number, u: number) => {
-    if (k < 0 || k >= G.cells.length || u <= 0.001) return;
-    const cell = G.cells[k];
-    const mx = (cell.x0 + cell.x1) / 2;
-    const my = (cell.y0 + cell.y1) / 2;
-    const hw = ((cell.x1 - cell.x0) / 2) * u;
-    const hh = ((cell.y1 - cell.y0) / 2) * u;
-    fills.push({ x0: mx - hw, y0: my - hh, x1: mx + hw, y1: my + hh });
-  };
-  fillOf(i, rainTypoCellFill(x.act.dt, x.sec));
-  if (i > 0) fillOf(i - 1, 1 - rainTypoCellFill(x.act.dt, x.sec));
-  c.fillStyle = x.shape;
-  for (const b of fills) c.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
-  // words (bottom-left of their cell) and the cell numbers (top-left)
-  const sm = rainSmallFace(x.s.smallFont);
-  const nf: TypoFont = { family: sm.family, weight: sm.weight, bold: 0, tracking: 0.12 };
-  const npx = (0.0135 * H) / capOf(nf.family, nf.weight, 0.7);
-  const place = G.cells.map((cell, k) => {
-    const pad = 0.1 * Math.min(cell.x1 - cell.x0, cell.y1 - cell.y0);
-    const w = x.m.adv1[k] * pxs[k];
-    const cap = pxs[k] * x.m.capEm;
-    return { wx: cell.x0 + pad + w / 2, wy: cell.y1 - pad - cap / 2, nx: cell.x0 + pad, ny: cell.y0 + pad + npx * 0.35, w, cap };
-  });
-  const draw = (color: string) => {
-    G.cells.forEach((_, k) => {
-      const p = place[k];
-      const num = String(k + 1).padStart(2, '0');
-      const sp = typoSprite(num, nf, npx, color, nf.tracking);
+}
+
+const bSmallCap = (x: BCtx, k = 1) => (x.s.bxSize / 100) * x.S * k;
+const bOut = (x: BCtx, box: RainBox, cap: number, inkAt?: (px: number, py: number) => string): BOut => ({ box, cap, ink: x.ink, under: x.bg, inkAt: inkAt ?? (() => x.ink) });
+
+/** Word build: the line so far, small bold sans, re-centred on every step (reference: hard cuts, swaps). */
+function bxBuild(x: BCtx): BOut {
+  const words = bShownTexts(x);
+  const L = bLine(x, words, x.fx.sans, bSmallCap(x), 0.86 * x.W, 'build', 1.45, x.texts);
+  const box = bEmpty();
+  bDrawWords(x.tc, L, words, x.fx.sans, x.ink, box);
+  return bOut(x, box, L.cap);
+}
+
+/** Word highlight: the whole line dim, the sung word bold and full colour (0.08 s cross-fade). */
+function bxHighlight(x: BCtx): BOut {
+  const f = x.fx.sans;
+  const L = bLine(x, x.texts, f, bSmallCap(x), 0.86 * x.W, 'hl');
+  const dim = x.s.bxDim / 100;
+  const a0 = x.tc.globalAlpha;
+  const box = bEmpty();
+  for (let i = 0; i < x.texts.length; i++) {
+    const p = L.words[i];
+    const h = basicHighlight(i, x.starts, x.t, 0.08);
+    if (h < 1) {
+      const sp = bSprite(x.texts[i], f, L.px, x.ink);
       if (sp) {
-        const kk = npx / sp.px;
-        drawCentered(tc, sp, p.nx + (sp.adv * kk) / 2, p.ny, npx);
+        x.tc.globalAlpha = a0 * dim * (1 - h);
+        drawCentered(x.tc, sp, p.x, p.y, L.px);
       }
-      if (k <= i) typoWord(tc, texts[k], f, pxs[k], color, p.wx, p.wy);
-    });
-  };
-  draw(x.ink);
-  if (fills.length) {
-    tc.save();
-    tc.beginPath();
-    for (const b of fills) tc.rect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
-    tc.clip();
-    draw(x.onShape);
-    tc.restore();
+    }
+    if (h > 0) {
+      const sp = bSprite(x.texts[i], f, L.px, x.ink, { bold: 0.03 });
+      if (sp) {
+        x.tc.globalAlpha = a0 * h;
+        drawCentered(x.tc, sp, p.x, p.y, L.px);
+      }
+    }
+    bGrow(box, p.x - p.w / 2, p.y - L.cap / 2, p.x + p.w / 2, p.y + L.cap / 2);
   }
-  const pa = place[Math.max(0, i)];
-  const box = { x0: pa.wx - pa.w / 2, y0: pa.wy - pa.cap / 2, x1: pa.wx + pa.w / 2, y1: pa.wy + pa.cap / 2 };
-  return { box, cap: pa.cap, ink: x.ink, under: x.bg, inkAt: (px, py) => (fills.some((k) => inBox(px, py, k)) ? x.onShape : x.ink) };
+  x.tc.globalAlpha = a0;
+  return bOut(x, box, L.cap);
 }
 
-/** Diagonal slash: the line on a tilted axis, a band gliding over it up to the sung word, inverting it. */
-function typoSlash(x: TypoCtx): Omit<TypoOut, 'alpha'> {
-  const { c, tc, W, H, t, f, texts } = x;
-  const L = cached(x.key, () => rainTypoSlash(x.m.adv1, x.m.space, x.m.capEm, W, H, x.sz * 1.25, x.s.slashAngle));
-  const ang = (x.s.slashAngle * Math.PI) / 180;
-  const cx = W / 2;
-  const cy = x.cy;
-  const far = Math.hypot(W, H);
-  const padX = L.cap * 0.5;
-  const bandH = L.cap * SLASH_BAND;
-  const sec = x.sec * 1.4;
-  const by = rainTypoGlide(
-    L.words.map((w) => L.rows[w.row].y),
-    x.starts,
-    x.t,
-    sec,
-    L.rows[0].y,
-  );
-  const bx = rainTypoGlide(
-    L.words.map((w) => w.x + w.w / 2 + padX),
-    x.starts,
-    x.t,
-    sec,
-    -far / 2,
-  );
-  const tf = (k: Ctx) => {
-    k.translate(cx, cy);
-    k.rotate(ang);
-  };
-  c.save();
-  tf(c);
-  // hairlines along the axis at the band's edges (the path it rides on), then the band
-  c.fillStyle = x.shape;
-  c.fillRect(-far, by - bandH / 2, bx + far, bandH);
-  c.restore();
-  const draw = (color: string) => {
-    for (let i = 0; i <= x.act.i && i < L.words.length; i++) {
-      const w = L.words[i];
-      typoWord(tc, texts[i], f, L.px, color, w.x, L.rows[w.row].y);
-    }
-  };
-  tc.save();
-  tf(tc);
-  draw(x.ink);
-  tc.beginPath();
-  tc.rect(-far, by - bandH / 2, bx + far, bandH);
-  tc.clip();
-  draw(x.onShape);
-  tc.restore();
-  void t;
-  // the frame box of the shown words
-  const b = emptyBox();
-  const ca = Math.cos(ang);
-  const sa = Math.sin(ang);
-  for (let i = 0; i <= x.act.i && i < L.words.length; i++) {
-    const w = L.words[i];
-    const y = L.rows[w.row].y;
-    for (const [lx, ly] of [
-      [w.x - w.w / 2, y - L.cap / 2],
-      [w.x + w.w / 2, y - L.cap / 2],
-      [w.x - w.w / 2, y + L.cap / 2],
-      [w.x + w.w / 2, y + L.cap / 2],
-    ]) {
-      const X = cx + lx * ca - ly * sa;
-      const Y = cy + lx * sa + ly * ca;
-      grow(b, X, Y, X, Y);
-    }
+/** Stacked fade-in: serif rows of 1-3 words in their final place, each word fading in as it is sung. */
+function bxFade(x: BCtx): BOut {
+  const f = x.fx.serif;
+  const words = x.texts.map((w) => w.toLowerCase());
+  // rows as wide as the longest word (reference: "scared / i'll die of / uncertainty", "you / love / me / again")
+  const cap0 = bSmallCap(x, 1.9);
+  const px0 = cap0 / Math.max(0.1, bCapEm(f));
+  const longest = Math.max(...words.map((w) => bAdv1(w, f))) * px0;
+  const L = bLine(x, words, f, cap0, Math.min(0.86 * x.W, Math.max(longest * 1.04, 0.3 * x.S)), 'fade', 1.32);
+  const acc = x.s.bxAccentOn ? basicAccentIndex(words) : -1;
+  const a0 = x.tc.globalAlpha;
+  const box = bEmpty();
+  for (let i = 0; i <= x.act.i && i < words.length; i++) {
+    const a = basicFadeIn(x.t - x.starts[i], x.s.bxFadeSec);
+    if (a <= 0) continue;
+    const p = L.words[i];
+    const sp = bSprite(words[i], f, L.px, i === acc ? x.s.bxAccent : x.ink);
+    if (!sp) continue;
+    x.tc.globalAlpha = a0 * a;
+    drawCentered(x.tc, sp, p.x, p.y, L.px);
+    bGrow(box, p.x - p.w / 2, p.y - L.cap / 2, p.x + p.w / 2, p.y + L.cap / 2);
   }
-  const inkAt = (px: number, py: number) => {
-    const dx = px - cx;
-    const dy = py - cy;
-    const lx = dx * ca + dy * sa;
-    const ly = -dx * sa + dy * ca;
-    return lx <= bx && Math.abs(ly - by) <= bandH / 2 ? x.onShape : x.ink;
-  };
-  return { box: b, cap: L.cap, ink: x.ink, under: x.bg, inkAt };
+  x.tc.globalAlpha = a0;
+  return bOut(x, box, L.cap);
 }
 
-/** Box tunnel: the sung word in a solid box gliding along the line, outlined boxes zooming out of it. */
-function typoTunnel(x: TypoCtx): Omit<TypoOut, 'alpha'> {
-  const { c, tc, W, H, t, f, texts } = x;
-  // wider word gaps than a sentence: the box (padX each side) never covers a neighbour
-  const L = cached(x.key, () => rainTypoWrap(x.m.adv1, x.m.space * 1.9, x.m.capEm, W, H, x.sz * 1.35, x.cy, 0.8, 99, 1.9));
-  const padX = L.cap * 0.3;
-  const padY = L.cap * 0.48;
-  const sec = x.sec * 1.2;
-  const bcx = rainTypoGlide(
-    L.words.map((w) => w.x),
-    x.starts,
-    t,
-    sec,
-    L.words[0].x,
-  );
-  const bcy = rainTypoGlide(
-    L.words.map((w) => w.y),
-    x.starts,
-    t,
-    sec,
-    L.words[0].y,
-  );
-  const bw = rainTypoGlide(
-    L.words.map((w) => w.w + 2 * padX),
-    x.starts,
-    t,
-    sec,
-    L.words[0].w + 2 * padX,
-  );
-  // the box opens on the first word (from 40 % of its size)
-  const k0 = 0.4 + 0.6 * rainTypoEase(t - x.starts[0], sec);
-  const hw = (bw / 2) * k0;
-  const hh = (L.cap / 2 + padY) * k0;
-  const box = { x0: bcx - hw, y0: bcy - hh, x1: bcx + hw, y1: bcy + hh };
-  // rings of every word still on their way out: each leaves its word's box and opens out to just past
-  // the frame edges, so the outlines read as rectangles nested towards the frame (a tunnel)
-  c.strokeStyle = x.ink;
-  c.lineWidth = x.lw;
-  const a0 = c.globalAlpha;
-  const m = x.lw * 2;
-  for (let j = 0; j <= x.act.i; j++) {
-    const rs = rainTypoRings(t - x.starts[j], x.sec, 1);
-    if (!rs.length) continue;
-    const w = L.words[j];
-    const r0 = { x0: w.x - w.w / 2 - padX, y0: w.y - L.cap / 2 - padY, x1: w.x + w.w / 2 + padX, y1: w.y + L.cap / 2 + padY };
-    for (const r of rs) {
-      const u = r.grow;
-      c.globalAlpha = a0 * r.alpha;
-      const rx0 = r0.x0 + (-m - r0.x0) * u;
-      const ry0 = r0.y0 + (-m - r0.y0) * u;
-      const rx1 = r0.x1 + (W + m - r0.x1) * u;
-      const ry1 = r0.y1 + (H + m - r0.y1) * u;
-      c.strokeRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
+/** A tall condensed capital word fitted to the frame (cached per word). */
+function bTall(x: BCtx, word: string): { px: number; sx: number; cap: number; w: number } {
+  const f = x.fx.tall;
+  return bCached(`${x.key}|tall|${word}`, () => {
+    const a = bAdv1(word, f);
+    const fit = basicTallFit(a, bCapEm(f), (x.s.bxTall / 100) * x.S, 0.9 * x.W, 0.82 * f.squeeze);
+    const sx = Math.min(fit.sx, f.squeeze);
+    return { ...fit, sx, w: a * fit.px * sx };
+  });
+}
+
+/** Script over caps: the giant muted caps word and the same word in script across it, tilted. */
+function bxScript(x: BCtx): BOut {
+  const i = x.act.i;
+  const word = x.texts[i].toUpperCase();
+  const T = bTall(x, word);
+  const sp = bSprite(word, x.fx.tall, T.px, x.muted);
+  const cx = x.W / 2;
+  if (sp) drawCentered(x.c, sp, cx, x.cy, T.px, T.sx);
+  const sf = x.fx.script;
+  const lower = x.texts[i].toLowerCase();
+  const sadv = Math.max(0.05, bAdv1(lower, sf));
+  const spx = Math.min((T.w * 0.86) / sadv, T.px * 0.72, (0.92 * x.W) / sadv);
+  const ss = bSprite(lower, sf, spx, x.ink);
+  if (ss) {
+    x.tc.save();
+    // the script's lowercase sits low in its cap box: lifted onto the middle of the caps
+    x.tc.translate(cx, x.cy - spx * 0.12);
+    x.tc.rotate((x.s.bxTilt * Math.PI) / 180);
+    drawCentered(x.tc, ss, 0, 0, spx);
+    x.tc.restore();
+  }
+  const box = bEmpty();
+  bGrow(box, cx - T.w / 2, x.cy - T.cap / 2, cx + T.w / 2, x.cy + T.cap / 2);
+  return bOut(x, box, T.cap);
+}
+
+/**
+ * Outline words: one tall word at a time, outline / solid alternately; a word in outline fills the syllable
+ * being sung (reference IMMATURITY: I / MMA / TU / RI / TY).
+ */
+function bxOutline(x: BCtx): BOut {
+  const i = x.act.i;
+  const word = x.texts[i].toUpperCase();
+  const T = bTall(x, word);
+  const f = x.fx.tall;
+  const cx = x.W / 2;
+  const box = bEmpty();
+  bGrow(box, cx - T.w / 2, x.cy - T.cap / 2, cx + T.w / 2, x.cy + T.cap / 2);
+  const solid = bSprite(word, f, T.px, x.ink);
+  const w = x.seg.words[i];
+  const parts = bCached(`${x.key}|parts|${i}`, () => {
+    const p = rainWordParts(w);
+    const up = p.parts.map((q) => clean(q, x.style).toUpperCase());
+    return { starts: p.partStarts, prefix: up.map((q) => bAdv1(q, f)) };
+  });
+  if (basicOutlineSolid(i, parts.prefix.length)) {
+    if (solid) drawCentered(x.tc, solid, cx, x.cy, T.px, T.sx);
+    return bOut(x, box, T.cap);
+  }
+  const lw = Math.max(1, (x.s.bxStroke / 1000) * x.S);
+  // the stroke em is quantised so a word keeps one sprite
+  const em = Math.round((lw / T.px) * 2000) / 2000;
+  const ol = bSprite(word, f, T.px, x.ink, { stroke: Math.max(0.0005, em) });
+  if (ol) drawCentered(x.tc, ol, cx, x.cy, T.px, T.sx);
+  if (parts.prefix.length > 1 && solid) {
+    const k = basicPartAt(parts.starts, x.t);
+    const sp = basicSyllableSpan(parts.prefix, k);
+    const left = cx - T.w / 2;
+    const pad = T.cap;
+    const x0 = sp.a <= 0 ? left - pad : left + sp.a * T.w;
+    const x1 = sp.b >= 1 ? left + T.w + pad : left + sp.b * T.w;
+    if (x1 > x0) {
+      x.tc.save();
+      x.tc.beginPath();
+      x.tc.rect(x0, 0, x1 - x0, x.H);
+      x.tc.clip();
+      drawCentered(x.tc, solid, cx, x.cy, T.px, T.sx);
+      x.tc.restore();
     }
   }
-  c.globalAlpha = a0;
-  c.fillStyle = x.shape;
-  c.fillRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
-  const draw = (color: string) => {
-    for (let i = 0; i <= x.act.i && i < L.words.length; i++) typoWord(tc, texts[i], f, L.px, color, L.words[i].x, L.words[i].y);
-  };
-  draw(x.ink);
-  tc.save();
-  tc.beginPath();
-  tc.rect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
-  tc.clip();
-  draw(x.onShape);
-  tc.restore();
-  const b = emptyBox();
-  for (let i = 0; i <= x.act.i && i < L.words.length; i++) grow(b, L.words[i].x - L.words[i].w / 2, L.words[i].y - L.cap / 2, L.words[i].x + L.words[i].w / 2, L.words[i].y + L.cap / 2);
-  grow(b, box.x0, box.y0, box.x1, box.y1);
-  return { box: b, cap: L.cap, ink: x.ink, under: x.bg, inkAt: (px, py) => (inBox(px, py, box) ? x.onShape : x.ink) };
+  return bOut(x, box, T.cap);
+}
+
+/** Backdrop word: the small line builds; its last word comes in giant behind it, syllable by syllable. */
+function bxBackdrop(x: BCtx): BOut {
+  const last = x.texts.length - 1;
+  const { n, part } = rainShownAt(x.seg, x.t);
+  const box = bEmpty();
+  let cap = 0;
+  if (n - 1 === last) {
+    const full = x.texts[last].toUpperCase();
+    const T = bTall(x, full);
+    const shown = (part && part !== x.seg.words[last].text ? clean(part, x.style) : x.texts[last]).toUpperCase();
+    const sp = bSprite(shown, x.fx.tall, T.px, x.muted);
+    if (sp) drawCentered(x.c, sp, x.W / 2, x.cy, T.px, T.sx);
+    const w = bAdv1(shown, x.fx.tall) * T.px * T.sx;
+    bGrow(box, x.W / 2 - w / 2, x.cy - T.cap / 2, x.W / 2 + w / 2, x.cy + T.cap / 2);
+    cap = T.cap;
+  }
+  const words = bShownTexts(x, last);
+  if (words.length) {
+    const L = bLine(x, words, x.fx.sans, bSmallCap(x), 0.86 * x.W, 'bd', 1.45, x.texts.slice(0, last));
+    bDrawWords(x.tc, L, words, x.fx.sans, x.ink, box);
+    cap = Math.max(cap, L.cap);
+  }
+  return bOut(x, box, cap);
+}
+
+/** One word: bold italic capitals, centred, one word at a time. */
+function bxOneWord(x: BCtx): BOut {
+  const word = x.texts[x.act.i].toUpperCase();
+  const L = bLine(x, [word], x.fx.italic, bSmallCap(x, 2), 0.86 * x.W, 'one');
+  const box = bEmpty();
+  bDrawWords(x.tc, L, [word], x.fx.italic, x.ink, box);
+  return bOut(x, box, L.cap);
+}
+
+/** Word walk: one word at a time, stepping from the left margin to the right one over the line. */
+function bxWalk(x: BCtx): BOut {
+  const f = x.fx.sans;
+  const { n, part } = rainShownAt(x.seg, x.t);
+  const i = n - 1;
+  const text = part && part !== x.seg.words[i].text ? clean(part, x.style) : x.texts[i];
+  const margin = 0.07 * x.W;
+  const capEm = bCapEm(f);
+  let px = bSmallCap(x, 1.15) / Math.max(0.1, capEm);
+  const a = bAdv1(text, f);
+  if (a * px > x.W - 2 * margin) px = (x.W - 2 * margin) / a;
+  const w = a * px;
+  const cx = basicWalkX(i, x.texts.length, w, x.W, margin);
+  const sp = bSprite(text, f, px, x.ink);
+  if (sp) drawCentered(x.tc, sp, cx, x.cy, px);
+  const box = bEmpty();
+  bGrow(box, cx - w / 2, x.cy - (px * capEm) / 2, cx + w / 2, x.cy + (px * capEm) / 2);
+  return bOut(x, box, px * capEm);
+}
+
+/** Band: a solid band eases open across the middle; the line builds above it, the whole line sits under it. */
+function bxBand(x: BCtx): BOut {
+  const { band } = rainBandColors(x.col, x.light);
+  const full = (x.s.bxBand / 100) * x.H;
+  const h = basicBandHeight(x.t - x.seg.start, 0.35, x.H, x.s.bxBand / 100);
+  x.c.fillStyle = band;
+  x.c.fillRect(0, x.cy - h / 2, x.W, h);
+  const f = x.fx.italic;
+  const cap0 = bSmallCap(x, 1.1);
+  // one row each (shrunk to fit): above the band the line so far, under it the whole line
+  const whole = bLine(x, [x.texts.join(' ')], f, cap0, 0.86 * x.W, 'band-all');
+  const gap = whole.cap * 0.75;
+  const yTop = x.cy - full / 2 - gap - whole.cap / 2;
+  const yBot = x.cy + full / 2 + gap + whole.cap / 2;
+  const box = bEmpty();
+  const sofar = bShownTexts(x).join(' ');
+  const spT = bSprite(sofar, f, whole.px, x.ink);
+  if (spT) {
+    drawCentered(x.tc, spT, x.W / 2, yTop, whole.px);
+    const w = bAdv1(sofar, f) * whole.px;
+    bGrow(box, x.W / 2 - w / 2, yTop - whole.cap / 2, x.W / 2 + w / 2, yTop + whole.cap / 2);
+  }
+  const all = x.texts.join(' ');
+  const spB = bSprite(all, f, whole.px, x.ink);
+  if (spB) {
+    drawCentered(x.tc, spB, x.W / 2, yBot, whole.px);
+    const w = whole.words[0].w;
+    bGrow(box, x.W / 2 - w / 2, yBot - whole.cap / 2, x.W / 2 + w / 2, yBot + whole.cap / 2);
+  }
+  const cyB = x.cy;
+  return bOut(x, box, whole.cap, (_px, py) => (Math.abs(py - cyB) < h / 2 ? x.bg : x.ink));
 }

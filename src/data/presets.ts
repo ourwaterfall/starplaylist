@@ -832,7 +832,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       activeColor: '#BDBDBD',
       accentColor: '#BDBDBD',
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      rainLyricsV1: { v: 4 },
+      rainLyricsV1: { v: 5 },
     },
   },
   {

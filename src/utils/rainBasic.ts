@@ -1,0 +1,279 @@
+/**
+ * rain lyrics v1: the basic typography effects (pure, DOM-free, unit-tested), matched to the user's seven
+ * reference clips (spec and frames: work/rain-refs/). Each one is a line effect like random words / big
+ * words / circle / bars, picked per line by the planner (or forced with "Effect for every line") and drawn
+ * by rainLyricsV1Renderer.ts with cached text sprites.
+ *
+ *  - build      Word build: a small bold sans line builds word by word (syllable steps), hard cuts, re-centred,
+ *               the background swapping on every step.
+ *  - highlight  Word highlight: the whole line shown dim; the sung word turns full colour and bold, the
+ *               previous one goes back to dim (short cross-fade). One background.
+ *  - fade       Stacked fade-in: bold serif rows of 1-3 words in their final place, each word fading in as it
+ *               is sung (optional accent colour on the longest word). One background.
+ *  - script     Script over caps: one giant condensed capital word at a time in a muted tone, the same word in
+ *               script across it, tilted; swapping per word.
+ *  - outline    Outline words: one tall condensed word at a time, alternating outline / solid; a long word in
+ *               outline fills its sung syllable solid; swapping per word.
+ *  - backdrop   Backdrop word: the line builds small; its last word appears giant behind it in the muted tone,
+ *               syllable by syllable.
+ *  - oneword    One word: one bold italic capital word at a time, centred, swapping per word.
+ *  - walk       Word walk: one small word at a time, stepping from the left edge to the right edge over the line.
+ *  - band       Band: a solid band eases open across the middle; the line builds small italic just above it,
+ *               the whole line sits under it. One background.
+ *
+ * Every value is a function of time (preview = export). Hard cuts land on the word (and the background swap),
+ * the few motions (fade-in, highlight cross-fade, band opening) are smoothsteps that end exactly at rest.
+ * No blur, no shadows, no trails.
+ */
+
+export type RainBasicEffect = 'build' | 'highlight' | 'fade' | 'script' | 'outline' | 'backdrop' | 'oneword' | 'walk' | 'band';
+export const RAIN_BASIC_EFFECTS: readonly RainBasicEffect[] = ['build', 'highlight', 'fade', 'script', 'outline', 'backdrop', 'oneword', 'walk', 'band'];
+export const RAIN_BASIC_LABELS: Record<RainBasicEffect, string> = {
+  build: 'Word build',
+  highlight: 'Word highlight',
+  fade: 'Stacked fade-in',
+  script: 'Script over caps',
+  outline: 'Outline words',
+  backdrop: 'Backdrop word',
+  oneword: 'One word',
+  walk: 'Word walk',
+  band: 'Band',
+};
+export const RAIN_BASIC_HINTS: Record<RainBasicEffect, string> = {
+  build: 'The line types out word by word in small bold letters, the colours swapping on every word.',
+  highlight: 'The whole line shows dim; the word being sung lights up in bold, then dims again.',
+  fade: 'Serif words stacked in short rows, each fading in softly as it is sung.',
+  script: 'One giant capital word at a time in a soft tone, the same word in handwriting across it.',
+  outline: 'One tall word at a time, outline then solid; long outline words fill syllable by syllable.',
+  backdrop: 'The line builds small; its last word appears giant behind it, syllable by syllable.',
+  oneword: 'One bold italic capital word at a time in the middle, the colours swapping on every word.',
+  walk: 'One word at a time, stepping from the left edge to the right edge over the line.',
+  band: 'A solid band opens across the middle; the line builds above it and sits whole under it.',
+};
+export const isRainBasic = (e: string): e is RainBasicEffect => (RAIN_BASIC_EFFECTS as readonly string[]).includes(e);
+
+/**
+ * How the background swaps during the line (with "Swap colours on every word" on): on every syllable step
+ * (the planner keeps the words' syllable parts), on every word (whole words), or not at all.
+ */
+export type RainBasicSwap = 'steps' | 'words' | 'none';
+export const RAIN_BASIC_SWAP: Record<RainBasicEffect, RainBasicSwap> = {
+  build: 'steps',
+  highlight: 'none',
+  fade: 'none',
+  script: 'words',
+  outline: 'words',
+  backdrop: 'steps',
+  oneword: 'words',
+  walk: 'steps',
+  band: 'none',
+};
+
+const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
+/** Smoothstep 0..1. */
+export const basicSmooth = (x: number) => {
+  const u = clamp01(x);
+  return u * u * (3 - 2 * u);
+};
+
+// ---- timing ------------------------------------------------------------------------------------------------
+
+/** The word being sung at t (the last that started) and how long ago it started; -1 before the first. */
+export function basicActive(starts: readonly number[], t: number): { i: number; dt: number } {
+  let i = -1;
+  for (let k = 0; k < starts.length; k++) if (starts[k] <= t + 1e-9) i = k;
+  return { i, dt: i >= 0 ? t - starts[i] : 0 };
+}
+
+/** Opacity of the line at t: solid into the next line (a cut), a short fade when a gap follows. */
+export function basicExit(t: number, until: number, joined: boolean, fadeSec = 0.22): number {
+  if (joined) return t < until ? 1 : 0;
+  if (t >= until) return 0;
+  return 1 - basicSmooth((t - (until - fadeSec)) / fadeSec);
+}
+
+/** A word fading in: 0 before it starts, a smoothstep over `sec`, exactly 1 from then on. */
+export function basicFadeIn(dt: number, sec: number): number {
+  if (!(dt > 0)) return 0;
+  if (sec <= 0 || dt >= sec) return 1;
+  return basicSmooth(dt / sec);
+}
+
+/** Highlight strength of word k (0 = dim, 1 = lit) at t: the sung word fades up, the one before fades down. */
+export function basicHighlight(k: number, starts: readonly number[], t: number, sec: number): number {
+  const a = basicActive(starts, t);
+  if (a.i < 0) return 0;
+  const u = sec <= 0 ? 1 : basicSmooth(a.dt / sec);
+  if (k === a.i) return a.i === 0 ? 1 : u;
+  if (k === a.i - 1) return 1 - u;
+  return 0;
+}
+
+/** Band height (px) at dt after the line's first word: eases open from 0 over `sec`, then holds. */
+export function basicBandHeight(dt: number, sec: number, H: number, frac: number): number {
+  const full = Math.max(0, frac) * H;
+  if (!(dt > 0)) return 0;
+  if (sec <= 0 || dt >= sec) return full;
+  return full * basicSmooth(dt / sec);
+}
+
+/** The syllable step of a word shown at t (index into partStarts, -1 before the word). */
+export function basicPartAt(partStarts: readonly number[], t: number): number {
+  let k = -1;
+  for (let j = 0; j < partStarts.length; j++) if (partStarts[j] <= t + 1e-9) k = j;
+  return k;
+}
+
+// ---- layout ------------------------------------------------------------------------------------------------
+
+/** Words wrapped into centred rows: font px, cap px, row pitch, each word's centre and width. */
+export interface BasicWrap {
+  px: number;
+  cap: number;
+  pitch: number;
+  rows: number;
+  words: Array<{ x: number; y: number; w: number; row: number }>;
+}
+
+/**
+ * Wraps the words (adv1 = advance at 1 px, space in em) into centred rows at most maxW wide, with a cap of
+ * `cap0` px (shrunk so the longest word fits maxW and the block fits 80 % of the height), the block centred
+ * on cy. Rows break greedily, so the layout of the first words does not depend on the
+ * words after them except through the row count.
+ */
+export function basicWrap(adv1: readonly number[], space: number, capEm: number, W: number, H: number, cap0: number, cy: number, maxW: number, pitchEm = 1.45): BasicWrap {
+  const build = (cap: number): BasicWrap => {
+    const px = cap / Math.max(0.1, capEm);
+    const rowsIdx: number[][] = [];
+    let cur = 0;
+    adv1.forEach((a, i) => {
+      const w = a * px;
+      const last = rowsIdx[rowsIdx.length - 1];
+      if (last && cur + space * px + w <= maxW) {
+        last.push(i);
+        cur += space * px + w;
+      } else {
+        rowsIdx.push([i]);
+        cur = w;
+      }
+    });
+    const pitch = cap * pitchEm;
+    const nr = Math.max(1, rowsIdx.length);
+    const words: BasicWrap['words'] = adv1.map(() => ({ x: 0, y: 0, w: 0, row: 0 }));
+    rowsIdx.forEach((ids, r) => {
+      const tw = ids.reduce((p, i) => p + adv1[i] * px, 0) + (ids.length - 1) * space * px;
+      let x = W / 2 - tw / 2;
+      const y = cy + (r - (nr - 1) / 2) * pitch;
+      for (const i of ids) {
+        const w = adv1[i] * px;
+        words[i] = { x: x + w / 2, y, w, row: r };
+        x += w + space * px;
+      }
+    });
+    return { px, cap, pitch, rows: nr, words };
+  };
+  const maxAdv = Math.max(0.01, ...adv1);
+  let cap = Math.max(1, Math.min(cap0, (maxW * Math.max(0.1, capEm)) / maxAdv));
+  let L = build(cap);
+  for (let pass = 0; pass < 4; pass++) {
+    const h = (L.rows - 1) * L.pitch + L.cap;
+    if (h <= 0.8 * H) break;
+    cap *= ((0.8 * H) / h) * 0.98;
+    L = build(cap);
+  }
+  return L;
+}
+
+/**
+ * Size and row width of a small line, decided on the WHOLE line so the type never changes size while the
+ * line builds: a line a little too wide (up to 1.4x) is shrunk onto one row (reference: one row); a longer
+ * one keeps its size and wraps into balanced rows (no lone last word).
+ */
+export function basicLineFit(fullAdv1: readonly number[], space: number, capEm: number, cap0: number, maxW: number): { cap: number; rowW: number } {
+  const px = cap0 / Math.max(0.1, capEm);
+  const total = (fullAdv1.reduce((a, b) => a + b, 0) + Math.max(0, fullAdv1.length - 1) * space) * px;
+  if (total <= maxW) return { cap: cap0, rowW: maxW };
+  if (total <= 1.4 * maxW) return { cap: (cap0 * maxW) / total, rowW: maxW };
+  const rows = Math.ceil(total / maxW);
+  return { cap: cap0, rowW: Math.min(maxW, (total / rows) * 1.15) };
+}
+
+/**
+ * A small line as it builds: sized on the whole line (basicLineFit, then basicWrap's own shrinking for a
+ * very long word or a very tall block), then the words shown so far laid out at exactly that size, so the
+ * type never changes size while the line builds (only the centring follows the words shown).
+ */
+export function basicLineLayout(fullAdv1: readonly number[], shownAdv1: readonly number[], space: number, capEm: number, W: number, H: number, cap0: number, cy: number, maxW: number, pitchEm = 1.45): BasicWrap {
+  const fit = basicLineFit(fullAdv1, space, capEm, cap0, maxW);
+  const whole = basicWrap(fullAdv1, space, capEm, W, H, fit.cap, cy, fit.rowW, pitchEm);
+  return basicWrap(shownAdv1, space, capEm, W, H, whole.cap, cy, fit.rowW, pitchEm);
+}
+
+/**
+ * A tall word's size: cap `capMax` px unless the word would be wider than maxW, then smaller. A word that
+ * is width-bound may be squeezed (sx down to minSx) to keep more of its height (condensed caps).
+ */
+export function basicTallFit(adv1: number, capEm: number, capMax: number, maxW: number, minSx = 0.82): { px: number; sx: number; cap: number } {
+  const ce = Math.max(0.1, capEm);
+  let px = capMax / ce;
+  let sx = 1;
+  const w = adv1 * px;
+  if (w > maxW) {
+    // squeeze first (down to minSx), then shrink
+    sx = Math.max(minSx, maxW / w);
+    if (w * sx > maxW) px *= maxW / (w * sx);
+  }
+  return { px, sx, cap: px * ce };
+}
+
+/** Word walk: centre x of a word of width w, the i-th of n, stepping from the left margin to the right one. */
+export function basicWalkX(i: number, n: number, w: number, W: number, margin: number): number {
+  const span = Math.max(0, W - 2 * margin - w);
+  const f = n <= 1 ? 0.5 : Math.max(0, Math.min(1, i / (n - 1)));
+  return margin + span * f + w / 2;
+}
+
+/**
+ * Outline words: word i is drawn solid (true) or in outline (false): alternating, the first in outline
+ * (reference FEAR / MIGHT / BE / THE); a word of several syllables is always outline, its sung syllable
+ * filled (reference IMMATURITY).
+ */
+export const basicOutlineSolid = (i: number, syllables = 1) => syllables <= 1 && i % 2 === 1;
+
+/** Stacked fade-in's accent word: the longest word (letters), the first on a tie; -1 for one-letter lines. */
+export function basicAccentIndex(texts: readonly string[]): number {
+  let best = -1;
+  let len = 1;
+  texts.forEach((t, i) => {
+    const n = t.replace(/[^\p{L}\p{N}]/gu, '').length;
+    if (n > len) {
+      len = n;
+      best = i;
+    }
+  });
+  return best;
+}
+
+/**
+ * The x span (fraction 0..1 of the word's advance) of syllable step k of a word, from the advances of its
+ * cumulative parts (prefix advances, the last = the whole word). The first step starts at 0, the last ends at 1.
+ */
+export function basicSyllableSpan(prefixAdv: readonly number[], k: number): { a: number; b: number } {
+  const n = prefixAdv.length;
+  if (n === 0 || k < 0) return { a: 0, b: 0 };
+  const whole = Math.max(1e-6, prefixAdv[n - 1]);
+  const kk = Math.min(k, n - 1);
+  const a = kk === 0 ? 0 : clamp01(prefixAdv[kk - 1] / whole);
+  const b = kk === n - 1 ? 1 : clamp01(prefixAdv[kk] / whole);
+  return { a, b: Math.max(a, b) };
+}
+
+/** Mix two #rrggbb colours (t = share of b). */
+export function basicMix(a: string, b: string, t: number): string {
+  const p = (h: string) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  const x = p(a);
+  const y = p(b);
+  const k = clamp01(t);
+  const c = x.map((v, i) => Math.round(v + (y[i] - v) * k));
+  return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
