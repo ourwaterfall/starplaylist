@@ -17,7 +17,6 @@ import {
   Scissors,
   Shuffle,
   Sparkles,
-  ShieldCheck,
   Crown,
   Trash2,
   Upload,
@@ -342,15 +341,7 @@ interface LyricsInspectorProps {
   onLyricsReview?: () => void;
   /** Manual lyrics: paste the full lyrics; the agent times every word to the vocals and verifies them. */
   onManualLyrics?: () => void;
-  /** Free Review & Fix: the same review on this device, no key, no cost (freeReviewAgent.ts). */
-  onFreeReview?: () => void;
-  /** Free review: re-listen with the on-device Whisper model. */
-  freeReviewListen?: boolean;
-  onFreeReviewListenChange?: (on: boolean) => void;
   reviewBusy?: boolean;
-  /** Run the review automatically after every lyrics generation. */
-  autoReview?: boolean;
-  onAutoReviewChange?: (on: boolean) => void;
   missingBusy?: boolean;
   missingStage?: string;
   missingProgress?: number;
@@ -436,12 +427,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onAddMissingWords,
   onLyricsReview,
   onManualLyrics,
-  onFreeReview,
-  freeReviewListen,
-  onFreeReviewListenChange,
   reviewBusy,
-  autoReview,
-  onAutoReviewChange,
   missingBusy = false,
   missingStage = '',
   missingProgress = 0,
@@ -1203,34 +1189,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   onProviderPrefsChange={onSongProviderPrefsChange}
                   keyStatus={apiKeyStatus}
                 />
-                {onFreeReview && (
-                  <div className="mt-2">
-                    <button
-                      type="button"
-                      data-testid="free-review-fix"
-                      disabled={reviewBusy || missingBusy || improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
-                      onClick={() => onFreeReview()}
-                      title="Free, on this device, no API key: plays through the whole timeline and fixes flashing words, cut-off lines, words that show too early or late, overlaps and delays; compares every word with the official lyrics (LRCLIB) to add missing words and fix wrong ones; re-listens to doubtful parts with the on-device Whisper model; then shows a quality score and marks the video Ready. Every change is listed and can be undone."
-                      className="ui-btn ui-btn-primary w-full !rounded-xl !text-[13px]"
-                    >
-                      <ShieldCheck className={`w-4 h-4 ${reviewBusy ? 'animate-pulse' : ''}`} />
-                      {reviewBusy ? 'Reviewing…' : 'Free Review & Fix'}
-                      <span className="ml-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,#4ade80_22%,transparent)] text-[#4ade80]">FREE · ON-DEVICE</span>
-                    </button>
-                    {onAutoReviewChange ? (
-                      <label className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--text-muted)] cursor-pointer select-none">
-                        <input type="checkbox" data-testid="auto-review" checked={Boolean(autoReview)} onChange={(e) => onAutoReviewChange(e.target.checked)} />
-                        Free review &amp; fix automatically after every lyrics generation
-                      </label>
-                    ) : null}
-                    {onFreeReviewListenChange ? (
-                      <label className="mt-1 flex items-center gap-2 text-[11px] text-[var(--text-muted)] cursor-pointer select-none">
-                        <input type="checkbox" data-testid="free-review-listen" checked={Boolean(freeReviewListen)} onChange={(e) => onFreeReviewListenChange(e.target.checked)} />
-                        Re-listen to doubtful parts with on-device Whisper (downloads once)
-                      </label>
-                    ) : null}
-                  </div>
-                )}
                 {onLyricsReview && (
                   <div className="mt-2">
                     <button
@@ -1239,17 +1197,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       disabled={reviewBusy || missingBusy || improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia || project.lyrics.length === 0}
                       onClick={() => onLyricsReview()}
                       title="The AI reviews the whole edit: compares every word with the official lyrics, finds missing words, collapsed repeats and singing with no words, re-listens to just those parts, adds and fixes words, re-times them and verifies the lyrics are complete. You watch every fix as it happens. One undo step, plus Undo all / per fix."
-                      className={`ui-btn ${onFreeReview ? 'ui-btn-secondary' : 'ui-btn-primary'} w-full !rounded-xl !text-[13px]`}
+                      className="ui-btn ui-btn-primary w-full !rounded-xl !text-[13px]"
                     >
                       <Sparkles className={`w-4 h-4 ${reviewBusy ? 'animate-pulse' : ''}`} />
-                      {reviewBusy ? 'Reviewing & fixing…' : onFreeReview ? 'Gemini Review & Fix' : 'AI Review & Fix'}
+                      {reviewBusy ? 'Reviewing & fixing…' : 'AI Review & Fix'}
                     </button>
-                    {onAutoReviewChange && !onFreeReview ? (
-                      <label className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--text-muted)] cursor-pointer select-none">
-                        <input type="checkbox" data-testid="auto-review" checked={Boolean(autoReview)} onChange={(e) => onAutoReviewChange(e.target.checked)} />
-                        Review &amp; fix automatically after every lyrics generation
-                      </label>
-                    ) : null}
                   </div>
                 )}
                 {onAddMissingWords && (

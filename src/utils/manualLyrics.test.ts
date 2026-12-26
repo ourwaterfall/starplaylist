@@ -2,21 +2,17 @@
  * Manual lyrics (paste the full lyrics -> the agent times every word to the vocals, verifies them
  * against the singing, completes them and reports a quality score): the parser, the seed timing,
  * the "exact pasted words" enforcement, and the full client orchestration on mocks (AI word timing,
- * on-device precision, the Lyrics Review agent over SSE, the on-device free-review fallback).
+ * on-device precision, the Lyrics Review agent over SSE, and the AI-review-unavailable path).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { adoptPastedLines, applyPastedWords, manualSeedLines, parseManualLyrics } from './manualLyrics';
 import { runManualLyricsSync, type ManualLyricsRun } from './manualLyricsClient';
-import { runFreeReviewClient } from './freeReviewClient';
 import { runLyricsReview, type ReviewEvent, type ReviewReport } from '../server/lyricsReview';
 import { LyricsReviewError } from './lyricsReviewClient';
 import { initialReviewState, reduceReviewEvent, reviewStepsFor, MANUAL_LYRICS_STEPS } from './lyricsReviewState';
 import { flattenWords, verifyLyrics, type ReviewFix, type ReviewLine } from './lyricsReview';
 import type { LyricsReviewOutcome, LyricsReviewRun } from './lyricsReviewClient';
-import type { FreeReviewClientRun } from './freeReviewClient';
-
-type FreeReviewOutcome = Awaited<ReturnType<typeof runFreeReviewClient>>;
 
 const PASTED = `[Verse 1]
 Hold on to the light (x2)
@@ -310,49 +306,40 @@ test('runManualLyricsSync: no AI word timing (no key) -> timed on this device, s
   assert.equal(out.report.quality?.ready, true);
 });
 
-test('runManualLyricsSync: AI review unavailable -> the on-device free review verifies and its fixes count', async () => {
-  let freeRun: FreeReviewClientRun | null = null;
+test('runManualLyricsSync: AI review unavailable -> says plainly AI verification needs the AI Review available, keeps the on-device timing', async () => {
   const reviewMock = (async (): Promise<LyricsReviewOutcome> => {
     throw new LyricsReviewError('Could not reach the server for the review. Check your connection and try again.', 'network');
   }) as unknown as NonNullable<ManualLyricsRun['review']>;
-  const freeMock = (async (r: FreeReviewClientRun): Promise<FreeReviewOutcome> => {
-    freeRun = r;
-    r.onEvent({ type: 'step', id: 'timing', status: 'active', label: 'Playing through the timeline…' });
-    const fix: ReviewFix = { id: 'fx1', kind: 'retime', lineId: r.lines[0].id, words: [{ text: 'Hold', start: 2.2, end: 2.5, beforeStart: 2.03, beforeEnd: 2.33 }], at: 2.2, source: 'timing', round: 1, label: 'Re-timed "Hold" so it does not flash', issue: 'flash' };
-    const lines = r.lines.map((l, i) => (i === 0 ? { ...l, words: l.words.map((w, k) => (k === 0 ? { ...w, start: 2.2, end: 2.5 } : w)), start: 2.2 } : l));
-    r.onEvent({ type: 'fix', fix });
-    r.onEvent({ type: 'lines', lines, round: 1 });
-    r.onEvent({ type: 'step', id: 'verify', status: 'done', label: 'Ready ✓ video prepared (quality 100/100)' });
-    const report = makeReport(lines, r.durationSec, { fixes: [fix], engine: 'free', quality: { score: 100, scoreBefore: 60, ready: true, fixed: 1, timingIssuesLeft: 0 } });
-    r.onEvent({ type: 'report', report });
-    return { lines, fixes: [fix], report };
-  }) as unknown as NonNullable<ManualLyricsRun['freeReview']>;
-  const { run, events } = baseRun({ review: reviewMock, freeReview: freeMock, listen: true });
-
+  const { run, events } = baseRun({ review: reviewMock });
   const out = await runManualLyricsSync(run);
-  assert.ok(freeRun);
-  assert.equal((freeRun as FreeReviewClientRun).officialLyrics, PLAIN.join('\n'));
-  assert.equal((freeRun as FreeReviewClientRun).listen, true);
-  assert.equal(out.verifiedBy, 'free');
-  assert.ok(events.some((e) => e.type === 'log' && /AI verification unavailable/.test(e.text)));
-  assert.equal(out.fixes.length, 1);
-  assert.equal(out.lines[0].words[0].start, 2.2);
+  assert.equal(out.verifiedBy, 'none');
+  assert.ok(events.some((e) => e.type === 'log' && /AI verification unavailable/.test(e.text) && /needs the AI Review available/.test(e.text)));
+  const steps = events.filter((e): e is Extract<ReviewEvent, { type: 'step' }> => e.type === 'step');
+  const compare = steps.filter((s) => s.id === 'compare');
+  assert.ok(compare.some((s) => s.status === 'skipped' && /needs the AI Review available/.test(s.label)));
+  assert.ok(!steps.some((s) => s.id === 'compare' && s.status === 'done'));
+  // the timing done on this device is still delivered (AI word timing + precision re-time)
+  assert.equal(out.lines.length, PLAIN.length);
+  assert.deepEqual(out.lines.map((l) => l.text), PLAIN);
+  assert.deepEqual(out.lines.flatMap((l) => l.words.map((w) => w.text)), WORDS);
+  assert.ok(out.lines.every((l) => l.words.every((w) => w.end > w.start && w.end <= 30.001)));
+  assert.equal(out.fixes.length, 0);
   assert.equal(out.report.engine, 'manual');
-  assert.equal(out.report.fixes.length, 1);
-  assert.equal(out.report.quality?.fixed, 1);
-  assert.equal(out.report.ok, true, out.report.remaining.join('; '));
-  // the sub-review's own report (engine 'free') was not emitted: only the manual report is
+  assert.equal(out.report.rounds, 0);
+  assert.equal(out.report.windowsHeard, 0);
+  assert.equal(out.report.finalCheck.ran, false);
+  assert.ok(out.report.quality && typeof out.report.quality.score === 'number');
+  // only the manual report is emitted
   const reports = events.filter((e): e is Extract<ReviewEvent, { type: 'report' }> => e.type === 'report');
   assert.equal(reports.length, 1);
   assert.equal(reports[0].report.engine, 'manual');
-  // the panel lists the fix and can undo it
+  // the panel reducer reads the same events: manual steps, done, compare skipped
   let st = initialReviewState([], 'manual');
   for (const e of events) st = reduceReviewEvent(st, e);
   assert.equal(st.status, 'done');
-  assert.equal(st.fixes.length, 1);
   assert.equal(st.report?.engine, 'manual');
+  assert.equal(st.steps.compare.status, 'skipped');
 });
-
 test('runManualLyricsSync: an empty paste is refused with a clear message', async () => {
   const { run, events } = baseRun({ text: '  \n\n ' });
   await assert.rejects(runManualLyricsSync(run), (err: unknown) => err instanceof LyricsReviewError && err.code === 'empty' && /no lyric lines/.test(err.message));

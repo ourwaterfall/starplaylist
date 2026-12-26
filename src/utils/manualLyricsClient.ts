@@ -13,7 +13,8 @@
  *   3. review      the existing Lyrics Review agent verifies the whole edit against the vocals
  *                  (official lyrics = what was pasted): missing words in gaps of singing, wrong or
  *                  stray words, re-listens, re-times changed lines, final whole-clip check. With no
- *                  server AI key / offline it falls back to the on-device Free Review agent.
+ *                  server AI key / offline the panel says plainly that AI verification needs the AI
+ *                  Review available; the on-device timing is still kept and reported.
  *   4. verify      completeness against the pasted words, timing health and a 0-100 quality score.
  *
  * Every step, finding and fix is emitted as a ReviewEvent (the panel shows them live). Everything
@@ -24,10 +25,8 @@ import { providerAuthHeaders } from './providerClient';
 import { runPrecisionOnBuffer } from './precisionSync';
 import { analyzeVocalOnsets, mixToMono } from './audioRefine';
 import { runLyricsReviewClient, reviewSampleRate, LyricsReviewError } from './lyricsReviewClient';
-import { runFreeReviewClient } from './freeReviewClient';
-import { isReady, qualityScore } from './freeReviewAgent';
 import { measureTimingHealth } from './lyricTimingDoctor';
-import { cloneLines, referenceTokens, sanitizeTiming, verifyLyrics, type ReviewFix, type ReviewLine, type VerifyReport } from './lyricsReview';
+import { cloneLines, isReady, qualityScore, referenceTokens, sanitizeTiming, verifyLyrics, type ReviewFix, type ReviewLine, type VerifyReport } from './lyricsReview';
 import { readsAsOfficial } from './lyricQuality';
 import { adoptPastedLines, applyPastedWords, MANUAL_AI_MAX_LINES, manualSeedLines, parseManualLyrics, type ManualLyricLine, type ParsedManualLyrics } from './manualLyrics';
 import type { ReviewEvent, ReviewReport, ReviewQuality } from '../server/lyricsReview';
@@ -57,8 +56,6 @@ export interface ManualLyricsRun {
   lrclibId?: number;
   /** The project's lyrics before this run (the quality "before" score). */
   beforeLines?: ReviewLine[];
-  /** Allow the on-device Whisper re-listen when the AI review is unavailable. */
-  listen?: boolean;
   signal?: AbortSignal;
   onEvent: (e: ReviewEvent) => void;
   /** test seams */
@@ -66,7 +63,6 @@ export interface ManualLyricsRun {
   encode?: (buf: AudioBuffer, from: number, to: number, rate: number) => Promise<Blob>;
   precision?: typeof runPrecisionOnBuffer | null;
   review?: typeof runLyricsReviewClient;
-  freeReview?: typeof runFreeReviewClient;
   analyze?: (buf: AudioBuffer) => VocalAnalysisLike | null;
   authHeaders?: () => Promise<Record<string, string>>;
 }
@@ -76,8 +72,8 @@ export interface ManualLyricsOutcome {
   fixes: ReviewFix[];
   report: ReviewReport;
   parsed: ParsedManualLyrics;
-  /** Which verifier completed the review: the server AI review or the on-device free review. */
-  verifiedBy: 'gemini' | 'free';
+  /** Which verifier completed the review: the server AI review, or 'none' when it was unavailable. */
+  verifiedBy: 'gemini' | 'none';
 }
 
 const defaultAnalyze = (buf: AudioBuffer): VocalAnalysisLike | null => {
@@ -225,7 +221,7 @@ export async function runManualLyricsSync(run: ManualLyricsRun): Promise<ManualL
   else step('timing', 'skipped', 'AI word timing unavailable: lines placed on the singing only');
   progress(42);
 
-  /* 3. verify against the vocals: the review agent (AI, else on this device) -------------- */
+  /* 3. verify against the vocals: the AI review agent (else keep the on-device timing) ------- */
   const fixes: ReviewFix[] = [];
   let subReport: ReviewReport | null = null;
   let subError: { message: string; code: string } | null = null;
@@ -247,9 +243,8 @@ export async function runManualLyricsSync(run: ManualLyricsRun): Promise<ManualL
     emit(e);
   };
   const review = run.review ?? runLyricsReviewClient;
-  const freeReview = run.freeReview ?? runFreeReviewClient;
   step('compare', 'active', 'Verifying every word against the vocals…');
-  let verifiedBy: 'gemini' | 'free' = 'gemini';
+  let verifiedBy: 'gemini' | 'none' = 'gemini';
   let outcome: { lines: ReviewLine[]; fixes: ReviewFix[]; report: ReviewReport } | null = null;
   try {
     outcome = await review({
@@ -268,41 +263,31 @@ export async function runManualLyricsSync(run: ManualLyricsRun): Promise<ManualL
       precision: run.precision,
       authHeaders: run.authHeaders,
     });
+    if (!outcome?.report) {
+      const info = subError as { message: string; code: string } | null;
+      throw new LyricsReviewError(info?.message || 'The AI verification stopped before it finished.', info?.code || 'unknown');
+    }
   } catch (err) {
     if (aborted() || (err instanceof Error && err.name === 'AbortError')) throw abortErr();
     const msg = err instanceof Error ? err.message : String(err);
-    log(`AI verification unavailable (${msg}). Verifying on this device instead.`, 'warn');
-    verifiedBy = 'free';
-    step('compare', 'active', 'Verifying every word against the vocals on this device…');
-    outcome = await freeReview({
-      lines: cloneLines(lines),
-      audioBuffer: run.audioBuffer,
-      durationSec: dur,
-      vocalPhrases: run.vocalPhrases,
-      title: run.title,
-      artist: run.artist,
-      lrclibId: run.lrclibId,
-      officialLyrics: parsed.text,
-      listen: Boolean(run.listen),
-      signal: run.signal,
-      onEvent: forward,
-    });
+    verifiedBy = 'none';
+    outcome = null;
+    log(`AI verification unavailable (${msg}). AI verification needs the AI Review available: keeping the timing done on this device without it.`, 'warn');
+    step('compare', 'skipped', 'AI verification needs the AI Review available (timing kept from this device)');
   }
   if (aborted()) throw abortErr();
-  if (!outcome || !outcome.report) {
-    const info = subError as { message: string; code: string } | null;
-    throw new LyricsReviewError(info?.message || 'The verification stopped before it finished. Your lyrics were not changed.', info?.code || 'unknown');
+  if (outcome) {
+    for (const f of outcome.fixes) if (!fixes.some((x) => x.id === f.id)) fixes.push(f);
+    lines = cloneLines(outcome.lines);
+    subReport = outcome.report;
   }
-  for (const f of outcome.fixes) if (!fixes.some((x) => x.id === f.id)) fixes.push(f);
-  lines = cloneLines(outcome.lines);
-  subReport = outcome.report;
   progress(94);
 
   /* 4. final check: completeness against the pasted words, timing health, quality score --- */
   const ref = referenceTokens(parsed.text);
-  const sub = (subReport as ReviewReport | null) ?? outcome.report;
+  const sub = subReport as ReviewReport | null;
   const finalVerifyRaw = verifyLyrics(lines, { ref, vocalPhrases: run.vocalPhrases, durationSec: dur });
-  const completeness = finalVerifyRaw.completeness ?? sub.completeness;
+  const completeness = finalVerifyRaw.completeness ?? sub?.completeness ?? null;
   const verify: VerifyReport = { ...finalVerifyRaw, completeness };
   const health = measureTimingHealth(lines as unknown as LyricLine[], { minWordSec: 0.1 });
   const score = qualityScore(verify, health);
@@ -312,11 +297,12 @@ export async function runManualLyricsSync(run: ManualLyricsRun): Promise<ManualL
   const beforeVerify = verifyLyrics(before, { ref, vocalPhrases: run.vocalPhrases, durationSec: dur });
   const beforeHealth = measureTimingHealth(before as unknown as LyricLine[], { minWordSec: 0.1 });
   const scoreBefore = beforeVerify.totalWords ? qualityScore(beforeVerify, beforeHealth) : 0;
-  const remaining = Array.from(new Set([...verify.problems, ...(sub.remaining || [])])).slice(0, 12);
+  const remaining = Array.from(new Set([...verify.problems, ...(sub?.remaining || [])])).slice(0, 12);
   const quality: ReviewQuality = { score, scoreBefore, ready, fixed: fixes.length, timingIssuesLeft: timingLeft };
   step('verify', ready ? 'done' : 'failed', ready ? `Ready ✓ every word verified (quality ${score}/100)` : `Quality ${score}/100: ${remaining.slice(0, 2).join('; ') || 'needs a look'}`);
   log(ready ? `Ready ✓ video prepared. Quality ${scoreBefore} → ${score}/100, ${fixes.length} ${fixes.length === 1 ? 'fix' : 'fixes'}.` : `Quality ${scoreBefore} → ${score}/100. Still needs attention: ${remaining.slice(0, 3).join('; ') || 'needs a look'}.`, ready ? 'ok' : 'warn');
-  emit({ type: 'verify', report: verify, round: sub.rounds + 2 });
+  const rounds = sub?.rounds ?? 0;
+  emit({ type: 'verify', report: verify, round: rounds + 2 });
   progress(100);
   const report: ReviewReport = {
     ok: ready,
@@ -327,10 +313,10 @@ export async function runManualLyricsSync(run: ManualLyricsRun): Promise<ManualL
     wordsBefore: beforeVerify.totalWords,
     wordsAfter: verify.totalWords,
     fixes,
-    rounds: sub.rounds,
-    windowsHeard: sub.windowsHeard,
+    rounds,
+    windowsHeard: sub?.windowsHeard ?? 0,
     reference: { source: 'your pasted lyrics', usable: true },
-    finalCheck: sub.finalCheck,
+    finalCheck: sub?.finalCheck ?? { ran: false, issues: [], note: 'AI verification needs the AI Review available' },
     verify,
     remaining,
     lines,
