@@ -343,7 +343,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       <PSection group="effects" title="Liquid text v2" order={20.95} testId="op2-liq2" keywords="liquid drip dripping stretch drop hollow">
-        <PToggle label="Liquid text v2" checked={s.liq2On} onChange={(v) => set({ liq2On: v })} hint="One drip at a time: a smooth liquid thread draws down from a letter's bottom stroke, swells into a round drop and lets go; the drop falls away while the letter stays crisp and springs back into shape. The drop is filled with the letter's own pixels (GPU). Without GPU support the text stays clean.">
+        <PToggle label="Liquid text v2" checked={s.liq2On} onChange={(v) => set({ liq2On: v })} hint="One drip at a time: the letter itself flows - its lower part narrows and stretches down ever faster into a long drip, the neck thins to nothing and that piece of the letter falls away, while the letter springs back into shape. Nothing is drawn on top: the text's own pixels are warped (GPU). Without GPU support the text stays clean.">
           <button type="button" className={panelBtn} data-testid="op2-liq2-look" onClick={() => set({ ...OP2_FX_PRESETS.liq2 })}>
             Reference look (dark grey on light grey)
           </button>
