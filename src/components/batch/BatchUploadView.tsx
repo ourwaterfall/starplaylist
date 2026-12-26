@@ -133,18 +133,18 @@ const StyleChip: React.FC<{ id: LyricAnimationStyle; selected: boolean; onClick:
 
 /** Bottom sheet on phones, centred dialog on larger screens. */
 const Sheet: React.FC<{ title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; testId?: string }> = ({ title, onClose, children, footer, testId }) => (
-  <div role="dialog" aria-modal="true" aria-label={title} data-testid={testId} className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center">
+  <div role="dialog" aria-modal="true" aria-label={title} data-testid={testId} className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center pt-2 sm:p-4">
     <div aria-hidden="true" className="absolute inset-0 ui-scrim" />
-    <div className="ui-dialog ui-dialog-sheet relative w-full sm:max-w-xl max-h-[92dvh] flex flex-col max-sm:!rounded-b-none text-[var(--text-primary)] pb-[env(safe-area-inset-bottom)]">
+    <div className="ui-dialog ui-dialog-sheet ui-sheet-fit relative w-full sm:max-w-xl max-sm:!rounded-b-none text-[var(--text-primary)]">
       <div className="ui-grabber sm:hidden" aria-hidden="true" />
-      <div className="px-4 py-3 flex items-center justify-between border-b border-[var(--border-subtle)]">
+      <div className="ui-sheet-head px-4 py-3 flex items-center justify-between border-b border-[var(--border-subtle)]">
         <h2 className="font-display text-[22px] leading-tight">{title}</h2>
         <IconBtn label="Close" onClick={onClose}>
           <X className="w-4 h-4" />
         </IconBtn>
       </div>
-      <div className="flex-1 overflow-y-auto overscroll-contain studio-scroll p-4 space-y-4">{children}</div>
-      {footer && <div className="px-4 py-3 border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">{footer}</div>}
+      <div className="ui-sheet-body studio-scroll p-4 space-y-4">{children}</div>
+      {footer ? <div className="ui-sheet-foot flex items-center justify-end gap-2">{footer}</div> : <div className="shrink-0 pb-[env(safe-area-inset-bottom)]" />}
     </div>
   </div>
 );

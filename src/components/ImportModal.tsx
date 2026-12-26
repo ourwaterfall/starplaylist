@@ -21,6 +21,7 @@ import { SyncEffortPicker } from './SyncEffortPicker';
 import type { ApiKeyProvider, SongProviderPrefs } from '../utils/songProviders';
 import { loadLocalProviderPrefs } from '../utils/providerClient';
 import { SongProviderPicker } from './SongProviderPicker';
+import { useVisualViewportBox } from '../hooks/useVisualViewportBox';
 import {
   INITIAL_WORD_PROGRESS,
   runImportPipeline,
@@ -154,6 +155,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     window.addEventListener(SYNC_SETTINGS_EVENT, onChange);
     return () => window.removeEventListener(SYNC_SETTINGS_EVENT, onChange);
   }, []);
+
+  const viewportBox = useVisualViewportBox(open);
 
   if (!open) return null;
 
@@ -376,11 +379,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="import-modal-title"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pt-2 sm:p-4"
+      style={viewportBox}
     >
       <div aria-hidden="true" className="absolute inset-0 ui-scrim" />
-      <div className="ui-dialog ui-dialog-sheet relative w-full max-w-2xl max-h-[94dvh] sm:max-h-full overflow-y-auto overscroll-contain studio-scroll max-sm:!rounded-b-none text-[var(--text-primary)] pb-[env(safe-area-inset-bottom)]">
-        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4 sticky top-0 z-10 bg-[color-mix(in_srgb,var(--bg-surface)_88%,transparent)] backdrop-blur-xl">
+      <div className="ui-dialog ui-dialog-sheet ui-sheet-fit relative w-full max-w-2xl max-sm:!rounded-b-none text-[var(--text-primary)]" data-testid="import-modal-sheet">
+        <div className="ui-sheet-head px-4 sm:px-6 py-3 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4 bg-[color-mix(in_srgb,var(--bg-surface)_88%,transparent)] backdrop-blur-xl">
           <div>
             <div className="ui-grabber sm:hidden !mt-0 !mb-2" aria-hidden="true" />
             <h2 id="import-modal-title" className="font-display text-[26px] sm:text-[30px] leading-[1.05] tracking-[-0.015em]">
@@ -405,6 +409,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           </button>
         </div>
 
+        <div className="ui-sheet-body studio-scroll" data-testid="import-modal-body">
         {showAgentView ? (
           <div className="p-4 sm:p-6 space-y-5">
             {/* Overall Progress Bar */}
@@ -649,7 +654,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            <div className="ui-sheet-sticky-foot flex items-center justify-end gap-2">
               {pendingResult ? (
                 <>
                   <button
@@ -830,7 +835,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            <div className="ui-sheet-sticky-foot flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={handleClose}
@@ -848,6 +853,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             </div>
           </form>
         )}
+        </div>
       </div>
     </div>
   );

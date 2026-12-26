@@ -1821,3 +1821,67 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
 [data-pick-body] :not([data-pick-show], [data-pick-show] *, :has([data-pick-show])) {
   display: none !important;
 }
+
+/*
+ * A bottom sheet / dialog that always fits the visible viewport (short phone screens, an app
+ * preview inside another page, the on-screen keyboard): header and footer stay put, the body
+ * scrolls. Higher specificity than `.ui-dialog { overflow: hidden }` (flagship.css), which would
+ * otherwise beat Tailwind's layered `overflow-y-auto` and leave a tall sheet unscrollable.
+ * The overlay's height follows window.visualViewport (useVisualViewportBox); 100dvh / 100vh are
+ * the fallbacks.
+ */
+.ui-dialog.ui-sheet-fit {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+  max-height: calc(100vh - 0.5rem);
+  max-height: calc(100dvh - 0.5rem);
+  max-height: min(calc(100dvh - 0.5rem), 100%);
+}
+@media (min-width: 640px) {
+  .ui-dialog.ui-sheet-fit {
+    max-height: calc(100vh - 2rem);
+    max-height: min(calc(100dvh - 2rem), 100%);
+  }
+}
+.ui-sheet-fit > .ui-grabber,
+.ui-sheet-fit > .ui-sheet-head,
+.ui-sheet-fit > .ui-sheet-foot {
+  flex: none;
+}
+.ui-sheet-fit > .ui-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.ui-sheet-foot {
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  padding: 0.625rem 1rem max(0.625rem, env(safe-area-inset-bottom));
+}
+/* Footer row that sits inside a scrolling body and sticks to its bottom edge. */
+.ui-sheet-sticky-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin: 0 -1rem -1rem;
+  padding: 0.625rem 1rem max(0.625rem, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+@media (min-width: 640px) {
+  .ui-sheet-foot {
+    padding-inline: 1.5rem;
+  }
+  .ui-sheet-sticky-foot {
+    margin: 0 -1.5rem -1.5rem;
+    padding-inline: 1.5rem;
+  }
+}
