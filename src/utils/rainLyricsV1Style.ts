@@ -65,7 +65,22 @@ export function rainWordParts(w: RainWord): { parts: string[]; partStarts: numbe
  * the old default moves to the new one, a changed one is scaled by the same factor; flipWords maps to
  * swapMode (on = every word, off = every line).
  */
-export const RAIN_LYRICS_V1_VERSION = 6;
+/**
+ * 7 (2026-12-26, the user: "normal words should be all lowercase (like word type); and some effects do the
+ * exact same thing twice in a row"): the normal (small) lyric words draw lowercase by default (wordCase,
+ * "Normal words: lowercase / as written"); the capital effects (Big words, One word, Script over caps,
+ * Outline words, the Backdrop word) keep their caps. Saves without the key open lowercase (the user asked
+ * for it on their existing projects); a save that picked "as written" keeps it. The planner never picks
+ * the same effect for two lines in a row (unless only one effect is on) and alternates the big-word entry
+ * and the in-effect variations (seg.variant).
+ */
+export const RAIN_LYRICS_V1_VERSION = 7;
+
+/** How the normal (small) lyric words are drawn: lowercase (default, like the reference clips) or as written. */
+export type RainWordCase = 'lower' | 'asis';
+export const RAIN_WORD_CASES: readonly RainWordCase[] = ['lower', 'asis'];
+/** A normal word in the chosen case (the capital effects upper-case on their own). */
+export const rainCase = (text: string, s: Pick<RainLyricsV1Settings, 'wordCase'>): string => (s.wordCase === 'asis' ? text : text.toLocaleLowerCase());
 
 /** Background swap: on every word (reference), once per line, or never (one background throughout). */
 export type RainSwapMode = 'word' | 'line' | 'off';
@@ -421,6 +436,8 @@ export interface RainLyricsV1Settings {
 
   /** Height of the text centre, % (reference 50). */
   textY: number;
+  /** Normal (small) words: lowercase (default) or as written (v7). The capital effects keep their caps. */
+  wordCase: RainWordCase;
 
   pawShow: boolean;
   pawSize: number;
@@ -524,6 +541,7 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   barTilt: 0.5,
   barFadeSec: 0.25,
   textY: 50,
+  wordCase: 'lower',
   pawShow: true,
   pawSize: 100,
   fxTarget: 'text',
@@ -668,6 +686,7 @@ export function rainLyricsV1Settings(style: Pick<LyricStyleConfig, 'rainLyricsV1
   out.swapMode = oneOf(r.swapMode, RAIN_SWAP_MODES, out.flipWords ? 'word' : 'line');
   if (out.flipWords !== (out.swapMode === 'word')) out.swapMode = out.flipWords ? 'word' : 'line';
   out.flipWords = out.swapMode === 'word';
+  out.wordCase = oneOf(r.wordCase, RAIN_WORD_CASES, D.wordCase);
   out.bxSerif = oneOf(r.bxSerif, RAIN_SERIF_FONTS.map((f) => f.id), D.bxSerif);
   out.bxScript = oneOf(r.bxScript, RAIN_SCRIPT_FONTS.map((f) => f.id), D.bxScript);
   out.bxTallFont = face(r.bxTallFont, BIG_IDS, D.bxTallFont);
@@ -760,6 +779,13 @@ export interface RainSeg {
   joined: boolean;
   /** Background light at the line's first word (it then swaps per word when flipWords). */
   light0: boolean;
+  /**
+   * How many lines in a row before this one had the same effect (0 = a different effect, or the first
+   * line). Only above 0 when one effect is on ("Effect for every line", or a one-effect mix): the effect
+   * then alternates its own variation on odd values (slide direction, tilt, outline / solid start), so
+   * two lines in a row never look exactly the same.
+   */
+  variant: number;
 }
 export interface RainPlan {
   segs: RainSeg[];
@@ -814,9 +840,15 @@ function weightOf(s: RainLyricsV1Settings, e: RainEffect): number {
   return e === 'random' ? s.wRandom : e === 'big' ? s.wBig : e === 'circle' ? s.wCircle : s.wBars;
 }
 
+/**
+ * The effect of line part i: weighted by "How often" and the line's shape, seeded by the line index (so
+ * the preview and the export pick the same). Never the effect of the line before (2026-12-26, the user:
+ * "some effects do the exact same thing twice in a row"), unless it is the only effect in the mix.
+ */
 export function rainPickEffect(s: RainLyricsV1Settings, i: number, sh: RainLineShape, prev: RainEffect | null): RainEffect {
   if (s.only !== 'auto') return s.only;
-  const ws = RAIN_EFFECTS.map((e) => Math.max(0, weightOf(s, e) * rainShapeFit(e, sh) * (e === prev ? 0.3 : 1)));
+  const others = RAIN_EFFECTS.some((e) => e !== prev && weightOf(s, e) > 0);
+  const ws = RAIN_EFFECTS.map((e) => (e === prev && others ? 0 : Math.max(0, weightOf(s, e) * rainShapeFit(e, sh))));
   const total = ws.reduce((a, b) => a + b, 0);
   if (total <= 0) return 'big';
   let r = hash3(s.seed, i, 91) * total;
@@ -891,7 +923,21 @@ export function planRain(lines: LyricLine[], s: RainLyricsV1Settings, force?: Re
     // the circle; otherwise a pop (or whichever entry is switched on)
     const want: RainEntry = prevEffect === 'circle' ? 'scaleDown' : prevEffect === 'bars' ? 'stretch' : 'pop';
     const on = (e: RainEntry) => (e === 'pop' ? s.popOn : e === 'stretch' ? s.stretchOn : e === 'scaleDown' ? s.scaleDownOn : true);
-    const entry: RainEntry = on(want) ? want : (['pop', 'stretch', 'scaleDown'] as const).find((e) => on(e)) ?? 'none';
+    // never the entry the last big-word line had (two big lines never come in the same way in a row),
+    // unless it is the only one switched on
+    const lastBig = [...segs].reverse().find((g) => g.effect === 'big');
+    const ENTRIES = ['pop', 'stretch', 'scaleDown'] as const;
+    const onList = ENTRIES.filter((e) => on(e));
+    let entry: RainEntry = on(want) ? want : onList[0] ?? 'none';
+    // big lines back to back (big words only): the entries take turns, pop -> stretch -> scale down
+    if (effect === 'big' && prevEffect === 'big' && lastBig && onList.length > 1) {
+      const k = onList.indexOf(lastBig.entry as (typeof ENTRIES)[number]);
+      entry = onList[(k + 1) % onList.length];
+    } else if (effect === 'big' && lastBig && lastBig.entry === entry && onList.length > 1) {
+      const k = onList.indexOf(entry as (typeof ENTRIES)[number]);
+      entry = onList[(k + 1) % onList.length];
+    }
+    const variant = before && before.effect === effect ? before.variant + 1 : 0;
     segs.push({
       index: i,
       effect,
@@ -903,6 +949,7 @@ export function planRain(lines: LyricLine[], s: RainLyricsV1Settings, force?: Re
       entry,
       joined: false,
       light0: light,
+      variant,
     });
     // the line ends on this colour (it swaps on every word after the first)
     if (s.flipWords && s.swapMode !== 'off' && !rainNoSwap(effect)) {
@@ -1204,8 +1251,11 @@ export function rainLayoutCluster(
   key: number,
   measure: (text: string, px: number) => number
 ): RainCluster {
-  const big = (s.randomSize / 100) * H;
-  const maxRow = (s.randomRowWidth / 100) * W;
+  // sized on the height (the 16:9 reference), but never on more than 1.2x the width: a 9:16 frame laid
+  // the words out at a 16:9 size and wrapped them into a tall stack of single words running into the paw
+  // print; its rows may also take more of the (narrow) width
+  const big = (s.randomSize / 100) * Math.min(H, 1.2 * W);
+  const maxRow = Math.min(0.88 * W, (s.randomRowWidth / 100) * W * (W < H ? 1.45 : 1));
   const words: RainPlaced[] = [];
   let x = 0;
   let row = 0;
@@ -1220,7 +1270,9 @@ export function rainLayoutCluster(
     const w = measure(text, px);
     const gap = 0.16 * Math.min(px, big);
     let nx = i === 0 ? 0 : x + gap;
-    if (i > 0 && (i === split || (nx + w - rowStart > maxRow && !small))) {
+    // (a small word may run a little past the row width, never far: a 9:16 row of big + small words ran
+    // off the side of the frame)
+    if (i > 0 && (i === split || nx + w - rowStart > maxRow * (small ? 1.15 : 1))) {
       row++;
       // the next row starts under the previous one, nudged right or left
       rowStart = (hash3(s.seed, key * 13 + row, 73) - 0.3) * big * 1.4;
@@ -1327,12 +1379,42 @@ export function rainClusterOrigin(
   const g = Math.pow(u, 0.7);
   const dir = (hash3(s.seed, seg.index, 76) - 0.5) * 0.5;
   const dist = (s.randomDrift / 100) * 0.045 * W;
-  x += Math.cos(dir) * dist * g;
+  // a random-words line right after another one slides the other way (never the same slide twice in a row)
+  const side = (seg.variant ?? 0) % 2 === 1 ? -1 : 1;
+  x += side * Math.cos(dir) * dist * g;
   y += Math.sin(dir) * dist * g * 0.4;
   // never past the frame edge, whatever the drift setting
-  if (box.x1 - box.x0 <= W * 0.99) x = Math.min(W * 0.995 - box.x1, Math.max(W * 0.005 - box.x0, x));
-  if (box.y1 - box.y0 <= H * 0.99) y = Math.min(H * 0.995 - box.y1, Math.max(H * 0.005 - box.y0, y));
+  // (3 % in from the sides: at 0.5 % a long last word ran to the very edge of a 9:16 frame; above the paw print)
+  const bw = box.x1 - box.x0;
+  const bh = box.y1 - box.y0;
+  if (bw <= W * 0.94) x = Math.min(W * 0.97 - box.x1, Math.max(W * 0.03 - box.x0, x));
+  else if (bw <= W * 0.99) x = Math.min(W * 0.995 - box.x1, Math.max(W * 0.005 - box.x0, x));
+  if (bh <= H * 0.85) y = Math.min(H * 0.88 - box.y1, Math.max(H * 0.03 - box.y0, y));
+  else if (bh <= H * 0.99) y = Math.min(H * 0.995 - box.y1, Math.max(H * 0.005 - box.y0, y));
   return { x, y };
+}
+
+/**
+ * A random-words line laid out to fit the frame: laid out again smaller while it is too big (smaller words
+ * can re-flow into other rows, so it is checked again, up to four times). `scale` = the size used / the set size.
+ */
+export function rainClusterFitted(
+  texts: string[],
+  W: number,
+  H: number,
+  s: Parameters<typeof rainLayoutCluster>[3],
+  key: number,
+  measure: (text: string, px: number) => number
+): { c: RainCluster; scale: number } {
+  let size = s.randomSize;
+  let c = rainLayoutCluster(texts, W, H, s, key, measure);
+  let fit = rainClusterFit(c, W, H);
+  for (let pass = 0; pass < 4 && fit < 0.995; pass++) {
+    size *= fit * 0.99;
+    c = rainLayoutCluster(texts, W, H, { ...s, randomSize: size }, key, measure);
+    fit = rainClusterFit(c, W, H);
+  }
+  return { c, scale: size / Math.max(1e-6, s.randomSize) };
 }
 
 /** Fit a random-word cluster: the scale (<= 1) that keeps the whole line inside 90 % x 78 % of the frame. */

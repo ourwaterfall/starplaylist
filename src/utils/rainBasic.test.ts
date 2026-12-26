@@ -218,9 +218,9 @@ test('plan: every basic effect can be forced; syllable steps only for the buildi
 });
 
 test('settings v5+: new projects get the basic effects; older saves keep their mix; removed effects drop out', () => {
-  assert.equal(RAIN_LYRICS_V1_VERSION, 6);
+  assert.equal(RAIN_LYRICS_V1_VERSION, 7);
   const fresh = rainLyricsV1Settings(presetDefaults('rain-lyrics-v1'));
-  assert.equal(fresh.v, 6);
+  assert.equal(fresh.v, 7);
   for (const e of RAIN_BASIC_EFFECTS) assert.ok(fresh[RAIN_BASIC_WEIGHT[e]] > 0, e);
   for (const v of [1, 2, 3, 4]) {
     const old = rainLyricsV1Settings({ rainLyricsV1: { v, seed: 7 } as never });
@@ -232,7 +232,7 @@ test('settings v5+: new projects get the basic effects; older saves keep their m
     assert.deepEqual(planRain(REF, old), planRain(REF, four));
     // once saved again (v6, weights 0) it stays that way
     const again = rainLyricsV1Settings({ rainLyricsV1: old as never });
-    assert.equal(again.v, 6);
+    assert.equal(again.v, 7);
     for (const e of RAIN_BASIC_EFFECTS) assert.equal(again[RAIN_BASIC_WEIGHT[e]], 0);
     assert.deepEqual(planRain(REF, again), planRain(REF, old));
   }

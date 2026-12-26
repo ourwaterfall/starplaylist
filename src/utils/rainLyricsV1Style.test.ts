@@ -17,6 +17,7 @@ import {
   rainCircleRadius,
   rainClusterBox,
   rainClusterFit,
+  rainClusterFitted,
   rainClusterOrigin,
   rainDissolveAt,
   rainEntryScale,
@@ -95,9 +96,16 @@ test('plan: deterministic, "only" forces an effect, the reference mix comes out 
   // short lines lean to big words, long lines to random words / circle (the reference's four effects;
   // the basic typography effects, v5, are switched off here)
   const four = { wBuild: 0, wHighlight: 0, wFade: 0, wScript: 0, wOutline: 0, wBackdrop: 0, wOneWord: 0, wWalk: 0, wBand: 0 };
+  // (v7: two lines in a row never share an effect, so the two short lines take big words between them)
   let bigShort = 0;
-  for (let seed = 0; seed < 100; seed++) if (planRain(REF, S({ seed, ...four })).segs[2].effect === 'big') bigShort++;
-  assert.ok(bigShort >= 40, String(bigShort));
+  let bigLong = 0;
+  for (let seed = 0; seed < 100; seed++) {
+    const sg = planRain(REF, S({ seed, ...four })).segs;
+    if (sg[1].effect === 'big' || sg[2].effect === 'big') bigShort++;
+    if (sg[3].effect === 'big') bigLong++;
+  }
+  assert.ok(bigShort >= 70, String(bigShort));
+  assert.ok(bigLong <= 15, String(bigLong));
 });
 
 test('colours: swap on every word; a big-word line cuts on its first word, other lines carry on', () => {
@@ -151,9 +159,8 @@ test('random words: alternate big / small, never overlap, always inside the fram
     for (const texts of lines) {
       for (let seed = 0; seed < 25; seed++) {
         const st = S({ seed, randomSize: 21 + (seed % 3) * 6 });
-        let c = rainLayoutCluster(texts, W, H, st, seed, measure);
-        const fit = rainClusterFit(c, W, H);
-        if (fit < 1) c = rainLayoutCluster(texts, W, H, { ...st, randomSize: st.randomSize * fit }, seed, measure);
+        // (laid out to fit like the renderer: again smaller until it fits, v7)
+        const c = rainClusterFitted(texts, W, H, st, seed, measure).c;
         for (let i = 0; i < c.words.length; i++) for (let j = i + 1; j < c.words.length; j++) assert.ok(!rainOverlap(c.words[i], c.words[j]), `${texts.join(' ')}: ${texts[i]} / ${texts[j]} overlap`);
         const seg = planRain([L(texts.map((t, i) => [t, i * 0.3] as [string, number]), texts.length * 0.3 + 1)], { ...st, only: 'random' }).segs[0];
         for (let t = 0; t < texts.length * 0.3 + 1; t += 0.1) {
@@ -266,8 +273,11 @@ test('v2 plan: entries by the line before (pop after random, stretch after bars,
   assert.equal(p.segs[2].entry, 'pop');
   assert.equal(p.segs[4].entry, 'scaleDown');
   assert.equal(p.segs[6].entry, 'stretch');
-  // switched off: the next one that is on
-  assert.equal(planRain(lines, S({ scaleDownOn: false }), [...force, 'big']).segs[4].entry, 'pop');
+  // switched off: the next one that is on, but never the entry the last big line had (v7: pop came in
+  // on the line before, so the stretch)
+  assert.equal(planRain(lines, S({ scaleDownOn: false }), [...force, 'big']).segs[4].entry, 'stretch');
+  // only one entry on: it is used every time
+  for (const sg of planRain(lines, S({ scaleDownOn: false, stretchOn: false }), [...force, 'big']).segs.filter((g) => g.effect === 'big')) assert.equal(sg.entry, 'pop');
   // reference colours: TRUST cuts to black after "trust" on the cloud; OTHER (after the circle) stays
   // on the background colour; after the gap the bars come in on the cloud
   assert.equal(p.segs[2].light0, !rainLightAt(p.segs[1], S(), p.segs[1].until - 1e-3));
@@ -378,7 +388,7 @@ test('v2 settings: old v1 saves lose the glitch and take the measured motion, us
   assert.equal(old.barTilt, 2.5); // changed by the user: kept
   assert.equal(old.bigFont, 'anton');
   assert.equal(old.randomExit, 'auto');
-  assert.equal(old.v, 6);
+  assert.equal(old.v, 7);
   assert.ok(!('slices' in old) && !('circleTear' in old));
   // a v2 save keeps Bebas when picked
   assert.equal(rainLyricsV1Settings({ rainLyricsV1: { v: 2, bigFont: 'bebas' } as never }).bigFont, 'bebas');

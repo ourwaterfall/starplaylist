@@ -156,7 +156,7 @@ export interface BasicWrap {
 
 /**
  * Wraps the words (adv1 = advance at 1 px, space in em) into centred rows at most maxW wide, with a cap of
- * `cap0` px (shrunk so the longest word fits maxW and the block fits 80 % of the height), the block centred
+ * `cap0` px (shrunk so the longest word fits maxW and the block fits 72 % of the height), the block centred
  * on cy. Rows break greedily, so the layout of the first words does not depend on the
  * words after them except through the row count.
  */
@@ -198,8 +198,10 @@ export function basicWrap(adv1: readonly number[], space: number, capEm: number,
   let L = build(cap);
   for (let pass = 0; pass < 4; pass++) {
     const h = (L.rows - 1) * L.pitch + L.cap;
-    if (h <= 0.8 * H) break;
-    cap *= ((0.8 * H) / h) * 0.98;
+    // (72 % of the height: at 80 % a tall block centred on the middle ran down into the paw print and
+    // the handle under it)
+    if (h <= 0.72 * H) break;
+    cap *= ((0.72 * H) / h) * 0.98;
     L = build(cap);
   }
   return L;
