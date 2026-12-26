@@ -132,9 +132,9 @@ export interface ReviewReport {
   remaining: string[];
   lines: ReviewLine[];
   durationMs: number;
-  /** Which review made this report (absent = the Gemini review). */
-  engine?: 'gemini' | 'free';
-  /** Free review: the play-through quality score and whether the video is ready. */
+  /** Which review made this report (absent = the Gemini review). 'manual' = the Manual Lyrics sync (pasted lyrics). */
+  engine?: 'gemini' | 'free' | 'manual';
+  /** Free / manual review: the play-through quality score and whether the video is ready. */
   quality?: ReviewQuality;
 }
 

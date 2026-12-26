@@ -5,6 +5,7 @@ import {
   ArrowLeftRight,
   BookmarkPlus,
   Check,
+  ClipboardPaste,
   Lock,
   LockOpen,
   Merge,
@@ -339,6 +340,8 @@ interface LyricsInspectorProps {
   onAddMissingWords?: () => void;
   /** AI Review & Fix: the Lyrics Review agent reviews the whole edit and fixes it live (Dec 2026). */
   onLyricsReview?: () => void;
+  /** Manual lyrics: paste the full lyrics; the agent times every word to the vocals and verifies them. */
+  onManualLyrics?: () => void;
   /** Free Review & Fix: the same review on this device, no key, no cost (freeReviewAgent.ts). */
   onFreeReview?: () => void;
   /** Free review: re-listen with the on-device Whisper model. */
@@ -432,6 +435,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onAiFindAndSync,
   onAddMissingWords,
   onLyricsReview,
+  onManualLyrics,
   onFreeReview,
   freeReviewListen,
   onFreeReviewListenChange,
@@ -1037,6 +1041,19 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </button>
               </div>
               <div className="flex items-center gap-1">
+                {onManualLyrics && (
+                  <button
+                    type="button"
+                    data-testid="manual-lyrics"
+                    disabled={reviewBusy || missingBusy || improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia}
+                    onClick={() => onManualLyrics()}
+                    title="Paste the song's full lyrics: the AI times every word to the vocals, verifies and completes them. Your words stay exactly as pasted. One undo step."
+                    className="lyr-tool inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    Paste lyrics
+                  </button>
+                )}
                 {project.lyrics.length > 0 && (
                   <button
                     type="button"
@@ -1281,6 +1298,19 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   <Upload className="w-3.5 h-3.5" />
                   Import audio or video
                 </button>
+                {onManualLyrics && (
+                  <button
+                    type="button"
+                    data-testid="manual-lyrics-empty"
+                    disabled={reviewBusy || missingBusy || improveBusy || aiResyncBusy || isRefining || songAgentBusy || !hasLocalMedia}
+                    onClick={() => onManualLyrics()}
+                    title={hasLocalMedia ? "Paste the song's full lyrics: the AI times every word to the vocals, verifies and completes them." : 'Import the song first, then paste its lyrics'}
+                    className="ui-btn ui-btn-secondary ui-btn-lg mt-2"
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    Paste lyrics
+                  </button>
+                )}
               </div>
             ) : (
               <div className="space-y-2 ui-stagger">

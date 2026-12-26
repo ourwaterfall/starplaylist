@@ -207,10 +207,19 @@ export interface EnforceResult {
  * split / merged words match); each official word takes the time of the word it matched, and words
  * nobody timed are spread between their timed neighbours. Lines follow the official line breaks.
  * Null when too few words match to trust the mapping (under 35 %).
+ *
+ * `opts.exactSheet` (manual lyrics): the caller's lines ARE the full lyrics in singing order, so
+ * they are used exactly as given (never re-ordered / lengthened from the heard text) and
+ * `opts.keepExtras === false` drops heard words the sheet does not have (the user pasted every word).
  */
-export function enforceOfficialWords(timed: ReadonlyArray<TimedLike>, officialIn: ReadonlyArray<string>, durationSec: number): EnforceResult | null {
+export function enforceOfficialWords(
+  timed: ReadonlyArray<TimedLike>,
+  officialIn: ReadonlyArray<string>,
+  durationSec: number,
+  opts: { exactSheet?: boolean; keepExtras?: boolean } = {}
+): EnforceResult | null {
   const dur = Math.max(0.5, Number(durationSec) || 0);
-  const official = sungOrderOfficial(timed, officialIn);
+  const official = opts.exactSheet ? officialIn : sungOrderOfficial(timed, officialIn);
   const heard: WordLike[] = cleanTimedLines(timed)
     .flatMap((l) => (Array.isArray(l.words) && l.words.length ? l.words : []))
     .map((w) => ({ text: String(w.text || ''), start: Number(w.start), end: Number(w.end) }))
@@ -256,7 +265,7 @@ export function enforceOfficialWords(timed: ReadonlyArray<TimedLike>, officialIn
   const timedIdx = starts.map((s, i) => (s === null ? -1 : i)).filter((i) => i >= 0);
   const matched = timedIdx.length / refTok.length;
   if (matched < 0.35) return null;
-  const heardExtras = keptHeardExtras(heard, ops, refTok, starts, ends);
+  const heardExtras = opts.keepExtras === false ? [] : keptHeardExtras(heard, ops, refTok, starts, ends);
   // words nobody timed: spread between their timed neighbours (edges: ~0.3 s a word, inside the audio)
   const WORD = 0.3;
   for (let i = 0; i < refTok.length; ) {

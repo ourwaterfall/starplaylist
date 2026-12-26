@@ -43,11 +43,12 @@ export function LyricsReviewPanel({ state, onCancel, onClose, onUndoAll, onUndoF
   const running = state.status === 'running';
   const liveFixes = state.fixes.filter((f) => !state.undone.includes(f.id));
   const free = state.engine === 'free' || state.report?.engine === 'free';
-  // the free review lists its timing fixes too (flashing, cut-off, stray, delayed lines)
-  const listed = (f: ReviewFix) => f.kind !== 'retime' || Boolean(free && f.issue);
+  const manual = state.engine === 'manual' || state.report?.engine === 'manual';
+  // the free / manual review lists its timing fixes too (flashing, cut-off, stray, delayed lines)
+  const listed = (f: ReviewFix) => f.kind !== 'retime' || Boolean((free || manual) && f.issue);
   const visibleFixes = liveFixes.filter(listed);
   const q = state.report?.quality;
-  const title = free ? 'Free Review & Fix' : 'AI Review & Fix';
+  const title = manual ? 'Manual Lyrics Sync' : free ? 'Free Review & Fix' : 'AI Review & Fix';
   const diff = useMemo(() => diffView(state.lines, liveFixes).filter((l) => l.tokens.some((t) => t.mark === 'added' || t.mark === 'fixed')), [state.lines, liveFixes]);
   const counts = fixCounts(state.fixes, state.undone);
   const r = state.report;
@@ -65,9 +66,10 @@ export function LyricsReviewPanel({ state, onCancel, onClose, onUndoAll, onUndoF
           <h2 className="text-[14px] font-semibold flex-1">
             {title}
             {free ? <span className="ml-1.5 align-middle text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[#4ade80]/15 text-[#4ade80]" data-testid="review-free-badge">FREE · ON-DEVICE · NO KEY</span> : null}
+            {manual ? <span className="ml-1.5 align-middle text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)]" data-testid="review-manual-badge">PASTED LYRICS · AI VERIFIED</span> : null}
           </h2>
           <span className={`text-[11px] px-2 py-0.5 rounded-full ${state.status === 'done' ? (r?.ok ? 'bg-[#4ade80]/15 text-[#4ade80]' : 'bg-[#f5b84a]/15 text-[#f5b84a]') : state.status === 'error' ? 'bg-[#f87171]/15 text-[#f87171]' : 'bg-[var(--accent-soft)] text-[var(--accent)]'}`}>
-            {state.status === 'running' ? (free ? 'Reviewing…' : 'Working…') : state.status === 'done' ? (free ? (q?.ready ? 'Ready ✓' : 'Needs a look') : r?.ok ? 'Verified' : 'Needs a look') : state.status === 'error' ? 'Stopped' : 'Cancelled'}
+            {state.status === 'running' ? (manual ? 'Syncing…' : free ? 'Reviewing…' : 'Working…') : state.status === 'done' ? (free || manual ? (q?.ready ? 'Ready ✓' : 'Needs a look') : r?.ok ? 'Verified' : 'Needs a look') : state.status === 'error' ? 'Stopped' : 'Cancelled'}
           </span>
           {running ? (
             <button type="button" className="ui-btn ui-btn-secondary !py-1 !px-2 !text-[12px]" onClick={onCancel} data-testid="review-cancel">
@@ -89,7 +91,7 @@ export function LyricsReviewPanel({ state, onCancel, onClose, onUndoAll, onUndoF
         ) : null}
       </header>
 
-      {running && free && visibleFixes.length ? (
+      {running && (free || manual) && visibleFixes.length ? (
         <p className="px-4 pt-2 text-[12px] text-[#4ade80]" data-testid="review-fixed-count">Fixed {visibleFixes.length} {visibleFixes.length === 1 ? 'issue' : 'issues'} so far…</p>
       ) : null}
       {r && q ? (
@@ -122,7 +124,7 @@ export function LyricsReviewPanel({ state, onCancel, onClose, onUndoAll, onUndoF
             {counts.fromReference ? ` · ${counts.fromReference} from the official lyrics only (sung softly)` : ''}
           </p>
           {r.ok ? (
-            <p className="mt-1.5 flex items-center gap-1.5 text-[12px] text-[#4ade80]"><ShieldCheck className="w-3.5 h-3.5" /> {free ? 'No flashing or cut-off words, every line on the singing, no singing without words.' : 'Every official word present, no singing without words, timing clean.'}</p>
+            <p className="mt-1.5 flex items-center gap-1.5 text-[12px] text-[#4ade80]"><ShieldCheck className="w-3.5 h-3.5" /> {manual ? 'Every word you pasted is timed to the singing, nothing missing, no singing without words, timing clean.' : free ? 'No flashing or cut-off words, every line on the singing, no singing without words.' : 'Every official word present, no singing without words, timing clean.'}</p>
           ) : r.remaining.length ? (
             <ul className="mt-1.5 text-[11px] text-[#f5b84a] list-disc pl-4 space-y-0.5">
               {r.remaining.slice(0, 5).map((x) => (
@@ -131,7 +133,7 @@ export function LyricsReviewPanel({ state, onCancel, onClose, onUndoAll, onUndoF
             </ul>
           ) : null}
           <div className="mt-2.5 flex gap-2">
-            <button type="button" className="ui-btn ui-btn-secondary flex-1 !text-[12px]" onClick={onUndoAll} disabled={!liveFixes.length} data-testid="review-undo-all">
+            <button type="button" className="ui-btn ui-btn-secondary flex-1 !text-[12px]" onClick={onUndoAll} disabled={manual ? false : !liveFixes.length} data-testid="review-undo-all">
               <Undo2 className="w-3.5 h-3.5" /> Undo all
             </button>
             <button type="button" className="ui-btn ui-btn-primary flex-1 !text-[12px]" onClick={onClose}>

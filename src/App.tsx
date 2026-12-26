@@ -196,6 +196,8 @@ import type { ImproveTarget, SyncEffort } from './utils/syncSettings';
 import { IMPROVE_TARGET_LABELS } from './utils/syncSettings';
 import { LyricsReviewPanel } from './components/LyricsReviewPanel';
 import { runLyricsReviewClient, LyricsReviewError, type ReviewEvent } from './utils/lyricsReviewClient';
+import { ManualLyricsModal } from './components/ManualLyricsModal';
+import { runManualLyricsSync } from './utils/manualLyricsClient';
 import { initialReviewState, reduceReviewEvent, type ReviewPanelState } from './utils/lyricsReviewState';
 import { undoFix as undoReviewFix, undoFixes as undoReviewFixes, type ReviewFix } from './utils/lyricsReview';
 import { loadAutoReview, loadFreeReviewListen, saveAutoReview, saveFreeReviewListen } from './utils/lyricsReviewSettings';
@@ -4506,6 +4508,7 @@ export default function App() {
   // Review agent (/api/lyrics-review) streams every step; each fix is applied to the lyrics as it
   // happens and the preview jumps to it. One undo step for the whole review, plus Undo all / per fix.
   const [review, setReview] = useState<ReviewPanelState | null>(null);
+  const [manualLyricsOpen, setManualLyricsOpen] = useState(false);
   const [autoReview, setAutoReview] = useState<boolean>(() => loadAutoReview());
   const [freeReviewListen, setFreeReviewListen] = useState<boolean>(() => loadFreeReviewListen());
   const handleFreeReviewListenChange = useCallback((on: boolean) => {
@@ -4615,6 +4618,99 @@ export default function App() {
     }
   }, [activeProject, aiResyncBusy, freeReviewListen, handleSeek, improveBusy, isRefining, loadActiveAudioForAgent, missingBusy, pushHistory, reviewBusy, showToast, songAgentBusy, updateActiveProject]);
 
+  // Manual lyrics (Jan 2026): the user pastes the song's full lyrics in Studio; the agent times
+  // every word to the vocals (AI word timing + on-device precision), verifies the edit against
+  // the singing (the Lyrics Review agent, or Free Review on this device) and completes it. The
+  // pasted words and line breaks are kept exactly; the review panel shows every step and fix.
+  // One undo step (and Undo all in the panel) puts the project's previous lyrics back.
+  const handleManualLyrics = useCallback(async (text: string) => {
+    if (!activeProject || reviewBusy || missingBusy || improveBusy || aiResyncBusy || songAgentBusy || isRefining) return;
+    const projectId = activeProject.id;
+    const before = activeProject.lyrics;
+    const ctrl = new AbortController();
+    reviewAbortRef.current = ctrl;
+    setManualLyricsOpen(false);
+    setReview(initialReviewState(before, 'manual'));
+    let latest: LyricLine[] | null = null;
+    const applyLive = (lines: LyricLine[]) => {
+      latest = lines;
+      if (reviewLiveTimerRef.current !== null) return;
+      reviewLiveTimerRef.current = window.setTimeout(() => {
+        reviewLiveTimerRef.current = null;
+        const next = latest;
+        if (next && !ctrl.signal.aborted) updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: next } : p));
+      }, 320);
+    };
+    const sig = (ls: ReadonlyArray<LyricLine>) =>
+      ls.map((l) => `${l.text}|${Math.round(l.start * 1000)}|${Math.round(l.end * 1000)}|${l.words.map((w) => `${w.text}@${Math.round(w.start * 1000)}-${Math.round(w.end * 1000)}`).join(',')}`).join('\n');
+    try {
+      const audio = await loadActiveAudioForAgent();
+      if (!audio.audioBuffer) throw new Error('This project has no audio in this browser. Import the song first.');
+      const hints = (() => {
+        try {
+          return JSON.parse(audio.energyHints || '{}') as { vocalPhrases?: Array<{ start: number; end: number }> };
+        } catch {
+          return {};
+        }
+      })();
+      const known = loadSongMatch(projectId);
+      const trusted = Boolean(known && (known.confirmed || known.confidence === 'likely'));
+      const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
+      const onEvent = (e: ReviewEvent) => {
+        setReview((st) => (st ? reduceReviewEvent(st, e) : st));
+        // the pasted words stay exactly as pasted: only normalized, never bracket-cleaned
+        if (e.type === 'lines') applyLive(normalizeLyricLines(e.lines as LyricLine[], effectiveDur));
+        if (e.type === 'fix' && e.fix.kind !== 'retime') {
+          handleSeek(Math.max(0, e.fix.at - 0.6));
+          setSelectedLineId(e.fix.lineId);
+        }
+      };
+      const out = await runManualLyricsSync({
+        text,
+        audioBuffer: audio.audioBuffer,
+        durationSec: effectiveDur,
+        vocalPhrases: hints.vocalPhrases,
+        energyHints: audio.energyHints,
+        fileName: 'track.wav',
+        title: trusted ? known!.title : activeProject.title,
+        artist: trusted ? known!.artist : activeProject.artist,
+        lrclibId: trusted ? known!.lrclibId : undefined,
+        beforeLines: before,
+        listen: freeReviewListen,
+        signal: ctrl.signal,
+        onEvent,
+      });
+      if (reviewLiveTimerRef.current !== null) {
+        window.clearTimeout(reviewLiveTimerRef.current);
+        reviewLiveTimerRef.current = null;
+      }
+      const finalLines = normalizeLyricLines(out.lines as LyricLine[], effectiveDur);
+      if (finalLines.length && sig(finalLines) !== sig(before)) {
+        pushHistory(before);
+        clearedProjectIdsRef.current.delete(projectId);
+        updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: finalLines } : p));
+      } else {
+        updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: before } : p));
+      }
+      setReview((st) => (st ? { ...st, lines: out.lines, report: out.report, status: 'done', progress: 100, listening: null } : st));
+    } catch (err) {
+      if (reviewLiveTimerRef.current !== null) {
+        window.clearTimeout(reviewLiveTimerRef.current);
+        reviewLiveTimerRef.current = null;
+      }
+      // nothing half-done stays: the lyrics go back to what they were
+      updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: before } : p));
+      if (ctrl.signal.aborted) {
+        setReview((st) => (st ? { ...st, status: 'cancelled', listening: null, lines: before } : st));
+      } else {
+        const msg = err instanceof LyricsReviewError ? err.message : formatFetchErrorMessage(err, 'Manual lyrics');
+        setReview((st) => (st ? { ...st, status: 'error', listening: null, lines: before, error: st.error || { message: msg, code: err instanceof LyricsReviewError ? err.code : 'unknown', ...(err instanceof LyricsReviewError && err.retryAfterSec ? { retryAfterSec: err.retryAfterSec } : {}) } } : st));
+      }
+    } finally {
+      if (reviewAbortRef.current === ctrl) reviewAbortRef.current = null;
+    }
+  }, [activeProject, aiResyncBusy, freeReviewListen, handleSeek, improveBusy, isRefining, loadActiveAudioForAgent, missingBusy, pushHistory, reviewBusy, songAgentBusy, updateActiveProject]);
+
   const handleReviewUndoFix = useCallback((fix: ReviewFix) => {
     if (!activeProject || !review) return;
     pushHistory();
@@ -4625,6 +4721,17 @@ export default function App() {
 
   const handleReviewUndoAll = useCallback(() => {
     if (!activeProject || !review) return;
+    // Manual lyrics: the whole run (pasted words, timing, fixes) is one step; Undo all puts the
+    // project's lyrics from before the paste back exactly as they were.
+    if (review.engine === 'manual' || review.report?.engine === 'manual') {
+      if (review.status === 'running') return;
+      pushHistory();
+      const next = normalizeLyricLines(review.before.map((l) => ({ ...l, words: l.words.map((w) => ({ ...w })) })) as LyricLine[], activeProject.durationSec);
+      updateActiveProject((p) => (p.id === activeProject.id ? { ...p, lyrics: next } : p));
+      setReview((st) => (st ? { ...st, undone: st.fixes.map((f) => f.id), lines: st.before } : st));
+      showToast('Manual lyrics: every change was taken back.');
+      return;
+    }
     const live = review.fixes.filter((f) => !review.undone.includes(f.id));
     if (!live.length) return;
     pushHistory();
@@ -4867,6 +4974,7 @@ export default function App() {
         onAiFindAndSync={(override) => void handleAiFindAndSync(override)}
         onAddMissingWords={() => void handleAddMissingWords()}
         onLyricsReview={() => void handleLyricsReview({ engine: 'gemini' })}
+        onManualLyrics={() => setManualLyricsOpen(true)}
         onFreeReview={() => void handleLyricsReview({ engine: 'free' })}
         freeReviewListen={freeReviewListen}
         onFreeReviewListenChange={handleFreeReviewListenChange}
@@ -5565,6 +5673,16 @@ export default function App() {
             handleSeek(Math.max(0, t - 0.4));
             if (lineId) setSelectedLineId(lineId);
           }}
+        />
+      )}
+      {manualLyricsOpen && (
+        <ManualLyricsModal
+          open={manualLyricsOpen}
+          onClose={() => setManualLyricsOpen(false)}
+          onSubmit={(text) => void handleManualLyrics(text)}
+          hasMedia={hasLocalMedia || Boolean(activeProject?.mediaId)}
+          projectTitle={activeProject?.title}
+          existingLines={activeProject?.lyrics.length ?? 0}
         />
       )}
 
