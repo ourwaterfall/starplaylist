@@ -628,12 +628,35 @@ export function op2Liq2Fall(m: number): number {
 }
 
 /**
- * How long a letter's drip hangs before it lets go (caps, at 100 % length): wider letters hold more
- * (reference I 4.17 -> U 6.74), from the funnel's width in caps; a seeded +-6 % so no two are alike.
+ * Width of a drip's body at 100 % width, caps (the reference, side by side: an I's stem thins to ~0.62
+ * of itself, a bowl - D, U, Q - narrows to a tube ~0.42 of its width), never wider than its funnel.
  */
-export function op2Liq2Length(funnelCaps: number, vary = 0.5): number {
+export function op2Liq2BodyCaps(strokeCaps: number, funnelCaps: number): number {
+  return Math.min(funnelCaps, Math.max(0.62 * strokeCaps, 0.42 * funnelCaps));
+}
+
+/**
+ * The slenderest drip the reference shows, as length / body width: the I hangs 4.17 caps from a stem
+ * 0.313 caps wide (Archivo Black, body 0.62 of it: 21.5x), with ~7 % slack so every reference letter
+ * (I, D, U, Q) keeps its measured length. The 2026-12-26 fix (the user's @sp3d_up export, "one of the
+ * biggest lyrics issues"): the length used to be in caps only, so a thin lower-case stem of a small
+ * line (Onest / Coolvetica, stroke 0.10-0.17 caps) got the heavy capital's 4.2-6.7 caps too - a
+ * hairline 50x longer than wide hanging from the first word towards the bottom of the frame for the
+ * whole line. A drip is now never more slender than this, so a thin letter drips a short drop.
+ */
+export const OP2_LIQ2_MAX_SLENDER = 23;
+
+/**
+ * How long a letter's drip hangs before it lets go (caps, at 100 % length): wider letters hold more
+ * (reference I 4.17 -> U 6.74), from the funnel's width in caps, and never more than
+ * OP2_LIQ2_MAX_SLENDER x its body (`bodyCaps`, op2Liq2BodyCaps; a thin stem drips short); a seeded
+ * +-6 % so no two are alike.
+ */
+export function op2Liq2Length(funnelCaps: number, vary = 0.5, bodyCaps = Infinity): number {
   const k = clamp01((funnelCaps - 0.3) / 0.45);
-  return (OP2_LIQ2_LEN_MIN + (OP2_LIQ2_LEN_MAX - OP2_LIQ2_LEN_MIN) * k) * (0.94 + 0.12 * clamp01(vary));
+  const byWidth = OP2_LIQ2_LEN_MIN + (OP2_LIQ2_LEN_MAX - OP2_LIQ2_LEN_MIN) * k;
+  const bySlender = bodyCaps > 0 ? OP2_LIQ2_MAX_SLENDER * bodyCaps : byWidth;
+  return Math.min(byWidth, bySlender) * (0.94 + 0.12 * clamp01(vary));
 }
 
 /**
@@ -728,7 +751,7 @@ export interface Op2Liq2Planned {
  * one before; sequential: once it has let go (plus a short rest). The lanes start staggered.
  */
 export function op2Liq2Plan(
-  sites: ReadonlyArray<{ funnelCaps: number }>,
+  sites: ReadonlyArray<{ funnelCaps: number; /** Body width, caps (op2Liq2BodyCaps); caps the length. */ bodyCaps?: number }>,
   t0: number,
   t: number,
   opts: {
@@ -752,7 +775,7 @@ export function op2Liq2Plan(
   const lanes = Math.max(1, Math.min(4, Math.round(opts.count), opts.avail ? 4 : N));
   const L = opts.lengthPct / 100;
   const pace = Math.max(0.2, opts.pace);
-  const lenOf = (site: number, g: number) => op2Liq2Length(sites[site].funnelCaps, fxHash(opts.seed, 401 + g, site)) * L;
+  const lenOf = (site: number, g: number) => op2Liq2Length(sites[site].funnelCaps, fxHash(opts.seed, 401 + g, site), sites[site].bodyCaps) * L;
   const refDur = op2Liq2Duration(op2Liq2Length(0.6) * L, pace);
   const step = opts.timing === 'overlap' ? OP2_LIQ2_OVERLAP : 1;
   const next: number[] = [];
