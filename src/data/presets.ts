@@ -800,7 +800,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'rain-lyrics-v1',
     label: 'rain lyrics v1',
-    summary: 'Grey cloud and black swapping on every word: random big and small Arial Narrow words gliding in clusters, giant Bebas Neue words that pop, stretch or scale down and dissolve, a circle growing every frame and easing invert bars that swap colours word by word, fractal-warped clouds, a paw print, 16:9',
+    summary: 'Grey cloud and black swapping on every word: random big and small Arial Narrow words gliding in clusters, giant Bebas Neue words that pop, stretch or scale down and dissolve, a circle growing every frame and easing invert bars that swap colours word by word, plus six rain animations (Raindrops, Mist, Ripple, Puddle, Water rise, Rain on glass), fractal-warped clouds, a paw print, 16:9',
     swatchBg: '#000000',
     swatchFg: '#BDBDBD',
     patch: {
@@ -832,7 +832,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       activeColor: '#BDBDBD',
       accentColor: '#BDBDBD',
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      rainLyricsV1: { v: 1 },
+      rainLyricsV1: { v: 4 },
     },
   },
   {

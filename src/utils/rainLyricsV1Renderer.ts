@@ -22,6 +22,23 @@ import { syllableTimingKey } from './syllableTiming';
 import { noteTikTokAnchor, type TikTokWmSpotName } from './tiktokWatermark';
 import { cloudGridSize, fillCloudGrid, rainCloudFields, rainWarpTable } from './rainCloudWarp';
 import {
+  isRainFx,
+  rainFxExit,
+  rainFxLayout,
+  rainFxPose,
+  rainFxRings,
+  rainFxSec,
+  rainGlassAmp,
+  rainGlassShift,
+  rainMistFog,
+  rainPuddleFade,
+  rainPuddleShift,
+  rainRiseFill,
+  rainRiseLevel,
+  type RainFxEffect,
+  type RainFxLayout,
+} from './rainFx';
+import {
   planRain,
   rainBarHeight,
   rainBarTilt,
@@ -102,7 +119,7 @@ function settingsFor(style: LyricStyleConfig): RainLyricsV1Settings {
 
 let planCache: { lyrics: LyricLine[]; key: string; plan: RainPlan } | null = null;
 function planFor(lyrics: LyricLine[], s: RainLyricsV1Settings): RainPlan {
-  const key = [s.only, s.wRandom, s.wBig, s.wCircle, s.wBars, s.maxWords, s.flipWords, s.startLight, s.popOn, s.scaleDownOn, s.stretchOn, s.randomExit, s.seed, syllableTimingKey()].join('|');
+  const key = [s.only, s.wRandom, s.wBig, s.wCircle, s.wBars, s.wDrop, s.wMist, s.wRipple, s.wPuddle, s.wRise, s.wGlass, s.maxWords, s.flipWords, s.startLight, s.popOn, s.scaleDownOn, s.stretchOn, s.randomExit, s.seed, syllableTimingKey()].join('|');
   if (planCache && planCache.lyrics === lyrics && planCache.key === key) return planCache.plan;
   const plan = planRain(lyrics, s);
   planCache = { lyrics, key, plan };
@@ -423,6 +440,10 @@ function drawSceneFg(c: Ctx, tc: Ctx, seg: RainSeg | null, t: number, W: number,
     r = seg.effect === 'random' ? drawRandom(tc, seg, t, W, H, s, style, ink) : drawBig(tc, seg, t, W, H, s, style, ink);
     return r ? { box: r.box, cap: r.cap, alpha: r.alpha ?? 1, ink, under: bg, inkAt: () => ink } : null;
   }
+  if (isRainFx(seg.effect)) {
+    const f = drawFx(tc, seg, seg.effect, t, W, H, s, style, ink);
+    return f ? { box: f.box, cap: f.cap, alpha: f.alpha, ink, under: bg, inkAt: () => ink } : null;
+  }
   if (seg.effect === 'circle') {
     const d = drawCircle(c, tc, seg, t, W, H, s, style, light, col);
     if (!d) return null;
@@ -619,4 +640,197 @@ function drawSmallLine(c: Ctx, seg: RainSeg, n: number, tNow: number, cx: number
   const hw = (sp.adv * k) / 2;
   const hh = (sp.cap * k) / 2;
   return { box: { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh }, cap: hh * 2 };
+}
+
+// ---- the rain animations (Raindrops, Mist, Ripple, Puddle, Water rise, Rain on glass) ----------------------
+
+const fxLayoutCache = new Map<string, RainFxLayout>();
+
+function fxLayout(seg: RainSeg, texts: string[], W: number, H: number, s: RainLyricsV1Settings, family: string, weight: number, capEm: number, lift: number): RainFxLayout {
+  const key = `${seg.index}|${W}x${H}|${texts.join(' ')}|${family}|${weight}|${s.fxSize}|${s.textY}|${lift}`;
+  let l = fxLayoutCache.get(key);
+  if (!l) {
+    const adv1 = texts.map((tx) => measureAdvance(tx, family, weight, 100, -0.01) / 100);
+    const space = measureAdvance('n n', family, weight, 100, -0.01) / 100 - 2 * (measureAdvance('n', family, weight, 100, -0.01) / 100);
+    l = rainFxLayout(adv1, Math.max(0.18, space * 1.15), capEm, W, H, s.fxSize, s.textY, lift);
+    if (fxLayoutCache.size > 64) fxLayoutCache.clear();
+    fxLayoutCache.set(key, l);
+  }
+  return l;
+}
+
+/**
+ * Mist's fog: the word's silhouette blurred once (a shadow cast from off-canvas, which every canvas
+ * supports, unlike ctx.filter on older Safari) and cached with the sprite, so a frame only copies it.
+ */
+const fogCache = new WeakMap<TextSprite, { cv: ScratchCanvas; pad: number }>();
+function fogSprite(sp: TextSprite, color: string): { cv: ScratchCanvas; pad: number } | null {
+  const hit = fogCache.get(sp);
+  if (hit) return hit;
+  const r = Math.max(2, sp.px * 0.16);
+  const pad = Math.ceil(r * 2.2);
+  const cv = newCanvas(sp.w + pad * 2, sp.h + pad * 2);
+  const c = cv?.getContext('2d') as ScratchCtx | null | undefined;
+  if (!cv || !c) return null;
+  const off = cv.width + sp.w + 50;
+  c.shadowColor = color;
+  c.shadowBlur = r;
+  c.shadowOffsetX = off;
+  c.drawImage(sp.canvas as unknown as CanvasImageSource, pad - off, pad);
+  const out = { cv, pad };
+  fogCache.set(sp, out);
+  return out;
+}
+
+/** Draws sprite rows (strips `step` frame px tall) each shifted by shift(yCap) cap heights; used by the glass wave and the puddle. */
+function drawStrips(c: Ctx, sp: TextSprite, left: number, top: number, k: number, step: number, rowFrom: number, rowTo: number, shift: (yCap: number) => number, alpha?: (yCap: number) => number) {
+  const capPx = sp.cap * k;
+  const src = step / k;
+  const a0 = c.globalAlpha;
+  for (let y = rowFrom; y < rowTo; y += src) {
+    const h = Math.min(src, rowTo - y);
+    // cap heights from the top of the caps (sprite row oy - cap is the cap line)
+    const yCap = ((y + h / 2 - (sp.oy - sp.cap)) * k) / Math.max(1e-6, capPx);
+    if (alpha) {
+      const a = alpha(yCap);
+      if (a <= 0.004) continue;
+      c.globalAlpha = a0 * a;
+    }
+    c.drawImage(sp.canvas as unknown as CanvasImageSource, 0, y, sp.w, h, left + shift(yCap) * capPx, top + y * k, sp.w * k, h * k);
+  }
+  c.globalAlpha = a0;
+}
+
+function drawFx(c: Ctx, seg: RainSeg, e: RainFxEffect, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string): { box: RainBox; cap: number; alpha: number } | null {
+  const { n } = rainShownAt(seg, t);
+  // water rise shows the whole line (dimmed) from its first word; the others show the words that landed
+  const shown = e === 'rise' ? (n > 0 ? seg.words.length : 0) : n;
+  if (shown <= 0) return null;
+  const face = rainRandomFace(s.randomFont);
+  const texts = seg.words.map((w) => clean(w.text, style));
+  const capEm = capOf(face.family, face.weight, 0.7);
+  const L = fxLayout(seg, texts, W, H, s, face.family, face.weight, capEm, e === 'puddle' ? 0.55 : 0);
+  const exitA = rainFxExit(t, seg.until, seg.joined);
+  if (exitA <= 0.003) return null;
+  const sec = s.fxSec;
+  const d = rainFxSec(e, sec);
+  const step = Math.max(1.5, L.cap / 16);
+  c.save();
+  c.globalAlpha = exitA;
+  for (let i = 0; i < shown; i++) {
+    const p = L.words[i];
+    const sp = textSprite({ text: texts[i], family: face.family, weight: face.weight, px: L.px, color: ink, tracking: -0.01, tight: true });
+    if (!sp) continue;
+    const w0 = seg.words[i];
+    const dt = t - w0.start;
+    const pose = rainFxPose(e, dt, sec);
+    const k = L.px / sp.px;
+    const base = p.y + L.cap / 2; // baseline
+    // rings under the word (drawn first, the word sits on them)
+    if (s.fxRings && (e === 'drop' || e === 'ripple')) {
+      const rings = rainFxRings(e, dt, sec);
+      for (const r of rings) {
+        c.globalAlpha = exitA * r.alpha;
+        c.strokeStyle = ink;
+        c.lineWidth = Math.max(1, 0.0065 * H * r.width);
+        const rx = (p.w / 2) * r.r;
+        c.beginPath();
+        c.ellipse(p.x, base + L.cap * 0.14, rx, Math.max(1, Math.min(L.cap * 0.18, rx * 0.13)), 0, 0, Math.PI * 2);
+        c.stroke();
+      }
+    }
+    const a = exitA * pose.alpha;
+    if (e === 'mist' && dt >= 0 && dt < d) {
+      const fa = rainMistFog(dt / d);
+      const fog = fa > 0.004 ? fogSprite(sp, ink) : null;
+      if (fog) {
+        c.globalAlpha = exitA * fa * 0.85;
+        const kk = k * pose.sx * 1.04;
+        const cx = p.x;
+        const cy = p.y + pose.dy * L.cap;
+        c.drawImage(fog.cv as unknown as CanvasImageSource, cx - (sp.adv * kk) / 2 - (sp.ox + fog.pad) * kk, cy + (sp.cap * kk) / 2 - (sp.oy + fog.pad) * kk, fog.cv.width * kk, fog.cv.height * kk);
+      }
+    }
+    if (e === 'rise') {
+      const fill = rainRiseFill(t, w0.start, w0.end);
+      const left = p.x - (sp.adv * k) / 2 - sp.ox * k;
+      const top = base - sp.oy * k;
+      if (fill < 0.999) {
+        c.globalAlpha = exitA * (s.fxDim / 100);
+        c.drawImage(sp.canvas as unknown as CanvasImageSource, left, top, sp.w * k, sp.h * k);
+      }
+      if (fill > 0.001) {
+        c.globalAlpha = exitA;
+        if (fill >= 0.999) c.drawImage(sp.canvas as unknown as CanvasImageSource, left, top, sp.w * k, sp.h * k);
+        else {
+          const desc = Math.max(0.05, ((sp.h - sp.oy) * k) / L.cap);
+          const x0 = left;
+          const x1 = left + sp.w * k;
+          const segs = 14;
+          c.save();
+          c.beginPath();
+          c.moveTo(x0, base + desc * L.cap + 2);
+          for (let j = 0; j <= segs; j++) {
+            const x = x0 + ((x1 - x0) * j) / segs;
+            c.lineTo(x, base - rainRiseLevel(fill, (x - x0) / L.cap, t, desc) * L.cap);
+          }
+          c.lineTo(x1, base + desc * L.cap + 2);
+          c.closePath();
+          c.clip();
+          c.drawImage(sp.canvas as unknown as CanvasImageSource, left, top, sp.w * k, sp.h * k);
+          c.restore();
+        }
+      }
+      continue;
+    }
+    if (a <= 0.003) continue;
+    c.globalAlpha = a;
+    const kx = k * pose.sx;
+    const ky = k * pose.sy;
+    const left = p.x + pose.dx * L.cap - (sp.adv * kx) / 2 - sp.ox * kx;
+    const bl = base + pose.dy * L.cap;
+    const top = bl - sp.oy * ky;
+    const amp = e === 'glass' && dt >= 0 ? rainGlassAmp(dt / d) : 0;
+    if (amp > 0.0005) {
+      const ph = i * 1.7 + seg.index * 0.9;
+      drawStrips(c, sp, left, top, k, step, 0, sp.h, (y) => rainGlassShift(y, t, amp, ph));
+    } else c.drawImage(sp.canvas as unknown as CanvasImageSource, left, top, sp.w * kx, sp.h * ky);
+    // only the bottom row stands on the water (an upper row's mirror would run into the row under it)
+    if (e === 'puddle' && s.fxReflect > 0 && p.row === L.rows - 1) {
+      // the mirror image under the waterline (just under the baseline), rippling, fading with depth
+      const water = base + L.cap * 0.1;
+      c.save();
+      c.globalAlpha = exitA * pose.alpha * (s.fxReflect / 100);
+      c.translate(0, water);
+      c.scale(1, -0.82);
+      c.translate(0, -base);
+      drawStrips(
+        c,
+        sp,
+        left,
+        base - sp.oy * k + pose.dy * L.cap,
+        k,
+        step,
+        0,
+        sp.oy,
+        // yCap counts from the cap line: depth below the waterline = 1 - yCap
+        (y) => rainPuddleShift(Math.max(0, 1 - y), t),
+        (y) => rainPuddleFade(Math.max(0, 1 - y)),
+      );
+      c.restore();
+    }
+  }
+  c.restore();
+  // the text box: the laid-out words shown (steady, so the watermark does not wobble with the entries)
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (let i = 0; i < shown; i++) {
+    const p = L.words[i];
+    b.x0 = Math.min(b.x0, p.x - p.w / 2);
+    b.x1 = Math.max(b.x1, p.x + p.w / 2);
+    b.y0 = Math.min(b.y0, p.y - L.cap / 2);
+    b.y1 = Math.max(b.y1, p.y + L.cap / 2);
+  }
+  // the puddle's reflection belongs to the text (the watermark goes under it)
+  if (e === 'puddle' && s.fxReflect > 0) b.y1 += L.cap * 0.95;
+  return b.x1 > b.x0 ? { box: b, cap: L.cap, alpha: exitA } : null;
 }
