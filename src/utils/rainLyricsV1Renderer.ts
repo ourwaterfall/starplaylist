@@ -19,7 +19,7 @@ import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from '.
 import { withResolvedWatermark } from './watermarkCreator';
 import { capOf, measureAdvance, textSprite, type TextSprite } from './textSpriteCache';
 import { syllableTimingKey } from './syllableTiming';
-import { noteTikTokAnchor, type TikTokWmSpotName } from './tiktokWatermark';
+import { noteTikTokAnchor, noteTikTokAvoid, type TikTokWmSpotName } from './tiktokWatermark';
 import { livePreviewFor } from './livePreview';
 import { RAIN_PREVIEW_SCOPE, rainPreviewApplies, rainPreviewPlan, rainPreviewSettings, type RainPreviewSpec } from './rainPreview';
 import { cloudGridSize, fillCloudGrid, rainCloudFields, rainWarpTable } from './rainCloudWarp';
@@ -344,7 +344,12 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput): RainFrameOut
   }
   const fg = drawSceneFg(c, tc, seg, t, W, H, s, style, col);
   prefetchBig(plan, si, t, W, H, s, style, col);
-  if (s.pawShow) drawPaw(c, W / 2, H * 0.942, 0.062 * H * (s.pawSize / 100), col.inkDark, light ? col.inkLight : null);
+  if (s.pawShow) {
+    const ps = 0.062 * H * (s.pawSize / 100);
+    drawPaw(c, W / 2, H * 0.942, ps, col.inkDark, light ? col.inkLight : null);
+    // the TikTok stamp (Watermark v3) never sits on the paw print
+    noteTikTokAvoid(null, { x0: W / 2 - ps * 0.7, y0: H * 0.942 - ps * 0.65, x1: W / 2 + ps * 0.7, y1: H * 0.942 + ps * 0.6 });
+  }
   const wmOn = s.wmShow && withResolvedWatermark(s, style).wmText.trim() !== '';
   // Watermark v3 (the shared TikTok stamp): report where the text is NOW (box + the spot Watermark v1
   // would take), so the stamp follows the words frame by frame like v1

@@ -124,6 +124,11 @@ export function withoutText<T>(draw: () => T): T {
   }
 }
 
+/** Whether text is being left out right now (the background pass): nothing drawn, nothing to measure. */
+export function textSuppressed(): boolean {
+  return suppressing;
+}
+
 /** Tests: does this canvas hold text? */
 export function _holdsText(c: object): boolean {
   return holdsText.has(c);

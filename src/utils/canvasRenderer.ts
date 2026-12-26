@@ -448,7 +448,7 @@ function renderComposedFrame(opts: RenderFrameOptions) {
   // "keep lyrics sharp" can leave every bit of text out of the rain
   watchText(opts.ctx);
   beginTextFrame();
-  beginTikTokFrame();
+  beginTikTokFrame(opts.ctx);
   renderStyleFrame(opts);
   // TikTok watermark (the styles in TIKTOK_WM_STYLES): drawn over the style's frame at the first
   // lyric line the style reported, before the rain so the drops refract it too.
