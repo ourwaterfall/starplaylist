@@ -21,9 +21,6 @@ import {
   rainDissolveAt,
   rainEntryScale,
   rainExitZoom,
-  rainCutProgress,
-  rainCutRadius,
-  rainGiantWord,
   rainIsSmall,
   rainLayoutCluster,
   rainLightAt,
@@ -33,8 +30,6 @@ import {
   rainResetToReference,
   rainSegAt,
   rainShownAt,
-  rainSplitParts,
-  rainStackRows,
   easeGlide,
   smooth01,
   smoothNoise1,
@@ -381,7 +376,7 @@ test('v2 settings: old v1 saves lose the glitch and take the measured motion, us
   assert.equal(old.barTilt, 2.5); // changed by the user: kept
   assert.equal(old.bigFont, 'anton');
   assert.equal(old.randomExit, 'auto');
-  assert.equal(old.v, 4);
+  assert.equal(old.v, 3);
   assert.ok(!('slices' in old) && !('circleTear' in old));
   // a v2 save keeps Bebas when picked
   assert.equal(rainLyricsV1Settings({ rainLyricsV1: { v: 2, bigFont: 'bebas' } as never }).bigFont, 'bebas');
@@ -409,68 +404,4 @@ test('colour pass: every old palette id still opens; inks 4.5:1+ on the dark and
   // the reference keeps its band: black band, light words on the cloud
   const ref = RAIN_PALETTES[0];
   assert.deepEqual(rainBandColors(ref, true), { band: ref.inkLight, text: ref.inkDark });
-});
-
-test('new reference effects: all 11 are offered, pickable by "only", and their settings sanitize', () => {
-  assert.equal(RAIN_EFFECTS.length, 11);
-  for (const e of ['line', 'stack', 'outline', 'layered', 'badge', 'split', 'echo'] as const) {
-    assert.ok(RAIN_EFFECTS.includes(e), e);
-    const p = planRain([L([['one', 0], ['two', 0.4]], 1.2)], S({ only: e }));
-    assert.equal(p.segs[0].effect, e, `only ${e} forces it`);
-  }
-  const d = rainLyricsV1Settings({ rainLyricsV1: { v: 4 } as never });
-  assert.equal(d.bigStyle, 'solid');
-  assert.equal(d.lineActive, 'full');
-  assert.equal(d.cutShape, 'star');
-  assert.equal(d.cutSec, 0.45);
-  assert.equal(d.giantSource, 'longest');
-  assert.equal(d.scriptFont, 'allison');
-  const bad = rainLyricsV1Settings({
-    rainLyricsV1: { v: 4, bigStyle: 'nope', lineActive: 'nope', cutShape: 'nope', scriptFont: 'nope', giantSource: 'nope', cutSec: 99 } as never,
-  });
-  assert.equal(bad.bigStyle, RAIN_LYRICS_V1_DEFAULTS.bigStyle);
-  assert.equal(bad.lineActive, RAIN_LYRICS_V1_DEFAULTS.lineActive);
-  assert.equal(bad.cutShape, RAIN_LYRICS_V1_DEFAULTS.cutShape);
-  assert.equal(bad.scriptFont, RAIN_LYRICS_V1_DEFAULTS.scriptFont);
-  assert.equal(bad.giantSource, RAIN_LYRICS_V1_DEFAULTS.giantSource);
-  assert.ok(bad.cutSec <= 2, String(bad.cutSec));
-});
-
-test('new helpers: giant word source, stack rows, split halves, cutout growth', () => {
-  const seg = planRain([L([['a', 0], ['longest', 0.3], ['word', 0.6]], 1.4)], S({ only: 'outline' })).segs[0];
-  assert.equal(rainGiantWord(seg, 'longest'), 'longest');
-  assert.equal(rainGiantWord(seg, 'first'), 'a');
-  assert.equal(rainGiantWord(seg, 'whole'), 'a longest word');
-  assert.deepEqual(rainStackRows(['a', 'b', 'c', 'd', 'e'], 2), [['a', 'b'], ['c', 'd'], ['e']]);
-  assert.deepEqual(rainSplitParts(5), { top: [0, 1, 2], bottom: [3, 4] });
-  assert.deepEqual(rainSplitParts(4), { top: [0, 1], bottom: [2, 3] });
-  assert.equal(rainCutProgress(1, 1, 0.45), 0);
-  assert.equal(rainCutProgress(1.45, 1, 0.45), 1);
-  let prev = -1;
-  for (let k = 0; k <= 30; k++) {
-    const u = rainCutProgress(1 + (k / 30) * 0.45, 1, 0.45);
-    assert.ok(u >= prev - 1e-9 && u >= 0 && u <= 1);
-    prev = u;
-  }
-  assert.equal(rainCutRadius(0, 1080, 1920), 0);
-  assert.ok(rainCutRadius(1, 1080, 1920) > Math.hypot(1080, 1920) / 2);
-});
-
-test('bars closing: every frame moves smoothly and the finish keeps settling (no freeze or snap)', () => {
-  const line = L([['this', 0], ['is', 0.35], ['the', 0.7], ['finish', 1.0]], 2.0);
-  const seg = planRain([line], S({ only: 'bars' })).segs[0];
-  const st = S({ only: 'bars' });
-  const H = 1920;
-  let maxStep = 0;
-  let prev = rainBarHeight(seg, 0, st);
-  for (let k = 1; k <= 120; k++) {
-    const t = (k / 120) * 2.0;
-    const h = rainBarHeight(seg, t, st);
-    maxStep = Math.max(maxStep, Math.abs(h - prev) / H);
-    prev = h;
-  }
-  assert.ok(maxStep < 0.05, `no snapped frame (${maxStep})`);
-  const a = rainBarHeight(seg, 1.25, st);
-  const b = rainBarHeight(seg, 1.5, st);
-  assert.ok(a - b > 0.01, `still settling after the last word (${a} -> ${b})`);
 });

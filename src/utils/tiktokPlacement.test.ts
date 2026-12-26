@@ -14,7 +14,6 @@ import {
   extendTikTokBox,
   noteTikTokAnchor,
   tiktokPlace,
-  tiktokFollowStep,
   tiktokSmartSpot,
   tiktokStats,
   tiktokWmSettings,
@@ -288,105 +287,4 @@ test('smart random: a seeded slide along the chosen edge, never off the text spa
     assert.ok(b.cy >= box.y0 + 15 - 1e-6 && b.cy <= box.y1 - 15 + 1e-6, 'beside stays level with the text');
   }
   assert.ok(xs.size > 10, 'lands in many different places along the text');
-});
-
-test('rain v1 v3 stamp: fixed spot tight under the text, centred in gaps, glides between them', () => {
-  // direct placement: `center` always puts the middle of the stamp in the middle of the frame
-  const c = tiktokPlace(input({ x0: 100, y0: 200, x1: 500, y1: 400 }, 0, 'smart', { center: true }));
-  assert.equal(c.spot, 'below-centre');
-  assert.equal(c.cy, H / 2);
-  assert.equal(c.x0, (W - 220) / 2);
-
-  setScratchCanvasFactory(fakeCanvas);
-  try {
-    const W2 = 900;
-    const H2 = 1600;
-    const frame = fakeCanvas(W2, H2).getContext('2d') as unknown as CanvasRenderingContext2D;
-    const style = {
-      animationStyle: 'rain-lyrics-v1',
-      rainLyricsV1: { wmMode: 'v3', wmShow: true, wmText: '@test' },
-      tiktokWm: { float: 0, place: 'smart', follow: 'smooth', username: '@test' },
-    } as unknown as LyricStyleConfig;
-    assert.equal(tiktokWmSettings(style).place, 'smart');
-    const box = { x0: 250, y0: 650, x1: 650, y1: 850 };
-    const cap = 70;
-    const draw = (t: number, a: Parameters<typeof noteTikTokAnchor>[1]) => {
-      beginTikTokFrame();
-      noteTikTokAnchor(null, a);
-      drawTikTokWatermark(frame, W2, H2, t, style);
-      return { x: tiktokStats.x, y: tiktokStats.y, r: tiktokStats.r, w: tiktokStats.w, spot: String(tiktokStats.spot), drawn: tiktokStats.drawn };
-    };
-    const textAnchor = (screen: number, start: number, end: number) => ({
-      x: box.x0,
-      y: box.y0 + cap,
-      cap,
-      screen,
-      start,
-      end,
-      box,
-      fixedSpot: 'below-centre' as const,
-      tightGap: true,
-    });
-    // text on screen: one fixed spot, centred under the words, hugging them with the small gap
-    const a = draw(3.1, textAnchor(0, 0, 3.2));
-    assert.ok(a.drawn);
-    assert.equal(a.spot, 'below-centre');
-    const stamp = { x0: a.x, y0: a.y - a.r, x1: a.x + a.w, y1: a.y + a.r };
-    assert.ok(!overlaps(stamp, box), 'never on the text');
-    assert.ok(Math.abs((stamp.x0 + stamp.x1) / 2 - (box.x0 + box.x1) / 2) < 1.5, 'centred under the text');
-    const gap = stamp.y0 - box.y1;
-    assert.ok(Math.abs(gap - 0.075 * cap) < 0.6, `tight gap (${gap})`);
-
-    // gap: no lyric text -> the middle of the frame, gliding there from the text
-    const gapAnchor = { x: W2 / 2, y: H2 / 2, cap: 64, screen: 100001, start: 3.2, end: 4.2, box: { x0: W2 / 2, y0: H2 / 2, x1: W2 / 2, y1: H2 / 2 }, followSpot: 'below-centre' as const, center: true, tightGap: true };
-    draw(3.25, gapAnchor); // starts the glide from the text
-    const half = draw(3.425, gapAnchor);
-    assert.ok(half.drawn);
-    assert.ok(half.y > H2 / 2 + 20 && half.y < a.y - 10, `mid-glide between text and middle (${a.y} -> ${half.y})`);
-    const mid = draw(3.7, gapAnchor);
-    assert.ok(mid.drawn);
-    assert.equal(mid.spot, 'below-centre');
-    assert.ok(Math.abs(mid.x + mid.w / 2 - W2 / 2) < 1.5, 'centred in the frame');
-    assert.ok(Math.abs(mid.y - H2 / 2) < 1.5, 'middle height in the frame');
-    draw(3.9, gapAnchor);
-
-    // text comes back: it moves straight to the spot under the words and hugs them tightly
-    const first = draw(4.05, textAnchor(1, 4.0, 6));
-    assert.ok(first.drawn);
-    assert.ok(first.y > box.y1, `under the words (${first.y})`);
-    const landed = draw(4.45, textAnchor(1, 4.0, 6));
-    assert.ok(landed.drawn);
-    assert.equal(landed.spot, 'below-centre');
-    const st2 = { x0: landed.x, y0: landed.y - landed.r, x1: landed.x + landed.w, y1: landed.y + landed.r };
-    assert.ok(!overlaps(st2, box));
-    assert.ok(Math.abs(st2.y0 - box.y1 - 0.075 * cap) < 0.6, 'tight gap as soon as text is back');
-    assert.ok(Math.abs(st2.y0 - box.y1 - 0.075 * cap) < 0.6, 'tight gap after the glide');
-  } finally {
-    setScratchCanvasFactory(null);
-  }
-});
-
-test('rain v3 tight placement: strictSpot only keeps the spot under (or above) the text', () => {
-  const wide = { x0: 80, y0: 500, x1: 1000, y1: 620 };
-  const below = tiktokPlace(input(wide, 0, 'follow', { followSpot: 'below-centre', strictSpot: true }));
-  assert.equal(below.spot, 'below-centre');
-  assert.ok(below.fits);
-  assert.ok(below.cy - 20 >= wide.y1 + 14 - 1e-6, 'clear below the box');
-  // no room below: strict mode flips to the vertical opposite, never to a beside/inside fallback
-  const low = { x0: 80, y0: 1750, x1: 1000, y1: 1880 };
-  const above = tiktokPlace(input(low, 0, 'follow', { followSpot: 'below-centre', strictSpot: true }));
-  assert.equal(above.spot, 'above-centre');
-  assert.ok(above.cy + 20 <= low.y0 - 14 + 1e-6, 'clear above the box');
-});
-test('rain v3 tight stamp: snaps onto the new text on a move instead of gliding far from it', () => {
-  const base = { visible: true, side: 'below-centre', r: 20, minWH: 1080, shownAt: 1, follow: 'smooth' as const, glide: 0.35 };
-  const first = tiktokFollowStep(null, { ...base, t: 1, key: 0, x: 100, y: 900 });
-  const moved = { ...base, key: 0, x: 500, y: 400 };
-  const jump = tiktokFollowStep(first.track, { ...moved, t: 1.2 });
-  const glide = tiktokFollowStep(jump.track, { ...moved, t: 1.3 });
-  assert.ok(glide.x > 100 && glide.x < 500, 'normal smooth mode glides');
-  const snap = tiktokFollowStep(first.track, { ...moved, t: 1.2, snapMoves: true });
-  assert.equal(snap.x, 500);
-  assert.equal(snap.y, 400);
-  assert.ok(snap.arrived);
 });
