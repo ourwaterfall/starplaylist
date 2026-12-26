@@ -234,6 +234,44 @@ test('drip sites: from the letters bottom profile (baseline runs, stroke, funnel
   assert.ok(z[0].funnel <= 30 * 0.55 + 1e-6);
 });
 
+test('drip sites: the stroke wall, the counter the drip drains, and where the next letter starts', () => {
+  // cols 20-39: a round bottom with a counter above it (wall 8, counter 50 high, 30 half-wide);
+  // cols 50-59: the stem of the next letter (another ink component)
+  const n = 60;
+  const bottoms = new Float64Array(n).fill(NaN);
+  const counters = new Uint8Array(n);
+  const inked = new Uint8Array(n);
+  const walls = new Float64Array(n);
+  const gaps = new Float64Array(n);
+  const cHalf = new Float64Array(n);
+  const comp = new Float64Array(n).fill(-1);
+  for (let i = 20; i < 40; i++) {
+    bottoms[i] = 100 - Math.abs(i - 29.5) * 2;
+    counters[i] = 1;
+    inked[i] = 1;
+    walls[i] = 8;
+    gaps[i] = 50;
+    cHalf[i] = 30;
+    comp[i] = 1;
+  }
+  for (let i = 50; i < 60; i++) {
+    bottoms[i] = 100;
+    inked[i] = 1;
+    walls[i] = 30;
+    comp[i] = 2;
+  }
+  const s = op2DripSites(bottoms, counters, 0, 1, 100, 40, inked, walls, gaps, cHalf, comp);
+  const o = s.find((q) => q.counter);
+  assert.ok(o, 'the round bottom over a counter is a hollow site');
+  assert.equal(o!.wall, 8);
+  assert.equal(o!.counterH, 50);
+  assert.equal(o!.counterW, 30);
+  assert.ok(Math.abs(o!.nearR - (50 - o!.x)) < 1e-6, 'the limit is the next letter, from the axis');
+  assert.ok(o!.nearR > o!.funnel / 2, 'the next letter is past the funnel');
+  assert.ok(o!.gapR <= o!.nearR + 1e-6, 'the free space ends before the next letter');
+  assert.equal(o!.nearL, Infinity, 'nothing on the left');
+});
+
 test('v22 settings: the rebuilt word extend drops the old trail keys; old saves keep working', () => {
   const d = OP2_LIQUID_DEFAULTS;
   assert.equal(d.extendLetter, 'vowel');

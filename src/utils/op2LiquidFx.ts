@@ -375,6 +375,18 @@ export interface Op2DripSite {
    * 0 for a stem or a round bottom (the lower half of the letter flows).
    */
   band: number;
+  /** Thickness of the letter's bottom stroke at the site, px (0 = unknown). */
+  wall: number;
+  /** Height of the enclosed counter above that stroke, px (0 = no counter: solid drip). */
+  counterH: number;
+  /** Half-width of that counter at its widest near the site, px (0 = no counter). */
+  counterW: number;
+  /**
+   * Free space from the axis to the nearest ink of a DIFFERENT letter (left / right), px
+   * (Infinity: none): the drip's meniscus never reaches past it.
+   */
+  nearL: number;
+  nearR: number;
 }
 
 /**
@@ -393,7 +405,13 @@ export function op2DripSites(
   /** Columns with any ink in the row (for the free space beside each funnel); optional. */
   inked?: ArrayLike<number>,
   /** Ink thickness of each column up from its bottom, px (tells a foot from a stem); optional. */
-  walls?: ArrayLike<number>
+  walls?: ArrayLike<number>,
+  /** Height of the enclosed counter above each column's bottom stroke, px (0 = none); optional. */
+  gaps?: ArrayLike<number>,
+  /** Half-width of that counter at its widest, px (0 = none); optional. */
+  cHalf?: ArrayLike<number>,
+  /** Ink component (letter) id of each column's lowest ink pixel (tells a neighbour from the letter); optional. */
+  comp?: ArrayLike<number>
 ): Op2DripSite[] {
   const n = bottoms.length;
   const near = (i: number, tol: number) => Number.isFinite(bottoms[i]) && bottoms[i] >= baseline - tol;
@@ -501,6 +519,8 @@ export function op2DripSites(
     // free space beside the funnel: the first inked column outside it, each side
     let gapL = Infinity;
     let gapR = Infinity;
+    let nearL = Infinity;
+    let nearR = Infinity;
     if (inked) {
       const lEdge = cx - funnel / 2;
       const rEdge = cx + funnel / 2;
@@ -516,9 +536,56 @@ export function op2DripSites(
           break;
         }
       }
+      if (comp) {
+        const id = comp[Math.min(n - 1, Math.max(0, Math.round(mid)))];
+        if (id >= 0) {
+          for (let c = Math.floor((lEdge - x0) / colW); c >= 0; c--) {
+            if (inked[c] && comp[c] !== id) {
+              nearL = Math.max(0, cx - (x0 + (c + 1) * colW));
+              break;
+            }
+          }
+          for (let c = Math.ceil((rEdge - x0) / colW); c < n; c++) {
+            if (inked[c] && comp[c] !== id) {
+              nearR = Math.max(0, x0 + c * colW - cx);
+              break;
+            }
+          }
+        }
+      }
     }
     const band = foot ? Math.min(cap * 0.62, Math.max(cap * 0.2, barWall * 2.2)) : 0;
-    out.push({ x: cx, stroke, bottom: bot, counter: all > 0 && cnt / all >= 0.5, funnel, cap, gapL, gapR, band });
+    // the bottom stroke's own thickness and the enclosed counter's size over the site's core columns
+    const med = (src: ArrayLike<number> | undefined, only: (c: number) => boolean) => {
+      if (!src) return 0;
+      const vs: number[] = [];
+      for (let c = Math.max(0, Math.round(mid) - r); c <= Math.min(n - 1, Math.round(mid) + r); c++) {
+        if (only(c) && src[c] > 0) vs.push(src[c]);
+      }
+      if (!vs.length) return 0;
+      vs.sort((p, q) => p - q);
+      return vs[vs.length >> 1];
+    };
+    const wall = med(walls, () => true);
+    const hasCounter = all > 0 && cnt / all >= 0.5 && !foot;
+    const counterH = hasCounter ? med(gaps, (c) => counters[c] > 0) : 0;
+    const counterW = hasCounter ? med(cHalf, (c) => counters[c] > 0) : 0;
+    out.push({
+      x: cx,
+      stroke,
+      bottom: bot,
+      counter: hasCounter,
+      funnel,
+      cap,
+      gapL,
+      gapR,
+      band,
+      wall,
+      counterH,
+      counterW,
+      nearL,
+      nearR,
+    });
     i = Math.max(j + 1, next);
   }
   // two sites whose funnels overlap (the bowl of a Q and its tail) are one letter's bottom: keep the
@@ -654,6 +721,8 @@ export interface Op2Liq2Drip {
   neck: number;
   shift: number;
   stretch: number;
+  /** Fall: how far the stub left on the letter still hangs below it (caps); 0 once it has healed. */
+  stub: number;
 }
 
 /**
@@ -668,13 +737,16 @@ export function op2Liq2State(t: number, start: number, len: number, pace: number
   const neck = OP2_LIQ2_NECK * len;
   if (n < nd) {
     const pinch = smoothstep(nd - 4.5, nd, n);
-    return { fall: false, n, m: 0, depth: Math.min(len, op2Liq2Depth(n)), pinch, neck, shift: 0, stretch: 1 };
+    return { fall: false, n, m: 0, depth: Math.min(len, op2Liq2Depth(n)), pinch, neck, shift: 0, stretch: 1, stub: 0 };
   }
   const m = n - nd;
   const shift = op2Liq2Fall(m) * len;
   if (0.26 * len + shift > maxDepth && m > OP2_LIQ2_STUB_FRAMES) return null;
   const stretch = 1 + (OP2_LIQ2_DROP_STRETCH * m) / (1 - OP2_LIQ2_NECK);
-  return { fall: true, n, m, depth: len, pinch: 1, neck, shift, stretch };
+  // the stub left on the letter springs back into the letter's own shape (reference: 0.1 of the drip's
+  // length right after, 0.03 ten frames later, settled by ~16)
+  const lam = Math.pow(m + 1, -0.6) * (1 - smoothstep(OP2_LIQ2_STUB_FRAMES - 6, OP2_LIQ2_STUB_FRAMES, m));
+  return { fall: true, n, m, depth: len, pinch: 1, neck, shift, stretch, stub: neck * lam };
 }
 
 /** Seconds from a drip's start until it lets go (at `pace`). */
