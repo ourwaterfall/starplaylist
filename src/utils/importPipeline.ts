@@ -51,6 +51,21 @@ import { describeIdentity, mergeOfficialIntoTimedLines } from './songIdentify';
 import { effectiveTranscriptionModel, identifyOrder, lyricsOrder, type ApiKeyProvider, type SongProviderPrefs } from './songProviders';
 import { providerAuthHeaders, shazamSamplesFromAudioBuffer } from './providerClient';
 import { extractVideoContactSheets } from './videoFrameExtract';
+import { parseSongHintFromFileName } from './songSearch';
+import {
+  alignOfficialToHeard,
+  hasRealWords,
+  lrcToClipLines,
+  makeQuality,
+  officialLinesFromLrclib,
+  parseLrcText,
+  placeholderLines,
+  plainLyricsToClipLines,
+  readQualityValue,
+  usableLines,
+  worseQuality,
+  type TranscriptQuality,
+} from './transcribeRescue';
 import { resolveReferenceLyrics, type VideoLyricsDetectionResult } from './videoLyricsDetect';
 
 export type AgentStepId = 'extract' | 'transcribe' | 'search' | 'align';
@@ -100,6 +115,12 @@ export interface ImportPipelineInput {
   signal: AbortSignal;
   /** Id for the new project (the batch queue passes a stable one); a fresh id when not given. */
   projectId?: string;
+  /**
+   * The batch queue sets this while it has tries left: a failure that a later try can fix (rate
+   * limit, busy, network) is thrown so the queue retries it, instead of being rescued with
+   * lower-quality lyrics at once. The last try (and the Import window) always rescues.
+   */
+  deferRescueForRetry?: boolean;
 }
 
 export interface ImportPipelineHooks {
@@ -124,6 +145,15 @@ export interface ImportPipelineResult {
   lines: LyricLine[];
   lineCount: number;
   wordCount: number;
+  /** Set when a fallback made the lyrics (see transcribeRescue.ts); null for a normal result. */
+  quality: TranscriptQuality | null;
+}
+
+/** True for a title worth searching LRCLIB with (not a download-site file id like "SnapTik-dot-Tech-9c63c6…"). */
+export function searchableTitle(title: string | null | undefined): string {
+  const t = String(title ?? '').replace(/snap ?tik|dot tech|ssstik|tiktok|download(ed)?|\b[0-9a-f]{12,}\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  const letters = t.replace(/[^\p{L}]/gu, '');
+  return letters.length >= 3 ? t.slice(0, 120) : '';
 }
 
 /** Official synced lyrics as timed lines (only when the AI could not time any part of the song). */
@@ -630,6 +660,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   };
 
   const chunkOutputs: Array<{ chunk: AudioChunkSpec; lines: RawAlignedLine[] }> = [];
+  // how the lyrics were made when a fallback had to step in (null: the normal, full-quality path)
+  let quality: TranscriptQuality | null = null;
   let bestMeta: StreamResultEnvelope['result'] | undefined;
   let lrcFallbackLines: RawAlignedLine[] | null = null;
 
@@ -705,6 +737,39 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       }
     }
   }
+  // the project around a set of lines (shared by the normal end and the empty-timeline rescue)
+  const buildProject = (lines: LyricLine[]): LyricProject => {
+    const meta = bestMeta || {};
+    const fallbackTitle = selectedFile.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    const now = Date.now();
+    return {
+      id: input.projectId || createSafeId('proj'),
+      ownerId,
+      title: (effectiveTitleHint || agentTitle || meta.title || agentGuessTitle || fallbackTitle || 'Untitled Track').slice(0, 160),
+      artist: (effectiveArtistHint || agentArtist || meta.artist || agentGuessArtist || 'Unknown Artist').slice(0, 160),
+      album: (meta.album || agentLrclib?.albumName || '').slice(0, 160),
+      genre: (meta.genre || '').slice(0, 80),
+      language: (meta.language || languageHint || 'English').slice(0, 64),
+      mood: (meta.mood || '').slice(0, 80),
+      bpm: Number(meta.bpm) || 0,
+      durationSec: extracted.durationSec,
+      sourceFileName: selectedFile.name.slice(0, 240),
+      sourceType: isVideoFile ? 'video' : 'audio',
+      hasLocalAudio: true,
+      // A style with its own ratio (ilham v1 is 4:3) opens in it; otherwise the user's default.
+      aspectRatio: defaultStyle.aspectRatio || defaultAspectRatio,
+      timingOffsetMs: defaultTimingOffsetMs,
+      lyrics: lines,
+      waveformPeaks: extracted.waveformPeaks,
+      style: {
+        ...defaultStyle,
+        animationStyle: defaultStyle.animationStyle || 'kinetic-flip',
+        backdropMode: defaultStyle.backdropMode || 'solid',
+      },
+      createdAt: now,
+      updatedAt: now,
+    };
+  };
   if (!instantLines) {
     if (chunks.length > 1) setStageLabel(`Transcribing ${chunks.length} parts at once…`);
     const partResults = await runPool(
@@ -724,6 +789,11 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       if (!env.result) continue;
       if (!bestMeta || (env.result.isIdentified && !bestMeta.isIdentified)) bestMeta = env.result;
       if (!streamLrclib && env.lrclib) streamLrclib = env.lrclib;
+      const partQuality = readQualityValue((env.result as { syncMeta?: { rescue?: unknown } }).syncMeta?.rescue ?? (env as { rescue?: unknown }).rescue);
+      if (partQuality) {
+        console.warn(`Part ${chunk.index + 1}: lyrics from the fallback "${partQuality.source}" (${partQuality.reason || 'no reason given'})`);
+        quality = worseQuality(quality, partQuality);
+      }
       chunkOutputs.push({ chunk, lines: cleanTimedLines((env.result.lines || []) as Array<RawAlignedLine & { text?: string }>) as RawAlignedLine[] });
     }
     // Lyric quality gate (2026-12-24): parts that came back as "[Music]" / one line of junk / far too
@@ -769,19 +839,73 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         console.warn('Free models backup failed:', err instanceof Error ? err.message : String(err));
       }
     }
-    if (!chunkOutputs.length && junkOutputs.length && !(agentLrclib || streamLrclib)?.syncedLyrics) {
-      throw new Error('The AI could not hear real lyrics in this audio (it only returned tags like [Music]). Try Find song + sync with the song name, or paste the lyrics.');
-    }
     const failedParts = partResults.filter((r) => r.status === 'rejected').length;
+    const firstPartError = (partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined)?.reason;
+    if (firstPartError) console.warn('Transcription part failed:', firstPartError instanceof Error ? firstPartError.message : String(firstPartError));
+    const junkError = new Error('The AI could not hear real lyrics in this audio (it only returned tags like [Music]). Try Find song + sync with the song name, or paste the lyrics.');
     const outcome = settleTranscribedParts({
       total: chunks.length,
       ok: chunkOutputs.length,
       failed: failedParts,
-      firstError: (partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined)?.reason,
+      firstError: firstPartError,
       syncedLrc: (agentLrclib || streamLrclib)?.syncedLyrics || '',
     });
-    if (outcome.kind === 'error') throw outcome.error;
-    if (outcome.kind === 'lrc') {
+    // Rescue ladder on this device (2026-12-26): instead of failing the song, use what was heard,
+    // then the song's LRCLIB lyrics fitted to the clip, then an editable timeline to fill in.
+    const rescueOnClient = async (why: unknown): Promise<{ lines: RawAlignedLine[]; quality: TranscriptQuality } | null> => {
+      const h = why ? humanizeAiError(why) : null;
+      const reason = h ? `${h.code}: ${why instanceof Error ? why.message : String(why)}`.slice(0, 200) : 'no usable lyrics in the answer';
+      console.warn(`Transcription rescue on the device (reason: ${reason})`);
+      if (h && input.deferRescueForRetry && h.retryable) return null; // the batch queue tries again first
+      const setupProblem = h && (h.code === 'no_key' || h.code === 'bad_key' || h.code === 'billing');
+      const phrases = extracted.energyHints?.vocalPhrases;
+      const dur = extracted.durationSec;
+      // a. whatever real words the AI did give (tags-only lines dropped)
+      const heard = usableLines(junkOutputs.flatMap((c) => c.lines).map((l) => ({ text: String(l.text || ''), start: Number(l.start), end: Number(l.end), words: (l as { words?: Array<{ text: string; start: number; end: number }> }).words })), dur);
+      if (heard.length) return { lines: heard as RawAlignedLine[], quality: makeQuality('partial', reason) };
+      // b. synced lyrics of the song (found by the song search or the server)
+      const lrcTrack = agentLrclib || streamLrclib || (agentConfidence !== 'low' ? agentFound?.lrclib || null : null);
+      if (lrcTrack?.syncedLyrics) {
+        const fit = lrcToClipLines(parseLrcText(lrcTrack.syncedLyrics), dur, (lrcTrack as { duration?: number }).duration ?? null, phrases);
+        if (fit) return { lines: fit.lines as RawAlignedLine[], quality: makeQuality(fit.how === 'scaled' ? 'lrclib-synced' : 'lrclib-plain', reason) };
+      }
+      // c. official plain lyrics of a likely / verified song
+      const plain = agentConfidence !== 'low' ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || lrcTrack?.plainLyrics || '' : '';
+      if (plain) {
+        const ls = plainLyricsToClipLines(plain, dur, phrases);
+        if (ls.length) return { lines: ls as RawAlignedLine[], quality: makeQuality('lrclib-plain', reason) };
+      }
+      // d. one LRCLIB search by the best name we have (typed hint, the agent's guess, the file name)
+      const guessTitle = searchableTitle(effectiveTitleHint || agentTitle || agentGuessTitle || parseSongHintFromFileName(selectedFile.name).title);
+      if (guessTitle && !controller.signal.aborted) {
+        try {
+          const guessArtist = effectiveArtistHint || agentArtist || agentGuessArtist || parseSongHintFromFileName(selectedFile.name).artist || '';
+          const ctrl = new AbortController();
+          const timer = window.setTimeout(() => ctrl.abort(), 5000);
+          const resp = await fetch(`/api/lrclib?title=${encodeURIComponent(guessTitle)}&artist=${encodeURIComponent(guessArtist)}`, { headers: { Accept: 'application/json' }, signal: ctrl.signal }).finally(() => window.clearTimeout(timer));
+          const track = resp.ok ? ((await resp.json().catch(() => null)) as { track?: { syncedLyrics?: string | null; plainLyrics?: string | null; duration?: number; trackName?: string } | null } | null)?.track : null;
+          if (track?.syncedLyrics) {
+            const fit = lrcToClipLines(parseLrcText(track.syncedLyrics), dur, track.duration ?? null, phrases);
+            if (fit) return { lines: fit.lines as RawAlignedLine[], quality: makeQuality(fit.how === 'scaled' ? 'lrclib-synced' : 'lrclib-plain', reason, `The AI could not transcribe this audio; lyrics of "${track.trackName || guessTitle}" from LRCLIB were fitted to it. Check they are the right song.`) };
+          }
+          if (track?.plainLyrics) {
+            const ls = plainLyricsToClipLines(track.plainLyrics, dur, phrases);
+            if (ls.length) return { lines: ls as RawAlignedLine[], quality: makeQuality('lrclib-plain', reason) };
+          }
+        } catch {
+          /* no lookup: the placeholder below */
+        }
+      }
+      // e. an editable timeline (never for a setup problem: that needs fixing, not hiding)
+      if (setupProblem) return null;
+      return { lines: placeholderLines(dur, phrases) as RawAlignedLine[], quality: makeQuality('placeholder', reason) };
+    };
+    let rescued: { lines: RawAlignedLine[]; quality: TranscriptQuality } | null = null;
+    if (outcome.kind === 'error' || (!chunkOutputs.length && junkOutputs.length && !(agentLrclib || streamLrclib)?.syncedLyrics)) {
+      rescued = await rescueOnClient(firstPartError);
+      if (controller.signal.aborted) return null;
+      if (!rescued) throw outcome.kind === 'error' ? outcome.error : junkError;
+    } else if (outcome.kind === 'lrc') {
       // (Dec 2026) placed where the clip IS in the song (Shazam's position, or the words heard while
       // finding the song), not from the song's start: a mid-song clip used to get the intro's lines
       let fbAnalysis: ReturnType<typeof analyzeVocalOnsets> | null = null;
@@ -799,12 +923,31 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         analysis: fbAnalysis,
       });
       if (!placed) {
-        const err = settleTranscribedParts({ total: chunks.length, ok: 0, failed: chunks.length, firstError: (partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined)?.reason });
-        if (err.kind === 'error') throw err.error;
+        rescued = await rescueOnClient(firstPartError);
+        if (controller.signal.aborted) return null;
+        if (!rescued) {
+          const err = settleTranscribedParts({ total: chunks.length, ok: 0, failed: chunks.length, firstError: firstPartError });
+          if (err.kind === 'error') throw err.error;
+        }
       } else {
         lrcFallbackLines = placed.lines as RawAlignedLine[];
+        quality = worseQuality(quality, makeQuality('lrclib-synced', firstPartError ? String((firstPartError as Error)?.message || firstPartError).slice(0, 200) : 'transcript was not lyrics'));
         console.info(`Official synced lyrics placed on the clip (${placed.how}).`);
       }
+    }
+    if (rescued) {
+      quality = worseQuality(quality, rescued.quality);
+      console.warn(`Lyrics made by the fallback "${rescued.quality.source}": ${rescued.quality.note}`);
+      updateStep('align', 'active', rescued.quality.note);
+      if (rescued.quality.level === 'placeholder') {
+        // nothing to sync: an editable timeline, saved as a project with an "Add lyrics" badge
+        const ph = normalizeLyricLines(rescued.lines as Parameters<typeof normalizeLyricLines>[0], extracted.durationSec);
+        const project = { ...buildProject(ph), transcriptQuality: rescued.quality };
+        updateStep('align', 'done', 'No lyrics found: an empty timeline is ready to fill in');
+        setProgress(100);
+        return { project, mediaBlob: isVideoFile ? extracted.playbackWavBlob : selectedFile, lines: ph, lineCount: ph.length, wordCount: 0, quality: rescued.quality };
+      }
+      lrcFallbackLines = rescued.lines;
     }
     if (outcome.note) {
       console.warn(outcome.note);
@@ -855,6 +998,21 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     }
     const found = linesFromRepair(r.value.lines, r.value.span, alignedLines.map((l) => ({ text: String(l.text || ''), start: Number(l.start), end: Number(l.end) })), extracted.durationSec);
     if (found.length) alignedLines = [...alignedLines, ...found].sort((a, b) => Number(a.start) - Number(b.start)).slice(0, MAX_LYRIC_LINES);
+  }
+  // Low-confidence song, but LRCLIB lyrics came back for it (2026-12-26): cross-check them with what
+  // was heard. When most heard words match, the official words go onto the heard timing (audio-based
+  // times kept); a weak match means another song, and the heard words stay.
+  if (agentConfidence === 'low' && !instantLines && !lrcFallbackLines && alignedLines.length) {
+    const crossTrack = streamLrclib || agentFound?.lrclib || null;
+    const official = officialLinesFromLrclib(crossTrack);
+    if (official.length >= 2) {
+      const heardForCheck = alignedLines.map((l) => ({ text: String(l.text || ''), start: Number(l.start), end: Number(l.end), words: (l as { words?: Array<{ text: string; start: number; end: number }> }).words }));
+      const cross = alignOfficialToHeard(heardForCheck, official, extracted.durationSec, { minMatch: 0.6, phrases: extracted.energyHints?.vocalPhrases });
+      if (cross && cross.lines.some((l) => hasRealWords(l.text))) {
+        console.info(`LRCLIB cross-check: ${Math.round(cross.matchRatio * 100)}% of heard words match; official words applied to the heard timing.`);
+        alignedLines = cross.lines as RawAlignedLine[];
+      }
+    }
   }
   // Verified song: its real words replace misheard ones (same word count only, so every word
   // keeps exactly the time the sync gave it).
@@ -1119,37 +1277,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     0
   );
 
-  const fallbackTitle = selectedFile.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-  const now = Date.now();
   const isVideo = isVideoFile;
-
-  const newProject: LyricProject = {
-    id: input.projectId || createSafeId('proj'),
-    ownerId,
-    title: (effectiveTitleHint || agentTitle || res.title || agentGuessTitle || fallbackTitle || 'Untitled Track').slice(0, 160),
-    artist: (effectiveArtistHint || agentArtist || res.artist || agentGuessArtist || 'Unknown Artist').slice(0, 160),
-    album: (res.album || agentLrclib?.albumName || '').slice(0, 160),
-    genre: (res.genre || '').slice(0, 80),
-    language: (res.language || languageHint || 'English').slice(0, 64),
-    mood: (res.mood || '').slice(0, 80),
-    bpm: Number(res.bpm) || 0,
-    durationSec: extracted.durationSec,
-    sourceFileName: selectedFile.name.slice(0, 240),
-    sourceType: isVideo ? 'video' : 'audio',
-    hasLocalAudio: true,
-    // A style with its own ratio (ilham v1 is 4:3) opens in it; otherwise the user's default.
-    aspectRatio: defaultStyle.aspectRatio || defaultAspectRatio,
-    timingOffsetMs: defaultTimingOffsetMs,
-    lyrics: cleanedLines,
-    waveformPeaks: extracted.waveformPeaks,
-    style: {
-      ...defaultStyle,
-      animationStyle: defaultStyle.animationStyle || 'kinetic-flip',
-      backdropMode: defaultStyle.backdropMode || 'solid',
-    },
-    createdAt: now,
-    updatedAt: now,
-  };
+  const newProject: LyricProject = { ...buildProject(cleanedLines), ...(quality ? { transcriptQuality: quality } : {}) };
 
   if (v3Ok) setAppliedRevealLead(newProject.id, syncPrefs.revealLeadMs);
   if (agentFound) {
@@ -1204,5 +1333,6 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     lines: cleanedLines,
     lineCount: cleanedLines.length,
     wordCount: wordCountTotal,
+    quality,
   };
 }

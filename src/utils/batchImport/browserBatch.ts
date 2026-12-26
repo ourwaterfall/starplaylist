@@ -201,6 +201,8 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
         // The same queue item always makes the same project (Dec 2026): a retry, or a run that
         // starts again after a reload, replaces its project instead of adding a duplicate.
         projectId: batchProjectId(item.id),
+        // tries left: a rate limit / busy AI is retried by the queue before lower-quality fallbacks
+        deferRescueForRetry: item.attempts < (instance?.getState().settings.maxAttempts ?? 3),
       },
       {
         onProgress: (p) => ctx.report({ progress: p }),
@@ -233,6 +235,7 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       lineCount: res.lineCount,
       wordCount: res.wordCount,
       durationSec: project.durationSec,
+      ...(res.quality ? { quality: { level: res.quality.level, note: res.quality.note } } : {}),
     };
   } catch (err) {
     // a missing / refused AI key or a content refusal: retrying the item can't help

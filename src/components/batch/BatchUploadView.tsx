@@ -20,6 +20,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { QualityBadge } from '../QualityBadge';
 import type { LyricAnimationStyle, LyricProject } from '../../types/studio';
 import { ANIMATION_STYLES } from '../../data/presets';
 import { styleThumbUrl } from '../../data/styleThumbs';
@@ -595,6 +596,7 @@ const BatchItemCard: React.FC<{
               {STATUS_LABELS[it.status]}
               {it.attempts > 1 && !done ? ` ${it.attempts}/${maxAttempts}` : ''}
             </span>
+            {done && it.quality && <QualityBadge level={it.quality.level} note={it.quality.note} />}
             <span className="text-[11px] text-[var(--text-muted)] truncate">
               {done && it.artist ? `${it.artist} · ` : ''}
               {it.kind === 'video' ? 'Video → audio' : 'Audio'} · {formatSize(it.fileSize)}
@@ -608,7 +610,7 @@ const BatchItemCard: React.FC<{
             </div>
           )}
           <div className="mt-1.5 text-[11px] text-[var(--text-secondary)] truncate">
-            {retryIn !== null ? `Trying again in ${retryIn} s` : it.stage || (it.status === 'queued' ? `Waiting · #${index + 1} in line` : '')}
+            {retryIn !== null ? `Trying again in ${retryIn} s` : done && it.quality ? it.quality.note : it.stage || (it.status === 'queued' ? `Waiting · #${index + 1} in line` : '')}
             {running && it.progress > 0 ? ` · ${it.progress}%` : ''}
           </div>
           {it.error && it.status !== 'done' && (

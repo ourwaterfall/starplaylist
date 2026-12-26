@@ -120,6 +120,7 @@ import { RaindropsSection } from './RaindropsSection';
 import { MotionBlurSection } from './MotionBlurSection';
 import { TikTokWarpToggle, TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { QualityBadge } from './QualityBadge';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
 
@@ -1172,6 +1173,21 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-500 ease-out" style={{ width: `${Math.max(4, Math.round(aiResyncProgress * 100))}%` }} />
                 </div>
                 <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">Locked lines stay as they are. Undo puts everything back in one step.</p>
+              </div>
+            )}
+
+            {project.transcriptQuality && (
+              <div className="mb-3 p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] flex items-start gap-2" data-testid="lyrics-quality-notice">
+                <QualityBadge level={project.transcriptQuality.level} />
+                <p className="flex-1 min-w-0 text-[11px] leading-snug text-[var(--text-secondary)]">{project.transcriptQuality.note}</p>
+                <button
+                  type="button"
+                  onClick={() => onUpdateMeta({ transcriptQuality: undefined })}
+                  className="shrink-0 h-8 px-2 rounded-md text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  aria-label="Dismiss the lyrics quality note"
+                >
+                  OK
+                </button>
               </div>
             )}
 
