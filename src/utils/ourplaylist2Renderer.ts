@@ -84,6 +84,24 @@ import { opApplyPose } from './opSymbolFlip';
 import { ShadowSpriteCache, buildShadowSprite, drawShadowSprite, resolveTextShadow, type ResolvedTextShadow } from './textShadow';
 import { op2FxAny } from './op2LiquidFx';
 import { composeOp2Fx, type FxRun } from './op2LiquidFxRender';
+import {
+  op2ElegantFont,
+  op2FadeApplies,
+  op2FadeAt,
+  op2FontCaseText,
+  op2FontChoices,
+  op2SpacedOffsets,
+  op2SpacingEm,
+  op2SpacingPeakEm,
+  op2SweepAt,
+  op2SweepBar,
+  op2SweepColors,
+  op2SweepProfile,
+  op2SweepWindow,
+  op2SweepX,
+} from './op2TextFx';
+import { livePreviewFor } from './livePreview';
+import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -98,6 +116,13 @@ export interface Ourplaylist2FrameInput {
   beats?: number[] | null;
   /** Export frame rate: the strobe runs on its whole frames (undefined = the preview's 30 fps grid). */
   fps?: number;
+  /**
+   * The editor's live player: shows a running Style-panel "Preview" (livePreview.ts, op2Preview.ts)
+   * for its few seconds. Never in an export.
+   */
+  livePreview?: boolean;
+  /** Settings laid over the saved ones (the Style panel's effect thumbnails). */
+  settingsPatch?: Partial<Ourplaylist2Settings>;
 }
 
 /**
@@ -131,7 +156,9 @@ function lineFont(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, s: Our
 
 // ---- caches ----------------------------------------------------------------------------------------
 
-let lastPlan: { key: string; plan: Op2Plan } | null = null;
+// a few plans (the live player's and the Style panel thumbnails' sample) so they never evict each other
+const planCache: Array<{ key: string; plan: Op2Plan }> = [];
+const PLAN_CACHE_MAX = 4;
 
 function beatsSig(b: number[] | null): string {
   if (!b || !b.length) return 'grid';
@@ -150,9 +177,18 @@ function linesSig(lines: LyricLine[]): string {
 export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec: number, fin?: Op2Finisher, beats: number[] | null = null): Op2Plan {
   const f = fin ?? { mode: 'none', sym: '', keepMark: false };
   const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.invertMode, s.beatOffsetMs, s.beatsPerInvert, s.invertMode === 'smart' ? beatsSig(beats) : '', s.holdSec, s.wmEvery, s.normalMaxWords, s.invertOff, Math.round(durationSec * 10), f.mode, f.sym, f.keepMark, syllableTimingKey()].join('/');
-  if (lastPlan && lastPlan.key === key) return lastPlan.plan;
+  const i = planCache.findIndex((c) => c.key === key);
+  if (i >= 0) {
+    const hit = planCache[i];
+    if (i > 0) {
+      planCache.splice(i, 1);
+      planCache.unshift(hit);
+    }
+    return hit.plan;
+  }
   const plan = buildOp2Plan(lines, s, durationSec, f, beats);
-  lastPlan = { key, plan };
+  planCache.unshift({ key, plan });
+  if (planCache.length > PLAN_CACHE_MAX) planCache.pop();
   return plan;
 }
 
@@ -233,6 +269,28 @@ function grungePattern(ctx: CanvasRenderingContext2D | ScratchCtx, k: number, am
 interface Run {
   text: string;
   x: number;
+  /** v20 Text spacing: each glyph's offset from x (frame px); none = one fillText (the font's own spacing). */
+  glyphs?: Array<{ ch: string; dx: number }>;
+  /** Drawn width (frame px), when known. */
+  w?: number;
+  /** v20 Fade in text: opacity (1 when absent) and vertical offset, px. */
+  alpha?: number;
+  dy?: number;
+}
+
+/** Fills (or strokes) a run's text at its place: one call, or glyph by glyph when it is spaced. */
+function drawRunText(target: Target, r: Run, squeeze: number, y: number, ox: number, oy: number, stroke = false): void {
+  if (r.glyphs) {
+    for (const g of r.glyphs) {
+      target.setTransform(squeeze, 0, 0, 1, r.x + g.dx + ox, y + oy);
+      if (stroke) target.strokeText(g.ch, 0, 0);
+      else target.fillText(g.ch, 0, 0);
+    }
+    return;
+  }
+  target.setTransform(squeeze, 0, 0, 1, r.x + ox, y + oy);
+  if (stroke) target.strokeText(r.text, 0, 0);
+  else target.fillText(r.text, 0, 0);
 }
 
 type Target = CanvasRenderingContext2D | ScratchCtx;
@@ -244,9 +302,14 @@ function paintRuns(runs: Run[], font: string, squeeze: number, baseline: number,
     target.fillStyle = color;
     target.textAlign = 'left';
     target.textBaseline = 'alphabetic';
+    const a0 = target.globalAlpha;
     for (const r of runs) {
-      target.setTransform(squeeze, 0, 0, 1, r.x + ox, baseline + oy);
-      target.fillText(r.text, 0, 0);
+      if (r.alpha !== undefined) {
+        if (r.alpha <= 0.002) continue;
+        target.globalAlpha = a0 * r.alpha;
+      }
+      drawRunText(target, r, squeeze, baseline + (r.dy ?? 0), ox, oy);
+      target.globalAlpha = a0;
     }
   };
 }
@@ -258,11 +321,26 @@ function paintStretched(runs: Run[], font: string, squeeze: number, baseline: nu
     target.fillStyle = color;
     target.textAlign = 'left';
     target.textBaseline = 'alphabetic';
+    const a0 = target.globalAlpha;
     for (const r of runs) {
-      const w = target.measureText(r.text).width * squeeze;
+      if (r.alpha !== undefined) {
+        if (r.alpha <= 0.002) continue;
+        target.globalAlpha = a0 * r.alpha;
+      }
+      const w = r.w ?? target.measureText(r.text).width * squeeze;
       const cx = r.x + w / 2;
-      target.setTransform(squeeze * st.sx, 0, 0, st.sy, cx + (r.x - cx) * st.sx + ox, cy + (baseline - cy) * st.sy + oy);
-      target.fillText(r.text, 0, 0);
+      const y = baseline + (r.dy ?? 0);
+      if (r.glyphs) {
+        for (const g of r.glyphs) {
+          const gx = r.x + g.dx;
+          target.setTransform(squeeze * st.sx, 0, 0, st.sy, cx + (gx - cx) * st.sx + ox, cy + (y - cy) * st.sy + oy);
+          target.fillText(g.ch, 0, 0);
+        }
+      } else {
+        target.setTransform(squeeze * st.sx, 0, 0, st.sy, cx + (r.x - cx) * st.sx + ox, cy + (y - cy) * st.sy + oy);
+        target.fillText(r.text, 0, 0);
+      }
+      target.globalAlpha = a0;
     }
   };
 }
@@ -349,11 +427,16 @@ function measure(ctx: CanvasRenderingContext2D, font: string, text: string): num
 
 export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const { ctx, width: W, height: H, timeSec: t, style } = input;
-  const s = withResolvedWatermark(ourplaylist2Settings(style), style);
+  let s = withResolvedWatermark(ourplaylist2Settings(style), style);
+  // a Style-panel "Preview" (live player only, never the export) or a thumbnail's own settings
+  if (op2PreviewApplies(input)) s = op2PreviewSettings(s, livePreviewFor<Op2PreviewSpec>(OP2_PREVIEW_SCOPE)?.data);
+  if (input.settingsPatch) s = { ...s, ...input.settingsPatch };
   const col = op2Colors(s);
   const dur = input.durationSec ?? 0;
   const fs = wordFinisherSettings(style);
   const plan = ourplaylist2Plan(input.lyrics, s, dur, { mode: fs.mode, sym: finisherText(fs), keepMark: fs.keepMark === true }, input.beats ?? null);
+  framePlan = plan;
+  frameFonts = op2FontChoices(plan, s, s.seed);
   const u = op2Unit(W, H);
   const k = u / 720;
   // v10: exactly two colours that invert - light text on the dark screens, dark text on the light
@@ -373,6 +456,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
   const ink = op2DipColor(toned.ink, dipF);
+  frameBg = bg;
+  frameInk = ink;
 
   const line = op2LineAt(plan, t);
   const { avoid, decoIdx } = decoState(ctx, W, H, u, plan, s, style, t);
@@ -427,28 +512,20 @@ let boxAnchor = { x: 0, y: 0, cap: 0 };
 
 function lineTextBox(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig, t?: number): OpRect {
   if (line.big) {
-    const mode = s.bigCaps ? 'upper' : s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
-    const face = opBigFace(ctx, s.bigFont);
-    const cap0 = OP2_BIG_CAP * u * (s.bigSize / 100);
-    const px0 = cap0 / face.cap;
-    const sq = face.squeeze * (s.bigSqueeze / 100);
-    const font = `${face.weight} ${px0.toFixed(2)}px ${face.stack}`;
-    const maxW = W * OP2_MAX_W;
-    let wMax = 0;
-    let capMax = 0;
     // a big screen shows one word at a time: the box of the word on screen NOW (so Watermark v3 sits
-    // next to that word and moves with it), else the widest one
-    const now = t !== undefined ? line.words[op2Visible(line, t).word] : undefined;
-    for (const raw of now !== undefined ? [now] : line.words) {
-      const w = measure(ctx, font, shown(raw, mode, style)) * sq;
-      const f = w > maxW ? maxW / w : 1;
-      wMax = Math.max(wMax, w * f);
-      capMax = Math.max(capMax, cap0 * f);
+    // next to that word and moves with it), else the widest one (spacing at its widest)
+    const now = t !== undefined ? op2Visible(line, t).word : -1;
+    let best: { x0: number; x1: number; top: number; bottom: number; baseline: number; cap: number } | null = null;
+    for (let w = 0; w < line.words.length; w++) {
+      if (now >= 0 && w !== now) continue;
+      const L = bigLayout(ctx, W, H, u, line, w, s, style, t !== undefined ? t : 'peak');
+      const ww = spacedWidth(ctx, L, L.full);
+      const b = { x0: W / 2 - ww / 2 - L.padX * 0.6, x1: W / 2 + ww / 2 + L.padX * 0.6, top: L.top, bottom: L.bottom, baseline: L.baseline, cap: L.cap };
+      if (!best || b.x1 - b.x0 > best.x1 - best.x0 || b.bottom - b.top > best.bottom - best.top) best = best ? { x0: Math.min(best.x0, b.x0), x1: Math.max(best.x1, b.x1), top: Math.min(best.top, b.top), bottom: Math.max(best.bottom, b.bottom), baseline: b.baseline, cap: Math.max(best.cap, b.cap) } : b;
     }
-    const px = capMax / face.cap;
-    const baseline = H / 2 + capMax / 2;
-    boxAnchor = { x: W / 2 - wMax / 2, y: baseline, cap: capMax };
-    return { x0: W / 2 - wMax / 2 - px * 0.06, x1: W / 2 + wMax / 2 + px * 0.06, y0: baseline - capMax * 1.12, y1: baseline + px * 0.08 };
+    if (!best) best = { x0: W / 2, x1: W / 2, top: H / 2, bottom: H / 2, baseline: H / 2, cap: 0 };
+    boxAnchor = { x: best.x0, y: best.baseline, cap: best.cap };
+    return { x0: best.x0, x1: best.x1, y0: best.top, y1: best.bottom };
   }
   const lf = lineFont(ctx, style, s);
   const mode = s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
@@ -633,7 +710,140 @@ export function op2ScriptGeom(ctx: CanvasRenderingContext2D, W: number, g: { bas
   };
 }
 
-/** The big word (block letters), as before v16. Returns its baseline and cap height. */
+// ---- v20: big word layout (block face or a Random font face; Text spacing) ---------------------------
+
+/** The frame being drawn: its plan and its Random font picks (set once per frame). */
+let framePlan: Op2Plan | null = null;
+/** The frame's background and text colours (Line sweep 'auto' colours). */
+let frameBg = '#000000';
+let frameInk = '#FFFFFF';
+let frameFonts: Map<string, string> = new Map();
+
+const fontPx = (font: string) => parseFloat(font.split(' ')[1]);
+interface InkEm {
+  asc: number;
+  desc: number;
+}
+const inkCache = new Map<string, InkEm>();
+/** Ink extent of `text` above / below the baseline, per px of font size (cached once the face is loaded). */
+function inkEm(ctx: CanvasRenderingContext2D, font: string, text: string): InkEm {
+  const key = `${font}|${text}`;
+  const hit = inkCache.get(key);
+  if (hit) return hit;
+  if (inkCache.size > 600) inkCache.clear();
+  ctx.save();
+  ctx.font = font;
+  const m = ctx.measureText(text) as TextMetrics;
+  ctx.restore();
+  const px = fontPx(font) || 100;
+  const asc = Number.isFinite(m.actualBoundingBoxAscent) && m.actualBoundingBoxAscent > 0 ? m.actualBoundingBoxAscent / px : 0.7;
+  const desc = Number.isFinite(m.actualBoundingBoxDescent) ? Math.max(0, m.actualBoundingBoxDescent) / px : 0.2;
+  const v = { asc, desc };
+  if (canvasFontReady(font)) inkCache.set(key, v);
+  return v;
+}
+
+const kickedFonts = new Set<string>();
+/** Starts loading an elegant face the first time it is needed; the preview repaints when it arrives. */
+function kickFont(load: string): void {
+  if (kickedFonts.has(load) || typeof document === 'undefined' || canvasFontReady(load)) return;
+  kickedFonts.add(load);
+  const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+  if (!fonts?.load) return;
+  void fonts.load(load).then(
+    () => {
+      inkCache.clear();
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('cadence-art-ready'));
+    },
+    () => undefined
+  );
+}
+
+interface BigLayout {
+  font: string;
+  sq: number;
+  px: number;
+  /** Cap height (block face) / the word's ink ascent (elegant face), px. */
+  cap: number;
+  baseline: number;
+  /** Ink box top / bottom, px. */
+  top: number;
+  bottom: number;
+  /** Side padding of the text box, px. */
+  padX: number;
+  /** The whole word and the part shown so far, as drawn (case, censor). */
+  full: string;
+  part: string;
+  /** Any raw text in this word's case. */
+  caseOf: (raw: string) => string;
+  /** Letter spacing now, px (0 = the font's own). */
+  ls: number;
+  elegant: boolean;
+}
+
+/**
+ * Big word `w` of `line`: its face (the big-word face, or the Random font face picked for it), size,
+ * place and letter spacing at `t` ('peak' = the widest it gets). The size is fixed for the whole word
+ * (it fits the frame at its widest spacing), so the letters open / close without the word resizing.
+ */
+function bigLayout(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, w: number, s: Ourplaylist2Settings, style: LyricStyleConfig, t: number | 'peak', partRaw?: string): BigLayout {
+  const maxW = W * OP2_MAX_W;
+  const mode = s.bigCaps ? 'upper' : s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
+  const raw = line.words[w] ?? partRaw ?? '';
+  const fid = frameFonts.get(`${line.index}:${w}`);
+  const ef = fid ? op2ElegantFont(fid) : undefined;
+  const caseOf = (x: string) => (ef ? shown(op2FontCaseText(x, s.fontRandCase, applyTextCase(x, mode)), 'none', style) : shown(x, mode, style));
+  const full = caseOf(raw);
+  const part = partRaw === undefined ? full : caseOf(partRaw);
+  const spaced = !ef?.connected;
+  const emPeak = spaced ? op2SpacingPeakEm(s) : 0;
+  const emNow = !spaced ? 0 : t === 'peak' ? emPeak : op2SpacingEm(line, w, t, s);
+  const gaps = Math.max(0, Array.from(full).length - 1);
+  if (ef) {
+    kickFont(ef.load);
+    const fontAt = (p: number) => `${ef.weight} ${p.toFixed(2)}px ${ef.stack}`;
+    const f100 = fontAt(100);
+    // x-height of the face (per px) sets the size: lower-case script letters as tall as 62 % of a block
+    // big word's capitals (x Random font size), then the word fits the width and height of the frame
+    const xh = Math.max(0.15, inkEm(ctx, f100, 'x').asc);
+    const ink = inkEm(ctx, f100, full);
+    const capBlock = OP2_BIG_CAP * u * (s.bigSize / 100);
+    const wEm = measure(ctx, f100, full) / 100 + emPeak * gaps;
+    const hEm = Math.max(0.2, ink.asc + ink.desc);
+    const px = Math.min((capBlock * 0.62 * (s.fontRandSize / 100)) / xh, (maxW * 0.96) / Math.max(1e-3, wEm), (H * 0.8) / hEm);
+    const baseline = H / 2 + ((ink.asc - ink.desc) / 2) * px;
+    return { font: fontAt(px), sq: 1, px, cap: ink.asc * px, baseline, top: baseline - ink.asc * px - px * 0.06, bottom: baseline + ink.desc * px + px * 0.06, padX: px * 0.22, full, part, caseOf, ls: emNow * px, elegant: true };
+  }
+  const face = opBigFace(ctx, s.bigFont);
+  let cap = OP2_BIG_CAP * u * (s.bigSize / 100);
+  let px = cap / face.cap;
+  const sq = face.squeeze * (s.bigSqueeze / 100);
+  const fontAt = (p: number) => `${face.weight} ${p.toFixed(2)}px ${face.stack}`;
+  const fw = measure(ctx, fontAt(px), full) * sq + emPeak * px * gaps;
+  if (fw > maxW) {
+    const f = maxW / fw;
+    px *= f;
+    cap *= f;
+  }
+  const baseline = H / 2 + cap / 2;
+  return { font: fontAt(px), sq, px, cap, baseline, top: baseline - cap * 1.12, bottom: baseline + px * 0.08, padX: px * 0.1, full, part, caseOf, ls: emNow * px, elegant: false };
+}
+
+/** Width of `text` (already cased) in a big layout, spacing included. */
+function spacedWidth(ctx: CanvasRenderingContext2D, L: BigLayout, text: string): number {
+  const n = Array.from(text).length;
+  return measure(ctx, L.font, text) * L.sq + L.ls * Math.max(0, n - 1);
+}
+
+/** Glyph offsets of `text` in a big layout when it is spaced (none at the font's own spacing). */
+function glyphsOf(ctx: CanvasRenderingContext2D, L: BigLayout, text: string): Run['glyphs'] {
+  if (Math.abs(L.ls) < 0.005) return undefined;
+  const chars = Array.from(text);
+  const offs = op2SpacedOffsets(chars, (p) => (p ? measure(ctx, L.font, p) : 0), L.sq, L.ls);
+  return chars.map((ch, i) => ({ ch, dx: offs[i] }));
+}
+
+/** The big word (block letters, or a Random font face), with its fill-in, spacing and sweep. Returns its baseline and cap height. */
 function drawBigWord(
   ctx: CanvasRenderingContext2D,
   W: number,
@@ -650,90 +860,190 @@ function drawBigWord(
   stretching: boolean,
   shadowFor: ShadowFor
 ): { baseline: number; cap: number } | null {
-  const maxW = W * OP2_MAX_W;
-  {
-    const mode = s.bigCaps ? 'upper' : s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
-    const rawWord = line.words[vis.word] ?? vis.text;
-    const full = shown(rawWord, mode, style);
-    const part = shown(vis.part, mode, style);
-    const face = opBigFace(ctx, s.bigFont);
-    let cap = OP2_BIG_CAP * u * (s.bigSize / 100);
-    let px = cap / face.cap;
-    const sq = face.squeeze * (s.bigSqueeze / 100);
-    const fontAt = (p: number) => `${face.weight} ${p.toFixed(2)}px ${face.stack}`;
-    let font = fontAt(px);
-    const fw = measure(ctx, font, full) * sq;
-    if (fw > maxW) {
-      const f = maxW / fw;
-      px *= f;
-      cap *= f;
-      font = fontAt(px);
-    }
-    const baseline = H / 2 + cap / 2;
-    if (s.fillOn) {
-      // fill-in: the whole word is up (outlined / dim) and fills in as it is sung ("SHA" filled, then "DOW")
-      const fullW = measure(ctx, font, full) * sq;
-      const x = W / 2 - fullW / 2;
-      // v13 (2026-12-23 fix): the fill follows the word's own reveal steps (op2FillProgress): plain
-      // words are full at once, the filled part only grows, and a finished word stays full
-      const fp = op2FillProgress(line, vis.word, t, s.fillMode);
-      const widthOf = (p: string) => (p ? Math.min(fullW, measure(ctx, font, shown(p, mode, style)) * sq) : 0);
-      const fromW = 0;
-      const toW = fp.prefix === null ? fullW : widthOf(fp.prefix) + (fp.next !== null ? (widthOf(fp.next) - widthOf(fp.prefix)) * fp.p : 0);
-      const fillsAll = fromW <= 0.5 && toW >= fullW - 0.5;
-      const fillCol = s.fillColorMode === 'custom' ? s.fillColor : ink;
-      const box = { x0: x - px * 0.1, x1: x + fullW + px * 0.1, top: baseline - cap * 1.12, bottom: baseline + px * 0.08 };
-      drawTextLayer(ctx, W, H, box, s.grunge, k, s.seed, line.index, (target, ox, oy) => {
-        target.font = font;
-        target.textAlign = 'left';
-        target.textBaseline = 'alphabetic';
-        if (!fillsAll) {
-          target.save();
-          target.setTransform(sq, 0, 0, 1, x + ox, baseline + oy);
-          if (s.fillUnfilled === 'dim') {
-            target.globalAlpha *= 0.3;
-            target.fillStyle = ink;
-            target.fillText(full, 0, 0);
-          } else {
-            target.strokeStyle = ink;
-            target.lineJoin = 'round';
-            // the squeeze thins vertical strokes; widen the pen to keep the outline even-ish
-            target.lineWidth = Math.max(1, cap * 0.022) / Math.sqrt(sq);
-            target.strokeText(full, 0, 0);
-          }
-          target.restore();
+  const L = bigLayout(ctx, W, H, u, line, vis.word, s, style, t, vis.part);
+  const { font, sq, px, cap, baseline, full, part } = L;
+  const lsKey = L.ls ? `|ls${L.ls.toFixed(2)}` : '';
+  const sweep = op2SweepAt(t, framePlan ? op2SweepWindow(framePlan, line, vis.word, s) : null);
+  if (s.fillOn) {
+    // fill-in: the whole word is up (outlined / dim) and fills in as it is sung ("SHA" filled, then "DOW")
+    const fullW = spacedWidth(ctx, L, full);
+    const x = W / 2 - fullW / 2;
+    const run: Run = { text: full, x, glyphs: glyphsOf(ctx, L, full), w: fullW };
+    // v13 (2026-12-23 fix): the fill follows the word's own reveal steps (op2FillProgress): plain
+    // words are full at once, the filled part only grows, and a finished word stays full
+    const fp = op2FillProgress(line, vis.word, t, s.fillMode);
+    const widthOf = (p: string) => {
+      if (!p) return 0;
+      const c = L.caseOf(p);
+      return Math.min(fullW, measure(ctx, font, c) * sq + L.ls * Array.from(c).length);
+    };
+    const fromW = 0;
+    const toW = fp.prefix === null ? fullW : widthOf(fp.prefix) + (fp.next !== null ? (widthOf(fp.next) - widthOf(fp.prefix)) * fp.p : 0);
+    const fillsAll = fromW <= 0.5 && toW >= fullW - 0.5;
+    const fillCol = s.fillColorMode === 'custom' ? s.fillColor : ink;
+    const box = { x0: x - L.padX, x1: x + fullW + L.padX, top: L.top, bottom: L.bottom };
+    const paint = (target: Target, ox: number, oy: number) => {
+      target.font = font;
+      target.textAlign = 'left';
+      target.textBaseline = 'alphabetic';
+      if (!fillsAll) {
+        target.save();
+        if (s.fillUnfilled === 'dim') {
+          target.globalAlpha *= 0.3;
+          target.fillStyle = ink;
+          drawRunText(target, run, sq, baseline, ox, oy);
+        } else {
+          target.strokeStyle = ink;
+          target.lineJoin = 'round';
+          // the squeeze thins vertical strokes; widen the pen to keep the outline even-ish
+          target.lineWidth = Math.max(1, cap * 0.022) / Math.sqrt(sq);
+          drawRunText(target, run, sq, baseline, ox, oy, true);
         }
-        if (toW - fromW > 0.5) {
-          // the filled span (open to the word's edge at either end so the glyph overhang is kept)
-          const left = fromW <= 0.5 ? box.x0 - 2 : x + fromW;
-          const right = toW >= fullW - 0.5 ? box.x1 + 2 : x + toW;
-          target.save();
-          target.setTransform(1, 0, 0, 1, ox, oy);
-          target.beginPath();
-          target.rect(left, box.top - 2, right - left, box.bottom - box.top + 4);
-          target.clip();
-          target.setTransform(sq, 0, 0, 1, x + ox, baseline + oy);
-          target.fillStyle = fillCol;
-          target.fillText(full, 0, 0);
-          target.restore();
-        }
-      }, shadowFor(['fill', full, font, x.toFixed(1), baseline.toFixed(1), toW.toFixed(1), s.fillUnfilled].join('|')));
-      fxCapture?.push({ text: full, x, w: fullW, baseline, cap, font, sq, ls: 0, word: vis.word });
-      return { baseline, cap };
-    }
-    const pw = measure(ctx, font, part) * sq;
-    const x = W / 2 - pw / 2;
-    const bigBox = { x0: x - px * 0.1, x1: x + pw + px * 0.1, top: baseline - cap * 1.12, bottom: baseline + px * 0.08 };
-    drawTextLayer(
-      ctx, W, H,
-      stretching && vis.word === 0 ? stretchBox(bigBox, W / 2, baseline - cap / 2, st) : bigBox,
-      s.grunge, k, s.seed, line.index,
-      stretching && vis.word === 0 ? paintStretched([{ text: part, x }], font, sq, baseline, ink, baseline - cap / 2, st) : paintRuns([{ text: part, x }], font, sq, baseline, ink),
-      shadowFor(['big', part, font, x.toFixed(1), baseline.toFixed(1), vis.word === 0 ? `${st.sx.toFixed(3)},${st.sy.toFixed(3)}` : ''].join('|'))
-    );
-    fxCapture?.push({ text: part, x, w: pw, baseline, cap, font, sq, ls: 0, word: vis.word, ...(stretching && vis.word === 0 ? { st: { sx: st.sx, sy: st.sy, cx: x + pw / 2, cy: baseline - cap / 2 } } : {}) });
+        target.restore();
+      }
+      if (toW - fromW > 0.5) {
+        // the filled span (open to the word's edge at either end so the glyph overhang is kept)
+        const left = fromW <= 0.5 ? box.x0 - 2 : x + fromW;
+        const right = toW >= fullW - 0.5 ? box.x1 + 2 : x + toW;
+        target.save();
+        target.setTransform(1, 0, 0, 1, ox, oy);
+        target.beginPath();
+        target.rect(left, box.top - 2, right - left, box.bottom - box.top + 4);
+        target.clip();
+        target.fillStyle = fillCol;
+        drawRunText(target, run, sq, baseline, ox, oy);
+        target.restore();
+      }
+    };
+    drawTextLayer(ctx, W, H, box, s.grunge, k, s.seed, line.index, paint, shadowFor(['fill', full, font, x.toFixed(1), baseline.toFixed(1), toW.toFixed(1), s.fillUnfilled].join('|') + lsKey));
+    if (sweep) drawSweep(ctx, W, H, box, paint, cap, sweep, s, true);
+    fxCapture?.push({ text: full, x, w: fullW, baseline, cap, font, sq, ls: L.ls, word: vis.word });
     return { baseline, cap };
   }
+  const pw = spacedWidth(ctx, L, part);
+  const x = W / 2 - pw / 2;
+  const run: Run = { text: part, x, glyphs: glyphsOf(ctx, L, part), w: pw };
+  const bigBox = { x0: x - L.padX, x1: x + pw + L.padX, top: L.top, bottom: L.bottom };
+  const stretched = stretching && vis.word === 0;
+  const paint = stretched ? paintStretched([run], font, sq, baseline, ink, baseline - cap / 2, st) : paintRuns([run], font, sq, baseline, ink);
+  drawTextLayer(
+    ctx, W, H,
+    stretched ? stretchBox(bigBox, W / 2, baseline - cap / 2, st) : bigBox,
+    s.grunge, k, s.seed, line.index,
+    paint,
+    shadowFor(['big', part, font, x.toFixed(1), baseline.toFixed(1), vis.word === 0 ? `${st.sx.toFixed(3)},${st.sy.toFixed(3)}` : ''].join('|') + lsKey)
+  );
+  if (sweep && !stretched) drawSweep(ctx, W, H, bigBox, paint, cap, sweep, s, true);
+  fxCapture?.push({ text: part, x, w: pw, baseline, cap, font, sq, ls: L.ls, word: vis.word, ...(stretched ? { st: { sx: st.sx, sy: st.sy, cx: x + pw / 2, cy: baseline - cap / 2 } } : {}) });
+  return { baseline, cap };
+}
+
+// ---- v20: Line sweep --------------------------------------------------------------------------------------
+
+/** Opacity of the sweep over the background, relative to inside the letters ('shine'). */
+const SWEEP_SPILL = 0.5;
+/** Stops of the bar's gradient across its band (both halves): the core's edges get their own stops. */
+const SWEEP_STOPS = 24;
+const sweepGradients = new Map<string, CanvasGradient>();
+/**
+ * The bar + its glow as one linear gradient across the band (-half .. +half), built once per look and
+ * size and reused every frame: it is laid on a rectangle turned to the tilt, so the edges are
+ * anti-aliased at any angle and nothing is blurred at draw time.
+ */
+function sweepGradient(c: Target, half: number, coreFrac: number, glow01: number, color: string): CanvasGradient | null {
+  const key = `${half.toFixed(2)}|${coreFrac.toFixed(4)}|${glow01.toFixed(2)}|${color}`;
+  const hit = sweepGradients.get(key);
+  if (hit) return hit;
+  if (typeof c.createLinearGradient !== 'function') return null;
+  const g = c.createLinearGradient(-half, 0, half, 0);
+  if (!g || typeof g.addColorStop !== 'function') return null;
+  const [r, gg, b] = hexRgb(color);
+  // sample the profile densely in the glow and exactly at the core's edges (crisp, still anti-aliased)
+  const us = new Set<number>([0, coreFrac, Math.min(1, coreFrac + 1 / Math.max(2, half)), 1]);
+  for (let i = 0; i <= SWEEP_STOPS / 2; i++) us.add(coreFrac + ((1 - coreFrac) * i) / (SWEEP_STOPS / 2));
+  const list = [...us].filter((u) => u >= 0 && u <= 1).sort((x, y) => x - y);
+  const edge = Math.min(0.5, 1 / Math.max(2, half));
+  const alphaAt = (u: number) => (u <= coreFrac ? 1 : Math.max(op2SweepProfile(u, coreFrac, glow01, 1e9), u < coreFrac + edge ? 1 - (u - coreFrac) / edge : 0));
+  for (const u of list) {
+    const a = alphaAt(u).toFixed(4);
+    g.addColorStop(0.5 + u / 2, `rgba(${r},${gg},${b},${a})`);
+    g.addColorStop(0.5 - u / 2, `rgba(${r},${gg},${b},${a})`);
+  }
+  if (sweepGradients.size > 24) sweepGradients.delete(sweepGradients.keys().next().value as string);
+  sweepGradients.set(key, g);
+  return g;
+}
+
+/**
+ * The sweep over a text box: 'shine' = the light runs through the letters (the text repainted into a
+ * small layer the size of the band, the sprite laid on it source-in) with a faint glow around them;
+ * 'line' = the thin line passes over the text, a little taller than it.
+ */
+function drawSweep(ctx: CanvasRenderingContext2D, W: number, H: number, box: { x0: number; x1: number; top: number; bottom: number }, paint: (target: Target, ox: number, oy: number) => void, cap: number, at: { p: number; a: number }, s: Ourplaylist2Settings, big = false): void {
+  const alpha = at.a * (s.sweepOpacity / 100) * ctx.globalAlpha;
+  if (alpha <= 0.004) return;
+  const bar = op2SweepBar(cap, s, big);
+  const h = Math.max(1, box.bottom - box.top);
+  const ang = (s.sweepAngle * Math.PI) / 180;
+  const cos = Math.cos(ang);
+  const sin = Math.sin(ang);
+  const ext = s.sweepLook === 'line' ? h * 0.14 : 0;
+  const xc = op2SweepX(at.p, box.x0, box.x1, h + 2 * ext, bar.half / Math.max(0.3, cos), s.sweepAngle, s.sweepReverse);
+  const cy = (box.top + box.bottom) / 2;
+  const len = (h + 2 * ext) / Math.max(0.3, cos) + 2 * bar.half * Math.abs(sin) + 4;
+  const glow01 = s.sweepGlow / 100;
+  const col = op2SweepColors(s, frameInk, frameBg);
+  const coreFrac = bar.core / 2 / bar.half;
+  const reach = bar.half / Math.max(0.3, cos) + Math.abs(Math.tan(ang)) * (h / 2 + ext) + 2;
+  const rx0 = Math.max(0, Math.floor(xc - reach));
+  const rx1 = Math.min(W, Math.ceil(xc + reach));
+  const ry0 = Math.max(0, Math.floor(box.top - ext - 2));
+  const ry1 = Math.min(H, Math.ceil(box.bottom + ext + 2));
+  if (rx1 <= rx0 || ry1 <= ry0) return;
+  const band = (c: Target, ox: number, oy: number, a: number, color: string) => {
+    const g = sweepGradient(c, bar.half, coreFrac, glow01, color);
+    if (!g) return;
+    c.globalAlpha = a;
+    c.setTransform(cos, sin, -sin, cos, xc + ox, cy + oy);
+    c.fillStyle = g;
+    c.fillRect(-bar.half, -len / 2, bar.half * 2, len);
+  };
+  // over the background: 'line' = the full bar (a little taller than the text); 'shine' = the same bar,
+  // softer (SWEEP_SPILL) and within the text's height, so it reads as one continuous line that turns
+  // bright as it passes through the letters
+  // only over the text's own box, so the bar never floats beside the text as it enters / leaves
+  ctx.save();
+  ctx.beginPath();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.rect(box.x0, ry0, box.x1 - box.x0, ry1 - ry0);
+  ctx.clip();
+  // ... and it fades in / out as it crosses the box's ends, so the clip never shows as a seam
+  const inBox = Math.min(xc - box.x0, box.x1 - xc) / Math.max(1, reach);
+  const edgeK = inBox <= 0 ? 0 : inBox >= 1 ? 1 : inBox * inBox * (3 - 2 * inBox);
+  if (edgeK > 0) band(ctx, 0, 0, alpha * edgeK * (s.sweepLook === 'line' ? 1 : SWEEP_SPILL), col.over);
+  ctx.restore();
+  if (s.sweepLook === 'line' && col.inside === col.over) return;
+  const rw = rx1 - rx0;
+  const rh = ry1 - ry0;
+  // the band layer's size in 64 px steps: the bar's box moves by a pixel every frame, and resizing a
+  // canvas every frame reallocates it (slow on phones); only the rw x rh corner is used
+  const layer = scratchCanvas('op2-sweep', Math.ceil(rw / 64) * 64, Math.ceil(rh / 64) * 64);
+  if (!layer) return;
+  const lc = layer.ctx;
+  lc.save();
+  lc.setTransform(1, 0, 0, 1, 0, 0);
+  lc.globalAlpha = 1;
+  lc.globalCompositeOperation = 'source-over';
+  lc.clearRect(0, 0, rw + 1, rh + 1);
+  paint(lc, -rx0, -ry0);
+  lc.globalCompositeOperation = 'source-in';
+  band(lc, -rx0, -ry0, 1, col.inside);
+  lc.restore();
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(layer.canvas as CanvasImageSource, 0, 0, rw, rh, rx0, ry0, rw, rh);
+  ctx.restore();
 }
 
 /** A normal line (words so far, centred). */
@@ -789,12 +1099,24 @@ function drawNormalLine(
   const runs: Run[] = [];
   let x = x0;
   const sp = spaceOf(font) * sq;
+  // v20 Fade in text: on every Nth normal line each word fades (and rises a touch) in as it shows
+  const fading = framePlan !== null && op2FadeApplies(framePlan, line, s);
   shownWords.forEach((w, i) => {
     if (i) x += sp;
-    runs.push({ text: w, x });
+    const run: Run = { text: w, x };
+    if (fading) {
+      const f = op2FadeAt(line, i, t, s, cap);
+      if (f.a < 1) {
+        run.alpha = f.a;
+        run.dy = -f.dy;
+      }
+    }
+    runs.push(run);
     x += measure(ctx, font, w) * sq;
   });
+  const fadeKey = fading ? runs.map((r) => (r.alpha === undefined ? '' : `${r.alpha.toFixed(2)}/${(r.dy ?? 0).toFixed(1)}`)).join(',') : '';
   const lineBox = { x0: x0 - px * 0.1, x1: x0 + visW + px * 0.1, top: baseline - px * 0.95, bottom: baseline + px * 0.3 };
+  const sweep = op2SweepAt(t, framePlan ? op2SweepWindow(framePlan, line, null, s) : null);
   if (fxCapture)
     runs.forEach((r, i) => {
       const w = measure(ctx, font, r.text) * sq;
@@ -814,9 +1136,12 @@ function drawNormalLine(
     drawTextLayer(ctx, W, H, box, s.grunge, k, s.seed, line.index, (target, ox, oy) => {
       first(target, ox, oy);
       rest(target, ox, oy);
-    }, shadowFor(['line', runs.map((r) => `${r.text}@${r.x.toFixed(1)}`).join(' '), font, baseline.toFixed(1), `${st.sx.toFixed(3)},${st.sy.toFixed(3)}`].join('|')));
+    }, shadowFor(['line', runs.map((r) => `${r.text}@${r.x.toFixed(1)}`).join(' '), font, baseline.toFixed(1), `${st.sx.toFixed(3)},${st.sy.toFixed(3)}`, fadeKey].join('|')));
   } else {
-    drawTextLayer(ctx, W, H, lineBox, s.grunge, k, s.seed, line.index, paintRuns(runs, font, sq, baseline, ink), shadowFor(['line', runs.map((r) => `${r.text}@${r.x.toFixed(1)}`).join(' '), font, baseline.toFixed(1)].join('|')));
+    const paint = paintRuns(runs, font, sq, baseline, ink);
+    drawTextLayer(ctx, W, H, lineBox, s.grunge, k, s.seed, line.index, paint, shadowFor(['line', runs.map((r) => `${r.text}@${r.x.toFixed(1)}`).join(' '), font, baseline.toFixed(1), fadeKey].join('|')));
+    // v20 Line sweep: once the line is complete, a light bar sweeps across it
+    if (sweep) drawSweep(ctx, W, H, lineBox, paint, cap, sweep, s);
   }
 }
 
@@ -858,33 +1183,19 @@ const fin = (v: number, d: number) => (Number.isFinite(v) && v > 0 ? v : d);
 
 /** A finished big word as drawLine draws it: left / right, cap top, baseline, ink bottom, cap height. */
 function bigWordGeom(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, w: number, s: Ourplaylist2Settings, style: LyricStyleConfig) {
-  const mode = s.bigCaps ? 'upper' : s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
-  const raw = line.words[w] ?? '';
-  let lastPart = raw;
+  let lastPart = line.words[w] ?? '';
   for (const st of line.steps) if (st.w === w) lastPart = st.part;
-  const full = shown(raw, mode, style);
-  const text = s.fillOn ? full : shown(lastPart, mode, style);
-  const face = opBigFace(ctx, s.bigFont);
-  let cap = OP2_BIG_CAP * u * (s.bigSize / 100);
-  let px = cap / face.cap;
-  const sq = face.squeeze * (s.bigSqueeze / 100);
-  const fontAt = (p: number) => `${face.weight} ${p.toFixed(2)}px ${face.stack}`;
-  let font = fontAt(px);
-  const fw = measure(ctx, font, full) * sq;
-  if (fw > W * OP2_MAX_W) {
-    const f = (W * OP2_MAX_W) / fw;
-    px *= f;
-    cap *= f;
-    font = fontAt(px);
-  }
-  const tw = measure(ctx, font, text) * sq;
-  const baseline = H / 2 + cap / 2;
+  // the word as it ends (v20: in its Random font face, at its final spacing)
+  const L = bigLayout(ctx, W, H, u, line, w, s, style, Number.POSITIVE_INFINITY, lastPart);
+  const text = s.fillOn ? L.full : L.part;
+  const tw = spacedWidth(ctx, L, text);
   ctx.save();
-  ctx.font = font;
+  ctx.font = L.font;
   const tm = ctx.measureText(text) as TextMetrics;
   ctx.restore();
   const x0 = W / 2 - tw / 2;
-  return { x0, x1: x0 + tw, top: baseline - cap, baseline, bottom: baseline + Math.max(0, Math.min(px * 0.3, fin(tm.actualBoundingBoxDescent, 0))), cap, fonts: [font] };
+  const bottom = L.elegant ? L.bottom : L.baseline + Math.max(0, Math.min(L.px * 0.3, fin(tm.actualBoundingBoxDescent, 0)));
+  return { x0, x1: x0 + tw, top: L.baseline - L.cap, baseline: L.baseline, bottom, cap: L.cap, fonts: [L.font] };
 }
 
 /** A finished normal line as drawLine draws it, with its real ink box. */

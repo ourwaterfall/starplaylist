@@ -40,22 +40,24 @@ test('Style tab: "Show all settings" is on the first time and every setting show
   const html = withStorage({}, render);
   assert.match(html, /role="switch" aria-checked="true" aria-label="Show all settings"/);
   assert.match(html, />Choose settings</);
-  for (const l of ['Line size', 'Word spacing', 'Glow', 'Strobe', 'ourplaylist v2 palette']) assert.ok(has(html, l), l);
+  for (const l of ['Line size', 'Word spacing', 'Glow', 'Speed', 'ourplaylist v2 palette', 'Strobe in the mix', 'Line sweep in the mix', 'How often (every N)']) assert.ok(has(html, l), l);
   assert.ok(!has(html, 'Fill style'), 'Fill style was retired in v13 (no longer shown)');
   assert.ok(!html.includes('data-pick-body'), 'no filtering');
-  assert.equal(shownSections(html).length, 17); // the panel has grown to 17 sections (Script overlay, Word fill-in, Watermark, v19: Word extend, Word pop, Liquid drops, Liquid text v1 / v2, ...)
+  // 2026-12-26: every effect is a row of one Effects picker (thumbnail, switch, gear), so the panel is
+  // five sections: colours, text, Effects, Texture & ending, watermark
+  assert.deepEqual(shownSections(html).sort(), ['colours:Colours & palette', 'effects:Effects', 'effects:Texture & ending', 'text:Text & font', 'watermark:Watermark']);
 });
 
 test('Style tab: off, only the picked settings show (and the switch they sit under)', () => {
   const saved = JSON.stringify({
     showAll: false,
-    picked: { 'ourplaylist-v2': ['text:Text & font::Line size', 'effects:Bottom symbol::Size', 'colours:Colours & palette::ourplaylist v2 palette'] },
+    picked: { 'ourplaylist-v2': ['text:Text & font::Line size', 'effects:Effects::Size', 'colours:Colours & palette::ourplaylist v2 palette'] },
   });
   const html = withStorage({ [PICKER_STORAGE_KEY]: saved }, render);
   assert.match(html, /role="switch" aria-checked="false" aria-label="Show all settings"/);
   for (const l of ['Line size', 'Size', 'ourplaylist v2 palette']) assert.ok(has(html, l), `${l} shows`);
-  for (const l of ['Word spacing', 'Glow', 'Strobe', 'Fill style', 'Line stays after', 'Hue shift (both)']) assert.ok(!has(html, l), `${l} is hidden`);
-  assert.deepEqual(shownSections(html).sort(), ['colours:Colours & palette', 'effects:Bottom symbol', 'text:Text & font']);
+  for (const l of ['Word spacing', 'Glow', 'Speed', 'Fill style', 'Line stays after', 'Hue shift (both)']) assert.ok(!has(html, l), `${l} is hidden`);
+  assert.deepEqual(shownSections(html).sort(), ['colours:Colours & palette', 'effects:Effects', 'text:Text & font']);
   assert.match(html, /data-pick-body/);
   assert.match(html, /data-pick-show/);
   // another style's picks do not leak in
@@ -66,10 +68,10 @@ test('Style tab: off, only the picked settings show (and the switch they sit und
 });
 
 test('Style tab: a section picked whole shows all of it, hints included', () => {
-  const saved = JSON.stringify({ showAll: false, picked: { 'ourplaylist-v2': ['effects:Strobe::*'] } });
+  const saved = JSON.stringify({ showAll: false, picked: { 'ourplaylist-v2': ['effects:Effects::*'] } });
   const html = withStorage({ [PICKER_STORAGE_KEY]: saved }, render);
-  assert.deepEqual(shownSections(html), ['effects:Strobe']);
-  assert.ok(has(html, 'Strobe'));
-  const strobe = /<section[^>]*data-section="effects:Strobe"[\s\S]*?<\/section>/.exec(html)?.[0] ?? '';
-  assert.ok(!strobe.includes('data-pick-body'), 'whole section: nothing filtered inside');
+  assert.deepEqual(shownSections(html), ['effects:Effects']);
+  assert.ok(has(html, 'Strobe in the mix') && has(html, 'Speed'));
+  const fxs = /<section[^>]*data-section="effects:Effects"[\s\S]*?<\/section>/.exec(html)?.[0] ?? '';
+  assert.ok(!fxs.includes('data-pick-body'), 'whole section: nothing filtered inside');
 });

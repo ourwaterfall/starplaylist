@@ -8,6 +8,7 @@
 
 import { syllableStepAt, syllableSteps } from './syllableTiming';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
+import { OP2_ELEGANT_IDS, op2ElegantFont, sanitizeFontList } from './op2TextFx';
 
 // ---- Big-word fonts --------------------------------------------------------------------------------
 
@@ -90,7 +91,10 @@ export function ourplaylistFontLoads(style: { animationStyle?: string; ourplayli
   // v16 Script overlay on ourplaylist v2 big words: Italianno ("Thunder Script", src/index.css)
   const script = id === 'ourplaylist-v2' && (raw as { scriptOn?: unknown } | undefined)?.scriptOn === true ? ['400 96px "Thunder Script"'] : [];
   // (v19's Liquid text v1 Bodoni face is no longer used since v20: the style keeps its own fonts)
-  return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big), ...script];
+  // v20 Random font (big words): the selected elegant faces
+  const rf = id === 'ourplaylist-v2' ? (raw as { fontRandOn?: unknown; fontRandList?: unknown } | undefined) : undefined;
+  const elegant = rf?.fontRandOn === true ? sanitizeFontList(rf.fontRandList, OP2_ELEGANT_IDS).map((f) => op2ElegantFont(f)!.load) : [];
+  return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big), ...script, ...elegant];
 }
 
 // ---- Corner decorations ------------------------------------------------------------------------------

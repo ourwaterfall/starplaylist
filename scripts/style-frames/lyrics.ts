@@ -220,6 +220,7 @@ export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'liquid1') return LIQUID1_LYRICS;
   if (name === 'liquid2') return LIQUID2_LYRICS;
   if (name === 'drip') return DRIP_LYRICS;
+  if (name === 'op2fx') return OP2FX_LYRICS;
   if (name === 'crazy') return CRAZY_LYRICS;
   if (name === 'ilham5long') return ILHAM5_LONG_LYRICS;
   if (name === 'ilham5') return ILHAM5_LYRICS;
@@ -295,4 +296,15 @@ export const DRIP_LYRICS: LyricLine[] = [
   timed('too much', [1.85, 2.3], 3.0),
   timed("well let's get naughty", [3.05, 3.4, 3.75, 4.05], 4.9),
   timed('i mean', [4.95, 5.4], 6.0),
+];
+
+// ourplaylist v2 v20 effects (Line sweep / Text spacing / Random font / Fade in text): normal lines and
+// big screens with a quick word next to a long-held one.
+export const OP2FX_LYRICS: LyricLine[] = [
+  timed("i'm feeling like i did", [0.3, 0.6, 0.95, 1.2, 1.45], 2.6),
+  timed('too much', [2.7, 3.1], 5.0),
+  timed('nothing else to say', [5.1, 5.45, 5.8, 6.1], 7.6),
+  timed('forever tonight', [7.7, 9.3], 10.6),
+  timed('we keep on dancing', [10.7, 11.0, 11.3, 11.6], 13.0),
+  timed('so good', [13.1, 13.45], 15.2),
 ];

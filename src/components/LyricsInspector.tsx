@@ -1840,7 +1840,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 )}
               </PSection>
             )}
-            {isOurplaylist2 && <Ourplaylist2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
+            {isOurplaylist2 && <Ourplaylist2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} aspectRatio={project.aspectRatio} />}
 
             {isPrimoCd && (
               <PrimoPanel
