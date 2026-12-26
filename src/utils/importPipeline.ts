@@ -453,7 +453,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     // Never let the sync step adopt a song name nobody verified.
     form.append('verifiedOnly', 'true');
     form.append('quality', loadSyncSettings().quality);
-    // Stage 3 (last): the transcription model the user picked (falls back to Gemini without its key)
+    // Stage 3 (last): the transcription model the user picked ("Free models first" without its key)
     form.append('transcriptionModel', effectiveTranscriptionModel(providerPrefs, apiKeyStatus || {}));
     if (languageHint.trim()) form.append('languageHint', languageHint.trim());
     if (includeExistingLyrics && resolvedRef.lyrics) {
@@ -592,6 +592,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         title: agentTitle,
         artist: agentArtist,
         signal: controller.signal,
+        size: providerPrefs.localModel,
         onProgress: (l) => {
           setStageLabel(`${partPrefix}${l}`);
         },

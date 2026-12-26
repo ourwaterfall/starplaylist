@@ -18,7 +18,7 @@ import type { LyricLine } from '../types/studio';
 import { analyzeVocalOnsets, type VocalOnset } from './audioRefine';
 import { deepSyncLines, describeDeepSync, type DeepReference, type DeepSyncReport } from './deepSync';
 import { balanceSourceWeights, describeImprove, type ImproveLine, type SyncCandidate } from './improveSync';
-import { providerAuthHeaders } from './providerClient';
+import { appendTranscriptionFlags, providerAuthHeaders } from './providerClient';
 import { isNetworkFetchError, isRetryableHttpStatus } from './transcriptionPlan';
 import { encodeMonoWav, vocalFocus } from './vocalFocus';
 
@@ -179,6 +179,7 @@ export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): P
     if (run.artist && !/^unknown artist$/i.test(run.artist)) form.append('artistHint', run.artist);
     if (run.lrclibId) form.append('lrclibId', String(run.lrclibId));
     if (run.effort) form.append('effort', run.effort);
+    appendTranscriptionFlags(form);
     return form;
   };
   stage('Listening with every model at once…', 0.1);

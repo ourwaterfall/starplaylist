@@ -71,10 +71,14 @@ import {
   API_KEY_ENV,
   TRANSCRIPTION_FALLBACKS,
   TRANSCRIPTION_MODELS,
+  QuotaCooldown,
+  freeRotationOrder,
+  isQuotaError,
   identifyOrder,
   lyricsOrder,
   normalizeProviderPrefs,
   sameSong,
+  type ApiKeyProvider,
   type ProviderCandidate,
   type TranscriptionModelId,
 } from './src/utils/songProviders.ts';
@@ -98,7 +102,22 @@ import {
   shazamRecognize,
 } from './src/server/songProviders.ts';
 import { createApiKeyRoutes, createApiKeyStore } from './src/server/apiKeys.ts';
-import { transcribeAssemblyAi, transcribeDeepgram, transcribeElevenLabs, transcribeGeminiTranscribe1, transcribeGroqWhisper, transcribeOpenRouterWhisper, transcribeOvhWhisper, transcribeWhisperx } from './src/server/transcriptionModels.ts';
+import {
+  GPU_SERVER_ROUTES,
+  HF_ASR_MODELS,
+  transcribeAssemblyAi,
+  transcribeCohere,
+  transcribeDeepgram,
+  transcribeElevenLabs,
+  transcribeGeminiTranscribe1,
+  transcribeGpuServer,
+  transcribeGroqWhisper,
+  transcribeGroqWhisperTurbo,
+  transcribeHuggingFace,
+  transcribeOpenRouterWhisper,
+  transcribeOvhWhisper,
+  transcribeWhisperx,
+} from './src/server/transcriptionModels.ts';
 
 dotenv.config();
 
@@ -1330,7 +1349,7 @@ async function runPickedTranscription(params: {
   onStage: (label: string) => void;
 }): Promise<{ parsed: ReturnType<typeof transcriptToParsed>; transcript: ModelTranscript } | { error: string } | null> {
   const info = TRANSCRIPTION_MODELS.find((m) => m.id === params.model);
-  if (!info || info.id === 'gemini' || info.id === 'local-whisper') return null;
+  if (!info || info.id === 'gemini' || info.id === 'local-whisper' || info.id === 'free-auto') return null;
   const key = info.needsKey ? await apiKeyStore.resolve(info.needsKey, params.uid) : info.id === 'ovh-whisper' ? 'anonymous' : process.env.GEMINI_API_KEY;
   if (!key) return { error: `${info.label} needs ${info.needsKey ? API_KEY_ENV[info.needsKey] : 'a key'} — using the default Gemini transcription instead.` };
   const common = {
@@ -1360,13 +1379,23 @@ async function runPickedTranscription(params: {
                   ? await transcribeElevenLabs(common)
                   : info.id === 'ovh-whisper'
                     ? await transcribeOvhWhisper({ ...common, apiKey: '' })
-                    : await transcribeWhisperx(common);
+                    : info.id === 'groq-whisper-turbo'
+                      ? await transcribeGroqWhisperTurbo(common)
+                      : info.id === 'cohere-transcribe'
+                        ? await transcribeCohere(common)
+                        : info.id in HF_ASR_MODELS
+                          ? await transcribeHuggingFace(common, info.id as keyof typeof HF_ASR_MODELS)
+                          : info.id in GPU_SERVER_ROUTES
+                            ? await transcribeGpuServer(common, info.id as keyof typeof GPU_SERVER_ROUTES)
+                            : await transcribeWhisperx(common);
     const parsed = transcriptToParsed(transcript, { officialLyrics: params.officialLyrics, title: params.title, artist: params.artist });
     if (parsed.lines.length === 0) return { error: `${info.label} heard no sung words — using the default Gemini transcription instead.` };
     return { parsed, transcript };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const status = (err as { status?: number } | null)?.status;
+    // out of free quota: the next song skips this model and goes straight to the next free one
+    if (isQuotaError(err)) freeQuotaCooldown.mark(info.id, key.slice(-12), status === 402 ? 60 * 60_000 : 15 * 60_000);
     const isExpectedLimit =
       status === 402 ||
       status === 429 ||
@@ -1384,6 +1413,45 @@ async function runPickedTranscription(params: {
             : `${info.label} failed (${msg.slice(0, 140)}) — using the default Gemini transcription instead.`;
     return { error: friendly };
   }
+}
+
+/** Models that ran out of free quota recently (per model + key), skipped by "Free models first". */
+const freeQuotaCooldown = new QuotaCooldown();
+
+/** Which keys this user has (env or saved), for the free rotation. */
+async function keyAvailability(uid: string | null): Promise<Partial<Record<ApiKeyProvider, boolean>>> {
+  const out: Partial<Record<ApiKeyProvider, boolean>> = {};
+  await Promise.all(
+    (Object.keys(API_KEY_ENV) as ApiKeyProvider[]).map(async (p) => {
+      out[p] = Boolean(await apiKeyStore.resolve(p, uid).catch(() => undefined));
+    })
+  );
+  return out;
+}
+
+/**
+ * "Free models first" (2026-12-25, the user: "replace the gemini transcribe with all of these
+ * models ... so I have more quota"): every free model the user has a key for, one after another,
+ * the next one as soon as one is out of quota or fails; models that just hit their limit are
+ * skipped for a while. Returns null when none of them produced timed words (→ Gemini last).
+ */
+async function runFreeRotation(params: Omit<Parameters<typeof runPickedTranscription>[0], 'model'>): Promise<{ parsed: ReturnType<typeof transcriptToParsed>; transcript: ModelTranscript; model: TranscriptionModelId; tried: string[] } | { error: string; tried: string[] }> {
+  const keys = await keyAvailability(params.uid);
+  const keyTail = async (m: TranscriptionModelId) => {
+    const info = TRANSCRIPTION_MODELS.find((x) => x.id === m);
+    const k = info?.needsKey ? (await apiKeyStore.resolve(info.needsKey, params.uid).catch(() => '')) || '' : 'anonymous';
+    return k.slice(-12);
+  };
+  const tails = new Map<TranscriptionModelId, string>();
+  for (const m of freeRotationOrder(keys, { hasOfficialLyrics: Boolean(params.officialLyrics.trim()) })) tails.set(m, await keyTail(m));
+  const order = freeRotationOrder(keys, { hasOfficialLyrics: Boolean(params.officialLyrics.trim()), coolingDown: (m) => freeQuotaCooldown.active(m, tails.get(m) || '') });
+  const tried: string[] = [];
+  for (const model of order) {
+    const r = await runPickedTranscription({ ...params, model });
+    if (r && 'parsed' in r) return { ...r, model, tried };
+    tried.push(`${model}: ${r && 'error' in r ? r.error.replace(/ — using (the )?default( Gemini)? transcription instead\.?/, '') : 'not available'}`);
+  }
+  return { error: order.length ? 'Every free model is out of quota or failed — using Gemini.' : 'No free model key is set yet (add one in Settings → API keys) — using Gemini.', tried };
 }
 
 /**
@@ -1686,8 +1754,50 @@ app.post('/api/detect-video-lyrics', express.json({ limit: '6mb' }), async (req,
   }
 });
 
+/**
+ * The one-shot request (/api/transcribe, the fallback when the stream drops) honours the picked
+ * model and "Free models first" too (2026-12-25): their result, or null → the Gemini path.
+ */
+async function firstChoiceTranscription(req: express.Request): Promise<{ result: unknown; model: TranscriptionModelId } | null> {
+  const requested = String(req.body?.transcriptionModel || 'gemini') as TranscriptionModelId;
+  if (requested === 'gemini' || requested === 'local-whisper' || !TRANSCRIPTION_MODELS.some((m) => m.id === requested)) return null;
+  const file = req.file;
+  if (!file?.buffer?.length) return null;
+  const fileName = String(req.body?.fileName || file.originalname || 'track').slice(0, 200);
+  const mimeType = normalizeMimeType(req.body?.mimeType || file.mimetype, fileName);
+  const durationSec = Math.max(1, Math.min(7200, Number(req.body?.durationSec) || 180));
+  const existing = String(req.body?.existingLyrics || '').trim().slice(0, 15000);
+  const draftOnly = readLyricsKind(req.body?.lyricsSource, Boolean(existing), String(req.body?.videoReferenceUsed || '') === 'true') === 'draft';
+  const params = {
+    uid: await optionalUid(req).catch(() => null),
+    audio: file.buffer,
+    mimeType,
+    fileName,
+    title: String(req.body?.titleHint || '').slice(0, 160),
+    artist: String(req.body?.artistHint || '').slice(0, 160),
+    officialLyrics: draftOnly ? '' : existing,
+    language: String(req.body?.languageHint || '').slice(0, 40),
+    onStage: () => undefined,
+  };
+  let model: TranscriptionModelId = requested;
+  let out: Awaited<ReturnType<typeof runPickedTranscription>> = requested === 'free-auto' ? null : await runPickedTranscription({ ...params, model: requested }).catch(() => null);
+  if (!out || !('parsed' in out)) {
+    const rot = await runFreeRotation(params).catch(() => null);
+    if (!rot || !('parsed' in rot)) return null;
+    model = rot.model;
+    out = { parsed: rot.parsed, transcript: rot.transcript };
+  }
+  const parsed = postProcessAlignedResult(out.parsed, durationSec) as { syncMeta?: object };
+  return { result: { ...parsed, syncMeta: { ...(parsed.syncMeta || {}), transcriptionModel: model } }, model };
+}
+
 app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
   try {
+    const first = await firstChoiceTranscription(req).catch(() => null);
+    if (first) {
+      res.json({ result: first.result, lrclib: null, stageUsed: `model_${first.model}` });
+      return;
+    }
     if (!process.env.GEMINI_API_KEY) {
       const backup = await transcriptionBackup(req);
       if (backup) {
@@ -2003,10 +2113,9 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     // A transcription model the user picked in the app (Gemini Transcribe 1 / Groq Whisper /
     // WhisperX): its timed words, cut into the official lyrics' lines, go straight to the final
     // sync step (the client then puts the official words on them: official words, heard timings).
-    const pickedModel = String(req.body.transcriptionModel || 'gemini') as TranscriptionModelId;
-    if (pickedModel !== 'gemini') {
-      const picked = await runPickedTranscription({
-        model: pickedModel,
+    const requestedModel = String(req.body.transcriptionModel || 'gemini') as TranscriptionModelId;
+    if (requestedModel !== 'gemini') {
+      const pickParams = {
         uid: await optionalUid(req),
         audio: file.buffer,
         mimeType,
@@ -2015,8 +2124,28 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         artist: artistHint,
         officialLyrics: existingLyrics && !draftOnly ? existingLyrics : '',
         language: languageHint,
-        onStage: (label) => sendEvent('stage', { step: 'transcribe', status: 'active', label, progress: 24 }),
-      });
+        onStage: (label: string) => sendEvent('stage', { step: 'transcribe', status: 'active', label, progress: 24 }),
+      };
+      let pickedModel: TranscriptionModelId = requestedModel;
+      let picked: Awaited<ReturnType<typeof runPickedTranscription>>;
+      if (requestedModel === 'free-auto') {
+        const rot = await runFreeRotation(pickParams);
+        if ('parsed' in rot) {
+          pickedModel = rot.model;
+          picked = { parsed: rot.parsed, transcript: rot.transcript };
+        } else picked = { error: rot.error };
+      } else {
+        picked = await runPickedTranscription({ ...pickParams, model: requestedModel });
+        // the picked model is out of quota / failed: the free models next, Gemini only after them
+        if (!picked || 'error' in picked) {
+          if (picked) sendEvent('stage', { step: 'transcribe', status: 'active', label: picked.error.replace(/ — using (the )?default( Gemini)? transcription instead\.?/, ' — trying the free models…'), progress: 22 });
+          const rot = await runFreeRotation(pickParams);
+          if ('parsed' in rot) {
+            pickedModel = rot.model;
+            picked = { parsed: rot.parsed, transcript: rot.transcript };
+          }
+        }
+      }
       if (picked && 'parsed' in picked) {
         const label = TRANSCRIPTION_MODELS.find((m) => m.id === pickedModel)?.label || pickedModel;
         sendEvent('stage', { step: 'transcribe', status: 'done', label: `${label}: ${picked.transcript.words.length} words with timestamps`, progress: 60 });
@@ -3513,17 +3642,19 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
     // independent votes. A source without its key is skipped like the others.
     const extraPasses: Array<{ source: string; model: Parameters<typeof runPickedTranscription>[0]['model']; audio: Buffer; mime: string; name: string; lyrics: string }> = [];
     const effortName = String(req.body.effort || '');
+    const allowGeminiTranscribe1 = String(req.body.geminiTranscribe1 || '') === '1';
     if (vocal?.buffer?.length) {
       extraPasses.push({ source: 'groq-whisper-focus', model: 'groq-whisper', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
       extraPasses.push({ source: 'whisperx-focus', model: 'whisperx', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
       // 5x effort (2026-12-24): Powerful / Ultra Max also hear the isolated vocals with every other
       // model that has a key (each one more independent vote; a model without its key is skipped)
       if (effortName === 'power' || effortName === 'ultra') {
-        for (const m of ['deepgram', 'elevenlabs-scribe', 'assemblyai', 'openrouter-whisper', 'ovh-whisper'] as const) {
+        for (const m of ['groq-whisper-turbo', 'cohere-transcribe', 'deepgram', 'elevenlabs-scribe', 'assemblyai', 'gpu-whisper', 'gpu-cohere', 'hf-whisper-large-v3-turbo', 'openrouter-whisper', 'ovh-whisper'] as const) {
           extraPasses.push({ source: `${m}-focus`, model: m, audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
         }
       }
-      if (effortName === 'ultra') extraPasses.push({ source: 'gemini-transcribe-1-focus', model: 'gemini-transcribe-1', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
+      // Gemini Transcribe 1 is opt-in since 2026-12-25 (Settings → "Gemini Transcribe 1 also votes")
+      if (effortName === 'ultra' && allowGeminiTranscribe1) extraPasses.push({ source: 'gemini-transcribe-1-focus', model: 'gemini-transcribe-1', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
     }
     extraPasses.push({ source: 'groq-whisper-plain', model: 'groq-whisper', audio: file.buffer, mime: mimeType, name: fileName, lyrics: '' });
     for (const x of extraPasses) {
@@ -3564,10 +3695,13 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
         .map((l) => l.replace(/\[[^\]]*\]/g, '').trim())
         .filter(Boolean)
         .join('\n');
-    for (const model of ['groq-whisper', 'whisperx', 'gemini-transcribe-1', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'ovh-whisper'] as const) {
+    const deepModels: TranscriptionModelId[] = ['groq-whisper', 'groq-whisper-turbo', 'cohere-transcribe', 'whisperx', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'gpu-whisper', 'gpu-cohere', 'gpu-align', 'hf-whisper-large-v3-turbo', 'openrouter-whisper', 'ovh-whisper'];
+    if (allowGeminiTranscribe1) deepModels.splice(3, 0, 'gemini-transcribe-1');
+    for (const model of deepModels) {
       // Whisper: the official lyrics as its prompt / vocabulary when found, else none; Gemini reads
       // the current lines as a text hint (it does not copy them the way a Whisper prompt does)
-      const prompt = model === 'gemini-transcribe-1' ? refPlain || officialLyrics : refPlain;
+      // the GPU aligner times the official words themselves (the lyric check's reference, else the current lines)
+      const prompt = model === 'gemini-transcribe-1' || model === 'gpu-align' ? refPlain || officialLyrics : refPlain;
       jobs.push(
         (async () => {
           const r = await runTimed(
@@ -3634,7 +3768,9 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
     const artist = String(req.body.artistHint || '').trim().slice(0, 160);
     const officialLyrics = String(req.body.officialLyrics || '').slice(0, 20000);
     const language = String(req.body.language || '').slice(0, 20);
-    const models = ['gemini-transcribe-1', 'groq-whisper', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'whisperx', 'ovh-whisper'] as const;
+    // Gemini Transcribe 1 only when the user opted in (2026-12-25); every free model with a key votes
+    const models: TranscriptionModelId[] = ['groq-whisper', 'groq-whisper-turbo', 'cohere-transcribe', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'gpu-whisper', 'gpu-cohere', 'hf-whisper-large-v3-turbo', 'openrouter-whisper', 'whisperx', 'ovh-whisper'];
+    if (String(req.body.geminiTranscribe1 || '') === '1') models.unshift('gemini-transcribe-1');
     const results: Array<{ source: string; lines: unknown[] }> = [];
     const skipped: Array<{ source: string; reason: string }> = [];
     // the lyrics already in the project for this stretch (times relative to it): the agent pass

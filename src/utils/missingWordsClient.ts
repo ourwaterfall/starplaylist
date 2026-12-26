@@ -8,7 +8,7 @@ import { localWhisperSupported, transcribeLocally } from './localWhisper';
 import type { Span } from './lyricCoverage';
 import { findMissingSpans, heardWordsOf, unfinishedRanges, insertWords, listenWindows, mergeFilledLines, pickBestFill, wordsToAdd, type ExistingLine, type FillLine, type FillWord } from './missingWords';
 import { tokenMatch } from './lyricReconcile';
-import { providerAuthHeaders } from './providerClient';
+import { appendTranscriptionFlags, providerAuthHeaders } from './providerClient';
 import { runPool } from './runPool';
 
 export interface AddMissingRun<T extends ExistingLine> {
@@ -93,6 +93,7 @@ async function runFullListen<T extends ExistingLine>(run: AddMissingRun<T>): Pro
         if (run.artist) form.append('artistHint', run.artist);
         if (run.officialLyrics) form.append('officialLyrics', run.officialLyrics);
         if (run.language) form.append('language', run.language);
+        appendTranscriptionFlags(form);
         const inWin = run.lines
           .filter((l) => l.end > win.start && l.start < win.end)
           .map((l) => ({ text: l.text, start: Math.max(0, l.start - win.start), end: Math.max(0, l.end - win.start) }));
@@ -169,6 +170,7 @@ async function runGaps<T extends ExistingLine>(run: AddMissingRun<T>): Promise<A
         if (run.artist) form.append('artistHint', run.artist);
         if (run.officialLyrics) form.append('officialLyrics', run.officialLyrics);
         if (run.language) form.append('language', run.language);
+        appendTranscriptionFlags(form);
         const resp = await doFetch('/api/fill-missing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal: run.signal });
         const data = (await resp.json().catch(() => ({}))) as { results?: Array<{ source: string; lines: FillLine[] }>; skipped?: Array<{ source: string; reason: string }>; error?: string };
         for (const s of data.skipped || []) skipped.add(`${s.source}: ${s.reason}`);
