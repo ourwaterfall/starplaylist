@@ -93,8 +93,8 @@ test('plan: deterministic, "only" forces an effect, the reference mix comes out 
   assert.deepEqual(planRain(REF, S({ seed: 5 })), planRain(JSON.parse(JSON.stringify(REF)), S({ seed: 5 })));
   for (const e of RAIN_EFFECTS) for (const sg of planRain(REF, S({ only: e })).segs) assert.equal(sg.effect, e);
   // short lines lean to big words, long lines to random words / circle (the reference's four effects;
-  // the rain animations, v4, are switched off here)
-  const four = { wDrop: 0, wMist: 0, wRipple: 0, wPuddle: 0, wRise: 0, wGlass: 0 };
+  // the typography compositions, v4, are switched off here)
+  const four = { wSplit: 0, wStack: 0, wIris: 0, wGrid: 0, wSlash: 0, wTunnel: 0 };
   let bigShort = 0;
   for (let seed = 0; seed < 100; seed++) if (planRain(REF, S({ seed, ...four })).segs[2].effect === 'big') bigShort++;
   assert.ok(bigShort >= 40, String(bigShort));

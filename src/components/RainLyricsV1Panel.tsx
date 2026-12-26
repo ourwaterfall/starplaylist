@@ -27,9 +27,10 @@ import {
   type RainWmMode,
   type RainWmPlace,
   type RainWeightKey,
+  type RainTypoFont,
   RAIN_WEIGHT_KEYS,
 } from '../utils/rainLyricsV1Style';
-import { RAIN_FX_HINTS, RAIN_FX_LABELS, type RainFxEffect } from '../utils/rainFx';
+import { RAIN_TYPO_HINTS, RAIN_TYPO_LABELS, type RainTypoEffect } from '../utils/rainTypo';
 import type { UserFont } from '../utils/fontStore';
 import { CensorToggle, PColor, PSection, PSeg, PSlider, PToggle, PaletteGrid, WatermarkTextField, panelBtn, panelHint } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
@@ -43,14 +44,14 @@ interface Props {
   onUploadFont?: (file: File) => void;
 }
 
-/** The six rain animations and their "how often" setting. */
-const RAIN_FX_SWITCHES: ReadonlyArray<[RainFxEffect, RainWeightKey]> = [
-  ['drop', 'wDrop'],
-  ['mist', 'wMist'],
-  ['ripple', 'wRipple'],
-  ['puddle', 'wPuddle'],
-  ['rise', 'wRise'],
-  ['glass', 'wGlass'],
+/** The six typography compositions and their "how often" setting. */
+const RAIN_TYPO_SWITCHES: ReadonlyArray<[RainTypoEffect, RainWeightKey]> = [
+  ['split', 'wSplit'],
+  ['stack', 'wStack'],
+  ['iris', 'wIris'],
+  ['grid', 'wGrid'],
+  ['slash', 'wSlash'],
+  ['tunnel', 'wTunnel'],
 ];
 
 const selectCls = 'w-full h-9 px-2.5 rounded-[10px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-primary)]';
@@ -153,7 +154,7 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             </option>
           ))}
         </select>
-        <p className={panelHint}>Long lines get random words, short ones big words; the circle, the bars and the rain animations take lines of a few words. Switched-off effects hand their lines to the others.</p>
+        <p className={panelHint}>Long lines get random words, short ones big words; the circle, the bars and the typography compositions take lines of a few words. Switched-off effects hand their lines to the others.</p>
         {weightSwitch(
           'wRandom',
           'Random words',
@@ -238,26 +239,34 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             {sl('barFadeSec', 'Dissolve', ' s', 2)}
           </Grid>
         )}
-        <span className="text-[11px] text-[var(--text-muted)] pt-1">Rain animations</span>
-        {RAIN_FX_SWITCHES.map(([e, wk]) => (
+        <span className="text-[11px] text-[var(--text-muted)] pt-1">Typography</span>
+        {RAIN_TYPO_SWITCHES.map(([e, wk]) => (
           <React.Fragment key={e}>
             {weightSwitch(
               wk,
-              RAIN_FX_LABELS[e],
+              RAIN_TYPO_LABELS[e],
               <>
-                <p className={panelHint}>{RAIN_FX_HINTS[e]}</p>
+                <p className={panelHint}>{RAIN_TYPO_HINTS[e]}</p>
                 <Grid>
-                  {sl('fxSize', 'Word size', '%', 1)}
-                  {sl('fxSec', 'Entry time', ' s', 2)}
-                  {e === 'puddle' && sl('fxReflect', 'Reflection', '%')}
-                  {e === 'rise' && sl('fxDim', 'Waiting words', '%')}
+                  {sl('typoSize', 'Word size', '%', 1)}
+                  {sl('typoSec', 'Motion time', ' s', 2)}
+                  {(e === 'grid' || e === 'tunnel' || e === 'iris') && sl('typoStroke', 'Line weight', '', 1)}
+                  {e === 'slash' && sl('slashAngle', 'Angle', '°')}
                 </Grid>
-                {(e === 'drop' || e === 'ripple') && <PToggle label="Rings under the words" checked={s.fxRings} onChange={(v) => set({ fxRings: v })} />}
               </>,
             )}
           </React.Fragment>
         ))}
-        <p className={panelHint}>Word size and entry time are shared by all six rain animations.</p>
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] text-[var(--text-muted)]">Typography font</span>
+          <select className={selectCls} value={s.typoFont} onChange={(ev) => set({ typoFont: ev.target.value as RainTypoFont })}>
+            <option value="narrow">Random-word font (Arial Narrow)</option>
+            <option value="big">Big-word font</option>
+            <option value="small">Small-line font</option>
+          </select>
+        </label>
+        <PToggle label="Typography in capitals" checked={s.typoUpper} onChange={(v) => set({ typoUpper: v })} />
+        <p className={panelHint}>Colours follow the palette: shapes take the ink opposite the background, the words on them are knocked out. Word size, motion time and font are shared by the six typography effects; Iris sets its giant word in the big-word font.</p>
         <div className="flex gap-1.5 flex-wrap">
           <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
             <Shuffle className="w-3 h-3" /> New mix
