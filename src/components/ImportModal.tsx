@@ -22,6 +22,7 @@ import type { ApiKeyProvider, SongProviderPrefs } from '../utils/songProviders';
 import { loadLocalProviderPrefs } from '../utils/providerClient';
 import { SongProviderPicker } from './SongProviderPicker';
 import { useVisualViewportBox } from '../hooks/useVisualViewportBox';
+import { ProviderBadge, QualityBadge } from './QualityBadge';
 import {
   INITIAL_WORD_PROGRESS,
   runImportPipeline,
@@ -338,6 +339,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         lineCount: result.lineCount,
         wordCount: result.wordCount,
       };
+      if (result.quality) console.warn(`Import: lyrics from a fallback (${result.quality.source}): ${result.quality.note}`);
       setPendingResult(completed);
 
       // Automatically open straight into the Studio so video + lyrics appear immediately
@@ -473,6 +475,16 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   <div className="text-xs font-medium text-[var(--text-primary)] tabular-nums">
                     {pendingResult.lineCount} lines synced
                   </div>
+                  {!pendingResult.project.transcriptQuality && pendingResult.project.transcribedBy && (
+                    <div className="mt-1 flex justify-end">
+                      <ProviderBadge provider={pendingResult.project.transcribedBy} />
+                    </div>
+                  )}
+                  {pendingResult.project.transcriptQuality && (
+                    <div className="mt-1 flex justify-end">
+                      <QualityBadge level={pendingResult.project.transcriptQuality.level} note={pendingResult.project.transcriptQuality.note} />
+                    </div>
+                  )}
                   <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
                     {pendingResult.wordCount} words timed
                   </div>

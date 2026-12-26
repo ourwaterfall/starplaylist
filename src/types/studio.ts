@@ -637,6 +637,14 @@ export interface LyricProject {
    * style's settings; switching styles stores `style` here and loads the target's own entry.
    */
   styleSettings?: Partial<Record<LyricAnimationStyle, LyricStyleConfig>>;
+  /**
+   * Set when the AI could not fully transcribe the song and a fallback made the lyrics (partial
+   * transcription, LRCLIB lyrics, estimated timing, or an empty timeline to fill in). See
+   * src/utils/transcribeRescue.ts. Absent for a normal, full-quality result.
+   */
+  transcriptQuality?: { level: 'partial' | 'lrclib' | 'low' | 'placeholder'; source: string; note: string; reason?: string };
+  /** Which speech model made the lyrics, e.g. "Whisper (Cloudflare)" (shown as a small badge). */
+  transcribedBy?: string;
   createdAt: number;
   updatedAt: number;
 }

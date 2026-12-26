@@ -100,6 +100,10 @@ export interface BatchItem {
   lineCount?: number;
   wordCount?: number;
   durationSec?: number;
+  /** Set when a fallback made the lyrics: "Partial" / "From LRCLIB" / "Low confidence" / "Add lyrics". */
+  quality?: { level: 'partial' | 'lrclib' | 'low' | 'placeholder'; note: string };
+  /** The speech model that made the lyrics, e.g. "Whisper (Cloudflare)". */
+  provider?: string;
   startedAt?: number;
   finishedAt?: number;
   /** Times the app closed (reload / phone ran out of memory) while this item was being worked on. */

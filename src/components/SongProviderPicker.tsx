@@ -140,6 +140,12 @@ export const SongProviderPicker: React.FC<SongProviderPickerProps> = ({ prefs, o
           Gemini Transcribe 1 also votes in deep sync and “Add missing words” <span className="text-[var(--text-muted)]">(off by default; uses the app’s Gemini quota)</span>
         </span>
       </label>
+      <label className="inline-flex items-start gap-1.5 cursor-pointer">
+        <input type="checkbox" className="mt-0.5" checked={prefs.geminiFallback} disabled={disabled} onChange={(e) => set({ geminiFallback: e.target.checked })} data-testid="gemini-fallback" />
+        <span className="leading-snug">
+          Let Gemini transcribe when every Whisper model fails <span className="text-[var(--text-muted)]">(off by default; with it off, Gemini never transcribes or times your lyrics)</span>
+        </span>
+      </label>
       <p className="text-[var(--text-muted)] leading-snug">
         Order: 1) find the song + its real lyrics, 2) prepare the lines, 3) word timing and sync.
       </p>

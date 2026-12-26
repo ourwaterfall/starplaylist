@@ -89,6 +89,8 @@ export interface DeepSyncOutcome {
 type GatherPayload = { error?: string; candidates?: SyncCandidate[]; skipped?: Array<{ source: string; reason: string }>; reference?: { syncedLyrics?: string | null; plainLyrics?: string | null } | null };
 
 async function postImprove(form: FormData, label: string, signal?: AbortSignal, onRetry?: (n: number) => void): Promise<GatherPayload> {
+  // every stage (close-up too) honours the user's Gemini switch (2026-12-26)
+  if (!form.has('noGemini') && !form.has('geminiTranscribe1')) appendTranscriptionFlags(form);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const resp = await fetch('/api/improve-sync', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal });

@@ -35,7 +35,27 @@ import { serverAudioMime } from './src/utils/uploadMedia.ts';
 import { humanizeAiError } from './src/utils/aiErrors.ts';
 import { parseModelJson } from './src/utils/modelJson.ts';
 import { disableInteractionsSdkRetries } from './src/server/sdkRetries.ts';
-import { buildModelChain, generationConfigFor, isLastResortModel, usualModels, withModelFallback } from './src/utils/modelFallback.ts';
+import { buildModelChain, generationConfigFor, isLastResortModel, LYRICS_FALLBACK_MODEL, LYRICS_LAST_RESORT_MODEL, usualModels, withModelFallback } from './src/utils/modelFallback.ts';
+import {
+  finishReasonOf,
+  isRateLimitReason,
+  lrcToClipLines,
+  parseLenientLyrics,
+  parseLrcText,
+  planSegments,
+  plainLyricsToClipLines,
+  rescuePrompt,
+  runRescueLadder,
+  stitchSegments,
+  synthesizeTimings,
+  withEvenWords,
+  alignOfficialToHeard,
+  officialLinesFromLrclib,
+  tidyTimings,
+  type RescueStep,
+  type Span,
+  type TranscriptQuality,
+} from './src/utils/transcribeRescue.ts';
 import {
   applyGroundedCorrections,
   buildVerificationSnippet,
@@ -1493,6 +1513,162 @@ async function transcriptionBackup(req: express.Request, onStage?: (label: strin
   return null;
 }
 
+
+/* ------------------------- Rescue ladder: every song gets lyrics ------------------------- */
+
+/** Vocal phrase windows from the client's energy hints JSON ([] when none). */
+function vocalPhrasesFromHints(raw: string): Span[] {
+  if (!raw) return [];
+  try {
+    const eh = JSON.parse(raw) as { vocalPhrases?: Array<{ start: number; end: number }> };
+    return (eh.vocalPhrases || []).filter((p) => Number.isFinite(p?.start) && Number.isFinite(p?.end)).slice(0, 400);
+  } catch {
+    return [];
+  }
+}
+
+/** One plain-text Gemini listen (no JSON schema: a refusal-prone schema is not needed here). */
+async function rescueListen(model: string, audioB64: string, mimeType: string, prompt: string): Promise<string> {
+  const interaction = await runTimedOrThrow(
+    ai.interactions.create({
+      model,
+      input: [
+        { type: 'audio', data: audioB64, mime_type: mimeType },
+        { type: 'text', text: prompt },
+      ],
+      generation_config: generationConfigFor(model, { thinking_level: 'low' }),
+      store: false,
+    } as never),
+    30_000,
+    `Rescue listen (${model})`
+  );
+  const text = String((interaction as { output_text?: string }).output_text || '').trim();
+  if (!text) throw new Error(`empty answer (${finishReasonOf(interaction) || 'no finish reason'})`);
+  return text;
+}
+
+/** At most this many extra Gemini calls per request for the rescue (on top of the normal path). */
+const RESCUE_MAX_CALLS = 4;
+
+/**
+ * When the normal transcription of a song (or part) gave nothing usable - an empty / refused
+ * answer (RECITATION / SAFETY is common for copyrighted lyrics), JSON that could not be read, or an
+ * error - this tries, in order: a re-worded plain-text ask on another model, the audio cut into
+ * short segments stitched by offset, the stage-1 transcript with estimated timing, and the song's
+ * LRCLIB lyrics fitted to the clip. Null only when all of them gave nothing.
+ */
+async function rescueTranscription(p: {
+  audio: Buffer;
+  mimeType: string;
+  durationSec: number;
+  energyHintsRaw: string;
+  transcript: string;
+  lrclib: LrclibTrack | null;
+  languageHint: string;
+  title: string;
+  artist: string;
+  reason: string;
+  allowAi: boolean;
+  onStage?: (label: string) => void;
+}): Promise<{ result: Record<string, unknown>; quality: TranscriptQuality } | null> {
+  const phrases = vocalPhrasesFromHints(p.energyHintsRaw);
+  const b64 = p.audio.toString('base64');
+  const wav = parseWavHeader(new Uint8Array(p.audio.buffer, p.audio.byteOffset, p.audio.byteLength));
+  const steps: RescueStep[] = [];
+  if (p.allowAi) {
+    steps.push({
+      source: 'rephrased',
+      minCalls: 1,
+      run: async (ctx) => {
+        p.onStage?.('Trying a simpler listening pass…');
+        // best model first: after a refusal / empty / unreadable answer the strongest model gets the
+        // re-worded ask; when the strongest model was the problem (unavailable, timeout) the next one does
+        const modelTrouble = /\b(404|5\d\d)\b|model_missing|busy|timeout|unavailable|not found|overloaded/i.test(p.reason);
+        const model = modelTrouble ? LYRICS_FALLBACK_MODEL : HELIUM_MODELS[0];
+        const text = await ctx.call(() => rescueListen(model, b64, p.mimeType, rescuePrompt({ durationSec: p.durationSec, languageHint: p.languageHint })));
+        return parseLenientLyrics(text, p.durationSec, phrases)?.lines || null;
+      },
+    });
+    if (wav && p.durationSec >= 8) {
+      steps.push({
+        source: 'segments',
+        minCalls: 1,
+        run: async (ctx) => {
+          const segs = planSegments(p.durationSec, 25, Math.min(3, ctx.remaining()));
+          p.onStage?.(`Listening in ${segs.length} short ${segs.length === 1 ? 'piece' : 'pieces'}…`);
+          const parts = await Promise.all(
+            segs.map(async (seg, index) => {
+              try {
+                const piece = Buffer.from(sliceWav(new Uint8Array(p.audio.buffer, p.audio.byteOffset, p.audio.byteLength), seg.start, seg.end));
+                const segDur = seg.end - seg.start;
+                const text = await ctx.call(() =>
+                  rescueListen(index % 2 ? LYRICS_LAST_RESORT_MODEL : LYRICS_FALLBACK_MODEL, piece.toString('base64'), 'audio/wav', rescuePrompt({ durationSec: segDur, languageHint: p.languageHint, segment: { index, total: segs.length } }))
+                );
+                return { offsetSec: seg.start, endSec: seg.end, lines: parseLenientLyrics(text, segDur)?.lines || [] };
+              } catch (err) {
+                console.warn(`Rescue segment ${index + 1}/${segs.length} failed:`, err instanceof Error ? err.message.slice(0, 160) : String(err));
+                return { offsetSec: seg.start, endSec: seg.end, lines: [] };
+              }
+            })
+          );
+          return stitchSegments(parts, p.durationSec);
+        },
+      });
+    }
+  }
+  if (p.transcript.trim()) {
+    steps.push({
+      source: 'transcript',
+      minCalls: 0,
+      run: async () => synthesizeTimings(cleanLyricsText(p.transcript).split(/\r?\n/), p.durationSec, phrases),
+    });
+  }
+  if (p.lrclib?.syncedLyrics) {
+    steps.push({
+      source: 'lrclib-synced',
+      minCalls: 0,
+      run: async () => lrcToClipLines(parseLrcText(p.lrclib?.syncedLyrics), p.durationSec, p.lrclib?.duration, phrases)?.lines || null,
+    });
+  }
+  if (p.lrclib?.plainLyrics) {
+    steps.push({ source: 'lrclib-plain', minCalls: 0, run: async () => plainLyricsToClipLines(p.lrclib?.plainLyrics, p.durationSec, phrases) });
+  }
+  if (!steps.length) return null;
+  const outcome = await runRescueLadder(steps, {
+    durationSec: p.durationSec,
+    maxCalls: RESCUE_MAX_CALLS,
+    reason: p.reason,
+    rateLimited: isRateLimitReason(p.reason),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    log: (m) => console.info(m),
+  });
+  if (!outcome) return null;
+  // heard words + the song's LRCLIB lyrics: the official words go on the heard timing (only when
+  // enough words match, so a wrong song never replaces what was heard)
+  let rescuedLines = tidyTimings(outcome.lines, p.durationSec, phrases);
+  if (['rephrased', 'segments', 'transcript'].includes(outcome.quality.source)) {
+    const official = officialLinesFromLrclib(p.lrclib);
+    const aligned = official.length ? alignOfficialToHeard(rescuedLines, official, p.durationSec, { phrases }) : null;
+    if (aligned) {
+      rescuedLines = aligned.lines;
+      outcome.quality.note = `${outcome.quality.note} Words corrected with the song's lyrics from LRCLIB.`;
+      console.info(`Rescue: LRCLIB words applied (${Math.round(aligned.matchRatio * 100)}% of heard words matched, lines ${aligned.officialRange[0] + 1}-${aligned.officialRange[1] + 1})`);
+    }
+  }
+  const parsed = postProcessAlignedResult(
+    {
+      title: p.lrclib?.trackName || p.title || '',
+      artist: p.lrclib?.artistName || p.artist || '',
+      isIdentified: Boolean(p.lrclib?.trackName || p.title),
+      lines: rescuedLines.map(withEvenWords),
+    },
+    p.durationSec
+  ) as Record<string, unknown> & { syncMeta?: object; lines?: unknown[] };
+  if (!Array.isArray(parsed.lines) || !parsed.lines.length) return null;
+  console.info(`Transcription rescued via ${outcome.quality.source} (reason: ${p.reason || 'unknown'}; ${outcome.calls} extra call(s); tried: ${outcome.tried.join(' | ') || '-'})`);
+  return { result: { ...parsed, syncMeta: { ...(parsed.syncMeta || {}), rescue: outcome.quality } }, quality: outcome.quality };
+}
+
 const app = express();
 // One JSON body parser, sized per route: the routes that take big JSON (video contact sheets,
 // Shazam fingerprints, whole projects) used to be cut off at 2 MB by a global parser that ran
@@ -1755,6 +1931,50 @@ app.post('/api/detect-video-lyrics', express.json({ limit: '6mb' }), async (req,
 });
 
 /**
+ * May Gemini transcribe for this request? (2026-12-26, the user: "I don't want Gemini to
+ * transcribe"). The app sends allowGemini=1 only when the user picked a Gemini model or turned the
+ * Gemini fallback on; an old client that sends no model at all still gets the old Gemini path.
+ */
+function geminiTranscribeAllowed(req: express.Request): boolean {
+  const model = String(req.body?.transcriptionModel || 'gemini');
+  if (model === 'gemini' || model === 'gemini-transcribe-1') return true;
+  return String(req.body?.allowGemini || '') === '1';
+}
+
+/** Gemini word passes / agent listens are off for this request (the app's noGemini flag). */
+function geminiPassesOff(req: express.Request): boolean {
+  return String(req.body?.noGemini || '') === '1';
+}
+
+/**
+ * With Gemini off and every non-Gemini model failed: the song's LRCLIB lyrics fitted to the clip
+ * (no AI call), or null (→ the client's own rescue: on-device Whisper, LRCLIB, editable timeline).
+ */
+async function rescueWithoutGemini(req: express.Request, lrclib: LrclibTrack | null, reason: string): Promise<{ result: Record<string, unknown>; quality: TranscriptQuality } | null> {
+  const file = req.file;
+  if (!file?.buffer?.length) return null;
+  const fileName = String(req.body?.fileName || file.originalname || 'track').slice(0, 200);
+  return rescueTranscription({
+    audio: file.buffer,
+    mimeType: normalizeMimeType(req.body?.mimeType || file.mimetype, fileName),
+    durationSec: Math.max(1, Math.min(7200, Number(req.body?.durationSec) || 180)),
+    energyHintsRaw: String(req.body?.energyHints || '').slice(0, 64000),
+    transcript: '',
+    lrclib,
+    languageHint: String(req.body?.languageHint || '').slice(0, 64),
+    title: String(req.body?.titleHint || '').slice(0, 160),
+    artist: String(req.body?.artistHint || '').slice(0, 160),
+    reason,
+    allowAi: false,
+  }).catch(() => null);
+}
+
+/** 502 that says no non-Gemini model could make the lyrics (the client then rescues on the device). */
+function noNonGeminiModel(res: express.Response, detail: string): void {
+  res.status(502).json({ error: `No Whisper model could transcribe this audio (${detail.slice(0, 200)}). Gemini is off in Settings → Transcription.`, code: 'no_model' });
+}
+
+/**
  * The one-shot request (/api/transcribe, the fallback when the stream drops) honours the picked
  * model and "Free models first" too (2026-12-25): their result, or null → the Gemini path.
  */
@@ -1792,10 +2012,33 @@ async function firstChoiceTranscription(req: express.Request): Promise<{ result:
 }
 
 app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
+  // what the rescue ladder needs when the normal path gives nothing (filled in as it runs)
+  let rescueCtx: Parameters<typeof rescueTranscription>[0] | null = null;
+  const sendRescued = async (reason: string): Promise<boolean> => {
+    if (!rescueCtx || res.headersSent) return false;
+    const rescued = await rescueTranscription({ ...rescueCtx, reason, allowAi: rescueCtx.allowAi && !isRateLimitReason(reason) }).catch((e) => {
+      console.warn('Rescue ladder crashed:', e instanceof Error ? e.message : String(e));
+      return null;
+    });
+    if (!rescued || res.headersSent) return false;
+    res.json({ result: rescued.result, lrclib: rescueCtx.lrclib, stageUsed: `rescue_${rescued.quality.source}`, rescue: rescued.quality });
+    return true;
+  };
   try {
     const first = await firstChoiceTranscription(req).catch(() => null);
     if (first) {
       res.json({ result: first.result, lrclib: null, stageUsed: `model_${first.model}` });
+      return;
+    }
+    if (!geminiTranscribeAllowed(req)) {
+      const t = String(req.body?.titleHint || '').trim();
+      const lr = t ? await runTimed(fetchLrclib(t, String(req.body?.artistHint || '')), 4500, null).catch(() => null) : null;
+      const rescued = await rescueWithoutGemini(req, lr, 'every non-Gemini model failed');
+      if (rescued) {
+        res.json({ result: rescued.result, lrclib: lr, stageUsed: `rescue_${rescued.quality.source}`, rescue: rescued.quality });
+        return;
+      }
+      noNonGeminiModel(res, 'every free model failed or is out of quota');
       return;
     }
     if (!process.env.GEMINI_API_KEY) {
@@ -1897,6 +2140,19 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     }
 
     const [earlyLrclib, earlyItunes] = await Promise.all([lrclibLookupPromise, itunesLookupPromise]);
+    rescueCtx = {
+      audio: file.buffer,
+      mimeType,
+      durationSec,
+      energyHintsRaw: rawEnergyHints,
+      transcript: transcriptKind === 'transcript' || (verbatimTranscript && !draftOnly) ? verbatimTranscript : '',
+      lrclib: earlyLrclib,
+      languageHint,
+      title: earlyItunes?.title || earlyLrclib?.trackName || titleHint,
+      artist: earlyItunes?.artist || earlyLrclib?.artistName || artistHint,
+      reason: '',
+      allowAi: true,
+    };
 
     // Stage 2: Song recognition + precision musical timestamp alignment with gemini-helium
     const promptLines = buildAlignmentPromptLines({
@@ -1944,7 +2200,11 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
 
     const rawOutput = alignmentInteraction.output_text;
     if (!rawOutput) {
-      res.status(502).json({ error: 'The AI returned an empty transcription. Please try again with a clearer vocal track.' });
+      // usually a refusal (RECITATION / SAFETY) for copyrighted lyrics: the rescue ladder takes over
+      const why = `empty alignment answer (${finishReasonOf(alignmentInteraction) || 'no finish reason'})`;
+      console.warn(`Transcribe: ${why}`);
+      if (await sendRescued(why)) return;
+      res.status(502).json({ error: `The AI returned no lyrics for this audio (${finishReasonOf(alignmentInteraction) || 'empty answer'}), and no fallback found any.`, code: 'empty_output' });
       return;
     }
 
@@ -1952,8 +2212,17 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     try {
       parsed = postProcessAlignedResult(parseModelJson(rawOutput), durationSec);
     } catch {
-      res.status(502).json({ error: 'Could not parse AI timing output. Please try transcribing again.' });
-      return;
+      // not JSON: read LRC / timestamped / plain lines out of it before giving up on the answer
+      const lenient = parseLenientLyrics(rawOutput, durationSec, vocalPhrasesFromHints(rawEnergyHints));
+      if (lenient) {
+        console.warn(`Transcribe: alignment answer was not JSON; read ${lenient.lines.length} line(s) as ${lenient.format}`);
+        parsed = postProcessAlignedResult({ lines: lenient.lines.map(withEvenWords) }, durationSec);
+        if (!lenient.timed) (parsed as { syncMeta?: object }).syncMeta = { ...((parsed as { syncMeta?: object }).syncMeta || {}), rescue: { level: 'low', source: 'transcript', note: 'Words were heard, but their timing is estimated. Use Improve sync or edit the lyrics.', reason: 'unreadable JSON' } };
+      } else {
+        if (await sendRescued('unreadable alignment JSON')) return;
+        res.status(502).json({ error: 'Could not read the AI timing output, and no fallback found lyrics.', code: 'bad_output' });
+        return;
+      }
     }
 
     if (verifiedOnly) dropUnverifiedIdentity(parsed, titleHint, artistHint);
@@ -1985,6 +2254,8 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}` });
       return;
     }
+    const h0 = humanizeAiError(err);
+    if (h0.code !== 'no_key' && h0.code !== 'bad_key' && h0.code !== 'billing' && h0.code !== 'too_large' && (await sendRescued(`${h0.code}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200)))) return;
     sendAiError(res, err, 'Transcribe API error');
   }
 });
@@ -2064,6 +2335,36 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
   const seenUrls = new Map<string, SearchSource>();
   const seenQueries = new Set<string>();
   const allThoughts: string[] = [];
+  // what the rescue ladder needs when the normal path gives nothing (filled in as it runs)
+  let rescueCtx: Parameters<typeof rescueTranscription>[0] | null = null;
+  const sendRescued = async (reason: string): Promise<boolean> => {
+    if (!rescueCtx || clientClosed) return false;
+    const rescued = await rescueTranscription({
+      ...rescueCtx,
+      reason,
+      allowAi: rescueCtx.allowAi && !isRateLimitReason(reason),
+      onStage: (label) => sendEvent('stage', { step: 'align', status: 'active', label, progress: 80 }),
+    }).catch((e) => {
+      console.warn('Rescue ladder crashed:', e instanceof Error ? e.message : String(e));
+      return null;
+    });
+    if (!rescued || clientClosed) return false;
+    const lines = (rescued.result.lines as StreamedLyricLine[] | undefined) || [];
+    sendEvent('stage', { step: 'align', status: 'done', label: rescued.quality.note, progress: 98 });
+    sendEvent('result', {
+      result: rescued.result,
+      lrclib: rescueCtx.lrclib,
+      stageUsed: `rescue_${rescued.quality.source}`,
+      rescue: rescued.quality,
+      sources: Array.from(seenUrls.values()),
+      searchQueries: Array.from(seenQueries.values()),
+      thoughtSummary: '',
+      progress: 100,
+    });
+    void lines;
+    if (!res.writableEnded) res.end();
+    return true;
+  };
 
   try {
     // Start instant parallel LRCLIB + iTunes lookup right away while Stage 1 listens
@@ -2174,6 +2475,21 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         return;
       }
       if (picked && 'error' in picked) sendEvent('stage', { step: 'transcribe', status: 'active', label: picked.error, progress: 22 });
+    }
+
+    // Gemini off (the default, 2026-12-26): no Gemini listen. LRCLIB lyrics fitted to the clip when
+    // the song is known, else an error event the client answers with its own rescue.
+    if (!geminiTranscribeAllowed(req)) {
+      const lr = await fastLrclibPromise.catch(() => null);
+      const rescued = await rescueWithoutGemini(req, lr, 'every non-Gemini model failed');
+      if (rescued && !clientClosed) {
+        sendEvent('stage', { step: 'align', status: 'done', label: rescued.quality.note, progress: 98 });
+        sendEvent('result', { result: rescued.result, lrclib: lr, stageUsed: `rescue_${rescued.quality.source}`, rescue: rescued.quality, sources: Array.from(seenUrls.values()), searchQueries: Array.from(seenQueries.values()), thoughtSummary: '', progress: 100 });
+      } else {
+        sendEvent('error', { error: 'No Whisper model could transcribe this audio. Gemini is off in Settings → Transcription.', code: 'no_model', retryable: false });
+      }
+      if (!res.writableEnded) res.end();
+      return;
     }
 
     // Stage 1: Verbatim vocal transcription with free-tier gemini-3.5-transcribe (v1beta)
@@ -2486,6 +2802,19 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     });
 
     const quality = readQuality(req.body.quality);
+    rescueCtx = {
+      audio: file.buffer,
+      mimeType,
+      durationSec,
+      energyHintsRaw: rawEnergyHints,
+      transcript: transcriptKind === 'transcript' || (verbatimTranscript && !draftOnly) ? verbatimTranscript : '',
+      lrclib: earlyLrclib,
+      languageHint,
+      title: resolvedTitle,
+      artist: resolvedArtist,
+      reason: '',
+      allowAi: true,
+    };
 
     const alignPromptLines = buildAlignmentPromptLines({
       durationSec,
@@ -2550,6 +2879,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     });
 
     const outputParts: string[] = [];
+    let streamFinishReason = '';
     let streamedChars = 0;
     let lastProgressTick = 66;
     let lastEmitMs = 0;
@@ -2617,6 +2947,8 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
             sendEvent('thought', { step: 'align', text: `${summaryText}\n` });
           }
         }
+      } else if (evType === 'interaction.completed' || evType === 'error' || evType === 'interaction.failed') {
+        streamFinishReason = finishReasonOf(ev) || streamFinishReason;
       }
     }
 
@@ -2624,8 +2956,14 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
 
     const rawOutput = outputParts.join('').trim();
     if (!rawOutput) {
+      // usually a refusal (RECITATION / SAFETY) for copyrighted lyrics: the rescue ladder takes over
+      const why = `empty alignment answer (${streamFinishReason || 'no finish reason'})`;
+      console.warn(`Transcribe stream: ${why}`);
+      if (await sendRescued(why)) return;
       sendEvent('error', {
-        error: 'The AI returned an empty transcription. Please try again with a clearer vocal track.',
+        error: `The AI returned no lyrics for this audio (${streamFinishReason || 'empty answer'}), and no fallback found any.`,
+        code: 'empty_output',
+        retryable: true,
       });
       res.end();
       return;
@@ -2635,11 +2973,17 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     try {
       parsed = postProcessAlignedResult(parseModelJson(rawOutput), durationSec);
     } catch {
-      sendEvent('error', {
-        error: 'Could not parse AI timing output. Please try transcribing again.',
-      });
-      res.end();
-      return;
+      const lenient = parseLenientLyrics(rawOutput, durationSec, vocalPhrasesFromHints(rawEnergyHints));
+      if (lenient) {
+        console.warn(`Transcribe stream: alignment answer was not JSON; read ${lenient.lines.length} line(s) as ${lenient.format}`);
+        parsed = postProcessAlignedResult({ lines: lenient.lines.map(withEvenWords) }, durationSec);
+        if (!lenient.timed) (parsed as { syncMeta?: object }).syncMeta = { ...((parsed as { syncMeta?: object }).syncMeta || {}), rescue: { level: 'low', source: 'transcript', note: 'Words were heard, but their timing is estimated. Use Improve sync or edit the lyrics.', reason: 'unreadable JSON' } };
+      } else {
+        if (await sendRescued('unreadable alignment JSON')) return;
+        sendEvent('error', { error: 'Could not read the AI timing output, and no fallback found lyrics.', code: 'bad_output', retryable: true });
+        res.end();
+        return;
+      }
     }
 
     if (verifiedOnly) dropUnverifiedIdentity(parsed, resolvedTitle, resolvedArtist);
@@ -2724,6 +3068,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       }
     }
     const h = humanizeAiError(err);
+    if (!clientClosed && h.code !== 'no_key' && h.code !== 'bad_key' && h.code !== 'billing' && h.code !== 'too_large' && (await sendRescued(`${h.code}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200)))) return;
     sendEvent('error', { error: h.message, status: h.status, code: h.code, retryable: h.retryable, ...(h.retryAfterSec ? { retryAfterSec: h.retryAfterSec } : {}) });
     if (!res.writableEnded) res.end();
   } finally {
@@ -3388,7 +3733,75 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
 
 // LRCLIB lookup for the client (Re-sync of an existing project). `id` fetches one exact track
 // (the song the user picked in "AI: find song + sync").
+/**
+ * Groq whisper-large-v3 for the app's Whisper ladder (2026-12-26): one ~30 s window in, its timed
+ * words out. Only when GROQ_API_KEY (or the user's saved Groq key) is set; a 429 stays a 429 so
+ * the app moves to the next service.
+ */
+app.post('/api/stt/groq', upload.single('audio'), async (req, res) => {
+  const file = req.file;
+  if (!file?.buffer?.length) {
+    res.status(400).json({ error: 'Attach the audio.' });
+    return;
+  }
+  const uid = await optionalUid(req).catch(() => null);
+  const key = await apiKeyStore.resolve('groq', uid).catch(() => undefined);
+  if (!key) {
+    res.status(503).json({ error: 'GROQ_API_KEY is not set on the server.', code: 'no_key' });
+    return;
+  }
+  try {
+    const transcript = await transcribeGroqWhisper({
+      audio: file.buffer,
+      mimeType: normalizeMimeType(req.body?.mimeType || file.mimetype, file.originalname || 'audio.wav'),
+      fileName: file.originalname || 'audio.wav',
+      language: String(req.body?.language || '').slice(0, 40),
+      prompt: String(req.body?.prompt || '').slice(0, 900),
+      apiKey: key,
+    });
+    res.json({ transcript });
+  } catch (err) {
+    const status = (err as { status?: number } | null)?.status;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (isQuotaError(err)) freeQuotaCooldown.mark('groq-whisper', key.slice(-12), 15 * 60_000);
+    res.status(status === 429 || isQuotaError(err) ? 429 : 502).json({ error: msg.slice(0, 200) });
+  }
+});
+
+/** LRCLIB full-text search by a few heard lyric words: the best few tracks with lyrics. */
+async function searchLrclibByLyrics(q: string): Promise<LrclibTrack[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const resp = await fetch(`https://lrclib.net/api/search?${new URLSearchParams({ q }).toString()}`, { headers: { 'User-Agent': LRCLIB_UA, Accept: 'application/json' }, signal: controller.signal });
+    if (!resp.ok) return [];
+    const list = (await resp.json()) as LrclibTrack[];
+    return (Array.isArray(list) ? list : [])
+      .filter((x) => x && !(x as { instrumental?: boolean }).instrumental && (x.syncedLyrics || x.plainLyrics))
+      .sort((a, b) => Number(Boolean(b.syncedLyrics)) - Number(Boolean(a.syncedLyrics)))
+      .slice(0, 5)
+      .map((x) => ({
+        id: x.id,
+        trackName: x.trackName,
+        artistName: x.artistName,
+        albumName: x.albumName,
+        duration: x.duration,
+        syncedLyrics: typeof x.syncedLyrics === 'string' ? x.syncedLyrics.slice(0, 60000) : null,
+        plainLyrics: typeof x.plainLyrics === 'string' ? x.plainLyrics.slice(0, 30000) : null,
+      }));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 app.get('/api/lrclib', async (req, res) => {
+  const lyricsQ = String(req.query.lyrics || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (lyricsQ) {
+    res.json({ tracks: lyricsQ.split(' ').length >= 4 ? await searchLrclibByLyrics(lyricsQ) : [] });
+    return;
+  }
   const title = String(req.query.title || '').trim().slice(0, 160);
   const artist = String(req.query.artist || '').trim().slice(0, 160);
   const idNum = Number(req.query.id);
@@ -3613,6 +4026,10 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
     const skipped: Array<{ source: string; reason: string }> = [];
 
     if (stage === 'closeup') {
+      if (geminiPassesOff(req)) {
+        res.json({ candidates, skipped: [{ source: 'gemini-closeup', reason: 'Gemini is off in Settings → Transcription.' }] });
+        return;
+      }
       if (!process.env.GEMINI_API_KEY) {
         res.json({ candidates, skipped: [{ source: 'gemini-closeup', reason: 'GEMINI_API_KEY is not configured on the server.' }] });
         return;
@@ -3715,7 +4132,7 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
         })()
       );
     }
-    if (process.env.GEMINI_API_KEY) {
+    if (process.env.GEMINI_API_KEY && !geminiPassesOff(req)) {
       const sheet = lines.map((l) => ({ text: l.text, start: l.start, end: l.end }));
       const flat = (r: Awaited<ReturnType<typeof geminiWordSync>>) => (r ? r.lines.flatMap((l) => l.words).filter((_, k) => r.timed[k]) : []);
       // Powerful / Ultra Max (2026-12-24): more Gemini word passes, each on its own audio windows, so
@@ -3787,6 +4204,10 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
     // the expert lyric editor hears the stretch with the lines it already has, writes every word
     // that is sung (the missing ones included), then the word pass times each word.
     const agentPass = async (): Promise<void> => {
+      if (geminiPassesOff(req)) {
+        skipped.push({ source: 'gemini-agent', reason: 'Gemini is off in Settings → Transcription' });
+        return;
+      }
       if (!process.env.GEMINI_API_KEY) {
         skipped.push({ source: 'gemini-agent', reason: 'no Gemini key on the server' });
         return;
