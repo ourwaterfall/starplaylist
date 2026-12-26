@@ -15,6 +15,7 @@ import { typographyEditV4FontLoads } from '../utils/typographyEditV4Style';
 import { typographyEditV5FontLoads } from '../utils/typographyEditV5Style';
 import type { LyricProject } from '../types/studio';
 import { renderLyricFrame } from '../utils/canvasRenderer';
+import { getLivePreview, previewAnchor, previewClock } from '../utils/livePreview';
 import { computeAdaptivePreviewBudget } from '../utils/playbackClock';
 import { computeEffectiveDurationSec } from '../utils/lyrics';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
@@ -102,6 +103,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   // slow-phone resolution governor (utils/previewGovernor.ts): smaller frames while they are slow
   const governorRef = useRef(initialGovernor());
   // scratch canvas for the governor's smaller frames (scaled onto the on-screen canvas)
+  // the running Style-panel preview (its token, and where a paused preview starts)
+  const previewRef = useRef<{ token: number; anchor: number } | null>(null);
   const smallRef = useRef<{ canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null>(null);
 
   projectRef.current = project;
@@ -213,7 +216,20 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       try {
         const p = projectRef.current;
         const playing = isPlayingRef.current;
-        const mediaTime = currentTimeRef.current;
+        // a Style-panel "Preview" runs: draw every frame; paused, it plays from the line at the
+        // playhead for its few seconds without moving the playhead (nothing is saved)
+        const lp = getLivePreview(now);
+        if (lp) {
+          if (previewRef.current?.token !== lp.token) {
+            const off = (p.timingOffsetMs || 0) / 1000;
+            previewRef.current = { token: lp.token, anchor: previewAnchor(Array.isArray(p.lyrics) ? p.lyrics : [], currentTimeRef.current - off) + off };
+          }
+          dirtyRef.current = true;
+        } else if (previewRef.current) {
+          previewRef.current = null;
+          dirtyRef.current = true;
+        }
+        const mediaTime = lp && !playing && previewRef.current ? previewClock(previewRef.current.anchor, lp, now) : currentTimeRef.current;
         const timeChanged = Math.abs(mediaTime - lastRenderedMediaTime) > 0.002;
         const warpActive = Boolean(p.style.fractalWarpEnabled && (p.style.fractalWarpMagnitude ?? 0) > 0);
         const deepGlowActive = Boolean(p.style.deepGlow?.enabled && (p.style.deepGlow.exposure ?? 1) > 0 && (p.style.deepGlow.radius ?? 0) > 0);
@@ -310,6 +326,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
             backdropPhotos: backdropPhotosRef?.current ?? null,
             isPlaying: playing,
             bgHint: true,
+            livePreview: true,
           });
           if (drawCtx !== ctx) {
             ctx.save();

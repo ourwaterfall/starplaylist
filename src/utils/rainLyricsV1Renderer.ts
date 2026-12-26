@@ -20,6 +20,8 @@ import { withResolvedWatermark } from './watermarkCreator';
 import { capOf, measureAdvance, textSprite, type TextSprite } from './textSpriteCache';
 import { syllableTimingKey } from './syllableTiming';
 import { noteTikTokAnchor, type TikTokWmSpotName } from './tiktokWatermark';
+import { livePreviewFor } from './livePreview';
+import { RAIN_PREVIEW_SCOPE, rainPreviewApplies, rainPreviewPlan, rainPreviewSettings, type RainPreviewSpec } from './rainPreview';
 import { cloudGridSize, fillCloudGrid, rainCloudFields, rainWarpTable } from './rainCloudWarp';
 import {
   basicAccentIndex,
@@ -96,6 +98,11 @@ export interface RainLyricsV1FrameInput {
   textCtx?: CanvasRenderingContext2D | null;
   /** Leave the watermark (v1 / v2) out; the caller draws it with the returned `wm` after the warp. */
   deferWm?: boolean;
+  /**
+   * The editor's live player: shows a running Style-panel "Preview" (livePreview.ts) for its few
+   * seconds. Never set for exports or thumbnails (and ignored while exporting).
+   */
+  livePreview?: boolean;
 }
 
 export interface RainFrameOut {
@@ -140,6 +147,20 @@ function planFor(lyrics: LyricLine[], s: RainLyricsV1Settings): RainPlan {
   const plan = planRain(lyrics, s);
   planCache = { lyrics, key, plan };
   return plan;
+}
+
+/** The running Style-panel preview's settings and plan (one preview at a time). */
+let previewCache: { token: number; lyrics: LyricLine[]; src: RainLyricsV1Settings; s: RainLyricsV1Settings; plan: RainPlan } | null = null;
+function previewFor(lyrics: LyricLine[], s0: RainLyricsV1Settings): { s: RainLyricsV1Settings; plan: RainPlan } | null {
+  const lp = livePreviewFor<RainPreviewSpec>(RAIN_PREVIEW_SCOPE);
+  if (!lp) {
+    previewCache = null;
+    return null;
+  }
+  if (previewCache && previewCache.token === lp.token && previewCache.lyrics === lyrics && previewCache.src === s0) return previewCache;
+  const s = rainPreviewSettings(s0, lp.data);
+  previewCache = { token: lp.token, lyrics, src: s0, s, plan: rainPreviewPlan(lyrics, s0, lp.data) };
+  return previewCache;
 }
 
 const clusterCache = new Map<string, { c: RainCluster; fit: number }>();
@@ -276,9 +297,13 @@ export function renderRainLyricsV1Frame(o: RainLyricsV1FrameInput): RainFrameOut
   const H = o.height;
   const t = o.timeSec;
   const style = o.style;
-  const s = settingsFor(style);
+  const lyrics = Array.isArray(o.lyrics) ? o.lyrics : [];
+  const saved = settingsFor(style);
+  // a Style-panel "Preview" (live player only): drawn on a copy of the settings, nothing saved
+  const pv = rainPreviewApplies(o) ? previewFor(lyrics, saved) : null;
+  const s = pv ? pv.s : saved;
   const col = rainColors(s);
-  const plan = o.planOverride ?? planFor(Array.isArray(o.lyrics) ? o.lyrics : [], s);
+  const plan = o.planOverride ?? pv?.plan ?? planFor(lyrics, s);
   const dis = rainDissolveAt(plan, t, s);
   // during a dissolve the base is whatever comes after the outgoing line (the next line, still before
   // its first word = just its background, or the gap with the handle)
@@ -752,7 +777,7 @@ function bCached<T>(key: string, make: () => T): T {
   let v = bLayouts.get(key) as T | undefined;
   if (v === undefined) {
     v = make();
-    if (bLayouts.size > 160) bLayouts.clear();
+    if (bLayouts.size > 400) bLayouts.clear();
     bLayouts.set(key, v);
   }
   return v;

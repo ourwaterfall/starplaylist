@@ -107,6 +107,8 @@ export interface RenderFrameOptions {
   ourClipFrame?: Drawable | null;
   /** Live preview only: styles without a built-in background show an "Upload your background" hint. */
   bgHint?: boolean;
+  /** The editor's live player: shows a running Style-panel "Preview" (livePreview.ts); never in exports. */
+  livePreview?: boolean;
 }
 
 interface TextInkBox {
@@ -903,6 +905,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       style,
       durationSec,
       exporting: opts.renderQuality === 'export',
+      livePreview: Boolean(opts.livePreview) && opts.renderQuality !== 'export',
     };
     drawWithDeepGlow((target) => {
       const layer = shouldWarp ? getSceneCanvas(width, height) : null;

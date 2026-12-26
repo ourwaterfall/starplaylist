@@ -3,12 +3,18 @@
  * Ranges come from RAIN_LYRICS_V1_SPEC so the panel and the clamping agree. Laid out for a 360-390 px phone.
  *
  * Kept short on purpose (2026-12-26, the user: "make the settings easier and more simple, there's too
- * much"): the effect mix is a row of chips (tap to add / remove an effect), one effect's settings open
- * only when it is picked in "Adjust an effect", "How often" is Rare / Normal / Often, and the fine knobs
- * (outline weight, tilt, dim level, band height, fade time, cloud, custom colours ...) sit in closed
- * "Advanced" groups. No value is reset by hiding it: a saved project keeps everything it had.
+ * much"): "How often" is Rare / Normal / Often, and the fine knobs (outline weight, tilt, dim level,
+ * band height, fade time, cloud, custom colours ...) sit in closed "Advanced" groups. No value is reset
+ * by hiding it: a saved project keeps everything it had.
+ *
+ * Effect pickers (2026-12-26, the user: "if I press one of the effects it should show its settings, like
+ * add a settings button next to that effect. And before I select an effect, show a preview of that
+ * effect ... and everything"): the effect mix, the big-word entries, the background swap and the
+ * watermark style are EffectPicker lists. Each row: a live thumbnail of that option (tap = play it in
+ * the player for a few seconds, nothing saved), its name, its switch / radio, and a gear that opens its
+ * own settings under it.
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState, useSyncExternalStore } from 'react';
 import {
   AlignJustify,
   Bold,
@@ -25,9 +31,8 @@ import {
   Shuffle,
   Square,
   Type,
-  X,
 } from 'lucide-react';
-import type { LyricStyleConfig } from '../types/studio';
+import type { AspectRatio, LyricStyleConfig } from '../types/studio';
 import {
   RAIN_BIG_FONTS,
   RAIN_EFFECTS,
@@ -61,6 +66,11 @@ import {
   type RainWmPlace,
 } from '../utils/rainLyricsV1Style';
 import { RAIN_BASIC_HINTS, isRainBasic } from '../utils/rainBasic';
+import { EffectPicker, type PickerRow } from './EffectPicker';
+import { thumbSize } from '../utils/effectPicker';
+import { getLivePreview, startLivePreview, stopLivePreview, subscribeLivePreview } from '../utils/livePreview';
+import { RAIN_PREVIEW_SCOPE, RAIN_ENTRY_KEY, rainEffectPreview, rainEntryPreview, rainSwapPreview, rainWmPreview, type RainEntryOpt, type RainPreviewSpec } from '../utils/rainPreview';
+import { rainThumbRenderer } from '../utils/rainPreviewThumb';
 import type { UserFont } from '../utils/fontStore';
 import { CensorToggle, PColor, PSection, PSeg, PSlider, PToggle, PaletteGrid, WatermarkTextField, panelBtn, panelHint } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
@@ -72,9 +82,29 @@ interface Props {
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
   userFonts?: UserFont[];
   onUploadFont?: (file: File) => void;
+  /** The project's aspect (the preview thumbnails' shape). */
+  aspectRatio?: AspectRatio;
 }
 
-/** Short chip names and icons of the effects (the full names are in the "Adjust an effect" list). */
+/** The running live-player preview's key ('' when none). */
+function usePreviewKey(): string {
+  return useSyncExternalStore(
+    subscribeLivePreview,
+    () => {
+      const p = getLivePreview();
+      return p && p.scope === RAIN_PREVIEW_SCOPE ? p.key : '';
+    },
+    () => ''
+  );
+}
+
+/** Plays `spec` in the live player (or stops it when it is the one playing). */
+function togglePreview(current: string, key: string, spec: RainPreviewSpec) {
+  if (current === key) stopLivePreview();
+  else startLivePreview(RAIN_PREVIEW_SCOPE, key, spec);
+}
+
+/** Short names and icons of the effects (the effect rows). */
 export const RAIN_CHIP: Record<RainEffect, { label: string; Icon: React.ComponentType<{ className?: string }> }> = {
   random: { label: 'Random words', Icon: Shuffle },
   big: { label: 'Big words', Icon: Bold },
@@ -116,6 +146,12 @@ const EFFECT_HINTS: Record<RainEffect, string> = {
   ...RAIN_BASIC_HINTS,
 };
 
+const WM_INFO: Record<RainWmMode, { label: string; hint: string }> = {
+  v1: { label: 'v1 · Handle', hint: 'Your handle near the words (one spot per line, clear of the text).' },
+  v2: { label: 'v2 · Band cut', hint: 'Your handle on a band cut through the letters.' },
+  v3: { label: 'v3 · TikTok', hint: 'The TikTok stamp.' },
+};
+
 const selectCls = 'w-full h-9 px-2.5 rounded-[10px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-primary)]';
 const capCls = 'text-[11px] text-[var(--text-muted)]';
 const Grid: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="grid grid-cols-2 gap-3">{children}</div>;
@@ -136,42 +172,33 @@ function Advanced(p: { children: React.ReactNode; label?: string; testId?: strin
   );
 }
 
-/** The effect chips: tap to put an effect in the mix or take it out (one always stays). */
-export function RainMixChips(p: { s: RainLyricsV1Settings; onToggle: (e: RainEffect) => void }) {
-  const on = new Set(rainMixEffects(p.s));
-  return (
-    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Effects in the mix" data-testid="rain-mix-chips">
-      {RAIN_EFFECTS.map((e) => {
-        const { label, Icon } = RAIN_CHIP[e];
-        const active = on.has(e);
-        return (
-          <button
-            key={e}
-            type="button"
-            aria-pressed={active}
-            data-testid={`rain-mix-chip-${e}`}
-            onClick={() => p.onToggle(e)}
-            className={`h-8 pl-2 pr-2.5 rounded-full border inline-flex items-center gap-1.5 text-[11px] transition-colors ${
-              active ? 'bg-[var(--accent)]/20 border-[var(--accent)] text-[var(--text-primary)] font-medium' : 'bg-transparent border-dashed border-[var(--border-strong)] text-[var(--text-muted)] opacity-70'
-            }`}
-          >
-            <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            {label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [], onUploadFont }) => {
+export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [], onUploadFont, aspectRatio }) => {
   const s = rainLyricsV1Settings(style);
   const set = (patch: Partial<RainLyricsV1Settings>) => onUpdateStyle({ rainLyricsV1: { ...s, ...patch } });
   const cur = rainColors(s);
   const custom = (patch: Partial<RainLyricsV1Settings>) => set({ ...cur, ...patch, palette: 'custom' });
-  const [tune, setTune] = useState<RainEffect | ''>('');
   const mix = rainMixEffects(s);
-  const tuned = tune && mix.includes(tune) ? tune : '';
+  const previewKey = usePreviewKey();
+  const thumb = thumbSize(aspectRatio);
+  // the lists nested in an effect's settings get smaller thumbnails (narrower rows)
+  const thumbSm = { w: Math.round(thumb.w * 0.75), h: Math.round(thumb.h * 0.75) };
+  // thumbnail renderers, made again only when the settings (or the style around them) change
+  const rainSrc = style.rainLyricsV1;
+  const thumbs = useMemo(() => {
+    const fx = mix[0] ?? 'random';
+    return {
+      effect: Object.fromEntries(RAIN_EFFECTS.map((e) => [e, rainThumbRenderer(style, rainEffectPreview(e))])) as Record<RainEffect, ReturnType<typeof rainThumbRenderer>>,
+      entry: Object.fromEntries((['pop', 'stretch', 'scaleDown'] as const).map((en) => [en, rainThumbRenderer(style, rainEntryPreview(en))])) as Record<RainEntryOpt, ReturnType<typeof rainThumbRenderer>>,
+      swap: Object.fromEntries((['word', 'line', 'off'] as const).map((m) => [m, rainThumbRenderer(style, rainSwapPreview(m, 'random'))])) as Record<RainSwapMode, ReturnType<typeof rainThumbRenderer>>,
+      wm: Object.fromEntries((['v1', 'v2', 'v3'] as const).map((m) => [m, rainThumbRenderer(style, rainWmPreview(m, fx))])) as Record<RainWmMode, ReturnType<typeof rainThumbRenderer>>,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rainSrc, style.tiktokWm, style.blurProfanity, style.watermarkText, style.watermarkCreator]);
+  const ENTRY: Record<RainEntryOpt, { label: string; hint: string; from: RainNumKey; fromLabel: string; sec: RainNumKey; secLabel: string }> = {
+    pop: { label: 'Word pop', hint: 'Pops up from small (after random words, or any line).', from: 'popFrom', fromLabel: 'Starts at', sec: 'popSec', secLabel: 'Pop time' },
+    stretch: { label: 'Stretch up', hint: 'Grows up from a flat word (after the bars).', from: 'stretchFrom', fromLabel: 'Starts at height', sec: 'stretchSec', secLabel: 'Stretch time' },
+    scaleDown: { label: 'Scales down', hint: 'Comes in huge and settles (after the circle).', from: 'scaleDownFrom', fromLabel: 'Comes in at', sec: 'scaleDownSec', secLabel: 'Scale time' },
+  };
   const sl = (k: RainNumKey, label: string, unit = '', digits?: number) => {
     const sp = RAIN_LYRICS_V1_SPEC[k];
     return <PSlider key={k} label={label} value={s[k] as number} min={sp.min} max={sp.max} step={sp.step} unit={unit} digits={digits} onChange={(v) => set({ [k]: v } as Partial<RainLyricsV1Settings>)} />;
@@ -188,6 +215,21 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </select>
     </label>
   );
+  const entryRows: PickerRow[] = (['pop', 'stretch', 'scaleDown'] as const).map((en) => ({
+    id: en,
+    label: ENTRY[en].label,
+    hint: ENTRY[en].hint,
+    on: s[RAIN_ENTRY_KEY[en]],
+    render: thumbs.entry[en],
+    settings: () => (
+      <Grid>
+        {sl(ENTRY[en].from, ENTRY[en].fromLabel, '%')}
+        {sl(ENTRY[en].sec, ENTRY[en].secLabel, ' s', 2)}
+      </Grid>
+    ),
+    previewing: previewKey === `entry:${en}`,
+    onPreview: () => togglePreview(previewKey, `entry:${en}`, rainEntryPreview(en)),
+  }));
   const tallFont = fontSelect('Tall words font', s.bxTallFont, RAIN_BIG_FONTS, (v) => set({ bxTallFont: v }));
 
   /** One effect's settings: the essentials, then its Advanced group (null = nothing of its own). */
@@ -229,34 +271,22 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         };
       case 'big':
         return {
-          main: <Grid>{sl('bigCap', 'Height', '%')}</Grid>,
-          more: (
+          main: (
             <>
-              <Grid>
-                {sl('bigWidth', 'Widest', '%')}
-                {sl('bigBold', 'Extra weight', '%')}
-                {sl('fadeSec', 'Last word dissolves', ' s', 2)}
-                {sl('fadeZoom', 'Grows while it dissolves', '%')}
-              </Grid>
-              <PToggle label="Word pop (first word of a line)" checked={s.popOn} onChange={(v) => set({ popOn: v })}>
-                <Grid>
-                  {sl('popFrom', 'Starts at', '%')}
-                  {sl('popSec', 'Pop time', ' s', 2)}
-                </Grid>
-              </PToggle>
-              <PToggle label="Stretch up (after the bars)" checked={s.stretchOn} onChange={(v) => set({ stretchOn: v })}>
-                <Grid>
-                  {sl('stretchFrom', 'Starts at height', '%')}
-                  {sl('stretchSec', 'Stretch time', ' s', 2)}
-                </Grid>
-              </PToggle>
-              <PToggle label="Scales down (after the circle)" checked={s.scaleDownOn} onChange={(v) => set({ scaleDownOn: v })}>
-                <Grid>
-                  {sl('scaleDownFrom', 'Comes in at', '%')}
-                  {sl('scaleDownSec', 'Scale time', ' s', 2)}
-                </Grid>
-              </PToggle>
+              <Grid>{sl('bigCap', 'Height', '%')}</Grid>
+              <div className="space-y-1">
+                <span className={`block ${capCls}`}>First word of a line comes in by</span>
+                <EffectPicker label="Big word entries" testId="rain-entry" mode="multi" thumb={thumbSm} rows={entryRows} onToggle={(id) => set(id === 'pop' ? { popOn: !s.popOn } : id === 'stretch' ? { stretchOn: !s.stretchOn } : { scaleDownOn: !s.scaleDownOn })} />
+              </div>
             </>
+          ),
+          more: (
+            <Grid>
+              {sl('bigWidth', 'Widest', '%')}
+              {sl('bigBold', 'Extra weight', '%')}
+              {sl('fadeSec', 'Last word dissolves', ' s', 2)}
+              {sl('fadeZoom', 'Grows while it dissolves', '%')}
+            </Grid>
           ),
         };
       case 'circle':
@@ -339,32 +369,24 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     }
   };
 
-  const tunedCard = (e: RainEffect) => {
+  /** One effect's settings (opened by its gear): How often, its essentials, its Advanced group. */
+  const effectSettings = (e: RainEffect) => {
     const k = WEIGHT_OF[e];
     const often = rainOftenOf(s[k]);
     const { main, more } = effectControls(e);
     return (
-      <div className="rounded-lg border border-[var(--accent)]/40 bg-[var(--bg-input)]/40 p-2.5 space-y-3" data-testid="rain-mix-tune">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <span className="block text-xs font-semibold text-[var(--text-primary)]">{RAIN_EFFECT_LABELS[e]}</span>
-            <span className={`block ${panelHint}`}>{EFFECT_HINTS[e]}</span>
-          </div>
-          <button type="button" aria-label="Close effect settings" onClick={() => setTune('')} className="w-7 h-7 shrink-0 flex items-center justify-center rounded text-[var(--text-muted)]">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
+      <div className="space-y-3" data-testid="rain-mix-tune">
         <div className="space-y-1">
-          <span className={`block ${capCls}`}>How often</span>
-          <PSeg<RainOften>
+          <span className={`block ${capCls}`}>{often === 'off' ? 'How often · off now, pick one to add it' : 'How often'}</span>
+          <PSeg<RainOften | 'off'>
             label="How often"
-            value={often === 'off' ? 'normal' : often}
+            value={often}
             options={[
               ['rare', 'Rare'],
               ['normal', 'Normal'],
               ['often', 'Often'],
             ]}
-            onChange={(v) => set({ [k]: RAIN_OFTEN_WEIGHT[v] } as Partial<RainLyricsV1Settings>)}
+            onChange={(v) => v !== 'off' && set({ [k]: RAIN_OFTEN_WEIGHT[v] } as Partial<RainLyricsV1Settings>)}
           />
         </div>
         {main}
@@ -374,32 +396,73 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     );
   };
 
+  const effectRows: PickerRow[] = RAIN_EFFECTS.map((e) => ({
+    id: e,
+    label: RAIN_CHIP[e].label,
+    hint: EFFECT_HINTS[e],
+    on: mix.includes(e),
+    render: thumbs.effect[e],
+    settings: () => effectSettings(e),
+    previewing: previewKey === `effect:${e}`,
+    onPreview: () => togglePreview(previewKey, `effect:${e}`, rainEffectPreview(e)),
+  }));
+
+  /** One watermark style's settings (opened by its gear). */
+  const wmSettings = (m: RainWmMode) => (
+    <>
+      {m !== 'v2' && (
+        <PSeg<RainWmPlace>
+          label={m === 'v3' ? 'Where it sits (Watermark v1 place)' : 'Where it sits'}
+          value={s.wmPlace}
+          options={[
+            ['jump', 'Jumps'],
+            ['end', 'End'],
+            ['centre', 'Centre'],
+            ['start', 'Start'],
+            ['random', 'Random'],
+            ['gaps', 'Gaps'],
+          ]}
+          onChange={(v) => set({ wmPlace: v })}
+        />
+      )}
+      {m !== 'v3' && <Grid>{sl('wmSize', 'Size', '%')}</Grid>}
+      {m === 'v3' && <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />}
+      {m !== 'v3' && (
+        <Advanced testId="rainlyricsv1-watermark-advanced">
+          {m === 'v2' && (
+            <PSeg<RainWm2Place>
+              label="Watermark v2 placement"
+              value={s.wm2Place}
+              options={[
+                ['reference', 'Reference spot'],
+                ['random', 'Random spots'],
+              ]}
+              onChange={(v) => set({ wm2Place: v })}
+            />
+          )}
+          {!(m !== 'v2' && s.wmPlace === 'gaps') && <Grid>{sl('wmEvery', 'On every Nth line')}</Grid>}
+        </Advanced>
+      )}
+    </>
+  );
+
   return (
     <div data-testid="rainlyricsv1-section" className="contents">
       {/* ---------------- effect mix ---------------- */}
       <PSection group="effects" title="Effect mix" order={10} testId="rainlyricsv1-mix" keywords="random words big words circle bars planner typography build highlight fade script outline backdrop walk band">
-        <span className={capCls}>Effects in the mix · tap to add or remove</span>
-        <RainMixChips
-          s={s}
-          onToggle={(e) => {
-            const patch = rainMixToggle(s, e);
-            if (!patch) return;
-            set(patch);
-            if (tune === e && patch[WEIGHT_OF[e]] === 0) setTune('');
+        <span className={capCls}>Switch = in the mix · gear = settings · tap a preview to play it</span>
+        <EffectPicker
+          label="Effects in the mix"
+          testId="rain-mix"
+          mode="multi"
+          keepOne
+          thumb={thumb}
+          rows={effectRows}
+          onToggle={(id) => {
+            const patch = rainMixToggle(s, id as RainEffect);
+            if (patch) set(patch);
           }}
         />
-        <label className="flex flex-col gap-1">
-          <span className={capCls}>Adjust an effect</span>
-          <select aria-label="Adjust an effect" data-testid="rain-mix-adjust" className={selectCls} value={tuned} onChange={(ev) => setTune(ev.target.value as RainEffect | '')}>
-            <option value="">Choose an effect…</option>
-            {mix.map((e) => (
-              <option key={e} value={e}>
-                {RAIN_EFFECT_LABELS[e]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {tuned && tunedCard(tuned)}
         <Advanced label="Advanced" testId="rain-mix-advanced">
           <label className="flex flex-col gap-1">
             <span className={capCls}>Effect for every line</span>
@@ -458,16 +521,28 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         />
         <div className="space-y-1">
           <span className={capCls}>Background swap</span>
-          <PSeg<RainSwapMode>
+          <EffectPicker
             label="Background swap"
-            value={s.swapMode}
-            options={[
-              ['word', 'Every word'],
-              ['line', 'Every line'],
-              ['off', 'Off'],
-            ]}
+            testId="rain-swap"
+            mode="single"
+            thumb={thumb}
+            rows={(
+              [
+                ['word', 'Every word', 'The background flips between dark and cloud on every word.'],
+                ['line', 'Every line', 'One background per line, flipping on the next line.'],
+                ['off', 'Off', 'The background stays the same.'],
+              ] as const
+            ).map(([m, label, hint]) => ({
+              id: m,
+              label,
+              hint,
+              on: s.swapMode === m,
+              render: thumbs.swap[m],
+              previewing: previewKey === `swap:${m}`,
+              onPreview: () => togglePreview(previewKey, `swap:${m}`, rainSwapPreview(m)),
+            }))}
             // flipWords is kept in step for the Effects list's "Colour swap on every word" (rainSwapPatch)
-            onChange={(v) => set({ swapMode: v, flipWords: v === 'word' })}
+            onToggle={(id) => set({ swapMode: id as RainSwapMode, flipWords: id === 'word' })}
           />
         </div>
         <PToggle label="Cloud texture" checked={s.cloudOn} onChange={(v) => set({ cloudOn: v })} />
@@ -503,56 +578,35 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       <PSection group="watermark" testId="rainlyricsv1-watermark" keywords="watermark v1 v2 v3 tiktok handle gaps follow paw">
         <PToggle label="Show watermark" checked={s.wmShow} onChange={(v) => set({ wmShow: v })}>
           <WatermarkTextField value={s.wmText} creator={creatorHandle(style)} ariaLabel="rain lyrics v1 watermark text" maxLength={64} onChange={(v) => set({ wmText: v })} />
-          <PSeg<RainWmMode>
-            label="Watermark style"
-            value={s.wmMode}
-            options={[
-              ['v1', 'Watermark v1'],
-              ['v2', 'Watermark v2'],
-              ['v3', 'Watermark v3'],
-            ]}
-            onChange={(v) =>
-              // v3 = the TikTok stamp: picking it turns the stamp on and makes it take v1's spot
-              onUpdateStyle({
-                rainLyricsV1: { ...s, wmMode: v },
-                tiktokWm: { ...(style.tiktokWm ?? {}), enabled: true, ...(v === 'v3' ? { place: 'follow' as const } : {}) },
-              })
-            }
-          />
-          {s.wmMode !== 'v2' && (
-            <PSeg<RainWmPlace>
-              label={s.wmMode === 'v3' ? 'Where it sits (Watermark v1 place)' : 'Where it sits'}
-              value={s.wmPlace}
-              options={[
-                ['jump', 'Jumps'],
-                ['end', 'End'],
-                ['centre', 'Centre'],
-                ['start', 'Start'],
-                ['random', 'Random'],
-                ['gaps', 'Gaps'],
-              ]}
-              onChange={(v) => set({ wmPlace: v })}
+          <div className="space-y-1">
+            <span className={capCls}>Watermark style</span>
+            <EffectPicker
+              label="Watermark style"
+              testId="rain-wm"
+              mode="single"
+              thumb={thumbSm}
+              rows={(['v1', 'v2', 'v3'] as const).map((m) => ({
+                id: m,
+                label: WM_INFO[m].label,
+                hint: WM_INFO[m].hint,
+                on: s.wmMode === m,
+                render: thumbs.wm[m],
+                settings: () => wmSettings(m),
+                previewing: previewKey === `wm:${m}`,
+                onPreview: () => togglePreview(previewKey, `wm:${m}`, rainWmPreview(m)),
+              }))}
+              // the picked style's settings stay mounted (hidden) so settings search finds them
+              mountClosed={(id) => id === s.wmMode}
+              onToggle={(id) => {
+                const v = id as RainWmMode;
+                // v3 = the TikTok stamp: picking it turns the stamp on and makes it take v1's spot
+                onUpdateStyle({
+                  rainLyricsV1: { ...s, wmMode: v },
+                  tiktokWm: { ...(style.tiktokWm ?? {}), enabled: true, ...(v === 'v3' ? { place: 'follow' as const } : {}) },
+                });
+              }}
             />
-          )}
-          {s.wmMode !== 'v3' && <Grid>{sl('wmSize', 'Size', '%')}</Grid>}
-          {s.wmMode === 'v3' && <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />}
-          {s.wmMode !== 'v3' && (
-            <Advanced testId="rainlyricsv1-watermark-advanced">
-              {s.wmMode === 'v2' && (
-                <PSeg<RainWm2Place>
-                  label="Watermark v2 placement"
-                  value={s.wm2Place}
-                  options={[
-                    ['reference', 'Reference spot'],
-                    ['random', 'Random spots'],
-                  ]}
-                  onChange={(v) => set({ wm2Place: v })}
-                />
-              )}
-              {!(s.wmMode !== 'v2' && s.wmPlace === 'gaps') && <Grid>{sl('wmEvery', 'On every Nth line')}</Grid>}
-              <p className={panelHint}>v1 = your handle near the words (with the typography effects it keeps one spot per line, clear of the text). v2 = on a band cut through the letters. v3 = the TikTok stamp.</p>
-            </Advanced>
-          )}
+          </div>
         </PToggle>
         <PToggle label="Paw print" checked={s.pawShow} onChange={(v) => set({ pawShow: v })}>
           <Grid>{sl('pawSize', 'Size', '%')}</Grid>
