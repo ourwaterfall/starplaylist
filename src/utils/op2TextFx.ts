@@ -145,9 +145,9 @@ export const OP2_TEXTFX_DEFAULTS: Op2TextFxSettings = {
   sweepOn: true,
   sweepTarget: 'both',
   sweepEvery: 3,
-  sweepMs: 900,
+  sweepMs: 1000,
   sweepWidth: 100,
-  sweepOpacity: 95,
+  sweepOpacity: 88,
   sweepGlow: 70,
   sweepAngle: 14,
   sweepLook: 'shine',
@@ -363,13 +363,13 @@ export function op2SweepWindow(plan: FxPlan, line: FxLine, word: number | null, 
 
 /**
  * The sweep at `t`: p = the band's eased position (0 = clear of the start side, 1 = clear of the end
- * side: in-out cubic, so it glides in and out), a = its opacity (eases in over the first 10 % and out
+ * side: in-out sine, so it glides in and out with no speed spike in the middle), a = its opacity (eases in over the first 10 % and out
  * over the last 10 %; the band is off the letters there anyway). Null outside the window.
  */
 export function op2SweepAt(t: number, win: SweepWindow | null): { p: number; a: number } | null {
   if (!win || !(t >= win.t0) || !(t < win.t1)) return null;
   const x = (t - win.t0) / (win.t1 - win.t0);
-  return { p: easeInOutCubic(x), a: smoothstep(x / 0.1) * smoothstep((1 - x) / 0.1) };
+  return { p: easeInOutSine(x), a: smoothstep(x / 0.1) * smoothstep((1 - x) / 0.1) };
 }
 
 /**
@@ -383,13 +383,13 @@ export function op2SweepColor(s: Pick<Op2TextFxSettings, 'sweepColorMode' | 'swe
 
 /**
  * Band geometry for a text of cap height `cap`: bright core thickness and glow reach (each side), px.
- * Proportional to the text (so the preview and a bigger export look the same): the core is 10 % of
- * the cap on a normal line, 7 % on a big word, at least 1.2 px; the soft glow reaches 0.85 cap
- * (0.7 on a big word) at 100 %.
+ * Proportional to the text (so the preview and a bigger export look the same): the core is 12 % of the
+ * cap on a normal line, 6 % on a big word, at least 1.2 px; the soft glow reaches 1.4 cap on a normal
+ * line (its letters are small: the light spans a few of them) and 0.75 cap on a big word at 100 %.
  */
 export function op2SweepBar(cap: number, s: Pick<Op2TextFxSettings, 'sweepWidth' | 'sweepGlow'>, big = false): { core: number; glow: number; half: number } {
-  const core = Math.max(1.2, cap * (big ? 0.07 : 0.1) * (s.sweepWidth / 100));
-  const glow = cap * (big ? 0.7 : 0.85) * (s.sweepGlow / 100);
+  const core = Math.max(1.2, cap * (big ? 0.06 : 0.12) * (s.sweepWidth / 100));
+  const glow = cap * (big ? 0.75 : 1.4) * (s.sweepGlow / 100);
   return { core, glow, half: core / 2 + glow };
 }
 
@@ -417,7 +417,7 @@ export function op2SweepProfile(u: number, coreFrac: number, glow01: number, sam
   const core = coreFrac <= 0 ? 0 : clamp01((coreFrac + edge / 2 - d) / edge);
   if (glow01 <= 0) return core;
   const x = Math.max(0, d - coreFrac) / Math.max(1e-3, 1 - coreFrac);
-  const g = glow01 * (0.62 * Math.exp(-Math.pow(x / 0.2, 2)) + 0.38 * Math.exp(-Math.pow(x / 0.55, 2))) * clamp01((1 - d) / 0.12);
+  const g = glow01 * (0.66 * Math.exp(-Math.pow(x / 0.26, 2)) + 0.34 * Math.exp(-Math.pow(x / 0.62, 2))) * clamp01((1 - d) / 0.12);
   return Math.max(core, g);
 }
 
