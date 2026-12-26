@@ -187,120 +187,10 @@ export function probeSites(layer: ScratchCanvas, runs: FxRun[], W: number, H: nu
     const counters = new Uint8Array(pw);
     const inked = new Uint8Array(pw);
     const walls = new Float64Array(pw);
-    const gaps = new Float64Array(pw);
-    const cHalf = new Float64Array(pw);
     const a = (x: number, y: number) => data[(y * pw + x) * 4 + 3];
     const capP = cap * f;
     // the baseline in probe rows: only ink above it (and a little below) counts for the profile
     const baseP = Math.min(ph - 1, Math.round((baseline - y0) * f + capP * 0.06));
-    // counters: a white region of the probe that is enclosed by ink (the hole of an O, D, e, a ...).
-    // White that reaches the probe's border is an open gap (the space above the bar of an E or L
-    // reaches out to the side), never a counter: only enclosed holes become a hollow drip.
-    const WHITE = 110;
-    const open = new Uint8Array(pw * ph);
-    const stack = new Int32Array(pw * ph);
-    let sp = 0;
-    const seed = (i: number) => {
-      if (!open[i] && data[i * 4 + 3] <= WHITE) {
-        open[i] = 1;
-        stack[sp++] = i;
-      }
-    };
-    for (let x = 0; x < pw; x++) {
-      seed(x);
-      seed((ph - 1) * pw + x);
-    }
-    for (let y = 0; y < ph; y++) {
-      seed(y * pw);
-      seed(y * pw + pw - 1);
-    }
-    while (sp > 0) {
-      const i = stack[--sp];
-      const x = i % pw;
-      const y = (i - x) / pw;
-      if (x > 0) seed(i - 1);
-      if (x + 1 < pw) seed(i + 1);
-      if (y > 0) seed(i - pw);
-      if (y + 1 < ph) seed(i + pw);
-    }
-    // label the enclosed white components: height (px) and half-width at their widest row (px)
-    const label = new Int32Array(pw * ph).fill(-1);
-    const compH: number[] = [];
-    const compW: number[] = [];
-    for (let y = 0; y < ph; y++) {
-      for (let x = 0; x < pw; x++) {
-        const i0 = y * pw + x;
-        if (open[i0] || label[i0] >= 0 || data[i0 * 4 + 3] > WHITE) continue;
-        const id = compH.length;
-        let top = y;
-        let bot = y;
-        label[i0] = id;
-        sp = 0;
-        stack[sp++] = i0;
-        while (sp > 0) {
-          const i = stack[--sp];
-          const cx = i % pw;
-          const cy = (i - cx) / pw;
-          if (cy < top) top = cy;
-          if (cy > bot) bot = cy;
-          const nbs = [cx > 0 ? i - 1 : -1, cx + 1 < pw ? i + 1 : -1, cy > 0 ? i - pw : -1, cy + 1 < ph ? i + pw : -1];
-          for (const j of nbs) {
-            if (j >= 0 && label[j] < 0 && !open[j] && data[j * 4 + 3] <= WHITE) {
-              label[j] = id;
-              stack[sp++] = j;
-            }
-          }
-        }
-        compH.push((bot - top + 1) / f);
-        compW.push(0);
-      }
-    }
-    for (let y = 0; y < ph; y++) {
-      let x = 0;
-      while (x < pw) {
-        const id = label[y * pw + x];
-        if (id < 0) {
-          x++;
-          continue;
-        }
-        let e = x;
-        while (e + 1 < pw && label[y * pw + e + 1] === id) e++;
-        const half = (e - x + 1) / 2 / f;
-        if (half > compW[id]) compW[id] = half;
-        x = e + 1;
-      }
-    }
-    // ink components (each letter is one): which letter a column's lowest ink belongs to
-    const icomp = new Int32Array(pw * ph).fill(-1);
-    let nComp = 0;
-    for (let i0 = 0; i0 < pw * ph; i0++) {
-      if (icomp[i0] >= 0 || data[i0 * 4 + 3] <= WHITE) continue;
-      const id = nComp++;
-      icomp[i0] = id;
-      sp = 0;
-      stack[sp++] = i0;
-      while (sp > 0) {
-        const i = stack[--sp];
-        const cx = i % pw;
-        const cy = (i - cx) / pw;
-        const nbs = [cx > 0 ? i - 1 : -1, cx + 1 < pw ? i + 1 : -1, cy > 0 ? i - pw : -1, cy + 1 < ph ? i + pw : -1];
-        for (const j of nbs) {
-          if (j >= 0 && icomp[j] < 0 && data[j * 4 + 3] > WHITE) {
-            icomp[j] = id;
-            stack[sp++] = j;
-          }
-        }
-      }
-    }
-    const bottomComp = new Int32Array(pw).fill(-1);
-    for (let x = 0; x < pw; x++) {
-      for (let y = ph - 1; y >= 0; y--) {
-        if (a(x, y) > WHITE) {
-          bottomComp[x] = icomp[y * pw + x];
-          break;
-        }
-      }
-    }
     for (let x = 0; x < pw; x++) {
       let yb = -1;
       for (let y = baseP; y >= 0; y--) {
@@ -312,21 +202,19 @@ export function probeSites(layer: ScratchCanvas, runs: FxRun[], W: number, H: nu
       if (yb < 0) continue;
       inked[x] = 1;
       bottoms[x] = y0 + (yb + 1) / f;
-      // the bottom stroke's own thickness, and the enclosed counter sitting right on top of it
+      // a counter: ink (the bottom stroke), then a gap, then ink again within 0.75 caps
       let y = yb;
       while (y > 0 && a(x, y) > 110) y--;
       const wall = yb - y;
       walls[x] = wall / f;
-      if (wall < capP * 0.5 && y >= 0) {
-        const id = label[y * pw + x];
-        if (id >= 0 && compH[id] >= cap * 0.12) {
-          counters[x] = 1;
-          gaps[x] = compH[id];
-          cHalf[x] = compW[id];
-        }
+      let gap = 0;
+      while (y > 0 && a(x, y) <= 110 && gap < capP * 0.75) {
+        y--;
+        gap++;
       }
+      if (wall < capP * 0.5 && gap >= capP * 0.15) counters[x] = 1;
     }
-    out.sites.push(...op2DripSites(bottoms, counters, x0, 1 / f, baseline, cap, inked, walls, gaps, cHalf, bottomComp));
+    out.sites.push(...op2DripSites(bottoms, counters, x0, 1 / f, baseline, cap, inked, walls));
   }
   return out;
 }
@@ -370,32 +258,16 @@ export function liq2Drips(
     // narrows to a tube ~0.42 of its width
     // (a foot's drip is cut at 0.8 of its drawn-in funnel, so its body is set 1/0.8 wider)
     const body = Math.min(site.funnel, (Math.max(0.62 * site.stroke, 0.42 * site.funnel) * wk) / (site.band > 0 ? 0.8 : 1));
-    // the smooth pendant's own sizes: thread half-width, bulb radius, bottom stroke thickness and,
-    // for a letter with an enclosed counter (O, D, e, a ...), the ring's wall and the counter's size
-    const wall = site.wall > 0 ? site.wall : 0.12 * cap;
-    const hollow = s.liq2Hollow && site.counter && site.counterH > 0 && site.counterW > 0 && site.band <= 0;
-    // a solid thread never grows wider than the stroke it comes out of (a stem's wall is the whole
-    // letter, so stems are untouched); a hollow tube may be wider, it is a ring of liquid
-    const thr = hollow ? Math.max(body / 2, 0.03 * cap) : Math.min(Math.max(body / 2, 0.035 * cap), 0.42 * wall);
-    const bulb = Math.max(1.55 * thr, 0.06 * cap);
-    const ringWall = hollow ? Math.min(wall, 0.3 * body) : wall;
     out.push({
       x: site.x,
       y: site.bottom,
       funnel: site.funnel,
-      body: 2 * thr,
-      thr,
-      bulb,
+      body,
       gapL: site.gapL,
       gapR: site.gapR,
-      nearL: site.nearL,
-      nearR: site.nearR,
       cap,
-      hollow,
+      hollow: s.liq2Hollow,
       band: site.band,
-      wall: ringWall,
-      counterH: hollow ? site.counterH : 0,
-      counterW: hollow ? site.counterW : 0,
       fall: d.fall,
       depth: d.depth * cap,
       pinch: d.pinch,
@@ -403,7 +275,6 @@ export function liq2Drips(
       shift: d.shift * cap,
       stretch: d.stretch,
       m: d.m,
-      stub: d.stub * cap,
     });
   }
   return out.slice(-OP2_GL_MAX_DRIPS);
@@ -603,16 +474,12 @@ export function composeOp2Fx(inp: FxInput): void {
       let x1 = -Infinity;
       let y0 = Infinity;
       for (const d of drips) {
-        const reach =
-          Math.max(d.funnel / 2, d.bulb + 0.02 * d.cap) +
-          Math.max(Number.isFinite(d.gapL) ? d.gapL : d.cap, Number.isFinite(d.gapR) ? d.gapR : d.cap, 0.08 * d.cap) +
-          0.12 * d.cap +
-          4;
+        const reach = d.funnel / 2 + Math.max(Number.isFinite(d.gapL) ? d.gapL : d.cap, Number.isFinite(d.gapR) ? d.gapR : d.cap, 0.08 * d.cap) + 4;
         x0 = Math.min(x0, d.x - reach);
         x1 = Math.max(x1, d.x + reach);
         y0 = Math.min(y0, d.y - d.cap);
       }
-      renderOp2Liquid(T.canvas, tc, { W, H, drips, region: { x0, y0, x1, y1: H }, ink });
+      renderOp2Liquid(T.canvas, tc, { W, H, drips, region: { x0, y0, x1, y1: H } });
     }
   }
 
