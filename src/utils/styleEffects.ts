@@ -374,6 +374,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('watermark', 'Watermark', 'The credit, small, bottom left.', 'typographyEditV5.wmShow'),
   ],
   'ilham-v5': [
+    toggle('invert', 'Auto invert', 'Background, video and text swap light / dark on every word.', 'ilhamV5.autoInvert'),
     toggle('type', 'Smooth type-in', 'Each new word or syllable smears in sideways for a frame.', 'ilhamV5.typeOn'),
     toggle('syllables', 'Syllable by syllable', 'Long words type in part by part ("in–" then "inside").', 'ilhamV5.syllables'),
     toggle('pop', 'Small then big', 'The line switches between a small and a bigger size on every word.', 'ilhamV5.popMode', 'alternate', 'off'),

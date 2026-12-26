@@ -404,6 +404,7 @@ const VIBEY1: Record<string, EffectSetting[]> = {
 };
 
 const ILHAM5: Record<string, EffectSetting[]> = {
+  invert: [seg('ilhamV5.invertBy', 'Invert by', [['word', 'Word'], ['line', 'Line']])],
   type: [
     seg('ilhamV5.reveal', 'Lyrics appear', [['auto', 'Auto'], ['word', 'Every word'], ['line', 'By line']]),
     sl('ilhamV5.typeSec', 'Smear time', 0.01, 0.4, ' s', 0.005, 3),

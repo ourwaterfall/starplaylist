@@ -1793,7 +1793,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               />
             )}
 
-            {(!isOwnPanel || isOurplaylist || isOurplaylist2 || isKenn || isRiri3) && (
+            {(!isOwnPanel || isOurplaylist || isOurplaylist2 || isKenn || isRiri3 || isIlhamV5) && (
               <PSection group="effects" title="Word finisher" order={70} testId="finisher-section" keywords="dash hyphen syllable">
                 {finisherControls}
               </PSection>
