@@ -181,7 +181,7 @@ export interface LyricLine {
 
 /**
  * riri v1: which CD-player artwork carries the spinning disc. discman / crystal / jewel / deck are
- * the photo-real players; classic is the original drawn player of the first riri version.
+ * the photo-real players; classic is the clear moulded Discman of the reference clips (the default).
  * (Saved settings that name a removed CD case design open on the nearest realistic player.)
  */
 export type RiriPlayerStyle = 'discman' | 'crystal' | 'jewel' | 'deck' | 'classic';

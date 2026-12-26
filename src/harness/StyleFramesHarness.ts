@@ -11,6 +11,7 @@ import { renderLyricFrame } from '../utils/canvasRenderer';
 import { presetDefaults } from '../utils/styleSettings';
 import { lyricSet } from '../../scripts/style-frames/lyrics';
 import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
+import type { PreparedPhoto } from '../utils/photoBackdrop';
 
 interface FrameRequest {
   style: LyricAnimationStyle;
@@ -28,6 +29,8 @@ interface FrameRequest {
   warmup?: number;
   /** An image URL that stands in for the imported background video / photo. */
   bg?: string;
+  /** Also hand the bg image to the renderer as the first imported photo (the riri disc print). */
+  photo?: boolean;
   /** Export frame rate (export mode; motion blur spreads its sub-frames over one frame of it). Default 30. */
   fps?: number;
 }
@@ -45,6 +48,15 @@ async function bgImage(url?: string): Promise<HTMLImageElement | null> {
   return img;
 }
 
+/** The bg image as the app's PreparedPhoto (only what the renderers read: id, sharp, size). */
+function photoFrom(img: HTMLImageElement | null): PreparedPhoto[] | null {
+  if (!img || !img.naturalWidth) return null;
+  const soft = document.createElement('canvas');
+  soft.width = 64;
+  soft.height = 64;
+  return [{ id: 'harness-bg', sharp: img, soft, width: img.naturalWidth, height: img.naturalHeight }];
+}
+
 const canvas = document.createElement('canvas');
 document.body.style.margin = '0';
 document.body.style.background = '#222';
@@ -57,9 +69,11 @@ async function render(req: FrameRequest): Promise<string> {
   const ctx = canvas.getContext('2d', { alpha: false })!;
   const lyrics = lyricSet(req.lyrics);
   const img = await bgImage(req.bg);
+  const photos = req.photo ? photoFrom(img) : null;
   const frame = (t: number) =>
     renderLyricFrame({
       ...(img ? { backdropImage: img, backdropVideo: img as unknown as HTMLVideoElement } : {}),
+      ...(photos ? { backdropPhotos: photos } : {}),
       ctx,
       width: req.w,
       height: req.h,
