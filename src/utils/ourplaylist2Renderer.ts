@@ -731,7 +731,7 @@ function drawBigWord(
       stretching && vis.word === 0 ? paintStretched([{ text: part, x }], font, sq, baseline, ink, baseline - cap / 2, st) : paintRuns([{ text: part, x }], font, sq, baseline, ink),
       shadowFor(['big', part, font, x.toFixed(1), baseline.toFixed(1), vis.word === 0 ? `${st.sx.toFixed(3)},${st.sy.toFixed(3)}` : ''].join('|'))
     );
-    fxCapture?.push({ text: part, x, w: pw, baseline, cap, font, sq, ls: 0, word: vis.word });
+    fxCapture?.push({ text: part, x, w: pw, baseline, cap, font, sq, ls: 0, word: vis.word, ...(stretching && vis.word === 0 ? { st: { sx: st.sx, sy: st.sy, cx: x + pw / 2, cy: baseline - cap / 2 } } : {}) });
     return { baseline, cap };
   }
 }
@@ -795,7 +795,13 @@ function drawNormalLine(
     x += measure(ctx, font, w) * sq;
   });
   const lineBox = { x0: x0 - px * 0.1, x1: x0 + visW + px * 0.1, top: baseline - px * 0.95, bottom: baseline + px * 0.3 };
-  if (fxCapture) runs.forEach((r, i) => fxCapture!.push({ text: r.text, x: r.x, w: measure(ctx, font, r.text) * sq, baseline, cap, font, sq, ls: 0, word: i }));
+  if (fxCapture)
+    runs.forEach((r, i) => {
+      const w = measure(ctx, font, r.text) * sq;
+      // the first word lands stretched (paintStretched: about its own centre and the line's mid-cap)
+      const st0 = stretching && i === 0 ? { st: { sx: st.sx, sy: st.sy, cx: r.x + w / 2, cy: baseline - cap / 2 } } : {};
+      fxCapture!.push({ text: r.text, x: r.x, w, baseline, cap, font, sq, ls: 0, word: i, ...st0 });
+    });
   if (stretching && runs.length) {
     // only the first word stretches; any word already in with it stays as it is
     const r0 = runs[0];

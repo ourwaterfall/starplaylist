@@ -219,6 +219,7 @@ export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'extend3') return EXTEND3_LYRICS;
   if (name === 'liquid1') return LIQUID1_LYRICS;
   if (name === 'liquid2') return LIQUID2_LYRICS;
+  if (name === 'drip') return DRIP_LYRICS;
   if (name === 'crazy') return CRAZY_LYRICS;
   if (name === 'ilham5long') return ILHAM5_LONG_LYRICS;
   if (name === 'ilham5') return ILHAM5_LYRICS;
@@ -286,3 +287,12 @@ export const LIQUID2_LYRICS: LyricLine[] = [{"id": "l0", "text": "LIQUID", "star
 
 // Star's screenshot (2026-12-25, ourplaylist v2 at 16:9): "everyone / thinks i'm crazy" for liquid text checks.
 export const CRAZY_LYRICS: LyricLine[] = [{"id": "c0", "text": "everyone thinks i'm crazy", "start": 6.0, "end": 12.0, "words": [{"text": "everyone", "start": 6.0, "end": 6.5, "sungEnd": 6.5}, {"text": "thinks", "start": 6.5, "end": 6.9, "sungEnd": 6.9}, {"text": "i'm", "start": 6.9, "end": 7.2, "sungEnd": 7.2}, {"text": "crazy", "start": 7.2, "end": 12.0, "sungEnd": 8.0}]}] as unknown as LyricLine[];
+
+// Star's @sp3d_up export (1000033982, ourplaylist v2, Liquid text v2 on): small typed lowercase lines
+// between big words, where a hairline drip hung from the first word's letter all line long.
+export const DRIP_LYRICS: LyricLine[] = [
+  timed("i'm feeling like i did", [0.3, 0.62, 0.98, 1.2, 1.42], 1.8),
+  timed('too much', [1.85, 2.3], 3.0),
+  timed("well let's get naughty", [3.05, 3.4, 3.75, 4.05], 4.9),
+  timed('i mean', [4.95, 5.4], 6.0),
+];
