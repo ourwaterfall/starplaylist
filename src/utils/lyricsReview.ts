@@ -69,7 +69,7 @@ export interface ReviewFix {
   /** One short sentence for the live panel. */
   label: string;
   /** Free review: the kind of problem a timing fix solved (shown in the change list). */
-  issue?: 'flash' | 'cutoff' | 'stray' | 'overlap' | 'order' | 'duplicate' | 'offset' | 'line-shift' | 'backing';
+  issue?: 'flash' | 'cutoff' | 'stray' | 'overlap' | 'order' | 'duplicate' | 'offset' | 'line-shift' | 'backing' | 'crammed' | 'silent-singing';
 }
 
 export interface RefToken {

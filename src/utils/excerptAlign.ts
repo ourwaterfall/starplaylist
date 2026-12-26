@@ -565,14 +565,24 @@ export function buildExcerptLines(
     starts.set(j, s);
     floor = s;
   }
-  // clip bounds: squeeze the tail inside the clip, never before 0
+  // clip bounds: a tail that runs past the clip end is fitted inside it. It used to be stacked 0.08 s
+  // apart in the last frames (2026-12-25, clip 1000033805: a whole "love you…" hook crammed into the
+  // last 1.9 s, flashing, after seconds of empty screen while it was sung): the overflowing words are
+  // now spread evenly between the word before them and the clip end, at most ~0.3 s apart and at
+  // least TAIL_WORD apart when there is room.
   const lastIdx = idx[idx.length - 1];
-  if (Number.isFinite(dur) && (starts.get(lastIdx) as number) > dur - MIN_WORD) {
-    for (let k = idx.length - 1, cap = dur - MIN_WORD; k >= 0; k--, cap -= MIN_WORD) {
-      const j = idx[k];
-      if ((starts.get(j) as number) > cap) starts.set(j, cap);
-      else break;
-    }
+  const TAIL_WORD = 0.12;
+  if (Number.isFinite(dur) && (starts.get(lastIdx) as number) > dur - TAIL_WORD) {
+    let k = idx.length - 1;
+    for (let cap = dur - TAIL_WORD; k >= 0; k--, cap -= TAIL_WORD) if ((starts.get(idx[k]) as number) <= cap) break;
+    const from = k + 1;
+    const n = idx.length - from;
+    const before = k >= 0 ? (starts.get(idx[k]) as number) : 0;
+    const hi = dur - TAIL_WORD;
+    const lo = k >= 0 ? before + TAIL_WORD : 0;
+    const step = n > 1 ? Math.min(0.3, Math.max(0, hi - lo) / (n - 1)) : 0;
+    const s0 = Math.max(lo, hi - step * (n - 1));
+    for (let q = 0; q < n; q++) starts.set(idx[from + q], Math.min(dur, s0 + step * q));
   }
   const lines: ExcerptLine[] = [];
   for (let li = first; li <= last; li++) {

@@ -134,7 +134,7 @@ export function estimateSongOffset(lines: ReadonlyArray<ReviewLine>, v: VocalEne
 
 /* ------------------------------------- doctor -> undoable fixes ------------------------------------- */
 
-const ISSUE: Record<TimingChange['kind'], ReviewFix['issue']> = { order: 'order', duplicate: 'duplicate', stray: 'stray', overlap: 'overlap', short: 'flash', lineEnd: 'cutoff', backing: 'backing' };
+const ISSUE: Record<TimingChange['kind'], ReviewFix['issue']> = { order: 'order', duplicate: 'duplicate', stray: 'stray', overlap: 'overlap', short: 'flash', lineEnd: 'cutoff', backing: 'backing', crammed: 'crammed' };
 
 /** Runs the timing doctor on the lyrics and turns what it moved into undoable fixes (one per line). */
 export function doctorAsFixes(linesIn: ReadonlyArray<ReviewLine>, durationSec: number, round: number, includeLocked = false): { lines: ReviewLine[]; fixes: ReviewFix[]; changes: TimingChange[] } {
@@ -169,7 +169,7 @@ export function doctorAsFixes(linesIn: ReadonlyArray<ReviewLine>, durationSec: n
       .filter((x) => x.beforeStart !== undefined && (Math.abs(x.start - (x.beforeStart as number)) >= 0.005 || Math.abs(x.end - (x.beforeEnd as number)) >= 0.005));
     if (!moved.length) continue;
     const why = labelFor(b.id);
-    const main = why.find((c) => c.kind === 'stray') ?? why.find((c) => c.kind === 'overlap') ?? why.find((c) => c.kind === 'short') ?? why[0];
+    const main = why.find((c) => c.kind === 'crammed') ?? why.find((c) => c.kind === 'stray') ?? why.find((c) => c.kind === 'overlap') ?? why.find((c) => c.kind === 'short') ?? why[0];
     fixes.push({ id: newFixId(), kind: 'retime', lineId: b.id, words: moved, at: moved[0].start, source: 'timing', round, label: main ? `${main.label} (${fmtTime(moved[0].start)})` : `Re-timed ${moved.length} ${moved.length === 1 ? 'word' : 'words'} at ${fmtTime(moved[0].start)}`, issue: main ? ISSUE[main.kind] : 'flash' });
   }
   return { lines: after.map((l) => ({ ...l, words: l.words.map((w) => ({ ...w })) })), fixes, changes: res.changes };
@@ -225,6 +225,66 @@ export function fitLinesToVocals(linesIn: ReadonlyArray<ReviewLine>, v: VocalEne
       });
       lines[i] = moved;
     }
+  }
+  return { lines, fixes };
+}
+
+/**
+ * Singing with no words before crammed lines (2026-12-25, clip 1000033805): a hook stacked against
+ * the clip end shows nothing while it is sung, then flashes by. `crammedIds` are the lines the timing
+ * doctor found crammed (or any line packed under 0.2 s a word). When the singing phrase they sit in
+ * starts 1.5 s or more before their first word, with no word sung over that stretch, the run of
+ * those lines is stretched back onto the phrase (its last word stays put), as one undoable fix.
+ */
+export function fillSilentSinging(linesIn: ReadonlyArray<ReviewLine>, phrases: ReadonlyArray<Span>, crammedIds: ReadonlySet<string>, dur: number, round: number, includeLocked = false): { lines: ReviewLine[]; fixes: ReviewFix[] } {
+  const lines = cloneLines(linesIn).sort((a, b) => a.start - b.start);
+  const fixes: ReviewFix[] = [];
+  const pace = (l: ReviewLine) => (l.words.length > 1 ? (l.words[l.words.length - 1].start - l.words[0].start) / (l.words.length - 1) : Number.POSITIVE_INFINITY);
+  const dense = (l: ReviewLine) => crammedIds.has(l.id) || (l.words.length >= 4 && pace(l) < 0.2);
+  for (const p of phrases) {
+    if (p.end - p.start < 1.5) continue;
+    // the first line that starts inside the phrase, late
+    const k = lines.findIndex((l) => l.words.length && l.words[0].start > p.start + 1.5 && l.words[0].start < p.end);
+    if (k < 0 || !dense(lines[k])) continue;
+    // nothing sung over the start of the phrase: the word before ends before it
+    const prevWords = lines.slice(0, k).flatMap((l) => l.words);
+    const prev = prevWords[prevWords.length - 1];
+    if (prev && Math.max(prev.end, prev.start + 0.12) > p.start + 0.3) continue;
+    // the run: consecutive dense lines inside the phrase
+    let e = k;
+    while (e + 1 < lines.length && lines[e + 1].words.length && lines[e + 1].words[0].start < p.end + 0.5 && dense(lines[e + 1])) e++;
+    const block = lines.slice(k, e + 1);
+    if (block.some((l) => l.locked && !includeLocked)) continue;
+    const a = block[0].words[0].start;
+    const lastW = block[block.length - 1].words[block[block.length - 1].words.length - 1];
+    const b = lastW.start;
+    if (!(b > a)) continue;
+    const to = Math.max(p.start + 0.05, prev ? prev.start + 0.15 : 0);
+    if (a - to < 1) continue;
+    const map = (t: number) => r3(to + ((t - a) * (b - to)) / (b - a));
+    const words: ReviewFix['words'] = [];
+    for (let q = k; q <= e; q++) {
+      const l = lines[q];
+      const ws = l.words.map((w, wi) => {
+        const st = map(w.start);
+        const nextStart = wi + 1 < l.words.length ? map(l.words[wi + 1].start) : q < e ? map(lines[q + 1].words[0].start) : Math.min(dur, Math.max(w.end, st + 0.3));
+        const en = r3(Math.min(Math.max(st + 0.12, map(w.end)), Math.max(st, nextStart)));
+        words.push({ text: w.text, start: st, end: en, beforeStart: w.start, beforeEnd: w.end });
+        return { ...w, start: st, end: en };
+      });
+      lines[q] = { ...l, words: ws, start: ws[0].start, end: r3(Math.max(ws[ws.length - 1].end, q < e ? ws[ws.length - 1].end : l.end)) };
+    }
+    fixes.push({
+      id: newFixId(),
+      kind: 'retime',
+      lineId: block[0].id,
+      words,
+      at: to,
+      source: 'timing',
+      round,
+      label: `"${block.map((l) => l.text).join(' / ').slice(0, 60)}" was crammed into ${(b - a).toFixed(1)} s while it is sung from ${fmtTime(p.start)}: spread over the singing`,
+      issue: 'silent-singing',
+    });
   }
   return { lines, fixes };
 }
@@ -329,6 +389,24 @@ export async function runFreeReview(run: FreeReviewRun): Promise<FreeReviewOutco
   const d1 = doctorAsFixes(original, dur, 1, includeLocked);
   let lines = d1.lines;
   add(d1.fixes);
+  if (phrases?.length && !aborted()) {
+    // crammed lines whose singing starts well before them (nothing on screen while it is sung)
+    const crammed = new Set(d1.changes.filter((c) => c.kind === 'crammed').flatMap((c) => [c.lineId]));
+    // a crammed run can span lines: every line touched by a crammed change counts
+    for (const f of d1.fixes) if (f.issue === 'crammed') crammed.add(f.lineId);
+    for (const l of original) {
+      const ws = l.words;
+      if (ws.length >= 4 && (ws[ws.length - 1].start - ws[0].start) / (ws.length - 1) < 0.1) crammed.add(l.id);
+    }
+    const filled = fillSilentSinging(lines, phrases, crammed, dur, 1, includeLocked);
+    if (filled.fixes.length) {
+      lines = filled.lines;
+      add(filled.fixes);
+      const d1b = doctorAsFixes(lines, dur, 1, includeLocked);
+      lines = d1b.lines;
+      add(d1b.fixes);
+    }
+  }
   if (vocals && !aborted()) {
     const off = estimateSongOffset(lines, vocals);
     if (off && Math.abs(off.offset) >= 0.1 && off.spread <= 0.12) {

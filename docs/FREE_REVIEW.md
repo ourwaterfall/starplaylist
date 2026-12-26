@@ -45,3 +45,23 @@ Every change is listed (Changes tab) and can be undone one by one or all at once
   display pipeline (fail on main, pass now).
 * `npx tsx scripts/sync-eval/lyricAccuracyEval.ts` – now also prints the Free Review on top of each
   simulated import (flash / hidden / overlap / stray counts and quality before → after).
+
+## Round 2 (2026-12-25): crammed hooks, pinned first words, held long words
+
+From the user's recordings 1000033805 (ourplaylist v2, "Angel") and 1000033806 (ilham v5, "Gabriela"):
+
+- **Crammed runs** (`lyricTimingDoctor.ts`, `CRAM_*`): 4+ words under 0.1 s apart with no room ahead
+  (stacked against the clip end or the next line) are spread back into the empty time before them, at
+  most 0.3 s a word, ending where they ended. The first words of a song never move earlier.
+- **Free Review & Fix** (`fillSilentSinging`): when a crammed run sits inside a singing phrase that
+  started 1.5 s+ before it with nothing sung on screen, the run is stretched back onto the singing
+  (one undoable fix, issue `silent-singing`).
+- **Pinned at the clip start**: a first word at 0.00 s with 1.2 s+ to the next word and a 0.6 s+ pause is
+  a clamped time (it fell before the clip start) and is moved next to the next word.
+- **Held long first words stay**: a first word with a long sung time of its own (1.2 s or 0.35 s a
+  syllable, e.g. "Neutralize" for 2.4 s before an instrumental break) is no longer moved as "stray".
+- **Import** (`excerptAlign.ts`): words that map past the clip end are spread between the word before
+  them and the clip end (≥ 0.12 s apart when there is room) instead of being stacked 0.08 s apart.
+
+Regression tests: `src/utils/syncRound2.test.ts` (vocal energy of both clips, no audio, in
+`src/utils/__fixtures__/vocals-*.json`).
