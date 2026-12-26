@@ -1,3 +1,4 @@
+import { styleWithFxPreview } from './styleFx/preview';
 import type { AspectRatio, LyricLine, LyricStyleConfig } from '../types/studio';
 import {
   applyTextCase,
@@ -462,6 +463,8 @@ function renderComposedFrame(opts: RenderFrameOptions) {
 }
 
 function renderStyleFrame(opts: RenderFrameOptions) {
+  // effect "Preview in the player" (styleFx/preview.ts): live player only, never an export
+  if (opts.livePreview && opts.renderQuality !== 'export') opts = { ...opts, style: styleWithFxPreview(opts.style, opts) };
   const {
     ctx,
     width,

@@ -8,27 +8,13 @@ import { ArrowDown, ArrowUp, Film, ImageIcon, Plus, Trash2, Upload } from 'lucid
 import type { LyricFontFamily, LyricStyleConfig, TextCaseMode } from '../types/studio';
 import type { UserFont } from '../utils/fontStore';
 import { FONT_OPTIONS } from '../data/presets';
-import {
-  OURPLAYLIST_DEFAULTS,
-  OUR_BIG_FONT_REFERENCE,
-  OUR_COLOUR_PRESETS,
-  OUR_MAX_CLIPS,
-  addClips,
-  moveClip,
-  ourplaylistSettings,
-  removeClip,
-  type OurBlackFlashWhen,
-  type OurLineFont,
-  type OurClip,
-  type OurRevealMode,
-  type OurLineLayout,
-  type OurSwitchMode,
-  type OurplaylistSettings,
-} from '../utils/ourplaylistStyle';
+import { OURPLAYLIST_DEFAULTS, OUR_BIG_FONT_REFERENCE, OUR_COLOUR_PRESETS, OUR_MAX_CLIPS, addClips, moveClip, ourplaylistSettings, removeClip, type OurLineFont, type OurClip, type OurSwitchMode, type OurplaylistSettings } from '../utils/ourplaylistStyle';
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
-import { PAdvanced, ToggleSection, PSection, CensorToggle, StyleFontPicker, PSlider, PToggle, PColor, PSeg, PaletteGrid, panelBtn, panelInput } from './styleControls';
+import { PAdvanced, PSection, CensorToggle, PSlider, PToggle, PColor, PSeg, PaletteGrid, panelBtn, panelInput } from './styleControls';
 import { BigFontPicker, DecoControls, LineFontPicker } from './ourplaylistControls';
+import { StyleFxSection } from './StyleFxSection';
+import { OURPLAYLIST_FX } from '../utils/styleFx/ourplaylist';
 import { TextShadowControls } from './textShadowControls';
 
 interface Props {
@@ -333,32 +319,13 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
       </PSection>
 
       {/* Reveal */}
-      <PSection group="motion" title="Word reveal" testId="op1-reveal">
-        <Seg<OurRevealMode> label="Reveal type" value={s.reveal} options={[['type', 'Word type'], ['fade', 'Fade in']]} onChange={(v) => set({ reveal: v })} />
-        <Seg<OurLineLayout> label="Line layout" value={s.lineLayout} options={[['recentre', 'Centre each word'], ['fixed', 'Words stay put']]} onChange={(v) => set({ lineLayout: v })} />
-        <div className="grid grid-cols-2 gap-2.5">
-          <Slider label="Pop size" value={s.popAmount} min={0} max={40} unit="%" onChange={(v) => set({ popAmount: v })} />
-          {s.popAmount > 0 && <Slider label="Pop settle" value={s.popMs} min={30} max={600} step={10} unit="ms" onChange={(v) => set({ popMs: v })} />}
-          {s.reveal === 'type' && <Slider label="Overlap frame" value={s.ghostMs} min={0} max={150} unit="ms" onChange={(v) => set({ ghostMs: v })} />}
-        </div>
-        <p className={hint}>Pop 0 = no bounce: each word appears instantly at its final size. Centre each word = the line re-centres as words come in (reference); Words stay put = every word lands where the full line puts it, nothing slides.</p>
-      </PSection>
-
-      <PSection group="effects" testId="op1-effects">
-      {/* First-word overlay */}
-      <div className="space-y-3">
-        <ToggleSection label="White flash on the first word" checked={s.flashOn} onChange={(v) => set({ flashOn: v })}>
-          <>
-            <PAdvanced label="Flash fine-tuning">
-            <div className="grid grid-cols-2 gap-2.5">
-              <Slider label="Flash opacity" value={s.flashOpacity} min={0} max={100} unit="%" onChange={(v) => set({ flashOpacity: v })} />
-              <Slider label="Word opacity" value={s.flashWordOpacity} min={0} max={100} unit="%" onChange={(v) => set({ flashWordOpacity: v })} />
-              <Slider label="Length" value={s.flashMs} min={17} max={600} step={0.1} digits={1} unit="ms" onChange={(v) => set({ flashMs: v })} />
-              <Slider label="Big word after" value={s.flashTailMs} min={0} max={300} step={0.1} digits={1} unit="ms" onChange={(v) => set({ flashTailMs: v })} />
-              <Slider label="Big word size" value={s.flashWordSize} min={30} max={150} unit="%" onChange={(v) => set({ flashWordSize: v })} />
-              <Slider label="Big letter spacing" value={s.flashTracking} min={0} max={60} unit="%" onChange={(v) => set({ flashTracking: v })} />
-            </div>
-            </PAdvanced>
+      <StyleFxSection
+        adapter={OURPLAYLIST_FX}
+        style={style}
+        onUpdateStyle={onUpdateStyle}
+        testId="op1-fx"
+        rowExtra={(id) =>
+          id === 'fx:flash' ? (
             <BigFontPicker
               id="op1-big-font"
               label="Big first word font"
@@ -368,19 +335,15 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
               onUploadFont={onUploadFont}
               extra={[[OUR_BIG_FONT_REFERENCE, 'Reference (Font above, stretched)']]}
             />
-            <div className="grid grid-cols-2 gap-2.5">
-              <Color label="Flash colour" value={s.flashColor} onChange={(v) => set({ flashColor: v })} />
-              <Color label="Word colour" value={s.flashWordColor} onChange={(v) => set({ flashWordColor: v })} />
-            </div>
-            <label className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] cursor-pointer">
-              <input type="checkbox" checked={s.firstLinePlain} onChange={(e) => set({ firstLinePlain: e.target.checked })} />
-              First line: plain white big word (no flash)
-            </label>
-            <p className={hint}>Reference: 66 ms (2 frames) near-white wash at 63 % with the big spaced-out word inverted (dark grey); the big word stays 17 ms longer, so at 30 fps it shows a third frame over the new clip only when the word starts in the first half of a frame (about half the lines, as the reference).</p>
-          </>
-        </ToggleSection>
-      </div>
+          ) : null
+        }
+      >
+        <button type="button" className={`${smallBtn} w-full`} onClick={() => onUpdateStyle({ ourplaylist: { ...OURPLAYLIST_DEFAULTS, clips: s.clips, cutPoints: s.cutPoints } })}>
+          Reset effects (keeps your clips)
+        </button>
+      </StyleFxSection>
 
+      <PSection group="effects" title="Corner decorations" order={20} testId="op1-effects">
       {/* Corner decorations */}
       <div className={box}>
         <DecoControls s={s} set={set} inkLabel="Text colour" />
@@ -394,41 +357,6 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
         )}
       </div>
 
-      {/* Black flash */}
-      <div className={box}>
-        <ToggleSection label="Black flash" checked={s.blackOn} onChange={(v) => set({ blackOn: v })}>
-          <>
-            <Seg<OurBlackFlashWhen> label="When" value={s.blackWhen} options={[['lines', 'Between lines'], ['words', 'Each word'], ['white', 'On white flash']]} onChange={(v) => set({ blackWhen: v })} />
-            <div className="grid grid-cols-2 gap-2.5">
-              <Slider label="Speed (length)" value={s.blackMs} min={17} max={500} unit="ms" onChange={(v) => set({ blackMs: v })} />
-              <Slider label="Intensity" value={s.blackIntensity} min={0} max={100} unit="%" onChange={(v) => set({ blackIntensity: v })} />
-            </div>
-            <p className={hint}>A quick black frame over everything. Between lines / Each word: right before the line or word lands. On white flash: straight after each white flash (a white-black strobe). Shorter = snappier; at 30 fps one frame is 33 ms.</p>
-          </>
-        </ToggleSection>
-        <Slider label="End fade to black" value={s.endFadeSec} min={0} max={3} step={0.05} digits={2} unit="s" onChange={(v) => set({ endFadeSec: v })} />
-        <p className={hint}>Reference: no black between lines, only the end fade (0.52 s). End fade 0 = off.</p>
-      </div>
-
-      {/* Glow */}
-      <div className={box}>
-        <ToggleSection label="Text glow" checked={s.glowOn} onChange={(v) => set({ glowOn: v })}>
-          <>
-            <div className="grid grid-cols-2 gap-2.5">
-              <Slider label="Radius" value={s.glowRadius} min={0} max={80} onChange={(v) => set({ glowRadius: v })} />
-              <Slider label="Intensity" value={s.glowIntensity} min={0} max={100} unit="%" onChange={(v) => set({ glowIntensity: v })} />
-            </div>
-            <Color label="Glow colour" value={s.glowColor} onChange={(v) => set({ glowColor: v })} />
-          </>
-        </ToggleSection>
-        <button
-          type="button"
-          className={`${smallBtn} w-full`}
-          onClick={() => onUpdateStyle({ ourplaylist: { ...OURPLAYLIST_DEFAULTS, clips: s.clips, cutPoints: s.cutPoints } })}
-        >
-          Reset effects (keeps your clips)
-        </button>
-      </div>
       </PSection>
 
       <PSection group="effects" title="Text shadow" order={60} testId="op1-shadow-section" keywords="drop shadow glow long shadow watermark">

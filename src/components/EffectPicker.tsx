@@ -166,6 +166,8 @@ export function EffectPicker(p: {
   mountClosed?: (id: string) => boolean;
   /** Called when a row's settings open or close. */
   onOpenChange?: (id: string | null) => void;
+  /** Rows whose settings show open regardless of the gear (e.g. a settings search matches inside them). */
+  forceOpen?: (id: string) => boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const uid = useId();
@@ -175,7 +177,7 @@ export function EffectPicker(p: {
     <div role="group" aria-label={p.label} data-testid={p.testId} className="rounded-lg border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]/70 overflow-hidden">
       {p.rows.map((r) => {
         const locked = toggleLocked(p.mode, onIds, r.id, Boolean(p.keepOne));
-        const isOpen = shown === r.id;
+        const isOpen = shown === r.id || Boolean(r.settings && p.forceOpen?.(r.id));
         const sheetId = `${uid}-${r.id}`;
         const mounted = isOpen || (r.settings && p.mountClosed?.(r.id));
         return (

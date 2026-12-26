@@ -23,7 +23,9 @@ import {
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { CdImagePicker } from './CdImagePicker';
-import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
+import { StyleFxSection } from './StyleFxSection';
+import { THUNDER1_FX } from '../utils/styleFx/thunder1';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
@@ -115,6 +117,14 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
 
   return (
     <div data-testid="thunder1-section" className="contents">
+      <StyleFxSection
+        adapter={THUNDER1_FX}
+        style={style}
+        onUpdateStyle={onUpdateStyle}
+        testId="t1-fx"
+      >
+        <ResetBtn keys={['zoom', 'zoomMin', 'zoomMax', 'zoomPeriod', 'zoomSpeedUp', 'shake', 'shakeSpeed', 'textMotion']} label="Motion" />
+      </StyleFxSection>
       {/* ---- Look presets (one per reference clip) ---- */}
       <PSection group="presets" title="Look (reference edits)" order={10} testId="t1-look">
         <p className={panelHint}>Each look copies one of the reference edits: case, lyric font, layout, spin and zoom. Everything below stays editable.</p>
@@ -287,28 +297,6 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
       </PSection>
 
       {/* ---- Motion ---- */}
-      <PSection group="motion" testId="t1-motion" action={<ResetBtn keys={['zoom', 'zoomMin', 'zoomMax', 'zoomPeriod', 'zoomSpeedUp', 'shake', 'shakeSpeed', 'textMotion']} label="Motion" />}>
-        <PToggle label="Case zooms in and out" checked={s.zoom} onChange={(v) => set({ zoom: v })}>
-          <>
-            <p className={panelHint}>Measured: 87.5 % to 103 %, the first cycle about 5 s, each one a bit faster.</p>
-            <PAdvanced label="Zoom fine-tuning">
-              <Row>
-                <PSlider label="Smallest" value={s.zoomMin} min={50} max={120} step={0.5} digits={1} unit="%" onChange={(v) => set({ zoomMin: v, zoomMax: Math.max(v, s.zoomMax) })} />
-                <PSlider label="Largest" value={s.zoomMax} min={50} max={150} step={0.5} digits={1} unit="%" onChange={(v) => set({ zoomMax: v, zoomMin: Math.min(v, s.zoomMin) })} />
-              </Row>
-              <Row>
-                <PSlider label="First cycle" value={s.zoomPeriod} min={1} max={12} step={0.1} digits={1} unit="s" onChange={(v) => set({ zoomPeriod: v })} />
-                <PSlider label="Speed-up" value={s.zoomSpeedUp} min={0} max={100} unit="%" onChange={(v) => set({ zoomSpeedUp: v })} />
-              </Row>
-            </PAdvanced>
-          </>
-        </PToggle>
-        <PSlider label="Lyric motion" value={s.textMotion} min={0} max={300} unit="%" onChange={(v) => set({ textMotion: v })} />
-        <Row>
-          <PSlider label="Hand shake" value={s.shake} min={0} max={300} unit="%" onChange={(v) => set({ shake: v })} />
-          <PSlider label="Shake speed" value={s.shakeSpeed} min={25} max={300} unit="%" onChange={(v) => set({ shakeSpeed: v })} />
-        </Row>
-      </PSection>
 
       {/* ---- Background (the user's own; there is no built-in one) ---- */}
       <PSection group="background" order={60} testId="t1-background" action={<ResetBtn keys={['bgMode', 'bgBrightness', 'bgSaturation', 'bgTint', 'bgColor']} label="Background" />}>

@@ -326,12 +326,13 @@ export function WatermarkTextField(p: {
  */
 export const SETTINGS_GROUPS = {
   presets: { order: 1, label: 'Presets' },
+  // every style opens on its effects (2026-12-26: Effects -> Text & font -> Colours -> Background -> Watermark -> Advanced)
+  effects: { order: 5, label: 'Effects' },
   text: { order: 10, label: 'Text & font' },
   layout: { order: 20, label: 'Layout & size' },
   motion: { order: 30, label: 'Motion & timing' },
   colours: { order: 40, label: 'Colours & palette' },
   background: { order: 50, label: 'Background' },
-  effects: { order: 60, label: 'Effects' },
   watermark: { order: 70, label: 'Watermark' },
   advanced: { order: 80, label: 'Advanced' },
 } as const;
@@ -346,6 +347,11 @@ interface SettingsCtx {
   report: (id: string, matches: boolean | null) => void;
 }
 const SettingsContext = createContext<SettingsCtx | null>(null);
+
+/** The settings search typed in the Style tab ('' when none, or outside the Style tab). */
+export function useSettingsQuery(): string {
+  return useContext(SettingsContext)?.query ?? '';
+}
 
 
 // ---- Show all settings / Choose settings ------------------------------------------------------------

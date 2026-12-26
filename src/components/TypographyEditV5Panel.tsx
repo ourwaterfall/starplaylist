@@ -8,7 +8,7 @@ import type { UserFont } from '../utils/fontStore';
 import { TYPO_V5_DEFAULTS, TYPO_V5_FACES, TYPO_V5_PALETTES, TYPO_V5_SPEC, typographyEditV5Settings } from '../utils/typographyEditV5Style';
 import { TypoEditPanel, col, grid, hint, seg, sl, tg, type PanelSection } from './TypoEditPanelKit';
 
-const SECTIONS: PanelSection[] = [
+export const SECTIONS: PanelSection[] = [
   { group: 'colours', title: 'Colours', testId: 'typo5-colours', items: [grid(col('bg', 'Corners'), col('bg2', 'Grey light'), col('text', 'Words'), col('accent', 'Cyan light'), col('accent2', 'Cyan glow'))] },
   {
     group: 'text',
