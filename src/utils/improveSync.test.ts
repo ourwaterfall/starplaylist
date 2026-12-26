@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { LyricLine } from '../types/studio';
 import { alignCandidate, buildConsensus, describeImprove, flattenWords, improveSyncLines, MIN_WORD_SEC, type ImproveLine, type SyncCandidate } from './improveSync';
 import { buildOp2Plan, OP2_DEFAULTS, OP2_MIN_REVEAL_GAP } from './ourplaylist2Style';
-import { heldDisplayLyrics } from './displayHold';
+import { DEFAULT_DISPLAY_HOLD, heldDisplayLyrics } from './displayHold';
 import { splitDisplayLyrics } from './displayLines';
 
 /*
@@ -151,14 +151,19 @@ test('the ourplaylist v2 renderer shows each word exactly when its time says (ti
     assert.equal(shown.length, sung.length);
     return shown;
   };
-  // Per screen: exactly on time
-  shownBy({ ...OP2_DEFAULTS, invertMode: 'screen', flipOnWords: false }).forEach((t, j) => assert.ok(Math.abs(t - sung[j]) <= 0.06, `word ${j}: shown ${t} sung ${sung[j]}`));
+  // Per screen: on time, except words sung faster than the minimum screen time (2026-12-25: no word
+  // flashes for a frame any more), which follow the word before by DEFAULT_DISPLAY_HOLD.minWordSec
+  const ps = shownBy({ ...OP2_DEFAULTS, invertMode: 'screen', flipOnWords: false });
+  ps.forEach((t, j) => {
+    assert.ok(t >= sung[j] - 0.06, `word ${j}: shown ${t} before sung ${sung[j]}`);
+    assert.ok(t <= Math.max(sung[j] + 0.06, (ps[j - 1] ?? -Infinity) + DEFAULT_DISPLAY_HOLD.minWordSec + 0.01), `word ${j}: shown ${t} sung ${sung[j]}`);
+  });
   // the default (Smart, every step inverts): on time, except words sung almost together, which are
-  // spread OP2_MIN_REVEAL_GAP apart so each one gets its own inversion on screen
+  // spread OP2_MIN_REVEAL_GAP (or the display's minimum word time, if longer) apart
   const st = shownBy(OP2_DEFAULTS);
   st.forEach((t, j) => {
     assert.ok(t >= sung[j] - 0.06, `word ${j}: shown ${t} before sung ${sung[j]}`);
-    assert.ok(t <= Math.max(sung[j] + 0.06, (st[j - 1] ?? -Infinity) + OP2_MIN_REVEAL_GAP + 1e-6), `word ${j}: shown ${t} sung ${sung[j]}`);
+    assert.ok(t <= Math.max(sung[j] + 0.06, (st[j - 1] ?? -Infinity) + Math.max(OP2_MIN_REVEAL_GAP, DEFAULT_DISPLAY_HOLD.minWordSec) + 0.01), `word ${j}: shown ${t} sung ${sung[j]}`);
   });
 });
 

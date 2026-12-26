@@ -20,3 +20,26 @@ export function saveAutoReview(on: boolean): void {
     /* storage full / blocked: the switch just is not remembered */
   }
 }
+
+/**
+ * Free Review & Fix: re-listen to doubtful parts with the on-device Whisper model (downloads once,
+ * only when a part actually needs re-listening; then offline). On by default.
+ */
+const LISTEN_KEY = 'cadence:freeReview:listen';
+
+export function loadFreeReviewListen(): boolean {
+  try {
+    const v = localStorage.getItem(LISTEN_KEY);
+    return v === null ? true : v === '1';
+  } catch {
+    return true;
+  }
+}
+
+export function saveFreeReviewListen(on: boolean): void {
+  try {
+    localStorage.setItem(LISTEN_KEY, on ? '1' : '0');
+  } catch {
+    /* not remembered */
+  }
+}
