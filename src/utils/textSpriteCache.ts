@@ -48,16 +48,6 @@ export interface SpriteSpec {
   tight?: boolean;
   /** Faux bold: an outline of this many em on each side of every stroke, in the text colour (rain lyrics v1 big words). */
   bold?: number;
-  /** A stroke of this many em on each side of the glyph outline, in the text colour (rain v1 outline / 3D words). */
-  outline?: number;
-  /** Draw the filled glyphs too (default true). False = outline only. */
-  fill?: boolean;
-  /** Distressed print: 0..1 of the glyph ink eaten away by deterministic specks and scratches. */
-  distress?: number;
-  /** Speck / scratch size, % (100 = reference). */
-  distressScale?: number;
-  /** Seed for the distress pattern (per word / effect). */
-  distressSeed?: number;
   /**
    * A sprite that changes every frame (sir.erok v1's opening letter spacing): drawn into one reused
    * canvas per slot name instead of the cache, so it never pushes the cached sprites out. The returned
@@ -166,14 +156,7 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
   const px = spec.transient ? Math.max(4, Math.min(1400, spec.px)) : spriteBucket(spec.px);
   const tr = spec.tracking ?? 0;
   const g = spec.glow;
-  const key = [
-    spec.family, spec.weight, spec.fontStyle ?? '', px, spec.color, tr,
-    g ? `${g.em}|${g.color}|${g.strength ?? 1}` : '',
-    spec.tight ? 'T' : '', spec.bold ? `b${spec.bold}` : '',
-    spec.outline ? `o${spec.outline}` : '', spec.fill === false ? 'O' : '',
-    spec.distress ? `d${spec.distress}|${spec.distressScale ?? 100}|${spec.distressSeed ?? 0}` : '',
-    spec.text,
-  ].join('\u0001');
+  const key = [spec.family, spec.weight, spec.fontStyle ?? '', px, spec.color, tr, g ? `${g.em}|${g.color}|${g.strength ?? 1}` : '', spec.tight ? 'T' : '', spec.bold ? `b${spec.bold}` : '', spec.text].join('\u0001');
   const hit = spec.transient ? undefined : cache.get(key);
   if (hit !== undefined) {
     cache.delete(key);
@@ -184,8 +167,7 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
   const adv = measureAdvance(spec.text, spec.family, spec.weight, px, tr, spec.fontStyle);
   const cap = capOf(spec.family, spec.weight, 0.7, spec.fontStyle) * px;
   const boldPx = Math.max(0, spec.bold ?? 0) * px;
-  const outlinePx = Math.max(0, spec.outline ?? 0) * px;
-  const glowPad = (g ? g.em * px * 2.2 : 0) + boldPx + outlinePx;
+  const glowPad = (g ? g.em * px * 2.2 : 0) + boldPx;
   const pad = Math.ceil(px * 0.25 + glowPad);
   let w = Math.ceil(adv + pad * 2 + px * 0.2);
   let h = Math.ceil(px * 1.35 + pad * 2);
@@ -231,7 +213,7 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
       }
     }
   };
-  if (g && spec.fill !== false) {
+  if (g) {
     c.save();
     c.shadowColor = g.color;
     c.shadowBlur = g.em * px;
@@ -240,10 +222,8 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
     for (let i = 0; i < n; i++) draw();
     c.restore();
   }
-  if (spec.fill !== false) {
-    c.fillStyle = spec.color;
-    draw();
-  }
+  c.fillStyle = spec.color;
+  draw();
   if (boldPx > 0) {
     c.strokeStyle = spec.color;
     c.lineWidth = boldPx * 2;
@@ -257,54 +237,6 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
         x += c.measureText(ch).width + tr * px;
       }
     }
-  }
-  if (outlinePx > 0) {
-    c.strokeStyle = spec.color;
-    c.lineWidth = outlinePx * 2;
-    c.lineJoin = 'round';
-    c.miterLimit = 2;
-    if (hasLS || !tr) c.strokeText(spec.text, ox, oy);
-    else {
-      let x = ox;
-      for (const ch of Array.from(spec.text)) {
-        c.strokeText(ch, x, oy);
-        x += c.measureText(ch).width + tr * px;
-      }
-    }
-  }
-  const distress = Math.max(0, Math.min(1, spec.distress ?? 0));
-  if (distress > 0) {
-    // erode the drawn ink with deterministic specks + a few long scratches (destination-out keeps
-    // the glyph edges crisp; cached once, so this costs nothing per frame)
-    const dscale = Math.max(0.2, (spec.distressScale ?? 100) / 100);
-    const seed = (spec.distressSeed ?? 1) * 9973 + spec.text.length * 131 + Math.round(px * 17);
-    const area = (w * h) / Math.max(1, px * px);
-    const specks = Math.round(distress * 150 * Math.max(1, area) / (dscale * dscale));
-    const scratch = Math.round(distress * 9);
-    c.save();
-    c.globalCompositeOperation = 'destination-out';
-    c.fillStyle = '#000';
-    for (let i = 0; i < specks; i++) {
-      const x = hash3(seed, i * 3 + 1, 11) * w;
-      const y = hash3(seed, i * 3 + 2, 12) * h;
-      const r = px * (0.005 + 0.016 * hash3(seed, i * 3 + 3, 13)) / dscale;
-      c.beginPath();
-      c.ellipse(x, y, r * (0.7 + hash3(seed, i, 14) * 0.9), r, hash3(seed, i, 15) * Math.PI, 0, Math.PI * 2);
-      c.fill();
-    }
-    c.strokeStyle = '#000';
-    for (let i = 0; i < scratch; i++) {
-      const x = hash3(seed, i, 21) * w;
-      const y = hash3(seed, i, 22) * h;
-      const len = px * (0.06 + 0.32 * hash3(seed, i, 23)) / dscale;
-      const ang = -0.5 + hash3(seed, i, 24) * 1.0;
-      c.lineWidth = Math.max(0.5, px * (0.0025 + 0.004 * hash3(seed, i, 25)) / dscale);
-      c.beginPath();
-      c.moveTo(x, y);
-      c.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-      c.stroke();
-    }
-    c.restore();
   }
   const sp: TextSprite = { canvas: cv, w, h, ox, oy, px, adv, cap };
   // only keep sprites drawn with the real face (a fallback face is redrawn once the font loads)

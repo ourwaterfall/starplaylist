@@ -7,38 +7,21 @@ import React from 'react';
 import { RotateCcw, Shuffle } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
 import {
-  RAIN_BADGE_STYLES,
   RAIN_BIG_FONTS,
-  RAIN_BIG_STYLES,
-  RAIN_CUT_SHAPES,
   RAIN_EFFECTS,
   RAIN_EFFECT_LABELS,
-  RAIN_GIANT_SOURCES,
-  RAIN_LAYERED_STYLES,
-  RAIN_LINE_ACTIVES,
   RAIN_LYRICS_V1_DEFAULTS,
   RAIN_LYRICS_V1_SPEC,
   RAIN_PALETTES,
   RAIN_RANDOM_FONTS,
-  RAIN_SCRIPT_FONTS,
   RAIN_SMALL_FONTS,
-  RAIN_TEXT_ALIGNS,
-  RAIN_TEXT_FONTS,
   rainColors,
   rainLyricsV1Settings,
   rainResetToReference,
-  type RainBadgeStyle,
-  type RainBigStyle,
-  type RainCutShape,
   type RainExit,
-  type RainGiantSource,
-  type RainLayeredStyle,
-  type RainLineActive,
   type RainLyricsV1Settings,
   type RainNumKey,
   type RainOnly,
-  type RainScriptFont,
-  type RainTextAlign,
   type RainWarpTarget,
   type RainWm2Place,
   type RainWmMode,
@@ -69,11 +52,9 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     const sp = RAIN_LYRICS_V1_SPEC[k];
     return <PSlider key={k} label={label} value={s[k] as number} min={sp.min} max={sp.max} step={sp.step} unit={unit} digits={digits} onChange={(v) => set({ [k]: v } as Partial<RainLyricsV1Settings>)} />;
   };
-  type WeightKey = 'wRandom' | 'wBig' | 'wCircle' | 'wBars' | 'wLine' | 'wStack' | 'wOutline' | 'wLayered' | 'wBadge' | 'wSplit' | 'wEcho';
-  const weightKeys: WeightKey[] = ['wRandom', 'wBig', 'wCircle', 'wBars', 'wLine', 'wStack', 'wOutline', 'wLayered', 'wBadge', 'wSplit', 'wEcho'];
-  const weightSwitch = (k: WeightKey, label: string, children: React.ReactNode) => {
+  const weightSwitch = (k: 'wRandom' | 'wBig' | 'wCircle' | 'wBars', label: string, children: React.ReactNode) => {
     const on = s[k] > 0;
-    const others = weightKeys.filter((x) => x !== k && s[x] > 0).length;
+    const others = (['wRandom', 'wBig', 'wCircle', 'wBars'] as const).filter((x) => x !== k && s[x] > 0).length;
     return (
       <PToggle label={label} checked={on} onChange={(v) => (v || others > 0 ? set({ [k]: v ? RAIN_LYRICS_V1_DEFAULTS[k] : 0 } as Partial<RainLyricsV1Settings>) : undefined)}>
         {sl(k, 'How often')}
@@ -223,30 +204,6 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
                 {sl('scaleDownSec', 'Scale time', ' s', 2)}
               </Grid>
             </PToggle>
-            <span className="text-[11px] text-[var(--text-muted)]">Big word look</span>
-            <select aria-label="Big word look" value={s.bigStyle} onChange={(e) => set({ bigStyle: e.target.value as RainBigStyle })} className={selectCls}>
-              {RAIN_BIG_STYLES.map((v) => (
-                <option key={v} value={v}>
-                  {v === 'solid' ? 'Solid' : v === 'outline' ? 'Outline + fill' : v === 'ghost' ? 'Ghost' : v === 'extrude' ? '3D extrude' : v === 'script' ? 'Script overlay' : 'Layered (ghost + script)'}
-                </option>
-              ))}
-            </select>
-            <Grid>
-              {s.bigStyle === 'outline' && sl('bigOutline', 'Outline width', '%', 1)}
-              {s.bigStyle === 'extrude' && sl('bigExtrude', 'Extrude depth', '%', 1)}
-              {(s.bigStyle === 'ghost' || s.bigStyle === 'layered') && sl('bigGhostAlpha', 'Ghost opacity', '%')}
-            </Grid>
-            <PToggle label="Fill outlined words as the line sings" checked={s.bigFill} onChange={(v) => set({ bigFill: v })} />
-            <PToggle label="Script duplicate" checked={s.bigScript || s.bigStyle === 'script' || s.bigStyle === 'layered'} onChange={(v) => set({ bigScript: v })}>
-              <Grid>{sl('bigScriptScale', 'Script size', '%')}</Grid>
-            </PToggle>
-            <PToggle label="Stutter on entry" checked={s.bigStutter} onChange={(v) => set({ bigStutter: v })}>
-              <Grid>
-                {sl('bigStutterCount', 'Beats')}
-                {sl('bigStutterRate', 'Beats per second', '/s', 1)}
-              </Grid>
-              <PToggle label="Flip colours on beats" checked={s.bigStutterInvert} onChange={(v) => set({ bigStutterInvert: v })} />
-            </PToggle>
           </>
         )}
         {weightSwitch(
@@ -268,156 +225,6 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             {sl('barFadeSec', 'Dissolve', ' s', 2)}
           </Grid>
         )}
-        {weightSwitch(
-          'wLine',
-          'Inline build line',
-          <>
-            <FacePicker id="rainlyricsv1-line-font" label="Inline line font" value={s.lineFont} options={RAIN_TEXT_FONTS} userFonts={userFonts} onChange={(v) => set({ lineFont: v })} onUploadFont={onUploadFont} />
-            <Grid>
-              {sl('lineSize', 'Size', '%', 1)}
-              {sl('lineTracking', 'Letter spacing', ' em', 2)}
-              {sl('linePast', 'Sung words opacity', '%')}
-              {sl('lineActiveScale', 'Active word pop', '%')}
-              {sl('lineMaxW', 'Widest', '%')}
-              {sl('lineSpace', 'Word gap', ' em', 2)}
-            </Grid>
-            <PSeg<RainLineActive>
-              label="Active word"
-              value={s.lineActive}
-              options={[
-                ['full', 'Full ink'],
-                ['accent', 'Accent colour'],
-                ['pill', 'Inverted pill'],
-              ]}
-              onChange={(v) => set({ lineActive: v })}
-            />
-            <PSeg<RainTextAlign>
-              label="Alignment"
-              value={s.lineAlign}
-              options={[
-                ['center', 'Centre'],
-                ['left', 'Left'],
-                ['right', 'Right'],
-              ]}
-              onChange={(v) => set({ lineAlign: v })}
-            />
-            <PToggle label="Uppercase" checked={s.lineUppercase} onChange={(v) => set({ lineUppercase: v })} />
-          </>
-        )}
-        {weightSwitch(
-          'wStack',
-          'Stacked accent words',
-          <>
-            <FacePicker id="rainlyricsv1-stack-font" label="Stack font" value={s.stackFont} options={RAIN_TEXT_FONTS} userFonts={userFonts} onChange={(v) => set({ stackFont: v })} onUploadFont={onUploadFont} />
-            <Grid>
-              {sl('stackSize', 'Word size', '%', 1)}
-              {sl('stackWords', 'Words per row')}
-              {sl('stackRowGap', 'Row gap', '%')}
-              {sl('stackPast', 'Sung rows opacity', '%')}
-              {sl('stackActiveScale', 'Active word pop', '%')}
-              {sl('stackMaxW', 'Widest', '%')}
-            </Grid>
-            <PToggle label="Accent colours on rows" checked={s.stackAccent} onChange={(v) => set({ stackAccent: v })} />
-            <PToggle label="Uppercase" checked={s.stackUppercase} onChange={(v) => set({ stackUppercase: v })} />
-          </>
-        )}
-        {weightSwitch(
-          'wOutline',
-          'Giant outline + fill',
-          <>
-            <Grid>
-              {sl('outlineSize', 'Giant word height', '%')}
-              {sl('outlineMaxW', 'Widest', '%')}
-              {sl('outlineWidth', 'Outline width', '%', 1)}
-              {sl('outlineAlpha', 'Outline opacity', '%')}
-              {sl('outlineFillAlpha', 'Fill opacity', '%')}
-            </Grid>
-            <PToggle label="Fill the word as the line sings" checked={s.outlineFill} onChange={(v) => set({ outlineFill: v })} />
-            <PToggle label="Invert inline words over the filled word" checked={s.outlineCross} onChange={(v) => set({ outlineCross: v })} />
-          </>
-        )}
-        {weightSwitch(
-          'wLayered',
-          'Giant word + script',
-          <>
-            <select aria-label="Giant word style" value={s.layeredStyle} onChange={(e) => set({ layeredStyle: e.target.value as RainLayeredStyle })} className={selectCls}>
-              {RAIN_LAYERED_STYLES.map((v) => (
-                <option key={v} value={v}>
-                  {v === 'solid' ? 'Solid' : v === 'ghost' ? 'Ghost' : v === 'outline' ? 'Outline' : '3D extrude'}
-                </option>
-              ))}
-            </select>
-            <Grid>
-              {sl('layeredSize', 'Giant word height', '%')}
-              {sl('layeredMaxW', 'Widest', '%')}
-              {(s.layeredStyle === 'ghost' || s.layeredStyle === 'solid') && sl('layeredGhostAlpha', 'Ghost opacity', '%')}
-              {s.layeredStyle === 'extrude' && sl('layeredExtrude', 'Extrude depth', '%', 1)}
-              {s.layeredScript && sl('layeredScriptScale', 'Script size', '%')}
-              {s.layeredScript && sl('layeredScriptX', 'Script X', '%')}
-              {s.layeredScript && sl('layeredScriptY', 'Script Y', '%')}
-            </Grid>
-            <PToggle label="Script overlay" checked={s.layeredScript} onChange={(v) => set({ layeredScript: v })} />
-            <PToggle label="Uppercase giant word" checked={s.layeredUppercase} onChange={(v) => set({ layeredUppercase: v })} />
-            <PToggle label="Inline line on top" checked={s.layeredLine} onChange={(v) => set({ layeredLine: v })} />
-          </>
-        )}
-        {weightSwitch(
-          'wBadge',
-          'Circular badge',
-          <>
-            <select aria-label="Badge style" value={s.badgeStyle} onChange={(e) => set({ badgeStyle: e.target.value as RainBadgeStyle })} className={selectCls}>
-              {RAIN_BADGE_STYLES.map((v) => (
-                <option key={v} value={v}>
-                  {v === 'solid' ? 'Solid disc' : v === 'ring' ? 'Thick ring' : 'Thin outline'}
-                </option>
-              ))}
-            </select>
-            <FacePicker id="rainlyricsv1-badge-font" label="Badge font" value={s.badgeFont} options={RAIN_TEXT_FONTS} userFonts={userFonts} onChange={(v) => set({ badgeFont: v })} onUploadFont={onUploadFont} />
-            <Grid>
-              {sl('badgeSize', 'Badge diameter', '%')}
-              {sl('badgeInside', 'Inside text size', '%')}
-              {s.badgeArc && sl('badgeArcSize', 'Arc text size', '%')}
-              {s.badgeArc && sl('badgeArcSpan', 'Arc span', '°')}
-              {sl('badgeSpin', 'Spin', '°/s')}
-            </Grid>
-            <PToggle label="Curved text around the badge" checked={s.badgeArc} onChange={(v) => set({ badgeArc: v })} />
-            <PToggle label="Stack inside words" checked={s.badgeStack} onChange={(v) => set({ badgeStack: v })} />
-          </>
-        )}
-        {weightSwitch(
-          'wSplit',
-          'Split screen',
-          <>
-            <FacePicker id="rainlyricsv1-split-font" label="Split text font" value={s.splitFont} options={RAIN_TEXT_FONTS} userFonts={userFonts} onChange={(v) => set({ splitFont: v })} onUploadFont={onUploadFont} />
-            <Grid>
-              {sl('splitSize', 'Text size', '%', 1)}
-              {sl('splitPos', 'Split height', '%')}
-              {sl('splitAngle', 'Tilt', '°', 1)}
-              {sl('splitWave', 'Wave', '%', 1)}
-              {sl('splitPast', 'Sung words opacity', '%')}
-              {sl('splitActiveScale', 'Active word pop', '%')}
-            </Grid>
-            <PToggle label="Swap top and bottom colours" checked={s.splitSwap} onChange={(v) => set({ splitSwap: v })} />
-            <PToggle label="Accent active word" checked={s.splitAccent} onChange={(v) => set({ splitAccent: v })} />
-            <PToggle label="Uppercase" checked={s.splitUppercase} onChange={(v) => set({ splitUppercase: v })} />
-          </>
-        )}
-        {weightSwitch(
-          'wEcho',
-          'Top / bottom echo bars',
-          <>
-            <FacePicker id="rainlyricsv1-echo-font" label="Echo text font" value={s.echoFont} options={RAIN_TEXT_FONTS} userFonts={userFonts} onChange={(v) => set({ echoFont: v })} onUploadFont={onUploadFont} />
-            <Grid>
-              {sl('echoSize', 'Text size', '%', 1)}
-              {sl('echoBand', 'Dark band height', '%')}
-              {sl('echoGap', 'Gap from band', '%', 1)}
-              {sl('echoPast', 'Sung words opacity', '%')}
-            </Grid>
-            <PToggle label="Accent active word" checked={s.echoAccent} onChange={(v) => set({ echoAccent: v })} />
-            <PToggle label="Uppercase" checked={s.echoUppercase} onChange={(v) => set({ echoUppercase: v })} />
-            <PToggle label="Mirror bottom line" checked={s.echoMirror} onChange={(v) => set({ echoMirror: v })} />
-          </>
-        )}
         <div className="flex gap-1.5 flex-wrap">
           <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
             <Shuffle className="w-3 h-3" /> New mix
@@ -426,41 +233,6 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <RotateCcw className="w-3 h-3" /> Reset all effects to reference
           </button>
         </div>
-      </PSection>
-      <PSection group="effects" title="Look & transitions" order={11} testId="rainlyricsv1-look" keywords="accent script distress cutout star transition">
-          <Grid>
-            <PColor label="Accent 1 (gold)" value={s.accent1} onChange={(v) => set({ accent1: v })} />
-            <PColor label="Accent 2 (pink)" value={s.accent2} onChange={(v) => set({ accent2: v })} />
-          </Grid>
-          <PSeg<RainScriptFont>
-            label="Script font"
-            value={s.scriptFont}
-            options={RAIN_SCRIPT_FONTS.map((f) => [f, f === 'allison' ? 'Allison' : 'Berkshire Swash'] as [RainScriptFont, string])}
-            onChange={(v) => set({ scriptFont: v })}
-          />
-          <Grid>
-            {sl('distress', 'Distress texture', '%')}
-            {sl('distressScale', 'Distress size', '%')}
-          </Grid>
-          <PSeg<RainGiantSource>
-            label="Giant word"
-            value={s.giantSource}
-            options={RAIN_GIANT_SOURCES.map((v) => [v, v === 'longest' ? 'Longest word' : v === 'first' ? 'First word' : 'Whole line'] as [RainGiantSource, string])}
-            onChange={(v) => set({ giantSource: v })}
-          />
-          <PSeg<RainCutShape>
-            label="Cutout transition shape"
-            value={s.cutShape}
-            options={RAIN_CUT_SHAPES.map((v) => [v, v === 'none' ? 'Off' : v[0].toUpperCase() + v.slice(1)] as [RainCutShape, string])}
-            onChange={(v) => set({ cutShape: v })}
-          />
-          {s.cutShape !== 'none' && (
-            <Grid>
-              {sl('cutSec', 'Cut time', ' s', 2)}
-              {sl('cutSpin', 'Cut rotation', '°')}
-            </Grid>
-          )}
-          {s.cutShape !== 'none' && <PToggle label="Cut into light gaps too" checked={s.cutGaps} onChange={(v) => set({ cutGaps: v })} />}
       </PSection>
 
       {/* ---------------- watermark ---------------- */}
@@ -483,9 +255,9 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
               })
             }
           />
-          {s.wmMode === 'v1' && (
+          {s.wmMode !== 'v2' && (
             <PSeg<RainWmPlace>
-              label="Where it sits"
+              label={s.wmMode === 'v3' ? 'Where it sits (Watermark v1 place)' : 'Where it sits'}
               value={s.wmPlace}
               options={[
                 ['jump', 'Jumps'],
@@ -516,7 +288,7 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           </Grid>
           {s.wmMode === 'v3' && <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />}
           <p className={panelHint}>
-            v1 = your handle next to the words, moving, growing and gliding with them every frame (Jumps = under the end of one line, under the start of the next; Gaps = alone in the middle between lines, the old look). v2 = the handle on a band cut through the letters. v3 = the TikTok stamp: it always sits tightly under the middle of the lyrics with a small constant gap, and moves to the centre of the frame when no words are on screen.
+            v1 = your handle next to the words, moving, growing and gliding with them every frame (Jumps = under the end of one line, under the start of the next; Gaps = alone in the middle between lines, the old look). v2 = the handle on a band cut through the letters. v3 = the TikTok stamp; set its Placement to &quot;Like Watermark v1&quot; to make it follow the text exactly like v1.
           </p>
         </PToggle>
         <PToggle label="Paw print" checked={s.pawShow} onChange={(v) => set({ pawShow: v })}>
