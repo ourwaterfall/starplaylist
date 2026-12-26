@@ -19,7 +19,7 @@ import {
   basicPartAt,
   basicSyllableSpan,
   basicTallFit,
-  basicWalkX,
+  basicWalkAlpha,
   basicWrap,
   isRainBasic,
 } from './rainBasic';
@@ -152,19 +152,9 @@ test('layouts fit 9:16 and 16:9: small lines, tall words, the word walk', () => 
       assert.ok(t.cap <= 0.75 * S0 + 1e-6 && t.cap <= H, 'and the height');
       assert.ok(t.sx >= 0.82 - 1e-9 && t.sx <= 1);
     }
-    // word walk: first word on the left margin, last on the right, all inside
-    const m = 0.07 * W;
-    const w = 0.2 * W;
-    assert.ok(Math.abs(basicWalkX(0, 5, w, W, m) - (m + w / 2)) < 1e-9);
-    assert.ok(Math.abs(basicWalkX(4, 5, w, W, m) - (W - m - w / 2)) < 1e-9);
-    assert.ok(Math.abs(basicWalkX(0, 1, w, W, m) - W / 2) < 1e-9);
-    let prev = -Infinity;
-    for (let i = 0; i < 5; i++) {
-      const x = basicWalkX(i, 5, w, W, m);
-      assert.ok(x > prev && x - w / 2 >= 0 && x + w / 2 <= W);
-      prev = x;
-    }
   }
+  // word walk: the sung word solid, the sung ones faint behind it, the coming ones hidden
+  assert.deepEqual([0, 1, 2, 3].map((k) => basicWalkAlpha(k, 2, 0.22)), [0.22, 0.22, 1, 0]);
   // a line a little too wide goes on one row (smaller), a long one wraps into balanced rows
   const one = basicLineFit([2, 2, 2], 0.25, CAP, 72, 500);
   assert.ok(one.cap < 72 && one.rowW === 500);
@@ -196,7 +186,7 @@ test('outline words, syllable fill, accent word, muted tone', () => {
   assert.equal(basicMix('#102030', '#102030', 0.3), '#102030');
 });
 
-test('plan: every basic effect can be forced; syllable steps only where the background swaps per step', () => {
+test('plan: every basic effect can be forced; syllable steps only for the building effects, the swap on whole words', () => {
   for (const e of RAIN_BASIC_EFFECTS) {
     const segs = planRain(REFS, S({ only: e })).segs;
     assert.equal(segs.length, REFS.length);
@@ -227,10 +217,10 @@ test('plan: every basic effect can be forced; syllable steps only where the back
   for (let seed = 0; seed < 40; seed++) for (const sg of planRain(REFS, S({ seed, wScript: 0 })).segs) assert.notEqual(sg.effect, 'script');
 });
 
-test('settings v5: new projects get the basic effects; older saves keep their mix; removed effects drop out', () => {
-  assert.equal(RAIN_LYRICS_V1_VERSION, 5);
+test('settings v5+: new projects get the basic effects; older saves keep their mix; removed effects drop out', () => {
+  assert.equal(RAIN_LYRICS_V1_VERSION, 6);
   const fresh = rainLyricsV1Settings(presetDefaults('rain-lyrics-v1'));
-  assert.equal(fresh.v, 5);
+  assert.equal(fresh.v, 6);
   for (const e of RAIN_BASIC_EFFECTS) assert.ok(fresh[RAIN_BASIC_WEIGHT[e]] > 0, e);
   for (const v of [1, 2, 3, 4]) {
     const old = rainLyricsV1Settings({ rainLyricsV1: { v, seed: 7 } as never });
@@ -240,9 +230,9 @@ test('settings v5: new projects get the basic effects; older saves keep their mi
     // the four-effect picks are exactly those of the planner without the new effects
     const four = S({ ...old, ...Object.fromEntries(RAIN_BASIC_EFFECTS.map((e) => [RAIN_BASIC_WEIGHT[e], 0])) });
     assert.deepEqual(planRain(REF, old), planRain(REF, four));
-    // once saved again (v5, weights 0) it stays that way
+    // once saved again (v6, weights 0) it stays that way
     const again = rainLyricsV1Settings({ rainLyricsV1: old as never });
-    assert.equal(again.v, 5);
+    assert.equal(again.v, 6);
     for (const e of RAIN_BASIC_EFFECTS) assert.equal(again[RAIN_BASIC_WEIGHT[e]], 0);
     assert.deepEqual(planRain(REF, again), planRain(REF, old));
   }

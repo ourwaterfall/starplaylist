@@ -57,7 +57,30 @@ export function rainWordParts(w: RainWord): { parts: string[]; partStarts: numbe
  * compositions' settings are no longer read (dropped on the next save) and "Effect for every line" set to one
  * of them goes back to auto.
  */
-export const RAIN_LYRICS_V1_VERSION = 5;
+/**
+ * 6 (2026-12-26, the user's phone screenshots): the typography sizes are a share of the frame scale
+ * (sqrt(W x H)) instead of the short side, with a bigger default (16:9 single words were tiny); the
+ * background swap became a three-way choice (swapMode: every word / every line / off) and the
+ * syllable-step effects swap on whole words only. v5 saves keep their own values: a Text size still at
+ * the old default moves to the new one, a changed one is scaled by the same factor; flipWords maps to
+ * swapMode (on = every word, off = every line).
+ */
+export const RAIN_LYRICS_V1_VERSION = 6;
+
+/** Background swap: on every word (reference), once per line, or never (one background throughout). */
+export type RainSwapMode = 'word' | 'line' | 'off';
+export const RAIN_SWAP_MODES: readonly RainSwapMode[] = ['word', 'line', 'off'];
+
+/**
+ * "How often" as three steps (the panel's Rare / Normal / Often) over the planner's 0-100 weights. A
+ * saved weight between steps keeps its value and shows as the nearest step until one is picked.
+ */
+export type RainOften = 'rare' | 'normal' | 'often';
+export const RAIN_OFTEN_WEIGHT: Record<RainOften, number> = { rare: 15, normal: 35, often: 70 };
+export function rainOftenOf(w: number): RainOften | 'off' {
+  if (!(w > 0)) return 'off';
+  return w < 25 ? 'rare' : w < 53 ? 'normal' : 'often';
+}
 
 /** Where the app's Fractal warp (Effects) bends rain lyrics v1: the lyrics only, or the whole frame. */
 export type RainWarpTarget = 'text' | 'video';
@@ -228,6 +251,18 @@ export function rainSmallFace(id: string): RainFace {
   return { family: f.family, weight: f.weight, squeeze: 1 };
 }
 
+/**
+ * The small typography face (Word build, Highlight, Backdrop line, Word walk). `cool` is Coolvetica's
+ * family name when the device draws it (else null). Coolvetica Rg has one weight, so it is asked for at
+ * its own 400: asked for 700 the browser smeared a fake bold over its tight letters and they merged (the
+ * user's phone, 2026-12-26). Letter spacing is never negative.
+ */
+export function rainBasicSansFace(smallFont: string, cool: string | null): { family: string; weight: number; tracking: number } {
+  const sm = rainSmallFace(smallFont);
+  if (smallFont === 'coolvetica' && cool) return { family: `${cool}, ${sm.family}`, weight: 400, tracking: 0.01 };
+  return { family: sm.family, weight: sm.weight, tracking: 0.005 };
+}
+
 // ---- settings ----------------------------------------------------------------------------------------------
 
 export interface RainLyricsV1Settings {
@@ -257,8 +292,10 @@ export interface RainLyricsV1Settings {
   warpSpeed: number;
   /** Warp scale, % (size of the warp swirls; bigger = broader). */
   warpScale: number;
-  /** Swap the background on every word (reference). Off = per line. */
+  /** Swap the background on every word (reference). Off = per line. Kept in step with swapMode (= 'word'). */
   flipWords: boolean;
+  /** Background swap: every word (reference) / every line / off (v6). */
+  swapMode: RainSwapMode;
   /** The first word on the light background (reference: yes). */
   startLight: boolean;
 
@@ -280,7 +317,7 @@ export interface RainLyricsV1Settings {
   maxWords: number;
 
   // basic typography effects (shared)
-  /** Small words (build, highlight, walk, backdrop, band): cap height, % of the frame's short side (reference ~4.5). */
+  /** Text size of the typography effects: small-line cap height, % of the frame scale sqrt(W x H) (v6; v5 was % of the short side, default 4.6). */
   bxSize: number;
   /** Tall words (script over caps, outline, backdrop): largest cap height, % of the short side (reference ~75). */
   bxTall: number;
@@ -419,6 +456,7 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   warpSpeed: 100,
   warpScale: 100,
   flipWords: true,
+  swapMode: 'word',
   startLight: true,
   only: 'auto',
   wRandom: 60,
@@ -435,7 +473,7 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   wWalk: 20,
   wBand: 20,
   maxWords: 7,
-  bxSize: 4.6,
+  bxSize: 6.4,
   bxTall: 75,
   bxTallFont: 'league',
   bxFadeSec: 0.4,
@@ -443,7 +481,7 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   bxAccentOn: false,
   bxAccent: '#E0338A',
   bxDim: 40,
-  bxStroke: 2.5,
+  bxStroke: 4,
   bxScript: 'italianno',
   bxTilt: -8,
   bxMuted: 45,
@@ -520,7 +558,7 @@ export const RAIN_LYRICS_V1_SPEC = {
   wOneWord: { min: 0, max: 100, step: 1 },
   wWalk: { min: 0, max: 100, step: 1 },
   wBand: { min: 0, max: 100, step: 1 },
-  bxSize: { min: 1.5, max: 12, step: 0.1 },
+  bxSize: { min: 2, max: 14, step: 0.1 },
   bxTall: { min: 15, max: 95, step: 1 },
   bxFadeSec: { min: 0.05, max: 1.5, step: 0.05 },
   bxDim: { min: 5, max: 90, step: 1 },
@@ -588,6 +626,10 @@ const V1_DEFAULTS: Partial<Record<RainNumKey, number>> = {
   barFadeSec: 0.27,
 };
 
+/** v5's default text size (% of the short side). */
+const V5_BX_SIZE = 4.6;
+const V5_BX_STROKE = 2.5;
+
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const hex = (v: unknown, d: string) => (typeof v === 'string' && HEX.test(v) ? v.toUpperCase() : d);
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
@@ -609,9 +651,23 @@ export function rainLyricsV1Settings(style: Pick<LyricStyleConfig, 'rainLyricsV1
   // saves from before the basic typography effects (v < 5) keep their mix: the new effects stay off (the v4
   // compositions' weights / sizes are simply not read, so they are dropped on the next save)
   if (typeof r.v === 'number' && r.v < 5) for (const e of RAIN_BASIC_EFFECTS) out[RAIN_BASIC_WEIGHT[e]] = 0;
+  // v5 measured the text size on the short side with a 4.6 default: the old default moves to the new
+  // one, a size the user changed keeps its proportion to it (both grow by the same factor)
+  if (typeof r.v === 'number' && r.v < 6 && typeof r.bxSize === 'number' && Number.isFinite(r.bxSize)) {
+    const sp = RAIN_LYRICS_V1_SPEC.bxSize;
+    out.bxSize = Math.abs(r.bxSize - V5_BX_SIZE) < 1e-9 ? D.bxSize : Math.round(Math.min(sp.max, Math.max(sp.min, (r.bxSize * D.bxSize) / V5_BX_SIZE)) * 10) / 10;
+  }
+  // v5's outline weight default (2.5) was a hairline on a phone preview
+  if (typeof r.v === 'number' && r.v < 6 && r.bxStroke === V5_BX_STROKE) out.bxStroke = D.bxStroke;
   out.maxWords = Math.round(out.maxWords);
   for (const k of ['cloudOn', 'warpOn', 'flipWords', 'startLight', 'randomTwoRows', 'popOn', 'scaleDownOn', 'stretchOn', 'pawShow', 'wmShow', 'fxWarpWm', 'bxAccentOn'] as const) out[k] = bool(r[k], D[k]);
   out.wmEvery = Math.round(out.wmEvery);
+  // saves before v6 only had "Swap colours on every word" (flipWords): on = every word, off = every line
+  // (a flipWords switched elsewhere, e.g. the Effects list's "Colour swap on every word", wins over a
+  // swapMode that no longer agrees with it)
+  out.swapMode = oneOf(r.swapMode, RAIN_SWAP_MODES, out.flipWords ? 'word' : 'line');
+  if (out.flipWords !== (out.swapMode === 'word')) out.swapMode = out.flipWords ? 'word' : 'line';
+  out.flipWords = out.swapMode === 'word';
   out.bxSerif = oneOf(r.bxSerif, RAIN_SERIF_FONTS.map((f) => f.id), D.bxSerif);
   out.bxScript = oneOf(r.bxScript, RAIN_SCRIPT_FONTS.map((f) => f.id), D.bxScript);
   out.bxTallFont = face(r.bxTallFont, BIG_IDS, D.bxTallFont);
@@ -824,8 +880,10 @@ export function planRain(lines: LyricLine[], s: RainLyricsV1Settings, force?: Re
     // after a gap (the light background with the handle) a line carries on from the light background
     // (reference: LOVE dissolves into the handle, then the bars come in on the cloud)
     const before = segs[segs.length - 1];
+    const swapOff = s.swapMode === 'off';
     if (before && s.flipWords && ws[0].start - before.until > 0.3) light = true;
-    if (i > 0 && (!s.flipWords || (effect === 'big' && prev !== 'circle'))) light = !light;
+    if (i > 0 && !swapOff && (!s.flipWords || (effect === 'big' && prev !== 'circle'))) light = !light;
+    if (swapOff) light = s.startLight;
     prev = effect;
     const exitPick: 'zoom' | 'cut' = s.randomExit === 'cut' ? 'cut' : 'zoom';
     const prevEffect = i > 0 ? segs[i - 1].effect : null;
@@ -847,8 +905,9 @@ export function planRain(lines: LyricLine[], s: RainLyricsV1Settings, force?: Re
       light0: light,
     });
     // the line ends on this colour (it swaps on every word after the first)
-    if (s.flipWords && !rainNoSwap(effect)) {
-      const steps = segs[segs.length - 1].words.reduce((a, w) => a + (w.parts?.length ?? 1), 0);
+    if (s.flipWords && s.swapMode !== 'off' && !rainNoSwap(effect)) {
+      const sg = segs[segs.length - 1];
+      const steps = isRainBasic(effect) ? sg.words.length : sg.words.reduce((a, w) => a + (w.parts?.length ?? 1), 0);
       if (steps % 2 === 0) light = !light;
     }
   });
@@ -899,12 +958,45 @@ export function rainShownAt(seg: RainSeg, t: number): { n: number; landed: numbe
 /** Effects that keep one background for the whole line (Word highlight, Stacked fade-in, Band). */
 export const rainNoSwap = (e: RainEffect) => isRainBasic(e) && RAIN_BASIC_SWAP[e] === 'none';
 
-/** Background light at t inside a segment (swapping per word when flipWords). */
-export function rainLightAt(seg: RainSeg, s: Pick<RainLyricsV1Settings, 'flipWords'>, t: number): boolean {
-  if (!s.flipWords || rainNoSwap(seg.effect)) return seg.light0;
-  const { steps } = rainShownAt(seg, t);
-  return Math.max(0, steps - 1) % 2 === 0 ? seg.light0 : !seg.light0;
+/**
+ * Background light at t inside a segment: swapping per step when flipWords (the four original effects
+ * on every syllable step, the typography effects on every whole word), constant when the swap is per
+ * line or off.
+ */
+export function rainLightAt(seg: RainSeg, s: Pick<RainLyricsV1Settings, 'flipWords'> & { swapMode?: RainSwapMode }, t: number): boolean {
+  if (!s.flipWords || s.swapMode === 'off' || s.swapMode === 'line' || rainNoSwap(seg.effect)) return seg.light0;
+  const { steps, n } = rainShownAt(seg, t);
+  const k = isRainBasic(seg.effect) ? n : steps;
+  return Math.max(0, k - 1) % 2 === 0 ? seg.light0 : !seg.light0;
 }
+
+/** Sets the background swap (flipWords follows it). */
+export const rainSwapPatch = (m: RainSwapMode): Pick<RainLyricsV1Settings, 'swapMode' | 'flipWords'> => ({ swapMode: m, flipWords: m === 'word' });
+
+/**
+ * Effect mix chips: the patch that puts effect e in the mix (at its default weight) or takes it out
+ * (weight 0); null when it is the last effect in the mix (one always stays).
+ */
+export function rainMixToggle(s: RainLyricsV1Settings, e: RainEffect): Partial<RainLyricsV1Settings> | null {
+  const k = rainWeightKey(e);
+  if (s[k] > 0) {
+    const others = RAIN_WEIGHT_KEYS.filter((x) => x !== k && s[x] > 0).length;
+    if (others === 0) return null;
+    const patch: Partial<RainLyricsV1Settings> = { [k]: 0 };
+    if (s.only === e) patch.only = 'auto';
+    return patch;
+  }
+  return { [k]: RAIN_LYRICS_V1_DEFAULTS[k] } as Partial<RainLyricsV1Settings>;
+}
+
+/** The weight ("How often") key of an effect. */
+export function rainWeightKey(e: RainEffect): RainWeightKey {
+  if (isRainBasic(e)) return RAIN_BASIC_WEIGHT[e];
+  return e === 'random' ? 'wRandom' : e === 'big' ? 'wBig' : e === 'circle' ? 'wCircle' : 'wBars';
+}
+
+/** The effects in the mix (weight > 0), in panel order. */
+export const rainMixEffects = (s: RainLyricsV1Settings): RainEffect[] => RAIN_EFFECTS.filter((e) => s[rainWeightKey(e)] > 0);
 
 // ---- motion ------------------------------------------------------------------------------------------------
 
@@ -1324,12 +1416,12 @@ export function rainWmRandomSpot(index: number, seed: number): RainSpot {
  * the words), never on the text, always inside the frame (flips above / below when it would leave it).
  * `w` / `h` = the handle's width / cap height. 'gaps' is not placed here (it sits in the middle of the frame).
  */
-export function rainWmSpot(place: Exclude<RainWmPlace, 'gaps'>, box: RainBox, w: number, h: number, W: number, H: number, index: number, seed: number): { x: number; y: number; spot: RainSpot } {
+export function rainWmSpot(place: Exclude<RainWmPlace, 'gaps'>, box: RainBox, w: number, h: number, W: number, H: number, index: number, seed: number, gapPx?: number): { x: number; y: number; spot: RainSpot } {
   let spot: RainSpot;
   if (place === 'random') spot = rainWmRandomSpot(index, seed);
   else if (place === 'jump') spot = index % 2 === 0 ? 'below-end' : 'below-start';
   else spot = place === 'end' ? 'below-end' : place === 'start' ? 'below-start' : 'below-centre';
-  const gap = 1.1 * h;
+  const gap = gapPx ?? 1.1 * h;
   const margin = Math.max(4, 0.03 * Math.min(W, H));
   const xOf = (sp: RainSpot) => (sp.endsWith('end') ? box.x1 - w / 2 : sp.endsWith('start') ? box.x0 + w / 2 : (box.x0 + box.x1) / 2);
   const yOf = (sp: RainSpot) => (sp.startsWith('below') ? box.y1 + gap + h / 2 : box.y0 - gap - h / 2);

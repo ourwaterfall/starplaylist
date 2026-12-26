@@ -17,7 +17,8 @@
  *  - backdrop   Backdrop word: the line builds small; its last word appears giant behind it in the muted tone,
  *               syllable by syllable.
  *  - oneword    One word: one bold italic capital word at a time, centred, swapping per word.
- *  - walk       Word walk: one small word at a time, stepping from the left edge to the right edge over the line.
+ *  - walk       Word walk: the line laid out left to right across the frame; only the word being sung is solid,
+ *               the words already sung stay faintly behind it (a clear left-to-right progression).
  *  - band       Band: a solid band eases open across the middle; the line builds small italic just above it,
  *               the whole line sits under it. One background.
  *
@@ -47,14 +48,16 @@ export const RAIN_BASIC_HINTS: Record<RainBasicEffect, string> = {
   outline: 'One tall word at a time, outline then solid; long outline words fill syllable by syllable.',
   backdrop: 'The line builds small; its last word appears giant behind it, syllable by syllable.',
   oneword: 'One bold italic capital word at a time in the middle, the colours swapping on every word.',
-  walk: 'One word at a time, stepping from the left edge to the right edge over the line.',
+  walk: 'Each word lights up in its own place along the line, left to right; the sung ones stay faint behind it.',
   band: 'A solid band opens across the middle; the line builds above it and sits whole under it.',
 };
 export const isRainBasic = (e: string): e is RainBasicEffect => (RAIN_BASIC_EFFECTS as readonly string[]).includes(e);
 
 /**
- * How the background swaps during the line (with "Swap colours on every word" on): on every syllable step
- * (the planner keeps the words' syllable parts), on every word (whole words), or not at all.
+ * How the effect treats words (with the background swap set to "Every word"): 'steps' = the words build
+ * syllable by syllable (the planner keeps their syllable parts) and the background swaps on every whole
+ * word; 'words' = whole words, swapping on every word; 'none' = one background for the whole line.
+ * (Before 2026-12-26 'steps' also swapped on every syllable, which flashed too often.)
  */
 export type RainBasicSwap = 'steps' | 'words' | 'none';
 export const RAIN_BASIC_SWAP: Record<RainBasicEffect, RainBasicSwap> = {
@@ -126,6 +129,22 @@ export function basicPartAt(partStarts: readonly number[], t: number): number {
 
 // ---- layout ------------------------------------------------------------------------------------------------
 
+/**
+ * The frame scale the typography sizes are a share of: the geometric mean of the sides, so a 16:9 frame
+ * and a 9:16 frame of the same pixel count get the same type size (the short side made 16:9 text tiny:
+ * a single word sat small in the middle of a wide frame).
+ */
+export const basicFrameScale = (W: number, H: number) => Math.sqrt(Math.max(1, W) * Math.max(1, H));
+
+/** Smallest cap height (share of the short side) the small typography lines are ever drawn at by default. */
+export const BASIC_MIN_CAP = 0.045;
+
+/**
+ * Space between the text and a watermark of cap height h under it: never glued to the letters (at least
+ * 1.6 h), and wider for bigger text (half its cap), but not drifting far from it (at most 4 h).
+ */
+export const basicWmGap = (h: number, textCap: number) => Math.max(1.6 * h, Math.min(0.5 * textCap, 4 * h));
+
 /** Words wrapped into centred rows: font px, cap px, row pitch, each word's centre and width. */
 export interface BasicWrap {
   px: number;
@@ -141,7 +160,7 @@ export interface BasicWrap {
  * on cy. Rows break greedily, so the layout of the first words does not depend on the
  * words after them except through the row count.
  */
-export function basicWrap(adv1: readonly number[], space: number, capEm: number, W: number, H: number, cap0: number, cy: number, maxW: number, pitchEm = 1.45): BasicWrap {
+export function basicWrap(adv1: readonly number[], space: number, capEm: number, W: number, H: number, cap0: number, cy: number, maxW: number, pitchEm = 1.45, breaks?: readonly number[]): BasicWrap {
   const build = (cap: number): BasicWrap => {
     const px = cap / Math.max(0.1, capEm);
     const rowsIdx: number[][] = [];
@@ -149,7 +168,9 @@ export function basicWrap(adv1: readonly number[], space: number, capEm: number,
     adv1.forEach((a, i) => {
       const w = a * px;
       const last = rowsIdx[rowsIdx.length - 1];
-      if (last && cur + space * px + w <= maxW) {
+      // given row starts (balanced by basicLineFit) win over the greedy fill
+      const fits = breaks ? !breaks.includes(i) : cur + space * px + w <= maxW;
+      if (last && fits) {
         last.push(i);
         cur += space * px + w;
       } else {
@@ -186,16 +207,67 @@ export function basicWrap(adv1: readonly number[], space: number, capEm: number,
 
 /**
  * Size and row width of a small line, decided on the WHOLE line so the type never changes size while the
- * line builds: a line a little too wide (up to 1.4x) is shrunk onto one row (reference: one row); a longer
- * one keeps its size and wraps into balanced rows (no lone last word).
+ * line builds: a line a little too wide (up to 1.5x) is shrunk onto one row (reference: one row); a longer
+ * one keeps its size and wraps into balanced rows: the narrowest row width that still gives the fewest
+ * rows, so the rows come out even and no word is left alone on the last one when it can be helped.
  */
-export function basicLineFit(fullAdv1: readonly number[], space: number, capEm: number, cap0: number, maxW: number): { cap: number; rowW: number } {
+export function basicLineFit(fullAdv1: readonly number[], space: number, capEm: number, cap0: number, maxW: number): { cap: number; rowW: number; breaks?: number[] } {
   const px = cap0 / Math.max(0.1, capEm);
-  const total = (fullAdv1.reduce((a, b) => a + b, 0) + Math.max(0, fullAdv1.length - 1) * space) * px;
+  const ws = fullAdv1.map((a) => a * px);
+  const sp = space * px;
+  const total = ws.reduce((a, b) => a + b, 0) + Math.max(0, ws.length - 1) * sp;
   if (total <= maxW) return { cap: cap0, rowW: maxW };
-  if (total <= 1.4 * maxW) return { cap: (cap0 * maxW) / total, rowW: maxW };
-  const rows = Math.ceil(total / maxW);
-  return { cap: cap0, rowW: Math.min(maxW, (total / rows) * 1.15) };
+  if (total <= 1.5 * maxW) return { cap: (cap0 * maxW) / total, rowW: maxW };
+  const rowsAt = (rw: number) => {
+    let rows = 0;
+    let cur = 0;
+    for (const w of ws) {
+      if (rows > 0 && cur + sp + w <= rw) cur += sp + w;
+      else {
+        rows++;
+        cur = w;
+      }
+    }
+    return rows;
+  };
+  const target = rowsAt(maxW);
+  let lo = Math.max(...ws, total / target);
+  let hi = maxW;
+  if (rowsAt(lo) <= target) hi = lo;
+  for (let k = 0; k < 24 && hi - lo > 0.5; k++) {
+    const mid = (lo + hi) / 2;
+    if (rowsAt(mid) <= target) hi = mid;
+    else lo = mid;
+  }
+  const rowW = Math.min(maxW, hi + 0.01);
+  // the greedy fill front-loads the rows and can leave the last word alone ("... each / level"): filled
+  // from the end instead the rows come out as even, so that is used when it fixes the lone word
+  const fwd: number[] = [];
+  let cur = 0;
+  ws.forEach((w, i) => {
+    if (i > 0 && cur + sp + w <= rowW) cur += sp + w;
+    else {
+      fwd.push(i);
+      cur = w;
+    }
+  });
+  const lastAlone = fwd.length > 1 && fwd[fwd.length - 1] === ws.length - 1;
+  if (!lastAlone) return { cap: cap0, rowW };
+  const rev: number[] = [];
+  cur = 0;
+  let start = ws.length;
+  for (let i = ws.length - 1; i >= 0; i--) {
+    if (start < ws.length && cur + sp + ws[i] <= rowW) cur += sp + ws[i];
+    else {
+      if (start < ws.length) rev.unshift(start);
+      cur = ws[i];
+    }
+    start = i;
+  }
+  rev.unshift(0);
+  const firstAlone = rev.length > 1 && rev[1] === 1;
+  if (rev.length === fwd.length && !firstAlone) return { cap: cap0, rowW, breaks: rev };
+  return { cap: cap0, rowW };
 }
 
 /**
@@ -205,8 +277,8 @@ export function basicLineFit(fullAdv1: readonly number[], space: number, capEm: 
  */
 export function basicLineLayout(fullAdv1: readonly number[], shownAdv1: readonly number[], space: number, capEm: number, W: number, H: number, cap0: number, cy: number, maxW: number, pitchEm = 1.45): BasicWrap {
   const fit = basicLineFit(fullAdv1, space, capEm, cap0, maxW);
-  const whole = basicWrap(fullAdv1, space, capEm, W, H, fit.cap, cy, fit.rowW, pitchEm);
-  return basicWrap(shownAdv1, space, capEm, W, H, whole.cap, cy, fit.rowW, pitchEm);
+  const whole = basicWrap(fullAdv1, space, capEm, W, H, fit.cap, cy, fit.rowW, pitchEm, fit.breaks);
+  return basicWrap(shownAdv1, space, capEm, W, H, whole.cap, cy, fit.rowW, pitchEm, fit.breaks?.filter((b) => b < shownAdv1.length));
 }
 
 /**
@@ -226,11 +298,13 @@ export function basicTallFit(adv1: number, capEm: number, capMax: number, maxW: 
   return { px, sx, cap: px * ce };
 }
 
-/** Word walk: centre x of a word of width w, the i-th of n, stepping from the left margin to the right one. */
-export function basicWalkX(i: number, n: number, w: number, W: number, margin: number): number {
-  const span = Math.max(0, W - 2 * margin - w);
-  const f = n <= 1 ? 0.5 : Math.max(0, Math.min(1, i / (n - 1)));
-  return margin + span * f + w / 2;
+/**
+ * Word walk: how strong word k is at word i being sung: the sung word solid, the ones already sung faint
+ * (`trail`), the ones still to come hidden.
+ */
+export function basicWalkAlpha(k: number, i: number, trail: number): number {
+  if (k === i) return 1;
+  return k < i ? Math.max(0, Math.min(1, trail)) : 0;
 }
 
 /**
