@@ -378,7 +378,7 @@ test('v2 settings: old v1 saves lose the glitch and take the measured motion, us
   assert.equal(old.barTilt, 2.5); // changed by the user: kept
   assert.equal(old.bigFont, 'anton');
   assert.equal(old.randomExit, 'auto');
-  assert.equal(old.v, 5);
+  assert.equal(old.v, 6);
   assert.ok(!('slices' in old) && !('circleTear' in old));
   // a v2 save keeps Bebas when picked
   assert.equal(rainLyricsV1Settings({ rainLyricsV1: { v: 2, bigFont: 'bebas' } as never }).bigFont, 'bebas');
