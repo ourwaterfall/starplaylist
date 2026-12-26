@@ -13,6 +13,8 @@ import type { NumSpec, TypoFace, TypoPalette } from '../utils/typoEditCommon';
 import { CensorToggle, PColor, PSection, PSeg, PSlider, PToggle, PaletteGrid, WatermarkTextField, panelBtn, panelHint, type SettingsGroup } from './styleControls';
 import { FacePicker } from './FacePicker';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { StyleFxSection } from './StyleFxSection';
+import type { FxCtl, FxGroup, FxRow, StyleFxAdapter } from '../utils/styleFx/types';
 
 export type Ctl =
   | { k: 'slider'; key: string; label: string; unit?: string; digits?: number }
@@ -74,8 +76,127 @@ export function paletteColors(palettes: readonly TypoPalette[], s: Obj, keys: st
   return out;
 }
 
+type FxS = Record<string, unknown>;
+
+/** A kit control as an effect-picker control (null = one the picker can't draw, e.g. a face picker). */
+function toFx(c: Ctl, spec: Record<string, NumSpec>, when?: (s: FxS) => boolean): FxCtl<FxS>[] | null {
+  switch (c.k) {
+    case 'slider': {
+      const sp = spec[c.key];
+      return sp ? [{ t: 'slider', key: c.key, label: c.label, min: sp.min, max: sp.max, step: sp.step, unit: c.unit, digits: c.digits, when }] : [];
+    }
+    case 'seg':
+      return [{ t: 'seg', key: c.key, label: c.label, options: c.options, when }];
+    case 'color':
+      return [{ t: 'color', key: c.key, label: c.label, when }];
+    case 'text':
+      return [{ t: 'text', key: c.key, label: c.label, maxLength: c.max ?? 40, when }];
+    case 'hint':
+      return [{ t: 'note', text: c.text, when }];
+    case 'grid': {
+      const out: FxCtl<FxS>[] = [];
+      for (const it of c.items) {
+        const x = toFx(it, spec, when);
+        if (!x) return null;
+        out.push(...x);
+      }
+      return out;
+    }
+    case 'toggle': {
+      const key = c.key;
+      const sub = (s: FxS) => Boolean(s[key]) && (!when || when(s));
+      const out: FxCtl<FxS>[] = [{ t: 'toggle', key, label: c.label, when }];
+      for (const it of c.children ?? []) {
+        const x = toFx(it, spec, sub);
+        if (!x) return null;
+        out.push(...x);
+      }
+      return out;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * The effect picker of a typography edit panel (2026-12-26): every effect switch of its Effects and
+ * Camera sections (and an "Off"-able choice such as the underline bar) becomes a picker row with a live
+ * thumbnail, its switch and its settings under the gear; what is left stays in its section.
+ */
+export function typoFxAdapter(p: Pick<KitProps, 'field' | 's' | 'spec' | 'sections' | 'style'>): { adapter: StyleFxAdapter<FxS>; rest: PanelSection[] } {
+  const groups: FxGroup<FxS>[] = [];
+  const rest: PanelSection[] = [];
+  for (const sec of p.sections) {
+    if (sec.group !== 'effects' && sec.group !== 'motion') {
+      rest.push(sec);
+      continue;
+    }
+    const rows: FxRow<FxS>[] = [];
+    const left: Ctl[] = [];
+    for (const c of sec.items) {
+      if (c.k === 'toggle') {
+        const kids: FxCtl<FxS>[] = [];
+        let ok = true;
+        for (const it of c.children ?? []) {
+          const x = toFx(it, p.spec);
+          if (!x) ok = false;
+          else kids.push(...x);
+        }
+        if (!ok) {
+          left.push(c);
+          continue;
+        }
+        const key = c.key;
+        rows.push({ id: key, label: c.label, hint: c.hint, on: (s) => Boolean(s[key]), set: (_s, on) => ({ [key]: on }), main: kids.length ? kids : [{ t: 'note', text: c.hint ?? 'No settings of its own.' }] });
+      } else if (c.k === 'seg' && c.options.some(([v]) => v === 'off') && c.options.length > 1) {
+        const key = c.key;
+        const first = c.options.find(([v]) => v !== 'off')![0];
+        rows.push({
+          id: key,
+          label: c.label,
+          on: (s) => s[key] !== 'off',
+          set: (s, on) => ({ [key]: on ? (s[key] === 'off' ? first : s[key]) : 'off' }),
+          main: [{ t: 'seg', key, label: c.label, options: c.options }],
+        });
+      } else left.push(c);
+    }
+    // what is left: a setting of one row (its key starts with the row's, e.g. underlineSize) joins that
+    // row's settings, the others become the list's shared settings; only what the picker can't draw
+    // stays in the section
+    const more: FxCtl<FxS>[] = [];
+    const keep: Ctl[] = [];
+    if (rows.length)
+      for (const c of left) {
+        const x = toFx(c, p.spec);
+        if (!x) {
+          keep.push(c);
+          continue;
+        }
+        for (const fc of x) {
+          const owner = fc.key ? rows.find((r) => fc.key !== r.id && fc.key!.startsWith(r.id)) : undefined;
+          if (owner) owner.main = [...(owner.main ?? []), fc];
+          else more.push(fc);
+        }
+      }
+    else keep.push(...left);
+    if (rows.length) groups.push({ id: sec.testId, label: sec.title, mode: 'multi', rows, more: more.length ? more : undefined });
+    if (keep.length) rest.push({ ...sec, items: keep });
+  }
+  const s = p.s;
+  const adapter: StyleFxAdapter<FxS> = {
+    styleId: p.style.animationStyle,
+    field: p.field,
+    read: () => s,
+    keywords: groups.flatMap((g) => g.rows.map((r) => r.label)).join(' '),
+    thumbBase: () => ('wmShow' in s ? { wmShow: false } : {}),
+    groups,
+  };
+  return { adapter, rest };
+}
+
 export const TypoEditPanel: React.FC<KitProps> = (p) => {
   const { s, spec } = p;
+  const fx = React.useMemo(() => typoFxAdapter(p), [p.style[p.field], p.sections, p.field, p.spec, p.style.animationStyle]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (patch: Obj) => p.onUpdateStyle({ [p.field]: { ...s, ...patch } } as Partial<LyricStyleConfig>);
   const cur = paletteColors(p.palettes, s, p.paletteKeys, p.paletteKey);
   const draw = (c: Ctl, i: number): React.ReactNode => {
@@ -162,7 +283,8 @@ export const TypoEditPanel: React.FC<KitProps> = (p) => {
         />
         <p className={panelHint}>Pick a palette, or change any colour below to make your own (Custom).</p>
       </PSection>
-      {p.sections.map((sec) => (
+      {fx.adapter.groups.length > 0 && <StyleFxSection adapter={fx.adapter} style={p.style} onUpdateStyle={p.onUpdateStyle} testId={`${p.testId}-fx`} />}
+      {fx.rest.map((sec) => (
         <PSection key={sec.testId} group={sec.group} title={sec.title} order={sec.order} testId={sec.testId} keywords={sec.keywords}>
           {sec.items.map(draw)}
         </PSection>

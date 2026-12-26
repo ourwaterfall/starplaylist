@@ -6,26 +6,12 @@
 import React from 'react';
 import { RotateCcw, Shuffle, Upload } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
-import {
-  RINC_BIG_FONTS,
-  RINC_COMBOS,
-  RINC_EFFECT_LABELS,
-  RINC_EFFECTS,
-  RINC_SMALL_FONTS,
-  RINCVZ_V1_DEFAULTS,
-  RINCVZ_V1_SPEC,
-  rincColors,
-  rincResetToReference,
-  rincvzV1Settings,
-  type RincLineCase,
-  type RincNumKey,
-  type RincOnly,
-  type RincWmPlace,
-  type RincvzV1Settings,
-} from '../utils/rincvzV1Style';
+import { RINC_BIG_FONTS, RINC_COMBOS, RINC_SMALL_FONTS, RINCVZ_V1_SPEC, rincColors, rincResetToReference, rincvzV1Settings, type RincLineCase, type RincNumKey, type RincWmPlace, type RincvzV1Settings } from '../utils/rincvzV1Style';
 import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PSection, CensorToggle } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { StyleFxSection } from './StyleFxSection';
+import { RINCVZ_FX } from '../utils/styleFx/rincvz';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 interface Props {
@@ -103,8 +89,6 @@ export const RincvzV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
     return <PSlider key={k} label={label} value={s[k]} min={sp.min} max={sp.max} step={sp.step} unit={unit} digits={digits} onChange={(v) => set({ [k]: v } as Partial<RincvzV1Settings>)} />;
   };
   const tg = (k: keyof RincvzV1Settings, label: string) => <PToggle key={k} label={label} checked={Boolean(s[k])} onChange={(v) => set({ [k]: v } as Partial<RincvzV1Settings>)} />;
-  const weightKey = { line: 'wLine', ghost: 'wGhost', big: 'wBig', fill: 'wFill' } as const;
-  const onCount = RINC_EFFECTS.filter((e) => s[weightKey[e]] > 0).length;
 
   return (
     <div data-testid="rincvzv1-section" className="contents">
@@ -126,49 +110,8 @@ export const RincvzV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
         {tg('startLight', 'First word on the light colour')}
       </PSection>
 
-      {/* ---------------- effect mix ---------------- */}
-      <PSection group="effects" title="Effect mix" order={10} testId="rincvzv1-mix" keywords="ghost big fill typed line frequency planner">
-        <span className="text-[11px] text-[var(--text-muted)]">Effect for every line</span>
-        <select aria-label="Effect for every line" value={s.only} onChange={(e) => set({ only: e.target.value as RincOnly })} className={selectCls}>
-          <option value="auto">Mix (picked per line)</option>
-          {RINC_EFFECTS.map((e) => (
-            <option key={e} value={e}>
-              {RINC_EFFECT_LABELS[e]} only
-            </option>
-          ))}
-        </select>
-        {s.only === 'auto' && (
-          <>
-            <div role="group" aria-label="rincvz v1 effects on / off" className="grid grid-cols-2 gap-1.5">
-              {RINC_EFFECTS.map((e) => {
-                const k = weightKey[e];
-                const on = s[k] > 0;
-                return (
-                  <button
-                    key={e}
-                    type="button"
-                    aria-pressed={on}
-                    disabled={on && onCount <= 1}
-                    onClick={() => set({ [k]: on ? 0 : RINCVZ_V1_DEFAULTS[k] } as Partial<RincvzV1Settings>)}
-                    className={`h-9 rounded-[10px] border text-xs ${on ? 'border-[var(--accent)] text-[var(--text-primary)] bg-[var(--bg-input)]' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'}`}
-                  >
-                    {RINC_EFFECT_LABELS[e]}
-                  </button>
-                );
-              })}
-            </div>
-            <p className={panelHint}>
-              Each line gets the effect that suits it: one or two long words get the ghost or the fill-in (a repeated line swaps between them), short slow lines giant words, longer lines the typed line. Switched-off effects hand their lines to the others.
-            </p>
-            <Grid>
-              {sl('wLine', 'Typed lines')}
-              {sl('wGhost', 'Syllable ghost')}
-              {sl('wBig', 'Big words')}
-              {sl('wFill', 'Big word fill-in')}
-            </Grid>
-          </>
-        )}
-        <Grid>{sl('maxWords', 'Most words per line')}</Grid>
+      {/* ---------------- effects (effect picker: utils/styleFx/rincvz.ts) ---------------- */}
+      <StyleFxSection adapter={RINCVZ_FX} style={style} onUpdateStyle={onUpdateStyle} testId="rincvzv1-mix">
         <div className="flex gap-1.5 flex-wrap">
           <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
             <Shuffle className="w-3 h-3" /> New mix
@@ -177,28 +120,7 @@ export const RincvzV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
             <RotateCcw className="w-3 h-3" /> Reset all effects to reference
           </button>
         </div>
-      </PSection>
-
-      {/* ---------------- effects detail ---------------- */}
-      <PSection group="motion" testId="rincvzv1-motion" keywords="ghost opacity fill outline snap tilde syllable">
-        <Grid>
-          {sl('ghostOpacity', 'Ghost opacity', '%')}
-          {sl('outlineWidth', 'Outline width', '%')}
-          {sl('fillFrom', 'Fill-in lands at', '%')}
-          {sl('fillSec', 'Fill-in snap time', ' s', 2)}
-        </Grid>
-        {tg('tilde', 'Show "~" after a part-sung word')}
-      </PSection>
-
-      {/* ---------------- texture ---------------- */}
-      <PSection group="effects" title="Texture" order={20} testId="rincvzv1-texture" keywords="grunge distress scratch wobble glitch">
-        <Grid>
-          {sl('distress', 'Distressed letters', '%')}
-          {sl('scratch', 'Hair scratches', '%')}
-          {sl('wobble', 'Giant letter wobble', '%')}
-          {sl('glitch', 'Break-up before cuts', '%')}
-        </Grid>
-      </PSection>
+      </StyleFxSection>
 
       {/* ---------------- text ---------------- */}
       <PSection group="text" testId="rincvzv1-text" keywords="font upload league gothic onest condensed">

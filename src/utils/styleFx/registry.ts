@@ -1,0 +1,21 @@
+/**
+ * Every style whose Effects section is an effect picker (2026-12-26), by style id. The typography edit
+ * v1-v5 panels build theirs from their own section data (components/TypoEditPanelKit.tsx); rain lyrics
+ * v1 and ourplaylist v2 have their own pickers.
+ */
+import type { StyleFxAdapter } from './types';
+import { KENN_FX } from './kenn';
+import { NATLUS_FX } from './natlus';
+import { EVX_FX } from './evx';
+import { RINCVZ_FX } from './rincvz';
+import { SIR_EROK_FX } from './sirErok';
+import { ILHAM_V5_FX } from './ilhamV5';
+import { THUNDER2_FX } from './thunder2';
+import { THUNDER1_FX } from './thunder1';
+import { RIRI3_FX } from './riri3';
+import { VIBEY_FX } from './vibey';
+import { OURPLAYLIST_FX } from './ourplaylist';
+import { PRIMO_FX } from './primo';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const STYLE_FX_ADAPTERS: StyleFxAdapter<any>[] = [KENN_FX, NATLUS_FX, EVX_FX, RINCVZ_FX, SIR_EROK_FX, ILHAM_V5_FX, THUNDER2_FX, THUNDER1_FX, RIRI3_FX, VIBEY_FX, OURPLAYLIST_FX, PRIMO_FX];

@@ -86,23 +86,23 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   'ourplaylist-v1': {
     styles: ['ourplaylist-v1'],
     renderers: ['src/utils/ourplaylistRenderer.ts'],
-    ui: ['src/components/OurplaylistPanel.tsx', OP_CONTROLS, INSPECTOR],
+    ui: ['src/components/OurplaylistPanel.tsx', 'src/utils/styleFx/ourplaylist.ts', OP_CONTROLS, INSPECTOR],
     exposed: [...SHARED, 'fontFamily', 'fontWeight', 'textCase', 'verticalPosition', 'ourplaylist', ...WATERMARK_KEYS, 'finisher'],
   },
   'kenn-v1': {
     styles: ['kenn-v1'],
     renderers: ['src/utils/kennRenderer.ts'],
-    ui: ['src/components/KennPanel.tsx', INSPECTOR],
+    ui: ['src/components/KennPanel.tsx', 'src/utils/styleFx/kenn.ts', INSPECTOR],
     exposed: [...SHARED, 'textCase', 'kenn', ...WARP_KEYS, 'finisher'],
   },
-  'natlusmd-v1': { styles: ['natlusmd-v1'], renderers: ['src/utils/natlusRenderer.ts'], ui: ['src/components/NatlusPanel.tsx'], exposed: [...SHARED, 'textCase', 'natlus'] },
-  'evxlyrics-v1': { styles: ['evxlyrics-v1'], renderers: ['src/utils/evxRenderer.ts'], ui: ['src/components/EvxPanel.tsx', INSPECTOR], exposed: [...SHARED, 'textCase', 'evx', 'finisher'] },
+  'natlusmd-v1': { styles: ['natlusmd-v1'], renderers: ['src/utils/natlusRenderer.ts'], ui: ['src/components/NatlusPanel.tsx', 'src/utils/styleFx/natlus.ts'], exposed: [...SHARED, 'textCase', 'natlus'] },
+  'evxlyrics-v1': { styles: ['evxlyrics-v1'], renderers: ['src/utils/evxRenderer.ts'], ui: ['src/components/EvxPanel.tsx', 'src/utils/styleFx/evx.ts', INSPECTOR], exposed: [...SHARED, 'textCase', 'evx', 'finisher'] },
   // ourplaylist v2 takes the app's Fractal warp (Inspector section), drawn in canvasRenderer.ts
   'ourplaylist-v2': { styles: ['ourplaylist-v2'], renderers: ['src/utils/ourplaylist2Renderer.ts'], ui: ['src/components/Ourplaylist2Panel.tsx', OP_CONTROLS, INSPECTOR], exposed: [...SHARED, 'textCase', 'ourplaylist2', ...WARP_KEYS] },
-  'primo-v1': { styles: ['primo-v1'], renderers: ['src/utils/primoRenderer.ts'], ui: ['src/components/PrimoPanel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'primo', 'finisher'] },
-  'riri-v3': { styles: ['riri-v3'], renderers: ['src/utils/riri3Renderer.ts'], ui: ['src/components/Riri3Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'textCase', 'riri3', 'finisher'] },
+  'primo-v1': { styles: ['primo-v1'], renderers: ['src/utils/primoRenderer.ts'], ui: ['src/components/PrimoPanel.tsx', 'src/utils/styleFx/primo.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'primo', 'finisher'] },
+  'riri-v3': { styles: ['riri-v3'], renderers: ['src/utils/riri3Renderer.ts'], ui: ['src/components/Riri3Panel.tsx', 'src/utils/styleFx/riri3.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'textCase', 'riri3', 'finisher'] },
   // vibey v1 takes the app's Fractal warp (Inspector section), drawn in canvasRenderer.ts
-  'vibey-v1': { styles: ['vibey-v1'], renderers: ['src/utils/vibeyV1Renderer.ts'], ui: ['src/components/VibeyV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'vibeyV1', 'customFontFamily', ...WARP_KEYS] },
+  'vibey-v1': { styles: ['vibey-v1'], renderers: ['src/utils/vibeyV1Renderer.ts'], ui: ['src/components/VibeyV1Panel.tsx', 'src/utils/styleFx/vibey.ts', 'src/utils/vibeyDirector.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'vibeyV1', 'customFontFamily', ...WARP_KEYS] },
   // ilham v5 takes the app's Fractal warp (Inspector section), drawn in canvasRenderer.ts
   // typography edit v1: self-contained (its own panel; no shared warp)
   'typography-edit-v1': { styles: ['typography-edit-v1'], renderers: ['src/utils/typographyEditV1Renderer.ts'], ui: ['src/components/TypographyEditV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'typographyEditV1'] },
@@ -114,12 +114,12 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   'typography-edit-v4': { styles: ['typography-edit-v4'], renderers: ['src/utils/typographyEditV4Renderer.ts'], ui: ['src/components/TypographyEditV4Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'typographyEditV4'] },
   // typography edit v5: self-contained (its own panel; no shared warp)
   'typography-edit-v5': { styles: ['typography-edit-v5'], renderers: ['src/utils/typographyEditV5Renderer.ts'], ui: ['src/components/TypographyEditV5Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'typographyEditV5'] },
-  'ilham-v5': { styles: ['ilham-v5'], renderers: ['src/utils/ilhamV5Renderer.ts'], ui: ['src/components/IlhamV5Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ilhamV5', ...WARP_KEYS] },
-  'sir-erok-v1': { styles: ['sir-erok-v1'], renderers: ['src/utils/sirErokV1Renderer.ts'], ui: ['src/components/SirErokV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'sirErokV1'] },
+  'ilham-v5': { styles: ['ilham-v5'], renderers: ['src/utils/ilhamV5Renderer.ts'], ui: ['src/components/IlhamV5Panel.tsx', 'src/utils/styleFx/ilhamV5.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ilhamV5', ...WARP_KEYS] },
+  'sir-erok-v1': { styles: ['sir-erok-v1'], renderers: ['src/utils/sirErokV1Renderer.ts'], ui: ['src/components/SirErokV1Panel.tsx', 'src/utils/styleFx/sirErok.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'sirErokV1'] },
   'rain-lyrics-v1': { styles: ['rain-lyrics-v1'], renderers: ['src/utils/rainLyricsV1Renderer.ts'], ui: ['src/components/RainLyricsV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'rainLyricsV1'] },
-  'rincvz-v1': { styles: ['rincvz-v1'], renderers: ['src/utils/rincvzV1Renderer.ts'], ui: ['src/components/RincvzV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'rincvzV1'] },
-  'thunderclouds-v1': { styles: ['thunderclouds-v1'], renderers: ['src/utils/thunder1Renderer.ts'], ui: ['src/components/Thunder1Panel.tsx'], exposed: ['deepGlow', 'blurProfanity', 'thunder1'] },
-  'thunderclouds-v2': { styles: ['thunderclouds-v2'], renderers: ['src/utils/thunder2Renderer.ts'], ui: ['src/components/Thunder2Panel.tsx'], exposed: ['deepGlow', 'textCase', 'thunder2'] },
+  'rincvz-v1': { styles: ['rincvz-v1'], renderers: ['src/utils/rincvzV1Renderer.ts'], ui: ['src/components/RincvzV1Panel.tsx', 'src/utils/styleFx/rincvz.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'rincvzV1'] },
+  'thunderclouds-v1': { styles: ['thunderclouds-v1'], renderers: ['src/utils/thunder1Renderer.ts'], ui: ['src/components/Thunder1Panel.tsx', 'src/utils/styleFx/thunder1.ts'], exposed: ['deepGlow', 'blurProfanity', 'thunder1'] },
+  'thunderclouds-v2': { styles: ['thunderclouds-v2'], renderers: ['src/utils/thunder2Renderer.ts'], ui: ['src/components/Thunder2Panel.tsx', 'src/utils/styleFx/thunder2.ts'], exposed: ['deepGlow', 'textCase', 'thunder2'] },
 };
 
 /** Top-level keys renderers read that are not settings (style id, ratio, ...). */
@@ -143,32 +143,32 @@ const VERSION = 'saved-settings version marker (not a setting)';
 const CD_IMAGE = 'set with the CD image picker (Upload / Remove), stored on this device';
 
 export const NESTED_SETTINGS: NestedSettings[] = [
-  { field: 'kenn', ui: ['src/components/KennPanel.tsx'], internal: { v: VERSION } },
+  { field: 'kenn', ui: ['src/components/KennPanel.tsx', 'src/utils/styleFx/kenn.ts'], internal: { v: VERSION } },
   // Raindrops v1 / v2 / v3: shared by every style (one section in the Style tab)
   { field: 'raindrops', ui: ['src/components/RaindropsSection.tsx'], internal: {} },
   // Motion blur: shared by every style (one section in the Style tab, Effects)
   { field: 'motionBlur', ui: ['src/components/MotionBlurSection.tsx'], internal: {} },
   // TikTok watermark: shared by the styles in TIKTOK_WM_STYLES (inside each style's Watermark section)
   { field: 'tiktokWm', ui: ['src/components/TikTokWatermarkSection.tsx'], internal: {} },
-  { field: 'natlus', ui: ['src/components/NatlusPanel.tsx'], internal: { v: VERSION } },
-  { field: 'evx', ui: ['src/components/EvxPanel.tsx'], internal: { v: VERSION } },
-  { field: 'ourplaylist', ui: ['src/components/OurplaylistPanel.tsx', OP_CONTROLS], internal: {} },
+  { field: 'natlus', ui: ['src/components/NatlusPanel.tsx', 'src/utils/styleFx/natlus.ts'], internal: { v: VERSION } },
+  { field: 'evx', ui: ['src/components/EvxPanel.tsx', 'src/utils/styleFx/evx.ts'], internal: { v: VERSION } },
+  { field: 'ourplaylist', ui: ['src/components/OurplaylistPanel.tsx', 'src/utils/styleFx/ourplaylist.ts', OP_CONTROLS], internal: {} },
   { field: 'ourplaylist2', ui: ['src/components/Ourplaylist2Panel.tsx', OP_CONTROLS], internal: { v: VERSION, fillStyle: 'old Fill style (v2 un-filled sung syllables); since v13 the fill follows the reveal steps and never un-fills, so it is no longer read' } },
-  { field: 'primo', ui: ['src/components/PrimoPanel.tsx'], internal: { v: VERSION, caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE } },
-  { field: 'riri3', ui: ['src/components/Riri3Panel.tsx'], internal: { v: VERSION } },
+  { field: 'primo', ui: ['src/components/PrimoPanel.tsx', 'src/utils/styleFx/primo.ts'], internal: { v: VERSION, caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE } },
+  { field: 'riri3', ui: ['src/components/Riri3Panel.tsx', 'src/utils/styleFx/riri3.ts'], internal: { v: VERSION } },
   { field: 'riri', ui: [INSPECTOR], internal: { camV: VERSION, cdImageId: CD_IMAGE } },
-  { field: 'vibeyV1', ui: ['src/components/VibeyV1Panel.tsx'], internal: { v: VERSION } },
-  { field: 'rincvzV1', ui: ['src/components/RincvzV1Panel.tsx'], internal: { v: VERSION } },
-  { field: 'sirErokV1', ui: ['src/components/SirErokV1Panel.tsx'], internal: { v: VERSION } },
+  { field: 'vibeyV1', ui: ['src/components/VibeyV1Panel.tsx', 'src/utils/styleFx/vibey.ts', 'src/utils/vibeyDirector.ts'], internal: { v: VERSION } },
+  { field: 'rincvzV1', ui: ['src/components/RincvzV1Panel.tsx', 'src/utils/styleFx/rincvz.ts'], internal: { v: VERSION } },
+  { field: 'sirErokV1', ui: ['src/components/SirErokV1Panel.tsx', 'src/utils/styleFx/sirErok.ts'], internal: { v: VERSION } },
   { field: 'rainLyricsV1', ui: ['src/components/RainLyricsV1Panel.tsx'], internal: { v: VERSION } },
   { field: 'typographyEditV1', ui: ['src/components/TypographyEditV1Panel.tsx'], internal: { v: VERSION } },
   { field: 'typographyEditV2', ui: ['src/components/TypographyEditV2Panel.tsx'], internal: { v: VERSION } },
   { field: 'typographyEditV3', ui: ['src/components/TypographyEditV3Panel.tsx'], internal: { v: VERSION } },
   { field: 'typographyEditV4', ui: ['src/components/TypographyEditV4Panel.tsx'], internal: { v: VERSION } },
   { field: 'typographyEditV5', ui: ['src/components/TypographyEditV5Panel.tsx'], internal: { v: VERSION } },
-  { field: 'ilhamV5', ui: ['src/components/IlhamV5Panel.tsx'], internal: { v: VERSION, seed: 'kept for future random choices; nothing random is drawn yet except the Mixed smear direction, which has no reroll button' } },
-  { field: 'thunder1', ui: ['src/components/Thunder1Panel.tsx'], internal: { caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE, look: 'records the last Look button pressed (informational, not read when drawing)' } },
-  { field: 'thunder2', ui: ['src/components/Thunder2Panel.tsx'], internal: { v: VERSION } },
+  { field: 'ilhamV5', ui: ['src/components/IlhamV5Panel.tsx', 'src/utils/styleFx/ilhamV5.ts'], internal: { v: VERSION, seed: 'kept for future random choices; nothing random is drawn yet except the Mixed smear direction, which has no reroll button' } },
+  { field: 'thunder1', ui: ['src/components/Thunder1Panel.tsx', 'src/utils/styleFx/thunder1.ts'], internal: { caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE, look: 'records the last Look button pressed (informational, not read when drawing)' } },
+  { field: 'thunder2', ui: ['src/components/Thunder2Panel.tsx', 'src/utils/styleFx/thunder2.ts'], internal: { v: VERSION } },
   { field: 'ilhamFx', ui: [INSPECTOR], internal: { motionRev: VERSION, bgDesat: 'kept for old saves; no renderer reads it' } },
   { field: 'ilhamFx.fractal', ui: [INSPECTOR], internal: {} },
   { field: 'deepGlow', ui: [INSPECTOR], internal: {} },

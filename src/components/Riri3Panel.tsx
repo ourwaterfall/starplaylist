@@ -6,20 +6,13 @@
 import React, { useState } from 'react';
 import { Shuffle, Upload, X } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import {
-  RIRI3_PALETTES,
-  RIRI3_SPEC,
-  riri3Colors,
-  riri3Settings,
-  type Riri3GlitchMode,
-  type Riri3NumKey,
-  type Riri3Settings,
-  type Riri3VideoMode,
-} from '../utils/riri3Style';
+import { RIRI3_PALETTES, RIRI3_SPEC, riri3Colors, riri3Settings, type Riri3NumKey, type Riri3Settings, type Riri3VideoMode } from '../utils/riri3Style';
 import { createAssetId, saveAsset } from '../utils/assetStore';
 import { movingBackdropKind } from '../utils/movingBackdrop';
 import type { UserFont } from '../utils/fontStore';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PSection, CensorToggle } from './styleControls';
+import { StyleFxSection } from './StyleFxSection';
+import { RIRI3_FX } from '../utils/styleFx/riri3';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
@@ -71,6 +64,7 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
 
   return (
     <div data-testid="riri3-section" className="contents">
+      <StyleFxSection adapter={RIRI3_FX} style={style} onUpdateStyle={onUpdateStyle} testId="riri3-fx" />
       {/* ---------------- background ---------------- */}
       <PSection group="background" title="Background video" testId="riri3-video">
         <div className="flex items-center gap-2 min-w-0">
@@ -220,43 +214,8 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
       </PSection>
 
       {/* ---------------- glitch ---------------- */}
-      <PSection group="effects" title="Stretch glitch" order={20} testId="riri3-glitch">
-        <PSeg<Riri3GlitchMode>
-          label="When the glitch fires"
-          value={s.glitch}
-          options={[
-            ['sections', 'New sections'],
-            ['lines', 'Every line'],
-            ['off', 'Off'],
-          ]}
-          onChange={(v) => set({ glitch: v })}
-        />
-        <Grid>
-          {sl('glitchAmount', 'Strength', '%')}
-        </Grid>
-        <PAdvanced>
-          <Grid>
-            {sl('glitchFrames', 'Frames')}
-            {sl('glitchAfterGapSec', 'Also after a pause of', ' s', 1)}
-          </Grid>
-        </PAdvanced>
-        <p className={panelHint}>The old line blows up tall for a few frames, then the new line lands stretched and settles (the first lyric and when the video starts).</p>
-      </PSection>
 
       {/* ---------------- symbol ---------------- */}
-      <PSection group="effects" title="Spinning symbol" order={30} testId="riri3-symbol">
-        <PToggle label="Show the planet" checked={s.symbol} onChange={(v) => set({ symbol: v })}>
-          <PColor label="Line colour" value={s.symbolColor} onChange={(v) => set({ symbolColor: v })} />
-          <Grid>
-            {sl('symbolSize', 'Size', '%')}
-            {sl('symbolY', 'Height on screen', '%', 1)}
-            {sl('symbolSpeed', 'Spin speed', '°/s')}
-          </Grid>
-          {tg('symbolClockwise', 'Spin clockwise')}
-          {tg('symbolRise', 'Rise in at the start')}
-          {tg('mirrorOnSteps', 'Mirror symbols on each step')}
-        </PToggle>
-      </PSection>
 
       {/* ---------------- watermark ---------------- */}
       <PSection group="watermark" testId="riri3-watermark">

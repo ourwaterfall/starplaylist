@@ -8,7 +8,7 @@ import type { UserFont } from '../utils/fontStore';
 import { TYPO_V4_DEFAULTS, TYPO_V4_FACES, TYPO_V4_PALETTES, TYPO_V4_SPEC, typographyEditV4Settings } from '../utils/typographyEditV4Style';
 import { TypoEditPanel, col, grid, hint, seg, sl, tg, type PanelSection } from './TypoEditPanelKit';
 
-const SECTIONS: PanelSection[] = [
+export const SECTIONS: PanelSection[] = [
   { group: 'colours', title: 'Colours', testId: 'typo4-colours', items: [grid(col('bg', 'Background'), col('text', 'Words'), col('accent', 'Dimmed'))] },
   {
     group: 'text',
