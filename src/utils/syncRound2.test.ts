@@ -1,9 +1,7 @@
 /**
  * Sync regressions from the user's second pair of recordings (2026-12-25 20:31 EST, "Still issues
  * everywhere"), through the real display pipeline (holdLyricsForDisplay, which every style draws
- * from) and the Free Review & Fix agent. Word times are the ones the recordings show on screen (read
- * frame by frame at 60 fps), with the audio's vocal energy measured by the app's own analysis
- * (analyzeVocalOnsets) on the clips (only the energy envelope is kept, no audio).
+ * from). Word times are the ones the recordings show on screen (read frame by frame at 60 fps).
  *
  *  - 1000033805 (ourplaylist v2, "Angel"): the "love you, love you…" hook stacked into the last 1.9 s
  *    of the clip (a word every 1-7 frames) after 4.6 s of empty screen while it was sung.
@@ -12,12 +10,9 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import type { LyricLine } from '../types/studio';
 import { DEFAULT_DISPLAY_HOLD, holdLyricsForDisplay } from './displayHold';
 import { measureTimingHealth } from './lyricTimingDoctor';
-import { runFreeReview, type VocalEnergy } from './freeReviewAgent';
-import type { ReviewLine } from './lyricsReview';
 
 const line = (id: string, words: Array<[string, number, number]>, end?: number): LyricLine => ({
   id,
@@ -43,7 +38,6 @@ function screenTime(lines: LyricLine[], dur: number): Map<string, number> {
   return seen;
 }
 
-const fixture = (name: string): VocalEnergy => JSON.parse(readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8'));
 
 // ---- 1000033805: ourplaylist v2, 36.27 s ----------------------------------------------------------
 const ANGEL_DUR = 36.27;
@@ -70,18 +64,6 @@ test('clip 1000033805: the "love you" hook crammed into the last 1.9 s no longer
   assert.ok(ANGEL_DUR - first.start >= 4, `hook starts at ${first.start.toFixed(2)} s`);
   // and it never starts before the line before it has been sung
   assert.ok(first.start >= 20.5 + 0.12);
-});
-
-test('clip 1000033805: the free review puts the hook on the singing (no 7 s of singing with no words)', async () => {
-  const vocals = fixture('vocals-1000033805.json');
-  const out = await runFreeReview({ lines: ANGEL as unknown as ReviewLine[], durationSec: ANGEL_DUR, vocals, reference: null, onEvent: () => {} });
-  const love1 = out.lines.find((l) => l.id === 'love1')!;
-  // vocals of the hook: 26.7 s → 36.2 s (energy), sung from ~25.4 s (faster-whisper on the clip)
-  assert.ok(love1.start <= 28.5, `hook starts at ${love1.start.toFixed(2)} s`);
-  assert.ok(love1.start >= 24.0, `hook starts at ${love1.start.toFixed(2)} s`);
-  const h = measureTimingHealth(out.lines as unknown as LyricLine[], { minWordSec: 0.1 });
-  assert.equal(h.flashing, 0);
-  assert.ok(out.fixes.some((f) => f.issue === 'crammed' || f.issue === 'silent-singing'));
 });
 
 // ---- 1000033806: ilham v5, 12.22 s ------------------------------------------------------------------

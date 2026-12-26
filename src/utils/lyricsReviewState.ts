@@ -15,17 +15,6 @@ export const REVIEW_STEPS: ReadonlyArray<{ id: ReviewStepId; title: string }> = 
   { id: 'verify', title: 'Verify complete' },
 ];
 
-/** The free on-device review's steps (freeReviewAgent.ts): timing first, a play-through check last. */
-export const FREE_REVIEW_STEPS: ReadonlyArray<{ id: ReviewStepId; title: string }> = [
-  { id: 'timing', title: 'Timing, flashing & cut-off lines' },
-  { id: 'reference', title: 'Official lyrics' },
-  { id: 'compare', title: 'Compare word by word' },
-  { id: 'gaps', title: 'Singing with no words' },
-  { id: 'relisten', title: 'Re-listen on this device' },
-  { id: 'retime', title: 'Re-time changed words' },
-  { id: 'final', title: 'Play-through check' },
-  { id: 'verify', title: 'Ready check' },
-];
 
 /** Manual Lyrics sync: the user pasted the lyrics, the agent times and verifies them (manualLyricsClient.ts). */
 export const MANUAL_LYRICS_STEPS: ReadonlyArray<{ id: ReviewStepId; title: string }> = [
@@ -39,10 +28,10 @@ export const MANUAL_LYRICS_STEPS: ReadonlyArray<{ id: ReviewStepId; title: strin
   { id: 'verify', title: 'Complete & accurate check' },
 ];
 
-export type ReviewEngine = 'gemini' | 'free' | 'manual';
+export type ReviewEngine = 'gemini' | 'manual';
 
 export function reviewStepsFor(engine: ReviewEngine | undefined): ReadonlyArray<{ id: ReviewStepId; title: string }> {
-  return engine === 'free' ? FREE_REVIEW_STEPS : engine === 'manual' ? MANUAL_LYRICS_STEPS : REVIEW_STEPS;
+  return engine === 'manual' ? MANUAL_LYRICS_STEPS : REVIEW_STEPS;
 }
 
 export type PanelStepStatus = ReviewStepStatus | 'pending';
@@ -78,7 +67,7 @@ const MAX_LOG = 300;
 
 export function initialReviewState(lines: ReadonlyArray<ReviewLine>, engine?: ReviewEngine): ReviewPanelState {
   const steps = {} as ReviewPanelState['steps'];
-  for (const s of [...REVIEW_STEPS, ...FREE_REVIEW_STEPS, ...MANUAL_LYRICS_STEPS]) steps[s.id] = { status: 'pending', label: '' };
+  for (const s of [...REVIEW_STEPS, ...MANUAL_LYRICS_STEPS]) steps[s.id] = { status: 'pending', label: '' };
   return { status: 'running', steps, log: [], progress: 0, listening: null, fixes: [], undone: [], lines: lines.map((l) => ({ ...l, words: [...(l.words || [])] })), before: lines.map((l) => ({ ...l, words: [...(l.words || [])] })), report: null, error: null, activeFixId: null, ...(engine ? { engine } : {}) };
 }
 

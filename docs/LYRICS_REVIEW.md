@@ -67,8 +67,9 @@ and line breaks are the lyrics — the agent only adds the timing and completes 
    mis-spellings never replace the pasted spelling), then the in-browser precision alignment
    re-times every word on this device. No server key: timed on this device only.
 3. **Verification** – the Lyrics Review agent above runs with the pasted text as the official lyrics
-   (missing words in gaps of singing, stray/wrong words, re-listens, re-times, final check), or the
-   on-device Free Review when the server AI is unavailable. Every fix streams into the same panel.
+   (missing words in gaps of singing, stray/wrong words, re-listens, re-times, final check). If the
+   server AI is unavailable, the panel says plainly that AI verification needs the AI Review
+   available and keeps the timing done on this device. Every fix streams into the same panel.
 4. **Complete & accurate check** – completeness against the pasted words, timing health and a
    0–100 quality score (before → after); the report card shows `PASTED LYRICS · AI VERIFIED`.
 

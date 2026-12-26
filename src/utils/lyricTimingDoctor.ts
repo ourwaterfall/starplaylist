@@ -20,8 +20,8 @@
  *  5. A line ends after its last word is sung (+ a short tail) and never covers the next line.
  *
  * Locked lines are never moved (their neighbours are fitted around them). Pure and deterministic:
- * the display pipeline (displayHold.ts) runs it on every frame's lyrics (cached), and the free
- * review agent runs it on the saved lyrics as undoable fixes.
+ * the display pipeline (displayHold.ts) runs it on every frame's lyrics (cached), and the manual
+ * lyrics sync runs it on the saved lyrics.
  */
 import type { LyricLine, LyricWord } from '../types/studio';
 
@@ -487,7 +487,7 @@ export interface TimingHealth {
   disorder: number;
 }
 
-/** Counts the problems doctorLyricTiming fixes (used by tests, the eval and the free review agent). */
+/** Counts the problems doctorLyricTiming fixes (used by tests and the eval). */
 export function measureTimingHealth(lines: ReadonlyArray<LyricLine>, opts: { minWordSec?: number; strayGapSec?: number } = {}): TimingHealth {
   const min = opts.minWordSec ?? 0.1;
   const stray = opts.strayGapSec ?? STRAY_GAP_SEC;

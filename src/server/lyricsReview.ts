@@ -82,11 +82,11 @@ export interface ReviewDeps {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   /**
-   * Who listens (default Gemini on the server). The free on-device review (src/utils/freeReviewAgent.ts)
-   * runs this same loop in the browser with on-device Whisper and a rule-based play-through check.
+   * Who listens (default Gemini on the server). Lets a caller run this same loop with another
+   * listener and its own step labels.
    */
   engine?: {
-    /** Name used in error messages ("Gemini", "On-device Whisper"). */
+    /** Name used in error messages (default "Gemini"). */
     name: string;
     /** Log line when there is no listener. */
     noListenNote?: string;
@@ -133,8 +133,8 @@ export interface ReviewReport {
   lines: ReviewLine[];
   durationMs: number;
   /** Which review made this report (absent = the Gemini review). 'manual' = the Manual Lyrics sync (pasted lyrics). */
-  engine?: 'gemini' | 'free' | 'manual';
-  /** Free / manual review: the play-through quality score and whether the video is ready. */
+  engine?: 'gemini' | 'manual';
+  /** Manual lyrics sync: the play-through quality score and whether the video is ready. */
   quality?: ReviewQuality;
 }
 
